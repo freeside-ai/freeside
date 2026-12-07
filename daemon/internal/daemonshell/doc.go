@@ -1,4 +1,4 @@
-// Package daemonshell runs the freesided process that package main
+// Package daemonshell runs the freesided process that daemoncompose
 // composes. A Shell serves the API on its listener and the loopback twin,
 // serves and closes pairing control, tracks every long-running goroutine
 // (Go), supervises their exits (ComponentExited), publishes the readiness
@@ -12,12 +12,12 @@
 // closed until an operator resumes it after a fresh start
 // (EnableDurableStopRecovery); a panic stays a panic.
 //
-// Pairing control sits behind the PairingControl interface, Serve and
-// Close only, because its configuration and control routes live in package
-// main's Tier A pairing files and stay there. For the same reason the
-// order of cleanup on a failed start stays in run(): it stops signal
-// handling first and then calls AbortStart, and it alone closes the store
-// and lock on a start that fails before the shell exists.
+// Pairing control sits behind the PairingControl interface (Serve and Close
+// only) because its configuration and control routes stay in package main's
+// Tier A pairing files. Failed-start cleanup order lives in
+// daemoncompose.Start: it stops signal handling before calling AbortStart,
+// and it, not the shell, closes the store and database lock on a failed
+// start.
 //
 // Facts about macOS and Tailscale the listener checks rely on: tailscaled
 // serves its local API at /var/run/tailscaled.socket when it runs as a root
@@ -47,11 +47,12 @@
 //
 // A primary bound to a Tailscale-owned address always gets a loopback twin at
 // its port, IPv6 primaries included, so a same-host client has a path a host
-// VPN cannot drop; the daemon never runs reachable only over Tailscale. The
-// readiness file's same-host reader uses that loopback URL, while stdout and
-// pairing keep the primary URL for remote devices (plan §5.2 Reachability).
-// ConnectionModeOf has only loopback and tailscale, the two addresses the
-// listener admits; a relay mode arrives with the §5.19 relay. A requested
-// restart exits with status 0, and the LaunchAgent's KeepAlive starts the
-// daemon again, which reads its stored state afresh.
+// VPN cannot drop. A twin bind failure fails startup, so the daemon never
+// runs reachable only over Tailscale. The readiness file's same-host reader
+// uses that loopback URL, while stdout and pairing keep the primary URL for
+// remote devices (plan §5.2 Reachability). ConnectionModeOf has only loopback
+// and tailscale, the two addresses the listener admits; a relay mode arrives
+// with the §5.19 relay. A requested restart exits with status 0, and the
+// LaunchAgent's KeepAlive starts the daemon again, which reads its stored
+// state afresh.
 package daemonshell

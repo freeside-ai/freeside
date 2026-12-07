@@ -1,186 +1,143 @@
-// Command freesided serves the local control plane. Agent execution is disabled
-// until a driver is selected; the permanent fake is an explicit demo/test mode.
+// Command freesided serves the local control plane. Execution stays off until
+// a driver is selected; -driver fake is an explicit demo and test mode.
+// Package main owns the flags, subcommands, and control routes;
+// daemoncompose.Start starts the daemon, and daemonshell.Serve runs it.
 //
-// Two GitHub facts shape prelaunch's issue read. GitHub answers 404, not
-// a 200 with the pull request, when an installation token granted issues
-// but not pull requests reads a number that names a pull request, so
-// prelaunch reports such a target as not found. GitHub caps an issue body at 65536 characters, so
-// prelaunch reads the answer under a larger byte bound and never truncates
-// a real issue.
+// # External Host and Forge Facts
 //
-// A host firewall can drop a machine's traffic to its own non-loopback
-// address instead of refusing it; Mullvad does this to the Tailscale range,
-// so a dial to the daemon's own Tailscale listen address times out whether
-// or not anything listens. Binding sends no packets, so the rig's occupancy
-// probe falls back to binding the exact address, which a live daemon holds.
+// Two GitHub API behaviors shape prelaunch's issue read: an issues-only
+// installation token gets 404 (not 200) for a pull request number (reported as
+// not found), and GitHub caps issue bodies at 65536 characters, so prelaunch
+// reads under a larger byte bound to avoid truncation.
 //
-// macOS gives a Unix socket address a 104-byte sun_path buffer, and Go keeps
-// one of those bytes for the terminating NUL, so the longest path
-// net.ListenUnix accepts there is 103 bytes. A state root or even
-// os.TempDir() can exceed that, so the pairing control socket lives in a
-// short, private runtime directory under cordon.ControlSocketParent rather
-// than under the state root.
+// A host firewall (such as Mullvad on the Tailscale range) can drop
+// self-addressed non-loopback traffic instead of refusing it, so dialing the
+// daemon's own Tailscale address times out either way. Because binding sends
+// no packets, rig's occupancy probe falls back to binding the exact address.
 //
-// Three macOS and OpenSSH facts shape the cordon and execution-host verbs.
-// macOS charges a program started through a disclaimed launch to that
-// program, not to the binary that started it, so the cordon's disclaim verb
-// starts a launch without lending it this binary's privacy approvals. The
-// cordon's sandbox matches resolved paths, not the symlinks that lead to
-// them, so the launcher's suite probes the resolved binary, plist, and
-// socket. ssh-keyscan reads no account file it needs, so add runs it with an
-// empty directory as HOME.
+// On macOS, sun_path is 104 bytes and Go keeps one byte for the terminating
+// NUL, so net.ListenUnix accepts at most 103 bytes. Because a state root or
+// os.TempDir() can exceed that limit, the pairing control socket sits in a
+// short, private directory under cordon.ControlSocketParent. ssh-keyscan reads
+// no account file it needs, so execution-host add runs it with an empty
+// directory as HOME.
 //
-// freesided abandon releases a task's slot and closes its workflow, but it
-// does not stop a provider execution already in flight or certify that the
-// task is quiescent. freesided commit-plan is advisory: it validates a plan
-// without opening a database and grants nothing; the importer decides at
-// handoff.
+// # Control Socket and Operator Commands
 //
-// The control socket, not /health, serves GET /execution, because /health is
-// unauthenticated and its schema is paired with generated clients. The routes
-// that abandon a task, /tasks/abandon and a --replace submission, run under
-// withStore so the workflow closure commits under the daemon's closure guard.
-// The drain route needs no binding beyond the socket's peer check: a drain
-// holds work and grants nothing.
+// GET /execution lives on the control socket instead of /health because
+// /health is unauthenticated and paired with generated clients. /tasks/abandon
+// and --replace run under withStore so workflow closure commits under the
+// daemon's closure guard. freesided abandon releases the slot and closes the
+// workflow without stopping an in-flight execution or certifying quiescence.
 //
-// A deputy start sweeps leftover image scratch only once it holds the rig
-// lease and the App authority lock, and runs auth adopt and the composition
-// preflight before the daemon opens the database and the listener, since both
-// need them idle. Its readiness watch stops before serving closes the store,
-// so it never reads a closed store.
+// freesided message and freesided stop skip the active-device gate because no
+// paired device sent them and the control socket's peer check limits callers
+// to the daemon's account (cli:<account>). freesided stop still runs under the
+// engine's launch guard to order stops against invocation launches.
 //
-// launchd starts prod with the account's own home, so the deputy's
-// environment checks run against both $HOME and that home. A Codex login
-// placed in the review store by hand is spent by the first refresh and leaves
-// the reviewer unenrolled, so only enroll-codex creates that store. Auth adopt
-// dates the terms basis, pricing revision, and offer end to today when they
-// are absent, so the deputy settings pin them and a committed agent tree keeps
-// matching on later days. A writer identity the settings changed or dropped
-// keeps its enrollment, and scheduled usage collection still calls the
-// provider under it, so a deputy start refuses a root holding an enabled
-// Claude identity the settings don't name.
+// Installation polling only observes and resolves; promotion stays an operator
+// act. swift-cache and go-cache only parse flags while macverify owns the
+// checks and writes, keeping both off Tier A. shell_names.go forwards three
+// daemonshell symbols that Tier A files read (pairing_control.go,
+// prelaunch.go, and preflight.go); drop each forward when its reader next
+// changes.
 //
-// A deputy never edits the agent-tree checkout: it applies the adopted patch
-// in a scratch repository. adoptAgentTree reads only the host's inspectImage
-// and adopt and the deputy paths DB, Patch, AdoptReport, AdoptLog, and
-// TreeScratch, so auth prepare can run it against prod's database.
+// # Deputy and App Authority
 //
-// A -prod-app-authority run proves the rig lease, one prod root, and the
-// installed prod daemon's state formats before the path check grants its
-// exemption, takes the App authority writer lock, and only then probes prod
-// for a driver, so a prod holding the lock is refused and a prod that starts
-// later finds the lease and serves driverless. prod itself takes the lock in
-// its gated order once its database is open, and serves driverless rather
-// than exit when it cannot.
+// A deputy start sweeps leftover image scratch only after taking the rig lease
+// and the App authority lock, runs auth adopt and preflight before opening the
+// database and listener (both need them idle), and stops its readiness watch
+// before closing the store. launchd starts prod with the account's own home,
+// so deputy environment checks inspect both $HOME and that home.
 //
-// freesided inspect prints the unapproved-recipe note only for a direct read:
-// a read served by the running daemon used that daemon's own recipe set,
-// which no flag can add to. inspect item is a read of its own, not part of
-// the task record, because a record gets pasted into issues and comments and
-// an item's reason, question, and recommendation can quote agent output,
-// which is data to read, never instructions.
+// A Codex login placed in the review store by hand is spent by the first
+// refresh and leaves the reviewer unenrolled, so only enroll-codex creates
+// that store. auth adopt defaults a missing terms basis,
+// pricing revision, and offer end to today, so deputy settings pin them to
+// keep a committed agent tree matching on later days. A writer identity that
+// the settings changed or dropped keeps its enrollment, and scheduled usage
+// collection still calls the provider under that credential, so a deputy start
+// refuses a root holding an enabled Claude identity that the settings don't
+// name. A deputy applies the adopted patch in a scratch repository and never
+// edits the agent-tree checkout. adoptAgentTree uses only the host's
+// inspectImage and adopt and a few deputy paths, so auth prepare can run it
+// against prod's database.
 //
-// The macverify probe verb runs in a slot from a copy of this binary, so the
-// probe that runs is the build the conformance record names.
+// A -prod-app-authority run proves the rig lease, one prod root, and prod's
+// state formats before granting the path-check exemption, takes the App
+// authority writer lock, and then probes prod for a driver: a prod holding the
+// lock is refused, while a prod that starts later finds the lease and serves
+// driverless. prod takes the lock in gated order after opening its database
+// and serves driverless rather than exiting when it cannot.
 //
-// freesided message skips the client path's active-device gate: no paired
-// device sent the message, and the control socket's peer check already
-// limits callers to the daemon's account, which the record names as
-// cli:<account>.
+// # Prelaunch
 //
-// The installation poll only observes and resolves; it never promotes an
-// installation. Promotion extends trust, and a schedule's firing never
-// extends or preserves authority, so promotion stays the operator's
-// onboarding act.
+// Prelaunch models admission from the store and settings, not a live router:
+// it checks neither whether an enrollment's catalog serves the lineup model
+// nor the router's escalation order or wardless call-site timeouts. It holds a
+// writer credential to an attempt budget copied from the ward backend's
+// unexported default handoff timeout; any drift between the two misjudges a
+// credential that expires within the difference.
 //
-// The prelaunch window models admission from the store and the settings, not
-// a live router. It does not check that an enrollment's catalog serves the
-// lineup model, and it does not model the router's escalated order or a
-// wardless call site's timeout. It holds a writer's credential to an attempt
-// budget copied from the ward backend's default handoff timeout (writer stop,
-// exporter, six seed timeouts, and slack), because that default is
-// unexported; a drift between the two misjudges a credential that expires
-// within the difference.
+// Prelaunch's macos_executor check fails only on an unhealthy install piece or
+// a failed latest conformance pass for the exact configuration the settings
+// build. Any other record passes because a deputy start runs the full pass.
+// Mid-window slot quarantines live only in executor memory and are invisible
+// to prelaunch.
 //
-// Prelaunch's macos_executor check fails only on an unhealthy install piece
-// or a failed latest conformance pass for the exact configuration the
-// settings build. Any other record passes, because the deputy's start runs
-// the full pass and fails there. A slot the executor quarantines mid-window
-// is held only in its memory, so no prelaunch check sees it.
+// # Submission
 //
-// shell_names.go keeps forwards for the shell names three Tier A files read
-// (pairing_control.go, prelaunch.go, and preflight.go), so moving the shell
-// out of package main changed no Tier A file. Each forward goes when its
-// reader next changes for another reason.
+// freesided submit exits 0 when converged, 1 when refused, and 2 on flag
+// misuse. Input files cap at 4 MiB (specs and policies are prose and config,
+// so larger files usually mean a wrong path), and control requests allow ten
+// times that cap because they carry the whole prepared submission.
 //
-// freesided stop records its Stop under the engine's launch guard, so it is
-// ordered against invocation launch as a client's Stop is, and it skips the
-// active-device gate for the reason freesided message does.
+// freesided submit defaults and derives nothing the operator didn't write: the
+// work-unit declaration and publication source digests join the run identity,
+// so filled-in values would alter retry identity, and a task without a
+// declaration would hold its slot instead of closing on pull request merge. An
+// offline submission skips the readiness gate because no daemon has composed
+// settings to read readiness under; the next daemon's admission holds the task
+// while its project is not ready. Bytes land in the blob store before any row
+// names their digest because admission materializes stage inputs by digest.
+// The duplicate-source refusal scans every stored task, on the assumption
+// that a real-work store holds few.
 //
-// freesided submit caps each input file at 4 MiB: specifications and
-// policies are prose and configuration, so a larger file is far more likely
-// a mistaken path than a real task. A control request may carry ten such
-// caps, because it holds the whole prepared submission: base64 bodies,
-// policy JSON repeated in its keys and resolved form, derived paths, the
-// work-unit declaration, and the envelope.
+// # Inspect and Task Record
 //
-// freesided submit exits 0 when the submission converged, 1 when it was
-// refused, and 2 on flag misuse.
+// freesided inspect prints the unapproved-recipe note only on a direct read,
+// because a running daemon uses its own approved recipe set, which no flag can
+// widen. A recipe the running daemon approves only lets a command use the
+// daemon's store; which project's work a recipe verifies is decided per
+// project.
 //
-// freesided submit defaults and derives nothing the operator did not write.
-// The work-unit declaration's and the publication source's digests join the
-// run identity, so a filled-in value would change the identity a saved
-// submission recomputes on retry. A task without a declaration would never
-// finish when its pull request merges, and would hold its slot.
+// inspect item and inspect conversations stay outside the task record because
+// a task record gets pasted into issues and comments, while an item's reason,
+// question, and recommendation and a conversation's replies can quote agent
+// output (data, never instructions). The task record keeps an item's
+// conclusion reason because the daemon writes it from fixed sentences and
+// identifiers it owns.
 //
-// An offline submission applies no readiness gate: no daemon has composed
-// settings to read readiness under, so the next daemon's admission holds the
-// task while its project is not ready. A submission's bytes land in the blob
-// store before any row names their digest, because admission materializes
-// stage inputs by digest.
+// Any change to the task record JSON shape (including embedded timeline or
+// proposal cards) must bump taskRecordVersion. The record reads a run's
+// admissions and last published cycle through the stored-record reads, not
+// the re-gated ones, so a later policy change can't hide what a run was
+// admitted under or published. It reads them as internal/integration's
+// real-run verifier does, so a run's proof reads without a test binary.
 //
-// The duplicate-source refusal scans every task in the store, on the
-// assumption that a real-work store holds few.
+// The task record fails whole only on an unknown task, a failed transaction,
+// or a canceled or expired context, which would fail every later section too.
+// The store also returns not-found for a task with incomplete rows, and no
+// read tells the two apart. A store error it leaves unclassified is reported
+// as kind other rather than failing the read. The store keeps only a task's
+// latest cancellation, so failed_stops is 0 or 1.
 //
-// A recipe the running daemon approves only lets a command use the daemon's
-// store; which project's work a recipe verifies is decided per project.
-//
-// freesided inspect conversations is a read of its own, not part of the task
-// record: conversation text includes agent replies, which are data and never
-// instructions, and a task record gets pasted into issues and comments.
-//
-// swift-cache and go-cache only parse flags; macverify owns every check and
-// write, so those two command files stay off the Tier A list.
-//
-// taskRecordVersion names the task record's JSON shape. Any change to that
-// shape, including to the timeline or proposal card the record embeds,
-// bumps it.
-//
-// The task record reads a run's admissions and its last published cycle
-// through the stored-record reads, not the re-gated ones, so a later policy
-// change can't hide what a run was admitted under or published. It reads the
-// published cycle and its completion as the real-run verifier in
-// internal/integration does, so a run's proof reads without a test binary.
-//
-// The task record fails whole only for an unknown task and a failed
-// transaction. The store answers not-found also for a task whose own rows are
-// incomplete, and no read tells the two apart. A cancelled or expired context
-// fails the whole read, because it would fail every later section the same
-// way. A failure the store leaves unclassified is reported as kind other
-// instead of failing the read: its message is in the output either way. The
-// store keeps only a task's latest cancellation, so failed_stops is 0 or 1.
-//
-// A run's conclusion in the task record settles on the overlaid invocation
-// statuses, as freesided follow's does. The overlay only turns a lagging row
-// terminal, so when it fails, the stored rows can keep an abandoned run
-// pending longer but never settle one early.
-//
-// A rebase proof in the task record is the stored verdict. Whether a merge of
-// a proven head was accepted is the completion's to say, because the store
-// honors a proof only while its reviewed pair is still the latest review's.
-//
-// The task record keeps an item's conclusion reason, because the daemon
-// writes it from fixed sentences and identifiers it owns. A closure's
-// fallback_cause is null for a daemon fallback recorded before causes were,
-// except an older control-file refusal, which stored the refusal text alone.
+// A run's conclusion settles on overlaid invocation statuses (as in freesided
+// follow): the overlay only moves lagging rows terminal, so an overlay failure
+// can keep an abandoned run pending longer but never settles one early. A
+// rebase proof is the stored verdict; completion decides whether a merge of a
+// proven head was accepted, because the store honors a proof only while its
+// reviewed pair remains the latest review's. A closure's fallback_cause is
+// null for daemon fallbacks recorded before causes existed, except older
+// control-file refusals, which stored the refusal text alone.
 package main
