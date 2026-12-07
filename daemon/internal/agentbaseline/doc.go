@@ -6,9 +6,12 @@
 //
 // The adapters' capability sets are declarations. The Claude stage contract
 // suite in exec/claude observes the real harness before the daemon records
-// its proved set. Codex review proof belongs to its admission cutover (#1980).
-// Capabilities no launch control backs (auxiliary-inference control, exact
-// resume) remain absent, so a launch needing one fails admission closed.
+// its proved set. Codex review proof belongs to its admission cutover
+// (#1980). Capabilities no launch control backs (auxiliary-inference control,
+// exact resume) remain absent, so a launch needing one fails admission
+// closed. Neither the Claude ward adapter nor the Codex review adapter
+// declares auxiliary-inference control, so the review launch's forbidden
+// policy stays uncovered until an adapter proves that control.
 //
 // ClaudeCallHarnessBuild is the Claude CLI build the judgment call launch was
 // hand-audited on (devlog/2026-09-09-2145-subscription-judgments.md), not an
@@ -26,19 +29,19 @@
 // (ClaudeCallAdapterV1, CodexReviewAdapterV1) stays defined after the
 // baseline tree stops naming it, because a deployment that adopted it holds
 // its digest in a committed tree, and the audit or conformance record for
-// that digest is held to the definition. Neither the Claude ward adapter nor
-// the Codex review adapter declares auxiliary-inference control, so the
-// review launch's forbidden policy is not covered until an adapter proves
-// that control (#1980).
+// that digest is held to the definition.
 //
-// Every baseline launch passes an explicit model and effort, so a selection
-// naming the native-default model or harness_default is refused rather than
-// written as a line that runs on the pinned CLI's default, which the operator
-// can neither see in the tree nor pin. An escalated specifier shares the
-// specifier's enrollment: escalation changes the model and effort, never the
-// credential. A second writer enrollment must be another identity's
-// claude_code enrollment on the first one's route, since one identity under
-// both would be one usage pool under two names. A judgment call shares the
-// writer's enrollment, and its model is taken as exact; the driver refuses an
-// answer that reports another model.
+// # Selection and Enrollment
+//
+//   - Every baseline launch passes an explicit model and effort, so a
+//     selection naming the native-default model or harness_default is refused
+//     rather than written as a line that runs on the pinned CLI's default,
+//     which the operator can neither see in the tree nor pin.
+//   - An escalated specifier shares the specifier's enrollment: escalation
+//     changes the model and effort, never the credential.
+//   - A second writer enrollment must be another identity's claude_code
+//     enrollment on the first one's route, since one identity under both
+//     would be one usage pool under two names.
+//   - A judgment call shares the writer's enrollment, and its model is taken
+//     as exact; the driver refuses an answer that reports another model.
 package agentbaseline
