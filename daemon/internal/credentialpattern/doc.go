@@ -2,9 +2,8 @@
 // screens text with. The export scan (internal/exportscan), which refuses a
 // handoff, and the importer (internal/importer), which raises import findings
 // and backs ContainsSecret for agent replies, specifications, and publication
-// prose, both read this list, so a rule changes here and nowhere else. Two
-// hand-kept copies drifted once: the importer's GitHub token rule was
-// narrower than the export scan's, and nothing tied them together.
+// prose, both read this list so both gates stay in sync and a rule changes
+// here and nowhere else.
 //
 // Each rule is high-signal and low false-positive: it anchors on a vendor's
 // own token structure or an armored header rather than a generic word, so a
