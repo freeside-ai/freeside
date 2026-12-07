@@ -4,26 +4,24 @@
 // changes land only through kind:contract work units.
 //
 // Files are named NNNN_description.sql with NNNN contiguous from the first
-// file's version; the store applies pending files in order, one transaction
+// file's version. The store applies pending files in order, one transaction
 // per file, recording each version in schema_migrations (see
 // daemon/internal/store). Migration files must not contain BEGIN/COMMIT (the
-// store owns the transaction) and, once merged, are immutable: fixing a
+// store owns the transaction) and are immutable once merged: fixing a
 // migration means adding a new one.
 //
-// The first file is a baseline: 0120_baseline.sql is migrations 0001 through
-// 0120 squashed into one generated file (#3252). A new database applies it as
-// version 120. squashed_history.txt lists the rows, one "version name digest"
-// line each, that a database recorded for the files it replaced, so a
-// database that applied them still opens; the store refuses one whose history
-// stops below the baseline. daemon/README.md (Squashing Migrations) has the
-// squash rule.
+// The first file is a baseline: 0120_baseline.sql squashes migrations 0001
+// through 0120 into one generated file, which a new database applies as
+// version 120. squashed_history.txt lists one "version name digest" line for
+// each replaced migration so existing databases still open; the store refuses
+// any database whose history stops below the baseline. See daemon/README.md
+// (Squashing Migrations) for the squash rule.
 //
-// Contiguous numbering is deliberately hostile to silent parallel
-// authorship. Two branches may both take the next number; the contiguity and
-// digest checks turn the collision into a hard error once one has landed,
-// instead of a silent ordering ambiguity. The branch that lands second renames
-// its file behind the other at rebase, and every migration declares each
+// Contiguous numbering prevents silent parallel authorship. If two branches
+// claim the same next number, contiguity and digest checks fail once one
+// lands instead of leaving an ambiguous order; the second branch renames its
+// file behind the first at rebase. Every migration must also declare each
 // schema name it removes on a "-- drop: <kind> <name>" line, which the store's
-// declared-drop test checks. daemon/README.md (Adding a Migration) has the
-// steps.
+// declared-drop test checks. See daemon/README.md (Adding a Migration) for
+// the steps.
 package migrations

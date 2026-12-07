@@ -39,29 +39,30 @@
 // bundles (go version -m on that binary shows it); bump the two together.
 //
 // Compare accepts a change when both versions parse, their token streams
-// with comments skipped are equal (automatic and explicit semicolons alike),
-// and their survivors are equal: the same raw bytes, before the same token,
-// in the same place on their line (after code, first on the line with the
-// same indentation, or after another comment), with a blank line on the same
-// sides. Tools decide what a directive applies to from that place: gosec
-// finds a #nosec through ast.CommentMap, which attaches a comment by blank
-// lines, and a //line directive works only in column 1. Lines are counted
-// in the raw file, never as a //line directive remaps them. Equal token
-// streams parse to identical syntax trees, so this is at least as strict as
-// comparing the trees with comments removed. A file that is generated in
-// either version must be byte-identical. A file with a carriage return is
-// refused, because the scanner drops it from comment text and would hide
-// the bytes after it from the compare. Because compare uses the same survivor rule as
-// strip, a directive form the rule misses would be stripped, or added, and
-// still pass. Lint and the build catch a lost //nolint, #nosec, //go:build,
-// or //go:embed, but nothing catches an added one in a form the rule
-// misses, so a new form a tool reads joins the rule.
+// (skipping comments) match including automatic and explicit semicolons, and
+// their survivors match: identical raw bytes, before the same token, in the
+// same line position (after code, first on the line with the same indentation,
+// or after another comment), with blank lines on the same sides. Position
+// matters because tools infer directive scope from it: gosec finds #nosec
+// through ast.CommentMap (which groups by blank lines), and //line works only
+// in column 1. Lines are counted in the raw file, never as //line remaps them.
+// Equal token streams parse to identical syntax trees, so this is at least as
+// strict as comparing comment-free trees.
 //
-// CompareWithOptions accepts a CompareOptions struct. Setting AllowPackageDoc
-// permits prose edits in a doc.go file's package doc by omitting that comment
-// group from whole-group survivors, while keeping token, tool-directive
-// (including directives and #nosec groups inside doc.go's package doc), cgo
-// preamble, generated-file, and carriage-return checks intact. Default Compare
-// passes CompareOptions{}, keeping a doc.go file's package doc as a survivor
-// so comment-strip runs cannot drop package docs.
+// Files generated in either version must be byte-identical. Any file
+// containing a carriage return is refused because the scanner strips it from
+// comment text and would hide trailing bytes from Compare. Because Compare and
+// Strip share one survivor rule, a directive form the rule misses could be
+// stripped or added and still pass. Lint and the build catch a missing
+// directive (//nolint, #nosec, //go:build, or //go:embed), but nothing catches
+// an added one in a form the rule misses, so any new tool-read form must join
+// the rule.
+//
+// CompareWithOptions takes a CompareOptions struct. Setting AllowPackageDoc
+// permits prose edits in a doc.go package doc by omitting that comment group
+// from whole-group survivors while keeping token, tool-directive (including
+// directives and #nosec groups inside doc.go's package doc), cgo preamble,
+// generated-file, and carriage-return checks intact. Compare keeps doc.go's
+// package doc as a survivor by default so comment-strip runs cannot drop
+// package docs.
 package gocomment
