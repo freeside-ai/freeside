@@ -19,13 +19,17 @@
 // link the link patterns miss stays inert: its URL is code-wrapped and its
 // brackets escaped.
 //
-// SourceReferenceHeading is reserved but no longer rendered (#1553): an
-// author section with that heading would sit directly under the unheaded
-// publisher lead and read as the publisher's close reference. github-issue/1
-// adds rules for a webhook bot that reads the raw issue body, where inert
-// rendering protects nothing: it refuses every @name token and every line
-// that opens with a / command, over-approximating (an email address or an
-// absolute path at a line start is refused too), and refuses U+2028 and
-// U+2029, which some raw readers treat as line terminators and this screen's
-// line splitting does not.
+// SourceReferenceHeading is reserved and never rendered: an author section
+// with that heading would sit directly under the unheaded publisher lead and
+// read as the publisher's close reference.
+//
+// Ruleset github-issue/1 protects webhook bots that read the raw issue body,
+// where inert rendering protects nothing. On top of the shared screens, it
+// also refuses:
+//
+//   - every @name token (over-approximating email addresses as well),
+//   - every line opening with a / command (over-approximating absolute paths
+//     at a line start), and
+//   - U+2028 and U+2029, which some raw readers treat as line terminators
+//     while this screen's line splitting does not.
 package publicationtext
