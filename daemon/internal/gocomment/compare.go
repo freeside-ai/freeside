@@ -10,7 +10,15 @@ import (
 	"strings"
 )
 
+type CompareOptions struct {
+	AllowPackageDoc bool
+}
+
 func Compare(name string, base, head []byte) error {
+	return CompareWithOptions(name, base, head, CompareOptions{})
+}
+
+func CompareWithOptions(name string, base, head []byte, opts CompareOptions) error {
 	baseGenerated, err := isGenerated(name, base)
 	if err != nil {
 		return fmt.Errorf("base does not parse: %w", err)
@@ -36,11 +44,11 @@ func Compare(name string, base, head []byte) error {
 	if err := compareTokens(baseSource.tokens, headSource.tokens); err != nil {
 		return err
 	}
-	baseSurvivors, err := baseSource.survivors()
+	baseSurvivors, err := baseSource.survivors(opts)
 	if err != nil {
 		return err
 	}
-	headSurvivors, err := headSource.survivors()
+	headSurvivors, err := headSource.survivors(opts)
 	if err != nil {
 		return err
 	}

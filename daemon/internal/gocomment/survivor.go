@@ -189,12 +189,12 @@ func (s *source) groupSpan(group *ast.CommentGroup) span {
 	return span{start: s.offset(group.Pos()), end: s.offset(group.End())}
 }
 
-func (s *source) keptSpans() []span {
+func (s *source) keptSpans(allowPackageDoc bool) []span {
 	whole := map[*ast.CommentGroup]bool{}
 	for _, group := range cgoPreambles(s.file) {
 		whole[group] = true
 	}
-	if filepath.Base(s.name) == "doc.go" && s.file.Doc != nil {
+	if !allowPackageDoc && filepath.Base(s.name) == "doc.go" && s.file.Doc != nil {
 		whole[s.file.Doc] = true
 	}
 	var kept []span
@@ -214,8 +214,8 @@ func (s *source) keptSpans() []span {
 	return kept
 }
 
-func (s *source) survivors() ([]survivor, error) {
-	spans := s.keptSpans()
+func (s *source) survivors(opts CompareOptions) ([]survivor, error) {
+	spans := s.keptSpans(opts.AllowPackageDoc)
 	survivors := make([]survivor, 0, len(spans))
 	for _, kept := range spans {
 		place, ok := s.comments[kept.start]

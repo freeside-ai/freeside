@@ -56,4 +56,12 @@
 // still pass. Lint and the build catch a lost //nolint, #nosec, //go:build,
 // or //go:embed, but nothing catches an added one in a form the rule
 // misses, so a new form a tool reads joins the rule.
+//
+// CompareWithOptions accepts a CompareOptions struct. Setting AllowPackageDoc
+// permits prose edits in a doc.go file's package doc by omitting that comment
+// group from whole-group survivors, while keeping token, tool-directive
+// (including directives and #nosec groups inside doc.go's package doc), cgo
+// preamble, generated-file, and carriage-return checks intact. Default Compare
+// passes CompareOptions{}, keeping a doc.go file's package doc as a survivor
+// so comment-strip runs cannot drop package docs.
 package gocomment

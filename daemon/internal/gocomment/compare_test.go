@@ -90,6 +90,7 @@ func TestCompare(t *testing.T) {
 		file    string
 		base    string
 		head    string
+		opts    CompareOptions
 		wantErr string
 	}{
 		{
@@ -238,11 +239,54 @@ func TestCompare(t *testing.T) {
 			head:    strings.Replace(compareGenerated, "// F is generated.\n", "", 1),
 			wantErr: "generated file changed",
 		},
+		{
+			name: "passes a changed doc.go package doc when allowed",
+			file: "doc.go",
+			base: compareDoc,
+			head: strings.Replace(compareDoc, "does things", "does other things.\n// More prose", 1),
+			opts: CompareOptions{AllowPackageDoc: true},
+		},
+		{
+			name: "passes a changed doc.go package doc below an unchanged build constraint when allowed",
+			file: "doc.go",
+			base: "//go:build linux\n\n" + compareDoc,
+			head: "//go:build linux\n\n" + strings.Replace(compareDoc, "does things", "does other things", 1),
+			opts: CompareOptions{AllowPackageDoc: true},
+		},
+		{
+			name:    "fails on a tool directive added inside a doc.go package doc when allowed",
+			file:    "doc.go",
+			base:    compareDoc,
+			head:    "// Package p does things.\n//go:generate echo hi\npackage p\n",
+			opts:    CompareOptions{AllowPackageDoc: true},
+			wantErr: `kept comment differs: base has none, head has "//go:generate echo hi"`,
+		},
+		{
+			name:    "fails on a nosec line added inside a doc.go package doc when allowed",
+			file:    "doc.go",
+			base:    compareDoc,
+			head:    "// Package p does things.\n// #nosec G104\n// G204\npackage p\n",
+			opts:    CompareOptions{AllowPackageDoc: true},
+			wantErr: `kept comment differs: base has none, head has "// #nosec G104"`,
+		},
+		{
+			name:    "fails on a code-token change in doc.go when allowed",
+			file:    "doc.go",
+			base:    compareDoc,
+			head:    strings.Replace(compareDoc, "package p", "package q", 1),
+			opts:    CompareOptions{AllowPackageDoc: true},
+			wantErr: `code differs: base has "p" at line 2, head has "q" at line 2`,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			err := Compare(tc.file, []byte(tc.base), []byte(tc.head))
+			var err error
+			if tc.opts == (CompareOptions{}) {
+				err = Compare(tc.file, []byte(tc.base), []byte(tc.head))
+			} else {
+				err = CompareWithOptions(tc.file, []byte(tc.base), []byte(tc.head), tc.opts)
+			}
 			if tc.wantErr == "" {
 				if err != nil {
 					t.Fatalf("Compare: %v", err)
