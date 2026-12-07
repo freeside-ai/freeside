@@ -411,7 +411,7 @@ import Testing
                 let scroll = try scrollView
                 scroll.contentView.scroll(to: NSPoint(x: 0, y: scroll.contentView.bounds.minY + distance))
                 scroll.reflectScrolledClipView(scroll.contentView)
-                try await settle(0.05)
+                try await settle(0.01)
             }
 
             func scrollIntoTheRail(further: CGFloat = 40) async throws {
