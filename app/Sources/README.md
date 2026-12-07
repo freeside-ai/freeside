@@ -1,489 +1,131 @@
 # Sources
 
-Facts about the app's Swift modules that no name or test carries: why code is shaped as it is, rules its callers follow, and facts about the daemon, its API, and Apple's frameworks. The app writes no code comments (AGENTS.md, Code Comments), so these live here, grouped by module and source file. The layout of the modules is in `app/README.md` (Structure).
+Facts about the app's Swift modules that no name or test carries: why code is shaped as it is, rules its callers follow, and facts about the daemon, its API, and Apple's frameworks. The app writes no code comments (AGENTS.md, Code Comments), so these live here, grouped by module. The layout of the modules is in `app/README.md` (Structure).
 
 ## FreesideModel
 
-### `FreesideModel/AccountUsageModel.swift`
-
-- UsageDisplay computes no value the daemon didn't record: a share is the reading's own number, staleness and exhaustion compare the record's own instants with `now`, and nothing adds across pools.
-- `seven_day_overage_included` is the Claude CLI's name for the Fable weekly bucket.
-- The daemon sets `hold_usage_pool` only beside `usage_pool_exhausted`, which says the pool is at its limit of parallel runs, and only while the hold is live, so the field alone says a run waits for a slot now. A run waiting for a window to reset holds `quota_window_exhausted`, whose pool sync doesn't carry, so the count says nothing about the pool's windows.
-- The daemon records nothing when a pool is reassigned to the collector it already has, so the snapshot's revision, not a command record's, settles that reassignment.
-
-### `FreesideModel/AgentChoiceDisplay.swift`
-
-- A role the operator leaves unchosen gets no task line, so the daemon picks its agent at first admission; an enrollment the daemon has not discovered offers only the selections the lineup runs on it.
-- harnessDefault is the effort that sends no effort option so the harness uses its own default; every discovered model accepts it.
-- A newer catalog can drop a chosen selection's enrollment, model, or effort; the form keeps the choice and blocks Submit instead of swapping it silently.
-- Picking an enrollment selects the role's lineup model when offered, otherwise the enrollment's first model (discovery names no default), at harnessDefault or the model's first effort; it records the catalog entry's id even when the lineup names an alias, so one model never reaches a line under two spellings.
-
-### `FreesideModel/AgentClaimLabels.swift`
-
-- AgentClaimLabels mirrors export.SummaryEvidenceLabel and export.ReviewGuideEvidenceLabel in daemon/internal/export/evidence_source.go, and agentTranscript mirrors the transcript label in daemon/internal/exec/claude/spec.go, daemon/internal/exec/stage/failure_evidence.go, and daemon/internal/signet/invocation_transcript.go; change them together.
-
-### `FreesideModel/AgentQuestionPresentation.swift`
-
-- An option's recommended flag is the agent's claim, never a verified fact.
-- A choice names an option by its exact label, which is unique within its decision and kept when a re-asked question reorders its options; an answer written in the note is the other choice.
-- The answer sheet's note starts with the earlier typed text of each decision still answered as the other choice, once each, in decision order, or nil when there is none.
-
-### `FreesideModel/AgentTranscriptFoldPreferences.swift`
-
-- Open folds are kept per transcript digest on this device, in the same UserDefaults shape as FindingReasonPreferences; a fold you opened is open when you come back, every fold starts closed, so only a transcript with something open keeps an entry.
-- Passing nil defaults keeps fold state in memory, starting from the given open folds, so a screenshot neither reads this device's folds nor leaves any behind.
-
-### `FreesideModel/AgentTranscriptPresentation.swift`
-
-- The presentation is a reading aid for a writer's retained transcript (the Claude CLI's stream JSON); it grants nothing, the contents are the agent's own account, and the raw bytes stay the evidence of record, one link from the sheet. A run launched with a JSON Schema answers through the CLI's StructuredOutput tool, and the result record carries the answer in structured_output.
-- The writer's workspace is mounted at workspaceDir in daemon/internal/exec/claude/spec.go; the presentation strips that prefix so paths read relative to the repository.
-- The stream carries records for the CLI's own bookkeeping (system, rate_limit_event) and control lines that usage_driver.cjs adds; none are conversation, so none count as unreadable.
-
-### `FreesideModel/AppSession.swift`
-
-- AppSession is the app's composition root: which stores back this launch, and whether the device still needs pairing. A session is ready exactly when a device credential exists; everything downstream (the sync coordinator, the command device identity, the bearer middleware's provider) derives from that credential.
-- cacheRoot is where a live connection keeps its disk cache: the tier's state root, so a non-prod app never writes under the prod root, or nil for an in-memory cache (ephemeral derives no path). connect(serverURL:) reuses it with persistServerURL, so a typed server follows the same rules as the launch.
-- An unreadable device credential is treated the same as an absent one: pairing mints a new device, and a lost token is recovered by revoke-and-repair.
-- localCodeSource returns the pairing code source only when the deployment is this tier's own supervised daemon, the one daemon the source mints for.
-- rePair deletes this deployment's stored credential and returns to pairing for the same daemon, only while ready; delete() can throw after removing the authoritative credential (the macOS store deletes the Data Protection item before the legacy one), so a thrown error returns to pairing only on a confirmed absence, and a credential that still loads, or a reload that throws, keeps the phase unchanged. The cache, saved deployment URL, and changeServer() are left untouched: the next sync discards a stale cache when the daemon's epoch changed.
-- open(link) treats a notification link as untrusted input: it only navigates and marks this device's own delivery opened, and an unpaired session ignores it. An item link opens a system_health finding's card over the System Health pane and any other item's card in the inbox, by the type in the synced store, never the link (an item not yet held opens as an inbox card). The receipt goes first and navigation waits for it up to receiptBound, because the receipt raises the item's version and a card loaded before it would have its first decision refused as stale; a failed or late receipt is dropped. Links are ordered by arrival: one overtaken by a newer link or the operator's navigation is dropped.
-- A supervised tier reads its own derived readiness file and falls back to its own fixed port. ephemeral has no local daemon: it follows the run named by -FreesideReadinessDir or asks for a connection, never takes the persisted URL, and never probes the Keychain (a Debug build shares prod's Keychain identity, so a probe could prompt or migrate a prod item). Once the file's one-time code expires the run's URL is still followed with no code to prefill. The readiness directory is refused in a supervised tier and under any supervised state root so an ephemeral run never consumes a supervised daemon's one-time pairing code.
-- Explicit launch inputs stay the development override. Otherwise a daemon-host readiness file selects and prefills the local deployment, unless only the persisted deployment holds a device credential. Sample data requires an explicit mock or pairing-demo launch argument.
-- An ephemeral app shares the production bundle ID, and so its preferences domain, so it records no server URL: recording a throwaway run there would send the installed app to a dead daemon on its next launch.
-- persistServerURLToDefaults writes the live deployment URL into the app's persistent domain under the same FreesideServerURL key that the Mac installer seeds externally (install-mac-app.sh) and fromEnvironment() reads, keyed on Bundle.main.bundleIdentifier and storing url.absoluteString, so an unadorned relaunch resolves back to this deployment. It is nonisolated so it satisfies the plain closure default without a main-actor hop.
-- deploymentKey is one stable key per daemon deployment: scheme and host are case-insensitive and normalize, an explicit port and a non-root path distinguish deployments, and a bare trailing slash does not. It does not fall back to the former decoded-path key for encoded paths, which cannot prove which of two colliding deployments owns a credential.
-- defaultCacheRoot is the cache root from before tiers existed: the prod state root on the Mac (so existing prod caches stay put) and the iOS container's.
-
-### `FreesideModel/AttentionDisplay.swift`
-
-- A disputed finding's route the model favored is marked Favored, not recommended: a recommendation is what accept-all applies, and a favored route fell below the dispatch threshold, so nothing preselects it; adjudication.lean keeps its schema name.
-- The adjudicator's lean is a model proposal and may name a route the dispute cannot send, so an unoffered favorite is shown apart from the route options.
-- Only a retry outlook that withholds Retry gets a row, so the card says why the action is missing; a retry that may succeed shows as the action itself.
-- The daemon screens each rejected-export path and sends at most five findings; the card prints them and counts the rest.
-- cardFacts draws only daemon-produced typed fact fields, never prose, logs, or event names; the Other Agents row is the one exception, printing each offer's usage reading from the usage pools.
-- The Task row falls back to the task's id, never a run's, because the row is labeled Task.
-- Effect proposal rows hold only daemon facts from the snapshot and follow effect_kind, never which arm is present; agent-written text draws in its own unverified sections (proposedIssueText), and a kind with no effect card or a missing arm yields no rows.
-- The superseded proposal's digest prints in full, as the Prior proposal binding row does: shortRevision abbreviates only a bare hex object name, so it would be a no-op on an algorithm-prefixed digest.
-- The ruleset label is the daemon's own versioned name and is not reworded, because the operator compares it with the daemon's records.
-- Agent-written text stays out of effectProposalRows so it never shares a row or section with a daemon fact; proposedIssueText follows effect_kind and is nil for any other kind, even one carrying a stray filing or comment arm.
-- The effect kind label is named neutrally and never asserts closing the issue: the On merge row carries whether approving closes it, and a resolve-false proposal (every daemon_fallback, and any resolve-false inference-site one) would contradict a closing label.
-- The daemon's review guide trim notice indexes stops and excerpts from 0; the card numbers them from 1.
-- Diagnostic codes are free-form and some are built at runtime, so the label is derived by rule from the code's _, ., and - parts rather than from a table of names.
-- The daemon records the checks deadline only while the required check is still pending and reads no review state, so the elapsed-deadline row says the wait ran out; only the two publication deadline kinds reach an item.
-- These route labels must match the daemon's AdjudicationRouteLabel in daemon/internal/domain/finding_adjudication.go, which writes the same labels into the card's reason; change both together.
-- findingLocation renders a location as the daemon's canonical location string does: path for a whole file, path:line for one line, path:start-end for a range.
-- A producer this build does not know is never presented as the daemon or a human; it reads as an unverified claim.
-- The host-loss rows cover the host, every attempt that ends with the sign-in it runs under, and each sign-in to rotate once; the card and confirmation sheet draw the same rows, a concluded card keeps them, and a notice that closed another way ended no attempt so its sign-ins are named without asking to rotate them.
-
-### `FreesideModel/CacheStore.swift`
-
-- Only a bootstrap moves lastFullSnapshotRevision; a partial fetch never advances the whole cache, while any observed server revision may move highestObservedServerRevision. A gap between the two means the cache is not current, and a different epoch means it is dead (plan §5.14, sync tests 11 and 8).
-- The pending-command ledger persists alongside the rows but outlives them: cursors are absent after an epoch discard while an unsettled command still needs its verbatim resend. Attachment bytes are never cached, so nothing high-sensitivity reaches disk through it; when attachment rendering lands, bytes whose sensitivity_class is high_sensitivity stay memory-only by default (plan §5.14). The device credential lives in the Keychain alone, and a ClientCommand carries no token.
-- Fields added later are additive: a cache without one loads it as nil.
-- The daemon is the sole authority; client databases are caches a client can always rebuild by bootstrapping (plan §5.14). A failed save of the read cache or cursors costs one bootstrap, never correctness; registering a pending command treats a failed save as a hard precondition, because an unpersisted command_id cannot be replayed after a relaunch.
-- The cache is one atomic JSON file in the app's protected container. SwiftData and SQLite were rejected: the whole cache is a small Codable payload rebuilt wholesale on every bootstrap, and epoch discard is a file removal.
-- Bump the format when persisted snapshots change incompatibly: a bump forces a bootstrap, because an unchanged-revision cursor would otherwise skip the bootstrap that supplies the new data. The file also records the contract digest it was written under, so a contract change needs no bump of its own: a file from another contract keeps only its epoch-independent state.
-- An alternate_agents offer list sits on attention items and on quota-window holds, which runs, timelines, and task positions carry at different depths.
-- createDirectory(withIntermediateDirectories:) is a no-op when the directory already exists, so the steady state never throws.
-- Cached metadata is part of the threat model (plan §5.14): the file is encrypted at rest and readable after first unlock, so a background refresh can still persist.
-
-### `FreesideModel/ClientCapability.swift`
-
-- The capability contract is the set of actions this app build can present and submit; the daemon intersects it with each item's requested decisions to derive the action surface (plan §8).
-- The fingerprint is a stable local stand-in for the daemon's content-address digest, so session start can skip re-registering an unchanged contract; the build's set is static, so it changes only when a release adds or removes an action.
-
-### `FreesideModel/CommandRefusal.swift`
-
-- A 400 on POST /commands means the daemon applied and recorded nothing and a retry meets the same refusal, so every caller drops the command instead of keeping it for retry.
-
-### `FreesideModel/ConclusionDisplay.swift`
-
-- ConclusionDisplay reads a closed item's daemon-stamped conclusion; an item closed before the field existed carries none, keeps its status sentence, and draws no outcome facts.
-- A decision routes the findings it names and applies the proposed route to the rest; accepting the recommendation applies it to all, adjudicating keeps a dispute row's settled route, and a daemon close or a stop or discuss decision applies none.
-
-### `FreesideModel/DaemonIncompatibility.swift`
-
-- The daemon never refuses a client on version; the app refuses itself, deciding from the compatibility level and floor the daemon reports on /health against its compiled-in APIContract.compatibilityLevel. A different contract digest alone is never a reason (api/README.md, Compatibility Level).
-
-### `FreesideModel/DaemonReadiness.swift`
-
-- DaemonReadiness is the daemon's same-user startup handoff (plan 5.2). Parsing is strict so a malformed or stale file never redirects credentials to an unintended endpoint, and the reader turns every file-system or parse failure into absence because a daemon that hasn't started yet is ordinary. The one exception is the environment stamp (#1504): a file stamped for another tier, or with no stamp, is a refusal reported apart from absence, so an app never silently follows another tier's daemon.
-- DaemonReadiness.runID names one daemon process start, not a workflow run. The app requires it but compares nothing against it; pairing with this start's one-time code already ties the app to the run that wrote the file.
-- The daemon's Go encoder writes the fractional seconds of an RFC 3339 time only when they are non-zero, so the readiness file's expires_at is parsed with or without a fraction.
-- An expired readiness file for this environment still names the daemon, which an ephemeral app that already holds a credential for it follows (AppSession.launchMode); every other reader treats it as absent.
-- pairingCodeLifetime must stay aligned with daemon/internal/signet/pairing.go. It dates a file with no expires_at: the daemon mints immediately before atomic publication, so the file timestamp is the app-visible start of the one-shot code's lifetime.
-- The daemon publishes the readiness file in its -state-dir: the supervised tier's derived directory, or an ephemeral run's -FreesideReadinessDir.
-
-### `FreesideModel/DaemonStartFailure.swift`
-
-- Launchd captures freesided's stderr to `<state root>/daemon/freesided.log`, and a later successful start writes structured log lines after a fatal error, so only a file whose last non-empty line carries the `freesided: ` prefix reports a failure.
-
-### `FreesideModel/DecisionFeedbackModel.swift`
-
-- A conclusion's resultingStatus is the canonical lifecycle status when the item remains queryable; snoozing a proposal proves queue exit through an authoritative 404, so it has no visible status until it wakes again.
-
-### `FreesideModel/DecisionModel.swift`
-
-- DecisionModel revalidates an item's current state on open, exposes exactly the actions the item requests, and submits a ClientCommand bound to the rendered snapshot's versions and digests. Consequential actions stay disabled until the current state validates, and "applied" renders only from a received CommandResult. A submission whose outcome is unknown lives in the store's per-item pending-command ledger: it survives this model's recreation, blocks every new command for the item, and resolves only through a verbatim resend (plan §5.14 sync test 4). A spec approval's Discuss may carry attachments: their bytes are saved with the pending command, then uploaded by digest before the command is sent, on the first send and on Retry alike, since the command names only digests.
-- submissionClaimGeneration advances only after the model durably claims the item's pending-command slot, so message composers can tell a submission that started from one rejected locally before any command could leave the device.
-- validatedCacheGeneration is the store's cache generation when this card last certified current state. An epoch eviction bumps that generation (InboxStore.discardSnapshots), so a validation that predates the eviction cannot certify the rows a later bootstrap repopulates, and actionsEnabled fails closed until a fresh validation.
-- actionSurface is the daemon-derived action surface for this device and item (plan §8), fetched when the card opens. It drives the action ranking's available set and is referenced by the submitted command and the action-bearing telemetry events. It is nil until fetched, or when the fetch failed (an older build, or a device with no registered contract); the local filter and a digest-free command then stand.
-- pullRequestFilesURL builds the pull request's files view at one line of one file on the head side. GitHub anchors a file's diff at diff- plus the SHA-256 hex of its path, and a head-side line at R<line> after it. The anchor is GitHub's page convention, not an API: if it changes, the link still opens the files view, just not at the file.
-- isSubmittable is false for blocked and unknown item types and for pending actions whose accepted effects belong to later units (signet policy pins blocked read-only, so the blocked guard is a backstop for a stray offered action); the boundary rejects those, so the card offers them disabled instead of as buttons that can only fail. An item type this build does not know is read-only too, since the app cannot show what deciding it means.
-- DecisionModel.validate() refetches the item's canonical state and swaps it into the store, so the card never exposes an action against a state it has not seen (plan §5.14 sync test 9: no stale action on a resolved item). The comment sat above itemDecisionSurfaceDigest by mistake; it describes validate().
-- validate() certifies only a snapshot that is actually current, using a bounded re-fetch. A snapshot outranked by a cached higher entity_version is an out-of-order read within the epoch, which the daemon's next response supersedes; a restore's reset stays below the dead pre-restore row and never certifies. A response that straddles an epoch eviction (the fetch awaits on the main actor while heartbeat() runs) is dropped and re-fetched against the current epoch rather than applied or certified.
-- SwiftUI cancels the view-owned validation task when a resolved item leaves the open inbox, and URLSessionTransport wraps that cancellation in ClientError, so validation recognizes the task flag as well as a bare CancellationError. Cancellation is lifecycle, not evidence the daemon failed: validation stays pending and actions disabled until a later task certifies state.
-- The revision submit methods (task proposal, effect proposal, snooze) return true when the model claimed the item's pending-command slot for the submission, and false when the guard or the pending-command ledger refused it.
-- submitAnswer requires answerRoute exactly for answer_and_retry on an implementation-stage question (AgentQuestionPresentation.answerRoute) and the daemon refuses it anywhere else; questionAnswers are the options chosen on the card, sent only to a daemon that serves question_option_answers, and with them the message is the owner's note, optional unless an answer is left to it, and held to the note's limit.
-- A decision command's authoritative bindings are the payload's item_version, pr_head_sha, and artifact_digests; the contract keeps the expected_bindings named map empty.
-- Opening a URL suspends on iOS, so every model coordinates through a shared, process-local navigation reservation, but the command is not made replayable until UIKit confirms navigation: a crash or failed open must not later record engagement that never happened.
-- If the pending-command ledger write fails, the command is not sent: sending an unpersisted command_id risks losing the lost-response retry across a relaunch, so the model fails closed and surfaces the failure instead of treating it as disposable-cache loss.
-- When an epoch eviction (daemon restore) lands while a command is in flight or its result is being confirmed, a committed result may have been rolled back, so the model keeps the pending-command ledger slot (its retry affordance is what discardSnapshots preserves) and settles the outcome as ambiguous instead of showing applied.
-- A conversation read may legitimately outlive the item version it began with, so validation bounds the returned thread by the post-object server frontier before it can reach cache; an active coordinator also rejects a response from a different sync epoch.
-- canRetryLostResponse is true when the pending ledger holds this item's command in the unresolved state (an in-flight first attempt may still succeed, so it offers no retry) and no local record settles that same command; an older record from a different decision must not hide the newer pending command's affordance. Resending the identical command is always safe: it replays, applies at most once, or is rejected authoritatively.
-- Retry uploads every saved attachment again whether or not the first send got that far, since a stored digest's upload is a no-op on the daemon; the cache generation is captured before the uploads so an eviction during them gates the replay as one during the resend would.
-- sendsAfterUploadingAttachments uploads the saved bytes of every attachment the command names, in order, and says whether the command may be sent. A 422 (bytes no longer hash to the digest) or another non-authentication 4xx is final and the command is cleared as not sent; a transport failure, a 5xx, or authentication leaves it unresolved and known unsent, for Retry. A digest with no saved bytes is skipped, because the daemon answers the command with a 400 if it does not hold the digest, which already clears it as not recorded.
-- A lost-response replay is the first confirmation of an accepted command, so it emits that command's action telemetry (idempotent by id), but only from a surface whose digest matches the command's stamped evidence; after a relaunch the surface is gone, so the surface-referenced events are an accepted best-effort loss rather than an emit the daemon rejects as unbacked.
-
-### `FreesideModel/DecisionRecommendation.swift`
-
-- On a finding_adjudication item the recommendation's reason, which lists each finding and its route by id, moves from the card's face to the first Provenance row, because the finding items and the Accepting line already say it.
-
-### `FreesideModel/DecisionStageRailPresentation.swift`
-
-- reachedNewestFirst omits stages the run never reached because above a failure they would read as the latest event; the summary still counts every stage.
-
-### `FreesideModel/DeviceCredentialStore.swift`
-
-- usesHostedServer is true for ntfy's own hosted server, which the ntfy app subscribes to unless told otherwise, so setup then needs only the topic.
-- ipv6Bytes parses an IPv6 literal with POSIX inet_pton, which keeps the parse free of the Apple-only Network framework; callers must strip any zone first because Darwin's inet_pton accepts %zone and folds it into the address bytes.
-- DeviceCredential is the paired device's private grant material, minted once by the pairing exchange. The bearer token and ntfy subscription appear only there, so custody moves into one Keychain record before the app presents as paired.
-- DeviceCredentialStore holds custody of the private pairing grant and nothing else. The bearer token and ntfy capability stay together in Keychain and never enter the disposable disk cache. Unlike that cache, credential operations fail loudly: a save that silently lost either value would strand the device.
-
-### `FreesideModel/DeviceIdentity.swift`
-
-- The permissive mock seeds a device under this id, so the mock app's device list contains the device reading it.
-
-### `FreesideModel/DevicesModel.swift`
-
-- The device list is a partial read outside bootstrap, so the model owns it and never caches it: a last-seen instant changes without moving the server revision, and a stale list would misreport who can still act.
-- A test notification's accepted outcome is ntfy's acceptance, never delivery to the phone.
-- The ntfy topic is a secret: whoever holds it reads this device's notifications. It is nil on a platform that takes no notification link (the Mac).
-- A notification change releases its changing marker early on success, after which another change may start, so the change's exit cleanup must not clear the newer change's marker.
-
-### `FreesideModel/ExecutionHostDisplay.swift`
-
-- The daemon's own host has the fixed id `daemon`, and the daemon always lists it.
-
-### `FreesideModel/ExecutionHostsModel.swift`
-
-- ExecutionHostsModel is owned once by the coordinator so Settings and every surface naming a host share one read of GET /execution-hosts. The list is a partial read outside bootstrap and is never cached; a newer observed server revision makes the rows stale.
-
-### `FreesideModel/FindingReasonPreferences.swift`
-
-- FindingReasonPreferences stores which findings' clamped reasons are expanded, per attention item id, on this device (UserDefaults-backed like TaskTimelineDisclosurePreferences), so a reason you opened is open when you come back (#2608). Finding ids such as finding-1 repeat across items, so the item id is part of the key; only an item with something open keeps an entry, so the store does not grow with the inbox.
-- FindingReasonPreferences with nil defaults keeps its state in memory only: a screenshot render must neither read this device's expanded reasons nor leave any behind.
-
-### `FreesideModel/FreesideEnvironment.swift`
-
-- FreesideEnvironment is the only Swift owner of the strings the supervised tiers derive from the tier (plan, Environments: Prod, Dev, and Ephemeral); install-mac-app.sh and the Xcode project's build configurations are the only other writers. Ephemeral has a bundle ID but derives no daemon identifiers (label, port, or state root): its daemon is whatever run the launch names explicitly. The tier drives behavior; look drives visual identity, which follows what the work affects rather than the tier.
-- FreesideEnvironment.current takes the build configuration from its caller, because DEBUG is a property of the app target, not of this package.
-- Each tier's app is built with its own bundle ID; ephemeral's is the FreesideMac scheme's Debug build, so a throwaway run shares no preferences, LaunchServices registration, or Keychain access group with an installed app.
-- Supervised daemon ports are fixed because the Keychain device credential is keyed by the daemon URL.
-
-### `FreesideModel/FreesideFormat.swift`
-
-- shortDate takes shortTime's grammar without the time: abbreviated month and day, with the year only when it differs from now's.
-- weekdayTime is for an instant within the coming week; a later instant takes shortTime, whose date can't be mistaken for this week's day.
-
-### `FreesideModel/InboxStore.swift`
-
-- InboxStore is the one client-side table of attention item snapshots: the inbox list and every decision card read it, so a replacement swap or revalidation refetch cannot leave them rendering different states. SyncCoordinator drives cache persistence and the plan section 5.14 cursor semantics over it.
-- Freshness.unvalidated means no sync round-trip has settled freshness yet (launching from cache, or no coordinator in play); per-item validation decides.
-- Freshness.syncFailing is a daemon that answered a sync read with a non-401 error status or an undecodable 200 (schema skew); it is reachable but its reads fail, kept distinct from unreachable so the operator sees a live-but-erroring daemon.
-- Freshness.incompatible means the daemon's /health says this app and it can't talk: its compatibility floor is above this app's level, or its level is below it (#3109). The round stops at the health read, with no other sync read or command until a later round's health read clears it; only that read sets or clears this state, and the app shows one refusal screen in place of the inbox.
-- InboxStore.publish refuses to overwrite an .incompatible verdict (#3109): only a refresh round's health read sets or clears it, so an answer already in flight when the verdict landed, a 401 included, can't reopen the inbox behind the refusal; every freshness write outside that health read goes through publish.
-- revisionObserver reports every canonical as_of_revision the store ingests so the coordinator can advance its observed cursor; a partial read must never advance the full-snapshot cursor (plan section 5.14 sync test 11).
-- syncCursorsProvider gives returned-object correlation the active sync epoch without decision cards owning the coordinator; a nil cursor means no bootstrap has established an epoch yet.
-- snapshotObserver reports every canonical resource mutation separately from a bare revision observation: several rows may share one transaction's revision, but each accepted row must reach the disk cache.
-- pendingCommandsObserver persists the pending-command ledger on every mutation so the retry affordance survives relaunch; its Bool result (whether the write reached disk) gates the first send on durability (#163), while post-send state moves and releases ignore it because their loss only offers a harmless idempotent verbatim resend on relaunch.
-- PendingCommandAttachments keeps the bytes of the attachments a pending discuss command names so Retry can upload them again after a failed upload, a lost response, or a relaunch; the coordinator wires it to the store that keeps a task submission's bytes.
-- comprehensionObserver fires on every comprehension-telemetry mutation so the coordinator persists the queue and the registered-capability fingerprint (plan section 8); the queue is best-effort because a lost persist only re-sends idempotent events.
-- InboxStore.narrowing holds a work status count or a pool's slot waiters in one slot so either replaces the other; nothing persists it, so a relaunch starts with the whole list.
-- PendingCommandEntry persists in the disk cache so an unresolved command's retry affordance survives relaunch (#115); a ClientCommand carries no credential (the token lives in the Keychain and is attached per request by the auth middleware), so persisting it adds nothing secret to disk.
-- pendingCommandsByItemID holds each item's single in-flight or unresolved command, store-owned so it survives card navigation and re-created models: the slot is claimed before a submission's first request leaves the model, and while an entry exists no new command may be minted for the item, since an in-flight command can still commit after any refetch. A definitive outcome (200, 409, authoritative 4xx) releases the slot; a transport loss or 5xx marks it unresolved until a verbatim resend returns the recorded result or an authoritative rejection (plan section 5.14 sync test 4).
-- QueuedComprehensionEvent persists like the pending-command ledger (plan section 8, delivery-receipt discipline) so a telemetry event survives relaunch and drains on the next round; it carries identifiers, digests, and instants, never prose.
-- The listed ids lead, but ids only this store knows stay: overlapping refreshes can return out of order, and an older list must never hide a newer snapshot from the rows.
-- discardSnapshots drops every cached row on an epoch change (plan section 5.14 sync test 8) but keeps the pending-command ledger: commitment is epoch-independent, and only a verbatim resend can settle an ambiguous command against the restored daemon.
-- registerPendingCommand claims the item's slot and durably records the command before the caller sends: an in-memory-only claim whose disk write is lost would let a committed command's reusable command_id vanish on relaunch and defeat lost-response replay (plan section 5.14 sync test 4, #163). A failed write rolls the claim back and returns notPersisted; with no observer wired (a bare store in tests) the in-memory claim stands. Attachment bytes are saved before the claim in one synchronous step so a release from another command's settling can't delete bytes this command is about to name, and bytes with no attachment store wired fail the claim closed.
-- clearPendingCommand clears the slot only while it still holds the command that settled, so a late completion from an older replay never releases a newer command's slot; the command's attachment bytes go too unless another pending command or a saved task submission names them.
-- restorePendingCommands fills only empty slots (a live entry is newer truth) and lands every restored entry unresolved, since no task awaits its response and only a verbatim resend settles it (plan section 5.14 sync test 4 across a restart); entries whose item is absent from the restored rows stay, as replaceAll keeps them, and the observer is not fired because the ledger came from disk.
-- restorePendingCommands re-gates decoded entries at the reconstruction boundary: an entry minted by another device (a re-pair after a lost credential on the same deployment cache) would have its verbatim resend die at the daemon's device gate as an authoritative rejection and clear a possibly committed outcome as not recorded, and a key naming a different item than its command would block one item with another's command.
-- drainComprehensionEvents sends each event through the typed client and removes it on success; a definitive 4xx (a malformed or unbacked event, a missing item or device) drops the poison entry so the queue stops looping on it, while a transient 5xx and a transport outage keep it for the next round.
-
-### `FreesideModel/LaunchInputs.swift`
-
-- LaunchInputs reads presentation state from launch arguments, not environment variables, because open --args forwards only arguments and simctl launch forwards them too; AppSession.fromEnvironment's composition arguments follow the same convention. Unset means the ordinary launch: system appearance, nothing selected (#109).
-- `-FreesideSelect` <id> opens the item, task, or run at launch, a run opening through its task with the run timeline pushed; AttentionFixtures.defaultInboxItemIDs(), TaskFixtures.defaultTaskIDs(), and RunFixtures.defaultRunIDs() are the canonical value lists. An unknown id is ignored with a stderr note, never a crash: the capture recipe's content check catches the typo, and a stray persisted default must not take the app down.
-- `-FreesideComposer` <action> presents the selected inbox item's composer for that action at launch so a capture of the sheet needs no click; it is nil unless the value names a composer, -FreesideSelect names an inbox item, and that item's fixture offers the action, and anything else is ignored with a stderr note as an unknown selection is. The card still waits until the action's button is enabled before it opens the composer.
-
-### `FreesideModel/LiveTranscriptBuffer.swift`
-
-- The buffer is display-only and unverified: nothing here is stored, and the sheet drops it on any answer that isn't live, before it shows anything else.
-- byteLimit matches the daemon's window, so a sheet that keeps up never trims what the daemon serves.
-- The withheld answer means the daemon stopped serving the records because they matched a credential rule.
-
-### `FreesideModel/NavigationModel.swift`
-
-- settingsWindowRequested records a launch argument asking for the Mac's Settings window; the root opens the window once and consumes the flag, so a rebuilt root never opens it again.
-- The -FreesideComposer launch argument is held in NavigationModel until the card acts on it, not in the card, because the Mac detail view is rebuilt on every selection and view state would reopen the composer each time the item is reselected.
-- slotWaitersRequest is held in NavigationModel because the narrowing lives in the coordinator's store and Working's fold in the root's preferences, neither of which Settings holds; the root narrows the list and consumes it.
-- route(to:) always counts as operator navigation, even when it targets the currently rendered item (for example, Reveal in Identifiers).
-- NavigationModel.step moves the selection `offset` rows and holds at either end; with no row of the given rows selected, a step forward lands on the first and a step back on the last.
-
-### `FreesideModel/NewTaskDraftStore.swift`
-
-- The draft is device-local convenience data: it never reaches the daemon, and the composer re-checks a restored project and agent choice against what sync currently holds. Each change writes the file at once, since the record is a few kilobytes and nothing is left pending for a quit to lose.
-
-### `FreesideModel/NotificationLink.swift`
-
-- The daemon puts a freeside:// link on every notification (notificationFor in daemon/internal/signet/ntfy.go) and the two must agree on the form. Any app or web page can open such a link, so it only names a place to show and the delivery attempt to mark opened; it never carries an action, and every other URL parses to nothing.
-- Attempt numbers are plain decimal digits with no leading zero, as the daemon writes them; Int("+1") and Int("１") both parse, so the digits are checked before conversion.
-
-### `FreesideModel/NotificationOpenLog.swift`
-
-- An entry records that a freeside:// link was opened on this device, not that ntfy delivered a notification, since any app can open such a link; a test notice writes no delivery row. Entries are keyed by device ID because pairing again mints a new device and topic.
-- Passing nil defaults keeps the log in memory only, for a test or screenshot that must neither read this device's log nor add to it.
-
-### `FreesideModel/PairDeviceModel.swift`
-
-- PairDeviceModel bumps a generation counter on every mint() and clear(), so a code that arrives after a newer request or after the window closed is discarded.
-
-### `FreesideModel/PairingCodeSource.swift`
-
-- MintedPairingCode is a one-time pairing code the daemon minted for a caller on its own host (plan section 5.14 devices); it is shown to the operator and never stored, the app keeping it in memory until the screen showing it closes or a newer code replaces it. Its description leaves the code out so interpolating one into a log line or an error leaks nothing.
-- MintedPairingCode.apiURL is the daemon's own listen address as it reported it, loopback on a supervised tier; PhoneAddress says what a phone should enter.
-- parse reads the one line freesided pairing-code prints on success (pairingCodeResult in daemon/cmd/freesided/pairing_control.go): exactly api_url, pairing_code, and expires_at. Parsing is strict, as DaemonReadiness.parse is, so a changed CLI shows up as unreadable output rather than a code with a wrong address or expiry.
-- parseInstant accepts RFC 3339 as Go's time.Time encodes it (fractional seconds only when the instant has any); Go's zero time, and anything at or before the Unix epoch, is not an expiry the daemon would mint.
-- parseAPIURL accepts an http origin with an explicit port, the shape the daemon's listen address always has.
-
-### `FreesideModel/PairingModel.swift`
-
-- The pairing exchange (plan section 5.14) trades a short-lived code read off the daemon host for this device's private grant. The token and ntfy subscription appear only there, so custody moves to the credential store inside the same operation, and a grant whose values cannot be validated or stored is surfaced as exactly that because only revoke-and-repair fixes it.
-- The daemon answers 403 for an invalid, expired, or used pairing code and never says which (test 13), so neither does the app.
-- PairingFacts are display facts only; nothing in them is a credential.
-- OpenAPIRuntime wraps any transport error in ClientError, so a cancellation is recognized through its underlying error as well.
-
-### `FreesideModel/ParkedTaskMoveModel.swift`
-
-- A saved parked-task move is local delivery evidence: the exact command an explicit Retry resends and its receipt once accepted; it is never an authority for the task's lines.
-- A receipt from another sync epoch can't be compared with the task sync shows, so sync settles such a move.
-- ParkedTaskMoveModel persists the command before sending; an unanswered send is retried only by an explicit Retry that resends it unchanged; the move reads as recorded only once sync shows its revision. The daemon re-derives that the enrollment still qualifies, so the hold's offers are a snapshot, never an authority.
-- A daemon serves the move only if its /health lists parked_task_move (#1266); an older daemon refuses the command, so the page offers no move.
-- If retainParkedTaskMove fails after an accepted answer, the unanswered command stays pending and retryable.
-- A 400 on a parked-task move means the task is no longer parked, the enrollment no longer qualifies or serves the choice, or the daemon build doesn't serve the move; the daemon recorded nothing, so the saved command is finished.
-
-### `FreesideModel/PhoneAddress.swift`
-
-- PhoneAddress is the address a phone enters to reach the daemon a code was minted on. Supervised daemons listen on loopback, which a phone cannot use, so the Mac app derives the phone's address from this Mac's Tailscale one (PhoneAddress.resolve in FreesideCore).
-- The forwarded case (this Mac's Tailscale IPv4 address at the daemon's port) is right only when Tailscale forwards that port to the daemon, as prod's does.
-
-### `FreesideModel/ReadinessDirectoryCredentialStore.swift`
-
-- ReadinessDirectoryCredentialStore is not the Keychain because a Debug build shares prod's Keychain identity, so a probe could prompt for or migrate a prod item; the file sits in the daemon's own state directory under the same same-user trust as the readiness file's pairing code (plan section 5.2).
-- delete() is called only by a session that loaded this deployment's credential from the file, so the file it removes is that credential's.
-
-### `FreesideModel/ReviewEvidencePresentation.swift`
-
-- ReviewEvidencePresentation is a reading aid for retained reviewer claims; it supplies no review verdict or evidence authority.
-- A result that doesn't match the findings schema, including its closed object shapes, stays unreadable and is never shown as a clean review.
-
-### `FreesideModel/RolePicker.swift`
-
-- RolePicker's pick only stages: nothing reaches the draft or the daemon until the caller takes the confirmation's ready selection. The picker remembers the order in which it first showed each enrollment, model, and effort, so a newer catalog rewrites text in place, keeps a dropped part in its slot as not offered, and appends new parts, and a tap meant for one row never lands on another.
-- The caller refreshes a running task's line in RolePicker.mode while the picker is open, so the footer and the confirm read the live line.
-- Call RolePicker.absorb(catalog:) whenever the catalog changes while the picker is open; a part the catalog lacks keeps its slot.
-
-### `FreesideModel/RoutingPolicyModel.swift`
-
-- `roles` lists roles with an enrollment in TaskLineRole order, the order the policy records them in. A role a newer daemon added decodes as `unknown` and stays in the command, so the daemon refuses the save rather than the app silently dropping an order it can't show.
-- `policyRoles` carries `agents: nil`, so a stored role in the agents form never matches the draft and counts as a change.
-- The view owns the model, so only the draft ends with the sheet: the saved command, whether it is being sent, and its refusal live in the coordinator, where a reopened sheet finds them.
-- Mirrors the daemon's rule (`checkDrainFirstAccount` in daemon/internal/engine/routing_policy.go): a pool is drainable first only when an ordered enrollment sits on it, because the daemon resolves each ordered enrollment to its identity's pool and sync lists every pool's enrollments.
-- Roles compare by selection because a lineup line names no agent.
-
-### `FreesideModel/RunDisplay.swift`
-
-- Runs sort by last activity, falling back to submission time, with undated runs last and the id as tie-breaker; a late observation can lift a finished run above later-started ones, so the row shows the instant that decided its place.
-- Production runs append implementation passes without recording review or verification stages: a verification milestone or publication progress supplies that position (#3446), Review is completed by position, and only openReviewRound shows a live review round. The holds that place a run in Verification are the publication cycle's (daemon/internal/domain/observation.go).
-- stageHeading is shared by the row title and the timeline header so they agree on phase and round; only the run page, which holds the timeline, passes openReviewRound, so only it reads Review - Round N.
-- The row's meta line: project, work unit when named, and when the run was last active. The activity instant is the one `sortedRuns` orders by, so the list's order can be read off the cards. Under a day it reads as the inbox's coarse relative time; from a day on it carries the date, so two runs at the same clock time on different days never read alike. The submission instant stays on the run timeline.
-- The daemon builds a specification run with a single specification stage, and an implementation run never records one.
-- An unobserved run marks nothing current: the daemon recorded no milestone, so the rail must not claim a stage is under way. A stopped or abandoned run marks nothing current either: its stage neither finished nor failed. A handed-off specification run finished its stage.
-- The daemon constructs a single specification stage and permits retry parents only on implementation runs, so a handoff is classified from the run's own source facts and a partially loaded list can't turn it into retry wording.
-- The Admission Details fold keeps every row the summary line doesn't fully state: a fact the admission did not record stays as unavailable, a clamped effort keeps its row because the line shows only the requested effort, and the host keeps its row because the fold is where an attempt's placement is read with its isolation.
-- The admitting backend in words. Each known class leads with warded or cordoned, because a cordoned run is never shown as warded (`docs/plan.md` §5.7, Cordoned Runs). The backend is an open string on the wire; a class this client does not know shows its daemon name, which is what `freesided doctor` prints. A cordoned run on another host names that host's run account, which need not be the owner's, and no account when this client doesn't know the host.
-- MiB are shown as GiB with one decimal via String(format:), which ignores the device locale, so the figure and its screenshots read the same everywhere.
-
-### `FreesideModel/RunTimeStrip.swift`
-
-- RunTimeStrip draws the run's elapsed time in four kinds. Where kinds overlap the first in Kind order wins (agent working, waiting on you, held, other): a hold doesn't stop an invocation that already started (devlog/2026-11-16-1845-run-clock-definition.md), and a hold that waits on a decision usually has a card the reader can act on. Where two holds overlap the one observed later wins. A timeline with no clocks or hold history draws from the milestones alone, with no held time.
-- strip(run:) expects milestones in daemon record order (ORDER BY id), which pairs each start with its own later ending; served clocks otherwise set the bar and agent working time, and a finished run's totals round down to the served elapsed_seconds and active_seconds.
-
-### `FreesideModel/ShortIdentifier.swift`
-
-- A run or campaign id is its kind prefix plus 64 hex characters, a task id its prefix plus 26 characters (daemon/internal/store/production_attempt.go, task.go), and a digest `sha256:` plus 64 hex characters; the exact value stays in the technical details section, so a short form never has to round-trip.
-
-### `FreesideModel/StateChipCut.swift`
-
-- StateChipCut is which of the three task-status tones a chip takes. A caller picks the cut from what the operator can do, never from the status word.
-- attention: a bound Inbox item waits on the operator.
-- ink: the daemon is working or has spoken; there is nothing to do here.
-- faint: historical, never current readiness.
-
-### `FreesideModel/SubmissionAttachmentStore.swift`
-
-- SubmissionAttachmentStore holds the bytes of attachments that a saved, unconfirmed task submission or a pending discuss command names, by digest, so Retry can upload them again after a failed upload, a lost response, or a relaunch. The coordinator deletes bytes as soon as no saved submission or pending command names them, so attachments are not cached long-term (plan §5.14).
-- DiskSubmissionAttachmentStore keeps one file per digest under submission-attachments/ in a deployment's cache directory, beside cache.json, written atomically, protected on iOS like the cache and excluded from backup.
-
-### `FreesideModel/SyncCoordinator.swift`
-
-- A refetch moves a timeline's load state back to loading, so the state alone can't tell a routine refresh of history the daemon already served from history read off disk. The answered-id sets are not persisted: a relaunch reads from disk, and nothing is answered yet.
-- Only fetched task membership authorizes these reads. The request key is marked before awaiting so overlapping views share the work, and a failed or cancelled read can be retried.
-- A coordinator torn down mid-registration reports false from the persist observer, so the first send fails closed.
-- Push and WebSocket delivery are latency-only (plan §5.14); the heartbeat is what catches a missed invalidation.
-- The daemon answers the revision read with 400 only for a malformed `after`, which this read never sends, so a 400 is a failed read like any other status.
-- An unanswered health read keeps the last compatibility verdict: a daemon that refused this app is read again only once it answers compatibly. Any other state runs the round, whose reads diagnose the outage.
-- A 400 from the daemon on `after` means it can no longer serve from that offset, as when the writer's handoff restarted; the reader drops what it holds and reads again from 0.
-- `binds` rejects an answer for the wrong entity: the daemon responded, so that is a reachable-but-failing read, not silence.
-- The health read uses a short timeout so a daemon that stops mid-round, or a network that black-holes traffic, can't hold the shared refresh task until the transport gives up.
-- The read-cache and cursor callers discard the result, since a lost save costs one bootstrap; the ledger-registration observer gates the first send on it.
-- A failed cache write leaves the cache naming this submission, so a relaunch restores it, and its bytes stay for that resend.
-
-### `FreesideModel/SystemHealthFindings.swift`
-
-- SystemHealthFindings takes InboxStore.openSnapshots and closedSnapshots unfiltered: a finding concerns the daemon, so no project filter applies.
-- A closed finding's closing instant is its conclusion's concluded_at, which a daemon resolution carries with no decided_at; else the decision's, else its creation, for an item recorded before conclusions existed.
-
-### `FreesideModel/TaskAttachmentDraft.swift`
-
-- The draft's check only saves a wasted upload; the daemon still enforces every rule. A folder attaches whole or not at all, because a tree missing a file the operator chose would mislead the agent.
-- oversizedFileRefusal is decided by size alone, so the composer can refuse an oversized file before reading it.
-- uniqueName compares names by UTF-8 bytes, as the daemon compares them.
-
-### `FreesideModel/TaskDisplay.swift`
-
-- Position.holdFacts keeps the current run's recorded hold from the loaded task timeline only when it names that run and the position's holdReason: a stale observation for a reason the run has left would name the wrong cause. Nil while the timeline isn't loaded.
-- Position.attentionItemID is set by the same lookups that produce guidance, so the accent chip, the Needs You sentence, and the place the sentence leads can never disagree.
-- Position.statusIsHistorical is true only when the status names history rather than a state (a superseded run, an abandoned task); it is narrower than historical, which also covers a stopped or finished task whose status the daemon spoke.
-- Specification approval belongs to the displayed run's campaign, not the task's newest event or the stage order; a retry shares the initial attempt's approval.
-- The New Task composer offers exactly the daemon's configured projects when the bootstrap carried the list (an empty list offers nothing), and falls back to the synced tasks' project ids against an older daemon that omits it.
-- projectRepositories maps each project to its repository (owner/repo), taking a configured project's display name when its source is name and falling back to the synced tasks' project display names for any project not named there; a project with neither is absent. The composer uses it to tell a folder inside the project's repository (#2591).
-- A task is a look-alike (#1922) when its displayed name text equals another visible task's, or its issue (repository and issue number) is another's, whatever the names. Rows, the task page, and compact Finished rows draw the look-alike marker or short id only for these. An identifier-fallback name is the unique task id, so those rows never collide by name.
-- Issue-backed tasks are keyed by the daemon's repository id, which survives a rename, and the issue number.
-- The look-alike marker is the task's creation time in the task surfaces' short format, then its short id; the time is something the operator can relate to what they did, and the id matches the one the Identifiers footer and the Stop sheet print.
-- TaskDisplay.position derives the stage line from the named current run when the list holds it, so the row and that run's timeline agree on phase and round; when the run isn't listed, the daemon's own position supplies stage, round, and hold, the rail marks that stage current and others pending. Recorded campaign approval independently completes Specification in either path. A task with no position has no stage line. A stage passed from the task's timeline replaces the line's stage and round so the row and the task detail header agree (#2350).
-- A pool wait names its pool once the timeline supplies it, and a stored identity_parallelism hold never names one. A machine memory wait is either a launch that doesn't fit or one behind older launches, so its sentence fits both; so does the cordoned launch wait.
-- A cordoned_launch_cap hold recorded before it named hosts can't say whether the limit is full or was never set, and an unset limit waits for the operator, so the guidance covers both.
-- A wait for a free execution slot, for machine memory, or for a cordoned launch place is queued work, not a held run; a stored identity_parallelism hold reads the same as the pool hold that replaced it.
-- The daemon's active projection means a historical cancellation confirmation must not hide attention bound to the current run; the check grants no execution.
-- Task lifecycle remains the daemon's projection; a run's terminal outcome and a cancellation request are separate facts, not success.
-- statusAndTone decides the status words and whether they name history in one chain, so the chip's faint cut cannot drift from the branch that chose the words: an abandoned task and a superseded run are historical; every other status is the daemon working or having spoken, a stopped or finished task included.
-- RowLines: the row draws status as its keyword line and guidance only when it says something the row itself does not; phases and the hold among facts are VoiceOver's and the task timeline's, and the round rides the context line. VoiceOver reads all of them in order.
-- The default guidance sentence is for VoiceOver only; the visible row draws nothing for it because the row itself is the affordance.
-- progressLines are the row's combined accessibility content, in order; an unknown approval is never rendered as pending.
-- HoldCallout is the one source of the task's current hold for VoiceOver's row and the task timeline's callout, so the two cannot drift apart.
-- A current daemon handoff overrides the live phase without changing lifecycle or stage history. Cached snapshots use the same projection under the existing freshness banner; this never certifies their age.
-- metaLine with labelsActivity true is the sentence VoiceOver keeps for the row's context line; false ends the line with the bare time the row trails (rowTime).
-- A Working row reads running work as the stage's gerund and held work as Parked with the hold reason in its context, since the daemon sends no resume time. Any other live status keeps its own word, so a failure or a stop never reads as progress.
-- A null Task source is legacy or demo work without a recoverable intake reference (the Task contract), so the timeline header's source line has nothing to name.
-- A task line records its choice either as a legacy agent name or as a selection (enrollment, model, effort); lineLabel reads whichever is present and is nil when the line carries neither, as a cleared version does.
-
-### `FreesideModel/TaskLineChangeModel.swift`
-
-- A pending task line change is the exact command an explicit Retry resends, plus its receipt once accepted; it is local delivery evidence and never an authority for the task's lines.
-- A receipt from another sync epoch can't be compared with the task sync shows, so a retry runs only in the epoch the change was made in.
-- Modeled on ParkedTaskMoveModel: the command persists before it is sent, an unanswered send is retried only by an explicit Retry that resends it unchanged, and the change reads as recorded only once sync shows its revision; one change at a time per device. The daemon refuses a change while the role runs (409 carrying the task); the client never predicts that and refreshes through sync rather than installing the 409's rows, as TaskStopModel does. The saved command, its sending state, and its refusal live in the coordinator, where a reopened task page finds them.
-- A 409 refusal naming another task answers some other request, so the saved command stays unresolved.
-
-### `FreesideModel/TaskPromptHistory.swift`
-
-- Prompt history is convenience data only: decoded text can populate a draft, never a command. The submission ledger remains the sole source of retry identity.
-
-### `FreesideModel/TaskStopModel.swift`
-
-- A PendingTaskStop is local delivery evidence only and never an authority for current runtime state.
-- Stop is offered from an unvalidated cache because confirm validates current state before sending (devlog/2026-10-10-1726-validate-stop-on-confirm.md).
-- Confirm sends the prepared command unchanged only after a sync round whose first read follows the call ended fresh and the command's epoch, task, and project still match; otherwise nothing is sent or saved.
-- Retry resends the saved command only on explicit request; its epoch, version, and target are never rewritten.
-- On a conflict the app refreshes through canonical sync and never installs the conflict's rows.
-- Only these daemon statuses reject the Stop before acceptance; any other status may leave an earlier attempt's outcome unknown, so the saved command stays.
-- A missing or malformed daemon answer leaves the saved Stop command unresolved.
-
-### `FreesideModel/TaskSubmissionModel.swift`
-
-- TaskSubmissionModel submits a task from source text after one validating sync round that must end fresh; a lost response keeps the built command so retry resends the same command id and the daemon converges on one task; attachments are saved and uploaded by digest before send on submit and retry alike, a re-upload being a daemon no-op.
-- SubmissionState.lost covers a request that threw, an ambiguous daemon answer (a 5xx or an unreadable 200), or authentication preventing replay: the command may have committed with its response lost, so it stays retryable and retrying reuses the command id so the daemon converges on one task.
-- submit mints a fresh command id on each call and retry reuses the last one, its task lines and attachments included; a submit_task command carries no decision envelope, and taskLines is nil for no choice because the daemon rejects an empty list.
-- retry resends the last built command with its original command id so a lost response resolves to the one task the daemon already converged on; it is a no-op with nothing yet submitted.
-- uploadAttachments uploads each named attachment's saved bytes in order; a 422 or other non-authentication 4xx finishes the submission as rejected, authentication or a 5xx leaves it saved and lost, and a throw is a transport loss. A digest with no saved bytes is skipped because the daemon answers the command with a 400 when it lacks the digest.
-
-### `FreesideModel/TaskTimeStrip.swift`
-
-- Run.finished: the run's strip ends at its newest milestone rather than at now, as RunTimeStrip decides when the run serves no clocks.
-- Run.milestones arrive as the task timeline serves them, newest first with ties in record order; oldestFirst restores record order.
-- TaskTimeStrip.Part runs are oldest first and touching, the first at start and the last at end, and no two touching parts are both between runs or both one run's; a run that another run interrupts has a part before and after it.
-- runSpans reports each run's own stretch by run id, whole however other runs cut its part of the task strip, so the length and start a run's line reports agree with the bar; a run with no strip of its own has none.
-
-### `FreesideModel/TaskTimelineDisclosurePreferences.swift`
-
-- TaskTimelineDisclosurePreferences keeps which timeline folds are open per task id in UserDefaults, the same shape as DecisionSectionPreferences; everything starts collapsed and only a task with something open keeps an entry. A stored id for the retired Task fold (task) is kept as written and never read, and a stored id for the current campaign is not read while it stays current; once a newer campaign replaces it, it opens as it was left.
-- Section.campaign is keyed by campaign id, never position, because a new campaign is prepended and shifts every index, which would reopen a different campaign; nil is the one legacy section outside any campaign.
-- Section.explanation is keyed by TaskTimelinePresentation.explanationKey, which leaves the explanation's words out so the stored id stays short and holds across refetches.
-- The one shared instance exists because the task timeline and the run timeline both fold a run's review rounds, so they share state rather than each caching its own copy of the stored dictionary.
-- Passing nil defaults keeps fold state in memory only, so a screenshot neither reads this device's folds nor leaves any behind.
-
-### `FreesideModel/UnifiedList.swift`
-
-- UnifiedList is a pure projection of the items and tasks the client holds, joined by task id; each task has exactly one row, and a task with an open item is in Needs you whatever its lifecycle.
-- waitingForSlot names a usage pool, not a task set, so each build reads the synced runs again and a task leaves once its last hold on that pool clears.
-- The list takes open items newest first and unfiltered inputs, so a filtered-out task keeps its items from reading as scoped rows; system health findings never reach the list (they have the System Health pane); a narrowing keeps one task row per task with no scoped item or Finished row except keptTaskID's, and only a slot narrowing reads runs.
-- keptTaskID is the selected task the narrowing showed; its row stays while it is selected even after the task moves position or its hold clears, so a stage change or new card never drops the filter or closes the page being read.
-- When selection moves to a row the filters hide, the narrowing alone is dropped if that shows the row, else both; a row no filter shows yet (a link ahead of its row) leaves them be.
-- A concluded item stays listed until the next full rebuild (the captured-status rule), so next-open lookups use each item's live status.
-
-### `FreesideModel/WindowSubtitle.swift`
-
-- The window subtitle names the instance the window shows (the app icon and menu bar mark show the tier); a dev-instance subtitle names the tier too, because a bare worktree name such as freeside reads as the product name; nil means a plain title bar.
-- A prod app on any port but its own is taken to be on an attended real-work run, because the ephemeral guard keeps every such run off 7331 (plan section 10 Rules); no field can say so instead, since a typed or persisted address has no readiness stamp and the API reports no tier.
-- scripts/dev-instance.sh passes <worktree>/.dev-instance.XXXXXX/daemon as the readiness directory, so the worktree is the directory above the .dev-instance.* one; any other shape names no worktree.
-
-### `FreesideModel/WorkHoursChart.swift`
-
-- A calendar date as `GET /work-hours` names one, `YYYY-MM-DD`. It is a label, not an instant: adding days steps the label in a UTC Gregorian calendar, so a clock change in the reader's zone never shifts a date. Only `init(containing:in:)` reads a zone.
-- WorkHoursChart keeps each day's seconds as the daemon rounded them, so a day's classes can sum to a little less than its elapsed time.
-
-### `FreesideModel/WorkHoursModel.swift`
-
-- WorkHoursModel reads GET /work-hours, which is computed on request and moves no server revision, so the model owns the read and never caches it. It loads when the tab shows, when the period or filter changes, and on Retry; the sync heartbeat doesn't reload it.
-- WorkHoursModel.display names a loaded answer's tasks from the tasks the client holds at read time, so a task that syncs later gains its name.
-
-### `FreesideModel/WorkStatus.swift`
-
-- WorkStatus counts tasks per position from the same unified list the position filter opens, so a count and its list hold the same tasks; Finished rows and scoped items are not counted.
-- A stored identity_parallelism hold reads as usage_pool_exhausted; the app names both Waiting for agent capacity, so they are one group.
-
-### `FreesideModel/WorkflowPolicyModel.swift`
-
-- A saved workflow policy change is local delivery evidence only, never an authority for the current layers.
-- followingGeneralCount counts an unknown key too, though overridable can't offer it.
-- overridable leaves out an unknown key, which this app can neither set nor clear.
-- expected_revision is omitted while the daemon's revision is 0: the schema's minimum is 1, and a daemon that never recorded a change expects none.
-
-### `FreesideModel/WriterMessageModel.swift`
-
-- WriterMessageModel sends the operator's message to a running cordoned writer (send_writer_message) from its running transcript sheet and joins the messages this device sent with the ones the transcript read returns. Unlike ParkedTaskMoveModel, nothing is saved on the device: the daemon's record is idempotent and the transcript read returns it in operator_messages, so a message sent before a crash shows again from there, and a message is only worth resending while the run runs. An unanswered send stays in memory for an explicit Retry, which resends it unchanged.
-- maxTextBytes mirrors the daemon's domain.MaxOperatorMessageBytes, the most bytes a message's text may take.
+### Environments, Session Launch, and Readiness
+
+- `FreesideEnvironment` is the sole Swift owner of supervised tier strings (`docs/plan.md`, Environments: Prod, Dev, and Ephemeral); `app/scripts/install-mac-app.sh` and Xcode build configurations are the only other writers. `ephemeral` has a bundle ID but derives no daemon label, port, or state root; its daemon comes from explicit launch inputs. The tier drives behavior, while `look` drives visual identity based on what the work affects.
+- `FreesideEnvironment.current` takes `isDebugBuild` from its caller because `DEBUG` belongs to the app target, not the `FreesideModel` package.
+- Each tier builds with its own bundle ID: `Debug` (`FreesideMac`) uses `ai.freeside.app.macos.ephemeral` with its own `keychain-access-groups` entitlement, keeping preferences, LaunchServices registration, and Data Protection Keychain items separate from installed apps. Even so, an `ephemeral` launch never follows the persisted `FreesideServerURL`, never writes it, and never probes the Keychain: a `prod`-bundle binary (or `DebugProd` build) running as `ephemeral` would otherwise write it into the installed app's preferences domain and send the installed app to a dead daemon on its next launch, and macOS's legacy Keychain backend names every credential's service with the shared `ai.freeside.device-credential` prefix, so a probe could prompt for or migrate a `prod` item.
+- Supervised daemon ports are fixed because Keychain device credentials key by daemon URL. Supervised tiers read their derived readiness file and fall back to their fixed port; `ephemeral` follows `-FreesideReadinessDir` or asks for a connection. `-FreesideReadinessDir` is refused in supervised tiers and under any supervised state root so an ephemeral run never consumes a supervised daemon's one-time pairing code.
+- `ReadinessDirectoryCredentialStore` keeps `ephemeral-app-credential.json` in `-FreesideReadinessDir` under the same same-user trust as the readiness file's pairing code (plan §5.2), avoiding the Keychain during ephemeral launches. `delete()` runs only on a session that loaded its credential from that file, so it removes only its own credential.
+- `AppSession` is the composition root: a session is ready exactly when a device credential exists, and everything downstream (sync coordinator, command device identity, bearer token provider) derives from it. An unreadable credential behaves like an absent one (pairing mints a new device; a lost token recovers via revoke-and-repair).
+- `cacheRoot` points to the tier's state root (keeping non-prod caches out of prod) or `nil` for an in-memory cache (`ephemeral` derives no path); `connect(serverURL:)` reuses it alongside `persistServerURL`. `defaultCacheRoot` uses the prod state root on macOS (keeping existing prod caches in place) and the app container on iOS.
+- `localCodeSource` returns a pairing code source only when the deployment is this tier's own supervised daemon.
+- `rePair` deletes the deployment's stored credential and returns to pairing only while ready. Because macOS `delete()` removes the Data Protection Keychain item before the legacy item, a thrown error returns to pairing only on confirmed absence; if a credential still loads or reload throws, the phase stays unchanged. Cache, saved deployment URL, and `changeServer()` stay untouched so the next sync handles any epoch change.
+- Explicit launch inputs stay the development override; otherwise a daemon-host readiness file selects and prefills the local deployment unless only the persisted deployment holds a credential. Sample data requires an explicit mock or pairing-demo argument.
+- `persistServerURLToDefaults` writes `url.absoluteString` to `FreesideServerURL` in the persistent domain for `Bundle.main.bundleIdentifier`, matching `app/scripts/install-mac-app.sh` and `fromEnvironment()`; it is `nonisolated` to fit the plain closure default without a main-actor hop.
+- `deploymentKey` normalizes scheme and host case-insensitively, keeps explicit ports and non-root paths distinct, ignores a bare trailing slash, and never falls back to the former decoded-path key for encoded paths (which cannot distinguish colliding deployments).
+- `DaemonReadiness` is the daemon's same-user startup handoff (plan §5.2), published in `-state-dir` (a supervised tier's derived directory or `-FreesideReadinessDir`). Parsing is strict so malformed or stale files never redirect credentials; file-system and parse failures report as absence, except a missing or mismatched environment stamp, which reports as a refusal so an app never follows another tier's daemon.
+- `DaemonReadiness.runID` identifies one daemon process start, not a workflow run; the app requires it without comparing it because pairing with that start's one-time code already binds the session. Go's RFC 3339 encoder emits fractional seconds only when non-zero, so `expires_at` is parsed with or without a fraction. An expired readiness file for this environment still names the daemon for an ephemeral app holding a credential (`AppSession.launchMode`, with no prefilled code); other readers treat it as absent.
+- `pairingCodeLifetime` mirrors `daemon/internal/signet/pairing.go` to date a readiness file omitting `expires_at` from its file timestamp (the daemon mints immediately before atomic publication).
+- `DaemonStartFailure` checks `<state root>/daemon/freesided.log` (where `launchd` captures stderr) and reports a failure only when the last non-empty line starts with `freesided: `, because a later successful start appends structured log lines after a fatal error.
+- `LaunchInputs` (and `AppSession.fromEnvironment`) reads launch arguments rather than environment variables because `open --args` and `simctl launch` forward arguments; unset means a normal launch. `-FreesideSelect <id>` opens an item, task, or run (runs open through their task with the run timeline pushed) from canonical lists `AttentionFixtures.defaultInboxItemIDs()`, `TaskFixtures.defaultTaskIDs()`, and `RunFixtures.defaultRunIDs()`; `-FreesideComposer <action>` opens that composer once the action button enables, requiring a valid composer action on an inbox item selected by `-FreesideSelect` whose fixture offers it. Unknown or invalid values log to stderr instead of crashing so capture checks catch typos and stray defaults cannot take the app down.
+- `WindowSubtitle` names the window's instance (`nil` gives a plain title bar) and includes the tier on dev-instance launches so a bare worktree name like `freeside` does not read as the product name. A `prod` app on any port other than `7331` is treated as an attended real-work run because the ephemeral guard keeps such runs off `7331` (plan §10 Rules) and neither a persisted address nor the API reports a tier. `scripts/dev-instance.sh` passes `<worktree>/.dev-instance.XXXXXX/daemon` as the readiness directory, so the worktree is the parent of `.dev-instance.*`; other shapes name no worktree.
+
+### Credentials, Pairing, and Notifications
+
+- `DeviceCredential` holds the private grant minted once by the pairing exchange (bearer token and ntfy subscription); `DeviceCredentialStore` keeps both together in Keychain, never in the disposable disk cache, and fails loudly on save because losing either strands the device.
+- `usesHostedServer` is true for ntfy's own hosted server, which the ntfy app subscribes to unless told otherwise, so setup needs only the topic. `ipv6Bytes` parses IPv6 literals with POSIX `inet_pton` to stay free of Apple's Network framework for Linux portability; callers strip `%zone` first because Darwin's `inet_pton` folds zones into the address bytes.
+- `MintedPairingCode` holds a one-time host-minted pairing code (plan §5.14) in memory only until the screen closes or a newer code replaces it; its `description` omits the code so logs and errors never leak it. `apiURL` is the daemon's own listen address (loopback on supervised tiers).
+- `PairingCodeSource` strictly parses the JSON line `freesided pairing-code` prints (`pairingCodeResult` in `daemon/cmd/freesided/pairing_control.go`: exact `api_url`, `pairing_code`, and `expires_at` fields) so a changed CLI shows as unreadable output rather than a code with a wrong address or expiry. It accepts Go's optional RFC 3339 fractional seconds while rejecting Go's zero time and instants at or before Unix epoch, and accepts only an `http` origin with an explicit port.
+- `PairingModel` executes the pairing exchange (plan §5.14) and moves custody into `DeviceCredentialStore` in the same operation; a grant that fails validation or storage surfaces directly because only revoke-and-repair recovers it. The daemon returns opaque `403` for invalid, expired, or used codes (plan §5.14, sync test 13), so the app never distinguishes them. `PairingFacts` are display-only and hold no credentials.
+- `PhoneAddress` derives a phone-reachable address from this Mac's Tailscale address (`PhoneAddress.resolve` in `FreesideCore`) because supervised daemons listen on loopback; the forwarded IPv4-plus-port form works only when Tailscale forwards that port, as `prod` does.
+- `DevicesModel` owns the device list as an uncached partial read outside bootstrap (last-seen instants change without moving server revision, and stale rows would misreport active devices). A test notification's accepted outcome proves only ntfy acceptance, never phone delivery. The ntfy topic is a secret (anyone holding it reads the device's notifications) and is `nil` on macOS.
+- `NotificationLink` mirrors the `freeside://` link format in `notificationFor` (`daemon/internal/signet/ntfy.go`). Any app or web page can open such a URL, so links are untrusted input carrying only a destination and delivery attempt number, never an action. Attempt numbers are verified as plain ASCII decimal digits with no leading zero before `Int(...)`, because Swift parses `"+1"` and full-width `"１"`.
+- `AppSession.open(_:)` ignores links while unpaired, routes by the synced store's item type rather than the link (`system_health` opens over System Health; other or unseen items open as inbox cards), and drops links overtaken by a newer link or operator navigation. It posts the opened receipt first and waits up to `receiptBound` before navigating because the receipt raises the item's version and an earlier card load would fail its first decision as stale; failed or late receipts are dropped.
+- `NotificationOpenLog` records that a `freeside://` link opened on this device (not ntfy delivery; test notices write no delivery row), keyed by device ID because re-pairing mints a new device and topic.
+
+### Sync, Cache, and Pending-Command Durability
+
+- The daemon is sole authority (plan §5.14). `CacheStore` keeps one atomic JSON file in the app's protected container, encrypted at rest and readable after first unlock so background refreshes persist (cached metadata is in the threat model). SwiftData and SQLite were rejected because the cache is a small `Codable` payload rebuilt wholesale on bootstrap and cleared by file removal on epoch discard.
+- Additive cache fields decode as `nil` from older files. Bumping the format version forces a bootstrap when snapshot shapes change incompatibly; the file also records the contract digest so a contract change keeps only epoch-independent state without a format bump. Attachment bytes are never cached in `CacheStore` (high-sensitivity bytes stay memory-only by default, plan §5.14), and `ClientCommand` carries no token.
+- `InboxStore` is the single table of attention-item snapshots shared by the inbox list and decision cards; overlapping list refreshes keep locally known newer IDs so an older list cannot hide a newer snapshot, and `snapshotObserver` reports row mutations separately from bare revision observations because several rows can share one transaction revision.
+- Only a bootstrap advances `lastFullSnapshotRevision` (a partial read never does; plan §5.14, sync test 11), while any observed server revision advances `highestObservedServerRevision`; a gap means the cache is behind, and an epoch change discards every cached row while keeping the pending-command ledger (plan §5.14, sync test 8). Failed read-cache or cursor saves only cost a bootstrap.
+- `Freshness.unvalidated` means no sync round has settled freshness yet; `Freshness.syncFailing` marks a reachable daemon returning a non-`401` error or undecodable `200`, kept distinct from unreachable.
+- The daemon never refuses a client on version; `DaemonIncompatibility` refuses the app itself when the `/health` compatibility floor is above `APIContract.compatibilityLevel` or the daemon's level is below it (a contract digest difference alone is never a refusal; `api/README.md`, Compatibility Level). `.incompatible` stops the sync round at `/health`, with no other sync read or command until a later round's `/health` clears it, and shows the refusal screen; `InboxStore.publish` refuses to overwrite `.incompatible` so in-flight responses (including `401`) cannot reopen the inbox, and an unanswered `/health` keeps the last verdict until a compatible `/health` clears it.
+- `syncCursorsProvider` supplies the active sync epoch for returned-object correlation without cards owning the coordinator (`nil` before first bootstrap). `InboxStore.narrowing` holds either a work-status count or a pool's slot waiters in one unpersisted slot, so either replaces the other and relaunch restores the full list. `alternate_agents` offer lists appear on attention items and on quota-window holds at different depths across runs, timelines, and task positions.
+- Per-item pending-command ledger (`InboxStore.pendingCommandsByItemID`):
+  - **Slot exclusivity and lifecycle:** Each item holds at most one in-flight or unresolved command, surviving view recreation and epoch discards. While the slot is occupied, no new command may be minted for that item; transport failures and `5xx` leave it unresolved until a verbatim resend settles it (plan §5.14, sync test 4).
+  - **Durable registration:** `registerPendingCommand` saves attachment bytes in `SubmissionAttachmentStore` before claiming the slot in one synchronous step so another command's settling release cannot delete bytes this command is about to name, then durably persists the command before first send. Any save failure (including a torn-down coordinator or missing attachment store when bytes exist) rolls back the claim and fails closed so an unpersisted `command_id` cannot lose lost-response replay across a relaunch (plan §5.14, sync test 4). With no persist observer wired (a bare store in tests), the in-memory claim stands.
+  - **Settlement and cleanup:** Definitive outcomes (`200`, `409`, authoritative `4xx`) call `clearPendingCommand`, releasing the slot only if it still holds the settling command ID and deleting its attachment bytes unless another pending command or saved submission still names them. Post-send transitions and releases ignore persist failure because losing them only leaves a harmless idempotent resend; a failed cache write when retiring a submission leaves its bytes on disk for relaunch retry.
+  - **Restore and re-gate:** `restorePendingCommands` fills only empty slots, marks restored entries unresolved so only a verbatim resend settles them after a restart (plan §5.14, sync test 4), and keeps entries whose item is absent from the restored rows. At reconstruction, it rejects any entry minted by another device (after re-pair) because its verbatim resend would die at the daemon's device gate as an authoritative rejection and clear a possibly committed outcome as not recorded, and rejects a key naming a different item because it would block one item with another's command.
+- `DiskSubmissionAttachmentStore` stores one atomic file per digest under `submission-attachments/` beside `cache.json` (protected on iOS like the cache, and excluded from backup) and deletes bytes as soon as no saved submission or pending command names them, so attachments are not cached long-term (plan §5.14).
+- A `400` on `POST /commands` (`CommandRefusal`) means the daemon applied and recorded nothing, so every caller drops the command instead of keeping it for retry.
+- `ClientCapability` declares the static action set this build can present and submit; the daemon intersects it with each item's requested decisions to derive the action surface (plan §8), and a local fingerprint skips re-registering an unchanged contract. `QueuedComprehensionEvent` persists identifiers, digests, and instants (never prose) under delivery-receipt discipline (plan §8); persistence is best-effort because a lost persist only re-sends idempotent events, and `drainComprehensionEvents` drops definitive `4xx` poison entries while keeping `5xx` or transport failures for the next round.
+- Push and WebSocket notifications are latency-only (plan §5.14); the heartbeat catches missed invalidations. `/health` uses a short timeout so a stopped daemon or black-holed network cannot hold the shared refresh task. On revision reads, a `400` is a failed read (the client never sends a malformed `after`); on live transcript reads, a `400` on `after` means the offset is no longer servable (such as after a writer handoff restart), so the reader resets to `0`. `binds` treats a response for the wrong entity as a reachable-but-failing read.
+- `OpenAPIRuntime` wraps any transport error, a cancellation included, in `ClientError`, so `PairingModel` recognizes cancellation through `ClientError`'s underlying error as well (while `DecisionModel` and `SyncCoordinator` check bare `CancellationError` or `Task.isCancelled`). When SwiftUI cancels a view-owned validation task (a resolved item leaves the open inbox), validation recognizes `Task.isCancelled` as well as a bare `CancellationError`. Cancellation is lifecycle, not evidence the daemon failed: validation stays pending and actions stay disabled until a later task certifies state.
+- Refetching a timeline returns its load state to loading, so `SyncCoordinator` tracks answered IDs in memory (unpersisted) to tell disk-restored history from daemon-served history. Only fetched task membership authorizes timeline reads; request keys are marked before awaiting so overlapping views deduplicate work while failed or cancelled reads can retry.
+
+### Decisions, Task Actions, and Submission Models
+
+- `DecisionModel.validate()` refetches canonical item state before enabling consequential actions so no stale action runs on a resolved item (plan §5.14, sync test 9), certifying only a current snapshot through bounded re-fetch: out-of-order responses with a lower `entity_version` or responses straddling an epoch eviction are dropped and re-fetched, a restore's reset stays below the dead pre-restore row and never certifies, and `validatedCacheGeneration` acts as an epoch barrier (bumped by `InboxStore.discardSnapshots`) so pre-eviction validations never certify post-bootstrap rows. "Applied" renders only from a received `CommandResult`.
+- `submissionClaimGeneration` increments only after durably claiming the pending-command slot so composers can tell started submissions from local rejections; revision submit methods return `true` when the claim succeeds.
+- `actionSurface` is the daemon-derived action surface fetched on card open (plan §8); when absent (older daemon or unregistered contract), local filtering and a digest-free command stand in. Authoritative decision bindings live in the payload (`item_version`, `pr_head_sha`, `artifact_digests`), leaving `expected_bindings` empty.
+- `isSubmittable` disables `blocked` items (a backstop for signet policy), unknown item types, and pending actions whose accepted transactions belong to later units. `submitAnswer` requires `answerRoute` strictly for `answer_and_retry` on implementation-stage questions (the daemon refuses it elsewhere); `questionAnswers` are sent only when the daemon serves `question_option_answers`, where `message` is the owner's note, optional unless an answer is left to it, and held to the note's limit.
+- `pullRequestFilesURL` targets a head-side line using GitHub's page anchor convention (`diff-<sha256(path)>R<line>`), not a formal API; if GitHub changes it, the link still opens the PR files view.
+- On iOS, URL opening suspends, so models share a process-local navigation reservation and mark the command replayable only after UIKit confirms navigation (a crash or failed open must not record engagement).
+- If an epoch eviction lands while a decision command is in flight or confirming, the pending slot stays and settles as ambiguous rather than applied. `canRetryLostResponse` enables Retry only while the command is unresolved (not in flight) and no local record settles that command ID, so an older record from a different decision never hides a newer pending command's Retry; resending the identical command is always safe (it replays, applies at most once, or is rejected authoritatively; plan §5.14, sync test 4). Lost-response replay emits action telemetry only when the live `actionSurface` digest matches the command's stamped evidence (post-relaunch loss is accepted rather than emitting unbacked events).
+- Spec-approval `Discuss` uploads saved attachments by digest before first send and Retry alike (`sendsAfterUploadingAttachments`), capturing `validatedCacheGeneration` beforehand so an eviction gates replay. Re-uploading a stored digest is a daemon no-op, missing local bytes are skipped so the daemon's `400` clears the command, a `422` (the bytes no longer hash to the digest) or another non-auth `4xx` clears it as unsent, and transport, `5xx`, or auth failures leave it retryable.
+- Conversation reads may outlive the item version they started with, so validation bounds returned threads by the post-object server frontier and rejects mismatched sync epochs.
+- `DecisionFeedbackModel`: a conclusion's `resultingStatus` is the canonical status while the item remains queryable; snoozing a proposal proves queue exit via an authoritative `404` and has no visible status until it wakes.
+- Pending task stops, task submissions, parked-task moves, task-line changes, routing-policy changes, and workflow-policy changes are local delivery evidence only (never authority for current state): persist before first send, retry unchanged only on explicit Retry (never rewriting `command_id` or target), and let canonical sync settle the recorded revision. Routing-policy and task-line changes keep the saved command, its sending state, and its refusal in the coordinator, where a reopened sheet or task page finds them.
+  - `TaskStopModel`: Stop is offered from an unvalidated cache because confirm runs a fresh validating sync round before sending (`devlog/2026-10-10-1726-validate-stop-on-confirm.md`), sending unchanged only if epoch, task, and project still match. Conflicts refresh through canonical sync without installing conflict rows; only explicit pre-acceptance refusal statuses clear the command, while other statuses or missing/malformed answers leave it unresolved.
+  - `TaskSubmissionModel`: validates with a fresh sync round before submitting; `submit_task` carries no decision envelope, and `taskLines` is `nil` for no choice because the daemon rejects an empty list. Attachments follow the same digest upload-before-send rules as `Discuss`, with transport failures, `5xx`, unreadable `200`s, or auth failures staying `SubmissionState.lost` so Retry reuses the original `command_id` and converges on one task.
+  - `ParkedTaskMoveModel`: offered only when `/health` lists `parked_task_move`. The daemon re-derives enrollment eligibility (hold offers are a snapshot, not authority); a `400` means the task is no longer parked, the enrollment no longer qualifies or serves the choice, or the daemon build does not serve the move, so the daemon recorded nothing and the command clears. A receipt from another sync epoch can't be compared with the task sync shows, so sync settles such a move. A failed `retainParkedTaskMove` after acceptance leaves the command pending and retryable.
+  - `TaskLineChangeModel`: one change at a time per device. The daemon refuses a change while the role runs (a `409` carrying the task); the client never predicts that and refreshes through canonical sync rather than installing the `409`'s rows (ignoring a `409` naming another task so the saved command stays unresolved). A receipt from another sync epoch can't be compared with the task sync shows, so a retry runs only in the epoch the change was made in.
+  - `WorkflowPolicyModel`: omits `expected_revision` while the daemon revision is `0`, because the schema minimum is `1`.
+  - `RoutingPolicyModel`: `roles` follow `TaskLineRole` order, the order the policy records them in. It preserves `unknown` roles decoded from newer daemons in the outgoing command so the daemon refuses the save rather than silently dropping an unshown order; roles compare by selection because a lineup line names no agent, and `policyRoles` carries `agents: nil`, so a stored role in the agents form never matches the draft and counts as a change. Mirrors `SetRoutingPolicyTx` in `daemon/internal/engine/routing_policy.go`: a pool qualifies as drain-first only when an ordered enrollment sits on it, because the daemon resolves each ordered enrollment to its identity's pool and sync lists every pool's enrollments.
+- `WriterMessageModel` sends the operator's message to a running cordoned writer. It is intentionally unpersisted on device because `send_writer_message` is idempotent on the daemon and the transcript read returns sent messages in `operator_messages` (and resending only matters while the run is active); unanswered sends stay in memory for explicit Retry. `maxTextBytes` mirrors `domain.MaxOperatorMessageBytes`.
+- `TaskAttachmentDraft` checks exist only to avoid wasted uploads while the daemon enforces every rule: folders attach whole or not at all (a partial tree would mislead the agent), `oversizedFileRefusal` rejects by size before reading bytes, and `uniqueName` compares names by UTF-8 bytes to match the daemon.
+- `NewTaskDraftStore` and `TaskPromptHistory` hold device-local convenience data only: drafts write on every change and re-check restored project and agent choices against live sync, while prompt history populates drafts only and never supplies commands or retry identity.
+- `ExecutionHostsModel` and `WorkHoursModel` own uncached partial reads outside bootstrap: `ExecutionHostsModel` is coordinator-owned so every surface shares one `GET /execution-hosts` read (invalidated by newer observed revisions), and `WorkHoursModel` loads `GET /work-hours` on demand (computed on request, moves no server revision, not reloaded by heartbeat) while resolving task names from synced tasks at read time.
+- `WorkHoursChart` treats `GET /work-hours` calendar dates (`YYYY-MM-DD`) as labels rather than instants, stepping days in a UTC Gregorian calendar so DST changes never shift dates (only `init(containing:in:)` reads a timezone); per-day seconds keep the daemon's rounding, so classes can sum slightly below elapsed time.
+
+### Presentation Invariants, Transcripts, and Local Preferences
+
+- `AgentClaimLabels` mirrors `export.SummaryEvidenceLabel` and `export.ReviewGuideEvidenceLabel` in `daemon/internal/export/evidence_source.go`, and `agentTranscript` mirrors the transcript label in `daemon/internal/exec/claude/spec.go`, `daemon/internal/exec/stage/failure_evidence.go`, and `daemon/internal/signet/invocation_transcript.go`; change them together.
+- `AttentionDisplay` daemon mirrors: route labels mirror `AdjudicationRouteLabel` in `daemon/internal/domain/finding_adjudication.go`, `findingLocation` matches canonical `path`, `path:line`, and `path:start-end` formatting, and review-guide trim notices convert 0-based daemon indices to 1-based. On a `finding_adjudication` item the daemon's recommendation reason lists each finding and its route by id, so the card moves it to the first Provenance row rather than repeating the finding items.
+- `AttentionDisplay` formatting rules: ruleset labels stay verbatim for comparison with daemon records, diagnostic codes derive labels by rule because codes are free-form, and the Task row falls back to the task's id, never a run's, because the row is labeled Task. Rejected-export paths cap at five daemon-screened findings plus a count, `shortRevision` abbreviates only bare hex object names (leaving algorithm-prefixed digests intact), and only the two publication deadline kinds reach an item. The daemon records the checks deadline only while the required check is still pending and reads no review state, so the elapsed-deadline row says the wait ran out.
+- `AgentTranscriptPresentation` and `LiveTranscriptBuffer` are display-only reading aids for unverified agent output (raw bytes remain evidence of record). `AgentTranscriptPresentation` parses Claude CLI stream JSON (`StructuredOutput` and `structured_output` for JSON-Schema runs), strips `workspaceDir` (`daemon/internal/exec/claude/spec.go`) so paths read repository-relative, and ignores CLI bookkeeping (`system`, `rate_limit_event`) and `usage_driver.cjs` control lines so they never count as unreadable. `LiveTranscriptBuffer` stores nothing, drops its contents on any non-live answer, matches the daemon's byte window (`byteLimit`), and treats `withheld` as the daemon stopping delivery after a credential-rule match.
+- `AccountUsageModel` (`UsageDisplay`) computes nothing the daemon did not record and never sums across pools. `seven_day_overage_included` is the Claude CLI's name for the Fable weekly bucket, and reassigning a pool to its current collector records no command, so the snapshot's revision settles it. The daemon sets `hold_usage_pool` only beside a live `usage_pool_exhausted` hold, which says the pool is at its limit of parallel runs, so the field alone says a run waits for a slot now; a run waiting for a window to reset holds `quota_window_exhausted`, whose pool sync does not carry, so the count says nothing about the pool's windows.
+- `ExecutionHostDisplay`: the daemon always lists itself under the fixed host ID `daemon`.
+- `AgentChoiceDisplay`:
+  - A role left unchosen gets no task line, so the daemon picks its agent at first admission; an enrollment the daemon has not discovered offers only the selections the lineup runs on it.
+  - `harnessDefault` sends no effort option so the harness uses its own default, which every discovered model accepts. A newer catalog can drop a chosen selection's enrollment, model, or effort; the form keeps the choice and blocks Submit instead of swapping it silently.
+  - Picking an enrollment selects the role's lineup model when offered, otherwise the enrollment's first model (discovery names no default), at `harnessDefault` or the model's first effort; it records the catalog entry's id even when the lineup names an alias, so one model never reaches a line under two spellings.
+- Legacy `identity_parallelism` holds map to `usage_pool_exhausted`, so both group as one capacity-wait reason across task and work-status surfaces.
+- `TaskDisplay`:
+  - When the task's current run isn't listed, the daemon's own position supplies stage, round, and hold.
+  - A task line records its choice either as a legacy agent name or as a selection (enrollment, model, effort), and carries neither once cleared.
+  - Specification approval belongs to the displayed run's campaign, and a retry shares the initial attempt's approval.
+  - The New Task composer offers exactly the daemon's configured projects (an empty list offers nothing), falling back to synced tasks' project IDs against an older daemon that omits the list.
+  - Issue-backed tasks are keyed by the daemon's repository ID (which survives a rename) plus the issue number. A look-alike is a task whose displayed name or issue matches another visible task's.
+  - Slot, machine-memory, and cordoned-launch waits are queued work, not a held run: a pool wait names its pool once the timeline supplies it (a stored `identity_parallelism` hold never names one), and a machine-memory wait is either a launch that does not fit or one behind older launches, so its sentence fits both, as does the cordoned launch wait. A `cordoned_launch_cap` hold recorded before it named hosts cannot say whether the limit is full or unset, and an unset limit waits for the operator, so the guidance covers both.
+  - Task lifecycle stays the daemon's projection: a historical cancellation confirmation never hides attention bound to the current run, and a run's terminal outcome and a cancellation request are separate facts, not success.
+  - A current daemon handoff overrides the live phase without changing lifecycle or stage history. Held work reads Parked because the daemon sends no resume time.
+  - A `null` `Task` source is legacy or demo work with no recoverable intake reference (the `Task` contract).
+- `RunDisplay`:
+  - **Stage and round sources:** Production runs append implementation passes without recording review or verification stages: a verification milestone or publication progress supplies that position (publication-cycle holds in `daemon/internal/domain/observation.go` place a run in Verification), Review is completed by position, and only `openReviewRound` shows a live review round. The daemon builds a specification run with a single specification stage (and an implementation run never records one) and permits retry parents only on implementation runs, so handoff classification needs no full run list; unobserved, stopped, or abandoned runs mark no current stage.
+  - **Sort order:** Runs sort by last activity (falling back to submission time, then ID) while showing that instant on the card.
+  - **Admitting backend:** Known classes lead with `warded` or `cordoned` because a cordoned run is never shown as warded (`docs/plan.md` §5.7, Cordoned Runs), while unknown open-string classes show their raw daemon name (`freesided doctor`). A cordoned run on another host names that host's run account, which need not be the owner's, and no account when the client does not know the host.
+  - **GiB formatting:** MiB format as GiB via locale-independent `String(format:)` for screenshot determinism.
+- `RunTimeStrip` and `TaskTimeStrip`: overlap precedence is agent working, waiting on you, held, then other, because a hold doesn't stop an invocation that already started (`devlog/2026-11-16-1845-run-clock-definition.md`; later-observed hold wins ties). `strip(run:)` expects milestones in daemon `ORDER BY id` order (`Run.milestones` arrive as the task timeline serves them, newest first with ties in record order, and `oldestFirst` restores record order); finished runs without served clocks end at their newest milestone, and served totals round down to `elapsed_seconds` and `active_seconds`.
+- `ShortIdentifier` mirrors daemon ID shapes (kind prefix plus 64 hex for runs and campaigns, prefix plus 26 chars for tasks in `daemon/internal/store/production_attempt.go` and `task.go`, and `sha256:` plus 64 hex for digests); short forms never round-trip because exact values live in technical details.
+- `SystemHealthFindings` reads open and closed snapshots unfiltered (findings are daemon-wide, not per-project) and resolves closing time from `concluded_at` (daemon resolutions carry no `decided_at`), then `decided_at`, then creation.
+- `ConclusionDisplay` reads the daemon-stamped conclusion (when absent, keeps the status sentence with no outcome facts) and maps decision routing rules: accepting the recommendation applies it to all findings, adjudicating keeps each dispute row's settled route, a decision otherwise routes the findings it names and applies the proposed route to the rest, and a daemon close, a stop, or a discuss decision applies none.
+- `WorkStatus` counts open tasks per position from the unified list (excluding Finished rows and scoped items) so counts match the filtered list.
+- Unverified-agent-content invariants:
+  - `cardFacts` and `effectProposalRows` draw only daemon-typed fact fields (only the `Other Agents` row adds usage-pool readings), and `effectProposalRows` and `proposedIssueText` follow `effect_kind` rather than stray arms; effect-kind labels stay neutral because resolve-false proposals (every `daemon_fallback` one, and any resolve-false inference-site one) do not close issues.
+  - `adjudication.lean` is labeled `Favored`, never recommended (it fell below dispatch threshold, nothing preselects it, and an unoffered favorite renders apart from route options); `AgentQuestionPresentation` treats an option's recommended flag as an agent claim, matches options by exact unique label across reordered re-asks, and treats an answer written in the note as the other choice.
+  - Unknown producers read as unverified claims, never daemon or human. `ReviewEvidencePresentation` has no verdict authority, and a result failing the closed findings schema stays unreadable rather than rendering as clean.
+  - Retry outlooks get a row only when withholding Retry. Host-loss rows list the host, every attempt that ends with the sign-in it runs under, and each sign-in to rotate once; the card and confirmation sheet draw the same rows, a concluded card keeps them, and a notice that closed another way ended no attempt, so its sign-ins are named without asking to rotate them.
+- `NavigationModel` holds `-FreesideComposer` (Mac detail views rebuild on every selection, so view state would reopen the composer on reselect), `settingsWindowRequested` (consumed once by root), and `slotWaitersRequest` (bridges Settings to root's narrowing and Working fold); `route(to:)` always counts as operator navigation even on the active item. `RolePicker` stages picks without mutating the draft or daemon until confirmed and keeps first-shown row order across catalog updates so live refreshes never shift tap targets.
+- `UserDefaults`-backed fold and log stores (`AgentTranscriptFoldPreferences`, `FindingReasonPreferences`, `TaskTimelineDisclosurePreferences`, `NotificationOpenLog`): passing `nil` defaults keeps state in memory so tests and screenshots neither read nor pollute device state, and fold stores persist only open entries (everything starts closed).
+  - `FindingReasonPreferences` scopes keys by item ID because finding IDs repeat across items.
+  - `TaskTimelineDisclosurePreferences` keys campaigns by campaign ID (not index, which shifts when new campaigns prepend), keys explanations via `TaskTimelinePresentation.explanationKey`, preserves retired `task` and active-campaign entries unread until superseded, and shares one instance between task and run timelines.
 
 ## FreesideCore
 
@@ -1269,157 +911,72 @@ Facts about the app's Swift modules that no name or test carries: why code is sh
 
 ## FreesideAPI
 
-### `FreesideAPI/APIClientFactory.swift`
+### Transport, Authentication, and Wire Decoding
 
-- The live transport uses an ephemeral URLSession with no URLCache because the daemon is sole authority and the app's disposable cache is the only sanctioned client cache (plan §5.14); the shared URLCache would write cacheable bodies, such as memory-only attachment bytes, to disk.
-- APIClientFactory.live consults the token provider per request so one client spans pairing, and on macOS redirects a request to a Tailscale address assigned to this Mac to 127.0.0.1 at the same port so a host VPN cannot drop the app's path to a daemon on its own machine.
-- SameHostLoopbackMiddleware stays outermost so it redirects the base URL before the bearer middleware and transport see it; the bearer credential still rides every request to the loopback twin, which serves the identical handler.
+- `APIClientFactory` uses an ephemeral `URLSession` with no `URLCache` so cacheable bodies (including memory-only attachment bytes) never touch disk; the app's disposable cache is the only sanctioned client cache (plan §5.14).
+- `BearerAuthMiddleware` injects the paired-device bearer credential (plan §5.14) by consulting the token provider per request, so one client spans unauthenticated pairing and authenticated calls while custody stays in the provider's store (Keychain in the apps).
+- `SameHostLoopbackMiddleware` (macOS-only; phones are never on the daemon's host and `FreesideAPI` builds on Linux) stays outermost so it redirects requests targeting this Mac's Tailscale address to `127.0.0.1` at the same port before auth and transport run. That prevents a host VPN (Mullvad) from dropping local traffic while the paired URL stays the app's identity (Keychain, cache, deployment key). A daemon bound to a Tailscale address also serves the same API on `127.0.0.1` at the same port, so the bearer credential still rides every request to a loopback twin that serves the identical handler.
+- `RFC3339DateTranscoder` decodes RFC 3339 timestamps with or without fractional seconds (the runtime's stock transcoders each accept only one shape, while the daemon emits sub-second timestamps and the mock whole seconds) and encodes canonical whole-second UTC for deterministic request bodies.
+- `UnknownTolerantEnum` decodes undeclared response enum strings as `unknown` instead of throwing (`api/README.md`, Response Tolerance); conformances are generated into `TolerantEnums.swift` by `app/scripts/write-tolerant-enums.sh`. `unknown` fails closed everywhere and is never sent back.
 
-### `FreesideAPI/ActionOutcome.swift`
+### Daemon Contract Mirrors and Trust Boundaries
 
-- What accepting an action does beyond recording the command itself, mirroring the signet boundary's actionOutcome table (daemon/internal/signet/service.go) for every action. Concluding actions flip the item's status in the accepting transaction; record-only actions leave the item untouched (viewing a PR and inspect_trust_failure navigate, acknowledge and mark_seen mean seen, run_doctor leaves a system_health item blocking); the unattended stop/resume transactions conclude the decided item and durably move the daemon's operating state (#319: stop also raises the resume-offering notice, resume resolves it); recover_review concludes its exact contradiction carrier and authorizes the daemon's append-only recovery transition; discuss appends to a conversation without concluding the item; pending actions are rejected until the unit that owns their transaction lands: convert_to_policy. The daemon has more outcome kinds than this enum has cases; the ActionOutcomeTests mapping says which collapse and why, and checks this table against daemon/internal/signet/testdata/action-outcomes.golden. No `default`, so a new Action member must declare its outcome here.
-- An action this build doesn't know grants nothing: it is never offered to the daemon as presentable, and a card never submits it (DecisionModel.isSubmittable).
+- `ActionOutcome` mirrors `actionOutcome` in `daemon/internal/signet/service.go` with an exhaustive switch (no `default`). The daemon has more outcome kinds than the enum has cases; the `ActionOutcomeTests` mapping says which collapse and why, and checks the table against `daemon/internal/signet/testdata/action-outcomes.golden`. Unknown actions grant nothing and are never offered or submitted (`DecisionModel.isSubmittable`). What accepting an action does beyond recording the command:
+  - Concluding actions flip the item's status in the accepting transaction.
+  - Record-only actions leave the item untouched: viewing a PR and `inspect_trust_failure` navigate, `acknowledge` and `mark_seen` mean seen, and `run_doctor` leaves a `system_health` item blocking.
+  - The unattended stop and resume transactions conclude the decided item and durably move the daemon's operating state; stop also raises the resume-offering notice, and resume resolves it.
+  - `recover_review` concludes its exact contradiction carrier and authorizes the daemon's append-only recovery transition.
+  - `discuss` appends to a conversation without concluding the item, and pending actions (`convert_to_policy`) are rejected until the unit that owns their transaction lands.
+- `CommandResultTrust` and `ConversationContractValidation` re-check daemon invariants that generated OpenAPI decoding skips: request correlation and revision minimums on returned command results, and scalar constraints and cross-field relationships on conversations.
+- `MockContractValidation` is the pure, state-free mirror of the daemon's wire validation (`domain.AttentionItem.Validate`, `TimingSummary.Validate`, `AttentionDelivery.Validate`, signet's per-type action policy, and command structure checks). It bars inline claim text on the `high_sensitivity` tier so memory-only prose stays out of `CachedState` on disk (plan §5.14), rejects `unknown` enum members on incoming requests (`carriesUnknownMember`, because generated enums decode an undeclared value as `unknown` while the daemon refuses any value it does not register), and takes `approvedRecipes` explicitly in `snapshotBreach` so seed-time and read-time paths share the same evidence gate without ever trusting `publish_eligible`.
+- Swift-vs-Go parity rules:
+  - Operator task name bounds count `unicodeScalars` (not `String.count` grapheme clusters) to match Go runes; secret-shaped names are refused only by the daemon (the mock has no secret scanner).
+  - `TaskAttachmentLimits` mirrors `daemon/internal/domain/task_attachment.go` (the New Task composer uses it only to avoid wasted uploads; the daemon enforces every rule). `validName` inspects UTF-8 bytes because a Swift `Character` can join a combining mark to `/` and hide a separator, and control characters follow Go's `unicode.IsControl` (category `Cc`).
+  - `goJSONString` escapes per Unicode scalar (not `Character`), `capabilityManifestDigest` keeps exact field order because the digest addresses encoded bytes, and `durationNanoseconds` saturates at `int64` like Go's `time.Time.Sub`. `wireDate` rounds down to whole seconds because the generated runtime's RFC 3339 decoder and the mock's `.iso8601` encoder use whole seconds, so timing derived from these instants agrees with what the client decodes.
+  - `MockWorkHours` mirrors `parseWorkHoursRequest` in `daemon/internal/signet` (serving per-project fixture days and zero days for unseeded dates). Because Foundation accepts `GMT+0500`-style offsets Go's zone database refuses, renames `UTC` to `GMT`, and returns `nil` for `Local`, the mock checks identifier round-tripping and rejects `GMT+`/`GMT-` prefixes; Foundation's start-of-day matches the daemon's (local midnight or the clock change).
+- `QuestionAnswers` mirrors `daemon/internal/domain/question_answer.go` (`domain.RenderQuestionAnswers`), shared by the mock server, result-trust checks, and decision cards so all three validate and render answers identically (`Decision N: <label>` lines in order, then a blank line and optional note). It returns `nil` where the daemon refuses the answers: a malformed set, a note over `maxNoteBytes`, or a decision answered in a blank note.
+- `RunWorkSpan` mirrors `domain.RunClocksOf` (`devlog/2026-11-16-1845-run-clock-definition.md`), verification spans included, for both `RunTimeStrip` and mock clocks, pairing milestone starts with endings in daemon `ORDER BY id` order.
 
-### `FreesideAPI/AttentionFixtures.swift`
+### Mock Server and Fixture Rules
 
-- Attention fixtures are built in Swift from the generated schema types, so a schema change breaks them at compile time; requested_decision follows the plan section 4 per-type action table.
-- approvedRecipeDigest is the one digest MockServer's default approved-recipe set contains, so every fixture's evidence passes the evidence gate.
-- phase1ActionSets must match signet's allowedActionsByType policy; the retired blocked type keeps an empty entry for closed items stored before its retirement; open_pr is accepted only beside a pull request reference and declare_host_lost only on an item carrying host_loss_binding.
-- phase1Actions is the hand-authored Swift analogue of Go's domain.AllActions.
-- The review-guide fixtures (readyWithReviewGuide, readyWithTrimmedReviewGuide, readyWithOmittedReviewGuide) mirror the daemon's attention_item_ready_review_guide, _trimmed, and _omitted goldens; the default ready fixture keeps review_guide null.
-- The recommended, follow-up filing, image policy adoption, and issue comment effect-proposal fixtures stay out of defaultInbox(), whose one-open-item-per-type list the inbox screenshots pin; tests and screenshot surfaces opt into them.
-- effectProposalFacts returns nil for any non-effect_proposal item; the opaque subject handle and policy identity stay server-side, as for task_proposal.
-- defaultAttachments serves the mock's digest-addressed reads: every log- evidence digest resolves to text and every img- claim digest to the fixture PNG; the closed blocked fixture's digests are never seeded, so that item exercises the missing-attachment placeholder.
-- fixtureImagePNG is embedded as base64 so the platform-portable FreesideAPI target needs no bundle resources or image frameworks.
-- defaultInboxItemIDs is the canonical value list for the -FreesideSelect launch argument; the Running section of app/README.md mirrors it and must be kept in sync.
-- fixture(type:) sets artifact_digests to the sorted, deduplicated union of evidence and claim digests, as the daemon derives it; the retired blocked type's fixture is superseded, the only state the daemon still stores one in.
-- A task_proposal or effect_proposal item carries no agent claims and its single artifact digest equals the proposal digest, which the daemon's GetTaskProposalFacts and GetEffectProposalFacts require.
-- claimMetadata gives a text claim a media type that agrees with its inline text, since the daemon rejects a mismatch; the stored availability is arbitrary because the mock recomputes it from its byte store on every read.
-- agentQuestionClaimLabel must match the daemon's domain.AgentQuestionClaimLabel.
-- The spec_approval fixture's summary claim text and its reason are the same sentence because the daemon's acceptSpecification writes both from the agent's summary.
-
-### `FreesideAPI/BearerAuthMiddleware.swift`
-
-- BearerAuthMiddleware injects the paired-device bearer credential (plan §5.14). The token provider is consulted per request, so one client spans pairing: it sends no Authorization header while the provider has nothing, which the unauthenticated pairing exchange needs, and carries the credential on every request after pairing mints it. The middleware holds no token itself; custody stays with the provider's backing store (Keychain in the apps).
-
-### `FreesideAPI/CommandResultTrust.swift`
-
-- CommandResultTrust accepts a returned command result only when it is the exact durable record for the submitted command; generated decoding checks field types but not the OpenAPI revision minimum or request correlation.
-
-### `FreesideAPI/ConversationContractValidation.swift`
-
-- ConversationContractValidation re-runs the daemon's conversation invariants at client trust boundaries; OpenAPI decoding proves field types and closed enums but not scalar constraints or relationships between decoded fields.
-
-### `FreesideAPI/DeviceFixtures.swift`
-
-- The permissive mock lists seeded devices because the mock app's session identity (currentDeviceID) never pairs; three rows cover every Devices screen state: current device with notifications off, another active device with them on, and a revoked device never seen.
-- The contract requires revoked_at on an active device as an explicit null; an empty OpenAPIValueContainer encodes as JSON null.
-
-### `FreesideAPI/ExecutionHostFixtures.swift`
-
-- ExecutionHostFixtures model a daemon that places work on several execution hosts (plan 5.7); they stay out of the default fixtures because the default daemon has only its own host and its screens name no host.
-
-### `FreesideAPI/MockContractValidation.swift`
-
-- MockContractValidation is the pure, state-free mirror of the daemon's contract validation over the generated wire shapes (domain.AttentionItem.Validate, TimingSummary.Validate, AttentionDelivery.Validate, signet's per-type action policy, and the command structure checks); each function is an input-to-verdict predicate and nothing reads actor state.
-- Inline claim text is barred from the high-sensitivity tier because CachedState persists item metadata to disk; memory-only prose travels the referenced attachment path (plan section 5.14).
-- carriesUnknownMember exists because generated enums decode an undeclared value as unknown, while the daemon refuses any value it does not register and no request enum gives unknown a meaning.
-- The operator task name bound counts unicodeScalars, not String.count, because Swift counts grapheme clusters while the daemon counts runes; the mock has no secret scanner, so a secret-shaped name is refused only by the daemon.
-- snapshotBreach takes the approved-recipe set as a parameter so seed-time derivation, which runs before approvedRecipes is stored, uses the same gate the serve paths run; the read path re-runs the evidence gate against current approved recipes, never trusting the row's publish_eligible bit.
-- capabilityManifestDigest must keep the field order exact because the digest addresses those encoded bytes, not an unordered JSON object.
-- goJSONString escapes per Unicode scalar, not per Character: a character-wise replace would leave a raw less-than sign that a combining mark follows, where Go escapes it.
-- wireDate rounds down to whole seconds because the generated runtime's RFC 3339 decoder and the mock's .iso8601 encoder use whole seconds; timing derived from these instants always agrees with what the client decodes.
-- durationNanoseconds saturates at the int64 range like Go's time.Time.Sub, so long but valid RFC 3339 fixture dates stay servable.
-
-### `FreesideAPI/MockServer.swift`
-
-- MockServer implements the contract's semantics over in-memory tables rather than replaying canned bodies: command_id idempotency, stale-submission rejection with the current snapshot, the sync epoch/revision cursor, and device pairing, revocation, and bearer authentication (plan 5.14 sync tests).
-- ForcedStatus thrown from a beforeRespond hook makes the mock answer with that HTTP status and an error-shaped body, modeling a reachable daemon whose read failed; a non-2xx code surfaces as that status (undocumented when the operation does not declare it) and a 2xx code pairs success with the error body so the schema decode throws, a stand-in for an incompatible 200 body. An arbitrary thrown error instead propagates as a transport outage.
-- NormalizedCommand is the body the daemon persists and replays against: payload and device fields only, with the digest set canonicalized; expected_entity_version and expected_bindings are acceptance-time inputs never recorded, so a retry with refreshed expectations still converges.
-
-### `FreesideAPI/MockServerTransport.swift`
-
-- MockServerTransport authorizes every operation except pairDevice, previewPairing, and getHealth before any handler runs, failing closed as the daemon does (plan section 5.2).
-- The mock answers daemon rejections as authoritative HTTP statuses, so the generated client surfaces each as its status, distinguishable from a lost response; request-error refusals (reused command id, action not offered, unsupported action, surface mismatch, operator setting unavailable) are 400, never 422 or 500.
-- Swift's synthesized Encodable omits nil optionals even where OpenAPI declares them required and nullable, so requiredNullableMembersPresent patches the affected mock responses to keep their raw JSON on the production wire contract.
-
-### `FreesideAPI/MockTaskAttachments.swift`
-
-- TaskAttachmentLimits mirrors the daemon's task-attachment rules (domain task_attachment.go, owner decision 2026-11-04); the New Task composer reuses the public members only to avoid a wasted upload, and the daemon stays the enforcer of every rule.
-- validName works on UTF-8 bytes, as the daemon does, because a Swift Character can join a slash to a combining mark and hide the separator; control characters follow Go's unicode.IsControl (category Cc).
-
-### `FreesideAPI/MockWorkHours.swift`
-
-- MockWorkHours serves the fixture days a test sets per project and a zero day for a date with none, as the daemon does; its request checks and messages are the daemon's (parseWorkHoursRequest in daemon/internal/signet).
-- Foundation accepts offsets such as GMT+0500 that the daemon's Go zone database refuses, renames UTC to GMT, and returns nil for Local (the daemon host's zone), so the mock checks the identifier round-trips and rejects GMT+ and GMT- prefixes.
-- Foundation's start of day matches the daemon's: local midnight, or the clock change where one skips it.
-
-### `FreesideAPI/QuestionAnswers.swift`
-
-- QuestionAnswer's helpers mirror the daemon's question_answers rules (daemon/internal/domain/question_answer.go), shared by the mock server, the client's result-trust check, and the card, so all three render and refuse an answer exactly as the daemon does.
-- The durable message the daemon renders from the answers and the note (domain.RenderQuestionAnswers), or nil where it refuses them: a malformed set, a note over `maxNoteBytes`, or a decision answered in a blank note. One `Decision N: <label>` line per answer in decision order, then a blank line and the note when there is one.
-
-### `FreesideAPI/RFC3339DateTranscoder.swift`
-
-- RFC3339DateTranscoder decodes any RFC 3339 date-time because the runtime's stock transcoders each accept one shape (.iso8601 rejects fractional seconds, the fractional variant requires them) while the daemon emits sub-second timestamps and the mock whole seconds; encoding stays canonical whole-second UTC so request bodies are deterministic.
-
-### `FreesideAPI/RunFixtures.swift`
-
-- Fixtures for focused screens (refreshed history, time strip, task strip, specification history) stay out of RunFixtures.defaultRuns() and defaultTimelines() so the runs-list screenshot digests do not churn.
-
-### `FreesideAPI/RunWorkSpan.swift`
-
-- RunWorkSpan defines which milestones open and end a run's working spans, as the daemon's domain.RunClocksOf does (devlog/2026-11-16-1845-run-clock-definition.md, extended for verification by #3446); the run time strip and the mock's clocks both read it. Milestones come in daemon record order (ORDER BY id), which pairs each start with its own later ending.
-
-### `FreesideAPI/SameHostLoopbackMiddleware.swift`
-
-- A daemon bound to a Tailscale address also serves the same API on 127.0.0.1 at the same port, and a host VPN (Mullvad) can drop this Mac's traffic to its own Tailscale address, so the app dials loopback when the paired address is local; the paired URL stays the app's identity (Keychain item, cache, deployment key) because only the destination changes. macOS only: the phone is never on the daemon's host and FreesideAPI also builds on Linux.
-
-### `FreesideAPI/SettingsFixtures.swift`
-
-- Instance section names follow the daemon's domain.AllInstanceSettingsSections order.
-- Project section names follow the daemon's domain.AllProjectSettingsSections order.
-
-### `FreesideAPI/TaskFixtures.swift`
-
-- confirmedStopped is a synthetic daemon acknowledgement: MockServer's stop acceptance stays pending, so tests must supply this confirmed history explicitly.
-- timeline(for:) takes the task's task_line_set events from the caller because the wire Task holds only each role's newest line.
-- artifactSourced tasks are rejected by the mock unless its attachments hold bytes under the digest, as the daemon's blob store holds every submitted source.
-
-### `FreesideAPI/UnknownTolerantEnum.swift`
-
-- UnknownTolerantEnum makes a generated response enum decode an undeclared string as `unknown` (api/README.md, Response Tolerance), because the generated decoding throws; conformances are generated into TolerantEnums.swift by app/scripts/write-tolerant-enums.sh. `unknown` never grants anything: wherever a value enables a control, marks something verified, or hides a warning, `unknown` takes the most cautious branch, and the app never sends it back.
-
-### `FreesideAPI/UsageFixtures.swift`
-
-- UsageFixtures mirrors the cases the daemon's bootstrap golden pins (daemon/internal/signet/golden_internal_test.go): a pool with readings, a pool whose collector cannot read usage, a pool with no record, and a catalog whose lineup selects those pools' enrollments.
-
-### `FreesideAPI/WorkflowPolicyFixtures.swift`
-
-- The mock daemon's workflow policy layers render a pane projection: each key resolves the project's value over the general value over the built-in default, as the daemon's bootstrap (signet renderWorkflowPolicy) does.
+- `MockServer` implements stateful contract semantics in memory rather than replaying canned bodies (plan §5.14): `command_id` idempotency, stale-submission rejection with the current snapshot, sync epoch/revision cursors, and device pairing, revocation, and bearer auth.
+- `NormalizedCommand` keeps only persisted replay fields (payload, device, canonicalized digest set), omitting acceptance-time `expected_entity_version` and `expected_bindings` so retries with refreshed expectations still converge.
+- Attention fixtures are built from the generated schema types, so a schema change breaks them at compile time; `requested_decision` follows the plan §4 per-type action table.
+- `ForcedStatus` thrown from a `beforeRespond` hook answers with that HTTP status and an error-shaped body, modeling a reachable daemon whose read failed. A non-`2xx` code surfaces as that status (undocumented when the operation does not declare it), and a `2xx` code pairs success with the error body so the schema decode throws, a stand-in for an incompatible `200` body. Any other thrown error propagates as a transport outage.
+- `MockServerTransport` authorizes every operation except `pairDevice`, `previewPairing`, and `getHealth` before any handler runs, failing closed like the daemon (plan §5.2). The mock answers daemon rejections as authoritative HTTP statuses, so the generated client surfaces each as its status, distinguishable from a lost response; request-error refusals (reused command ID, action not offered, unsupported action, surface mismatch, operator setting unavailable) are `400`, never `422` or `500`.
+- Swift's synthesized `Encodable` omits `nil` optionals even where OpenAPI marks them required and nullable; `requiredNullableMembersPresent` patches mock responses to preserve explicit `null`s, and `DeviceFixtures` uses an empty `OpenAPIValueContainer` to emit `revoked_at: null`.
+- The permissive mock seeds devices under the mock app's own `DeviceIdentity.mock` (`currentDeviceID`) so the Devices screen lists the reading device even though mock sessions never pair; its three seeded rows cover every Devices screen state (current device with notifications off, another active device with notifications on, and a revoked device never seen).
+- `AttentionFixtures` daemon mirrors:
+  - `phase1ActionSets` mirrors signet's `allowedActionsByType` policy (plan §4; retired `blocked` keeps an empty entry, `open_pr` requires a PR reference, and `declare_host_lost` requires `host_loss_binding`), `phase1Actions` mirrors `domain.AllActions`, `agentQuestionClaimLabel` mirrors `domain.AgentQuestionClaimLabel`, and `defaultInboxItemIDs` is the canonical `-FreesideSelect` list kept in sync with the Running section of `app/README.md`.
+  - `approvedRecipeDigest` is the one digest in `MockServer`'s default approved-recipe set, so every fixture passes the evidence gate. The review-guide fixtures (`readyWithReviewGuide`, `readyWithTrimmedReviewGuide`, `readyWithOmittedReviewGuide`) cover the daemon's normal, trimmed, and omitted review-guide shapes (`daemon/internal/domain/review_guide.go`), while the default `ready_for_final_review` fixture keeps `review_guide` `null`.
+  - `fixture(type:)` sets `artifact_digests` to the sorted, deduplicated union of evidence and claim digests as the daemon derives it, and the retired `blocked` type's fixture is `superseded`, the only state the daemon still stores one in.
+  - A `task_proposal` or `effect_proposal` item carries no agent claims and its single artifact digest equals the proposal digest, which the daemon's `GetTaskProposalFacts` and `GetEffectProposalFacts` require.
+  - `effectProposalFacts` returns nil for any item but an `effect_proposal`; the opaque subject handle and policy identity stay server-side, as for `task_proposal`.
+  - `defaultAttachments` serves the mock's digest-addressed reads: every `log-` evidence digest resolves to text and every `img-` claim digest to the fixture PNG. The closed `blocked` fixture's digests are never seeded, so that item exercises the missing-attachment placeholder.
+  - `claimMetadata` gives a text claim a media type that agrees with its inline text because the daemon rejects a mismatch, and its stored availability is arbitrary because the mock recomputes it from its byte store on every read; the `spec_approval` summary claim text and reason match because the daemon's `acceptSpecification` writes both from the agent's summary.
+- Other daemon fixture mirrors:
+  - `TaskFixtures`: `confirmedStopped` is a synthetic daemon acknowledgement, because `MockServer`'s stop acceptance stays pending, so tests must supply that confirmed history explicitly. `timeline(for:)` takes `task_line_set` events from the caller because the wire `Task` holds only each role's newest line, and the mock rejects `artifactSourced` tasks unless its attachments hold bytes under the digest, as the daemon's blob store holds every submitted source.
+  - `SettingsFixtures` follows `domain.AllInstanceSettingsSections` and `domain.AllProjectSettingsSections` order.
+  - `UsageFixtures` mirrors the cases the daemon's bootstrap golden pins (`daemon/internal/signet/golden_internal_test.go`): a pool with readings, a pool whose collector cannot read usage, a pool with no record, and a catalog whose lineup selects those pools' enrollments.
+  - `WorkflowPolicyFixtures` resolves project over general over built-in defaults, mirroring `signet renderWorkflowPolicy`.
+- `fixtureImagePNG` is base64-embedded so the Linux-portable `FreesideAPI` target needs no bundle resources or image frameworks.
+- Opt-in fixtures (extra effect proposals in `AttentionFixtures`, multi-host `ExecutionHostFixtures` for plan §5.7, and focused histories in `RunFixtures`) stay out of default lists so inbox and runs-list screenshot digests do not churn. `ExecutionHostFixtures` also stays out because the default daemon has only its own host and its screens name no host.
 
 ## App Targets and the Package Manifest
 
-### `Apps/iOS/FreesideIOSApp.swift`
+### App Targets
 
-- A notification tap link can fire on a cold start while the inbox is still loading; the route it sets waits in the navigation model until the list arrives.
+- `Apps/iOS/FreesideIOSApp.swift`: a cold-start notification tap link can fire while the inbox is still loading; its route waits in `NavigationModel` until the list arrives.
+- `Apps/macOS/FreesideMacApp.swift`:
+  - The Pair a Device window is declared in every tier because SwiftUI scene builders cannot bind an optional, disables state restoration so relaunch never mints an unrequested code, and removes its Window-menu item because only the panel row and Devices button open it on supervised tiers and it would open an empty window in an ephemeral app.
+  - An ephemeral app has no LaunchAgent of its own and every supervised one belongs to an installed app, so it builds no daemon menu model and its menu says it has no daemon of its own rather than claiming a stopped daemon. This check runs before the mock check so ephemeral launches (including mock and pairing-demo) take it too; mock launches use a demo menu model so they never touch `SMAppService`.
+  - `MainWindow` tracks the main window explicitly because `.navigationTitle` renames it per screen; `showSystemHealth` activates the app before opening Settings so Settings does not open behind the frontmost app when opened from the menu-bar panel.
+  - The menu-bar status dot uses clear compositing over the translucent menu bar; see `app/README.md` (Structure).
 
-### `Apps/macOS/FreesideMacApp.swift`
+### Package Manifest
 
-- The Pair a Device window is declared in every tier because a scene builder can't bind an optional; without a supervised daemon nothing opens it.
-- The Pair a Device window disables state restoration so it is not reopened at launch and does not mint a code nobody asked for.
-- Only the panel row and the Devices button open the Pair a Device window, and both exist only with a supervised daemon, so its Window-menu item is removed; it would open an empty window in an ephemeral app.
-- An ephemeral app has no LaunchAgent of its own and every supervised one belongs to an installed app, so it builds no daemon menu model and the menu says so rather than claiming a stopped daemon; this check runs before the mock check, so ephemeral mock and pairing-demo launches take it too.
-- Mock launches must not mutate the installed LaunchAgent, so they use the demo menu model, which keeps the menu inert without touching SMAppService.
-- MainWindow records the main window because each screen's .navigationTitle renames it, so a title lookup can't find it (a task page's window isn't titled Freeside).
-- showSystemHealth activates the app before opening Settings: from the menu bar panel the app is not active, so Settings would otherwise open behind the frontmost app.
-- The status dot's gap is a real cutout (clear compositing), not a painted ring, because the menu bar behind the icon is translucent and the brass stopped dot would vanish against the yellow without the gap.
-
-### `Package.swift`
-
-- FreesideAPI depends on swift-crypto (CryptoKit's portable twin) for the text-claim digest check on Linux, where FreesideAPI's tests run in CI.
-- FreesideModel is the Linux-clean half of the app (session, stores, sync, models, presentation data) with no Apple UI framework, so it builds and tests on Linux beside FreesideAPI; FreesideCore keeps the views and platform glue and re-exports it.
-- FreesideModel depends on OpenAPIRuntime directly because the sync coordinator inspects its ClientError to tell a decode failure (the daemon answered) from a transport outage (it did not).
-- The digest resources are processed, not copied: .copy keeps the folder and the two build systems then disagree on whether it is the bundle's own resource directory, while processing places the digest files at the resource root under both.
-- FreesideConvergenceTests is the §5.14 real-daemon convergence pass: every suite is env-gated on a running freeside-signet-dev harness and skips otherwise, so plain swift test never needs a daemon; run it through scripts/run-convergence.sh at the repository root.
-- swift-openapi-generator stays pinned for the manual command plugin that generate-api-client.sh uses.
+- `FreesideAPI` depends on `swift-crypto` for text-claim digest checks on Linux CI.
+- `FreesideModel` stays free of Apple UI frameworks so it builds and tests on Linux beside `FreesideAPI`; see `app/README.md` (Structure). It depends directly on `OpenAPIRuntime` so `SyncCoordinator` can inspect `ClientError` to separate decode failures from transport outages.
+- Digest resources use `.process`, not `.copy`: `.copy` keeps the folder, and SwiftPM and Xcode then disagree on whether it is the bundle's own resource directory, while processing places the digest files at the resource root under both.
+- `FreesideConvergenceTests` is the §5.14 real-daemon convergence pass, env-gated on a running `freeside-signet-dev` harness so plain `swift test` needs no daemon; run it via `scripts/run-convergence.sh` at the repository root.
+- `swift-openapi-generator` stays pinned for the manual command plugin used by `app/scripts/generate-api-client.sh`.
