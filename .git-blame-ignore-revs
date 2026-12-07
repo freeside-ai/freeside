@@ -166,3 +166,6 @@ e8aece1ca9e72d57bc6a7a6283b693c83e6fb60b
 
 # Strip comments from credential hosts, settings, and bases (#4075)
 241a8d8add52ddc4627a1a0f4523939b6d532585
+
+# Strip comments from the app's Swift files (#4084)
+92b5b4eebd2ed43e1c63db534c1961969c272537
