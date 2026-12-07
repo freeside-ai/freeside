@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,7 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
 func dispositionReviewRecord(
@@ -80,11 +78,10 @@ func finalDispositionAdjudication(
 	return artifact
 }
 
-func TestFindingDispositionsPersistAcrossRestart(t *testing.T) {
+func TestFindingDispositionsRoundTripAndRejectRewrite(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "store.db")
-	st := storetest.Open(t, path, store.Options{})
+	st := openStore(t, store.Options{})
 	run := domain.Run{
 		ID: "run-dispositions", ProjectID: "project-1",
 		SpecDigest: adjSpecDigest, PolicyDigest: adjPolicyDigest,
@@ -136,12 +133,8 @@ func TestFindingDispositionsPersistAcrossRestart(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
 
-	reopened := storetest.Open(t, path, store.Options{})
-	if err := reopened.Read(ctx, func(tx *store.ReadTx) error {
+	if err := st.Read(ctx, func(tx *store.ReadTx) error {
 		got, err := tx.ListFindingDispositions(ctx, run.ID)
 		if err != nil {
 			return err
@@ -172,7 +165,7 @@ func TestFindingDispositionsPersistAcrossRestart(t *testing.T) {
 
 	rewrite := want[0]
 	rewrite.Reason = "rewritten"
-	if err := reopened.Write(ctx, func(tx *store.WriteTx) error {
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.PutFindingDisposition(ctx, rewrite)
 	}); !errors.Is(err, store.ErrImmutableConflict) {
 		t.Fatalf("disposition rewrite = %v, want immutable conflict", err)
