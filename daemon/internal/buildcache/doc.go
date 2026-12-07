@@ -3,9 +3,9 @@
 //
 // A cache is a Go build cache and a golangci-lint cache, taken from a ward
 // room that started cold and ran the approved recipe on a default-branch
-// tip. Building one is the engine's (engine/build_cache_upkeep.go), and so
-// is choosing one (engine/build_cache_choice.go). This package only seals,
-// stores, unpacks, and removes them.
+// tip. The engine builds (engine/build_cache_upkeep.go) and chooses
+// (engine/build_cache_choice.go) caches; this package only seals, stores,
+// unpacks, and removes them.
 //
 // # What a Stored Cache Binds
 //
@@ -31,20 +31,19 @@
 // # Test Results
 //
 // Go keeps test results in the build cache and reuses them. Sealing leaves
-// out each test's list of the inputs it read, without which Go looks no
-// result up, each coverage profile, and the inputs fuzzing found. Every unpacked copy also carries
-// Go's own test expiry mark (go clean -testcache writes it), set to the last
-// time an entry can carry. The mark alone isn't enough: Go merges a stored
-// coverage profile before it looks at the mark, and keeps a result stored
-// at it.
+// out each test's list of the inputs it read (without which Go looks no
+// result up), each coverage profile, and the inputs fuzzing found. Every
+// unpacked copy also carries Go's own test expiry mark (go clean -testcache
+// writes it), set to the last time an entry can carry. The mark alone isn't
+// enough: Go merges a stored coverage profile before it looks at the mark,
+// and keeps a result stored at it.
 //
 // # Removal
 //
 // The store removes a cache by renaming its directory to a name only the
 // store gives, then removing the two files a cache holds and the directory.
-// A directory that holds anything else, but for the file macOS writes into a
-// directory it shows, stays whole. So does one whose
-// record can't be read, since nothing then shows the store wrote it. A
-// symlink, a file, and any other name under the store's directory are never
-// touched.
+// A directory that holds anything else, except for the file macOS writes into
+// a directory it shows, stays whole. So does one whose record can't be read,
+// since nothing then shows the store wrote it. A symlink, a file, and any
+// other name under the store's directory are never touched.
 package buildcache

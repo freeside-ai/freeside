@@ -3,9 +3,10 @@
 // name-to-digest map. policy/README.md fixes the layout and the file formats.
 //
 // The daemon reads one revision of the tree from an exact commit (ReadCommit,
-// Parse) and never writes it. The render side (Render, Migrate, Patch) exists
-// so `freesided auth adopt` and `freesided auth migrate-tree` can print a
-// patch that a human reviews and commits.
+// Parse) and never writes it. The render side (Render, Migrate, Patch) only
+// computes files so `freesided auth adopt` and `freesided auth migrate-tree`
+// can print a patch for a human to review and commit, keeping every tree
+// change under review.
 //
 // The text formats are line-oriented with space-separated fields, so a change
 // reads as a one-line diff. Every file ends with one newline, so the patch
@@ -21,10 +22,8 @@
 // load fails on any malformed file, because a partly read tree would admit
 // against configuration nobody reviewed as written.
 //
-// Migrate and Patch only compute files: `freesided auth migrate-tree` and
-// adoption print the change as a patch, and a human reviews and commits it,
-// so the tree changes only through review. Patch replaces a changed file
-// whole, which keeps the patch a function of the two revisions alone.
-// Leftover agent and offer documents from before #2599 are still read, so
-// they reach Parse and are refused with the fix instead of being skipped.
+// Patch replaces a changed file whole, which keeps the patch a function of
+// the two revisions alone. Leftover agent and offer documents, a kind the
+// tree no longer has, are still read, so they reach Parse and are refused
+// with the fix instead of being skipped.
 package agenttree
