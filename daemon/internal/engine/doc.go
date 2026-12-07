@@ -2,93 +2,88 @@
 // store, signet, and StageDriver boundaries; none of those packages needs to
 // know the workflow that uses it.
 //
-// The Phase 1A walking skeleton is deliberately concrete: a fake run creates
-// an approval item, an accepted approval opens a conversation-feedback item,
-// and a fake invocation records one attempt before it starts, then completes
-// the conversation from that durable recovery index. Reconcile derives every
-// step from durable state, so retry and restart use the same path as first
-// execution.
+// Engine runs three independent loops: Run (calling Reconcile) advances
+// durable workflow state and dispatches invocations, RunProductionPublications
+// drives slow clones, verification, review, and GitHub work, and
+// RunTaskCancellations enforces committed task fences. Reconcile delegates slow
+// network and model calls to off-pass workers so no pass waits on a network or
+// model call, and every step derives from durable state so retry and restart
+// share the first-execution path.
 //
 // Layout, by concept:
 //
-//   - engine.go       Engine, its options, and the Reconcile and Run loops
-//   - off_pass.go     the network calls a pass starts and does not wait for,
-//     and what they hand the next pass (#3215)
-//   - fake_workflow.go the 1A.0 walking skeleton
-//   - invocation.go   dispatch of committed outbox requests into durable
+//   - engine.go Engine, its options, and the Reconcile and Run loops
+//   - off_pass.go off-pass network and model workers and the results they hand
+//     the next pass
+//   - fake_workflow.go the walking-skeleton fake workflow
+//   - invocation.go dispatch of committed outbox requests into durable
 //     invocations
-//   - hold_classification.go the one table that classifies a dispatch error
-//     as a hold or refusal, with its reason and admission check
-//   - durable_transition.go the production crash-matrix registry
+//   - hold_classification.go table classifying dispatch errors as holds or
+//     refusals, with their reasons and admission checks
+//   - durable_transition.go production crash-matrix registry
 //   - observation.go, workflow_observation.go
-//     paced observation writes, run-hold details and recording, and closed
-//     runs' publication observation
+//     paced observation writes, run-hold recording, and closed-run publication
+//     observation
 //   - admission.go, agent_admission.go
-//     the per-stage admission environment and runner capability floor, and
-//     the agent admission refusal
-//   - project_authority.go what a task's project's current settings grant
-//     it, which the admission, publication, and hand-back gates read per
-//     task (#3209)
-//   - project_readiness_gate.go the gate that refuses new work for a project
-//     that is not ready, applied where submissions and re-entries write it
-//     (#3205)
-//   - review_admission.go review roles and the snapshot a review is admitted
-//     under
-//   - host_verification_admission.go the gate that admits a run's
-//     verification job onto the credential-free macOS executor (§5.7)
-//   - host_verification_slots.go the notice on a run whose macOS executor
-//     has every slot quarantined, and its retirement
-//   - lost_host.go    the dispatch of attempts recorded on a host the operator
-//     declared lost, which the driver ends without a launch (#2167)
-//   - cordoned_check_admission.go the port that runs a verification's
-//     commands as cordoned check launches on the daemon's host or a named
-//     one, and the admission that holds their place in its cordoned count
-//     (#3627, #3863)
-//   - uncordoned_check_admission.go the host an uncordoned candidate's checks
-//     are admitted on, and the notice when its settings are off (#3628)
-//   - candidate_writers.go which room verifies a candidate's commands,
-//     chosen from the runs that wrote it (#3627)
-//   - cordoned_check_room.go the room that runs each command as a check,
-//     and the release that frees a place only on a proven end (#3627)
+//     per-stage admission environment, runner capability floor, and agent
+//     admission refusals
+//   - project_authority.go per-task view of a project's current settings for
+//     admission, publication, and hand-back gates
+//   - project_readiness_gate.go gate refusing new work when a project is not
+//     ready, applied at submissions and re-entries
+//   - review_admission.go review roles and the admission snapshot a review
+//     runs under
+//   - host_verification_admission.go gate admitting verification jobs onto the
+//     credential-free macOS executor (§5.7)
+//   - host_verification_slots.go notice and retirement when every macOS
+//     executor slot is quarantined
+//   - lost_host.go dispatch of attempts recorded on a host declared lost,
+//     which the driver ends without launching
+//   - cordoned_check_admission.go port running verification commands as
+//     cordoned check launches and holding their cordoned-count slot
+//   - uncordoned_check_admission.go host admission for an uncordoned
+//     candidate's checks and the notice when its settings are off
+//   - candidate_writers.go room selection for verifying a candidate's
+//     commands, derived from the runs that wrote it
+//   - cordoned_check_room.go room running each command as a check and
+//     releasing its slot only on a proven end
 //   - router.go, routing_policy.go, task_line_change.go
-//     agent routing, routing policy revisions, and an operator's task line
-//     change (§5.4)
-//   - workflow_policy.go the Workflow pane's setter and the layers a new
-//     task resolves (§3.2)
-//   - specifier_triage.go the triager's one call per task, before the
-//     specifier's first admission, and the line an escalation writes (§5.13)
-//   - machine_capacity.go launch bounds under the instance's memory budget
+//     agent routing, routing policy revisions, and operator task-line changes
+//     (§5.4)
+//   - workflow_policy.go Workflow pane setter and policy layers resolved for a
+//     new task (§3.2)
+//   - specifier_triage.go one-per-task triage call before the specifier's
+//     first admission and the escalated line it writes (§5.13)
+//   - machine_capacity.go launch bounds under the instance memory budget
 //   - daemon_memory.go, daemon_memory_held.go
-//     the daemon's own work's reservations, which wait ahead of task launches
-//     and release only on proof (#3206), and the daemon_memory_held alert for
-//     kept reservations (#3227)
-//   - quota_park.go   the refused window's hold on a parked attempt
-//   - readmission.go  the fresh admission of a never-started attempt after
-//     the backend configuration changed, and the answer to a refused replay
-//     of a started one (#3433, #3893)
-//   - uncordoned_admission.go the host an uncordoned writer is admitted on,
-//     and the hold when no host can take it (#3629)
-//   - daemon_rerun.go the next attempt of a root implementation invocation
-//     the daemon's own restart, shutdown, or forced drain ended (#3105)
+//     memory reservations for daemon-owned work (queued ahead of task launches
+//     and released only on proof) and the daemon_memory_held alert
+//   - quota_park.go hold on a parked attempt after a quota-window refusal
+//   - readmission.go fresh admission of an unstarted attempt after backend
+//     configuration changes, and handling of a refused replay on a started one
+//   - uncordoned_admission.go host admission for an uncordoned writer and the
+//     hold when no host can take it
+//   - daemon_rerun.go automatic re-run of a root implementation invocation
+//     ended by daemon restart, shutdown, or forced drain
 //   - update_drain.go, running_work.go
-//     the update drain's request, cancel, lift, and force, and the count of
-//     in-process work a restart would cut short
+//     update drain lifecycle (request, cancel, lift, force) and counts of
+//     in-process work a restart would interrupt
 //   - capability_manifest.go, capability_retry.go
-//     the capability choices a failed writer card offers and their retries
+//     capability choices offered on a failed writer card and their retries
 //   - alternate_agent.go, alternate_agent_retry.go
-//     the other agents a provider failure card offers, and the operator's
-//     retry or parked-task move that runs one (§5.4)
-//   - held_work_notice.go the advisory notice for a long refusal hold
+//     alternate agents offered on a provider failure card and operator retries
+//     or parked-task moves that run one (§5.4)
+//   - held_work_notice.go advisory notice for a long refusal hold
 //   - vendor_instruction.go, review_instruction.go
-//     snapshots of the operator-host instruction files a writer or review
-//     admits
+//     snapshots of operator-host instruction files admitted for writers and
+//     reviews
 //   - task_submission.go, submission.go
 //     client task submission and its declared-path boundary
-//   - source_issue.go the managed-repository issue a submitted task's text
-//     names, which submission records and triage reads
+//   - source_issue.go managed-repository issue named in submitted task text,
+//     recorded at submission and read by triage
 //   - proposal_admission.go admitting one proposal occurrence and its task
 //   - task_namer.go, display_names.go
-//     task names and the display names cards carry
+//     task naming and display names carried by cards
 //   - task_execution.go, task_cancellation.go
 //     task-fenced invocation resume and recovery, and task cancellation
 //   - task_completion.go, task_abandonment.go, closure_settlement.go,
@@ -97,657 +92,539 @@
 //     confirmed Stop
 //   - attention_discussion.go conversation intents on attention items
 //   - specification.go, specification_discussion.go, specification_retry.go
-//     the specification workflow, its discussion, and its retry
+//     specification workflow, discussion, and retry
 //   - specification_plan.go recognizing a bound issue's current plan comment
-//   - specification_previous_answer.go the owner's earlier answers a re-asked
-//     specification question carries
-//   - production_workflow.go the production lane's dispatch intents
-//   - production_attempt.go a deliberate new implementation attempt
-//   - production_question.go a blocked implementation's agent question
-//   - production_scope_conflict.go parking a candidate whose work exceeds its paths
-//   - execution_failure.go the facts and claims a failed invocation's card carries
-//   - failure_retry.go the accepted Retry on a failure card, started as one
+//   - specification_previous_answer.go earlier owner answers carried by a
+//     re-asked specification question
+//   - production_workflow.go dispatch intents for the production lane
+//   - production_attempt.go deliberate new implementation attempt
+//   - production_question.go agent question for a blocked implementation
+//   - production_scope_conflict.go parking a candidate whose changes exceed
+//     its declared paths
+//   - execution_failure.go facts and claims carried on a failed invocation card
+//   - failure_retry.go accepted Retry on a failure card, started as one
 //     command-bound specification iteration or implementation attempt
 //   - usage.go, claude_usage.go
-//     usage observations, the card's spend figure, and the Claude usage sink
-//   - summary_claims.go the renderable summary claim of an invocation
-//   - commit_message.go the daemon-authored fallback commit message
-//   - diff_stats.go   diff stats from a stored patch
-//   - review_guide.go the ready item's review guide, resolved from the
-//     producing agent's claim at the verified head and base
-//   - production_review_gate.go whether a reviewed candidate may reach
-//     publication
-//   - review_workspace_staging.go the ownership record that lets a review
-//     invocation reclaim the staging directories a crash left behind
-//   - shadow_review.go the observation-only shadow review arm
-//   - remediation.go  remediation dispatch and its review outcome
+//     usage observations, card spend figures, and the Claude usage sink
+//   - summary_claims.go renderable summary claim of an invocation
+//   - commit_message.go daemon-authored fallback commit message
+//   - diff_stats.go diff statistics from a stored patch
+//   - review_guide.go ready-item review guide resolved from the producing
+//     agent's claim at the verified head and base
+//   - production_review_gate.go gate deciding whether a reviewed candidate may
+//     reach publication
+//   - review_workspace_staging.go ownership record allowing a review
+//     invocation to reclaim staging directories left by a crash
+//   - shadow_review.go observation-only shadow review arm
+//   - remediation.go remediation dispatch and its review outcome
 //   - review_round_metrics.go, review_yield.go
-//     per-round diff metrics and the yield history derived from them (§7)
+//     per-round diff metrics and derived yield history (§7)
 //   - review_diminishing.go, drift_audit.go
-//     the diminishing-returns park and the round's drift audit (§7)
+//     diminishing-returns park and per-round drift audit (§7)
 //   - review_dispute.go, per_finding_acceptance.go
-//     review dispute decisions and per-finding routes awaiting a person
+//     review dispute decisions and per-finding routes awaiting an operator
 //   - finding_adjudication.go, finding_adjudication_inference.go,
 //     adjudication_park_cause.go
-//     the adjudication seam, its production adapter, and the park causes it
-//     reports
+//     adjudication seam, production adapter, and reported park causes
 //   - follow_up_filing.go follow-up issue filings from an adjudication
-//   - follow_up_duplicate_search.go the open-issue duplicate search a filing
-//     waits on
-//   - follow_up_filing_author.go the model draft a filing renders in the
-//     work-unit form's shape
-//   - issue_comment_proposal.go the comment a duplicate proposes in place of
-//     a filing
+//   - follow_up_duplicate_search.go open-issue duplicate search a filing waits
+//     on
+//   - follow_up_filing_author.go model draft rendering a filing in work-unit
+//     form
+//   - issue_comment_proposal.go comment proposed on a duplicate issue instead
+//     of a new filing
 //   - external_finding_quote.go, external_review_cycle.go, external_review_reentry.go
-//     admitted external findings as model input, and the re-entry cycle they
+//     admitted external findings as model input and the re-entry cycle they
 //     start
-//   - hand_back_reentry.go the hand-back cycle a lander's comment starts on
-//     the head it pushed
-//   - hand_back_wait.go why a handed-back head waits for an admitted
-//     comment, read for the reconciler's notice
-//   - check_failure_reentry.go the cycle a failed required check starts on
+//   - hand_back_reentry.go hand-back cycle started by a lander's comment on
+//     the pushed head
+//   - hand_back_wait.go wait diagnostics when a handed-back head awaits an
+//     admitted comment
+//   - check_failure_reentry.go cycle started by a failed required check on
 //     Freeside's own published head
 //   - operator_feedback.go, operator_feedback_retry.go
 //     operator feedback invocations and their retries
-//   - production_publication.go the production publication workflow: the
-//     reconcile loop, the binding re-gate, readiness, completion, and PR
-//     bindings
-//   - production_publication_runs.go the lane's per-run goroutines: which
-//     runs are busy, and no start after shutdown
-//   - production_publication_task.go publication task keys and the restart
-//     reconstruction of a stored task row
-//   - production_publication_progress.go how far a forward-route task got
-//     before this pass, read from its checkpoint, ready item, and intent
-//   - production_publication_completion.go authenticating a publication's
+//   - production_publication.go production publication reconcile loop, binding
+//     re-gate, readiness, completion, and PR bindings
+//   - production_publication_runs.go per-run publication goroutines, busy
+//     tracking, and shutdown guard
+//   - production_publication_task.go publication task keys and restart
+//     reconstruction of stored task rows
+//   - production_publication_progress.go forward-route progress read from
+//     checkpoints, ready items, and intents
+//   - production_publication_completion.go authentication of publication
 //     terminal and ready records
-//   - production_export_record.go committing the trusted export and the
-//     task that replays it
-//   - production_publication_outcome.go recovering and authorizing a
-//     committed publication outcome
-//   - production_verification.go running verification under an approved
-//     recipe and checkpointing its verdict
-//   - verification_memory_held.go the end-of-task proof of a held
-//     verification reservation, its alert, and the operator's release
-//   - production_remediation_source.go authenticating a remediation's source
-//     tree
-//   - production_publication_holds.go a publication task's run holds and
-//     retry pacing
-//   - publication_core.go the git publication transport, the publication
-//     lock, and candidate identity
+//   - production_export_record.go committing trusted exports and the task that
+//     replays them
+//   - production_publication_outcome.go recovering and authorizing committed
+//     publication outcomes
+//   - production_verification.go running verification under an approved recipe
+//     and checkpointing its verdict
+//   - verification_memory_held.go end-of-task proof for held verification
+//     reservations, its alert, and operator release
+//   - production_remediation_source.go authenticating a remediation source tree
+//   - production_publication_holds.go publication task run holds and retry
+//     pacing
+//   - publication_core.go git publication transport, publication lock, and
+//     candidate identity
 //   - publication_authoring.go, publication_render_v2.go, publication_metadata.go,
 //     publication_source_issue.go
-//     authored publication prose, its screening, public metadata, and the
-//     source-issue text
+//     authored publication prose, screening, public metadata, and source-issue
+//     text
 //   - publication_closure.go, publication_closure_wait.go
-//     the source-issue closure gate and the wait for a published task's closure
-//   - publication_watch.go the published PR's checks and review watches
-//   - publish_block_facts.go the facts a publish-block card carries
+//     source-issue closure gate and wait for a published task's closure
+//   - publication_watch.go checks and review watches on published PRs
+//   - publish_block_facts.go facts carried on a publish-block card
 //   - publication_continuation.go, publication_successor.go
 //     publication re-evaluation and successor candidates
-//   - production_handoff.go the handoff check: sealing the target's tip,
-//     verifying the head's merge into a moved tip, and retiring queued
-//     pre-publication re-entries
+//   - production_handoff.go handoff check: sealing the target tip, verifying a
+//     head merge into a moved tip, and retiring queued pre-publication
+//     re-entries
 //   - production_reentry.go, production_reentry_rebase.go, readiness_reentry.go
 //     re-earning readiness against a new base: cycles, rebase proofs, and
 //     ready-item re-entry
-//   - verification_report.go reading the verifier's immutable report bytes
+//   - verification_report.go reading immutable verifier report bytes
 //   - image_selection.go, image_upkeep.go, image_upkeep_adoption.go, image_repair_task.go
-//     project image selection, upkeep at the tip, policy adoption cards, and
-//     repair runs (§5.7)
-//   - agent_base_upkeep.go keeping the Claude agent base current at the
-//     tip, inside the image upkeep pass (§5.7)
+//     project image selection, tip upkeep, policy adoption cards, and repair
+//     runs (§5.7)
+//   - agent_base_upkeep.go keeping the Claude agent base current at the tip
+//     inside image upkeep (§5.7)
 //   - production_rebuild.go, project_image_build_gate.go
 //     candidate image rebuilds and the project-image build gate
-//   - build_cache_choice.go which stored build cache a verification starts from
+//   - build_cache_choice.go choosing a stored build cache for verification
 //   - build_cache_upkeep.go building a cache from a served default-branch tip
-//   - backup_payloads.go the outbox blob extractors the backup checkpoint reads
+//   - backup_payloads.go outbox blob extractors read by the backup checkpoint
 //
-// See docs/plan.md §5.3 (execution), §5.12 (workflow definition), §5.14
-// (conversations and effectively-once acceptance), and §11 (the 1A.0 exit).
+// See docs/plan.md §3.2 (interruption budget), §5.3 (execution), §5.4
+// (credentials, egress, and concurrency), §5.7 (the ward), §5.12 (workflow
+// definition), §5.13 (judgment calls), §5.14 (conversations and
+// effectively-once acceptance), and §7 (review policy). See
+// devlog/2026-11-07-1119-keep-signet-hooks.md for the engine-signet hook
+// layering.
 //
-// # Forge Facts
+// # Loops and Off-Pass Work
 //
-// GitHub-Flavored Markdown treats a trailing run of # in an ATX heading as a
-// closing sequence, not heading text.
+// Reconcile never waits on a network call. Production publication runs on its
+// own loop because clones, containers, and GitHub requests can block for
+// minutes, and task cancellation runs on its own loop so a provider call or
+// slow publication never delays enforcing a committed task fence. In each
+// Reconcile pass, the engine sweeps held-work notices and stopped-task items
+// after dispatch and collectors so both sweeps observe the pass's own writes.
 //
-// # Loops and Passes
+// Startup keeps a dispatch hold open until model discovery settles, preventing
+// discovery probes from competing with a task's first launch. Before dispatch,
+// an unattended health refresh keeps a repaired blocker from waiting on the
+// doctor cadence, while the admitting transaction stays the race-free
+// authority.
 //
-// Reconcile never waits on a network call. The production publication lane
-// runs on its own loop because one of its tasks can block for minutes at a
-// clone, a container, or GitHub, and task cancellation runs on its own loop
-// so a provider call or a slow publication never delays finding a committed
-// task fence. Reconcile sweeps held-work notices and stopped-task items after
-// dispatch and the collectors, so the sweeps see the pass's own writes.
+// The fake workflow skips invocations owned by other workflows without
+// consuming their outbox rows, while malformed state on its own runs fails
+// loudly. Malformed or foreign conversation intents remain pending and logged
+// without blocking other intents in the pass. Off-pass discussion workers
+// reload their intent and skip the model call if a reply already exists, so
+// one reply never triggers two calls.
 //
-// The daemon closes the dispatch hold once startup model discovery settles,
-// so a discovery probe never runs beside a task's first launch. The
-// unattended health refresh before dispatch only keeps a repaired blocker
-// from waiting for the doctor's cadence; the admitting transaction stays the
-// race-free authority.
+// Off-pass caches (research fetches and start checks) live in memory only, so
+// a restart drops them and the next pass reruns them:
 //
-// The fake workflow lane skips an invocation another workflow owns without
-// consuming its outbox row; malformed state for its own run stays a loud
-// error. A malformed or foreign conversation intent stays pending and logged
-// and never stops the other intents in a pass. An off-pass discussion worker
-// reloads its intent and skips the model call when a reply already exists,
-// so one reply never costs two calls.
+//   - A pass that consumes a research result re-checks the state the fetch
+//     depended on before writing.
+//   - Start checks key on (invocation, admission), so a superseded
+//     admission's result never serves its replacement, and a passed check
+//     grants nothing because Start checks again.
+//   - Each cache holds its lock across lookup and start so a finished run
+//     never restarts, and a run whose context ended stores no result.
 //
-// Stage-driver seed and export boundaries and attention-item resolution keep
-// crash registries of their own, in their own test suites, beside
-// AllDurableTransitions.
+// A daemon shares one RunningWork counter. BeginUnlessDraining increments the
+// count before checking for a drain so a readiness read between the check and
+// launch still sees the work.
 //
-// The off-pass caches (research fetches and start checks) live in memory
-// only, so a restart forgets them and the next pass runs them again. The pass
-// that takes a research result re-checks the state the fetch was made
-// against before it writes. A start check is keyed by the admission it
-// checked, so a superseded admission's answer never serves its replacement,
-// and a passed check grants nothing: Start checks again. Each cache holds its
-// lock across the lookup and the start, so a finished run never starts again,
-// and a run whose context ended keeps no result.
+// Observations are projections only and gate nothing. The pacer keeps stamps
+// in memory, so restart re-observes everything; a failed hold write drops its
+// stamp to retry on the next pass. Publication records its holds directly
+// because its retry window already paces them.
 //
-// # Retries and Re-runs
-//
-// A daemon re-run is safe because the stage driver records a loss only after
-// ward proves every runtime object absent and releases the auth-store lease,
-// so no second writer starts beside a live first one. Cancellations never
-// count toward the re-run limit, or routine updates would exhaust it and
-// raise cards for healthy work. A remediation round or operator-feedback
-// invocation never re-runs: a fresh attempt starts from the run's base and
-// would discard the reviewed work.
-//
-// A capability retry inherits the failed run's policy keys, so a choice its
-// admission would refuse could only allocate a run that holds forever; the
-// card never offers one.
-//
-// # Records and Evidence
-//
-// The daemon and the real-run verifier share one backup payload registry,
-// because a verifier missing a kind the daemon writes reads the checkpoint
-// as unhealthy.
-//
-// A Claude usage capture reaches the sink at terminal collection or, for an
-// unattended production export that is never collected, when the export is
+// Claude usage captures reach the sink at terminal collection or, for
+// unattended production exports that are never collected, when the export is
 // recorded. Reporting runs outside any store transaction because the sink
 // reads the store.
 //
-// Closure-card settlement keys on the recorded pull request and issue facts,
-// not on task completion, so it reaches a unit whose completion is
-// foreclosed. The sweep settles every candidate in one read and writes only
-// for a settled unit; a unit whose records fail their gates is logged and
-// the sweep goes on.
+// Stage-driver seed and export boundaries and attention-item resolution keep
+// crash registries in their own test suites beside AllDurableTransitions.
 //
-// A daemon-memory alert row that fails to decode counts as an existing
-// alert, so repeated keeps never pile up items.
+// # Dispatch, Admission, and Holds
 //
-// The drift-audit failure fact stores a coarse reason only, because an
-// inference error can quote model output. A canceled audit call returns the
-// context error and records no failure, so the round keeps its one call. A
-// store refusal of a returned audit is a contradiction between stored rows,
-// not a failed audit, and propagates. The audit's undo text is advisory: a
-// reversal's path comes from the cited finding's location.
+// An attempt number is the restart index, and admission commits in the same
+// transaction as the attempt so replays run under the stored admission. With
+// no stored record, an unconfigured engine starts as before while a configured
+// one fails closed. Two offers for one attempt differ only by host. The
+// review-configuration gate runs only under an unattended composition;
+// attended or unconfigured replays follow their stored record, and attended
+// production intents stay pending until an unattended composition runs them.
+// Task naming queues after every start in a pass so a later hold or error
+// never skips naming a durable dispatch.
 //
-// Only stored fields feed an external finding's quote, so a reader holding
-// the finding rebuilds the same bytes and can compare them with an input it
-// did not write.
+// Unknown-invocation handling depends on intent and Stop state: an unknown
+// invocation is ambiguous while its intent is pending (the pass waits), lost
+// once its intent was dispatched and the driver does not recognize it, and
+// read as stopped rather than lost when a Stop retired it under any Stop
+// state (because a restore lets the operator stop the task again). Acceptance
+// re-reads admission inside signet's committing transaction so the verdict
+// cannot go stale before completion commits.
 //
-// # External Review Cycles and Adjudication
+// The engine logs launch-wait keepalive failures instead of returning them,
+// costing a waiter at most its queue position; the ticker uses a context
+// detached from the first holder so it survives if that holder finishes first.
 //
-// A cycle reads its admitted findings live, so a reviewer can leave one more
-// between the cycle's ready item and the end of its task. The round's open set
-// is the one its stored adjudication or dispute binding fixes; the newcomer was
-// never judged, and the trigger starts the next cycle for it. A disposition
-// the cycle's own first round writes does not move a finding to answered, so
-// the split reads the same before and after the round records its outcomes.
-// When adjudication refuses, the first round's card stays pending so a later
-// pass, including one after a restart, consumes the person's routes.
+// Automatic daemon re-runs stay safe because the stage driver records a loss
+// only after ward proves every runtime object absent and releases the
+// auth-store lease, preventing a second writer alongside a live first one.
+// Cancellations do not count toward the re-run limit so routine updates never
+// exhaust it for healthy work. Remediation rounds and operator-feedback
+// invocations never re-run, because restarting from the run's base would
+// discard reviewed work.
 //
-// A trigger pass whose coordinates the lane could not decode again starts
-// nothing: a task row the lane would quarantine on every pass is worse than no
-// cycle.
+// Hold classification and notices follow four rules:
 //
-// A Discuss revision keeps the compatibility the first adjudication gave a
-// hand-back comment, read from the round's authority. The adjudicator never
-// receives the implementer's reasoning.
+//   - Invocation-scoped holds block only that launch because they say nothing
+//     about other work in the pass. A drain or pause still starts intents
+//     admitted beforehand so held slots cannot block restart readiness, and
+//     because pause and readiness cards are advisory, the hold is what shows a
+//     launch is waiting.
+//   - Rows sharing a reason are ordered so more specific checks precede agent
+//     admission on joined errors. Unserved bases and refused project settings
+//     name no check because the vocabulary has none and blaming agent
+//     admission would be false. Operator-free waits (fenced work, triage, base
+//     fetch, and start-authority checks) record no reason and sit last so a
+//     joined reasoned cause keeps its reason.
+//   - Runs whose recorded base left its branch stop on their lane's pre-start
+//     path before classification, leaving the base-left-branch row for runs
+//     with no recorded base and the generic discuss lane. A marked generation
+//     reaches classification from the admitting write without an agent refusal
+//     if the mark landed after role resolution. A run's own egress policy
+//     refusal stays held until Stop (run policy never changes), while an
+//     unenforced composition profile clears once enforced. Corruption,
+//     identity inconsistency, and binding errors stay fatal. Legacy
+//     identity_parallelism holds clear on start with the pool hold that
+//     replaced them.
+//   - The held-work resolver skips notices on closed task workflows (closure
+//     retirement owns them and ending a hold never rewrites them as resolved),
+//     leaves a notice open with a warning if its hold row is unreadable (the
+//     next hold write overwrites the row), and recomputes the stale set inside
+//     its write so each resolve advances the item's version.
 //
-// Deferred findings are searched for duplicates, and new ones drafted, before
-// the write that proposes their filings, because both call a model and the
-// search calls GitHub. The drift audit runs after the dispatched check, so a
-// round whose remediation is already queued, or was dispatched before the
-// audit existed, never parks under it. An external review cycle's first round
-// runs no audit: the item an audit park raises answers only the record's
-// findings.
+// Quota-park resume gates read only durable facts (attempt reason, parent
+// terminal, and pool record), never the hold row, which a milestone or another
+// hold can replace. The refused-window mark writes whenever a reset and
+// enrollment exist because it describes the pool regardless of task outcome.
+// Parking checks that the next attempt is allocatable before allocating,
+// because allocation writes before checking Stop and rejects a non-latest
+// parent, which would otherwise abort the terminal's whole transaction.
 //
-// # Held-Work and Hand-Back Notices
+// An attempt whose card chose the role's agent bypasses routing and pool holds
+// because the card overrides the task's lines for that attempt. Routing reads
+// stored admissions without re-gating against current policy so later
+// trust-profile changes never hide history. A pick on the drain-first account
+// passes over nothing, even marked candidates on that account.
 //
-// The held-work resolver skips a notice whose task workflow is closed:
-// closure retirement owns that card, and the hold ending never rewrites it as
-// resolved. An unreadable hold row leaves its notice open with a logged
-// warning, since the next hold write overwrites the row. The resolver
-// recomputes the stale set inside its write, so each resolve advances the
-// item's current version.
+// Re-admission reads the authenticated admission record rather than re-gating
+// against current policy: deciding whether to supersede asks about the stored
+// record, and the following replay re-gates whichever admission it finds. If
+// writing a refused replay's notice fails, the pass returns that error without
+// the refusal so a hold cannot hide the write failure.
 //
-// The commenter logins a hand-back wait names are untrusted forge text, fit
-// only for display.
+// A task-line change binds attempts admitted after it commits; it serializes
+// with other writes, not with an admission's earlier read, so an in-flight
+// admission may still run on the old line. Without an agent tree, a router or
+// move head cannot be held to its policy, so re-requesting its selection
+// records a backing change; a v2 move record's line for its own role under an
+// enrollment-ordering revision reads nothing from the tree and keeps its head.
+// SetWorkflowPolicyTx trusts its caller to have verified that the daemon
+// serves the project named in a project-scoped request.
 //
-// # Hold Classification
+// # Submission, Specification, and Feedback
 //
-// A hold scoped to one invocation (an update drain, an execution pause, a
-// project that is not ready, an unproved image, a cordon or writer class, a
-// start host, an egress profile, an unserved base, or agent admission) holds
-// only that launch, because its verdict says nothing about the other work in
-// the pass. A drain or pause still starts an intent admitted before it, or
-// its held slot would keep the restart from ever being ready. The pause's and
-// readiness's cards are advisory, so the hold is what shows a launch waits.
+// Shared submission primitives (run-ID derivation, input-artifact
+// registration, and the declared-path boundary) live in engine because signet
+// cannot import engine and the client surface cannot reach the CLI.
+// SubmittedPathBoundary rejects policies with no enforceable declared paths at
+// submission so they fail immediately instead of sitting held forever at the
+// runner's start-time path gate.
 //
-// Rows that share a reason are ordered only for the check a joined error
-// names, so a more specific cause precedes agent admission. An unserved base
-// and refused project settings name no check: the vocabulary has none, and
-// the agent check would blame an agent that was never asked. Fenced work, a
-// triage call, a base fetch, and a start-authority check record no reason,
-// because nothing waits on an operator; they come last so a reasoned cause
-// joined with one keeps its reason.
+// Submission and triage resolve a task's managed source issue before specifier
+// admission, relying on daemon start to bind the configured project. A
+// flag-composed daemon binds no project until its first admission, so a task
+// submitted beforehand records no issue while triage after a later start reads
+// the issue it names. Off-pass triage re-checks whether the task still needs
+// triage before calling the model in case a run finished meanwhile. The
+// issue-title namer and agent namer read a task's issue under one invocation,
+// ordinal, and research purpose because the fetcher recovers a stored read
+// only when its purpose matches.
 //
-// A run whose recorded base left its branch stops on its lane's pre-start
-// path before classification; the base-left-branch row holds only a run with
-// no recorded base, and the generic discuss lane, which has no such path. A
-// marked generation reaches classification from the admitting write without
-// the agent refusal, because the mark landed after role resolution read the
-// store. An egress refusal for a run's own policy stays held until the
-// operator stops the run, since a run's policy never changes; a profile the
-// composition does not enforce clears once it does. Immutable-record
-// corruption, identity inconsistencies, and binding errors are never mutable
-// policy refusals: they stay fatal. A stored identity_parallelism hold, which
-// nothing produces any more, clears on start with the pool hold that replaced
-// it.
+// Specification runs follow five non-obvious boundaries:
 //
-// # Host Verification Slots
+//   - SubmitSpecificationRun's spec-artifact arm skips the readiness gate
+//     because production callers either use SubmitSpecificationRunTx with the
+//     daemon's gate or gate label-intake occurrences before admitting them.
+//   - Label intake treats a reserved run's iteration-1 dispatch marker as its
+//     start and never re-decides launch once it exists; callers holding a
+//     write transaction check the marker by key inside it so a concurrent
+//     start is not stranded.
+//   - AuthenticateSpecificationInvocationMarker checks only run and stage and
+//     grants no execution authority because it has no store snapshot to
+//     rebuild prior transitions; executors authenticate with
+//     AuthenticateSpecificationInvocationTransition.
+//   - A run counts its iteration budget from its own FirstIteration, so a
+//     revision campaign starting at iteration 2 receives the same number of
+//     iterations as an ordinary run.
+//   - Accepted specification and discussion replies record no terminal
+//     milestone to clear a refusal hold, so the hold clears before the
+//     acceptance write; clearing afterward could leave an accepted attempt
+//     behind a reconcile error.
 //
-// The macOS executor leases no quarantined slot again until freesided
-// restarts, so a job that meets every slot quarantined raises a notice, while
-// a busy executor retries quietly. The host room can't tell a served command
-// from one that failed a check before leasing, so both count as served: the
-// notice retires, and returns on the next pass that meets every slot
-// quarantined. Retirement runs at the verification site, on the host room's
-// record, because a pass that ends before the executor is asked says nothing
-// about the slots.
+// Undeliverable accepted operator answers (oversize feedback, a revision that
+// would exceed the specification size limit, or a run whose admitted trust
+// profile no longer decodes) record one advisory notice per command instead of
+// failing the pass, so reconciliation converges. The named run is already
+// superseded or concluded, and the recorder trusts its caller to have
+// authenticated the accepted command.
 //
-// # Project Images
+// Revising a revision campaign starts from the campaign's iteration-2 root.
+// Re-entered ready items never offer return_to_agent, so such an answer fails
+// as a mismatch. Feedback reuses the stored candidate patch (daemon-authored
+// and digest-sealed in the same store) instead of rebuilding it, keeping forge
+// I/O off the dispatch path. Queued feedback intents reference a store
+// artifact rather than a backup blob and add nothing to the backup digest
+// closure. Feedback cards with missing or damaged retry parents offer nothing;
+// command and task reconciliation diagnoses them.
 //
-// A maintenance task runs at the refused tip on the image the refusal was
-// measured from: the one bounded exception to the image-admissibility checks
-// (plan §5.7). Whether a run qualifies is re-read from the store, never
-// taken from the run, and the caller still checks the run's base and image.
+// # Review, Adjudication, and Drift
 //
-// Selection prefers a proved image, so a new pointer or a run at an older base
-// needs no conformance pass while a proved image still serves. Record order
-// keeps the choice stable across passes and lets an earlier write-once record
-// serve an older base. A selection error is a failure to read the base, never
-// a verdict on an image.
+// Review admission skips expiry checks for a store the review source refreshes
+// under its lease, since it has no expiry to enforce. Every review launch
+// passes an explicit model and effort covered by the approved review
+// configuration digest, refusing native-default model and harness-default
+// effort selections. Review admission never consults the selection gate so
+// open work owned by retired identities can finish through review.
 //
-// The daemon runs one image upkeep per repository, each on its own worker.
-// They share one rebuild, so builds take one gate and the host's one builder
-// VM, and one repository's passes take turns on its pointer, so the second
-// re-checks the pointer the first advanced instead of building it again. The
-// start pass measures the tip again because a new binary can change a verdict;
-// the scheduled pass reuses a settled refusal so a failing build is not
-// repeated every fire, which is why maintenance submission must converge when
-// called again. A host fault never settles: the next trigger retries it, and
-// an attempt keeps waiting on a rebuild. A checkout that can't be measured,
-// most often because the image's build commit is off the default branch, is a
-// host fault, not a verdict on the tip.
+// A review guide grants nothing: it is display text from untrusted pointers,
+// so an excerpt the daemon cannot read resolves with a reason instead of
+// blocking the item. Resolution decodes the same stored bytes through the
+// shared decoder to produce the same trimmed guide. Review instructions
+// refused for content or delivery budget hold publication durably, whereas
+// filesystem or artifact-store errors keep their error and retry. Review-round
+// diff metrics are never backfilled, so gaps are permanent and only a
+// deterministic refusal records one.
 //
-// An image is current only when it was also prepared with this binary's
-// preparation sources, because admissibility alone takes an image at its own
-// build commit, so after an upgrade an image built at the tip would never be
-// rebuilt. Upkeep reuses only a recorded image built at a commit the checkout
-// holds, because the next pass measures the next change from the pointed-to
-// image's build commit. A rebuild reads the recipe out of the image: a rebuild
-// changes dependencies, never what verification runs. Only an image-policy
-// adoption answers a changed recipe, and a refusal an adoption answers is not
-// settled, so the tip is measured again.
+// A persisted shadow review record crossed its source and configuration trust
+// boundaries before committing, so later passes re-gate its routed bindings
+// without requiring the optional source to be composed. Store and
+// trust-boundary failures fail loudly because losing a completed shadow result
+// would invalidate the classifier ceiling. Releasing an abandoned shadow
+// review's slot never outranks ward: a launched review keeps its slot until
+// ward proves it gone.
 //
-// A rebuild takes the pointer turn first, holding nothing a build slot or a
-// release needs; recovers left builds under a slot, so their memory is not
-// counted twice; then reserves memory holding no gate, because the proof that
-// releases a lane build's reservation takes the gate. The drain check runs
-// once the slot is held, so a drain requested while the pass waited still
-// holds the build, and the pass settles nothing. A cancelled pass and a
-// registry refused for memory are no verdict on the tip. The builder's return
-// is not the record: the pass gates the record the store holds, and a record
-// that disagrees with the build is a host fault that leaves the pointer.
-// A recipe read cancelled with the pass keeps an unproven container cleanup's
-// mark, so the build's reservation stays held. The served-tip callback runs
-// from passes that may overlap, so it must not block and must be safe for
-// concurrent calls.
+// External review cycles, readiness re-entry, and adjudication enforce these
+// invariants:
 //
-// # Dispatch and Admission
+//   - External finding quotes read only stored fields so another reader can
+//     rebuild identical bytes for comparison. Commenter logins named in a
+//     hand-back wait are untrusted forge text, fit only for display.
+//   - Cycles read admitted external findings live so a late reviewer comment
+//     still arrives before task completion. The round's open set is fixed by
+//     its stored adjudication or dispute binding, so an unjudged newcomer
+//     starts the next cycle. Dispositions written by the cycle's first round
+//     do not move findings to answered, keeping the split identical before and
+//     after recording. On adjudication refusal, the first round's card stays
+//     pending so a later pass or restart consumes the operator's routes.
+//   - Readiness re-entry starts inside the transaction that writes the
+//     supersession so a restart never finds a superseded item without a cycle.
+//     A head change is reviewed against the last review's base; older review
+//     records lacking a base start no cycle.
+//   - Neither an external-review cycle trigger nor a readiness re-entry starts
+//     a cycle when the lane cannot decode its coordinates again, avoiding a
+//     task row quarantined on every pass.
+//   - A Discuss revision preserves the compatibility the first adjudication
+//     gave a hand-back comment, read from the round's authority. The
+//     adjudicator never receives the implementer's reasoning. Duplicate
+//     searches and filing drafts run before the write that proposes filings
+//     because both call a model and the search calls GitHub.
+//   - Drift audits run after the dispatched check so an already-queued or
+//     pre-audit remediation never parks, and never on an external cycle's
+//     first round because an audit-park item answers only the record's
+//     findings.
+//   - Drift-audit failure facts record a coarse reason only so inference
+//     errors cannot quote model output. Canceled calls return the context
+//     error without recording failure so the round keeps its one call, store
+//     refusals of a returned audit propagate as contradictions, and undo text
+//     is advisory because reversal paths come from the cited finding's
+//     location.
 //
-// An attempt number is the restart index, and its admission is recorded in
-// the same transaction as the attempt, so a replay starts under the stored
-// admission. With no stored record, an engine that admits nothing starts the
-// attempt as before and a configured one fails closed. Two offers for one
-// attempt differ only by host. The review-configuration gate runs only under an
-// unattended composition; an attended or unconfigured replay follows its
-// record. An attended production intent stays pending until an unattended
-// composition runs it. Conversation naming is queued after every start in a
-// pass, so a later hold or error never skips naming a task whose dispatch is
-// already durable.
+// # Publication and Project Images
 //
-// An unknown invocation is ambiguous while its intent is pending or a Stop
-// retired it, so the pass waits; a dispatched intent whose invocation the
-// driver doesn't know is lost. Acceptance re-reads the admission inside
-// Signet's committing transaction, so its verdict can't go stale before the
-// completion commits.
-//
-// A launch-wait keepalive failure is logged, not returned: it costs a wait at
-// most its place in the order. The ticker runs on a context detached from
-// the first holder's, since that holder may end before later ones.
-//
-// # Observations
-//
-// Observations are a projection only; nothing gates on them. The pacer's
-// stamps live in memory, so the first pass after a restart observes
-// everything again. A failed hold write drops its stamp so the next pass
-// retries it. The publication workflow records its holds directly, because
-// its retry window already paces them.
-//
-// # Operator Feedback
-//
-// An accepted answer that can't be delivered records one notice per command
-// instead of failing the pass, so the reconcile converges. Two cases take this
-// route besides an oversize feedback input: a revision request that would
-// exceed the specification size limit, which a near-limit contract can reach
-// once the revision fields are added, and a run whose admitted trust profile no
-// longer decodes, so its patch can't be rebuilt. Both are about one command,
-// not an engine fault. The notice is an advisory that impairs nothing, because
-// the run it names is already superseded or concluded. The recorder trusts its
-// caller to have authenticated the accepted command.
-//
-// A revision of a revision campaign revises again from the campaign's
-// iteration-2 root. A re-entered ready item never offers return_to_agent, so
-// such an answer is refused as a mismatch. The feedback input takes the
-// candidate patch as stored rather than rebuilding it: the patch is
-// daemon-authored and sealed by its digest in the same store as the command,
-// and rebuilding it would put forge I/O on the dispatch path. A queued feedback
-// intent references a store artifact, not a backup blob, so it adds nothing to
-// the backup digest closure. A feedback card whose retry parent is missing or
-// damaged is offered nothing; the command and task reconciliation diagnoses
-// it.
-//
-// # Publication Lane Holds and Runs
-//
-// The hold-only composition records attended_mode_active for the tasks it
-// pauses but nothing for a malformed task key: handling an unquarantined row
-// belongs to the active composition. A run's goroutine clears its busy mark
-// just before the run is freed, so a busy snapshot can miss a run only after
-// its work is done, and the lane still refuses to start it twice. A
-// scope-conflict candidate parks before any verification, review, or forge
+// The hold-only publication composition records attended_mode_active for
+// paused tasks and skips malformed task keys, leaving unquarantined rows to
+// the active composition. A publication run's goroutine clears its busy mark
+// just before freeing the run, so a busy snapshot can miss a run only after
+// its work finishes while the lane still refuses to start it twice.
+// Scope-conflict candidates park before any verification, review, or forge
 // effect, and a replacement candidate reads only the scope decision bound to
 // its own head.
 //
-// # Publication Authoring
+// When macOS host verification meets every slot quarantined, it raises a
+// notice, whereas a busy executor retries quietly. The host room cannot
+// distinguish a served command from a pre-lease check failure, so both count
+// as served and retire the notice (which returns if the next pass meets every
+// slot quarantined again). Retirement runs at the verification site on the
+// host room's record because a pass that exits before asking the executor says
+// nothing about slots.
 //
-// The publication author runs once per reviewed candidate, keyed by run, head,
-// and base, after the final clean review. Its checkpoint stops a rerun from
-// calling the author again, and the role never blocks publication: an author
-// error, an artifact the screen refuses, or a title that isn't one trimmed line
-// records a v1 fallback instead. The artifact and its checkpoint are stored in
-// one transaction, and the checkpoint row must converge byte for byte.
+// Publication authoring and metadata follow these boundaries:
 //
-// Every render re-screens the stored artifact and re-checks its title, since
-// policy can tighten between authoring and a replay. The sensitivity class, not
-// the screen, controls content sensitivity. When the repository is now more
-// open than the stored class allows, the render falls back to v1. When the
-// visibility read fails, normal-class content keeps its class and replays
-// unchanged; any other class falls back to v1.
+//   - The author runs once per reviewed candidate (keyed by run, head, and
+//     base) after the final clean review. Its checkpoint stops reruns from
+//     re-calling the author, and errors, failed screens, or titles that are
+//     not a single trimmed line fall back to v1 rather than blocking
+//     publication. The artifact and checkpoint commit in one transaction, and
+//     the checkpoint row must converge byte for byte.
+//   - Every render re-screens the stored artifact and re-checks its title
+//     because policy can tighten before replay. The sensitivity class, not the
+//     screen, controls content sensitivity: if the repository is now more open
+//     than the stored class allows, render falls back to v1; if reading
+//     visibility fails, normal-class content replays unchanged and any other
+//     class falls back to v1.
+//   - Authoring reads pull-request templates from the trusted base commit's
+//     git objects because the checkout has no working tree. Verification and
+//     review outcomes passed to the author are truncated to bounded
+//     valid-UTF-8 prefixes because neither is digest-bound, and input-building
+//     failures record only the step name, never raw error text.
+//   - Successor lookup authenticates every sealed successor of a run, not only
+//     the one in hand. Remediating a handoff conflict in a run that never
+//     published is still that run's first publication.
+//   - Immutable imported accounts cannot be repaired by re-reading the task;
+//     task-level cancellation is the recovery boundary for a held metadata
+//     task. Source issue URLs and the shared source-issue checkpoint are
+//     descriptive only and grant no closing authority; v1 records name the
+//     source issue in prose, while authored records leave that to the
+//     publisher's source-reference section.
+//   - Continuation offers with missing or damaged retained evidence grant
+//     nothing (reconciliation diagnoses them). The task scan authenticates and
+//     quarantines pending continuation payloads instead of replaying them as
+//     lane-fatal commands. Separate-work routes are proposed when their
+//     decision lands, so continuations propose only deferred rows.
 //
-// The pull-request template is read from the trusted base commit's objects,
-// because the checkout has no working tree. The verification and review
-// outcomes fed to the author are cut to a bounded valid-UTF-8 prefix, since
-// neither is digest-bound. An input-building failure records its step name,
-// never the underlying error text. A run's successor lookup requires every
-// sealed successor of the run to authenticate, not only the one in hand. A
-// handoff conflict's remediation in a run that never published is still the
-// run's first publication.
+// Project-image selection, upkeep, and rebuilds maintain these invariants:
 //
-// # Publication Metadata and Continuations
+//   - Maintenance tasks run at the refused tip on the image the refusal was
+//     measured from (the one bounded exception to image-admissibility checks,
+//     docs/plan.md §5.7); qualification is re-read from the store, and the
+//     caller still checks base and image.
+//   - Selection prefers a proved image so new pointers and older bases need no
+//     conformance pass while a proved image serves. Record order keeps the
+//     choice stable and lets earlier write-once records serve older bases. A
+//     selection error means a base-read failure, never a verdict on an image.
+//   - One repository's upkeep passes take turns on its pointer so a second
+//     pass re-checks the pointer the first advanced instead of rebuilding.
+//     Startup passes re-measure the tip because a new binary can change a
+//     verdict, while scheduled passes reuse settled refusals so failing builds
+//     do not repeat (requiring maintenance submission to converge on repeat
+//     calls). A checkout that can't be measured (most often because the
+//     image's build commit is off the default branch) is a host fault, not a
+//     verdict on the tip: it never settles, the next trigger retries it, and
+//     an attempt keeps waiting on a rebuild.
+//   - An image is current only when prepared with this binary's preparation
+//     sources, or an upgraded binary would keep an old image built at the tip.
+//     Upkeep reuses only recorded images built at a commit the checkout holds
+//     because the next pass measures changes from that commit. Rebuilds read
+//     the recipe from the image (changing dependencies, never verification
+//     commands); only an image-policy adoption answers a changed recipe, and
+//     an adopted refusal is unsettled so the tip is measured again.
+//   - Rebuilds take three steps in a fixed order: take the pointer turn first
+//     (holding nothing a build slot or release needs), recover leftover builds
+//     under a slot (so memory is not double-counted), and then reserve memory
+//     holding no gate (because releasing a lane build's reservation takes the
+//     gate). Drain checks run after acquiring the slot so a drain requested
+//     while waiting still holds the build without settling.
+//   - Canceled passes and memory refusals are not tip verdicts. The builder's
+//     return is not authoritative: the pass gates the stored record and treats
+//     disagreement as a host fault leaving the pointer unchanged. A recipe
+//     read canceled with the pass keeps an unproven container cleanup's mark
+//     so memory stays held. The served-tip callback runs from overlapping
+//     passes, so it must be concurrency-safe and never block.
 //
-// An immutable imported account can't be repaired by re-reading its task; the
-// task-level cancellation command is the recovery boundary for a held metadata
-// task. A source issue URL is descriptive only and never grants issue-closing
-// authority, and the source-issue checkpoint the two author sites share binds
-// advisory prose without granting closure. A v1 record names its source issue
-// in prose; an authored record leaves that to the publisher's source-reference
-// section.
+// # Closure, Cancellation, and Memory Proof
 //
-// A continuation offer whose retained evidence is missing or damaged grants
-// nothing; reconciliation owns the diagnosis. A pending continuation payload is
-// authenticated and quarantined by the task scan rather than replayed as a
-// lane-fatal command. A separate-work route was proposed when its decision
-// landed, so a continuation proposes only its deferred rows.
-//
-// # Quota Parks and Routing
-//
-// A quota park's resume gate reads only durable facts: the attempt reason,
-// the parent's stored terminal, and the pool's record. The hold row is the
-// operator's view of the park, never the gate, because a milestone or another
-// hold replaces that row. The refused window's mark is written whenever a
-// reset and an enrollment exist, since it is a fact about the pool whatever
-// happens to the task. A park first checks that the next attempt can be
-// allocated, because the allocation writes before it checks the task's stop
-// and refuses a parent that is not the campaign's latest attempt; either
-// refusal would otherwise fail the refused terminal's whole transaction.
-//
-// An attempt whose card chose the role's agent neither routes nor holds: the
-// card overrides the task's lines for that attempt, so their pool is not the
-// one it runs on. Routing reads stored admission records without re-gating
-// them against current policy, because it asks what history holds and a later
-// trust-profile change must not hide it. A pick on the drain-first account
-// passes over nothing, even a marked candidate on that account. Task lines
-// come from the store ordered by role, then version, so a role's last line is
-// its head.
-//
-// # Re-admission
-//
-// Re-admission reads the authenticated admission record, not the
-// current-policy read: whether to supersede is a question about the record as
-// it stands, and the replay that follows re-gates whichever admission it
-// finds. When a refused replay's notice can't be written, the pass returns
-// that error without the refusal, whose hold would hide the failure.
-//
-// # Readiness Re-entry
-//
-// A readiness re-entry starts in the transaction that wrote the supersession,
-// so a restart never finds the item superseded with no cycle behind it. A
-// head change is reviewed against the base the last review used; a review
-// record from before reviews carried a base has none to reuse, so it starts
-// no cycle. Coordinates the lane could not decode again also start nothing: a
-// task row it would quarantine on every pass is worse than no cycle.
-//
-// # Review Admission, Guides, and Rounds
-//
-// Review admission skips launch coverage: the review launch forbids auxiliary
-// inference and no review adapter declares that control yet, so the launch
-// shape waives it. A store the review source refreshes under its lease has no
-// expiry to hold the check to. Every review launch passes a model and an
-// effort, and the approved review configuration digest covers both, so a
-// selection naming the native-default model or the harness-default effort is
-// refused rather than run on the harness's defaults. The selection gate is
-// not consulted: it holds new writer work until no retired identity owns open
-// work, and that work finishes through its reviews.
-//
-// A review guide grants nothing: it is display text from untrusted pointers,
-// so an excerpt the daemon can't read resolves with a reason rather than
-// blocking the item. The importer records the guide's trims, and resolution
-// decodes the same bytes to the same trimmed guide.
-//
-// A review instruction refused for its content or delivery budget holds the
-// publication durably; a filesystem or artifact-store failure keeps its own
-// error, and the pass retries it. Review-round diff metrics are never
-// backfilled, so a gap is permanent and only a deterministic refusal records
-// one.
-//
-// # Shadow Review
-//
-// A persisted shadow review record crossed the source and configuration trust
-// boundary before it committed, so a later pass re-gates its routed bindings
-// but never requires the process to compose the same optional source. Store
-// and trust-boundary failures fail loudly, because silently losing a
-// completed shadow result would invalidate the classifier ceiling. Releasing
-// an abandoned shadow review's slot does not outrank the ward: a launched
-// review keeps its slot until the ward proves it gone.
-//
-// # Running Work and Source Issues
-//
-// A daemon shares one RunningWork. BeginUnlessDraining counts the work before
-// it checks for a drain, so a readiness read that lands between the check and
-// the launch still sees it.
-//
-// Submission and triage both resolve a task's managed source issue before the
-// specifier's admission, so both rely on daemon start binding the configured
-// project; a daemon composed from flags binds none until its first admission.
-// A task submitted before any start bound its project records no issue, yet
-// triage after a later start reads the issue it names.
-//
-// # Specification Runs
-//
-// SubmitSpecificationRun's spec-artifact arm applies no readiness gate
-// because no production code calls it: operator and client submissions use
-// SubmitSpecificationRunTx with the daemon's gate, and label intake gates an
-// occurrence before it admits one.
-//
-// Label intake reads a reserved run's iteration-1 dispatch marker as its
-// start. A run whose marker exists is already launched, so intake never
-// decides its start again, and a caller that holds a write transaction checks
-// the marker by key inside it, so a start in the same instant is not
-// stranded.
-//
-// AuthenticateSpecificationInvocationMarker checks only a marker's run and
-// stage and grants no execution authority, because it has no store snapshot
-// to rebuild the transitions before it. An executor authenticates with
-// AuthenticateSpecificationInvocationTransition.
-//
-// A run counts its iteration budget from its own first iteration, so a
-// revision campaign's run, which starts at iteration 2, gets the same number
-// of iterations as an ordinary run.
-//
-// An accepted specification or discussion reply records no terminal milestone
-// that would clear a refusal hold, so the hold is cleared before the
-// acceptance write: a clear that failed after the write would leave an
-// accepted attempt behind a reconcile error.
-//
-// # Task Submission, Triage, and Naming
-//
-// The submission primitives the operator CLI and the client command surface
-// share (the run-id derivation, input-artifact registration, and the
-// declared-path boundary) live in the engine because signet cannot import the
-// engine and the client surface cannot reach the CLI.
-//
-// SubmittedPathBoundary refuses, at submission, a policy that names no
-// enforceable declared paths. The runner's start-time path gate compares a
-// policy with one daemon's configuration, so it holds rather than fails, and
-// such a policy would otherwise sit held forever.
-//
-// The off-pass triage call checks again that the task still needs triage
-// before it calls, because a run that finished meanwhile may have recorded it.
-//
-// The issue-title name and the agent namer read a task's issue under one
-// invocation, ordinal, and research purpose, because the fetcher recovers a
-// stored read only when its purpose matches. maxTaskNameRunes is the bound the
-// API's task-name description and the app's mock validator also state.
-//
-// # Summary Claims
-//
-// Clients route only a reserved inline claim into the summary layer, so a
-// reserved claim without summary authority keeps its artifact reference as an
-// ordinary claim and loses only its inline prose.
-//
-// # Workflow Closure and Task Stop
-//
-// One closure's failed cleanup is logged and leaves its card visible for
-// repair, while the other closures continue. An intent whose loader cannot
-// authenticate its run is skipped and never gains closure authority from
-// guessed fields. The open-workflow check reads before the retirement write,
-// because the driver's inspection reads the store too; a closure that read
-// misses is the next pass's to retire. A closed workflow's late discussion
-// reply is kept only when one is present and free of secrets; anything else
+// Closure-card settlement keys on recorded PR and issue facts rather than task
+// completion so it still settles units whose completion is foreclosed. The
+// sweep inspects candidates in one read, writes only for settled units, and
+// logs gate failures without stopping. On workflow closure, a failed cleanup
+// logs and leaves its card visible for repair while other closures continue;
+// the engine skips intents whose loader cannot authenticate their run so
+// guessed fields never grant closure authority. The open-workflow check runs
+// before the retirement write because driver inspection reads the store too,
+// leaving any missed closure to the next pass. Late discussion replies on
+// closed workflows are kept only when present and secret-free; everything else
 // stays in the observation inbox.
 //
-// TaskCancellationRuntime's StopRun proves every stage, review,
-// verification, and advisory child of a run absent; a display state or a
-// missing process-local entry is no proof. An unprovable reason must hold as
-// long as the state root does, and a failed read is always an error, never a
-// reason. A fenced or closed workflow stops advancing but keeps its
-// observations, and only the cancellation coordinator asks a provider to stop.
+// On task completion, unrouted findings on a superseded dispute cannot be
+// filed (they lack an adjudication entry) and stay visible on the closed card
+// and task record. Completion leaves ready-for-final-review items to their
+// owner (the merge observer) and leaves task and effect proposals decidable
+// because they ask for effects completion does not perform.
 //
-// Every open Stop, settled ones included, cancels the task's in-process
-// execution on each pass, so a restarted process launches nothing for a
-// fenced task. An attempt a confirmed Stop proved never launched (admitted,
-// undispatched, and unknown to the driver) is retired inside the engine's
-// pass before dispatch reads intents, because the coordinator runs beside the
-// pass and its writes could land between a dispatch's reads. Only the
-// driver's unknown-invocation answer retires one; any other answer leaves the
-// invocation to its ordinary path. The canceled outcome it records frees the
-// attempt's usage-pool slot and memory and unblocks restart readiness. An
-// unknown retired invocation under any Stop state reads as stopped, not lost,
-// because a restore lets the operator stop the task again.
+// TaskCancellationRuntime.StopRun must prove every stage, review,
+// verification, and advisory child absent; display states and missing
+// process-local entries are not proofs. Unprovable reasons must hold as long
+// as the state root does, and read failures are always errors, never reasons.
+// Fenced or closed workflows stop advancing while keeping observations, and
+// only the cancellation coordinator asks providers to stop.
 //
-// The stopped-task card sweep runs on every pass, because a stopped task may
-// keep a genuine failure card open indefinitely, so its selection stays cheap:
-// column lookups find the confirmed-stopped tasks first, so a pass with none
-// reads no card, and the task-scoped read that decodes every stored card runs
-// only in the write for a task with a card to retire.
+// Every open Stop, settled ones included, cancels in-process execution on each
+// pass so a restart never launches fenced work. Confirmed Stops retire
+// admitted, undispatched attempts inside the pass before dispatch reads
+// intents, because the coordinator runs beside the pass and its writes could
+// land between a dispatch's reads. Only the driver's unknown-invocation answer
+// (exec.ErrUnknownInvocation) retires an attempt; any other answer leaves the
+// invocation to its ordinary path. Retirement records a canceled outcome,
+// which frees the usage-pool slot and memory and unblocks restart readiness.
 //
-// # Task Completion
+// The stopped-task card sweep runs on every pass because stopped tasks may
+// hold genuine failure cards indefinitely. Column lookups find
+// confirmed-stopped tasks first so passes with none read no cards, and full
+// card decoding runs only inside the write for a task with a card to retire.
 //
-// A superseded dispute's unrouted findings go nowhere, because filing one
-// needs an adjudication entry it does not have; the closed card and the task
-// record keep them visible. Completion leaves the ready-for-final-review item
-// to its owner, the merge observer, and leaves task and effect proposals
-// decidable, since they ask for effects completion does not perform.
+// Closed-run publication observation runs independently of publication tasks
+// because a ready task can leave the queue while a shadow review or external
+// acknowledgement remains open. Unsettled publications hold on the run's hold
+// projection instead of an attention item because closure retirement expires a
+// closed episode's items on every pass. Only runs that failed in this process
+// clear their hold when their intent settles, so settled passes write nothing
+// for other closed runs.
 //
-// # Task Lines
+// Verification memory reservations release only on ward's strict proof that
+// every container the job started is absent and every command joined. Because
+// a crash-interrupted command can never prove it joined and runtimes can
+// refuse container deletion, end-of-task proof and its alert keep the budget
+// from leaking silently; rooms with no ownership records need no later proof.
+// Operator release re-reads reservations and pending tasks after holding the
+// task's runs so a reservation already released by a lane proof is not
+// released twice.
 //
-// A task-line change binds attempts admitted after it commits. It serializes
-// with other writes but not with an admission's earlier read, so an admission
-// that read the old line first may still run on it. With no tree, a router or
-// move head that selects cannot be held to its policy, so asking for its
-// selection again records a change that backs it; a v2 move record's line for
-// its own role, under a revision that orders enrollments, reads nothing from
-// the tree and keeps its head.
+// Both the daemon-memory (daemon_memory_held) and verification-memory
+// (verification_memory_held) alert paths read raw attention rows rather than
+// decoded items so an undecodable row still counts as an existing alert and
+// prevents duplicates.
 //
-// # Update Drain
+// # External and Cross-Component Contracts
 //
-// The update drain log holds work and grants nothing, so its rows carry no
-// command binding; the control socket's peer check is what limits who
-// requests a drain.
-//
-// # Verification Memory
-//
-// A verification reservation is released only on ward's strict proof that
-// every container the job started is absent and every command joined. A
-// command a daemon crash interrupted can never prove it joined, and the
-// runtime can refuse to delete an owned container, so without the end-of-task
-// proof and its alert the budget would lose the job's share for good with
-// nothing telling the operator. A room with no ownership records has no later
-// proof to run. Filing an alert reads attention rows, not decoded items,
-// because a row that fails to decode still carries its id, which is enough to
-// say an alert was filed. The operator release re-reads the reservations and
-// pending tasks after it holds the task's runs, so a reservation a lane proof
-// released before the hold is not released again.
-//
-// # Closed Run Observation
-//
-// The closed-run sweep is independent of publication tasks, because a ready
-// task can leave the queue while its shadow review or an external
-// acknowledgement is still outstanding. A closed run's unsettled publication
-// is held on the run's existing hold projection, not an attention item,
-// because closure retirement expires a closed episode's items on every pass.
-// Only a run that failed in this process clears its hold when its intent
-// settles, so a settled pass writes nothing for every other closed run.
-//
-// # Workflow Policy
-//
-// SetWorkflowPolicyTx trusts its caller to have checked that the daemon
-// serves a project scope's project.
+//   - GitHub-Flavored Markdown treats a trailing run of # in an ATX heading as
+//     a closing sequence rather than heading text.
+//   - maxTaskNameRunes matches the task-name length bound in api/openapi.yaml
+//     and the app's mock validator.
+//   - The daemon and real-run verifier share BackupPayloadExtractors because a
+//     verifier missing any kind the daemon writes reads the checkpoint as
+//     unhealthy.
+//   - Clients route only a reserved inline claim into the summary layer, so a
+//     reserved claim without summary authority keeps its artifact reference as
+//     an ordinary claim and drops only its inline prose.
 package engine
