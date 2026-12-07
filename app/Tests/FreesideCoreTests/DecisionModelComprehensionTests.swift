@@ -7,19 +7,13 @@ import Testing
 
 @testable import FreesideCore
 
-/// A transport-level outage (no HTTP response), so a read fails the way an
-/// unreachable daemon does rather than returning an authoritative status.
 private struct MockOutage: Error {}
 
-/// Holds the model a transport hook inspects mid-request; set after the client
-/// (and thus the model) is built, read only on the main actor.
 private final class ModelBox: @unchecked Sendable {
     var model: DecisionModel?
     var sawNonNilSurfaceDuringRefetch = false
 }
 
-/// Runs a hook while a chosen operation is in flight, to observe model state at
-/// the network suspension point. Delegates everything else to the mock.
 private struct HookOnOperationTransport: ClientTransport {
     let base: MockServerTransport
     let operation: String
@@ -37,9 +31,6 @@ private struct HookOnOperationTransport: ClientTransport {
 }
 
 @Suite @MainActor struct DecisionModelComprehensionTests {
-    /// A store bound to a paired, enforcing device with its capability contract
-    /// already registered, so the action surface derives for the same device
-    /// the submitted command carries.
     private func pairedStore() async throws -> (store: InboxStore, itemID: String) {
         let server = MockServer(authMode: .enforcing, pairingCodes: ["483911": .valid])
         let anon = APIClientFactory.mock(server: server)
@@ -59,20 +50,15 @@ private struct HookOnOperationTransport: ClientTransport {
     @Test func cardOpenRecordsBeforeFetchingTheSurface() async throws {
         let (store, itemID) = try await pairedStore()
         let model = DecisionModel(store: store, itemID: itemID)
-        // card_opened is enqueued synchronously at appearance, before any fetch.
         model.emitCardOpened()
         #expect(store.comprehensionQueue.contains { $0.input.kind == .card_opened })
         #expect(model.actionSurface == nil)
-        // The surface fetch is a separate, later step.
         await model.refreshActionSurface()
         #expect(model.actionSurface != nil)
         await store.drainComprehensionEvents()
         #expect(store.comprehensionQueue.isEmpty)
     }
 
-    /// Opening a card clears its unviewed mark at once on this device, before
-    /// the telemetry write, and a write that fails leaves the clear in place
-    /// (#2930).
     @Test func cardOpenClearsTheUnviewedMarkLocally() async throws {
         let (store, itemID) = try await pairedStore()
         #expect(store.snapshotsByID[itemID]?.item.surface_first_opened_at == nil)
@@ -101,13 +87,9 @@ private struct HookOnOperationTransport: ClientTransport {
         #expect(store.snapshotsByID[itemID]?.item.surface_first_opened_at != nil)
     }
 
-    /// A card opened on one device clears the mark on another through sync
-    /// alone: the view moves the revision, and the other device's heartbeat
-    /// resyncs (#2930).
     @Test func cardOpenOnOneDeviceClearsTheMarkOnAnother() async throws {
         let server = MockServer(
             authMode: .enforcing, pairingCodes: ["483911": .valid, "572046": .valid])
-        // The mock numbers paired devices in pairing order.
         func pair(_ code: String) async throws -> any APIProtocol {
             let grant = try await APIClientFactory.mock(server: server).pairDevice(
                 body: .json(.init(pairing_code: code, display_name: code))
@@ -133,8 +115,6 @@ private struct HookOnOperationTransport: ClientTransport {
     }
 
     @Test func cardOpenRecordsFromTheCachedDigestWithoutASurface() async throws {
-        // A fast resolve-and-leave records the open even if the surface fetch
-        // never runs: the event uses the item's cached decision-surface digest.
         let (store, itemID) = try await pairedStore()
         let model = DecisionModel(store: store, itemID: itemID)
         let cachedDigest = try #require(
@@ -143,7 +123,6 @@ private struct HookOnOperationTransport: ClientTransport {
         let event = try #require(
             store.comprehensionQueue.first { $0.input.kind == .card_opened })
         #expect(event.input.item_decision_surface_digest == cachedDigest)
-        // A second appearance does not double-record.
         model.emitCardOpened()
         #expect(store.comprehensionQueue.filter { $0.input.kind == .card_opened }.count == 1)
     }
@@ -172,8 +151,6 @@ private struct HookOnOperationTransport: ClientTransport {
             store.snapshotsByID[itemID]?.item.decision_surface.digest)
         #expect(original.item_decision_surface_digest == originalItemDigest)
 
-        // A daemon restore re-derives the item's decision surface while the card
-        // stays open, returning the item under a new epoch with a new digest.
         var restored = try #require(store.snapshotsByID[itemID])
         let newDigest = "sha256:" + String(repeating: "e", count: 64)
         restored.item.decision_surface.digest = newDigest
@@ -181,8 +158,6 @@ private struct HookOnOperationTransport: ClientTransport {
         await coordinator.heartbeat()
         #expect(store.snapshotsByID[itemID]?.item.decision_surface.digest == newDigest)
 
-        // Reopening the card (its revalidationID reran) must refetch a surface
-        // bound to the new digest, not reuse the stale one the daemon rejects.
         await model.refreshActionSurface()
         let refreshed = try #require(model.actionSurface)
         #expect(refreshed.item_decision_surface_digest == newDigest)
@@ -210,11 +185,6 @@ private struct HookOnOperationTransport: ClientTransport {
         await store.drainComprehensionEvents()
         #expect(store.comprehensionQueue.isEmpty)
 
-        // The command is accepted, but the read-your-write refetch and the
-        // telemetry drain both fail as transport outages. The action event must
-        // still be enqueued (emitted from the validated result before the
-        // refetch), so it survives in the queue for the next round instead of
-        // being dropped on the failed-refetch settle path.
         await server.setBeforeRespond { op in
             if op == "getAttentionItem" || op == "recordComprehensionEvent" {
                 throw MockOutage()
@@ -260,16 +230,12 @@ private struct HookOnOperationTransport: ClientTransport {
         await model.refreshActionSurface()
         #expect(model.actionSurface != nil)
 
-        // The item's decision surface changes under a new epoch (a daemon
-        // restore), so the next refresh must refetch.
         var restored = try #require(store.snapshotsByID[itemID])
         restored.item.decision_surface.digest = "sha256:" + String(repeating: "e", count: 64)
         await server.restoreAttentionState(items: [restored], revision: 9000)
         await coordinator.heartbeat()
 
         await model.refreshActionSurface()
-        // Throughout the stale refetch the installed surface was nil, so a submit
-        // racing it could never carry the superseded digest.
         #expect(box.sawNonNilSurfaceDuringRefetch == false)
         #expect(
             model.actionSurface?.item_decision_surface_digest
@@ -286,7 +252,6 @@ private struct HookOnOperationTransport: ClientTransport {
         await model.submit(.open_pr)
         let evidence = model.appliedRecord?.decision_evidence?.value1
         #expect(evidence?.action_surface_digest == surface.digest)
-        // The card_opened and action_taken events drained.
         await store.drainComprehensionEvents()
         #expect(store.comprehensionQueue.isEmpty)
     }

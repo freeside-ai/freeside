@@ -5,19 +5,12 @@ import Observation
 
 #if canImport(UIKit)
     import UIKit
-    /// The decoded-image currency per platform.
     public typealias PlatformImage = UIImage
 #elseif canImport(AppKit)
     import AppKit
     public typealias PlatformImage = NSImage
 #endif
 
-/// The daemon-validated facts a card needs to decide an attachment's state
-/// before any fetch (plan §5.15). The loader reads the media type and size
-/// from here rather than inferring them from fetched bytes, and honors the
-/// daemon's recomputed availability. A small FreesideCore value type keeps
-/// the generated wire shape out of the loader's decision logic; construct one
-/// from the reference's `EvidenceMetadata`.
 public struct AttachmentReference: Equatable, Sendable {
     public enum Availability: Equatable, Sendable {
         case available
@@ -42,16 +35,6 @@ public struct AttachmentReference: Equatable, Sendable {
     }
 }
 
-/// Fetches attachment bytes by content digest and decodes images for
-/// inline rendering on decision cards (plan §4: cards render image
-/// attachments directly from the artifact store by digest). Memory-only
-/// by design: bytes never touch the disk cache, so the
-/// no-high-sensitivity-at-rest default documented on CacheStore holds
-/// by construction (plan §5.14). A digest names immutable content, so
-/// settled immutable facts are served from memory while retained. Non-image
-/// bytes and decoded images use loader-wide bounds; eviction makes a later
-/// visit refetch non-image bytes, while an image denied by the active budget
-/// retries when capacity is released or on the next card visit.
 @MainActor
 @Observable
 public final class AttachmentLoader {
@@ -59,7 +42,6 @@ public final class AttachmentLoader {
     public static let macOSMaxImagePixels = 16_777_216
 
     #if os(macOS)
-        /// The Mac is the bounded larger-viewer fallback named by the iOS UI.
         public static let defaultMaxBytes = macOSMaxBytes
         public static let defaultMaxImagePixels = macOSMaxImagePixels
     #else
@@ -76,26 +58,9 @@ public final class AttachmentLoader {
 
         case loading
         case image(PlatformImage)
-        /// The metadata's media type is not an image (a verify log, say),
-        /// decided before any fetch. `bytes` is nil until the user opens the
-        /// attachment (`nonImageBytes(for:)`); the observed byte count comes
-        /// from the metadata. Eviction drops only the optional bytes: the
-        /// explicit state and size stay rendered, and opening refetches.
         case notImage(bytes: Data?, byteCount: Int)
-        /// The daemon reported `bytes_absent`: the digest is held but its
-        /// bytes are not, so there is nothing to fetch. Decided from the
-        /// metadata before any fetch and distinct from `.fetchFailed`. The
-        /// card shows a no-bytes placeholder with the digest still visible,
-        /// and the decision stays bound to the digest either way. Not settled
-        /// — the next card visit re-reads the metadata, so a digest whose
-        /// bytes arrive in a later sync recovers without recreating the store.
         case unavailable
-        /// A reference the metadata said was fetchable (an available image
-        /// within the byte cap) whose fetch failed transiently: a transport
-        /// error, a 404, or a timeout. Distinct from `.unavailable` (no bytes
-        /// exist to fetch). Not settled — the next card visit retries.
         case fetchFailed
-        /// The encoded stream or decoded bitmap crossed its inline cap.
         case tooLarge(TooLargeReason)
     }
 
@@ -119,8 +84,6 @@ public final class AttachmentLoader {
         case notImage
     }
 
-    /// The platform image wrapper is constructed only after the sendable
-    /// decoded CGImage returns to MainActor.
     private struct DecodedImage: Sendable {
         let cgImage: CGImage
     }
@@ -149,9 +112,6 @@ public final class AttachmentLoader {
     }
 
     private let client: any APIProtocol
-    /// Attachments render inline on a card, so anything past this size
-    /// stops collecting and settles as non-renderable. Injectable so a
-    /// test can exercise the cutoff without megabyte fixtures.
     private let maxBytes: Int
     private let maxImagePixels: Int
     private let maxRetainedImagePixels: Int
@@ -243,9 +203,6 @@ public final class AttachmentLoader {
         case tooLargeDownload(sizeBytes: Int)
     }
 
-    /// The daemon's closed image set (plan §5.15 rule 3). The media type is a
-    /// daemon-validated fact, so membership decides "is this an image?" without
-    /// a fetch, replacing the old decode-time inference.
     static func isImageMediaType(_ mediaType: String) -> Bool {
         switch mediaType {
         case "image/png", "image/jpeg", "image/gif", "image/webp":
@@ -255,15 +212,6 @@ public final class AttachmentLoader {
         }
     }
 
-    /// Decides the phase from typed metadata alone, before any fetch. Order
-    /// matters: no-bytes wins first, then the device byte cap applies to any
-    /// available reference regardless of media type, then the image/non-image
-    /// split. The cap precedes the type split because the open path for a
-    /// non-image (`nonImageBytes`) uses the same capped downloader, so an
-    /// over-cap non-image offered as openable would fail on open and flip to
-    /// `.tooLarge`; classifying it too-large up front matches the image
-    /// disposition and the client-derived "oversized" state this contract
-    /// delivers.
     private func classify(_ reference: AttachmentReference) -> Classification {
         switch reference.availability {
         case .bytesAbsent:
@@ -280,35 +228,16 @@ public final class AttachmentLoader {
         return .fetchImage
     }
 
-    /// Idempotent per digest while retained: immutable settled content is
-    /// served from memory, a retryable state (`.unavailable`/`.fetchFailed`)
-    /// re-reads the metadata, and concurrent loads coalesce onto one request.
-    /// The decision is made from the reference's daemon-validated metadata
-    /// before any fetch; only an available image within the byte cap fetches.
     public func load(_ digest: String, reference: AttachmentReference) async {
         switch phases[digest] {
         case .image:
-            // Retained image bytes render from memory; an upstream eviction
-            // after they were fetched does not unshow them. No fetch here.
             return
         case .notImage, .tooLarge:
-            // These hold no bytes yet (a non-image fetches only on open, a
-            // too-large image never fetches), so a reference that now reports
-            // bytes_absent must downgrade to the explicit no-bytes state:
-            // availability is mutable between reads, and a settled phase would
-            // otherwise keep offering content the daemon no longer serves.
             if reference.availability == .bytesAbsent {
                 store(.unavailable, for: digest)
             }
             return
         case .loading:
-            // In flight: coalesce onto the running request, then reconcile
-            // with this reference. Availability is mutable between reads and
-            // the coalesced result reflects whichever reference the running
-            // request captured, so a flip that arrives mid-load must not be
-            // dropped (an absent→available flip racing a failed request would
-            // otherwise stay .fetchFailed; an available→absent flip would show
-            // a transient error instead of the explicit no-bytes state).
             _ = await resolvedDownload(for: digest)
             await reconcileAfterCoalescedLoad(reference, for: digest)
             return
@@ -318,9 +247,6 @@ public final class AttachmentLoader {
         await applyClassification(reference, for: digest)
     }
 
-    /// Applies the reference's pre-fetch classification, fetching only a
-    /// within-cap available image. The single decision point shared by a fresh
-    /// load and by re-applying a reference whose availability flipped.
     private func applyClassification(
         _ reference: AttachmentReference, for digest: String
     ) async {
@@ -338,12 +264,6 @@ public final class AttachmentLoader {
         }
     }
 
-    /// Reconciles the phase settled by a coalesced in-flight request with the
-    /// newest reference. A flip to bytes_absent downgrades a no-bytes-holding
-    /// phase to `.unavailable`; a flip back to available re-runs classification
-    /// for a phase that yielded no content. A retained `.image` keeps its
-    /// in-memory bytes, and a result already consistent with the reference is
-    /// left untouched (including a concurrent `.loading` that a newer task owns).
     private func reconcileAfterCoalescedLoad(
         _ reference: AttachmentReference, for digest: String
     ) async {
@@ -358,20 +278,10 @@ public final class AttachmentLoader {
         }
     }
 
-    /// Loads an attachment whose daemon metadata is not carried on the wire:
-    /// a conversation message attachment is a bare digest (`Message.attachments`),
-    /// unlike an evidence or claim reference. Without typed metadata there is
-    /// nothing to decide from, so this fetches and inspects the bytes. The
-    /// metadata fast path in `load(_:reference:)` is used everywhere the sync
-    /// contract does carry the §5.15 facts. A failed fetch resolves to
-    /// `.fetchFailed`, so the next visit retries.
     public func load(_ digest: String) async {
         _ = await resolvedDownload(for: digest)
     }
 
-    /// Gives an operator-selected budget-denied image priority over retained
-    /// decoded images. Evicted rows remain explicit budget denials, so each can
-    /// be selected again without exceeding the loader-wide pixel bound.
     func loadReplacingRetainedImages(_ digest: String) async {
         guard
             visibleRows[digest] != nil,
@@ -397,13 +307,9 @@ public final class AttachmentLoader {
             height: height,
             pixelLimit: maxRetainedImagePixels)
         phases[digest] = nil
-        // Re-run the fetch path without re-classifying: a budget denial only
-        // arises for an image that already passed classification.
         _ = await resolvedDownload(for: digest)
     }
 
-    /// Returns the coalesced task's value directly, so a concurrent cache
-    /// insertion cannot evict these bytes between load completion and handoff.
     func nonImageBytes(for digest: String) async -> Data? {
         guard case .bytes(let bytes) = await resolvedDownload(for: digest) else { return nil }
         return bytes
@@ -427,14 +333,6 @@ public final class AttachmentLoader {
         }
         phases[digest] = .loading
         let task = Task {
-            // Clear the in-flight entry as part of the task's own completion, so
-            // it is gone before ANY awaiter (the initiator or a coalescer)
-            // resumes. Clearing it in the initiator after `await task.value`
-            // instead would leave a completed task visible to a coalescer that
-            // resumes first, and a coalescer that re-fetches on that stale entry
-            // (the availability-flip reconcile does) would wrongly coalesce onto
-            // the finished request. The in-flight window during the actual fetch
-            // is unchanged; only the post-completion handoff is made race-free.
             defer { inFlight[digest] = nil }
             do {
                 try await acquireDownloadSlot()
@@ -554,9 +452,6 @@ public final class AttachmentLoader {
             if wasCancelled, visibleRows[digest] != nil, let retryBudgetReason {
                 phase = .tooLarge(retryBudgetReason)
             } else {
-                // The loader only fetches references the metadata said were
-                // available, so a transport failure, 404, or timeout is a
-                // transient fetch failure, not a daemon-reported no-bytes state.
                 phase = .fetchFailed
             }
         }
@@ -571,9 +466,6 @@ public final class AttachmentLoader {
         }
     }
 
-    /// Inspection and decoding run outside MainActor. The actor reserves the
-    /// accepted dimensions between these steps, so concurrent rows cannot
-    /// overrun the loader-wide budget while only the first frame is decoded.
     nonisolated private static func inspectImage(_ bytes: Data) -> ImageInspectionResult {
         let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
         guard
@@ -729,18 +621,12 @@ public final class AttachmentLoader {
         case .tooLarge(.imageBudget):
             phases[digest] = nil
         case .unavailable, .fetchFailed:
-            // Both are retryable no-payload states; eviction clears them so
-            // the next visit re-decides (unavailable) or retries (fetchFailed).
             phases[digest] = nil
         case .loading, .notImage, .tooLarge, nil:
             break
         }
     }
 
-    /// A budget denial is transient while another visible row owns the
-    /// capacity. Releasing retained pixels restarts as many still-visible
-    /// denied rows as the newly available budget can admit; download slots
-    /// continue to bound their encoded buffers and decoding pipelines.
     private func retryVisibleImageBudgetDenials() {
         var availablePixels =
             maxRetainedImagePixels - retainedImagePixels - reservedImagePixels
@@ -775,8 +661,6 @@ public final class AttachmentLoader {
                     self.retryVisibleImageBudgetDenials()
                     return
                 }
-                // Re-run the fetch path directly: these are within-cap images
-                // that already passed classification, so no re-decide is needed.
                 _ = await self.resolvedDownload(for: digest)
             }
         }
@@ -790,10 +674,6 @@ public final class AttachmentLoader {
         reservedImagePixels -= pixels
     }
 
-    /// Returns as soon as either task produces a result. These are
-    /// deliberately unstructured tasks: a transport that ignores cancellation
-    /// must not keep the card spinning after the timeout wins. The loser can no
-    /// longer mutate state and is cancelled before this function returns.
     private func firstResult(for digest: String) async -> DownloadResult {
         let (stream, continuation) = AsyncStream.makeStream(
             of: DownloadEvent.self,
@@ -842,10 +722,6 @@ public final class AttachmentLoader {
                 case .result(let result):
                     return result
                 case .timedOut(let generation):
-                    // Progress records its generation before enqueueing the
-                    // progress event. This actor check therefore invalidates an
-                    // old timeout even when the main actor sees that queued
-                    // timeout before it drains the corresponding progress event.
                     guard activity.isCurrent(generation) else { continue }
                     return .timedOut
                 }
@@ -857,10 +733,6 @@ public final class AttachmentLoader {
         }
     }
 
-    /// Limits the number of request bodies and post-download buffers that can
-    /// accumulate independently. Each admitted pipeline is still bounded by
-    /// `maxBytes`, so unbounded card row counts cannot multiply the encoded-byte
-    /// budget without limit while inspection and decoding are in progress.
     private func acquireDownloadSlot() async throws {
         try Task.checkCancellation()
         guard activeDownloads >= maxConcurrentDownloads else {
@@ -910,10 +782,6 @@ public final class AttachmentLoader {
                     guard !Task.isCancelled else { return .unavailable }
                     guard !chunk.isEmpty else { continue }
                     onProgress()
-                    // The cutoff runs before the copy, so the cap
-                    // bounds the accumulation even when one chunk
-                    // would cross it. Oversize is a settled fact of the
-                    // immutable content, not a transient failure.
                     guard bytes.count + chunk.count <= maxBytes else {
                         return .tooLarge(
                             bytesSeenAtLeast: bytes.count + chunk.count,

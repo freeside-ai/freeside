@@ -1,16 +1,7 @@
 #if os(macOS)
     import SwiftUI
 
-    /// The Pair a Device window's content: a code from this Mac's supervised
-    /// daemon and the address a phone enters, kept on screen while the
-    /// operator types on the phone. A window rather than the menu-bar panel,
-    /// which closes on any click outside it. It needs no device credential,
-    /// so it works whether or not this Mac is paired.
-    ///
-    /// It mints when it appears and drops the code when it closes; the code
-    /// lives only in `PairDeviceModel`'s memory.
     public struct PairDeviceWindow: View {
-        /// The `Window` scene's identifier, which `openWindow(id:)` opens.
         public static let id = "pair-device"
 
         @State private var model: PairDeviceModel
@@ -30,12 +21,9 @@
         }
     }
 
-    /// The one Pair a Device composition, drawn live and by the screenshot
-    /// suite. It takes plain state, so the suite renders every state.
     struct PairDeviceView: View {
         let state: PairDeviceModel.State
         let newCode: () -> Void
-        /// Fixes the clock the countdown reads; nil lets it tick.
         var now: Date? = nil
 
         static let instructions =
@@ -62,7 +50,6 @@
             .padding(.vertical, 20)
             .frame(width: 420, alignment: .leading)
             .foregroundStyle(Color.ink)
-            // Here rather than on the window, so the screenshots draw it.
             .background(Color.ground)
         }
 
@@ -99,8 +86,6 @@
             }
         }
 
-        /// The address's caveat: the forwarding it assumes, or that a phone
-        /// can't reach it at all.
         @ViewBuilder private func addressNote(_ address: PhoneAddress) -> some View {
             switch address {
             case .tailnet:
@@ -123,14 +108,11 @@
             "This Mac's Tailscale address. It assumes Tailscale forwards port \(port) to the daemon."
         }
 
-        /// The countdown, or Expired with New Code as the way on.
         @ViewBuilder private func expiry(_ expiresAt: Date) -> some View {
             if let now {
                 expiryLine(until: expiresAt, at: now)
             } else {
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
-                    // The schedule is only a tick; its entry can run ahead of
-                    // the wall clock, as PairingView's countdown notes.
                     expiryLine(until: expiresAt, at: Date())
                 }
             }
@@ -153,7 +135,6 @@
             }
         }
 
-        /// "Expires in m:ss", or nil once the code has expired.
         static func expiryText(until expiresAt: Date, at now: Date) -> String? {
             let remaining = Int(expiresAt.timeIntervalSince(now).rounded(.up))
             guard remaining > 0 else { return nil }

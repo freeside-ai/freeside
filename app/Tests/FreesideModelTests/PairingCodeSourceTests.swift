@@ -5,7 +5,6 @@ import Testing
 
 @Suite struct MintedPairingCodeParseTests {
     @Test func theCLIsLineParses() throws {
-        // Go's encoder writes nanoseconds, a zone offset, and a newline.
         let minted = try #require(
             MintedPairingCode.parse(
                 Data(
@@ -33,21 +32,16 @@ import Testing
             "",
             "not json",
             "[]",
-            // Each key missing.
             #"{"pairing_code":"483911","expires_at":"2026-11-16T23:35:16Z"}"#,
             #"{"api_url":"http://127.0.0.1:7331","expires_at":"2026-11-16T23:35:16Z"}"#,
             #"{"api_url":"http://127.0.0.1:7331","pairing_code":"483911"}"#,
-            // An extra key.
             #"{"api_url":"http://127.0.0.1:7331","pairing_code":"483911","expires_at":"2026-11-16T23:35:16Z","extra":1}"#,
-            // An empty or non-string code.
             #"{"api_url":"http://127.0.0.1:7331","pairing_code":"","expires_at":"2026-11-16T23:35:16Z"}"#,
             #"{"api_url":"http://127.0.0.1:7331","pairing_code":"  ","expires_at":"2026-11-16T23:35:16Z"}"#,
             #"{"api_url":"http://127.0.0.1:7331","pairing_code":483911,"expires_at":"2026-11-16T23:35:16Z"}"#,
-            // A bad or zero time.
             #"{"api_url":"http://127.0.0.1:7331","pairing_code":"483911","expires_at":"tomorrow"}"#,
             #"{"api_url":"http://127.0.0.1:7331","pairing_code":"483911","expires_at":"0001-01-01T00:00:00Z"}"#,
             #"{"api_url":"http://127.0.0.1:7331","pairing_code":"483911","expires_at":1763336116}"#,
-            // An address that isn't an http origin with a port.
             #"{"api_url":"https://127.0.0.1:7331","pairing_code":"483911","expires_at":"2026-11-16T23:35:16Z"}"#,
             #"{"api_url":"http://127.0.0.1","pairing_code":"483911","expires_at":"2026-11-16T23:35:16Z"}"#,
             #"{"api_url":"http://user@127.0.0.1:7331","pairing_code":"483911","expires_at":"2026-11-16T23:35:16Z"}"#,

@@ -5,10 +5,6 @@ import Testing
 
 @testable import FreesideModel
 
-/// The Over Time tab's fetch (#3242) against the mock's `GET /work-hours`:
-/// the request's period, zone, and filter, as the answer echoes them; the
-/// load states; Earlier and Later; and an answer dropped once the period
-/// or filter moved on.
 @Suite @MainActor struct WorkHoursModelTests {
     private static let project = WorkStatusFixtures.project
     private static let utc = TimeZone.gmt
@@ -19,7 +15,6 @@ import Testing
         return server
     }
 
-    /// The model reads today as the mock's clock does.
     private func model(_ server: MockServer) -> WorkHoursModel {
         WorkHoursModel(
             coordinator: SyncCoordinator(client: APIClientFactory.mock(server: server), cache: InMemoryCacheStore()),
@@ -51,8 +46,6 @@ import Testing
         #expect(chart.days.count == WorkHoursPeriod.length)
     }
 
-    /// The capture instant is still 2026-08-11 in Los Angeles, so the
-    /// period ends there; with no filter, every project's runs are read.
     @Test func namesTheReadersZoneAndNoProject() async throws {
         let model = model(await server())
         let losAngeles = try #require(TimeZone(identifier: "America/Los_Angeles"))
@@ -91,15 +84,12 @@ import Testing
         _ = try hours(model)
     }
 
-    /// The daemon's 404 for a project it doesn't have is the same failure.
     @Test func anUnknownProjectFails() async throws {
         let model = model(await server())
         await model.load(timeZone: Self.utc, projectID: "no-such-project")
         #expect(model.loadState == .failed(WorkHoursModel.loadFailureMessage))
     }
 
-    /// A reload of the same period keeps the answer on screen; a load of
-    /// another period shows loading until it answers.
     @Test func aReloadKeepsTheAnswerAndANewPeriodLoads() async throws {
         let server = await server()
         let model = model(server)
@@ -159,8 +149,6 @@ import Testing
     }
 }
 
-/// Holds the first call that passes until `release` opens, and lets every
-/// later call through.
 private actor FirstCallHold {
     let reached = AsyncGate()
     let release = AsyncGate()

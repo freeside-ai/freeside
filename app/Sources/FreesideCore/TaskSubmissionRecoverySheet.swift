@@ -1,8 +1,6 @@
 import FreesideAPI
 import SwiftUI
 
-/// Reviews immutable saved requests without composition fields. Presentation
-/// never sends; only a request's Retry button sends its original command.
 struct TaskSubmissionRecoverySheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var model: TaskSubmissionModel
@@ -79,10 +77,6 @@ struct TaskSubmissionRecoverySheet: View {
         }
     }
 
-    /// One saved request as a bordered item (R3): what it is and where it
-    /// runs, its agents, the work it asks for, and its own Retry. A request
-    /// an older build saved may carry a name; the composer no longer asks
-    /// for one, so the item doesn't show it.
     private func request(
         _ payload: Components.Schemas.SubmitTaskPayload, index: Int, commandID: String
     ) -> some View {
@@ -91,14 +85,11 @@ struct TaskSubmissionRecoverySheet: View {
                 Text("New task · \(payload.project_id)")
                     .font(FreesideFont.factLabel)
                     .foregroundStyle(Color.ink)
-                // Retry resends these lines and attachments unchanged, so
-                // show them.
                 if let agents = AgentChoiceDisplay.summary(payload.task_lines, catalog: model.agentCatalog) {
                     Text(agents)
                         .font(FreesideFont.cardBody)
                         .foregroundStyle(Color.inkDim)
                 }
-                // A folder is one line with its file count (#2591).
                 ForEach(AttachmentGroup.grouped(payload.attachments ?? [], name: \.name)) { group in
                     switch group {
                     case .file(let name, _):

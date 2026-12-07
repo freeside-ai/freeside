@@ -77,7 +77,6 @@ import Testing
         await first.taskStop.confirm(prepared)
         #expect(first.pendingTaskStops[prepared.id]?.command == prepared.entry.command)
         let revision = try await first.store.client.getSyncRevision().ok.body.json
-        // Model an epoch/read-cache eviction with only the independent ledger retained.
         try cache.save(
             CachedState(
                 cursors: nil, attentionItems: [],
@@ -165,15 +164,11 @@ import Testing
         let coordinator = await coordinator(server)
         let prepared = try preparation(coordinator)
         let preparedVersion = prepared.entry.command.expected_entity_version
-        // An unrelated write advances the revision while the confirmation sheet is
-        // open. A revision change alone no longer refuses the Stop: it sends.
         _ = await TaskSubmissionModel(coordinator: coordinator).submit(projectID: "project-1", source: "Other work")
         await coordinator.taskStop.confirm(prepared)
         let task = try #require(coordinator.tasks.first { $0.task.id == prepared.entry.taskID })
         #expect(task.task.cancellation?.value1.state == .requested)
         #expect(coordinator.taskStop.messages[prepared.entry.taskID] == nil)
-        // The sent command is never rebound: the daemon records the prepared
-        // version, recovered here by replaying the same command_id.
         let replay = try await coordinator.store.client.submitCommand(body: .json(prepared.entry.command)).ok.body.json
         guard case .stop_task(let record) = replay.record else {
             Issue.record("Wrong record")
@@ -259,11 +254,6 @@ import Testing
             Issue.record("Wrong payload")
             return
         }
-        // The daemon's sync epoch rotates after confirm's validating round but
-        // before the command arrives. The local check passed on the epoch that
-        // round left, so the Stop sends and the daemon returns a stale-epoch 409
-        // (a too-great version is unreachable from a well-behaved client, which
-        // never over-sends).
         let rotated = Counter()
         await server.setBeforeRespond { operation in
             if operation == "submitCommand", await rotated.incrementAndGet() == 1 { await server.rotateEpoch() }
@@ -287,7 +277,6 @@ import Testing
         let coordinator = await coordinator(server)
         let prepared = try preparation(coordinator)
         let taskID = prepared.entry.taskID
-        // Before confirm there is no Stop state to state.
         #expect(TaskStopView(coordinator: coordinator, taskID: taskID).isQuiet)
         let entered = AsyncGate()
         let release = AsyncGate()
@@ -299,21 +288,16 @@ import Testing
         }
         let sending = Task { await coordinator.taskStop.confirm(prepared) }
         await entered.wait()
-        // Sending: the control speaks.
         #expect(coordinator.taskStop.sending.contains(taskID))
         #expect(!TaskStopView(coordinator: coordinator, taskID: taskID).isQuiet)
-        // A task being stopped starts no new attempt, so Change Agent goes
-        // with Stop before sync shows the cancellation.
         #expect(
             !TaskActionsMenu(
                 coordinator: coordinator, taskID: taskID, confirmation: .constant(nil), lineChange: .constant(nil)
             ).offersLineChange)
         await release.open()
         await sending.value
-        // Accepted: the synced cancellation keeps the control speaking.
         #expect(coordinator.tasks.first { $0.task.id == taskID }?.task.cancellation?.value1.state == .requested)
         #expect(!TaskStopView(coordinator: coordinator, taskID: taskID).isQuiet)
-        // The menu no longer offers Stop; it stays only for a page's own items.
         #expect(
             !TaskActionsMenu(
                 coordinator: coordinator, taskID: taskID, confirmation: .constant(nil), lineChange: .constant(nil)
@@ -328,7 +312,6 @@ import Testing
 
     @Test func aPagesOwnItemsKeepTheMenuEnabledWhileStopIsUnavailable() async {
         let coordinator = await coordinator(MockServer())
-        // No snapshot for the task: Stop cannot be prepared.
         let stopOnly = TaskActionsMenu(
             coordinator: coordinator, taskID: "task-missing", confirmation: .constant(nil), lineChange: .constant(nil))
         #expect(stopOnly.drawsMenu)
@@ -352,11 +335,9 @@ import Testing
         }
         await coordinator.taskStop.confirm(prepared)
         if definitive {
-            // Rejected: the request is cleared but a message speaks.
             #expect(coordinator.pendingTaskStops.isEmpty)
             #expect(coordinator.taskStop.messages[taskID] != nil)
         } else {
-            // Uncertain: the retryable pending entry speaks.
             #expect(coordinator.pendingTaskStops[prepared.id]?.receipt == nil)
         }
         #expect(!TaskStopView(coordinator: coordinator, taskID: taskID).isQuiet)
@@ -455,8 +436,6 @@ import Testing
         let second = await coordinator(server, device: "another-device")
         let task = try #require(second.tasks.first { $0.task.id == prepared.entry.taskID })
         #expect(second.taskStop.prepare(taskID: task.task.id) == nil)
-        // A previously prepared device may still submit its distinct command; API regression tests
-        // cover fence idempotence. Both clients render the same daemon state.
         let observed = first.tasks.first { $0.task.id == task.task.id }
         #expect(task.task.cancellation == observed?.task.cancellation)
     }
@@ -479,7 +458,6 @@ import Testing
         let coordinator = await coordinator(cache: cache)
         let taskID = try preparation(coordinator).entry.taskID
         #expect(!TaskStopView(coordinator: coordinator, taskID: taskID).cancellationMayBeOutdated)
-        // A read ran ahead of the snapshot after a round succeeded: no caveat.
         coordinator.store.freshness = .unvalidated
         #expect(!TaskStopView(coordinator: coordinator, taskID: taskID).cancellationMayBeOutdated)
         let failing: [InboxStore.Freshness] = [
@@ -490,15 +468,12 @@ import Testing
             coordinator.store.freshness = freshness
             #expect(TaskStopView(coordinator: coordinator, taskID: taskID).cancellationMayBeOutdated)
         }
-        // Relaunched from the cache: no round has succeeded in this session.
         let relaunched = SyncCoordinator(client: coordinator.store.client, cache: cache)
         #expect(relaunched.store.freshness == .unvalidated)
         #expect(relaunched.lastUpdatedAt == nil)
         #expect(TaskStopView(coordinator: relaunched, taskID: taskID).cancellationMayBeOutdated)
     }
 
-    /// Makes the cache unvalidated the way a live client gets there: the
-    /// daemon writes, and a partial read sees the newer revision.
     private func runAheadOfSnapshot(_ coordinator: SyncCoordinator, _ server: MockServer) async {
         await server.advanceRun(id: RunFixtures.activeRunID)
         await coordinator.refreshRuns()
@@ -515,8 +490,6 @@ import Testing
         let order = OperationLog()
         await server.setBeforeRespond { await order.record($0) }
         await coordinator.taskStop.confirm(prepared)
-        // A sync round whose first read follows the confirm, then one send.
-        // The round opens with its compatibility read (#3109).
         let operations = await order.operations
         let send = try #require(operations.firstIndex(of: "submitCommand"))
         #expect(Array(operations.prefix(2)) == ["getHealth", "getSyncRevision"])
@@ -525,7 +498,6 @@ import Testing
         #expect(coordinator.tasks.first { $0.task.id == taskID }?.task.cancellation?.value1.state == .requested)
         #expect(coordinator.taskStop.messages[taskID] == nil)
         #expect(coordinator.taskStop.confirming.isEmpty)
-        // The round validates; it never rebinds the command.
         let replay = try await coordinator.store.client.submitCommand(body: .json(prepared.entry.command)).ok.body.json
         guard case .stop_task(let record) = replay.record else {
             Issue.record("Wrong record")
@@ -558,8 +530,6 @@ import Testing
         #expect(coordinator.tasks.first { $0.task.id == taskID }?.task.cancellation == nil)
     }
 
-    /// The Bool the round returns is the only guard here: the read leaves
-    /// the cache unvalidated, which no longer withholds Stop by itself.
     @Test func confirmSendsNothingWhenAReadOvertakesTheRoundsLastStep() async throws {
         let server = MockServer()
         let coordinator = await coordinator(server)
@@ -569,8 +539,6 @@ import Testing
         let sent = Counter()
         await server.setBeforeRespond { operation in
             if operation == "submitCommand" { await sent.increment() }
-            // Each bootstrap's housekeeping is overtaken by a daemon write
-            // and a partial read that sees it.
             if operation == "registerCapabilityContract" {
                 await server.advanceRun(id: RunFixtures.activeRunID)
                 await coordinator.refreshTimeline(for: RunFixtures.activeRunID)
@@ -591,7 +559,6 @@ import Testing
         let prepared = try preparation(first)
         let taskID = prepared.entry.taskID
         await second.taskStop.confirm(try #require(second.taskStop.prepare(taskID: taskID)))
-        // The first device has not synced the other device's Stop yet.
         #expect(first.tasks.first { $0.task.id == taskID }?.task.cancellation == nil)
         let sent = Counter()
         await server.setBeforeRespond { operation in
@@ -613,8 +580,6 @@ import Testing
         await server.setBeforeRespond { operation in
             if operation == "submitCommand" { await sent.increment() }
         }
-        // The validating round adopts the new epoch, which the prepared
-        // command does not carry.
         await coordinator.taskStop.confirm(prepared)
         #expect(await sent.count == 0)
         #expect(coordinator.pendingTaskStops.isEmpty)
@@ -638,7 +603,6 @@ import Testing
         }
         let confirming = Task { await coordinator.taskStop.confirm(prepared) }
         await entered.wait()
-        // Checking: nothing is saved yet, and the control is not quiet.
         #expect(coordinator.taskStop.confirming == [taskID])
         #expect(coordinator.pendingTaskStops.isEmpty)
         #expect(!TaskStopView(coordinator: coordinator, taskID: taskID).isQuiet)
@@ -656,8 +620,6 @@ import Testing
         let server = MockServer()
         let coordinator = await coordinator(server)
         let taskID = try preparation(coordinator).entry.taskID
-        // A read that ran ahead of the snapshot leaves Stop on offer; confirm
-        // validates.
         await runAheadOfSnapshot(coordinator, server)
         #expect(coordinator.taskStop.unavailableReason == nil)
         #expect(coordinator.taskStop.prepare(taskID: taskID) != nil)

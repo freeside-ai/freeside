@@ -5,9 +5,6 @@ import Testing
 
 @testable import FreesideModel
 
-/// Submitting with attachments (#2590): the bytes are saved beside the
-/// command, uploaded by digest before it is sent, re-uploaded on retry, and
-/// deleted once no saved submission names them.
 @Suite @MainActor struct TaskSubmissionAttachmentTests {
     private static let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3])
     private static let notes = Data("Notes for the agent.".utf8)
@@ -88,8 +85,6 @@ import Testing
         #expect(saved.count == 1)
         #expect(f.saved.storedDigests() == Set(Self.draft().items.map(\.digest)))
 
-        // A relaunch restores the command and its bytes; Retry re-uploads
-        // and sends the same command.
         let restored = SyncCoordinator(
             client: APIClientFactory.mock(server: f.server), cache: f.cache, submissionAttachments: f.saved)
         #expect(restored.pendingTaskSubmissions == saved)
@@ -130,7 +125,6 @@ import Testing
 
         let taskID = try #require(await f.model.retry())
         let issued = await operations.ids
-        // One failed upload, then all three on Retry, then the command.
         #expect(issued.filter { $0 == "uploadAttachment" }.count == 4)
         #expect(issued.filter { $0 == "submitCommand" }.count == 1)
         let task = try #require(f.coordinator.tasks.first { $0.task.id == taskID }).task
@@ -226,8 +220,6 @@ import Testing
         await f.server.setBeforeRespond { if $0 == "uploadAttachment" { try await down.consume() } }
         _ = await f.model.submit(projectID: "project-1", source: "Fix it.", attachments: Self.draft())
         #expect(f.model.state == .lost)
-        // With one saved copy gone, the retry skips its upload and sends a
-        // digest the daemon doesn't hold, which it answers with a 400.
         f.saved.delete(digest: Self.draft().items[0].digest)
         #expect(await f.model.retry() == nil)
         guard case .rejected = f.model.state else {
@@ -250,8 +242,6 @@ import Testing
             client: APIClientFactory.mock(server: f.server), cache: f.cache, submissionAttachments: f.saved)
         #expect(f.saved.storedDigests() == Set(Self.draft().items.map(\.digest)))
 
-        // Another daemon's coordinator restores none of these commands, so
-        // it keeps none of their bytes.
         _ = SyncCoordinator(
             client: APIClientFactory.mock(server: f.server), cache: f.cache, submissionDaemonID: "daemon-b",
             submissionAttachments: f.saved)
@@ -264,8 +254,6 @@ import Testing
         await f.server.setBeforeRespond { if $0 == "uploadAttachment" { try await down.consume() } }
         _ = await f.model.submit(projectID: "project-1", source: "Fix it.", attachments: Self.draft())
 
-        // Before first unlock an iPhone can list the saved bytes but can't
-        // read the cache that names them.
         _ = SyncCoordinator(
             client: APIClientFactory.mock(server: f.server), cache: UnreadableCacheStore(),
             submissionAttachments: f.saved)
@@ -292,21 +280,18 @@ import Testing
     }
 }
 
-/// The next forced status for a scripted operation, or nil to answer it.
 private actor ScriptedStatus {
     private var code: Int?
     func set(_ code: Int?) { self.code = code }
     func next() -> Int? { code }
 }
 
-/// A cache that can't be read, as a protected file before first unlock.
 private struct UnreadableCacheStore: CacheStore {
     func load() -> CachedState? { nil }
     func save(_ state: CachedState) throws {}
     func discard() {}
 }
 
-/// A cache whose saves fail while `refuses` is set.
 private final class RefusingCacheStore: CacheStore, @unchecked Sendable {
     struct Refused: Error {}
     private let backing = InMemoryCacheStore()

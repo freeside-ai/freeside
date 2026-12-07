@@ -4,8 +4,6 @@ import Testing
 
 @testable import FreesideCore
 
-/// Where the list states its counts: each section's head, and the Needs you
-/// count in the Mac's menu-bar panel.
 @MainActor
 @Suite struct InboxPresentationTests {
     private func list(_ store: InboxStore) -> UnifiedList {
@@ -33,7 +31,6 @@ import Testing
             #expect(count == list.needsYou.count)
             counts.append(count)
         }
-        // The fixture makes the filter matter: the projects split the total.
         #expect(counts[0] >= counts[1] + counts[2])
         #expect(counts[1] > 0 && counts[2] > 0)
     }
@@ -48,8 +45,6 @@ import Testing
     }
 
     #if os(macOS)
-        /// The panel's count is the head's: rows under the list's filter, so a
-        /// task holding two items counts once, and absent before the first load.
         @Test func thePanelCountsTheHeadsRowsOnceTheListHasLoaded() async throws {
             let held = TaskFixtures.defaultTasks()[0].task
             func item(_ id: String, taskID: String, project: String) -> Components.Schemas.AttentionItemSnapshot {
@@ -79,10 +74,6 @@ import Testing
             #expect(DaemonMenuPanel.NeedsYouCount(coordinator: coordinator)?.rows == 0)
         }
 
-        /// The System Health line counts open findings, the pane's number:
-        /// absent before the inbox loads, blind to the project filter, and
-        /// unmoved by an acknowledgement, which the daemon records without
-        /// closing the finding.
         @Test func thePanelsSystemHealthLineCountsOpenFindings() async throws {
             let server = findingsServer()
             let coordinator = SyncCoordinator(
@@ -104,7 +95,6 @@ import Testing
             #expect(DaemonMenuPanel.SystemHealthCount(coordinator: coordinator)?.open == 2)
         }
 
-        /// The line draws only for a count above zero.
         @Test func theSystemHealthLineIsAbsentAtZeroOrBeforeLoad() {
             func panel(_ count: DaemonMenuPanel.SystemHealthCount?) -> DaemonMenuPanel {
                 DaemonMenuPanel(
@@ -118,8 +108,6 @@ import Testing
             #expect(panel(.init(open: 3)).openFindings == 3)
         }
 
-        /// Pair a Device… is offered with a supervised daemon and works only
-        /// while it runs.
         @Test func pairADeviceIsOfferedWithASupervisedDaemonAndEnabledWhileRunning() {
             func panel(_ state: DaemonMenuState) -> DaemonMenuPanel {
                 DaemonMenuPanel(
@@ -137,9 +125,6 @@ import Testing
             #expect(!panel(.unsupervised).offersPairDevice)
         }
 
-        /// The panel's stopped notice comes straight from the in-window
-        /// presentation, so sentence, action label, and target item never
-        /// diverge, and it is nil while admission is open.
         @Test func thePanelsStoppedNoticeMatchesTheInWindowPresentation() async throws {
             let server = MockServer(
                 items: AttentionFixtures.defaultInbox().filter {
@@ -180,8 +165,6 @@ import Testing
             #expect(notice.itemID != nil)
         }
 
-        /// The stopped notice's action forwards the open item's id when one
-        /// is named and nil otherwise, and picks up the keyboard highlight.
         @Test(
             arguments: [
                 ("Review to Resume", "item-stop-notice"),
@@ -209,8 +192,6 @@ import Testing
             #expect(highlighted.isHighlighted)
         }
 
-        /// The stopped notice's button sits in arrow-key order directly
-        /// before the lifecycle control, and is absent without a notice.
         @Test func keyboardOrderPlacesTheStopActionBeforeTheLifecycleControl() throws {
             let running = DaemonMenuState.running(
                 DaemonHealth(version: "1.0.0", startedAt: .now), restartObserved: false)
@@ -236,8 +217,6 @@ import Testing
         }
     #endif
 
-    /// The iPhone gear's badge shows the pane's open count, and nothing at
-    /// zero or before the inbox loads.
     @Test func theGearBadgeIsThePanesOpenCount() async throws {
         let coordinator = SyncCoordinator(
             client: APIClientFactory.mock(server: findingsServer()), cache: InMemoryCacheStore())
@@ -259,8 +238,6 @@ import Testing
         #expect(FreesideRootView.settingsBadge(openFindings: none.openFindingCount) == nil)
     }
 
-    /// Open blocking and advisory findings, a closed one, and an item of
-    /// another type, so only the two open findings count.
     private func findingsServer() -> MockServer {
         MockServer(items: [
             AttentionFixtures.blockingSystemHealth(),
@@ -288,7 +265,6 @@ import Testing
         _ = try await coordinator.store.client.submitCommand(body: .json(command)).ok.body.json
     }
 
-    /// An empty Needs you answers for the project when one is filtered (R13).
     @Test func emptyNeedsYouNamesTheProjectOnlyUnderAFilter() {
         let all = UnifiedListView.emptyNeedsYou(projectID: nil)
         #expect(all.title == "Nothing needs you.")

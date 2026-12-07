@@ -6,15 +6,10 @@ import Testing
 @testable import FreesideCore
 @testable import FreesideModel
 
-/// The task page's place: which anchor the reader is at, and what the
-/// memory returns a page mounting again for the same task to.
 @Suite @MainActor struct TaskPagePlaceTests {
     private let taskID = TaskStageFixtures.taskID
 
-    // MARK: Anchor rule
-
     @Test func noAnchorWhileTheHeaderIsInView() {
-        // Every target sits below the row while the row sits under the header.
         #expect(
             TaskPageAnchor.reading(offsets: [
                 .section(.decisions): 16, .section(.conversation): 240, .section(.timeline): 900,
@@ -27,7 +22,6 @@ import Testing
             TaskPageAnchor.reading(offsets: [
                 .section(.decisions): -420, .section(.conversation): -30, .section(.timeline): 380,
             ]) == .section(.conversation))
-        // A jump lands its target on the row's top, give or take rounding.
         #expect(
             TaskPageAnchor.reading(offsets: [.section(.decisions): -300, .section(.timeline): 0.5])
                 == .section(.timeline))
@@ -43,18 +37,12 @@ import Testing
             ]) == .run("run-1"))
     }
 
-    // MARK: Restore rule
-
-    /// The Mac detail column replaces the page with a run, so Back to Task
-    /// mounts a fresh page, which returns to the place the memory holds,
-    /// with a card leading or not.
     @Test func aPageMountingAgainForTheSameTaskReturnsToItsPlace() {
         let memory = TaskPageMemory()
         memory.reset(forRoutedTaskID: taskID)
         #expect(memory.restore(taskID: taskID, leadsWithCard: false) == nil)
         memory.anchor = .run("run-1")
 
-        // The route moves to the run and back: the task stays the same.
         memory.reset(forRoutedTaskID: taskID)
         #expect(memory.restore(taskID: taskID, leadsWithCard: true) == .run("run-1"))
         #expect(memory.restore(taskID: taskID, leadsWithCard: false) == .run("run-1"))
@@ -72,12 +60,9 @@ import Testing
         #expect(memory.taskID == "another-task")
         #expect(memory.anchor == nil)
 
-        // A route with no task page drops the entry, so coming back to the
-        // task restores nothing.
         memory.anchor = .section(.timeline)
         memory.reset(forRoutedTaskID: nil)
         #expect(memory.restore(taskID: "another-task", leadsWithCard: false) == nil)
-        // A page mounting for another task claims the entry the same way.
         memory.anchor = .section(.timeline)
         #expect(memory.restore(taskID: taskID, leadsWithCard: false) == nil)
         #expect(memory.taskID == taskID)
@@ -90,13 +75,10 @@ import Testing
         #expect(memory.restore(taskID: taskID, leadsWithCard: false) == nil)
         #expect(memory.anchor == nil)
 
-        // A card leading keeps it, whichever card it is.
         memory.anchor = .section(.decisions)
         #expect(memory.restore(taskID: taskID, leadsWithCard: true) == .section(.decisions))
     }
 
-    /// Every card the operator opens forgets the place and is counted, so
-    /// the mounted page moves to it even when it already leads.
     @Test func everyOpenedCardForgetsThePlaceAndIsCounted() {
         let memory = TaskPageMemory()
         memory.reset(forRoutedTaskID: taskID)
@@ -108,10 +90,6 @@ import Testing
         #expect(memory.cardOpenings == 2)
     }
 
-    /// An earlier card opened from the Timeline keeps the page's place for
-    /// Back to Task, through any card that replaces it, and opens at its
-    /// own top. It counts no opened card: the iPhone page left under the
-    /// layer must not move to its own card.
     @Test func anEarlierCardKeepsThePagesPlaceForBackToTask() {
         let memory = TaskPageMemory()
         memory.reset(forRoutedTaskID: taskID)
@@ -120,7 +98,6 @@ import Testing
         memory.openEarlierCard(overPage: true)
         #expect(memory.anchor == nil)
         #expect(memory.cardOpenings == 0)
-        // The layer's own page records its place; another card replaces it.
         memory.anchor = .section(.conversation)
         memory.openEarlierCard(overPage: false)
         #expect(memory.anchor == nil)
@@ -128,16 +105,12 @@ import Testing
         memory.returnFromEarlierCard()
         #expect(memory.anchor == .section(.timeline))
 
-        // A route to another task drops the kept place with the entry.
         memory.openEarlierCard(overPage: true)
         memory.reset(forRoutedTaskID: "another-task")
         memory.returnFromEarlierCard()
         #expect(memory.anchor == nil)
     }
 
-    /// The Timeline's route moves: a card the route already shows opens no
-    /// layer, and moves only the page that leads it; a run from a layer
-    /// returns to the page's place, not the layer's.
     @Test func timelineMovesKeepOneLayerAndThePagesPlace() {
         let memory = TaskPageMemory()
         memory.reset(forRoutedTaskID: taskID)
@@ -155,7 +128,6 @@ import Testing
         #expect(navigation.path == [.attentionItem("item-a"), .attentionItem("item-b")])
         #expect(memory.openedCardLead == "item-b", "only the layer's page moves")
 
-        // The page's own lead, chosen from the layer, closes the layer.
         memory.openTimelineItem("item-a", in: navigation)
         #expect(navigation.path == [.attentionItem("item-a")])
         #expect(memory.anchor == nil)
@@ -169,10 +141,6 @@ import Testing
         #expect(memory.anchor == .section(.timeline))
     }
 
-    // MARK: Stop
-
-    /// Stop Task… hands its confirmation to the page, which presents it
-    /// outside the lazy stack that can drop the row the menu sits in.
     @Test func taskActionsHandItsStopConfirmationToThePageOutsideTheLazyStack() throws {
         let (coordinator, _) = try TaskStageFixtures.coordinator(TaskStageFixtures.page(.implementation))
         var held: TaskStopModel.Confirmation?
@@ -184,7 +152,6 @@ import Testing
         menu.requestStop()
         let prepared = try #require(held)
         #expect(prepared.entry.taskID == taskID)
-        // A quiet task's body draws no Stop view, so it leaves no gap.
         #expect(TaskStopView(coordinator: coordinator, taskID: taskID).isQuiet)
     }
 }
@@ -193,26 +160,13 @@ import Testing
     import AppKit
     import Synchronization
 
-    /// The Mac's task page in a window, refreshed the way sync refreshes it:
-    /// the mock daemon's state changes, the coordinator bootstraps, the page
-    /// refetches its history, and the route repairs through
-    /// `NavigationModel.repairSelection`, as the list does. Content that
-    /// changes above the reader leaves what they see within 1 pt (#1460),
-    /// and the page's one scroll view stays the same object throughout.
-    ///
-    /// The page's geometry is read through `TaskPagePlaceProbe`: SwiftUI
-    /// builds no accessibility tree for a test host to find it by.
     @Suite(.serialized, .needsWindowServerSession) @MainActor struct TaskPagePlaceHostedTests {
-        /// What the mock daemon serves beyond its seed, which its bootstrap
-        /// transform reads.
         final class Served: Sendable {
             struct State: Sendable {
                 var items: [Components.Schemas.AttentionItemSnapshot] = []
                 var conversations: [Components.Schemas.ConversationSnapshot] = []
                 var held = false
 
-                /// Closes an item as the daemon does: it stays in the
-                /// snapshot, resolved.
                 mutating func close(_ itemID: String) {
                     items = items.map { snapshot in
                         guard snapshot.item.id == itemID else { return snapshot }
@@ -224,7 +178,6 @@ import Testing
             let state = Mutex(State())
         }
 
-        /// Counts the mock daemon's answers to the page's history reads.
         final class Answers: Sendable {
             private let value = Mutex(0)
 
@@ -232,16 +185,11 @@ import Testing
             var count: Int { value.withLock { $0 } }
         }
 
-        /// Holds the mock daemon's answers until the test opens it, so a
-        /// state that lasts while a read is in flight lasts until the test
-        /// has seen it, however slowly the page draws.
         final class Gate: Sendable {
             private let isOpen = Mutex(false)
 
             func open() { isOpen.withLock { $0 = true } }
 
-            /// Returns once the gate opens, or after 30 s so a test that
-            /// never opens it still ends.
             func pass() async {
                 let deadline = Date().addingTimeInterval(30)
                 while !isOpen.withLock({ $0 }), Date() < deadline {
@@ -283,8 +231,6 @@ import Testing
                             sectionPreferences: preferences, seat: seat)
                     }
                 )
-                // An earlier card's layer is its own mount, as the Mac's
-                // detail column keys it.
                 .id(navigation.earlierCardSelection)
                 .opensLinkedCards(from: navigation, in: memory)
             }
@@ -294,7 +240,6 @@ import Testing
             var request: TechnicalDetailsRevealRequest?
         }
 
-        /// One mounted page and the daemon behind it.
         @MainActor final class Page {
             let server: MockServer
             let served: Served
@@ -310,18 +255,11 @@ import Testing
             private let suite: String
             let host: NSHostingView<AnyView>
             let window: NSWindow
-            /// Every offset seen while settling.
             var samples: [CGFloat] = []
-            /// The hold point whose top in the view `trackedTops` samples
-            /// while settling.
             var tracked: String?
             var trackedTops: [CGFloat] = []
-            /// The daemon's answers to history reads, which only the page's
-            /// own refetch makes.
             let historyAnswers: Answers
 
-            /// The task's spec approval, closed, which gives the page a
-            /// conversation.
             static let approval: Components.Schemas.AttentionItemSnapshot = {
                 var snapshot = AttentionFixtures.closedByDaemon(
                     TaskStageFixtures.item(.spec_approval, id: "place-approval", hoursOld: 3), id: "place-approval",
@@ -331,7 +269,6 @@ import Testing
             }()
             static let question = TaskStageFixtures.item(.agent_question, id: "place-question", hoursOld: 0)
             static let sibling = TaskStageFixtures.item(.agent_question, id: "place-sibling", hoursOld: 1)
-            /// A question on the approval's thread, which its card draws.
             static let discussed: Components.Schemas.AttentionItemSnapshot = {
                 var snapshot = TaskStageFixtures.item(.agent_question, id: "place-discussed", hoursOld: 0)
                 snapshot.item.conversation_id = approval.item.conversation_id
@@ -343,8 +280,6 @@ import Testing
                 navigation.route(to: .attentionItem(itemID))
             }
 
-            /// A page whose card `validates` draws its validation row while
-            /// it checks its item, as the app's does.
             init(height: CGFloat = 360, validates: Bool = false) async throws {
                 _ = FreesideFont.registration
                 let history = TaskStageFixtures.history(.secondCampaign)
@@ -359,8 +294,6 @@ import Testing
                     $0.conversations = AttentionFixtures.defaultConversations()
                 }
                 self.served = served
-                // The stage fixture renames its run and leaves the stages
-                // bound to the old id, which the mock daemon refuses.
                 let runs = page.runs.map { run in
                     var run = run
                     run.run.stages = run.run.stages.map { stage in
@@ -370,8 +303,6 @@ import Testing
                     }
                     return run
                 }
-                // The bootstrap serves whichever items a test chooses; the
-                // daemon also holds each so a card's own read finds it.
                 server = MockServer(
                     items: [Self.approval, Self.question, Self.sibling, Self.discussed], conversations: [], runs: runs,
                     tasks: [task],
@@ -441,13 +372,6 @@ import Testing
                 }
             }
 
-            /// Where the scroll view and the page each put the reader, for a
-            /// failure message: the offset, the page's top as the page last
-            /// saw it, and every hold point's top in the page. Two readings
-            /// taken around a step tell a page that hadn't seen a scroll
-            /// (its top disagrees with the offset) from content that changed
-            /// height above the reader (a top that moved). #3384 failed on
-            /// CI with only the two offsets to go on.
             var geometry: String {
                 let reading = probe.reading.map { "\($0.key) at \($0.top)" } ?? "none"
                 let tops = probe.holdTops.sorted { $0.value < $1.value }.map { "  \($0.key) = \($0.value)" }
@@ -459,8 +383,6 @@ import Testing
                     """
             }
 
-            /// Lets the main actor run, which the page's moves wait on, and
-            /// samples the offset as it goes.
             func settle(_ seconds: Double = 0.5) async throws {
                 let end = Date().addingTimeInterval(seconds)
                 while Date() < end {
@@ -471,10 +393,6 @@ import Testing
                 }
             }
 
-            /// Waits until `done` holds, then a little longer for the passes
-            /// it starts. A loaded machine can take many seconds to draw, so
-            /// the deadline is generous; running out of it is a failure at
-            /// the caller's wait, not a quiet return.
             func settle(
                 until done: () throws -> Bool, sourceLocation: SourceLocation = #_sourceLocation
             ) async throws {
@@ -496,8 +414,6 @@ import Testing
                 try await settle(0.05)
             }
 
-            /// Scrolls the way a reader does until a row of the Timeline's
-            /// rail is at the view's top, then `further` into the rail.
             func scrollIntoTheRail(further: CGFloat = 40) async throws {
                 var steps = 0
                 while probe.reading.map({ !$0.key.contains("|") }) ?? true, steps < 600 {
@@ -509,14 +425,6 @@ import Testing
                 try await settle(0.2)
             }
 
-            /// Changes what the daemon serves, then refreshes as sync does:
-            /// a bootstrap, the page's refetch, and the route's repair.
-            ///
-            /// A seated card's first open moves the daemon's revision. When
-            /// that lands after the bootstrap read its snapshot, the card's
-            /// next check sees the newer revision and the cache stays
-            /// unvalidated until another bootstrap, so the refresh
-            /// bootstraps again, as the heartbeat would.
             func refresh(
                 _ serve: (inout Served.State) -> Void = { _ in },
                 history change: ((inout Components.Schemas.TaskTimeline) -> Void)? = nil,
@@ -541,10 +449,6 @@ import Testing
                     sourceLocation: sourceLocation)
             }
 
-            /// Bootstraps, then waits for the page's own refetch of its
-            /// history for the new cache: the daemon's answer to it, and
-            /// the coordinator holding it. The harness reads no history
-            /// itself, so a page that stopped refetching would fail here.
             private func bootstrap(sourceLocation: SourceLocation) async throws {
                 let generation = coordinator.cacheGeneration
                 let answered = historyAnswers.count
@@ -561,8 +465,6 @@ import Testing
                     }, sourceLocation: sourceLocation)
             }
 
-            /// The page's own scroll view: the tallest document in the
-            /// window.
             static func pageScroll(in view: NSView) -> NSScrollView? {
                 func all(_ view: NSView) -> [NSScrollView] {
                     ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap(all)
@@ -573,9 +475,6 @@ import Testing
             }
         }
 
-        /// The reader's content stays within 1 pt of where it was, and the
-        /// page stays the one it was. A `detail` follows each failure's own
-        /// message on lines of its own.
         private func expectHeld(
             _ page: Page, _ reading: (key: String, top: CGFloat), scroll: NSScrollView, document: NSView,
             _ step: Comment, detail: String? = nil, sourceLocation: SourceLocation = #_sourceLocation
@@ -595,7 +494,6 @@ import Testing
             let scroll = try page.scrollView
             let document = try #require(scroll.documentView)
 
-            // At the top: the item's row draws and nothing scrolls.
             try await page.refresh { $0.items.append(Page.question) }
             try await page.settle(until: { page.probe.oneLineItemIDs == [Page.question.item.id] })
             #expect(page.navigation.path == [.task(page.task.task.id)])
@@ -606,8 +504,6 @@ import Testing
             try await page.settle(until: { page.probe.oneLineItemIDs.isEmpty })
             #expect(page.probe.oneLineItemIDs.isEmpty)
 
-            // In the rail: the row draws above the reader, who doesn't move,
-            // and the page never passes through the top on the way.
             try await page.scrollIntoTheRail()
             let reading = try #require(page.probe.reading)
             let readingOffset = page.offset
@@ -617,9 +513,6 @@ import Testing
             try await page.settle(until: {
                 page.probe.oneLineItemIDs == [Page.question.item.id] && page.offset > readingOffset
             })
-            // Each offset the page passed through, a repeat folded into the
-            // one before it, so the report shows the path and not thousands
-            // of samples.
             let path = page.samples.reduce(into: [CGFloat]()) { path, offset in
                 if path.last != offset { path.append(offset) }
             }
@@ -644,13 +537,10 @@ import Testing
             let document = try #require(scroll.documentView)
             try await page.scrollIntoTheRail()
 
-            // A row prepended to the rail, the newest event.
             var reading = try #require(page.probe.reading)
             var readingOffset = page.offset
             page.samples = []
             try await page.refresh(history: { history in
-                // A terminal milestone always draws its own row; a repeated
-                // start folds into the row it repeats.
                 guard var event = history.events.first(where: { $0.milestone?.value1.kind == .terminal_recorded }),
                     let newest = history.events.first?.recorded_at
                 else { return }
@@ -662,9 +552,6 @@ import Testing
             #expect(page.offset > readingOffset, "the row arrived above the reader")
             #expect(page.samples.allSatisfy { $0 >= readingOffset - 0.5 }, "no trip to the top")
 
-            // A hold callout in the header. A working task's status line
-            // names its hold itself, so the callout draws beside an open
-            // decision, which the reader has above them already.
             let beforeItem = page.offset
             try await page.refresh { $0.items.append(Page.question) }
             try await page.settle(until: {
@@ -680,7 +567,6 @@ import Testing
             #expect(page.offset > readingOffset, "the callout drew above the reader")
             #expect(page.samples.allSatisfy { $0 >= readingOffset - 0.5 }, "no trip to the top")
 
-            // A fold the operator opens in view grows below the reader.
             let before = page.offset
             let campaign = try #require(page.history.sections.last?.campaign_id)
             page.disclosures.setExpanded(true, .campaign(campaign), taskID: page.task.task.id)
@@ -689,10 +575,6 @@ import Testing
         }
 
         @Test func aSeatedCardGrowingOrLeavingHoldsTheReader() async throws {
-            // Short enough that a reader in the rail has page below them:
-            // with Current Run above the Timeline (#3375), the default
-            // height leaves them at the page's end, where a refresh that
-            // shrinks the page for a frame (63pt here) clamps them back.
             let page = try await Page(height: 220)
             defer { page.close() }
             let scroll = try page.scrollView
@@ -713,8 +595,6 @@ import Testing
                 }
             }
 
-            // A message in the card's thread, above a reader at the card's
-            // controls under it.
             var steps = 0
             while page.probe.reading?.key != "card:thread", steps < 400 {
                 try await page.scroll(by: 8)
@@ -728,7 +608,6 @@ import Testing
             try expectHeld(page, reading, scroll: scroll, document: document, "after a message arrives in the card")
             #expect(page.offset > readingOffset, "the message arrived above the reader")
 
-            // And above a reader in the rail.
             try await page.scrollIntoTheRail()
             reading = try #require(page.probe.reading)
             readingOffset = page.offset
@@ -739,14 +618,12 @@ import Testing
             #expect(page.offset > readingOffset, "the message arrived above the reader")
             #expect(page.samples.allSatisfy { $0 >= readingOffset - 0.5 }, "no trip to the top")
 
-            // The card grows.
             reading = try #require(page.probe.reading)
             readingOffset = page.offset
             try await page.refresh { state in
                 guard let index = state.items.firstIndex(where: { $0.item.id == Page.discussed.item.id }) else {
                     return
                 }
-                // The agent asks more of it: a question with its options.
                 state.items[index].item.agent_question = AttentionFixtures.scopeConflictQuestion().item.agent_question
                 state.items[index].item.item_version += 1
                 state.items[index].entity_version += 1
@@ -755,16 +632,13 @@ import Testing
             try expectHeld(page, reading, scroll: scroll, document: document, "after the card grows")
             #expect(page.offset > readingOffset, "the card grew above the reader")
 
-            // It resolves, and the lead passes to its sibling.
             reading = try #require(page.probe.reading)
             readingOffset = page.offset
             try await page.refresh { $0.close(Page.discussed.item.id) }
-            // The sibling's card has no thread.
             try await page.settle(until: { page.probe.viewTops["card:thread"] == nil })
             #expect(page.lead == Page.sibling.item.id)
             try expectHeld(page, reading, scroll: scroll, document: document, "after the lead passes")
 
-            // The last card resolves.
             reading = try #require(page.probe.reading)
             try await page.refresh { $0.close(Page.sibling.item.id) }
             try await page.settle(until: { !page.probe.viewTops.keys.contains { $0.hasPrefix("card:") } })
@@ -772,10 +646,6 @@ import Testing
             try expectHeld(page, reading, scroll: scroll, document: document, "after the last card resolves")
         }
 
-        /// The seated card checks its item again whenever the daemon's
-        /// revision moves under it, which a busy task's sync rounds do,
-        /// drawing its validation row under its controls and then taking it
-        /// away. A reader below the controls holds still through both.
         @Test func aReaderInsideTheCardHoldsAsItRevalidates() async throws {
             let page = try await Page(validates: true)
             defer { page.close() }
@@ -793,8 +663,6 @@ import Testing
             try #require(reading.key == "card:controls")
             let readingOffset = page.offset
 
-            // The card's check waits on the daemon until the test has seen
-            // its row.
             let check = Gate()
             await page.server.setBeforeRespond { operation in
                 if operation == "getAttentionItem" { await check.pass() }
@@ -802,15 +670,12 @@ import Testing
             page.tracked = reading.key
             page.trackedTops = []
             page.samples = []
-            // A daemon write moves the item's revision, which is what makes
-            // the card check its actions again.
             await page.server.advance(itemID: Page.question.item.id)
             let advanced = try #require(await page.server.snapshot(itemID: Page.question.item.id))
             try await page.refresh { state in
                 guard let index = state.items.firstIndex(where: { $0.item.id == advanced.item.id }) else { return }
                 state.items[index] = advanced
             }
-            // The row draws above the reader, and goes when the check ends.
             try await page.settle(until: { page.samples.contains { $0 > readingOffset + 1 } })
             check.open()
             try await page.settle(until: { abs(page.offset - readingOffset) <= 1 })
@@ -821,9 +686,6 @@ import Testing
             try expectHeld(page, reading, scroll: scroll, document: document, "after the card revalidates")
         }
 
-        /// A rail row the reader is held by can take a new key, as a row
-        /// does when its label or time changes. The page holds by another
-        /// point from then on.
         @Test func aHeldRowThatChangesHandsTheHoldOn() async throws {
             let page = try await Page()
             defer { page.close() }
@@ -832,8 +694,6 @@ import Testing
             try await page.scrollIntoTheRail()
             let held = try #require(page.probe.reading)
 
-            // Every event moves by a second, which the rail doesn't show,
-            // and every row takes a new key.
             try await page.refresh(history: { history in
                 for index in history.events.indices { history.events[index].recorded_at.addTimeInterval(1) }
             })
@@ -853,10 +713,6 @@ import Testing
             try expectHeld(page, reading, scroll: scroll, document: document, "after a rail row arrives")
             #expect(page.offset > readingOffset, "the row arrived above the reader")
 
-            // In one refresh the held row takes a new key, as its time
-            // moving by a second the rail doesn't show gives it, and a row
-            // arrives above it. Rows are prepended, so the reader's row
-            // keeps its place counted from the rail's oldest row.
             func railRows() -> [(key: String, value: CGFloat)] {
                 page.probe.viewTops.filter { $0.key.contains("|") }.sorted { $0.value > $1.value }
                     .map { ($0.key, $0.value) }
@@ -890,9 +746,6 @@ import Testing
             try await page.refresh { $0.items.append(Page.question) }
             Page.openItem(Page.question.item.id, memory: page.memory, navigation: page.navigation)
             try await page.settle(until: { page.memory.anchor == .section(.decisions) })
-            // The card draws over several passes, moving the end, and a
-            // reader still at Decisions goes to the top when the card
-            // leaves; scroll until the reader is past it.
             var steps = 0
             repeat {
                 try await page.scroll(by: page.maxOffset - page.offset - 30)
@@ -915,9 +768,6 @@ import Testing
             defer { page.close() }
             try await page.refresh { $0.items += [Page.question] }
 
-            // From its one-line row. The card seats above the reader, and the
-            // page goes up to it without first holding the reader below it
-            // (#3317).
             try await page.scrollIntoTheRail()
             let readingOffset = page.offset
             page.samples = []
@@ -927,7 +777,6 @@ import Testing
             #expect(page.memory.anchor == .section(.decisions))
             #expect(page.samples.allSatisfy { $0 <= readingOffset + 0.5 }, "no hold past the card")
 
-            // From a route change to the item, which counts no opening.
             page.navigation.route(to: .task(page.task.task.id))
             try await page.settle(0.3)
             try await page.scrollIntoTheRail()
@@ -938,14 +787,11 @@ import Testing
             #expect(page.memory.anchor == .section(.decisions))
             #expect(page.memory.cardOpenings == openings)
 
-            // A link to the card already leading moves the page to it too.
             try await page.scrollIntoTheRail()
             page.navigation.route(toLinkedItem: Page.question.item.id)
             try await page.settle(until: { page.memory.anchor == .section(.decisions) })
             #expect(page.memory.anchor == .section(.decisions))
 
-            // A reveal request opens the Identifiers footer and scrolls down
-            // to it (#2607).
             let beforeReveal = page.offset
             page.reveal.request = .init(itemID: Page.question.item.id, nonce: UUID())
             try await page.settle(until: { page.reveal.request == nil && page.offset > beforeReveal })
@@ -953,17 +799,11 @@ import Testing
             #expect(page.offset > beforeReveal)
         }
 
-        /// Back to Task from an earlier card opened off the Timeline mounts
-        /// the page again at the section the reader left, as the Mac's
-        /// detail column does; the card's own page opens at its top (#3454).
         @Test func backToTaskFromAnEarlierCardReturnsToTheReadersPlace() async throws {
             let page = try await Page()
             defer { page.close() }
             try await page.scrollIntoTheRail()
             try await page.settle(until: { page.memory.anchor == .section(.timeline) })
-            // The page space starts at the content's top, so the offset that
-            // puts the Timeline at the view's top is its top in the page.
-            // Read now: the probe is the page's, and a remount clears it.
             let timelineTop = try #require(page.probe.holdTops["\(TaskPageAnchor.section(.timeline))"])
 
             page.memory.openTimelineItem(Page.approval.item.id, in: page.navigation)
@@ -997,7 +837,6 @@ import Testing
 
             try await page.refresh(
                 { $0.items.append(Page.question) }, history: { $0.events[0].recorded_at.addTimeInterval(1) })
-            // The page has drawn the refresh: its new item's row is in.
             try await page.settle(until: { page.probe.oneLineItemIDs == [Page.question.item.id] })
             for fold in persisted { #expect(page.disclosures.isExpanded(fold, taskID: taskID), "\(fold)") }
             #expect(page.probe.openStateFolds == ["Specification", TaskPagePlaceProbe.whatHappened])

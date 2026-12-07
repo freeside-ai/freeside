@@ -37,8 +37,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
         try store.save(state)
         #expect(store.load() == state)
 
-        // A later save replaces the earlier state wholesale, as a
-        // bootstrap rebuild does.
         let newer = sampleState(revision: 9)
         try store.save(newer)
         #expect(store.load() == newer)
@@ -68,9 +66,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
     }
 
     @Test func anUnreadableCacheLoadsAsAbsentNotAsAnError() throws {
-        // The cache is disposable by design: corruption, a foreign
-        // format, or a future incompatible version all mean "bootstrap",
-        // never a decode error surfaced to the user.
         let (store, directory) = temporaryStore()
         defer { try? FileManager.default.removeItem(at: directory) }
         try FileManager.default.createDirectory(
@@ -83,9 +78,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
         try Data(#"{"format": 999, "state": {}}"#.utf8).write(to: file)
         #expect(store.load() == nil)
 
-        // A pre-ledger format-1 file is one such foreign format: it
-        // loads as absent (one bootstrap; a pre-upgrade unresolved
-        // ledger did not exist to lose).
         try Data(#"{"format": 1, "state": {}}"#.utf8).write(to: file)
         #expect(store.load() == nil)
     }
@@ -118,15 +110,11 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
     }
 
     @Test func aCacheWithoutTheAgentCatalogLoadsItsRowsAndNoCatalog() throws {
-        // The catalog is additive: an older cache keeps its cursors and rows,
-        // and the next heartbeat's lineup revision differs from the absent
-        // catalog's, which triggers the bootstrap that fills it.
         let (store, directory) = temporaryStore()
         defer { try? FileManager.default.removeItem(at: directory) }
         let state = sampleState()
         try store.save(state)
 
-        // A state with no catalog writes no key, the shape an older cache has.
         let file = directory.appendingPathComponent("cache.json")
         let object = try #require(
             try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
@@ -140,10 +128,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
     }
 
     @Test func aCatalogStillCarryingAgentsIsDroppedAndTheRestLoads() throws {
-        // Before #2599 every catalog carried `agents`, which the strict
-        // decoder now rejects. The load path drops only the catalog, so the
-        // ledger, rows, and cursors survive, and the next heartbeat's lineup
-        // revision triggers the bootstrap that restores the catalog.
         let (store, directory) = temporaryStore()
         defer { try? FileManager.default.removeItem(at: directory) }
         var state = sampleState()
@@ -170,9 +154,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
         #expect(migrated.pendingCommands == state.pendingCommands)
     }
 
-    /// The task page's pending line change (#2651) is additive: it round-trips,
-    /// and a cache without it, the shape every earlier cache has, loads its
-    /// rows and no change.
     @Test func aPendingLineChangeRoundTripsAndAnOlderCacheLoadsWithoutOne() throws {
         let (store, directory) = temporaryStore()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -213,10 +194,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
     }
 
     @Test func aPreUsageFormatSevenCacheForcesABootstrapAndKeepsItsRoutingChange() throws {
-        // Format 7 predates the usage pools. Keeping its cursors would let an
-        // unchanged server revision skip the bootstrap that supplies them,
-        // so the pools would read as none. An unsettled routing change
-        // survives, as the other saved commands do.
         let (store, directory) = temporaryStore()
         defer { try? FileManager.default.removeItem(at: directory) }
         var state = sampleState()
@@ -254,9 +231,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
     }
 
     @Test func aPreRoutingFormatSixCacheForcesABootstrapAndKeepsItsCommands() throws {
-        // Format 6 predates the routing policy. Keeping its cursors would let
-        // an unchanged server revision skip the bootstrap that supplies the
-        // policy, so a set policy would read as none. Unsettled stops survive.
         let (store, directory) = temporaryStore()
         defer { try? FileManager.default.removeItem(at: directory) }
         var state = sampleState()
@@ -281,10 +255,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
     }
 
     @Test func aPreOperatingStateFormatFiveCacheForcesABootstrap() throws {
-        // Format 5 predates the unattended-admission state. Keeping its
-        // cursors would let an unchanged server revision skip the bootstrap
-        // that supplies the state, so a stopped daemon would show no
-        // indicator. The unsettled client commands still survive.
         let (store, directory) = temporaryStore()
         defer { try? FileManager.default.removeItem(at: directory) }
         var state = sampleState()
@@ -347,11 +317,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
     }
 
     @Test func aLegacyLedgerWithoutPayloadKindDecodesAsDecision() throws {
-        // Before the client-command payload became a kind-discriminated union
-        // (submit_task), a persisted decision command encoded a bare, kind-less
-        // payload. The generated decoder now requires the discriminator, so the
-        // load path injects it (defaulting to decision) rather than dropping the
-        // whole ledger and its retryable command IDs (plan §5.14 sync test 4).
         let (store, directory) = temporaryStore()
         defer { try? FileManager.default.removeItem(at: directory) }
         var state = sampleState()
@@ -388,11 +353,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
     }
 
     @Test func aLegacyRunProposalSnapshotDecodesAsTaskProposal() throws {
-        // The run_proposal -> task_proposal attention-vocabulary rename (#1210)
-        // changed a persisted AttentionType value. AttentionType decodes
-        // strictly, so a format-5 cache written before the rename would throw
-        // on decode and discard the whole cache, including the retryable
-        // command ledger. The load path translates the stored type in place.
         let (store, directory) = temporaryStore()
         defer { try? FileManager.default.removeItem(at: directory) }
         var state = sampleState()
@@ -421,11 +381,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
     }
 
     @Test func aLegacyRunProposalRevisionKeyReloadsAsTaskProposalRevision() throws {
-        // The same rename changed the run_proposal_revision decision-payload
-        // key. The generated decoder ignores the unknown old key rather than
-        // rejecting it, so a committed start_with_changes command persisted
-        // before the rename would silently reload without its revision and fail
-        // its verbatim retry. The load path renames the key in place.
         let (store, directory) = temporaryStore()
         defer { try? FileManager.default.removeItem(at: directory) }
         var command = makeCommand(itemID: "item-a")
@@ -469,11 +424,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
     }
 
     @Test func aCachedHoldUnderTheRetiredAttendedCheckLoadsWithoutItsDetail() throws {
-        // Plan revision 97 removed the agent_attended_mark admission check
-        // (#2265). AdmissionCheck decodes strictly, so a cache holding a run
-        // hold refused under it would throw on decode and discard the whole
-        // cache, ledger included. The load path drops that detail in run
-        // timelines and in task timelines' run sections.
         let (store, directory) = temporaryStore()
         defer { try? FileManager.default.removeItem(at: directory) }
         var state = sampleState()
@@ -539,9 +489,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
     }
 
     @Test func aCachedAdmissionHoldWithoutAnUnservedPartLoads() throws {
-        // A cache written before #2992 holds admission details with no
-        // unserved key; the generated decoder reads the missing key as nil,
-        // so the cache loads without a format bump.
         let (store, directory) = temporaryStore()
         defer { try? FileManager.default.removeItem(at: directory) }
         var state = sampleState()
@@ -589,11 +536,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
     }
 
     @Test func aPreSourceDigestFormatEightCacheForcesABootstrapAndKeepsItsLedger() throws {
-        // Format 8 predates the artifact-sourced task's required digest
-        // (#2610). Its artifact-sourced task would throw on decode and
-        // discard the whole cache, ledger included, so the load path drops
-        // it; the format bump discards the remaining snapshots and cursors so
-        // the bootstrap restores the task with its digest.
         let (store, directory) = temporaryStore()
         defer { try? FileManager.default.removeItem(at: directory) }
         var state = sampleState()
@@ -626,11 +568,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
     }
 
     @Test func aPreEnrollmentFormatElevenCacheDropsItsPolicyAndNamedRoutingChangeAndKeepsItsLedger() throws {
-        // Format 11 holds a routing policy the interim wire rendered as
-        // agent names (#2807). The format bump discards its snapshot and
-        // cursor so the bootstrap restores the policy as the daemon stores
-        // it, and an unsettled change that ordered names fails its section's
-        // decode, since the daemon now refuses names, while the ledger stays.
         let (store, directory) = temporaryStore()
         defer { try? FileManager.default.removeItem(at: directory) }
         var state = sampleState()
@@ -654,14 +591,11 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
         var object = try #require(
             try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
         var legacyState = try #require(object["state"] as? [String: Any])
-        // A format 11 snapshot rendered the policy's order as agent names,
-        // which still decodes, so the rest of the file loads.
         var snapshot = try #require(legacyState["routingPolicy"] as? [String: Any])
         var cachedPolicy = try #require(snapshot["policy"] as? [String: Any])
         cachedPolicy["roles"] = [["role": "implementer", "agents": ["claude-primary", "codex-primary"]]]
         snapshot["policy"] = cachedPolicy
         legacyState["routingPolicy"] = snapshot
-        // A format 11 change named its agents.
         var change = try #require(legacyState["pendingRoutingPolicyChange"] as? [String: Any])
         var command = try #require(change["command"] as? [String: Any])
         var payload = try #require(command["payload"] as? [String: Any])
@@ -681,13 +615,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
     }
 
     @Test func aPreSelectionFormatNineCacheDropsItsCatalogAndOnlyItsNamedLines() throws {
-        // Format 9 predates the catalog's enrollments and a client's selection
-        // lines (#2598). Its catalog, and a saved decision or submission whose
-        // lines name an agent, would throw on decode: the catalog would
-        // discard the whole cache, a named line its whole section. The load
-        // path drops the catalog and only the entries with named lines; the
-        // format bump discards the snapshots and cursors so the bootstrap
-        // restores the catalog.
         let (store, directory) = temporaryStore()
         defer { try? FileManager.default.removeItem(at: directory) }
         var state = sampleState()
@@ -718,7 +645,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
         var object = try #require(
             try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
         var legacyState = try #require(object["state"] as? [String: Any])
-        // A format 9 catalog: no enrollments, and names where selections are.
         var catalog = try #require(legacyState["agentCatalog"] as? [String: Any])
         #expect(catalog.removeValue(forKey: "enrollments") != nil)
         legacyState["agentCatalog"] = catalog
@@ -731,7 +657,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
         command["payload"] = payload
         entry["command"] = command
         ledger["item-b"] = entry
-        // A format 9 line change named its agent, or omitted it to clear.
         for (key, agent) in [("line-set", "claude-old" as String?), ("line-clear", nil)] {
             var entry = try #require(ledger[key] as? [String: Any])
             var command = try #require(entry["command"] as? [String: Any])
@@ -768,12 +693,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
     }
 
     @Test func aPreEnrollmentOfferFormatTenCacheDropsOnlyItsAgentChoices() throws {
-        // Format 10 predates offers and choices by enrollment (#2808). A
-        // cached offer naming an agent would throw on decode and discard the
-        // cache, ledger included, and a saved choice naming an agent its
-        // section. The load path nulls such offers and drops only the
-        // entries naming an agent; the format bump discards the snapshots and
-        // cursors so the bootstrap restores the offers.
         let (store, directory) = temporaryStore()
         defer { try? FileManager.default.removeItem(at: directory) }
         var state = sampleState()
@@ -796,7 +715,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
         var object = try #require(
             try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
         var legacyState = try #require(object["state"] as? [String: Any])
-        // A format 10 offer named its agent, and a choice was the agent.
         var items = try #require(legacyState["attentionItems"] as? [[String: Any]])
         var item = try #require(items.first?["item"] as? [String: Any])
         var offers = try #require(item["alternate_agents"] as? [[String: Any]])
@@ -836,10 +754,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
     }
 
     @Test func aCachedBaseAdvanceWatchIsDroppedAndTheLedgerKept() throws {
-        // Plan revision 110 retired the base_advance_watch kind (#2645).
-        // A cached schedule of that kind would throw on decode and discard
-        // the whole cache, ledger included, so the load path drops only that
-        // schedule.
         let (store, directory) = temporaryStore()
         defer { try? FileManager.default.removeItem(at: directory) }
         var state = sampleState()
@@ -875,10 +789,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
     }
 
     @Test func aCachedRunTimelineWithoutAdmissionsIsDroppedAndTheLedgerKept() throws {
-        // Run timelines gained the required admissions list (#979). A cached
-        // timeline without it would throw on decode and discard the whole
-        // cache, ledger included. The load path drops only that timeline; an
-        // empty list would claim nothing was admitted.
         let (store, directory) = temporaryStore()
         defer { try? FileManager.default.removeItem(at: directory) }
         var state = sampleState()
@@ -906,11 +816,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
     }
 
     @Test func aPreTasksFormatFourCacheKeepsTheLedgerAndTelemetrySections() throws {
-        // Format 4 predates task snapshots and task timelines. Its cursors
-        // must not make an upgraded client consider an empty task list
-        // current; the ledger and the telemetry sections are epoch-independent
-        // client state and survive, so a queued event drains rather than
-        // vanishing with the upgrade.
         let (store, directory) = temporaryStore()
         defer { try? FileManager.default.removeItem(at: directory) }
         var state = sampleState()
@@ -956,10 +861,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
     }
 
     @Test func aCacheFromAnotherContractKeepsOnlyTheCommandLedger() throws {
-        // Responses tolerate additive change (#1266), so a snapshot written
-        // under an older contract still decodes, but lacks what the newer
-        // contract added. Its cursor would skip the bootstrap that supplies
-        // it, so the load keeps only the epoch-independent state.
         let (store, directory) = temporaryStore()
         defer { try? FileManager.default.removeItem(at: directory) }
         var state = sampleState()
@@ -993,9 +894,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
         #expect(migrated.comprehensionQueue == state.comprehensionQueue)
         #expect(migrated.comprehensionSequence == 1)
 
-        // A snapshot written before this build's contract required a field
-        // lacks it, and the ledger still survives: the snapshots of a file
-        // from another contract are never decoded.
         var cached = try #require(object["state"] as? [String: Any])
         var items = try #require(cached["attentionItems"] as? [[String: Any]])
         #expect(!items.isEmpty)
@@ -1016,10 +914,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
     }
 
     @Test func aPreRunsFormatTwoCachePreservesOnlyTheCommandLedger() throws {
-        // Format 2 predates runs and schedules.  Its valid cached cursors
-        // must not make an upgraded client consider empty default arrays
-        // current, or completed durable runs would stay invisible until a
-        // later server revision happens to force a bootstrap.
         let (store, directory) = temporaryStore()
         defer { try? FileManager.default.removeItem(at: directory) }
         var state = sampleState()
@@ -1064,8 +958,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
     }
 
     @Test func aPostEpochDiscardStateKeepsItsLedgerForAVerbatimResend() throws {
-        // The post-epoch-discard shape: cursors and rows are dead while
-        // an unresolved command still needs its verbatim resend (#115).
         let (store, directory) = temporaryStore()
         defer { try? FileManager.default.removeItem(at: directory) }
 
@@ -1080,9 +972,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
     }
 
     @Test func aCorruptLedgerSectionLoadsAsAbsentWithoutDroppingTheRest() throws {
-        // The ledger degrades independently: garbling only the
-        // pendingCommands section costs the retry affordance, never the
-        // cursors and rows saved beside it.
         let (store, directory) = temporaryStore()
         defer { try? FileManager.default.removeItem(at: directory) }
         let file = directory.appendingPathComponent("cache.json")
@@ -1107,11 +996,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
     }
 
     @Test @MainActor func thePersistedLedgerCarriesNoCredentialMaterial() async throws {
-        // #115 acceptance 3: the ledger persists whole ClientCommands,
-        // so prove at the byte level that a command minted through the
-        // real paired, bearer-authenticated submit path writes no token
-        // material to disk — the credential's only sink stays the
-        // per-request Authorization header.
         let (cache, directory) = temporaryStore()
         defer { try? FileManager.default.removeItem(at: directory) }
 
@@ -1138,8 +1022,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
             client: client, device: DeviceIdentity(deviceID: active.id), cache: cache)
         await coordinator.bootstrap()
 
-        // Lose the response after the mock records it, so the ledger
-        // holds the submitted command when it persists.
         await server.setAfterRespond { operationID in
             if operationID == "submitCommand" { throw InjectedFailure() }
         }
@@ -1157,8 +1039,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
         #expect(!text.contains("bearer"))
         #expect(!text.contains(credential.token.lowercased()))
         #expect(!text.contains(credential.ntfySubscription.topic.lowercased()))
-        // The token scheme prefix and the token's base64 form: no
-        // token-shaped fragment reaches disk.
         #expect(!text.contains("fsd1"))
         #expect(
             !text.contains(
@@ -1211,8 +1091,6 @@ private final class FakeKeychain: @unchecked Sendable {
     var operations: KeychainSecurityOperations {
         KeychainSecurityOperations(
             copyMatching: { [self] query in
-                // Mirrors SecItemMergeResults: the Data Protection result wins
-                // when it succeeds, otherwise the file-based result stands.
                 var merged: (OSStatus, Any?) = (errSecItemNotFound, nil)
                 for backend in targets(for: query) {
                     calls.append(call(.copy, backend: backend, query: query))
@@ -1231,8 +1109,6 @@ private final class FakeKeychain: @unchecked Sendable {
                 return merged
             },
             add: { [self] attributes in
-                // SecItemAdd never targets both: only an explicit `true` adds
-                // to the Data Protection Keychain.
                 let backend: FakeKeychainBackend =
                     attributes[kSecUseDataProtectionKeychain as String] as? Bool == true
                     ? .dataProtection : .legacy
@@ -1250,8 +1126,6 @@ private final class FakeKeychain: @unchecked Sendable {
                 return errSecSuccess
             },
             delete: { [self] query in
-                // A delete runs against every targeted backend; one success is
-                // a success, otherwise the first real error is reported.
                 var merged = errSecItemNotFound
                 for backend in targets(for: query) {
                     calls.append(call(.delete, backend: backend, query: query))
@@ -1275,10 +1149,6 @@ private final class FakeKeychain: @unchecked Sendable {
             })
     }
 
-    // Mirrors SecItemCategorizeQuery on macOS: an explicit
-    // kSecUseDataProtectionKeychain selects exactly one backend, and a query
-    // that omits it targets both. The store must never issue the latter (a
-    // flag-less delete removed the live credential, #997).
     private func targets(for query: [String: Any]) -> [FakeKeychainBackend] {
         switch query[kSecUseDataProtectionKeychain as String] as? Bool {
         case true?: return [.dataProtection]
@@ -1381,10 +1251,6 @@ private func storedItem(_ credential: DeviceCredential) throws -> [String: Any] 
                 == kSecAttrAccessibleAfterFirstUnlock as String)
     }
 
-    // Regression for the #997 symptom: the legacy cleanup on a successful
-    // read must target only the file-based Keychain. A flag-less delete also
-    // reaches the Data Protection Keychain, so the first load after pairing
-    // deleted the credential it had just returned.
     @Test func theLegacyCleanupAfterALoadNeverDeletesTheReturnedCredential() throws {
         let fake = FakeKeychain()
         let value = try credential()

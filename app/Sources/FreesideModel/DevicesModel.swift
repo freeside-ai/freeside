@@ -2,13 +2,6 @@ import Foundation
 import FreesideAPI
 import Observation
 
-/// The Devices screen's state: the daemon's paired devices, read through
-/// `GET /devices`, and the two actions the screen offers, revocation and
-/// each device's notifications switch.
-///
-/// The list is a partial read outside bootstrap, so the model owns it and
-/// never caches it: a last-seen instant changes without moving the server
-/// revision, and a stale list would misreport who can still act.
 @MainActor
 @Observable
 package final class DevicesModel {
@@ -18,15 +11,12 @@ package final class DevicesModel {
         case failed(String)
     }
 
-    /// The state of sending a test notification to this device.
     package enum TestNotificationState: Equatable {
         case idle
         case sending
         case finished(TestNotificationOutcome)
     }
 
-    /// What a test notification request answered, for the phone's setup step.
-    /// `accepted` is ntfy's acceptance, never delivery to the phone.
     package enum TestNotificationOutcome: Equatable {
         case accepted(String)
         case failed(String)
@@ -42,19 +32,13 @@ package final class DevicesModel {
         }
     }
 
-    /// One listed device, flattened from the contract's active and revoked
-    /// variants.
     package struct Row: Identifiable, Equatable {
         package let id: String
         package let name: String
         package let pairedAt: Date
-        /// Nil when the daemon has recorded no authenticated request.
         package let lastSeenAt: Date?
-        /// Non-nil exactly when the device is revoked.
         package let revokedAt: Date?
         package let isCurrent: Bool
-        /// Whether the daemon notifies this device. Off until an operator
-        /// turns it on; a revoked device reads off.
         package let notificationsEnabled: Bool
 
         package var isRevoked: Bool { revokedAt != nil }
@@ -64,11 +48,8 @@ package final class DevicesModel {
     package private(set) var loadState: LoadState = .loading
     package private(set) var revokingID: String?
     package private(set) var revokeFailure: String?
-    /// The device whose notifications switch is being set. One change runs
-    /// at a time, and the switch shows the requested value meanwhile.
     package private(set) var notificationsChangingID: String?
     package private(set) var notificationsFailure: String?
-    /// State of the phone's test-notification control.
     package private(set) var testNotificationState: TestNotificationState = .idle
 
     static let loadFailureMessage = "Couldn't load devices. Check the connection to the daemon and try again."
@@ -91,22 +72,11 @@ package final class DevicesModel {
     private let coordinator: SyncCoordinator
     private let signOut: @MainActor () throws -> Void
     private var loadGeneration = 0
-    /// The observed revision the rows were read at, so a heartbeat that
-    /// reports a newer one reloads and the model's own read does not.
     private var loadedAtRevision: Int64?
 
-    /// Where this device's notifications are published, shown on its own
-    /// card so the operator can subscribe to it in the ntfy app. Nil on a
-    /// platform that takes no notification link (the Mac). The topic is a
-    /// secret: whoever holds it reads this device's notifications.
     package let notificationSubscription: DeviceNtfySubscription?
-    /// Where this device's card reads when a notification was last opened
-    /// here. Read when the card draws, so a test notification tapped while
-    /// the sheet is open shows at once.
     package let notificationOpens: NotificationOpenLog?
 
-    /// `signOut` deletes this device's credential and returns to pairing. It
-    /// runs only after the daemon confirms this device's own revocation.
     package init(
         coordinator: SyncCoordinator, notificationSubscription: DeviceNtfySubscription? = nil,
         notificationOpens: NotificationOpenLog? = nil,
@@ -124,15 +94,9 @@ package final class DevicesModel {
     package var currentDevice: Row? { rows.first { $0.isCurrent && !$0.isRevoked } }
     package var otherDevices: [Row] { rows.filter { !$0.isCurrent && !$0.isRevoked } }
     package var revokedDevices: [Row] { rows.filter(\.isRevoked) }
-    /// Off until the list has loaded: the daemon's default.
     package var currentDeviceNotificationsEnabled: Bool { currentDevice?.notificationsEnabled ?? false }
-    /// Whether the daemon serves `POST /devices/{device_id}/test-notification`
-    /// (`GET /health`'s `features` lists `device_test_notification`).
     package var testNotificationServed: Bool { coordinator.daemonFeatures.contains(.device_test_notification) }
 
-    /// Loads on first appearance and again whenever the observed server
-    /// revision has moved since the rows were read: pairing and revocation
-    /// are synchronized writes, so the heartbeat reports them.
     package func loadIfStale() async {
         guard loadState != .loaded || loadedAtRevision != observedRevision else { return }
         await load()
@@ -154,7 +118,6 @@ package final class DevicesModel {
                 }
                 loadedAtRevision = observedRevision
                 loadState = .loaded
-                // The failures ask for this read; the rows now answer them.
                 revokeFailure = nil
                 notificationsFailure = nil
             case .undocumented(let status, _):
@@ -167,9 +130,6 @@ package final class DevicesModel {
         }
     }
 
-    /// Revokes a device. Revoking this device signs the app out, and only
-    /// once the daemon's answer names this device as revoked: deleting the
-    /// credential cannot be undone, so no other answer reaches `signOut`.
     package func revoke(_ id: String) async {
         guard revokingID == nil else { return }
         revokingID = id
@@ -188,15 +148,11 @@ package final class DevicesModel {
                     do {
                         try signOut()
                     } catch {
-                        // The daemon now refuses this credential, so the
-                        // banner's Pair Again is the way to retry removal.
                         coordinator.store.publish(.unauthenticated)
                         revokeFailure = Self.signOutFailureMessage
                     }
                     return
                 }
-                // Revocation is a synchronized write this client made, so
-                // the cache catches up before the list is read again.
                 _ = await coordinator.refreshAfterCommit()
                 await load()
             case .notFound:
@@ -214,15 +170,10 @@ package final class DevicesModel {
         }
     }
 
-    /// Turns a device's notifications on or off. The daemon's answer is the
-    /// row; a change moves the server revision, so the cache catches up and
-    /// the list is read again, as after a revocation.
     package func setNotifications(_ id: String, enabled: Bool) async {
         guard notificationsChangingID == nil else { return }
         notificationsChangingID = id
         notificationsFailure = nil
-        // Released early on success, after which another change may start;
-        // the defer must not clear that one's marker.
         var clearChangingIDOnExit = true
         defer { if clearChangingIDOnExit { notificationsChangingID = nil } }
         do {
@@ -235,14 +186,11 @@ package final class DevicesModel {
                 if let index = rows.firstIndex(where: { $0.id == row.id }) {
                     rows[index] = row
                 }
-                // The row now holds the answer, so the switch reads it rather
-                // than the requested value through the reload below.
                 notificationsChangingID = nil
                 clearChangingIDOnExit = false
                 _ = await coordinator.refreshAfterCommit()
                 await load()
             case .notFound:
-                // The device was revoked or forgotten since the list was read.
                 await load()
                 notificationsFailure = Self.notificationsFailureMessage
             case .undocumented(let status, _) where status == 401:
@@ -255,10 +203,6 @@ package final class DevicesModel {
         }
     }
 
-    /// Asks the daemon to publish one test notification to this device's topic
-    /// (`POST /devices/{device_id}/test-notification`). Ignores overlapping
-    /// calls while one is in flight, and never touches `notificationOpens`:
-    /// that row records only when a notification's link is actually tapped.
     package func sendTestNotification() async {
         guard testNotificationState != .sending else { return }
         testNotificationState = .sending
@@ -321,13 +265,9 @@ package final class DevicesModel {
         return "A test notification was just sent. Try again in \(seconds) \(unit)."
     }
 
-    /// A failed read shows no rows: a list that may be out of date would
-    /// misreport which devices can still act.
     private func fail(status: Int) {
         rows = []
         if status == 401 {
-            // The daemon refused the credential: the same state the
-            // heartbeat would report, surfaced without waiting for it.
             coordinator.store.publish(.unauthenticated)
             loadState = .failed(Self.unauthenticatedMessage)
         } else {

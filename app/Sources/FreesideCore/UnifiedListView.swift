@@ -2,18 +2,7 @@ import Foundation
 import FreesideAPI
 import SwiftUI
 
-/// The one list both clients draw: Needs You, then Working and Finished
-/// behind their disclosures, under a tools row. The list is a projection of
-/// what the client already holds (`UnifiedList`). An unsent New Task draft
-/// sits above Needs You as a line of its own, outside the projection and
-/// its selection (#2935). An empty Needs You draws nothing, and a section
-/// with no rows draws no head. On the Mac, Working and Finished rest at the
-/// sidebar's foot while everything fits and follow Needs You down once it
-/// doesn't; on iPhone they follow Needs You in one scrolling list.
 struct UnifiedListView: View {
-    /// What the list column draws before the first sync bootstrap lands
-    /// (`.idle` / `.loading`). Keeps the column named and full-height so the
-    /// Mac sidebar footer stays pinned at the bottom.
     enum FirstLoadState: Equatable {
         case connecting
         case failing(title: String, lastAttemptAt: Date?)
@@ -28,9 +17,6 @@ struct UnifiedListView: View {
         return .connecting
     }
 
-    /// The attempt-time line under a first-load failure title, or nil when
-    /// sync has reported a failure before the round stamps its completion
-    /// time (omitting the line instead of claiming it wasn't tried).
     static func firstLoadAttemptDescription(
         lastAttemptAt: Date?, now: Date, locale: Locale = .autoupdatingCurrent,
         timeZone: TimeZone = .autoupdatingCurrent
@@ -39,15 +25,10 @@ struct UnifiedListView: View {
         return "Last tried \(FreesideFormat.shortTime(lastAttemptAt, now: now, locale: locale, timeZone: timeZone))"
     }
 
-    /// The Needs You count: the rows the filtered list draws. Absent until
-    /// the list has loaded, when a zero would read as nothing needing you.
     static func needsYouCount(in list: UnifiedList, store: InboxStore) -> Int? {
         store.loadState == .loaded ? list.needsYou.count : nil
     }
 
-    /// What the Mac's detail pane says once the operator concludes the last
-    /// open item (R13), naming the project when one is filtered. The list
-    /// itself draws nothing for an empty Needs You.
     static func emptyNeedsYou(projectID: String?) -> (title: String, description: String) {
         (
             projectID == nil ? "Nothing needs you." : "Nothing in this project needs you.",
@@ -55,7 +36,6 @@ struct UnifiedListView: View {
         )
     }
 
-    /// The tools row's filter state.
     static func filterState(projectID: String?) -> String {
         switch projectID {
         case nil: "All Projects"
@@ -64,8 +44,6 @@ struct UnifiedListView: View {
         }
     }
 
-    /// Whether the filter button takes its active face: a filter is applied,
-    /// `No project` included, or the popover is open.
     static func filterIsActive(projectID: String?, isPresented: Bool) -> Bool {
         projectID != nil || isPresented
     }
@@ -75,47 +53,29 @@ struct UnifiedListView: View {
     #endif
     let store: InboxStore
     let tasks: [Components.Schemas.TaskSnapshot]
-    /// The run list, so a task's stage line can follow its newest run
-    /// (`TaskDisplay.position`) and a slot narrowing finds its tasks.
     var runs: [Components.Schemas.RunSnapshot] = []
-    /// The daemon's configured project ids, so the project filter popover
-    /// offers a listed project before it has a task.
     var configuredProjects: [String] = []
     var taskTimelines: [String: Components.Schemas.TaskTimeline] = [:]
-    /// Run timelines by run id, whose review rounds tell the task rail a
-    /// remediation from a review, as the task detail header reads them.
     var runTimelines: [String: Components.Schemas.RunTimeline] = [:]
     var cursors: SyncCursors?
-    /// The coordinator's cache generation, so a row's timeline read that a
-    /// same-revision bootstrap dropped is reissued
-    /// (`TaskPageView.TimelineRequestKey`).
     var cacheGeneration = 0
     var onLoadTimeline: @MainActor (String) async -> Void = { _ in }
     let navigation: NavigationModel
     let preferences: ListSectionPreferences
     var launchProjectID: String?
-    /// Why New Task is disabled, shown above the list so the disabled action
-    /// explains itself; nil while the composer is available.
     var newTaskBlockedReason: String?
-    /// The New Task draft, drawn as a row while there is one. Only that
-    /// row reads it, so typing in the composer redraws nothing else.
     var draftStore: NewTaskDraftStore?
     var lastUpdatedAt: Date?
     var lastAttemptAt: Date?
     var onRefresh: @MainActor () async -> Void = {}
     var onRevealTechnicalDetails: (String) -> Void = { _ in }
-    /// The look-alike marker's clock, as the task page's header reads it.
     @Environment(\.locale) private var locale
     @Environment(\.timeZone) private var timeZone
     @Environment(\.pinnedNow) private var pinnedNow
     @Environment(\.hostDaemonStatus) private var hostDaemonStatus
     @State private var projectFilterPresented = false
-    /// How many Finished rows an expanded Finished draws (`FinishedPage`);
-    /// collapsing it starts the page over.
     @State private var finishedLimit = FinishedPage.initialLimit
     #if os(macOS)
-        /// The column's keyboard focus, which a click on a row takes, so the
-        /// arrow keys, j/k, and Return act on the list.
         @FocusState private var listFocused: Bool
     #endif
 
@@ -154,8 +114,6 @@ struct UnifiedListView: View {
         }
         .navigationTitle("Freeside")
         #if os(iOS)
-            // The list hides its bar, so this is for the pages it pushes,
-            // which inherit the mode.
             .navigationBarTitleDisplayMode(.inline)
         #endif
         .task {
@@ -164,7 +122,6 @@ struct UnifiedListView: View {
         .onAppear { revealSelection() }
         .onChange(of: navigation.path) {
             revealSelection()
-            // Keep a page grown to a routed row once the selection moves on.
             finishedLimit = max(finishedLimit, finishedPage(list).rows.count)
         }
         .onChange(of: store.projectID) { repairSelection() }
@@ -189,7 +146,6 @@ struct UnifiedListView: View {
             repairSelection(previouslyOpen: Set(previous))
         }
         .onChange(of: list.rows.map(\.id)) {
-            // A link can arrive before the row it names has loaded.
             revealSelection()
             repairSelection()
         }
@@ -264,14 +220,10 @@ struct UnifiedListView: View {
                 .strokeBorder(Color.itemBorder, lineWidth: 1))
     }
 
-    /// The Finished rows an expanded Finished draws: the page, grown to hold
-    /// the selected row.
     private func finishedPage(_ list: UnifiedList) -> FinishedPage {
         FinishedPage(list.finished, limit: finishedLimit, holding: selection)
     }
 
-    /// Keeps the selected row under the narrowing, and drops the filters
-    /// that hide a routed row (`UnifiedList.filters`).
     private func revealSelection() {
         store.applyListFilters(
             UnifiedList.filters(
@@ -280,11 +232,6 @@ struct UnifiedListView: View {
                 runs: runs))
     }
 
-    /// One line: the filter's state, Work Status, the filter, and on the Mac
-    /// New Task (the iPhone's is in its bottom bar); the state takes a line
-    /// of its own when they don't fit. A disabled New Task says why on a
-    /// line of its own, and a narrowing names itself and its Clear on
-    /// another.
     private func tools(_ list: UnifiedList) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             if let newTaskBlockedReason {
@@ -298,8 +245,6 @@ struct UnifiedListView: View {
                     Spacer(minLength: 8)
                     toolButtons(list)
                 }
-                // At large text the state takes a line of its own, so the
-                // buttons never squeeze it to an ellipsis.
                 VStack(alignment: .leading, spacing: 8) {
                     filterStateText
                     HStack(spacing: 8) {
@@ -326,7 +271,6 @@ struct UnifiedListView: View {
             .accessibilityHidden(true)
     }
 
-    /// Work Status, the project filter, and on the Mac New Task.
     @ViewBuilder
     private func toolButtons(_ list: UnifiedList) -> some View {
         Button {
@@ -364,9 +308,6 @@ struct UnifiedListView: View {
                     guard store.projectID != projectID else { return }
                     navigation.recordOperatorNavigation()
                     store.selectProjectFilter(projectID)
-                    // The operator's filter beats a selection it
-                    // hides, even a linked item's; a route does the
-                    // opposite (`revealSelection`).
                     if let selection, !list.holds(selection) { navigation.select(nil) }
                 }
             )
@@ -384,7 +325,6 @@ struct UnifiedListView: View {
         #endif
     }
 
-    /// What the list is narrowed to, and its Clear.
     private func narrowingLine(_ narrowing: UnifiedList.Narrowing) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(narrowing.label)
@@ -420,12 +360,6 @@ struct UnifiedListView: View {
             GeometryReader { geometry in
                 ScrollViewReader { proxy in
                     ScrollView {
-                        // At least the sidebar's height, so while everything
-                        // fits the gap takes the slack and holds the sections
-                        // at the foot; past that the gap is gone and Needs
-                        // You pushes them down. Exact in one layout pass,
-                        // where a spacer row in a List would be measured
-                        // after the fact and jump for a frame.
                         VStack(spacing: 0) {
                             LazyVStack(spacing: 0) {
                                 needsYouLines(list, ambiguousTaskIDs: names)
@@ -437,17 +371,12 @@ struct UnifiedListView: View {
                         }
                         .padding(.vertical, 4)
                         .frame(minHeight: geometry.size.height, alignment: .top)
-                        // The column's own effect is off below; a control
-                        // inside that draws no ring of its own keeps the
-                        // system's.
                         .focusEffectDisabled(false)
                     }
                     .focusable()
                     .focusEffectDisabled()
                     .focused($listFocused)
                     .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
-                        // Arrow keys arrive flagged as function keys, so
-                        // only a held modifier the operator chose declines.
                         guard press.modifiers.isDisjoint(with: [.command, .option, .control, .shift])
                         else { return .ignored }
                         navigation.moveSelection(
@@ -467,8 +396,6 @@ struct UnifiedListView: View {
                         return .handled
                     }
                     .onChange(of: selection) { _, selected in
-                        // The least scroll that shows the row, as the system
-                        // list did, for a key step or a route from elsewhere.
                         guard let selected else { return }
                         withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(selected) }
                     }
@@ -478,8 +405,6 @@ struct UnifiedListView: View {
     }
 
     #if os(macOS)
-        /// The rows the column draws, top to bottom, that the arrow keys
-        /// walk: Needs You, then each expanded section's rows.
         private func drawnRows(_ list: UnifiedList) -> [UnifiedRow] {
             list.needsYou + (preferences.workingExpanded ? list.working : [])
                 + (preferences.finishedExpanded
@@ -492,7 +417,6 @@ struct UnifiedListView: View {
         }
     #endif
 
-    /// The draft line and the Needs You rows: the top of the list.
     @ViewBuilder
     private func needsYouLines(_ list: UnifiedList, ambiguousTaskIDs: Set<String>) -> some View {
         if let draftStore {
@@ -501,9 +425,6 @@ struct UnifiedListView: View {
         listRows(list.needsYou, ambiguousTaskIDs: ambiguousTaskIDs)
     }
 
-    /// Working and Finished, each drawn only while it has rows; an expanded
-    /// Finished draws a page of its newest rows, compact, and a Show More
-    /// line while older ones remain.
     @ViewBuilder
     private func sectionLines(_ list: UnifiedList, ambiguousTaskIDs: Set<String>) -> some View {
         @Bindable var preferences = preferences
@@ -532,12 +453,6 @@ struct UnifiedListView: View {
         }
     }
 
-    /// Rows that select: on iPhone, list rows that push what they open; on
-    /// the Mac, rows of the column that select on a click. A tap rather
-    /// than a Button there, which would merge the row's VoiceOver elements
-    /// into one label; the container says which row is selected, as a
-    /// list's cells do, and takes VoiceOver's activate. A compact row loads
-    /// no timeline: it draws no stage.
     private func listRows(
         _ rows: [UnifiedRow], ambiguousTaskIDs: Set<String>, compact: Bool = false
     ) -> some View {
@@ -571,8 +486,6 @@ struct UnifiedListView: View {
         }
     }
 
-    /// Loads a task row's timeline, which its stage line reads; nil loads
-    /// nothing.
     private func loadingTimeline(of row: UnifiedRow?, _ content: some View) -> some View {
         content.task(id: row.flatMap(timelineKey)) {
             if let taskID = row?.taskSnapshot?.task.id {
@@ -626,8 +539,6 @@ struct UnifiedListView: View {
             let identifier = ambiguousTaskIDs.contains(task.id)
             if let leading = openItems.first {
                 let context = TaskDisplay.rowContext(task, position: position)
-                // A live row has no fixed clock; the marker reads `now` only
-                // to decide whether to print the year.
                 itemRow(
                     leading.item,
                     task: .init(
@@ -656,9 +567,6 @@ struct UnifiedListView: View {
             onRevealTechnicalDetails: { onRevealTechnicalDetails(item.id) })
     }
 
-    /// The stage and round the task detail header reads too, so the two
-    /// agree (`TaskDisplay.currentStage`). No attention items: a row says
-    /// where the task stands, and Needs You already says what it asks.
     private func taskPosition(
         _ snapshot: Components.Schemas.TaskSnapshot
     ) -> (position: TaskDisplay.Position?, stage: TaskDisplay.CurrentStage?) {
@@ -669,10 +577,6 @@ struct UnifiedListView: View {
         return (TaskDisplay.position(snapshot.task, runs: runs, history: history, stage: stage), stage)
     }
 
-    /// The list without List, whose AppKit-backed control ImageRenderer
-    /// cannot draw off-screen: the sidebar as the operator sees it, each
-    /// section capped at `rowLimit` rows. A `sidebarHeight` frames the Mac
-    /// sidebar at that height, with Working and Finished at its foot.
     func screenshotContent(
         now: Date, rowLimit: Int = 4, sidebarHeight: CGFloat? = nil,
         finishedLimit: Int = FinishedPage.initialLimit
@@ -722,8 +626,6 @@ struct UnifiedListView: View {
     }
 }
 
-/// The line under an expanded Finished's page that draws its next older
-/// rows (`FinishedPage`), in the dim mono of the section counts.
 struct ShowMoreLine: View {
     let count: Int
     let action: () -> Void
@@ -742,9 +644,6 @@ struct ShowMoreLine: View {
     }
 }
 
-/// The Draft line of the list, present only while a draft exists. It opens
-/// the composer on the draft; its menu, and a swipe on iPhone, discard it.
-/// A line selection passes over, like the section heads.
 private struct DraftListRow: View {
     let draftStore: NewTaskDraftStore
     let navigation: NavigationModel
@@ -772,9 +671,6 @@ private struct DraftListRow: View {
 }
 
 extension UnifiedListView {
-    /// Where the system list drew its rows on the Mac, 8pt outside a row's
-    /// own inset; the column keeps it, so rows sit where they did under
-    /// the tools row.
     fileprivate static let sideMargin: CGFloat = {
         #if os(macOS)
             8
@@ -785,7 +681,6 @@ extension UnifiedListView {
 }
 
 extension View {
-    /// A line of the list that selection passes over.
     fileprivate func unifiedListLine(bottomInset: CGFloat = 4) -> some View {
         #if os(iOS)
             selectionDisabled()
@@ -801,15 +696,9 @@ extension View {
     }
 }
 
-/// The unsent New Task draft on the shared row: the `Draft` keyword, the
-/// first line of its text, and its project on the context line. Its frame
-/// is dashed and unfilled, the way a decision card frames text that would be
-/// sent, and a gap sets it apart from Needs You, so it never reads as an item
-/// waiting on the operator.
 struct DraftRowView: View {
     let row: NewTaskDraft.Row
 
-    /// The space the row adds below itself, past the list's row gap.
     static let gapBelow: CGFloat = 12
 
     var body: some View {
@@ -829,10 +718,6 @@ struct DraftRowView: View {
     }
 }
 
-/// The tools row's icon button face, as the 30 Oct handoff draws it (`glyphBtn`):
-/// 30 by 26pt, growing with Dynamic Type rather than clipping the icon. The
-/// tap target stays 28pt tall around the 26pt face. The title is the icon's
-/// accessibility label.
 private struct ToolsRowGlyphFace: View {
     let title: String
     let symbol: String
@@ -872,8 +757,6 @@ private struct ToolsRowGlyphFace: View {
     }
 }
 
-/// A section's head: the keyword, its disclosure when the section collapses,
-/// and its count in the mono the row times use.
 struct ListSectionHead: View {
     let title: String
     let count: Int
@@ -917,32 +800,18 @@ struct ListSectionHead: View {
     }
 }
 
-/// The surface a sidebar row sits on (R19), shared by the inbox and task
-/// rows so the two lists select and hover alike. An unselected row is a
-/// bordered item on ground-2; the selected row drops the border for the
-/// accent wash under a 4pt accent bar, so selection adds geometry as well as
-/// color and reads the same with Differentiate Without Color. On macOS an
-/// unselected row takes the hover cut under the pointer. The unsent draft's
-/// row has no fill and a dashed strong-rule border, geometry again rather
-/// than color alone.
 struct SidebarRowSurface: ViewModifier {
     let isSelected: Bool
     var isDraft = false
 
-    /// The row's padding as the frames draw it: 10 by 12 on the Mac, 11 by
-    /// 13 on iPhone.
     #if os(macOS)
         static let padding = CGSize(width: 12, height: 10)
     #else
         static let padding = CGSize(width: 13, height: 11)
     #endif
-    /// The gap between a row's lines, as the frames draw it.
     static let lineGap: CGFloat = 5
-    /// How much of its leading inset the selected row gives to its bar, so
-    /// its content starts this much further right than an unselected row's.
     static let selectedInsetGiven: CGFloat = 2
 
-    /// From xxxLarge the chips leave the keyword's line for one of their own.
     static func stacksHeader(at dynamicTypeSize: DynamicTypeSize) -> Bool {
         dynamicTypeSize >= .xxxLarge
     }
@@ -958,7 +827,6 @@ struct SidebarRowSurface: ViewModifier {
             hoverable(
                 content
                     .padding(.vertical, Self.padding.height)
-                    // The selected row gives 2pt of its inset to the bar.
                     .padding(.leading, Self.padding.width - (isSelected ? Self.selectedInsetGiven : 0))
                     .padding(.trailing, Self.padding.width)
                     .frame(maxWidth: .infinity, alignment: .leading))
@@ -989,26 +857,13 @@ struct SidebarRowSurface: ViewModifier {
     }
 }
 
-/// One sidebar row in the grammar both lists draw (R31), top to bottom: a
-/// keyword line with the exceptional chips trailing, a serif line, one mono
-/// context line with the time trailing, and at most one closing line. The
-/// inbox and the task list differ only in what they put in each slot; the
-/// layout, its stacking at the large text sizes, and the surface are this
-/// view's, so the two lists cannot drift apart.
 struct SidebarRow<Badges: View, Title: View, Context: View, Closing: View>: View {
     let keyword: SidebarRowKeyword
     var time: SidebarRowTime? = nil
     var isSelected = false
-    /// True draws the unviewed dot at the keyword line's trailing end
-    /// (#2930). It takes no width when absent, so no other row reserves any.
     var showsUnviewedDot = false
-    /// False draws no chip line where the header stacks.
     var hasBadges = false
-    /// True for a row inside a bordered group, which draws the border and
-    /// the hairlines between rows: the row takes a group row's padding in
-    /// place of its own surface.
     var grouped = false
-    /// True for the unsent New Task draft, which takes the draft surface.
     var isDraft = false
     @ViewBuilder var badges: Badges
     @ViewBuilder var title: Title
@@ -1052,8 +907,6 @@ struct SidebarRow<Badges: View, Title: View, Context: View, Closing: View>: View
             }
             title
             if dynamicTypeSize.isAccessibilitySize {
-                // The time drops under the context line, which then has the
-                // row's width to itself.
                 context
                 timeText
             } else {
@@ -1068,20 +921,9 @@ struct SidebarRow<Badges: View, Title: View, Context: View, Closing: View>: View
             }
             closing
         }
-        // The row's click and long press belong to the row: on the Mac a
-        // selectable title takes the click that selects a task row, and on
-        // iOS it takes the long press from the row's menu. Each row's menu
-        // offers Copy for its text instead (app/README.md, Copyable Text).
         .textSelection(.disabled)
     }
 
-    /// The keyword sized to its own height so a long one wraps at the large
-    /// text sizes; left flexible, the stacked header truncated it. The
-    /// keyword's marks (Agent, `+N`) sit beside it where they fit on one
-    /// line and under it otherwise, so a long status wraps at its words,
-    /// never inside one. The effect follows the marks the same way and
-    /// takes its own line in the narrow fallback. VoiceOver reads the
-    /// effect right after the keyword and its marks.
     private var keywordLine: some View {
         let word = KeywordLabel(text: keyword.text, color: keyword.color, isStrong: keyword.isStrong)
             .fixedSize(horizontal: false, vertical: true)
@@ -1104,9 +946,6 @@ struct SidebarRow<Badges: View, Title: View, Context: View, Closing: View>: View
         .accessibilityHidden(!keyword.isSpoken)
     }
 
-    /// The marks stay one unit, so the narrow fallback keeps Agent and
-    /// `+N` on one line; the effect is its own element after them, so it
-    /// wraps onto its own line there.
     @ViewBuilder private var keywordMarks: some View {
         if keyword.marksAgent || keyword.moreDecisions > 0 {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -1114,8 +953,6 @@ struct SidebarRow<Badges: View, Title: View, Context: View, Closing: View>: View
                     KeywordLabel(text: "Agent")
                 }
                 if keyword.moreDecisions > 0 {
-                    // The attention chip's face and colors without its vertical
-                    // padding, so the mark doesn't make the row taller.
                     Text("+\(keyword.moreDecisions)")
                         .font(FreesideFont.chip)
                         .foregroundStyle(StateChipCut.attention.text)
@@ -1157,10 +994,6 @@ struct SidebarRow<Badges: View, Title: View, Context: View, Closing: View>: View
     }
 }
 
-/// The unviewed mark (#2930): an accent dot at the top right of the row, so
-/// it neither indents the row nor costs the title any width. Its color is the
-/// accent for every item, never the item's posture (devlog 2026-11-09-0820).
-/// VoiceOver reads it as Unviewed after the type and any chips.
 struct UnviewedDot: View {
     static let diameter: CGFloat = 8
 
@@ -1172,43 +1005,26 @@ struct UnviewedDot: View {
     }
 }
 
-/// A sidebar row's keyword line: the leading word, with `AGENT` after it
-/// when the row's serif line is agent prose (plan §9), and the row's
-/// effect after that when it has one.
 struct SidebarRowKeyword {
     let text: String
     var color: Color = .inkDim
-    /// True draws the word in the keyword's semibold face.
     var isStrong = false
     var marksAgent = false
-    /// The task's other open decisions (#3670), drawn as `+N` beside the
-    /// word; 0 draws nothing.
     var moreDecisions = 0
-    /// What the row's subject does, in dim mono beside the keyword, as a
-    /// System Health finding states its part in admission (#3678). Nil,
-    /// the default, draws the keyword line as before.
     var effect: String? = nil
-    /// False where the row speaks this line elsewhere, in its own order.
     var isSpoken = true
 }
 
-/// The time trailing a sidebar row's context line; `exact` is the macOS
-/// hover help.
 struct SidebarRowTime {
     let text: String
     var exact: String? = nil
-    /// False where the context line already speaks the time.
     var isSpoken = true
 }
 
-/// One attention row (R31) on the shared row: the type as a keyword with its
-/// chips trailing, the summary, and one context line. An item that stands for
-/// its task in Needs You takes the task's name and context in their place.
 struct InboxRowView: View {
     struct TaskHeading {
         let task: Components.Schemas.Task
         let context: String
-        /// The task's open decisions other than this row's item.
         var otherDecisions = 0
     }
 
@@ -1237,8 +1053,6 @@ struct InboxRowView: View {
         let time = AttentionDisplay.relativeRowTime(item, now: now).map {
             SidebarRowTime(text: $0, exact: AttentionDisplay.exactRowTimestamp(item, now: now))
         }
-        // The keyword is the word the decision card's eyebrow uses for this
-        // item (R27), so the row and the card it opens name the type alike.
         return SidebarRow(
             keyword: .init(
                 text: DecisionCardComposition.eyebrow(for: item).keyword,
@@ -1247,12 +1061,6 @@ struct InboxRowView: View {
         ) {
             rowBadges
         } title: {
-            // The summary says what needs attention, so it takes the serif
-            // and the main ink; the type above it is the quiet line (visual
-            // audit D01).
-            // Two lines at the standard sizes. An accessibility size fits
-            // fewer words on a line, so the cap lifts there rather than hide
-            // what the default size shows (R22).
             if let task {
                 TaskNameLabel(
                     name: task.task.display_names.task, font: FreesideFont.rowTitle,
@@ -1299,8 +1107,6 @@ struct InboxRowView: View {
         }
     }
 
-    /// The unviewed mark (#2930): an open item whose current decision surface
-    /// no device has opened. A closed item never shows it.
     private var isUnviewed: Bool {
         AttentionDisplay.isUnviewed(item)
     }
@@ -1342,8 +1148,6 @@ struct InboxRowView: View {
     }
 }
 
-/// An item row's context menu, the same for a full row and a compact
-/// Finished row: what it can copy, then Reveal in Identifiers.
 struct AttentionItemMenu: View {
     let item: Components.Schemas.AttentionItem
     var taskName: String?
@@ -1377,7 +1181,6 @@ struct StatusBadge: View {
     let status: Components.Schemas.ItemStatus
 
     var body: some View {
-        // A lifecycle status is history, so it takes the faint cut (#2097).
         StateChip(label: AttentionDisplay.label(status), cut: .faint)
             .fixedSize()
     }

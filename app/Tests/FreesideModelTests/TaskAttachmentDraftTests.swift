@@ -4,8 +4,6 @@ import Testing
 @testable import FreesideAPI
 @testable import FreesideModel
 
-/// The composer's pre-upload rules (#2590): the daemon's limits, with
-/// "image" decided from the bytes, and its name rules.
 @Suite struct TaskAttachmentDraftTests {
     private static let pngSignature = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
 
@@ -107,7 +105,6 @@ import Testing
     }
 
     @Test func aMessageNamesItsOwnLimits() throws {
-        // Distinct bytes: a message refuses bytes it already holds.
         var draft = TaskAttachmentDraft(for: .message)
         for index in 0..<3 {
             _ = draft.add(
@@ -125,8 +122,6 @@ import Testing
         #expect(count.hasPrefix("last wasn't added: a message can have at most "))
     }
 
-    /// The daemon rejects a discuss message that names one digest twice
-    /// (#2995); a task numbers the repeated name instead.
     @Test func aMessageRefusesBytesItAlreadyHolds() throws {
         let bytes = Self.png(size: 16)
         var message = TaskAttachmentDraft(for: .message)
@@ -182,8 +177,6 @@ import Testing
         #expect(TaskAttachmentDraft.mebibytes(1) == "0.1 MiB")
     }
 
-    // MARK: Folders (#2591)
-
     private func folderAdded(_ addition: TaskAttachmentDraft.FolderAddition) -> (String, [DraftAttachment])? {
         if case .added(let folder, let items) = addition { return (folder, items) }
         return nil
@@ -232,7 +225,6 @@ import Testing
             "dump wasn't added: it would bring this task's attachments to more than 100 MiB, the most they can total."
         #expect(folderRefusal(draft.addFolder(name: "dump", files: files)) == totalRefusal)
         #expect(draft.items.count == 1)
-        // The same check from sizes alone, before any file is read.
         #expect(
             TaskAttachmentDraft.folderRefusal(name: "dump", adding: .init(count: 3, bytes: 90 << 20), to: draft.usage)
                 == totalRefusal)
@@ -276,10 +268,8 @@ import Testing
         #expect(first.0 == "design 2")
         let second = try #require(folderAdded(draft.addFolder(name: "design", files: [Self.folderFile("a")])))
         #expect(second.0 == "design 3")
-        // A single file never takes a folder's name.
         let file = try #require(added(draft.add(name: "design", claimedMediaType: nil, bytes: Data("f".utf8))))
         #expect(file.name == "design 4")
-        // A folder's number goes at the end, not before a dot.
         _ = draft.addFolder(name: "handoff.v1", files: [Self.folderFile("a")])
         let dotted = try #require(folderAdded(draft.addFolder(name: "handoff.v1", files: [Self.folderFile("a")])))
         #expect(dotted.0 == "handoff.v1 2")

@@ -17,7 +17,6 @@ import Testing
         #expect(
             try FreesideEnvironment.resolve(
                 environmentVariable: nil, infoPlistValue: nil, isDebugBuild: false) == .prod)
-        // The Xcode production scheme: a debug build attached to prod.
         #expect(
             try FreesideEnvironment.resolve(
                 environmentVariable: "prod", infoPlistValue: nil, isDebugBuild: true) == .prod)
@@ -39,8 +38,6 @@ import Testing
         }
     }
 
-    /// The plan's "Derived identifiers" table; `install-mac-app.sh` writes the
-    /// same strings, and `scripts/test-install-mac-app.sh` pins its side.
     @Test func supervisedTiersDeriveThePlanIdentifiers() throws {
         let home = try #require(
             FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first)
@@ -64,7 +61,6 @@ import Testing
                 == home.appendingPathComponent("Freeside Dev/daemon", isDirectory: true))
     }
 
-    /// Visual identity follows the work, not the tier: ephemeral is dev work.
     @Test func eachTierMapsToItsLookAndStatusItemName() {
         #expect(FreesideEnvironment.prod.look == .prod)
         #expect(FreesideEnvironment.dev.look == .dev)

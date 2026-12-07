@@ -25,8 +25,6 @@ import Testing
         #expect(presentation.original.hasSuffix(DecisionSummaryFixtures.concern))
     }
 
-    /// The Full Report fold counts concerns only where the report's own
-    /// list does: a number the source does not state would be a new claim.
     @Test(arguments: [
         ("- First\n- Second", Optional(2)),
         ("1. First\n2) Second\n   continued\n\n3. Third", Optional(3)),
@@ -91,9 +89,6 @@ import Testing
         #expect(presentation.concernsUnknown)
     }
 
-    /// The handoff-report shape (#2614): `## Result` is the lead, and every
-    /// other part but `## Details` draws under its own heading, in source
-    /// order.
     @Test func handoffReportPartsDrawUnderTheirOwnLabels() {
         let specifier = DecisionSummaryPresentation(
             .init(media_type: .text_sol_markdown, content: DecisionSummaryFixtures.alignedSpecifier))
@@ -118,12 +113,9 @@ import Testing
             ])
         #expect(!implementer.isExcerpt)
         #expect(!implementer.concernsUnknown)
-        // One part is prose, so the report does not count its concerns.
         #expect(implementer.concernCount == nil)
     }
 
-    /// The aligned prompts leave out a part with nothing in it, so a
-    /// report with only a result lists no concerns; it does not hide any.
     @Test func aResultOnlyReportListsNoConcernsRatherThanUnknownOnes() {
         let presentation = DecisionSummaryPresentation(
             .init(media_type: .text_sol_markdown, content: DecisionSummaryFixtures.alignedResultOnly))
@@ -151,7 +143,6 @@ import Testing
         #expect(middle.concerns?.map(\.label) == ["Skipped"])
         #expect(middle.concerns?.map(\.text) == ["- One"])
 
-        // Source order, not the order the prompts list the parts in.
         let reordered = DecisionSummaryPresentation(
             .init(
                 media_type: .text_sol_markdown,
@@ -159,9 +150,6 @@ import Testing
         #expect(reordered.concerns?.map(\.label) == ["Skipped", "Your call"])
     }
 
-    /// One set's first heading with the other set's part, or a first
-    /// heading neither set opens: the boundaries are not the convention's,
-    /// so the long report stays an excerpt with unknown concerns.
     @Test(arguments: [DecisionSummaryFixtures.mixedHeadings, DecisionSummaryFixtures.unknownFirstHeading])
     func mixedOrUnknownHeadingsFallBackToTheExcerpt(source: String) {
         let presentation = DecisionSummaryPresentation(.init(media_type: .text_sol_markdown, content: source))
@@ -171,8 +159,6 @@ import Testing
         #expect(presentation.concernsUnknown)
     }
 
-    /// The count spans the drawn parts, and only when each one lists its
-    /// concerns: one prose part, or no parts at all, leaves no count.
     @Test(arguments: [
         ("## Result\nLead\n## Your call\n- A\n## Skipped\n- B\n- C", Optional(3)),
         ("## Result\nLead\n## Your call\n- A\n## Details\nProse.\n## Skipped\n1. B", Optional(2)),
@@ -197,7 +183,6 @@ import Testing
         #expect(!presentation.concernsUnknown)
     }
 
-    /// What a block draws, without its marker: the text a reader sees.
     private func drawn(_ block: SpecificationBlock) -> String {
         switch block {
         case .heading(_, let text), .paragraph(let text), .listItem(_, _, let text),
@@ -214,9 +199,6 @@ import Testing
         return false
     }
 
-    /// The observed specification-approval shape (#1461): one long
-    /// paragraph is an incomplete excerpt with unknown concerns, never the
-    /// whole block, and the original keeps its last sentence.
     @Test func oneLongParagraphIsAnExcerptWithUnknownConcerns() {
         let source = DecisionSummaryFixtures.specificationLegacy
         let presentation = DecisionSummaryPresentation(.init(media_type: .text_sol_markdown, content: source))
@@ -232,9 +214,6 @@ import Testing
                 .map(drawn).joined().hasSuffix(DecisionSummaryFixtures.specificationLastConcern))
     }
 
-    /// The specifier's headings, current and aligned: the hard-wrapped
-    /// paragraph reflows, and every concern is a list item on the closed
-    /// card, the last included.
     @Test(arguments: [
         (
             DecisionSummaryFixtures.specificationStructured,
@@ -270,9 +249,6 @@ import Testing
         }
     }
 
-    /// Typed apart from the `@Test` macro: inside it the array has no
-    /// contextual type, and Swift 6.4's solver gives up on these
-    /// concatenations however long it is allowed to run.
     private static let sourcesCutInsideAStructure: [String] = [
         "Leading line.\n\n"
             + (1...40).map { "- **Item \($0) is strong from its first word to its last one**" }
@@ -283,9 +259,6 @@ import Testing
             + String(repeating: "bold ", count: 60) + "end**\n## Remaining concerns\n- One",
     ]
 
-    /// The 800-character cut is made on source text, so it can land inside
-    /// a list item or an emphasis span. The excerpt must not then print the
-    /// half-open marker.
     @Test(arguments: sourcesCutInsideAStructure)
     func anExcerptCutInsideAStructureLeavesNoStrayMarkers(source: String) {
         let presentation = DecisionSummaryPresentation(.init(media_type: .text_sol_markdown, content: source))
@@ -301,8 +274,6 @@ import Testing
             #expect(!text.hasPrefix("- "))
             #expect(!text.hasPrefix("#"))
         }
-        // The cut still lands inside the structure: the source slice holds
-        // an opening marker its excerpt never closes.
         let markers = presentation.lead.components(separatedBy: "**").count - 1
         let soft = presentation.lead.filter { $0 == "_" }.count
         #expect(markers % 2 == 1 || soft % 2 == 1 || presentation.lead.contains("\n- "))
@@ -315,15 +286,12 @@ import Testing
         #expect(
             DecisionSummaryPresentation.blocks(.init(media_type: .text_sol_plain, content: plain))
                 == [.plainText(plain)])
-        // A shape the parser cannot represent keeps its exact source.
         let unrepresented = "See []() for the report."
         #expect(
             DecisionSummaryPresentation.blocks(.init(media_type: .text_sol_markdown, content: unrepresented))
                 == [.raw(unrepresented)])
     }
 
-    /// A summary is agent Markdown, inert as it is in the specification
-    /// reader: a link shows its destination and carries no action.
     @Test func summaryLinksShowTheirDestinationAndCarryNoAction() throws {
         let blocks = DecisionSummaryPresentation(
             .init(media_type: .text_sol_markdown, content: "See [the report](https://example.com/r) first.")
@@ -336,9 +304,6 @@ import Testing
         #expect(text.runs.allSatisfy { $0.link == nil })
     }
 
-    /// The parser leaves some Markdown out of what it returns, such as a
-    /// link reference definition. A concern or a sentence written in that
-    /// shape must still reach the card, so the source draws as written.
     @Test func textTheParserWouldDropDrawsAsItsSource() {
         let concerns = "- [risk]: flaky\n- second"
         let structured = DecisionSummaryPresentation(
@@ -353,17 +318,11 @@ import Testing
         #expect(DecisionSummaryPresentation(text).leadBlocks == [.plainText(unstructured)])
         #expect(DecisionSummaryPresentation.blocks(text) == [.plainText(unstructured)])
 
-        // Text the parser adds is not text it dropped: a link followed by
-        // its destination still formats.
         let link = "See [the **diff**](https://example.com/pull/1) first.\n\n- One"
         let formatted = DecisionSummaryPresentation.blocks(.init(media_type: .text_sol_markdown, content: link))
         #expect(formatted.map(drawn) == ["See the diff (https://example.com/pull/1) first.", "One"])
     }
 
-    /// Dropped text need not hold a letter or digit: a link title or a
-    /// reference definition can be a symbol alone. Anything that is not
-    /// whitespace or ASCII punctuation is text, and text the parser keeps
-    /// still formats.
     @Test func droppedSymbolsDrawAsSourceAndKeptSymbolsStillFormat() {
         let blocks = { (source: String) in
             DecisionSummaryPresentation.blocks(.init(media_type: .text_sol_markdown, content: source))
@@ -386,10 +345,6 @@ import Testing
             ])
     }
 
-    /// A hard-wrapped report whose last line continues a list item or a
-    /// quote without indentation draws on the card. The shared parser
-    /// trapped on that shape (`SpecificationMarkdownTests`), and every
-    /// summary now goes through it.
     @Test func aReportEndingOnALazyContinuationDraws() throws {
         let report = "Did it.\n\n- one\n- two wraps\nonto here\n"
         let text = Components.Schemas.ClaimText(media_type: .text_sol_markdown, content: report)
@@ -406,8 +361,6 @@ import Testing
         #expect(try #require(structured.concerns).flatMap(\.blocks).map(drawn) == ["quoted lazy"])
     }
 
-    /// The concerns are never bounded: a list far past the lead's bound
-    /// draws every item.
     @Test func everyConcernDrawsHoweverLongTheList() throws {
         let items = (1...40).map { "- Concern \($0) names a risk the operator has to weigh before approving" }
         let presentation = DecisionSummaryPresentation(
@@ -421,9 +374,6 @@ import Testing
         #expect(concerns.last.map(drawn) == String(items[39].dropFirst(2)))
     }
 
-    /// The card says "incomplete" exactly when the drawn lead leaves text
-    /// out. Markers are not drawn, so a source over the bound whose drawn
-    /// text fits it is complete, and concerns outside it are not "unknown".
     @Test func theIncompleteLabelFollowsWhatTheLeadDraws() {
         let whole = { (source: String) in
             DecisionSummaryPresentation.blocks(.init(media_type: .text_sol_markdown, content: source))
@@ -447,10 +397,6 @@ import Testing
         }
     }
 
-    /// A block spends more of the bound than the characters it draws: 300
-    /// one-letter items draw 300 characters, and a rule draws none. A report
-    /// of very short blocks is still cut about where its source prefix ends,
-    /// never drawn row after row to the end.
     @Test(arguments: [
         (Array(repeating: "- a", count: 300).joined(separator: "\n"), 200),
         ((1...300).map { "\($0). a" }.joined(separator: "\n"), 200),
@@ -466,8 +412,6 @@ import Testing
         #expect(presentation.leadBlocks == Array(whole.prefix(rows)))
     }
 
-    /// An excerpt ends between words. A cut that would leave the first
-    /// letters of a block's first word drops that block instead.
     @Test func anExcerptNeverEndsInsideAWord() throws {
         let source =
             "## Change\n" + String(repeating: "word ", count: 159)
@@ -478,7 +422,6 @@ import Testing
         #expect(last.hasSuffix("word"))
         #expect(!presentation.leadBlocks.contains(where: isListItem))
 
-        // One unbroken run has no boundary to cut at and is cut at the bound.
         let run = String(repeating: "y", count: 900)
         let unbroken = DecisionSummaryPresentation(.init(media_type: .text_sol_markdown, content: run))
         #expect(unbroken.isExcerpt)

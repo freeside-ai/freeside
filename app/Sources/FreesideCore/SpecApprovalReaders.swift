@@ -8,7 +8,6 @@ enum SpecApprovalReader: String, Identifiable {
 
     var id: String { rawValue }
 
-    /// The reader's name in its sheet's header.
     var keyword: String {
         switch self {
         case .specification: "Specification reader"
@@ -18,21 +17,14 @@ enum SpecApprovalReader: String, Identifiable {
 }
 
 extension SpecApprovalReader {
-    /// The version a reader shows, as the chip its header carries.
     static func versionChip(_ version: Int?) -> StateChip? {
         version.map { StateChip(label: "Version \($0)", cut: .ink) }
     }
 }
 
-/// What a task page documents link opens: the bytes the daemon keeps under
-/// `digest` in the blob store `GET /attachments/{digest}` serves, and which
-/// document they are.
 struct TaskDocumentRequest: Identifiable, Equatable {
     enum Document: Equatable {
-        /// The current campaign's approved specification; the version only
-        /// when a held approval names its digest.
         case specification(version: Int?)
-        /// The text an operator submitted the task with (#2612).
         case prompt
     }
 
@@ -42,7 +34,6 @@ struct TaskDocumentRequest: Identifiable, Equatable {
 }
 
 extension TaskDocumentRequest.Document {
-    /// The sheet header's ask.
     var title: String {
         switch self {
         case .specification: "Specification"
@@ -50,7 +41,6 @@ extension TaskDocumentRequest.Document {
         }
     }
 
-    /// The sheet header's eyebrow.
     var eyebrow: String {
         switch self {
         case .specification: SpecApprovalReader.specification.keyword
@@ -58,7 +48,6 @@ extension TaskDocumentRequest.Document {
         }
     }
 
-    /// The header's version chip; a prompt has no version.
     var chip: StateChip? {
         switch self {
         case .specification(let version): SpecApprovalReader.versionChip(version)
@@ -95,23 +84,11 @@ extension TaskDocumentRequest.Document {
     }
 }
 
-/// The words and frame `SpecificationReaderView` draws around a document's
-/// text. An agent-written specification is a claim, so it carries the
-/// `(unverified)` keyword and the dashed claim frame. An operator-typed
-/// prompt is not a claim and draws in the plain card: no path makes
-/// agent-written text a task source (`signet.TaskSubmissionInput` is built
-/// only from a device's submit_task), so there is no unverified prompt.
 struct ReaderFraming: Equatable {
-    /// The statement that says why this is the text to read, or nil when
-    /// the reader needs none: a specification's binding to its approval
-    /// already shows in the card and the reader's Identifiers digest.
     let lead: String?
-    /// The keyword over the text.
     let keyword: String
-    /// The document's noun in the not-text notice.
     let noun: String
     let dashedFrame: Bool
-    /// The Identifiers row naming the digest.
     let digestLabel: String
 
     static let specification = ReaderFraming(
@@ -123,10 +100,6 @@ struct ReaderFraming: Equatable {
         dashedFrame: false, digestLabel: "Prompt Digest")
 }
 
-/// The reader a task page documents link opens (◆D, 4 Nov handoff): the
-/// approved specification, in the same sheet a `spec_approval` card opens,
-/// or the submitted prompt. The sheet reads the document's bytes by digest;
-/// a missing or failed read names the digest instead.
 struct TaskDocumentReaderSheet: View {
     enum Content: Equatable {
         case loading
@@ -145,8 +118,6 @@ struct TaskDocumentReaderSheet: View {
         _content = State(initialValue: content)
     }
 
-    /// Reads the document's bytes by digest. Nil from the read, a
-    /// missing blob or a failed fetch alike, is the unavailable state.
     static func load(_ digest: String, read: (String) async -> Data?) async -> Content {
         await read(digest).map(Content.loaded) ?? .unavailable
     }
@@ -160,8 +131,6 @@ struct TaskDocumentReaderSheet: View {
         .background(Color.ground2)
         .freesideSheetPresentation()
         #if os(macOS)
-            // The card's reader sheet takes the same frame, for the same
-            // reason: the reader's scroll view has no ideal size.
             .frame(minWidth: 480, idealWidth: 720, minHeight: 420, idealHeight: 640)
         #endif
         .task(id: request.digest) {
@@ -169,8 +138,6 @@ struct TaskDocumentReaderSheet: View {
         }
     }
 
-    /// The sheet laid out in place of its scroll view, for the screenshot
-    /// suite.
     var screenshotContent: some View {
         VStack(spacing: 0) {
             header
@@ -197,8 +164,6 @@ struct TaskDocumentReaderSheet: View {
                 .foregroundStyle(Color.inkDim)
                 .frame(maxWidth: .infinity, minHeight: 180)
         case .loaded(let bytes):
-            // The daemon accepts a specification only as Markdown; a prompt
-            // reads through the same inert Markdown rendering.
             SpecificationReaderView(
                 bytes: bytes, mediaType: .text_sol_markdown, digest: request.digest,
                 framing: request.document.framing, rendersScrollableContent: rendersScrollableContent)
@@ -220,8 +185,6 @@ struct TaskDocumentReaderSheet: View {
     }
 }
 
-/// The pane or sheet owns vertical scrolling, including notices and digests.
-/// Reader bodies retain only their independent horizontal overflow regions.
 struct SpecApprovalReaderViewport<Content: View>: View {
     @ViewBuilder var content: Content
 
@@ -240,8 +203,6 @@ struct SpecificationReaderView: View {
     let digest: String
     let framing: ReaderFraming
     let rendersScrollableContent: Bool
-    /// A screenshot surface opens the technical details to capture that state;
-    /// live use starts collapsed, matching the timeline sections (#1379).
     let expandsTechnicalDetails: Bool
     let blocks: [SpecificationBlock]
 
@@ -255,8 +216,6 @@ struct SpecificationReaderView: View {
             rendersScrollableContent: rendersScrollableContent, expandsTechnicalDetails: expandsTechnicalDetails)
     }
 
-    /// The reader over fetched bytes, which may run past the preview's
-    /// limit, so the truncation notice can show.
     init(
         bytes: Data, mediaType: Components.Schemas.ClaimText.media_typePayload,
         digest: String, framing: ReaderFraming = .specification, rendersScrollableContent: Bool = true,
@@ -316,7 +275,6 @@ struct SpecificationReaderView: View {
                     description: "This \(byteCount(preview.byteCount)) \(framing.noun) is not text.")
             }
 
-            // The reader's one hairline (R26), above its fold.
             VStack(alignment: .leading, spacing: 18) {
                 Rectangle()
                     .fill(Color.rule)
@@ -404,8 +362,6 @@ struct SpecificationReaderView: View {
             let strong = intent.contains(.stronglyEmphasized)
             let code = intent.contains(.code)
             if intent.contains(.emphasized) {
-                // The bundled Plex faces have no italic variant. Use the
-                // system italic face so emphasis stays visible on both OSes.
                 var font = Font.system(
                     style, design: code ? .monospaced : .default,
                     weight: strong ? .semibold : .regular)
@@ -455,8 +411,6 @@ struct UnifiedDiffView: View {
     let linesRemoved: Int
     let truncated: Bool
     let rendersScrollableContent: Bool
-    /// Every hunk after the first sits under one fold and stays unmounted
-    /// until it opens, so a long revision costs one hunk to draw.
     @State private var hunkWidth: CGFloat = 0
     @State private var showsLaterHunks: Bool
 
@@ -476,7 +430,6 @@ struct UnifiedDiffView: View {
         _showsLaterHunks = State(initialValue: expandsLaterHunks)
     }
 
-    /// The fold's label: "1 Later Hunk", "2 Later Hunks".
     static func laterHunksLabel(_ count: Int) -> String {
         count == 1 ? "1 Later Hunk" : "\(count) Later Hunks"
     }
@@ -549,13 +502,9 @@ struct UnifiedDiffView: View {
         return .context
     }
 
-    /// One hunk as a bordered block (R3): its header line, then its lines
-    /// in the diff cuts.
     private func hunkView(_ hunk: Hunk) -> some View {
         diffRows(hunk.lines)
             .padding(.vertical, 8)
-            // A zero minimum keeps the block at the reader's width when a
-            // static render has no scroll view to hold a long line.
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.itemBorder, lineWidth: 1))
@@ -564,9 +513,6 @@ struct UnifiedDiffView: View {
     @ViewBuilder
     private func diffRows(_ lines: [Line]) -> some View {
         if rendersScrollableContent {
-            // A scroll view sizes its content to the widest line, so the
-            // block's own width is the floor that carries a short line's
-            // wash to the border.
             ScrollView(.horizontal) {
                 diffLineStack(lines).frame(minWidth: hunkWidth, alignment: .leading)
             }
@@ -584,8 +530,6 @@ struct UnifiedDiffView: View {
     private func diffLineStack(_ lines: [Line]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if rendersScrollableContent && lines.count > 128 {
-                // Bound the number of native text views even for alternating
-                // line kinds. Each chunk keeps native width/height measurement.
                 ForEach(Array(stride(from: 0, to: lines.count, by: 64)), id: \.self) { start in
                     Text(chunkText(lines[start..<min(start + 64, lines.count)]))
                         .font(FreesideFont.trailingSummary)
@@ -621,16 +565,11 @@ struct UnifiedDiffView: View {
                 .fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
-                // The wash runs the width of the widest line, not of its
-                // own text, so added and removed lines read as bands.
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(background(for: line.kind))
         }
     }
 
-    /// One line in its diff cut (R28). A hunk header is dim, with its
-    /// removed and added ranges in the remove and add colors; the text is
-    /// the line as the diff wrote it, so a copy stays exact.
     static func cut(_ line: Line) -> AttributedString {
         var text = AttributedString(line.text.isEmpty ? " " : line.text)
         switch line.kind {
@@ -650,8 +589,6 @@ struct UnifiedDiffView: View {
         return text
     }
 
-    /// The `-a,b` and `+c,d` ranges of a `@@ -a,b +c,d @@` header, each with
-    /// the cut it takes. A header in any other shape yields none.
     static func hunkRanges(in header: String) -> [(Range<String.Index>, Color)] {
         let tokens = header.split(separator: " ", maxSplits: 3, omittingEmptySubsequences: false)
         guard tokens.count >= 3, tokens[0] == "@@" else { return [] }

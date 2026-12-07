@@ -7,45 +7,18 @@
     @testable import FreesideCore
     @testable import FreesideModel
 
-    /// The agent transcript sheet's states for the screenshot suite (#1131),
-    /// drawn from a synthetic transcript shaped like the Claude CLI's stream
-    /// JSON. The messages, calls, outputs, and times follow the design
-    /// frames (`proposal-agent-transcript-*` in `freeside-design`) and are
-    /// illustrative. No real transcript is committed: one is sensitive
-    /// evidence.
     @MainActor enum AgentTranscriptScreenshots {
         enum State: CaseIterable {
-            /// A finished run folded behind `Worked for`.
             case finished
-            /// The same run with the work opened: one group to its calls and
-            /// one call to its output.
             case open
-            /// A failed run with no final message: nothing folds.
             case failed
-            /// A long finished run, opened and clipped at its end, its last
-            /// call's long output showing its last lines.
             case end
-            /// A finished run with two lines Freeside could not read, opened.
             case unreadable
-            /// The raw stream, from its head.
             case raw
-            /// A writer still running (#1926): nothing folds, the call under
-            /// way is the last line, and the clock closes the sheet.
             case running
-            /// A specifier run with `--json-schema` (#3568): its answer is the
-            /// `result` record's `structured_output`, shown once as formatted
-            /// JSON where the final message goes.
             case structured
-            /// The same stream on a failed run: the CLI accepted the answer
-            /// and the daemon then rejected it.
             case structuredFailed
-            /// A running cordoned writer the owner is steering (#3633): a
-            /// delivered message and one refused once the agent's turn
-            /// ended follow the records, and the composer holds a draft.
             case steering
-            /// The cordoned writer as it shows until it serves live records
-            /// (#3709): the waiting notice, a delivered message under it,
-            /// and an empty composer.
             case steeringWaiting
 
             var surface: String {
@@ -67,7 +40,6 @@
 
         static let digest = "sha256:" + String(repeating: "a1", count: 32)
 
-        /// The sheet in `state`, laid out in place of its scroll view.
         static func sheet(_ state: State) -> AnyView {
             if state == .running || state == .steering || state == .steeringWaiting { return runningSheet(state) }
             let structured = state == .structured || state == .structuredFailed
@@ -86,8 +58,6 @@
             return AnyView(sheet)
         }
 
-        /// The running sheet, its clock fixed at four minutes and twelve
-        /// seconds, as in the design frame.
         private static func runningSheet(_ state: State) -> AnyView {
             let bytes = Array(transcript(.running).utf8)
             let now = Date(timeIntervalSince1970: 1_795_000_000)
@@ -128,7 +98,6 @@
                     rendersScrollableContent: false))
         }
 
-        /// The owner's messages to the writer, illustrative as the stream is.
         private static let steer = "Keep the probe’s retry as it is; only move the bind."
         private static let followUp = "Also run go vet on rig/ before you finish."
 
@@ -153,7 +122,6 @@
             case .unreadable:
                 return ["unreadable"]
             case .open:
-                // The second group, and its failed test run's output.
                 guard works.count > 1, let failed = works[1].calls.first(where: \.failed) else { return ["worked"] }
                 return ["worked", "work-\(works[1].id)", "call-\(failed.id)"]
             case .end:
@@ -162,10 +130,6 @@
             }
         }
 
-        // MARK: The Transcript
-
-        /// The prompt the writer received, which the daemon serves beside
-        /// the stream (rule 2). Raw is the stream only, so it shows none.
         private static let prompt =
             "Fix the flaky acceptance rig: the probe fires before the fixture server listens. Keep the change to rig/."
         private static let m1 = "I’ll read the rig’s runner and the failing acceptance test first."
@@ -205,7 +169,6 @@
             lines += call("t8", "Bash", ["command": "go test ./rig/..."], testFailure, isError: true)
             if state == .failed { return lines.joined(separator: "\n") + "\n" }
             if state == .running {
-                // The last call has no result yet: it is the call under way.
                 lines += call("t9", "Bash", ["command": "gofmt -l rig/"], "")
                 lines.append(
                     assistant([
@@ -252,11 +215,8 @@
             return lines.joined(separator: "\n") + "\n"
         }
 
-        /// The specifier's prompt, shortened.
         private static let specificationPrompt =
             "Draft an implementation-ready specification for issue #12: the acceptance rig probes before its fixture server listens."
-        /// A First Draft answer, small but with a Markdown body, so its
-        /// escaped line breaks show.
         private static let answer: [String: Any] = [
             "decisions": [Any](), "fetch_requests": [Any](), "reply": NSNull(),
             "specification": [
@@ -268,9 +228,6 @@
             ],
         ]
 
-        /// A specifier's stream: it reads, then answers through the CLI's
-        /// `StructuredOutput` tool, and the `result` record carries the
-        /// answer in `structured_output` and serialized in `result`.
         static func structuredTranscript() -> String {
             var lines = [
                 record(["type": "system", "subtype": "init", "cwd": "/workspace", "model": "claude-opus-5-5"]),
@@ -288,7 +245,6 @@
         }
 
         private static func record(_ object: [String: Any]) -> String {
-            // Every fixture object is plain JSON, so this cannot fail.
             let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
             return String(decoding: data, as: UTF8.self)
         }

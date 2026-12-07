@@ -7,20 +7,15 @@
     @testable import FreesideCore
     @testable import FreesideModel
 
-    /// The hosts list in each state the Daemon pane draws.
     @MainActor
     enum ExecutionHostsScreenshots {
         enum State {
-            /// A daemon that doesn't serve the list.
             case unserved
             case loading
             case failed
             case listed([Components.Schemas.ExecutionHost])
         }
 
-        /// The several-host fixtures, with a reason this app doesn't
-        /// recognize on one more: between them the list draws every
-        /// condition's words.
         static let everyCondition =
             ExecutionHostFixtures.hosts() + [
                 .init(
@@ -28,7 +23,6 @@
                     conditions: [.init(condition: .unknown, since: RunFixtures.screenshotInstant)])
             ]
 
-        /// The names a window gives its surfaces once those hosts are read.
         static let names = ExecutionHostNames(everyCondition)
 
         static func model(_ state: State) async -> ExecutionHostsModel {

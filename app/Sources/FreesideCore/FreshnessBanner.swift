@@ -1,16 +1,8 @@
 import SwiftUI
 
-/// The §5.14 freshness banner: while the daemon is unreachable, its
-/// sync reads are failing, or the credential is rejected, the cached
-/// view stays readable and this says so; it never blocks the content it
-/// qualifies. Fresh and unvalidated states show nothing.
 struct FreshnessBanner: View {
     let freshness: InboxStore.Freshness
     let lastUpdatedAt: Date?
-    /// The revoked banner's in-app recovery (#1458). Absent by default, so
-    /// every other call site (and the read-only screenshot fixtures) render
-    /// the plain informational banner; supplied only where the operator can
-    /// act, on `FreesideRootView`'s synced surface.
     let onRePair: (() -> Void)?
     let placement: StandingNoticePlacement
 
@@ -24,8 +16,6 @@ struct FreshnessBanner: View {
         self.placement = placement
     }
 
-    /// Whether the banner draws anything at `now`: every state but a fresh
-    /// or unvalidated one whose last refresh is not yet stale.
     static func isShowing(
         freshness: InboxStore.Freshness, lastUpdatedAt: Date?, at now: Date
     ) -> Bool {
@@ -38,9 +28,6 @@ struct FreshnessBanner: View {
         }
     }
 
-    /// The revoked state is the only one whose credential the operator can
-    /// clear from inside the app, and the action shows only when a handler
-    /// is wired: no other freshness state offers an action.
     static func showsRePairAction(for freshness: InboxStore.Freshness, hasHandler: Bool) -> Bool {
         guard hasHandler else { return false }
         if case .unauthenticated = freshness { return true }
@@ -48,16 +35,6 @@ struct FreshnessBanner: View {
     }
 
     var body: some View {
-        // Re-evaluate on the minute boundaries measured from the last
-        // update, the schedule `LastUpdatedLabel` below already uses. An
-        // explicit schedule cannot drive this: SwiftUI dates the very first
-        // render at the schedule's own entry, so a single entry at
-        // `lastUpdatedAt + stalenessThreshold` left `context.date` already
-        // past the threshold at mount and pinned the banner on whenever
-        // `lastUpdatedAt` was set (#1130). A periodic schedule instead
-        // renders with the latest entry at or before now, and its entries at
-        // `lastUpdatedAt + k × stalenessThreshold` are exactly the instants
-        // the staleness comparison can flip.
         TimelineView(
             .periodic(from: lastUpdatedAt ?? .now, by: SyncCoordinator.stalenessThreshold)
         ) { context in
@@ -90,8 +67,6 @@ struct FreshnessBanner: View {
             )
             .standingNoticeInset(placement)
         case .incompatible(let incompatibility):
-            // The root view draws the refusal screen in place of the inbox;
-            // the banner's form serves any surface still drawn beside it.
             Notice(
                 tone: .accent, keyword: "Update needed",
                 sentence: CompatibilityWords(incompatibility: incompatibility).notice
@@ -114,12 +89,6 @@ struct LastUpdatedLabel: View {
     let lastUpdatedAt: Date?
 
     var body: some View {
-        // Advance only on minute boundaries measured from the last update:
-        // that is when the coarse label (and the stale accent) actually
-        // change. During healthy operation `lastUpdatedAt` changes every
-        // heartbeat and drives the re-render itself, so this timeline only
-        // matters once refreshes stop. Anchoring the period at
-        // `lastUpdatedAt` flips the "N min ago" count exactly on the minute.
         TimelineView(.periodic(from: lastUpdatedAt ?? .now, by: 60)) { context in
             HStack(spacing: 4) {
                 Image(systemName: "clock")
@@ -132,18 +101,10 @@ struct LastUpdatedLabel: View {
         }
     }
 
-    /// Coarse "last updated" phrasing. While the data is still fresh the
-    /// exact age tells the reader nothing, so it reads "Updated recently";
-    /// once stale it switches to a minute-or-coarser relative time
-    /// ("Updated 2 min ago"). It is deliberately never second-resolution:
-    /// the per-second countdown this replaces only ever counted up to the
-    /// next heartbeat before resetting, motion with nothing to report.
     static func text(for lastUpdatedAt: Date?, at now: Date) -> String {
         guard let lastUpdatedAt else { return "Not updated yet" }
         guard now.timeIntervalSince(lastUpdatedAt) >= SyncCoordinator.stalenessThreshold
         else { return "Updated recently" }
-        // Only ever asked for intervals at/over the staleness threshold, so
-        // the largest-unit result never falls back to a seconds unit.
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .abbreviated
         formatter.dateTimeStyle = .numeric

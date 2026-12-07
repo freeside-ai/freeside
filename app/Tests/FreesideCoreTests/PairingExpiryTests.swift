@@ -35,7 +35,6 @@ struct PairingExpiryTests {
     }
 
     @Test func pairingDemoStartsWithFutureExpiry() async throws {
-        // The API's date encoding preserves whole seconds.
         let launchedAt = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
         let session = AppSession.pairingDemo()
         guard case .needsPairing(let model) = session.phase else {
@@ -87,8 +86,6 @@ struct PairingExpiryTests {
                     try fixed.write(to: directory.appendingPathComponent("pairing-fixed-\(Int(remaining)).png"))
                 }
             }
-            // A recording must stop before replacing the manifest if its
-            // live countdown check fails, just as it does for an unstable raster.
             try #require(matches, "Mounted pairing countdown differs from its fixed-clock render")
         }
 

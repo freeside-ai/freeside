@@ -1,7 +1,5 @@
 import Foundation
 
-/// Deterministic daemon-observation fixtures for the runs list and timeline screens.
-/// They contain no agent-authored text, matching the production wire shape.
 public enum RunFixtures {
     public static let activeRunID = "run-freeside-657"
     public static let readyRunID = "run-freeside-654"
@@ -13,14 +11,6 @@ public enum RunFixtures {
     public static let retryCampaignID =
         "campaign-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
-    /// The demo tasks' names, carried on their runs' `display_names` the way
-    /// the daemon copies a task's current name onto its runs. A task's name
-    /// source is never `name` (daemon/internal/domain/task.go): an operator
-    /// named the retry and completed tasks, the agent proposed the ready
-    /// task's name (its claim stays labeled in the clients), and the
-    /// approved specification supplied the specification task's. The legacy
-    /// and oriole runs carry no names, so their tasks fall back to the
-    /// identifier.
     public static let retryTaskName = Components.Schemas.DisplayName(
         text: "Repair the acceptance rig", source: ._operator)
     public static let readyTaskName = Components.Schemas.DisplayName(
@@ -34,9 +24,6 @@ public enum RunFixtures {
     public static let timeStripTaskName = Components.Schemas.DisplayName(
         text: "Retry the migration in batches", source: ._operator)
 
-    /// A fixed capture clock: five minutes past the newest fixture
-    /// observation, so run cards render their relative last-active text
-    /// deterministically instead of against the wall clock.
     public static let screenshotInstant = date(2_700)
 
     public static func defaultRuns() -> [Components.Schemas.RunSnapshot] {
@@ -58,8 +45,6 @@ public enum RunFixtures {
             snapshot(
                 id: "run-oriole-121", projectID: "oriole", stage: "verification",
                 attempt: 1, milestone: .terminal_recorded, outcome: .failed, lifecycle: .finished),
-            // A pre-migration-0024 legacy run: structural stages but no
-            // observation milestones, so an unobserved outcome and no timeline.
             snapshot(
                 id: legacyRunID, projectID: "freeside", stage: "implementation",
                 attempt: 1, milestone: nil, outcome: .unobserved, lifecycle: .finished),
@@ -77,9 +62,6 @@ public enum RunFixtures {
         ].map { projectingObservationTimes($0, from: timelines[$0.run.id]) }
     }
 
-    /// A completed run (#1134): the work unit's PR merged and closed its
-    /// bound issue, so the outcome is completed, the lifecycle finished, and
-    /// the summary carries the completion facts and the spend figure.
     public static func completedRun() -> Components.Schemas.RunSnapshot {
         projectingObservationTimes(
             snapshot(
@@ -90,9 +72,6 @@ public enum RunFixtures {
             from: completedTimeline())
     }
 
-    /// An approved specification handed to implementation in the same attempt.
-    /// The daemon concludes it `handed_off` (#3043).
-    /// Kept separate from the default mock scenarios for focused presentation tests.
     public static func handedOffSpecificationRun() -> Components.Schemas.RunSnapshot {
         snapshot(
             id: "run-freeside-specification-bound", projectID: "freeside", stage: "specification",
@@ -101,19 +80,11 @@ public enum RunFixtures {
             supersededBy: readyRunID, taskName: readyTaskName)
     }
 
-    /// A run that exercises attempt-ordered invocation history (#1263): two
-    /// early implementation attempts re-observed long after a later remediation
-    /// attempt completed, plus one review round. Kept out of `defaultRuns()`
-    /// and `defaultTimelines()` so the runs-list screenshot digests do not
-    /// churn.
     public static func refreshedHistoryRun() -> Components.Schemas.RunSnapshot {
         var snapshot = snapshot(
             id: refreshedRunID, projectID: "freeside", stage: "implement",
             attempt: 2, milestone: .publication_ready, outcome: .pending,
             lifecycle: .active, taskName: refreshedTaskName)
-        // The completed attempt is the daemon's remediation `implement` stage,
-        // appended after the first two attempts (creation order), so it holds
-        // the newest attempt position under one Implementation heading.
         let remediationStageID = "stage-\(refreshedRunID)-remediation"
         snapshot.run.stages.append(
             .init(
@@ -126,13 +97,6 @@ public enum RunFixtures {
         return projectingObservationTimes(snapshot, from: refreshedHistoryTimeline())
     }
 
-    /// A run whose time splits four ways, for the run timeline's strip
-    /// (#3233, #3237): an attempt that stopped on a question, the hour the
-    /// answer took, a half hour held for the quota window, the attempt that
-    /// answer started, which exported, and the open final review since.
-    /// Kept out of `defaultRuns()` and
-    /// `defaultTimelines()` so the runs-list digests do not churn; its cards
-    /// are `AttentionFixtures.timeStripItems()`.
     public static func timeStripRun() -> Components.Schemas.RunSnapshot {
         projectingObservationTimes(
             snapshot(
@@ -142,17 +106,12 @@ public enum RunFixtures {
             from: timeStripTimeline())
     }
 
-    /// The strip run's capture clock: the final review has waited 55
-    /// minutes.
     public static let timeStripNow = timeStripInstant(minute: 230)
 
-    /// `minute` minutes after the strip run's submission.
     public static func timeStripInstant(minute: Int) -> Date {
         date(TimeInterval(minute * 60))
     }
 
-    /// Serves its hold history and clocks itself, as `MockServer` derives
-    /// them, because the screenshot draws it without the mock.
     public static func timeStripTimeline() -> Components.Schemas.RunTimeline {
         var question = milestone(.execution_outcome_recorded, runID: timeStripRunID, minute: 41)
         question.outcome = .init(value1: .blocked)
@@ -180,8 +139,6 @@ public enum RunFixtures {
             ],
             verifications: [],
             outcomes: noOutcomes)
-        // The answer came at minute 100; the quota window held the retry
-        // until its admission.
         timeline.hold_history = [
             .init(
                 run_id: timeStripRunID, invocation_id: nil, reason: .quota_window_exhausted,
@@ -192,7 +149,6 @@ public enum RunFixtures {
         return timeline
     }
 
-    /// The campaign behind the task strip's task (#3234).
     public static let taskStripCampaignID = "campaign-freeside-task-strip"
     public static let taskStripSpecificationRunID = "run-freeside-task-strip-specification"
     public static let taskStripFirstRunID = "run-freeside-task-strip-1"
@@ -200,17 +156,8 @@ public enum RunFixtures {
     public static let taskStripTaskName = Components.Schemas.DisplayName(
         text: "Split the export into batches", source: ._operator)
 
-    /// The task strip's capture clock: the final review has waited 26
-    /// minutes.
     public static let taskStripNow = date(290 * 60)
 
-    /// A task whose time spans three runs (#3234): a specification handed
-    /// to implementation, a first attempt that stopped on a question and
-    /// then failed, an hour and a quarter with no run, and the retry, which
-    /// waited 20 minutes for machine capacity, exported, and waits on the
-    /// final review. Kept out of `defaultRuns()`
-    /// and `defaultTimelines()` so the runs-list digests do not churn; its
-    /// cards are `AttentionFixtures.taskStripItems()`.
     public static func taskStripRuns() -> [Components.Schemas.RunSnapshot] {
         let timelines = Dictionary(uniqueKeysWithValues: taskStripTimelines().map { ($0.run_id, $0) })
         return [
@@ -289,7 +236,6 @@ public enum RunFixtures {
         ]
     }
 
-    /// `minute` minutes after the task strip's specification run started.
     public static func taskStripInstant(minute: Int) -> Date {
         date(TimeInterval(minute * 60))
     }
@@ -321,9 +267,6 @@ public enum RunFixtures {
                 milestone(.publication_ready, runID: refreshedRunID, minute: 55),
             ],
             invocations: [
-                // The two early attempts, re-observed long after the remediation
-                // attempt completed: their late observed_at must not lift them
-                // above the completed attempt.
                 .init(
                     invocation_id: "inv-\(refreshedRunID)-1", run_id: refreshedRunID,
                     status: .failed, live: false, observed_at: date(5_000)),
@@ -351,17 +294,10 @@ public enum RunFixtures {
             outcomes: noOutcomes)
     }
 
-    /// The purposes the specification-history run's attempts record, in
-    /// attempt order (#3044): research continued twice, so that purpose
-    /// repeats.
     public static let specificationHistoryPurposes: [Components.Schemas.AttemptPurpose] = [
         .first_draft, .research_continuation, .research_continuation, .discussion_reply, .revision,
     ]
 
-    /// A specification run whose invocations each record why they ran
-    /// (#3044). Kept out of `defaultRuns()` and `defaultTimelines()`, as
-    /// `refreshedHistoryRun()` is, so existing screenshot digests do not
-    /// churn.
     public static func specificationHistoryRun() -> Components.Schemas.RunSnapshot {
         let id = specificationHistoryRunID
         var snapshot = snapshot(
@@ -379,8 +315,6 @@ public enum RunFixtures {
         let attempts = 1...specificationHistoryPurposes.count
         return .init(
             as_of_revision: 12, as_of: date(TimeInterval(specificationHistoryPurposes.count * 600 + 120)), run_id: id,
-            // The submission names no invocation, so it carries no attempt
-            // label.
             milestones: [.init(run_id: id, kind: .run_submitted, invocation_id: nil, recorded_at: date(0))]
                 + attempts.flatMap { attempt in
                     [
@@ -424,9 +358,6 @@ public enum RunFixtures {
             outcomes: noOutcomes)
     }
 
-    /// The ready run's verification (#3627): the recipe's image command ran
-    /// in the ward and its macOS command on the host executor, so the
-    /// placed commands differ and the verdict names no single class.
     public static let readyVerification = Components.Schemas.RunVerificationFacts(
         invocation_id: "verify-\(readyRunID)-1", isolation_class: nil,
         commands: [
@@ -438,12 +369,8 @@ public enum RunFixtures {
                 execution_host_id: "daemon"),
         ])
 
-    /// The outcome list of a run that posted nothing and set nothing aside.
     public static let noOutcomes = Components.Schemas.RunOutcomes(posts: [], findings: [], complete: true)
 
-    /// The ready run's outcome list: a filed issue, a posted comment, a
-    /// filing the per-run cap stopped, and a declined finding, one of each
-    /// kind the ready card lists.
     public static let readyOutcomes = Components.Schemas.RunOutcomes(
         posts: [
             .init(
@@ -471,9 +398,6 @@ public enum RunFixtures {
         ],
         complete: true)
 
-    /// What ran a writing invocation, as its execution admission recorded
-    /// it: Claude Code under the operator's subscription, warded unless
-    /// `isolationClass` names another class.
     public static func writerAdmission(
         _ invocationID: String, role: Components.Schemas.RoleName = .implementer, at admittedAt: Date,
         isolationClass: String = "fresh_vm_read_only_volume_handoff"
@@ -493,9 +417,6 @@ public enum RunFixtures {
             isolation_class: isolationClass)
     }
 
-    /// What ran a review, as its review admission recorded it: Codex, whose
-    /// lineage is compared against each writing role's. A review admission
-    /// records no credential mode, egress, operating mode, or isolation.
     public static func reviewerAdmission(
         _ invocationID: String, at admittedAt: Date,
         implementer: Components.Schemas.LineageRelation, remediator: Components.Schemas.LineageRelation
@@ -516,8 +437,6 @@ public enum RunFixtures {
             ])
     }
 
-    /// An execution admission recorded before admissions carried an agent
-    /// binding: every agent fact is null and renders as unavailable.
     public static func legacyAdmission(
         _ invocationID: String, at admittedAt: Date
     ) -> Components.Schemas.InvocationAdmissionFacts {
@@ -548,11 +467,6 @@ public enum RunFixtures {
         ]
     }
 
-    /// A round as the daemon reports it in `state`. The request time and the
-    /// reviewer identity default to what the daemon sends today: a fixed
-    /// instant, and an identity only once the round has completed. A caller
-    /// passes them to place a round relative to its own clock, or to model a
-    /// daemon that names the reviewer while the round still runs.
     public static func reviewRound(
         _ state: Components.Schemas.ReviewProgressState,
         round: Int = 1, findings: Bool = false,
@@ -587,9 +501,6 @@ public enum RunFixtures {
                 availability: availability))
     }
 
-    /// The transcripts the mock keeps for ended writer invocations, by
-    /// digest: a short Claude stream for a completed writer, and a failed
-    /// writer's retained stdout for any other end, as the daemon keeps them.
     public static let finishedTranscriptDigest = "sha256:" + String(repeating: "7", count: 64)
     public static let failedTranscriptDigest = "sha256:" + String(repeating: "8", count: 64)
     public static let writerPrompt =
@@ -618,8 +529,6 @@ public enum RunFixtures {
 
         """
 
-    /// A running writer's transcript so far, as the daemon serves it live:
-    /// complete records only, the last a command still under way.
     public static let runningTranscript = """
         {"cwd":"/workspace","model":"claude-opus-5-5","subtype":"init","type":"system"}
         {"message":{"content":[{"text":"The verifier flagged the probe's retry. I'll read the rig first.","type":"text"}],"role":"assistant"},"parent_tool_use_id":null,"type":"assistant"}
@@ -631,9 +540,6 @@ public enum RunFixtures {
 
         """
 
-    /// A running writer's answer for records after `after`, as the daemon
-    /// serves it: from `after` when it is 0 or a record boundary, else nil,
-    /// the daemon's 400.
     public static func liveTranscript(
         runID: String, invocationID: String, after: Int64
     ) -> Components.Schemas.InvocationTranscript? {
@@ -647,8 +553,6 @@ public enum RunFixtures {
             live: .init(value1: live), prompt: writerPrompt, operator_messages: [])
     }
 
-    /// A running writer's answer once a credential rule matched its
-    /// transcript: no records, while the writer runs.
     public static func withheldTranscript(
         runID: String, invocationID: String
     ) -> Components.Schemas.InvocationTranscript {
@@ -657,15 +561,8 @@ public enum RunFixtures {
             prompt: writerPrompt, operator_messages: [])
     }
 
-    /// Runs that kept no transcript: the failed oriole run, so the mock
-    /// shows the run page's unavailable line.
     private static let transcriptlessRunIDs: Set<String> = ["run-oriole-121"]
 
-    /// The transcript read for one invocation of a run, as the daemon answers
-    /// it: an ended writer's claim and prompt, a running writer's records
-    /// after `after`, or unavailable with neither. Nil is the daemon's 400
-    /// for an `after` that isn't a record boundary. The transport drops a
-    /// claim whose bytes its byte store doesn't hold.
     public static func invocationTranscript(
         runID: String, invocation: Components.Schemas.InvocationObservation, after: Int64 = 0
     ) -> Components.Schemas.InvocationTranscript? {
@@ -791,8 +688,6 @@ public enum RunFixtures {
             milestone(.invocation_admitted, runID: activeRunID, minute: 1),
             milestone(.invocation_started, runID: activeRunID, minute: 2),
             milestone(.execution_export_recorded, runID: activeRunID, minute: 18),
-            // The first attempt's verification failed, so attempt 2 started
-            // (#3446).
             milestone(.verification_started, runID: activeRunID, invocationID: "verify-\(activeRunID)-1", minute: 18),
             milestone(.verification_failed, runID: activeRunID, invocationID: "verify-\(activeRunID)-1", minute: 19),
             milestone(.invocation_admitted, runID: activeRunID, attempt: 2, minute: 20),
@@ -822,9 +717,6 @@ public enum RunFixtures {
                     ])),
                 completion: nil,
                 billable_cost_so_far: .init(value1: activeCost),
-                // A cordoned run (#3474): the run page names its class, so it
-                // never reads as warded. Its egress stays provider_only
-                // because the API has no host_open profile yet.
                 admissions: [
                     writerAdmission("inv-\(activeRunID)-1", at: date(60), isolationClass: "cordoned_host_process"),
                     writerAdmission("inv-\(activeRunID)-2", at: date(1_200), isolationClass: "cordoned_host_process"),
@@ -837,8 +729,6 @@ public enum RunFixtures {
                 ],
                 verifications: [],
                 outcomes: noOutcomes,
-                // Held for machine capacity before the second attempt, which
-                // its admission cleared; the mock appends the current hold.
                 hold_history: [
                     .init(
                         run_id: activeRunID, invocation_id: "inv-\(activeRunID)-2", reason: .machine_capacity,
@@ -879,8 +769,6 @@ public enum RunFixtures {
                 admissions: [legacyAdmission("inv-run-oriole-121-1", at: date(60))],
                 verifications: [],
                 outcomes: noOutcomes),
-            // The legacy run's timeline is empty: no milestones synthesized,
-            // matching the daemon's no-backfill projection of an unobserved run.
             .init(
                 as_of_revision: 12, as_of: date(0), run_id: legacyRunID,
                 milestones: [],

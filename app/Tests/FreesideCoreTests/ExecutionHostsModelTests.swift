@@ -8,8 +8,6 @@ import Testing
 @testable import FreesideCore
 @testable import FreesideModel
 
-/// Counts the host list's reads, answers the next one with `failure` when
-/// set, and can hold reads open until released.
 private actor HostListControl {
     private(set) var reads = 0
     var failure: Int?
@@ -57,8 +55,6 @@ private struct HostListTransport: ClientTransport {
         guard operationID == "listExecutionHosts" else {
             return try await base.send(request, body: body, baseURL: baseURL, operationID: operationID)
         }
-        // The answer is read before a held read waits, so it's the one the
-        // daemon gave when asked.
         let answer = try await base.send(request, body: body, baseURL: baseURL, operationID: operationID)
         if let status = await control.enter() { return (HTTPResponse(status: .init(code: status)), nil) }
         return answer
@@ -106,8 +102,6 @@ private struct HostListTransport: ClientTransport {
         #expect(await control.reads == 1)
     }
 
-    /// A host write moves the revision, so the key surfaces load on changes
-    /// and the rows are read again.
     @Test func aHostWriteMovesTheRevisionSoRowsAreReadAgain() async {
         let coordinator = await synced()
         let model = coordinator.executionHosts
@@ -124,8 +118,6 @@ private struct HostListTransport: ClientTransport {
         #expect(await control.reads == 2)
     }
 
-    /// Never the rows of an earlier read as if they were current, but a name
-    /// read earlier still names its host.
     @Test(arguments: [500, 404]) func aFailedReloadDropsTheRowsAndKeepsTheNames(_ status: Int) async {
         await server.setExecutionHosts(ExecutionHostFixtures.hosts())
         let model = await synced().executionHosts
@@ -138,7 +130,6 @@ private struct HostListTransport: ClientTransport {
         #expect(model.hosts.isEmpty)
         #expect(model.names == ExecutionHostNames(ExecutionHostFixtures.hosts()))
 
-        // A failure is stale at any revision, so the next pass retries it.
         await control.fail(nil)
         await model.loadIfStale()
         #expect(model.loadState == .loaded)
@@ -156,8 +147,6 @@ private struct HostListTransport: ClientTransport {
         #expect(coordinator.store.freshness == .unauthenticated)
     }
 
-    /// Two surfaces asking for the same state share one read, and the one
-    /// that goes away first doesn't take the answer with it.
     @Test func surfacesShareOneReadThatOutlivesEither() async {
         let model = await synced().executionHosts
         await control.holdReads()
@@ -173,8 +162,6 @@ private struct HostListTransport: ClientTransport {
         #expect(await control.reads == 1)
     }
 
-    /// A pass the daemon's return asked for doesn't settle for the failure
-    /// of a read from before it.
     @Test func aPassJoiningAReadFromBeforeTheDaemonReturnedRetriesIt() async {
         let coordinator = await synced()
         let model = coordinator.executionHosts
@@ -197,7 +184,6 @@ private struct HostListTransport: ClientTransport {
         #expect(await control.reads == 2)
     }
 
-    /// An answer overtaken by a newer read never replaces it.
     @Test func aLateAnswerOvertakenByANewerReadIsDropped() async {
         let coordinator = await synced()
         let model = coordinator.executionHosts
@@ -217,8 +203,6 @@ private struct HostListTransport: ClientTransport {
         #expect(model.loadState == .loaded)
     }
 
-    /// A new sync epoch discards the cache, and the rows, the names, and any
-    /// read in progress with it.
     @Test func aNewSyncEpochDropsTheRowsAndTheReadInProgress() async {
         await server.setExecutionHosts(ExecutionHostFixtures.hosts())
         let coordinator = await synced()
@@ -243,8 +227,6 @@ private struct HostListTransport: ClientTransport {
         #expect(model.hosts == [MockServer.daemonHost])
     }
 
-    /// The daemon came back on a build without the list: the section goes,
-    /// and what it said with it.
     @Test func aDaemonThatStopsListingHostsDropsTheRows() async {
         await server.setExecutionHosts(ExecutionHostFixtures.hosts())
         let coordinator = await synced()

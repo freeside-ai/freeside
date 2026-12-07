@@ -20,9 +20,6 @@
             #expect(ChoiceList<String>.indexAfterMoving(isEnabled: [false, false], selectedIndex: 0, offset: 1) == nil)
         }
 
-        /// The role picker's rows (#3027): a row that can't be picked is
-        /// stepped over, and one that is selected moves from where it sits,
-        /// not from an end.
         @Test func arrowKeysStepOverDisabledOptionsFromWhereTheSelectionSits() {
             let rows = [true, false, true, false, true]
             #expect(ChoiceList<String>.indexAfterMoving(isEnabled: rows, selectedIndex: 0, offset: 1) == 2)

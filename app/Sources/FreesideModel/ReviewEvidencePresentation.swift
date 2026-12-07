@@ -1,6 +1,5 @@
 import Foundation
 
-/// A reading aid for retained reviewer claims. It supplies no review verdict or evidence authority.
 package struct ReviewEvidencePresentation: Sendable, Equatable {
     package enum Conclusion: Sendable, Equatable {
         case noFindings
@@ -80,7 +79,6 @@ package struct ReviewEvidencePresentation: Sendable, Equatable {
         var terminalState: String?
         let decoder = JSONDecoder()
         for (lineNumber, bytes) in events.split(separator: 10, omittingEmptySubsequences: false).enumerated() {
-            // Empty separators have no activity; the raw view preserves them.
             guard !bytes.isEmpty else { continue }
             let text = String(decoding: bytes, as: UTF8.self)
             let invalid = String(bytes: bytes, encoding: .utf8) == nil
@@ -191,8 +189,6 @@ package struct ReviewEvidencePresentation: Sendable, Equatable {
     static func conclusion(from bytes: [UInt8]?) -> Conclusion {
         guard let bytes, !bytes.isEmpty else { return .absent }
         let data = Data(bytes)
-        // Match the findings schema, including its closed object shapes. An unfamiliar
-        // result remains unreadable rather than becoming a claim of a clean review.
         guard String(bytes: bytes, encoding: .utf8) != nil,
             let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
             hasUniqueObjectKeys(bytes),
@@ -219,8 +215,6 @@ package struct ReviewEvidencePresentation: Sendable, Equatable {
 
     private struct Result: Decodable { let findings: [Finding] }
 
-    /// Foundation handles the JSON grammar, but silently discards duplicate keys.
-    /// Scan only object keys before interpreting claims, including escaped spellings.
     static func hasUniqueObjectKeys(_ bytes: [UInt8]) -> Bool {
         var objects: [Set<String>] = []
         var index = 0

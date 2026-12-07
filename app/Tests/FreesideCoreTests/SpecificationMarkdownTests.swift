@@ -27,10 +27,6 @@ import Testing
         #expect(blocks.filter { if case .listItem(ordinal: nil, _, _) = $0 { true } else { false } }.count == 2)
     }
 
-    /// Foundation shifts a lazy continuation line's columns by its
-    /// container's prefix. When that line ends the text, the shifted
-    /// position lies past the end, and Foundation trapped converting it.
-    /// Each shape draws its blocks with every word.
     @Test func lazyContinuationEndingTheTextDrawsEveryWord() throws {
         let list = try #require(SpecificationMarkdown.blocks(from: "- item one\n- item two wraps\nonto here\n"))
         guard list.count == 2, case .listItem(nil, 0, let first) = list[0], case .listItem(nil, 0, let second) = list[1]
@@ -56,10 +52,6 @@ import Testing
         #expect(String(paragraph.characters) == "Summary line one line two")
     }
 
-    /// A link on such a line can have a label Foundation places past the
-    /// end of the text, so the label cannot be checked against its source.
-    /// The block keeps its source, destination included, as it does when
-    /// the shift misplaces the label inside the text.
     @Test(arguments: ["", "\n\nafter"])
     func linkOnALazyContinuationKeepsItsSource(rest: String) {
         let item = "- item\nsee <https://example.invalid>"

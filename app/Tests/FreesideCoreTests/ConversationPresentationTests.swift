@@ -5,9 +5,6 @@ import Testing
 
 @testable import FreesideCore
 
-/// Bounded conversation messages (visual audit D04): a body is bounded
-/// exactly when six lines would cut it, the bound never shortens the text,
-/// and the expanded state belongs to one message id.
 @MainActor
 @Suite struct ConversationPresentationTests {
     private typealias Presentation = ConversationPresentation
@@ -31,8 +28,6 @@ import Testing
             let before = host.fittingSize.height
             #expect(abs(before - height(state.snapshot, expanded: [plain], width: 560)) < 1)
 
-            // A reply lands and an earlier message is inserted ahead of the
-            // expanded one, moving its position without changing its id.
             var replaced = state.snapshot
             replaced.entity_version += 1
             replaced.conversation.messages.insert(

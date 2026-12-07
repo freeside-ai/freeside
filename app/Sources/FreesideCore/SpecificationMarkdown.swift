@@ -13,9 +13,6 @@ enum SpecificationBlock: Equatable {
     case plainText(String)
 }
 
-/// Agent-authored Markdown stays inside the reader's labeled claim frame.
-/// Links lose their action and show their destination so labels cannot hide it.
-/// HTML stays literal, and images lose their URL so claim text cannot fetch content.
 enum SpecificationMarkdown {
     static func blocks(from text: String) -> [SpecificationBlock]? {
         var options = AttributedString.MarkdownParsingOptions(
@@ -38,8 +35,6 @@ enum SpecificationMarkdown {
         var previousIdentity: Int?
         for run in parsed.runs {
             let components = run.presentationIntent?.components ?? []
-            // A table is one source fallback; ordinary blocks use their leaf
-            // identity because sibling list items share the outer list identity.
             let identity =
                 components.first(where: {
                     if case .table = $0.kind { return true }
@@ -62,9 +57,6 @@ enum SpecificationMarkdown {
                 return false
             }
             var ancestors: [SpecificationBlock] = []
-            // An item may begin with a nested list and have no paragraph of
-            // its own. Emit its marker before the child and remember it when
-            // a later parent paragraph resumes after that child.
             for (index, component) in components.enumerated().reversed() {
                 guard component.identity != item?.identity,
                     case .listItem(let ordinal) = component.kind,
@@ -83,8 +75,6 @@ enum SpecificationMarkdown {
             }
             let lists = components.filter { $0.kind == .orderedList || $0.kind == .unorderedList }
             let depth = max(0, lists.count - 1)
-            // Raw fallbacks also consume their item: a later paragraph must
-            // remain a continuation instead of acquiring a second marker.
             let startsItem = item.map { seenListItems.insert($0.identity).inserted } ?? false
             let leaf: SpecificationBlock = {
                 if components.contains(where: {
@@ -96,8 +86,6 @@ enum SpecificationMarkdown {
                 if group.runs.contains(where: {
                     $0.inlinePresentationIntent?.contains(.blockHTML) == true
                 }) {
-                    // Foundation's HTML end position can omit the closing line.
-                    // Its literal payload retains all lines, with one final LF.
                     let literal = String(group.characters)
                     let lineCount = literal.components(separatedBy: "\n").count - (literal.hasSuffix("\n") ? 1 : 0)
                     return .raw(source(of: group, in: text, lines: sourceLines, lineCount: lineCount))
@@ -106,9 +94,6 @@ enum SpecificationMarkdown {
                     guard $0.link != nil, let position = $0.markdownSourcePosition else { return false }
                     return position.startLine != position.endLine
                 }) {
-                    // Foundation both joins wrapped link words and reports a
-                    // shortened label range. Preserve this block's complete source
-                    // instead of guessing missing label characters or formatting.
                     return .raw(source(of: group, in: text, lines: sourceLines))
                 }
                 guard let content = neutralized(group, source: text, ranges: ranges) else {
@@ -122,9 +107,6 @@ enum SpecificationMarkdown {
                 case .thematicBreak: block = .thematicBreak
                 default: return .raw(source(of: group, in: text, lines: sourceLines))
                 }
-                // Components run from leaf outward. Keep that order so a
-                // quote around a list includes its marker, while a quoted
-                // list-item body keeps the marker outside the quote.
                 for component in components {
                     if component.kind == .blockQuote {
                         block = .quote(block)
@@ -146,9 +128,6 @@ enum SpecificationMarkdown {
                 return block
             }()
             if case .raw = leaf, !ancestors.isEmpty {
-                // A literal child may already include its ancestors' markers
-                // on the same source line. Preserve the complete input rather
-                // than synthesize duplicate markers or omit an empty parent.
                 return [.raw(text)]
             }
             blocks.append(contentsOf: ancestors)
@@ -161,9 +140,6 @@ enum SpecificationMarkdown {
         in source: String, lines: [Substring], ranges: SourceRanges, parsed: AttributedString,
         options: AttributedString.MarkdownParsingOptions
     ) -> Bool {
-        // Empty leaves have no runs, while empty ancestors still occur in a
-        // child's components. Populate marker-only lines in a detection-only
-        // parse: newly visible items mean the original needs exact source.
         let pattern = #"^[ \t]*(?:>[ \t]*|(?:[-+*]|[0-9]{1,9}[.)])[ \t]+)*(?:[-+*]|[0-9]{1,9}[.)])[ \t]*$"#
         var setextHeaders: [Int: Int] = [:]
         var seenHeaders = Set<Int>()
@@ -191,8 +167,6 @@ enum SpecificationMarkdown {
             }
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if emptyLines[trimmed] == nil {
-                // A spaced thematic break resembles nested empty markers.
-                // Foundation, not a second Markdown grammar, distinguishes it.
                 emptyLines[trimmed] = (try? AttributedString(markdown: trimmed, options: options))?.characters.isEmpty
             }
             if emptyLines[trimmed] == true {
@@ -218,10 +192,6 @@ enum SpecificationMarkdown {
     private static func hasUnrepresentedEmptyLink(
         in source: String, ranges: SourceRanges, parsed: AttributedString
     ) -> Bool {
-        // Empty labels, including an empty image used as a link label, can
-        // disappear without a run. Inspect only their source prefixes: never
-        // reconstruct targets. Covered prefixes are literal code/text or
-        // represented whitespace labels and need no fallback.
         let pattern = #"(?<!!)\[[ \t\r\n]*\](?:\(|\[)|\[[ \t\r\n]*!\[[ \t\r\n]*\]"#
         let represented = parsed.runs.compactMap { run in
             run.markdownSourcePosition.flatMap(ranges.range)
@@ -244,7 +214,6 @@ enum SpecificationMarkdown {
         guard let start = positions.map(\.startLine).min(),
             let end = positions.map(\.endLine).max(), start > 0, start <= lines.count
         else { return String(group.characters) }
-        // Header-only tables have no cell run on the separator line.
         let last = min(lines.count, lineCount.map { start + $0 - 1 } ?? max(end, table ? start + 1 : end))
         return String(text[lines[start - 1].startIndex..<lines[last - 1].endIndex])
     }
@@ -263,19 +232,12 @@ enum SpecificationMarkdown {
             }
             pendingLink = run.link
             pendingSource = run.markdownSourcePosition
-            // A label placed past the end of the text cannot be checked
-            // against its source; preserve the whole block, as for a label
-            // the shift misplaces inside the text.
             if run.link != nil, let position = run.markdownSourcePosition, ranges.isPastEnd(position) {
                 return nil
             }
             if run.link != nil, let position = run.markdownSourcePosition,
                 let range = ranges.range(position)
             {
-                // The full parser flattens inline styles in link labels.
-                // Reparse only the label, then retain typography alone.
-                // A span ending before trailing formatting delimiters is
-                // incomplete; preserve the whole block instead of guessing.
                 guard range.upperBound < source.endIndex,
                     source[range.upperBound] == "]" || source[range.upperBound] == ">"
                 else { return nil }
@@ -299,8 +261,6 @@ enum SpecificationMarkdown {
     private static func typographyOnly(_ text: AttributedString) -> AttributedString {
         var result = AttributedString()
         for run in text.runs {
-            // The view owns block layout. Carry only inline typography into
-            // Text, never link, image, source, or list-layout attributes.
             var literal = AttributedString(String(text[run.range].characters))
             literal.inlinePresentationIntent = run.inlinePresentationIntent
             result.append(literal)
@@ -309,25 +269,15 @@ enum SpecificationMarkdown {
     }
 }
 
-/// Converts a run's source position to a range of the source. Foundation's
-/// own conversion traps, where it should return nil, on a position past the
-/// end of the text, and it reports such a position for a lazy continuation
-/// line that ends the text: it shifts that line's columns by its container's
-/// prefix. The conversion runs here in a copy with room past the end, so a
-/// position inside the source converts exactly as Foundation converts it.
 private struct SourceRanges {
     private let source: String
     private let padded: String
 
     init(_ source: String) {
         self.source = source
-        // The shift is the width of a prefix the source holds, so a copy
-        // twice the source's length has room for it.
         padded = source + String(repeating: "\n", count: source.utf8.count)
     }
 
-    /// Nil when Foundation gives the position no range, or one that runs
-    /// past the end of the source.
     func range(_ position: AttributedString.MarkdownSourcePosition) -> Range<String.Index>? {
         let utf8 = source.utf8
         guard let offsets = offsets(position), offsets.upperBound <= utf8.count else { return nil }

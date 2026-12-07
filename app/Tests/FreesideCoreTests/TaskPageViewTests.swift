@@ -173,15 +173,10 @@ import Testing
         await relaunched.heartbeat()
         #expect(relaunched.timelinesByRunID.isEmpty)
         #expect(relaunched.taskTimelinesByTaskID.isEmpty)
-        // A new epoch forgets that the daemon answered.
         #expect(relaunched.answeredRunTimelineIDs.isEmpty)
         #expect(relaunched.answeredTaskTimelineIDs.isEmpty)
     }
 
-    /// While a daemon keeps writing, the detail's own reads run ahead of the
-    /// last full snapshot. That is not stale data, so a loaded section says
-    /// nothing. A daemon that stops answering is, and every section says so
-    /// beside the freshness banner.
     @Test func loadedSectionsStayQuietUntilSyncFails() async throws {
         let server = server()
         let coordinator = SyncCoordinator(client: APIClientFactory.mock(server: server), cache: InMemoryCacheStore())
@@ -201,15 +196,12 @@ import Testing
                 state: coordinator.timelineLoadStates[runID],
                 answered: coordinator.answeredRunTimelineIDs.contains(runID), freshness: coordinator.store.freshness)
         }
-        // Asked at the last successful sync, so the real clock can't cross
-        // the staleness threshold during a slow run and show the banner.
         func banner() throws -> Bool {
             let updatedAt = try #require(coordinator.lastUpdatedAt)
             return FreshnessBanner.isShowing(
                 freshness: coordinator.store.freshness, lastUpdatedAt: updatedAt, at: updatedAt)
         }
 
-        // The daemon writes, and the review read sees the newer revision.
         await server.advanceRun(id: runID)
         await coordinator.refreshTimeline(for: runID)
         #expect(coordinator.store.freshness == .unvalidated)
@@ -225,10 +217,6 @@ import Testing
         #expect(coordinator.store.freshness == .unreachable)
         #expect(history() == "Saved task history. Freshness unconfirmed.")
         #expect(review() == "Saved review details. Freshness unconfirmed.")
-        // A failed read forgets the daemon's answer, so the retry that
-        // follows reads as refreshing, not as current history. Task and run
-        // reads share that bookkeeping; the task's read is skipped here,
-        // since its history already loaded for this cache generation.
         #expect(coordinator.answeredRunTimelineIDs.contains(runID))
         await coordinator.refreshTimeline(for: runID)
         #expect(coordinator.timelineLoadStates[runID] == .unavailable)
@@ -237,8 +225,6 @@ import Testing
         #expect(try banner())
     }
 
-    /// What the Timeline and a run's Review section say, sampled while a
-    /// read is in flight.
     @MainActor private final class Notices {
         var states: [SyncCoordinator.TimelineLoadState?] = []
         var messages: [String?] = []
@@ -257,8 +243,6 @@ import Testing
         )
     }
 
-    /// Samples both notices whenever the daemon is about to answer a
-    /// timeline read, which is while the read's state is loading.
     private func sampleNotices(
         _ server: MockServer, _ coordinator: SyncCoordinator, taskID: String, runID: String
     ) async -> Notices {
@@ -274,9 +258,6 @@ import Testing
         return notices
     }
 
-    /// Once the daemon has answered a task's history and a run's review,
-    /// a bootstrap and the refetch it triggers are routine: neither section
-    /// shows a notice at any step while freshness holds (#1460).
     @Test func aRoutineRefetchOfAnsweredHistoryShowsNoNotice() async throws {
         let server = server()
         let coordinator = SyncCoordinator(client: APIClientFactory.mock(server: server), cache: InMemoryCacheStore())
@@ -299,13 +280,10 @@ import Testing
         #expect(now.history == nil)
         #expect(now.review == nil)
 
-        // The samples cover both reads mid-flight.
         #expect(notices.states.contains(.loading))
         #expect(!notices.messages.isEmpty)
         #expect(notices.messages.allSatisfy { $0 == nil })
 
-        // A refetch that fails still says so. The next bootstrap is what
-        // lets the task's read go out again.
         await server.setBeforeRespond { operation in
             if operation == "getTaskTimeline" || operation == "getRunTimeline" { throw InjectedFailure() }
         }
@@ -317,9 +295,6 @@ import Testing
         #expect(now.review?.contains("failed") == true)
     }
 
-    /// History read from disk is no answer from the daemon: until one
-    /// arrives, each section reads as saved, then as refreshing while the
-    /// read is in flight.
     @Test func historyFromDiskReadsAsSavedUntilTheDaemonAnswers() async throws {
         let server = server()
         let cache = InMemoryCacheStore()
@@ -346,8 +321,6 @@ import Testing
         #expect(notices.messages.last == "Showing saved review details while refreshing…")
     }
 
-    /// A review read that succeeds while sync keeps failing proves that one
-    /// read, not the cache, so every section keeps saying so (#1947).
     @Test func aPartialReadKeepsSectionsNotingAFailingSync() async throws {
         let server = server()
         let coordinator = SyncCoordinator(client: APIClientFactory.mock(server: server), cache: InMemoryCacheStore())
@@ -367,8 +340,6 @@ import Testing
                 state: coordinator.timelineLoadStates[runID],
                 answered: coordinator.answeredRunTimelineIDs.contains(runID), freshness: coordinator.store.freshness)
         }
-        // Asked at the last successful sync, so the answer never depends on
-        // the real clock.
         func banner() throws -> Bool {
             let updatedAt = try #require(coordinator.lastUpdatedAt)
             return FreshnessBanner.isShowing(
@@ -382,7 +353,6 @@ import Testing
             #expect(try banner())
         }
 
-        // Only the sync reads fail, so the review read below succeeds.
         await server.setBeforeRespond { operation in
             if operation == "getSyncRevision" || operation == "getSyncBootstrap" { throw InjectedFailure() }
         }
@@ -411,8 +381,6 @@ import Testing
         }
         let first = Task { await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID, revision: 12) }
         await reached.wait()
-        // Hold the shared read while both views leave, including a transport
-        // that finishes its response despite cancellation.
         let second = Task { await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID, revision: 12) }
         first.cancel()
         second.cancel()
@@ -554,10 +522,6 @@ import Testing
         let task = TaskHistoryFixtures.snapshot(history).task
         let entries = TaskTimelinePresentation.entries(history, task: task)
         #expect(history.events.last?.kind == .task_created)
-        // An active task's Current Run leads; the runs section's rows
-        // follow, one per run but Current Run's (#3681); the event rail
-        // follows them and ends at the task's creation; every earlier
-        // campaign follows it.
         let current = TaskTimelinePresentation.currentRunSection(task, timeline: history, runTimelines: [:])
         let runs = history.sections.flatMap(\.runs)
         let leading: [TaskTimelinePresentation.Entry] =
@@ -569,9 +533,6 @@ import Testing
         #expect(rows.last?.label == "Task created")
         #expect(
             entries.dropFirst(leading.count + rows.count).allSatisfy { if case .row = $0 { false } else { true } })
-        // Every run is drawn as a card at most once, in Current Run or in
-        // its campaign's fold, and every run but Current Run's has a runs
-        // section row (#3455, #3681), so every run stays reachable.
         let drawn = entries.compactMap { if case .run(let id) = $0 { id } else { nil } }
         let listed = entries.compactMap { if case .runsRow(let id) = $0 { id } else { nil } }
         #expect(Set(listed + (current.map { [$0.run.run_id] } ?? [])) == Set(runs.map(\.run_id)))
@@ -615,8 +576,6 @@ import Testing
 
     @Test func savedHistoryNeverReadsAsAnEmptyOrCurrentResult() {
         #expect(TaskTimelinePresentation.availabilityMessage(state: .loaded, answered: false, freshness: .fresh) == nil)
-        // A refetch reads as refreshing only until the daemon has answered;
-        // after that it is routine, and says nothing (#1460).
         #expect(
             TaskTimelinePresentation.availabilityMessage(state: .loading, answered: false, freshness: .fresh)?
                 .contains("refreshing") == true)
@@ -632,8 +591,6 @@ import Testing
                     == true)
         }
         #expect(TaskTimelinePresentation.availabilityMessage(state: nil, answered: false, freshness: .fresh) != nil)
-        // A read that ran ahead of the snapshot leaves a loaded history
-        // current, and vouches for nothing that has not loaded.
         #expect(
             TaskTimelinePresentation.availabilityMessage(state: .loaded, answered: false, freshness: .unvalidated)
                 == nil)
@@ -708,8 +665,6 @@ import Testing
         #expect(TaskTimelinePresentation.events(history) == events)
     }
 
-    /// Instants deliberately oldest first: the daemon orders its lists, and
-    /// the client must render them as received, never by timestamp.
     private static let instants = (0..<4).map {
         Date(timeIntervalSince1970: 1_700_000_000 + TimeInterval($0 * 60))
     }
@@ -757,9 +712,6 @@ import Testing
         let timeline = Self.timeline()
         let task = TaskHistoryFixtures.snapshot(timeline).task
 
-        // Current Run leads with the current campaign's current run; the
-        // runs section lists every other run (#3681); the rail follows;
-        // the earlier campaign folds below it.
         #expect(
             TaskTimelinePresentation.entries(timeline, task: task) == [
                 .run("run-1"),
@@ -770,8 +722,6 @@ import Testing
                 .run("run-0"),
             ])
 
-        // Reversing every list the daemon sent reverses the render order of
-        // that list, so no timestamp sort is hiding behind the fixture order.
         var reversed = timeline
         reversed.events.reverse()
         reversed.sections.reverse()
@@ -821,15 +771,12 @@ import Testing
         timeline.sections = [
             .init(campaign_id: "campaign-old", events: [], runs: [.init(run_id: "run-old", milestones: [], events: [])])
         ]
-        // The rail names a result in words: no run or campaign id, no commit.
         let rows = TaskTimelinePresentation.rows(timeline)
         #expect(rows.map(\.label) == ["Round 2 failed", "Verification started · Verification recorded · Degraded"])
         #expect(rows.map(\.kind) == [.failure, .stageStart(.verification)])
         for value in ["run-old", "campaign-old", "old-head", "old-base", "ready-old", "review-old"] {
             #expect(!rows.contains { $0.label.contains(value) })
         }
-        // What left the line is in the run's technical details; the review
-        // round's head and base are in the run's Review section.
         let technical = TaskTimelinePresentation.technicalRows(run: timeline.sections[0].runs[0], in: timeline)
         #expect(
             technical.map(\.label) == ["Run ID", "Verification Inbox Item ID", "Verified Head", "Verified Base"])
@@ -840,22 +787,16 @@ import Testing
 
     @Test func runReferenceNamesAttemptWithinTheTimelineElseShortId() {
         let timeline = Self.timeline()
-        // Self.timeline()'s runs carry no role, so the reference is the bare
-        // attempt or a short id.
         #expect(TaskTimelinePresentation.runReference("run-2", in: timeline) == "attempt 2")
         #expect(TaskTimelinePresentation.runReference("run-0", in: timeline) == "run-0")
         let long = "run-\(String(repeating: "a", count: 64))"
         #expect(TaskTimelinePresentation.runReference(long, in: timeline) == "run-aaaaaaaa…")
-        // A fact links only a run this history holds, named in sentence
-        // case; a run it doesn't hold has no title to link.
         #expect(TaskTimelinePresentation.runLinkTitle("run-2", in: timeline) == "Attempt 2")
         #expect(TaskTimelinePresentation.runLinkTitle("run-0", in: timeline) == "run-0")
         #expect(TaskTimelinePresentation.runLinkTitle("run-absent", in: timeline) == nil)
     }
 
     @Test func runReferenceRoleQualifiesAttemptOneWithinACampaign() {
-        // A campaign's specification run and its first implementation run both
-        // carry attempt 1; the reference names the role so they stay distinct.
         let timeline = Components.Schemas.TaskTimeline(
             as_of_revision: 1, as_of: Self.instants[0], task_id: "t", project_id: "p",
             name: .init(text: "n", source: ._operator), events: [],
@@ -876,8 +817,6 @@ import Testing
     }
 
     @Test func runCardsNameThePhaseSoASpecificationAndItsImplementationDiffer() {
-        // A campaign's specification run and its first implementation run
-        // both carry attempt 1 (#1462).
         let specification = Components.Schemas.TaskTimelineRun(
             run_id: "run-spec", role: .init(value1: .specification), attempt_number: 1,
             superseded_by: "run-impl", milestones: [], events: [])
@@ -898,8 +837,6 @@ import Testing
     }
 
     @Test func runCardAccessibilityLabelNamesTheCampaignWhenAttemptsRestart() {
-        // Two campaigns, each with a specification run: the title and role
-        // are identical, so the control names its campaign.
         func specRun() -> Components.Schemas.TaskTimelineRun {
             .init(
                 run_id: "run-spec", role: .init(value1: .specification), attempt_number: 1, milestones: [], events: [])
@@ -971,9 +908,6 @@ import Testing
         #expect(TaskTimelinePresentation.technicalRows(task: .init(taskID: "task-x")).map(\.value) == ["task-x"])
     }
 
-    /// The footer holds the rows each card held, grouped by owner in page
-    /// order: the task, then each campaign followed by its attempts. An
-    /// owner with no identifiers draws no group.
     @Test func identifierGroupsFollowPageOrder() {
         let t = Self.instants
         let timeline = Components.Schemas.TaskTimeline(
@@ -1000,8 +934,6 @@ import Testing
         #expect(groups[1].rows == TaskTimelinePresentation.technicalRows(section: timeline.sections[0]))
         #expect(
             groups[2].rows == TaskTimelinePresentation.technicalRows(run: timeline.sections[0].runs[0], in: timeline))
-        // The section outside a campaign records no id of its own, so only
-        // its run appears.
         #expect(!groups.map(\.owner).contains("Outside a Campaign"))
         #expect(
             TaskTimelinePresentation.identifiersSummary(timeline, task: .init(taskID: "task-x"))
@@ -1021,10 +953,6 @@ import Testing
                 == "task · campaign · 1 run")
     }
 
-    /// Acceptance 3 (#2607): a seated card's identifiers join the footer as
-    /// a Decision group after the task's, in the copied text and the closed
-    /// fold's summary alike, and the footer has them before the timeline
-    /// loads.
     @Test func aSeatedDecisionsIdentifiersFollowTheTask() {
         let t = Self.instants
         let timeline = Components.Schemas.TaskTimeline(
@@ -1054,7 +982,6 @@ import Testing
         #expect(
             TaskTimelinePresentation.identifiersSummary(nil, task: .init(taskID: "task-x"), hasDecision: true)
                 == "task · decision")
-        // Without a seated card the footer is the task's and its runs' alone.
         let withoutCard = TaskTimelinePresentation.identifierGroups(timeline, task: .init(taskID: "task-x"))
         #expect(!withoutCard.map(\.owner).contains("Decision"))
     }
@@ -1066,8 +993,6 @@ import Testing
         ) -> Components.Schemas.TaskTimelineRun {
             .init(run_id: id, role: .init(value1: role), attempt_number: attempt, milestones: [], events: [])
         }
-        // The daemon numbers a campaign's specification run and its first
-        // implementation run both attempt 1, and restarts in a new campaign.
         let timeline = Components.Schemas.TaskTimeline(
             as_of_revision: 1, as_of: t[0], task_id: "task-x", project_id: "p",
             name: .init(text: "n", source: ._operator), events: [],
@@ -1089,8 +1014,6 @@ import Testing
         #expect(Set(owners).count == owners.count)
     }
 
-    /// A run's menu offers one item per row it holds: no parent item without
-    /// a parent, and numbered items when it recorded two verifications.
     @Test func runCopyItemsFollowTheRunsRows() {
         let t = Self.instants
         func verification(_ item: String, at instant: Date) -> Components.Schemas.TaskEvent {
@@ -1115,8 +1038,6 @@ import Testing
             ])
     }
 
-    /// `Copy all identifiers` writes each group as a block: its owner on a
-    /// line, each `Label: value` under it, a blank line between blocks.
     @Test func allIdentifiersTextIsOneBlockPerOwner() {
         let text = TaskTimelinePresentation.allIdentifiersText([
             .init(owner: "Task", rows: [.init(label: "Task ID", value: "task-x")]),
@@ -1135,8 +1056,6 @@ import Testing
                 verification: .init(value1: .init(item_id: item, _class: .ready_clean, head_sha: "h", base_sha: "b")),
                 kind: .verification_recorded, recorded_at: instant, run_id: runID)
         }
-        // A remediated run records one verification event per ready item; every
-        // item id is kept, not just the first, with the commits it was run on.
         let timeline = Components.Schemas.TaskTimeline(
             as_of_revision: 1, as_of: t[0], task_id: "task-x", project_id: "p",
             name: .init(text: "n", source: ._operator),
@@ -1145,8 +1064,6 @@ import Testing
                 .init(campaign_id: "campaign-a", events: [], runs: [.init(run_id: runID, milestones: [], events: [])])
             ])
         let rows = TaskTimelinePresentation.technicalRows(run: timeline.sections[0].runs[0], in: timeline)
-        // Numbered when there is more than one, so each copy control's
-        // accessibility label ("Copy Verification Inbox item ID 1") is distinct.
         #expect(
             rows.map(\.label) == [
                 "Run ID", "Verification Inbox Item ID 1", "Verified Head 1", "Verified Base 1",
@@ -1191,7 +1108,6 @@ import Testing
         var revised = snapshot
         revised.as_of_revision += 1
         #expect(original != key(revised, cursors: cursors))
-        // A same-revision bootstrap moves only the cache generation.
         #expect(original != key(snapshot, cursors: cursors, cacheGeneration: 2))
     }
 }
@@ -1218,13 +1134,7 @@ import Testing
         return snapshot
     }
 
-    /// #3376: a task with an open decision leads with the washed waiting
-    /// chip and its stage, aged from the oldest decision. #3670 reverses
-    /// #3376's removal of the count: two or more open decisions are
-    /// counted in the chip, and one is not, since it is the card itself.
     @Test func aWaitingStatusLineLeadsWithTheWaitingAndStageChips() {
-        // The page builds its position at the task's current stage, as
-        // `TaskPageView.position(_:)` does.
         let page = TaskStageFixtures.page(.review)
         let review = TaskDisplay.CurrentStage(stage: .review, round: "Round 1")
         let line = { (open: [Components.Schemas.AttentionItemSnapshot]) in
@@ -1250,8 +1160,6 @@ import Testing
         #expect(one.spoken == "Waiting on You, Review · Round 1, for 6h")
     }
 
-    /// #3376: a working task reads its row's keyword and stage, and names
-    /// no attempt, agent, or pool, which Current Run carries.
     @Test func aWorkingStatusLineLeavesTheRunToCurrentRun() {
         var page = TaskStageFixtures.page(.implementation)
         page.task.task_lines = [
@@ -1286,8 +1194,6 @@ import Testing
         #expect(line.spoken == "Merged, PR #2431 · \(merged)")
     }
 
-    /// #3376: a task finished without a recorded merge reads its Finished
-    /// row's keyword and its last activity, with no stage chip.
     @Test func aTaskFinishedAnotherWayReadsItsRowKeywordAndLastActivity() {
         var page = TaskStageFixtures.page(.review)
         page.task.lifecycle = .finished
@@ -1297,14 +1203,9 @@ import Testing
         let line = status(page)
         #expect(line == .init(state: keyword, cut: .faint, stage: nil, remaining: finished))
         #expect(line.spoken == "\(keyword), \(finished)")
-        // A finished task draws no stage chip even with an item still open.
         #expect(status(page, open: [question("open", hoursOld: 2)]).stage == nil)
     }
 
-    /// Acceptance 1 (#2611): Current Run's mono line reads the run's latest
-    /// execution admission for its own role, then that role's pool, then
-    /// the operating mode, skipping what the admission did not record.
-    /// Before the run's timeline loads it is the task line's agent and pool.
     @Test func currentRunsLineReadsTheAdmissionThenThePool() throws {
         var page = TaskStageFixtures.page(.implementation)
         page.task.task_lines = [
@@ -1318,7 +1219,6 @@ import Testing
         var timeline = Components.Schemas.RunTimeline(
             as_of_revision: 1, as_of: now, run_id: run.run_id, milestones: [], invocations: [], admissions: [],
             outcomes: RunFixtures.noOutcomes)
-        // An admission for another role, or a review's, is not this run's.
         timeline.admissions = [RunFixtures.writerAdmission("inv-spec", role: .specifier, at: now)]
         #expect(
             TaskTimelinePresentation.currentRunLine(page.task, run: run, runTimeline: timeline) == "claude · pool A")
@@ -1326,14 +1226,11 @@ import Testing
         #expect(
             TaskTimelinePresentation.currentRunLine(page.task, run: run, runTimeline: timeline)
                 == "Claude Code · claude-opus-5-5 · effort high · pool A · unattended")
-        // Among several hosts it names the attempt's (#2168).
         let hosts = ExecutionHostNames(ExecutionHostFixtures.hosts())
         timeline.admissions[1].execution_host_id = ExecutionHostFixtures.studioID
         #expect(
             TaskTimelinePresentation.currentRunLine(page.task, run: run, runTimeline: timeline, hosts: hosts)
                 == "Claude Code · claude-opus-5-5 · effort high · host studio · pool A · unattended")
-        // A fact the admission did not record is skipped, not shown as
-        // unavailable.
         var bare = RunFixtures.writerAdmission("inv-bare", at: now)
         bare.harness = nil
         bare.model = nil
@@ -1342,7 +1239,6 @@ import Testing
         timeline.admissions.append(bare)
         #expect(TaskTimelinePresentation.currentRunLine(page.task, run: run, runTimeline: timeline) == "pool A")
 
-        // A specification run reads the specifier's admission and line.
         let specification = try #require(
             TaskTimelinePresentation.currentRun(
                 page.task, in: TaskStageFixtures.page(.specification).history))
@@ -1352,7 +1248,6 @@ import Testing
         #expect(
             TaskTimelinePresentation.currentRunLine(page.task, run: specification, runTimeline: timeline)
                 == "Claude Code · claude-opus-5-5 · effort high · pool S · unattended")
-        // A selection-encoded line reads as its selection.
         page.task.task_lines[1].agent = nil
         page.task.task_lines[1].selection = .init(
             value1: .init(enrollment_id: "claude-a/claude_code", model_id: "opus", effort: "high"))
@@ -1363,9 +1258,6 @@ import Testing
         #expect(TaskTimelinePresentation.currentRunLine(page.task, run: run, runTimeline: nil) == nil)
     }
 
-    /// Acceptance 4 (#2611): the dissolved Task fold's repository and
-    /// policy digest join the Identifiers footer's Task group, and its
-    /// summary says so. Only an issue-sourced task names a repository.
     @Test func theTaskGroupHoldsTheRepositoryAndPolicyDigest() throws {
         let retry = try #require(
             TaskFixtures.defaultTasks().first { $0.task.id == TaskFixtures.retryTaskID }
@@ -1376,7 +1268,6 @@ import Testing
         #expect(
             TaskTimelinePresentation.technicalRows(task: task).map(\.label)
                 == ["Task ID", "Repository", "Policy Digest"])
-        // The digest is the whole value, never a shortened one.
         #expect(TaskTimelinePresentation.technicalRows(task: task).last?.value == digest)
         let history = TaskHistoryFixtures.history(.approved)
         let groups = TaskTimelinePresentation.identifierGroups(history, task: task)
@@ -1416,9 +1307,6 @@ import Testing
         return item
     }
 
-    /// Acceptance 1 (#3041): the earlier threads, newest first, each once
-    /// with the newest item that names it. The leading item's thread, an
-    /// open item's, an empty one, and an unheld one stay out.
     @Test func earlierThreadsListClosedItemsNewestFirstOnce() {
         let held = [
             "conv-lead": thread("conv-lead", messages: 2), "conv-a": thread("conv-a", messages: 2),
@@ -1429,12 +1317,10 @@ import Testing
             TaskTimelinePresentation.earlierConversations(
                 [
                     item("lead", "conv-lead", hoursOld: 0, status: leadStatus),
-                    // Named by the leading item too, so its card draws it.
                     item("closed-lead", "conv-lead", hoursOld: 8),
                     item("a-older", "conv-a", hoursOld: 9),
                     item("b", "conv-b", hoursOld: 1),
                     item("a", "conv-a", hoursOld: 2),
-                    // The newest item naming it is open, so its card does.
                     item("open", "conv-open", hoursOld: 3, status: .open),
                     item("open-older", "conv-open", hoursOld: 7),
                     item("empty", "conv-empty", hoursOld: 4),
@@ -1450,8 +1336,6 @@ import Testing
         }
     }
 
-    /// Acceptance 2 (#3041): the fold names the item and says its status,
-    /// how many messages, and when the last one came.
     @Test func anEarlierThreadsFoldSaysWhichDecisionAndWhen() {
         func summary(_ status: Components.Schemas.ItemStatus, messages: Int) -> String {
             var approval = TaskStageFixtures.item(.spec_approval, id: "approval", hoursOld: 0).item
@@ -1489,7 +1373,6 @@ import Testing
                 subject_type: .run, subject_id: TaskStageFixtures.specificationRun,
                 run_id: TaskStageFixtures.specificationRun, task_id: TaskStageFixtures.taskID))
 
-        // The iteration a request for changes replaced shares the run.
         var replaced = approval
         replaced.id = "replaced"
         replaced.status = .superseded

@@ -1,11 +1,6 @@
 import FreesideAPI
 import SwiftUI
 
-/// The work status view's Over Time tab (#3242): how a period's hours
-/// divided by class, one bar per day in the run time strips' classes,
-/// colours, and order, each drawn to the scale of the period's largest
-/// day. A day is a button that shows its classes, held reasons, and tasks
-/// below the bars. It reads and links; it never acts on a task.
 struct WorkHoursView: View {
     let display: WorkHoursModel.Display
     let period: WorkHoursPeriod
@@ -13,19 +8,15 @@ struct WorkHoursView: View {
     let onEarlier: () -> Void
     let onLater: () -> Void
     let onRetry: () -> Void
-    /// Opens the page of a task the client holds.
     let onOpenTask: (String) -> Void
     @State private var selectedDate: CalendarDate?
     @Environment(\.locale) private var locale
     @Environment(\.timeZone) private var timeZone
     @Environment(\.pinnedNow) private var pinnedNow
-    /// The legend's swatch grows with its text.
     @ScaledMetric(relativeTo: .callout) private var swatch: CGFloat = 9
 
     private static let barHeight: CGFloat = 12
 
-    /// `selectedDate` selects that day, so a screenshot can show its
-    /// detail.
     init(
         display: WorkHoursModel.Display, period: WorkHoursPeriod, canGoLater: Bool,
         onEarlier: @escaping () -> Void = {}, onLater: @escaping () -> Void = {},
@@ -62,8 +53,6 @@ struct WorkHoursView: View {
 
     private var now: Date { pinnedNow ?? Date() }
 
-    // MARK: Period
-
     private var periodControls: some View {
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .center, spacing: 8) {
@@ -96,8 +85,6 @@ struct WorkHoursView: View {
         }
     }
 
-    // MARK: Loaded
-
     @ViewBuilder
     private func loaded(_ chart: WorkHoursChart) -> some View {
         if !chart.isEmpty {
@@ -126,7 +113,6 @@ struct WorkHoursView: View {
             WrappingHStack(horizontalSpacing: 14, verticalSpacing: 4) {
                 ForEach(chart.classes, id: \.kind) { legendEntry($0) }
             }
-            // The totals heading says the same in one sentence.
             .accessibilityHidden(true)
             if let day = chart.days.first(where: { $0.date == selectedDate }) {
                 detail(day)
@@ -134,8 +120,6 @@ struct WorkHoursView: View {
         }
     }
 
-    /// The period's elapsed time and task count, read as one heading
-    /// sentence with each class's total, as the strips' heading is.
     private func totals(_ chart: WorkHoursChart) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             KeywordLabel(text: "Elapsed")
@@ -187,9 +171,6 @@ struct WorkHoursView: View {
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 
-    /// The day's classes stacked in the strips' order on a faint track,
-    /// at the period's scale. A clear hairline opens each later class, as
-    /// in the strip, unless the class is too thin to spare it.
     private func bar(_ day: WorkHoursChart.Day, scale: TimeInterval) -> some View {
         GeometryReader { proxy in
             HStack(spacing: 0) {
@@ -203,7 +184,6 @@ struct WorkHoursView: View {
                 }
                 Spacer(minLength: 0)
             }
-            // A zero day draws the track alone, at the bar's height.
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
             .background(Color.rule)
             .mask { RoundedRectangle(cornerRadius: 3) }
@@ -226,11 +206,6 @@ struct WorkHoursView: View {
         }
     }
 
-    // MARK: Selected Day
-
-    /// The selected day's marks, its classes with their held reasons, then
-    /// its tasks, largest first. A task the client holds opens its page;
-    /// any other shows its id and opens nothing.
     private func detail(_ day: WorkHoursChart.Day) -> some View {
         let marks = Self.marks(day, locale: locale, timeZone: timeZone)
         return VStack(alignment: .leading, spacing: 10) {
@@ -310,8 +285,6 @@ struct WorkHoursView: View {
             .accessibilityHint("Opens the task")
             .accessibilityAddTraits(.isButton)
         } else {
-            // No row surface: the card and its hover would offer a press
-            // that opens nothing. The inset keeps the id under the names.
             taskLine(Text(task.id).font(FreesideFont.monoValue), duration: duration)
                 .padding(.horizontal, SidebarRowSurface.padding.width)
                 .padding(.vertical, SidebarRowSurface.padding.height)
@@ -332,11 +305,6 @@ struct WorkHoursView: View {
         }
     }
 
-    // MARK: Words
-
-    /// A date as the period names it, `Wed, Aug 12`, with the year when it
-    /// isn't the reader's current year. Formatted in GMT at the date's
-    /// noon, so the reader's zone can't move it to another date.
     private func dayName(_ date: CalendarDate, weekday: Bool = true) -> String {
         Self.dayName(date, weekday: weekday, now: now, locale: locale, timeZone: timeZone)
     }
@@ -352,7 +320,6 @@ struct WorkHoursView: View {
         return date.noonUTC.formatted(style)
     }
 
-    /// Today so far, and where hold history doesn't cover the day.
     static func marks(_ day: WorkHoursChart.Day, locale: Locale, timeZone: TimeZone) -> [String] {
         var marks: [String] = []
         if day.isPartial { marks.append("So far today") }
@@ -366,8 +333,6 @@ struct WorkHoursView: View {
         return marks
     }
 
-    /// The day, its elapsed time, each class it reports, and its marks:
-    /// the day's accessible label.
     static func dayLabel(
         _ day: WorkHoursChart.Day, marks: [String], now: Date, locale: Locale, timeZone: TimeZone
     ) -> String {
@@ -380,8 +345,6 @@ struct WorkHoursView: View {
             + marks.map { " \($0)." }.joined()
     }
 
-    /// The period's totals in one sentence for assistive technology: the
-    /// elapsed time and task count, then each class's total.
     static func summary(_ chart: WorkHoursChart, locale: Locale) -> String {
         let classes = chart.classes.map { entry in
             "\(RunTimeStripView.label(entry.kind).lowercased()) \(RunTimeStripView.duration(entry.seconds, locale: locale, width: .wide))"

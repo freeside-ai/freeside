@@ -1,8 +1,5 @@
 import Foundation
 
-/// Re-runs the daemon's conversation invariants at client trust boundaries.
-/// OpenAPI decoding proves field types and closed enums, but it does not enforce
-/// scalar constraints or relationships between decoded fields.
 public enum ConversationContractValidation {
     public struct InvalidConversation: LocalizedError, CustomStringConvertible, Sendable {
         public let reason: String
@@ -11,8 +8,6 @@ public enum ConversationContractValidation {
         public var errorDescription: String? { description }
     }
 
-    /// Foundation's instant for Go's zero `time.Time` wire value,
-    /// `0001-01-01T00:00:00Z`.
     private static let zeroDaemonTime = Date(timeIntervalSince1970: -62_135_769_600)
 
     public static func validate(

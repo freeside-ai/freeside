@@ -2,8 +2,6 @@ import Testing
 
 @testable import FreesideAPI
 
-/// The client renders an answer's message exactly as the daemon does
-/// (domain.RenderQuestionAnswers), or it would refuse to trust the record.
 struct QuestionAnswersTests {
     @Test func rendersLinesInDecisionOrderThenTheNote() {
         let answers: [Components.Schemas.QuestionAnswer] = [
@@ -16,8 +14,6 @@ struct QuestionAnswersTests {
         #expect(Components.Schemas.QuestionAnswer.renderedMessage([answers[1]], note: " \n") == "Decision 1: SQLite\n")
     }
 
-    /// The daemon's TestRenderQuestionAnswersFitsTheAnswerBound case: a
-    /// multi-byte label over the cap is cut on a character boundary.
     @Test func cutsALongLabelOnACharacterBoundary() throws {
         let label = String(repeating: "\u{e9}", count: 2048)
         let rendered = try #require(

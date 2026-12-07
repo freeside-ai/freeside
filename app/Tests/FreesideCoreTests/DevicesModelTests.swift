@@ -8,8 +8,6 @@ import Testing
 @testable import FreesideCore
 @testable import FreesideModel
 
-/// Answers `revokeDevice` with the snapshot of a different device than the
-/// one asked for: a daemon answer the client must not act on.
 private struct MisdirectedRevokeTransport: ClientTransport {
     let base: MockServerTransport
     let answeredDeviceID: String
@@ -28,8 +26,6 @@ private struct MisdirectedRevokeTransport: ClientTransport {
     }
 }
 
-/// Replaces one operation's response with raw JSON bytes so tests can exercise
-/// forward-compatible `unknown` enum decoding on the wire.
 private struct RawJSONTransport: ClientTransport {
     let base: MockServerTransport
     let operationID: String
@@ -127,8 +123,6 @@ private final class SignOutSpy {
         #expect(current.lastSeenAt != nil)
         #expect(model.otherDevices.map(\.id) == [DeviceFixtures.otherDeviceID])
         #expect(model.otherDevices.allSatisfy { !$0.isCurrent })
-        // A revoked device is grouped apart, and one the daemon never
-        // recorded a request from has no last-seen instant.
         let revoked = try #require(model.revokedDevices.first)
         #expect(model.revokedDevices.count == 1)
         #expect(revoked.id == DeviceFixtures.revokedDeviceID)
@@ -152,8 +146,6 @@ private final class SignOutSpy {
             model.revokedDevices.map(\.id) == [DeviceFixtures.otherDeviceID, DeviceFixtures.revokedDeviceID])
         #expect(model.currentDevice?.id == DeviceFixtures.currentDeviceID)
         #expect(spy.calls == 0)
-        // The revoking write moved the server revision; the cache caught up,
-        // so the client is not left reporting itself unvalidated.
         #expect(coordinator.store.freshness == .fresh)
     }
 
@@ -174,8 +166,6 @@ private final class SignOutSpy {
     }
 
     @Test func aFailedRevocationOfThisDeviceNeverSignsOut() async throws {
-        // Signing out deletes the credential, so anything short of the
-        // daemon's 200 keeps it: here the request fails before commit.
         let spy = SignOutSpy()
         let server = MockServer()
         let transport = StatusOverrideTransport(
@@ -196,8 +186,6 @@ private final class SignOutSpy {
     }
 
     @Test func aSuccessfulReadClearsTheRevocationFailure() async throws {
-        // The failure tells the operator to refresh; once the list has been
-        // read again it shows the outcome, and the message would be stale.
         let server = MockServer()
         let transport = StatusOverrideTransport(
             base: MockServerTransport(server: server), operationID: "revokeDevice", status: 503,
@@ -214,8 +202,6 @@ private final class SignOutSpy {
     }
 
     @Test func anAnswerNamingAnotherDeviceNeverSignsOut() async throws {
-        // The returned snapshot is the authority for the destructive step:
-        // a 200 that names a different device confirms nothing about this one.
         let spy = SignOutSpy()
         let server = MockServer()
         let transport = MisdirectedRevokeTransport(
@@ -241,8 +227,6 @@ private final class SignOutSpy {
 
         #expect(spy.calls == 1)
         #expect(model.revokeFailure == DevicesModel.signOutFailureMessage)
-        // The daemon now refuses the credential that could not be removed,
-        // so the banner's Pair Again is the retry.
         #expect(coordinator.store.freshness == .unauthenticated)
     }
 
@@ -255,14 +239,10 @@ private final class SignOutSpy {
         await model.loadIfStale()
         #expect(await counter.counts["listDevices"] == 1)
 
-        // Nothing moved: appearing again, or a sync round whose heartbeat
-        // confirms the cache current, reads nothing.
         await coordinator.refresh()
         await model.loadIfStale()
         #expect(await counter.counts["listDevices"] == 1)
 
-        // Another client pairs a device. The heartbeat observes the new
-        // revision, and the list follows it.
         await server.seedPairingCode("483911")
         _ = try await coordinator.store.client.pairDevice(
             body: .json(.init(pairing_code: "483911", display_name: "Ben's iPad"))
@@ -312,7 +292,6 @@ private final class SignOutSpy {
         let coordinator = await coordinator(server)
         let model = DevicesModel(coordinator: coordinator, signOut: {})
         await model.load()
-        // The daemon's default: this device is off until someone turns it on.
         #expect(!model.currentDeviceNotificationsEnabled)
 
         await model.setNotifications(DeviceFixtures.currentDeviceID, enabled: true)
@@ -320,7 +299,6 @@ private final class SignOutSpy {
         #expect(model.notificationsFailure == nil)
         #expect(model.notificationsChangingID == nil)
         #expect(model.currentDeviceNotificationsEnabled)
-        // The change moved the server revision; the cache caught up.
         #expect(coordinator.store.freshness == .fresh)
 
         await model.setNotifications(DeviceFixtures.otherDeviceID, enabled: false)
@@ -361,7 +339,6 @@ private final class SignOutSpy {
         #expect(model.notificationsChangingID == nil)
         #expect(!model.currentDeviceNotificationsEnabled)
 
-        // A request that never reaches the daemon reads the same way.
         await model.load()
         await server.setBeforeRespond { operationID in
             if operationID == "setDeviceNotifications" { throw URLError(.notConnectedToInternet) }
@@ -370,7 +347,6 @@ private final class SignOutSpy {
         #expect(model.notificationsFailure == DevicesModel.notificationsFailureMessage)
         #expect(!model.currentDeviceNotificationsEnabled)
 
-        // Reading the list again answers the failure's ask.
         await server.setBeforeRespond(nil)
         await model.load()
         #expect(model.notificationsFailure == nil)
@@ -407,7 +383,6 @@ private final class SignOutSpy {
         #expect(
             DevicesView.confirmationMessage(for: current, unresolvedActionCount: 1)
                 .contains("1 unresolved action made"))
-        // Revoking another device signs nothing out here.
         #expect(!DevicesView.confirmationMessage(for: other, unresolvedActionCount: 3).contains("signs out"))
     }
 
@@ -430,12 +405,10 @@ private final class SignOutSpy {
             coordinator: await coordinator(server), notificationOpens: opens, signOut: {})
         await model.load()
 
-        // Accepted: shows accepted message and never records an opened notification.
         await model.sendTestNotification()
         #expect(model.testNotificationState == .finished(.accepted(DevicesModel.testNotificationAcceptedMessage)))
         #expect(opens.openedAt(deviceID: DeviceFixtures.currentDeviceID) == nil)
 
-        // Provider rejected with status.
         await server.setTestNotificationAnswer(
             .outcome(.init(outcome: .provider_rejected, provider_status: 403, transport_failure: nil)))
         await model.sendTestNotification()
@@ -443,7 +416,6 @@ private final class SignOutSpy {
             model.testNotificationState
                 == .finished(.failed("ntfy refused the test notification (HTTP 403).")))
 
-        // Transport failed with failure class.
         await server.setTestNotificationAnswer(
             .outcome(.init(outcome: .transport_failed, provider_status: nil, transport_failure: "request timed out")))
         await model.sendTestNotification()
@@ -451,20 +423,17 @@ private final class SignOutSpy {
             model.testNotificationState
                 == .finished(.failed("Couldn't reach ntfy: request timed out.")))
 
-        // No notifier configured.
         await server.setTestNotificationAnswer(
             .outcome(.init(outcome: .notifier_unavailable, provider_status: nil, transport_failure: nil)))
         await model.sendTestNotification()
         #expect(model.testNotificationState == .finished(.failed(DevicesModel.testNotificationUnavailableMessage)))
 
-        // Too recent (429 with Retry-After).
         await server.setTestNotificationAnswer(.tooRecent(retryAfter: 25))
         await model.sendTestNotification()
         #expect(
             model.testNotificationState
                 == .finished(.failed("A test notification was just sent. Try again in 25 seconds.")))
 
-        // 403 (revoked after auth) and 404 (unrecognized device).
         await server.setBeforeRespond { operationID in
             if operationID == "sendDeviceTestNotification" { throw MockServer.ForcedStatus(403) }
         }
@@ -477,14 +446,12 @@ private final class SignOutSpy {
         await model.sendTestNotification()
         #expect(model.testNotificationState == .finished(.failed(DevicesModel.testNotificationNotFoundMessage)))
 
-        // Thrown transport error (daemon unreachable).
         await server.setBeforeRespond { operationID in
             if operationID == "sendDeviceTestNotification" { throw URLError(.notConnectedToInternet) }
         }
         await model.sendTestNotification()
         #expect(model.testNotificationState == .finished(.failed(DevicesModel.testNotificationUnreachableMessage)))
 
-        // Unknown outcome from a newer daemon decodes via tolerant enum.
         let futureServer = MockServer()
         let rawTransport = RawJSONTransport(
             base: MockServerTransport(server: futureServer), operationID: "sendDeviceTestNotification",
@@ -513,7 +480,6 @@ private final class SignOutSpy {
         await gate.waitUntilHeld()
         #expect(model.testNotificationState == .sending)
 
-        // Second call while the first is running does nothing.
         await model.sendTestNotification()
         #expect(await counter.counts["sendDeviceTestNotification"] == 1)
 

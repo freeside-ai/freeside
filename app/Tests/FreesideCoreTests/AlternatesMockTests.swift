@@ -5,11 +5,7 @@ import Testing
 
 @testable import FreesideModel
 
-/// #1722: `-FreesideAlternates YES` seeds the mock with a quota failure and a
-/// quota-parked task, so the retry dialog and the move menu can be captured
-/// with offers that read current, stale, and unsupported.
 @Suite @MainActor struct AlternatesMockTests {
-    /// A launch in November 2026, months past the fixtures' August readings.
     private static let now = Date(timeIntervalSince1970: 1_794_000_000)
     private static let utc = TimeZone(identifier: "UTC")!
     private static let locale = Locale(identifier: "en_US_POSIX")

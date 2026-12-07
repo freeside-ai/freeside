@@ -2,8 +2,6 @@ import Foundation
 import HTTPTypes
 import OpenAPIRuntime
 
-/// Routes generated-client requests to a MockServer over real JSON, so
-/// every call exercises the full generated encode/decode pipeline.
 public struct MockServerTransport: ClientTransport {
     public let server: MockServer
 
@@ -20,10 +18,6 @@ public struct MockServerTransport: ClientTransport {
         do {
             try await server.runBeforeRespond(operationID)
         } catch let forced as MockServer.ForcedStatus {
-            // An answered-but-failed read: the daemon is reachable and
-            // returns a status, which the generated client surfaces as that
-            // status (`.undocumented` when the operation doesn't declare
-            // it), unlike a plain throw (a transport outage).
             return try Self.json(
                 status: .init(code: forced.code),
                 body: Components.Schemas._Error(message: "forced status \(forced.code)"))
@@ -38,10 +32,6 @@ public struct MockServerTransport: ClientTransport {
         body: HTTPBody?,
         operationID: String
     ) async throws -> (HTTPResponse, HTTPBody?) {
-        // The daemon authorizes before any handler runs and fails closed
-        // (#105). Pairing, its preview, and health are the unauthenticated
-        // operations (plan §5.2); every synchronized or mutating surface
-        // stays gated.
         var authenticatedDevice: String?
         if !["pairDevice", "previewPairing", "getHealth"].contains(operationID) {
             switch await server.authenticate(
@@ -52,8 +42,6 @@ public struct MockServerTransport: ClientTransport {
             case .device(let id):
                 authenticatedDevice = id
             case .revokedDevice(let id):
-                // A revoked credential authenticates nothing except test
-                // 16's recorded-replay branch on command submission.
                 if operationID == "submitCommand", let body {
                     let data = try await Data(collecting: body, upTo: 1 << 20)
                     if let command = try? Self.decodeRequest(
@@ -77,8 +65,6 @@ public struct MockServerTransport: ClientTransport {
         case "getHealth":
             return try Self.json(status: .ok, body: await server.healthStatus())
         case "getSyncRevision":
-            // The daemon's query rule: absent waits for nothing, and a value
-            // that is not a non-negative integer is a 400.
             let afters =
                 URLComponents(string: request.path ?? "")?.queryItems?
                 .filter { $0.name == "after" } ?? []
@@ -120,8 +106,6 @@ public struct MockServerTransport: ClientTransport {
                     status: .ok,
                     body: await server.bootstrapSnapshot())
             } catch let invalid as MockServer.InvalidItemError {
-                // One invalid row fails the whole bootstrap closed, as the
-                // daemon's single-read upper-bound gate does (#105).
                 return try Self.json(
                     status: .internalServerError,
                     body: Components.Schemas._Error(
@@ -151,9 +135,6 @@ public struct MockServerTransport: ClientTransport {
                     status: .ok,
                     body: await server.listAttentionItems())
             } catch let invalid as MockServer.InvalidItemError {
-                // The daemon fails the whole read on the first invalid
-                // row; a client sees a failed refresh, never a partial
-                // inbox.
                 return try Self.json(
                     status: .internalServerError,
                     body: Components.Schemas._Error(
@@ -301,9 +282,6 @@ public struct MockServerTransport: ClientTransport {
             }
             return try Self.json(status: .ok, body: RunFixtures.reviewEvidence(runID: runID, round: round))
         case "getInvocationTranscript":
-            // As the daemon: only an invocation the run's timeline holds
-            // under an execution admission answers; a reviewer's or another
-            // run's is not found.
             let components = URLComponents(string: request.path ?? "")
             let parts = (components?.percentEncodedPath ?? "").split(separator: "/")
             guard parts.count == 5, parts[0] == "runs", parts[2] == "invocations", parts[4] == "transcript",
@@ -318,8 +296,6 @@ public struct MockServerTransport: ClientTransport {
                     status: .notFound, body: Components.Schemas._Error(message: "no entity exists under the identifier")
                 )
             }
-            // As the daemon: `after` absent is 0, and one that is not a
-            // single non-negative integer is a 400.
             let afters = components?.queryItems?.filter { $0.name == "after" } ?? []
             var after: Int64 = 0
             if !afters.isEmpty {
@@ -336,12 +312,10 @@ public struct MockServerTransport: ClientTransport {
                     status: .badRequest,
                     body: Components.Schemas._Error(message: "after is not a record boundary of the live transcript"))
             }
-            // As the daemon: a claim whose bytes are gone is served as none.
             if let claim = transcript.transcript?.value1, await server.attachmentBytes(digest: claim.digest) == nil {
                 transcript.transcript = nil
                 transcript.availability = .unavailable
             }
-            // Whatever the availability, as the daemon serves them.
             transcript.operator_messages = await server.operatorMessages(runID: runID, invocationID: invocationID)
             return try Self.json(status: .ok, body: transcript)
         case "listSchedules":
@@ -372,8 +346,6 @@ public struct MockServerTransport: ClientTransport {
             do {
                 return try Self.json(status: .ok, body: try await server.previewPairing(preview))
             } catch is MockServer.PairingRejectedError {
-                // Byte-identical to pairDevice's rejection: the preview is no
-                // finer a validity oracle than redemption.
                 return try Self.json(
                     status: .forbidden,
                     body: Components.Schemas._Error(
@@ -461,8 +433,6 @@ public struct MockServerTransport: ClientTransport {
             let data = try await Data(collecting: body, upTo: 1 << 20)
             let command = try Self.decodeRequest(
                 Components.Schemas.ClientCommand.self, from: data)
-            // One valid device credential can never name another device
-            // in a command body (#105), ahead of the contract semantics.
             if let authenticatedDevice, command.device_id != authenticatedDevice {
                 return try Self.json(
                     status: .forbidden,
@@ -495,17 +465,12 @@ public struct MockServerTransport: ClientTransport {
                 return try Self.json(
                     status: .forbidden, body: Components.Schemas._Error(message: "device is not active"))
             } catch let missing as MockServer.UnknownItemError {
-                // Daemon rejections are authoritative HTTP responses, not
-                // transport failures: the generated client surfaces each as
-                // its status, distinguishable from a lost response.
                 return try Self.json(
                     status: .notFound,
                     body: Components.Schemas._Error(
                         message: "no item exists under \(missing.itemID)")
                 )
             } catch let rejection as MockServer.ImmutableConflictError {
-                // The daemon answers a request-error refusal 400
-                // (isCommandRequestError); its command path never answers 422.
                 return try Self.json(
                     status: .badRequest,
                     body: Components.Schemas._Error(
@@ -515,13 +480,10 @@ public struct MockServerTransport: ClientTransport {
                 return try Self.json(
                     status: .badRequest, body: Components.Schemas._Error(message: rejection.reason))
             } catch is MockServer.OperatorSettingUnavailableError {
-                // The daemon refuses before writing anything, so it answers
-                // 400 (isCommandRequestError), never an ambiguous 500.
                 return try Self.json(
                     status: .badRequest,
                     body: Components.Schemas._Error(message: "operator setting is not available"))
             } catch let rejection as MockServer.ActionNotOfferedError {
-                // Mirrors store.ErrActionNotOffered, which the daemon answers 400.
                 return try Self.json(
                     status: .badRequest,
                     body: Components.Schemas._Error(
@@ -530,7 +492,6 @@ public struct MockServerTransport: ClientTransport {
                     )
                 )
             } catch let rejection as MockServer.UnsupportedActionError {
-                // Mirrors ErrUnsupportedAction, which the daemon answers 400.
                 return try Self.json(
                     status: .badRequest,
                     body: Components.Schemas._Error(
@@ -545,8 +506,6 @@ public struct MockServerTransport: ClientTransport {
                         message: "malformed command: \(rejection.reason)")
                 )
             } catch let rejection as MockServer.ActionSurfaceMismatchError {
-                // The daemon maps ErrActionSurfaceMismatch to 400 (a
-                // deterministic invalid-client-input rejection).
                 return try Self.json(
                     status: .badRequest,
                     body: Components.Schemas._Error(
@@ -638,8 +597,6 @@ public struct MockServerTransport: ClientTransport {
                     )
                 }
             } catch let invalid as MockServer.InvalidDeliveryError {
-                // The daemon's wire method re-validates the snapshot it
-                // returns and fails closed (writeReadError → 500).
                 return try Self.json(
                     status: .internalServerError,
                     body: Components.Schemas._Error(
@@ -657,10 +614,6 @@ public struct MockServerTransport: ClientTransport {
                 )
             }
         case "getAttachment":
-            // The digest-addressed read path: stored bytes verbatim, or
-            // an authoritative 404 the client renders as a placeholder.
-            // Bytes are opaque to the server (plan §5.15: nothing
-            // server-side decodes an image; rendering is the client's).
             guard let digest = Self.lastPathComponent(request.path),
                 let bytes = await server.attachmentBytes(digest: digest)
             else {
@@ -676,10 +629,6 @@ public struct MockServerTransport: ClientTransport {
             )
             return (response, HTTPBody(bytes))
         case "uploadAttachment":
-            // Digest-addressed upload, as the daemon's PUT /attachments:
-            // the body must hash to the path digest (422 otherwise), a first
-            // store is 201, and a re-upload converges with 200. The cap is
-            // the daemon's 32 MiB.
             guard let digest = Self.lastPathComponent(request.path), TaskAttachmentLimits.validDigest(digest)
             else {
                 return try Self.json(
@@ -714,8 +663,6 @@ public struct MockServerTransport: ClientTransport {
             guard let deviceID = Self.deviceID(inCapabilityPath: request.path),
                 deviceID == authenticatedDevice
             else {
-                // The path device must equal the credential device (deliveries
-                // posture): a mismatch is a plain 404.
                 return try Self.json(
                     status: .notFound,
                     body: Components.Schemas._Error(
@@ -810,15 +757,12 @@ public struct MockServerTransport: ClientTransport {
         }
     }
 
-    /// `/devices/{device_id}/capability-contract`: the id is the segment ahead
-    /// of the trailing verb.
     private static func deviceID(inCapabilityPath path: String?) -> String? {
         let parts = path?.split(separator: "/") ?? []
         guard parts.count >= 2, parts.last == "capability-contract" else { return nil }
         return String(parts[parts.count - 2]).removingPercentEncoding
     }
 
-    /// `/attention/items/{item_id}/action-surface`.
     private static func itemID(inActionSurfacePath path: String?) -> String? {
         let parts = (path?.split(separator: "/") ?? [])
             .map { String($0).removingPercentEncoding ?? String($0) }
@@ -828,7 +772,6 @@ public struct MockServerTransport: ClientTransport {
         return parts[2]
     }
 
-    /// `/telemetry/comprehension/{event_id}`.
     private static func eventID(inTelemetryPath path: String?) -> String? {
         let parts = (path?.split(separator: "/") ?? [])
             .map { String($0).removingPercentEncoding ?? String($0) }
@@ -864,10 +807,6 @@ public struct MockServerTransport: ClientTransport {
         return encoder
     }()
 
-    /// Decodes a request body as the daemon does. The generated enums decode
-    /// a value they don't declare as `unknown`, but the daemon refuses any
-    /// value it doesn't register, so a body that carries `unknown` anywhere is
-    /// malformed here too.
     private static func decodeRequest<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
         let value = try decoder.decode(type, from: data)
         if MockContractValidation.carriesUnknownMember(value) {
@@ -897,15 +836,11 @@ public struct MockServerTransport: ClientTransport {
         return (response, HTTPBody(data))
     }
 
-    /// Swift's synthesized Encodable omits nil optionals even when OpenAPI
-    /// declares them required and nullable. Patch the affected mock responses
-    /// so their raw JSON exercises the production wire contract.
     private static func requiredNullableMembersPresent(
         in data: Data, taskTimeline: Bool, deviceList: Bool
     ) throws -> Data {
         var object = try JSONSerialization.jsonObject(with: data)
         if deviceList, let entries = object as? [[String: Any]] {
-            // A device the daemon never recorded a request from.
             object = entries.map { $0.merging(["last_seen_at": NSNull()]) { present, _ in present } }
         }
         return try JSONSerialization.data(
@@ -979,8 +914,6 @@ public struct MockServerTransport: ClientTransport {
         path?.split(separator: "/").last.flatMap { String($0).removingPercentEncoding }
     }
 
-    /// `/devices/{device_id}/revoke`: the id is the segment ahead of the
-    /// trailing verb.
     private static func deviceID(inRevokePath path: String?) -> String? {
         let parts = path?.split(separator: "/") ?? []
         guard parts.count >= 2, parts.last == "revoke" else { return nil }
@@ -999,8 +932,6 @@ public struct MockServerTransport: ClientTransport {
         return String(parts[1]).removingPercentEncoding
     }
 
-    /// `/attention/items/{item_id}/deliveries`: the id is the segment
-    /// ahead of the trailing collection name.
     private static func itemID(inDeliveriesPath path: String?) -> String? {
         let parts = (path?.split(separator: "/") ?? [])
             .map { String($0).removingPercentEncoding ?? String($0) }
@@ -1010,9 +941,6 @@ public struct MockServerTransport: ClientTransport {
         return parts[2]
     }
 
-    /// `/attention/items/{item_id}/deliveries/{channel}/{attempt}/opened`:
-    /// nil when the shape is wrong or the attempt segment is not a
-    /// positive integer (the daemon answers 400 before its service runs).
     private static func deliveryIdentity(
         inOpenedPath path: String?
     ) -> (itemID: String, channel: String, attempt: Int)? {

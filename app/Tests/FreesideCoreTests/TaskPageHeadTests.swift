@@ -7,9 +7,6 @@ import Testing
 @testable import FreesideCore
 @testable import FreesideModel
 
-/// The task page's head (#2609), the documents and Task Actions in the
-/// document row (#3377), and the specification and prompt readers the
-/// documents open (#2612).
 @Suite @MainActor struct TaskPageHeadTests {
     private let approvedDigest = "sha256:" + String(repeating: "c", count: 64)
     private let promptDigest = "sha256:" + String(repeating: "e", count: 64)
@@ -33,14 +30,12 @@ import Testing
 
     private func issueURL(_ number: Int) -> URL? { URL(string: "https://github.com/\(repo)/issues/\(number)") }
 
-    /// An item under the task that names the PR's repository.
     private func readyItem(pr number: Int) -> Components.Schemas.AttentionItemSnapshot {
         var item = TaskStageFixtures.item(.ready_for_final_review, id: "head-ready", hoursOld: 0)
         item.item.pr_reference = .init(value1: .init(repo: repo, number: number))
         return item
     }
 
-    /// A held approval whose Specification claim binds `digest`.
     private func approval(binding digest: String) throws -> Components.Schemas.AttentionItemSnapshot {
         var item = TaskStageFixtures.item(.spec_approval, id: "head-approval", hoursOld: 0)
         let index = try #require(
@@ -48,8 +43,6 @@ import Testing
         item.item.agent_claims[index].digest = digest
         return item
     }
-
-    // MARK: Documents
 
     @Test func anIssueTaskWithANamedPullRequestLinksAllThree() throws {
         var page = TaskStageFixtures.page(.review)
@@ -104,10 +97,6 @@ import Testing
                 == .pullRequest(number: 2431, url: nil))
     }
 
-    /// The PR's link is the first reference with the chip's number: the
-    /// completion's, else the newest `pr_opened` event's, else a held
-    /// item's. A reference to another number doesn't count, so the next
-    /// source decides.
     @Test func thePullRequestLinksFromTheFirstReferenceWithItsNumber() throws {
         let page = TaskStageFixtures.page(.review)
         let base = try #require(page.history)
@@ -134,7 +123,6 @@ import Testing
             .pullRequest(number: 2431, url: URL(string: "https://github.com/\(repo)/pull/2431"))
         }
 
-        // A finished task holds no item, so each reference links alone.
         #expect(link(completion: ("o/completion", 2431), opened: nil, held: nil) == linked("o/completion"))
         #expect(link(completion: nil, opened: ("o/opened", 2431), held: nil) == linked("o/opened"))
         #expect(
@@ -168,8 +156,6 @@ import Testing
         if case .issue = parts.first {} else { Issue.record("expected the issue alone, got \(parts)") }
     }
 
-    /// A PR the run's completion names needs no history, so it draws
-    /// before the history loads; only `No pull request yet` waits for it.
     @Test func aCompletionNamesThePullRequestBeforeTheHistoryLoads() {
         var page = TaskStageFixtures.page(.review)
         page.items = [readyItem(pr: 2431)]
@@ -178,8 +164,6 @@ import Testing
                 == .pullRequest(number: 2431, url: URL(string: "https://github.com/\(repo)/pull/2431")))
     }
 
-    /// The version word is the held approval's, and only when its
-    /// Specification claim binds the digest the campaign approved.
     @Test func theVersionComesOnlyFromAnApprovalBindingTheApprovedDigest() throws {
         var page = TaskStageFixtures.page(.implementation)
         let matching = try approval(binding: approvedDigest)
@@ -196,8 +180,6 @@ import Testing
         #expect(SpecApprovalReader.versionChip(version)?.label == "Version \(version)")
     }
 
-    /// VoiceOver reads each part with somewhere to go as a link naming
-    /// where it goes; a part with nowhere to go is plain text.
     @Test func eachDocumentLinkSaysWhereItGoes() {
         let url = URL(string: "https://github.com/\(repo)/issues/712")
         let cases: [(TaskTimelinePresentation.DocumentLink, String, String, String?)] = [
@@ -222,8 +204,6 @@ import Testing
         }
     }
 
-    /// The two reader parts open their reader through the same link-trait
-    /// button; the GitHub and plain parts open none.
     @Test func eachReaderPartOpensItsOwnDocument() {
         #expect(
             TaskTimelinePresentation.DocumentLink.prompt(digest: promptDigest).readerRequest
@@ -237,12 +217,6 @@ import Testing
         #expect(none.allSatisfy { $0.readerRequest == nil })
     }
 
-    // MARK: Look-Alike Marker
-
-    /// Acceptance (#1922): a look-alike task's header draws the marker its
-    /// row draws, so a card on the page says which task it belongs to, and
-    /// a task with no look-alike draws none. The twin shares the source
-    /// issue under another name.
     @Test func onlyALookAlikeTasksHeaderDrawsTheMarker() throws {
         let page = TaskStageFixtures.page(.review)
         let now = RunFixtures.screenshotInstant
@@ -268,12 +242,6 @@ import Testing
         )
     }
 
-    // MARK: Document Row and Task Actions
-
-    /// Task Actions sits in the document row at regular width and in the
-    /// navigation bar on a phone, so the phone's row holds no menu. Its own
-    /// item draws while the Identifiers footer does: once the history
-    /// loads, or while the leading decision names identifiers.
     @Test func taskActionsSitInTheRowAndHoldTodaysItems() {
         #expect(TaskPageView.TaskActionsSlot(compact: false) == .outlineRow)
         #expect(TaskPageView.TaskActionsSlot(compact: true) == .navigationBar)
@@ -287,8 +255,6 @@ import Testing
         #expect(
             TaskPageView.taskActions(history, task: .init(taskID: "task-1")).map(\.title) == ["Copy all identifiers"])
     }
-
-    // MARK: Readers
 
     @Test func theReaderLoadsTheApprovedBytesAndNamesTheDigestWhenItCannot() async {
         let bytes = Data("# Specification\n\nStore first, then API.\n".utf8)
@@ -313,10 +279,6 @@ import Testing
                 == .unavailable)
     }
 
-    /// The prompt reader reads the bytes a server serves under the
-    /// prompt's digest, and a missing or failed read is the unavailable
-    /// state, which names the digest under the prompt's row. MockServerTests
-    /// covers a submission storing those bytes.
     @Test func thePromptReaderLoadsTheSubmittedBytesAndNamesTheDigestWhenItCannot() async {
         let bytes = Data("Add a health endpoint.\n\nKeep the old route for one release.\n".utf8)
         let loaded = AttachmentLoader(
@@ -346,9 +308,6 @@ import Testing
         #expect(prompt.framing.digestLabel == "Prompt Digest")
     }
 
-    /// An operator-typed prompt is not a claim: no `(unverified)` label and
-    /// the plain card. The specification reader keeps both, on the task
-    /// page and on a `spec_approval` card, which takes the default framing.
     @Test func thePromptIsNotAClaimWhileTheSpecificationIs() {
         let prompt = TaskDocumentRequest.Document.prompt.framing
         #expect(!prompt.keyword.contains("unverified"))

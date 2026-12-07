@@ -4,11 +4,6 @@ import HTTPTypes
 import OpenAPIRuntime
 import Testing
 
-/// Forwards to the mock and adds a field to every JSON object in each
-/// response body, standing in for a newer daemon whose responses carry
-/// fields this build's contract doesn't name (api/README.md, Response
-/// Tolerance). The spec's only map-typed field is request-only, so every
-/// object in a response is a schema object and may gain a field.
 private struct NewerDaemonTransport: ClientTransport {
     static let addedField = "added_by_a_newer_daemon"
     let server: MockServer
@@ -55,10 +50,6 @@ private struct NewerDaemonTransport: ClientTransport {
         #expect(!plain.attention_items.isEmpty && !plain.tasks.isEmpty)
     }
 
-    /// CommandRejection has no discriminator, so the client takes the first
-    /// arm that decodes. StaleTaskRejection's required fields are a subset of
-    /// TaskLineChangeRejection's, so once both tolerate added fields only the
-    /// arm order keeps a refused line change from reading as a stale Stop.
     @Test func rejectionArmOrderKeepsLineChangeFromReadingAsStaleStop() throws {
         let task = try #require(TaskFixtures.defaultTasks().first)
         let lineChange = Components.Schemas.TaskLineChangeRejection(

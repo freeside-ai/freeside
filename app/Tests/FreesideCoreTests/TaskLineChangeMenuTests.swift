@@ -7,9 +7,6 @@ import Testing
 @testable import FreesideCore
 @testable import FreesideModel
 
-/// #2651, #3027: the task page's Change Agent opens the picker New Task's
-/// role chips open, holding the role's current line, shows only while the
-/// task is active, and sends one change per confirm.
 @Suite @MainActor struct TaskLineChangeMenuTests {
     private static let codex = UsageFixtures.agentSelection("codex-primary")
 
@@ -34,7 +31,6 @@ import Testing
         let coordinator = await coordinator()
         let submission = TaskSubmissionModel(coordinator: coordinator)
         #expect(coordinator.agentCatalog != nil && !coordinator.usagePools.isEmpty)
-        // The page's picker draws from the sources New Task's does.
         #expect(submission.agentCatalog == coordinator.agentCatalog)
         #expect(submission.usagePools == coordinator.usagePools)
         #expect(submission.routingPolicy == coordinator.routingPolicy?.policy)
@@ -45,8 +41,6 @@ import Testing
             let page = TaskLineChangeMenu.picker(role, task: task, coordinator: coordinator)
             let chosen = task.task_lines.first { $0.role == role }?.selection?.value1
             let composer = NewTaskSheet.rolePicker(role, choices: chosen.map { [role: $0] } ?? [:], model: submission)
-            // The same staged pick and the same enrollments, models, and
-            // efforts; only the lineup row's name differs (Clear, Default).
             #expect(page.staged == composer.staged)
             #expect(page.mode == .change(current: chosen, byName: nil))
             let catalog = coordinator.agentCatalog
@@ -64,8 +58,6 @@ import Testing
         #expect(TaskLineChangeMenu.picker(.implementer, task: task, coordinator: coordinator).staged == .lineup)
     }
 
-    /// A line recorded by agent name before #2597 holds no selection: the
-    /// picker holds its agent, and any pick, Clear included, replaces it.
     @Test func aLineSetByNameIsHeldAndAnyPickReplacesIt() async throws {
         let coordinator = await coordinator()
         var task = try #require(coordinator.tasks.first).task
@@ -85,8 +77,6 @@ import Testing
                         enrollment: Self.codex.enrollment_id, role: .implementer, catalog: catalog)))
     }
 
-    /// The confirm sends one change and closes the picker; a second confirm
-    /// before the first lands finds it closed and sends nothing.
     @Test func aConfirmSendsOneChangeAndASecondSendsNothing() async throws {
         let server = MockServer()
         let coordinator = SyncCoordinator(client: APIClientFactory.mock(server: server), cache: InMemoryCacheStore())
@@ -108,8 +98,6 @@ import Testing
         #expect(await submits.count == 1)
     }
 
-    /// An open picker turns its confirm off with a reason once the task
-    /// takes no change: a sync gone stale, or the task stopped or gone.
     @Test func anOpenPickersConfirmFollowsTheTask() async throws {
         let coordinator = await coordinator()
         let task = try #require(coordinator.tasks.first { TaskLineChangeMenu.offers($0.task) }).task
@@ -139,8 +127,6 @@ import Testing
         #expect(!TaskLineChangeMenu.offers(nil))
     }
 
-    /// Stale sync disables Change Agent with its reason as a menu item, and
-    /// keeps the Task Actions menu enabled so the reason can be read.
     @Test func staleSyncDisablesTheChangeWithAReason() async throws {
         let coordinator = await coordinator()
         let task = try #require(coordinator.tasks.first { TaskLineChangeMenu.offers($0.task) }).task
@@ -156,9 +142,6 @@ import Testing
         #expect(!menu.isDisabled)
     }
 
-    /// A device sends one change at a time. While one waits unanswered,
-    /// another task's control names the task holding it, whose page alone
-    /// offers its Retry.
     @Test func aChangeWaitingOnAnotherTaskIsNamedWhereItBlocks() async throws {
         let server = MockServer()
         let coordinator = SyncCoordinator(client: APIClientFactory.mock(server: server), cache: InMemoryCacheStore())
@@ -183,7 +166,6 @@ import Testing
     }
 }
 
-/// Counts the mock server's command submissions.
 private actor SubmitCounter {
     private(set) var count = 0
     func add() { count += 1 }

@@ -4,17 +4,10 @@
 
     @testable import FreesideCore
 
-    /// The Workflow pane's states for the screenshot suite, each reached
-    /// through the mock daemon the way the app reaches it.
     @MainActor enum WorkflowPolicyScreenshots {
         enum State: CaseIterable {
-            /// The mock's layers: the closure gate on for every project from
-            /// the other paired device, and a lower daily cap for the served
-            /// project, so the rows show each origin and one reset.
             case layers
-            /// A change the daemon never answered, waiting for Retry.
             case unconfirmed
-            /// A change refused because another device changed the policy.
             case failed
 
             var surface: String {

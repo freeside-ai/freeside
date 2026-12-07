@@ -27,8 +27,6 @@ import Testing
         return run
     }
 
-    /// A card about the run, open unless `closed` gives its conclusion
-    /// (and, when `decided`, the decision instant the daemon stamps with it).
     private static func card(
         created: Int?, closed: Int? = nil, decided: Bool = true,
         subject: Components.Schemas.Subject = .run(
@@ -48,7 +46,6 @@ import Testing
         return snapshot
     }
 
-    /// A hold from `from`, cleared at `to`, or open with no `to`.
     private static func hold(
         _ reason: Components.Schemas.RunHoldReason, _ from: Int, _ to: Int? = nil
     ) -> Components.Schemas.RunHoldSpan {
@@ -67,16 +64,10 @@ import Testing
             now: at(now))
     }
 
-    /// Each held segment's reason, oldest first.
     private static func holdReasons(_ strip: RunTimeStrip.Strip?) -> [Components.Schemas.RunHoldReason?] {
         strip?.segments.filter { $0.kind == .held }.map(\.holdReason) ?? []
     }
 
-    /// The segments as (kind, start minute, end minute), with the strip's
-    /// invariants checked on the way: contiguous from the bar's start to its
-    /// end, a hold reason on held segments only, no touching segments of
-    /// one kind and reason, and lengths and totals that sum to the elapsed
-    /// time.
     private static func shape(_ strip: RunTimeStrip.Strip?) -> [(Kind, Int, Int)] {
         guard let strip else { return [] }
         var cursor = strip.start
@@ -133,7 +124,6 @@ import Testing
             [
                 Self.milestone(.run_submitted, 0), Self.milestone(.invocation_started, 1),
                 Self.milestone(.invocation_started, 3, invocation: 2),
-                // The second invocation's ending must not end the first.
                 Self.milestone(.terminal_recorded, 5, invocation: 2),
                 Self.milestone(.terminal_recorded, 8),
                 Self.milestone(.work_unit_completed, 9),
@@ -156,9 +146,6 @@ import Testing
                 [(.other, 0, 2), (.agentWorking, 2, 18), (.other, 18, 21), (.agentWorking, 21, 25), (.other, 25, 30)]))
     }
 
-    /// A verification works from its start to its own result, as the
-    /// daemon's clocks count it (#3446); the writer's outcome on another
-    /// invocation doesn't end it.
     @Test func aVerificationWorksFromItsStartToItsResult() {
         let strip = Self.strip(
             .active,
@@ -196,7 +183,6 @@ import Testing
                 Self.milestone(.terminal_recorded, 15, invocation: 2),
                 Self.milestone(.publication_ready, 16, invocation: nil),
             ], now: 16)
-        // The first runs to 10 and the second from 10, so they meet as one.
         #expect(Self.same(Self.shape(strip), [(.other, 0, 2), (.agentWorking, 2, 15), (.other, 15, 16)]))
     }
 
@@ -224,7 +210,6 @@ import Testing
         #expect(Self.same(Self.shape(strip), [(.other, 0, 4), (.waitingOnYou, 4, 9), (.other, 9, 30)]))
     }
 
-    /// A row from an older daemon carries `decided_at` and no conclusion.
     @Test func aDecidedCardWithNoConclusionFallsBackToItsDecision() {
         var card = Self.card(created: 4, closed: 9)
         card.item.conclusion = nil
@@ -258,7 +243,6 @@ import Testing
                 Self.milestone(.run_submitted, 0), Self.milestone(.invocation_started, 5),
                 Self.milestone(.execution_export_recorded, 20),
             ],
-            // Two overlapping cards merge into one wait, cut where the agent works.
             cards: [Self.card(created: 2, closed: 12), Self.card(created: 10, closed: 25)], now: 30)
         #expect(
             Self.same(
@@ -269,7 +253,6 @@ import Testing
                 ]))
     }
 
-    /// A proposal batch names the run it came from and counts toward it.
     @Test func aProposalBatchCardWaitsOnItsRun() {
         let batch = Self.card(
             created: 4, closed: 9,
@@ -291,15 +274,11 @@ import Testing
         #expect(Self.same(Self.shape(strip), [(.agentWorking, 3, 9)]))
     }
 
-    /// A device clock behind the daemon's never ends the bar before the
-    /// newest milestone.
     @Test func aSkewedClockNeverCutsAnActiveRunShort() {
         let strip = Self.strip(
             .active,
             [Self.milestone(.run_submitted, 0), Self.milestone(.invocation_started, 3)],
             cards: [Self.card(created: 1)], now: -10)
-        // The open card, created after the device's now, still waits to the
-        // bar's end at the newest milestone.
         #expect(Self.same(Self.shape(strip), [(.other, 0, 1), (.waitingOnYou, 1, 3)]))
     }
 
@@ -307,8 +286,6 @@ import Testing
         #expect(Self.strip(.active, [], now: 10) == nil)
         #expect(Self.strip(.finished, [Self.milestone(.run_submitted, 0, invocation: nil)], now: 10) == nil)
     }
-
-    // MARK: Held time and served clocks (#3237)
 
     @Test func aHoldBeforeTheFirstInvocationIsHeld() {
         let strip = Self.strip(
@@ -356,8 +333,6 @@ import Testing
     }
 
     @Test func whereTwoHoldsOverlapTheOneObservedLaterWins() {
-        // Served out of order, so the order the hold was observed decides,
-        // not its place in the list.
         let strip = Self.strip(
             .active, [Self.milestone(.run_submitted, 0, invocation: nil)],
             holds: [Self.hold(.base_advanced, 10, 15), Self.hold(.machine_capacity, 2, 20)], now: 25)
@@ -408,9 +383,6 @@ import Testing
         #expect(Self.holdReasons(strip) == [.unknown])
     }
 
-    /// Served clocks set the bar and the agent's spans over what the
-    /// milestones would say, and their end, not the run's lifecycle,
-    /// decides whether the run finished.
     @Test func servedClocksSetTheBarAndTheAgentWorking() {
         let milestones = [
             Self.milestone(.run_submitted, 0), Self.milestone(.invocation_started, 2),
@@ -422,7 +394,6 @@ import Testing
         let ended = Self.strip(.active, milestones, clocks: finished, now: 60)
         #expect(Self.same(Self.shape(ended), [(.other, 1, 3), (.agentWorking, 3, 9), (.other, 9, 12)]))
 
-        // A live run's open interval runs to the bar's end, which is now.
         let live = Components.Schemas.RunClocks(
             started_at: Self.at(0), ended_at: nil, elapsed_seconds: 10 * 60, active_seconds: 8 * 60,
             active_intervals: [.init(invocation_id: "inv-1", started_at: Self.at(2), ended_at: nil)])
@@ -430,8 +401,6 @@ import Testing
         #expect(Self.same(Self.shape(running), [(.other, 0, 2), (.agentWorking, 2, 30)]))
     }
 
-    /// A finished run's totals, rounded down, are the served seconds, with
-    /// fractional instants and overlapping intervals counted once.
     @Test func aFinishedRunsTotalsRoundDownToTheServedSeconds() throws {
         let start = Self.base.addingTimeInterval(0.4)
         let clocks = Components.Schemas.RunClocks(
@@ -453,9 +422,6 @@ import Testing
         #expect(Int64(strip.total(.agentWorking).rounded(.down)) == clocks.active_seconds)
     }
 
-    /// One invocation's working time is the span the strip draws for it:
-    /// its served interval, or its own start-to-ending milestones, and no
-    /// time at all where the strip would only guess an end.
     @Test func anInvocationsDurationIsItsOwnSpan() {
         let milestones = [
             Self.milestone(.run_submitted, 0), Self.milestone(.invocation_started, 2),
@@ -463,8 +429,6 @@ import Testing
             Self.milestone(.execution_outcome_recorded, 11), Self.milestone(.invocation_started, 12, invocation: 3),
         ]
         #expect(RunTimeStrip.invocationDuration("inv-1", milestones: milestones) == TimeInterval(9 * 60))
-        // No ending of its own: the strip runs it to the next start, but
-        // the duration says nothing.
         #expect(RunTimeStrip.invocationDuration("inv-2", milestones: milestones) == nil)
         #expect(RunTimeStrip.invocationDuration("inv-9", milestones: milestones) == nil)
 
@@ -476,7 +440,6 @@ import Testing
             ])
         #expect(
             RunTimeStrip.invocationDuration("inv-1", milestones: milestones, clocks: clocks) == TimeInterval(4 * 60))
-        // Still working, or not served: no time.
         #expect(RunTimeStrip.invocationDuration("inv-3", milestones: milestones, clocks: clocks) == nil)
         #expect(RunTimeStrip.invocationDuration("inv-2", milestones: milestones, clocks: clocks) == nil)
     }

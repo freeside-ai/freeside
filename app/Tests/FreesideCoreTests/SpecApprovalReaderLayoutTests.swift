@@ -123,8 +123,6 @@
             #expect(!mountedText(in: host).contains { $0.string.contains("hidden row") })
         }
 
-        // A wash is its row's background, so a short line's band reaches
-        // the hunk's border only when the rows are as wide as the hunk.
         @Test func shortDiffLinesFillTheHunk() throws {
             let host = mount(
                 SpecApprovalReaderViewport {
@@ -138,8 +136,6 @@
             #expect(abs(lines.frame.width - horizontal.contentSize.width) <= 1)
         }
 
-        // Every window in the process shares the run loop these steps run, so
-        // a size left set there reaches any other test's window.
         @Test func otherWindowsDrawAtTheirOwnSizeWhileAReaderIsLarge() throws {
             let bystander = DrawRecorder()
             let other = NSWindow(
@@ -226,8 +222,6 @@
             window.isReleasedWhenClosed = false
             window.contentView = host
             host.testWindow = window
-            // Callers mount inside their own size, and ordering a window front
-            // and settling both reach other windows.
             FreesideFont.$screenshotDynamicTypeSize.withValue(nil) {
                 window.orderFront(nil)
                 settle(host)
@@ -240,9 +234,6 @@
             var driver: ScrollDriver?
             var testTypeSize: DynamicTypeSize?
 
-            // Set here and not around a settle: every window in the process
-            // shares the run loop, so a size set while it runs reaches theirs.
-            // Lazy rows materialize after mount, so every layout sets it.
             override func layout() {
                 FreesideFont.$screenshotDynamicTypeSize.withValue(testTypeSize) { super.layout() }
             }
@@ -253,8 +244,6 @@
             }
         }
 
-        /// Records the size each draw of its view reads. `fileprivate`, as
-        /// `@Observable`'s generated extension can't see a `private` type.
         @Observable @MainActor fileprivate final class DrawRecorder {
             struct Draw: Equatable {
                 let count: Int
@@ -290,8 +279,6 @@
             var ancestor: NSView? = scroll
             while ancestor != nil && !(ancestor is ReaderHost) { ancestor = ancestor?.superview }
             let host = try #require(ancestor as? ReaderHost)
-            // Let SwiftUI realize the lazy end rows, then include the
-            // viewport's padding after those rows settle at their real height.
             for _ in 0..<5 {
                 host.driver?.toEnd?()
                 settle(host)
@@ -308,9 +295,6 @@
             ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap { scrolls(in: $0) }
         }
 
-        /// A line of mounted text. SwiftUI's selectable text is an
-        /// `NSTextField` on macOS 26. On macOS 27 it's a private view that
-        /// reports its string only through the accessibility API.
         private struct MountedText {
             let view: NSView
             let string: String
@@ -330,8 +314,6 @@
             return own + view.subviews.flatMap { mountedText(in: $0) }
         }
 
-        /// Lays out before each run of the run loop: an update the run loop
-        /// picks up first draws outside `ReaderHost.layout()`, at no size.
         private func settle(_ host: NSView) {
             let deadline = Date().addingTimeInterval(0.3)
             repeat {

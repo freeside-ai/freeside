@@ -1,11 +1,5 @@
 import Foundation
 
-/// Deterministic usage-pool, routing-policy, and agent-catalog fixtures,
-/// mirroring the cases the daemon's bootstrap golden pins (daemon/internal/
-/// signet/golden_internal_test.go): a pool with readings and a window that
-/// holds both an older refusal and a newer exhausted reading resetting first,
-/// a pool whose collector cannot read usage, a pool with no record yet, and a
-/// catalog whose lineup selects those pools' enrollments.
 public enum UsageFixtures {
     public static let readingPoolID = "claude-a"
     public static let unsupportedPoolID = "codex-b"
@@ -68,8 +62,6 @@ public enum UsageFixtures {
                             availability: .init(value1: .init(answer: .unsupported, observed_at: date(1_800))))
                     ],
                     model_windows: [], windows: [], recorded_exhausted_marks: [])),
-            // No record yet: the daemon projects version 0 at the snapshot's
-            // revision, and no collector because nothing is enrolled.
             .init(
                 as_of_revision: 1, entity_version: 0,
                 pool: .init(
@@ -78,22 +70,10 @@ public enum UsageFixtures {
         ]
     }
 
-    /// The pool `-FreesideAlternates` moves `readingSecondEnrollmentID` to,
-    /// whose reading is current.
     public static let currentPoolID = "claude-team"
-    /// The pool of the enrollment `-FreesideAlternates` adds, whose reading
-    /// is stale.
     public static let stalePoolID = "claude-b"
-    /// The undiscovered enrollment `-FreesideAlternates` adds to the
-    /// catalog on `stalePoolID`.
     public static let staleEnrollmentID = "enrollment-claude-b-mac"
 
-    /// The pools for `-FreesideAlternates` (#1722). The lineup implementer,
-    /// `readingCollectorID`, keeps `readingPoolID`, whose weekly window its
-    /// provider refused. Every other enrollment draws on another pool, and
-    /// they read three ways at `now`: `readingSecondEnrollmentID` current
-    /// on `currentPoolID`, `staleEnrollmentID` stale on `stalePoolID`, and
-    /// `unsupportedCollectorID` unsupported.
     public static func alternatesUsagePools(now: Date) -> [Components.Schemas.UsagePoolSnapshot] {
         var pools = defaultUsagePools()
         pools[0].pool.enrollments.removeAll { $0.enrollment_id == readingSecondEnrollmentID }
@@ -108,8 +88,6 @@ public enum UsageFixtures {
         return pools
     }
 
-    /// An anthropic pool whose one enrollment collects one five-hour
-    /// reading observed at `observed`.
     private static func oneEnrollmentPool(
         _ id: String, _ enrollmentID: String, usedPercent: Int, observed: Date, staleAt: Date
     ) -> Components.Schemas.UsagePoolSnapshot {
@@ -133,8 +111,6 @@ public enum UsageFixtures {
                 recorded_exhausted_marks: []))
     }
 
-    /// The default catalog with `staleEnrollmentID` enrolled and not
-    /// discovered yet, for `-FreesideAlternates`.
     public static func alternatesAgentCatalog() -> Components.Schemas.AgentCatalog {
         var catalog = defaultAgentCatalog()
         catalog.enrollments.append(
@@ -143,10 +119,6 @@ public enum UsageFixtures {
         return catalog
     }
 
-    /// The offers `-FreesideAlternates` puts on its quota failure and its
-    /// parked task: every enrollment but the refused implementer's, on the
-    /// pool that lists it in `alternatesUsagePools`, sorted by enrollment as
-    /// the daemon sends them.
     public static func alternateAgentOffers() -> [Components.Schemas.AlternateAgentOffer] {
         [
             .init(
@@ -161,8 +133,6 @@ public enum UsageFixtures {
         ]
     }
 
-    /// Set from the other paired device fixture, so a client names it. It
-    /// orders the enrollments claude-primary and codex-primary run on.
     public static func defaultRoutingPolicy() -> Components.Schemas.RoutingPolicy {
         .init(
             revision: 2,
@@ -171,13 +141,6 @@ public enum UsageFixtures {
             lineup_revision: lineupRevision, drain_first_account: nil)
     }
 
-    /// The mock's agent catalog. Its enrollments are the ones
-    /// set_routing_policy accepts: those pools' enrollments, two with a
-    /// discovery record and one the daemon hasn't discovered yet, so a
-    /// selection on it passes on shape alone. The two discovery records list
-    /// different models, and one model reports no effort levels. Its tree
-    /// half is the lineup, which binds every task-line role to one of the
-    /// named selections.
     public static func defaultAgentCatalog() -> Components.Schemas.AgentCatalog {
         let claudePrimary = agentSelection("claude-primary")
         let claudeSecondary = agentSelection("claude-secondary")
@@ -221,8 +184,6 @@ public enum UsageFixtures {
             ])
     }
 
-    /// The catalog of a daemon that holds no committed tree: the enrollments
-    /// still, and no lineup or revision.
     public static func treelessAgentCatalog() -> Components.Schemas.AgentCatalog {
         .init(lineup_revision: nil, enrollments: defaultAgentCatalog().enrollments, lineup: [])
     }
@@ -233,9 +194,6 @@ public enum UsageFixtures {
         .init(enrollment_id: enrollment, model_id: model, effort: effort)
     }
 
-    /// One of the fixtures' named selections, as a client's choice of it
-    /// sends it. The names are those of the agents the default tree carried
-    /// before it dropped them (#2599), kept so fixtures choose by name.
     public static func agentSelection(_ name: String) -> Components.Schemas.TaskLineSelection {
         switch name {
         case "claude-primary": selection(readingCollectorID, "claude-opus", "high")

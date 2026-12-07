@@ -5,19 +5,12 @@ import Testing
 
 @testable import FreesideModel
 
-/// #869: a task parked on its implementer's exhausted quota window moves to
-/// an agent its hold offers through a saved `move_parked_task` command, which
-/// settles once sync shows the revision the daemon recorded it at.
 @Suite @MainActor struct ParkedTaskMoveModelTests {
-    /// The selection a move to the hold's offered enrollment at effort low
-    /// records: the lineup implementer's model with the chosen effort.
     private static let teamSelection = UsageFixtures.selection(
         UsageFixtures.readingCollectorID, "claude-opus", "low")
     private static let teamChoice = Components.Schemas.AlternateAgentChoice(
         enrollment_id: UsageFixtures.readingCollectorID, model_id: nil, effort: "low")
 
-    /// A mock daemon holding the parked task, its run, and the timeline whose
-    /// hold offers the reading collector's enrollment.
     private func parkedServer() throws -> (server: MockServer, taskID: String) {
         let parked = HoldPresentationFixtures.make("Quota window")
         let history = try #require(parked.history)
@@ -74,9 +67,6 @@ import Testing
         #expect(implementerLine(coordinator, taskID) == before)
     }
 
-    /// The daemon holds a choice to the enrollment's discovered catalog, so
-    /// an effort the offered enrollment's model doesn't list can't move the
-    /// task.
     @Test func anEffortTheEnrollmentCatalogDoesNotListIsRefused() async throws {
         let (server, taskID) = try parkedServer()
         let coordinator = await coordinator(server)
@@ -91,9 +81,6 @@ import Testing
         #expect(implementerLine(coordinator, taskID) == before)
     }
 
-    /// The client trusts a move receipt only when its record holds the
-    /// choice sent, its retry the selection that choice picks, and its
-    /// implementer line that selection.
     @Test func aReceiptThatDoesNotCarryTheChoiceThroughIsRefused() async throws {
         let (server, taskID) = try parkedServer()
         let client = APIClientFactory.mock(server: server)
@@ -113,7 +100,6 @@ import Testing
         otherChoice.choice.effort = "high"
         var lineRunsAnother = record
         lineRunsAnother.lines[index].selection = .init(value1: high)
-        // The retry and its line agree, on an effort the choice didn't pick.
         var retryUnpicked = lineRunsAnother
         retryUnpicked.retry.selection = high
         for forged in [otherChoice, lineRunsAnother, retryUnpicked] {
@@ -143,10 +129,8 @@ import Testing
             submissionDaemonID: "mock")
         #expect(restored.pendingParkedTaskMove == saved)
         await restored.refresh()
-        // A relaunch never resends on its own.
         #expect(restored.pendingParkedTaskMove == saved)
         await ParkedTaskMoveModel(coordinator: restored).retry()
-        // The replay returns the recorded receipt and moves nothing twice.
         #expect(restored.pendingParkedTaskMove == nil)
         #expect(try await restored.store.client.getSyncRevision().ok.body.json.revision == applied)
         #expect(implementerLine(restored, taskID)?.selection?.value1 == Self.teamSelection)

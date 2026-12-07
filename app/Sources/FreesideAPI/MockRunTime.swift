@@ -1,14 +1,6 @@
 import Foundation
 
-/// The run time fields the daemon serves on both timelines (#3236): the hold
-/// history and the clocks. The mock derives them when it serves a timeline,
-/// as the daemon does, so every fixture serves them without hand-computed
-/// totals.
 enum MockRunTime {
-    /// The fixture's cleared spans, then the current hold as the open span,
-    /// as the daemon's store serves them. A fixture stores only cleared
-    /// spans, so a test that changes the current hold keeps a coherent
-    /// history.
     static func holdHistory(_ timeline: Components.Schemas.RunTimeline) -> [Components.Schemas.RunHoldSpan] {
         let cleared = (timeline.hold_history ?? []).filter { $0.cleared_at != nil }
         guard let hold = timeline.hold?.value1 else { return cleared }
@@ -20,9 +12,6 @@ enum MockRunTime {
         ]
     }
 
-    /// The run's clocks from its milestones in record order, as
-    /// `domain.RunClocksOf` in the daemon defines them; nil with no
-    /// milestone.
     static func clocks(
         _ milestones: [Components.Schemas.RunMilestone], finished: Bool, asOf: Date
     ) -> Components.Schemas.RunClocks? {
@@ -34,13 +23,10 @@ enum MockRunTime {
             let started = milestones[index]
             guard RunWorkSpan.startsWork(started.kind), let invocation = started.invocation_id else { return nil }
             let ending = RunWorkSpan.ending(of: index, in: milestones)
-            // An ending recorded at an earlier instant serves a zero-length
-            // interval, as the daemon clamps it.
             return .init(
                 invocation_id: invocation, started_at: started.recorded_at,
                 ended_at: ending.map { max($0.recorded_at, started.recorded_at) } ?? (finished ? end : nil))
         }
-        // The union of the intervals inside the run, so overlap counts once.
         let spans = intervals.compactMap { interval -> (from: Date, to: Date)? in
             let from = max(interval.started_at, start)
             let to = min(interval.ended_at ?? end, end)

@@ -21,9 +21,6 @@ private func scheduleDecisionFeedback(
 package struct DecisionConclusion: Equatable, Sendable {
     package let itemID: String
     package let actionLabel: String
-    /// The canonical lifecycle status when the item remains queryable.
-    /// Snoozing a proposal instead proves queue exit through an authoritative
-    /// 404, so it has no visible lifecycle status until it wakes again.
     let resultingStatus: Components.Schemas.ItemStatus?
     let at: Date
 
@@ -42,8 +39,6 @@ package final class DecisionFeedbackModel {
     private let announce: @MainActor (String) -> Void
     private let schedule: @MainActor (Duration, @escaping @MainActor () -> Void) -> Task<Void, Never>
 
-    /// `init()` supplies the platform's accessibility announcement
-    /// (`PlatformServices.swift`).
     package init(
         announce: @escaping @MainActor (String) -> Void,
         schedule:
@@ -63,13 +58,8 @@ package final class DecisionFeedbackModel {
         dismissalTask?.cancel()
         self.conclusion = conclusion
 
-        // The announcement is synchronous and precedes scheduling the focus
-        // move, so assistive technology hears the result before selection
-        // changes beneath it.
         announce("\(conclusion.actionLabel) applied.")
 
-        // The advance is always scheduled; the closure decides where it goes,
-        // so the destination (next item or the inbox) is the caller's choice.
         advanceTask = schedule(Self.advanceDelay) { [weak self] in
             guard self?.conclusion == conclusion else { return }
             advance()

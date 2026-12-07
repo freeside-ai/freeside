@@ -2,90 +2,44 @@ import FreesideAPI
 import FreesideModel
 import SwiftUI
 
-/// A writer's transcript read as a conversation (#1131's design rules), with
-/// the raw stream one link away. Everything in it is the agent's own
-/// account, so the head says Unverified and the sheet adds no daemon facts.
-/// The only time it shows is the invocation's working time, which the
-/// opener reads from the run's clock so it agrees with the run's strip.
-///
-/// Nothing is cut at the head: both views hold the whole transcript the
-/// loader fetched, and each opens at its end. Both are lazy, because a
-/// failed writer's transcript runs to megabytes.
-///
-/// A running writer's sheet (#1926) shows the records the daemon has served
-/// so far, which `RunningTranscriptSheet` reads and hands in as `running`.
-///
-/// The operator's messages to the writer (#3633) show after the agent's
-/// records, marked as the operator's input, because the stream carries no
-/// times to place them among the records. The view stays inert: the composer
-/// that sends a message is a separate control its owner hands in.
 struct AgentTranscriptSheet: View {
     enum Outcome: Equatable {
-        /// The run's work folds behind `Worked for` above the final message.
         case finished
-        /// Nothing folds, and the sheet closes on `Failed after`.
         case failed
-        /// Nothing folds, the call under way is the last line, and the foot
-        /// says how long the writer has worked.
         case running
     }
 
-    /// What a running writer's sheet shows, read by its owner on each poll.
     struct Running: Equatable {
-        /// Nil until the first live answer is parsed.
         var presentation: AgentTranscriptPresentation?
-        /// When the invocation started, for the `Working for` clock; nil
-        /// drops the time rather than guessing one.
         var startedAt: Date?
         var omittedBefore = false
-        /// Records the daemon withheld whole, which the stream doesn't hold.
         var unreadableRecords = 0
-        /// Said in place of the conversation once an answer isn't live.
         var notice: String?
-        /// Fixes the clock, for screenshots.
         var now: Date?
     }
 
-    /// The transcript's digest: which transcript the remembered folds
-    /// belong to.
     let digest: String
     let bytes: [UInt8]
     let mediaType: String
-    /// The stage and attempt, such as `Implementation · Attempt 1`.
     let title: String
     let outcome: Outcome
-    /// The invocation's working time; nil drops the time from the closing
-    /// line rather than guessing one.
     var workingTime: TimeInterval? = nil
-    /// The prompt the writer received, which the stream doesn't carry; nil
-    /// starts the conversation at the agent's first message.
     var prompt: String? = nil
-    /// Set only with the running outcome.
     var running: Running? = nil
-    /// What operators sent this writer, in ordinal order.
     var operatorMessages: [Components.Schemas.OperatorMessage] = []
-    /// Offered only on a running cordoned writer's sheet.
     var composer: WriterMessageComposer? = nil
     var folds: AgentTranscriptFoldPreferences = .shared
-    /// The screenshot composition lays the content out in place of the
-    /// scroll view, whose height ImageRenderer cannot settle, and clips it
-    /// to this height when one is given: the conversation from its end,
-    /// the raw stream from its head, as each opens.
     var rendersScrollableContent = true
     var screenshotHeight: CGFloat? = nil
 
     @State private var presentation: AgentTranscriptPresentation?
     @State private var showsRaw: Bool
-    /// The running sheet follows new records only while the operator is at
-    /// the end; scrolling up holds the view where they put it.
     @State private var scrollPosition = ScrollPosition(edge: .bottom)
     @State private var isAtEnd = true
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.locale) private var locale
 
-    /// `presentation` given skips the parse, for screenshots; the live
-    /// sheet parses `bytes` off the main actor when it opens.
     init(
         digest: String, bytes: [UInt8], mediaType: String, title: String, outcome: Outcome,
         workingTime: TimeInterval? = nil, prompt: String? = nil, running: Running? = nil,
@@ -111,7 +65,6 @@ struct AgentTranscriptSheet: View {
         _showsRaw = State(initialValue: showsRaw)
     }
 
-    /// The phone's sheet: `Raw` beside the `Done` pill at the top, no foot.
     private var isCompact: Bool { horizontalSizeClass == .compact }
 
     var body: some View {
@@ -141,8 +94,6 @@ struct AgentTranscriptSheet: View {
             }
             .padding(.horizontal, isCompact ? 16 : 20)
             .padding(.top, isCompact ? 14 : 16)
-            // The head keeps 8 of the 20 points above the content, so
-            // a scrolled row never meets the title's descenders.
             .padding(.bottom, 8)
             Group {
                 if let notice = running?.notice {
@@ -150,7 +101,6 @@ struct AgentTranscriptSheet: View {
                 } else if let presentation = running.map(\.presentation) ?? presentation {
                     scrolled(presentation)
                 } else if !operatorMessages.isEmpty {
-                    // A message sent before the first read lands shows at once.
                     noticed("Reading the transcript…")
                 } else {
                     ProgressView("Reading the transcript…")
@@ -184,8 +134,6 @@ struct AgentTranscriptSheet: View {
         }
     }
 
-    /// `Raw` swaps the conversation for the stream; the stream's link
-    /// reads `Conversation`.
     private var viewLink: some View {
         Button(showsRaw ? "Conversation" : "Raw") { showsRaw.toggle() }
             .buttonStyle(.plain)
@@ -193,9 +141,6 @@ struct AgentTranscriptSheet: View {
             .foregroundStyle(Color.accentText)
     }
 
-    /// The notice that stands in for the records, and under it the
-    /// operator's messages, which a cordoned writer's sheet shows while it
-    /// serves no records (#3709). A withheld transcript withholds none.
     @ViewBuilder
     private func noticed(_ notice: String) -> some View {
         let content = VStack(alignment: .leading, spacing: 13) {
@@ -241,12 +186,8 @@ struct AgentTranscriptSheet: View {
         .padding(.top, 12)
         .padding(.bottom, 24)
         .frame(maxWidth: .infinity, alignment: .leading)
-        // A long conversation opens at its end (rule 10); the raw stream
-        // opens at its head, under the line that says what it is.
         let anchor: UnitPoint = showsRaw ? .top : .bottom
         if rendersScrollableContent, outcome == .running, !showsRaw {
-            // New records keep the operator at the end only while they are
-            // there; scrolled up, the view stays put as records arrive.
             ScrollView {
                 content
             }
@@ -263,8 +204,6 @@ struct AgentTranscriptSheet: View {
                 if isAtEnd { scrollPosition.scrollTo(edge: .bottom) }
             }
         } else if rendersScrollableContent {
-            // Only the first offset is anchored, so a fold opened higher up
-            // grows downward, and each view opens at its own anchor.
             ScrollView {
                 content
             }
@@ -284,9 +223,6 @@ struct AgentTranscriptSheet: View {
     }
 }
 
-/// A Mac sheet takes its content's ideal size, and a scroll view has none:
-/// the width and height the card's other long sheets take. The screenshot
-/// composition lays its content out in place, so it takes none.
 private struct MacSheetSize: ViewModifier {
     let applies: Bool
 
@@ -303,10 +239,6 @@ private struct MacSheetSize: ViewModifier {
     }
 }
 
-/// A lazy stack in the live sheet, so a transcript of megabytes lays out
-/// only the rows on screen; a plain one in a screenshot, which takes the
-/// sheet's ideal height, because a lazy stack's ideal height is an
-/// estimate and its overflow draws over the head.
 private struct TranscriptStack<Content: View>: View {
     let lazy: Bool
     let spacing: CGFloat
@@ -321,8 +253,6 @@ private struct TranscriptStack<Content: View>: View {
     }
 }
 
-/// The conversation: the agent's prose, its work collapsed to dim
-/// sentences, and the run's ending.
 private struct ConversationContent: View {
     let presentation: AgentTranscriptPresentation
     let outcome: AgentTranscriptSheet.Outcome
@@ -331,21 +261,16 @@ private struct ConversationContent: View {
     let running: AgentTranscriptSheet.Running?
     let operatorMessages: [Components.Schemas.OperatorMessage]
     let lazy: Bool
-    /// The open state of the fold with this key, remembered per transcript.
     let fold: (String) -> Binding<Bool>
     @Environment(\.locale) private var locale
 
     var body: some View {
         TranscriptStack(lazy: lazy, spacing: 13) {
-            // Rule 2: the conversation starts with the prompt, above the
-            // `Worked for` fold and the failed run's entries alike.
             if let prompt {
                 PromptBubble(text: prompt)
             }
             switch outcome {
             case .finished:
-                // Rule 8: the work folds behind `Worked for`, above a
-                // hairline and the final message.
                 FoldRow(
                     isOpen: fold("worked"), isFoldable: !presentation.entries.isEmpty
                 ) {
@@ -361,7 +286,6 @@ private struct ConversationContent: View {
                 ending
                 messages
             case .failed:
-                // Rule 9: nothing folds, and the run's end is said.
                 entries
                 ending
                 messages
@@ -376,9 +300,6 @@ private struct ConversationContent: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .overlay(alignment: .top) { Hairline() }
             case .running:
-                // Nothing folds; earlier records the daemon no longer holds
-                // are said before the first one, and the call under way is
-                // the last line, with no output to open.
                 if running?.omittedBefore == true {
                     Text("Earlier activity isn't shown")
                         .foregroundStyle(Color.inkDim)
@@ -402,8 +323,6 @@ private struct ConversationContent: View {
         .textSelection(.enabled)
     }
 
-    /// The final message, then a schema-constrained run's answer (#3568),
-    /// whole, as formatted JSON.
     @ViewBuilder
     private var ending: some View {
         if let message = presentation.result?.message {
@@ -414,8 +333,6 @@ private struct ConversationContent: View {
         }
     }
 
-    /// The operator's messages, after the agent's records: the stream
-    /// carries no times to place them among the records.
     private var messages: some View {
         ForEach(operatorMessages, id: \.command_id) { message in
             OperatorMessageBubble(message: message)
@@ -436,15 +353,10 @@ private struct ConversationContent: View {
         }
     }
 
-    /// The lines the parser couldn't read, and on a running sheet the
-    /// records the daemon withheld whole, which only it has seen.
     private var unreadableCount: Int {
         presentation.unreadable.count + (running?.unreadableRecords ?? 0)
     }
 
-    /// Rule 11: one quiet line after the conversation, opening to each
-    /// line with its number. Each line is its own row, so a stream the
-    /// parser can't read at all stays lazy.
     @ViewBuilder
     private var unreadable: some View {
         let count = unreadableCount
@@ -468,7 +380,6 @@ private struct ConversationContent: View {
     }
 }
 
-/// The words the sheet builds from the run's clock and the stream's end.
 @MainActor enum AgentTranscriptSheetText {
     static func worked(_ time: TimeInterval?, locale: Locale) -> String {
         time.map { "Worked for \(RunTimeStripView.duration($0, locale: locale))" } ?? "Worked"
@@ -478,7 +389,6 @@ private struct ConversationContent: View {
         time.map { "Failed after \(RunTimeStripView.duration($0, locale: locale))" } ?? "Failed"
     }
 
-    /// The running sheet's clock, to the second, so it visibly ticks.
     nonisolated static func working(_ time: TimeInterval?, locale: Locale) -> String {
         guard let time else { return "Working" }
         let duration = Duration.seconds(max(0, time).rounded(.down))
@@ -486,27 +396,19 @@ private struct ConversationContent: View {
         return "Working for \(duration)"
     }
 
-    /// An operator's message as typed: no Markdown is read into it, so it
-    /// holds no link, image, or styling, as the prompt holds none.
     nonisolated static func operatorMessage(_ text: String) -> AttributedString {
         AttributedString(text)
     }
 
-    /// Who sent a message and where it stands, under its bubble.
     nonisolated static func operatorMessageCaption(_ message: Components.Schemas.OperatorMessage) -> String {
         "You · \(WriterMessageModel.stateLabel(message))"
     }
 
-    /// The agent's inline Markdown with every link's action removed and
-    /// its destination shown after its label, the policy
-    /// `SpecificationMarkdown` keeps for agent text: a label on an
-    /// unverified transcript must not hide where it points.
     nonisolated static func inertMarkdown(_ text: String) -> AttributedString {
         guard
             var attributed = try? AttributedString(
                 markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
         else { return AttributedString(text) }
-        // Back to front, so an insertion leaves the earlier ranges valid.
         for (link, range) in attributed.runs[\.link].reversed() {
             guard let link else { continue }
             attributed[range].link = nil
@@ -519,8 +421,6 @@ private struct ConversationContent: View {
     }
 }
 
-/// The running sheet's foot: a water dot and how long the writer has
-/// worked, ticking each second from the invocation's start.
 private struct WorkingFoot: View {
     let startedAt: Date?
     let now: Date?
@@ -550,8 +450,6 @@ private struct WorkingFoot: View {
     }
 }
 
-/// The agent's prose on the leading side, with its inline Markdown
-/// (code, emphasis) drawn, its links inert, and its line breaks kept.
 private struct MessageText: View {
     let text: String
 
@@ -564,9 +462,6 @@ private struct MessageText: View {
     }
 }
 
-/// Rule 2: the prompt on the trailing side, the operator's side of the
-/// conversation. It is daemon-rendered text, so it draws verbatim, with no
-/// Markdown read into it.
 private struct PromptBubble: View {
     let text: String
 
@@ -580,17 +475,11 @@ private struct PromptBubble: View {
             .background(Color.ground3, in: RoundedRectangle(cornerRadius: 10))
             .padding(.leading, 48)
             .frame(maxWidth: .infinity, alignment: .trailing)
-            // Its own element before the label, so the label never reaches
-            // the selectable Text through the wrappers (#2993).
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Prompt: \(text)")
     }
 }
 
-/// A message the operator sent the writer, on the operator's trailing side
-/// on its own wash, so it never reads as the agent's output or the prompt,
-/// with who sent it and where it stands under it. Its text is the
-/// operator's own, drawn verbatim and inert as the prompt is.
 private struct OperatorMessageBubble: View {
     let message: Components.Schemas.OperatorMessage
 
@@ -612,13 +501,11 @@ private struct OperatorMessageBubble: View {
         }
         .padding(.leading, 48)
         .frame(maxWidth: .infinity, alignment: .trailing)
-        // Its own element, as the prompt's is (#2993).
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: "Your message, \(state): \(message.text)"))
     }
 }
 
-/// A one-line control that opens a fold: its label, then a chevron.
 private struct FoldRow<Label: View>: View {
     @Binding var isOpen: Bool
     var isFoldable = true
@@ -661,8 +548,6 @@ private struct Hairline: View {
     }
 }
 
-/// Rule 7: `Thought` and the reasoning's first line, cut at the column's
-/// edge, opening to the whole text.
 private struct ReasoningRow: View {
     let reasoning: AgentTranscriptPresentation.Reasoning
     @Binding var isOpen: Bool
@@ -687,8 +572,6 @@ private struct ReasoningRow: View {
     }
 }
 
-/// Rules 4 and 5: a run of calls as one dim sentence, opening to one line
-/// a call. A group of one call is that call's line.
 private struct WorkGroup: View {
     let work: AgentTranscriptPresentation.Work
     let fold: (String) -> Binding<Bool>
@@ -720,14 +603,10 @@ private struct WorkGroup: View {
     }
 }
 
-/// One call: a dim verb and its identifier in mono, a failed command's
-/// exit code in wax, and the call's output a fold away.
 private struct CallRow: View {
     let call: AgentTranscriptPresentation.Call
     let fold: (String) -> Binding<Bool>
 
-    /// A successful edit's result only says the file changed, so it has
-    /// no fold; every other call with output opens to it.
     private var output: AgentTranscriptPresentation.Output? {
         call.kind == .edit && !call.failed ? nil : call.output
     }
@@ -764,7 +643,6 @@ private struct CallRow: View {
     }
 }
 
-/// Rule 6: a call's output on the ground, showing a long one's end.
 private struct OutputBlock: View {
     let output: AgentTranscriptPresentation.Output
     @Binding var showsAll: Bool
@@ -799,8 +677,6 @@ private struct OutputBlock: View {
     }
 }
 
-/// A structured answer, in a call output's style with no tail or fold: the
-/// owner chose to show it whole (#3568).
 private struct AnswerBlock: View {
     let text: String
 
@@ -816,8 +692,6 @@ private struct AnswerBlock: View {
     }
 }
 
-/// Rule 12: the stream as written, every line numbered, under a dim line
-/// with its media type, size, and line count.
 private struct RawView: View {
     let presentation: AgentTranscriptPresentation
     let mediaType: String
@@ -834,8 +708,6 @@ private struct RawView: View {
             ForEach(lines.indices, id: \.self) { index in
                 let number = String(index + 1)
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    // Padded in the mono face, so every line's text starts
-                    // at one column.
                     Text(String(repeating: " ", count: digits - number.count) + number)
                         .foregroundStyle(Color.inkFaint)
                         .accessibilityLabel("Line \(number)")

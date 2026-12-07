@@ -1,24 +1,14 @@
 import FreesideAPI
 import SwiftUI
 
-/// The Devices pane of Settings: every device paired with this daemon as
-/// grouped rows, this device first with a faint chip, revoked ones grouped
-/// apart, each active device's notifications switch, and revocation behind a
-/// confirmation. The window and the iPhone's
-/// pushed page host it (`SettingsPaneView`) and own the model's loading.
 struct DevicesView: View {
     @Environment(\.locale) private var locale
     @Environment(\.timeZone) private var timeZone
     @Environment(\.pinnedNow) private var pinnedNow
     let model: DevicesModel
-    /// The daemon's host, for the pane's line; nil reads "this daemon".
     let host: String?
     @State private var confirming: DevicesModel.Row?
-    /// Actions made under this pairing whose delivery is unresolved; the
-    /// confirmation for revoking this device says they will not be retried.
     let unresolvedActionCount: Int
-    /// Opens the Pair a Device window; only the Mac, which mints codes for
-    /// its own daemon, passes one.
     var onPairDevice: (() -> Void)? = nil
     var client: SettingsClient = .current
     var rendersInteractiveControls = true
@@ -92,10 +82,6 @@ struct DevicesView: View {
         }
     }
 
-    /// An active device: when it paired and was last seen, the chip that
-    /// marks this device, and Revoke… behind the confirmation, with its
-    /// notifications switch on a labelled line below, where a phone-width
-    /// row has room for it.
     private func activeRow(_ row: DevicesModel.Row) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             activeHead(row)
@@ -136,8 +122,6 @@ struct DevicesView: View {
         FreesideFormat.shortTime(date, now: pinnedNow ?? .now, locale: locale, timeZone: timeZone)
     }
 
-    /// "Paired … · last seen …", with "never" for a device that has made no
-    /// authenticated request since the daemon began recording activity.
     private func activeLine(_ row: DevicesModel.Row) -> String {
         "Paired \(short(row.pairedAt)) · last seen \(row.lastSeenAt.map(short) ?? "never")"
     }
@@ -158,9 +142,6 @@ struct DevicesView: View {
         row.isCurrent ? "Revoke this device?" : "Revoke \(row.name)?"
     }
 
-    /// The confirmation copy. Revoking this device also deletes its stored
-    /// credential, so the copy says the app signs out and, as the re-pair
-    /// confirmation does, that unresolved actions will not be retried.
     static func confirmationMessage(for row: DevicesModel.Row, unresolvedActionCount: Int) -> String {
         guard row.isCurrent else {
             return
@@ -175,9 +156,6 @@ struct DevicesView: View {
     }
 }
 
-/// One device's notifications switch, on the Devices and Notifications
-/// panes. While a change is in flight it shows the requested value, the
-/// opposite of the stored one, and takes no other change.
 struct DeviceNotificationsSwitch: View {
     let model: DevicesModel
     let row: DevicesModel.Row

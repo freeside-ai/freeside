@@ -1,16 +1,8 @@
 import FreesideModel
 import SwiftUI
 
-/// Current Run's `Transcript` chip (#3560): the document row's chip, led by
-/// a water dot that says the writer is live, ending the section's heading
-/// line while the run's writer runs. A tap asks the task page to open the
-/// running sheet (#1926). The page holds the sheet, not the chip, because
-/// the chip leaves when the writer ends, and the sheet must stay to become
-/// the finished or failed one. It draws no `unverified`: the sheet's head
-/// says so, and the run page's `Open Transcript` keeps its own label.
 struct CurrentRunTranscriptChip: View {
     let transcript: TaskTimelinePresentation.LiveTranscript
-    /// Nil in screenshots: the chip draws without its action.
     var open: (() -> Void)?
 
     var body: some View {
@@ -29,7 +21,6 @@ struct CurrentRunTranscriptChip: View {
         }
     }
 
-    /// `Transcript, Implementation · Round 1`: what it opens and whose.
     var spokenLabel: String { "Transcript, \(transcript.title)" }
 
     private var label: some View {
@@ -49,11 +40,6 @@ struct CurrentRunTranscriptChip: View {
     }
 }
 
-/// The running sheet Current Run's chip opened, for the writer it named at
-/// the tap. It reads the run as it moves on, as the run page's link does:
-/// once the writer ends it passes the ended outcome and working time, so
-/// the sheet becomes the finished or failed one with what the run page
-/// would show.
 struct CurrentRunTranscriptSheet: View {
     struct Opened: Identifiable {
         let runID: String

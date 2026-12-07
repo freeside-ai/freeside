@@ -1,11 +1,6 @@
 import SwiftUI
 
-/// The project filter's list: a search field over `All Projects`, every known
-/// project, and `No project` when a scoped item names none. Read only: the
-/// daemon owns the projects, so nothing here creates or edits one.
 struct ProjectFilterPopover: View {
-    /// Two letters from the project's last word, so sibling repositories
-    /// tell apart: `freeside-ai/freeside` reads `FR`.
     static func monogram(_ project: String) -> String {
         let word = project.split(whereSeparator: { "/-_ ".contains($0) }).last.map(String.init) ?? project
         return word.prefix(2).uppercased()
@@ -15,8 +10,6 @@ struct ProjectFilterPopover: View {
     let offersNoProject: Bool
     let selection: String?
     let onSelect: (String?) -> Void
-    /// False for the screenshot goldens: `ImageRenderer` cannot draw a
-    /// `TextField`, so the field renders as a static stand-in.
     var rendersInteractiveControls = true
     @State private var query = ""
     @FocusState private var searchFocused: Bool

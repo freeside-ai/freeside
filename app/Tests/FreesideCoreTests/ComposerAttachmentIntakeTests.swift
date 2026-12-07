@@ -19,8 +19,6 @@ import UniformTypeIdentifiers
         return url
     }
 
-    /// A 4×4 opaque image encoded as `type`, with `properties` as its
-    /// metadata.
     private func image(_ type: UTType, properties: [CFString: Any] = [:]) throws -> Data {
         let context = try #require(
             CGContext(
@@ -50,8 +48,6 @@ import UniformTypeIdentifiers
                 == .refused("Tool.app is a package, such as an app or a document bundle, and can't be attached."))
     }
 
-    /// A spec approval's Discuss takes no folders (#2995), on either
-    /// platform.
     @Test func aComposerThatTakesNoFoldersRefusesOne() throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -88,7 +84,6 @@ import UniformTypeIdentifiers
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let url = root.appendingPathComponent("dump.bin")
-        // A sparse file: its size is past the limit without writing 32 MiB.
         #expect(FileManager.default.createFile(atPath: url.path, contents: nil))
         let handle = try FileHandle(forWritingTo: url)
         try handle.truncate(atOffset: UInt64(TaskAttachmentLimits.maxFileBytes + 1))
@@ -167,15 +162,11 @@ import UniformTypeIdentifiers
     }
 
     #if os(macOS)
-        /// A pasteboard in memory, so the paste policy is checked without a
-        /// window-server session (the real-pasteboard tests below need one).
         private struct MemoryPasteboard: PasteboardContents {
             var urls: [URL] = []
             var text: String?
             var data: [NSPasteboard.PasteboardType: Data] = [:]
 
-            /// Honors `.urlReadingFileURLsOnly` as `NSPasteboard` does, so a
-            /// caller that drops it reads a web address as a file.
             func readObjects(forClasses: [AnyClass], options: [NSPasteboard.ReadingOptionKey: Any]?) -> [Any]? {
                 options?[.urlReadingFileURLsOnly] as? Bool == true ? urls.filter(\.isFileURL) : urls
             }
@@ -187,7 +178,6 @@ import UniformTypeIdentifiers
             let png = try image(.png)
             #expect(PromptTextView.attachment(from: MemoryPasteboard(text: "plain words")) == nil)
 
-            // Text beside an image is text on a paste and the image on a drag.
             let textAndImage = MemoryPasteboard(text: "plain words", data: [.png: png])
             #expect(PromptTextView.attachment(from: textAndImage) == nil)
             #expect(PromptTextView.attachment(from: textAndImage, textWins: false) == .image(png))
@@ -197,7 +187,6 @@ import UniformTypeIdentifiers
             let file = URL(fileURLWithPath: "/tmp/crash.log")
             #expect(PromptTextView.attachment(from: MemoryPasteboard(urls: [file])) == .files([file]))
 
-            // A web address is no file to attach.
             let page = try #require(URL(string: "https://example.com/crash.log"))
             #expect(PromptTextView.attachment(from: MemoryPasteboard(urls: [page])) == nil)
         }
@@ -209,13 +198,10 @@ import UniformTypeIdentifiers
             pasteboard.setString("plain words", forType: .string)
             #expect(PromptTextView.attachment(from: pasteboard) == nil)
 
-            // Text beside an image, as a rich-text copy carries, is text.
             let png = try image(.png)
             pasteboard.setData(png, forType: .png)
             #expect(PromptTextView.attachment(from: pasteboard) == nil)
 
-            // A drag of the same is the image: a browser's image drag
-            // carries its address as text.
             #expect(PromptTextView.attachment(from: pasteboard, textWins: false) == .image(png))
         }
 

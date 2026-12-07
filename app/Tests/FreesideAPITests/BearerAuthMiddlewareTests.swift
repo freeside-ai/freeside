@@ -3,7 +3,6 @@ import FreesideAPI
 import OpenAPIRuntime
 import Testing
 
-/// A token the tests can mint mid-session, as pairing does.
 private actor TokenBox {
     private var token: String?
 
@@ -18,9 +17,6 @@ private actor TokenBox {
 
 @Suite struct BearerAuthMiddlewareTests {
     @Test func oneClientSpansPairingByConsultingTheProviderPerRequest() async throws {
-        // Against an enforcing server: no header while the provider is
-        // empty (401), the pairing exchange itself needs none (201), and
-        // the minted credential then authenticates the same client.
         let server = MockServer(authMode: .enforcing)
         await server.seedPairingCode("483911")
         let box = TokenBox()
@@ -42,9 +38,6 @@ private actor TokenBox {
     }
 
     @Test func aWrongTokenIsSentAndRejectedNotSilentlyDropped() async throws {
-        // The middleware injects whatever the provider holds; a stale or
-        // corrupt credential must surface as the server's 401, never as
-        // an anonymous retry.
         let server = MockServer(authMode: .enforcing)
         let client = APIClientFactory.mock(server: server) { "fsd1.bogus.token" }
         let output = try await client.getSyncRevision()

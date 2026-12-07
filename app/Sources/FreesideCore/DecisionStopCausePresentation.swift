@@ -1,12 +1,6 @@
 import FreesideAPI
 import SwiftUI
 
-/// Why the review loop stopped, for a `review_diminishing_returns` card (plan
-/// §7 "Routing"). Every sentence is chosen from the item's typed
-/// `review_diminishing` facts and its action list, never parsed from `reason`.
-/// The audit's own words (its explanation and each reversal's text) are kept
-/// apart in `Audit`, so the view can label them as the audit model's judgment
-/// rather than as facts the daemon computed.
 struct DecisionStopCausePresentation: Equatable {
     struct Reversal: Equatable, Identifiable {
         let findingID: String
@@ -22,8 +16,6 @@ struct DecisionStopCausePresentation: Equatable {
         let explanation: String
         let reversals: [Reversal]
 
-        /// A list longer than `collapsedReversalCount` leads with that many
-        /// entries and opens the rest on request.
         var collapses: Bool {
             reversals.count > DecisionStopCausePresentation.collapsedReversalCount
         }
@@ -32,12 +24,8 @@ struct DecisionStopCausePresentation: Equatable {
             reversals.count == 1 ? "1 fix to undo" : "\(reversals.count) fixes to undo"
         }
 
-        /// The keyword over the audit's own words. With no fix to undo the
-        /// section holds only its explanation.
         var keyword: String { reversals.isEmpty ? "Audit Explanation" : "Fixes to Undo" }
 
-        /// The entries past the first `collapsedReversalCount`, which open
-        /// on request under `moreFixesLabel`.
         var foldedReversals: [Reversal] {
             collapses
                 ? Array(reversals.dropFirst(DecisionStopCausePresentation.collapsedReversalCount))
@@ -57,14 +45,10 @@ struct DecisionStopCausePresentation: Equatable {
         }
     }
 
-    /// How many reversals the card shows before the rest collapse, so a long
-    /// list cannot push the actions out of reach on a phone.
     static let collapsedReversalCount = 3
 
     let cause: String
     let audit: Audit?
-    /// What `continue_under_policy` will do, or that no offered action undoes
-    /// the listed fixes. Nil where the typed facts say nothing about it.
     let continuation: String?
 
     init?(_ item: Components.Schemas.AttentionItem) {
@@ -107,8 +91,6 @@ struct DecisionStopCausePresentation: Equatable {
         case .growth_without_blockers:
             return "Review stopped because the change kept growing while no round raised a blocker."
         case .drift_audit:
-            // The contract pairs this cause with drift facts; a payload that
-            // breaks the pairing still gets a true sentence, without a verdict.
             guard let verdict else { return "Review stopped on a drift audit." }
             switch verdict {
             case .converged:
@@ -125,9 +107,6 @@ struct DecisionStopCausePresentation: Equatable {
         }
     }
 
-    /// The daemon narrows the card to `finish_now` at the round limit, so a
-    /// promise to simplify counts only while the action that keeps it is
-    /// offered; otherwise the card would offer work the daemon refuses to run.
     private static func continuationSentence(
         _ drift: Components.Schemas.DriftAuditFacts,
         offered: Bool
@@ -148,7 +127,6 @@ struct DecisionStopCausePresentation: Equatable {
 struct DecisionStopCauseModuleView: View {
     @State private var showsEveryReversal = false
     let presentation: DecisionStopCausePresentation
-    /// Whether the audit's keyword draws the card's one explanation control.
     var carriesInfo = false
     var rendersInteractiveControls = true
 
@@ -167,9 +145,6 @@ struct DecisionStopCauseModuleView: View {
                         FactRow(label: "Confidence", value: audit.confidence)
                     }
                 }
-                // Quoted, like every model-written section on the card: the
-                // explanation and the reversal text are the audit model's
-                // words, not values the daemon computed.
                 VStack(alignment: .leading, spacing: DecisionCardComposition.Scale.moduleGap) {
                     UnverifiedLabel(
                         text: audit.keyword, carriesInfo: carriesInfo,
@@ -208,8 +183,6 @@ struct DecisionStopCauseModuleView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// One fix to undo: what to undo in the serif, then why and which
-    /// finding it answers in dim beneath (frame 5.2).
     private func fix(_ reversal: DecisionStopCausePresentation.Reversal) -> some View {
         QuoteBlock {
             Text(reversal.undo)

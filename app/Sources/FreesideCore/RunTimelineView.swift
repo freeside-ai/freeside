@@ -2,16 +2,6 @@ import FreesideAPI
 import SwiftUI
 
 struct RunTimelineView: View {
-    /// Keys the timeline refetch task. It changes on the run's own revision
-    /// and, through `lastFullSnapshotRevision`, on every same-epoch bootstrap:
-    /// a live run bootstraps each round without its own row changing, and the
-    /// detail must refetch then to keep the observations current. The epoch
-    /// participates because restored revisions are incomparable and may equal
-    /// an old value. The cache generation changes on every canonical
-    /// replacement, including a bootstrap that leaves every revision
-    /// unchanged; the coordinator drops a read in flight across one, and only
-    /// this field makes the view reissue it. Internal, not private, so a test
-    /// can build it without a view.
     struct TimelineRequestKey: Hashable {
         let runID: String
         let syncEpoch: String?
@@ -30,23 +20,10 @@ struct RunTimelineView: View {
 
     let coordinator: SyncCoordinator
     let snapshot: Components.Schemas.RunSnapshot
-    /// Screenshot-only: start the header's technical-details disclosure
-    /// expanded so a baseline can capture its rows and copy controls. Live use
-    /// leaves it false.
     var expandsTechnicalDetails = false
-    /// Screenshot-only: select the time strip's segment starting here, so a
-    /// baseline can capture its caption. Live use leaves it nil.
     var selectsStripSegmentAt: Date?
-    /// Screenshot-only: start every invocation's `Admission Details` fold
-    /// open, so a baseline can capture its rows. Live use leaves it false.
     var expandsAdmissionDetails = false
-    /// Supplies the screenshot composition without the scroll viewport or
-    /// the loading tasks. It renders through `body`, as the task timeline's
-    /// does, because the helpers below read locale, time zone, and the
-    /// pinned clock from the environment, which only a mounted view has.
     var screenshotTimeline: Components.Schemas.RunTimeline?
-    /// The gap above the card where a row of the column's own sits over it:
-    /// the Mac's Back to Task row. Nil keeps the detail column's top margin.
     var topMargin: CGFloat?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -54,8 +31,6 @@ struct RunTimelineView: View {
     @Environment(\.locale) private var locale
     @Environment(\.pinnedNow) private var pinnedNow
     @Environment(\.executionHostNames) private var hosts
-    /// The invocations whose `Admission Details` fold is open, by invocation
-    /// id. Page-local by contract: a fold starts closed on every visit.
     @State private var openAdmissions: Set<String> = []
 
     private func shortTime(_ date: Date) -> String {
@@ -87,11 +62,6 @@ struct RunTimelineView: View {
             }
         }
         .navigationTitle(snapshot.run.project_id)
-        // A bootstrap now keeps the cached timeline (SyncCoordinator.adopt);
-        // this key still changes on every canonical replacement, so the view
-        // refetches to replace the retained projection while cached content
-        // stays on screen. The three body branches keep their order, so
-        // cached content wins over a `.loading` spinner between rounds.
         .task(id: requestKey) {
             await coordinator.refreshTimeline(for: snapshot.run.id)
         }
@@ -132,8 +102,6 @@ struct RunTimelineView: View {
         )
     }
 
-    /// The project-owned timeline composition with fixture data supplied
-    /// directly because ImageRenderer never executes the loading task.
     func screenshotContent(_ timeline: Components.Schemas.RunTimeline) -> some View {
         RunTimelineView(
             coordinator: coordinator, snapshot: snapshot, expandsTechnicalDetails: expandsTechnicalDetails,
@@ -149,10 +117,6 @@ struct RunTimelineView: View {
         }
     }
 
-    /// What the daemon recorded for the run, each under its own keyword:
-    /// where the run's time went, the hold, the review rounds, the
-    /// milestones, and the invocations. A scroll proxy (the live page)
-    /// lets a strip segment bring its milestone into view.
     @ViewBuilder
     private func sections(
         _ timeline: Components.Schemas.RunTimeline, persistsFolds: Bool = true,
@@ -167,8 +131,6 @@ struct RunTimelineView: View {
         invocationSection(timeline)
     }
 
-    /// The time strip. A live, unfinished run grows it each minute; a
-    /// finished run, or a screenshot on its pinned clock, draws it once.
     @ViewBuilder
     private func timeStrip(_ timeline: Components.Schemas.RunTimeline, scrollProxy: ScrollViewProxy?) -> some View {
         if scrollProxy == nil || snapshot.run.lifecycle == .finished {
@@ -207,8 +169,6 @@ struct RunTimelineView: View {
         }
     }
 
-    /// The page's one hairline, then its fold (R26): the exact identifiers
-    /// sit under everything the page says in words.
     private func folds(hold: Components.Schemas.RunHold?) -> some View {
         TechnicalDetailsSection(
             rows: RunTimelineView.technicalRows(
@@ -222,14 +182,9 @@ struct RunTimelineView: View {
         }
     }
 
-    /// The run's name and where it stands (6.2): the screen and its task
-    /// with the outcome beside them, the attempt, and one identity line.
     var header: some View {
         VStack(alignment: .leading, spacing: 12) {
             eyebrow
-            // One line cut in the middle at the standard sizes; an
-            // accessibility size wraps it, so larger text hides no part of
-            // the run's name (R22).
             Text(RunDisplay.timelineTitle(snapshot.run))
                 .font(FreesideFont.ask)
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
@@ -251,7 +206,6 @@ struct RunTimelineView: View {
                 if let qualification = specificationApproval.qualification {
                     Text(qualification)
                 }
-                // A run with no billable observation yet shows no spend.
                 if let spend = RunDisplay.spendLine(snapshot.run) {
                     Text("Spend: \(spend)")
                 }
@@ -261,19 +215,12 @@ struct RunTimelineView: View {
         }
     }
 
-    /// The review round in progress the run page names, from the loaded
-    /// timeline (`RunDisplay.openReviewRound`); nil before it loads. The
-    /// header and the hold callout both read it so their rounds agree.
     static func openReviewRound(_ timeline: Components.Schemas.RunTimeline?) -> Int? {
         timeline.flatMap {
             RunDisplay.openReviewRound($0.review?.value1.rounds ?? [], milestones: $0.milestones)
         }
     }
 
-    /// The header's identity line: the phase, its round, and the newest
-    /// milestone, the three facts the header used to print as icon labels.
-    /// Nil when the run has recorded none of them. The `timeline`, once
-    /// loaded, names a review round in progress (`RunDisplay.openReviewRound`).
     static func identityLine(
         _ run: Components.Schemas.Run, task: Components.Schemas.Task? = nil,
         attentionItems: [Components.Schemas.AttentionItemSnapshot] = [],
@@ -292,9 +239,6 @@ struct RunTimelineView: View {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    /// The review folds persist with the task's other folds, so a round
-    /// opened here is open on the task timeline too. A screenshot leaves
-    /// them view-local.
     private func reviewSection(
         _ timeline: Components.Schemas.RunTimeline, persistsFolds: Bool = true
     ) -> some View {
@@ -310,11 +254,6 @@ struct RunTimelineView: View {
                     priorRounds: folds.binding(.priorRounds(snapshot.run.id), taskID: taskID)))
     }
 
-    /// The page's technical details: the exact run, task, campaign, and
-    /// parent ids, the specification digest under its own label, and the
-    /// recorded hold's code. The primary text names the specification and
-    /// the hold; the exact values stay here to compare or paste. Pure, so
-    /// a test can check each value against its source field.
     static func technicalRows(
         run: Components.Schemas.Run, specificationLabel: String, hold: Components.Schemas.RunHold? = nil
     ) -> [AttentionDisplay.BindingRow] {
@@ -335,8 +274,6 @@ struct RunTimelineView: View {
         return rows
     }
 
-    /// What the closed Identifiers section says it holds: one word per row
-    /// of `technicalRows`.
     static func technicalSummary(run: Components.Schemas.Run, hold: Components.Schemas.RunHold? = nil) -> String {
         var parts = ["run", "task"]
         if run.campaign_id != nil { parts.append("campaign") }
@@ -359,19 +296,10 @@ struct RunTimelineView: View {
         RunDisplay.specificationRowLabel(snapshot.run, approval: specificationApproval)
     }
 
-    /// The eyebrow names the screen and the task the run belongs to, in the
-    /// task's own label style (mono for an identifier fallback, the Agent
-    /// keyword after an agent-proposed name), with the run's outcome
-    /// trailing as a card's state does (R27). The chip drops under the
-    /// keyword at an accessibility size. The run id stays in the copy
-    /// context menu and, for a run outside a campaign, in the title.
     private var eyebrow: some View {
         let keyword = KeywordLabel(text: "Run timeline")
             .accessibilityAddTraits(.isHeader)
         let chip = RunOutcomeBadge(outcome: snapshot.run.outcome)
-        // One line where the keyword, the whole name, and the chip fit; a
-        // phone's width or an accessibility size gives the name its own line
-        // instead of truncating it beside a wrapped keyword.
         return ViewThatFits(in: .horizontal) {
             HStack(alignment: .center, spacing: 12) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -400,8 +328,6 @@ struct RunTimelineView: View {
                 eyebrowName(lineLimit: 2)
             }
         }
-        // The menu keeps the run ID one gesture away; the task name it
-        // covers stays selectable on the task's own timeline.
         .copyMenu {
             Button("Copy run ID") {
                 Clipboard.copy(snapshot.run.id)
@@ -418,10 +344,6 @@ struct RunTimelineView: View {
             lineLimit: lineLimit)
     }
 
-    /// The recorded hold in the one system callout, the shape the task
-    /// page gives its hold: the round, the hold in words, and when the
-    /// daemon observed it. A finished run's hold is a past fact and says
-    /// so. The exact code sits in Identifiers.
     private func holdCallout(_ hold: Components.Schemas.RunHold) -> some View {
         SystemCallout {
             if let round = RunDisplay.stageHeading(
@@ -489,8 +411,6 @@ struct RunTimelineView: View {
         return VStack(alignment: .leading, spacing: 11) {
             KeywordLabel(text: "Invocations")
             ForEach(groups) { group in
-                // Spacing alone sets the groups and their rows apart: the
-                // page's one hairline belongs to its folds (R26).
                 Text(group.label)
                     .font(FreesideFont.cardBody)
                     .foregroundStyle(Color.inkDim)
@@ -517,14 +437,11 @@ struct RunTimelineView: View {
                     .foregroundStyle(Color.inkDim)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            // The observed time is freshness (the daemon's last look), not
-            // the attempt's place in history; the "Observed" prefix says so.
             Text("Observed \(shortTime(invocation.observed_at))")
                 .font(FreesideFont.trailingSummary)
                 .foregroundStyle(Color.inkDim)
                 .exactInstant(invocation.observed_at)
         }
-        // Beside its chip an accessibility-size title breaks mid-word.
         return VStack(alignment: .leading, spacing: 8) {
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 6) {
@@ -555,13 +472,9 @@ struct RunTimelineView: View {
                 )
                 .padding(.leading, 19)
             }
-            // What ran the attempt, as its admission recorded it (#979),
-            // less what the summary line already states.
             if let admission {
                 let rows = RunDisplay.admissionDetailRows(admission, hosts: hosts)
                 let summary = RunDisplay.admissionDetailsSummary(rows)
-                // Every row's fold shares the title, so its spoken label
-                // names the row it belongs to.
                 SentenceDisclosure(
                     label: "Admission Details", summary: summary,
                     spokenLabel: "Admission Details, \(title), \(summary)",
@@ -590,8 +503,6 @@ struct RunTimelineView: View {
             })
     }
 
-    /// Labels from the timeline being rendered, not the coordinator's copy,
-    /// so a screenshot's supplied timeline labels its own milestones.
     private func attemptContext(
         invocationID: String?, in timeline: Components.Schemas.RunTimeline
     ) -> String? {
@@ -602,27 +513,7 @@ struct RunTimelineView: View {
     }
 }
 
-/// Orders the run detail's history surfaces newest first without sorting by
-/// timestamp. The daemon records milestones oldest first (`ORDER BY id`) and
-/// review rounds in ascending round order, so reversing that record order
-/// puts the latest entry on top while keeping equal-timestamp entries in a
-/// deterministic, tie-stable order and keeping `.current` on the daemon's
-/// last-recorded milestone.
 enum RunHistoryPresentation {
-    /// The run's milestones as rail rows, newest first: each milestone in
-    /// the words `RunDisplay.label` gives its kind, joined by its detail,
-    /// with `context` naming its attempt on the sub line. The milestones
-    /// come in daemon record order (oldest first) and are reversed, never
-    /// sorted by time.
-    ///
-    /// The markers follow the task's event rail. A stage start is the run's
-    /// submission and the start of a remediator a review round's findings
-    /// named, the instants that rail marks; a failure is a failed work
-    /// result or a blocked publication. One `Findings Adjudicated` row joins
-    /// for each round whose findings started a remediation, just before the
-    /// remediator's first milestone in record order, or at the newest end
-    /// while the remediator has none. It is an ordinary entry, the newest
-    /// when it leads.
     static func rows(
         milestones: [Components.Schemas.RunMilestone],
         context: (String?) -> String?,
@@ -660,13 +551,6 @@ enum RunHistoryPresentation {
         return rows
     }
 
-    /// The rail row a time-strip segment scrolls to: the newest row
-    /// recorded inside the segment, else the newest recorded before it, so
-    /// a wait with no milestone of its own lands on what started it. A row
-    /// at a segment's start is inside it; one at its end belongs to the
-    /// segment after, except at the bar's end, which closes the last
-    /// segment. Rows come newest first, so the first match is the newest.
-    /// Nil when no row is recorded inside or before the segment.
     static func scrollTarget(
         rows: [TimelineRail.Row], segment: RunTimeStrip.Segment, barEnd: Date
     ) -> Int? {
@@ -688,7 +572,6 @@ enum RunHistoryPresentation {
         case .run_submitted:
             return .stageStart(nil)
         case .invocation_started:
-            // The daemon runs a remediation in an `implement` stage.
             guard let invocation = milestone.invocation_id, remediators.contains(invocation) else { return .event }
             return .stageStart(.implementation)
         case .terminal_recorded:
@@ -705,9 +588,6 @@ enum RunHistoryPresentation {
         }
     }
 
-    /// `Remediation for Review <n>` for the remediator a review round's
-    /// findings started. The daemon runs it in a stage named like the
-    /// implementer's, so only the review facts tell the two apart.
     static func remediationContext(
         invocationID: String?, reviewRounds: [Components.Schemas.RunReviewRound]
     ) -> String? {
@@ -717,10 +597,6 @@ enum RunHistoryPresentation {
         return "Remediation for Review \(round.round)"
     }
 
-    /// The label for the attempt a review subject names, as the run rail
-    /// labels that attempt's milestones (`Implementation · Pass 1 · Round 2`,
-    /// `Remediation for Review 1`), else by its kind when the run's stages
-    /// don't hold it.
     static func attemptLabel(
         for subject: Components.Schemas.ReviewRoundSubject, reviewRounds: [Components.Schemas.RunReviewRound],
         stages: [Components.Schemas.Stage]
@@ -739,9 +615,6 @@ enum RunHistoryPresentation {
         }
     }
 
-    /// A milestone's detail: the terminal state, else the outcome, else
-    /// the hold reason it recorded. Shared with the task timeline's run
-    /// sections so both read a milestone the same way.
     static func detail(_ milestone: Components.Schemas.RunMilestone) -> String? {
         if let terminal = milestone.terminal?.value1 {
             return terminal.rawValue.capitalized
@@ -755,9 +628,6 @@ enum RunHistoryPresentation {
         return nil
     }
 
-    /// Review rounds newest round first. The daemon supplies them ascending,
-    /// so reversing keeps ties in reverse record order without a timestamp
-    /// sort. Missing facts yield no rounds.
     static func rounds(
         _ facts: Components.Schemas.RunReviewFacts?
     ) -> [Components.Schemas.RunReviewRound] {
@@ -765,23 +635,6 @@ enum RunHistoryPresentation {
         return Array(facts.rounds.reversed())
     }
 
-    /// Rule 13: a writer's transcript opens once the writer has ended. A
-    /// writer is a stage attempt or a round's remediation, never the
-    /// reviewer, whose output the round's own evidence read serves. Ended
-    /// is a status this client knows to be final; a status from a newer
-    /// daemon decodes as `unknown` and shows no link rather than a guess.
-    ///
-    /// A running writer's transcript also opens (#1926), while the daemon
-    /// observes it live, when it is an attempt of an implementation stage:
-    /// the only invocations the daemon reads live. A remediation is one,
-    /// since the daemon runs it as an attempt of an `implement` stage. No
-    /// link shows before the first observation: the engine records one
-    /// within a reconcile pass of the writer starting, and the daemon has
-    /// nothing to serve live before then.
-    ///
-    /// The one rule for both the run page's `Open Transcript` and Current
-    /// Run's `Transcript` chip (#3560), which `liveWriter` narrows to the
-    /// live branch.
     static func transcriptOpens(
         _ invocation: Components.Schemas.InvocationObservation,
         stages: [Components.Schemas.Stage],
@@ -803,11 +656,6 @@ enum RunHistoryPresentation {
             || reviewRounds.contains { $0.remediation?.value1.invocation_id == id }
     }
 
-    /// The run's running writer whose transcript opens live under
-    /// `transcriptOpens`, or nil: an ended writer, a reviewer, and a writer
-    /// not yet observed never qualify. The daemon runs one writer at a time
-    /// per run; should two qualify, the newer by attempt position wins, the
-    /// order `RunTimelineGrouping` sorts by.
     static func liveWriter(
         in timeline: Components.Schemas.RunTimeline, stages: [Components.Schemas.Stage]
     ) -> Components.Schemas.InvocationObservation? {
@@ -825,8 +673,6 @@ enum RunHistoryPresentation {
             .max { position($0.invocation_id) < position($1.invocation_id) }
     }
 
-    /// The sheet an opened transcript shows for its invocation: running
-    /// while the daemon observes it live, then finished or failed.
     static func transcriptOutcome(
         _ invocation: Components.Schemas.InvocationObservation
     ) -> AgentTranscriptSheet.Outcome {
@@ -834,11 +680,6 @@ enum RunHistoryPresentation {
         return invocation.status == .completed ? .finished : .failed
     }
 
-    /// The ended outcome a running sheet opened on `invocationID` reads as
-    /// the run moves on, as the run page's link passes it: nil while the
-    /// writer runs, and nil while `transcriptOpens` shows no link for it
-    /// (a running writer the daemon no longer observes live), so the sheet
-    /// keeps waiting instead of giving up on a writer that hasn't ended.
     static func endedTranscriptOutcome(
         of invocationID: String, in timeline: Components.Schemas.RunTimeline,
         stages: [Components.Schemas.Stage]
@@ -850,33 +691,6 @@ enum RunHistoryPresentation {
         return outcome == .running ? nil : outcome
     }
 
-    /// The row label for an attempt or review round, shared by the decision
-    /// history rail and the invocation observations.
-    ///
-    /// A review round reads `Review · Round <n>` and takes precedence, then
-    /// a remediator reads `Remediation for Review <n>`. A specification
-    /// invocation names the purpose the daemon recorded when it started it
-    /// (#3044), such as `Specification · Research Continuation`; when the
-    /// stage holds more than one attempt with that purpose, each adds its
-    /// position among them in attempt order (`Research Continuation 2`). An
-    /// attempt recorded before the purpose existed keeps
-    /// `Specification · Invocation <n>`, since nothing says which it was, and
-    /// it is never called a round (#1462). Every other invocation reads
-    /// `<Stage> · Round <n>` with the daemon's per-stage `Attempt.number`.
-    /// That number restarts at 1
-    /// for each stage, and the daemon appends a fresh `implement` stage for
-    /// each remediation and operator-feedback pass, so a run that recorded
-    /// the same stage more than once would show several rows all labelled
-    /// "Round 1". When the
-    /// owning stage's canonical name (folding `implement` into
-    /// `implementation`) repeats across `run.stages`, the label also names the
-    /// pass in stage creation order: `Implementation · Pass 2 · Round 1`. The
-    /// label says "Pass" rather than "remediation" or "operator feedback"
-    /// because the API `Stage` carries no field recording why a stage was
-    /// added, so the reason can't be named without guessing.
-    ///
-    /// Returns nil when the invocation matches no attempt or review round, so
-    /// the caller falls back to the invocation id.
     static func attemptContext(
         invocationID: String?,
         stages: [Components.Schemas.Stage],
@@ -910,9 +724,6 @@ enum RunHistoryPresentation {
         return nil
     }
 
-    /// The specification attempt's purpose label, numbered among the stage's
-    /// attempts with the same purpose when there is more than one, or
-    /// `Invocation <n>` when the attempt records no purpose.
     private static func specificationAttemptLabel(
         _ attempt: Components.Schemas.Attempt, in stage: Components.Schemas.Stage
     ) -> String {
@@ -938,42 +749,23 @@ enum RunHistoryPresentation {
     }
 }
 
-/// Invocation observations grouped under the stage or review round that
-/// produced them, ordered by attempt with the newest attempt first, using
-/// facts the daemon never rewrites. A stage attempt's position is its stage's
-/// index in `run.stages` paired with the attempt number (both daemon creation
-/// order, `daemon/internal/engine/invocation.go`), and its start instant is
-/// its `invocation_started` milestone, falling back to `invocation_admitted`;
-/// a review round's are its `round` and its `requested_at`. Observation time
-/// is deliberately kept out of the ordering: a late re-observation of an old
-/// failed or gone attempt updates only that row's freshness, never its place.
 enum RunTimelineGrouping {
     static let unattributedLabel = "Unattributed"
 
     struct Group: Equatable, Identifiable {
         let id: String
         let label: String
-        /// Newest attempt first.
         let invocations: [Components.Schemas.InvocationObservation]
     }
 
     private enum Kind { case stage, review, unattributed }
 
-    /// Groups key on the canonical stage name, not the stage record: the
-    /// daemon appends a further `implement` stage for each remediation
-    /// round and operator-feedback pass, and those belong under one
-    /// Implementation heading. An observation whose invocation matches no
-    /// recorded attempt or review round lands under `Unattributed`, which
-    /// always sorts last.
     static func groups(
         invocations: [Components.Schemas.InvocationObservation],
         stages: [Components.Schemas.Stage],
         reviewRounds: [Components.Schemas.RunReviewRound] = [],
         milestones: [Components.Schemas.RunMilestone] = []
     ) -> [Group] {
-        // The durable attempt position: the daemon appends stages in creation
-        // order and numbers attempts contiguously, so a re-observation cannot
-        // move a row.
         func stagePosition(_ invocationID: String) -> (Int, Int)? {
             for (index, stage) in stages.enumerated()
             where stage.attempts.contains(where: { $0.invocation_id == invocationID }) {
@@ -985,8 +777,6 @@ enum RunTimelineGrouping {
         func reviewNumber(_ invocationID: String) -> Int? {
             reviewRounds.first { $0.invocation_id == invocationID }?.round
         }
-        // The append-only start fact that places a group relative to the
-        // others, never an observation time.
         func startInstant(_ invocationID: String) -> Date? {
             if let round = reviewRounds.first(where: { $0.invocation_id == invocationID }) {
                 return round.requested_at
@@ -1048,7 +838,6 @@ enum RunTimelineGrouping {
             return (entry, Group(id: entry.id, label: entry.label, invocations: sorted))
         }
         .sorted { lhs, rhs in
-            // Unattributed always sorts last, whatever its rows' start facts.
             if (lhs.entry.kind == .unattributed) != (rhs.entry.kind == .unattributed) {
                 return rhs.entry.kind == .unattributed
             }
@@ -1058,7 +847,7 @@ enum RunTimelineGrouping {
             case (let left?, let right?):
                 if left != right { return left > right }
             case (.some, .none):
-                return true  // A known start leads a group with none.
+                return true
             case (.none, .some):
                 return false
             case (.none, .none):
@@ -1073,12 +862,7 @@ enum RunTimelineGrouping {
 struct InvocationPresentation {
     let label: String
     let symbol: String
-    /// Running is water, completed is a quiet tick, an observation gap is
-    /// the accent, failed and canceled are wax.
     let color: Color
-    /// The chip's leading glyph: a tick when completed, and for a
-    /// nonterminal status the live bit the symbol also carries (a filled
-    /// dot when live, an open one when not).
     let glyph: String?
 
     init(_ invocation: Components.Schemas.InvocationObservation, asOf: Date) {
@@ -1109,8 +893,6 @@ struct InvocationPresentation {
                 color = .waxText
                 glyph = nil
             case .blocked:
-                // A typed stop: the stage ended on a question for the human,
-                // not on a failure.
                 color = .accentText
                 glyph = "?"
             case .pending, .gone, .unknown:
@@ -1121,10 +903,6 @@ struct InvocationPresentation {
     }
 }
 
-/// Ready is quiet in hue but full contrast (a neutral tick in the text
-/// color, never green or the accent), in progress is water, blocked is
-/// the accent, failed and lost are wax, not observed is a dashed faint, and
-/// handed off, stopped, and abandoned are a plain faint: ended, not failed.
 struct RunOutcomeBadge: View {
     let outcome: Components.Schemas.RunOutcome
 

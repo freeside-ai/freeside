@@ -6,9 +6,6 @@
     @testable import FreesideCore
     @testable import FreesideModel
 
-    /// What each row of the iPhone's Settings list trails. The summaries only
-    /// report what the app already holds; Agents and Usage are covered with
-    /// their models (`RoutingPolicyModelTests`, `AccountUsageModelTests`).
     @MainActor
     @Suite struct SettingsSummaryTests {
         @Test func generalReadsTheDecisionFlowToggle() throws {
@@ -78,7 +75,6 @@
             #expect(SettingsSummary.systemHealth(two) == "2 open · 1 blocking")
             #expect(SettingsSummary.systemHealth(one) == "1 open")
             #expect(SettingsSummary.systemHealth(none) == "Nothing open")
-            // The Mac's source list trails the open count alone, or nothing.
             #expect(SettingsSummary.systemHealthCount(two) == "2")
             #expect(SettingsSummary.systemHealthCount(one) == "1")
             #expect(SettingsSummary.systemHealthCount(none) == nil)

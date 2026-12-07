@@ -1,25 +1,13 @@
 import FreesideAPI
 import SwiftUI
 
-/// Settings' Workflow pane on both platforms (`SettingsPaneView`): the
-/// per-effect gates and the follow-up filing caps (plan §3.2), read from
-/// sync and changed as a saved command. General lists every setting, with
-/// the value that wins (general's, else the default) and where it came
-/// from. Each project the daemon serves lists only the settings its own
-/// layer overrides, each with a reset to general, then how many follow
-/// general and a menu that overrides one more. Each row's line says what
-/// its value does today. Each control saves at once.
 struct WorkflowPolicyView: View {
     @Environment(\.locale) private var locale
     @Environment(\.timeZone) private var timeZone
     @Environment(\.pinnedNow) private var pinnedNow
     let model: WorkflowPolicyModel
-    /// Paired device names by device id, so a value a client set names that
-    /// device rather than its id.
     let deviceNames: [String: String]
     var client: SettingsClient = .current
-    /// False in the screenshot suite, which can't draw a `Toggle` or a
-    /// `Menu`: each control then draws its stand-in.
     var rendersInteractiveControls = true
 
     var body: some View {
@@ -56,9 +44,6 @@ struct WorkflowPolicyView: View {
         }
     }
 
-    /// A project's overrides, then the count that follows general and the
-    /// menu that adds an override, which go once every setting is
-    /// overridden.
     @ViewBuilder private func projectSection(_ project: String) -> some View {
         let overrides = model.overrides(projectID: project)
         if !overrides.isEmpty {
@@ -69,7 +54,6 @@ struct WorkflowPolicyView: View {
         if let line = Self.followingGeneralLine(
             following: model.followingGeneralCount(projectID: project), overridden: overrides.count)
         {
-            // The control drops under the line where both don't fit on one.
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 16) {
                     followingGeneral(line)
@@ -118,8 +102,6 @@ struct WorkflowPolicyView: View {
         }
     }
 
-    /// The line under a project's overrides: how many of its settings
-    /// follow general, or nil once it overrides every one.
     static func followingGeneralLine(following: Int, overridden: Int) -> String? {
         switch (following, overridden) {
         case (0, _): nil
@@ -203,8 +185,6 @@ struct WorkflowPolicyView: View {
         }
     }
 
-    /// The row's dim line: the winning value, its layer, who set it when,
-    /// and what the value does today where that isn't plain from the row.
     private func line(
         _ setting: Components.Schemas.WorkflowPolicySetting, in section: WorkflowPolicySection
     )
@@ -223,14 +203,6 @@ struct WorkflowPolicyView: View {
         return parts.joined(separator: " · ")
     }
 
-    /// What an off gate does today, which its title alone misstates: the
-    /// daemon still opens a filing's card while gates.follow_up_filing is
-    /// off, because filing without one waits on the trust profile accepting
-    /// the repository's audited issues workflows
-    /// (daemon/internal/engine/follow_up_filing.go), and it approves an
-    /// eligible comment by policy while gates.issue_comment is off
-    /// (daemon/internal/engine/issue_comment_proposal.go). An on gate, the
-    /// closure gate, and a cap do what the row says.
     static func todayClause(_ setting: Components.Schemas.WorkflowPolicySetting) -> String? {
         guard setting.value != "true" else { return nil }
         switch setting.key {
@@ -264,7 +236,6 @@ struct WorkflowPolicyView: View {
         }
     }
 
-    /// A gate reads as the path it takes; a cap as its number.
     static func valueText(_ setting: Components.Schemas.WorkflowPolicySetting) -> String {
         guard isGate(setting.key) else { return setting.value }
         return setting.value == "true" ? "Ask first" : "Off"
@@ -288,8 +259,6 @@ struct WorkflowPolicyView: View {
         return deviceNames[String(setBy.dropFirst(7))] ?? setBy
     }
 
-    /// The cap popup's choices: a short ladder, with the current value
-    /// added when it sits off it.
     static func capChoices(current: String) -> [Int] {
         let ladder = [1, 2, 3, 5, 10, 20, 50]
         guard let value = Int(current), value > 0, !ladder.contains(value) else { return ladder }
@@ -297,9 +266,6 @@ struct WorkflowPolicyView: View {
     }
 }
 
-/// The saved change's notices, as the Agents pane draws them
-/// (`RoutingPolicyNotices`): a refusal, an unanswered change with Retry, an
-/// accepted one waiting for sync, and one sync recorded.
 struct WorkflowPolicyNotices: View {
     let model: WorkflowPolicyModel
 

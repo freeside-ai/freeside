@@ -1,9 +1,7 @@
 import Foundation
 import OpenAPIRuntime
 
-/// Fixtures for the `GET /settings` read surface (api/openapi.yaml SettingsSnapshot).
 public enum SettingsFixtures {
-    /// Instance section names in `domain.AllInstanceSettingsSections` order.
     public static let instanceSectionNames: [String] = [
         "host_tools", "images", "seed_root", "prompts", "agent_tree", "review",
         "judgment", "timeouts", "manual_submission_config", "build",
@@ -12,15 +10,12 @@ public enum SettingsFixtures {
         "execution_host_launcher",
     ]
 
-    /// Project section names in `domain.AllProjectSettingsSections` order.
     public static let projectSectionNames: [String] = [
         "repository", "allowed_paths", "approved_recipe", "agent_image",
         "recipe_binding", "hand_back_label", "writer_class", "enabled",
         "simulator", "desktop_control",
     ]
 
-    /// The mock's default instance settings record: object and bare-string set
-    /// sections alongside unset sections.
     public static func defaultInstanceRecord() -> Components.Schemas.SettingsRecord {
         let set: [String: (value: OpenAPIValueContainer, revision: Int, offset: TimeInterval)] = [
             "host_tools": (jsonValue(["container": "/usr/local/bin/container"]), 1, 1_100),
@@ -29,8 +24,6 @@ public enum SettingsFixtures {
         return .init(revision: 2, sections: buildSections(names: instanceSectionNames, set: set))
     }
 
-    /// The mock's default project settings records: one project holding object,
-    /// string-array, and bare-string set sections alongside unset sections.
     public static func defaultProjectRecords() -> [Components.Schemas.ProjectSettingsRecord] {
         let repository: [String: any Sendable] = [
             "repo": "freeside-ai/freeside",

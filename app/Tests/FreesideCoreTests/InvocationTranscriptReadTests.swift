@@ -8,8 +8,6 @@ import Testing
 @testable import FreesideCore
 @testable import FreesideModel
 
-/// Rewrites the transcript read's JSON answer: a daemon answer the client
-/// must refuse rather than show under the invocation it asked for.
 private struct RewrittenTranscriptTransport: ClientTransport {
     let base: MockServerTransport
     let rewrite: @Sendable (inout [String: Any]) -> Void
@@ -61,8 +59,6 @@ private struct RewrittenTranscriptTransport: ClientTransport {
         }
     }
 
-    /// A completed writer's stream and a failed writer's retained stdout
-    /// both come back with the prompt, bound to the invocation asked for.
     @Test func readsAnEndedWritersTranscriptAndPrompt() async throws {
         let coordinator = coordinator()
         let completed = "inv-\(RunFixtures.completedRunID)-1"
@@ -82,10 +78,6 @@ private struct RewrittenTranscriptTransport: ClientTransport {
         #expect(Self.producer(failed) == failedID)
     }
 
-    /// A running writer reads live: its records from the offset asked for,
-    /// none past the end it has served, and the prompt. An offset that isn't
-    /// a record boundary is the daemon's 400, which the reader answers by
-    /// starting again from 0.
     @Test func aRunningWriterReadsLiveAndRefusesABadOffset() async throws {
         let coordinator = coordinator()
         let runID = RunFixtures.activeRunID
@@ -108,9 +100,6 @@ private struct RewrittenTranscriptTransport: ClientTransport {
         }
     }
 
-    /// A live answer must continue from the offset asked for: one that
-    /// starts elsewhere without saying earlier records left the window, one
-    /// with no records, and a non-live answer carrying records are refused.
     @Test func refusesALiveRangeThatDoesNotContinue() async throws {
         let runID = RunFixtures.activeRunID
         let invocationID = "inv-\(runID)-2"
@@ -128,7 +117,6 @@ private struct RewrittenTranscriptTransport: ClientTransport {
                 try await coordinator(rewrite: rewrite).invocationTranscript(runID: runID, invocationID: invocationID)
             }
         }
-        // Later than asked is admitted when the answer says why.
         let skipped = try await coordinator(rewrite: { object in
             var live = object["live"] as? [String: Any] ?? [:]
             live["start"] = 9
@@ -138,8 +126,6 @@ private struct RewrittenTranscriptTransport: ClientTransport {
         #expect(skipped.live?.value1.start == 9)
     }
 
-    /// The daemon's 404, for an unknown invocation, another run's, or a
-    /// reviewer's, reads as unavailable.
     @Test func notFoundReadsAsUnavailable() async throws {
         let coordinator = coordinator()
         let reviewer = try #require(
@@ -155,9 +141,6 @@ private struct RewrittenTranscriptTransport: ClientTransport {
         }
     }
 
-    /// Any other status, such as the daemon's 500 for a claim set that
-    /// disagrees with its invocation, is a failed read, not a missing
-    /// transcript.
     @Test func anUndocumentedStatusIsAFailedRead() async {
         await #expect(throws: SyncCoordinator.InvocationTranscriptReadError.failed) {
             try await coordinator(status: 500).invocationTranscript(
@@ -165,8 +148,6 @@ private struct RewrittenTranscriptTransport: ClientTransport {
         }
     }
 
-    /// An answer naming another run or invocation, or carrying another
-    /// invocation's claim or a claim that isn't a transcript, is refused.
     @Test func refusesAnAnswerBoundElsewhere() async throws {
         let rewrites: [@Sendable (inout [String: Any]) -> Void] = [
             { $0["run_id"] = "run-elsewhere" },

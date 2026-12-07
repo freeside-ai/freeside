@@ -26,7 +26,6 @@ struct AgentQuestionPresentationTests {
         #expect(decision.options.map(\.recommended) == [true, false])
         #expect(decision.options.map(\.label) == ["Store first, then API", "API first, then store"])
         #expect(AgentQuestionPresentation.answerRoute(for: item) == .retry_implementation)
-        // An implementation-stage question offers both routes, retry first (#1083).
         #expect(
             AgentQuestionPresentation.answerRoutes(for: item)
                 == [.retry_implementation, .revise_specification])
@@ -67,10 +66,7 @@ extension AgentQuestionPresentationTests {
                 ["Copy to a new table, then switch readers", "Rewrite rows in place"],
                 ["Translate for one release", "Reject the old shape", "Translate indefinitely"],
             ])
-        // Each option keeps the agent's number, so a typed "option 2" still
-        // means the agent's second option.
         #expect(presentation.decisions.map { $0.options.map(\.number) } == [[2, 1], [2, 1, 3]])
-        // The item keeps the agent's order; only the card sorts.
         #expect(item.agent_question?.value1.decisions[0].options[0].label == "Rewrite rows in place")
     }
 
@@ -79,7 +75,6 @@ extension AgentQuestionPresentationTests {
         let first = AgentQuestionPresentation.Choice.option("Rewrite rows in place")
         #expect(presentation.answers([:]) == nil)
         #expect(presentation.answers([0: first]) == nil)
-        // A label from another decision, or an index past the decisions, is no choice.
         #expect(presentation.answers([0: first, 1: .option("Rewrite rows in place")]) == nil)
         #expect(presentation.answers([0: first, 2: .other]) == nil)
 
@@ -125,8 +120,6 @@ extension AgentQuestionPresentationTests {
             presentation.decisions.map(\.previousAnswer) == [
                 .option("Rewrite rows in place"), .note(AttentionFixtures.previousTypedAnswer),
             ])
-        // An earlier option answer starts chosen; typed text starts as
-        // "Other answer", and the sheet opens with that text.
         #expect(presentation.previousChoices == [0: .option("Rewrite rows in place"), 1: .other])
         #expect(presentation.previousNote(presentation.previousChoices) == AttentionFixtures.previousTypedAnswer)
         let answers = try #require(presentation.answers(presentation.choices(picked: [:])))
@@ -136,8 +129,6 @@ extension AgentQuestionPresentationTests {
                 .init(decision_index: 1, option_label: nil),
             ])
 
-        // The owner's own pick wins, and once no decision is left at the
-        // earlier typed answer the sheet starts empty.
         let picked = presentation.choices(picked: [1: .option("Reject the old shape")])
         #expect(picked == [0: .option("Rewrite rows in place"), 1: .option("Reject the old shape")])
         #expect(presentation.previousNote(picked) == nil)
@@ -163,8 +154,6 @@ extension AgentQuestionPresentationTests {
         #expect(
             presentation.pickProgress([1: .other])
                 == .init(count: "1 of 2 choices selected", prompt: "Choose an answer to question 1 to continue."))
-        // Once every decision is answered the line goes, exactly when an
-        // answer can be sent.
         let all: [Int: AgentQuestionPresentation.Choice] = [0: .option("Rewrite rows in place"), 1: .other]
         #expect(presentation.pickProgress(all) == nil)
         #expect(presentation.answers(all) != nil)
@@ -173,8 +162,6 @@ extension AgentQuestionPresentationTests {
 
     @Test func aStaleOptionLabelIsNotAnAnswer() throws {
         let presentation = try #require(AgentQuestionPresentation(AttentionFixtures.longQuestion().item))
-        // The first decision's label, picked for the second: no option there
-        // carries it, so the second still needs an answer.
         let stale: [Int: AgentQuestionPresentation.Choice] = [
             0: .option("Rewrite rows in place"), 1: .option("Rewrite rows in place"),
         ]
@@ -190,7 +177,6 @@ extension AgentQuestionPresentationTests {
         #expect(one.pickProgress([:]) == nil)
         #expect(one.questionKeyword(at: 0) == nil)
 
-        // Earlier answers count as choices (#3443).
         let previous = try #require(
             AgentQuestionPresentation(AttentionFixtures.previouslyAnsweredQuestion().item))
         let choices = previous.choices(picked: [:])

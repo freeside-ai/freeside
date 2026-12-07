@@ -5,10 +5,6 @@ import Testing
 @testable import FreesideCore
 @testable import FreesideModel
 
-/// The task page's strip across a task's runs (#3234), on the fixture
-/// task: a specification, a first attempt that stopped on a question, an
-/// hour and a quarter with no run, and a retry held for machine capacity
-/// and now waiting on the final review.
 @MainActor
 @Suite struct TaskTimeStripViewTests {
     private let utc = TimeZone.gmt
@@ -44,7 +40,6 @@ import Testing
                 + "waiting on you 26 minutes, held 20 minutes, other 5 minutes.")
     }
 
-    /// One run's strip cut into `segments`, each `(kind, seconds)` in turn.
     private func oneRun(_ segments: [(RunTimeStrip.Kind, TimeInterval)]) -> TaskTimeStrip.Strip {
         let start = RunFixtures.taskStripNow
         var cuts: [RunTimeStrip.Segment] = []
@@ -58,30 +53,21 @@ import Testing
         ])
     }
 
-    /// The legend names a kind only when its total shows as more than
-    /// `0m` (#3373): a kind with no time, or with 20 seconds, which the
-    /// legend would draw as `0m`, is left out, and 40 seconds, drawn as
-    /// `1m`, stays.
     @Test func theLegendNamesOnlyTheKindsWhoseTotalShowsAsMoreThanNothing() throws {
         #expect(TaskTimeStripView.legendKinds(try strip(), locale: enUS) == RunTimeStrip.Kind.allCases)
         let strip = oneRun([(.agentWorking, 1_800), (.waitingOnYou, 20), (.held, 40)])
         #expect(TaskTimeStripView.legendKinds(strip, locale: enUS) == [.agentWorking, .held])
     }
 
-    /// A strip whose every kind shows as `0m` keeps `Other`, so the legend
-    /// is never empty.
     @Test func aStripWithNoTimeToShowKeepsOther() {
         #expect(TaskTimeStripView.legendKinds(oneRun([(.agentWorking, 20)]), locale: enUS) == [.other])
     }
 
-    /// `Between runs` follows the same rule: one run has none to name.
     @Test func betweenRunsShowsOnlyWithTimeBetweenRuns() throws {
         #expect(TaskTimeStripView.showsBetweenRuns(try strip(), locale: enUS))
         #expect(!TaskTimeStripView.showsBetweenRuns(oneRun([(.agentWorking, 1_800)]), locale: enUS))
     }
 
-    /// Each run's part opens that run and says its title, length, and span;
-    /// the time between runs opens nothing.
     @Test func eachRunsPartOpensItsRunAndBetweenRunsOpensNothing() throws {
         let fixture = TaskFixtures.taskStrip()
         let titles = Dictionary(
@@ -104,8 +90,6 @@ import Testing
             ])
     }
 
-    /// Served clocks decide by their end, over the synced lifecycle and the
-    /// run chip's rule (#3237).
     @Test func aRunWithServedClocksIsFinishedByTheirEnd() throws {
         let fixture = TaskFixtures.taskStrip()
         let task = fixture.task.task
@@ -123,9 +107,6 @@ import Testing
         #expect(!TaskTimelinePresentation.runIsFinished(first, task: task, synced: nil))
     }
 
-    /// From a daemon that serves no clocks, the synced run's lifecycle
-    /// decides when the client holds it; without it, the run chip's rule
-    /// does: a successor, or the task no longer active, ended the run.
     @Test func aRunIsFinishedByItsSyncedLifecycleElseTheRunChipsRule() throws {
         let fixture = TaskFixtures.taskStrip()
         let task = fixture.task.task
@@ -136,7 +117,6 @@ import Testing
         first.clocks = nil
         var synced = try #require(fixture.runs.first { $0.run.id == retry.run_id }).run
 
-        // The synced lifecycle wins over the fallback in both directions.
         #expect(!TaskTimelinePresentation.runIsFinished(retry, task: task, synced: synced))
         synced.lifecycle = .finished
         #expect(TaskTimelinePresentation.runIsFinished(retry, task: task, synced: synced))
@@ -144,7 +124,6 @@ import Testing
         supersededButActive.lifecycle = .active
         #expect(!TaskTimelinePresentation.runIsFinished(first, task: task, synced: supersededButActive))
 
-        // An unknown lifecycle, or no synced run, falls back.
         synced.lifecycle = .unknown
         #expect(!TaskTimelinePresentation.runIsFinished(retry, task: task, synced: synced))
         #expect(!TaskTimelinePresentation.runIsFinished(retry, task: task, synced: nil))

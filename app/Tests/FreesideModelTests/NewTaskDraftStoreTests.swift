@@ -4,8 +4,6 @@ import Testing
 
 @testable import FreesideModel
 
-/// The New Task draft (#2935): kept for the app session, and without its
-/// attachments across a relaunch, in a device- and deployment-owned file.
 @Suite @MainActor struct NewTaskDraftStoreTests {
     private let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 
@@ -148,7 +146,6 @@ import Testing
         #expect(restored.draft.source == "With a log")
         #expect(restored.draft.attachments.isEmpty)
         #expect(restored.attachmentsDroppedAtRelaunch)
-        // Still unattached, so a second relaunch says it again.
         #expect(store().attachmentsDroppedAtRelaunch)
 
         restored.draft.attachments = attachment()
@@ -163,8 +160,6 @@ import Testing
         #expect(!store().attachmentsDroppedAtRelaunch)
     }
 
-    /// A draft that held only attachments restores as nothing, so there is
-    /// nothing to say they were dropped from.
     @Test func anAttachmentOnlyDraftRestoresAsNoDraft() {
         defer { try? FileManager.default.removeItem(at: directory) }
         store().draft.attachments = attachment()
@@ -173,8 +168,6 @@ import Testing
         #expect(!restored.attachmentsDroppedAtRelaunch)
     }
 
-    /// A project alone, a keystroke's no-op set, and another attachment
-    /// change nothing the file must hold, so they write nothing.
     @Test func onlyAChangeToTheRecordWrites() {
         var writes = 0
         let drafts = NewTaskDraftStore(
@@ -184,16 +177,12 @@ import Testing
         drafts.draft.source = "A"
         drafts.draft.source = "A"
         #expect(writes == 1)
-        // The first attachment flips the record's attachment mark; another
-        // leaves the record as it was.
         drafts.draft.attachments = attachment()
         #expect(writes == 2)
         _ = drafts.draft.attachments.add(name: "more.log", claimedMediaType: "text/plain", bytes: Data("x".utf8))
         #expect(writes == 2)
     }
 
-    /// Clearing removes the file rather than writing an empty record, so a
-    /// sent draft can't return at relaunch even when writes fail.
     @Test func clearRemovesTheFileSoASentDraftStaysGoneAndWarnsOnFailure() throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let drafts = store()

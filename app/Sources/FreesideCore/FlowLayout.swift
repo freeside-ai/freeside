@@ -1,10 +1,5 @@
 import SwiftUI
 
-/// A compact leading-aligned flow for fixed-width chips. Each child keeps its
-/// intrinsic width; the layout moves whole children to the next line instead
-/// of compressing or truncating them. A child wider than a whole line is the
-/// one exception: it is measured at the line's width, so a title set in an
-/// accessibility size wraps instead of running past the edge.
 struct WrappingHStack: Layout {
     var horizontalSpacing: CGFloat = 6
     var verticalSpacing: CGFloat = 6

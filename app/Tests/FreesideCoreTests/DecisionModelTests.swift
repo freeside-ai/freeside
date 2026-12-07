@@ -8,18 +8,12 @@ import Testing
 
 @MainActor
 @Suite struct DecisionModelTests {
-    // MARK: - Acceptance 1: exactly the item's §4 action set
-
     @Test(arguments: AttentionFixtures.phase1Types)
     func offersExactlyTheRequestedDecisionSet(
         type: Components.Schemas.AttentionType
     ) async {
         let store = await makeStore(server: MockServer())
         let model = DecisionModel(store: store, itemID: "item-\(type.rawValue)")
-        // The default hold carries no pull request, so it cannot offer the
-        // conditional open_pr, the default failure's cause has no alternate
-        // agent to offer, and the default finding names no host to declare
-        // lost.
         let offered = AttentionFixtures.phase1ActionSets[type]?.filter {
             (type != .publish_blocked || $0 != .open_pr)
                 && (type != .review_dispute || $0 != .adjudicate_findings)
@@ -29,9 +23,6 @@ import Testing
         #expect(model.offeredActions == offered)
     }
 
-    /// A type a newer daemon added decodes as `unknown`. The card still lists
-    /// what the daemon offers, but submits none of it: the app can't show
-    /// what deciding the item means.
     @Test func aNewerTypeOffersItsActionsButSubmitsNone() {
         let newer = AttentionFixtures.newerTypeFixture()
         let store = InboxStore(client: APIClientFactory.mock(server: MockServer()))
@@ -90,9 +81,6 @@ import Testing
         #expect(model.actionsEnabled)
     }
 
-    /// The guide fixture's first excerpt, as GitHub's files view anchors
-    /// it: `diff-` and the SHA-256 hex of the path (computed with
-    /// `shasum -a 256`), then the head-side line.
     private static let reviewStopURL = URL(
         string: "https://github.com/owner/repo/pull/123/files"
             + "#diff-d3a83976ee4f29e603a810b2df75a1ffdcef9a3650578149504809186a3fe217R10")!
@@ -103,8 +91,6 @@ import Testing
             DecisionModel.pullRequestFilesURL(
                 for: reference, path: "daemon/internal/domain/review_guide.go", line: 10)
                 == Self.reviewStopURL)
-        // The coordinates View PR rejects, it rejects too, and a line or
-        // path the schema forbids.
         for repo in ["owner", "owner/repo/extra", "../repo", "owner/"] {
             var bad = reference
             bad.repo = repo
@@ -160,8 +146,6 @@ import Testing
         await server.setBeforeRespond { operation in
             if operation == "recordComprehensionEvent" { throw CancellationError() }
         }
-        // Requesting the action cannot record engagement. Only the view's
-        // subsequent details-revealed callback may submit the inspection.
         await model.submit(.inspect_trust_failure)
         #expect(model.pendingCommand == nil)
         #expect(model.appliedRecord == nil)
@@ -302,15 +286,12 @@ import Testing
                 == URL(string: "https://github.com/owner/repo/pull/123"))
     }
 
-    // MARK: - Acceptance 2: stale submission swaps in the replacement
-
     @Test func staleSubmissionSwapsInTheReplacementWithoutCorruption() async {
         let server = MockServer()
         let store = await makeStore(server: server)
         let model = DecisionModel(store: store, itemID: "item-spec_approval")
         await model.validate()
 
-        // A second device resolves the race by writing first.
         await server.advance(itemID: "item-spec_approval")
 
         await model.submit(.approve)
@@ -319,7 +300,6 @@ import Testing
         let replacement = await server.snapshot(itemID: "item-spec_approval")
         #expect(model.snapshot == replacement)
         #expect(store.snapshotsByID["item-spec_approval"] == replacement)
-        // The replacement is canonical and open: deciding again is allowed.
         #expect(model.actionsEnabled)
     }
 
@@ -341,8 +321,6 @@ import Testing
         #expect(model.pendingCommand == nil)
     }
 
-    /// A loss covers the attempts the operator read (#2168): once the notice
-    /// is rewritten, the confirmation of the earlier one sends nothing.
     @Test func declaringAHostLostCannotCoverAttemptsTheOperatorDidNotRead() async throws {
         let notice = ExecutionHostFixtures.unreachableNotice()
         let server = await MockServer.severalHosts()
@@ -365,8 +343,6 @@ import Testing
         #expect(model.pendingCommand == nil)
     }
 
-    /// A host that answers again refuses the loss: the card shows the
-    /// refusal, and the item and the hosts stay as they were.
     @Test func aRefusedHostLossShowsItsRefusalAndChangesNothing() async throws {
         let notice = ExecutionHostFixtures.unreachableNotice()
         let server = await MockServer.severalHosts()
@@ -391,8 +367,6 @@ import Testing
         #expect(try await client.listExecutionHosts().ok.body.json == hosts)
     }
 
-    // MARK: - Acceptance 3: read-your-write; pending never renders applied
-
     @Test func pendingCommandNeverRendersAppliedAndAppliesOnRelease() async throws {
         let server = MockServer()
         let store = await makeStore(server: server)
@@ -410,7 +384,6 @@ import Testing
 
         let submission = Task { await model.submit(.approve) }
         await reached.wait()
-        // In flight: pending renders as pending, never as applied.
         #expect(model.phase == .submitting(.approve))
         #expect(model.appliedRecord == nil)
         #expect(!model.actionsEnabled)
@@ -418,7 +391,6 @@ import Testing
 
         await release.open()
         await submission.value
-        // Read-your-write: the acknowledged decision reflects immediately.
         #expect(model.phase == .applied)
         #expect(model.appliedRecord?.action == .approve)
         #expect(model.snapshot?.item.status == .resolved)
@@ -439,8 +411,6 @@ import Testing
             if operationID == "submitCommand" { throw InjectedFailure() }
         }
         await model.submit(.stop)
-        // The response was lost: nothing renders as applied, the command
-        // sits in the store's ledger, and no new command can be minted.
         #expect(model.phase == .idle)
         #expect(model.appliedRecord == nil)
         #expect(model.submissionError != nil)
@@ -599,9 +569,6 @@ import Testing
     }
 
     @Test func transientServerErrorSettlesByImmediateReplay() async {
-        // A 503 is not an authoritative rejection: the command enters the
-        // ledger and the immediate settling resend recovers it once the
-        // transient failure clears, with the same command_id.
         let server = MockServer()
         let client = Client(
             serverURL: URL(string: "https://freeside.invalid")!,
@@ -795,8 +762,6 @@ import Testing
         let model = DecisionModel(store: store, itemID: "item-agent_question")
         await model.validate()
 
-        // The fixture question is implementation-stage, so the answer names
-        // its route the way the detail view does.
         let route = AgentQuestionPresentation.answerRoute(for: model.snapshot?.item)
         #expect(route == .retry_implementation)
         let claimed = await model.submitAnswer(
@@ -816,8 +781,6 @@ import Testing
         let model = DecisionModel(store: store, itemID: "item-agent_question")
         await model.validate()
 
-        // The operator picks the revise route offered on the implementation
-        // question (#1083); the answer files as specification feedback.
         let routes = AgentQuestionPresentation.answerRoutes(for: model.snapshot?.item)
         #expect(routes == [.retry_implementation, .revise_specification])
         let claimed = await model.submitAnswer(
@@ -1252,9 +1215,6 @@ import Testing
 
         #expect(claimed)
         #expect(model.appliedRecord?.action == .approve_with_changes)
-        // Revising and approving are one command: the item is superseded and
-        // the replacement the mock creates is already decided, so no new open
-        // item waits in the inbox.
         #expect(model.snapshot?.item.status == .superseded)
     }
 
@@ -1363,9 +1323,6 @@ import Testing
 
     @Test func staleEffectProposalFactsAreDroppedAndActionsStayDisabled() async {
         let server = MockServer()
-        // Facts whose version tuple no longer matches the served item must
-        // never reach the card, and the actions must stay disabled until a
-        // matching snapshot loads (plan §5.14; the facts-vs-item match gate).
         await server.setEffectProposalFactsTransform { facts in
             var stale = facts
             stale.item_version += 1
@@ -1382,9 +1339,6 @@ import Testing
 
     @Test func unsupportedEffectKindFactsAreDroppedAndActionsStayDisabled() async {
         let server = MockServer()
-        // run_proposal has no effect card: the task-proposal card and its own
-        // facts read carry that kind, so such facts must fail the match gate
-        // and never enable actions on an unrendered effect.
         await server.setEffectProposalFactsTransform { facts in
             var unsupported = facts
             unsupported.effect_kind = .run_proposal
@@ -1419,15 +1373,10 @@ import Testing
         #expect(facts.effect_kind == .follow_up_filing)
         #expect(facts.follow_up_filing != nil)
         #expect(model.actionsEnabled)
-        // A filing admits no revision, so the item never offers one.
         #expect(model.offeredActions == [.approve, .decline, .snooze])
     }
 
     @Test func followUpFilingFactsMatchWhateverHeadTheItemNames() async {
-        // A filing binds no merge and its card shows no head, so the gate
-        // has no head rule: nothing on screen can differ from the head the
-        // command stamps. The mock item names none; one that names a head
-        // validates the same way.
         var filing = AttentionFixtures.followUpFilingEffectProposal()
         filing.item.pr_head_sha = "cafebabe"
         let model = await filingModel(server: MockServer(items: [filing]))
@@ -1468,8 +1417,6 @@ import Testing
         #expect(model.snapshot == nil)
     }
 
-    /// One way served filing facts can disagree with the item or with
-    /// themselves. Each must fail the match gate on its own.
     enum FilingFactsMismatch: String, CaseIterable {
         case closureKind, runProposalKind, missingFilingArm, closureArmPresent, commentArmPresent
         case supersedesPresent, rejectedTitle, rejectedBody
@@ -1517,8 +1464,6 @@ import Testing
         mismatch: FilingFactsMismatch
     ) async throws {
         let server = Self.filingServer()
-        // The mutation must change the served facts, or the case would pass
-        // by proving nothing.
         let served = try #require(
             AttentionFixtures.effectProposalFacts(
                 for: AttentionFixtures.followUpFilingEffectProposal()))
@@ -1542,8 +1487,6 @@ import Testing
         MockServer(items: [AttentionFixtures.issueCommentEffectProposal()])
     }
 
-    /// The comment arm the mock serves, for the mismatch cases that add it
-    /// to another kind's facts.
     nonisolated static func servedCommentArm()
         -> Components.Schemas.EffectProposalFactsSnapshot.issue_commentPayload?
     {
@@ -1560,7 +1503,6 @@ import Testing
         #expect(facts.effect_kind == .issue_comment)
         #expect(facts.issue_comment != nil)
         #expect(model.actionsEnabled)
-        // A comment admits no revision, so the item never offers one.
         #expect(model.offeredActions == [.approve, .decline, .snooze])
     }
 
@@ -1584,8 +1526,6 @@ import Testing
         #expect(model.snapshot?.item.status == .dismissed)
     }
 
-    /// One way served comment facts can disagree with the item or with
-    /// themselves. Each must fail the match gate on its own.
     enum CommentFactsMismatch: String, CaseIterable {
         case filingKind, runProposalKind, missingCommentArm, closureArmPresent, filingArmPresent
         case adoptionArmPresent, supersedesPresent, rejectedBody, staleItemVersion, wrongProposalDigest
@@ -1632,8 +1572,6 @@ import Testing
         mismatch: CommentFactsMismatch
     ) async throws {
         let server = Self.commentServer()
-        // The mutation must change the served facts, or the case would pass
-        // by proving nothing.
         let served = try #require(
             AttentionFixtures.effectProposalFacts(
                 for: AttentionFixtures.issueCommentEffectProposal()))
@@ -1683,7 +1621,6 @@ import Testing
         #expect(facts.effect_kind == .image_policy_adoption)
         #expect(facts.image_policy_adoption != nil)
         #expect(model.actionsEnabled)
-        // An adoption admits no revision, so the item never offers one.
         #expect(model.offeredActions == [.approve, .decline, .snooze])
     }
 
@@ -1707,9 +1644,6 @@ import Testing
         #expect(model.snapshot?.item.status == .dismissed)
     }
 
-    /// One way served adoption facts can disagree with the item or with
-    /// themselves, or adopt nothing. Each must fail the match gate on its
-    /// own.
     enum AdoptionFactsMismatch: String, CaseIterable {
         case filingKind, runProposalKind, missingAdoptionArm, closureArmPresent, filingArmPresent
         case commentArmPresent, supersedesPresent, adoptsNothing, staleItemVersion, wrongProposalDigest
@@ -1755,8 +1689,6 @@ import Testing
         mismatch: AdoptionFactsMismatch
     ) async throws {
         let server = Self.adoptionServer()
-        // The mutation must change the served facts, or the case would pass
-        // by proving nothing.
         let served = try #require(
             AttentionFixtures.effectProposalFacts(
                 for: AttentionFixtures.imagePolicyAdoptionEffectProposal()))
@@ -1771,8 +1703,6 @@ import Testing
     }
 
     @Test func imagePolicyAdoptionWithOnlyARecipeOrOnlyAHostValidates() async {
-        // An adoption need not carry both halves: a recipe change alone, or
-        // a registry host alone, is a card the operator may approve.
         for onlyRecipe in [true, false] {
             let server = Self.adoptionServer()
             await server.setEffectProposalFactsTransform { facts in
@@ -1795,9 +1725,6 @@ import Testing
 
     @Test func closureFactsCarryingAFilingArmAreDropped() async throws {
         let server = MockServer()
-        // Exactly one kind arm is non-null. A closure that also carries a
-        // filing is internally inconsistent, so it fails the match gate
-        // instead of drawing whichever arm the card happens to read.
         let filing = try #require(
             AttentionFixtures.effectProposalFacts(
                 for: AttentionFixtures.followUpFilingEffectProposal())?.follow_up_filing)
@@ -1817,9 +1744,6 @@ import Testing
 
     @Test func effectFactsWhoseBoundHeadDiffersFromTheItemAreDropped() async {
         let server = MockServer()
-        // The card shows the facts' candidate head but submits the item's
-        // pr_head_sha; facts whose head diverges from the item must fail the
-        // match gate so the card never displays one head and approves another.
         await server.setEffectProposalFactsTransform { facts in
             guard var closure = facts.source_issue_closure?.value1 else { return facts }
             closure.merge.candidate_head_sha = "beadfeed"
@@ -1882,8 +1806,6 @@ import Testing
             + [offered.recommended, offered.reviewing].compactMap { $0 }
         #expect(offeredActions.contains(.approve_with_changes))
 
-        // A daemon_fallback closure proposal arrives without
-        // approve_with_changes, so the card must offer no such button.
         let fallback = DecisionActionRanking(
             requested: [.approve, .decline, .snooze],
             recommendedAction: .approve)
@@ -2015,9 +1937,6 @@ import Testing
                 == #"[{"finding_id":"finding-1","route":"decline","reason":"Out of scope."}]"#)
     }
 
-    /// A settled row starts on its settled route, which Apply keeps by
-    /// leaving the row out; picking another offered route overrides it and,
-    /// on an external finding, asks for the reply's reason (#3436).
     @Test func settledDisputeRowKeepsItsRouteUnlessChanged() async throws {
         let seed = AttentionFixtures.settledReviewDispute()
         let findings = try #require(seed.item.review_dispute?.value1.findings)
@@ -2057,9 +1976,6 @@ import Testing
         #expect(model.snapshot?.item.status == .resolved)
     }
 
-    /// A route a newer daemon offers decodes as unknown. The app never sends
-    /// unknown back (#1266), so a finding routed only that way leaves Apply
-    /// waiting rather than sending it.
     @Test func anUnknownDisputeRouteIsNeverSent() throws {
         var findings = try #require(
             AttentionFixtures.routedReviewDispute().item.review_dispute?.value1.findings)
@@ -2073,9 +1989,6 @@ import Testing
         #expect(!DecisionDetailView.findingRoutesReady(findings, selections: selections, reasons: [:]))
     }
 
-    /// Apply waits for a sendable reason on each route that replies in an
-    /// external thread, and a kept draft never rides on a route that does
-    /// not reply.
     @Test func disputeRoutesCarryAReasonOnlyWhereTheyReply() throws {
         let findings = try #require(AttentionFixtures.routedReviewDispute().item.review_dispute?.value1.findings)
         let declined: [String: Components.Schemas.AdjudicationRoute] = ["finding-1": .decline, "finding-2": ._defer]
@@ -2140,8 +2053,6 @@ import Testing
                 multiFinding,
                 selections: ["review-finding-17": .dispute]
             ) == [.init(finding_id: "review-finding-17", route: .dispute)])
-        // A route a newer daemon added decodes as unknown, and the app never
-        // sends unknown back (#1266).
         #expect(
             DecisionDetailView.selectedAlternatives(
                 multiFinding, selections: ["review-finding-17": .unknown]
@@ -2160,9 +2071,6 @@ import Testing
         #expect(model.snapshot?.item.status == .open)
     }
 
-    /// A selection belongs to its finding id (visual audit D09): the same
-    /// selections yield the same finding and route pairs whatever order the
-    /// cards are drawn in, so no card's choice can land on another finding.
     @Test func findingAlternativeChoiceFollowsTheFindingNotItsPosition() {
         var binding = AttentionFixtures.fixture(type: .finding_adjudication).item
             .finding_adjudication!.value1
@@ -2174,8 +2082,6 @@ import Testing
         binding.proposals.reverse()
         let reversed = DecisionDetailView.selectedAlternatives(binding, selections: selections)
 
-        // Two different routes, so a choice that followed its position
-        // would swap them.
         #expect(binding.proposals.map(\.finding_id) == ["review-finding-18", "review-finding-17"])
         #expect(
             inOrder == [
@@ -2185,9 +2091,6 @@ import Testing
         #expect(reversed == Array(inOrder.reversed()))
     }
 
-    /// "Accept All Dispositions" is a label on `accept_recommended_route`:
-    /// the command binds the whole item at its current version and carries
-    /// no per-finding choice, so it can never become a partial acceptance.
     @Test func acceptingEveryDispositionBindsTheWholeItemAndCarriesNoChoices() async throws {
         let server = MockServer()
         let store = await makeStore(server: server)
@@ -2195,8 +2098,6 @@ import Testing
         await model.validate()
         let reviewed = try #require(model.snapshot)
 
-        // The lost response leaves the minted command in the ledger, where
-        // its payload can be read.
         await server.setBeforeRespond { operationID in
             if operationID == "submitCommand" { throw InjectedFailure() }
         }
@@ -2212,9 +2113,6 @@ import Testing
         #expect(payload.item_version == reviewed.item.item_version)
     }
 
-    /// A selection made against a card that was since replaced is refused
-    /// with the replacement swapped in: the choice never applies to an item
-    /// version the operator did not read.
     @Test func findingAlternativeAgainstAReplacedItemIsRefused() async {
         let server = MockServer()
         let store = await makeStore(server: server)
@@ -2318,8 +2216,6 @@ import Testing
             guard operationID == "submitCommand",
                 await submitCalls.incrementAndGet() == 1
             else { return }
-            // The first 200 was already constructed. Restore before its
-            // read-your-write so both the proposal and command disappear.
             await server.restoreAttentionState(items: [], revision: 1)
         }
 
@@ -2394,8 +2290,6 @@ import Testing
         await otherOperator.validate()
         await otherOperator.submit(.start)
 
-        // This client never validated the reopened proposal. Its first
-        // authoritative read after the outage sees only the later decision.
         await model.validate()
 
         #expect(model.snapshot?.item.status == .resolved)
@@ -2502,10 +2396,6 @@ import Testing
     }
 
     @Test func lostNonTerminalCommitReplaysTheOriginalCommandVerbatim() async throws {
-        // The daemon committed acknowledge but the response was lost. The
-        // retry resends the original command verbatim so the recorded
-        // result is replayed, never a re-prepared body under the reused
-        // id (which the daemon rejects as misuse).
         let server = MockServer()
         let store = await makeStore(server: server)
         let model = DecisionModel(store: store, itemID: "item-system_health")
@@ -2521,7 +2411,6 @@ import Testing
             return
         }
 
-        // The first attempt did reach the daemon: commit it as sent.
         await server.setBeforeRespond(nil)
         let client = APIClientFactory.mock(server: server)
         _ = try await client.submitCommand(body: .json(original)).ok.body.json
@@ -2534,7 +2423,6 @@ import Testing
         #expect(model.submissionError == nil)
         #expect(model.appliedRecord?.command_id == original.command_id)
         #expect(model.pendingCommand == nil)
-        // Replayed, not reapplied: the record-only item never advanced.
         let after =
             try await client
             .getAttentionItem(path: .init(item_id: "item-system_health")).ok.body.json
@@ -2542,11 +2430,6 @@ import Testing
     }
 
     @Test func itemClosedElsewhereFailsClosedInsteadOfReEnablingTheStaleCard() async throws {
-        // Another device resolves the item after this card validated;
-        // the daemon rejects the submission as a closed-item 409 carrying
-        // the canonical closed item (the #65 decision). The card must not
-        // re-enable against its stale open snapshot: the replacement
-        // swaps in and the status gate disables every action.
         let server = MockServer()
         let store = await makeStore(server: server)
         let model = DecisionModel(store: store, itemID: "item-spec_approval")
@@ -2578,9 +2461,6 @@ import Testing
 
         await model.submit(.approve)
         #expect(model.appliedRecord == nil)
-        // Closure shares the 409 replacement shape (the #65 decision):
-        // the closed replacement swaps in, the status gate disables the
-        // card, and no ledger entry suggests a recoverable result.
         #expect(model.phase == .superseded)
         #expect(model.snapshot?.item.status == .resolved)
         #expect(!model.actionsEnabled)
@@ -2589,8 +2469,6 @@ import Testing
     }
 
     @Test func repeatedRecordOnlyCommandIsCountedWhileTheItemStaysOpen() async {
-        // An accepted acknowledge changes nothing on its item, so the count
-        // is all that tells a second accepted press from the first (#1978).
         let server = MockServer()
         let store = await makeStore(server: server)
         let model = DecisionModel(store: store, itemID: "item-system_health")
@@ -2610,15 +2488,12 @@ import Testing
         #expect(model.phase == .idle)
         #expect(model.actionsEnabled && model.isSubmittable(.acknowledge))
 
-        // The count is per action: another action's record starts its own.
         await model.submit(.stop_unattended)
         #expect(model.appliedRecord?.action == .stop_unattended)
         #expect(model.appliedRecordRepeat == 1)
     }
 
     @Test func replayedRecordOnlyCommandCountsOnce() async throws {
-        // A lost response and its replay are one command: the retry returns
-        // the original result, so the receipt must not read as a repeat.
         let server = MockServer()
         let store = await makeStore(server: server)
         let model = DecisionModel(store: store, itemID: "item-system_health")
@@ -2641,9 +2516,6 @@ import Testing
     }
 
     @Test func failedRepeatKeepsTheEarlierRecordAndItsCount() async {
-        // A ledger write failure stops the second command before it is sent
-        // and before the first record clears. The card then shows the failure
-        // at its head and the earlier receipt by the button; both are true.
         let server = MockServer()
         let store = await makeStore(server: server)
         let model = DecisionModel(store: store, itemID: "item-system_health")
@@ -2658,9 +2530,6 @@ import Testing
         #expect(model.appliedRecordRepeat == 1)
     }
 
-    /// The other record-only actions take acknowledge's path: an accepted
-    /// command leaves the item open and decidable, and the card has the
-    /// same counted receipt to draw by the button (#1978).
     @Test(arguments: [
         (Components.Schemas.Action.mark_seen, "item-ready_for_final_review"),
         (.open_pr, "item-ready_for_final_review"),
@@ -2677,7 +2546,6 @@ import Testing
 
         for press in 1...2 {
             if action == .inspect_trust_failure {
-                // The button only reveals the details; the reveal records.
                 await model.recordTrustFailureInspection()
             } else {
                 await model.submit(action)
@@ -2697,8 +2565,6 @@ import Testing
     }
 
     @Test func nonResolvingDecisionKeepsTheItemOpenAndDecidable() async {
-        // Plan §4: acknowledge means seen, never resolved; a system_health
-        // item stays blocking, so further actions remain available.
         let server = MockServer()
         let store = await makeStore(server: server)
         let model = DecisionModel(store: store, itemID: "item-system_health")
@@ -2718,11 +2584,6 @@ import Testing
     }
 
     @Test func pendingCommandBlocksNewSubmissionsUntilSettled() async throws {
-        // acknowledge committed with its response lost twice (the
-        // original and the settling resend). The ledger blocks every new
-        // command for the item — an in-flight command can still commit
-        // after any refetch — until an explicit retry settles it; only
-        // then does a different action proceed.
         let server = MockServer()
         let store = await makeStore(server: server)
         let model = DecisionModel(store: store, itemID: "item-system_health")
@@ -2741,7 +2602,6 @@ import Testing
         #expect(!model.actionsEnabled)
         #expect(model.canRetryLostResponse)
 
-        // Blocked: the guard refuses a new command outright.
         await model.submit(.stop_unattended)
         #expect(model.appliedRecord == nil)
         #expect(model.pendingCommand?.payload.asDecision.action == .acknowledge)
@@ -2754,18 +2614,11 @@ import Testing
         await model.submit(.stop_unattended)
         #expect(model.appliedRecord?.action == .stop_unattended)
         #expect(model.phase == .applied)
-        // acknowledge is record-only and stop_unattended concludes: the
-        // item advanced exactly once, so the retry replayed rather than
-        // reapplied.
         #expect(model.snapshot?.item.status == .resolved)
         #expect(model.snapshot?.item.item_version == before.item.item_version + 1)
     }
 
     @Test func replayConflictPresentsAsSuperseded() async {
-        // The lost command never committed and another device advanced
-        // the item before the retry. The resend's 409 must present like
-        // a live conflict: replacement swapped in, superseded banner,
-        // deciding again allowed against the canonical state.
         let server = MockServer()
         let store = await makeStore(server: server)
         let model = DecisionModel(store: store, itemID: "item-spec_approval")
@@ -2790,11 +2643,6 @@ import Testing
     }
 
     @Test func modelRecreationDuringASuspendedSubmissionStaysBlocked() async throws {
-        // The slot is claimed before the first request leaves: while the
-        // original submission is still suspended awaiting its response,
-        // a recreated card must see the in-flight command, keep actions
-        // disabled, and refuse to mint a second command — otherwise two
-        // record-only commands could both commit against one item version.
         let server = MockServer()
         let store = await makeStore(server: server)
         let model = DecisionModel(store: store, itemID: "item-system_health")
@@ -2815,11 +2663,8 @@ import Testing
         await recreated.validate()
         #expect(recreated.pendingCommand != nil)
         #expect(!recreated.actionsEnabled)
-        // The first attempt is still in flight, not lost: no retry
-        // affordance may invite a concurrent resend.
         #expect(!recreated.canRetryLostResponse)
 
-        // A second submit from the recreated card is refused outright.
         await recreated.submit(.acknowledge)
         #expect(recreated.phase == .idle)
         #expect(recreated.appliedRecord == nil)
@@ -2828,7 +2673,6 @@ import Testing
         await submission.value
         #expect(model.appliedRecord?.action == .acknowledge)
         #expect(model.pendingCommand == nil)
-        // Exactly one command committed; the record-only item never moved.
         let client = APIClientFactory.mock(server: server)
         let after =
             try await client
@@ -2838,11 +2682,6 @@ import Testing
     }
 
     @Test func displacedReplayCompletionNeverOverwritesANewerSubmission() async {
-        // The held automatic settle for acknowledge completes only after
-        // the user's Retry already recovered it and a newer
-        // stop_unattended submission (itself lost) owns the slot. The
-        // stale completion must not write appliedRecord/phase, or the
-        // newer command's retry would be stranded.
         let server = MockServer()
         let store = await makeStore(server: server)
         let model = DecisionModel(store: store, itemID: "item-system_health")
@@ -2851,11 +2690,11 @@ import Testing
         let reached = AsyncGate()
         let release = AsyncGate()
         let script = ScriptedResponses([
-            .fail,  // acknowledge submit: lost, uncommitted
-            .hold(reached: reached, release: release),  // automatic settle: held
-            .pass,  // user Retry: recovers acknowledge
-            .fail,  // stop_unattended submit: lost
-            .fail,  // its automatic settle: lost again
+            .fail,
+            .hold(reached: reached, release: release),
+            .pass,
+            .fail,
+            .fail,
         ])
         await server.setBeforeRespond { operationID in
             if operationID == "submitCommand" { try await script.next() }
@@ -2873,8 +2712,6 @@ import Testing
 
         await release.open()
         await acknowledge.value
-        // The stale acknowledge completion wrote nothing: the newer
-        // command still owns the slot and stays recoverable.
         #expect(model.appliedRecord == nil)
         #expect(model.pendingCommand?.payload.asDecision.action == .stop_unattended)
         #expect(model.canRetryLostResponse)
@@ -2886,10 +2723,6 @@ import Testing
     }
 
     @Test func olderRecordInAnotherInstanceNeverHidesThePendingRetry() async {
-        // Instance A applied a record-only acknowledge earlier; instance
-        // B's later stop_unattended is lost and owns the pending slot.
-        // A's stale local record must not suppress the retry affordance
-        // for B's command, or closing B's view strands it.
         let server = MockServer()
         let store = await makeStore(server: server)
         let first = DecisionModel(store: store, itemID: "item-system_health")
@@ -2905,8 +2738,6 @@ import Testing
         await second.submit(.stop_unattended)
         #expect(second.pendingCommand?.payload.asDecision.action == .stop_unattended)
 
-        // The first instance still shows its old record, but the pending
-        // command belongs to a different decision: Retry stays offered.
         #expect(first.appliedRecord?.action == .acknowledge)
         #expect(!first.actionsEnabled)
         #expect(first.canRetryLostResponse)
@@ -2919,9 +2750,6 @@ import Testing
     }
 
     @Test func pendingCommandSurvivesModelRecreation() async {
-        // The ledger is store-owned: navigating away recreates the model,
-        // but the ambiguous command still blocks new submissions and
-        // stays recoverable from the fresh card.
         let server = MockServer()
         let store = await makeStore(server: server)
         let model = DecisionModel(store: store, itemID: "item-spec_approval")
@@ -2947,11 +2775,6 @@ import Testing
     }
 
     @Test func lostResponseAfterATerminalCommitRecoversTheRecordedResult() async {
-        // approve committed and resolved the item, but the response was
-        // lost. The refetch shows the item closed, so the model resends
-        // the preserved command: against a closed item that can only be
-        // a replay, recovering the recorded CommandResult instead of
-        // stranding it behind the disabled card (sync test 4).
         let server = MockServer()
         let store = await makeStore(server: server)
         let model = DecisionModel(store: store, itemID: "item-spec_approval")
@@ -2971,10 +2794,6 @@ import Testing
     }
 
     @Test func priorAppliedRecordDoesNotMaskALaterLostResponseRetry() async {
-        // acknowledge applied and displayed; a later terminal
-        // stop_unattended commits but both its response and the automatic
-        // replay are lost. The earlier record must not hide the retry
-        // affordance for the newer command's recorded result.
         let server = MockServer()
         let store = await makeStore(server: server)
         let model = DecisionModel(store: store, itemID: "item-system_health")
@@ -2996,10 +2815,6 @@ import Testing
     }
 
     @Test func failedReplayLeavesARetryAffordanceThatRecoversTheResult() async {
-        // The response is lost twice: after the terminal commit and again
-        // on the automatic replay. The card must keep an explicit retry
-        // for the preserved command (its actions are correctly disabled
-        // by the closed status) instead of stranding the recorded result.
         let server = MockServer()
         let store = await makeStore(server: server)
         let model = DecisionModel(store: store, itemID: "item-spec_approval")
@@ -3022,10 +2837,6 @@ import Testing
     }
 
     @Test func laterRevalidationUnstrandsARecordOnlyDecisionWithFailedRefetch() async {
-        // acknowledge returns 200 but the immediate post-commit refetch
-        // fails, leaving an applied phase over unknown state. A later
-        // successful revalidation shows the item still open, so the
-        // phase converges back to idle and the item stays decidable.
         let server = MockServer()
         let store = await makeStore(server: server)
         let model = DecisionModel(store: store, itemID: "item-system_health")
@@ -3051,11 +2862,6 @@ import Testing
     }
 
     @Test func lostResponseWithFailedRevalidationKeepsTheRetryAffordance() async {
-        // The submit response is lost after a terminal commit, and the
-        // post-failure refetch fails too: current state is unknown, the
-        // normal actions are disabled, but the preserved command must
-        // stay resendable; recreating the model on navigation would drop
-        // it and strand the recorded result.
         let server = MockServer()
         let store = await makeStore(server: server)
         let model = DecisionModel(store: store, itemID: "item-spec_approval")
@@ -3085,8 +2891,6 @@ import Testing
         #expect(model.snapshot?.item.status == .resolved)
     }
 
-    // MARK: - Acceptance 4: consequential actions gated on validation
-
     @Test func actionsStayDisabledWhileValidationIsPending() async throws {
         let server = MockServer()
         let store = await makeStore(server: server)
@@ -3097,7 +2901,6 @@ import Testing
             if operationID == "getAttentionItem" { await release.wait() }
         }
 
-        // Never validated: disabled even though the item is open.
         #expect(!model.actionsEnabled)
         let validation = Task { await model.validate() }
         #expect(model.validation == .pending)
@@ -3123,7 +2926,6 @@ import Testing
             return
         }
         #expect(!model.actionsEnabled)
-        // A submit against unvalidated state is refused outright.
         await model.submit(.approve)
         #expect(model.phase == .idle)
         #expect(model.appliedRecord == nil)
@@ -3151,9 +2953,6 @@ import Testing
     }
 
     @Test func staleValidationFailureNeverClobbersANewerSuccess() async {
-        // An older validate() that fails late must not overwrite the
-        // outcome of a newer one that already succeeded; only the newest
-        // call writes the result.
         let server = MockServer()
         let store = await makeStore(server: server)
         let model = DecisionModel(store: store, itemID: "item-spec_approval")
@@ -3185,7 +2984,6 @@ import Testing
         let store = await makeStore(server: server)
         let model = DecisionModel(store: store, itemID: "item-spec_approval")
 
-        // The item advanced after the inbox was listed.
         await server.advance(itemID: "item-spec_approval")
         await model.validate()
 
@@ -3202,8 +3000,6 @@ import Testing
         await model.submit(.approve)
         #expect(model.phase == .applied)
 
-        // A late deep-link renders the same item again: canonical state
-        // is resolved, so no action is enabled (plan §5.14 sync test 9).
         let late = DecisionModel(store: store, itemID: "item-spec_approval")
         await late.validate()
         #expect(late.validation == .validated)
@@ -3211,15 +3007,7 @@ import Testing
         #expect(!late.actionsEnabled)
     }
 
-    // MARK: - Acceptance 5: validation is epoch-scoped (#162)
-
     @Test func validationRefusesASnapshotAStaleCacheShadows() async {
-        // A daemon restore resets the authoritative entity_version below a
-        // dead pre-restore cache entry (revisions and versions never
-        // compare across epochs). validate() fetches the reset snapshot,
-        // apply refuses it because the higher cached version shadows it,
-        // and the card must not certify — or enable an action against —
-        // a snapshot it never rendered (#162; plan §5.14).
         let server = MockServer()
         let store = await makeStore(server: server)
         let model = DecisionModel(store: store, itemID: "item-spec_approval")
@@ -3232,29 +3020,18 @@ import Testing
         #expect(store.apply(stale))
         #expect(store.snapshotsByID["item-spec_approval"]?.entity_version == 50)
 
-        // The mock daemon is authoritative at entity_version 1 (fixture
-        // default): validate races ahead of any heartbeat eviction.
         await model.validate()
 
-        // apply still refuses the reset, so the stale row stays rendered —
-        // but it is not certified, and no action is offered.
         #expect(store.snapshotsByID["item-spec_approval"]?.entity_version == 50)
         #expect(model.validation != .validated)
         #expect(!model.actionsEnabled)
     }
 
     @Test func retryAfterRestoreDoesNotCertifyAShadowedReplacement() async {
-        // The pending-command ledger survives an epoch eviction, so a
-        // preserved retry can fire before any heartbeat. Post-restore the
-        // resend draws a 409 whose replacement is the reset low version;
-        // apply refuses it under the dead pre-restore cache entry, and the
-        // retry must fail closed rather than certify the shadowed
-        // replacement as superseded (#162).
         let server = MockServer()
         let store = await makeStore(server: server)
         let model = DecisionModel(store: store, itemID: "item-spec_approval")
 
-        // A dead pre-restore snapshot at entity_version 50.
         guard var stale = store.snapshotsByID["item-spec_approval"] else {
             Issue.record("missing seeded snapshot")
             return
@@ -3262,8 +3039,6 @@ import Testing
         stale.entity_version = 50
         store.apply(stale)
 
-        // A preserved unresolved command whose expected version (50) no
-        // longer matches the restored daemon's current (1) → 409.
         var command = makeCommand(itemID: "item-spec_approval", commandID: "cmd-restore")
         command.expected_entity_version = 50
         store.restorePendingCommands([
@@ -3273,8 +3048,6 @@ import Testing
 
         await model.retryLostResponse()
 
-        // Failed closed: not certified, no action, stale row still shown,
-        // and the 409 released the slot (the command never committed).
         #expect(model.validation != .validated)
         #expect(!model.actionsEnabled)
         #expect(store.snapshotsByID["item-spec_approval"]?.entity_version == 50)
@@ -3283,17 +3056,10 @@ import Testing
     }
 
     @Test func aSameEpochOutOfOrderReadRevalidatesInsteadOfFailing() async {
-        // Within an epoch the daemon is monotonic, so a validate() fetch
-        // apply refuses is a stale out-of-order read, not a restore: the
-        // daemon's next response supersedes it. validate re-fetches and
-        // certifies the current version rather than failing closed the way
-        // a genuine restore does (#162).
         let server = MockServer()
         let store = await makeStore(server: server)
         let model = DecisionModel(store: store, itemID: "item-spec_approval")
 
-        // A newer canonical read (entity_version 2) is already rendered
-        // while the daemon's first validate response is still version 1.
         guard var ahead = store.snapshotsByID["item-spec_approval"] else {
             Issue.record("missing seeded snapshot")
             return
@@ -3301,9 +3067,6 @@ import Testing
         ahead.entity_version = 2
         store.apply(ahead)
 
-        // The daemon catches up only on the re-fetch: the first
-        // getAttentionItem answers the stale version, the second the
-        // current one.
         let fetches = Counter()
         await server.setBeforeRespond { operationID in
             if operationID == "getAttentionItem", await fetches.incrementAndGet() == 2 {
@@ -3360,16 +3123,6 @@ import Testing
         #expect(model.pendingCommand != nil)
     }
 
-    // MARK: - Command proof for the decision-first cards (#1732)
-
-    // The question, final-review, and dispute cards move and relabel their
-    // controls (visual audit D06 to D08), so each action they offer is pinned
-    // here by the command it sends: the action, the item and version it binds,
-    // and its payload. A presentation change must leave every one unchanged.
-
-    /// The decision command one submission sends, read from the store's
-    /// ledger while the request is in flight so it is the command as built,
-    /// before the daemon answers.
     private func commandSent(
         server: MockServer, store: InboxStore, itemID: String,
         by submit: @escaping @MainActor () async -> Void
@@ -3444,10 +3197,6 @@ import Testing
         }
     }
 
-    /// With options chosen on the card, the answer sends them with the
-    /// trimmed note, and the record the daemon renders from them passes the
-    /// client's result-trust check. A note-less answer is allowed unless a
-    /// decision is left to the note.
     @Test func agentQuestionAnswersSendTheChosenOptions() async throws {
         let server = MockServer()
         let store = await makeStore(server: server)
@@ -3522,8 +3271,6 @@ import Testing
         expectBound(approve, to: approveReviewed, action: .approve)
     }
 
-    /// Stop and Dismiss reach the model only through the confirmation sheet,
-    /// which submits against the snapshot the operator reviewed.
     @Test(arguments: [
         Components.Schemas.AttentionType.agent_question, .ready_for_final_review, .review_dispute,
     ])

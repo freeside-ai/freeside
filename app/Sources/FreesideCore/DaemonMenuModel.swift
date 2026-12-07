@@ -6,14 +6,9 @@
     public struct DaemonHealth: Equatable, Sendable {
         public let version: String
         public let startedAt: Date
-        /// The daemon's reported compatibility level and floor (GET /health,
-        /// #3109). A daemon that omits either reports 0 for it.
         public let compatibilityLevel: Int
         public let compatibilityFloor: Int
 
-        /// The level and floor default to this client's own, so a fixture or
-        /// preview reads as a same-build daemon; the live health checker
-        /// always passes the daemon's reported values.
         public init(
             version: String, startedAt: Date,
             compatibilityLevel: Int = APIContract.compatibilityLevel,
@@ -25,9 +20,6 @@
             self.compatibilityFloor = compatibilityFloor
         }
 
-        /// Why this app and the daemon can't talk, or nil when they can: the
-        /// same verdict the sync round reaches from the same fields. A
-        /// different contract digest alone is never one.
         public var incompatibility: DaemonIncompatibility? {
             DaemonIncompatibility.verdict(
                 daemonLevel: compatibilityLevel, daemonFloor: compatibilityFloor, daemonVersion: version)
@@ -85,10 +77,6 @@
         case unavailable
         case unreachable
         case running(DaemonHealth, restartObserved: Bool)
-        /// The app has no LaunchAgent of its own (an ephemeral tier), so
-        /// the menu neither reports nor controls a daemon lifecycle.
-        /// `DaemonMenuModel` never produces it; the app shows it in place
-        /// of a model.
         case unsupervised
 
     }
@@ -100,8 +88,6 @@
         public private(set) var readiness: DaemonReadiness?
         public private(set) var startFailure: DaemonStartFailure?
         public private(set) var actionError: String?
-        /// The local supervised daemon URL this model monitors, so callers can
-        /// match it against the active session's connected deployment.
         public let daemonURL: URL
 
         private let service: any DaemonServiceControlling
@@ -121,8 +107,6 @@
             case stop
         }
 
-        /// The supervised tier's own LaunchAgent, port, and readiness file.
-        /// `ephemeral` has none of these, so it never builds a live model.
         public convenience init(environment: FreesideEnvironment) {
             guard
                 let plistName = environment.launchAgentPlistName,
@@ -145,9 +129,6 @@
                 readStartFailure: { logURL.flatMap { DaemonStartFailureReader().read(at: $0) } })
         }
 
-        /// The readiness the menu watch hands to pairing: only a file stamped
-        /// for this tier. A refused file reads as absent, which clears a
-        /// readiness prefill instead of offering another tier's code (#1504).
         static func followedReadiness(
             at url: URL?, environment: FreesideEnvironment, reader: DaemonReadinessReader = .init()
         ) -> DaemonReadiness? {

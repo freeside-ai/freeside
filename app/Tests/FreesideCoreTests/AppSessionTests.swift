@@ -10,8 +10,6 @@ import Testing
 
 private struct PreviewTransportOutage: Error {}
 
-/// Scripts a preview failure (transport outage, unexpected status, or bad 200
-/// body) and then switches to the real mock transport for Check Again.
 private final class ScriptedPreviewTransport: ClientTransport, @unchecked Sendable {
     enum Behavior: Sendable {
         case failInTransit
@@ -53,8 +51,6 @@ private final class ScriptedPreviewTransport: ClientTransport, @unchecked Sendab
     }
 }
 
-/// Runs a hook while `previewPairing` is in flight to observe `.checking` and
-/// edit the code before the daemon answers.
 private struct HookOnPreviewTransport: ClientTransport {
     let base: MockServerTransport
     let onInFlight: @Sendable () async -> Void
@@ -73,7 +69,6 @@ private struct HookOnPreviewTransport: ClientTransport {
     }
 }
 
-/// Holds the model inspected from `HookOnPreviewTransport`.
 @MainActor
 private final class PreviewModelBox {
     var model: PairingModel?
@@ -81,8 +76,6 @@ private final class PreviewModelBox {
     var replaceCodeInFlight: String?
 }
 
-/// Holds the first `previewPairing` request until released, then answers per a
-/// scripted behavior while forwarding later requests to the mock server.
 private final class HeldFirstPreviewTransport: ClientTransport, @unchecked Sendable {
     private let base: MockServerTransport
     private let firstAnswer: ScriptedPreviewTransport.Behavior
@@ -139,8 +132,6 @@ private final class HeldFirstPreviewTransport: ClientTransport, @unchecked Senda
 }
 
 #if os(macOS)
-    /// Records each request's base URL under a lock and forwards it to the
-    /// mock server so the full pairing exchange runs through middleware.
     private final class RecordingForwardingTransport: ClientTransport, @unchecked Sendable {
         private let base: MockServerTransport
         private let lock = NSLock()
@@ -169,17 +160,12 @@ private final class HeldFirstPreviewTransport: ClientTransport, @unchecked Senda
 
 private struct StoreRefused: Error {}
 
-/// A credential store whose save always fails, for the grant-custody
-/// failure path.
 private struct FailingCredentialStore: DeviceCredentialStore {
     func load() throws -> DeviceCredential? { nil }
     func save(_ credential: DeviceCredential) throws { throw StoreRefused() }
     func delete() throws {}
 }
 
-/// Holds a credential but refuses to delete it, for the re-pair path where
-/// the delete fails and the session must stay ready with the credential
-/// intact (#1458).
 private final class DeleteRefusingCredentialStore: DeviceCredentialStore, @unchecked Sendable {
     private let lock = NSLock()
     private var credential: DeviceCredential?
@@ -193,9 +179,6 @@ private final class DeleteRefusingCredentialStore: DeviceCredentialStore, @unche
     func delete() throws { throw StoreRefused() }
 }
 
-/// Reports the credential gone but still throws from delete, mirroring the
-/// macOS store that removes the authoritative Data Protection item before a
-/// later legacy-Keychain error surfaces (#1458 re-pair recovery).
 private final class PartialDeleteCredentialStore: DeviceCredentialStore, @unchecked Sendable {
     private let lock = NSLock()
     private var credential: DeviceCredential?
@@ -214,10 +197,6 @@ private final class PartialDeleteCredentialStore: DeviceCredentialStore, @unchec
 
 private struct LoadRefused: Error {}
 
-/// Loads until a delete is attempted, then throws from load, mirroring a
-/// locked or ACL-restricted Keychain where a failed delete cannot be
-/// confirmed by a reload: the credential may still exist, so re-pair must
-/// treat it as indeterminate and stay ready (#1458 re-pair recovery).
 private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialStore, @unchecked Sendable {
     private let lock = NSLock()
     private var credential: DeviceCredential?
@@ -242,9 +221,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
 
 @Suite @MainActor struct PairingModelTests {
     @Test func previewFactsFollowTheCodeAndClearOnRejection() async throws {
-        // Plan §5.14 pairing facts: a live code previews to the daemon's
-        // facts without being consumed; editing the code drops them until
-        // the daemon answers again; a dead code shows nothing, never why.
         let server = MockServer(
             authMode: .enforcing, pairingCodes: ["483911": .valid, "USEDUP": .consumed])
         let model = PairingModel(
@@ -267,13 +243,10 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
         #expect(model.facts == nil)
         await model.refreshFacts()
         #expect(model.facts == nil)
-        // A refused preview says so (F64), where it once left the screen
-        // waiting on host details that never came, and a new code clears it.
         #expect(model.preview == .refused)
         model.pairingCode = "483912"
         #expect(model.preview == .idle)
 
-        // The previewed code is still redeemable.
         model.pairingCode = "483911"
         model.displayName = "Ben's iPhone"
         await model.refreshFacts()
@@ -316,7 +289,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
         )
         let model = PairingModel(client: client, credentials: InMemoryCredentialStore())
 
-        // 1. Transport throws before any response arrives.
         model.pairingCode = "483911"
         await model.refreshFacts()
         #expect(model.facts == nil)
@@ -324,7 +296,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
         let unreachableNotice = try #require(PairingView.previewFailureNotice(for: model.preview))
         #expect(unreachableNotice.keyword == "Unreachable")
 
-        // 2. Non-200/403 HTTP status.
         transport.set(.respond(status: .badGateway, contentType: "text/plain", body: "bad gateway"))
         await model.refreshFacts()
         #expect(model.facts == nil)
@@ -333,7 +304,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
         #expect(statusNotice.keyword == "Failed")
         #expect(statusNotice.sentence.contains("HTTP 502"))
 
-        // 3. 200 whose body does not decode as PairingFacts.
         transport.set(.respond(status: .ok, contentType: "application/json", body: "not-json"))
         await model.refreshFacts()
         #expect(model.facts == nil)
@@ -344,11 +314,9 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
             PairingView.previewFailureNotice(for: .unexpectedAnswer(statusCode: nil)))
         #expect(!nilStatusNotice.sentence.contains("HTTP"))
 
-        // Changing the code clears the failure.
         model.pairingCode = "483912"
         #expect(model.preview == .idle)
 
-        // Check Again on the failed code recovers once the daemon answers.
         model.pairingCode = "483911"
         transport.set(.failInTransit)
         await model.refreshFacts()
@@ -386,8 +354,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
         #expect(model.facts == MockServer.pairingFacts)
         #expect(model.preview == .idle)
 
-        // Editing the code while a preview is in flight clears state and drops
-        // the earlier code's late refusal.
         box.observedInFlight = []
         box.replaceCodeInFlight = "483911"
         model.pairingCode = "USEDUP"
@@ -399,8 +365,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
     }
 
     @Test func previewDropsStaleSameCodeAnswerAfterNewerRefreshSettles() async throws {
-        // An older preview for the same code (for example, an overlapping
-        // Check Again task) must not overwrite a newer refresh's settled facts.
         let server = MockServer(authMode: .enforcing, pairingCodes: ["483911": .valid])
         let transport = HeldFirstPreviewTransport(
             base: MockServerTransport(server: server),
@@ -436,7 +400,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
         #expect(!model.canSubmit)
         model.pairingCode = "483911"
         model.displayName = "Ben's iPhone"
-        // Pair stays closed until the preview answers for this code.
         #expect(!model.canSubmit)
         await model.refreshFacts()
         #expect(model.canSubmit)
@@ -447,8 +410,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
         #expect(credential.token.hasPrefix("fsd1."))
         #expect(credential.ntfySubscription.serverURL == "https://ntfy.example")
         #expect(credential.ntfySubscription.topic == "fs-00000000000000000000000000000001")
-        // Custody moved inside the same operation: the stored credential
-        // is the returned one.
         #expect(try credentials.load() == credential)
     }
 
@@ -481,7 +442,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
         #expect(!model.canSubmit)
         #expect(await model.pair() == nil)
 
-        // A code the daemon does describe opens the control again.
         model.pairingCode = "483911"
         await model.refreshFacts()
         #expect(model.facts != nil)
@@ -625,10 +585,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
     @Test func rejectionSurfacesOneUndifferentiatedMessage() async throws {
         let credentials = InMemoryCredentialStore()
 
-        // Pair is closed until the preview describes the code, so the
-        // rejection the operator can still reach is a code that dies
-        // between the preview and the exchange. Each way of dying must
-        // read the same.
         var failures: Set<String> = []
         for deadState in [MockServer.PairingCodeState.consumed, .expired] {
             let server = MockServer(
@@ -648,15 +604,11 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
             }
             failures.insert(message)
         }
-        // Test 13's client face: the UI can say no more than the daemon
-        // did, so every rejection reads identically.
         #expect(failures.count == 1)
         #expect(try credentials.load() == nil)
     }
 
     @Test func aGrantWhoseCredentialCannotBeStoredFailsLoud() async throws {
-        // The token appears exactly once, in the grant; losing custody
-        // is unrecoverable and must never present as paired.
         let server = MockServer(authMode: .enforcing, pairingCodes: ["483911": .valid])
         let model = PairingModel(
             client: APIClientFactory.mock(server: server),
@@ -855,8 +807,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
         }
     }
 
-    /// Runs the tier-aware resolution with no explicit launch mode, recording
-    /// which readiness files it reads.
     private func tierLaunchMode(
         _ environment: FreesideEnvironment,
         readinessDirectory: String? = nil,
@@ -899,7 +849,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
             #expect(
                 try tierLaunchMode(environment, readiness: .ready(readiness), readPaths: &readPaths)
                     == .live(url, pairingCode: "483911"))
-            // Another tier's daemon URL in this tier's file is not this tier's daemon.
             let foreign = DaemonReadiness(
                 apiURL: try #require(URL(string: "http://127.0.0.1:\(port == 7331 ? 7332 : 7331)")),
                 pairingCode: "foreign", environment: environment, runID: "test-run")
@@ -910,8 +859,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
                 try tierLaunchMode(
                     environment, persistedServerURL: "https://daemon.example", readPaths: &readPaths)
                     == .live(try #require(URL(string: "https://daemon.example")), pairingCode: ""))
-            // An expired code in a supervised tier's file is no readiness:
-            // the persisted deployment still wins.
             #expect(
                 try tierLaunchMode(
                     environment, persistedServerURL: "https://daemon.example", readiness: .expired(readiness),
@@ -944,9 +891,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
                 readPaths: &readPaths)
                 == .live(runURL, pairingCode: "483911"))
         #expect(readPaths == ["/tmp/run-1/readiness.json"])
-        // A run whose code expired is still the run to reach: the directory
-        // may hold its credential, and if not, the operator pairs with it
-        // using a fresh code.
         #expect(
             try tierLaunchMode(
                 .ephemeral, readinessDirectory: "/tmp/run-1",
@@ -955,8 +899,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
                     DaemonReadiness(apiURL: runURL, pairingCode: "483911", environment: .ephemeral, runID: "test-run")),
                 readPaths: &readPaths)
                 == .live(runURL, pairingCode: ""))
-        // A run that has not published asks rather than falling back to any
-        // other daemon.
         #expect(
             try tierLaunchMode(
                 .ephemeral, readinessDirectory: "/tmp/run-1",
@@ -965,9 +907,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
     }
 
     @Test func ephemeralNeverProbesStoredCredentials() throws {
-        // Ephemeral credentials live in memory, and a Debug build shares
-        // prod's Keychain identity, so resolution must not load a Keychain
-        // item even when it follows a readiness file.
         let runURL = try #require(URL(string: "http://127.0.0.1:52811"))
         var probed: [URL] = []
         var readPaths: [String] = []
@@ -1016,7 +955,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
             (prodRoot.path, FreesideEnvironment.prod),
             (prodRoot.appendingPathComponent("daemon").path, .prod),
             (applicationSupport.appendingPathComponent("Freeside Dev/daemon").path, .dev),
-            // An alias resolves to the root it names.
             (alias.appendingPathComponent("daemon").path, .prod),
         ] {
             #expect(throws: AppSession.LaunchError.readinessDirectoryUnderSupervisedRoot(path, owner)) {
@@ -1026,7 +964,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
         }
         #expect(readPaths.isEmpty)
 
-        // A sibling that only shares the root's name as a prefix is not inside it.
         let sibling = applicationSupport.appendingPathComponent("Freeside Devious/daemon").path
         #expect(
             try tierLaunchMode(
@@ -1038,7 +975,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
     @Test func explicitLaunchModesStillWinInEveryTier() throws {
         let explicitURL = try #require(URL(string: "http://127.0.0.1:9000"))
         for environment in FreesideEnvironment.allCases {
-            // A refused file is present; every explicit mode wins over it.
             let refused = DaemonReadinessOutcome.refused(.daemonTooOld(app: environment))
             let readinessDirectory = environment.isSupervised ? nil : "/tmp/run-1"
             let resolve = { (argumentServerURL: String?, pairingDemo: Bool, mockMode: Bool) throws in
@@ -1055,8 +991,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
         }
     }
 
-    /// Each tier refuses a readiness file stamped for another environment
-    /// and never falls through to its persisted URL or fixed port (#1504).
     @Test func aRefusedReadinessFileBeatsPersistedURLAndFixedPortInEveryTier() throws {
         for (environment, other) in [
             (FreesideEnvironment.prod, FreesideEnvironment.dev), (.dev, .prod), (.ephemeral, .dev),
@@ -1235,8 +1169,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
             Issue.record("expected a ready session, got \(session.phase)")
             return
         }
-        // The synced surface runs under the minted identity and
-        // credential: a full bootstrap round-trips the enforcing server.
         #expect(coordinator.store.device.deviceID == credential.deviceID)
         await coordinator.bootstrap()
         #expect(coordinator.store.freshness == .fresh)
@@ -1244,10 +1176,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
     }
 
     @Test func credentialsAndCacheAreScopedToTheDaemonDeployment() throws {
-        // A device credential is minted by one daemon; the live
-        // composition keys both the Keychain lookup and the cache
-        // directory on the deployment, so a token paired with one daemon
-        // can never be attached to a request for another.
         let a = URL(string: "https://Daemon.Example:8443/")!
         let sameAsA = URL(string: "https://daemon.example:8443")!
         let otherPort = URL(string: "https://daemon.example:9000")!
@@ -1259,9 +1187,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
         #expect(AppSession.cacheDirectory(for: a) == AppSession.cacheDirectory(for: sameAsA))
         #expect(AppSession.cacheDirectory(for: a) != AppSession.cacheDirectory(for: otherPort))
 
-        // The directory derivation must be exactly as injective as the
-        // key: URLs whose keys differ only in characters a naive
-        // sanitization would collapse still get distinct directories.
         let colonPath = URL(string: "https://daemon.example/a:b")!
         let slashPath = URL(string: "https://daemon.example/a/b")!
         let encodedSlashPath = URL(string: "https://daemon.example/a%2Fb")!
@@ -1279,12 +1204,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
     }
 
     @Test func completePairingPersistsTheLiveDeploymentURLForRelaunch() async throws {
-        // On iOS an unadorned home-screen relaunch passes no launch
-        // arguments and reads no daemon-host readiness file, so the paired
-        // deployment URL must persist for `fromEnvironment()` to re-enter
-        // live mode instead of the mock. A live session (deploymentURL set)
-        // records it at pairing; the recorded value round-trips through
-        // launchMode's persisted-URL branch back to the same deployment.
         let deploymentURL = URL(string: "http://100.64.0.1:7331")!
         let server = MockServer(authMode: .enforcing, pairingCodes: ["483911": .valid])
         let credentials = InMemoryCredentialStore()
@@ -1320,9 +1239,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
     }
 
     @Test func completePairingPersistsNothingWithoutALiveDeployment() async throws {
-        // Mock and pairing-demo sessions carry no deploymentURL; pairing
-        // them must not write a persisted URL that would strand a later
-        // launch on a bogus deployment.
         let server = MockServer(authMode: .enforcing, pairingCodes: ["483911": .valid])
         let credentials = InMemoryCredentialStore()
         var persisted: [URL] = []
@@ -1362,8 +1278,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
         #expect(coordinator.store.device.deviceID == "device-7")
     }
 
-    /// The Devices sheet shows the phone where to subscribe, so the session
-    /// reports the stored subscription, and only while paired.
     @Test func aSessionReportsItsNtfySubscriptionOnlyWhilePaired() throws {
         let subscription = try #require(
             DeviceNtfySubscription(
@@ -1407,7 +1321,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
     }
 
     @Test func serverURLFollowsTheSelectedDeployment() {
-        // The window subtitle reads it, so it tracks connect and changeServer.
         let launchURL = URL(string: "http://127.0.0.1:7331")!
         let typedURL = URL(string: "http://127.0.0.1:49152")!
         let session = AppSession(
@@ -1424,9 +1337,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
     }
 
     @Test func readinessRunIsFollowedOnlyWhenTheReadinessFileChoseTheDeployment() {
-        // A server, demo, or mock argument outranks the readiness file, and
-        // an absent or refused file leaves the operator to pick a deployment,
-        // so none of those launches may name the readiness run.
         let path = "/tmp/wt/.dev-instance.abc123/daemon"
         let runURL = URL(string: "http://127.0.0.1:49152")!
         #expect(
@@ -1447,8 +1357,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
     }
 
     @Test func readinessDirectoryLastsOnlyWhileTheSessionShowsThatRun() {
-        // After changeServer or a typed address, the worktree label would
-        // name a daemon the window no longer shows.
         let runURL = URL(string: "http://127.0.0.1:49152")!
         let directory = URL(fileURLWithPath: "/tmp/wt/.dev-instance.abc123/daemon", isDirectory: true)
         let session = AppSession(
@@ -1469,11 +1377,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
     }
 
     @Test func ephemeralKeepsDeviceCredentialsOutOfTheKeychain() {
-        // An ephemeral run may reuse a fixed port with a fresh credential
-        // database; a Keychain credential from an earlier run would skip
-        // that run's pairing, so only the supervised tiers use the Keychain.
-        // An ephemeral launch that followed a readiness directory keeps that
-        // run's credential in the directory, so it lasts as long as the root.
         let url = URL(string: "http://127.0.0.1:7400")!
         let keychain = InMemoryCredentialStore()
         func store(_ environment: FreesideEnvironment) -> InMemoryCredentialStore? {
@@ -1491,20 +1394,13 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
             readinessRun: AppSession.ReadinessRun(directory: directory, deploymentURL: url))
         let runStore = followed(URL(string: "http://127.0.0.1:7400/")!) as? ReadinessDirectoryCredentialStore
         #expect(runStore?.fileURL == directory.appendingPathComponent(ReadinessDirectoryCredentialStore.fileName))
-        // A server typed later in the same window is another deployment.
         #expect(followed(URL(string: "http://127.0.0.1:7401")!) is InMemoryCredentialStore)
-        // The supervised tiers ignore a readiness run.
         let supervised = AppSession.credentialStore(
             for: .dev, keychainStore: { _ in keychain },
             readinessRun: AppSession.ReadinessRun(directory: directory, deploymentURL: url))
         #expect(supervised(url) as? InMemoryCredentialStore === keychain)
     }
 
-    /// #3448: an ephemeral app relaunched on the same root with no code (how
-    /// it launches once the root's code expired) opens paired with the
-    /// credential its first launch stored there; a new root pairs afresh;
-    /// and a rejected credential's re-pair removes it, so the next launch
-    /// pairs too.
     @Test func ephemeralPairingLastsAsLongAsTheRoot() throws {
         let runURL = try #require(URL(string: "http://127.0.0.1:52811"))
         let root = FileManager.default.temporaryDirectory
@@ -1540,8 +1436,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
             return
         }
 
-        // The daemon refused the token (a 401 marks the store
-        // unauthenticated); the operator's re-pair removes the file.
         coordinator.store.publish(.unauthenticated)
         try relaunched.rePair()
         guard case .needsPairing = relaunched.phase else {
@@ -1556,8 +1450,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
     }
 
     @Test func aTypedServerUsesTheSessionsCredentialStore() {
-        // `connect(serverURL:)` keeps the launch's credential rule, so a
-        // server typed into an ephemeral app never reaches the Keychain.
         let typedURL = URL(string: "http://127.0.0.1:7400")!
         var requested: [URL] = []
         let session = AppSession(
@@ -1580,12 +1472,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
     }
 
     @Test func aCredentialReadyLiveSessionPersistsItsDeploymentURL() async throws {
-        // A live launch whose Keychain already holds a credential enters
-        // `.ready` in init without pairing, so init is the only persistence
-        // write; `completePairing` never runs. Skipping it strands the next
-        // unadorned relaunch on address entry or a previously persisted server
-        // (reinstall with preserved Keychain and cleared preferences, or
-        // switching back to a previously paired daemon).
         let deploymentURL = URL(string: "http://100.64.0.1:7331")!
         let credentials = InMemoryCredentialStore(
             credential: DeviceCredential(
@@ -1617,9 +1503,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
     }
 
     @Test func aCredentialReadySessionWithoutALiveDeploymentPersistsNothing() async throws {
-        // Mock and pairing-demo sessions carry no deploymentURL even when a
-        // credential is already present, so the immediate-ready init path
-        // must not write a persisted URL that would strand a later launch.
         let credentials = InMemoryCredentialStore(
             credential: DeviceCredential(
                 deviceID: "device-9", token: testDeviceToken(for: "device-9"),
@@ -1639,8 +1522,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
     }
 
     @Test func rePairDeletesTheCredentialAndReturnsToPairing() throws {
-        // #1458 acceptance 1: the operator's in-app recovery from a rejected
-        // credential clears this deployment's credential and reopens pairing.
         let credentials = InMemoryCredentialStore(
             credential: DeviceCredential(
                 deviceID: "device-old", token: testDeviceToken(for: "device-old"),
@@ -1664,10 +1545,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
     }
 
     @Test func rePairThatCannotDeleteStaysReadyAndKeepsTheCredential() throws {
-        // #1458 acceptance 2: deleting a credential is unrecoverable, so a
-        // failed delete must never present as paired-again; the session stays
-        // ready over the still-stored credential and the error reaches the
-        // caller.
         let credential = DeviceCredential(
             deviceID: "device-stuck", token: testDeviceToken(for: "device-stuck"),
             ntfySubscription: .mock)!
@@ -1691,11 +1568,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
     }
 
     @Test func rePairReturnsToPairingWhenDeleteRemovedTheCredentialThenThrew() throws {
-        // #1458: on macOS `delete()` removes the authoritative credential
-        // before a legacy-Keychain error can surface, so a thrown delete does
-        // not prove the credential survived. When it is already gone, re-pair
-        // must return to pairing rather than strand a "still paired" session
-        // that has no usable bearer token.
         let credentials = PartialDeleteCredentialStore(
             credential: DeviceCredential(
                 deviceID: "device-old", token: testDeviceToken(for: "device-old"),
@@ -1719,11 +1591,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
     }
 
     @Test func rePairStaysReadyWhenAFailedDeleteCannotBeConfirmedByReload() throws {
-        // #1458 review: when `delete()` throws and the reload also throws (a
-        // locked or ACL-restricted Keychain), the credential may still exist.
-        // Re-pair must treat that as indeterminate: surface the failure and
-        // stay ready rather than show pairing over a credential that might
-        // still answer requests.
         let credentials = ReloadFailingAfterDeleteCredentialStore(
             credential: DeviceCredential(
                 deviceID: "device-stuck", token: testDeviceToken(for: "device-stuck"),
@@ -1746,8 +1613,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
     }
 
     @Test func rePairThenPairingReturnsToReadyWithoutChangingTheDeployment() async throws {
-        // #1458 acceptance 3: after re-pairing, a fresh pairing mints a new
-        // device and returns to ready against the same deployment.
         let deploymentURL = URL(string: "http://100.64.0.1:7331")!
         let server = MockServer(authMode: .enforcing, pairingCodes: ["483911": .valid])
         let credentials = InMemoryCredentialStore(
@@ -1784,16 +1649,10 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
         }
         #expect(coordinator.store.device.deviceID == credential.deviceID)
         #expect(credential.deviceID != "device-old")
-        // completePairing records the same deployment again; the deployment
-        // the session pairs against never changed.
         #expect(persisted == [deploymentURL, deploymentURL])
     }
 
     @Test func endingASupersededPairingLeavesTheNewCredentialAlone() async throws {
-        // The Devices screen signs out on the daemon's answer to a
-        // self-revocation. That answer can arrive after the operator has
-        // already paired again, when the stored credential is the new
-        // device's: only the pairing the answer is about may be ended.
         let server = MockServer(authMode: .enforcing, pairingCodes: ["483911": .valid])
         let credentials = InMemoryCredentialStore(
             credential: DeviceCredential(
@@ -1828,7 +1687,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
         }
         #expect(try credentials.load()?.deviceID == credential.deviceID)
 
-        // The pairing the session is on ends as `rePair()` does.
         try session.rePair(endingPairingOf: current)
         guard case .needsPairing = session.phase else {
             Issue.record("expected pairing after ending the current pairing, got \(session.phase)")
@@ -1838,8 +1696,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
     }
 
     @Test func aRelaunchAfterRePairLandsOnPairing() throws {
-        // #1458 acceptance 4: the delete persists, so a new session built on
-        // the same store starts at pairing, not the revoked banner.
         let credentials = InMemoryCredentialStore(
             credential: DeviceCredential(
                 deviceID: "device-old", token: testDeviceToken(for: "device-old"),
@@ -1862,9 +1718,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
     }
 
     @Test func rePairPrefillsFromTheLastReadinessAndKeepsOperatorInput() throws {
-        // #1458 acceptance 5: the fresh pairing screen prefills from the last
-        // readiness the session received, the same as a launch does, and an
-        // operator-typed code is never overwritten.
         let deploymentURL = prodDaemonURL
         let credentials = InMemoryCredentialStore(
             credential: DeviceCredential(
@@ -1875,8 +1728,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
             credentials: credentials,
             cache: InMemoryCacheStore(),
             deploymentURL: deploymentURL)
-        // The Mac delivers readiness on change, so a ready session receives
-        // it well before it re-pairs; it is remembered, not applied yet.
         session.applyReadiness(
             DaemonReadiness(apiURL: deploymentURL, pairingCode: "fresh-code", environment: .prod, runID: "test-run"))
         guard case .ready = session.phase else {
@@ -1898,8 +1749,6 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
     }
 }
 
-/// Points the user-domain Application Support directory at a test sandbox,
-/// so tier state roots resolve there.
 private final class ApplicationSupportOverride: FileManager, @unchecked Sendable {
     private let applicationSupport: URL
 

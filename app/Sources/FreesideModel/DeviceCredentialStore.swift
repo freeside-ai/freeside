@@ -1,8 +1,5 @@
 import Foundation
 
-/// The private ntfy read capability minted for one paired device. Validation
-/// mirrors the daemon boundary so a malformed grant never becomes durable
-/// client authority.
 public struct DeviceNtfySubscription: Equatable, Sendable {
     public let serverURL: String
     public let topic: String
@@ -24,15 +21,12 @@ public struct DeviceNtfySubscription: Equatable, Sendable {
         self.topic = topic
     }
 
-    /// Whether the server is ntfy's own hosted one. The ntfy app subscribes
-    /// there unless told otherwise, so setup then needs only the topic.
     public var usesHostedServer: Bool {
         guard let components = URLComponents(string: serverURL) else { return false }
         return components.scheme?.lowercased() == "https" && components.host?.lowercased() == "ntfy.sh"
             && (components.port ?? 443) == 443 && (components.path.isEmpty || components.path == "/")
     }
 
-    /// Valid non-secret fixture material for previews and tests.
     // swift-format-ignore: NeverForceUnwrap
     public static let mock = DeviceNtfySubscription(
         serverURL: "https://ntfy.example",
@@ -171,10 +165,6 @@ public struct DeviceNtfySubscription: Equatable, Sendable {
         return isCanonicalIPv4(literal) && literal.hasPrefix("127.")
     }
 
-    /// The 16 network-order bytes of an IPv6 literal, or nil when the text
-    /// is not one. Callers strip any zone first: Darwin's inet_pton accepts
-    /// `%zone` and folds it into the address bytes. POSIX inet_pton keeps
-    /// the parse free of the Apple-only Network framework.
     private static func ipv6Bytes(_ literal: String) -> [UInt8]? {
         var address = in6_addr()
         guard inet_pton(AF_INET6, literal, &address) == 1 else { return nil }
@@ -204,9 +194,6 @@ public struct DeviceNtfySubscription: Equatable, Sendable {
     }
 }
 
-/// The paired device's private grant material, minted once by the pairing
-/// exchange. Both the bearer token and ntfy subscription appear only there,
-/// so custody moves into one Keychain record before the app presents as paired.
 public struct DeviceCredential: Equatable, Sendable {
     public let deviceID: String
     public let token: String
@@ -261,17 +248,12 @@ public struct DeviceCredential: Equatable, Sendable {
     }
 }
 
-/// Custody of the private pairing grant — and of nothing else. The bearer
-/// token and ntfy capability stay together in Keychain and never enter the
-/// disposable disk cache. Unlike that cache, credential operations fail loud:
-/// a save that silently lost either value would strand the device.
 public protocol DeviceCredentialStore: Sendable {
     func load() throws -> DeviceCredential?
     func save(_ credential: DeviceCredential) throws
     func delete() throws
 }
 
-/// Keeps the credential in memory only; for tests and previews.
 public final class InMemoryCredentialStore: DeviceCredentialStore, @unchecked Sendable {
     private let lock = NSLock()
     private var credential: DeviceCredential?

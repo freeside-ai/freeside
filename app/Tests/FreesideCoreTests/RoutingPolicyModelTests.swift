@@ -10,8 +10,6 @@ private let claudeMac = UsageFixtures.readingCollectorID
 private let claudeMini = UsageFixtures.readingSecondEnrollmentID
 private let codexMac = UsageFixtures.unsupportedCollectorID
 
-/// #2394: the routing policy reads from sync, and a change is a saved
-/// command that reads as recorded only once sync shows its revision.
 @Suite @MainActor struct RoutingPolicyModelTests {
     private func coordinator(
         _ server: MockServer = MockServer(), cache: any CacheStore = InMemoryCacheStore()
@@ -23,8 +21,6 @@ private let codexMac = UsageFixtures.unsupportedCollectorID
         return result
     }
 
-    /// Begins an edit that puts the second Claude enrollment first for the
-    /// implementer.
     private func editImplementer(_ model: RoutingPolicyModel) {
         model.beginEditing()
         model.draft?.add(claudeMini, to: .implementer)
@@ -35,8 +31,6 @@ private let codexMac = UsageFixtures.unsupportedCollectorID
     private func revision(_ coordinator: SyncCoordinator) async throws -> Int64 {
         try await coordinator.store.client.getSyncRevision().ok.body.json.revision
     }
-
-    // MARK: Reading
 
     @Test func syncAdoptsThePolicyAndARelaunchRestoresIt() async throws {
         let cache = InMemoryCacheStore()
@@ -56,9 +50,6 @@ private let codexMac = UsageFixtures.unsupportedCollectorID
             RoutingPolicyView.lineupText(model.lineupSelection(for: .reviewer))
                 == "Lineup: \(UsageFixtures.unsupportedCollectorID) · gpt-codex · harness_default")
         #expect(RoutingPolicyView.lineupText(nil) == "Lineup")
-        // A popup names the selection its roles share: Reviewer has one
-        // role; Writer's remediator sits on claude-secondary while its
-        // specifier and implementer sit on claude-primary.
         #expect(model.sharedLineupSelection(.reviewer) == codex)
         #expect(model.sharedLineupSelection(.writer) == nil)
         #expect(RoutingPolicyView.lineupText(model.sharedLineupSelection(.writer)) == "Lineup")
@@ -79,7 +70,6 @@ private let codexMac = UsageFixtures.unsupportedCollectorID
         #expect(SettingsSummary.agents(RoutingPolicyModel(coordinator: withPolicy)) == "\(claudeMac) · \(codexMac)")
         let without = await coordinator(MockServer(routingPolicy: nil))
         #expect(SettingsSummary.agents(RoutingPolicyModel(coordinator: without)) == "No policy")
-        // Each enrollment once, in role order, however many roles order it.
         var policy = UsageFixtures.defaultRoutingPolicy()
         policy.roles = [
             .init(role: .implementer, enrollments: [codexMac, claudeMac]),
@@ -89,8 +79,6 @@ private let codexMac = UsageFixtures.unsupportedCollectorID
         #expect(
             SettingsSummary.agents(RoutingPolicyModel(coordinator: shared)) == "\(codexMac) · \(claudeMac)")
     }
-
-    // MARK: Offering
 
     @Test func aRoleOffersOnlyCatalogEnrollmentsItDoesNotOrder() async throws {
         let coordinator = await coordinator()
@@ -117,16 +105,12 @@ private let codexMac = UsageFixtures.unsupportedCollectorID
         #expect(model.draft == nil)
     }
 
-    /// The daemon accepts only a pool an ordered enrollment sits on, so the
-    /// edit offers no other; `spare` has no enrollment, and the policy
-    /// doesn't order the second Claude enrollment.
     @Test func drainFirstOffersOnlyPoolsAnOrderedEnrollmentIsOn() async throws {
         let model = RoutingPolicyModel(coordinator: await coordinator())
         #expect(
             model.drainFirstPools.map(\.pool.id) == [UsageFixtures.readingPoolID, UsageFixtures.unsupportedPoolID])
         #expect(model.drainFirstPools.first?.enrollments == [claudeMac])
         #expect(model.drainFirstPools.last?.enrollments == [codexMac])
-        // An open draft's orders decide, not the stored policy's.
         model.beginEditing()
         model.draft?.add(claudeMini, to: .reviewer)
         model.draft?.remove(codexMac, from: .implementer)
@@ -149,7 +133,6 @@ private let codexMac = UsageFixtures.unsupportedCollectorID
                 .init(role: .implementer, enrollments: [codexMac, claudeMac]),
                 .init(role: .reviewer, enrollments: [claudeMac]),
             ])
-        // Removing a role's last agent returns the role to the lineup.
         draft.remove(claudeMac, from: .reviewer)
         #expect(draft.roles.map(\.role) == [.implementer])
         #expect(draft.baseRevision == 2)
@@ -165,10 +148,6 @@ private let codexMac = UsageFixtures.unsupportedCollectorID
         #expect(draft.roles == [.init(role: .implementer, enrollments: [claudeMac, codexMac])])
     }
 
-    /// A revision stored before policies ordered enrollments (#2736) names
-    /// agents, which order nothing since the tree dropped its agents
-    /// (#2599): the pane shows the names, and an edit starts with the role
-    /// unordered, so its first save sends enrollments.
     @Test func anAgentsFormRevisionShowsNamesAndStartsTheDraftUnordered() async throws {
         var policy = UsageFixtures.defaultRoutingPolicy()
         policy.roles = [.init(role: .implementer, agents: ["codex-primary", "retired-agent", "claude-primary"])]
@@ -189,9 +168,6 @@ private let codexMac = UsageFixtures.unsupportedCollectorID
         #expect(RoutingPolicyDraft(policy: policy, syncEpoch: "epoch").roles.isEmpty)
     }
 
-    /// A popup choice saves at once, with no editor to review, so over an
-    /// agents-form revision it sends the chosen enrollment alone: every
-    /// role's agent names order nothing (#2599), so the save drops them.
     @Test func aPopupChoiceOverAnAgentsFormRevisionDropsTheNames() async throws {
         var policy = UsageFixtures.defaultRoutingPolicy()
         policy.roles = [
@@ -213,7 +189,6 @@ private let codexMac = UsageFixtures.unsupportedCollectorID
         let model = RoutingPolicyModel(coordinator: coordinator)
         editImplementer(model)
         #expect(model.saveBlocker == nil)
-        // A restore that lands on the same policy revision in a new epoch.
         await server.rotateEpoch()
         await coordinator.refresh()
         #expect(coordinator.routingPolicy?.policy.revision == model.draft?.baseRevision)
@@ -233,7 +208,6 @@ private let codexMac = UsageFixtures.unsupportedCollectorID
         #expect(model.saveBlocker?.contains("doesn't hold") == true)
         model.cancelEditing()
 
-        // Either half alone is a change; the pair as it was is not.
         model.beginEditing()
         model.draft?.drainFirstAccount = UsageFixtures.readingPoolID
         #expect(model.saveBlocker == nil)
@@ -241,15 +215,12 @@ private let codexMac = UsageFixtures.unsupportedCollectorID
         #expect(model.saveBlocker == "No change to save.")
         model.cancelEditing()
 
-        // Another operator's change, adopted mid-edit, blocks the stale draft.
         editImplementer(model)
         #expect(model.saveBlocker == nil)
         try await submitFromAnotherDevice(server, coordinator, enrollments: [codexMac], expected: 2)
         await coordinator.refresh()
         #expect(model.saveBlocker?.contains("changed while you were editing") == true)
     }
-
-    // MARK: Sending
 
     @Test func aSavedChangeIsConfirmedByTheSyncedRevision() async throws {
         let cache = InMemoryCacheStore()
@@ -269,8 +240,6 @@ private let codexMac = UsageFixtures.unsupportedCollectorID
         #expect(cache.load()?.pendingRoutingPolicyChange == nil)
     }
 
-    /// The sheet edits only the orders: a command without the account would
-    /// clear it, so a save keeps the drain-first account it started from.
     @Test func aSavedChangeKeepsTheDrainFirstAccount() async throws {
         var policy = UsageFixtures.defaultRoutingPolicy()
         policy.drain_first_account = UsageFixtures.unsupportedPoolID
@@ -296,15 +265,11 @@ private let codexMac = UsageFixtures.unsupportedCollectorID
             await model.save()
             #expect(coordinator.routingPolicy?.policy.revision == revision)
             #expect(coordinator.routingPolicy?.policy.drain_first_account == account)
-            // An account-only change sends the orders unchanged.
             #expect(coordinator.routingPolicy?.policy.roles == roles)
             #expect(model.confirmed?.recorded == true)
         }
     }
 
-    /// A pool no ordered enrollment sits on blocks Save. The policy here
-    /// drains codex-b first but orders only a Claude enrollment, as one
-    /// stored before the daemon checked the account against the orders.
     @Test func aStaleAccountBlocksSave() async throws {
         var policy = UsageFixtures.defaultRoutingPolicy()
         policy.drain_first_account = UsageFixtures.unsupportedPoolID
@@ -348,7 +313,6 @@ private let codexMac = UsageFixtures.unsupportedCollectorID
         let coordinator = await coordinator(server)
         let model = RoutingPolicyModel(coordinator: coordinator)
         editImplementer(model)
-        // The daemon accepts the change, but the follow-up bootstrap fails.
         await server.setBeforeRespond { operation in
             if operation == "getSyncBootstrap" { throw MockServer.ForcedStatus(503) }
         }
@@ -385,7 +349,6 @@ private let codexMac = UsageFixtures.unsupportedCollectorID
         let coordinator = await coordinator(server, cache: cache)
         let model = RoutingPolicyModel(coordinator: coordinator)
         editImplementer(model)
-        // Another operator changes the policy after this device last synced.
         try await submitFromAnotherDevice(
             server, coordinator, enrollments: [codexMac], drainFirst: UsageFixtures.unsupportedPoolID, expected: 2)
         await model.save()
@@ -398,9 +361,7 @@ private let codexMac = UsageFixtures.unsupportedCollectorID
                 == "Revision 3 · Implementer: \(codexMac) · Drain first: codex-b")
         #expect(coordinator.pendingRoutingPolicyChange == nil)
         #expect(cache.load()?.pendingRoutingPolicyChange == nil)
-        // The refusal's policy reaches state only through sync.
         #expect(coordinator.routingPolicy?.policy == failure.currentPolicy)
-        // A sheet reopened after the refusal still shows it.
         #expect(RoutingPolicyModel(coordinator: coordinator).failure == failure)
     }
 
@@ -427,11 +388,9 @@ private let codexMac = UsageFixtures.unsupportedCollectorID
             submissionDaemonID: "mock")
         #expect(restored.pendingRoutingPolicyChange == saved)
         await restored.refresh()
-        // A relaunch never resends on its own.
         #expect(restored.pendingRoutingPolicyChange == saved)
         let restoredModel = RoutingPolicyModel(coordinator: restored)
         await restoredModel.retry()
-        // The replay returns the recorded receipt and applies nothing twice.
         #expect(restored.pendingRoutingPolicyChange == nil)
         #expect(try await revision(restored) == applied)
         #expect(restoredModel.confirmed?.command_id == saved.command.command_id)
@@ -499,8 +458,6 @@ private let codexMac = UsageFixtures.unsupportedCollectorID
         await model.save()
         #expect(coordinator.pendingRoutingPolicyChange?.receipt != nil)
         await server.setBeforeRespond(nil)
-        // A restore: revisions from the old epoch can't be compared, even
-        // when the restored policy's revision reaches the receipt's.
         await server.rotateEpoch(revision: 1)
         await coordinator.refresh()
         #expect(coordinator.pendingRoutingPolicyChange == nil)
@@ -528,10 +485,6 @@ private let codexMac = UsageFixtures.unsupportedCollectorID
         #expect(coordinator.routingPolicy?.policy == UsageFixtures.defaultRoutingPolicy())
     }
 
-    // MARK: Popups
-
-    /// The canvas's shape: the three writer roles share one order, the
-    /// reviewer has its own, and a drain-first account is set.
     private func agreeingPolicy() -> Components.Schemas.RoutingPolicy {
         var policy = UsageFixtures.defaultRoutingPolicy()
         let writers = [claudeMac, codexMac]
@@ -561,8 +514,6 @@ private let codexMac = UsageFixtures.unsupportedCollectorID
         #expect(model.draft == nil)
     }
 
-    /// The default policy orders only the implementer, so the writer roles
-    /// differ and a choice leaves each of them on the enrollment alone.
     @Test func aWriterChoiceOverDifferingOrdersLeavesTheEnrollmentAlone() async throws {
         let coordinator = await coordinator()
         let model = RoutingPolicyModel(coordinator: coordinator)
@@ -633,9 +584,6 @@ private let codexMac = UsageFixtures.unsupportedCollectorID
         #expect(model.pending == nil)
     }
 
-    /// The daemon dropped the Codex enrollment while the reviewer still
-    /// orders it, so a Writer choice would resend it and Save's check
-    /// refuses it.
     @Test func aChoiceSaveWouldRefuseSendsNothingAndSaysWhy() async throws {
         var policy = UsageFixtures.defaultRoutingPolicy()
         policy.roles = [
@@ -653,13 +601,10 @@ private let codexMac = UsageFixtures.unsupportedCollectorID
         #expect(model.draft == nil)
         #expect(model.pending == nil)
         #expect(model.choiceBlocker == "Remove the enrollments the daemon doesn't hold.")
-        // The next edit starts clean.
         model.beginEditing()
         #expect(model.choiceBlocker == nil)
     }
 
-    /// A choice whose command can't be stored sends nothing and leaves no
-    /// draft behind, so the editor's sheet doesn't open on it.
     @Test func aChoiceThatCannotBeSavedOnTheDeviceLeavesNoDraft() async throws {
         let server = MockServer()
         let model = RoutingPolicyModel(coordinator: await coordinator(server, cache: RefusingCache()))
@@ -679,9 +624,6 @@ private let codexMac = UsageFixtures.unsupportedCollectorID
         #expect(draft.roles == [.init(role: .reviewer, enrollments: [codexMac, claudeMac])])
     }
 
-    // MARK: Helpers
-
-    /// Sets the implementer order as another paired device would.
     private func submitFromAnotherDevice(
         _ server: MockServer, _ coordinator: SyncCoordinator, enrollments: [String], drainFirst: String? = nil,
         expected: Int?

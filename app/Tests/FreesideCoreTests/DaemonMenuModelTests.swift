@@ -92,7 +92,6 @@
                 version: "1.0.0", startedAt: startedAt,
                 compatibilityLevel: level + 1, compatibilityFloor: level + 1)
             #expect(foreign.incompatibility == .appBelowFloor(floor: level + 1, daemonVersion: "1.0.0"))
-            // A newer daemon whose floor still admits this app is compatible.
             let newerServing = DaemonHealth(
                 version: "1.0.0", startedAt: startedAt,
                 compatibilityLevel: level + 1, compatibilityFloor: level)
@@ -106,8 +105,6 @@
                 registerOnFirstRun: false,
                 readReadiness: { nil })
 
-            // The daemon is up, so the state stays .running; the menu reads
-            // the incompatibility off the health, not off a separate state.
             await model.refresh()
             #expect(model.state == .running(foreign, restartObserved: false))
             guard case .running(let observed, _) = model.state else {

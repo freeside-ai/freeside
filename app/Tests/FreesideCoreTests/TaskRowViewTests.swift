@@ -144,8 +144,6 @@ import Testing
         #expect(names.allSatisfy { $0.source != .name }, "a task name source is never `name`")
     }
 
-    /// Acceptance (#1922): a task is a look-alike when another shares its
-    /// displayed name or its source issue, and only then.
     @Test func ambiguousTaskIDsFlagsRowsThatShareANameOrASourceIssue() throws {
         let base = try #require(TaskFixtures.defaultTasks().first)
         func snapshot(
@@ -168,23 +166,15 @@ import Testing
             snapshot("task-a", .init(text: "Fix the sync race", source: ._operator)),
             snapshot("task-b", .init(text: "Fix the sync race", source: ._operator)),
             snapshot("task-c", .init(text: "Unrelated work", source: ._operator)),
-            // An identifier-fallback name is the task id, so it never collides.
             snapshot("task-id-only", .init(text: "task-id-only", source: .identifier)),
-            // One issue behind two differently named tasks.
             snapshot("task-d", .init(text: "Repair the rig", source: ._operator), issue: (1, 724)),
             snapshot("task-e", .init(text: "Repair the acceptance rig", source: .agent), issue: (1, 724)),
-            // The same number in another repository is another issue.
             snapshot("task-f", .init(text: "Other repository", source: ._operator), issue: (2, 724)),
             snapshot("task-g", .init(text: "Other issue", source: ._operator), issue: (1, 725)),
         ]
         #expect(TaskDisplay.ambiguousTaskIDs(tasks) == ["task-a", "task-b", "task-d", "task-e"])
     }
 
-    /// Acceptance (#3456, #3671): a Finished task row draws its outcome's
-    /// lifecycle glyph and speaks the outcome word, adding the recorded
-    /// status only when it says more; an issue-backed row names its issue,
-    /// a look-alike's context line ends with its short id, which the row
-    /// speaks once, and an item row does none of these.
     @Test @MainActor func finishedRowsSpeakOutcomeAndNameTheirIssueOrShortID() throws {
         let retries = TaskFixtures.issueRetries().map(\.task)
         let rows = retries.map {
@@ -210,17 +200,12 @@ import Testing
         #expect(item.context == nil)
     }
 
-    /// Acceptance (#1922): the marker is the creation time in the short
-    /// time format, then the short task id; the year shows only when it
-    /// isn't `now`'s.
     @Test func lookAlikeMarkerIsTimeThenShortIDWithYearOnlyWhenNotNow() throws {
         var task = try #require(TaskFixtures.defaultTasks().first).task
         task.id = "task-01JC4XQ2ZB8M5N7P9R3T6V8W0Y"
         let gmt = try #require(TimeZone(identifier: "GMT"))
         let locale = Locale(identifier: "en_US")
-        // 2026-11-09T14:14:00Z.
         task.created_at = Date(timeIntervalSince1970: 1_794_233_640)
-        // ICU's choice of space before the day period varies by release.
         func marker(now: Date) -> String {
             TaskDisplay.lookAlikeMarker(task, now: now, locale: locale, timeZone: gmt)
                 .replacing("\u{202F}", with: " ")
@@ -360,7 +345,6 @@ import Testing
         #expect(TaskDisplay.armedSchedules(for: ready, in: schedules).isEmpty)
         #expect(TaskDisplay.armedSchedules(for: legacy, in: schedules).isEmpty)
 
-        // A schedule that is no longer armed stays off the row.
         var fired = schedules
         for index in fired.indices { fired[index].schedule.status = .fired }
         #expect(TaskDisplay.armedSchedules(for: retry, in: fired).isEmpty)
@@ -375,8 +359,6 @@ import Testing
         #expect(TaskDisplay.metaLine(retry, now: now) == "freeside · #724 · last active 30m ago")
         let dated = TaskDisplay.metaLine(legacy, now: legacy.last_activity_at.addingTimeInterval(3 * 86_400))
         #expect(dated.hasPrefix("freeside · last active "))
-        // The visible row drops the label and, from a day on, prints the
-        // one short time format; VoiceOver keeps the labeled line above.
         #expect(TaskDisplay.metaLine(retry, now: now, labelsActivity: false) == "freeside · #724 · 30m")
         let datedNow = legacy.last_activity_at.addingTimeInterval(3 * 86_400)
         #expect(

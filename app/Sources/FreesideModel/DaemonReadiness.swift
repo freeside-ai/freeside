@@ -1,30 +1,17 @@
 import Foundation
 
-/// The daemon's same-user startup handoff (plan §5.2). Parsing is strict so
-/// a malformed or stale file never redirects credentials to an unintended
-/// endpoint; the reader deliberately turns every file-system or parse failure
-/// into absence because a daemon that has not started yet is an ordinary state.
-/// The one exception is the environment stamp (#1504): a file stamped for
-/// another tier, or with no stamp, is a refusal the reader reports apart from
-/// absence, so an app never silently follows another tier's daemon.
 public struct DaemonReadiness: Equatable, Sendable {
     public enum ParseError: Error, Equatable {
         case malformedDocument
         case invalidFields
         case invalidAPIURL
-        /// Exactly the pre-stamp keys: a daemon older than the stamp.
         case missingStamp
     }
 
     public let apiURL: URL
     public let pairingCode: String
     public let environment: FreesideEnvironment
-    /// Names one daemon process start, not a workflow run. The app requires
-    /// it but compares nothing against it; pairing with this start's one-time
-    /// code already ties the app to the run that wrote the file.
     public let runID: String
-    /// When the pairing code stops redeeming, or nil for a daemon that
-    /// predates `expires_at`; the reader then dates the code from the file.
     public let expiresAt: Date?
 
     public init(
@@ -51,8 +38,6 @@ public struct DaemonReadiness: Equatable, Sendable {
             throw ParseError.missingStamp
         }
         let keys = Set(fields.keys)
-        // A daemon from before `expires_at` writes the four stamped keys;
-        // a present expiry must be a valid RFC 3339 date.
         let expiresAt: Date?
         if keys == stampedKeys {
             expiresAt = nil
@@ -93,8 +78,6 @@ public struct DaemonReadiness: Equatable, Sendable {
             expiresAt: expiresAt)
     }
 
-    /// RFC 3339 with or without fractional seconds; Go's encoder writes the
-    /// fraction only when it is non-zero.
     private static func parseRFC3339(_ raw: String) -> Date? {
         let whole = ISO8601DateFormatter()
         whole.formatOptions = [.withInternetDateTime]
@@ -105,8 +88,6 @@ public struct DaemonReadiness: Equatable, Sendable {
     }
 }
 
-/// Why the app refuses to follow a readiness file. Shown on the connect
-/// screen, where typing an address stays the operator's explicit override.
 public enum DaemonReadinessRefusal: Equatable, Sendable, CustomStringConvertible {
     case environmentMismatch(app: FreesideEnvironment, daemon: FreesideEnvironment)
     case daemonTooOld(app: FreesideEnvironment)
@@ -121,20 +102,12 @@ public enum DaemonReadinessRefusal: Equatable, Sendable, CustomStringConvertible
     }
 }
 
-/// A readiness read for one app environment. A refusal is reported apart from
-/// absence so the app can say why it will not follow the file.
 public enum DaemonReadinessOutcome: Equatable, Sendable {
     case absent
     case refused(DaemonReadinessRefusal)
     case ready(DaemonReadiness)
-    /// A file for this environment whose pairing code has expired. Its URL
-    /// still names the daemon, which an `ephemeral` app that already holds
-    /// a credential for it follows (`AppSession.launchMode`); every other
-    /// reader treats it as absent.
     case expired(DaemonReadiness)
 
-    /// The readiness to follow, or nil when the file is absent, refused, or
-    /// its code has expired.
     public var readiness: DaemonReadiness? {
         if case .ready(let readiness) = self { readiness } else { nil }
     }
@@ -142,10 +115,6 @@ public enum DaemonReadinessOutcome: Equatable, Sendable {
 
 public struct DaemonReadinessReader: Sendable {
     public static let fileName = "readiness.json"
-    // Keep this aligned with daemon/internal/signet/pairing.go. It dates a
-    // file with no `expires_at`: the daemon mints immediately before atomic
-    // publication, so the file timestamp is the app-visible start of this
-    // one-shot code's lifetime.
     public static let pairingCodeLifetime: TimeInterval = 10 * 60
 
     private let now: @Sendable () -> Date
@@ -162,11 +131,6 @@ public struct DaemonReadinessReader: Sendable {
         self.modificationDate = modificationDate
     }
 
-    /// Reads the file as `environment`'s app. The stamp is checked before the
-    /// pairing-code lifetime, so a refusal persists after the code expires;
-    /// only a matching file ages into `.expired`. The lifetime ends at the
-    /// file's `expires_at` when it has one, and otherwise
-    /// `pairingCodeLifetime` after the file was written.
     public func read(at url: URL, expecting environment: FreesideEnvironment) -> DaemonReadinessOutcome {
         guard
             let publishedAt = modificationDate(url),
@@ -194,9 +158,6 @@ public struct DaemonReadinessReader: Sendable {
         return live ? .ready(readiness) : .expired(readiness)
     }
 
-    /// The readiness file a daemon publishes in its `-state-dir`: the
-    /// supervised tier's derived directory, or an `ephemeral` run's
-    /// `-FreesideReadinessDir`.
     public static func fileURL(inStateDirectory directory: URL) -> URL {
         directory.appendingPathComponent(fileName, isDirectory: false)
     }

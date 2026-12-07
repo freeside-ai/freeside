@@ -40,16 +40,12 @@
             let value: DynamicTypeSize
         }
 
-        /// A Mac daemon that refuses Get Code, for the pairing screen's
-        /// failure notice.
         private struct RefusingPairingCodeSource: PairingCodeSource {
             func mint() async throws(PairingCodeFailure) -> MintedPairingCode {
                 throw .refused(exitStatus: 1)
             }
         }
 
-        /// A transport that fails before any response arrives, for the pairing
-        /// screen's unreachable-preview notice.
         private struct UnreachableTransport: ClientTransport {
             struct Outage: Error {}
 
@@ -61,8 +57,6 @@
         }
 
         private let canvasWidth: CGFloat = 960
-        /// A detail column just wide enough for the one-column card at its
-        /// cap (R18): the card and the pane's 24pt margins.
         private static let detailColumnWidth = DecisionCardComposition.Scale.columnCap + 48
         private let baselineOperatingSystemKey = "macOS-27.2"
         private let screenshotNow = AttentionFixtures.createdInstant.addingTimeInterval(18 * 3_600)
@@ -118,10 +112,6 @@
             smokeKeys.compactMap { $0.split(separator: "-").last.map(String.init) }
         )
 
-        /// One slice of the comparison matrix, so CI can render the matrix as
-        /// concurrent processes (#2292). Read from
-        /// `FREESIDE_SCREENSHOT_SHARD=<index>/<count>`, with a zero-based
-        /// index; unset means the whole matrix.
         private struct ScreenshotShard: Equatable {
             let index: Int
             let count: Int
@@ -136,10 +126,6 @@
             }
         }
 
-        /// The manifest keys slice `index` of `count` owns: the keys whose
-        /// position in the sorted key list, modulo `count`, is `index`. The
-        /// slices are disjoint, cover the manifest, and differ in size by at
-        /// most one.
         private static func shardKeys(
             _ keys: some Collection<String>, index: Int, count: Int
         ) -> Set<String> {
@@ -175,10 +161,6 @@
                     operatingSystemKey, baselineKey: baselineOperatingSystemKey)
                 let targetFamilies = selectedFamilies ?? ScreenshotFamily.all
                 let targetSet = Set(targetFamilies)
-                // Validate unselected family files and reject stray family files
-                // before rendering, while skipping decode on the selected
-                // families so a file carrying merge-conflict markers can be
-                // re-recorded cleanly.
                 try verifyBundleHasNoUnknownFamilyFiles()
                 _ = try loadManifest(
                     families: ScreenshotFamily.all.filter { !targetSet.contains($0) },
@@ -224,15 +206,10 @@
                     expected[key] == nil ? shard.index == 0 : slice.contains(key)
                 }
                 #expect(Set(actual.keys).intersection(expected.keys) == slice)
-                // When every slice passes, each manifest key rendered its
-                // recorded digest and no other key rendered, so the
-                // renders equal the manifest and slice 0 checks it whole.
                 if shard.index == 0 {
                     expectWholeMatrix(expected)
                 }
             } else if let selectedFamilies {
-                // Decode every family file so a conflicted or broken file fails
-                // loudly on comparison, then compare only the selected families.
                 _ = try loadManifest(overrides: [:])
                 let expected = try loadManifest(families: selectedFamilies, overrides: overrides)
                 let actual = try await captureSurfaces(
@@ -258,13 +235,6 @@
             #expect(Set(digests.values).count == digests.count)
         }
 
-        /// Every light surface, inserted while an assistive client reads
-        /// (#2993; `AccessibilityLabelRecursionTests` explains the crash).
-        /// A dark surface has the same accessibility tree as its light
-        /// twin, so the pass skips it. `FREESIDE_SCREENSHOT_SHARD` slices
-        /// the pass by surface name, as it slices the matrix by manifest
-        /// key, so CI's slices each insert a share (#3291); unset, the pass
-        /// inserts every light surface.
         @Test func insertingASurfaceUnderAnAssistiveClientDoesNotRecurse() async throws {
             guard let timeZone = TimeZone(secondsFromGMT: 0) else { throw ScreenshotError.missingGMT }
             let environment = ProcessInfo.processInfo.environment
@@ -301,9 +271,6 @@
                 let elements = try AccessibilityInsertionProbe.recursingElements(in: view, width: width)
                 if !elements.isEmpty { recursing[surface.name] = elements }
             }
-            // The slice comes from the same surfaces the loop walks, so an
-            // empty surface list yields an empty slice: check emptiness
-            // directly, so a slice that inserts nothing fails.
             if let shard, let slice {
                 #expect(inserted == slice)
                 #expect(!inserted.isEmpty, "slice \(shard.index)/\(shard.count) inserted no surface")
@@ -311,8 +278,6 @@
             #expect(recursing.isEmpty, "label lookups recursed on: \(recursing)")
         }
 
-        /// The surfaces the insertion pass inserts: the light ones at the
-        /// default text size.
         private func insertionSurfaces() async throws -> [Surface] {
             try await makeSurfaces(at: .large).filter { $0.colorScheme == .light }
         }
@@ -423,10 +388,6 @@
             }
 
             if runMountedCountdown {
-                // Exercise the mounted countdown after the complete matrix so
-                // this check also covers rendering state left by other surfaces.
-                // A slice runs it after its own renders only, half the state at
-                // CI's two slices.
                 guard
                     let pairingRepetitions = Int(
                         ProcessInfo.processInfo.environment["FREESIDE_PAIRING_PROBE_REPETITIONS"] ?? "1"),
@@ -443,8 +404,6 @@
             return actual
         }
 
-        /// Diagnostic captures never enter the recording path. The selectors
-        /// name existing matrix keys, so a subset cannot replace the manifest.
         @Test func probeScreenshotDeterminism() async throws {
             let environment = ProcessInfo.processInfo.environment
             guard let selection = environment["FREESIDE_SCREENSHOT_PROBE_KEYS"] else { return }
@@ -470,8 +429,6 @@
             for size in textSizes where keys.contains(where: { $0.hasSuffix("-\(size.name)") }) {
                 try await FreesideFont.$screenshotDynamicTypeSize.withValue(size.value) {
                     let surfaces = try await makeSurfaces(at: size.value)
-                    // Constructing extra fixtures and rendering them are
-                    // distinct probes: their effects need not have one cause.
                     let extras: [Surface]
                     if mode == "prefix" {
                         extras = Array(surfaces.prefix { !keys.contains("\($0.name)-\(size.name)") })
@@ -775,9 +732,6 @@
             let surfaces = try await insertionSurfaces()
             let names = Set(surfaces.map(\.name))
             #expect(!names.isEmpty)
-            // The pass slices by name, so a shared name could fall in two
-            // slices and insert both surfaces twice; unique names keep each
-            // surface inserted exactly once.
             #expect(names.count == surfaces.count, "two light surfaces share a name")
             for count in [2, 3] {
                 let slices = (0..<count).map { Self.shardKeys(names, index: $0, count: count) }
@@ -820,10 +774,6 @@
             #expect(!Self.dumpRunID.isEmpty)
         }
 
-        /// Mirrors the mock's read-time availability projection so the store's
-        /// pre-loaded phases match what production renders after sync: an image
-        /// or referenced claim is available only when its digest's bytes are
-        /// held, and an inline text claim renders in-band (no load needed).
         private func preloadReferences(
             _ item: Components.Schemas.AttentionItem,
             into store: InboxStore,
@@ -849,15 +799,6 @@
             }
         }
 
-        /// A store holding `snapshot` alone and a model validated against
-        /// it, so a card draws its actions enabled, as an operator sees it
-        /// once it can be answered (#3352). The store is its own because
-        /// validating raises the served item's revision (#2930), which
-        /// would move every surface that reads the shared store. `drawn`
-        /// names other items the card is drawn with, whose references load
-        /// here as they do in the shared store. The check fails the suite
-        /// when a fixture stops validating, rather than letting its card
-        /// draw the disabled row again.
         private func validatedDecision(
             _ snapshot: Components.Schemas.AttentionItemSnapshot,
             drawing drawn: [Components.Schemas.AttentionItem] = []
@@ -882,7 +823,6 @@
             return navigation
         }
 
-        /// A memory-only draft holding what a composer golden draws.
         private func screenshotDraft(
             source: String, choices: [NewTaskSheet.Role: AgentChoiceDisplay.Selection] = [:],
             agentsOpen: Bool = false, attachments: TaskAttachmentDraft = TaskAttachmentDraft()
@@ -895,8 +835,6 @@
             return store
         }
 
-        /// A draft loaded from a file that recorded attachments, as a
-        /// relaunch restores one.
         private func restoredScreenshotDraft(
             source: String, choices: [NewTaskSheet.Role: AgentChoiceDisplay.Selection]
         ) throws -> NewTaskDraftStore {
@@ -920,12 +858,6 @@
             return preferences
         }
 
-        /// The list with its sections held open or shut, one task standing in
-        /// Needs you among the scoped items. The canvas frames these match
-        /// are named in the unit's decision note. The task holds two more
-        /// decisions behind its spec approval, so its row trails `+2`
-        /// (#3670); the default inbox lists spec approval first, so it still
-        /// leads the row.
         private static let listTaskItemIDs: Set<String> = [
             "item-spec_approval", "item-review_contradiction", "item-review_configuration",
         ]
@@ -958,7 +890,6 @@
                         draftStore: draftStore
                     ).screenshotContent(now: screenshotNow))
             }
-            // An unsent New Task draft (#2935) above Needs You.
             let draft = screenshotDraft(
                 source: "Add a /health endpoint returning the daemon version and uptime, with a test.\nKeep it cheap.")
             draft.draft.projectID = "freeside"
@@ -995,8 +926,6 @@
             filtered.selectProjectFilter("freeside")
             try surfaces.append(
                 Surface(name: "unified-list-project-filter", width: 320, view: list(filtered, expanded: true)))
-            // Finished opened on a short page in the Mac sidebar, its Show
-            // More line under the rows.
             let clear = InboxStore(client: APIClientFactory.mock(server: MockServer()))
             clear.replaceAll(with: [])
             let finishedOnly = try screenshotListPreferences()
@@ -1009,8 +938,6 @@
                             store: clear, tasks: tasks, runs: runs,
                             navigation: screenshotNavigation(selecting: nil), preferences: finishedOnly
                         ).screenshotContent(now: screenshotNow, sidebarHeight: 640, finishedLimit: 2))))
-            // Three attempts at one issue in Finished (#3456): each names
-            // the issue on its context line and draws its outcome.
             for colorScheme in [ColorScheme.light, .dark] {
                 surfaces.append(
                     Surface(
@@ -1026,10 +953,6 @@
             return surfaces
         }
 
-        /// The work status view over every position it counts (#3240), in
-        /// the Mac detail column with a count chosen, on the iPhone, and
-        /// under a project filter, and the sidebar narrowed to one count
-        /// with Working open.
         private func workStatusSurfaces() throws -> [Surface] {
             let tasks = WorkStatusFixtures.tasks()
             let store = InboxStore(client: APIClientFactory.mock(server: MockServer()))
@@ -1071,16 +994,10 @@
             return surfaces
         }
 
-        /// The sidebar narrowed to the tasks waiting for a slot on a pool,
-        /// as the Usage pane's slot row opens it (#3677): two runs of one
-        /// task and one of another give two rows. Its own store, since the
-        /// position filter's surface holds the other.
         private func slotFilterSurface(tasks: [Components.Schemas.TaskSnapshot]) throws -> Surface {
             let store = InboxStore(client: APIClientFactory.mock(server: MockServer()))
             store.replaceAll(with: WorkStatusFixtures.openItems())
             store.selectNarrowing(.waitingForSlot(pool: UsageFixtures.readingPoolID))
-            // The two tasks the fixtures hold for capacity, under run ids no
-            // task's position names, so each row reads as it does unfiltered.
             let runs = [
                 ("slot-capacity-1", "task-capacity"), ("slot-capacity-2", "task-capacity"),
                 ("slot-parallel", "task-parallel"),
@@ -1098,12 +1015,6 @@
                     ).screenshotContent(now: screenshotNow)))
         }
 
-        /// The work status view's Over Time tab (#3242): the week ending on
-        /// the capture day with a day chosen, in the Mac detail column and on
-        /// the iPhone, light and dark; loading an earlier week, so Later is
-        /// on; an empty week; a failed fetch with Retry; a week that starts
-        /// before hold history, with a day that straddles its start; and
-        /// figures left incomplete by skipped runs.
         private func workHoursSurfaces(
             tasks: [Components.Schemas.TaskSnapshot], store: InboxStore
         ) throws
@@ -1213,8 +1124,6 @@
                             byteLimit: 8192,
                             rendersInteractiveControls: false,
                             submit: { _, _ in true }))))
-            // #3444: the answer sheet once the card's options are chosen,
-            // listing them above the optional note and naming them in Send.
             let chosenAnswers: [Components.Schemas.QuestionAnswer] = [
                 .init(decision_index: 0, option_label: "Copy to a new table, then switch readers"),
                 .init(decision_index: 1, option_label: nil),
@@ -1237,8 +1146,6 @@
                                 requiresMessage: AgentQuestionPresentation.needsNote(chosenAnswers),
                                 submit: { _, _ in true }))))
             }
-            // #3443: the same sheet on a question the owner answered before,
-            // opened with the text they typed for "Other answer".
             if let previous = AgentQuestionPresentation(AttentionFixtures.previouslyAnsweredQuestion().item),
                 let previousAnswers = previous.answers(previous.previousChoices)
             {
@@ -1300,9 +1207,6 @@
                             rendersInteractiveControls: false,
                             submit: { _, _ in true }))))
 
-            // The Discuss composer (R11): the item's thread above the field
-            // on Mac and phone, and a first message, which has no thread
-            // section to draw.
             let discussThread = AttentionFixtures.defaultConversations()[0]
             for (name, width, scheme, drawsThread) in [
                 ("discuss-composer", CGFloat(480), ColorScheme.light, true),
@@ -1331,10 +1235,6 @@
                                 submit: { _, _ in true }))))
             }
 
-            // A spec approval's Discuss composer with attachments (#2995):
-            // an image chip with its thumbnail and a file chip after the
-            // field, then the Attach chip, on Mac and phone, by day and by
-            // dusk.
             var discussAttachments = TaskAttachmentDraft(for: .message)
             _ = discussAttachments.add(
                 name: "Layout bug.png", claimedMediaType: "image/png", bytes: AttentionFixtures.fixtureImagePNG)
@@ -1365,20 +1265,7 @@
                                 submit: { _, _ in true }))))
             }
 
-            // The New Task composer (#1330, #2581): the text area over the
-            // project chip and the Agents chip (#1602), on Mac and phone,
-            // empty and filled, each by day and by dusk.
-            // ImageRenderer draws the static stand-ins, not the live
-            // TextEditor, Menu, or the iPhone's navigation bar; the toolbar
-            // action and open sheet are in the PR's real-app screenshots.
             let newTaskProjects = TaskDisplay.knownProjects(in: TaskFixtures.defaultTasks())
-            // The composer only opens on a settled sync, so the goldens depict
-            // that state: a fresh coordinator keeps the filled surface's Submit
-            // enabled (the action is gated on `.fresh`).
-            // A synced coordinator carries the mock's agent catalog and
-            // routing policy, which the agent choices list and label. Its
-            // own server keeps the sync round off the one the other
-            // surfaces share.
             let newTaskCoordinator = SyncCoordinator(
                 client: APIClientFactory.mock(server: MockServer()), cache: InMemoryCacheStore())
             await newTaskCoordinator.refresh()
@@ -1393,9 +1280,6 @@
             let noTreeModel = TaskSubmissionModel(coordinator: noTreeCoordinator)
             let filledSource =
                 "Add a /health endpoint returning the daemon version and uptime, with a test."
-            // The Mac foot at the sheet's narrowest 380pt and its default
-            // 560pt; the iPhone foot at the phone's width, drawn on this
-            // macOS host by passing its platform.
             for (name, width, scheme, platform, draftSource) in [
                 ("new-task-sheet", CGFloat(380), ColorScheme.light, NewTaskSheet.Platform.mac, ""),
                 ("new-task-sheet-filled-dark", CGFloat(380), ColorScheme.dark, .mac, filledSource),
@@ -1423,13 +1307,6 @@
                                 rendersInteractiveControls: false,
                                 platform: platform))))
             }
-            // The agent choices: one writer and a reviewer chosen, so the
-            // open composer draws the four role chips; a daemon with no
-            // agent tree, so the Agents chip is disabled; an implementer
-            // whose model and a reviewer whose effort the catalog dropped,
-            // which block Submit; and, closed, a summary that names one
-            // choice by its enrollment alone and another in full, at the
-            // live sheet's 560pt and at the phone's width.
             let writerAndReviewer: [NewTaskSheet.Role: AgentChoiceDisplay.Selection] = [
                 .specifier: UsageFixtures.agentSelection("claude-secondary"),
                 .implementer: UsageFixtures.agentSelection("claude-secondary"),
@@ -1492,8 +1369,6 @@
                                 onSubmitted: { _ in }, rendersInteractiveControls: false, platform: platform))))
             }
             surfaces += rolePickerSurfaces()
-            // A long draft grows the text area to its cap; the foot stays
-            // under it, and the closed Agents chip reads the choices.
             let grownSource =
                 "Make the acceptance rig recover a stale lease an older-schema build left, and cover it with the "
                 + "convergence suite. Keep the lease's schema version in the record so a future build can tell its "
@@ -1515,11 +1390,6 @@
                                 onSubmitted: { _ in }, rendersInteractiveControls: false))))
             }
 
-            // Attachments in the composer (#2590): an image chip with its
-            // thumbnail, a numbered repeat, a file chip, and a folder chip
-            // (#2591); one surface also shows the refusal notice for an image
-            // over its limit, another the sentence for a folder's left-out
-            // links.
             var composerAttachments = TaskAttachmentDraft()
             for (name, claim, bytes) in [
                 ("Layout bug.png", "image/png", AttentionFixtures.fixtureImagePNG),
@@ -1554,9 +1424,6 @@
                                 initialRefusals: refusals))))
             }
 
-            // A draft restored after a relaunch (#2935): its text and agent
-            // choices came back, its attachments didn't, and the composer
-            // says so under the box.
             for (name, width, scheme, platform) in [
                 ("new-task-sheet-restored", CGFloat(380), ColorScheme.light, NewTaskSheet.Platform.mac),
                 ("new-task-sheet-restored-dark", CGFloat(380), ColorScheme.dark, .mac),
@@ -1590,15 +1457,6 @@
                                 rendersInteractiveControls: false))))
             }
 
-            // Settings (#2580), as canvas band 1 of the 4 Nov 2026 handoff
-            // draws it: the Mac window at 760 with each pane selected, and
-            // the iPhone's list and pushed panes at 390, by day and by dusk.
-            // Devices shows this device with notifications off, another
-            // active one with them on, and a revoked one never seen (#981).
-            // The Mac's Notifications pane shows this device off; the
-            // phone's has it on, so it shows how to set notifications up
-            // (#1924), here on a server that is not ntfy's own, after a
-            // notification was opened.
             let devicesModel = await DevicesScreenshots.model()
             let phoneDevicesModel = await DevicesScreenshots.model(
                 notificationSubscription: .mock, openedAt: screenshotNow.addingTimeInterval(-3600))
@@ -1617,10 +1475,6 @@
                     DaemonHealth(version: "1.0.0", startedAt: AttentionFixtures.createdInstant),
                     restartObserved: false),
                 actionError: nil, start: {}, stop: {}, openApprovalSettings: {}, pairDevice: {})
-            // The System Health pane (#2920) reads the default inbox's
-            // findings: an advisory and a blocking one open, a resolved one
-            // closed, with the gate the blocking one closes. Its empty state
-            // has no findings and an open gate.
             let blockingFinding = AttentionFixtures.blockingSystemHealth().item
             let healthStopped = Components.Schemas.UnattendedOperationSnapshot(
                 admission: .stopped,
@@ -1630,17 +1484,12 @@
                         since: blockingFinding.created_at)
                 ])
             let noFindings = InboxStore(client: client)
-            // The pane's findings add held work (#3026), a task finding whose
-            // row names its task and reason, beside the default inbox's.
             let heldFinding = AttentionFixtures.heldWorkSystemHealth()
             let healthStore = InboxStore(client: client)
             healthStore.replaceAll(with: inbox + [heldFinding])
             for snapshot in inbox + [heldFinding] {
                 await preloadReferences(snapshot.item, into: healthStore)
             }
-            // The Daemon pane's execution hosts (#2168): no section from a
-            // daemon that doesn't list them, every condition, the daemon's
-            // host alone, and the list loading and failed.
             let unservedHosts = await ExecutionHostsScreenshots.model(.unserved)
             let hostLists: [(suffix: String, model: ExecutionHostsModel)] = [
                 ("", await ExecutionHostsScreenshots.model(.listed(ExecutionHostsScreenshots.everyCondition))),
@@ -1733,7 +1582,6 @@
                             view: phonePane(.daemon, sync: settingsSync(phoneDevicesModel, hosts: hosts))),
                     ]
                 }
-                // Inside the staleness threshold, so the gate reads current.
                 let healthSync = settingsSync(devicesModel, store: healthStore, age: 30)
                 let phoneHealthSync = settingsSync(phoneDevicesModel, store: healthStore, age: 30)
                 let emptySync = settingsSync(
@@ -1752,7 +1600,6 @@
                     Surface(
                         name: "system-health-seat" + suffix, width: 760, colorScheme: scheme,
                         view: settingsWindow(.systemHealth, sync: healthSync, finding: blockingFinding.id)),
-                    // Held work's card names its task as a link to the page.
                     Surface(
                         name: "system-health-held-seat" + suffix, width: 760, colorScheme: scheme,
                         view: settingsWindow(
@@ -1770,14 +1617,6 @@
                 ]
             }
 
-            // The Agents pane (#2582), the routing policy (#2394, #2528) as a
-            // popup per role over the agent tree: read with the canvas's
-            // policy, with the default one whose writer roles differ, with a
-            // drain-first account, with neither a policy nor an agent tree,
-            // after an unanswered change, and after a stale change the daemon
-            // refused. An edit of the orders and the account draws in the
-            // Change order sheet, which the suite can't present, so those
-            // states render the editor alone at a sheet's width.
             for state in RoutingPolicyScreenshots.State.allCases {
                 let stateModel = await RoutingPolicyScreenshots.model(state)
                 for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
@@ -1801,11 +1640,6 @@
                 }
             }
 
-            // The Workflow pane (#3145): the general layer and the served
-            // project's, each row's winning value and origin, with a
-            // project row offering its reset to general; then an unanswered
-            // change and a change refused because another device changed
-            // the policy first.
             for state in WorkflowPolicyScreenshots.State.allCases {
                 let stateModel = await WorkflowPolicyScreenshots.model(state)
                 for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
@@ -1820,13 +1654,6 @@
                 }
             }
 
-            // The Usage pane, which hosts account usage (#1721) drawn as
-            // capacity cards (#2579): the default pools (readings and a
-            // used-up window, an unsupported collector, and a pool with no
-            // reading), the same pools once their readings go stale, the
-            // #2389 Claude shape, a pool at R32's low line, an unanswered
-            // refresh, a refused reassignment, and a confirmed one. Each
-            // state pins its own clock against the usage fixtures' instants.
             for state in AccountUsageScreenshots.State.allCases {
                 let stateModel = await AccountUsageScreenshots.model(state)
                 for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
@@ -1845,10 +1672,6 @@
                 }
             }
 
-            // The phone's Notifications pane just after its switch is turned
-            // on: on ntfy's own server, so only the topic is asked for,
-            // before any notification was opened. The pane above draws the
-            // same steps for another server, after one was.
             let hostedSubscription = try #require(
                 DeviceNtfySubscription(serverURL: "https://ntfy.sh", topic: DeviceNtfySubscription.mock.topic))
             let hostedNotificationsModel = await DevicesScreenshots.model(
@@ -1863,9 +1686,6 @@
                         view: phonePane(.notifications, sync: settingsSync(hostedNotificationsModel))))
             }
 
-            // A failed test notification on the phone's Notifications pane
-            // (#1959), so the outcome line under Send Test Notification is
-            // visible by day and by dusk.
             let failedTestNotificationModel = await DevicesScreenshots.model(
                 notificationSubscription: hostedSubscription, notificationsOn: true,
                 testNotificationAnswer: .outcome(
@@ -1880,9 +1700,6 @@
                         view: phonePane(.notifications, sync: settingsSync(failedTestNotificationModel))))
             }
 
-            // The Answer-and-retry composer with the route picker (#1083): the
-            // operator answers and chooses whether to retry the implementer or
-            // revise the specification. Captured on Mac and phone, light and dark.
             let routedComposer: [Components.Schemas.AnswerRoute] = [
                 .retry_implementation, .revise_specification,
             ]
@@ -1908,8 +1725,6 @@
                                 submit: { _, _ in true }))))
             }
 
-            // A type a newer daemon added: the generic card, with the
-            // daemon's reason and its offered action disabled.
             let newerTypeStore = InboxStore(client: client)
             let newerTypeItem = AttentionFixtures.newerTypeFixture()
             newerTypeStore.replaceAll(with: [newerTypeItem])
@@ -2041,12 +1856,6 @@
                         replacementPhoneDarkDetail.screenshotCard(
                             superseded.item, at: dynamicTypeSize))))
 
-            // Closed cards (#2097): the lead sentence, the Outcome facts, the
-            // timeline link, and the inert route list with the applied route
-            // outlined. The closed inbox draws one card per cause; the matrix
-            // adds a resolved, an expired, and a superseded card for the
-            // dispute, the specification, and the health notice. The tasks
-            // hold each subject's task so the link draws.
             let dispute = AttentionFixtures.routedReviewDispute()
             let specification = AttentionFixtures.fixture(type: .spec_approval)
             let health = AttentionFixtures.fixture(type: .system_health)
@@ -2110,8 +1919,6 @@
                 return task
             }
             for entry in closedMatrix {
-                // The adjudicated dispute, the densest card, also draws on
-                // the phone and by dusk.
                 let variants: [(suffix: String, width: CGFloat?, colorScheme: ColorScheme)] =
                     entry.name == "review_dispute-resolved"
                     ? [("", nil, .light), ("-phone", 390, .light), ("-dark", nil, .dark)]
@@ -2133,8 +1940,6 @@
                 }
             }
 
-            // What declaring a host lost covers (#2168): the notice that
-            // offers it, and the concluded notice, which keeps the list.
             let unreachable = ExecutionHostFixtures.unreachableNotice()
             let declaredLost = ExecutionHostFixtures.declaredLostNotice()
             let offered = await validatedDecision(unreachable)
@@ -2165,9 +1970,6 @@
                 }
             }
 
-            // Selection draws one way whatever Differentiate Without Color
-            // says: the bar and the dropped border are geometry, so the pair
-            // below pins the cue that setting relies on.
             if let selected = inbox.first?.item {
                 surfaces.append(
                     Surface(
@@ -2208,9 +2010,6 @@
                         )))
             }
 
-            // The unviewed mark (#2930): an open row no device has opened
-            // (the top-right dot), an open row already viewed, and a closed
-            // row, which never carries the mark.
             if let unviewed = inbox.first(where: {
                 $0.item.status == .open && $0.item.surface_first_opened_at == nil
             })?.item,
@@ -2263,9 +2062,6 @@
                 }
             }
 
-            // One open card per type, the first of each, since the surface
-            // takes the type's name; the closed matrix below draws the
-            // closed fixtures under their own names.
             var drawnTypes = Set<Components.Schemas.AttentionType>()
             for snapshot in inbox where snapshot.item.status == .open && drawnTypes.insert(snapshot.item._type).inserted
             {
@@ -2278,11 +2074,6 @@
                     showsValidationProgress: false,
                     now: screenshotNow
                 )
-                // The type's own card and its platform and theme siblings
-                // draw from a validated model, so their actions show the way
-                // an operator sees them once the card can be answered
-                // (#3352). The variants further down pin something other
-                // than the action row and keep the unvalidated `detail`.
                 let drawn: [Components.Schemas.AttentionItem] =
                     switch snapshot.item._type {
                     case .agent_question: [AttentionFixtures.longQuestion().item]
@@ -2333,13 +2124,9 @@
                 if [.agent_question, .review_dispute, .ready_for_final_review].contains(
                     snapshot.item._type)
                 {
-                    // The decision-first cards fold their run coordinates,
-                    // the recorded reason, and the final review's yield into
-                    // Recorded Context; this pins what the fold holds.
                     let openDetail = DecisionDetailView(
                         store: store,
                         itemID: snapshot.item.id,
-                        // The summary's report is its own fold (#1461).
                         expandsSummaryReports: true,
                         expandedDisclosures: Set(
                             [.runDetails, .recordedContext]
@@ -2356,9 +2143,6 @@
                 }
 
                 if snapshot.item._type == .agent_question {
-                    // Visual audit D06: the question card on both platforms
-                    // and themes, and a long question with more than one
-                    // decision. Its open foot is appended last, below.
                     let name = "decision-\(snapshot.item._type.rawValue)"
                     for (suffix, width, scheme) in [
                         ("phone", CGFloat(390), ColorScheme.light),
@@ -2391,10 +2175,6 @@
                 }
 
                 if snapshot.item._type == .agent_question {
-                    // #3444: a daemon that takes chosen options draws each
-                    // decision's options as a choice list, the recommended
-                    // one first, with the first decision picked and the
-                    // second still open, so the answer actions wait.
                     let choosing = DecisionDetailView(
                         store: validated.store,
                         itemID: snapshot.item.id,
@@ -2417,9 +2197,6 @@
                                         at: dynamicTypeSize,
                                         compactLayout: width < canvasWidth))))
                     }
-                    // #3443: a re-asked specification question opens with the
-                    // owner's earlier answers chosen, each named under its
-                    // question: an option, and typed text as "Other answer".
                     let answeredBefore = DecisionDetailView(
                         store: validated.store,
                         itemID: snapshot.item.id,
@@ -2453,9 +2230,6 @@
                                     snapshot.item,
                                     at: dynamicTypeSize,
                                     proposalFacts: proposalFacts))))
-                    // A quota failure whose card offers other agents (#869):
-                    // the Other Agents fact and the retry action. The offers'
-                    // readings are current, stale, and unsupported (#3030).
                     var quota = AttentionFixtures.quotaFailure().item
                     quota.alternate_agents = UsageFixtures.alternateAgentOffers()
                     let quotaDetail = DecisionDetailView(
@@ -2477,8 +2251,6 @@
                                     quotaDetail.screenshotCard(
                                         quota, at: dynamicTypeSize, compactLayout: width < canvasWidth))))
                     }
-                    // Both folds open (#3358): the run's other facts, then
-                    // one block per offer with its reading.
                     surfaces.append(
                         Surface(
                             name: "decision-execution_failure-quota-open",
@@ -2495,8 +2267,6 @@
                                     usagePools: UsageFixtures.alternatesUsagePools(now: screenshotNow)
                                 )
                                 .screenshotCard(quota, at: dynamicTypeSize))))
-                    // A failed attempt that ran on another host (#2168):
-                    // Run Details names the host and its run account.
                     var placed = AttentionFixtures.quotaFailure().item
                     placed.execution_failure?.value1.admitted?.value1.isolation_class = "cordoned_host_process"
                     placed.execution_failure?.value1.admitted?.value1.execution_host_id =
@@ -2524,8 +2294,6 @@
                                         .environment(\.executionHostNames, ExecutionHostsScreenshots.names))))
                         }
                     }
-                    // An import refusal of the run's evidence (#3180): the
-                    // cause names invalid evidence rather than unknown.
                     surfaces.append(
                         Surface(
                             name: "decision-execution_failure-invalid_evidence",
@@ -2533,9 +2301,6 @@
                             view: AnyView(
                                 answerableDetail.screenshotCard(
                                     AttentionFixtures.invalidEvidenceFailure().item, at: dynamicTypeSize))))
-                    // F42 and F60 (#3440): the handoff check and its
-                    // evidence, the gauntlet's first findings, and the
-                    // outlook that withholds Retry.
                     for (suffix, failure) in [
                         ("handoff_check", AttentionFixtures.handoffCheckLossFailure()),
                         ("export_rejected", AttentionFixtures.exportRejectedFailure()),
@@ -2550,8 +2315,6 @@
                 }
 
                 if snapshot.item._type == .effect_proposal {
-                    // The card gains facts, so it is pinned on both platforms
-                    // and both themes, as the other proposal cards are.
                     for (suffix, width, scheme) in [
                         ("phone", CGFloat(390), ColorScheme.light),
                         ("dark", canvasWidth, ColorScheme.dark),
@@ -2624,10 +2387,6 @@
                                     at: dynamicTypeSize,
                                     proposalFacts: proposalFacts))))
 
-                    // The approval card's summary (#1461): the observed
-                    // one-paragraph shape, the specifier's headings, and the
-                    // handoff-report shape (#2614), by day and by dusk at
-                    // both widths, closed and opened.
                     for (name, content) in [
                         ("legacy", DecisionSummaryFixtures.specificationLegacy),
                         ("structured", DecisionSummaryFixtures.specificationStructured),
@@ -2654,17 +2413,12 @@
                                                     compactLayout: width == 390
                                                 )
                                                 .fixedSize(horizontal: false, vertical: true)
-                                                // The same bounded tail as the ready card's
-                                                // expanded report below.
                                                 .frame(height: expanded ? 1_600 : nil, alignment: .bottom)
                                                 .clipped())))
                                 }
                             }
                         }
                         if name == "structured" {
-                            // Recorded Context carries the approval's reason,
-                            // which is the same summary, in full and drawn the
-                            // same.
                             let reasonDetail = DecisionDetailView(
                                 store: store, itemID: summarySnapshot.item.id,
                                 expandedDisclosures: [.recordedContext],
@@ -2789,10 +2543,6 @@
                 }
 
                 if snapshot.item._type == .finding_adjudication {
-                    // One finding open: its reason, daemon facts, and
-                    // alternatives expand inside its own card, above the
-                    // action region, while the other finding stays closed
-                    // (#1107, visual audit D09).
                     let expandedDetail = DecisionDetailView(
                         store: store,
                         itemID: snapshot.item.id,
@@ -2820,9 +2570,6 @@
                         ("artifact-only", nil),
                     ] {
                         let summarySnapshot = DecisionSummaryFixtures.snapshot(content: content)
-                        // The wrapped and aligned-implementer reports are
-                        // short, so their closed cards already show all of
-                        // them.
                         for expanded in [false, true]
                         where !expanded || (content != nil && name != "wrapped" && name != "aligned-implementer") {
                             let summaryDetail = DecisionDetailView(
@@ -2842,20 +2589,12 @@
                                                     compactLayout: width == 390
                                                 )
                                                 .fixedSize(horizontal: false, vertical: true)
-                                                // Bound the expanded scroll viewport: a full ax5
-                                                // report exceeds the platform PNG height limit.
-                                                // The report opens in place under the summary, so
-                                                // the tail pins its final concern and digest with
-                                                // the actions below them; collapsed captures keep
-                                                // the whole card.
                                                 .frame(height: expanded ? 1_600 : nil, alignment: .bottom)
                                                 .clipped())))
                                 }
                             }
                         }
                     }
-                    // The card carries this item's commit-plan fact, so the
-                    // card's foot must not repeat a Facts section.
                     let readyPreferencesSuite = "FreesideScreenshotReadyPreferences-\(UUID().uuidString)"
                     guard let readyDefaults = UserDefaults(suiteName: readyPreferencesSuite)
                     else {
@@ -2881,13 +2620,6 @@
                                 readyFoot.screenshotCard(
                                     snapshot.item,
                                     at: dynamicTypeSize))))
-                    // The run's outcome list (#3264) in an open Recorded
-                    // Context, after the review yield: a filed issue, a
-                    // posted comment, a capped filing with its notice, and a
-                    // declined finding under its unverified keyword, on the
-                    // Mac and on the phone; then a list the daemon could not
-                    // read in full. The item is the one joined to the ready
-                    // run, whose timeline carries the list.
                     let joined = AttentionFixtures.publishedTaskReady().item
                     guard
                         let readyTimeline = RunFixtures.defaultTimelines().first(where: {
@@ -2921,18 +2653,12 @@
                             name: "decision-ready_for_final_review-outcomes_incomplete",
                             view: AnyView(
                                 outcomesCard(incompleteTimeline).screenshotCard(joined, at: dynamicTypeSize))))
-                    // A verdict the daemon invalidated (issue #982), rendered
-                    // stale beside the bound and observed heads (frame 7.3).
-                    // The degraded verdict is the 4b surfaces'.
                     surfaces.append(
                         Surface(
                             name: "decision-ready_for_final_review-stale",
                             view: AnyView(
                                 detail.screenshotCard(
                                     AttentionFixtures.staleReady().item, at: dynamicTypeSize))))
-                    // An open review whose checks deadline elapsed (#2752):
-                    // the elapse draws as a Checks fact after the Change row,
-                    // on the Mac and on the phone.
                     let deadline = AttentionFixtures.readyWithElapsedChecksDeadline().item
                     for (suffix, width) in [("", CGFloat?.none), ("-phone", CGFloat(390))] {
                         surfaces.append(
@@ -2943,9 +2669,6 @@
                                     detail.screenshotCard(
                                         deadline, at: dynamicTypeSize, compactLayout: width != nil))))
                     }
-                    // A required check that failed on a runner that never
-                    // started, after both reruns (#3598): one fact after the
-                    // Change row, on the Mac and on the phone.
                     let requiredCheck = AttentionFixtures.readyWithFailedRequiredCheck().item
                     for (suffix, width) in [("", CGFloat?.none), ("-phone", CGFloat(390))] {
                         surfaces.append(
@@ -2956,10 +2679,6 @@
                                     detail.screenshotCard(
                                         requiredCheck, at: dynamicTypeSize, compactLayout: width != nil))))
                     }
-                    // A review guide (#2751): the agent's stops, after the
-                    // summary and ahead of the facts, with a resolved head
-                    // excerpt that opens at its line and an unresolved base
-                    // excerpt that says why, on the Mac and on the phone.
                     let guided = AttentionFixtures.readyWithReviewGuide().item
                     for (suffix, width) in [("", CGFloat?.none), ("-phone", CGFloat(390))] {
                         surfaces.append(
@@ -2970,8 +2689,6 @@
                                     detail.screenshotCard(
                                         guided, at: dynamicTypeSize, compactLayout: width != nil))))
                     }
-                    // A guide the daemon trimmed to its caps (#3180): the
-                    // trims draw as daemon fact ahead of the stops.
                     let trimmed = AttentionFixtures.readyWithTrimmedReviewGuide().item
                     for (suffix, width) in [("", CGFloat?.none), ("-phone", CGFloat(390))] {
                         surfaces.append(
@@ -2982,8 +2699,6 @@
                                     detail.screenshotCard(
                                         trimmed, at: dynamicTypeSize, compactLayout: width != nil))))
                     }
-                    // A guide over the read bound, left out (#3180): the
-                    // module says why the card has none.
                     surfaces.append(
                         Surface(
                             name: "decision-ready_for_final_review-guide_omitted",
@@ -2995,9 +2710,6 @@
                 }
 
                 if snapshot.item._type == .publish_blocked {
-                    // A hold raised after its run's pull request existed
-                    // (#1643): the card offers viewing that pull request
-                    // beside inspecting the trust failure.
                     let published = AttentionFixtures.publishBlockedAfterPublication().item
                     surfaces.append(
                         Surface(
@@ -3026,11 +2738,6 @@
                                     at: dynamicTypeSize,
                                     compactLayout: true))))
 
-                    // The drift-audit shapes of the card (#1052): the
-                    // over_hardened verdict with and without the daemon's
-                    // promise to simplify on continue, the stuck verdict, and
-                    // a reversal list long enough to collapse, each at phone
-                    // width and at the Mac card's.
                     let driftVariants = [
                         ("over_hardened", AttentionFixtures.reviewDiminishing(cause: .drift_audit)),
                         (
@@ -3083,8 +2790,6 @@
                     let footPreferences = DecisionSectionPreferences(
                         defaults: preferencesDefaults)
                     footPreferences.detailsExpanded = true
-                    // Recorded Context open too: the reason and the review
-                    // rounds read there (#2607).
                     let footDetail = DecisionDetailView(
                         store: store,
                         itemID: snapshot.item.id,
@@ -3104,11 +2809,6 @@
                 }
             }
 
-            // The fixture carries the contract recommendation, so the card
-            // renders the item's own authoritative lead rather than an
-            // injected presentation. It is validated so the recommendation
-            // draws filled and the other commands outlined (#3352); the
-            // variants drawn from other items share its enabled state.
             let adjudicationSnapshot = AttentionFixtures.fixture(type: .finding_adjudication)
             let adjudication = adjudicationSnapshot.item
             let routes: [Components.Schemas.AdjudicationRoute] = [.remediate, .park_revision, .park_separate_work]
@@ -3136,9 +2836,6 @@
                 expandedDisclosures: [.recordedContext],
                 showsValidationProgress: false,
                 sectionPreferences: footPreferences)
-            // The same surface without the item's recommendation: every
-            // requested action is offered with equal weight, and offer order
-            // carries no endorsement.
             var equallyWeighted = adjudication
             equallyWeighted.recommendation = nil
             surfaces.append(
@@ -3166,9 +2863,6 @@
                     name: "decision-finding_adjudication-recommended",
                     view: AnyView(
                         recommendedDetail.screenshotCard(adjudication, at: dynamicTypeSize))))
-            // One finding per route, carrying the daemon's consequence-led
-            // reason and recommendation: the card says what accepting does
-            // before any route vocabulary (#1551).
             for route in routes {
                 let single = AttentionFixtures.findingAdjudicationFixture(route: route).item
                 surfaces.append(
@@ -3201,9 +2895,6 @@
                             at: dynamicTypeSize,
                             compactLayout: true))))
 
-            // A daemon-policy recommendation whose action is destructive: the
-            // card must lead with it in the fact register and still demand the
-            // destructive confirmation.
             var question = AttentionFixtures.fixture(type: .agent_question).item
             question.recommendation = .init(
                 value1: .init(
@@ -3240,12 +2931,7 @@
                     ),
                     attentionItems: inbox,
                     runs: runs,
-                    // The task timeline lists a task's armed schedules.
                     schedules: RunFixtures.defaultSchedules(),
-                    // The refreshed-history timeline is cached (not added to
-                    // defaultTimelines) so its own run-timeline surface resolves
-                    // review labels the way the app does, without churning the
-                    // runs-list digests that defaultTimelines feeds.
                     runTimelines: RunFixtures.defaultTimelines() + [RunFixtures.refreshedHistoryTimeline()],
                     tasks: TaskFixtures.defaultTasks()
                 ))
@@ -3258,9 +2944,6 @@
                 throw ScreenshotError.missingRetryTask
             }
             surfaces += try unifiedListSurfaces(inbox: inbox, tasks: tasks, runs: runs)
-            // The three name sources side by side: an operator name, an
-            // agent-proposed name with its claim mark, and the identifier
-            // fallback, in every scheme and contrast.
             let namedRows = ["task-campaign-freeside-ready", TaskFixtures.retryTaskID, TaskFixtures.legacyTaskID]
                 .compactMap { id in tasks.first { $0.task.id == id } }
             for colorScheme in [ColorScheme.light, .dark] {
@@ -3285,11 +2968,6 @@
                             )))
                 }
             }
-            // Two tasks for one issue under one name (#1379, #1922), created
-            // a day apart: each row ends its context line with its creation
-            // time and short id so the rows do not read alike. At the Mac
-            // sidebar's width and the iPhone's, across the size matrix, the
-            // marker must survive the accessibility sizes.
             var secondEqualName = retryTask
             secondEqualName.task.id = "task-\(RunFixtures.readyRunID)"
             secondEqualName.task.created_at = retryTask.task.created_at.addingTimeInterval(-26 * 3600)
@@ -3410,10 +3088,6 @@
                     }
                 }
             }
-            // The task timeline's hold callout (visual audit D02) in the
-            // header it belongs to: a capacity wait beside its no-action
-            // sentence, a hold the operator has to clear, and a hold under a
-            // cancellation fence, whose Stop state takes its own row.
             let holdCalloutNames = ["Capacity", "Input unavailable", "Stop requested beside capacity"]
             let holdCalloutHeaders = try holdCalloutNames.map { name in
                 let fixture = HoldPresentationFixtures.make(name)
@@ -3436,9 +3110,6 @@
                             .header(fixture.history))
                 )
             }
-            // A ready card an external review withdrew, before round 2's
-            // request: the task row and the timeline header name the stage
-            // and round the re-entry opened (#2350).
             var reentry = TaskStageFixtures.page(TaskHistoryFixtures.externallyReviewed(requested: false))
             reentry.runs[0].run.outcome = .pending
             reentry.runs[0].run.latest_milestone = .init(value1: .publication_ready)
@@ -3491,16 +3162,6 @@
                                 .background(Color.ground))))
                 }
             }
-            // A launch waiting for machine memory (#1598) and one waiting on
-            // a full usage pool (#1596): the row's capacity wait and the
-            // timeline header's callout, each guidance sentence naming its
-            // cause from the recorded hold (#1599).
-            // A park on an exhausted quota window that offers another agent
-            // draws its move menu under the callout (#869).
-            // A task line whose model its enrollment doesn't serve names the
-            // refused part as the task's guidance (#2992).
-            // A cordoned launch behind older ones, and one whose host has no
-            // limit set, say which wait needs the operator (#2168).
             for (name, slug) in [
                 ("Machine capacity", "machine-capacity"), ("Usage pool", "usage-pool"),
                 ("Quota window", "quota-window"), ("Model unserved", "model-unserved"),
@@ -3519,8 +3180,6 @@
                         taskTimelines: [wait.history].compactMap { $0 }))
                 let waitCoordinator = SyncCoordinator(
                     client: APIClientFactory.mock(server: MockServer()), cache: waitCache)
-                // The page offers the move only once /health lists it, and
-                // this coordinator never syncs.
                 waitCoordinator.daemonFeatures = [.parked_task_move]
                 for width in [CGFloat(390), CGFloat(820)] {
                     for scheme in [ColorScheme.light, .dark] {
@@ -3543,10 +3202,6 @@
                     }
                 }
             }
-            // Bounded conversation messages (visual audit D04): a short
-            // message, long prose, code-like lines, and a long message with
-            // an attachment, each cut to six lines, then all in full. The
-            // widths are the decision card's conversation column and a phone.
             let longConversation = AttentionFixtures.longConversation()
             let longMessageIDs: Set<String> = [
                 AttentionFixtures.longPlainMessageID, AttentionFixtures.longCodeMessageID,
@@ -3573,9 +3228,6 @@
                     }
                 }
             }
-            // The three authors in one thread (R5): the operator bordered on
-            // the right, the daemon bordered on the left under its producer
-            // label, and the agent quoted on the left.
             var authorsConversation = longConversation
             authorsConversation.conversation.messages = [
                 .init(
@@ -3670,7 +3322,6 @@
             #expect(failedCoordinator.taskTimelineLoadStates[completeHistory.task_id] == .unavailable)
             let revisedHistory = TaskHistoryFixtures.history(.revised)
             let revisedCoordinator = try TaskHistoryFixtures.coordinator(revisedHistory)
-            // The ready card an external review withdrew, under its cause.
             let externalHistory = TaskHistoryFixtures.externallyReviewed(requested: false)
             let externalCoordinator = try TaskHistoryFixtures.coordinator(externalHistory)
             for (name, history, display) in [
@@ -3691,10 +3342,6 @@
                                 ).screenshotContent(history))))
                 }
             }
-            // The two-campaign history with every fold open (the earlier
-            // campaign, each prior run, and each run's details), so the
-            // folded content is covered too. The current campaign has no
-            // fold, so the history's closed surface above is its open one.
             let everythingOpen = TaskTimelineDisclosurePreferences(defaults: nil)
             for section in revisedHistory.sections {
                 everythingOpen.setExpanded(true, .campaign(section.campaign_id), taskID: revisedHistory.task_id)
@@ -3703,8 +3350,6 @@
                     everythingOpen.setExpanded(true, .runDetails(run.run_id), taskID: revisedHistory.task_id)
                 }
             }
-            // A current task state with a round behind it: Stop is the bare
-            // button, as on the cache-restored surfaces above.
             let freshCoordinator = try TaskHistoryFixtures.coordinator(revisedHistory)
             freshCoordinator.store.freshness = .fresh
             #expect(freshCoordinator.taskStop.unavailableReason == nil)
@@ -3727,8 +3372,6 @@
                             coordinator: revisedCoordinator,
                             snapshot: TaskHistoryFixtures.snapshot(revisedHistory), onOpenRun: { _ in }
                         ).screenshotContent(revisedHistory, disclosures: everythingOpen))))
-            // An earlier run's recorded hold in its Run Details (#2168): how
-            // many launches were ahead, then what closed each host.
             var heldHistory = revisedHistory
             let heldSection = heldHistory.sections.count - 1
             let heldRunID = heldHistory.sections[heldSection].runs[0].run_id
@@ -3749,9 +3392,6 @@
                             .screenshotContent(heldHistory, disclosures: everythingOpen)
                             .environment(\.executionHostNames, ExecutionHostsScreenshots.names))))
             }
-            // A task in each stage the page names (#1923): the stage on the
-            // chip, on the hold callout at Verification, and at the newest
-            // start point of the rail.
             for (name, scenario) in [
                 ("specification", TaskStageFixtures.Scenario.specification), ("implementation", .implementation),
                 ("review", .review), ("verification-held", .verification),
@@ -3772,9 +3412,6 @@
                     }
                 }
             }
-            // The rail's stage-start and failure markers in each scheme and
-            // contrast, on a history with a failed review round. Every
-            // surface draws at every text size, the largest included.
             let markersPage = TaskStageFixtures.page(.returned)
             let markersHistory = try #require(markersPage.history)
             let markers = try TaskStageFixtures.coordinator(markersPage)
@@ -3853,11 +3490,6 @@
                         TaskPageView(coordinator: coordinator, snapshot: retryTask, onOpenRun: { _ in })
                             .screenshotContent(retryTimeline)
                     )))
-            // A line change from the task page (#2651): the saved change the
-            // daemon didn't answer, with its Retry, and a change refused
-            // because the reviewer runs, naming the line it keeps. Each state
-            // has its own coordinator over the same cache, so no other
-            // surface draws it.
             var linedTask = retryTask
             let reviewerLine = UsageFixtures.agentSelection("codex-primary")
             linedTask.task.task_lines = [
@@ -3901,9 +3533,6 @@
                     }
                 }
             }
-            // The page's Identifiers footer expanded (#1379, #2117): the
-            // exact task, campaign, and run ids grouped by owner, with their
-            // copy controls.
             surfaces.append(
                 Surface(
                     name: "task-page-details",
@@ -3923,11 +3552,6 @@
                                 retryTimeline,
                                 disclosures: TaskHistoryFixtures.identifiersOpen(retryTimeline))
                     )))
-            // The task's attachments (#2590): an image renders inline and a
-            // file shows its type and size, each in its own box; a folder
-            // (#2591) is one folded row. A separate
-            // coordinator holds the preloaded image, so no other surface's
-            // loader changes.
             var attachedTask = retryTask
             attachedTask.task.attachments = [
                 .init(
@@ -3949,8 +3573,6 @@
             guard case .image = attachedCoordinator.store.attachments.phase(for: "sha256:img-spec_approval") else {
                 throw ScreenshotError.missingSeededImage
             }
-            // A folder's files (#2591) fold under one row, closed, so they
-            // load nothing.
             attachedTask.task.attachments += ["brief.md", "screens/home.png", "screens/settings.png"].enumerated()
                 .map { index, path in
                     .init(
@@ -3959,9 +3581,6 @@
                         claimed_media_type: path.hasSuffix(".png") ? "image/png" : "text/markdown",
                         size_bytes: 412_000)
                 }
-            // The files sit in the page head as one fold under the
-            // status line: `task-page-attachments` draws it open,
-            // `-folded` closed, as a task first shows it.
             for (base, open) in [("task-page-attachments", true), ("task-page-attachments-folded", false)] {
                 let disclosures = TaskTimelineDisclosurePreferences(defaults: nil)
                 disclosures.setExpanded(open, .attachments, taskID: attachedTask.task.id)
@@ -3978,10 +3597,6 @@
                             )))
                 }
             }
-            // A remediation under way (#2100): the task's events return to
-            // Implementation at the remediator's start, under the decision
-            // that sent the findings there, and Current Run draws the review
-            // round that found them.
             let remediationScript = TaskStageFixtures.script(.remediation)
             let remediation = try TaskStageFixtures.coordinator(
                 TaskStageFixtures.page(.remediation), runTimelines: remediationScript.runTimelines)
@@ -4019,8 +3634,6 @@
                         RunTimelineView(coordinator: coordinator, snapshot: activeRun)
                             .screenshotContent(timeline)
                     )))
-            // The page's Identifiers footer expanded (#1379): the exact run,
-            // task, campaign, and parent ids and the specification digest.
             surfaces.append(
                 Surface(
                     name: "run-timeline-details",
@@ -4036,7 +3649,6 @@
                         RunTimelineView(coordinator: coordinator, snapshot: activeRun, expandsTechnicalDetails: true)
                             .screenshotContent(timeline)
                     )))
-            // Every invocation's Admission Details fold open (#3680).
             for (name, width) in [
                 ("run-timeline-admission-details", CGFloat?.none), ("run-timeline-admission-details-390", 390),
             ] {
@@ -4051,9 +3663,6 @@
                             .screenshotContent(timeline)
                         )))
             }
-            // Attempts placed among several hosts (#2168): the attempt line
-            // and its Admission Details name each one's host, and the
-            // cordoned attempt names that host's run account.
             for scheme in [ColorScheme.light, .dark] {
                 for (tail, width) in [("", CGFloat?.none), ("-390", 390)] {
                     surfaces.append(
@@ -4068,13 +3677,6 @@
                                 .environment(\.executionHostNames, ExecutionHostsScreenshots.names))))
                 }
             }
-            // The run timeline's hold callout with each capacity hold's
-            // recorded fact (#1599): the full pool, the machine's memory
-            // reservations, and a stored identity_parallelism hold, which
-            // names no pool and so states no fact.
-            // An admission hold names the selection part it refused (#2992).
-            // A cordoned launch's hold says what closed each host considered,
-            // or the one host without naming it (#2168).
             for (name, slug) in [
                 ("Usage pool", "usage-pool"), ("Machine capacity", "machine-capacity"), ("Capacity", "identity"),
                 ("Model unserved", "model-unserved"), ("Cordoned launch", "cordoned-launch"),
@@ -4101,11 +3703,6 @@
                     }
                 }
             }
-            // Where the run's time went (#3233, #3237): the strip's four
-            // kinds, from a question answered an hour later, a quota hold,
-            // and an open final review, with the held segment selected so
-            // its caption shows, on their own coordinator so the inbox
-            // digests don't move.
             let stripCache = InMemoryCacheStore()
             try stripCache.save(
                 .init(
@@ -4131,10 +3728,6 @@
                                 .environment(\.pinnedNow, RunFixtures.timeStripNow))))
                 }
             }
-            // Where a task's time went across its runs (#3234): three runs,
-            // an hour and a quarter between the last two, and a card on
-            // each of the last two, on their own coordinator so the inbox
-            // digests don't move.
             let taskStrip = TaskFixtures.taskStrip()
             let taskStripCache = InMemoryCacheStore()
             try taskStripCache.save(
@@ -4160,8 +3753,6 @@
                                 .environment(\.pinnedNow, RunFixtures.taskStripNow))))
                 }
             }
-            // A Timeline event with an explanation (#3455): the triager's
-            // reason folded behind its marker, then open.
             let explained = TaskFixtures.taskStripExplained()
             let explainedRow = try #require(
                 TaskTimelinePresentation.rows(explained.history).first { $0.explanation != nil })
@@ -4183,9 +3774,6 @@
                                 .environment(\.pinnedNow, RunFixtures.taskStripNow))))
                 }
             }
-            // Attempt-ordered history (#1263): two early attempts re-observed
-            // after a later completed attempt, plus a review round, so the
-            // ordering does not follow observation time.
             let historyRun = RunFixtures.refreshedHistoryRun()
             surfaces.append(
                 Surface(
@@ -4203,8 +3791,6 @@
                             .screenshotContent(RunFixtures.refreshedHistoryTimeline())
                     )))
 
-            // A specification run's invocations named by why each ran
-            // (#3044), with a repeated research continuation.
             let specificationHistory = RunFixtures.specificationHistoryRun()
             let specificationWidths: [(String, CGFloat?)] = [
                 ("run-timeline-specification", nil),
@@ -4220,9 +3806,6 @@
                         )))
             }
 
-            // What each round reviewed (#1552): the implementation's findings
-            // sent to remediation, the adjudication on the rail just before
-            // the remediator's milestones, and the re-review of its head.
             surfaces.append(
                 Surface(
                     name: "run-timeline-remediation",
@@ -4291,8 +3874,6 @@
                     var externalRound = RunFixtures.reviewRound(.failed, round: 2)
                     externalRound.retry_pending = true
                     externalRound.source = .init(kind: "github")
-                    // Oldest first, as the daemon sends them: two clean rounds at
-                    // earlier heads, then the current round with findings.
                     let threeRounds = [
                         RunFixtures.reviewRound(.completed, round: 1),
                         RunFixtures.reviewRound(.completed, round: 2),
@@ -4338,8 +3919,6 @@
                                     stages: RemediationFixtures.stages,
                                     startsExpanded: true
                                 ).padding(24))))
-                    // Every fold open: the newest round's facts and the prior
-                    // rounds as verdict rows with their own facts.
                     surfaces.append(
                         Surface(
                             name: "run-review-three-rounds-open-\(Int(width))-"
@@ -4350,12 +3929,6 @@
                                     coordinator: coordinator, runID: activeRun.run.id,
                                     facts: .init(rounds: threeRounds), startsExpanded: true
                                 ).padding(24))))
-                    // A lone round with its facts open, which no surface above
-                    // shows: a round in progress before and after it has run
-                    // long, one whose reviewer the daemon named, and a
-                    // completed round to read them against. The request times
-                    // are set against the pinned clock, because the fixture's
-                    // own is later than it.
                     for (name, round) in [
                         (
                             "running-open",
@@ -4402,8 +3975,6 @@
                         PairingView(model: pairing) { _ in }.screenshotContent(
                             now: pairingFacts.code_expires_at.addingTimeInterval(-14 * 60)))
                 ))
-            // The same surface before the daemon has described the code:
-            // no facts, and Pair drawn in the disabled recipe.
             let awaitingFacts = PairingModel(
                 client: client,
                 credentials: InMemoryCredentialStore(),
@@ -4416,8 +3987,6 @@
                     view: AnyView(
                         PairingView(model: awaitingFacts) { _ in }.screenshotContent(now: screenshotNow))
                 ))
-            // The daemon refused the code's preview: the facts slot says the
-            // code is dead and names the command that mints another.
             let refusedCode = PairingModel(
                 client: client,
                 credentials: InMemoryCredentialStore(),
@@ -4432,8 +4001,6 @@
                     view: AnyView(
                         PairingView(model: refusedCode) { _ in }.screenshotContent(now: screenshotNow))
                 ))
-            // The preview failed in transit: the facts slot shows no host
-            // details, and a wax notice offers Check Again.
             let unreachablePairing = PairingModel(
                 client: APIClientFactory.live(
                     serverURL: try #require(URL(string: "http://127.0.0.1:8677")),
@@ -4451,8 +4018,6 @@
                     view: AnyView(
                         PairingView(model: unreachablePairing) { _ in }.screenshotContent(now: screenshotNow))
                 ))
-            // The Mac pairing with its own daemon: Get Code beside the
-            // field, after a request that failed, so the notice draws too.
             let getCode = PairingModel(
                 client: client,
                 credentials: InMemoryCredentialStore(),
@@ -4509,9 +4074,6 @@
                         TaskProposalRevisionSheet(facts: taskProposalFacts) { _ in true }
                             .screenshotContent())))
 
-            // The effect-proposal edit sheet: one control for whether the PR
-            // closes the issue. Pinned in the same four variants as the task
-            // revision sheet.
             let effectProposalFacts = try #require(
                 AttentionFixtures.effectProposalFacts(
                     for: AttentionFixtures.fixture(type: .effect_proposal)))
@@ -4531,10 +4093,6 @@
                                 .screenshotContent())))
             }
 
-            // The recommended effect-proposal card is not in the default
-            // inbox, so it is rendered from its own store here, in the same
-            // four variants as the verified card in the inbox loop above,
-            // validated as that card is so its controls draw enabled.
             let recommendedEffect = AttentionFixtures.recommendedEffectProposal()
             let recommendedEffectValidated = await validatedDecision(recommendedEffect)
             let recommendedEffectDetail = DecisionDetailView(
@@ -4564,10 +4122,6 @@
                                 effectProposalFacts: recommendedEffectFacts))))
             }
 
-            // The follow-up filing card is not in the default inbox either.
-            // Its facts carry a filing arm instead of a closure, so these
-            // pin the filing rows and the proposed title and body in their
-            // unverified sections, at Mac and iPhone width in both schemes.
             let filingEffect = AttentionFixtures.followUpFilingEffectProposal()
             let filingEffectStore = InboxStore(client: client)
             filingEffectStore.replaceAll(with: [filingEffect])
@@ -4596,10 +4150,6 @@
                                 at: dynamicTypeSize,
                                 effectProposalFacts: filingEffectFacts))))
             }
-            // The image policy adoption card is not in the default inbox
-            // either. Its facts carry the digest and hosts one upkeep refusal
-            // needs, so these pin its rows and its approve and decline at
-            // Mac and iPhone width in both schemes.
             let adoptionEffect = AttentionFixtures.imagePolicyAdoptionEffectProposal()
             let adoptionEffectStore = InboxStore(client: client)
             adoptionEffectStore.replaceAll(with: [adoptionEffect])
@@ -4628,10 +4178,6 @@
                                 at: dynamicTypeSize,
                                 effectProposalFacts: adoptionEffectFacts))))
             }
-            // The issue comment card is not in the default inbox either. Its
-            // facts carry the issue the duplicate search matched, so these pin
-            // its rows and the proposed comment in its unverified section, at
-            // Mac and iPhone width in both schemes.
             let commentEffect = AttentionFixtures.issueCommentEffectProposal()
             let commentEffectStore = InboxStore(client: client)
             commentEffectStore.replaceAll(with: [commentEffect])
@@ -4743,21 +4289,6 @@
                             glyph: .inbox, title: "No decision selected",
                             description: "Select an item to inspect its facts."))))
 
-            // Freshness banner over fresh vs. genuinely stale data (#1130).
-            // The banner compares `lastUpdatedAt` against the wall clock at
-            // render time, so each surface's timestamp carries a margin large
-            // enough to survive the suite's own runtime: makeSurfaces builds
-            // the whole array before any surface renders, and these are
-            // appended last, so a slow or loaded runner can render them well
-            // after `Date()` was read. The fresh surface's update sits an
-            // hour ahead, so no plausible render delay can age it past the
-            // threshold; it always draws the empty (fresh) banner. The stale
-            // surface's update sits just past the threshold in the past and
-            // only ages further, so it always draws the Stale row. The fresh
-            // empty-banner image is the pre-fix regression witness (the old
-            // banner drew the Stale row for fresh data), and the trailing
-            // label keeps it non-empty so `render` does not fail on a nil
-            // raster.
             func freshnessSurface(name: String, lastUpdatedAt: Date) -> Surface {
                 Surface(
                     name: name,
@@ -4777,10 +4308,6 @@
                     name: "freshness-banner-stale",
                     lastUpdatedAt: Date().addingTimeInterval(
                         -(SyncCoordinator.stalenessThreshold + 1))))
-            // The incompatible banner names who updates (#3109), distinct
-            // from the sync-failing and unreachable banners. The root view
-            // draws the refusal screen instead; the banner is the standing
-            // notice's form of the same words.
             surfaces.append(
                 Surface(
                     name: "freshness-banner-incompatible",
@@ -4791,10 +4318,6 @@
                                 freshness: .incompatible(.appBelowFloor(floor: 4, daemonVersion: "1.0.0")))
                             Text("Inbox").padding()
                         })))
-            // The refusal screen that replaces the whole inbox while the app
-            // and daemon can't talk (#3109), for each side that needs the
-            // update, on the Mac and on the iPhone. The app level is a fixed
-            // fixture value so the frames hold when the spec's level rises.
             let refusals: [(String, DaemonIncompatibility)] = [
                 ("app-below-floor", .appBelowFloor(floor: 4, daemonVersion: "1.0.0")),
                 ("daemon-below-level", .daemonBelowLevel(level: 2, daemonVersion: "1.0.0")),
@@ -4816,15 +4339,6 @@
                 }
             }
 
-            // The standing stopped indicator (#980) under the freshness
-            // banner, where the root view places it: at the top of the Mac's
-            // detail column, at the card's x and width, and in the slot
-            // above the list at phone width.
-            // It reads the same wall clock the banner does, so the fresh and
-            // stale timestamps carry the margins described above. Fresh, it
-            // states the stop as current; stale, it sits under the Stale row
-            // and reports only the last known state. The finding surface
-            // pins the wording for a stop no operator made.
             let operatorStopped = Components.Schemas.UnattendedOperationSnapshot(
                 admission: .stopped,
                 stops: [
@@ -4890,8 +4404,6 @@
                 stoppedSurface(
                     name: "unattended-stopped-finding", width: Self.detailColumnWidth,
                     operation: findingStopped, lastUpdatedAt: stoppedFresh))
-            // A stop whose item is not open here (#2921): the action opens
-            // System Health alone, where it was withheld before.
             for (suffix, width) in [("", Self.detailColumnWidth), ("-phone", CGFloat(390))] {
                 for (schemeSuffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
                     surfaces.append(
@@ -4901,9 +4413,6 @@
                             colorScheme: scheme, paintsGround: true))
                 }
             }
-            // The iPhone bottom bar's gear with its open-findings badge
-            // (#2921), one digit and two, in the bar's tint. The suite
-            // renders on the Mac, so the bar itself is drawn here by hand.
             for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
                 surfaces.append(
                     Surface(
@@ -4924,9 +4433,6 @@
                             .padding(.vertical, 14)
                             .background(Color.ground))))
             }
-            // The exit run's phone state (#2313): the daemon unreachable over
-            // a cached finding stop whose reason is a ten-line Go error
-            // chain, the shape that once pushed the inbox below the fold.
             let errorChainReason = (1...10).map { line in
                 "production_publication: reconcile production publications: task "
                     + "\"production-publication/run-\(line)\": load publication disposition "
@@ -4937,10 +4443,6 @@
                     name: "unattended-stopped-unreachable-finding-phone", width: 390,
                     freshness: .unreachable, operation: findingStopped,
                     lastUpdatedAt: stoppedFresh, reason: errorChainReason))
-            // The inbox clear while a blocking finding is open (#2920): the
-            // finding is not a Needs you row, so the detail column keeps the
-            // inbox-clear result and the phone's list draws no Needs you rows,
-            // with the standing notice above each carrying the stop.
             let findingOnly = InboxStore(client: client)
             findingOnly.replaceAll(with: [AttentionFixtures.blockingSystemHealth()])
             let clear = UnifiedListView.emptyNeedsYou(projectID: nil)
@@ -4965,9 +4467,6 @@
                             ).screenshotContent(now: screenshotNow))))
             }
 
-            // The non-image attachment reader as a sheet: inline serif title,
-            // the mono text preview laid out in place of its scroll view,
-            // and the single Done pill.
             let readerPreview = DecisionDetailView.NonImagePreview(
                 bytes: Data("verify: 3 checks passed\nlint: clean\nbuild: ok\n".utf8))
             surfaces.append(
@@ -4987,9 +4486,6 @@
                         DecisionDetailView.NonImageAttachmentSheet(
                             label: "verify_log", preview: readerPreview,
                             rendersScrollableContent: false))))
-            // A claim label the contract admits at any length: the header
-            // clamps the title to two lines so the preview and Done pill
-            // stay on the sheet.
             surfaces.append(
                 Surface(
                     name: "attachment-reader-sheet-long-title",
@@ -5001,11 +4497,6 @@
                             preview: readerPreview,
                             rendersScrollableContent: false))))
 
-            // The agent transcript sheet (#1131): finished and folded, the
-            // work opened, failed, long at its end, with unreadable lines,
-            // and raw, on the Mac and the phone, by day and by dusk. The
-            // phone's width draws its compact sheet: Raw beside Done at the
-            // top, and no foot.
             for state in AgentTranscriptScreenshots.State.allCases {
                 for (platform, width) in [("", CGFloat(720)), ("-phone", 390)] {
                     for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
@@ -5017,10 +4508,6 @@
                 }
             }
 
-            // The consequential confirmation sheet: Stop on a run-scoped item
-            // as the macOS sheet by day, Decline on a proposal as the iPhone
-            // bottom sheet by dusk. The binding line reads the fixture's
-            // subject id and item version.
             let stopItem = AttentionFixtures.fixture(type: .execution_failure).item
             let declineItem = AttentionFixtures.fixture(type: .task_proposal).item
             surfaces.append(
@@ -5036,7 +4523,6 @@
                     colorScheme: .dark,
                     view: AnyView(
                         ConsequenceSheet(action: .decline, item: declineItem, submit: {}, cancel: {}))))
-            // Declaring a host lost lists what it covers (#2168).
             for (suffix, width) in [("", CGFloat(380)), ("-phone", 390)] {
                 for scheme in [ColorScheme.light, .dark] {
                     surfaces.append(
@@ -5053,12 +4539,6 @@
                 }
             }
 
-            // The menu-bar panel in the states the chrome handoff pins:
-            // healthy by day with the inbox row under the pointer, a daemon
-            // too new for this app after an observed restart by dusk,
-            // stopped with Start as the one primary, unreachable with a
-            // failed stop, and an ephemeral app's no-supervised-daemon state
-            // with no control. The start instant is the fixture's fixed creation time.
             let panelHealth = DaemonHealth(version: "1.0.0", startedAt: AttentionFixtures.createdInstant)
             let panelIncompatible = DaemonHealth(
                 version: "1.0.0", startedAt: AttentionFixtures.createdInstant,
@@ -5078,9 +4558,6 @@
                             actions: panelActions
                         )
                         .screenshotHovering(.showNeedsYou))))
-            // A healthy daemon whose unattended operation is stopped (#980,
-            // #1909): the Running block stands and the wax card says what is
-            // stopped with its reopening action.
             for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
                 surfaces.append(
                     Surface(
@@ -5098,9 +4575,6 @@
                                     itemID: "system-health-unattended-stopped-operator"),
                                 actions: panelActions))))
             }
-            // Open findings (#2921): the System Health line after Show Needs
-            // You with the pane's open count, here beside the stop a
-            // blocking finding raised.
             for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
                 surfaces.append(
                     Surface(
@@ -5162,10 +4636,6 @@
                             needsYou: .init(rows: 6),
                             actions: panelActions))))
 
-            // The Pair a Device window (#3286): a code with the phone's
-            // address forwarded from loopback, the same by dusk on a daemon
-            // already on the tailnet, a Mac with no Tailscale address, an
-            // expired code, and a failed request.
             let pairCode = MintedPairingCode(
                 code: "7KQ4M2XP", expiresAt: screenshotNow.addingTimeInterval(9 * 60 + 41),
                 apiURL: URL(string: "http://127.0.0.1:7331")!)
@@ -5230,14 +4700,6 @@
             surfaces.append(contentsOf: choiceListSurfaces())
             surfaces.append(contentsOf: finalReviewFrameSurfaces(store: store, at: dynamicTypeSize))
 
-            // Visual audit D08: the dispute card on both platforms and
-            // themes with the positions the screenshot graphics supply, then
-            // the shape production sends, which has no positions: one claim
-            // with its text, and one that arrived as an attachment. These
-            // render after the surfaces above for the reason the open feet
-            // below do. The positioned card draws from a validated model so
-            // its actions show enabled (#3352); the production shapes pin
-            // their claims and keep the unvalidated card.
             if let snapshot = inbox.first(where: { $0.item._type == .review_dispute }) {
                 let validated = await validatedDecision(snapshot)
                 let detail = DecisionDetailView(
@@ -5315,15 +4777,11 @@
                     alternativeSelections: ["finding-1": .remediate, "finding-2": ._defer],
                     loadsAttachments: false, showsValidationProgress: false,
                     now: screenshotNow, model: routedModel)
-                // One route picked and its finding's Reason and Source fold
-                // open: the fold's contents, and Apply counting a partial pick.
                 let reasonRoutedDetail = DecisionDetailView(
                     store: routedStore, itemID: routed.item.id, expandedFindings: ["finding-1"],
                     alternativeSelections: ["finding-1": .remediate],
                     loadsAttachments: false, showsValidationProgress: false,
                     now: screenshotNow, model: routedModel)
-                // Decline on the external finding: the reply it posts needs
-                // the operator's reason, so the card asks for one.
                 let declineRoutedDetail = DecisionDetailView(
                     store: routedStore, itemID: routed.item.id,
                     alternativeSelections: ["finding-1": .decline, "finding-2": ._defer],
@@ -5376,8 +4834,6 @@
                 }
             }
 
-            // Visual audit D06: a question that enumerates no options keeps
-            // the generic ask with its reason under it.
             if var untyped = inbox.first(where: { $0.item._type == .agent_question })?.item {
                 untyped.agent_question = nil
                 let detail = DecisionDetailView(
@@ -5395,12 +4851,6 @@
                                 untyped, at: dynamicTypeSize, compactLayout: true))))
             }
 
-            // The question and dispute cards with their foot open (visual
-            // audit D06, D08). They
-            // render after every other surface: a glyph's antialiasing
-            // depends on what was rasterized before it (#1698), and drawing
-            // one ahead of the final-review foot moved one of that surface's
-            // pixels.
             for type in [Components.Schemas.AttentionType.agent_question, .review_dispute] {
                 guard let item = inbox.first(where: { $0.item._type == type })?.item else {
                     continue
@@ -5428,12 +4878,6 @@
                         view: AnyView(foot.screenshotCard(item, at: dynamicTypeSize))))
             }
 
-            // The per-finding card (visual audit D09) with messages of the
-            // length a reviewer writes, on both platforms and in both
-            // appearances, and the phone card with one finding open. Each
-            // card shows its whole message, so the card is pinned with text
-            // that wraps (#1033, #1141). Appended last for the same reason
-            // as the open feet above.
             let realisticFindings = AttentionFixtures.findingAdjudicationRealisticMessages().item
             let findingsDetail = DecisionDetailView(
                 store: store,
@@ -5471,11 +4915,6 @@
                     view: AnyView(
                         expandedFindingsDetail.screenshotCard(
                             realisticFindings, at: dynamicTypeSize, compactLayout: true))))
-            // A held alternative on a closed card: the picker is inside the
-            // disclosure, so the face is the only place the choice shows. The
-            // card is validated so its controls draw enabled: the held pick
-            // fills Choose Another Route and outlines the acceptance (R6,
-            // #3011), which a disabled control would not show.
             let selectedAlternativeSnapshot = AttentionFixtures.findingAdjudicationRealisticMessages()
             let selectedAlternativeStore = InboxStore(
                 client: APIClientFactory.mock(server: MockServer(items: [selectedAlternativeSnapshot])))
@@ -5507,9 +4946,6 @@
                     view: AnyView(
                         selectedAlternativeDetail.screenshotCard(
                             realisticFindings, at: dynamicTypeSize, compactLayout: true))))
-            // The first finding's reason expanded in place with Less, the
-            // second still clamped with More (#2608), on both platforms and
-            // in both appearances.
             let expandedReason = FindingReasonPreferences(defaults: nil)
             expandedReason.setExpanded(
                 true, findingID: "review-finding-17", itemID: realisticFindings.id)
@@ -5537,10 +4973,6 @@
                             expandedReasonDetail.screenshotCard(
                                 realisticFindings, at: dynamicTypeSize, compactLayout: true))))
             }
-            // The Mac sidebar at a window's height with nothing open: the
-            // space above stays empty and Working and Finished sit pinned at
-            // its foot. Drawn last: ahead of another surface it once moved
-            // that surface's glyph antialiasing (#1698).
             var settled = try #require(inbox.first)
             settled.item.status = .resolved
             let emptyStore = InboxStore(client: client)
@@ -5558,11 +4990,6 @@
                                 preferences: screenshotListPreferences()
                             ).screenshotContent(now: screenshotNow, sidebarHeight: 640))))
             }
-            // The finding card's foot by day and by dusk, with three
-            // attachments and two attachment claims so both counts have
-            // something to count, Evidence and Identifiers open and
-            // Recorded Context closed.
-            // Drawn last, for the reason given above (#1698).
             var framed = adjudication
             var report = try #require(framed.evidence_snapshot.first)
             report.id = "art-report-finding_adjudication"
@@ -5604,8 +5031,6 @@
                         view: AnyView(
                             framedDetail.screenshotCard(framed, at: dynamicTypeSize))))
             }
-            // The two pointer states no other surface can draw: the first
-            // control with a segment hovered, the second with one pressed.
             let segments: [FreesideSegmentedControl<Int>.Segment] = [
                 .init(value: 0, label: "Open", count: 6),
                 .init(value: 1, label: "Snoozed", count: 2),
@@ -5630,10 +5055,6 @@
                             .background(Color.sidebarGround))))
             }
 
-            // The standing-surface frames no earlier surface drew (#1803).
-            // The revoked banner with its recovery action, then the notices
-            // stacked: the three the root view can hold at once over a card
-            // in the Mac's detail column, and four in the phone's slot.
             let incompatible = InboxStore.Freshness.incompatible(
                 .appBelowFloor(floor: 4, daemonVersion: "1.0.0"))
             surfaces.append(
@@ -5645,10 +5066,6 @@
                             FreshnessBanner(freshness: .unauthenticated, onRePair: {})
                             Text("Inbox").padding()
                         })))
-            // The Mac's revoked state: the banner only states, and the
-            // detail pane empties around Pair Again. Drawn as the detail
-            // pane of a 1,180pt window, where the banner and the empty state
-            // share the card's column instead of the pane's width.
             for (suffix, scheme) in [("", ColorScheme.light), ("-dark", .dark)] {
                 surfaces.append(
                     Surface(
@@ -5667,9 +5084,6 @@
                             }
                             .background(Color.ground))))
             }
-            // The 9 Oct 2026 wide-pane frame, option 1a: the detail pane of
-            // a 1,620pt window, with every notice the root view can hold at
-            // once stacked over a card, each at the card's x and width.
             surfaces.append(
                 Surface(
                     name: "detail-column-standing-notices",
@@ -5710,8 +5124,6 @@
                             FreshnessBanner(freshness: incompatible)
                             Text("Inbox").padding()
                         })))
-            // Pairing at phone width, and with under a minute left, where
-            // the countdown keeps the accent.
             surfaces.append(
                 Surface(
                     name: "pairing-phone",
@@ -5726,8 +5138,6 @@
                     view: AnyView(
                         PairingView(model: pairing) { _ in }.screenshotContent(
                             now: pairingFacts.code_expires_at.addingTimeInterval(-45)))))
-            // The readers at two narrow widths, and the diff with its later
-            // hunks open.
             let paneRevised = AttentionFixtures.revisedSpecification()
             let paneStore = InboxStore(client: client)
             paneStore.replaceAll(with: [paneRevised])
@@ -5759,8 +5169,6 @@
                     view: AnyView(
                         paneDetail.screenshotSpecApprovalReader(
                             .diff, item: paneRevised.item, expandsLaterHunks: true))))
-            // The panel with the pointer on one row and the keyboard
-            // highlight on the daemon control.
             surfaces.append(
                 Surface(
                     name: "menu-panel-keyboard-control",
@@ -5774,7 +5182,6 @@
                         )
                         .screenshotHovering(.showNeedsYou)
                         .screenshotHighlighting(.control))))
-            // The stopped notice's action under the keyboard ring (#1909).
             surfaces.append(
                 Surface(
                     name: "menu-panel-keyboard-stop-action",
@@ -5792,10 +5199,6 @@
                         )
                         .screenshotHighlighting(.stopAction))))
             surfaces.append(contentsOf: try pendingStopsSurfaces())
-            // A finding whose message carries Markdown, on the dispute card
-            // and the adjudication card: the title, then a code span and a
-            // list as formatted blocks (#2060). Drawn last, for the reason
-            // given above (#1698).
             let markdownDispute = AttentionFixtures.markdownReviewDispute()
             let markdownDisputeStore = InboxStore(
                 client: APIClientFactory.mock(server: MockServer(items: [markdownDispute])))
@@ -5829,10 +5232,6 @@
                             markdownFindingsDetail.screenshotCard(
                                 markdownFindings, at: dynamicTypeSize, compactLayout: width < canvasWidth))))
             }
-            // The list column's unloaded unreachable state (#3706): Mac sidebar
-            // with LaunchAgent status, start error, and pinned footer; iPhone
-            // list without host status. Drawn last, for the reason given above
-            // (#1698).
             let unreachableStore = InboxStore(client: client)
             unreachableStore.freshness = .unreachable
             let unreachableAttemptAt = screenshotNow.addingTimeInterval(-30)
@@ -5880,11 +5279,6 @@
             return surfaces
         }
 
-        /// The pieces the task surfaces share, by day and by dusk: the three
-        /// status-chip cuts (one long enough to wrap), a sentence disclosure
-        /// closed and open, the navigation link, and a newest-first rail with
-        /// its filled current marker over a hollow prior ring and a stage
-        /// start.
         private func taskStyleSurfaces() -> [Surface] {
             let rail: [TimelineRail.Row] = [
                 .init(kind: .event, label: "Review round 3 · Findings", recordedAt: screenshotNow, isNewest: true),
@@ -5919,16 +5313,6 @@
             }
         }
 
-        /// The pieces a decision card composes, by day and by dusk: the type
-        /// eyebrow with its chip and with the unverified register, the agent
-        /// quote with and without its producer label, the daemon's callout,
-        /// the three notice tones (one with an action), a compact mark, and
-        /// a fact row whose value is a chip.
-        /// Survey Part 2 card 4b: the final review at the frame's 560pt card,
-        /// day and dusk, on the clean fixture and on the degraded one the
-        /// frame draws. No test graphics: a production card carries none, so
-        /// View PR and Return to agent sit in one control group as the frame
-        /// has them.
         private func finalReviewFrameSurfaces(
             store: InboxStore, at dynamicTypeSize: DynamicTypeSize
         ) -> [Surface] {
@@ -6000,10 +5384,6 @@
             }
         }
 
-        /// The choice list (R29) in both registers, by day and by dusk: an
-        /// agent's routes as quotes with a consequence line and `PROPOSED`
-        /// on the default, the pick on the other one, and the daemon's
-        /// routes as bordered items with nothing but their labels.
         private func choiceListSurfaces() -> [Surface] {
             [ColorScheme.light, .dark].map { scheme in
                 Surface(
@@ -6042,7 +5422,6 @@
             }
         }
 
-        /// The Pending Stops sheet holding two unconfirmed requests.
         private func pendingStopsSurfaces() throws -> [Surface] {
             let snapshots = Array(TaskFixtures.defaultTasks().prefix(2))
             try #require(snapshots.count == 2)
@@ -6058,9 +5437,6 @@
             coordinator.store.freshness = .fresh
             for (index, snapshot) in snapshots.enumerated() {
                 let prepared = try #require(coordinator.taskStop.prepare(taskID: snapshot.task.id))
-                // The sheet lists its entries by command id and a prepared
-                // Stop takes a fresh UUID, so pin the ids or the two items
-                // trade places between runs.
                 var command = prepared.entry.command
                 command.command_id = "cmd-stop-\(index)"
                 #expect(
@@ -6076,12 +5452,6 @@
             }
         }
 
-        /// The task page in each state the 30 Oct canvas draws, at Mac and
-        /// phone width and in both appearances: a card leading alone
-        /// (bands 3, 4), with others under it (band 3), and working and
-        /// finished (band 5). `task-page-pinned` retired with the pinned row
-        /// (#3454): `task-page-several` draws the same page with the row in
-        /// its place under the head.
         private func taskPageSurfaces(at dynamicTypeSize: DynamicTypeSize) throws -> [Surface] {
             let lines = [
                 TaskStageFixtures.line(.implementer, agent: "claude", pool: "A"),
@@ -6096,7 +5466,6 @@
             open.items = [question]
             var several = open
             several.items = [question, approval, adjudication]
-            // A typed task, so the document row leads with Prompt (#2612).
             var working = TaskStageFixtures.page(.implementation)
             working.task.source = .init(
                 value1: .work_item_artifact(
@@ -6105,10 +5474,6 @@
                         work_item_artifact_digest: .init(value1: "sha256:" + String(repeating: "e", count: 64)))))
             working.task.issue = nil
             working.task.task_lines = lines
-            // The working page while its implementation writer runs and the
-            // daemon observes it live: Current Run's heading line ends in
-            // the Transcript chip (#3560). No review and no admission, so
-            // the chip is its only difference from `task-page-working`.
             let workingRun = try #require(working.runs.first).run
             let writer = try #require(
                 workingRun.stages.last {
@@ -6122,8 +5487,6 @@
                         observed_at: RunFixtures.screenshotInstant)
                 ],
                 review: nil, admissions: [], outcomes: RunFixtures.noOutcomes)
-            // The working page once its attempt is admitted on another host
-            // (#2168): Current Run's line names it.
             var placed = liveWriter
             placed.invocations = []
             placed.admissions = [
@@ -6131,8 +5494,6 @@
                     writer, at: RunFixtures.screenshotInstant, isolationClass: "cordoned_host_process")
             ]
             placed.admissions[0].execution_host_id = ExecutionHostFixtures.studioID
-            // An external review's round 2 while it verifies: Current Run
-            // shows the round, and the rail starts Verification (#3446).
             var externalRound = TaskStageFixtures.page(TaskHistoryFixtures.externalRoundVerifying())
             externalRound.task.task_lines = lines
             externalRound.runs[0].run.outcome = .pending
@@ -6143,17 +5504,11 @@
             finished.task.wip = false
             finished.runs[0].run.lifecycle = .finished
             finished.runs[0].run.outcome = .published
-            // The completion names the PR's repository, so its chip links
-            // with no item held under the task (#3685).
             finished.runs[0].run.completion = .init(
                 value1: .init(
                     pr_number: 2431, pr_reference: .init(value1: .init(repo: "freeside-ai/freeside", number: 2431)),
                     merge_commit_sha: "4be1d0a7", recorded_at: Date(timeIntervalSince1970: 1_786_500_000)))
 
-            // The open page beside a second task for its issue, created a
-            // day earlier, as the Wave 8 exit run found (#1922). The page's
-            // task is created when its timeline says, since its header
-            // now prints that instant.
             var lookAlike = open
             lookAlike.task.created_at = try #require(
                 open.history?.events.first { $0.kind == .task_created }?.recorded_at)
@@ -6163,11 +5518,6 @@
             twin.task.created_at = lookAlike.task.created_at.addingTimeInterval(-26 * 3600)
 
             var surfaces: [Surface] = []
-            // `task-page-open-identifiers` opens the page's Identifiers
-            // footer, which holds the seated card's identifiers as a
-            // Decision group after the task's (#2607). `task-page-look-alike`
-            // is the open page beside its twin, so the header draws the
-            // look-alike marker over the card.
             for (name, page, leading, identifiersOpen, others, runTimelines) in [
                 ("task-page-open", open, Optional(question), false, [], []),
                 ("task-page-open-identifiers", open, Optional(question), true, [], []),
@@ -6213,9 +5563,6 @@
                     }
                 }
             }
-            // Earlier Conversations (#3041): a finished task with no open
-            // item and two closed items' threads, folded under the
-            // Timeline newest first, the newer open and the older closed.
             var approved = approval
             approved.item.status = .resolved
             var answered = TaskStageFixtures.item(.agent_question, id: "page-answered", hoursOld: 1)
@@ -6254,10 +5601,6 @@
                             view: AnyView(earlierView.screenshotContent(earlierTimeline, disclosures: earlierFolds))))
                 }
             }
-            // An earlier card opened from the Timeline (#3454): the resolved
-            // approval leads the same finished page under Back to Task, as
-            // the Mac draws it. The card holds the task, so it would draw
-            // `Open task page` alone; seated on its page it draws none.
             let earlierCard = DecisionDetailView(
                 store: earlierCoordinator.store, itemID: approved.item.id, loadsAttachments: false,
                 showsValidationProgress: false, tasks: earlierCoordinator.tasks)
@@ -6278,9 +5621,6 @@
             return surfaces
         }
 
-        /// The specification reader the task page's document row opens:
-        /// the approved bytes, and the unavailable state that names the
-        /// digest when the daemon has none.
         private func taskSpecificationReaderSurfaces() -> [Surface] {
             let digest = "sha256:" + String(repeating: "c", count: 64)
             let loader = AttachmentLoader(client: APIClientFactory.mock(server: MockServer(attachments: [:])))
@@ -6315,9 +5655,6 @@
             return surfaces
         }
 
-        /// The prompt reader a typed task's document row opens (#2612):
-        /// the submitted text in the plain card, and the unavailable state
-        /// that names the digest when the daemon has none.
         private func taskPromptReaderSurfaces() -> [Surface] {
             let digest = "sha256:" + String(repeating: "e", count: 64)
             let loader = AttachmentLoader(client: APIClientFactory.mock(server: MockServer(attachments: [:])))
@@ -6399,9 +5736,6 @@
                                 VStack(alignment: .leading, spacing: 16) {
                                     Text(snapshot.task.display_names.task.text).font(FreesideFont.title)
                                     Text(TaskDisplay.projectName(snapshot.task)).font(FreesideFont.callout)
-                                    // The menu as the iPhone navigation bar
-                                    // draws it, so each state shows its
-                                    // enablement.
                                     TaskActionsMenu(
                                         coordinator: coordinator, taskID: snapshot.task.id,
                                         confirmation: .constant(nil), lineChange: .constant(nil),
@@ -6420,11 +5754,6 @@
             return surfaces
         }
 
-        /// One role's agent picker (#3027), drawn directly: an enrollment
-        /// chosen, at the phone's width and the Mac popover's, light and
-        /// dark; the default chosen, its model and effort read-only; an
-        /// enrollment a sync dropped while the picker was open, kept in its
-        /// slot; and a running task's change with `Now` and `New`.
         private func rolePickerSurfaces() -> [Surface] {
             let catalog = UsageFixtures.defaultAgentCatalog()
             let policy = UsageFixtures.defaultRoutingPolicy()
@@ -6491,9 +5820,6 @@
 
             await imageLoader.load(digest)
             await notImageLoader.load(digest)
-            // A bytes_absent reference is the daemon-reported no-bytes state
-            // (decided with no fetch); the metadata-free failed fetch below is
-            // the distinct transient fetch failure.
             await unavailableLoader.load(
                 digest,
                 reference: AttachmentReference(
@@ -6533,9 +5859,6 @@
                 .padding())
         }
 
-        /// The refreshed history with review facts: round 1 reviewed the
-        /// implementation and sent its findings to the fixture's remediator,
-        /// and round 2 re-reviews the remediator's head.
         private func remediationHistoryTimeline() throws -> Components.Schemas.RunTimeline {
             var timeline = RunFixtures.refreshedHistoryTimeline()
             let original = try #require(timeline.review?.value1.rounds.first)
@@ -6547,7 +5870,6 @@
             findings.findings_count = 2
             findings.requested_at = remediator.recorded_at.addingTimeInterval(-600)
             findings.completed_at = remediator.recorded_at.addingTimeInterval(-300)
-            // Round 1 reviewed the first stage's second attempt.
             findings.subject = .init(
                 value1: .init(kind: .implementation, invocation_id: "inv-\(timeline.run_id)-2"))
             findings.remediation = .init(
@@ -6564,11 +5886,6 @@
             return timeline
         }
 
-        /// A stall notice's card after an accepted Acknowledge, and after a
-        /// second one (#1978). The item is shaped like the daemon's
-        /// `invocation_stalled` notice, and each model reaches its state by
-        /// submitting to the mock server, so the receipt drawn is the one an
-        /// accepted command leaves.
         private func makeRecordedAcknowledgeSurfaces(
             at dynamicTypeSize: DynamicTypeSize
         ) async throws -> [Surface] {
@@ -6627,9 +5944,6 @@
             let health = AttentionFixtures.fixture(type: .system_health)
             let store = InboxStore(client: client)
             store.replaceAll(with: [health])
-            // With the screenshot claim's bytes not held, the daemon projects
-            // bytes_absent; the card shows the no-bytes state, decided from
-            // metadata with no fetch.
             let unheld = "sha256:img-system_health"
             await preloadReferences(health.item, into: store, withoutBytesFor: [unheld])
             #expect(store.attachments.phase(for: unheld) == .unavailable)
@@ -6736,9 +6050,6 @@
                 .environment(\.calendar, Calendar(identifier: .gregorian))
                 .environment(\.timeZone, timeZone)
                 .environment(\.pinnedNow, screenshotNow)
-                // A surface at phone width is the phone's: the timelines
-                // draw on the page's ground there and in the detail
-                // column's card everywhere else.
                 .transformEnvironment(\.horizontalSizeClass) { if width <= 430 { $0 = .compact } }
                 .frame(width: width, alignment: .topLeading)
                 .fixedSize(horizontal: false, vertical: true)
@@ -6780,9 +6091,6 @@
             try ScreenshotCapture.digest(image)
         }
 
-        /// Optional hosted-runner overrides layer on the universal baseline.
-        /// The current macOS 27 runner passes without one; a local run
-        /// always uses the universal baseline.
         private func loadManifest(
             families: [ScreenshotFamily] = ScreenshotFamily.all,
             overrides: [String: [String: String]],
@@ -6818,8 +6126,6 @@
             ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"
         }
 
-        /// Recording stays refused on hosted runners even when no override
-        /// applies, so runner pixels cannot replace the universal baseline.
         private func validateRecordingHost(hosted: Bool) throws {
             guard !hosted else { throw ScreenshotError.recordingRefusedOnHostedRunner }
         }
@@ -6831,9 +6137,6 @@
                 from: Data(contentsOf: overridesURL))
         }
 
-        /// Both digest files always ship, even with no overrides to apply,
-        /// so a failed lookup means the bundle is wrong. Reading it as "no
-        /// overrides" would compare a hosted runner to the wrong digests.
         private func digestFileURL(named name: String) throws -> URL {
             guard let url = Bundle.module.url(forResource: name, withExtension: "json") else {
                 throw ScreenshotError.missingDigestFile(name)
@@ -6856,14 +6159,9 @@
             return "macOS-\(version.majorVersion).\(version.minorVersion)"
         }
 
-        /// Process-scoped folder name so concurrent test runs cannot overwrite
-        /// each other's dumped PNGs when `FREESIDE_SCREENSHOT_OUTPUT` is unset.
         private static let dumpRunID =
             "\(Int(Date().timeIntervalSince1970))-\(ProcessInfo.processInfo.processIdentifier)"
 
-        /// Separate evidence from concurrent worktrees without changing which
-        /// pixels are compared or accepted: honor an explicit output directory,
-        /// and otherwise nest each process's dumps under its own run id.
         private static func dumpDirectory(
             environment: [String: String],
             temporaryDirectory: URL,

@@ -1,11 +1,6 @@
 #if os(macOS)
     import Foundation
 
-    /// Maps every screenshot matrix surface to its digest family and flat
-    /// resource file (`ScreenshotDigests-<family>.json`).
-    ///
-    /// To classify a new surface, add its dash-delimited prefix to the matching
-    /// family in `ScreenshotFamily.all` below (longest matching prefix wins).
     struct ScreenshotFamily: Equatable, Hashable, Sendable {
         let name: String
         let prefixes: [String]
@@ -138,8 +133,6 @@
         static let byName: [String: ScreenshotFamily] = Dictionary(
             uniqueKeysWithValues: all.map { ($0.name, $0) })
 
-        /// Resolve a surface name or manifest key against `families` using
-        /// longest dash-delimited prefix match.
         static func family(
             ofSurface surfaceName: String,
             in families: [ScreenshotFamily] = all
@@ -170,8 +163,6 @@
             return winner
         }
 
-        /// Matrix keys append `-<size>` after a dash, so the dash-delimited
-        /// prefix rule resolves a full key identically to its surface name.
         static func family(
             ofKey key: String,
             in families: [ScreenshotFamily] = all
@@ -179,8 +170,6 @@
             try family(ofSurface: key, in: families)
         }
 
-        /// Parse `FREESIDE_SCREENSHOT_FAMILY=<family>[,<family>...]`.
-        /// Returns `nil` when unset; rejects empty, malformed, or unknown names.
         static func parseSelection(
             _ raw: String?,
             in families: [ScreenshotFamily] = all
@@ -202,8 +191,6 @@
             return selected
         }
 
-        /// Reject any `ScreenshotDigests-*.json` resource file not named by
-        /// `families`.
         static func validateResourceFileNames(
             _ fileNames: [String],
             in families: [ScreenshotFamily] = all
@@ -217,8 +204,6 @@
             }
         }
 
-        /// Merge decoded per-family manifests, rejecting misplaced or duplicate
-        /// keys.
         static func mergeDecodedFiles(
             _ decoded: [(family: ScreenshotFamily, digests: [String: String])],
             in families: [ScreenshotFamily] = all
@@ -245,7 +230,6 @@
             return merged
         }
 
-        /// Partition newly captured digests into their owning families.
         static func partition(
             _ digests: [String: String],
             allowedFamilies: Set<ScreenshotFamily>,
@@ -273,9 +257,6 @@
             let operatingSystems: [String]
         }
 
-        /// Identify keys with entries in `ScreenshotDigestOverrides.json` whose
-        /// recorded baseline changed (or whose prior family file could not be
-        /// decoded, as after a merge conflict).
         static func staleOverrides(
             recordedByFamily: [ScreenshotFamily: [String: String]],
             priorByFamily: [ScreenshotFamily: [String: String]?],
@@ -299,8 +280,6 @@
                         if osByKey[key] != nil { changed.insert(key) }
                     }
                 } else {
-                    // Prior file was unreadable (for example, conflict markers),
-                    // so any overridden key in this family may now be stale.
                     for key in recorded.keys where osByKey[key] != nil {
                         changed.insert(key)
                     }

@@ -1,25 +1,13 @@
 import FreesideAPI
 import SwiftUI
 
-/// Account usage (plan §5.4 usage observation): one card per usage pool,
-/// grouped under its provider, saying what is left of each window the
-/// daemon recorded, read from sync, with a manual refresh and collector
-/// reassignment sent as saved commands. It is Settings' Usage pane on both
-/// platforms (`SettingsPaneView`). It draws only what the record holds: a
-/// window the collector didn't report is absent, never drawn as
-/// unsupported, and nothing is computed or added across pools. The 4 Nov
-/// 2026 handoff draws it (`docs/design/handoff-2026-11-04-settings-usage-new-task/`,
-/// canvas band 2).
 struct AccountUsageView: View {
     @Environment(\.locale) private var locale
     @Environment(\.timeZone) private var timeZone
     @Environment(\.pinnedNow) private var pinnedNow
     let model: AccountUsageModel
     let client: SettingsClient
-    /// Shows the list narrowed to the tasks waiting for a slot on a pool.
     var openSlotWaiters: (String) -> Void = { _ in }
-    /// The pools whose Collectors fold is open. Nothing persists it: the
-    /// fold opens closed.
     @State private var openCollectors: Set<String> = []
 
     var body: some View {
@@ -29,8 +17,6 @@ struct AccountUsageView: View {
                 line:
                     "What the daemon last read from each provider. A stale reading is shown as stale, never as replenished."
             )
-            // The countdowns move with the clock; a pinned clock (screenshots)
-            // holds them still.
             TimelineView(.periodic(from: .now, by: 60)) { context in
                 let now = pinnedNow ?? context.date
                 VStack(alignment: .leading, spacing: 16) {
@@ -48,8 +34,6 @@ struct AccountUsageView: View {
             }
         }
     }
-
-    // MARK: Notices
 
     @ViewBuilder private var notices: some View {
         if let failure = model.failure {
@@ -94,11 +78,6 @@ struct AccountUsageView: View {
         }
     }
 
-    // MARK: Providers
-
-    /// The pools under one keyword per provider, in the order each provider
-    /// first appears in the daemon's pool order. The keyword is the record's
-    /// provider id; no name is mapped onto it.
     static func providerGroups(
         _ pools: [Components.Schemas.UsagePoolSnapshot]
     ) -> [(provider: String, pools: [Components.Schemas.UsagePoolUsage])] {
@@ -127,11 +106,6 @@ struct AccountUsageView: View {
         }
     }
 
-    // MARK: Pool
-
-    /// One pool: the band, a capacity block (R32) per window the record
-    /// names, the runs waiting for a slot on it, and the foot with its
-    /// collectors and Refresh.
     private func poolCard(_ pool: Components.Schemas.UsagePoolUsage, now: Date) -> some View {
         let windows = UsageDisplay.windows(pool)
         let detail = pool.last_attempt?.value1.detail ?? ""
@@ -142,7 +116,6 @@ struct AccountUsageView: View {
                 if !detail.isEmpty {
                     dimLine(detail)
                 } else if windows.isEmpty {
-                    // So no card is empty.
                     dimLine("No reading yet.")
                 }
                 ForEach(windows, id: \.self) { window in
@@ -167,10 +140,6 @@ struct AccountUsageView: View {
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.itemBorder, lineWidth: 1))
     }
 
-    /// The pool's name row on ground-3: its id, its plan, and the
-    /// collector's last attempt, or `stale since` in wax once a reading
-    /// went stale. Stale is said here once, never on a window. One VoiceOver
-    /// element.
     private func band(_ pool: Components.Schemas.UsagePoolUsage, now: Date) -> some View {
         let line = UsageDisplay.attemptLine(pool, now: now, locale: locale, timeZone: timeZone)
         return ViewThatFits(in: .horizontal) {
@@ -217,9 +186,6 @@ struct AccountUsageView: View {
         }
     }
 
-    /// The runs the pool holds back because every slot is in use, set off
-    /// from the windows by a rule: a link to their tasks, and why they
-    /// wait, which drops under the link where the two don't fit one line.
     private func slotWaitersRow(_ line: String, pool: String) -> some View {
         let link = Button {
             openSlotWaiters(pool)
@@ -230,7 +196,6 @@ struct AccountUsageView: View {
         }
         .buttonStyle(.plain)
         .freesideFocusRing(cornerRadius: 4)
-        // Every card can have one, so the spoken label names the pool.
         .accessibilityLabel("\(line) on \(pool)")
         let reason = dimLine("Every slot of this pool is in use.")
         return ViewThatFits(in: .horizontal) {
@@ -248,14 +213,6 @@ struct AccountUsageView: View {
         .overlay(alignment: .top) { Color.rule.frame(height: 1) }
     }
 
-    // MARK: Collectors
-
-    /// The card's last row: the Collectors fold leading and Refresh
-    /// trailing, or Refresh under the fold where the two don't fit one line.
-    /// Refresh stays per pool because `refresh_usage` names one pool. The
-    /// fold's rows draw under the row at the card's full width, so an open
-    /// fold doesn't squeeze them beside the button. The collector is one of
-    /// the enrollments, so a pool with none has neither control.
     @ViewBuilder private func foot(_ pool: Components.Schemas.UsagePoolUsage, now: Date) -> some View {
         VStack(alignment: .leading, spacing: FreesideLadder.current.moduleGap) {
             if !pool.enrollments.isEmpty {
@@ -271,7 +228,6 @@ struct AccountUsageView: View {
                 }
             }
             if pool.collector == nil {
-                // Nothing would collect a refresh it asked for.
                 dimLine("No enrollment meters this pool, so nothing collects its usage.")
             }
             if openCollectors.contains(pool.id) {
@@ -284,9 +240,6 @@ struct AccountUsageView: View {
         }
     }
 
-    /// The fold's toggle alone: its rows draw under the whole row (`foot`).
-    /// Every card has one, so its spoken label names the pool, and keeps
-    /// the count it replaces.
     private func collectorsToggle(_ pool: Components.Schemas.UsagePoolUsage) -> some View {
         let count = Self.enrollmentCount(pool.enrollments.count)
         return SentenceDisclosure(
@@ -352,8 +305,6 @@ struct AccountUsageView: View {
         }
     }
 
-    // MARK: Shared pieces
-
     private func time(_ date: Date, now: Date) -> String {
         FreesideFormat.shortTime(date, now: now, locale: locale, timeZone: timeZone)
     }
@@ -372,7 +323,6 @@ struct AccountUsageView: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// The saved command in words, so a notice says what Retry resends.
     static func describe(_ pending: PendingUsageCommand) -> String {
         switch pending.command.payload {
         case .refresh_usage(let payload): "the refresh of \(payload.pool)"

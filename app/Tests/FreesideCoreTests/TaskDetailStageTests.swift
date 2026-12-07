@@ -5,8 +5,6 @@ import Testing
 @testable import FreesideCore
 @testable import FreesideModel
 
-/// The stage the task detail page names in its header: on the status chip
-/// while the task works, and on the hold callout's first line.
 @Suite struct TaskDetailStageTests {
     private typealias Stage = Components.Schemas.StageName
 
@@ -37,8 +35,6 @@ import Testing
         return page
     }
 
-    /// A working task past its review: no hold, and the run's publication
-    /// position says Verification.
     private var verifying: TaskProgressFixtures.Case {
         var page = TaskStageFixtures.page(.verification)
         page.runs[0].run.hold_reason = nil
@@ -46,8 +42,6 @@ import Testing
         return page
     }
 
-    /// A task whose stage nothing says: no timeline, and no stage in its
-    /// position.
     private var unknown: TaskProgressFixtures.Case {
         var page = TaskStageFixtures.page(.implementation)
         page.history = nil
@@ -60,17 +54,12 @@ import Testing
         #expect(chip(TaskStageFixtures.page(.implementation)) == "In Implementation")
         #expect(chip(TaskStageFixtures.page(.review)) == "In Review")
         #expect(chip(verifying) == "In Verification")
-        // A new attempt after review is implementation again.
         #expect(chip(TaskStageFixtures.page(.returned)) == "In Implementation")
         #expect(chip(TaskStageFixtures.page(.secondCampaign)) == "In Specification")
-        // A remediation is implementation again too, once the round's
-        // review facts say whose invocation it is; until then the round's
-        // start is the newest the events show.
         let remediation = TaskStageFixtures.page(.remediation)
         let rounds = TaskStageFixtures.script(.remediation).reviewRounds
         #expect(chip(remediation, reviewRounds: rounds) == "In Implementation")
         #expect(chip(remediation) == "In Review")
-        // The row keeps its own words: the task list is unchanged.
         let review = TaskStageFixtures.page(.review)
         #expect(TaskDisplay.rowLines(review.task, position: review.position).status == "In Progress")
     }
@@ -78,12 +67,9 @@ import Testing
     @Test func anUnknownStageKeepsInProgress() {
         #expect(stage(unknown) == nil)
         #expect(chip(unknown) == "In Progress")
-        // A stage name the app does not know is not guessed at.
         var unnamed = unknown
         unnamed.task.current_position?.value1.stage = "triage"
         #expect(chip(unnamed) == "In Progress")
-        // A run with no role draws no start point, so only its position
-        // can say, and a position with no stage leaves it unknown.
         var noRole = TaskStageFixtures.page(.noRole)
         noRole.history?.events.removeAll { $0.kind == .review_requested }
         #expect(stage(noRole) == .implementation)
@@ -92,37 +78,23 @@ import Testing
     }
 
     @Test func theHeaderReadsTheNewestStartPointElseThePosition() {
-        // The timeline's newest start point wins over the position, which
-        // reads Implementation while review rounds run.
         let review = TaskStageFixtures.page(.review)
         #expect(review.task.current_position?.value1.stage.map(RunDisplay.canonicalStageName) == "implementation")
         #expect(stage(review) == .review)
-        // Until the timeline loads, the position is all there is.
         var unloaded = review
         unloaded.history = nil
         #expect(stage(unloaded) == .implementation)
         #expect(chip(unloaded) == "In Implementation")
-        // The run's publication position and the rail's newest start both
-        // say Verification.
         let verification = TaskStageFixtures.page(.verification)
         let rows = TaskTimelinePresentation.rows(TaskStageFixtures.history(.verification))
         #expect(TaskTimelinePresentation.newestStage(rows) == .verification)
         #expect(stage(verification) == .verification)
-        // With the run not synced, the publication position is unknown and
-        // the start point stands.
         var runless = verification
         runless.runs = []
         #expect(stage(runless) == .verification)
         #expect(stage(TaskProgressFixtures.make("No position")) == nil)
     }
 
-    /// An admitted external review sends a published task back to review
-    /// (#2350). Through each window the task row's stage and round and the
-    /// header's chip name the rail's newest start: published, after the
-    /// ready card was withdrawn but before round 2 was requested (with the
-    /// run's newest milestone still its publication, as the iPhone held it,
-    /// or a later one, as the Mac did), after the request, and once the
-    /// round's verification starts.
     @Test func theRowAndHeaderAgreeThroughAnExternalReviewReEntry() throws {
         func page(
             _ history: Components.Schemas.TaskTimeline, outcome: Components.Schemas.RunOutcome,
@@ -161,8 +133,6 @@ import Testing
                 .review, "Round 2"
             ),
             (
-                // The round's verification started: the row and the chip
-                // read Verifying from its milestone (#3446).
                 "round 2 verifying",
                 page(
                     TaskHistoryFixtures.externalRoundVerifying(), outcome: .pending,
@@ -180,28 +150,20 @@ import Testing
             #expect(rail == expected, "\(name)")
             #expect(stage(page) == expected, "\(name)")
             #expect(heading.label == AttentionDisplay.label(expected), "\(name)")
-            // A published run keeps the round its run names; a re-entry's
-            // is the round it opened.
             if let round { #expect(heading.round == round, "\(name)") }
-            // The spoken rail marks the stage the heading names; a published
-            // run's Verification reads completed.
             if expected == .review {
                 #expect(position?.rail.entries.first { $0.state == .current }?.id == expected.rawValue, "\(name)")
             }
         }
-        // Before the timeline loads, the row keeps its run's own heading.
         var unloaded = windows[2].1
         unloaded.history = nil
         #expect(TaskDisplay.currentStage(unloaded.task, runs: unloaded.runs, history: nil) == nil)
     }
 
     @Test func aPublicationHoldNewerThanTheRailsStartSaysVerification() {
-        // The rail draws no event for a publication hold, so a hold observed
-        // after round 1's request still reads as Verification.
         var page = TaskStageFixtures.page(.review)
         page.runs[0].run.hold_reason = .init(value1: .verification_findings)
         let requested = page.history?.events.first?.recorded_at ?? .distantPast
-        // The page's current run is its history's newest.
         page.history?.sections[0].runs[0].hold = .init(
             value1: .init(
                 run_id: page.runs[0].run.id, reason: .verification_findings,
@@ -212,8 +174,6 @@ import Testing
     }
 
     @Test func aHoldOutsidePublicationLeavesAReEntrysReview() throws {
-        // In attended mode the re-entered cycle's publication waits on a
-        // hold observed after the re-entry; it is not a publication hold.
         var page = TaskStageFixtures.page(TaskHistoryFixtures.externallyReviewed(requested: false))
         page.runs[0].run.outcome = .pending
         page.runs[0].run.latest_milestone = .init(value1: .publication_ready)
@@ -231,8 +191,6 @@ import Testing
     }
 
     @Test func aRoundRequestedAfterPublicationSaysReviewWithoutExternalReview() throws {
-        // A readiness re-entry opens round 2 while the run's newest
-        // milestone is still its publication.
         var history = TaskHistoryFixtures.history(.published)
         let published = try #require(history.events.first?.recorded_at)
         let head = String(repeating: "a", count: 40)
@@ -271,9 +229,7 @@ import Testing
         #expect(chip(TaskStageFixtures.page(.verification)) == "On Hold")
         #expect(chip(held(TaskStageFixtures.page(.specification), on: .identity_parallelism)) == "Queued")
         #expect(chip(held(TaskStageFixtures.page(.specification), on: .usage_pool_exhausted)) == "Queued")
-        // A launch waiting for machine memory is queued behind the launches ahead of it.
         #expect(chip(held(TaskStageFixtures.page(.implementation), on: .machine_capacity)) == "Queued")
-        // A refused quota window parks the task until a known reset: held, not queued.
         #expect(chip(held(TaskStageFixtures.page(.implementation), on: .quota_window_exhausted)) == "On Hold")
         #expect(chip(TaskProgressFixtures.make("Approval required")) == "Specification Approval Required")
     }
@@ -295,10 +251,8 @@ import Testing
         }
         let verification = try #require(holdCallout(TaskStageFixtures.page(.verification)))
         #expect(verification == .init(stage: "Verification", hold: "Hold: Verification findings block publication"))
-        // The row's own facts keep the round; the callout does not repeat it.
         let page = TaskStageFixtures.page(.verification)
         #expect(page.position?.heading?.round != nil)
-        // A working task has no callout: its stage is on the chip alone.
         #expect(holdCallout(TaskStageFixtures.page(.review)) == nil)
     }
 }

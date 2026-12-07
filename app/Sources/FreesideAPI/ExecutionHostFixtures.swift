@@ -1,8 +1,5 @@
 import Foundation
 
-/// A daemon that places work on several execution hosts (plan §5.7). Kept
-/// out of the default fixtures: the default daemon has its own host alone,
-/// and its screens name no host.
 public enum ExecutionHostFixtures {
     public static let studioID = "h1a5c0de94b7e2f03"
     public static let miniID = "h3f8812b06d4a9c57"
@@ -11,9 +8,6 @@ public enum ExecutionHostFixtures {
     public static let spareID = "h9c6730d8e51ba4f2"
     public static let oldID = "hb4f91e62a7c05d8e"
 
-    /// The daemon's host and six others, between them in every condition a
-    /// daemon records: `benchID` takes every launch but Simulator and
-    /// desktop-control work, and `oldID` was declared lost.
     public static func hosts() -> [Components.Schemas.ExecutionHost] {
         [
             host(
@@ -30,8 +24,6 @@ public enum ExecutionHostFixtures {
         ]
     }
 
-    /// The retry run with its attempts placed: the first on the daemon's
-    /// host, the second on `studioID`.
     public static func placedTimeline() -> Components.Schemas.RunTimeline {
         var timeline = retryTimeline()
         let hosts = ["inv-\(timeline.run_id)-1": MockServer.daemonHost.id, "inv-\(timeline.run_id)-2": studioID]
@@ -43,16 +35,12 @@ public enum ExecutionHostFixtures {
         return timeline
     }
 
-    /// The placed run while its next launch waits: the daemon's host full
-    /// and under memory pressure, `miniID` and `atticID` closed to
-    /// everything, and `studioID` open with two older launches ahead.
     public static func heldTimeline() -> Components.Schemas.RunTimeline {
         var timeline = placedTimeline()
         timeline.hold = .init(value1: hold(runID: timeline.run_id))
         return timeline
     }
 
-    /// The hold `heldTimeline()` carries, for any run.
     public static func hold(
         runID: String,
         fact: Components.Schemas.CordonedLaunchHold = .init(
@@ -68,8 +56,6 @@ public enum ExecutionHostFixtures {
             first_observed_at: instant(1_800), last_observed_at: instant(2_100))
     }
 
-    /// One host a held launch was considered for; `running` and `limit` are
-    /// its count, given exactly when its cordoned count is full.
     public static func waiting(
         _ id: String, _ conditions: [Components.Schemas.ExecutionHostCondition],
         running: Int? = nil, limit: Int = 0
@@ -79,8 +65,6 @@ public enum ExecutionHostFixtures {
             cordoned_count: running.map { .init(value1: .init(running: $0, limit: limit)) })
     }
 
-    /// What losing `atticID` would end: two attempts under one sign-in and
-    /// one under none.
     public static let loss = Components.Schemas.HostLossBinding(
         host_id: atticID,
         launches: [
@@ -89,8 +73,6 @@ public enum ExecutionHostFixtures {
             .init(invocation_id: "inv-run-freeside-718-1", auth_identity_id: nil),
         ])
 
-    /// The daemon's notice that `atticID` can't be reached, worded as its
-    /// host-trouble notice words one, offering to declare it lost.
     public static func unreachableNotice() -> Components.Schemas.AttentionItemSnapshot {
         var snapshot = AttentionFixtures.fixture(type: .system_health)
         snapshot.item.id = "execution-host-trouble-unreachable-\(atticID)-12"
@@ -111,8 +93,6 @@ public enum ExecutionHostFixtures {
         return snapshot
     }
 
-    /// The notice once the operator declared the host lost, which keeps its
-    /// binding as the record of the sign-ins to rotate.
     public static func declaredLostNotice() -> Components.Schemas.AttentionItemSnapshot {
         AttentionFixtures.closedByDecision(
             unreachableNotice(), id: unreachableNotice().item.id, status: .resolved, after: 1_800,
@@ -135,16 +115,12 @@ public enum ExecutionHostFixtures {
             conditions: conditions.map { .init(condition: $0, since: instant($1)) })
     }
 
-    /// `seconds` after the run fixtures' first instant.
     private static func instant(_ seconds: TimeInterval) -> Date {
         RunFixtures.screenshotInstant.addingTimeInterval(seconds - 2_700)
     }
 }
 
 extension MockServer {
-    /// The default mock on `ExecutionHostFixtures.hosts()`: the retry run
-    /// placed on two of them and held for a cordoned launch, and the notice
-    /// that one can't be reached.
     public static func severalHosts() async -> MockServer {
         let held = ExecutionHostFixtures.heldTimeline()
         let reason = Components.Schemas.RunHoldReason.cordoned_launch_cap

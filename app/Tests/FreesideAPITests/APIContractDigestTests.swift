@@ -3,15 +3,12 @@ import Foundation
 import FreesideAPI
 import Testing
 
-/// Drift gate for the bundled OpenAPI spec copy and the contract digest
-/// computed from it: APIContract.digest must equal "sha256:" plus the
-/// lowercase hex SHA-256 of the repository's api/openapi.yaml.
 @Suite struct APIContractDigestTests {
     @Test func digestMatchesRepositorySpec() throws {
         let repositoryRoot = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()  // FreesideAPITests
-            .deletingLastPathComponent()  // Tests
-            .deletingLastPathComponent()  // app
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
             .deletingLastPathComponent()
         let specURL = repositoryRoot.appendingPathComponent("api/openapi.yaml")
         let specBytes = try Data(contentsOf: specURL)

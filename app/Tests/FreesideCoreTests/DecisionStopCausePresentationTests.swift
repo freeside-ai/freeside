@@ -67,15 +67,10 @@ import Testing
             try #require(DecisionStopCausePresentation(item)).continuation
                 == "Continue Under Policy runs an ordinary review round.")
 
-        // Narrowed to finish_now there is no continuing to describe and no
-        // listed fix to warn about.
         item.requested_decision = [.finish_now]
         #expect(try #require(DecisionStopCausePresentation(item)).continuation == nil)
     }
 
-    /// The daemon narrows the card to finish_now at the round limit. The card
-    /// then offers nothing that undoes the listed fixes, whatever the
-    /// simplification flag says.
     @Test(arguments: [false, true])
     func anOverHardenedCardWithoutContinueSaysNoActionUndoesTheFixes(simplificationOnContinue: Bool) throws {
         var item = drift(simplificationOnContinue: simplificationOnContinue)

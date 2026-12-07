@@ -1,8 +1,5 @@
 import FreesideAPI
 
-/// A pure presentation partition over the daemon-offered decision set.
-/// The optional recommendation must come from an authoritative contract
-/// projection. Callers never infer it from offer order.
 package struct DecisionActionRanking: Equatable {
     package let recommended: Components.Schemas.Action?
     package let principal: [Components.Schemas.Action]
@@ -18,11 +15,6 @@ package struct DecisionActionRanking: Equatable {
         servedActions: [Components.Schemas.Action]? = nil,
         alsoOverflowing: Set<Components.Schemas.Action> = []
     ) {
-        // The daemon-served action surface is authoritative when present: it is
-        // the item's requested decisions already intersected with this device's
-        // capability contract (plan §8), so an action the surface omits is
-        // unavailable here. Without a surface (the fetch failed, or an older
-        // build) the local not-`.pending` filter stands.
         let available: [Components.Schemas.Action]
         if let servedActions {
             let served = Set(servedActions)
@@ -45,9 +37,6 @@ package struct DecisionActionRanking: Equatable {
         let reviewingAction = secondaryActions.first(where: Self.isReviewing)
         reviewing = reviewingAction
 
-        // A card may move one more action under More Actions where its
-        // own surface already offers it another way; the shared set is the
-        // same on every card.
         let overflows = { (action: Components.Schemas.Action) in
             Self.isOverflow(action) || alsoOverflowing.contains(action)
         }

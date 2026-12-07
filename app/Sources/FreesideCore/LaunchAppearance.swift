@@ -1,10 +1,6 @@
 import SwiftUI
 
-// The launch inputs that name SwiftUI values, read from the raw arguments
-// LaunchInputs keeps so the struct itself builds without SwiftUI.
 extension LaunchInputs {
-    /// `-FreesideColorScheme light|dark`; unset or unrecognized
-    /// follows the system.
     public var colorScheme: ColorScheme? {
         switch colorSchemeRaw {
         case "light": .light
@@ -13,8 +9,6 @@ extension LaunchInputs {
         }
     }
 
-    /// `-FreesideDynamicType <size>`; unset or unrecognized follows the
-    /// system. The accepted names mirror the documented screenshot inputs.
     public var dynamicTypeSize: DynamicTypeSize? {
         switch dynamicTypeSizeRaw {
         case "x-small": .xSmall

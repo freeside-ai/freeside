@@ -4,9 +4,6 @@ import Testing
 
 @testable import FreesideCore
 
-/// #980: the standing stopped indicator's state reaches the client through
-/// sync alone, survives relaunch and rebuild, clears only when the daemon
-/// reports admission open, and is never claimed current from a cache.
 @MainActor
 struct UnattendedOperationSyncTests {
     private static let noticeID = "system-health-unattended-stopped-cmd-stop"
@@ -35,8 +32,6 @@ struct UnattendedOperationSyncTests {
             #expect(coordinator.unattendedOperation?.admission == (healthy ? .open : .stopped))
             #expect(coordinator.cursors == initial)
             #expect(coordinator.store.freshness == .fresh)
-            // Heartbeats never write this cache: its new verdict proves a
-            // canonical bootstrap was adopted at the unchanged revision.
             #expect(cache.load()?.unattendedOperation == expected.unattended_operation)
 
             if !healthy {
@@ -100,8 +95,6 @@ struct UnattendedOperationSyncTests {
     }
 
     @Test func stopRebuildAcknowledgeResume() async throws {
-        // Without the default inbox's blocking finding, whose stop would
-        // stand through the resume.
         let server = MockServer(
             items: AttentionFixtures.defaultInbox().filter {
                 $0.item.id != AttentionFixtures.blockingSystemHealth().item.id
@@ -112,8 +105,6 @@ struct UnattendedOperationSyncTests {
         #expect(coordinator.unattendedOperation == .init(admission: .open, stops: []))
         #expect(coordinator.unattendedStoppedMessage() == nil)
 
-        // A second device stops unattended operation. This client learns of
-        // it from the heartbeat's revision gap, with no manual refresh.
         try await submit(
             .stop_unattended, id: "cmd-stop", on: "item-system_health",
             through: coordinator, server: server)
@@ -126,13 +117,10 @@ struct UnattendedOperationSyncTests {
         #expect(coordinator.unattendedStoppedMessage() != nil)
         #expect(cache.load()?.unattendedOperation == stopped)
 
-        // Sync rebuild: a client with no cache bootstraps into the same
-        // state.
         let rebuilt = makeCoordinator(server: server)
         await rebuilt.bootstrap()
         #expect(rebuilt.unattendedOperation == stopped)
 
-        // Acknowledge is seen, never resolved (plan §4): the stop stands.
         try await submit(
             .acknowledge, id: "cmd-ack", on: Self.noticeID,
             through: coordinator, server: server)
@@ -163,8 +151,6 @@ struct UnattendedOperationSyncTests {
 
         #expect(relaunched.unattendedOperation == stopped)
         #expect(relaunched.store.freshness == .unvalidated)
-        // The indicator stands on the cached state, worded as the last known
-        // state rather than the present one.
         let presentation = try #require(
             UnattendedStoppedPresentation.make(
                 operation: relaunched.unattendedOperation,
@@ -187,8 +173,6 @@ struct UnattendedOperationSyncTests {
         await coordinator.heartbeat()
         #expect(coordinator.unattendedOperation?.admission == .stopped)
 
-        // A restore issues a new epoch whose store holds no stop. The dead
-        // epoch's state goes with its cache.
         await server.restoreAttentionState(items: [], revision: 1)
         await coordinator.heartbeat()
 
@@ -197,8 +181,6 @@ struct UnattendedOperationSyncTests {
     }
 
     @Test func aCacheWithoutCursorsCarriesNoOperatingState() async throws {
-        // The state is scoped by the cursors like every other row: an epoch
-        // discard that fails to re-bootstrap leaves no state to restore.
         let server = MockServer()
         let cache = InMemoryCacheStore()
         let coordinator = makeCoordinator(server: server, cache: cache)
@@ -281,8 +263,6 @@ struct UnattendedStoppedPresentationTests {
         #expect(presentation.actionTitle == "Open Finding")
     }
 
-    /// The exit run's Go error chain (#2313): however long the item's reason,
-    /// the indicator says the same sentence and keeps the link to the item.
     @Test func aFindingsReasonNeverEntersTheMessage() throws {
         let stops: [Components.Schemas.UnattendedStop] = [
             .init(kind: .blocking_system_health, item_id: "finding", command_id: nil, since: nil)
@@ -296,8 +276,6 @@ struct UnattendedStoppedPresentationTests {
         #expect(long.itemID == "finding")
     }
 
-    /// The app has no drain wording yet (#3103), so a drain reads as the
-    /// generic stop and never claims an operator or a finding stopped it.
     @Test func anUpdateDrainReadsAsTheGenericStop() throws {
         let presentation = try #require(
             make([.init(kind: .update_drain, item_id: nil, command_id: nil, since: Self.now)]))
@@ -326,8 +304,6 @@ struct UnattendedStoppedPresentationTests {
         #expect(presentation.actionTitle == "Open System Health")
     }
 
-    /// The action always lands in System Health: on the named item's card
-    /// when it is open here, for either cause, else on the pane alone.
     @Test(
         arguments: [
             (Components.Schemas.UnattendedStopKind.operator_stop, "An open notice", "Review to Resume", "item"),
@@ -352,7 +328,6 @@ struct UnattendedStoppedPresentationTests {
         #expect(received == [opened])
     }
 
-    /// A read-only surface passes no handler, so no action is offered.
     @Test func aReadOnlySurfaceWithNoHandlerOffersNoAction() throws {
         let stop = Components.Schemas.UnattendedStop(
             kind: .operator_stop, item_id: nil, command_id: "cmd", since: Self.now)
@@ -363,8 +338,6 @@ struct UnattendedStoppedPresentationTests {
         #expect(indicator.action(for: presentation) == nil)
     }
 
-    /// Each case is a fresh-looking snapshot made not current one way: by
-    /// age alone, or by a freshness state that cannot vouch for it.
     @Test(arguments: [
         (InboxStore.Freshness.fresh, true),
         (.unvalidated, false), (.unreachable, false), (.syncFailing, false),

@@ -4,10 +4,6 @@ import Testing
 
 @testable import FreesideModel
 
-/// #3027: one role's picker stages a pick without writing it, keeps its
-/// controls in place while the catalog changes, names the whole tuple
-/// before the confirm, and turns the confirm off when it would do nothing
-/// or can't work. The default catalog is `AgentChoiceDisplayTests`'s.
 @Suite struct RolePickerTests {
     typealias Selection = AgentChoiceDisplay.Selection
     let catalog = UsageFixtures.defaultAgentCatalog()
@@ -26,8 +22,6 @@ import Testing
             locale: Locale(identifier: "en_US_POSIX"), timeZone: TimeZone(identifier: "UTC")!)
     }
 
-    // MARK: Staging
-
     @Test func aPickStagesThroughTheSharedRuleAndWritesNothingElse() {
         var picker = RolePicker.draft(role: .implementer, chosen: nil, catalog: catalog)
         #expect(picker.staged == .lineup && picker.chosenRow == .lineup)
@@ -45,14 +39,10 @@ import Testing
         picker.pick(.enrollment(nil), catalog: catalog)
         #expect(picker.staged == .lineup)
         #expect(picker.confirmation(catalog: catalog) == .ready(nil))
-        // With nothing staged, a model or effort pick has nothing to change.
         picker.pick(.model("gpt-codex"), catalog: catalog)
         #expect(picker.staged == .lineup)
     }
 
-    /// The task page's change cases as confirm outcomes: an enrollment
-    /// pick applies New Task's reset rule,
-    /// and staging what the line holds leaves the confirm off.
     @Test func aRunningTasksConfirmIsOffWhileTheStagedPickIsItsLine() {
         let line = UsageFixtures.agentSelection("codex-primary")
         var reviewer = RolePicker.change(role: .reviewer, current: line, byName: nil, catalog: catalog)
@@ -65,22 +55,17 @@ import Testing
         #expect(
             reviewer.confirmation(catalog: catalog)
                 == .ready(AgentChoiceDisplay.choosing(enrollment: Self.mac, role: .reviewer, catalog: catalog)))
-        // Back to the line's enrollment: the reset rule gives the line again.
         reviewer.pick(.enrollment(Self.codex), catalog: catalog)
         #expect(reviewer.confirmation(catalog: catalog) == unchanged)
         reviewer.pick(.enrollment(nil), catalog: catalog)
         #expect(reviewer.confirmation(catalog: catalog) == .ready(nil))
 
-        // A role on the lineup has nothing to clear.
         var specifier = RolePicker.change(role: .specifier, current: nil, byName: nil, catalog: catalog)
         #expect(specifier.confirmation(catalog: catalog) == .blocked("The specifier runs on this now."))
         specifier.pick(.enrollment(nil), catalog: catalog)
         #expect(specifier.confirmation(catalog: catalog) == .blocked("The specifier runs on this now."))
     }
 
-    /// A line recorded by agent name before #2597 holds no selection: the
-    /// picker shows its agent as the chosen row, disabled, and any pick,
-    /// Clear included, replaces it.
     @Test func aLineSetByNameShowsItsAgentAndAnyPickReplacesIt() {
         var picker = RolePicker.change(role: .implementer, current: nil, byName: "claude-primary", catalog: catalog)
         #expect(picker.chosenRow == .byName)
@@ -102,9 +87,6 @@ import Testing
                 == .ready(AgentChoiceDisplay.choosing(enrollment: Self.codex, role: .implementer, catalog: catalog)))
     }
 
-    /// A line written before #3027 can name the model an alias resolves
-    /// to. Staging that model again, under the catalog's own id, is the
-    /// line already, so the confirm stays off.
     @Test func aLineNamingTheResolvedModelIsUnchangedByThatModelsPick() throws {
         var resolved = catalog
         resolved.enrollments[0].discovery?.value1.models[0].resolved_model = "claude-opus-5-5"
@@ -121,9 +103,6 @@ import Testing
         #expect(picker.confirmation(catalog: resolved) == .blocked("The implementer runs on this now."))
     }
 
-    /// A line set by name that another device changes while the picker is
-    /// open: the untouched pick writes nothing and says why, rather than
-    /// reading as the line it no longer is.
     @Test func aByNameLineChangedWhileOpenAsksForAPick() {
         var picker = RolePicker.change(role: .implementer, current: nil, byName: "claude-primary", catalog: catalog)
         picker.mode = .change(current: UsageFixtures.agentSelection("codex-primary"), byName: nil)
@@ -142,7 +121,6 @@ import Testing
             RolePicker.draft(role: .reviewer, chosen: sonnetMax, catalog: catalog).confirmation(catalog: catalog)
                 == .blocked("claude-sonnet on \(Self.mac) no longer offers max effort."))
 
-        // Staged against one catalog, confirmed against a newer one.
         var picker = RolePicker.change(
             role: .reviewer, current: UsageFixtures.agentSelection("codex-primary"), byName: nil, catalog: catalog)
         picker.pick(.enrollment(Self.mac), catalog: catalog)
@@ -150,8 +128,6 @@ import Testing
         dropped.enrollments.removeAll { $0.enrollment_id == Self.mac }
         #expect(picker.confirmation(catalog: dropped) == .blocked("The daemon no longer holds \(Self.mac)."))
     }
-
-    // MARK: Rows
 
     @Test func aLowEnrollmentShowsWhatIsLeftAndAFilledMeter() throws {
         var pools = UsageFixtures.alternatesUsagePools(now: Self.now)
@@ -167,8 +143,6 @@ import Testing
         #expect(capacity.left == 10 && capacity.level == .low)
     }
 
-    /// With Default chosen the Model and Effort sections show the lineup's
-    /// model and effort, marked and read-only; with no lineup, nothing.
     @Test func theDefaultShowsTheLineupsModelAndEffortReadOnly() {
         let picker = RolePicker.draft(role: .implementer, chosen: nil, catalog: catalog)
         let models = picker.modelPills(catalog: catalog)
@@ -192,9 +166,6 @@ import Testing
         #expect(chosen.effortPills(catalog: catalog).filter(\.isChosen).map(\.id) == ["harness_default"])
     }
 
-    /// A sync while the picker is open rewrites text in place: a dropped
-    /// enrollment, model, or effort keeps its slot, disabled, and a new one
-    /// joins at the end, so no tap lands on a row a refresh moved.
     @Test func aNewerCatalogKeepsEveryControlInTheSlotItOpenedIn() throws {
         var picker = RolePicker.draft(role: .implementer, chosen: nil, catalog: catalog)
         picker.pick(.enrollment(Self.mac), catalog: catalog)
@@ -233,8 +204,6 @@ import Testing
         #expect(efforts.map(\.isEnabled) == [true, false, false, true, false, true, true])
     }
 
-    /// A choice whose enrollment the catalog had already dropped when the
-    /// picker opened still shows, chosen, in a slot of its own.
     @Test func aChoiceDroppedBeforeThePickerOpenedKeepsARow() {
         let gone = UsageFixtures.selection("enrollment-gone", "claude-opus", "high")
         let picker = RolePicker.draft(role: .implementer, chosen: gone, catalog: catalog)
@@ -274,7 +243,6 @@ import Testing
                 .init(keyword: "Now", text: "\(Self.codex) · GPT Codex · harness default"),
                 .init(keyword: "New", text: "\(Self.mac) · Opus · harness default"),
             ])
-        // The caller refreshes the line; Now reads the live one.
         change.mode = .change(current: nil, byName: "claude-primary")
         #expect(
             change.footer(catalog: catalog, policy: nil).first

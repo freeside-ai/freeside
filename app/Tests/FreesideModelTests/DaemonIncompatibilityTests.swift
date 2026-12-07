@@ -1,8 +1,6 @@
 import FreesideModel
 import Testing
 
-/// The four contract cases of #3109, decided against an explicit app level
-/// so each holds whatever level this build carries.
 @Suite struct DaemonIncompatibilityTests {
     private func verdict(level: Int?, floor: Int?, app: Int) -> DaemonIncompatibility? {
         DaemonIncompatibility.verdict(daemonLevel: level, daemonFloor: floor, daemonVersion: "1.2.3", appLevel: app)
@@ -32,8 +30,6 @@ import Testing
     }
 
     @Test func theFloorIsJudgedBeforeTheLevel() {
-        // A malformed answer (floor above level) still reads as the daemon
-        // refusing this app, the side that tells the user which to update.
         #expect(verdict(level: 1, floor: 4, app: 3) == .appBelowFloor(floor: 4, daemonVersion: "1.2.3"))
     }
 }

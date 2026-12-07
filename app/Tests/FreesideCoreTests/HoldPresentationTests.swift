@@ -58,10 +58,6 @@ import Testing
         }
     }
 
-    /// With the fact recorded, the guidance says what this launch waits for:
-    /// older launches, room, or a host. It asks for a limit only where a
-    /// considered host has none, and never promises that a wait the operator
-    /// must end clears itself.
     @Test func cordonedLaunchGuidanceFollowsTheHoldsHosts() {
         typealias Host = Components.Schemas.CordonedLaunchHost
         func host(
@@ -95,7 +91,6 @@ import Testing
         for (hosts, guidance) in cases {
             #expect(RunDisplay.cordonedLaunchGuidance(.init(hosts: hosts, ahead: 1)) == guidance)
         }
-        // Full and lost is not a count that will clear.
         for condition in Components.Schemas.ExecutionHostCondition.allCases
         where condition != .cordoned_count_full && condition != .memory_pressure {
             for closed in [host("a", [condition]), fullAndLost] {
@@ -106,9 +101,6 @@ import Testing
         }
     }
 
-    /// The task's guidance reads the fact of the current run's recorded hold
-    /// alone; with another run's, or none, it keeps the sentence for a hold
-    /// recorded without it.
     @Test func cordonedLaunchGuidanceReadsTheCurrentRunsFact() throws {
         var held = HoldPresentationFixtures.make("Cordoned launch")
         #expect(
@@ -139,7 +131,6 @@ import Testing
                 "mini: No desktop session · Proof failed or lapsed",
                 "attic: Can't be reached",
             ])
-        // Counted for the whole hold, so it's said once.
         #expect(RunDisplay.holdFact(hold, runID: "run") == "2 older launches ahead")
         var first = hold
         first.cordoned_launch?.value1.ahead = 1
@@ -147,8 +138,6 @@ import Testing
         first.cordoned_launch?.value1.ahead = 0
         #expect(RunDisplay.holdFact(first, runID: "run") == nil)
 
-        // Every condition reads as it does in the hosts list, and a limit of
-        // 0 is one never set.
         for condition in Components.Schemas.ExecutionHostCondition.allCases where condition != .cordoned_count_full {
             let other = ExecutionHostFixtures.hold(
                 runID: "run",
@@ -164,7 +153,6 @@ import Testing
                 ], ahead: 0))
         #expect(lines(unset) == ["studio: No cordoned launch limit set"])
 
-        // Another run's hold, another reason, or no fact has none.
         #expect(lines(hold, runID: "other").isEmpty)
         #expect(RunDisplay.holdFact(hold, runID: "other") == nil)
         var misplaced = hold
@@ -177,9 +165,6 @@ import Testing
         #expect(RunDisplay.holdFact(bare, runID: "run") == nil)
     }
 
-    /// The daemon's host alone has nothing to be told from, so the hold says
-    /// its state without naming it. With another host known it's named, since
-    /// a launch started again is considered for its recorded host alone.
     @Test func aHoldOnTheDaemonsHostAloneNamesItOnlyBesideOthers() {
         func hold(_ host: Components.Schemas.CordonedLaunchHost, ahead: Int) -> Components.Schemas.RunHold {
             ExecutionHostFixtures.hold(runID: "run", fact: .init(hosts: [host], ahead: ahead))
@@ -223,8 +208,6 @@ import Testing
         memory.machine_capacity?.value1.ahead = 0
         #expect(RunDisplay.holdFact(memory, runID: "run") == "7.0 GiB of 8.0 GiB reserved · 2.5 GiB for this launch")
 
-        // A stored identity_parallelism hold names no pool, and a hold with
-        // its fact missing has nothing to say.
         #expect(RunDisplay.holdFact(try fact("Capacity"), runID: "run") == nil)
         var bare = pool
         bare.usage_pool = nil
@@ -232,8 +215,6 @@ import Testing
         memory.machine_capacity = nil
         #expect(RunDisplay.holdFact(memory, runID: "run") == nil)
 
-        // Another run's hold, or a fact beside a reason it doesn't belong
-        // to, is ignored.
         #expect(RunDisplay.holdFact(pool, runID: "other") == nil)
         var misplaced = pool
         misplaced.reason = .identity_parallelism
@@ -242,9 +223,6 @@ import Testing
         #expect(RunDisplay.holdFact(misplaced, runID: "run") == nil)
     }
 
-    /// An admission hold names the selection part it refused, and the
-    /// enrollment the daemon holds for a model or effort (#2992). A hold
-    /// with no part reads as it always did.
     @Test func admissionHoldNamesTheUnservedPart() throws {
         var hold = try #require(HoldPresentationFixtures.hold("Model unserved", runID: "run"))
         #expect(RunDisplay.holdFact(hold, runID: "run") == "The model isn't one claude-ig serves")
@@ -262,13 +240,10 @@ import Testing
         let unserved = try #require(HoldPresentationFixtures.make("Model unserved").position)
         #expect(unserved.hold == "Current policy prevents execution")
         #expect(unserved.guidance == "The model isn't one claude-ig serves. Change the task's agent.")
-        // An admission hold that names no part keeps today's guidance.
         let unnamed = HoldPresentationFixtures.make("Configuration unavailable").position
         #expect(unnamed?.guidance.contains("Change the task's agent") == false)
     }
 
-    /// A quota-window park offers its hold's agents to move to, and only
-    /// while the position is current and its recorded hold is that park.
     @Test func quotaWindowParkOffersItsAgentsWhileCurrent() throws {
         let parked = HoldPresentationFixtures.make("Quota window")
         #expect(TaskDisplay.moveOffers(parked.position).map(\.enrollment) == [UsageFixtures.readingCollectorID])
@@ -297,7 +272,6 @@ import Testing
         #expect(loaded.position?.hold == "Waiting for agent capacity")
         #expect(loaded.position?.guidance == named)
         #expect(HoldPresentationFixtures.make("Usage pool without facts").position?.guidance == busy)
-        // The stored identity_parallelism hold carries its record but no pool.
         let stored = HoldPresentationFixtures.make("Capacity")
         #expect(stored.position?.holdFacts?.reason == .identity_parallelism)
         #expect(stored.position?.guidance == busy)
@@ -307,8 +281,6 @@ import Testing
         #expect(unloaded.position?.holdFacts == nil)
         #expect(unloaded.position?.guidance == busy)
 
-        // A recorded hold that disagrees with the position (another run,
-        // another reason, another task's timeline) is ignored.
         let runID = loaded.runs[0].run.id
         let index = try #require(
             loaded.history?.sections.firstIndex { $0.runs.contains { $0.run_id == runID } })
@@ -360,7 +332,6 @@ import Testing
                 var fixture = HoldPresentationFixtures.make(name)
                 if !loaded { fixture.runs = [] }
                 let position = try #require(fixture.position)
-                // A missing run cannot report an execution failure it hasn't loaded.
                 let expected = !loaded && name == "Failed beside capacity" ? "Finished · See Recorded Outcome" : status
                 #expect(position.status == expected)
                 #expect(
@@ -420,9 +391,6 @@ import Testing
                 }
                 #expect(rowHolds == [callout?.hold].compactMap { $0 }, "\(name), loaded: \(loaded)")
                 if let callout {
-                    // The callout repeats the row's hold and leaves the
-                    // round to the row; its stage line is the detail page's
-                    // to supply (`TaskDetailStageTests`).
                     let round = fixture.position?.heading?.round
                     #expect(lines.facts == [round, callout.hold].compactMap { $0 }, "\(name), loaded: \(loaded)")
                     #expect(callout.stage == nil, "\(name), loaded: \(loaded)")
@@ -442,7 +410,6 @@ import Testing
             "Unattended operation stopped": "Hold: Unattended operation stopped",
             "Stop requested beside capacity": "Last recorded hold: Waiting for agent capacity",
             "Stop failed beside capacity": "Last recorded hold: Waiting for agent capacity",
-            // A stopped or finished task's hold is history, not where it stands.
             "Stopped beside capacity": nil,
             "Historical capacity": nil,
             "Missing cause": nil,
@@ -458,13 +425,9 @@ import Testing
             let callout = TaskDisplay.holdCallout(fixture.task, position: fixture.position)
             #expect(callout?.hold == hold, "\(name)")
         }
-        // The callout is the same for a capacity wait and a hold the operator
-        // must clear; the guidance beside it is what says no action is needed.
         let capacity = try #require(HoldPresentationFixtures.make("Capacity").position)
         #expect(capacity.guidance.contains("no action is needed for this wait"))
         #expect(HoldPresentationFixtures.make("Input unavailable").position?.guidance == "Open task details.")
-        // A hold the loaded run reports reaches the callout even when the
-        // task position carries none.
         let verification = TaskProgressFixtures.make("Verification")
         #expect(
             TaskDisplay.holdCallout(verification.task, position: verification.position)?.hold
@@ -523,10 +486,6 @@ enum HoldPresentationFixtures {
         return fixture
     }
 
-    /// The hold the daemon recorded beside each capacity case, with the fact
-    /// that belongs to its reason: a pool, the memory reservations, and a
-    /// stored `identity_parallelism` hold, which names no pool. The run
-    /// timeline surfaces draw the same holds.
     static func hold(_ name: String, runID: String) -> Components.Schemas.RunHold? {
         let observed = RunFixtures.screenshotInstant
         switch name {
@@ -538,8 +497,6 @@ enum HoldPresentationFixtures {
                 run_id: runID, reason: .usage_pool_exhausted, usage_pool: "claude-max", first_observed_at: observed,
                 last_observed_at: observed)
         case "Quota window":
-            // A provider refused the implementer on its pool's weekly window;
-            // the routing policy's second agent on another pool is offered.
             return .init(
                 run_id: runID, invocation_id: "inv-\(runID)-quota", reason: .quota_window_exhausted,
                 quota_window: .init(
@@ -555,8 +512,6 @@ enum HoldPresentationFixtures {
                         ])),
                 first_observed_at: observed, last_observed_at: observed)
         case "Model unserved":
-            // A task line names a model its enrollment doesn't serve (#2992):
-            // the hold names the part and the enrollment, never the model.
             return .init(
                 run_id: runID, invocation_id: "inv-\(runID)-unserved", reason: .admission_policy_refused,
                 detail: .init(
@@ -571,8 +526,6 @@ enum HoldPresentationFixtures {
                     value1: .init(reservation_mib: 2560, reserved_mib: 7168, budget_mib: 8192, ahead: 1)),
                 first_observed_at: observed, last_observed_at: observed)
         case "Cordoned launch cap":
-            // The hold names the cap but carries no numbers (#3471), as the
-            // daemon recorded one before #2166.
             return .init(
                 run_id: runID, reason: .cordoned_launch_cap, first_observed_at: observed, last_observed_at: observed)
         case "Cordoned launch":

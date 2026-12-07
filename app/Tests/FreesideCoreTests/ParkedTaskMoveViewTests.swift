@@ -6,11 +6,6 @@ import Testing
 @testable import FreesideCore
 @testable import FreesideModel
 
-/// #2958: a saved `move_parked_task` keeps its Retry on its task's page after
-/// the hold that offered the move clears, its refusal shows on that task
-/// alone, and a move waiting on one task names that task where it blocks
-/// another task's move.
-/// Counts the commands a mock daemon receives.
 private actor CommandCount {
     private(set) var value = 0
     func increment() { value += 1 }
@@ -21,8 +16,6 @@ private actor CommandCount {
         enrollment_id: UsageFixtures.readingCollectorID, model_id: nil, effort: "low")
     private static let refusal = "The daemon refused the move (status 400). Nothing was changed."
 
-    /// A mock daemon holding a task parked on a quota window whose hold
-    /// offers the reading collector's enrollment, beside `others`.
     private func parkedServer(
         others: [Components.Schemas.TaskSnapshot] = []
     ) throws -> (server: MockServer, taskID: String) {
@@ -43,7 +36,6 @@ private actor CommandCount {
         return result
     }
 
-    /// The task's position in its loaded timeline.
     private func position(_ coordinator: SyncCoordinator, _ taskID: String) async throws -> TaskDisplay.Position? {
         await coordinator.refreshTaskTimeline(for: taskID)
         let task = try #require(coordinator.tasks.first { $0.task.id == taskID }).task
@@ -51,7 +43,6 @@ private actor CommandCount {
         return TaskDisplay.position(task, runs: coordinator.runs, history: history)
     }
 
-    /// What the task page passes the view: the offers of the task's position.
     private func offers(
         _ coordinator: SyncCoordinator, _ taskID: String
     ) async throws -> [Components.Schemas.AlternateAgentOffer] {
@@ -62,7 +53,6 @@ private actor CommandCount {
         try await coordinator.store.client.getSyncRevision().ok.body.json.revision
     }
 
-    /// Loses the answer to the next command sent.
     private func loseNextAnswer(_ server: MockServer) async {
         let lost = InjectedFailures(times: 1)
         await server.setAfterRespond { operation in
@@ -70,9 +60,6 @@ private actor CommandCount {
         }
     }
 
-    /// #1266: a daemon whose `/health` doesn't list `parked_task_move`, or
-    /// lists no features at all as one built before the list, refuses the
-    /// move, so the page offers none and a pick sends nothing.
     @Test func aDaemonThatDoesNotServeTheMoveOffersNone() async throws {
         for features: [Components.Schemas.DaemonFeature]? in [[], nil] {
             let (server, taskID) = try parkedServer()
@@ -96,9 +83,6 @@ private actor CommandCount {
         }
     }
 
-    /// A daemon restarted on a build that predates the move, after the round
-    /// that listed it: the refusal tells the operator to update the daemon,
-    /// and the command is dropped rather than kept for Retry.
     @Test func aMoveTheDaemonNoLongerServesIsDroppedWithTheUpdatePrompt() async throws {
         let (server, taskID) = try parkedServer()
         let coordinator = await coordinator(server)
@@ -112,13 +96,9 @@ private actor CommandCount {
         #expect(model.failure == .init(taskID: taskID, message: CommandRefusal.unservedKind))
         #expect(coordinator.pendingParkedTaskMove == nil)
         #expect(try await revision(coordinator) == before)
-        // The round the refusal ran read the list again.
         #expect(!model.isServed)
     }
 
-    /// The daemon records the move and clears the hold, but the answer is
-    /// lost: the page still draws the move with its Retry, and Retry
-    /// replays the recorded receipt instead of moving twice.
     @Test func aRecordedMoveWhoseAnswerIsLostKeepsRetryAfterTheHoldClears() async throws {
         let (server, taskID) = try parkedServer()
         let coordinator = await coordinator(server)
@@ -137,7 +117,6 @@ private actor CommandCount {
         let view = try #require(page.parkedTaskMove(at: position))
         #expect(view.pending == saved)
         #expect(coordinator.parkedTaskMove.canRetry)
-        // Unpaired, Retry can't send, and the view says why.
         let freshness = coordinator.store.freshness
         coordinator.store.freshness = .unauthenticated
         #expect(!coordinator.parkedTaskMove.canRetry)
@@ -153,9 +132,6 @@ private actor CommandCount {
         #expect(page.parkedTaskMove(at: position) == nil)
     }
 
-    /// The daemon never recorded the move and the task is no longer parked:
-    /// Retry is refused, the saved move ends, and only that task's view
-    /// says so.
     @Test func aMoveOfATaskNoLongerParkedIsRefusedOnThatTaskAlone() async throws {
         var other = TaskProgressFixtures.make("No position").task
         other.id = "task-not-parked"
@@ -186,16 +162,11 @@ private actor CommandCount {
         #expect(parkedView.failure == nil)
     }
 
-    /// A device sends one move at a time. While one waits unanswered,
-    /// another task's disabled menu names the task holding it, whose page
-    /// alone offers its Retry; a freshness reason takes precedence.
     @Test func aMoveWaitingOnAnotherTaskIsNamedBesideTheDisabledMenu() async throws {
         let (server, taskID) = try parkedServer()
         let coordinator = await coordinator(server)
         let offers = try await offers(coordinator, taskID)
         let name = try #require(coordinator.tasks.first { $0.task.id == taskID }).task.display_names.task.text
-        // The reason depends only on the saved move and freshness, so the
-        // other parked task reuses this hold's offers.
         let other = ParkedTaskMoveView(coordinator: coordinator, taskID: "task-other", offers: offers)
         #expect(other.blockedReason == nil)
         await loseNextAnswer(server)
@@ -216,8 +187,6 @@ private actor CommandCount {
         #expect(other.blockedReason == "The task isn't current. Refresh before moving it.")
     }
 
-    /// Once the daemon answered, the waiting task's page offers no Retry, so
-    /// another task's menu says the move is being recorded.
     @Test func aMoveTheDaemonAnsweredIsNamedAsBeingRecorded() async throws {
         let (server, taskID) = try parkedServer()
         let coordinator = await coordinator(server)

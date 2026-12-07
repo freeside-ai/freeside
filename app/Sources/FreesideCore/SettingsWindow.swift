@@ -2,12 +2,6 @@
     import FreesideAPI
     import SwiftUI
 
-    /// The Mac's Settings window (`⌘,`, the App's `Settings` scene): a source
-    /// list of the eight panes with the daemon's host and version at its foot,
-    /// and the selected pane beside it, as the 4 Nov 2026 handoff draws it
-    /// (`docs/design/handoff-2026-11-04-settings-usage-new-task/`, canvas
-    /// band 1). The selection is `NavigationModel.settingsPane`, so the
-    /// sidebar's gear and a launch argument open the window on it.
     public struct SettingsWindow: View {
         private let session: AppSession
         private let navigation: NavigationModel
@@ -20,11 +14,6 @@
         private let pairDevice: (() -> Void)?
         @Environment(\.dynamicTypeSize) private var systemDynamicTypeSize
 
-        /// `openTask` shows a task's page in the main window, for a seated
-        /// finding card's Task link: this window has no page of its own to
-        /// show it in. `openSlotWaiters` shows the main window's list
-        /// narrowed to a pool's slot waiters, for the Usage pane's row.
-        /// `pairDevice` opens the Pair a Device window from the Devices pane.
         public init(
             session: AppSession, navigation: NavigationModel, daemon: DaemonMenuModel?,
             flowPreferences: DecisionFlowPreferences, launchInputs: LaunchInputs,
@@ -46,8 +35,6 @@
         public var body: some View {
             Group {
                 if case .ready(let coordinator) = session.phase {
-                    // Keyed to the coordinator, so a new pairing builds its
-                    // models afresh.
                     SyncedSettingsWindow(
                         session: session, coordinator: coordinator, navigation: navigation,
                         flowPreferences: flowPreferences, daemon: macDaemon, openTask: openTask,
@@ -60,10 +47,6 @@
                         host: SettingsHost.line(session.serverURL), daemon: macDaemon)
                 }
             }
-            // The Settings scene sits outside FreesideRootView, so the main
-            // window root's defaults don't reach it: the launch appearance
-            // and text size apply here too, for captures, and displayed text
-            // stays copyable (app/README.md, Copyable Text).
             .dynamicTypeSize(launchDynamicTypeSize ?? systemDynamicTypeSize)
             .preferredColorScheme(launchColorScheme)
             .textSelection(.enabled)
@@ -71,8 +54,6 @@
             .tint(.accentText)
         }
 
-        /// The menu-bar panel's daemon state and the same actions it calls,
-        /// or nil with no supervised daemon.
         private var macDaemon: DaemonPane.MacDaemon? {
             guard let daemon else { return nil }
             return DaemonPane.MacDaemon(
@@ -84,8 +65,6 @@
         }
     }
 
-    /// The window once paired: the models the panes read, built once for the
-    /// coordinator.
     private struct SyncedSettingsWindow: View {
         let session: AppSession
         let coordinator: SyncCoordinator
@@ -111,8 +90,6 @@
             self.daemon = daemon
             self.openTask = openTask
             self.openSlotWaiters = openSlotWaiters
-            // The Mac takes no notification link, so it holds no
-            // subscription; revoking this device signs out to pairing.
             _devices = State(
                 initialValue: DevicesModel(
                     coordinator: coordinator,
@@ -124,12 +101,6 @@
 
         var body: some View {
             if case .incompatible(let incompatibility) = coordinator.store.freshness {
-                // The Settings scene sits outside FreesideRootView, so it
-                // takes the same refusal (#3109): its panes read devices,
-                // resend routing and usage commands, and open System Health
-                // cards, none of which may reach a daemon this app can't
-                // talk to. The window returns once a round finds the two
-                // compatible.
                 CompatibilityRefusalView(incompatibility: incompatibility)
                     .frame(width: SettingsWindowContent.width)
                     .frame(minHeight: 520)
@@ -155,8 +126,6 @@
                     openTask: openTask,
                     openSlotWaiters: openSlotWaiters
                 )
-                // The Agents pane names devices and the Devices pane lists them:
-                // on open, and again when the heartbeat observes a newer revision.
                 .task(id: devices.observedRevision) {
                     await devices.loadIfStale()
                 }
@@ -165,13 +134,9 @@
         }
     }
 
-    /// The window's drawing, which the screenshot suite renders with fixed
-    /// models: the source list and the selected pane, or a System Health
-    /// finding's card seated in the pane.
     struct SettingsWindowContent: View {
         static let width: CGFloat = 760
         static let sourceListWidth: CGFloat = 180
-        /// The pane's width beside the source list.
         static var paneWidth: CGFloat { width - sourceListWidth }
 
         let navigation: NavigationModel
@@ -179,13 +144,9 @@
         let flowPreferences: DecisionFlowPreferences
         let host: String?
         let daemon: DaemonPane.MacDaemon?
-        /// The synced tasks a seated finding card's Task link opens, and
-        /// what opens one.
         var tasks: [Components.Schemas.TaskSnapshot] = []
         var openTask: (String) -> Void = { _ in }
-        /// What the Usage pane's slot row opens.
         var openSlotWaiters: (String) -> Void = { _ in }
-        /// Where the System Health pane keeps its History fold's state.
         var listDefaults: UserDefaults = .standard
         var rendersInteractiveControls = true
 
@@ -201,8 +162,6 @@
                             onSelectItem: navigation.openFinding, tasks: tasks, onSelectTask: openTask,
                             rendersInteractiveControls: rendersInteractiveControls)
                     } else if rendersInteractiveControls {
-                        // The pane scrolls, never the source list: Usage with
-                        // several pools outgrows the window.
                         ScrollView { pane }
                     } else {
                         pane
@@ -280,7 +239,6 @@
             .accessibilityAddTraits(selected ? .isSelected : [])
         }
 
-        /// What trails a source-list row: System Health's open count.
         private func summary(_ page: NavigationModel.SettingsPage) -> String? {
             guard page == .systemHealth, let sync else { return nil }
             return SettingsSummary.systemHealthCount(sync.findings)

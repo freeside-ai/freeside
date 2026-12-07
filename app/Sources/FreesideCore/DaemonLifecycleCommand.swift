@@ -12,8 +12,6 @@
         }
     }
 
-    /// The installed app's non-UI lifecycle front end. Its result is one line
-    /// of stable key=value fields for shell callers; diagnostics use tokens.
     public struct DaemonLifecycleCommand: Equatable, Sendable {
         public enum Action: String, Sendable { case start, stop, status }
         public let action: Action
@@ -43,8 +41,6 @@
             timeoutSeconds = timeout
         }
 
-        /// Refuse an unsupervised tier before constructing a registration
-        /// boundary. The factories also let tests prove that refusal is inert.
         @MainActor
         public func run(
             environment: FreesideEnvironment,
@@ -62,8 +58,6 @@
             let service = makeService(plist)
             let completion = Completion(action: action)
             completion.registration = service.status
-            // Do not join a task group here: SMAppService.unregister can stay
-            // suspended after cancellation. The CLI must still return on time.
             return await withCheckedContinuation { continuation in
                 completion.continuation = continuation
                 completion.operation = Task { @MainActor in

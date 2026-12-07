@@ -3,9 +3,6 @@ import SwiftUI
 
 enum DecisionCardModule: String, CaseIterable {
     case facts
-    /// The routine facts a card folds (`DecisionFactPlacement.folded`), as
-    /// a module of their own so a composition can place the fold under its
-    /// actions while `.facts` stays ahead of them.
     case foldedFacts
     case agentQuestion
     case specRevision
@@ -18,13 +15,8 @@ enum DecisionCardModule: String, CaseIterable {
     case stageRail
     case comparison
     case yieldChart
-    /// What the run filed, posted, or set aside around its pull request
-    /// (`DecisionOutcomesPresentation`).
     case outcomes
     case summary
-    /// The final review's reading order for its pull request (plan §7,
-    /// §9): the agent's stops, each with the daemon's read of the lines it
-    /// points at.
     case reviewGuide
     case claims
     case evidence
@@ -35,46 +27,20 @@ struct DecisionCardComposition: Equatable {
     let modules: [DecisionCardModule]
     let actionInsertionIndex: Int
     let reviewingActionInsertionIndex: Int?
-    /// Whether the agent's claim is this card's own lead content rather
-    /// than support for another module. Such a card draws its leading claims
-    /// module in the card on every platform, and leads with its claims even
-    /// when none carries inline text, so the lead is never empty while a
-    /// claim exists. Elsewhere a claim without text stays supporting
-    /// context.
     var leadsWithItsClaim = false
-    /// Whether the card's frame places the agent's readable claims inside
-    /// its own order, ahead of the actions, without making them its lead
-    /// (frame 5.3: the diagnostic between the failure's facts and its
-    /// stages). Such a card draws the claims an operator can read in the
-    /// card on every platform; a claim without text stays supporting
-    /// context below the actions.
     var placesReadableClaimsInCard = false
-    /// Whether the leading claims module draws in the card itself on every
-    /// platform, so no other place a platform lists claims repeats it.
     var drawsLeadClaimsInCard: Bool { leadsWithItsClaim || placesReadableClaimsInCard }
-    /// How many modules directly after the action region are closed folds.
-    /// They draw with Recorded Context under the card's one hairline rather
-    /// than as sections of their own.
     var foldedModuleCount = 0
 
-    /// The modules the decision rests on: everything ahead of the control
-    /// group.
     var leadModules: Range<Int> { 0..<controlGroupStart }
-    /// The modules a control group holds between its reviewing action and
-    /// its actions. Empty on a type with no reviewing action.
     var controlGroupModules: Range<Int> { controlGroupStart..<actionInsertionIndex }
-    /// The closed folds under the card's one hairline.
     var foldedModules: Range<Int> {
         actionInsertionIndex..<(actionInsertionIndex + foldedModuleCount)
     }
-    /// The supporting modules after the folds.
     var supportingModules: Range<Int> { foldedModules.upperBound..<modules.count }
 
     private var controlGroupStart: Int { reviewingActionInsertionIndex ?? actionInsertionIndex }
 
-    /// A claim module leads when it renders above the action region: that is
-    /// the whole meaning of prominence here, so it is read from
-    /// `actionInsertionIndex` rather than from another module's position.
     func claimsAreProminent(at moduleIndex: Int) -> Bool {
         guard let claimsIndex = modules.firstIndex(of: .claims) else { return false }
         return moduleIndex == claimsIndex && claimsIndex < actionInsertionIndex
@@ -93,11 +59,6 @@ struct DecisionCardComposition: Equatable {
         guard claimModuleIndices.count > 1 else { return claims }
         let leads = moduleIndex == claimModuleIndices.first
         guard let prominentClaimIndex, claims.indices.contains(prominentClaimIndex) else {
-            // Without a caller-chosen prominent claim, the claim the operator
-            // can read leads and an attachment stays supporting context
-            // (plan §9). This is the split the macOS action region already
-            // applies, where text claims sit above the actions and attachment
-            // claims move to the card's foot.
             if leadsWithItsClaim, !claims.contains(where: { $0.text != nil }) {
                 return leads ? claims : []
             }
@@ -108,9 +69,6 @@ struct DecisionCardComposition: Equatable {
         }
     }
 
-    /// The claims a card that leads with its claim draws in the card itself,
-    /// which every other place a platform lists claims has to leave out so
-    /// the claim renders once. Empty for a card that does not lead with one.
     func cardLeadClaims(
         from claims: [Components.Schemas.AgentClaim],
         prominentClaimIndex: Int?
@@ -121,8 +79,6 @@ struct DecisionCardComposition: Equatable {
         return self.claims(from: claims, at: lead, prominentClaimIndex: prominentClaimIndex)
     }
 
-    /// The attachment claims the card's foot lists, on both platforms. A
-    /// claim the card leads with stays out, so it renders once.
     func footClaims(
         from claims: [Components.Schemas.AgentClaim],
         prominentClaimIndex: Int?
@@ -133,10 +89,6 @@ struct DecisionCardComposition: Equatable {
         }
     }
 
-    /// The claims the Evidence fold lists (#2607): the foot's attachment
-    /// claims and, on iPhone, the text claims a supporting claims module
-    /// would otherwise draw below the actions. The Mac lists those text
-    /// claims in its action region instead, so the card draws each once.
     func evidenceClaims(
         from claims: [Components.Schemas.AgentClaim],
         prominentClaimIndex: Int?,
@@ -160,13 +112,6 @@ struct DecisionCardComposition: Equatable {
         claims.filter { $0.label == AgentClaimLabels.summary && $0.text != nil }
     }
 
-    /// Whether this type's `reason` carries the agent's own summary rather
-    /// than a daemon-authored context fact. `acceptSpecification` sets a
-    /// specification approval's `reason` from the agent's summary and builds
-    /// its `freeside.summary` claim from the same bytes, so drawing the
-    /// reason too would repeat the labeled claim stripped of its unverified
-    /// register (#1098). The rule is per type, never a comparison of the two strings.
-    /// The switch is exhaustive so a new type has to answer the question.
     static func reasonIsAgentSummary(_ type: Components.Schemas.AttentionType) -> Bool {
         switch type {
         case .spec_approval:
@@ -179,13 +124,6 @@ struct DecisionCardComposition: Equatable {
         }
     }
 
-    /// Whether this type's `reason` is the agent's own prose rather than a
-    /// sentence the daemon composed. A specification approval's reason is
-    /// the agent's summary (`reasonIsAgentSummary`), and a question's reason
-    /// is the asking invocation's statement of why it stopped. Plan §9's
-    /// Summary Provenance has agent prose labeled wherever it draws, so the
-    /// shell quotes such a reason under its producer label. The switch is
-    /// exhaustive so a new type has to answer the question.
     static func reasonIsAgentWritten(_ type: Components.Schemas.AttentionType) -> Bool {
         switch type {
         case .spec_approval, .agent_question:
@@ -196,49 +134,22 @@ struct DecisionCardComposition: Equatable {
             .system_health, .blocked:
             return false
         case .unknown:
-            // A type this build doesn't know can't vouch that the daemon
-            // composed its reason, so the shell quotes it as unverified prose.
             return true
         }
     }
 
-    /// An item's `reason` as the card draws it, wherever it draws it.
     struct Reason: Equatable {
         let text: String
-        /// An agent wrote it, so it draws quoted under the unverified label.
         let isAgentWritten: Bool
 
         var label: String { isAgentWritten ? "Agent reason" : "Reason" }
     }
 
-    /// The reason the card's Recorded Context carries in full on every type
-    /// (plan §9 revision 82), including one the card draws nowhere else, such as the
-    /// diminishing-returns `Binding:` line. Nil only when the daemon recorded
-    /// no reason.
     static func reason(for item: Components.Schemas.AttentionItem) -> Reason? {
         guard !item.reason.isEmpty else { return nil }
         return Reason(text: item.reason, isAgentWritten: reasonIsAgentWritten(item._type))
     }
 
-    /// Whether the card draws `item`'s reason outside Recorded Context. The reason is
-    /// dropped only when the type's `reason` is the agent's summary *and*
-    /// that summary has a claim to render under. A specification approval
-    /// persisted before summary claims carries its `Specification` claim
-    /// alone, a shape `verifySpecificationApprovalClaims` in
-    /// daemon/internal/engine/specification.go still accepts, and dropping
-    /// the reason there would take it off the card's face entirely.
-    ///
-    /// A diminishing-returns item that carries typed stop-cause facts also
-    /// drops it: the daemon writes that `reason` as a summary line followed by
-    /// a `Binding: {…}` JSON line (`ReviewDiminishingReason` in
-    /// daemon/internal/store/review_diminishing.go), and the `.stopCause`
-    /// module states the cause from the typed field instead. An item without
-    /// the facts, stored before they existed or raised by a review
-    /// escalation, has no other statement of its cause and keeps its reason.
-    ///
-    /// Recorded Context carries the reason in full on every type either way
-    /// (plan §9 revision 82), so a reason this drops is still one disclosure
-    /// away.
     func drawsReason(for item: Components.Schemas.AttentionItem) -> Bool {
         if item._type == .review_diminishing_returns, item.review_diminishing != nil {
             return false
@@ -246,62 +157,31 @@ struct DecisionCardComposition: Equatable {
         return !Self.reasonIsAgentSummary(item._type) || summaries(from: item.agent_claims).isEmpty
     }
 
-    /// A card's gaps, padding, and corner (R10). The gaps between sections,
-    /// inside a module, within a control group, and above the folds, which
-    /// sit under the card's one hairline, are the platform ladder's. Every
-    /// decision type draws on it.
     enum Scale {
         private static let ladder = FreesideLadder.current
         static let sectionGap = ladder.sectionGap
-        /// Between the eyebrow and the ask.
         static let headGap: CGFloat = 10
-        /// Between a typed agent question and its context line.
         static let contextGap: CGFloat = 14
         static let moduleGap = ladder.moduleGap
         static let controlGap = ladder.controlGap
         static let foldGap: CGFloat = 10
-        /// The space between the hairline and the first fold.
         static let foldLead = ladder.foldLead
         static let cornerRadius: CGFloat = 12
         #if os(macOS)
-            /// The widest the detail column grows (R18, revised 3 Nov 2026).
-            /// Every detail surface draws in one column, centered in the
-            /// pane and as wide as the pane's margins allow up to this cap,
-            /// so selecting something changes the content, not its shape,
-            /// and a wide window uses its width instead of leaving most of
-            /// the pane empty.
             static let columnCap: CGFloat = 960
-            /// Where the column sits in a pane wider than it: centered.
             static let columnAlignment = Alignment.top
         #else
-            /// A regular-width iOS detail page keeps the 640pt card at the
-            /// pane's leading margin: the Mac's wider, centered column
-            /// (3 Nov 2026) left iPhone and iPad unchanged.
             static let columnCap: CGFloat = 640
             static let columnAlignment = Alignment.topLeading
         #endif
-        /// The widest a line of running text draws, at any column width: a
-        /// 640pt card's line, inside its 22pt padding. The ask, the
-        /// statement or reason, claims prose, finding messages, and the
-        /// conversation thread keep it, leading in the column; fact rows,
-        /// specification and diff blocks, attachment rows, checklists, the
-        /// stage rail, comparisons, control rows, and folds take the full
-        /// column.
         static let proseMeasure: CGFloat = 596
 
-        /// The pane's margin around a card (R18): 16 all round at phone
-        /// width; in the detail column 24 from each side, 20 from the top,
-        /// and 40 under the card, so every card in a pane starts at one x and
-        /// one y.
         static func paneMargin(compact: Bool) -> EdgeInsets {
             compact
                 ? EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16)
                 : EdgeInsets(top: 20, leading: 24, bottom: 40, trailing: 24)
         }
 
-        /// A card at phone width is 16 from each side, 18 from the top, and
-        /// 16 from the bottom; a wider one sits 22 in, with 20 under its
-        /// last line.
         static func padding(compact: Bool) -> EdgeInsets {
             compact
                 ? EdgeInsets(top: 18, leading: 16, bottom: 16, trailing: 16)
@@ -309,19 +189,12 @@ struct DecisionCardComposition: Equatable {
         }
     }
 
-    /// Whether the conversation draws inside the card's modules, under the
-    /// specification, instead of directly under the ask. On spec approval
-    /// the thread is about the specification and ends in the reply link
-    /// (frame 5.1); every other card keeps it under its ask.
     static func placesConversationWithSpecification(
         for type: Components.Schemas.AttentionType
     ) -> Bool {
         type == .spec_approval
     }
 
-    /// The keyword over a card's typed fact rows (R1). A card whose rows
-    /// all describe one thing names that thing; the rest say `Facts`. The
-    /// switch is exhaustive so a new type has to answer the question.
     static func factsKeyword(for type: Components.Schemas.AttentionType) -> String {
         switch type {
         case .execution_failure:
@@ -334,10 +207,6 @@ struct DecisionCardComposition: Equatable {
         }
     }
 
-    /// The keyword over the claims a card leads with, where the frame names
-    /// what the agent is claiming rather than that it is a claim (R5). The
-    /// unverified register is drawn beside it, never spelled in it. The
-    /// switch is exhaustive so a new type has to answer the question.
     static func leadClaimsKeyword(for type: Components.Schemas.AttentionType) -> String {
         switch type {
         case .execution_failure:
@@ -352,22 +221,11 @@ struct DecisionCardComposition: Equatable {
         }
     }
 
-    /// Whether the shell draws its generic ask for `item`. A question card
-    /// leads with the agent's own question (D06), so the ask would only
-    /// delay it; an item that carries no typed decision draws no lead and
-    /// keeps the ask, so a card is never left without one.
     static func rendersAsk(for item: Components.Schemas.AttentionItem) -> Bool {
         guard let question = AgentQuestionPresentation(item) else { return true }
         return question.decisions.isEmpty
     }
 
-    /// The receipt sentence for an accepted command that only records
-    /// (`ActionOutcome.records`) on an item that stays open, or nil for any
-    /// other command. Such a command changes nothing else on the card, so its
-    /// receipt draws with the control group, beside the button the operator
-    /// used, and counts a repeat so a second accepted press reads differently
-    /// from the first (#1978). A concluding action, `discuss`, and a
-    /// record-only action whose item has since closed keep the head receipt.
     static func recordOnlyReceipt(
         action: Components.Schemas.Action,
         item: Components.Schemas.AttentionItem,
@@ -380,46 +238,23 @@ struct DecisionCardComposition: Equatable {
             : "\(label) recorded. This item stays open."
     }
 
-    /// The type eyebrow every card opens with (R27).
     struct Eyebrow: Equatable {
-        /// The type's name, which the inbox row carries too.
         let keyword: String
-        /// Whether the eyebrow carries the unverified register and the
-        /// card's one explanation control, which it does when the card's
-        /// lead is the agent's own prose.
         let carriesInfo: Bool
     }
 
-    /// A question that leads with its typed decisions leads with the asking
-    /// agent's words, so its eyebrow says so. Every other card leads with a
-    /// daemon-written ask.
     static func eyebrow(for item: Components.Schemas.AttentionItem) -> Eyebrow {
         Eyebrow(
             keyword: AttentionDisplay.title(item._type),
             carriesInfo: item._type == .agent_question && !rendersAsk(for: item))
     }
 
-    /// Where the card shell draws the `reason` ahead of Recorded Context. The reason
-    /// is drawn by the shell, not by a module, so its place is a rule of the
-    /// type rather than a position in `modules`.
     enum ReasonPlacement: Equatable {
-        /// Directly under the ask, ahead of the actions.
         case underAsk
-        /// A closed "Recorded Context" disclosure below the actions.
         case recordedContext
-        /// Off the card's face: the Recorded Context fold alone carries it,
-        /// as it does on every type.
         case detailsOnly
     }
 
-    /// The line under the ask as the card draws it: the stored `text` with
-    /// its first letter capitalized when its first word, less one trailing
-    /// `,` `;` `:` or `.`, is only lowercase letters with optional inner
-    /// hyphens or apostrophes, straight or curly. Any other first word (one
-    /// with a digit, underscore, dot, slash, backtick, or capital) may be an
-    /// identifier and is left as written. A presentation rule only:
-    /// `reason(for:)` and Recorded Context keep the stored text. A lowercase
-    /// product name such as `git` reads as a word and is capitalized.
     static func reasonLine(_ text: String) -> String {
         var word = text.prefix(while: { !$0.isWhitespace })
         if let last = word.last, ",;:.".contains(last) {
@@ -429,17 +264,6 @@ struct DecisionCardComposition: Equatable {
         return text.prefix(1).uppercased() + text.dropFirst()
     }
 
-    /// Plan §9 (revision 82) places the reason by a per-item test: it folds
-    /// only where the card's lead already states it. The question, the final
-    /// review, and the finding cards lead with their own module and have that
-    /// test (`reasonPlacement(for item:)`), so they keep the recorded
-    /// sentence one disclosure away (D06, D07, D09). A proposal's reason
-    /// restates its ask at the planned gate and folds there. A blocked card leads
-    /// with the wait its typed facts name, so its reason leaves the face
-    /// under the same kind of test. Every other type draws it under the ask
-    /// (R0): no type has a boxed Context section, and no type folds its
-    /// reason without a test that says its lead covers it. The switch is
-    /// exhaustive so a new type has to answer the question.
     static func reasonPlacement(
         for type: Components.Schemas.AttentionType
     ) -> ReasonPlacement {
@@ -455,45 +279,6 @@ struct DecisionCardComposition: Equatable {
         }
     }
 
-    /// Where the shell draws the reason of this `item`. A question that
-    /// carries no typed decision draws no lead and keeps the generic ask
-    /// (`rendersAsk(for:)`), so its reason stays under that ask rather than
-    /// folding away from a card with nothing else to read first.
-    ///
-    /// A finding adjudication's reason says what accepting does
-    /// (`findingAdjudicationReason` in
-    /// daemon/internal/engine/finding_adjudication.go). The recommendation
-    /// states the same outcome finding by finding beside the batch action,
-    /// so the reason may fold while that is on the card. An item whose
-    /// recommendation did not revalidate has no other statement of it, and
-    /// an action's consequence never folds (plan §9), so its reason stays
-    /// under the ask.
-    ///
-    /// A blocked item's reason says what the run waits on and since when
-    /// (`ensureSpecificationBlockedItem` in
-    /// daemon/internal/engine/specification.go, the one writer). The card's
-    /// lead names that wait and its Waiting fact gives the duration, with
-    /// the exact start in Identifiers, so the reason leaves the face. That holds
-    /// only for the wait the daemon writes today: an item with no typed
-    /// wait keeps the generic ask and its reason under the ask. A wait on PR
-    /// checks or an external review is not a blocked item's wait: its one
-    /// writer (`deadlineRegistration` in daemon/cmd/freesided/scheduler.go,
-    /// #2752) records only that the deadline elapsed, on the ready item,
-    /// which draws it as a Checks or Review Facts row with the exact instant
-    /// in Identifiers.
-    ///
-    /// A proposal opened at its planned gate carries a reason that only
-    /// restates the ask: "Start the daemon-enumerated work subject"
-    /// (daemon/internal/engine/proposal_admission.go), "Decide the proposed
-    /// effect on the source issue" and "Decide whether to file the follow-up
-    /// issue" (daemon/internal/signet/effect_proposal.go), and their revised
-    /// forms (daemon/internal/signet/proposal.go), whose revision the card's
-    /// own rows state. The one proposal reason that says more is the
-    /// closure notice, that the source issue could not be closed
-    /// automatically and that the notice does not hold the pull request; the
-    /// daemon opens that item as exceptional, and only that one. So a
-    /// proposal's reason folds at the planned gate and stays ahead of the
-    /// actions on any other class.
     static func reasonPlacement(
         for item: Components.Schemas.AttentionItem
     ) -> ReasonPlacement {
@@ -514,15 +299,6 @@ struct DecisionCardComposition: Equatable {
         return reasonPlacement(for: item._type)
     }
 
-    /// What accepting does, on a finding adjudication whose reason folds: the
-    /// first sentence of the line the daemon writes for it
-    /// (`findingAdjudicationReason` in
-    /// daemon/internal/engine/finding_adjudication.go), which follows any
-    /// "Changed after Discuss" lines. An action's consequence never folds
-    /// (plan §9), and the recommendation beside the batch action says which
-    /// findings accepting covers, not what the run does next. Nil on any
-    /// other item and where the reason carries no such line; the whole
-    /// reason is one disclosure away either way.
     static func reasonLead(for item: Components.Schemas.AttentionItem) -> String? {
         guard item._type == .finding_adjudication,
             reasonPlacement(for: item) == .recordedContext,
@@ -533,29 +309,16 @@ struct DecisionCardComposition: Equatable {
         return String(line[..<end.upperBound]).trimmingCharacters(in: .whitespaces)
     }
 
-    /// A place a card draws an unverified keyword the operator can always
-    /// see: one that is not folded away and is not a disclosure's own label.
     enum UnverifiedSlot: Hashable {
-        /// The type eyebrow.
         case eyebrow
-        /// The agent-written reason under the ask.
         case reason
-        /// A module, by its index in `modules`.
         case module(Int)
-        /// The macOS action region: the recommendation, then the claims.
         case actionRegion
     }
 
-    /// What the view knows about a card that its item does not say. The
-    /// slots are computed from this rather than read back from the view, so
-    /// the rule is testable without rendering.
     struct UnverifiedContext: Equatable {
         enum Platform: CaseIterable {
-            /// Claims and the recommendation draw in the action region and
-            /// the card's foot.
             case mac
-            /// Claims and the recommendation draw in their own modules and
-            /// the card's foot.
             case phone
         }
 
@@ -568,26 +331,14 @@ struct DecisionCardComposition: Equatable {
         }
 
         var platform: Platform = currentPlatform
-        /// The recommendation block draws, in the agent-claim register.
         var drawsUnverifiedRecommendation = false
-        /// The card has a change summary to draw in its fact block.
         var hasChangeSummary = false
-        /// The card draws a dispute's two positions, each under its own
-        /// unverified keyword.
         var hasComparison = false
-        /// The card draws a follow-up filing's proposed title and body.
         var hasProposedIssueText = false
-        /// The card's outcome list holds set-aside findings, whose message
-        /// and reason are the reviewer's and the agent's words.
         var hasOutcomeFindings = false
         var prominentClaimIndex: Int? = nil
     }
 
-    /// Every slot that draws an unverified keyword for `item`, in reading
-    /// order. The first carries the card's one explanation control (R25);
-    /// the rest draw the keyword and its register alone. An empty list with
-    /// unverified content on the card means every such keyword is a
-    /// disclosure label, and the section explains itself when opened.
     func unverifiedSlots(
         for item: Components.Schemas.AttentionItem,
         in context: UnverifiedContext
@@ -603,9 +354,6 @@ struct DecisionCardComposition: Equatable {
             if index == actionInsertionIndex, drawsUnverifiedInActionRegion(item, in: context) {
                 slots.append(.actionRegion)
             }
-            // A module under the actions draws inside a fold (Recorded
-            // Context or Evidence, #2607), so its keyword is never in view
-            // to carry the control.
             if index < actionInsertionIndex,
                 drawsUnverifiedKeyword(module, at: index, for: item, in: context)
             {
@@ -618,7 +366,6 @@ struct DecisionCardComposition: Equatable {
         return slots
     }
 
-    /// The slot whose keyword carries the card's explanation control.
     func infoSlot(
         for item: Components.Schemas.AttentionItem,
         in context: UnverifiedContext
@@ -635,9 +382,6 @@ struct DecisionCardComposition: Equatable {
         return !drawsLeadClaimsInCard && !Self.actionRegionClaims(item.agent_claims).isEmpty
     }
 
-    /// The claims the macOS action region lists beside the actions: the ones
-    /// an operator can read there, less the summary and the approval
-    /// material, which have their own modules.
     static func actionRegionClaims(
         _ claims: [Components.Schemas.AgentClaim]
     ) -> [Components.Schemas.AgentClaim] {
@@ -647,9 +391,6 @@ struct DecisionCardComposition: Equatable {
         }
     }
 
-    /// What a claims module draws in the card, which leaves out what the
-    /// foot lists. macOS lists text claims in the action region, so a claims
-    /// module draws there only where the claim is the card's own lead (D08).
     func claimsInCard(
         from claims: [Components.Schemas.AgentClaim],
         at moduleIndex: Int,
@@ -676,15 +417,10 @@ struct DecisionCardComposition: Equatable {
         case .facts:
             return context.hasProposedIssueText
         case .agentQuestion:
-            // The eyebrow labels the first question; a later one repeats
-            // the label.
             return (AgentQuestionPresentation(item)?.decisions.count ?? 0) > 1
         case .recommendation:
             return context.platform == .phone && context.drawsUnverifiedRecommendation
         case .findingFacts:
-            // A routed dispute heads its findings with one
-            // `Findings (unverified)` keyword: the reviewer's messages and
-            // the model's routes are unchecked.
             if item.review_dispute?.value1.findings?.isEmpty == false { return true }
             guard let binding = item.finding_adjudication?.value1 else { return false }
             return FindingCardPresentation.cards(binding)
@@ -692,13 +428,9 @@ struct DecisionCardComposition: Equatable {
         case .factBlock:
             return context.hasChangeSummary
         case .summary:
-            // The final review draws its summary section even with no inline
-            // text, to say the summary is unavailable.
             return item._type == .ready_for_final_review
                 || !summaries(from: item.agent_claims).isEmpty
         case .reviewGuide:
-            // A guide the daemon left out still draws the module, to say
-            // why the card has none.
             return item.review_guide != nil || item.review_guide_notice?.value1.omission != nil
         case .claims:
             let drawn = claimsInCard(
@@ -706,8 +438,6 @@ struct DecisionCardComposition: Equatable {
                 prominentClaimIndex: context.prominentClaimIndex, on: context.platform)
             return !drawn.isEmpty
         case .stopCause:
-            // The drift audit's explanation and fixes are the audit model's
-            // words, drawn under an unverified keyword (frame 5.2).
             return DecisionStopCausePresentation(item)?.audit != nil
         case .comparison:
             return context.hasComparison
@@ -719,12 +449,6 @@ struct DecisionCardComposition: Equatable {
         }
     }
 
-    /// The claims a card's claim lists draw from: the item's claims, less
-    /// the guide's claim while the Review Guide module draws it, so the
-    /// guide renders once. Its digest stays in Identifiers. The foot, the
-    /// Evidence fold, and a claims module read from this. The Mac action
-    /// region reads the item's claims directly: it draws only inline claim
-    /// text, and the guide's claim carries none.
     static func listedClaims(
         _ item: Components.Schemas.AttentionItem
     ) -> [Components.Schemas.AgentClaim] {
@@ -734,7 +458,6 @@ struct DecisionCardComposition: Equatable {
         }
     }
 
-    /// The guide's claim, which names the invocation that wrote the guide.
     static func reviewGuideClaim(
         _ item: Components.Schemas.AttentionItem
     ) -> Components.Schemas.AgentClaim? {
@@ -744,10 +467,6 @@ struct DecisionCardComposition: Equatable {
         }
     }
 
-    /// Whether a review stop offers to open the pull request at its lines.
-    /// It sends View PR's `open_pr`, so it draws only where the surface
-    /// offers that action. A stale item draws none: its pull request's head
-    /// no longer holds the code a stop points at.
     static func opensReviewStops(
         _ item: Components.Schemas.AttentionItem, ranking: DecisionActionRanking
     ) -> Bool {
@@ -756,20 +475,12 @@ struct DecisionCardComposition: Equatable {
                 || ranking.principal.contains(.open_pr))
     }
 
-    /// The excerpt a stop opens the pull request at: its first resolved
-    /// head excerpt. Nil when it has none, and the stop offers no action.
     static func openingExcerpt(
         _ stop: Components.Schemas.ReviewStop
     ) -> Components.Schemas.ReviewExcerpt? {
         stop.excerpts.first { $0.side == .head && $0.text != nil }
     }
 
-    /// The pull request URL the final-review card's copy control writes to the
-    /// clipboard, or nil when no copy control should draw. Returns the exact
-    /// string `DecisionModel.pullRequestURL(for:)` builds so the copied link
-    /// always matches what View PR opens. Limited to `ready_for_final_review`
-    /// because other cards that offer View PR (`publish_blocked`) keep their
-    /// current control group without a copy control.
     @MainActor
     static func copyablePullRequestLink(_ item: Components.Schemas.AttentionItem) -> String? {
         guard item._type == .ready_for_final_review,
@@ -778,19 +489,10 @@ struct DecisionCardComposition: Equatable {
         return DecisionModel.pullRequestURL(for: reference)?.absoluteString
     }
 
-    /// Whether a final review's verdict no longer describes what the pull
-    /// request holds: the daemon superseded the binding. That is a daemon
-    /// fact; the client compares nothing.
     static func isStale(_ item: Components.Schemas.AttentionItem) -> Bool {
         item._type == .ready_for_final_review && item.readiness_invalidation != nil
     }
 
-    /// The sentence a stale final review leads with (frame 7.3): what moved
-    /// after verification, and the coordinates the verdict was reached at.
-    /// Built only from typed facts the item carries; nil when they can't
-    /// make the sentence (no verdict to name, or an invalidation whose
-    /// coordinates are not revisions), and the checklist's chip and rows
-    /// carry the staleness alone.
     static func staleNotice(for item: Components.Schemas.AttentionItem) -> String? {
         guard isStale(item), let readiness = item.readiness?.value1 else { return nil }
         let was: String
@@ -806,29 +508,13 @@ struct DecisionCardComposition: Equatable {
             return "The head changed after verification. The verdict below was \(was) at head "
                 + "\(AttentionDisplay.shortRevision(invalidation.bound)); the head is now at "
                 + "\(AttentionDisplay.shortRevision(invalidation.observed))."
-        // A base advance after handoff no longer invalidates a verdict
-        // (plan §5.16, revision 110); an item concluded before then keeps
-        // the reason, and its checklist row carries the pair alone.
         case .base_advanced, .retargeted, .identity_changed:
             return nil
         case .unknown:
-            // The verdict is stale for a reason this build can't name; say so
-            // rather than drop the warning.
             return "The verdict below was \(was) and is no longer current."
         }
     }
 
-    /// The one action a card's row draws filled, or none (R6). Only a
-    /// recommendation earns a fill, because a fill reads as advice. The
-    /// recommendation the card draws holds the fill in its own block, so the
-    /// row fills nothing, unless the operator holds a pick, when the control
-    /// that sends the picks is filled: on a finding adjudication a held route
-    /// pick (`holdsPick`) moves the fill to Choose Another Route, because the
-    /// acceptance sends the proposed routes and drops the pick. A card with
-    /// no recommendation fills nothing, and neither does a stale final
-    /// review: the proof no longer covers the head `View PR` would open.
-    /// `requested_decision` may repeat an action, so the row fills only the
-    /// first and no card draws two.
     static func filledAction(
         for item: Components.Schemas.AttentionItem, ranking: DecisionActionRanking,
         holdsPick: Bool = false
@@ -840,10 +526,6 @@ struct DecisionCardComposition: Equatable {
         return picksFill ? .choose_alternative_route : nil
     }
 
-    /// Whether the recommendation's button takes the card's one fill (R6).
-    /// The recommendation block and the iPhone footer that stands in for it
-    /// both read this, so neither draws a fill the row already holds. A
-    /// destructive recommendation keeps its own tone whatever this says.
     static func recommendationIsFilled(
         for item: Components.Schemas.AttentionItem, ranking: DecisionActionRanking,
         holdsPick: Bool
@@ -852,20 +534,12 @@ struct DecisionCardComposition: Equatable {
             && filledAction(for: item, ranking: ranking, holdsPick: holdsPick) == nil
     }
 
-    /// The actions a type moves under More Actions beyond the set every
-    /// card shares. Spec approval's conversation is where a reply starts
-    /// (frame 5.1), so Discuss leaves its row.
     static func overflowActions(
         for type: Components.Schemas.AttentionType
     ) -> Set<Components.Schemas.Action> {
         type == .spec_approval ? [.discuss] : []
     }
 
-    /// Whether the type's `.facts` rows are routine run and binding
-    /// coordinates that fold into a closed disclosure (D06, D08). The final
-    /// review's only row is its diff, which plan §9 lists with the verdicts,
-    /// so it stays visible. The switch is exhaustive so a new type has to
-    /// answer the question.
     static func foldsRoutineFacts(_ type: Components.Schemas.AttentionType) -> Bool {
         switch type {
         case .agent_question, .review_dispute:
@@ -880,25 +554,9 @@ struct DecisionCardComposition: Equatable {
 
     static let sharedModuleSet = DecisionCardModule.allCases
 
-    /// Every composition places `.facts` ahead of `actionInsertionIndex`: the
-    /// daemon's typed facts inform the decision, so they can never render
-    /// below the actions. Where each type puts them among its own modules is
-    /// that type's judgement, not a shared rule, so a card leads with the
-    /// module its §9 row leads with (the readiness checklist, the stage rail,
-    /// the disputed positions) and keeps the identifier-shaped facts last.
     static func forType(_ type: Components.Schemas.AttentionType) -> Self {
         switch type {
         case .ready_for_final_review:
-            // Plan §9 (revision 78, audit D07) and survey card 4b: what the
-            // agent says changed, then the agent's reading order for the
-            // pull request (plan §9 revision 112), then the diff and the
-            // daemon's verdict on it, then View PR, so the supported next
-            // step follows what it rests on. Returning the work sits below
-            // any fact block; the review's round-by-round yield is history,
-            // so it folds under the actions, and the run's outcome list
-            // follows it there: it reports what the run did around the pull
-            // request and carries no verdict on the merge (plan §9 revision
-            // 128).
             return .init(
                 modules: [
                     .recommendation, .summary, .reviewGuide, .facts, .checklist, .factBlock,
@@ -908,10 +566,6 @@ struct DecisionCardComposition: Equatable {
                 reviewingActionInsertionIndex: 5,
                 foldedModuleCount: 2)
         case .execution_failure:
-            // The agent's account of why, then what failed with the run's
-            // other facts and other agents folded, then the stages the run
-            // reached (#3358), so the diagnosis is read first and the
-            // history it explains after it.
             return .init(
                 modules: [
                     .recommendation, .claims, .facts, .stageRail, .factBlock, .summary, .claims,
@@ -921,11 +575,6 @@ struct DecisionCardComposition: Equatable {
                 reviewingActionInsertionIndex: nil,
                 placesReadableClaimsInCard: true)
         case .review_dispute:
-            // Plan §9 (revision 78, audit D08): both positions lead when the
-            // snapshot carries both; when it carries one claim, that claim
-            // leads in their place. Either way the dissent sits beside the
-            // actions, ahead of the daemon's facts about the run. Supporting
-            // claims stay below with the summary.
             return .init(
                 modules: [
                     .comparison, .claims, .findingFacts, .factBlock, .facts, .summary, .claims, .evidence,
@@ -935,9 +584,6 @@ struct DecisionCardComposition: Equatable {
                 reviewingActionInsertionIndex: nil,
                 leadsWithItsClaim: true)
         case .review_diminishing_returns:
-            // Plan §7 "Routing": the card leads with the verdict and the
-            // reversal list, so the stop cause sits ahead of the yield chart
-            // and the cost and diff-growth facts, all above the actions.
             return .init(
                 modules: [
                     .recommendation, .stopCause, .yieldChart, .facts, .factBlock, .summary,
@@ -946,12 +592,6 @@ struct DecisionCardComposition: Equatable {
                 actionInsertionIndex: 4,
                 reviewingActionInsertionIndex: nil)
         case .finding_adjudication:
-            // Plan §9 (revision 78, audit D09): one card per finding leads,
-            // each holding everything about its finding, so no finding
-            // content renders from another module and there is no fact
-            // block. The item's recommendation sits with the batch action
-            // below the cards; a commit-plan notice, the only row .facts can
-            // carry here, still precedes both.
             return .init(
                 modules: [
                     .findingFacts, .facts, .recommendation, .summary, .claims, .evidence,
@@ -960,11 +600,6 @@ struct DecisionCardComposition: Equatable {
                 actionInsertionIndex: 3,
                 reviewingActionInsertionIndex: nil)
         case .agent_question:
-            // Section 9: the typed decisions lead (what is blocked and the
-            // enumerated options, with the recommendation labeled as an agent
-            // claim), so the card is answerable without the transcript. The
-            // claims module below the actions carries the decisions artifact
-            // and any supporting context.
             return .init(
                 modules: [
                     .recommendation, .agentQuestion, .facts, .foldedFacts, .factBlock, .summary,
@@ -972,18 +607,8 @@ struct DecisionCardComposition: Equatable {
                 ],
                 actionInsertionIndex: 3,
                 reviewingActionInsertionIndex: nil,
-                // The run and stage the question came from are where to look
-                // next, not what to decide on, so they fold under the
-                // actions with Recorded Context (R26).
                 foldedModuleCount: 1)
         case .spec_approval:
-            // Frames 5.1 and 7.2: the agent's summary, then what changed
-            // since the last revision, then the specification as one item
-            // that opens its readers, then the conversation, which draws
-            // with `.specification` (`placesConversationWithSpecification`).
-            // All of it is what the approval weighs, so it sits above the
-            // actions. 7.2 draws the conversation ahead of the item; one
-            // order serves both frames.
             return .init(
                 modules: [
                     .recommendation, .summary, .specRevision, .specification, .facts, .factBlock,
@@ -992,8 +617,6 @@ struct DecisionCardComposition: Equatable {
                 actionInsertionIndex: 5,
                 reviewingActionInsertionIndex: nil)
         case .task_proposal:
-            // Frame 5.4: the proposal in the agent's words, then the facts
-            // the daemon authenticated about it.
             return .init(
                 modules: [
                     .recommendation, .claims, .facts, .factBlock, .summary, .claims, .evidence,
@@ -1019,19 +642,10 @@ struct DecisionCardComposition: Equatable {
     }
 }
 
-/// Where a card's foot draws its folds (#2607), kept apart from the view so
-/// the placement is testable without rendering. The rule the task page
-/// density handoff sets: if you'd copy it, it's in Identifiers; if you'd
-/// read it, it's in the body.
 struct DecisionCardFoot: Equatable {
     enum Fold: Equatable {
-        /// The agent's claims and the evidence packet, directly above the
-        /// control group.
         case evidence
-        /// The one reading fold under the hairline.
         case recordedContext
-        /// The card's own identifier rows. A card on a task page hands them
-        /// to the page's Identifiers footer instead.
         case identifiers
     }
 
@@ -1053,22 +667,16 @@ struct DecisionCardFoot: Equatable {
     }
 }
 
-/// What a card's Recorded Context holds, in the order it draws them: the
-/// daemon's reason in full, the folded modules, the reading rows, and the
-/// supporting modules.
 struct DecisionRecordedContext: Equatable {
     var hasReason = false
     var hasRunDetails = false
     var hasReviewYield = false
     var hasOutcomes = false
-    /// The reading rows: `AttentionDisplay.detailReadingRows`, then the
-    /// requested actions not offered on this surface.
     var readingRows: [AttentionDisplay.BindingRow] = []
     var hasFactBlock = false
     var hasAgentSummary = false
     var hasReport = false
 
-    /// The closed fold's mono line: what it holds, in drawing order.
     var parts: [String] {
         var parts: [String] = []
         if hasReason { parts.append("reason") }
@@ -1085,8 +693,6 @@ struct DecisionRecordedContext: Equatable {
 
     var summary: String { parts.joined(separator: " · ") }
 
-    /// The reading rows' parts, in the order `detailReadingRows` builds
-    /// them and the view appends the unavailable actions.
     private static let readingPartOrder = ["posture", "readiness", "review rounds", "not offered here"]
 
     private static func readingPart(_ label: String) -> String? {
@@ -1100,17 +706,10 @@ struct DecisionRecordedContext: Equatable {
     }
 }
 
-/// The card's closed-by-default disclosures. The view keeps the open set as
-/// local state; a caller names the ones that start open, which is how a
-/// screenshot shows what a folded section holds.
 enum DecisionDisclosure: Hashable {
     case runDetails
-    /// The execution failure's Other Agents fold.
     case otherAgents
     case recordedContext
-    /// One claim's source identifiers. Neither a label nor a digest is
-    /// unique on its own, and two claims that share both are the same bytes
-    /// under the same name, so opening them together loses nothing.
     case claimSource(label: String, digest: String)
 
     static func claimSource(_ claim: Components.Schemas.AgentClaim) -> Self {
@@ -1118,33 +717,12 @@ enum DecisionDisclosure: Hashable {
     }
 }
 
-/// Where each row of a card's `.facts` module renders: beside the decision,
-/// or inside the closed "Run and Binding Details" disclosure. Kept apart
-/// from the view so the split is testable without rendering.
-///
-/// `AttentionDisplay.cardFacts` carries coordinates only (a stage, a run, a
-/// round, an identifier), so on a type that folds them every one of its rows
-/// folds. The Other Agents row also carries each offer's usage reading, read
-/// from `pools`; its type doesn't fold. A notice is not a coordinate: the
-/// commit-plan notice says something about the candidate the operator is
-/// deciding on, so it stays visible on every type.
-///
-/// The execution failure keeps only what failed visible and folds the
-/// run's other facts and the other agents into `folds`, which draw with
-/// the visible facts above the stages (#3358).
-///
-/// `pools`, `locale`, and `timeZone` take no defaults here, unlike
-/// `cardFacts`, so a card that places its facts names the pools it reads
-/// rather than dropping the readings by omission.
 struct DecisionFactPlacement: Equatable {
     static let foldedTitle = "Run and Binding Details"
 
-    /// A closed fold drawn right after the visible facts, with a line that
-    /// says what it holds.
     struct Fold: Equatable, Identifiable {
         enum Content: Equatable {
             case facts([AttentionDisplay.FactRow])
-            /// One block per offer; the fold's title names them.
             case offers([AttentionDisplay.FactRow.Offer])
         }
 
@@ -1158,7 +736,6 @@ struct DecisionFactPlacement: Equatable {
 
     let visible: [AttentionDisplay.FactRow]
     let folded: [AttentionDisplay.FactRow]
-    /// The folds drawn after `visible`, in order.
     let folds: [Fold]
 
     init(
@@ -1181,8 +758,6 @@ struct DecisionFactPlacement: Equatable {
         {
             visible = failure.failure + notices
             folded = []
-            // The run always names its invocation, so Run Details always
-            // draws; Other Agents draws only with offers.
             folds = [
                 Fold(
                     disclosure: .runDetails, title: "Run Details",
@@ -1209,17 +784,12 @@ struct DecisionFactPlacement: Equatable {
         }
     }
 
-    /// The first five rows' labels in lowercase, then how many more:
-    /// `invocation · harness · model · effort · enrollment · 5 more`.
     static func runDetailsSummary(_ rows: [AttentionDisplay.FactRow]) -> String {
         let named = rows.prefix(5).map { $0.label.lowercased() }
         let more = rows.count - named.count
         return (named + (more > 0 ? ["\(more) more"] : [])).joined(separator: " · ")
     }
 
-    /// How many enrollments are offered and how many have quota left:
-    /// `3 enrollments · 1 with quota left`. A count is shown, never
-    /// weighed: no offer is reordered, hidden, or disabled (#1722).
     static func otherAgentsSummary(
         _ offers: [Components.Schemas.AlternateAgentOffer],
         pools: [Components.Schemas.UsagePoolSnapshot],
@@ -1233,68 +803,33 @@ struct DecisionFactPlacement: Equatable {
     }
 }
 
-/// One finding's card on `finding_adjudication` (plan §9 revision 78, visual
-/// audit D09): what the card shows before anything is opened, and what its
-/// "Evidence and Alternatives" disclosure holds, in render order. Kept apart
-/// from the view so the destination of each proposal and binding field is
-/// testable without rendering.
 struct FindingCardPresentation: Equatable, Identifiable {
     static let disclosureTitle = "Evidence and Alternatives"
 
-    /// One route the operator may send for this finding.
     struct RouteOption: Equatable {
         let route: Components.Schemas.AdjudicationRoute
         let label: String
-        /// What choosing it does. A proposal states one for each alternative
-        /// and none for its own route, whose rationale stands above the
-        /// list.
         let consequence: String?
         let isProposed: Bool
     }
 
-    /// The daemon's finding id. An open disclosure and an alternative
-    /// selection are both held under it, so neither follows a card's
-    /// position when the proposals reorder.
     let id: String
 
-    // The card face.
     let heading: String
-    /// The daemon-authenticated finding text, exactly as bound.
     let message: String
-    /// The message's title, which runs in with the heading, and the rest of
-    /// it as Markdown blocks under the head (`FindingPresentation`). The
-    /// daemon normalizes the message's whitespace, so the body is at most
-    /// the rest of one paragraph.
     let title: AttributedString?
     let body: [SpecificationBlock]
-    /// The route's keyword, the compact mark naming who proposed it, and
-    /// the full producer sentence (#2608).
     let producer: AttentionDisplay.AdjudicationProducerPresentation
     let route: String
-    /// The proposal's reason, drawn clamped under the route in the same
-    /// voice: the rationale is what accepting rests on, so it is read where
-    /// the route is (#2608).
     let rationale: String
 
-    /// Whether a model wrote the proposal. Its rationale, evidence, cited
-    /// rules, assumptions, and questions are then the model's words, drawn
-    /// as quotes under unverified keywords; the daemon's fast path wrote
-    /// them otherwise, and they draw as its own text.
     var modelBacked: Bool { producer.modelBacked }
 
-    // An open disclosure draws, in render order: the proposal's qualities,
-    // the evidence, the daemon's coordinates in their own register, what
-    // the proposal cites and assumes, the routes the operator may send,
-    // and what the proposal left open.
-    /// The proposal's goal relationship, confidence, and work-unit
-    /// compatibility on one line.
     let qualities: String
     let evidence: [String]
     let daemonFacts: [AttentionDisplay.FactRow]
     let citedRules: [String]
     let assumptions: [String]
-    /// The proposed route first, then each alternative the proposal offers.
-    /// Empty when it offers none: one route is not a choice.
     let routeOptions: [RouteOption]
     let gatingQuestions: [String]
 
@@ -1321,8 +856,6 @@ struct FindingCardPresentation: Equatable, Identifiable {
             proposal.producer, confidence: proposal.confidence?.value1)
         route = AttentionDisplay.label(proposal.route)
         rationale = proposal.rationale
-        // An adjudicator that recorded no confidence gets no word for it,
-        // rather than a quality with nothing in it.
         qualities = [
             Self.quality(proposal.goal_relationship),
             proposal.confidence.map { "\(AttentionDisplay.label($0.value1)) confidence" },
@@ -1332,8 +865,6 @@ struct FindingCardPresentation: Equatable, Identifiable {
         .joined(separator: " · ")
         evidence = proposal.evidence
 
-        // The binding digest stays in Identifiers with the rest of
-        // the binding (`AttentionDisplay.findingAdjudicationRows`).
         var daemonFacts: [AttentionDisplay.FactRow] = [
             .init("Finding", proposal.finding_id, monospaced: true)
         ]
@@ -1341,8 +872,6 @@ struct FindingCardPresentation: Equatable, Identifiable {
             daemonFacts.append(
                 .init("Location", AttentionDisplay.findingLocation(location), monospaced: true))
         }
-        // Two rows, not the frame's one "Run · Round" row: a run id beside a
-        // round has nowhere to break on a phone but mid-token.
         daemonFacts += [
             .init("Run", binding.run_id, monospaced: true),
             .init("Round", "\(binding.round)", monospaced: true),
@@ -1358,9 +887,6 @@ struct FindingCardPresentation: Equatable, Identifiable {
                 RouteOption(
                     route: proposal.route, label: route, consequence: nil, isProposed: true)
             ]
-                // A route this app doesn't know is never offered: picking it
-                // would send `unknown` back (api/README.md, Response
-                // Tolerance).
                 + proposal.offered_alternatives.filter { $0.route != .unknown }.map {
                     RouteOption(
                         route: $0.route, label: AttentionDisplay.label($0.route),
@@ -1398,16 +924,10 @@ struct FindingCardPresentation: Equatable, Identifiable {
         gatingQuestions.count == 1 ? "Open Question" : "Open Questions"
     }
 
-    /// The heading and message as one spoken element.
     var messageAccessibilityLabel: String {
         message.isEmpty ? heading : "\(heading). \(message)"
     }
 
-    /// The route spoken with the finding it belongs to, its keyword, and
-    /// the full sentence naming who proposed it, so a model-proposed route
-    /// is never heard as a fact the daemon established, wherever VoiceOver
-    /// lands first. The keyword and mark are drawn only, so this says both,
-    /// with the confidence a model's mark draws.
     var routeAccessibilityLabel: String {
         let producer = [producer.spokenKeyword, producer.sentence, producer.spokenConfidence]
             .compactMap(\.self)
@@ -1415,24 +935,13 @@ struct FindingCardPresentation: Equatable, Identifiable {
         return "\(heading) \(producer): \(route)"
     }
 
-    /// The reason's clamp control, said with the finding it belongs to.
     var reasonSpokenName: String { "reason for \(heading)" }
 
-    /// Every card's disclosure reads "Evidence and Alternatives", so the
-    /// spoken control says whose it is, then what it holds: the spoken
-    /// label replaces the drawn one, summary included.
     var disclosureAccessibilityLabel: String {
         [Self.disclosureTitle, heading, disclosureSummary].compactMap(\.self)
             .joined(separator: ", ")
     }
 
-    /// What the closed disclosure holds, counted so it says so before it is
-    /// opened: evidence, routes, and questions, naming only those present.
-    /// Cited rules and assumptions stay inside uncounted: with all five,
-    /// a full finding's summary wraps under its label on a 560pt Mac card,
-    /// a line more before the actions (#1141), so the owner chose the three counts the canvas draws (#2608). Daemon
-    /// Facts are always inside, so they are not counted. Nil when there is
-    /// nothing to count.
     var disclosureSummary: String? {
         let counts = [
             Self.count(evidence.count, "evidence", "evidence"),
@@ -1447,36 +956,18 @@ struct FindingCardPresentation: Equatable, Identifiable {
         count == 0 ? nil : "\(count) \(count == 1 ? singular : plural)"
     }
 
-    /// How many lines a finding's reason draws before More: two on a card
-    /// with one finding, one once the card binds two or more, so two
-    /// realistic findings hold their recorded budget to the actions
-    /// (`DecisionLayoutBudgetTests`; the first viewport is 520pt, #1141).
-    /// Two lines there measured 526pt at planning, before the Evidence fold
-    /// moved above the actions (#2607, #2608).
     static func reasonLineLimit(findingCount: Int) -> Int {
         findingCount <= 1 ? 2 : 1
     }
 
-    /// A held alternative, said on the card's face. The route list sits inside
-    /// the disclosure, so without this a closed card would hide a choice
-    /// that "Choose Another Route" still sends, and accepting sends
-    /// no choice at all.
     static func selectionNotice(_ route: Components.Schemas.AdjudicationRoute) -> String {
         "Selected alternative: \(AttentionDisplay.label(route)). Accepting does not send it."
     }
 
-    /// The notice spoken with the finding it belongs to.
     func selectionAccessibilityLabel(_ route: Components.Schemas.AdjudicationRoute) -> String {
         "\(heading). \(Self.selectionNotice(route))"
     }
 
-    /// What `accept_recommended_route` covers, said beside the action:
-    /// every proposed route the item binds, whichever cards are open and
-    /// whatever alternatives are selected. It states coverage only. What
-    /// accepting does to each finding is the daemon's to say (the
-    /// recommendation and the reason): a disputed finding parks the run
-    /// with no disposition recorded, and a parked route beside a fix gets
-    /// none either, so "applies every disposition" would be false there.
     static func acceptanceScope(findingCount: Int) -> String {
         findingCount == 1
             ? "Accepting covers the proposed route for the one finding above."
@@ -1507,9 +998,6 @@ struct DecisionGraphicPresentations: Equatable {
 }
 
 struct DecisionChecklistPresentation: Equatable {
-    /// A row's severity class. The declaration order is the sort order the
-    /// checklist renders in, most severe first, so `allCases` is both the
-    /// grouping key and the order the verdict line counts in.
     enum Result: Equatable, CaseIterable {
         case failed
         case waived
@@ -1527,9 +1015,6 @@ struct DecisionChecklistPresentation: Equatable {
             }
         }
 
-        /// The verdict line's token for `count` rows of this class. Only
-        /// `note` is a noun and pluralizes; the other words are states that
-        /// read the same at any count.
         func countToken(_ count: Int) -> String {
             switch self {
             case .failed: "\(count) failed"
@@ -1545,9 +1030,6 @@ struct DecisionChecklistPresentation: Equatable {
         let label: String
         let value: String
         let result: Result
-        /// The row holds a coordinate that moved after verification. It
-        /// reads in wax and is not a failed requirement, so the verdict
-        /// line does not count it.
         var isStale = false
 
         var id: String { label }
@@ -1555,24 +1037,14 @@ struct DecisionChecklistPresentation: Equatable {
         var accessibilityState: String { isStale ? "stale" : result.accessibilityState }
     }
 
-    /// The daemon's verdict row, drawn as the module's leading line rather
-    /// than as a row. Optional because the initializer is type-agnostic,
-    /// though only `ready_for_final_review` composes a checklist.
     let verdict: Row?
-    /// Every row but the verdict, grouped by severity class and keeping the
-    /// daemon's order inside each class.
     let rows: [Row]
-    /// What the verdict was before it went stale ("was Clean"), nil on a
-    /// current verdict or where the item carries none.
     let priorVerdict: String?
-    /// What follows the verdict chip: the prior verdict of a stale card,
-    /// then the count tokens.
     let countSummary: String
     let verdictLine: String
     let summary: String
     let accessibilitySummary: String
 
-    /// The rows drawn above the passed disclosure.
     var leadingRows: [Row] { rows.filter { $0.result != .passed } }
     var passedRows: [Row] { rows.filter { $0.result == .passed } }
 
@@ -1581,9 +1053,6 @@ struct DecisionChecklistPresentation: Equatable {
         var verdict: Row?
         let detail = item.readiness_detail?.value1
         let invalidation = item.readiness_invalidation?.value1
-        // Staleness is a daemon fact: the superseding invalidation demotes
-        // the verdict and its bound coordinates; the client compares
-        // nothing itself and derives no reason from the verdict class.
         let stale = invalidation != nil
         var priorVerdict: String?
         let verdictWord: String? = item.readiness.map {
@@ -1604,15 +1073,10 @@ struct DecisionChecklistPresentation: Equatable {
         } else if item._type == .ready_for_final_review {
             verdict = .init(label: "Verification verdict", value: "Unavailable", result: .failed)
         }
-        // A moved head leads the Bound-to row with both of its values
-        // (frame 7.3), so the row that went stale is one row and no second
-        // row repeats the pair. Any other invalidation keeps its own row.
         if let detail {
             let head = "Head \(AttentionDisplay.shortRevision(detail.candidate_head))"
             let base =
                 "Base \(detail.base.base_ref)@\(AttentionDisplay.shortRevision(detail.base.base_sha))"
-            // The invalidation's own pair, not the detail's coordinate: the
-            // divergence is the daemon's fact and the row shows both sides.
             let moved = invalidation.map {
                 "\(AttentionDisplay.shortRevision($0.bound)) → \(AttentionDisplay.shortRevision($0.observed))"
             }
@@ -1628,9 +1092,6 @@ struct DecisionChecklistPresentation: Equatable {
                 .init(
                     label: "Bound to", value: value, result: stale ? .failed : .passed,
                     isStale: stale))
-            // The tip the handoff check resolved (plan §7). A later advance
-            // of the target marks nothing stale, so this row never does; a
-            // detail recorded before the field existed shows no row.
             if let tip = detail.handoff_tip {
                 var checked = "Tip \(AttentionDisplay.shortRevision(tip))"
                 if let merge = detail.handoff_merge {
@@ -1692,15 +1153,12 @@ struct DecisionChecklistPresentation: Equatable {
                             value: "Findings dispositioned",
                             result: .passed))
                 case .unknown:
-                    // An outcome this build doesn't know is never read as a pass.
                     rows.append(.init(label: "Terminal review", value: "Unrecognized outcome", result: .note))
                 }
             }
         }
         guard verdict != nil || !rows.isEmpty else { return nil }
         self.verdict = verdict
-        // Group by class rather than sorting, so each class keeps the
-        // daemon's row order without relying on sort stability.
         self.rows = Result.allCases.flatMap { result in rows.filter { $0.result == result } }
         let countTokens = Result.allCases.compactMap { result -> String? in
             let count = rows.filter { $0.result == result && !$0.isStale }.count
@@ -1711,9 +1169,6 @@ struct DecisionChecklistPresentation: Equatable {
         countSummary = trailingTokens.joined(separator: " · ")
         let tokens = ([verdict?.value].compactMap { $0 } + trailingTokens)
         verdictLine = tokens.joined(separator: " · ")
-        // The spoken label joins the same tokens with commas: a middle dot
-        // is a visual separator whose readout depends on the listener's
-        // punctuation verbosity.
         summary = "Readiness checklist: " + tokens.joined(separator: ", ") + "."
         accessibilitySummary =
             summary + " "
@@ -1724,11 +1179,6 @@ struct DecisionChecklistPresentation: Equatable {
 }
 
 extension DecisionChecklistPresentation {
-    /// One evaluated requirement as a checklist row. The label is the daemon's
-    /// requirement key; the value is its typed state, and a waived failure
-    /// names the waiver's identity, the dimension it covers, and its granting
-    /// authority (plan §6) while keeping the failure marker, so a degraded
-    /// card says why it is degraded without opening the technical details.
     fileprivate static func requirementRow(
         _ requirement: Components.Schemas.ReadinessRequirement
     ) -> Row {
@@ -1772,29 +1222,20 @@ struct DecisionYieldPresentation: Equatable {
         }
     }
 
-    /// A round's two bar fills, each a fraction of the card's scale.
     struct BarFill: Equatable {
         let new: Double
         let recurring: Double
     }
 
     let rounds: [Round]
-    /// Every round's counts in order, the value behind the "Review yield"
-    /// label, so the bars' colors are never the only signal.
     let accessibilityValue: String
 
-    /// Bars draw from two rounds on, since one round has nothing to compare
-    /// against, and only when some round has findings, so the legend keys a
-    /// fill that is drawn.
     var drawsBars: Bool {
         rounds.count >= 2 && rounds.contains { $0.total > 0 }
     }
 
-    /// A round draws a bar only where bars draw and it has findings; a
-    /// round with none reads "no findings" instead.
     func drawsBar(_ round: Round) -> Bool { drawsBars && round.total > 0 }
 
-    /// One scale per card: the largest round's total, never below 1.
     var scale: Int { max(rounds.map(\.total).max() ?? 0, 1) }
 
     func barFill(_ round: Round) -> BarFill {
@@ -1865,11 +1306,7 @@ struct DecisionFactPresentation: Equatable {
     let facts: [Fact]
 }
 
-/// A change as one row (R28): the keyword, then the counts in the diff cuts
-/// and what they count in mono. The final review counts a diff's files; a
-/// revised specification counts lines against the revision it supersedes.
 struct DecisionChangeRow: View {
-    /// What the counts measure, which the row draws after them.
     enum Measure: Equatable {
         case files(Int)
         case lines
@@ -1918,8 +1355,6 @@ struct DecisionChangeRow: View {
         }
     }
 
-    /// The row in words, since the plus and minus signs carry the meaning
-    /// only on screen.
     var spokenLabel: String {
         switch measure {
         case .files(let count):
@@ -1930,9 +1365,6 @@ struct DecisionChangeRow: View {
     }
 }
 
-/// The daemon's readiness verdict as a bordered item (survey card 4b): the
-/// verdict chip and the row counts, the rows that need reading, and the
-/// passed ones one disclosure away.
 struct DecisionChecklistModuleView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .callout) private var markerDiameter: CGFloat = screenshotMetricBase(
@@ -1951,8 +1383,6 @@ struct DecisionChecklistModuleView: View {
             }
             let passed = presentation.passedRows
             if !passed.isEmpty {
-                // Closed, the labels still name every passed requirement, so
-                // no row drops out of the surface.
                 SentenceDisclosure(
                     label: "\(passed.count) Passed",
                     summary: passedExpanded ? nil : passed.map(\.label).joined(separator: " · "),
@@ -1974,12 +1404,7 @@ struct DecisionChecklistModuleView: View {
         .accessibilityLabel(Text(presentation.accessibilitySummary))
     }
 
-    /// The module's first line: the daemon's verdict word, then the counts of
-    /// the rows below it.
     @ViewBuilder private var verdictLine: some View {
-        // The rows below stack at an accessibility size through the
-        // fact-row rule; the leading line follows them rather than
-        // wrapping its counts into a narrow trailing column.
         let layout =
             dynamicTypeSize >= .accessibility1
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
@@ -2001,8 +1426,6 @@ struct DecisionChecklistModuleView: View {
     @ViewBuilder private func checklistRow(
         _ row: DecisionChecklistPresentation.Row
     ) -> some View {
-        // The dot says only whether the row needs reading; the value beside
-        // it names the state in words.
         let needsReading = row.result == .failed || row.result == .waived
         let label = HStack(alignment: .center, spacing: 10) {
             Circle()
@@ -2015,8 +1438,6 @@ struct DecisionChecklistModuleView: View {
         let value = Text(row.value)
             .font(FreesideFont.monoValue)
             .foregroundStyle(row.isStale ? Color.waxText : Color.ink)
-        // The fact-row rule owns when a value is too long for a trailing
-        // column; the marker keeps the checklist's own row shape.
         if FactRow.stacks(row.value, at: dynamicTypeSize) {
             VStack(alignment: .leading, spacing: 3) {
                 label
@@ -2033,8 +1454,6 @@ struct DecisionChecklistModuleView: View {
 }
 
 struct DecisionYieldChartModuleView: View {
-    /// A fixed key beside accessibility-size text reads as a speck, and a
-    /// legend that can't be identified does not key anything.
     @ScaledMetric(relativeTo: .caption) private var legendSwatch: CGFloat = 8
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let presentation: DecisionYieldPresentation
@@ -2052,16 +1471,10 @@ struct DecisionYieldChartModuleView: View {
 
     private static let title = "Review Yield"
 
-    /// One row a round (frame 5.2): the round on the left, its counts on
-    /// the right in the two fills' colors, and, where bars draw, one capsule
-    /// beneath on the card's one scale. A round with no findings reads so
-    /// and draws no bar.
     @ViewBuilder
     private var rounds: some View {
         ForEach(presentation.rounds) { round in
             VStack(alignment: .leading, spacing: 5) {
-                // The counts drop under the round at accessibility sizes
-                // (R22); beside it they wrap into a narrow column.
                 let layout =
                     dynamicTypeSize.isAccessibilitySize
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
@@ -2092,8 +1505,6 @@ struct DecisionYieldChartModuleView: View {
                 }
             }
         }
-        // The bars carry two fills with no other key; the legend names
-        // them where they render.
         if presentation.drawsBars {
             HStack(spacing: 16) {
                 legendToken(color: .accentBorder, text: "new findings")
@@ -2122,13 +1533,8 @@ struct DecisionYieldChartModuleView: View {
     }
 }
 
-/// The two positions of a dispute, the reviewer's over the agent's, each a
-/// quote under its own unverified keyword (frame 7.4): both are a model's
-/// words about the change, and stacking them gives each the full measure.
 struct DecisionComparisonModuleView: View {
     let presentation: DecisionComparisonPresentation
-    /// Whether the first position's keyword draws the card's one
-    /// explanation control.
     var carriesInfo = false
     var rendersInteractiveControls = true
 
@@ -2156,10 +1562,6 @@ struct DecisionComparisonModuleView: View {
 }
 
 struct StageRail: View {
-    /// How much of each entry the rail draws. A run row has no room for
-    /// headline labels under four dots, so `.compact` draws the dots
-    /// alone and leaves the names to the accessibility summary and, on
-    /// the desktop, the hover tooltip.
     enum LabelStyle {
         case full
         case compact
@@ -2261,10 +1663,6 @@ struct StageRail: View {
         }
     }
 
-    /// The current entry is a filled ink marker and a prior one a hollow
-    /// ring, so the rail marks where the work stands without the accent:
-    /// accent means an Inbox item waits on the operator, which a milestone
-    /// never says.
     @ViewBuilder
     private func marker(_ state: DecisionStageRailPresentation.State) -> some View {
         switch state {
@@ -2280,9 +1678,6 @@ struct StageRail: View {
         }
     }
 
-    /// The entry the rail stands on (current, or failed in wax) reads
-    /// semibold; every other title recedes to regular ink-dim, in the
-    /// refined scale's 16pt title (frame 5.3).
     private func entryLabel(_ entry: DecisionStageRailPresentation.Entry) -> some View {
         let emphasized = entry.state == .current || entry.state == .failed
         return Text(entry.title)

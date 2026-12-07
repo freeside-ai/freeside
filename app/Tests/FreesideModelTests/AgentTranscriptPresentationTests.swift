@@ -3,14 +3,8 @@ import Testing
 
 @testable import FreesideModel
 
-/// The parser reads the Claude CLI's stream JSON as the writer records it
-/// (`--output-format stream-json --verbose` in
-/// `daemon/internal/exec/claude/spec.go`). The records here are synthetic,
-/// shaped like the CLI's.
 @Suite struct AgentTranscriptPresentationTests {
     private typealias Presentation = AgentTranscriptPresentation
-
-    // MARK: Records
 
     private static func json(_ object: [String: Any]) throws -> String {
         let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
@@ -45,8 +39,6 @@ import Testing
         ["type": "tool_result", "tool_use_id": id, "content": content, "is_error": isError]
     }
 
-    /// A nil `structuredOutput` leaves the field out; `NSNull()` writes
-    /// JSON null.
     private static func result(
         _ message: String?, isError: Bool = false, subtype: String = "success", structuredOutput: Any? = nil
     ) throws
@@ -61,7 +53,6 @@ import Testing
         return try json(object)
     }
 
-    /// A call and its result, as two records.
     private static func call(
         _ id: String, _ name: String, _ input: [String: Any], output: Any = "ok", isError: Bool = false
     ) throws -> [String] {
@@ -80,8 +71,6 @@ import Testing
         guard case .work(let work)? = entry else { return [] }
         return work.calls
     }
-
-    // MARK: Tests
 
     @Test func eachRecordTypeBecomesItsPartOfTheConversation() throws {
         let value = Self.read(
@@ -115,8 +104,6 @@ import Testing
         #expect(read.verb == "Read")
         #expect(read.identifier == "rig/runner.go")
         #expect(read.output?.text == "package rig")
-        // The result repeats the last message, so it is drawn once, as
-        // the final message; its cost and usage are not read.
         #expect(
             value.result
                 == .init(message: "Fixed: the bind now runs first.", answer: nil, isError: false, subtype: "success"))
@@ -145,7 +132,6 @@ import Testing
             summaries == [
                 "Read 2 files, ran 2 commands", "Edited 1 file, searched 1 pattern, 2 other actions", nil,
             ])
-        // A group of one call shows that call's own line.
         let single = try #require(Self.calls(value.entries.last).first)
         #expect(single.verb == "Searched")
         #expect(single.identifier == "**/*.go")
@@ -234,8 +220,6 @@ import Testing
         let value = Self.read(lines)
         #expect(value.unreadable.map(\.id) == [1, 2, 3, 4, 5, 6, 9])
         #expect(value.unreadable[0].text == "claude: stream interrupted, reconnecting")
-        // An empty line is no record, and a record with an unknown block
-        // adds none of its blocks.
         #expect(value.entries.count == 1)
         #expect(value.lines.count == 9)
         #expect(value.result == nil)
@@ -256,8 +240,6 @@ import Testing
         #expect(calls.first?.output?.text == "Found two files.")
     }
 
-    /// #1926 reuses the sheet for a running agent, so a stream cut off
-    /// mid-record parses without counting the cut line as unreadable.
     @Test func aGrowingStreamParsesWithoutItsPartialLine() throws {
         let complete = try Self.assistant([Self.text("Working on it.")])
         let cut = Array((complete + "\n" + #"{"type":"assistant","mess"#).utf8)
@@ -269,27 +251,20 @@ import Testing
         #expect(growing.lines.count == 2)
         #expect(growing.failedEnding == "The run ended without a final message.")
 
-        // Once the stream has ended, the cut line is a killed writer's
-        // last record, and the conversation counts it as unreadable.
         let killed = Presentation(bytes: cut, streamEnded: true)
         #expect(!killed.endsWithPartialLine)
         #expect(killed.unreadable.map(\.id) == [2])
         #expect(killed.entries.count == 1)
 
-        // A whole last line with no newline yet is an ordinary record.
         let whole = Self.read([complete], trailingNewline: false, streamEnded: false)
         #expect(!whole.endsWithPartialLine)
         #expect(whole.entries.count == 1)
 
-        // The same fragment once its line has ended is unreadable.
         let ended = Presentation(bytes: Array((#"{"type":"assistant","mess"# + "\n").utf8), streamEnded: false)
         #expect(!ended.endsWithPartialLine)
         #expect(ended.unreadable.map(\.id) == [1])
     }
 
-    /// While the stream grows, a last call with no result is the call under
-    /// way: it leaves its group and takes a present-tense verb. A call whose
-    /// empty result arrived isn't under way, and an ended stream has none.
     @Test func aGrowingStreamsLastCallWithoutAResultIsUnderWay() throws {
         let earlier = try Self.call("t1", "Read", ["file_path": "/workspace/rig/run.go"])
         for (name, input, verb, identifier) in [
@@ -318,8 +293,6 @@ import Testing
         #expect(message.underWay == nil)
     }
 
-    /// One record can hold several blocks, as when the agent calls two
-    /// tools at once; each keeps its own id, so its row and fold do too.
     @Test func blocksSharingARecordKeepDistinctIDs() throws {
         let value = Self.read([
             try Self.assistant([
@@ -361,8 +334,6 @@ import Testing
         #expect(value.result?.message == "All done.")
     }
 
-    // MARK: Structured Output
-
     private static var answer: [String: Any] {
         ["specification": ["summary": "S", "body": "a/b\nc", "addressals": [Any]()], "reply": NSNull()]
     }
@@ -372,8 +343,6 @@ import Testing
     }
 
     @Test func aStructuredAnswerIsShownOnceAsFormattedJSON() throws {
-        // The CLI's serialization of the answer, compact and in no set key
-        // order, is the same value as the answer, so it isn't shown again.
         let serialized = String(
             decoding: try JSONSerialization.data(withJSONObject: Self.answer), as: UTF8.self)
         var lines = [try Self.assistant([Self.text("I'll read the runner first.")])]

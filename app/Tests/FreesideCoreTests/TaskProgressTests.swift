@@ -81,10 +81,6 @@ import Testing
         }
     }
 
-    /// The chip's cut comes from what the operator can do, not the status
-    /// word: accent only where the guidance points at a bound Needs You item, faint
-    /// only for a superseded run or an abandoned task, ink for everything
-    /// the daemon is doing or has said, a stopped or finished task included.
     @Test func chipCutFollowsInboxGuidanceAndHistory() {
         let attention: Set = ["Approval required", "Ready", "Ready degraded"]
         let faint: Set = ["Superseded record", "Abandoned"]
@@ -106,10 +102,6 @@ import Testing
         }
     }
 
-    /// The row draws the same strings VoiceOver reads, by slot: round and
-    /// hold share a line, a Needs You sentence becomes a link title without
-    /// its full stop, a capacity wait stays a sentence, and the default
-    /// guidance draws nothing while staying in the spoken order.
     @Test func rowLinesKeepTheSpokenOrderAndChooseVisibleGuidance() throws {
         for name in ["Queued", "No position", "Approval required", "Verification", "Stopped", "Ready"] {
             let fixture = TaskProgressFixtures.make(name)
@@ -131,11 +123,6 @@ import Testing
         #expect(heldLines.facts.contains { $0.hasPrefix("Hold: ") })
     }
 
-    /// The row's context line carries the current phase and round after the
-    /// project and issue (R31). A historical position has no current phase,
-    /// so it carries the round alone, and a superseded specification run has
-    /// none (#1462); a heading that only repeats the status word and a task
-    /// with no position add nothing.
     @Test func rowContextCarriesTheCurrentPhaseAndRound() {
         let expected: [String: String?] = [
             "Queued": "Implementation · Round 1", "Approval required": "Specification",
@@ -154,10 +141,6 @@ import Testing
         }
     }
 
-    /// The row moves the phase sentence and the hold off its face, not out
-    /// of what VoiceOver reads: the spoken lines still carry every phase,
-    /// the round, and the hold, and the only fact the row still draws on a
-    /// line of its own is a confirmed stop on a finished task.
     @Test func rowKeepsEveryMovedFactInItsSpokenLines() throws {
         let held = TaskProgressFixtures.make("Verification")
         let position = try #require(held.position)
@@ -175,8 +158,6 @@ import Testing
         #expect(TaskDisplay.rowLines(stopped, position: nil).facts == ["Stop Confirmation Recorded"])
     }
 
-    /// The row's trailing time is coarse under a day and the one short
-    /// format from a day on; the spoken meta line keeps "last active".
     @Test func rowTimeIsCoarseUnderADay() {
         let task = TaskProgressFixtures.make("Implementation").task
         let recent = task.last_activity_at.addingTimeInterval(300)

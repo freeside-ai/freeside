@@ -4,8 +4,6 @@ import Testing
 
 @testable import FreesideModel
 
-/// A closed card's lead sentence, Outcome facts, applied routes, and
-/// timeline link, read from the item's conclusion (#2097).
 @Suite struct ConclusionDisplayTests {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
     private let locale = Locale(identifier: "en_US")
@@ -17,8 +15,6 @@ import Testing
         #expect(ConclusionDisplay.facts(item, thisDeviceID: nil, now: now, locale: locale, timeZone: utc).isEmpty)
     }
 
-    /// An item closed before conclusions existed keeps its status sentence
-    /// and draws no facts, rather than inventing a cause.
     @Test func legacyClosedItemKeepsItsStatusSentence() {
         var item = AttentionFixtures.decidedReviewDispute().item
         item.conclusion = nil
@@ -39,8 +35,6 @@ import Testing
         #expect(here[1].value == "This device")
     }
 
-    /// The card prints the instant in the view's zone, not the process's,
-    /// so a screenshot pinned to UTC renders the same on every machine.
     @Test func whenPrintsInTheViewsZoneSoScreenshotsMatchEverywhere() throws {
         let item = AttentionFixtures.decidedReviewDispute().item
         let concludedAt = try #require(item.conclusion?.value1.concluded_at)
@@ -68,7 +62,6 @@ import Testing
         let decided = AttentionFixtures.decidedReviewDispute().item
         #expect(ConclusionDisplay.appliedRoute(for: "finding-1", proposed: nil, in: decided) == .remediate)
         #expect(ConclusionDisplay.appliedRoute(for: "finding-2", proposed: nil, in: decided) == ._defer)
-        // A settled row the decision left out keeps its settled route.
         #expect(ConclusionDisplay.appliedRoute(for: "finding-3", proposed: .decline, in: decided) == .decline)
         #expect(ConclusionDisplay.appliedRoute(for: "finding-1", proposed: .decline, in: decided) == .remediate)
 
@@ -85,8 +78,6 @@ import Testing
         #expect(ConclusionDisplay.appliedRoute(for: "finding-1", proposed: .decline, in: expired) == nil)
     }
 
-    /// The link names only a task the app has synced, so it never opens a
-    /// task detail that says "Not available".
     @Test func timelineLinkResolvesTheSubjectsSyncedTask() throws {
         let item = AttentionFixtures.expiredPublishBlocked().item
         guard case .run(let run) = item.subject, let taskID = run.task_id else {

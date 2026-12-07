@@ -2,10 +2,6 @@ import Foundation
 import FreesideAPI
 import Testing
 
-/// Regression for the first real-daemon convergence finding: the Go
-/// daemon emits RFC 3339 timestamps with fractional seconds and a zone
-/// offset, the mock emits whole-second UTC, and the stock runtime
-/// transcoders each accept exactly one of those shapes.
 @Suite struct RFC3339DateTranscoderTests {
     private let transcoder = RFC3339DateTranscoder()
 
@@ -29,7 +25,6 @@ import Testing
     @Test func encodesCanonicalWholeSecondUTC() throws {
         let encoded = try transcoder.encode(Date(timeIntervalSince1970: 1_800_000_000.75))
         #expect(encoded == "2027-01-15T08:00:00Z")
-        // The canonical output round-trips through its own decoder.
         _ = try transcoder.decode(encoded)
     }
 }

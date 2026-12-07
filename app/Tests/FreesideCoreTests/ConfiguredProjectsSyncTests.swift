@@ -5,10 +5,6 @@ import Testing
 @testable import FreesideCore
 @testable import FreesideModel
 
-/// #1332: configured projects reach the client through the bootstrap alone,
-/// follow a same-revision daemon restart through the heartbeat, survive
-/// relaunch (distinct from an absent list on an older daemon or cache), and
-/// keep a filter on a taskless configured project alive across repair.
 @MainActor
 @Suite struct ConfiguredProjectsSyncTests {
     private func makeCoordinator(
@@ -42,13 +38,9 @@ import Testing
         #expect(coordinator.configuredProjects == expected)
         #expect(cache.load()?.configuredProjects == expected)
 
-        // Composer gets exactly the configured list and resolves repo names
-        // for a listed project with no task.
         #expect(coordinator.composerProjects == ["empty-project", "freeside"])
         #expect(coordinator.composerProjectRepositories["empty-project"] == "owner/empty-project")
 
-        // Filter and Daemon pane offer the union of configured projects and
-        // synced entities, including through UnifiedListView's own list.
         #expect(coordinator.unifiedList.knownProjects.contains("empty-project"))
         #expect(coordinator.unifiedList.knownProjects.contains("freeside"))
         let listView = UnifiedListView(
@@ -61,8 +53,6 @@ import Testing
         #expect(listView.list.knownProjects.contains("empty-project"))
         #expect(listView.list.knownProjects.contains("freeside"))
 
-        // Filter set to a listed project with no task or item survives repair
-        // and a subsequent bootstrap.
         coordinator.store.selectProjectFilter("empty-project")
         coordinator.store.repairProjectFilter()
         #expect(coordinator.store.projectID == "empty-project")
@@ -87,15 +77,12 @@ import Testing
         await coordinator.bootstrap()
         let initial = try #require(coordinator.cursors)
 
-        // Unchanged list: heartbeat does not bootstrap.
         let operations = ProjectOperationLog()
         await server.setBeforeRespond { await operations.append($0) }
         await coordinator.heartbeat()
         #expect(await !operations.ids.contains("getSyncBootstrap"))
         await server.setBeforeRespond(nil)
 
-        // Change served projects at the same revision, but fail bootstrap to
-        // verify the heartbeat never adopts the list directly.
         await server.setWorkflowProjects(
             ["added-project", "freeside"], repositories: ["added-project": "owner/added"])
         await server.setBeforeRespond { operationID in
@@ -104,8 +91,6 @@ import Testing
         await coordinator.heartbeat()
         #expect(coordinator.configuredProjects?.map(\.project_id) == ["freeside"])
 
-        // Once bootstrap succeeds, the new list is adopted at the same
-        // revision and persisted.
         await server.setBeforeRespond(nil)
         await coordinator.heartbeat()
         let expected: [Components.Schemas.ConfiguredProject] = [
@@ -157,7 +142,6 @@ import Testing
         #expect(coordinator.composerProjects == TaskDisplay.knownProjects(in: coordinator.tasks))
         #expect(!coordinator.unifiedList.knownProjects.contains("empty-project"))
 
-        // An older daemon omitting projects in both endpoints must not loop.
         let operations = ProjectOperationLog()
         await server.setBeforeRespond { await operations.append($0) }
         await coordinator.heartbeat()
@@ -180,9 +164,6 @@ import Testing
             ])
         #expect(relaunched.store.freshness == .unvalidated)
 
-        // An empty list persists as [] (not nil), offers nothing in the
-        // composer, and does not bootstrap on heartbeat when the server also
-        // serves [].
         let emptyServer = MockServer(workflowProjects: [])
         let emptyCoordinator = makeCoordinator(server: emptyServer, cache: diskCache)
         await emptyCoordinator.bootstrap()
@@ -208,8 +189,6 @@ import Testing
         )
         await makeCoordinator(server: server, cache: diskCache).bootstrap()
 
-        // Strip configuredProjects from the saved cache JSON to model a cache
-        // written before this field joined.
         let file = directory.appendingPathComponent("cache.json")
         var object = try #require(
             try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
@@ -222,9 +201,6 @@ import Testing
         #expect(relaunched.configuredProjects == nil)
         let cursors = try #require(relaunched.cursors)
 
-        // The next heartbeat carries a present list, which differs from nil
-        // and triggers the bootstrap that fills the adopted list at the same
-        // revision.
         await relaunched.heartbeat()
         #expect(relaunched.configuredProjects?.map(\.project_id) == ["empty-project", "freeside"])
         #expect(relaunched.cursors == cursors)

@@ -1,15 +1,5 @@
 import SwiftUI
 
-/// The design language's segmented control, replacing the system
-/// `Picker(.segmented)` in the sidebar (devlog
-/// 2026-09-12-0945-chrome-under-design-language): a ground container with
-/// a rule border, equal-width segments, the selected one on its own fill,
-/// and counts in the mono caption after the word. The former Picker label
-/// becomes the control's accessibility name; VoiceOver reads each segment
-/// as a button with its count as the value and the selected trait.
-///
-/// At `xxxLarge` and above the segments stack, one left-aligned row each,
-/// the same threshold at which the inbox's scope bar already stacks.
 struct FreesideSegmentedControl<Selection: Hashable>: View {
     struct Segment: Identifiable {
         let value: Selection
@@ -18,14 +8,10 @@ struct FreesideSegmentedControl<Selection: Hashable>: View {
         var id: Selection { value }
     }
 
-    /// The old Picker's label ("Scope", "Section"): spoken, never drawn.
     let accessibilityLabel: String
     let segments: [Segment]
     @Binding var selection: Selection
-    /// A screenshot golden's focus ring; the live control reads real focus.
     var screenshotFocused = false
-    /// A screenshot golden's hovered and pressed segments; the live control
-    /// reads the pointer.
     var screenshotHovered: Selection?
     var screenshotPressed: Selection?
 
@@ -55,8 +41,6 @@ struct FreesideSegmentedControl<Selection: Hashable>: View {
         .padding(2)
         .background(RoundedRectangle(cornerRadius: 6).fill(Color.ground))
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.rule, lineWidth: 1))
-        // One focusable element: Tab lands on the control, the arrows move
-        // the selection, and the ring sits on the selected segment.
         .focusable()
         .focused($isFocused)
         .focusEffectDisabled()
@@ -72,8 +56,6 @@ struct FreesideSegmentedControl<Selection: Hashable>: View {
             selection = segment.value
         } label: {
             HStack(spacing: 0) {
-                // One text run, so the word and its count scale together a
-                // step at the sidebar's minimum width instead of truncating.
                 segmentText(segment)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
@@ -90,8 +72,6 @@ struct FreesideSegmentedControl<Selection: Hashable>: View {
                 isFocused: (isFocused || screenshotFocused) && isSelected,
                 stacked: stacked)
         )
-        // Not a Tab stop of its own: under Full Keyboard Access a button is
-        // focusable, and the control is the single stop.
         .focusable(false)
         .onHover { hovering in
             if hovering {
@@ -101,16 +81,10 @@ struct FreesideSegmentedControl<Selection: Hashable>: View {
             }
         }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        // The word alone; the derived label would carry the count that the
-        // value already speaks.
         .accessibilityLabel(segment.label)
         .accessibilityValue(segment.count.map { "\($0)" } ?? "")
     }
 
-    /// "Open" then the count: inline, the count in the mono caption ("Open
-    /// 6"); stacked, the phrase "Open · 6" as one sans run, as the handoff's
-    /// stacked mock draws it. The count takes the dim cut (faint when
-    /// disabled) in both.
     private func segmentText(_ segment: Segment) -> Text {
         guard let count = segment.count else { return Text(segment.label) }
         let countText = Text(stacked ? "· \(count)" : "\(count)")
@@ -130,10 +104,6 @@ struct FreesideSegmentedControl<Selection: Hashable>: View {
     }
 }
 
-/// One segment: medium sans on a 28pt line (40 stacked), the selected
-/// segment on the `segmentSelected` fill, a hovered one on the hover fill,
-/// a pressed one on the soft accent wash, and a 1pt accent ring for focus. A
-/// disabled control keeps its fills and takes the faint cut on every label.
 private struct SegmentStyle: ButtonStyle {
     let isSelected: Bool
     let isHovered: Bool
@@ -146,8 +116,6 @@ private struct SegmentStyle: ButtonStyle {
         configuration.label
             .font(FreesideFont.sans(.subheadline, weight: .medium))
             .foregroundStyle(labelColor)
-            // Three segments with counts share a 280pt sidebar with the
-            // urgent chip, so the inset stays small.
             .padding(.horizontal, stacked ? 10 : 3)
             .frame(maxWidth: .infinity, minHeight: stacked ? 40 : 28, alignment: stacked ? .leading : .center)
             .background(RoundedRectangle(cornerRadius: 4).fill(fill(isPressed: isPressed || configuration.isPressed)))

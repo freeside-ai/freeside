@@ -4,9 +4,6 @@ import Testing
 @testable import FreesideCore
 @testable import FreesideModel
 
-/// The New Task composer's text and what it sends (visual audit D05): an
-/// empty text area shows a placeholder that is never its value and never
-/// submitted, and a submission carries the trimmed draft and no name.
 @MainActor
 @Suite struct NewTaskSheetPresentationTests {
     private let placeholder = NewTaskSheet.sourcePlaceholder
@@ -17,8 +14,6 @@ import Testing
         #expect(NewTaskSheet.submission(source: "").source.isEmpty)
     }
 
-    /// One rule for the editor's drawn placeholder and the static render:
-    /// any typed character hides it. The whitespace is still not submitted.
     @Test func whitespaceOnlyDraftHidesThePlaceholderAndSubmitsNothing() {
         for blank in ["  ", "\n\t"] {
             #expect(NewTaskSheet.fieldDisplay(blank, placeholder: placeholder) == .value(blank))
@@ -29,7 +24,6 @@ import Testing
     @Test func typedTextIsAValueEvenWhenItReadsLikeThePlaceholder() {
         #expect(
             NewTaskSheet.fieldDisplay("Fix the flaky rig", placeholder: placeholder) == .value("Fix the flaky rig"))
-        // The operator typed these words, so they are the draft.
         #expect(NewTaskSheet.fieldDisplay(placeholder, placeholder: placeholder) == .value(placeholder))
         #expect(NewTaskSheet.submission(source: placeholder).source == placeholder)
     }
@@ -39,13 +33,10 @@ import Testing
         #expect(draft == .init(source: "Repair the acceptance rig"))
     }
 
-    /// What the sheet sends: the trimmed source and the per-role lines, and
-    /// never a name, which the daemon's task namer supplies.
     @Test func sendCarriesTheLinesAndNoName() async throws {
         let server = MockServer()
         let coordinator = SyncCoordinator(client: APIClientFactory.mock(server: server), cache: InMemoryCacheStore())
         let model = TaskSubmissionModel(coordinator: coordinator)
-        // An unanswered send keeps the saved command inspectable.
         await server.setBeforeRespond { operationID in
             if operationID == "submitCommand" { throw MockServer.ForcedStatus(503) }
         }
@@ -88,8 +79,6 @@ import Testing
         #expect(TaskPageView.folderSummary(Array(files.prefix(1))).hasPrefix("1 file · "))
     }
 
-    // MARK: The draft (#2935)
-
     private func filledDraft() -> NewTaskDraftStore {
         let drafts = NewTaskDraftStore(deploymentID: "mock", deviceID: "device")
         drafts.draft.source = "Add a health endpoint."
@@ -98,8 +87,6 @@ import Testing
         return drafts
     }
 
-    /// Sends the store's draft as Submit does: detached first, settled by
-    /// the result.
     private func submit(_ drafts: NewTaskDraftStore, through model: TaskSubmissionModel) async -> Bool {
         let sent = NewTaskSheet.detach(drafts, browse: TaskPromptBrowseState())
         #expect(drafts.draft.isEmpty)
@@ -126,9 +113,6 @@ import Testing
         #expect(drafts.draft.isEmpty)
     }
 
-    /// A lost response may have committed, and its request waits in
-    /// Unconfirmed submissions; a draft left behind would offer to send it
-    /// again.
     @Test func aLostResponseClearsTheDraft() async {
         let drafts = filledDraft()
         let model = await model(failingSubmitWith: 503)
@@ -151,9 +135,6 @@ import Testing
         #expect(drafts.draft.choices[.reviewer] != nil)
     }
 
-    /// While a request is in flight the store holds no draft, so a composer
-    /// reopened then can't send it twice; a draft started there survives a
-    /// rejection of the first.
     @Test func aDraftStartedWhileSubmittingSurvivesTheSubmitsResult() {
         let drafts = filledDraft()
         let sent = NewTaskSheet.detach(drafts, browse: TaskPromptBrowseState())
@@ -165,8 +146,6 @@ import Testing
         #expect(drafts.draft.source == "Something new")
     }
 
-    /// Closing while Up shows a recalled prompt keeps what the operator
-    /// typed, not the prompt; after a submit took the draft, it keeps nothing.
     @Test func closingMidBrowseKeepsTheTypedText() {
         let drafts = filledDraft()
         let browse = TaskPromptBrowseState()
@@ -205,8 +184,6 @@ import Testing
         #expect(!NewTaskSheet.canDiscard(draft, isFrozen: true))
     }
 
-    /// A restored project the synced projects no longer hold falls back to
-    /// the first of them, as a fresh composer starts; the text stays.
     @Test func aGoneProjectFallsBackToTheFirstKnownOne() {
         #expect(NewTaskSheet.resolvedProject("b", in: ["a", "b"]) == "b")
         #expect(NewTaskSheet.resolvedProject("gone", in: ["a", "b"]) == "a")
@@ -214,9 +191,6 @@ import Testing
         #expect(NewTaskSheet.resolvedProject("gone", in: []) == "")
     }
 
-    /// Once pinned, a project that leaves the offered list resolves to "" so
-    /// the draft cannot silently submit to another project; if it returns, it
-    /// resolves again.
     @Test func aPinnedProjectThatLeavesResolvesEmptyAndReturnsWhenReadded() {
         let drafts = NewTaskDraftStore(deploymentID: "mock", deviceID: "device")
         drafts.draft.source = "Fix beta"
@@ -227,17 +201,13 @@ import Testing
         #expect(pinned)
         #expect(drafts.draft.projectID == "beta")
 
-        // Shrink drops beta: must not fall back to alpha.
         NewTaskSheet.pinProject(in: drafts, projects: ["alpha"], pinned: &pinned, hasSentDraft: false)
         #expect(NewTaskSheet.resolvedProject(drafts.draft.projectID, in: ["alpha"], pinned: pinned) == "")
         #expect(drafts.draft.projectID == "beta")
 
-        // Return puts beta back: resolves to beta again.
         #expect(NewTaskSheet.resolvedProject(drafts.draft.projectID, in: ["alpha", "beta"], pinned: pinned) == "beta")
     }
 
-    /// Opening on an empty list pins the first non-empty list's first project
-    /// once; a later list sorting a new project ahead does not move it.
     @Test func openingOnEmptyListPinsFirstNonEmptyOnce() {
         let drafts = NewTaskDraftStore(deploymentID: "mock", deviceID: "device")
         var pinned = false
@@ -247,13 +217,11 @@ import Testing
         #expect(drafts.draft.projectID == nil)
         #expect(NewTaskSheet.resolvedProject(drafts.draft.projectID, in: [], pinned: pinned) == "")
 
-        // First non-empty list pins beta once.
         NewTaskSheet.pinProject(in: drafts, projects: ["beta", "gamma"], pinned: &pinned, hasSentDraft: false)
         #expect(pinned)
         #expect(drafts.draft.projectID == "beta")
         #expect(NewTaskSheet.resolvedProject(drafts.draft.projectID, in: ["beta", "gamma"], pinned: pinned) == "beta")
 
-        // A later list sorting alpha ahead does not move the pinned draft.
         NewTaskSheet.pinProject(
             in: drafts, projects: ["alpha", "beta", "gamma"], pinned: &pinned, hasSentDraft: false)
         #expect(drafts.draft.projectID == "beta")
@@ -262,9 +230,6 @@ import Testing
                 == "beta")
     }
 
-    /// Submitting ends prompt browsing without writing pre-recall text back,
-    /// keeps the displayed project frozen while in flight, and leaves a
-    /// rejected draft at the sent text across later project changes and close.
     @Test func sentDraftStaysFrozenAndUnmodifiedOnProjectChanges() {
         let drafts = filledDraft()
         let browse = TaskPromptBrowseState()
@@ -273,27 +238,21 @@ import Testing
         #expect(drafts.draft.isEmpty)
         #expect(!browse.isBrowsing)
 
-        // List shrinks and removes sent's project: displayed project stays fixed.
         #expect(
             NewTaskSheet.displayedProject(draft: drafts.draft, sentDraft: sent, in: ["other"], pinned: true)
                 == "project-1")
 
-        // Project-change handler must not write into the detached store while
-        // sentDraft is set, or a subsequent rejection could not restore sent.
         NewTaskSheet.handleProjectChange(in: drafts, browse: browse, hasSentDraft: true)
         #expect(drafts.draft.isEmpty)
         #expect(!NewTaskSheet.settle(drafts, sent: sent, after: .rejected("No."), taskID: nil))
         #expect(drafts.draft == sent)
 
-        // After rejection, a project change or sheet close keeps the sent text.
         NewTaskSheet.handleProjectChange(in: drafts, browse: browse, hasSentDraft: false)
         #expect(drafts.draft == sent)
         NewTaskSheet.close(drafts, browse: browse, submitted: false)
         #expect(drafts.draft == sent)
     }
 
-    /// Changing the project while browsing history with no submit writes the
-    /// operator's pre-recall typed text back into the draft.
     @Test func projectChangeMidBrowseRestoresTypedText() {
         let drafts = filledDraft()
         let browse = TaskPromptBrowseState()

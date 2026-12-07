@@ -5,11 +5,6 @@ import Testing
 
 @testable import FreesideModel
 
-/// #2651: the task page changes one role's line, or clears it back to the
-/// lineup, through a saved `change_task_line` command that settles once sync
-/// shows the revision the daemon recorded it at. A change refused because
-/// the role runs says so and refreshes through sync; nothing resends on its
-/// own.
 @Suite @MainActor struct TaskLineChangeModelTests {
     private static let codex = UsageFixtures.agentSelection("codex-primary")
 
@@ -36,8 +31,6 @@ import Testing
         coordinator.tasks.first { $0.task.id == taskID }?.task.task_lines.first { $0.role == role }
     }
 
-    /// The task timeline's `task_line_set` events, newest version first: the
-    /// mock records every event at one instant, so time can't order them.
     private func lineEvents(
         _ coordinator: SyncCoordinator, _ taskID: String
     ) async -> [Components.Schemas.TaskEventTaskLine] {
@@ -98,7 +91,6 @@ import Testing
         #expect(await sent.count == 1)
         #expect(await refreshes.count >= 1)
         #expect(line(coordinator, taskID, .reviewer)?.selection?.value1 == Self.codex)
-        // Nothing resends: a retry has no saved command to send.
         await model.retry()
         #expect(await sent.count == 1)
         #expect(model.canChange)
@@ -148,14 +140,12 @@ import Testing
             submissionDaemonID: "mock")
         #expect(restored.pendingTaskLineChange == saved)
         await restored.refresh()
-        // A relaunch never resends on its own.
         #expect(restored.pendingTaskLineChange == saved)
         let resent = CommandCounter()
         await server.setBeforeRespond { operation in
             if operation == "submitCommand" { await resent.increment() }
         }
         await TaskLineChangeModel(coordinator: restored).retry()
-        // The replay returns the recorded receipt and records nothing twice.
         #expect(await resent.count == 1)
         #expect(restored.pendingTaskLineChange == nil)
         #expect(try await restored.store.client.getSyncRevision().ok.body.json.revision == applied)
@@ -176,7 +166,6 @@ import Testing
     }
 }
 
-/// Counts the mock operations a test watches.
 private actor CommandCounter {
     private(set) var count = 0
     func increment() { count += 1 }

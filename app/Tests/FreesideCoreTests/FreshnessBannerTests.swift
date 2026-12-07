@@ -5,8 +5,6 @@ import Testing
 
 @Suite @MainActor struct FreshnessBannerTests {
     @Test func rePairActionShowsOnlyForRevokedWithAHandler() {
-        // #1458 acceptance 6: only the revoked (unauthenticated) banner
-        // offers "Pair Again", and only when a handler is wired.
         let states: [InboxStore.Freshness] = [
             .unvalidated,
             .fresh,
@@ -26,11 +24,6 @@ import Testing
     }
 
     @Test func theRevokedPaneReplacesOnlyAnEmptyDetailPane() {
-        // An open card, timeline, or run stays drawn on a revoked Mac: the
-        // cache stays readable and a lost response can still be resent
-        // (plan §5.14 test 16), so the pane takes the detail column only
-        // when nothing is open there, and the banner holds Pair Again
-        // otherwise.
         func shows(
             freshness: InboxStore.Freshness = .unauthenticated, path: [NavigationModel.Destination] = []
         ) -> Bool {
@@ -46,10 +39,6 @@ import Testing
     }
 
     @Test func confirmationNamesUnresolvedActionsMadeUnderTheOldPairing() {
-        // The confirmation warns only when unresolved commands from the old
-        // pairing exist; the app drops them once the device id changes. It
-        // says "won't be retried", not "unsent": a lost response may already
-        // have committed on the daemon.
         #expect(
             !FreesideRootView.rePairConfirmationMessage(pendingUnderOldPairing: 0)
                 .contains("won't be retried"))
@@ -62,18 +51,11 @@ import Testing
     }
 
     @Test func failureCopyReportsUnconfirmedRemovalNotStillPaired() {
-        // #1458 review: `rePair()` throws both when the credential definitely
-        // remains and when removal is indeterminate (the reload also failed),
-        // so the alert must not assert the device is still paired.
         #expect(FreesideRootView.rePairFailureMessage.contains("removal isn't confirmed"))
         #expect(!FreesideRootView.rePairFailureMessage.contains("so it's still paired"))
     }
 
     @Test func unsentActionCountExcludesAcceptedTaskStops() async throws {
-        // #1458 review: a Stop keeps its entry with a non-nil receipt after
-        // the daemon accepts it, until canonical refresh reconciles
-        // cancellation. That action was sent, so the re-pair confirmation
-        // must not count it among the unsent actions it warns will be dropped.
         let coordinator = SyncCoordinator(
             client: APIClientFactory.mock(server: MockServer()),
             device: DeviceIdentity(deviceID: "device-mock"),

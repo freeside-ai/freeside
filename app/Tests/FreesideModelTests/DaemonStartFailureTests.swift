@@ -65,15 +65,11 @@ import Testing
         let reader = DaemonStartFailureReader(modificationDate: { _ in loggedAt })
         #expect(reader.read(at: errorAtTail)?.message == "bind: permission denied")
 
-        // An error before the 64 KiB tail followed only by blank lines must not
-        // be read, proving only the tail is inspected.
         let blanks = String(repeating: "\n", count: DaemonStartFailureReader.maxTailBytes + 128)
         let errorBeforeTail = try Self.logFile("freesided: stale error\n" + blanks)
         defer { try? FileManager.default.removeItem(at: errorBeforeTail.deletingLastPathComponent()) }
         #expect(reader.read(at: errorBeforeTail) == nil)
 
-        // A single line longer than the tail that contains the prefix mid-line
-        // must not match after seeking into the middle of that line.
         let longLine =
             String(repeating: "x", count: DaemonStartFailureReader.maxTailBytes)
             + "freesided: not-at-line-start"

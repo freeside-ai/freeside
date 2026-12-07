@@ -45,8 +45,6 @@ import Testing
         #expect(store.conversationsByID.isEmpty)
     }
 
-    /// An epoch change drops the narrowing with the project filter: the
-    /// counts it came from no longer hold.
     @Test func discardingSnapshotsClearsBothListFiltersSinceTheirCountsNoLongerHold() {
         let store = InboxStore(client: APIClientFactory.mock(server: MockServer()))
         store.applyListFilters(
@@ -58,9 +56,6 @@ import Testing
         #expect(store.keptTaskID == nil)
     }
 
-    /// A work status count and a pool's slot waiters share one slot, so
-    /// choosing either replaces the other and starts with no kept row; Work
-    /// Status draws a count as selected only while the slot holds one.
     @Test func aCountAndAPoolReplaceEachOtherInTheOneSlot() {
         let store = InboxStore(client: APIClientFactory.mock(server: MockServer()))
         store.applyListFilters(
@@ -77,9 +72,6 @@ import Testing
         #expect(store.positionFilter == .notStarted)
     }
 
-    /// A pool serves every project, so its slot row's count can name tasks
-    /// the project filter hides; choosing the row drops the filter, and a
-    /// count, drawn under the filter, keeps it.
     @Test func aSlotNarrowingDropsTheProjectFilterAndACountKeepsIt() {
         let store = InboxStore(client: APIClientFactory.mock(server: MockServer()))
         store.selectProjectFilter("project-a")
@@ -91,9 +83,6 @@ import Testing
         #expect(store.narrowing == .waitingForSlot(pool: "pool-a"))
     }
 
-    /// The local clear of the unviewed mark (#2930) holds while sync keeps
-    /// serving the same surface unviewed, and retires once sync serves the
-    /// surface viewed or moves to a new one.
     @Test func localSurfaceViewHoldsUntilSyncSaysOtherwise() throws {
         let store = InboxStore(client: APIClientFactory.mock(server: MockServer()))
         let unviewed = AttentionFixtures.fixture(type: .spec_approval)
@@ -108,29 +97,21 @@ import Testing
         store.markSurfaceViewedLocally(itemID: id, digest: digest, at: openedAt)
         #expect(store.snapshotsByID[id]?.item.surface_first_opened_at == openedAt)
 
-        // The telemetry has not landed: sync still serves the surface
-        // unviewed, by partial read and by bootstrap alike.
         #expect(store.apply(unviewed))
         #expect(store.snapshotsByID[id]?.item.surface_first_opened_at == openedAt)
         store.replaceAll(with: [unviewed])
         #expect(store.snapshotsByID[id]?.item.surface_first_opened_at == openedAt)
 
-        // The daemon's time replaces the local one at the view's higher
-        // revision, entity_version unchanged.
         var viewed = unviewed
         viewed.as_of_revision += 1
         viewed.item.surface_first_opened_at = openedAt.addingTimeInterval(5)
         #expect(store.apply(viewed))
         #expect(store.snapshotsByID[id]?.item.surface_first_opened_at == viewed.item.surface_first_opened_at)
 
-        // An older read finishing late can't bring the mark back, by partial
-        // read or by bootstrap.
         #expect(!store.apply(unviewed))
         store.replaceAll(with: [unviewed])
         #expect(store.snapshotsByID[id]?.item.surface_first_opened_at == viewed.item.surface_first_opened_at)
 
-        // A revised surface rewrites the item and drops any local clear: the
-        // item reads unviewed again.
         store.markSurfaceViewedLocally(itemID: id, digest: digest, at: openedAt)
         var revised = unviewed
         revised.entity_version += 1
@@ -150,8 +131,6 @@ import Testing
             at: Date(timeIntervalSince1970: 1_767_400_000))
         #expect(store.snapshotsByID[id]?.item.surface_first_opened_at != nil)
 
-        // A restored daemon may hold no record of the open, so after the
-        // epoch change this device shows what sync serves, like the others.
         store.discardSnapshots()
         store.replaceAll(with: [unviewed])
         #expect(store.snapshotsByID[id]?.item.surface_first_opened_at == nil)
@@ -227,7 +206,6 @@ import Testing
         store.replaceAll(with: snapshots)
 
         #expect(!store.rows.contains { $0.item.status != .open })
-        // The seeded inbox already holds one closed item per conclusion cause.
         let seededClosed = Set(AttentionFixtures.closedInbox().map(\.item.id))
         #expect(
             Set(store.closedSnapshots.map(\.item.id))
@@ -372,9 +350,6 @@ import Testing
     }
 
     @Test func clearReleasesOnlyTheSettledCommand() async {
-        // A late completion from an older replay must never release a
-        // newer command's slot: the clear is conditional on the stored
-        // command_id matching the one that settled.
         let store = await makeStore(server: MockServer())
         guard let snapshot = store.snapshotsByID["item-spec_approval"] else {
             Issue.record("missing seeded snapshot")
@@ -400,7 +375,6 @@ import Testing
         older.command_id = "cmd-newer"
         #expect(store.registerPendingCommand(older) == .registered)
 
-        // The older command's late completion must not release the slot.
         store.clearPendingCommand(itemID: "item-spec_approval", commandID: "cmd-older")
         #expect(store.pendingCommandsByItemID["item-spec_approval"]?.command.command_id == "cmd-newer")
         store.clearPendingCommand(itemID: "item-spec_approval", commandID: "cmd-newer")
@@ -444,8 +418,6 @@ import Testing
     }
 
     @Test func staleRefreshFailureNeverClobbersANewerSuccess() async {
-        // An older refresh that fails late must not overwrite the load
-        // state of a newer one that already succeeded.
         let server = MockServer()
         let store = InboxStore(client: APIClientFactory.mock(server: server))
 
@@ -472,26 +444,18 @@ import Testing
     }
 
     @Test func refreshNeverHidesSnapshotsTheListDoesNotCarry() async {
-        // An older or lagging list response must not drop an item the
-        // store already knows (e.g. one applied from a conflict
-        // replacement before the list caught up): rows would hide it
-        // while its snapshot stayed cached.
         let store = await makeStore(server: MockServer())
         var extra = AttentionFixtures.fixture(type: .execution_failure)
         extra.item.id = "item-new"
         store.apply(extra)
         #expect(store.rows.contains { $0.item.id == "item-new" })
 
-        // The mock's list does not carry item-new.
         await store.refresh()
         #expect(store.loadState == .loaded)
         #expect(store.rows.contains { $0.item.id == "item-new" })
     }
 
     @Test func applyNeverDowngradesToAnOlderSnapshot() async {
-        // Two reads of one item can complete out of order; the store
-        // keeps the newest entity_version, so a late older response
-        // cannot re-open an item a card already saw as advanced.
         let server = MockServer()
         let store = await makeStore(server: server)
         guard let older = store.snapshotsByID["item-spec_approval"] else {

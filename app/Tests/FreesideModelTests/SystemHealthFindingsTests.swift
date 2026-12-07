@@ -4,9 +4,6 @@ import Testing
 
 @testable import FreesideModel
 
-/// The System Health pane's lists (#2920): blocking findings lead the open
-/// ones, each part newest first; closed findings run newest first by when
-/// they closed; and only system_health items list at all.
 @Suite struct SystemHealthFindingsTests {
     private typealias Item = Components.Schemas.AttentionItemSnapshot
 
@@ -66,9 +63,6 @@ import Testing
         #expect(findings.closed.map(\.id) == ["closed"])
     }
 
-    /// An advisory finding's effect names the capability it affects and
-    /// says it does not stop admission (#3678), one row per capability so
-    /// a new member must state its own.
     static let advisoryEffects: [(Components.Schemas.ImpairedCapability, String)] = [
         (.unattended_admission, "affects unattended admission · does not stop admission"),
         (.run_visibility, "affects run visibility · does not stop admission"),
@@ -90,9 +84,6 @@ import Testing
         #expect(SystemHealthFindings.effect(item) == effect)
     }
 
-    /// A blocking finding, or one whose posture this build doesn't know,
-    /// stops admission whatever it impairs; one with no diagnostic stops
-    /// nothing it can name; a closed one has no effect at all.
     @Test func theEffectFollowsPostureAndStatus() {
         #expect(
             SystemHealthFindings.effect(finding("blocking", posture: .blocking).item) == "stops unattended admission")

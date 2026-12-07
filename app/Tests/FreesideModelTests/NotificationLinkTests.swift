@@ -5,9 +5,6 @@ import Testing
 
 @testable import FreesideModel
 
-/// The tap link's form is shared with the daemon, which writes it
-/// (`notificationFor` in `daemon/internal/signet/ntfy.go`). Any app on the
-/// phone can open a `freeside://` link, so everything else parses to nothing.
 @Suite struct NotificationLinkTests {
     private func link(_ text: String) throws -> NotificationLink? {
         NotificationLink(try #require(URL(string: text)))
@@ -17,11 +14,9 @@ import Testing
         #expect(
             try link("freeside://attention/items/item-42?channel=ntfy&attempt=3")
                 == .attentionItem(itemID: "item-42", channel: "ntfy", attempt: 3))
-        // The daemon path-escapes the item ID.
         #expect(
             try link("freeside://attention/items/a%2Fb%20c?channel=ntfy&attempt=1")
                 == .attentionItem(itemID: "a/b c", channel: "ntfy", attempt: 1))
-        // Query order is not part of the form.
         #expect(
             try link("freeside://attention/items/item-42?attempt=2&channel=ntfy")
                 == .attentionItem(itemID: "item-42", channel: "ntfy", attempt: 2))
@@ -33,7 +28,6 @@ import Testing
     }
 
     @Test(arguments: [
-        // Attempt: missing, empty, zero, negative, signed, non-numeric, beyond Int.
         "freeside://attention/items/item-42?channel=ntfy",
         "freeside://attention/items/item-42?channel=ntfy&attempt=",
         "freeside://attention/items/item-42?channel=ntfy&attempt=0",
@@ -43,16 +37,12 @@ import Testing
         "freeside://attention/items/item-42?channel=ntfy&attempt=1.0",
         "freeside://attention/items/item-42?channel=ntfy&attempt=99999999999999999999",
         "freeside://attention/items/item-42?channel=ntfy&attempt=01",
-        // Channel: missing, empty, or a dot segment.
         "freeside://attention/items/item-42?attempt=1",
         "freeside://attention/items/item-42?channel=&attempt=1",
         "freeside://attention/items/item-42?channel=..&attempt=1",
         "freeside://attention/items/item-42?channel=.&attempt=1",
-        // Repeated or unknown query names.
         "freeside://attention/items/item-42?channel=ntfy&attempt=1&attempt=2",
         "freeside://attention/items/item-42?channel=ntfy&attempt=1&action=approve",
-        // Item ID: empty, a dot segment, a control character, or more path
-        // than the form has.
         "freeside://attention/items/?channel=ntfy&attempt=1",
         "freeside://attention/items/..?channel=ntfy&attempt=1",
         "freeside://attention/items/%2E%2E?channel=ntfy&attempt=1",
@@ -62,18 +52,15 @@ import Testing
         "freeside://attention/items/item-42/approve?channel=ntfy&attempt=1",
         "freeside://attention/item-42?channel=ntfy&attempt=1",
         "freeside://attention/tasks/item-42?channel=ntfy&attempt=1",
-        // The inbox link takes nothing else.
         "freeside://inbox/item-42",
         "freeside://inbox?attempt=1",
         "freeside://inbox/",
-        // Other hosts, authority parts, and schemes.
         "freeside://tasks",
         "freeside://",
         "freeside:inbox",
         "freeside://user@inbox",
         "freeside://inbox:80",
         "freeside://inbox:",
-        // A host the daemon does not write, though it decodes to one it does.
         "freeside://%69nbox",
         "freeside://attentio%6E/items/item-42?channel=ntfy&attempt=1",
         "freeside://ATTENTION/items/item-42?channel=ntfy&attempt=1",
@@ -86,8 +73,6 @@ import Testing
     }
 }
 
-/// What a tapped link does to a session: it marks this device's delivery
-/// attempt opened, then shows the item, and does nothing else.
 @Suite @MainActor struct NotificationLinkOpeningTests {
     private static let itemID = "item-spec_approval"
 
@@ -125,8 +110,6 @@ import Testing
         let server = server()
         let session = try session(server)
         let navigation = NavigationModel(launchInputs: .standard())
-        // Hold the receipt's answer: a card shown now would load the item
-        // at the version the receipt is about to raise.
         let (arrived, release) = (AsyncGate(), AsyncGate())
         await server.setBeforeRespond { operationID in
             guard operationID == "reportDeliveryOpened" else { return }
@@ -166,8 +149,6 @@ import Testing
         await never.open()
     }
 
-    /// A second link to the item already routed changes no route, so the
-    /// count is what tells the root to open its card.
     @Test func aRepeatLinkToTheRoutedItemIsCountedSoTheRootOpensItsCard() async throws {
         let session = try session(server())
         let navigation = NavigationModel(launchInputs: .standard())
@@ -183,9 +164,6 @@ import Testing
         #expect(navigation.linkedItemID == Self.itemID)
     }
 
-    /// Opens the link for `itemID` and returns once its receipt is held at
-    /// the server, with later receipts free to answer. `release` lets the
-    /// held one go.
     private func openWithHeldReceipt(
         _ session: AppSession, _ server: MockServer, in navigation: NavigationModel
     ) async -> (opening: Task<Void, Never>, release: AsyncGate) {
@@ -211,8 +189,6 @@ import Testing
         let navigation = NavigationModel(launchInputs: .standard())
         let (older, release) = await openWithHeldReceipt(session, server, in: navigation)
 
-        // The newer link's receipt is refused at once, so its card shows
-        // while the older link is still waiting.
         await session.open(
             .attentionItem(itemID: "item-newer", channel: "ntfy", attempt: 1), in: navigation)
         #expect(navigation.path == [.attentionItem("item-newer")])
@@ -228,7 +204,6 @@ import Testing
         let navigation = NavigationModel(launchInputs: .standard())
         let (older, release) = await openWithHeldReceipt(session, server, in: navigation)
 
-        // Already on the inbox, so the tab does not change.
         await session.open(.inbox, in: navigation)
 
         await release.open()
@@ -249,8 +224,6 @@ import Testing
         #expect(navigation.path == [.task("task-other")])
     }
 
-    /// Either link form came from a notification's tap, so each is logged
-    /// for the paired device, which is how its setup shows one arrived.
     @Test(arguments: [
         NotificationLink.inbox,
         .attentionItem(itemID: "item-spec_approval", channel: "ntfy", attempt: 1),
@@ -270,8 +243,6 @@ import Testing
         let session = try session(server)
         let navigation = NavigationModel(launchInputs: .standard())
 
-        // No such attempt: the daemon answers 404, as it does for a forged
-        // link or another device's attempt.
         await session.open(
             .attentionItem(itemID: Self.itemID, channel: "ntfy", attempt: 9), in: navigation)
 
@@ -279,8 +250,6 @@ import Testing
         #expect(try await openedAttempts(server).isEmpty)
     }
 
-    /// A finding's link lands on its card over System Health, never the
-    /// inbox; the type comes from the synced store.
     @Test func aSystemHealthItemLinkOpensItsCardOverTheSystemHealthPane() async throws {
         let findingID = AttentionFixtures.blockingSystemHealth().item.id
         let session = try session(server())
@@ -296,8 +265,6 @@ import Testing
         #expect(navigation.linkedItemID == nil)
     }
 
-    /// Every other type keeps the inbox card, and so does an item the store
-    /// doesn't hold yet, such as one a cold start hasn't synced.
     @Test(arguments: [
         AttentionFixtures.fixture(type: .task_proposal).item.id,
         "item-not-synced",

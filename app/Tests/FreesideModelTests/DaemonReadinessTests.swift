@@ -3,7 +3,6 @@ import Testing
 
 @testable import FreesideModel
 
-/// The daemon's environment stamp, spliced into every well-formed fixture.
 private let stamp = #""environment":"dev","run_id":"0123456789abcdef0123456789abcdef""#
 
 @Suite struct DaemonReadinessTests {
@@ -118,9 +117,6 @@ private let stamp = #""environment":"dev","run_id":"0123456789abcdef0123456789ab
         }
     }
 
-    /// A file's `expires_at` decides the code's lifetime, not the file's
-    /// age: a rewritten file keeps its code's expiry, and a code past its
-    /// expiry is expired however recently the file was written.
     @Test func aFilesExpiryOverridesItsAge() throws {
         let now = Date(timeIntervalSince1970: 1_795_119_600)
         let file = try Self.readinessFile(

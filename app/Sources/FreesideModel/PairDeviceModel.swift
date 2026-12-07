@@ -1,9 +1,6 @@
 import Foundation
 import Observation
 
-/// The Pair a Device window's state: one fresh code at a time, with the
-/// address a phone enters. It keeps no history and writes nothing; `clear()`
-/// drops the code when the window closes.
 @MainActor
 @Observable
 public final class PairDeviceModel {
@@ -18,8 +15,6 @@ public final class PairDeviceModel {
 
     private let source: any PairingCodeSource
     private let phoneAddress: (URL) -> PhoneAddress
-    /// Bumped by every `mint()` and `clear()`, so an answer that arrives
-    /// after a newer request, or after the window closed, is dropped.
     private var generation = 0
 
     public init(source: any PairingCodeSource, phoneAddress: @escaping (URL) -> PhoneAddress) {
@@ -27,7 +22,6 @@ public final class PairDeviceModel {
         self.phoneAddress = phoneAddress
     }
 
-    /// Gets a fresh code, replacing any code shown.
     public func mint() async {
         generation += 1
         let request = generation

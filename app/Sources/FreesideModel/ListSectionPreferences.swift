@@ -1,9 +1,6 @@
 import Foundation
 import Observation
 
-/// Whether the unified list's Working and Finished sections, and the System
-/// Health pane's History, are open, per device. Needs you has no
-/// disclosure: it is what the list is for.
 @MainActor
 @Observable
 package final class ListSectionPreferences {

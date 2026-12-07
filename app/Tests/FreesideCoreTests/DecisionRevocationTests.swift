@@ -3,8 +3,6 @@ import FreesideAPI
 import FreesideCore
 import Testing
 
-/// A paired device against an enforcing server: the real credential
-/// flow, minus UI.
 @MainActor
 private func pairedStore(server: MockServer) async throws -> InboxStore {
     await server.seedPairingCode("483911")
@@ -24,15 +22,8 @@ private func pairedStore(server: MockServer) async throws -> InboxStore {
 
 private struct MockOutage: Error {}
 
-/// Revocation honesty, client halves of plan §5.14 sync tests 15-16:
-/// a revoked device stops acting, says so, and never fabricates or
-/// destroys a command outcome to smooth it over.
 @Suite @MainActor struct DecisionRevocationTests {
     @Test func revokedDeviceCannotSubmitAPreparedCommand() async throws {
-        // Test 15: revocation lands between preparing the decision and
-        // submitting it. The fresh submission dies at the credential
-        // gate before any acceptance, so nothing renders applied,
-        // nothing stays pending, and the device state surfaces.
         let server = MockServer(authMode: .enforcing)
         let store = try await pairedStore(server: server)
         let model = DecisionModel(store: store, itemID: "item-spec_approval")
@@ -50,24 +41,15 @@ private struct MockOutage: Error {}
         #expect(store.pendingCommandsByItemID["item-spec_approval"] == nil)
         #expect(store.freshness == .unauthenticated)
         #expect(!model.actionsEnabled)
-        // No side effect on the daemon.
         #expect(await server.snapshot(itemID: "item-spec_approval") == before)
     }
 
     @Test func revokedRetryRendersTheRecordedResultWithoutNewSideEffect() async throws {
-        // Test 16, recorded-result branch: the command committed but its
-        // response was lost, revocation lands while it is unresolved,
-        // and the verbatim retry is served the recorded result. The
-        // client renders that record; the daemon state does not move
-        // again.
         let server = MockServer(authMode: .enforcing)
         let store = try await pairedStore(server: server)
         let model = DecisionModel(store: store, itemID: "item-spec_approval")
         await model.validate()
 
-        // Every submission response is lost after the handler applies,
-        // so the command commits server-side while the client stays
-        // ambiguous through the automatic resend too.
         await server.setAfterRespond { operationID in
             if operationID == "submitCommand" { throw MockOutage() }
         }
@@ -82,9 +64,6 @@ private struct MockOutage: Error {}
         #expect(model.canRetryLostResponse)
         await model.retryLostResponse()
 
-        // The recorded result renders; the slot settles; nothing new
-        // committed (the item is exactly as the original acceptance
-        // left it).
         #expect(model.appliedRecord?.action == .approve)
         #expect(store.pendingCommandsByItemID["item-spec_approval"] == nil)
         #expect(await server.snapshot(itemID: "item-spec_approval") == committed)
@@ -92,11 +71,6 @@ private struct MockOutage: Error {}
     }
 
     @Test func revokedRetryOfAnUncommittedCommandStaysAmbiguousNotFalselyRejected() async throws {
-        // Test 16's other face: the original attempt never reached the
-        // daemon, so the revoked retry gets the credential gate's 401 -
-        // which proves nothing about commitment. The slot must stay
-        // held rather than settle as "not recorded" on the strength of
-        // an auth failure.
         let server = MockServer(authMode: .enforcing)
         let store = try await pairedStore(server: server)
         let model = DecisionModel(store: store, itemID: "item-spec_approval")
@@ -123,9 +97,6 @@ private struct MockOutage: Error {}
     }
 
     @Test func actionsDisableWhileUnreachableAndRecover() async throws {
-        // Acceptance 4: a validated card goes read-only the moment the
-        // sync layer reports the daemon unreachable, and recovers with
-        // it, with no per-card revalidation required either way.
         let server = MockServer()
         let coordinator = SyncCoordinator(
             client: APIClientFactory.mock(server: server), cache: InMemoryCacheStore())
@@ -146,9 +117,6 @@ private struct MockOutage: Error {}
     }
 
     @Test func actionsDisableWhileSyncFailingAndRecover() async throws {
-        // Acceptance 1: a reachable daemon whose sync read fails with a
-        // non-401 status takes the validated card read-only, exactly as
-        // unreachable does, and recovers with the next good round.
         let server = MockServer()
         let coordinator = SyncCoordinator(
             client: APIClientFactory.mock(server: server), cache: InMemoryCacheStore())

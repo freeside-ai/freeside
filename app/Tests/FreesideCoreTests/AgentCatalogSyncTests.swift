@@ -4,9 +4,6 @@ import Testing
 
 @testable import FreesideCore
 
-/// #2494: the committed agent tree's catalog reaches the client through the
-/// bootstrap alone, follows a daemon restart on a changed tree through the
-/// heartbeat's lineup revision, survives relaunch, and dies with its epoch.
 @MainActor
 struct AgentCatalogSyncTests {
     private func makeCoordinator(
@@ -15,8 +12,6 @@ struct AgentCatalogSyncTests {
         SyncCoordinator(client: APIClientFactory.mock(server: server), cache: cache)
     }
 
-    /// The default catalog as a daemon restarted on a changed tree serves it:
-    /// a new revision and a reviewer moved to another selection.
     private static func changedCatalog() -> Components.Schemas.AgentCatalog {
         var catalog = UsageFixtures.defaultAgentCatalog()
         catalog.lineup_revision = .init(value1: "sha256:" + String(repeating: "e", count: 64))
@@ -40,7 +35,6 @@ struct AgentCatalogSyncTests {
         let server = MockServer(agentCatalog: UsageFixtures.treelessAgentCatalog())
         let coordinator = makeCoordinator(server: server)
         await coordinator.bootstrap()
-        // The catalog still lists the enrollments; it has no tree half.
         #expect(coordinator.agentCatalog == UsageFixtures.treelessAgentCatalog())
         #expect(coordinator.agentCatalog?.lineup_revision == nil)
 
@@ -58,7 +52,6 @@ struct AgentCatalogSyncTests {
         await coordinator.bootstrap()
         let initial = try #require(coordinator.cursors)
 
-        // An unchanged tree: the heartbeat does not bootstrap.
         let operations = OperationLog()
         await server.setBeforeRespond { await operations.append($0) }
         await coordinator.heartbeat()
@@ -72,8 +65,6 @@ struct AgentCatalogSyncTests {
         #expect(coordinator.agentCatalog == changed)
         #expect(coordinator.cursors == initial)
         #expect(coordinator.store.freshness == .fresh)
-        // Heartbeats never write the cache: the new catalog there proves a
-        // bootstrap was adopted at the unchanged revision.
         #expect(cache.load()?.agentCatalog == changed)
     }
 
@@ -88,9 +79,6 @@ struct AgentCatalogSyncTests {
     }
 
     @Test func aCacheFromBeforeTheCatalogBootstrapsAtTheSameRevision() async throws {
-        // A cache written before the catalog joined restores its cursors and
-        // rows with no catalog; the heartbeat's lineup revision differs from
-        // the absent one, which triggers the bootstrap that fills it.
         let server = MockServer()
         let cache = InMemoryCacheStore()
         await makeCoordinator(server: server, cache: cache).bootstrap()
@@ -109,8 +97,6 @@ struct AgentCatalogSyncTests {
     }
 
     @Test func aNewEpochDropsTheCatalog() async throws {
-        // The catalog is scoped by the cursors like every other row: an epoch
-        // discard that fails to re-bootstrap leaves no catalog to restore.
         let server = MockServer()
         let cache = InMemoryCacheStore()
         let coordinator = makeCoordinator(server: server, cache: cache)

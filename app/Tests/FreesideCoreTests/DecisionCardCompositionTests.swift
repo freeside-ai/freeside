@@ -17,9 +17,6 @@ import Testing
         } else {
             #expect(composition.modules.contains(.summary))
             if type == .task_proposal || type == .effect_proposal {
-                // Store-derived one-carrier items (a single proposal digest, no
-                // agent claims) reserve the summary module but carry no summary
-                // claim, matching the daemon's item shape.
                 #expect(summaries.isEmpty)
             } else {
                 #expect(summaries.count == 1)
@@ -34,11 +31,6 @@ import Testing
             }
         }
 
-    /// R7 and R25: every type explains its unverified label on demand, and
-    /// from one control. A card names each place it draws a visible
-    /// unverified keyword once, in reading order, and the first carries the
-    /// control, so no card has two and none with a visible keyword has
-    /// none (plan §9 revision 82).
     @Test(arguments: AttentionFixtures.fixtureTypes)
     func unverifiedExplanationIsOnDemandFromOneControlOnEveryCard(
         type: Components.Schemas.AttentionType
@@ -55,12 +47,6 @@ import Testing
         }
     }
 
-    /// A card whose only unverified keyword is a disclosure's own label has
-    /// no label to carry the control, so it names no slot and the section
-    /// explains itself when opened. The health card's one claim is an
-    /// attachment, which both platforms list in the Evidence fold; a
-    /// readable claim joins it there on a phone (#2607), so it names no slot
-    /// either, while the Mac lists it beside the actions.
     @Test func aCardWithOnlyFoldedUnverifiedKeywordsNamesNoSlot() throws {
         var item = AttentionFixtures.fixture(type: .system_health).item
         let composition = DecisionCardComposition.forType(.system_health)
@@ -75,9 +61,6 @@ import Testing
         #expect(composition.infoSlot(for: item, in: .init(platform: .mac)) == .actionRegion)
     }
 
-    /// An agent-written reason under the ask is the first thing the agent
-    /// says on its card, so it carries the label and the control (plan §9,
-    /// Summary Provenance).
     @Test func anAgentWrittenReasonUnderTheAskIsLabeled() throws {
         var untyped = AttentionFixtures.fixture(type: .agent_question).item
         untyped.agent_question = nil
@@ -97,9 +80,6 @@ import Testing
                 .infoSlot(for: legacy, in: .init(platform: .phone)) == .reason)
     }
 
-    /// Plan §9 revision 82: the card's details carry the full reason on
-    /// every type, including a reason the card draws nowhere else, and an
-    /// agent-written one keeps its label there.
     @Test(arguments: AttentionFixtures.fixtureTypes)
     func detailsCarryTheFullReasonOnEveryType(type: Components.Schemas.AttentionType) throws {
         let item = AttentionFixtures.fixture(type: type).item
@@ -118,9 +98,6 @@ import Testing
         #expect(try #require(DecisionCardComposition.reason(for: item)).text == item.reason)
     }
 
-    /// Visual audit D06 and D08: the question and dispute cards fold their
-    /// run and binding coordinates; every other type keeps its facts beside
-    /// the decision. Either way each fact has exactly one destination.
     @Test(arguments: AttentionFixtures.fixtureTypes)
     func everyCardFactHasOneDestination(type: Components.Schemas.AttentionType) {
         let item = AttentionFixtures.fixture(type: type).item
@@ -143,10 +120,6 @@ import Testing
         #expect(placement.folds.isEmpty == (type != .execution_failure))
     }
 
-    /// Placement hands the pools to the facts, so the quota failure's Other
-    /// Agents fold shows each offer's reading (#3030), and its closed line
-    /// counts the offers with quota left: the fresh 65% reading, not the
-    /// stale or the unsupported one (#3358).
     @Test func quotaFailureShowsTheOffersReadings() throws {
         let now = Date(timeIntervalSince1970: 1_767_400_000)
         let locale = Locale(identifier: "en_US_POSIX")
@@ -174,9 +147,6 @@ import Testing
         #expect(placement.folded.isEmpty)
     }
 
-    /// The failure keeps what failed visible and folds what ran, then the
-    /// other agents (#3358). Run Details' closed line names five facts and
-    /// counts the rest.
     @Test func failureCardFoldsItsRunFactsAndOtherAgents() {
         let now = Date(timeIntervalSince1970: 1_767_400_000)
         var item = AttentionFixtures.quotaFailure().item
@@ -190,8 +160,6 @@ import Testing
         #expect(placement.folds.map(\.title) == ["Run Details", "Other Agents"])
         #expect(placement.folds.first?.summary == "invocation · harness · model · effort · enrollment · 5 more")
 
-        // An item raised before the daemon recorded its admission folds its
-        // invocation alone, and offers no other agent.
         var unrecorded = AttentionFixtures.fixture(type: .execution_failure).item
         unrecorded.execution_failure?.value1.admitted = nil
         let bare = DecisionFactPlacement(
@@ -200,8 +168,6 @@ import Testing
         #expect(bare.folds.first?.summary == "invocation")
     }
 
-    /// A closed line names five facts or fewer in full, and says `none`
-    /// and `1 enrollment` in words.
     @Test func foldSummariesNameAndCount() {
         let rows = ["Invocation", "Harness", "Model", "Effort", "Enrollment", "Selection"].map {
             AttentionDisplay.FactRow($0, "value")
@@ -224,8 +190,6 @@ import Testing
                 == "3 enrollments · none with quota left")
     }
 
-    /// The ready card keeps an elapsed deadline (#2752) visible under Facts
-    /// after the Change row, above the checklist and View PR.
     @Test func elapsedDeadlineIsAVisibleReadyFact() {
         let now = AttentionFixtures.createdInstant.addingTimeInterval(18 * 3_600)
         let placement = DecisionFactPlacement(
@@ -235,8 +199,6 @@ import Testing
         #expect(placement.folded.isEmpty)
     }
 
-    /// A notice is not a coordinate: it stays visible on a card that folds
-    /// its facts, and it is never drawn where a checklist already carries it.
     @Test(arguments: [Components.Schemas.AttentionType.agent_question, .review_dispute])
     func commitPlanNoticeNeverFolds(type: Components.Schemas.AttentionType) {
         var item = AttentionFixtures.fixture(type: type).item
@@ -255,11 +217,6 @@ import Testing
         #expect(withChecklist.visible.isEmpty)
     }
 
-    /// A finding adjudication's reason folds while the recommendation is on
-    /// the card, but what accepting does never folds (plan §9): the first
-    /// sentence of the daemon's "Accepting" line stays ahead of the actions,
-    /// after any line about what changed since Discuss. Where the whole
-    /// reason already draws under the ask there is no separate lead.
     @Test func whatAcceptingDoesStaysAheadOfTheActionsOnAFindingCard() {
         var item = AttentionFixtures.fixture(type: .finding_adjudication).item
         #expect(DecisionCardComposition.reasonPlacement(for: item) == .recordedContext)
@@ -290,18 +247,11 @@ import Testing
         #expect(DecisionCardComposition.reasonLead(for: other) == nil)
     }
 
-    /// A proposal's reason folds only at its planned gate, where the daemon
-    /// writes a sentence that restates the ask. The closure notice is the
-    /// one proposal reason that says more (the issue could not be closed
-    /// automatically, and the notice does not hold the pull request); the
-    /// daemon opens it as exceptional, and it stays ahead of the actions
-    /// (plan §9 revision 82).
     @Test(arguments: [Components.Schemas.AttentionType.task_proposal, .effect_proposal])
     func aProposalReasonFoldsOnlyAtItsPlannedGate(type: Components.Schemas.AttentionType) {
         var item = AttentionFixtures.fixture(type: type).item
         item.interruption_class = .planned_gate
         #expect(DecisionCardComposition.reasonPlacement(for: item) == .recordedContext)
-        // Details still carry it in full.
         #expect(DecisionCardComposition.reason(for: item)?.text == item.reason)
 
         item.interruption_class = .exceptional
@@ -311,22 +261,14 @@ import Testing
         #expect(DecisionCardComposition.reasonPlacement(for: item) == .underAsk)
     }
 
-    /// A blocked item's reason says what the run waits on and since when.
-    /// It leaves the card's face only where the lead and the Waiting fact
-    /// say both, which is the one wait the daemon writes today: a
-    /// specification approval. An item with no typed wait, or a wait whose
-    /// reason no writer defines yet, keeps the reason under the ask (plan
-    /// §9 revision 82).
     @Test func aBlockedReasonLeavesTheFaceOnlyWhereTheLeadStatesTheWait() throws {
         let now = AttentionFixtures.createdInstant
         var item = AttentionFixtures.fixture(type: .blocked).item
         let wait = try #require(item.blocked_on?.value1)
         #expect(wait.kind == .spec_approval)
         #expect(DecisionCardComposition.reasonPlacement(for: item) == .detailsOnly)
-        // What stands in for the reason: the lead and the duration.
         #expect(AttentionDisplay.ask(item) == "Waiting on specification approval.")
         #expect(AttentionDisplay.cardFacts(item, now: now).map(\.label).contains("Waiting"))
-        // Details still carry it in full.
         #expect(DecisionCardComposition.reason(for: item)?.text == item.reason)
 
         for kind in [Components.Schemas.BlockedWaitKind.pr_checks, .external_review] {
@@ -339,9 +281,6 @@ import Testing
         #expect(DecisionCardComposition.reasonPlacement(for: item) == .underAsk)
     }
 
-    /// The finding card's reason says what accepting does. It may fold only
-    /// while the recommendation states that outcome beside the batch
-    /// action: an action's consequence never folds (plan §9).
     @Test func aFindingReasonFoldsOnlyWhileTheRecommendationStatesTheOutcome() {
         let recommended = AttentionFixtures.fixture(type: .finding_adjudication).item
         var unrecommended = recommended
@@ -352,8 +291,6 @@ import Testing
         #expect(DecisionCardComposition.reasonPlacement(for: unrecommended) == .underAsk)
     }
 
-    /// Visual audit D08: the dispute leads with the claim the snapshot
-    /// supplies, and a supporting attachment stays below the actions.
     @Test func disputeLeadsWithItsReadableClaim() {
         let item = AttentionFixtures.fixture(type: .review_dispute).item
         let composition = DecisionCardComposition.forType(.review_dispute)
@@ -369,10 +306,6 @@ import Testing
                 .map(\.label) == ["Shadow finding review-fixture"])
     }
 
-    /// Claims that arrived without inline text still lead, as their
-    /// attachments: nothing marks one of them as the disputed finding, so
-    /// none is held back, the lead is never empty while the snapshot has a
-    /// claim, and nothing lists those claims a second time.
     @Test func disputeWithoutInlineTextLeadsWithTheAttachment() {
         let item = AttentionFixtures.disputeWithoutInlineText().item
         let composition = DecisionCardComposition.forType(.review_dispute)
@@ -384,12 +317,9 @@ import Testing
             composition.claims(from: item.agent_claims, at: 5, prominentClaimIndex: nil).isEmpty)
         #expect(
             composition.cardLeadClaims(from: item.agent_claims, prominentClaimIndex: nil) == lead)
-        // The summary keeps its own layer either way.
         #expect(composition.summaries(from: item.agent_claims).count == 1)
     }
 
-    /// With no claim the snapshot has no dissent to show, so neither claims
-    /// module has anything to draw and no placeholder stands in for one.
     @Test func disputeWithoutAClaimDrawsNoClaimsSection() {
         var item = AttentionFixtures.fixture(type: .review_dispute).item
         item.agent_claims.removeAll { $0.label != AgentClaimLabels.summary }
@@ -412,11 +342,6 @@ import Testing
             alsoOverflowing: DecisionCardComposition.overflowActions(for: item._type))
     }
 
-    /// #3444: the card offers each decision's options to pick only for an
-    /// open question with typed decisions that offers an answer, and only
-    /// from a daemon that takes chosen options. A question without typed
-    /// decisions keeps the typed answer, or its answer actions could never
-    /// be sent.
     @Test func questionOptionsArePickableOnlyWhereAnAnswerCanCarryThem() {
         let item = AttentionFixtures.longQuestion().item
         #expect(DecisionDetailView.offersQuestionOptionChoice(item, served: true, isOpen: true))
@@ -428,18 +353,11 @@ import Testing
         var stopOnly = item
         stopOnly.requested_decision = [.stop]
         #expect(!DecisionDetailView.offersQuestionOptionChoice(stopOnly, served: true, isOpen: true))
-        // A scope conflict's actions decide; a pick could contradict them.
         #expect(
             !DecisionDetailView.offersQuestionOptionChoice(
                 AttentionFixtures.scopeConflictQuestion().item, served: true, isOpen: true))
     }
 
-    /// R6's pick clause (#3011): the recommendation's action is filled
-    /// unless the operator holds a pick, when the control that sends the
-    /// picks is filled. Pressing a filled acceptance would send the proposed
-    /// routes and drop the pick. The pick is held and cleared the way the
-    /// card's route picker does it, and counted from the selections on
-    /// findings the binding lists.
     @Test @MainActor func aHeldFindingPickMovesTheFillToChooseAnotherRoute() throws {
         let item = AttentionFixtures.fixture(type: .finding_adjudication).item
         let binding = try #require(item.finding_adjudication?.value1)
@@ -456,7 +374,6 @@ import Testing
         #expect(recommending.principal.contains(.choose_alternative_route))
         let unrecommended = ranking(item)
 
-        // With a pick: Choose Another Route is filled, the acceptance outlined.
         #expect(
             DecisionCardComposition.filledAction(for: item, ranking: recommending, holdsPick: held)
                 == .choose_alternative_route)
@@ -464,7 +381,6 @@ import Testing
             !DecisionCardComposition.recommendationIsFilled(
                 for: item, ranking: recommending, holdsPick: held))
 
-        // Without a pick, and once it is cleared: the acceptance is filled.
         for holdsPick in [false, cleared] {
             #expect(
                 DecisionCardComposition.filledAction(
@@ -474,10 +390,6 @@ import Testing
                     for: item, ranking: recommending, holdsPick: holdsPick))
         }
 
-        // No recommendation drawn: nothing is filled, with or without a pick.
-        // A recommendation that did not revalidate reaches the ranking as
-        // none (`unrecommended`); one the served surface no longer offers is
-        // dropped by the ranking (`unserved`).
         let unserved = DecisionActionRanking(
             requested: item.requested_decision, recommendedAction: .accept_recommended_route,
             servedActions: item.requested_decision.filter { $0 != .accept_recommended_route })
@@ -493,7 +405,6 @@ import Testing
             }
         }
 
-        // One fill: the row and the recommendation never both take it.
         for candidate in [recommending, unrecommended, unserved] {
             for holdsPick in [false, true] {
                 let rowFilled =
@@ -506,9 +417,6 @@ import Testing
         }
     }
 
-    /// A held pick moves the fill on a finding adjudication only: every
-    /// other type's row fills nothing, recommended or not, and the card
-    /// still draws at most one filled control.
     @Test(arguments: AttentionFixtures.fixtureTypes)
     func aHeldPickMovesNoFillOnOtherTypes(type: Components.Schemas.AttentionType) {
         guard type != .finding_adjudication else { return }
@@ -528,9 +436,6 @@ import Testing
         }
     }
 
-    /// Visual audit D06: the agent's own question leads, so the shell's
-    /// generic ask is dropped only when a typed decision is there to replace
-    /// it. No card is ever left without a lead.
     @Test(arguments: AttentionFixtures.fixtureTypes)
     func askIsDroppedOnlyWhereATypedQuestionLeads(type: Components.Schemas.AttentionType) {
         let item = AttentionFixtures.fixture(type: type).item
@@ -562,21 +467,15 @@ import Testing
 
         #expect(facts.decisions.count == 2)
         #expect(presentation.decisions.map(\.question) == facts.decisions.map(\.question))
-        // Each decision keeps its own options with their tradeoffs; the
-        // card draws the recommended one first (#3444), which
-        // AgentQuestionPresentationTests pins.
         #expect(
             presentation.decisions.map { Set($0.options.map { [$0.label, $0.tradeoffs] }) }
                 == facts.decisions.map { Set($0.options.map { [$0.label, $0.tradeoffs] }) })
-        // One recommended option per decision, the one the agent named.
         #expect(
             presentation.decisions.map { $0.options.filter(\.recommended).map(\.label) }
                 == facts.decisions.map { [$0.recommendation] })
         #expect(!DecisionCardComposition.rendersAsk(for: item))
     }
 
-    /// #3443: a re-asked specification question names each earlier answer
-    /// under its question and offers the picker that starts with it chosen.
     @Test func aPreviouslyAnsweredQuestionNamesTheEarlierAnswers() throws {
         let item = AttentionFixtures.previouslyAnsweredQuestion().item
         let presentation = try #require(AgentQuestionPresentation(item))
@@ -589,8 +488,6 @@ import Testing
         #expect(presentation.decisions.map(\.previousChoice) == [.option("Rewrite rows in place"), .other])
     }
 
-    /// A quoted claim folds its identifiers; every one of them stays one
-    /// disclosure away, exact.
     @Test func foldedClaimSourceKeepsEveryIdentifier() throws {
         let item = AttentionFixtures.fixture(type: .agent_question).item
         let claim = try #require(item.agent_claims.first { $0.text != nil })
@@ -629,9 +526,6 @@ import Testing
             ) == [artifactOnly])
     }
 
-    /// The foot lists attachment claims on both platforms, so an attachment
-    /// claim renders once: never in the foot and a claims module both, and
-    /// never in neither.
     @Test(arguments: AttentionFixtures.fixtureTypes)
     func anAttachmentClaimRendersOnce(type: Components.Schemas.AttentionType) {
         let composition = DecisionCardComposition.forType(type)
@@ -677,9 +571,6 @@ import Testing
                 observed: "feedface",
                 observed_at: Date(timeIntervalSince1970: 0)))
         let invalidatedChecklist = try #require(DecisionChecklistPresentation(invalidated))
-        // Frame 7.3: the chip reads Stale beside what the verdict was, and
-        // the moved coordinate is a stale row, not a failed requirement, so
-        // the line counts no failure.
         #expect(invalidatedChecklist.verdict?.result == .failed)
         #expect(invalidatedChecklist.verdict?.value == "Stale")
         #expect(invalidatedChecklist.priorVerdict == "was Clean")
@@ -703,8 +594,6 @@ import Testing
         #expect(
             legacyChecklist.accessibilitySummary.contains(
                 "Verification verdict: Stale, needs attention"))
-        // With no bound coordinates to lead with, the invalidation keeps
-        // its own row.
         #expect(
             legacyChecklist.rows.first
                 == .init(
@@ -736,9 +625,6 @@ import Testing
         currentWithoutVerdict.readiness_detail = nil
         let currentChecklist = try #require(DecisionChecklistPresentation(currentWithoutVerdict))
         #expect(currentChecklist.verdict?.value == "Unavailable")
-        // Without a readiness detail the terminal-review row is the only
-        // check left, so the line counts it: the verdict word is
-        // unavailable, not the rows it would have summarized.
         #expect(
             currentChecklist.verdictLine == "Unavailable · 1 note · 1 passed")
         #expect(
@@ -750,7 +636,6 @@ import Testing
             DecisionChecklistPresentation(
                 AttentionFixtures.fixture(type: .ready_for_final_review).item))
         #expect(clean.verdict?.label == "Verification verdict")
-        // Severity first, the daemon's order inside each class.
         #expect(
             clean.rows.map(\.label) == [
                 "Commit plan", "Bound to", "Checked at", "clean-verification", "independent-review",
@@ -763,8 +648,6 @@ import Testing
         #expect(clean.passedRows.count == 5)
         #expect(clean.leadingRows.map(\.label) == ["Commit plan"])
 
-        // A handoff at a moved tip says verification ran on the merge of the
-        // head into it; a detail recorded before the tip existed shows no row.
         var movedItem = AttentionFixtures.fixture(type: .ready_for_final_review).item
         movedItem.readiness_detail = .init(
             value1: AttentionFixtures.movedTipReadinessDetail(head: movedItem.pr_head_sha))
@@ -798,16 +681,12 @@ import Testing
                     label: "repo-change-policy",
                     value: "Failed, waived for repo_change_policy by explicit human approval, waiver waiver-1",
                     result: .waived))
-        // The waiver sentence is the value the S6 fact-row rule stacks.
         #expect(try #require(degraded.rows.first).value.count > FactRow.stackThreshold)
         #expect(degraded.passedRows.count == 5)
         #expect(
             degraded.summary
                 == "Readiness checklist: Degraded, 1 waived, 1 advisory, 1 note, 5 passed.")
 
-        // The daemon's invalidation demotes the verdict, and the Bound-to
-        // row leads with the coordinate that moved and both of its values
-        // (frame 7.3), so no second row repeats the pair.
         let stale = try #require(DecisionChecklistPresentation(AttentionFixtures.staleReady().item))
         #expect(stale.verdict == .init(label: "Verification verdict", value: "Stale", result: .failed))
         #expect(
@@ -818,9 +697,6 @@ import Testing
         #expect(stale.rows.filter(\.isStale).count == 1)
         #expect(stale.rows[1].result == .note)
 
-        // An item concluded before plan revision 110 may still carry a
-        // base advance. It stays stale, the Bound-to row keeps the bound
-        // coordinates, and the advance keeps its own row with both values.
         var advanced = AttentionFixtures.staleReady().item
         advanced.readiness_invalidation?.value1.reason = .base_advanced
         advanced.readiness_invalidation?.value1.bound = "deadbeef"
@@ -841,9 +717,6 @@ import Testing
                     label: "Base advanced", value: "deadbeef → 0badf00d", result: .failed,
                     isStale: true))
 
-        // Frame 7.3's notice: one sentence, built from the same typed
-        // facts. An item with no verdict to name, or an invalidation that
-        // is not a head change, draws none.
         #expect(DecisionCardComposition.staleNotice(for: advanced) == nil)
         #expect(
             DecisionCardComposition.staleNotice(for: AttentionFixtures.staleReady().item)
@@ -860,10 +733,6 @@ import Testing
                 for: AttentionFixtures.fixture(type: .ready_for_final_review).item) == nil)
         #expect(
             AttentionDisplay.shortRevision("0123456789abcdef0123456789abcdef01234567") == "01234567")
-        // A base ref and a "repository_id#pr_number" identity are the other
-        // coordinates an invalidation carries, and both differ in the tail, so
-        // neither is truncated: a shortened pair would render two different
-        // coordinates identically and hide the change the row names.
         #expect(AttentionDisplay.shortRevision("1071234567#1074") == "1071234567#1074")
         #expect(AttentionDisplay.shortRevision("1071234567#1075") == "1071234567#1075")
         #expect(
@@ -871,9 +740,6 @@ import Testing
                 == "release/2026-09-candidate")
     }
 
-    /// The module is one accessibility element, and the passed rows are
-    /// collapsed behind a disclosure VoiceOver cannot open, so the label has
-    /// to name every requirement with its state, verdict included.
     @Test func checklistAccessibilityLabelNamesEveryRowIncludingCollapsedPassedOnes() throws {
         let degraded = try #require(
             DecisionChecklistPresentation(AttentionFixtures.degradedReady().item))
@@ -936,9 +802,6 @@ import Testing
         #expect(presentation.summary == "Verify failed, stage 3 of 4.")
     }
 
-    /// The card lists the stages the run reached with the failure on top
-    /// (frame 5.3). A stage never reached is not history, and the summary
-    /// the rail speaks still counts it.
     @Test func theFailureCardListsReachedStagesNewestFirst() throws {
         let presentation = try #require(
             DecisionStageRailPresentation.failure(
@@ -982,10 +845,6 @@ import Testing
         )
     }
 
-    /// Bars draw from the item's own history on both cards that list
-    /// yield, with no injected graphics, on one scale per card: the
-    /// largest round's total. One round, or a history with no findings,
-    /// draws none.
     @Test func yieldBarsDrawFromTheItemsOwnHistory() throws {
         let ready = try #require(
             DecisionYieldPresentation(
@@ -1018,9 +877,6 @@ import Testing
         #expect(empty.scale == 1)
     }
 
-    /// Frame 7.2: a prior comment and the agent's addressal read as
-    /// conversation. A comment the agent claimed nothing for keeps its
-    /// place with no response, never another comment's.
     @Test @MainActor func priorCommentsPairWithTheirOwnAddressal() throws {
         var item = AttentionFixtures.revisedSpecification().item
         var revision = try #require(item.spec_revision?.value1)
@@ -1050,10 +906,6 @@ import Testing
         #expect(presentation.summary.contains("Agent: The state is unreachable."))
     }
 
-    /// The fixtures reproduce the producer relation the predicate above
-    /// depends on: `acceptSpecification` writes `reason` and the
-    /// `freeside.summary` claim from the same agent summary, first iteration
-    /// and revision alike (#1098).
     @Test func specificationFixturesRepeatTheDaemonsSummaryRelation() throws {
         for item in [
             AttentionFixtures.fixture(type: .spec_approval).item,
@@ -1065,10 +917,6 @@ import Testing
         }
     }
 
-    /// A specification approval persisted before summary claims carries its
-    /// `Specification` claim alone, so the card has no unverified layer to
-    /// move the reason into and keeps the reason rather than dropping the
-    /// text entirely (#1098).
     @Test func legacySpecificationApprovalsKeepTheirReason() {
         let composition = DecisionCardComposition.forType(.spec_approval)
         var item = AttentionFixtures.fixture(type: .spec_approval).item
@@ -1077,10 +925,6 @@ import Testing
         #expect(composition.drawsReason(for: item))
     }
 
-    /// The daemon writes this item's reason as a summary line plus a
-    /// `Binding: {…}` JSON line. With typed facts the card states the cause
-    /// from them and draws no reason; an item without facts has no other
-    /// statement of its cause and keeps it.
     @Test func aDiminishingCardWithTypedFactsDropsTheBindingReason() {
         let composition = DecisionCardComposition.forType(.review_diminishing_returns)
         var item = AttentionFixtures.fixture(type: .review_diminishing_returns).item
@@ -1093,31 +937,21 @@ import Testing
         #expect(composition.drawsReason(for: item))
     }
 
-    /// The iOS sticky footer offers the recommended action exactly when the
-    /// button is off screen. Reordering the block to put the reason above the
-    /// button (#1107) made the block's own frame the wrong thing to measure:
-    /// a long reason leaves the block's top on screen with the button below
-    /// the fold, which has to count as not visible.
     @Test func theRecommendedActionIsVisibleOnlyWhileItsButtonNotItsBlockIsOnScreen() {
         let viewport: CGFloat = 800
 
-        // Fully on screen.
         #expect(
             DecisionDetailView.recommendationActionVisible(
                 frame: CGRect(x: 0, y: 300, width: 560, height: 44),
                 viewportHeight: viewport))
-        // Pushed below the fold by a long reason, with the block's top still
-        // on screen: the regression this guards.
         #expect(
             !DecisionDetailView.recommendationActionVisible(
                 frame: CGRect(x: 0, y: 900, width: 560, height: 44),
                 viewportHeight: viewport))
-        // Scrolled off the top.
         #expect(
             !DecisionDetailView.recommendationActionVisible(
                 frame: CGRect(x: 0, y: -60, width: 560, height: 44),
                 viewportHeight: viewport))
-        // Straddling each edge still counts as reachable.
         #expect(
             DecisionDetailView.recommendationActionVisible(
                 frame: CGRect(x: 0, y: -20, width: 560, height: 44),
@@ -1126,16 +960,12 @@ import Testing
             DecisionDetailView.recommendationActionVisible(
                 frame: CGRect(x: 0, y: 780, width: 560, height: 44),
                 viewportHeight: viewport))
-        // Without the scroll space, as on the macOS inspector, the top-edge
-        // test stands alone.
         #expect(
             DecisionDetailView.recommendationActionVisible(
                 frame: CGRect(x: 0, y: 900, width: 560, height: 44),
                 viewportHeight: nil))
     }
 
-    /// Visual audit D09: the card emits one container per bound proposal, in
-    /// the bound order, each keyed by its finding id and numbered by position.
     @Test func eachBoundProposalGetsItsOwnCard() throws {
         let binding = try #require(
             AttentionFixtures.fixture(type: .finding_adjudication).item
@@ -1147,9 +977,6 @@ import Testing
         #expect(cards.map(\.heading) == ["Finding 1", "Finding 2"])
     }
 
-    /// Before anything is opened, a card shows the finding's exact message,
-    /// the proposed route, who proposed it, and the reason (plan §9
-    /// revision 78, #2608).
     @Test func aFindingCardShowsItsMessageRouteAndProducerBeforeAnythingOpens() throws {
         let binding = try #require(
             AttentionFixtures.fixture(type: .finding_adjudication).item
@@ -1161,25 +988,18 @@ import Testing
         #expect(model.message == binding.proposals[0].finding_message)
         #expect(model.route == "Decline the finding")
         #expect(model.rationale == binding.proposals[0].rationale)
-        // The word stays in the keyword; `UnverifiedLabel` draws it with the
-        // button that explains it (visual audit D03).
         #expect(model.producer.spokenKeyword == "Proposed route (unverified)")
         #expect(model.producer.mark == "Agent · high")
         #expect(model.producer.sentence == "Model proposal (unverified)")
 
         #expect(engineModel.message == binding.proposals[1].finding_message)
         #expect(engineModel.route == "Fix in this PR")
-        // A model judged the engine-authorized route, so it is unverified too.
         #expect(engineModel.producer.spokenKeyword == "Proposed route (unverified)")
         #expect(engineModel.producer.mark == "Agent · engine may fix")
         #expect(
             engineModel.producer.sentence == "Model judgment with engine-authorized remediation")
     }
 
-    /// The head runs the message's title in with the heading, and the rest
-    /// of the message draws under it (#2060). A realistic message is one
-    /// long sentence, so it is all title and the card keeps its first
-    /// viewport (#1141).
     @Test func aFindingCardSplitsItsMessageIntoTitleAndBody() throws {
         var binding = try #require(
             AttentionFixtures.findingAdjudicationRealisticMessages().item
@@ -1196,12 +1016,6 @@ import Testing
         #expect(card.messageAccessibilityLabel == "Finding 1. \(binding.proposals[0].finding_message)")
     }
 
-    /// Every other proposal field has a destination inside that finding's
-    /// own disclosure, so removing the rendering below the actions lost
-    /// nothing. The daemon's coordinates sit under their own title, apart
-    /// from the producer's statements, and the binding digest stays with the
-    /// binding in Identifiers. The route list leads with the proposed
-    /// route, which states no consequence of its own.
     @Test func everyOtherFindingFieldHasADestinationInItsCardsDisclosure() throws {
         let binding = try #require(
             AttentionFixtures.fixture(type: .finding_adjudication).item
@@ -1242,11 +1056,6 @@ import Testing
         #expect(card.gatingQuestionsKeyword == "Open Question")
     }
 
-    /// A finding with no location, no confidence, no alternatives, and empty
-    /// lists keeps its card and its coordinates, and carries nothing for the
-    /// view to draw an empty section from. A daemon-produced route is not a
-    /// model's, so nothing of it draws as a quote, and with no alternative
-    /// there is no route list: one route is not a choice.
     @Test func aFindingWithNothingOptionalStillHasItsCard() throws {
         var binding = try #require(
             AttentionFixtures.fixture(type: .finding_adjudication).item
@@ -1280,11 +1089,6 @@ import Testing
         #expect(card.disclosureSummary == nil)
     }
 
-    /// The fold keeps what the operator checks: renamed now that the reason
-    /// sits above it, with a summary counting its evidence, routes, and
-    /// questions and naming only those present. Daemon Facts, cited rules,
-    /// and assumptions are inside but not counted, which keeps the summary
-    /// on its label's line within the first-viewport budget.
     @Test func theFindingFoldIsRenamedAndCountsWhatItHolds() throws {
         var binding = try #require(
             AttentionFixtures.fixture(type: .finding_adjudication).item
@@ -1305,10 +1109,6 @@ import Testing
                 == "1 evidence · 3 routes")
     }
 
-    /// The spoken card names the finding, the route's keyword, who proposed
-    /// it with the confidence its mark draws, and the route, so a model-proposed route is never heard as a
-    /// daemon fact, and each card's identically titled disclosure says
-    /// whose it is.
     @Test func aFindingCardIsSpokenWithItsFindingProducerAndRoute() throws {
         let binding = try #require(
             AttentionFixtures.fixture(type: .finding_adjudication).item
@@ -1328,10 +1128,6 @@ import Testing
                 == "Evidence and Alternatives, Finding 1, 2 evidence · 2 routes · 1 question")
     }
 
-    /// The batch action says what it covers from the bound proposals: every
-    /// one of them, at any count, and by number past two, where the stack
-    /// of findings is longer than a glance takes in. One finding keeps the
-    /// action's own label (the approved reference shows only the batch).
     @Test func acceptingStatesItsScopeFromTheBoundProposals() throws {
         let batch = AttentionFixtures.fixture(type: .finding_adjudication).item
         let single = AttentionFixtures.findingAdjudicationFixture(route: .remediate).item
@@ -1364,8 +1160,6 @@ import Testing
             FindingCardPresentation.acceptanceScope(findingCount: 1)
                 == "Accepting covers the proposed route for the one finding above.")
 
-        // Only the batch acceptance is relabeled, and only where the item
-        // binds findings.
         #expect(
             AttentionDisplay.label(.choose_alternative_route, for: batch)
                 == AttentionDisplay.label(.choose_alternative_route))
@@ -1374,9 +1168,6 @@ import Testing
                 == "Accept Recommended Route")
     }
 
-    /// The option's compact mark prints no register (R21), so the spoken
-    /// label carries "unverified", on the recommended option alone and in
-    /// the order the option is drawn.
     @Test func theRecommendedOptionStillReadsAsUnverified() {
         let recommended = AgentQuestionPresentation.Option(
             label: "Store first, then API", tradeoffs: "Existing rows migrate first.", recommended: true,
@@ -1392,9 +1183,6 @@ import Testing
                 == "Option 2, API first, then store, Clients move immediately.")
     }
 
-    /// The closed foot's mono lines say what each fold holds in the
-    /// operator's words (#2607): Evidence counts claims and attachments,
-    /// and Identifiers names the item's version and head by value.
     @MainActor @Test func theFootSummariesCountWhatEachFoldHolds() {
         #expect(DecisionDetailView.evidenceSummary(claims: 1, attachments: 0) == "1 agent claim")
         #expect(DecisionDetailView.evidenceSummary(claims: 0, attachments: 2) == "2 attachments")
@@ -1417,10 +1205,6 @@ import Testing
         #expect(DecisionDetailView.identifiersSummary(item, rows: Array(rows.prefix(2))) == "item v3 · 1 digest")
     }
 
-    /// A sentence disclosure's label carries no unverified register. The
-    /// Evidence fold draws the mark inside, so when it holds claims the
-    /// closed disclosure says aloud that they are the agent's and
-    /// unverified; attachments alone need no such word.
     @MainActor @Test func anEvidenceFoldWithClaimsSaysTheyAreUnverified() {
         #expect(
             DecisionDetailView.evidenceSpokenLabel(claims: 2, attachments: 1)
@@ -1431,9 +1215,6 @@ import Testing
         #expect(DecisionDetailView.evidenceSpokenLabel(claims: 0, attachments: 3) == nil)
     }
 
-    /// The "Scope kept" row names the exact paths the operator left unchanged,
-    /// so a long path prints whole rather than shortened: shortening a path a
-    /// reader must recognize would lose meaning.
     @Test func scopeKeptRowKeepsTheWholePathUnshortened() throws {
         let longPath =
             "daemon/internal/store/production_attempt/migrations/0007_add_publish_eligible.go"
@@ -1451,8 +1232,6 @@ import Testing
         #expect(longPath.count > FactRow.stackThreshold)
     }
 
-    /// The item looks the same after every accepted press, so the receipt
-    /// has to change for a second one to be told from the first.
     @Test func recordOnlyReceiptCountsARepeatBecauseTheItemLooksTheSame() {
         let item = AttentionFixtures.fixture(type: .system_health).item
         let first = DecisionCardComposition.recordOnlyReceipt(
@@ -1466,9 +1245,6 @@ import Testing
         #expect(Set([first, second, third]).count == 3)
     }
 
-    /// Every other accepted command keeps the head receipt: one that
-    /// concludes or revises its item, `discuss`, and a record-only command
-    /// whose item has closed since.
     @Test func recordOnlyReceiptIsOnlyForARecordOnlyCommandOnAnOpenItem() {
         let open = AttentionFixtures.fixture(type: .system_health).item
         for action in Components.Schemas.Action.allCases
@@ -1488,9 +1264,6 @@ import Testing
         }
     }
 
-    /// The receipt draws in the control group, so a card that shows one must
-    /// have a group: a record-only command is always one its item requested,
-    /// and it leaves the item open.
     @Test func everyOpenItemRequestingARecordOnlyActionDrawsAControlGroup() {
         for snapshot in AttentionFixtures.defaultInbox() where snapshot.item.status == .open {
             let recordOnly = snapshot.item.requested_decision.filter {
@@ -1501,8 +1274,6 @@ import Testing
         }
     }
 
-    /// A closed item takes no command, so its card draws no group of
-    /// disabled actions, whatever it once requested (#2097).
     @Test func closedItemsDrawNoControlGroupSinceTheyTakeNoCommand() {
         for snapshot in AttentionFixtures.closedInbox() {
             #expect(!snapshot.item.requested_decision.isEmpty, "\(snapshot.item.id)")
@@ -1510,9 +1281,6 @@ import Testing
         }
     }
 
-    // MARK: Review Guide (#2751)
-
-    /// The guide fixture's item, and the same item with its guide removed.
     private static func guidedReady() -> (
         guided: Components.Schemas.AttentionItem, unguided: Components.Schemas.AttentionItem
     ) {
@@ -1528,8 +1296,6 @@ import Testing
         let isGuideClaim = { (claim: Components.Schemas.AgentClaim) in
             claim.label == AgentClaimLabels.reviewGuide
         }
-        // The fixture's guide claim has no inline text, so without the
-        // module it is an attachment claim in the foot and the Evidence fold.
         #expect(guided.agent_claims.contains(where: isGuideClaim))
         for platform in DecisionCardComposition.UnverifiedContext.Platform.allCases {
             let drawn = DecisionCardComposition.listedClaims(guided)
@@ -1543,14 +1309,11 @@ import Testing
                 composition.evidenceClaims(from: listed, prominentClaimIndex: nil, on: platform)
                     .contains(where: isGuideClaim))
         }
-        // Only the claim the guide names leaves the lists: one with the
-        // guide's label and another digest is still listed.
         var stray = guided
         var other = try #require(guided.agent_claims.first(where: isGuideClaim))
         other.digest = "sha256:another-guide"
         stray.agent_claims.append(other)
         #expect(DecisionCardComposition.listedClaims(stray).filter(isGuideClaim) == [other])
-        // Its digest stays in Identifiers.
         let digest = try #require(guided.review_guide?.value1.claim_digest)
         #expect(
             DecisionDetailView.identifierRows(guided, proposalFacts: nil, effectProposalFacts: nil)
@@ -1573,7 +1336,6 @@ import Testing
             let context = DecisionCardComposition.UnverifiedContext(platform: platform)
             #expect(composition.unverifiedSlots(for: guided, in: context).contains(guideSlot))
             #expect(!composition.unverifiedSlots(for: unguided, in: context).contains(guideSlot))
-            // The summary comes first, so it keeps the card's one control.
             #expect(composition.infoSlot(for: guided, in: context) != guideSlot)
         }
     }
@@ -1588,14 +1350,11 @@ import Testing
             requested: guided.requested_decision,
             servedActions: guided.requested_decision.filter { $0 != .open_pr })
         #expect(!DecisionCardComposition.opensReviewStops(guided, ranking: withheld))
-        // A recommended View PR leaves the ranking's other slots, and is
-        // still served.
         let recommended = DecisionActionRanking(
             requested: guided.requested_decision, recommendedAction: .open_pr,
             servedActions: guided.requested_decision)
         #expect(recommended.recommended == .open_pr)
         #expect(DecisionCardComposition.opensReviewStops(guided, ranking: recommended))
-        // A stale item's head no longer holds the code a stop points at.
         var stale = AttentionFixtures.staleReady().item
         stale.review_guide = guided.review_guide
         #expect(DecisionCardComposition.isStale(stale))
@@ -1611,7 +1370,6 @@ import Testing
         let resolved = try #require(DecisionCardComposition.openingExcerpt(guide.stops[0]))
         #expect(resolved.path == "daemon/internal/domain/review_guide.go")
         #expect(resolved.start_line == 10)
-        // An unresolved base excerpt is nothing to open.
         #expect(DecisionCardComposition.openingExcerpt(guide.stops[1]) == nil)
         var unresolvedHead = guide.stops[0]
         unresolvedHead.excerpts[0].text = nil
@@ -1624,7 +1382,6 @@ import Testing
         #expect(DecisionReviewGuideView.lines("a\n\nb") == ["a", "", "b"])
         #expect(DecisionReviewGuideView.lines("only") == ["only"])
         #expect(DecisionReviewGuideView.lines("\n") == [""])
-        // A CRLF file: Swift reads "\r\n" as one character.
         #expect(DecisionReviewGuideView.lines("a\r\nb\r\n") == ["a", "b"])
     }
 
@@ -1679,11 +1436,7 @@ import Testing
     }
 }
 
-/// The ready card's outcome list (#3264): what the run filed, posted, or set
-/// aside, read from its run timeline.
 extension DecisionCardCompositionTests {
-    /// The ready item joined to the ready run, whose timeline lists one of
-    /// each kind of outcome.
     private static let readyItem = AttentionFixtures.publishedTaskReady().item
 
     private static func readyTimeline() throws -> Components.Schemas.RunTimeline {
@@ -1726,8 +1479,6 @@ extension DecisionCardCompositionTests {
         #expect(presentation.complete)
     }
 
-    /// No list, an empty complete one, and a timeline from a daemon that
-    /// serves no `outcomes` all draw nothing.
     @Test func anAbsentOrEmptyOutcomeListDrawsNoModule() throws {
         #expect(DecisionOutcomesPresentation(nil) == nil)
         #expect(DecisionOutcomesPresentation(RunFixtures.noOutcomes) == nil)
@@ -1747,16 +1498,11 @@ extension DecisionCardCompositionTests {
         outcomes.complete = false
         let presentation = try #require(DecisionOutcomesPresentation(outcomes))
         #expect(!presentation.complete)
-        // An empty list the daemon could not read in full still draws its
-        // notice, so it doesn't read as a run that posted nothing.
         let unread = try #require(
             DecisionOutcomesPresentation(.init(posts: [], findings: [], complete: false)))
         #expect(unread.posts.isEmpty && unread.findings.isEmpty && !unread.complete)
     }
 
-    /// A refused or capped post shows its notice's reason, and the
-    /// ledger's reason when no notice was raised; an ambiguous post shows
-    /// only a notice's.
     @Test func aRefusedPostShowsWhyItEndedThere() throws {
         func reason(_ post: Components.Schemas.RunOutcomePost) throws -> String? {
             try #require(DecisionOutcomesPresentation(.init(posts: [post], findings: [], complete: true)))
@@ -1771,8 +1517,6 @@ extension DecisionCardCompositionTests {
         #expect(try reason(Self.post(.completed, notice: "Ignored.")) == nil)
     }
 
-    /// An unreadable post has no repository, so it shows no reference; an
-    /// external finding says so.
     @Test func anUnreadablePostHasNoReferenceAndAnExternalFindingSaysSo() throws {
         let presentation = try #require(
             DecisionOutcomesPresentation(
@@ -1788,21 +1532,17 @@ extension DecisionCardCompositionTests {
         #expect(presentation.findings[0].heading == "Deferred in round 2 · external · ext-1")
     }
 
-    /// Only a final review whose run is listed loads a timeline; every
-    /// other card loads nothing.
     @Test func onlyAListedFinalReviewLoadsItsRunTimeline() throws {
         let runs = RunFixtures.defaultRuns()
         let timelines = DecisionDetailView.RunTimelines(runs: runs, cacheGeneration: 3)
         let key = try #require(timelines.requestKey(for: Self.readyItem))
         #expect(key.runID == RunFixtures.readyRunID)
-        // A replaced cache keys a reload, as the run timeline page's does.
         #expect(
             key != DecisionDetailView.RunTimelines(runs: runs, cacheGeneration: 4).requestKey(for: Self.readyItem))
 
         #expect(DecisionDetailView.RunTimelines().requestKey(for: Self.readyItem) == nil)
         for type in AttentionFixtures.fixtureTypes where type != .ready_for_final_review {
             var item = AttentionFixtures.fixture(type: type).item
-            // The ready run's id, so only the type keeps it from loading.
             item.subject = Self.readyItem.subject
             #expect(timelines.requestKey(for: item) == nil, "\(type)")
         }

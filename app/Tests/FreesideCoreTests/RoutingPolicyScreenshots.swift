@@ -4,29 +4,15 @@
 
     @testable import FreesideCore
 
-    /// The Agents pane's states for the screenshot suite, each reached
-    /// through the mock daemon the way the app reaches it.
     @MainActor enum RoutingPolicyScreenshots {
         enum State: CaseIterable {
-            /// The canvas's policy, set from the other paired device: the
-            /// three writer roles ordered alike, a reviewer, and no
-            /// drain-first account.
             case policy
-            /// The mock's default policy, which orders only the implementer,
-            /// so Writer reads `Differs by role`.
             case differs
-            /// The default orders with a drain-first account.
             case drainFirst
-            /// No policy and no agent tree: every role reads "Lineup", and
-            /// the view says why it can't change the policy.
             case noTree
-            /// An edit in progress, with an agent added to two roles.
             case editing
-            /// The same edit, also picking a drain-first account.
             case editingDrainFirst
-            /// A change the daemon never answered, waiting for Retry.
             case unconfirmed
-            /// A change refused because another device changed the policy.
             case failed
 
             var surface: String {
@@ -42,9 +28,6 @@
                 }
             }
 
-            /// An edit in progress, which the app draws in the `Change
-            /// order…` sheet; the suite draws no sheet, so it renders the
-            /// editor itself.
             var isEditing: Bool {
                 switch self {
                 case .editing, .editingDrainFirst: true
@@ -53,8 +36,6 @@
             }
         }
 
-        /// The policy the canvas frame draws: the writer roles share one
-        /// order and the reviewer has its own.
         static func canvasPolicy() -> Components.Schemas.RoutingPolicy {
             var policy = UsageFixtures.defaultRoutingPolicy()
             let writers = [UsageFixtures.readingCollectorID, UsageFixtures.unsupportedCollectorID]
