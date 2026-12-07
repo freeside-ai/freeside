@@ -1,33 +1,33 @@
 // Package forge is a loopback double of the GitHub surface the publisher
-// uses, with the local-git publication transport that pushes to it. The
-// integration tests script it to drive publication through every recovery
-// path; the ephemeral scenario daemon serves it in-process so a scripted run
-// publishes a pull request without reaching GitHub.
+// uses, paired with the local-git publication transport that pushes to it.
+// Integration tests script it across recovery paths; the ephemeral scenario
+// daemon serves it in-process so scripted runs publish PRs without GitHub.
 //
-// The doubles' state is exported on purpose. Tests set faults and inspect
-// effects directly, so a field like Forge.PRs is read and written under
-// Forge.Mu by the caller, the way the handler itself does. The double is
-// not a contract: it answers exactly the requests the publisher makes today
-// and reports anything else through Config.Report.
+// State is exported on purpose: tests set faults and inspect effects directly
+// (reading and writing fields like Forge.PRs under Forge.Mu as the handler
+// does). The double is not a contract: it answers only the requests the
+// publisher makes today and reports anything else through Config.Report.
 //
 // Layout:
 //
-//   - forge.go      Forge, its pull requests, the token source and auditor
-//   - forges.go     Forges and Transports, for several repositories at once
-//   - transport.go  Transport, the checkout it seals, and its re-entry fetches
+//   - forge.go      Forge, pull requests, token source, and auditor
+//   - forges.go     Forges and Transports for several repositories
+//   - transport.go  Transport, its sealed checkout, and re-entry fetches
 //
-// The double keeps the real transport's dependencies where dropping one would
-// mask a defect: PushHead reads the checkout's Dir, as the real transport
-// pushes from the working tree, so a review that consumed the checkout fails
-// here too; branch and head come off the gate capability, so a push the
-// Publisher never cleared cannot stand in; PR responses always carry Draft,
-// since the forge fails closed on its absence; and the Auditor reports the
-// ref it was asked for, since the handoff refuses an audit of another ref. A
-// Forge request with the wrong token is answered 401 and reported. Git
-// neutralizes ambient, global, and system config and fixes the identity and
-// date, so a commit it writes has the same SHA on every run.
+// Kept dependencies (dropping any would mask a defect):
 //
-// The Before hooks on TokenSource, Auditor, Transport, and RoundTripper take
-// no context, so a test that blocks in one is not released by the caller's
-// deadline or the client's timeout.
+//   - PushHead reads the checkout's Dir (as the real transport pushes from the
+//     working tree), so a review that consumed the checkout fails here too.
+//   - Branch and head come from the gate capability, so a push the Publisher
+//     never cleared cannot stand in.
+//   - PR responses always carry Draft, because the forge fails closed on its
+//     absence.
+//   - Auditor reports the requested ref, because the handoff refuses any other.
+//
+// Wrong tokens receive 401 and are reported through Config.Report. Git clears
+// ambient, global, and system config and pins identity and date so commits
+// produce identical SHAs across runs.
+//
+// Before hooks on TokenSource, Auditor, Transport, and RoundTripper take no
+// context, so a blocking test hook is not released by deadlines or timeouts.
 package forge
