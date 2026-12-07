@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -30,11 +31,21 @@ type repository struct {
 }
 
 func run(args []string, dir string, env []string, stdout, stderr io.Writer) int {
-	if len(args) < 2 {
-		_, _ = fmt.Fprintln(stderr, "usage: freeside-comment-proof <base> <head> [<path>...]")
+	flags := flag.NewFlagSet("freeside-comment-proof", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	flags.Usage = func() {
+		_, _ = fmt.Fprintln(stderr, "usage: freeside-comment-proof [--allow-package-doc] <base> <head> [<path>...]")
+	}
+	allowPackageDoc := flags.Bool("allow-package-doc", false, "allow edits to a doc.go package doc")
+	if err := flags.Parse(args); err != nil {
 		return 2
 	}
-	base, head, paths := args[0], args[1], args[2:]
+	if flags.NArg() < 2 {
+		flags.Usage()
+		return 2
+	}
+	base, head, paths := flags.Arg(0), flags.Arg(1), flags.Args()[2:]
+	opts := gocomment.CompareOptions{AllowPackageDoc: *allowPackageDoc}
 	repo := repository{dir: dir, env: env}
 	changes, err := repo.changes(base, head, paths)
 	if err != nil {
@@ -47,7 +58,7 @@ func run(args []string, dir string, env []string, stdout, stderr io.Writer) int 
 	}
 	differ := 0
 	for _, c := range changes {
-		reason, err := repo.check(base, head, c)
+		reason, err := repo.check(base, head, c, opts)
 		if err != nil {
 			_, _ = fmt.Fprintf(stderr, "freeside-comment-proof: %s: %v\n", c.path, err)
 			return 2
@@ -84,7 +95,7 @@ func (r repository) changes(base, head string, paths []string) ([]change, error)
 	return changes, nil
 }
 
-func (r repository) check(base, head string, c change) (string, error) {
+func (r repository) check(base, head string, c change, opts gocomment.CompareOptions) (string, error) {
 	switch {
 	case c.status == "A":
 		return "added", nil
@@ -103,7 +114,7 @@ func (r repository) check(base, head string, c change) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := gocomment.Compare(c.path, baseSrc, headSrc); err != nil {
+	if err := gocomment.CompareWithOptions(c.path, baseSrc, headSrc, opts); err != nil {
 		return err.Error(), nil
 	}
 	return "", nil

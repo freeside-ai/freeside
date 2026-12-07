@@ -36,7 +36,7 @@ func Strip(name string, src []byte, opts Options) (stripped []byte, generated bo
 }
 
 func (s *source) removableSpans() []span {
-	kept := s.keptSpans()
+	kept := s.keptSpans(false)
 	var removed []span
 	for _, group := range s.file.Comments {
 		for _, c := range group.List {

@@ -369,10 +369,14 @@ and their share of lines was rising. Decision record:
   them on a file whose comments came back.
   `go run ./cmd/freeside-comment-strip <file>...` removes every comment
   but the survivors from the named Go files.
-  `go run ./cmd/freeside-comment-proof <base> <head> <path>...` proves
-  that the change between two revisions touched nothing but comments.
-  Detail: `daemon/internal/gocomment/doc.go`. For Swift, run from the
-  repository root.
+  `go run ./cmd/freeside-comment-proof [--allow-package-doc] <base> <head> <path>...`
+  proves that the change between two revisions touched nothing but
+  comments; `--allow-package-doc` also allows prose edits in a `doc.go`
+  file's package doc while keeping every code-token and tool-directive
+  check intact. A comment-drain or comment-strip unit proves with the
+  default command without `--allow-package-doc`, so a lost `doc.go`
+  package doc still fails. Detail: `daemon/internal/gocomment/doc.go`. For
+  Swift, run from the repository root.
   `swift run --package-path app/CommentTools freeside-swift-comment-strip <file>...`
   and
   `swift run --package-path app/CommentTools freeside-swift-comment-proof <base> <head> <path>...`
@@ -544,13 +548,18 @@ engineering. Decision record: `devlog/2026-11-03-1442-assurance-tiers.md`.
     it writes to a real external service, as the opt-in live suites
     (`*_live_test.go`) do.
 - **A proven comment-only change is Tier B.** A change to a Tier A path is
-  Tier B when `freeside-comment-proof` (Code Comments) passes on that
-  path's files: the code with comments skipped and the kept directives are
-  unchanged, so the change grants and screens nothing new. Such a change to
-  a shared package isn't a `kind:contract` unit (Contract Changes). A
-  proof that fails or didn't run leaves the change at its path's tier.
-  Record the proof's command and output in the PR's Verification. Decision
-  record: `devlog/2026-12-04-0839-no-code-comments.md`.
+  Tier B when `freeside-comment-proof` or
+  `freeside-comment-proof --allow-package-doc` (Code Comments) passes on
+  that path's files: the code with comments skipped and the kept
+  directives are unchanged (with `--allow-package-doc` permitting prose
+  edits in a `doc.go` package doc while still checking every token and
+  directive inside it), so the change grants and screens nothing new. Such
+  a change to a shared package isn't a `kind:contract` unit (Contract
+  Changes). A proof that fails or didn't run leaves the change at its
+  path's tier. Record the proof's command and output in the PR's
+  Verification. Decision records:
+  `devlog/2026-12-04-0839-no-code-comments.md` and
+  `devlog/2026-12-07-0538-doc-go-proof-tier-b.md`.
 - **An unlisted file joins the list.** Work in a file the list misses is
   still Tier A when it does what a Tier A category names (grants
   authority, stores or injects a credential, deletes real state, rewrites
@@ -1707,8 +1716,9 @@ also carry its first behavioral consumer, under the conditions in
 waits for the merge. Other work never edits shared packages in passing:
 needing a contract change means filing the contract issue and listing it as
 `starts-after`. A change to a shared package that `freeside-comment-proof`
-passes changes no contract and needs no `kind:contract` unit (Assurance
-Tiers, Classification).
+(including `--allow-package-doc` for `doc.go` package-doc edits) passes
+changes no contract and needs no `kind:contract` unit (Assurance Tiers,
+Classification).
 
 Contract units need no coordination rule beyond rule 3, because of how a
 contract change is made:
