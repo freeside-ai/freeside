@@ -4,13 +4,9 @@ import Testing
 
 @testable import FreesideCore
 
-/// The task's event rail as rows: which daemon events it keeps, how each
-/// reads, and where a stage start is drawn.
 @Suite struct TaskPageRowsTests {
     private typealias Row = TimelineRail.Row
 
-    /// A row as one line: `>` for a stage start, `!` for a failure, and a
-    /// trailing `*` on the rows that read as the head of the rail.
     private func lines(
         _ timeline: Components.Schemas.TaskTimeline,
         reviewRounds: [String: [Components.Schemas.RunReviewRound]] = [:]
@@ -36,9 +32,6 @@ import Testing
 
     @Test func aSingleCampaignReadsThroughToVerification() {
         let timeline = TaskStageFixtures.history(.verification)
-        // The attempt's result is recorded after the review of its work
-        // and does not read as a return to implementation. Verification
-        // starts under its first recorded result.
         #expect(
             lines(timeline)
                 == [
@@ -55,8 +48,6 @@ import Testing
 
     @Test func aPublishedTaskStartsVerificationUnderItsVerificationRecord() {
         let timeline = TaskHistoryFixtures.history(.published)
-        // The PR and publication readiness sit above the start, in
-        // Verification, not as rows under Review's.
         #expect(
             lines(timeline) == [
                 "PR opened · #110 *",
@@ -74,8 +65,6 @@ import Testing
     }
 
     @Test func aPublicationMilestoneWithNoVerificationRecordStartsVerification() {
-        // A legacy record carries no verification detail, so the
-        // publication milestone is the first event at Verification.
         var script = TaskStageFixtures.script(.review)
         script.wait(9)
         script.review(TaskStageFixtures.implementationRun, round: 1, .review_completed, outcome: .clean)
@@ -89,8 +78,6 @@ import Testing
     }
 
     @Test func aSecondVerificationResultDrawsNoSecondStart() {
-        // A reevaluation records another result while the task already
-        // stands at Verification.
         var script = TaskStageFixtures.script(.review)
         script.wait(9)
         script.review(TaskStageFixtures.implementationRun, round: 1, .review_completed, outcome: .clean)
@@ -120,8 +107,6 @@ import Testing
     }
 
     @Test func aReturnToImplementationAfterReviewDrawsANewStart() {
-        // The review round's own invocation result is left out, and the
-        // attempt's second work result names its pass.
         #expect(
             lines(TaskStageFixtures.history(.returned))
                 == [
@@ -143,8 +128,6 @@ import Testing
                     "> Specification started *",
                     "> Implementation started · Attempt 1",
                 ] + specificationPhase)
-        // A campaign that never left Specification is still followed by a
-        // new start point: the campaign changed, though the stage did not.
         var script = TaskStageFixtures.Script()
         script.campaign("first", specification: "spec-1")
         script.submit("spec-1", role: .specification, attempt: 1, campaign: "first")
@@ -157,8 +140,6 @@ import Testing
             ])
     }
 
-    /// A specification run is named by its phase, never as `Attempt 1`,
-    /// which its implementation run also is (#1462).
     @Test func aSpecificationRunIsNamedByItsPhase() {
         var script = TaskStageFixtures.Script()
         script.campaign("first", specification: "spec-1")
@@ -180,7 +161,6 @@ import Testing
 
     @Test func aRemediationReadsAsAReturnToImplementation() {
         var script = TaskStageFixtures.script(.remediation)
-        // The decision sits under the remediator's start, at its own time.
         #expect(
             lines(script)
                 == [
@@ -192,8 +172,6 @@ import Testing
         #expect(
             rows[1].recordedAt
                 == script.reviewRounds[TaskStageFixtures.implementationRun]?.first?.remediation?.value1.decided_at)
-        // The remediator's result is the remediation's, not a second pass
-        // of the attempt, and the re-review returns to Review.
         script.wait(20)
         script.milestone(
             TaskStageFixtures.implementationRun, .terminal_recorded, invocation: TaskStageFixtures.remediator,
@@ -208,8 +186,6 @@ import Testing
                     "> Implementation started · Remediation · Round 1",
                     "Round 1 findings decided · 2 to remediation · 1 declined",
                 ] + firstReview + specificationPhase)
-        // With no review facts loaded the rail reads as it did before them:
-        // the remediator's start is machinery and its result a work result.
         #expect(
             lines(script.timeline)
                 == ["Round 2 requested *", "Attempt 1 completed"] + firstReview + specificationPhase)
@@ -235,8 +211,6 @@ import Testing
         script.decide(
             TaskStageFixtures.implementationRun, round: 1, remediate: 3, declined: 0,
             remediator: TaskStageFixtures.remediator)
-        // No declined count when nothing was declined, and no stage start:
-        // the task is still in Review until the remediator starts.
         #expect(lines(script) == ["Round 1 findings decided · 3 to remediation *"] + firstReview + specificationPhase)
         let rows = TaskTimelinePresentation.rows(script.timeline, reviewRounds: script.reviewRounds)
         #expect(TaskTimelinePresentation.newestStage(rows) == .review)
@@ -252,7 +226,6 @@ import Testing
             remediator: TaskStageFixtures.remediator)
         script.wait()
         script.event(.stop_requested)
-        // The stop is newer than the decision, so it leads the rail.
         #expect(
             lines(script)
                 == ["Stop requested *", "Round 1 findings decided · 3 to remediation"] + firstReview
@@ -319,9 +292,6 @@ import Testing
             script.review("\(campaign)-impl", round: round, .review_completed, outcome: .findings)
             script.wait()
         }
-        // The first campaign's round was declined outright; the second's
-        // went to a remediator, whose start is a return to the second
-        // campaign's Implementation.
         script.decide("first-impl", round: 1, remediate: 0, declined: 2)
         script.decide("second-impl", round: 1, remediate: 1, declined: 1, remediator: "second-remediation")
         script.wait()
@@ -342,8 +312,6 @@ import Testing
     }
 
     @Test func anExternalReviewReEntryStartsReviewUnderItsCause() {
-        // The withdrawn ready card's cause names the reviewer and the pull
-        // request, and starts Review before the round's request does.
         let published = lines(TaskHistoryFixtures.history(.published)).map {
             $0.replacingOccurrences(of: " *", with: "")
         }
@@ -359,9 +327,6 @@ import Testing
             TaskTimelinePresentation.newestReviewRound(TaskHistoryFixtures.externallyReviewed(requested: false)) == 2)
     }
 
-    /// A recorded verification start moves the rail to Verification at its
-    /// own instant; the writer's export and the verification's results
-    /// draw their own rows and count as no pass (#3446).
     @Test func verificationMilestonesDrawTheirOwnRows() {
         let run = "history-implementation-1"
         let instant = TaskHistoryFixtures.instant
@@ -392,16 +357,12 @@ import Testing
                     "! Verification failed", "> Verification started",
                 ] + published)
 
-        // A remediator's export reads as the remediation's.
         var round = RunFixtures.reviewRound(.completed, round: 2, findings: true)
         round.remediation = .init(value1: .init(invocation_id: "inv-\(run)-2", finding_ids: ["finding-1"]))
         #expect(
             lines(timeline, reviewRounds: [run: [round]]).contains("Remediation work finished · Import passed"))
     }
 
-    /// Current Run's round entry: what opened the round, the newest step
-    /// not yet finished, and when the round opened; none once the run
-    /// publishes or a later round opens (#3446).
     @Test func anExternalRoundNamesItsTriggerAndCurrentStep() throws {
         let run = "history-implementation-1"
         let instant = TaskHistoryFixtures.instant
@@ -432,13 +393,11 @@ import Testing
         var timeline = TaskHistoryFixtures.externalRoundVerifying()
         let verifying = try #require(round(timeline))
         #expect(verifying.step == .verifying)
-        // A device clock behind the round's newest record still counts to it.
         #expect(verifying.elapsed(now: at(-20)) == 60)
         #expect(verifying.elapsed(now: at(0)) == 8 * 60)
 
         timeline.events.insert(milestone(.verification_passed, "verify-\(run)-2", -6), at: 0)
         #expect(try #require(round(timeline)).step == .publishing)
-        // The round's own review request is its review, not a new round.
         let reviewing = RunFixtures.reviewRound(.running, round: 2, requestedAt: at(-5))
         #expect(try #require(round(timeline, [reviewing])).step == .reviewing)
         var remediating = RunFixtures.reviewRound(.completed, round: 2, findings: true, requestedAt: at(-5))
@@ -459,8 +418,6 @@ import Testing
     }
 
     @Test func aTaskLineNamesTheActorOnlyWhenItIsTheRouter() {
-        // Only a replaced agent takes the arrow: the router's fallback never
-        // ran the agent it passed over. No line event starts a stage.
         let published = lines(TaskHistoryFixtures.history(.published)).map {
             $0.replacingOccurrences(of: " *", with: "")
         }
@@ -476,9 +433,6 @@ import Testing
     }
 
     @Test func aTriageEventNamesTheTierOrTheFailureAndItsReason() throws {
-        // The task proceeds whatever the outcome, so the row is an event, and
-        // the triager's advisory reason is its explanation, which the page
-        // folds behind the row's marker (#3455), not a printed sub line.
         let rows = TaskTimelinePresentation.rows(TaskStageFixtures.history(.specification))
         let row = try #require(rows.first { $0.label.hasPrefix("Specifying tier") })
         #expect(row.label == "Specifying tier · Escalated")
@@ -503,9 +457,6 @@ import Testing
         #expect(TaskTimelinePresentation.label(.specifier_triaged) == "Specifying tier chosen")
     }
 
-    /// #3455: a reason that says why something failed is never folded. A
-    /// triage that got no answer prints its reason as the row's context,
-    /// and a failure row's explanation never folds.
     @Test func aFailureReasonStaysPrinted() throws {
         var history = TaskStageFixtures.history(.specification)
         let index = try #require(history.events.firstIndex { $0.kind == .specifier_triaged })
@@ -523,15 +474,11 @@ import Testing
         let cleared = Components.Schemas.TaskEventTaskLine(
             line_id: digest, role: .reviewer, version: 2, source: .cli_line_change, superseded_agent: "codex")
         #expect(TaskTimelinePresentation.label(cleared) == "Reviewing agent back to lineup · codex")
-        // The version after a clear replaces no agent, so it has no arrow.
         let again = Components.Schemas.TaskEventTaskLine(
             line_id: digest, role: .reviewer, agent: "claude-a", version: 3, source: .cli_line_change)
         #expect(TaskTimelinePresentation.label(again) == "Reviewing agent set · claude-a")
     }
 
-    /// A version reads in the encoding it recorded: a legacy line by agent
-    /// name, a selection as `enrollment · model · effort`, so a move from a
-    /// name to a selection names both sides.
     @Test func aSelectionLineReadsAsItsEnrollmentModelAndEffort() {
         let digest = "sha256:" + String(repeating: "a", count: 64)
         let selection = Components.Schemas.TaskLineSelection(
@@ -551,7 +498,6 @@ import Testing
     }
 
     @Test func aRunWithNoRoleKeepsItsLabelsAndDrawsNoStart() {
-        // Its review is still a stage the events name.
         #expect(
             lines(TaskStageFixtures.history(.noRole)) == [
                 "> Review started · Round 1 requested *",
@@ -571,8 +517,6 @@ import Testing
             let rows = TaskTimelinePresentation.rows(timeline)
             #expect(rows[0].kind == .stageStart(stage))
             #expect(rows.map(\.isNewest) == [true] + Array(repeating: false, count: rows.count - 1))
-            // The start point is the event's own row, at its time. The
-            // invocation's start after a submission is machinery.
             let source = timeline.events.first { $0.milestone?.value1.kind != .invocation_started }
             #expect(rows[0].recordedAt == source?.recorded_at)
             #expect(TaskTimelinePresentation.newestStage(rows) == stage)
@@ -583,10 +527,6 @@ import Testing
         #expect(TaskTimelinePresentation.newestStage(TaskTimelinePresentation.rows(history([]))) == nil)
     }
 
-    /// Each stage start is the row of the event it is read from: the stage
-    /// first, the event's words after, its time and item link, and no
-    /// separate start row. Covers a run's submission, a review request, a
-    /// verification record, and a remediator's start.
     @Test func eachStageStartMergesIntoTheEventItIsReadFrom() throws {
         let run = TaskStageFixtures.implementationRun
         var script = TaskStageFixtures.script(.remediation)
@@ -615,9 +555,6 @@ import Testing
                 .stageStart(.verification), .stageStart(.review), .stageStart(.implementation),
                 .stageStart(.review), .stageStart(.implementation), .stageStart(.specification),
             ])
-        // No row states a start on its own, apart from Specification's,
-        // whose run its stage start already names, and no event row
-        // repeats one.
         let bare = ["Implementation", "Review", "Verification"].map { "\($0) started" }
         #expect(!rows.contains { bare.contains($0.label) })
         #expect(
@@ -625,7 +562,6 @@ import Testing
                 ["Round 1 requested", "Round 2 requested", "Attempt 1 started", "Specification run started"]
                     .contains($0.label)
             })
-        // Each start carries its event's time and its event's link.
         let events = script.timeline.events
         let verification = try #require(events.first { $0.kind == .verification_recorded })
         let request = try #require(events.first { $0.kind == .review_requested && $0.review?.value1.round == 2 })
@@ -644,8 +580,6 @@ import Testing
     }
 
     @Test func rowsKeepTheDaemonsOrderAtOneInstant() {
-        // Every event shares one instant, so only the order received can
-        // place them, start points included.
         var script = TaskStageFixtures.Script()
         script.event(.task_created)
         script.approve("campaign", specification: "spec", implementation: "implementation")
@@ -675,7 +609,6 @@ import Testing
                 "PR merged · #110 *", "! Stop failed", "Stop requested", "PR opened · #110",
                 "> Implementation started · Attempt 3",
             ])
-        // No row carries a run, campaign, or invocation id.
         for row in rows {
             #expect(!row.label.contains("campaign"))
             #expect(!row.label.contains("run"))
@@ -684,8 +617,6 @@ import Testing
     }
 
     @Test func aSavedTimelineWithOnlyCreationRecoversItsNestedEvents() {
-        // The recovery path for an older saved projection still feeds the
-        // rail: the section's and run's events, newest first.
         let legacy = TaskHistoryFixtures.history(.legacy)
         var saved = legacy
         saved.sections[0].runs[0].events = legacy.events.filter { $0.kind != .task_created }

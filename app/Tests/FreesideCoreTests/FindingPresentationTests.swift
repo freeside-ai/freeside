@@ -68,9 +68,8 @@ import Testing
         #expect(!finding.body.isEmpty)
     }
 
-    /// The underline belongs to the heading, so it draws no rule of its own.
     @Test(arguments: ["Heading\n---\n\nText.", "Two-line\nheading\n===", "Heading\n-"])
-    func setextHeadingIsABlockWithItsUnderline(message: String) {
+    func setextHeadingIsABlockWithItsUnderlineAndDrawsNoRuleOfItsOwn(message: String) {
         let finding = FindingPresentation(message: message)
         #expect(finding.title == nil)
         guard case .heading = finding.body.first else {
@@ -102,8 +101,6 @@ import Testing
         #expect(finding.body.isEmpty)
     }
 
-    /// Markdown that parses by leaving text out draws as written: the body
-    /// is the raw remainder as one literal block.
     @Test func bodyTheParserDropsTextFromFallsBackToRawText() {
         let finding = FindingPresentation(message: "Stale link. See [x].\n\n[x]: <> \"⚠️\"")
         #expect(finding.title.map { String($0.characters) } == "Stale link.")
@@ -115,9 +112,6 @@ import Testing
         #expect(FindingPresentation.severityLabel("P2") == "P2")
     }
 
-    /// The chip's weight says what the daemon will do with the finding:
-    /// ink where it holds for a decision, faint where it is advisory, and
-    /// dashed faint for a finding with no badge.
     @Test func severityCutFollowsWhetherTheFindingHoldsForADecision() {
         #expect(FindingPresentation.severityCut("P0") == (.ink, false))
         #expect(FindingPresentation.severityCut("P1") == (.ink, false))

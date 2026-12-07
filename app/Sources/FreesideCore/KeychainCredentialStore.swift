@@ -20,13 +20,6 @@ struct KeychainSecurityOperations: @unchecked Sendable {
         })
 }
 
-/// The real store: one generic-password item per service name, the device id
-/// as the account and a versioned encoding of the private grant as item data,
-/// stored in the Data Protection Keychain and readable after first unlock so
-/// background work can authenticate and subscribe. On macOS, a valid item in
-/// the legacy file-based Keychain is copied and verified before removal. A
-/// legacy token-only payload fails loud and requires re-pairing; there is no
-/// safe way to reconstruct its one-time subscription.
 public struct KeychainCredentialStore: DeviceCredentialStore {
     public struct KeychainError: Error {
         public let status: OSStatus
@@ -110,10 +103,6 @@ public struct KeychainCredentialStore: DeviceCredentialStore {
     }
 
     public func save(_ credential: DeviceCredential) throws {
-        // Pairing replaces the whole identity (a new pairing is a new
-        // device, #64), so save is delete-then-add, not an update of token
-        // bytes under an old account. On macOS, remove legacy material first:
-        // a legacy ACL failure must not delete the usable authoritative item.
         let data: Data
         do {
             data = try JSONEncoder().encode(StoredCredential(credential))
@@ -200,11 +189,6 @@ public struct KeychainCredentialStore: DeviceCredentialStore {
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
         ]
-        // Always explicit: on macOS a query that omits this key targets both
-        // keychains (SecItemCategorizeQuery), so a "legacy" delete without it
-        // also removed the authoritative Data Protection item on every load
-        // (#997). `false` scopes the legacy backend to the file-based
-        // Keychain alone; other platforms ignore the key.
         query[kSecUseDataProtectionKeychain as String] = backend == .dataProtection
         return query
     }

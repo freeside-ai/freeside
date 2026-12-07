@@ -54,10 +54,7 @@ import Testing
                 inputIsReady: true))
     }
 
-    /// Return follows the fill (R6): while a held finding pick moves the
-    /// fill to Choose Another Route, Return does not send the acceptance,
-    /// which would drop the pick (#3011).
-    @Test func returnLeavesARecommendationThatDoesNotHoldTheFill() {
+    @Test func returnNeverAcceptsARecommendationThatWouldDropAHeldPick() {
         #expect(
             !DecisionKeyboardGate.canTakeRecommendation(
                 rankedRecommendation: .accept_recommended_route,

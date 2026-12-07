@@ -4,15 +4,6 @@ import Testing
 
 @testable import FreesideModel
 
-/// The New Task form's agent choices: the lines they send, what each
-/// enrollment offers and how a pick fills the selection, the readings beside
-/// each enrollment, the stale-choice check, and the labels. The default
-/// catalog lists three enrollments: claude-a-mac and codex-b-mac discovered
-/// with different models, and claude-a-mini not discovered yet, where only
-/// claude-secondary runs. Its lineup binds specifier and implementer to
-/// claude-primary (claude-a-mac, claude-opus, high), remediator to
-/// claude-secondary (claude-a-mini, claude-opus, max), and reviewer to
-/// codex-primary (codex-b-mac, gpt-codex, harness_default).
 @Suite struct AgentChoiceDisplayTests {
     typealias Line = Components.Schemas.TaskLineInput
     typealias Selection = AgentChoiceDisplay.Selection
@@ -20,16 +11,11 @@ import Testing
 
     private func selection(_ agent: String) -> Selection { UsageFixtures.agentSelection(agent) }
 
-    /// A selection on claude-a-mac whose model its discovery doesn't list.
     private func retired(_ model: String) -> Selection {
         UsageFixtures.selection(UsageFixtures.readingCollectorID, model, "high")
     }
 
-    // MARK: Lines
-
     @Test func oneAgentForTheWriterRolesAndAReviewerSendsTheOldWriterAndReviewerLines() {
-        // The old Writer and Reviewer triggers sent these four lines, in this
-        // order, for writer claude-secondary and reviewer codex-primary.
         let choices: [AgentChoiceDisplay.Role: Selection] = [
             .reviewer: selection("codex-primary"), .remediator: selection("claude-secondary"),
             .implementer: selection("claude-secondary"), .specifier: selection("claude-secondary"),
@@ -58,8 +44,6 @@ import Testing
         #expect(AgentChoiceDisplay.taskLines(choices: [:]) == nil)
     }
 
-    // MARK: Picking
-
     @Test func eachEnrollmentOffersItsDiscoveredModelsOrItsTreeAgentsSelections() {
         let claude = AgentChoiceDisplay.models(on: UsageFixtures.readingCollectorID, catalog: catalog)
         #expect(claude.map(\.id) == ["claude-opus", "claude-sonnet"])
@@ -67,9 +51,7 @@ import Testing
         #expect(claude[1].efforts == ["harness_default", "low", "medium", "high"])
         let codex = AgentChoiceDisplay.models(on: UsageFixtures.unsupportedCollectorID, catalog: catalog)
         #expect(codex.map(\.id) == ["gpt-codex", "gpt-mini"])
-        // A model with no effort levels takes only the harness default.
         #expect(codex[1].efforts == ["harness_default"])
-        // Not discovered yet: what the lineup runs on it, by id.
         #expect(
             AgentChoiceDisplay.models(on: UsageFixtures.readingSecondEnrollmentID, catalog: catalog) == [
                 .init(id: "claude-opus", name: "claude-opus", efforts: ["max"])
@@ -83,12 +65,10 @@ import Testing
     }
 
     @Test func pickingAnEnrollmentTakesTheLineupModelWhenItIsOfferedAtTheHarnessDefault() {
-        // The implementer's lineup runs claude-opus; the enrollment reports it.
         #expect(
             AgentChoiceDisplay.choosing(
                 enrollment: UsageFixtures.readingCollectorID, role: .remediator, catalog: catalog)
                 == UsageFixtures.selection(UsageFixtures.readingCollectorID, "claude-opus", "harness_default"))
-        // codex doesn't report claude-opus, so its first model stands in.
         #expect(
             AgentChoiceDisplay.choosing(
                 enrollment: UsageFixtures.unsupportedCollectorID, role: .implementer, catalog: catalog)
@@ -96,8 +76,6 @@ import Testing
         #expect(
             AgentChoiceDisplay.choosing(enrollment: UsageFixtures.readingCollectorID, role: .reviewer, catalog: catalog)
                 == UsageFixtures.selection(UsageFixtures.readingCollectorID, "claude-opus", "harness_default"))
-        // Not discovered yet, the enrollment offers only what the tree runs
-        // on it, which has no harness default.
         #expect(
             AgentChoiceDisplay.choosing(
                 enrollment: UsageFixtures.readingSecondEnrollmentID, role: .implementer, catalog: catalog)
@@ -110,21 +88,15 @@ import Testing
     }
 
     @Test func aLineupModelNamedByWhatAnAliasResolvesToIsOffered() {
-        // The tree names the provider model; discovery lists it under an
-        // alias that resolves to it, which the daemon accepts.
         var resolved = catalog
         resolved.enrollments[0].discovery?.value1.models[0].resolved_model = "claude-opus-5-5"
         resolved.lineup[1].selection.model_id = "claude-opus-5-5"
         let chosen = AgentChoiceDisplay.choosing(
             enrollment: UsageFixtures.readingCollectorID, role: .implementer, catalog: resolved)
-        // The pick records the catalog entry's id, not the lineup's spelling.
         #expect(chosen == UsageFixtures.selection(UsageFixtures.readingCollectorID, "claude-opus", "harness_default"))
         #expect(chosen.map { AgentChoiceDisplay.offers(resolved, $0) } == true)
     }
 
-    /// #3027: New Task recorded `opus` and Change Agent `claude-opus-5-5`
-    /// for one model. An enrollment pick and a model pick of the same model
-    /// now record the same id, the catalog entry's.
     @Test func anEnrollmentPickAndAModelPickOfOneModelRecordOneID() {
         var resolved = catalog
         resolved.enrollments[0].discovery?.value1.models[0].resolved_model = "claude-opus-5-5"
@@ -149,16 +121,10 @@ import Testing
         #expect(
             AgentChoiceDisplay.choosing(model: "gpt-mini", from: codexHigh, catalog: catalog)
                 == UsageFixtures.selection(UsageFixtures.unsupportedCollectorID, "gpt-mini", "harness_default"))
-        // The model already chosen, or one the enrollment doesn't offer,
-        // changes nothing.
         #expect(AgentChoiceDisplay.choosing(model: "claude-opus", from: opusMax, catalog: catalog) == opusMax)
         #expect(AgentChoiceDisplay.choosing(model: "gpt-codex", from: opusMax, catalog: catalog) == opusMax)
     }
 
-    /// The one rule both role menus pick through: an enrollment resets the
-    /// model and effort, a model keeps an effort it reports, an effort
-    /// replaces the effort alone, and a pick that changes nothing returns the
-    /// current selection, so neither menu writes or sends for it.
     @Test func aMenuPickFollowsTheChoosingRulesAndAnIdlePickReturnsTheCurrentSelection() {
         let opusMax = UsageFixtures.selection(UsageFixtures.readingCollectorID, "claude-opus", "max")
         func pick(_ pick: AgentChoiceDisplay.Pick, from current: Selection?) -> Selection? {
@@ -179,24 +145,18 @@ import Testing
                 == UsageFixtures.selection(UsageFixtures.readingCollectorID, "claude-opus", "high"))
         #expect(pick(.enrollment(nil), from: opusMax) == nil)
 
-        // Picking the chosen enrollment keeps its model and effort.
         #expect(pick(.enrollment(UsageFixtures.readingCollectorID), from: opusMax) == opusMax)
         #expect(pick(.model("claude-opus"), from: opusMax) == opusMax)
         #expect(pick(.effort("max"), from: opusMax) == opusMax)
-        // A model or effort needs a selection, and an enrollment offering no
-        // model offers nothing to pick.
         #expect(pick(.model("claude-opus"), from: nil) == nil)
         #expect(pick(.effort("high"), from: nil) == nil)
         #expect(pick(.enrollment("enrollment-unknown"), from: opusMax) == opusMax)
     }
 
-    // MARK: Usage readings
-
     private static let base = Date(timeIntervalSince1970: 1_786_502_400)
     private static let utc = TimeZone(identifier: "UTC")!
     private static let locale = Locale(identifier: "en_US_POSIX")
 
-    /// An instant `offset` after the fixtures' epoch, as the form prints it.
     private func time(_ offset: TimeInterval) -> String {
         FreesideFormat.shortTime(
             Self.base.addingTimeInterval(offset), now: Self.base, locale: Self.locale, timeZone: Self.utc)
@@ -214,19 +174,15 @@ import Testing
     @Test func eachEnrollmentShowsItsPoolsReadingAndWhenItWasObserved() {
         let pools = UsageFixtures.defaultUsagePools()
         let current = enrollments(pools: pools, at: 3_000)
-        // Both claude enrollments draw on one pool, so they show one reading:
-        // its tightest window, then when that window's reading was observed.
         #expect(current[0].reading == "Weekly Opus: Used up · read \(time(2_400))")
         #expect(current[1].reading == current[0].reading)
         #expect(
             current[1].label
                 == "\(UsageFixtures.readingSecondEnrollmentID) · not discovered yet · \(current[1].reading!)")
         #expect(current[2].reading == "unsupported \(time(1_800))")
-        // Past the readings' stale_at the pool says so instead.
         let stale = enrollments(pools: pools, at: 5_000)
         #expect(stale[0].reading == "Weekly Opus: Used up · stale since \(time(4_200))")
         #expect(enrollments(pools: [], at: 3_000).allSatisfy { $0.reading == nil })
-        // A later failed refresh leaves the reading's own time standing.
         var failed = pools
         failed[0].pool.last_attempt = .init(
             value1: .init(status: .failed, at: Self.base.addingTimeInterval(2_700), detail: "timed out"))
@@ -234,9 +190,6 @@ import Testing
         #expect(enrollments(pools: [], at: 3_000)[0].label == UsageFixtures.readingCollectorID)
     }
 
-    /// The failure card counts the offers with quota left by the window
-    /// each reading names (#3358): only a fresh reading with something left
-    /// counts.
     @Test func quotaLeftNeedsAFreshReadingWithSomethingLeft() {
         let now = Self.base
         let alternates = UsageFixtures.alternatesUsagePools(now: now)
@@ -244,13 +197,9 @@ import Testing
             AgentChoiceDisplay.hasQuotaLeft(for: enrollment, pools: pools, now: now)
         }
         #expect(left(UsageFixtures.readingSecondEnrollmentID, alternates, at: now))
-        // 20% left, but the reading is stale.
         #expect(!left(UsageFixtures.staleEnrollmentID, alternates, at: now))
-        // No reading behind any window.
         #expect(!left(UsageFixtures.unsupportedCollectorID, alternates, at: now))
-        // No pool lists it.
         #expect(!left("enrollment-unlisted", alternates, at: now))
-        // The tightest window is used up, though another has room.
         #expect(
             !left(
                 UsageFixtures.readingCollectorID, UsageFixtures.defaultUsagePools(),
@@ -265,8 +214,6 @@ import Testing
             timeZone: Self.utc)
     }
 
-    /// The role picker's usage line (#3675) names the window and time
-    /// `reading` names, with the window's reset ahead of the time.
     @Test func theUsageLineSplitsTheReadingAndAddsTheReset() throws {
         let pools = UsageFixtures.defaultUsagePools()
         let mac = UsageFixtures.readingCollectorID
@@ -276,9 +223,7 @@ import Testing
         }
         #expect(capacity.name == "Weekly Opus" && capacity.value == "Used up")
         #expect(capacity.left == 0 && capacity.level == .usedUp)
-        // The refusal mark's reset, the latest of the window's causes.
         #expect(times.map { $0.replacing("\u{202F}", with: " ") } == ["Resets Fri 2:40 AM", "read Aug 12, 3:20 AM"])
-        // Past the readings' stale_at the time says so instead.
         guard case .window(_, let stale) = usage(mac, pools, at: 5_000) else {
             Issue.record("expected a window")
             return
@@ -315,8 +260,6 @@ import Testing
             #expect(options.map(\.isPickable) == [true, true, true])
             #expect(options.map(\.isDiscovered) == [true, false, true])
         }
-        // Only an undiscovered enrollment the lineup doesn't run on is disabled,
-        // whatever its reading.
         for pools in [pools, []] {
             #expect(
                 enrollments(pools: pools, at: 3_000, catalog: UsageFixtures.treelessAgentCatalog()).map(\.isPickable)
@@ -336,11 +279,6 @@ import Testing
         #expect(AgentChoiceDisplay.discoveryNote(on: "enrollment-unknown", catalog: catalog, now: now) == nil)
     }
 
-    // MARK: Alternate-agent offers
-
-    /// Offers on the claude pool's second enrollment, the unsupported codex
-    /// enrollment, and one no pool lists, in an order no pool or reading
-    /// gives them.
     private let offers: [Components.Schemas.AlternateAgentOffer] = [
         .init(
             enrollment: UsageFixtures.unsupportedCollectorID, pool: "codex-team-pool", harness: .codex_cli,
@@ -367,16 +305,12 @@ import Testing
             offerOptions(pools: [], at: 0),
         ] {
             #expect(options.map(\.id) == offers.map(\.enrollment))
-            // The choice is the enrollment alone, so the daemon runs the
-            // lineup's model and effort on it.
             #expect(
                 options.map(\.choice)
                     == offers.map { Components.Schemas.AlternateAgentChoice(enrollment_id: $0.enrollment) })
             #expect(options.allSatisfy { $0.choice.model_id == nil && $0.choice.effort == nil })
         }
     }
-
-    // MARK: Stale choices
 
     private func missing(
         _ choices: [AgentChoiceDisplay.Role: Selection], catalog: Components.Schemas.AgentCatalog? = nil
@@ -416,7 +350,6 @@ import Testing
             missing([.implementer: gone])[0].sentence
                 == "\(UsageFixtures.readingCollectorID) no longer offers claude-retired; choose another model or "
                 + "Default to submit.")
-        // On an enrollment not discovered yet, a model the lineup doesn't run.
         let sonnet = UsageFixtures.selection(UsageFixtures.readingSecondEnrollmentID, "claude-sonnet", "max")
         #expect(missing([.implementer: sonnet]).map(\.part) == [.model])
     }
@@ -430,8 +363,6 @@ import Testing
                 + "effort or Default to submit.")
         let miniLow = UsageFixtures.selection(UsageFixtures.unsupportedCollectorID, "gpt-mini", "low")
         #expect(missing([.reviewer: miniLow]).map(\.part) == [.effort])
-        // On an enrollment not discovered yet, an effort the lineup doesn't
-        // run the model at.
         let opusHigh = UsageFixtures.selection(UsageFixtures.readingSecondEnrollmentID, "claude-opus", "high")
         #expect(missing([.implementer: opusHigh]).map(\.part) == [.effort])
     }
@@ -465,8 +396,6 @@ import Testing
             AgentChoiceDisplay.missingChoices(choices: choices, catalog: nil).map(\.part) == [.enrollment, .enrollment])
     }
 
-    /// #3027: an unchosen role chip names what the role runs on, not a bare
-    /// `Default`; the default entry's label is built on the same text.
     @Test func defaultSettingsNameTheLineupSelectionOrNothing() throws {
         let policy = UsageFixtures.defaultRoutingPolicy()
         #expect(

@@ -93,9 +93,6 @@ import Testing
                 == ["review.adjudication.route", "sha256:policy", "sha256:application"])
     }
 
-    /// The sentence carries the confidence, so a recommendation the daemon
-    /// recorded no confidence for ends at the action rather than on a
-    /// dangling clause (#1107).
     @Test func aRecommendationWithoutConfidenceNamesOnlyItsActorAndAction() throws {
         let presentation = try #require(
             DecisionRecommendationPresentation(
@@ -107,9 +104,6 @@ import Testing
         #expect(presentation.sentence(for: nil) == "The agent recommends Approve.")
     }
 
-    /// A source the provenance does not authenticate must not pick up the
-    /// register that source would imply; the card renders no recommendation
-    /// instead (plan §9).
     @Test func aSourceContradictedByItsProvenanceYieldsNoRecommendation() {
         #expect(
             DecisionRecommendationPresentation(
@@ -150,9 +144,6 @@ import Testing
             ).recommended == nil)
     }
 
-    /// Accepting a finding item's routes is one command over every finding
-    /// it binds, so the sentence says what that covers (R20, frame 7.1); any
-    /// other action is named by its own label.
     @Test func theSentenceSaysWhatAcceptingAFindingItemCovers() throws {
         let batch = AttentionFixtures.fixture(type: .finding_adjudication).item
         let single = AttentionFixtures.findingAdjudicationFixture(route: .remediate).item

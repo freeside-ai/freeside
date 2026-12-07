@@ -4,9 +4,6 @@ import Testing
 
 @testable import FreesideCore
 
-/// The System Health pane's Unattended Operation row (#2920): the gate as a
-/// chip, wax only for a current stop, and a line naming the cause and age,
-/// read from the same snapshot and freshness as the standing indicator.
 @MainActor
 struct UnattendedGatePresentationTests {
     private static let now = Date(timeIntervalSince1970: 1_786_502_645)
@@ -38,10 +35,6 @@ struct UnattendedGatePresentationTests {
         #expect(gate.chipLabel == "Stopped")
     }
 
-    /// The header is the pane's one statement of admission (#3678): a stop
-    /// by blocking findings counts them and points at the rows below, and
-    /// counts only the stops of another kind as other stops. The daemon
-    /// lists blocking stops in no time order, so the age is the oldest's.
     @Test func aBlockingStopCountsTheBlockingFindingsBelow() {
         let first = Components.Schemas.UnattendedStop(
             kind: .blocking_system_health, item_id: "finding-a", command_id: nil,
@@ -97,9 +90,6 @@ struct UnattendedGatePresentationTests {
     }
 }
 
-/// A finding row says what it is about (#3026): a task finding names its
-/// task as the Unified List does, and any other names its project, in
-/// place of the raw diagnostic code.
 struct FindingRowContextTests {
     @Test func aTaskFindingNamesItsTask() {
         #expect(FindingRow.context(AttentionFixtures.heldWorkSystemHealth().item) == "Time grammar for inbox rows")
@@ -112,9 +102,6 @@ struct FindingRowContextTests {
     }
 }
 
-/// Only an open finding the pane counts as blocking takes the wax mark
-/// (#3356): an unknown posture counts, and a closed one never does,
-/// whatever posture it had.
 struct FindingRowMarkTests {
     @Test func onlyAnOpenBlockingFindingIsMarked() {
         let blocking = AttentionFixtures.blockingSystemHealth().item

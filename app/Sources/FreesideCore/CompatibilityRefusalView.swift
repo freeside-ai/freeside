@@ -1,18 +1,9 @@
 import FreesideAPI
 import SwiftUI
 
-/// The words every incompatibility surface shares (#3109): the refusal
-/// screen that replaces the inbox, the freshness banner, and the Mac
-/// menu-bar panel, so the three read alike. The update instruction names
-/// today's installers and nothing more; how an update reaches the app is
-/// #2939's.
 struct CompatibilityWords {
     let incompatibility: DaemonIncompatibility
-    /// The platform the instruction is for. The Mac updates the app and its
-    /// bundled daemon in one install; an iPhone installs from the Mac.
     var platform = Platform.current
-    /// This app's level, a parameter so a screenshot fixture stays the same
-    /// when the spec's level rises.
     var appLevel = APIContract.compatibilityLevel
 
     enum Platform {
@@ -35,7 +26,6 @@ struct CompatibilityWords {
         }
     }
 
-    /// One sentence: what stopped and who updates.
     var sentence: String {
         switch incompatibility {
         case .appBelowFloor:
@@ -45,7 +35,6 @@ struct CompatibilityWords {
         }
     }
 
-    /// Where the instruction runs, ahead of the command.
     var instructionLead: String {
         switch (incompatibility, platform) {
         case (.appBelowFloor, .mac): "Reinstall the app from a current checkout:"
@@ -54,7 +43,6 @@ struct CompatibilityWords {
         }
     }
 
-    /// The installer command, drawn in mono.
     var command: String {
         switch (incompatibility, platform) {
         case (.appBelowFloor, .phone): "app/scripts/install-ios-app.sh --device '<name>'"
@@ -63,7 +51,6 @@ struct CompatibilityWords {
         }
     }
 
-    /// The levels behind the verdict and the daemon's build, drawn dim.
     var levels: String {
         let app = "app level \(appLevel)"
         return switch incompatibility {
@@ -72,15 +59,9 @@ struct CompatibilityWords {
         }
     }
 
-    /// The banner and the menu panel's one-line form.
     var notice: String { "\(title). \(sentence)" }
 }
 
-/// Drawn in place of the whole inbox while the daemon and this app can't
-/// talk (`InboxStore.Freshness.incompatible`). The cache stays on disk but
-/// isn't shown: one screen, so nothing reads as current or actionable.
-/// Sync resumes, and the inbox returns, on the first round whose health
-/// read finds the two compatible again; no relaunch.
 struct CompatibilityRefusalView: View {
     let incompatibility: DaemonIncompatibility
     var platform = CompatibilityWords.Platform.current

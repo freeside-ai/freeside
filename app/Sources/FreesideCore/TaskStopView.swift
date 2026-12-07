@@ -1,14 +1,9 @@
 import FreesideAPI
 import SwiftUI
 
-/// What a task's Stop states say, shared by Mac and iPhone: the synced
-/// cancellation, a request in flight or unanswered, and the acts that
-/// recover one. Synced cancellation always outranks a receipt. Stop itself
-/// starts from `TaskActionsMenu`, so nothing here starts one.
 struct TaskStopView: View {
     let coordinator: SyncCoordinator
     let taskID: String
-    /// The What Happened fold, held by the caller when given.
     var explanationExpanded: Binding<Bool>? = nil
     @State private var showsExplanation = false
 
@@ -17,9 +12,6 @@ struct TaskStopView: View {
         coordinator.tasks.first { $0.task.id == taskID }
     }
 
-    /// True while there is no Stop state to state: no cancellation, nothing
-    /// in flight, and no reason or message. The task page leaves the view
-    /// out then, so a quiet task keeps no gap for it.
     var isQuiet: Bool {
         snapshot?.task.cancellation == nil && !model.sending.contains(taskID)
             && !model.confirming.contains(taskID)
@@ -27,9 +19,6 @@ struct TaskStopView: View {
             && model.messages[taskID] == nil
     }
 
-    /// True when nothing vouches for the synced cancellation on screen: sync
-    /// is failing, or the row came from the cache and no round has succeeded
-    /// in this session.
     var cancellationMayBeOutdated: Bool {
         let freshness = coordinator.store.freshness
         return freshness.isFailing || (freshness == .unvalidated && coordinator.lastUpdatedAt == nil)
@@ -46,8 +35,6 @@ struct TaskStopView: View {
             if model.sending.contains(taskID) {
                 note("Sending Stop…")
             } else if model.confirming.contains(taskID) {
-                // The confirmed Stop is validating current state: no Stop
-                // in the menu, so a second one cannot start beside it.
                 note("Checking current task state…")
             } else if let pending = model.pending(for: taskID) {
                 if pending.receipt != nil {
@@ -77,9 +64,6 @@ struct TaskStopView: View {
             }
             if snapshot?.task.cancellation != nil || model.pending(for: taskID) != nil || model.unavailableReason != nil
             {
-                // The notice above states; the acts are buttons on their
-                // own row (R14). Side by side while the row fits, and one
-                // under the other across the column where it does not.
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: FreesideLadder.current.controlGap) {
                         controls(expands: false)
@@ -93,7 +77,6 @@ struct TaskStopView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// The Stop the daemon never answered: the request Retry resends.
     private var unanswered: PendingTaskStop? {
         guard !model.sending.contains(taskID), let pending = model.pending(for: taskID),
             pending.receipt == nil
@@ -114,9 +97,6 @@ struct TaskStopView: View {
             .buttonStyle(FreesideActionButtonStyle(tone: .secondary, expands: expands))
     }
 
-    /// The explanation the visible state leaves behind `What Happened`
-    /// (R12): what Retry resends, and that a second Stop does not restart
-    /// cancellation. Nil where the notice already says all there is.
     private var explanation: String? {
         let cancellation = snapshot?.task.cancellation?.value1
         if !model.sending.contains(taskID), let pending = model.pending(for: taskID), pending.receipt == nil {
@@ -136,8 +116,6 @@ struct TaskStopView: View {
             .foregroundStyle(color)
     }
 
-    /// The synced cancellation as a receipt notice (R12): the keyword names
-    /// the state and the sentence is `cancellationText`.
     private static func cancellationNotice(_ state: Components.Schemas.TaskCancellationState) -> some View {
         let (tone, keyword): (Notice.Tone, String) =
             switch state {
@@ -161,13 +139,7 @@ struct TaskStopView: View {
     }
 }
 
-/// The task's one menu, `Task Actions ▾` (◆B, 4 Nov handoff): Change Agent
-/// while the task is active (#2651), the page's own items, then Stop Task…
-/// under a divider. The page holds it in the document row under the head
-/// on the Mac, as an outlined button, or the iPhone's navigation bar; the
-/// Stop states it leads to speak in `TaskStopView`, in the body.
 struct TaskActionsMenu: View {
-    /// A page's own item, drawn above Stop.
     struct Action {
         let title: String
         let perform: () -> Void
@@ -175,20 +147,10 @@ struct TaskActionsMenu: View {
 
     let coordinator: SyncCoordinator
     let taskID: String
-    /// Offered in every Stop state: a page's own item needs no daemon, so
-    /// the menu holding one stays, and enabled, while Stop is unavailable,
-    /// in flight, or done.
     var actions: [Action] = []
-    /// Where Stop Task… puts its prepared confirmation. The page presents it
-    /// outside its lazy stack, which can drop the row this menu sits in.
     let confirmation: Binding<TaskStopModel.Confirmation?>
-    /// Where Change Agent puts the role whose picker it opens, which the
-    /// page presents for the same reason.
     let lineChange: Binding<TaskLineChangeRequest?>
-    /// False draws the label alone, for a renderer that can't draw a menu.
     var rendersInteractiveControls = true
-    /// Draws the label as the document row's outlined button (#3377); false
-    /// keeps the dim label the iPhone navigation bar draws.
     var outlined = false
 
     private var model: TaskStopModel { coordinator.taskStop }
@@ -196,8 +158,6 @@ struct TaskActionsMenu: View {
         coordinator.tasks.first { $0.task.id == taskID }
     }
 
-    /// Whether the menu offers Stop: no Stop is in flight and the task
-    /// carries no cancellation. Every other Stop state speaks in the body.
     var offersStop: Bool {
         snapshot?.task.cancellation == nil && !model.sending.contains(taskID)
             && !model.confirming.contains(taskID) && model.pending(for: taskID) == nil
@@ -205,29 +165,16 @@ struct TaskActionsMenu: View {
 
     var stopIsUnavailable: Bool { model.unavailableReason != nil || snapshot == nil }
 
-    /// Whether the menu offers Change Agent: while the task is active and
-    /// Stop is on offer, since a task being stopped starts no new attempt.
     var offersLineChange: Bool { offersStop && TaskLineChangeMenu.offers(snapshot?.task) }
 
-    /// Whether there is anything to hold: Change Agent, the page's own
-    /// items, or Stop.
     var drawsMenu: Bool { offersStop || !actions.isEmpty || offersLineChange }
 
-    /// Disabled, never hidden, while it would hold an unavailable Stop
-    /// alone. Change Agent keeps it enabled even when it can't send, so its
-    /// reason, an item in the menu, can be read.
     var isDisabled: Bool { actions.isEmpty && stopIsUnavailable && !offersLineChange }
 
-    /// Stop Task…: prepares the confirmation where the page presents it.
     func requestStop() {
         confirmation.wrappedValue = model.prepare(taskID: taskID)
     }
 
-    /// Stop is the page's one consequential action, so it sits behind this
-    /// menu, never as a standing button beside the task's name (5.6). Only
-    /// the offer folds away: every Stop state stays on the page. While a
-    /// Stop is in flight or the task is cancelled the menu holds the page's
-    /// own items alone, so a second Stop cannot start beside the first.
     @ViewBuilder var body: some View {
         if drawsMenu {
             if rendersInteractiveControls {
@@ -253,12 +200,6 @@ struct TaskActionsMenu: View {
                 .fixedSize()
                 .freesideFocusRing(cornerRadius: outlined ? PinnedRowButtonFrame.cornerRadius : 4)
                 .disabled(isDisabled)
-                // The window's selection default would make the label a
-                // selectable text view, and that view then answers for the
-                // menu button's spoken label: the construct the ready
-                // card's accessibility recursion ran through (#2993). A
-                // control's label is not selectable (app/README.md,
-                // Copyable Text).
                 .textSelection(.disabled)
                 .accessibilityLabel("Task actions")
                 .accessibilityHint(hint)
@@ -268,9 +209,6 @@ struct TaskActionsMenu: View {
         }
     }
 
-    /// Outlined, in ink at the action label step, as the document row's
-    /// documents are framed; otherwise dim at keyword weight, as the
-    /// canvas draws `.tmenu`, for the iPhone navigation bar.
     @ViewBuilder private var label: some View {
         let title = Text("Task Actions \u{25BE}")
         if outlined {
@@ -297,9 +235,6 @@ struct TaskActionsMenu: View {
 }
 
 extension View {
-    /// Presents the task page's Stop confirmation held in `confirmation`.
-    /// The page attaches it outside its lazy stack, which can drop the Stop
-    /// controls while a card leaving shrinks the document under the reader.
     func taskStopConfirmation(
         _ confirmation: Binding<TaskStopModel.Confirmation?>, model: TaskStopModel,
         dynamicTypeSize: DynamicTypeSize
@@ -314,8 +249,6 @@ extension View {
     }
 }
 
-/// The confirmation the task page's Stop opens (R11): what stopping does,
-/// the task it binds to, and the wax-outlined submit.
 struct TaskStopConfirmationView: View {
     static let consequence =
         "Stop any remaining work owned by this task and prevent further work. "
@@ -335,8 +268,6 @@ struct TaskStopConfirmationView: View {
         .frame(idealWidth: 460, minHeight: 340)
     }
 
-    /// The sheet laid out in place of its scroll view, for the screenshot
-    /// suite.
     var content: some View {
         VStack(spacing: 0) {
             facts
@@ -366,8 +297,6 @@ struct TaskStopConfirmationView: View {
     }
 }
 
-/// The saved Stop requests whose results are not recovered yet (R11). Opening
-/// it never sends one; each entry carries its own state and its own Retry.
 struct TaskStopRecoveryView: View {
     let coordinator: SyncCoordinator
     @Environment(\.dismiss) private var dismiss
@@ -382,8 +311,6 @@ struct TaskStopRecoveryView: View {
         .frame(idealWidth: 480, minHeight: 340)
     }
 
-    /// The sheet laid out in place of its scroll view, for the screenshot
-    /// suite.
     var content: some View {
         VStack(spacing: 0) {
             entries

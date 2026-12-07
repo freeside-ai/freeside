@@ -16,14 +16,11 @@ private func makeCoordinator(
     SyncCoordinator(client: APIClientFactory.mock(server: server), cache: cache)
 }
 
-/// The operation IDs a mock server answered, in arrival order.
 private actor OperationRecorder {
     private(set) var recorded: [String] = []
     func append(_ operation: String) { recorded.append(operation) }
 }
 
-/// A newer daemon: renames one attention type in the bootstrap body to a
-/// value this client's contract doesn't declare.
 private struct NewerAttentionTypeTransport: ClientTransport {
     let base: MockServerTransport
 
@@ -44,12 +41,8 @@ private struct NewerAttentionTypeTransport: ClientTransport {
     }
 }
 
-/// The mock answered a submit_task command with a non-submission record.
 private struct UnexpectedCommandRecord: Error {}
 
-/// Commits a task through the raw client, exactly as `TaskSubmissionModel`
-/// builds the command, and returns its task id. The read-your-write tests use
-/// it to land a commit while a pre-commit sync round is held.
 @MainActor
 private func submitTask(
     through coordinator: SyncCoordinator,
@@ -68,11 +61,6 @@ private func submitTask(
     return record.task_id
 }
 
-/// A cache whose saves fail on demand, to drive the durable-persistence
-/// submission precondition (#163). Loads and discards delegate to an
-/// in-memory backing, so whatever did persist is still visible to a
-/// relaunch; `failSaves` can be flipped mid-test to model a disk that
-/// recovers.
 private final class FailingCacheStore: CacheStore, @unchecked Sendable {
     struct SaveRefused: Error {}
 
@@ -114,8 +102,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
     func discard() { backing.discard() }
 }
 
-/// The client half of plan §5.14's cursor and freshness semantics,
-/// against the mock daemon.
 @Suite @MainActor struct SyncCoordinatorTests {
     @Test func cachedHandoffConvergesAfterReturnToAgentAndRepublication() async throws {
         let ready = AttentionFixtures.publishedTaskReady()
@@ -146,16 +132,12 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         let before = try #require(cached.cursors)
         await cached.refreshRuns()
         #expect(cached.cursors?.lastFullSnapshotRevision == before.lastFullSnapshotRevision)
-        // A partial success retains the more specific outage warning until
-        // a full sync validates the cached attention items too.
         #expect(cached.store.freshness == .unreachable)
         #expect(try heading(cached) == "Ready for Final Review")
         await cached.heartbeat()
         #expect(cached.store.freshness == .fresh)
         #expect(try heading(cached) == "Verification")
 
-        // The next canonical bootstrap may replace the concluded item with
-        // a new publication. Only that newly accepted item supplies the title.
         let replacement = AttentionFixtures.publishedTaskReady(degraded: true)
         await server.setBootstrapTransform { response in
             var response = response
@@ -451,8 +433,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         #expect(coordinator.timelinesByRunID[RunFixtures.activeRunID] != nil)
         let before = try #require(coordinator.cursors)
 
-        // An unrelated advance makes the next heartbeat bootstrap; the
-        // bootstrap no longer discards the timeline it did not carry.
         await server.advance(itemID: AttentionFixtures.defaultInbox()[0].item.id)
         await coordinator.heartbeat()
 
@@ -472,8 +452,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
 
         for round in 1...3 {
             await server.recordMilestone(runID: RunFixtures.activeRunID, kind: .invocation_started)
-            // The recorded event advances the revision, so `refresh` bootstraps
-            // every round; the retained timeline must survive each one.
             await coordinator.refresh()
             #expect(coordinator.timelinesByRunID[RunFixtures.activeRunID] != nil)
             await coordinator.refreshTimeline(for: RunFixtures.activeRunID)
@@ -524,8 +502,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         #expect(coordinator.taskTimelineLoadStates[taskID] == .loaded)
         #expect(cache.load()?.taskTimelines.map(\.task_id) == [taskID])
 
-        // A same-epoch bootstrap replaces the task list and keeps only the
-        // timelines of tasks it still lists, the rule the run timelines follow.
         await server.setBootstrapTransform { snapshot in
             var snapshot = snapshot
             snapshot.tasks = snapshot.tasks.filter { $0.task.id != taskID }
@@ -586,9 +562,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
 
         let refresh = Task { await coordinator.refreshTimeline(for: RunFixtures.activeRunID) }
         await reached.wait()
-        // A same-epoch bootstrap replaces the cache while the read is in
-        // flight, so its response is dropped. It is still the newest request,
-        // so nothing else clears the `.loading` set on entry.
         await server.advanceRun(id: RunFixtures.activeRunID)
         await coordinator.heartbeat()
         await release.open()
@@ -597,9 +570,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         #expect(coordinator.timelineLoadStates[RunFixtures.activeRunID] == .idle)
     }
 
-    /// A blocking system-health item with a backup-encryption waiver, so a
-    /// backup-health change moves `unattended_operation` without moving the
-    /// revision: the heartbeat then bootstraps at an unchanged revision.
     private func backupWaiverServer() -> MockServer {
         var item = AttentionFixtures.fixture(type: .system_health)
         item.item.posture = .init(value1: .blocking)
@@ -631,8 +601,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         let refresh = Task { await coordinator.refreshTimeline(for: RunFixtures.activeRunID) }
         await reached.wait()
         await server.setBackupHealthy(false)
-        // The view reads the generation in its body; the bootstrap must
-        // notify that read, or the changed key never reaches `.task(id:)`.
         await confirmation { generationChanged in
             withObservationTracking {
                 _ = coordinator.cacheGeneration
@@ -645,16 +613,12 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         await release.open()
         await refresh.value
 
-        // No revision moved, so only the cache generation tells the view's
-        // `.task(id:)` to reissue the read the bootstrap dropped.
         #expect(coordinator.cursors == cursors)
         #expect(coordinator.timelineLoadStates[RunFixtures.activeRunID] == .idle)
         #expect(try requestKey() != keyBefore)
         await coordinator.refreshTimeline(for: RunFixtures.activeRunID)
         #expect(coordinator.timelineLoadStates[RunFixtures.activeRunID] == .loaded)
 
-        // A heartbeat that adopts nothing leaves the key alone, so the view
-        // does not refetch on every beat.
         let keyAfterReissue = try requestKey()
         await coordinator.heartbeat()
         #expect(try requestKey() == keyAfterReissue)
@@ -699,9 +663,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
     }
 
     @Test func partialRefetchAdvancesOnlyTheObservedCursor() async throws {
-        // Test 11, client half: a concurrent write refetched item-by-item
-        // must not mark the whole cache current; the heartbeat then finds
-        // the gap and only the bootstrap closes it.
         let server = MockServer()
         let coordinator = makeCoordinator(server: server)
         await coordinator.bootstrap()
@@ -742,9 +703,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
     }
 
     @Test func epochChangeDiscardsTheCacheAndBootstraps() async throws {
-        // Test 8, client half: a restored daemon issues a new epoch; the
-        // client discards its cache and cursors — even though they sit
-        // ahead of the restored revision — and bootstraps fresh.
         let server = MockServer()
         let cache = InMemoryCacheStore()
         let coordinator = makeCoordinator(server: server, cache: cache)
@@ -758,8 +716,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
 
         let after = try #require(coordinator.cursors)
         #expect(after.syncEpoch != before.syncEpoch)
-        // The dead epoch's cursors are gone, not compared: the new pair
-        // adopts the restored revision even though it runs behind.
         #expect(after.lastFullSnapshotRevision < before.lastFullSnapshotRevision)
         #expect(after.highestObservedServerRevision == after.lastFullSnapshotRevision)
         #expect(coordinator.store.freshness == .fresh)
@@ -767,10 +723,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
     }
 
     @Test func aDeadEpochIsEvictedEvenWhenTheRebootstrapFails() async throws {
-        // §5.14 cache eviction on epoch change: the rows are dead the
-        // moment the heartbeat reports a new epoch, so an outage during
-        // the re-bootstrap must not keep rendering (or persisting)
-        // pre-restore state.
         let server = MockServer()
         let cache = InMemoryCacheStore()
         let coordinator = makeCoordinator(server: server, cache: cache)
@@ -809,8 +761,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         let first = makeCoordinator(server: server, cache: cache)
         await first.bootstrap()
 
-        // A new session over the same cache: rows render before any
-        // network call, but nothing claims they are current.
         let second = makeCoordinator(server: server, cache: cache)
         #expect(second.store.rows.count == first.store.rows.count)
         #expect(second.cursors == first.cursors)
@@ -829,7 +779,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         await server.setBeforeRespond { _ in throw MockOutage() }
         await coordinator.heartbeat()
 
-        // The cached view survives; only the freshness claim changes.
         #expect(coordinator.store.freshness == .unreachable)
         #expect(coordinator.store.rows == rows)
 
@@ -839,11 +788,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
     }
 
     @Test func reachableDaemonWithFailingReadsSurfacesSyncFailing() async throws {
-        // A non-401 answered failure on any of the four sync reads is a
-        // reachable-but-failing daemon: a state distinct from unreachable
-        // (which is a transport outage, still asserted separately above),
-        // keeping the cache readable and recovering to fresh on the next
-        // good round.
         let server = MockServer()
         let coordinator = makeCoordinator(server: server)
         await coordinator.bootstrap()
@@ -884,16 +828,11 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
     }
 
     @Test func aPartialReadAtANewerRevisionKeepsAFailingSyncState() async throws {
-        // A timeline read that succeeds at a newer revision proves one read,
-        // not a sync round (#1947). It advances the observed cursor but
-        // leaves the failure on screen; the cursor gap makes the next good
-        // round bootstrap back to fresh.
         let server = MockServer()
         let coordinator = makeCoordinator(server: server)
         await coordinator.bootstrap()
 
         func check(_ expected: InboxStore.Freshness, failingSyncReadsWith error: any Error) async throws {
-            // Only the sync reads fail, so the timeline read succeeds.
             await server.setBeforeRespond { op in
                 if op == "getSyncRevision" || op == "getSyncBootstrap" { throw error }
             }
@@ -920,17 +859,12 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
     }
 
     @Test func aDaemonWhoseFloorIsAboveThisAppStopsEveryReadButHealth() async throws {
-        // #3109: a daemon whose floor is above this app's level refuses
-        // nothing itself; the app reads only /health, publishes the verdict,
-        // and sends nothing else until a round finds the two compatible.
         let level = APIContract.compatibilityLevel
         let server = MockServer()
         let coordinator = makeCoordinator(server: server)
         await coordinator.refresh()
         #expect(coordinator.store.freshness == .fresh)
 
-        // A decision whose response was lost waits, unresolved, for its
-        // resend; the refusal must leave it queued and send nothing for it.
         await server.setAfterRespond { op in
             if op == "submitCommand" { throw MockOutage() }
         }
@@ -952,13 +886,9 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         #expect(coordinator.store.freshness == refusal)
         await coordinator.refresh()
         #expect(await operations.recorded == ["getHealth", "getHealth"])
-        // The cache stays on disk for when sync resumes; only the screen
-        // stops showing it. The unresolved command stays queued.
         #expect(coordinator.store.rows == rows)
         #expect(coordinator.store.pendingCommandsByItemID["item-spec_approval"] == pending)
 
-        // A daemon that no longer answers keeps the refusal and still
-        // reads nothing else.
         await server.setBeforeRespond { op in
             await operations.append(op)
             throw MockOutage()
@@ -967,8 +897,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         #expect(coordinator.store.freshness == refusal)
         #expect(await operations.recorded == ["getHealth", "getHealth", "getHealth"])
 
-        // Once the daemon serves this app's level again, the next round
-        // syncs with no relaunch.
         await server.setBeforeRespond(nil)
         await server.setHealthCompatibility(level: level + 2, floor: level)
         #expect(await coordinator.refreshAfterCommit())
@@ -976,10 +904,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
     }
 
     @Test func aFailingReadNoLongerStandsInForAnIncompatibility() async throws {
-        // A sync read that fails while /health reports a compatible daemon
-        // stays a sync failure, and a refusal published by one round is not
-        // replaced by a later failing read from outside a round: only a
-        // round's health read sets or clears it.
         let level = APIContract.compatibilityLevel
         let server = MockServer()
         let coordinator = makeCoordinator(server: server)
@@ -1002,8 +926,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         await coordinator.bootstrap()
         #expect(coordinator.store.freshness == refusal)
 
-        // A revoked answer landing behind the refusal, from a read or from a
-        // model's command, doesn't reopen the inbox either.
         await server.setBeforeRespond { _ in throw MockServer.ForcedStatus(401) }
         await coordinator.bootstrap()
         coordinator.store.publish(.unauthenticated)
@@ -1011,10 +933,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
     }
 
     @Test func aDaemonBelowThisAppsLevelNeedsAnUpdateAndResumesWhenUpdated() async throws {
-        // #3109: an app's minimum daemon level is its own level. A daemon
-        // below it gets the daemon-needs-an-update refusal and no other
-        // read; once it reports a compatible level, the next round syncs
-        // with no relaunch.
         let level = APIContract.compatibilityLevel
         let server = MockServer()
         let coordinator = makeCoordinator(server: server)
@@ -1035,10 +953,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
     }
 
     @Test func aCompatibleDaemonSyncsWhateverItsDigest() async throws {
-        // #3109: a digest difference alone is never a refusal. A daemon on
-        // another spec at this app's level, with features this app knows
-        // left off, syncs with those features off; so does a newer daemon
-        // whose floor still admits this app.
         let level = APIContract.compatibilityLevel
         let server = MockServer()
         let coordinator = makeCoordinator(server: server)
@@ -1054,8 +968,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
     }
 
     @Test func aDaemonThatOmitsItsLevelReadsAsLevelZero() async throws {
-        // A daemon built before #3109 reports neither field; each reads as
-        // 0, so it serves a level-0 app and is too old for a level-1 one.
         let server = MockServer()
         await server.setHealthCompatibility(level: nil, floor: nil)
         let current = makeCoordinator(server: server)
@@ -1070,12 +982,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
     }
 
     @Test func answered200WithUndecodableBodySurfacesSyncFailing() async throws {
-        // Schema skew: the daemon answers 200 but the body does not match
-        // this client's schema, so `ok.body.json` throws. That is an
-        // answered-but-failing read, not a transport outage, and must
-        // reach syncFailing on every path rather than falling into the
-        // transport catch. ForcedStatus(200) pairs a 200 with an
-        // error-shaped body the sync/run schemas cannot decode.
         let server = MockServer()
         let coordinator = makeCoordinator(server: server)
         await coordinator.bootstrap()
@@ -1115,11 +1021,7 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         await recover()
     }
 
-    /// #1266: every round reads the daemon's features, which catches a daemon
-    /// restarted on another build, a change that moves neither the sync epoch
-    /// nor the revision. A daemon that omits the list serves none of them,
-    /// and a read that fails keeps the last answered set.
-    @Test func eachRoundReadsTheDaemonsFeatures() async {
+    @Test func eachRoundReadsFeaturesAndKeepsTheLastSetOnAFailedRead() async {
         let server = MockServer()
         let coordinator = makeCoordinator(server: server)
         #expect(coordinator.daemonFeatures.isEmpty)
@@ -1141,8 +1043,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
     }
 
     @Test func anUndeclaredAttentionTypeSyncsAsUnknown() async throws {
-        // Responses tolerate additive change (#1266): a type a newer daemon
-        // adds decodes as unknown instead of failing the whole sync read.
         let server = MockServer()
         // swift-format-ignore: NeverForceUnwrap
         let client = Client(
@@ -1156,18 +1056,12 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
     }
 
     @Test func rejectedCredentialSurfacesAsUnauthenticated() async throws {
-        // An enforcing server with no credential: every sync read is
-        // 401, which is a distinct honest state (revoked or unpaired),
-        // never a generic outage.
         let coordinator = makeCoordinator(server: MockServer(authMode: .enforcing))
         await coordinator.heartbeat()
         #expect(coordinator.store.freshness == .unauthenticated)
     }
 
     @Test func aStaleBootstrapResponseNeverWinsOverANewerRound() async throws {
-        // Refute-first finding: a bootstrap response held open across a
-        // restore must not land late and win the cache back for the
-        // dead epoch. Only the newest sync round may adopt.
         let server = MockServer()
         let cache = InMemoryCacheStore()
         let coordinator = makeCoordinator(server: server, cache: cache)
@@ -1180,13 +1074,10 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
                 await release.wait()
             }
         }
-        // The stale round: its epoch-1 snapshot is computed, its
-        // response held open.
         let stale = Task { await coordinator.bootstrap() }
         await reached.wait()
         await server.setAfterRespond(nil)
 
-        // The restore lands and a newer round adopts the new epoch.
         await server.rotateEpoch()
         await coordinator.bootstrap()
         let adopted = try #require(coordinator.cursors)
@@ -1200,10 +1091,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
     }
 
     @Test func aBootstrapOlderThanAPartialReadRefetchesBeforeAdopting() async throws {
-        // A bootstrap is canonical only at the revision it read. If a
-        // same-epoch partial run read reaches a later revision while that
-        // response is delayed, the old bootstrap must not replace it and call
-        // the cache fresh.
         let server = MockServer()
         let coordinator = makeCoordinator(server: server)
         await coordinator.bootstrap()
@@ -1236,9 +1123,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
     }
 
     @Test func anOvertakenBootstrapLeavesAFailingStateToItsRetry() async throws {
-        // Rejecting an overtaken bootstrap is not a successful round, so it
-        // must not clear a failing state either (#1947): the retry bootstrap
-        // decides what the state becomes.
         let server = MockServer()
         let coordinator = makeCoordinator(server: server)
         await coordinator.bootstrap()
@@ -1264,7 +1148,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         await coordinator.refreshRuns()
         #expect(coordinator.store.freshness == .syncFailing)
 
-        // Hold the retry so the state between rejection and retry shows.
         let retryReached = AsyncGate()
         let retryRelease = AsyncGate()
         await server.setBeforeRespond { operationID in
@@ -1283,10 +1166,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
     }
 
     @Test func aRoundWhoseRunListAdvancesRetriesAFailedOpeningHeartbeat() async throws {
-        // A partial read no longer demotes a failing state (#1947), so the
-        // round cannot rely on that demotion to reach its closing heartbeat.
-        // A run list that answered at a newer revision still earns the
-        // retry, and the round can end fresh, as before.
         let server = MockServer()
         let coordinator = makeCoordinator(server: server)
         await coordinator.bootstrap()
@@ -1301,10 +1180,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
     }
 
     @Test func aHeartbeatOlderThanAPartialReadBootstrapsBeforeFreshness() async throws {
-        // A heartbeat's server revision is only the value it captured. If a
-        // partial read reaches a newer revision before that response returns,
-        // the heartbeat must inspect the live cursor and bootstrap instead of
-        // restoring a false .fresh state.
         let server = MockServer()
         let coordinator = makeCoordinator(server: server)
         await coordinator.bootstrap()
@@ -1337,8 +1212,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
     }
 
     @Test func resolveOnOneDeviceConvergesTheOther() async throws {
-        // Test 1, client half: device A resolves; device B's heartbeat
-        // finds the gap and its bootstrap converges on the same state.
         let server = MockServer()
         let deviceA = makeCoordinator(server: server)
         let deviceB = makeCoordinator(server: server)
@@ -1355,9 +1228,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
 
         let converged = try #require(deviceB.store.snapshotsByID["item-spec_approval"])
         #expect(converged == deviceA.store.snapshotsByID["item-spec_approval"])
-        // B is fully current again; A's own full-snapshot cursor lags by
-        // design until its next heartbeat, its partial read having
-        // advanced only the observed cursor.
         let cursorsB = try #require(deviceB.cursors)
         #expect(cursorsB.lastFullSnapshotRevision == cursorsB.highestObservedServerRevision)
         #expect(
@@ -1366,9 +1236,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
     }
 
     @Test func anUnresolvedCommandSurvivesRelaunch() async throws {
-        // #115, §5.14 test 4 across a restart: a command whose response
-        // was lost keeps its retry affordance through a relaunch, and
-        // the restored slot still blocks a second command for the item.
         let server = MockServer()
         let cache = InMemoryCacheStore()
         let first = makeCoordinator(server: server, cache: cache)
@@ -1395,9 +1262,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
     }
 
     @Test func anInFlightEntryRestoresAsUnresolved() async throws {
-        // A command persisted mid-flight has failed ambiguously by the
-        // time a relaunch reads it: no task awaits its response, so only
-        // the unresolved state (the retry affordance) is honest.
         let cache = InMemoryCacheStore()
         let first = makeCoordinator(server: MockServer(), cache: cache)
         #expect(first.store.registerPendingCommand(makeCommand(itemID: "item-x")) == .registered)
@@ -1408,12 +1272,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
     }
 
     @Test func restoreDropsEntriesTheReGateRejects() async throws {
-        // Decoded ledger fields are re-gated, never trusted (Codex P2 on
-        // #125): another device's command must not occupy this device's
-        // slots — after a re-pair its verbatim resend would die at the
-        // daemon's device gate and clear a possibly committed outcome —
-        // and a key naming a different item than its command must not
-        // block that item. Only the consistent same-device entry lands.
         let cache = InMemoryCacheStore()
         try cache.save(
             CachedState(
@@ -1439,10 +1297,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
     }
 
     @Test func aRestoredRetryReplaysTheRecordedResult() async throws {
-        // #115 acceptance 2, recorded-result branch: the command
-        // committed, its response was lost, the app restarted. The
-        // restored verbatim resend is served the recorded result — no
-        // second side effect — and the slot clears.
         let server = MockServer()
         let cache = InMemoryCacheStore()
         let first = makeCoordinator(server: server, cache: cache)
@@ -1472,10 +1326,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
     }
 
     @Test func aRestoredRetryAcceptsAuthoritativeRejection() async throws {
-        // #115 acceptance 2, rejection branch: a restored command the
-        // daemon never recorded, for an item it does not know, draws an
-        // authoritative rejection on resend and the slot clears — the
-        // decision was definitively not recorded, nothing to recover.
         let cache = InMemoryCacheStore()
         try cache.save(
             CachedState(
@@ -1496,10 +1346,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
     }
 
     @Test func aHeartbeatEpochDiscardPreservesTheLedger() async throws {
-        // #115 acceptance 4 on the eager path: the heartbeat's epoch
-        // mismatch evicts rows and cursors immediately, but commitment
-        // is epoch-independent — the ledger survives the eviction, the
-        // persisted file, and a relaunch inside the outage window.
         let server = MockServer()
         let cache = InMemoryCacheStore()
         let coordinator = makeCoordinator(server: server, cache: cache)
@@ -1534,10 +1380,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
     }
 
     @Test func aBootstrapEpochDiscardPreservesTheLedger() async throws {
-        // #115 acceptance 4 on the backstop path: an epoch change first
-        // observed by a direct bootstrap discards and re-adopts in one
-        // motion; the re-persisted cache carries the new cursors and the
-        // surviving ledger together.
         let server = MockServer()
         let cache = InMemoryCacheStore()
         let coordinator = makeCoordinator(server: server, cache: cache)
@@ -1562,8 +1404,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
     }
 
     @Test func clearingTheLastLedgerEntryAfterDiscardRemovesTheFile() async throws {
-        // Once the surviving ledger settles with no cursors to keep, the
-        // file goes too: keeping one would undo the epoch eviction.
         let cache = InMemoryCacheStore()
         let command = makeCommand(itemID: "item-x")
         try cache.save(
@@ -1583,10 +1423,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
     }
 
     @Test func staleSecondDeviceSubmissionRendersTheReplacement() async throws {
-        // Test 2, client half: device B validated while the item was
-        // open, device A then resolved it, and B's submission against
-        // the superseded version is rejected with the replacement item
-        // rendered — never applied, never an error dead-end.
         let server = MockServer()
         let deviceA = makeCoordinator(server: server)
         let deviceB = makeCoordinator(server: server)
@@ -1601,8 +1437,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         await modelA.validate()
         await modelA.submit(.approve)
 
-        // stop is a concluding action this unit can submit; the point is
-        // the version binding, not which decision B picked.
         await modelB.submit(.stop)
 
         #expect(modelB.phase == .superseded)
@@ -1612,11 +1446,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
     }
 
     @Test func anEpochEvictionInvalidatesAPriorValidation() async {
-        // A card validated before a daemon restore must not stay enabled
-        // once the heartbeat evicts the dead epoch and re-bootstraps the
-        // rows: the pre-restore validation certified an epoch this card
-        // never revalidated, so actions fail closed until it does (#162;
-        // plan §5.14 cache eviction on epoch change).
         let server = MockServer()
         let coordinator = makeCoordinator(server: server)
         await coordinator.bootstrap()
@@ -1624,32 +1453,18 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         await model.validate()
         #expect(model.actionsEnabled)
 
-        // The daemon restores under a new epoch; the heartbeat discards
-        // the cache and re-bootstraps the same open item.
         await server.rotateEpoch(revision: 1)
         await coordinator.heartbeat()
 
         #expect(coordinator.store.cacheGeneration > 0)
-        #expect(model.snapshot?.item.status == .open)  // the row is back...
-        #expect(!model.actionsEnabled)  // ...but not certified
+        #expect(model.snapshot?.item.status == .open)
+        #expect(!model.actionsEnabled)
 
-        // A fresh validation against the new epoch re-enables actions.
         await model.validate()
         #expect(model.actionsEnabled)
     }
 
     @Test func aValidationEvictedMidFetchRefetchesInsteadOfCertifying() async {
-        // Everything is @MainActor, so a heartbeat eviction can land while
-        // validate()'s getAttentionItem is suspended at its await. The
-        // response is then from a possibly dead epoch, so validate must
-        // drop it and re-fetch against the current epoch rather than
-        // applying and certifying it under the new generation (#162).
-        //
-        // The in-process mock computes each response at delivery time, so
-        // it cannot hand back a genuinely stale-epoch body; what is
-        // asserted here is that the eviction is detected and forces the
-        // re-fetch (a second getAttentionItem), which is the mechanism that
-        // protects against the stale-epoch response a real daemon can send.
         let server = MockServer()
         let coordinator = makeCoordinator(server: server)
         await coordinator.bootstrap()
@@ -1671,35 +1486,23 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         let validation = Task { await model.validate() }
         await reached.wait()
 
-        // Evict the cache for a new epoch while the fetch is in flight.
         coordinator.store.discardSnapshots()
 
         await release.open()
         await validation.value
 
-        // The guard fired: a second fetch happened rather than certifying
-        // the in-flight response, then the conversation-bearing item was
-        // confirmed once more around its thread read before certification.
         #expect(await getCalls.count == 3)
         #expect(model.validation == .validated)
     }
 
     @Test func aPostCommitRefetchEvictedMidFetchRefetchesInsteadOfCertifying() async {
-        // The read-your-write refetch after a successful submit is another
-        // @MainActor await an eviction can land inside; like validate() it
-        // must not apply/certify a response that resumed under a changed
-        // cache generation (#162). Same mock caveat as the validate case:
-        // the assertion is that the eviction forces a re-validate rather
-        // than certifying the in-flight refetch.
         let server = MockServer()
         let coordinator = makeCoordinator(server: server)
         await coordinator.bootstrap()
         let model = DecisionModel(store: coordinator.store, itemID: "item-spec_approval")
-        await model.validate()  // getAttentionItem #1
+        await model.validate()
         #expect(model.actionsEnabled)
 
-        // Installed after the initial validate(), so the first fetch this
-        // hook sees is the post-commit read-your-write refetch; hold it.
         let reached = AsyncGate()
         let release = AsyncGate()
         let getCalls = Counter()
@@ -1714,26 +1517,15 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         let submission = Task { await model.submit(.approve) }
         await reached.wait()
 
-        // Evict the cache for a new epoch while the refetch is in flight.
         coordinator.store.discardSnapshots()
 
         await release.open()
         await submission.value
 
-        // The guard fired: the .ok path recovered against the current
-        // epoch (at least one further getAttentionItem) instead of
-        // certifying the single in-flight refetch. (The exact count depends
-        // on the recovery path — settleAmbiguousOutcome re-validates and
-        // replays — so this pins the property, not a brittle count.)
         #expect(await getCalls.count >= 2)
     }
 
     @Test func aSuccessResultEvictedMidFlightIsTreatedAsAmbiguousNotCleared() async {
-        // A 200 that resumes after a mid-flight eviction is from a possibly
-        // rolled-back pre-restore epoch. Clearing the ledger then would drop
-        // the retry state discardSnapshots() preserves, so the .ok arm must
-        // treat it as ambiguous (keep the slot, replay) rather than applied
-        // (#162). Observable via the replay: a second submitCommand runs.
         let server = MockServer()
         let coordinator = makeCoordinator(server: server)
         await coordinator.bootstrap()
@@ -1757,24 +1549,15 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         let submission = Task { await model.submit(.approve) }
         await reached.wait()
 
-        // Evict the cache for a new epoch while the command is in flight.
         coordinator.store.discardSnapshots()
 
         await release.open()
         await submission.value
 
-        // Treated as ambiguous (settleAmbiguousOutcome replays), not cleared
-        // as applied: a second submitCommand ran.
         #expect(await submitCalls.count == 2)
     }
 
     @Test func aRefetchEvictedMidFlightIsSettledAmbiguousNotFalselyApplied() async {
-        // The 200 was valid (no eviction during submitCommand), but a
-        // restore lands during the read-your-write refetch. Because the
-        // record and slot are settled only after the refetch confirms the
-        // generation, this is handled as ambiguous (keep the slot, replay)
-        // rather than left showing a false "applied" with the retry slot
-        // dropped (#162). Observable via the replay: a second submitCommand.
         let server = MockServer()
         let coordinator = makeCoordinator(server: server)
         await coordinator.bootstrap()
@@ -1782,8 +1565,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         await model.validate()
         #expect(model.actionsEnabled)
 
-        // Installed after the initial validate(), so the first fetch this
-        // hook sees is the post-commit refetch; hold it.
         let reached = AsyncGate()
         let release = AsyncGate()
         let getCalls = Counter()
@@ -1798,23 +1579,15 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         let submission = Task { await model.submit(.approve) }
         await reached.wait()
 
-        // Restore during the read-your-write refetch.
         coordinator.store.discardSnapshots()
 
         await release.open()
         await submission.value
 
-        // Settled ambiguous (a replay ran), not the refetch-eviction branch
-        // just revalidating and leaving the optimistic record in place.
         #expect(await submitCalls.count == 2)
     }
 
     @Test func aFailedLedgerPersistBlocksTheSendAndSurfacesIt() async throws {
-        // #163: the pending-command ledger must reach disk before the
-        // first byte leaves. If the durable write fails, no command is
-        // sent (its reusable command_id would be lost on relaunch), the
-        // in-memory slot is rolled back, and the failure surfaces on the
-        // card instead of passing silently as disposable-cache loss.
         let server = MockServer()
         let cache = FailingCacheStore(failSaves: true)
         let coordinator = makeCoordinator(server: server, cache: cache)
@@ -1831,16 +1604,13 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
 
         await model.submit(.approve)
 
-        #expect(await submitCalls.count == 0)  // nothing left the client
-        #expect(model.submissionError != nil)  // surfaced, not swallowed
+        #expect(await submitCalls.count == 0)
+        #expect(model.submissionError != nil)
         #expect(model.phase == .idle)
         #expect(coordinator.store.pendingCommandsByItemID["item-spec_approval"] == nil)
     }
 
     @Test func aRecoveredLedgerPersistLetsTheSendProceed() async throws {
-        // The precondition fails closed, it does not wedge: once the
-        // device can persist again, the same decision submits normally
-        // (#163). Guards against the gate over-blocking a healthy write.
         let server = MockServer()
         let cache = FailingCacheStore(failSaves: true)
         let coordinator = makeCoordinator(server: server, cache: cache)
@@ -1854,14 +1624,12 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         let model = DecisionModel(store: coordinator.store, itemID: "item-spec_approval")
         await model.validate()
         await model.submit(.approve)
-        #expect(await submitCalls.count == 0)  // blocked while the write fails
+        #expect(await submitCalls.count == 0)
 
-        // The disk recovers; resubmitting the same decision now persists
-        // its ledger entry and sends.
         cache.failSaves = false
         await model.submit(.approve)
 
-        #expect(await submitCalls.count == 1)  // the command left this time
+        #expect(await submitCalls.count == 1)
         #expect(model.submissionError == nil)
         #expect(model.phase == .applied)
         #expect(coordinator.store.pendingCommandsByItemID.isEmpty)
@@ -1938,20 +1706,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         #expect(await runCalls.count == 1)
     }
 
-    // The heartbeat loop's long poll. Each test drives the loop's waits with
-    // a manual clock and awaits every wait the loop asks for, asserting its
-    // deadline before moving the clock. A step that waited on the wrong bound
-    // fails an assertion, and a loaded main actor slows these tests without
-    // timing them out (#2564). The clock starts at zero, so a deadline is the
-    // wait's length from the long poll's start. A test that holds a poll
-    // sets the mock's own long-poll bound to an hour of real time, so only
-    // the loop's wait limit ends it.
-    //
-    // They carry no time limit. Every wait is asserted rather than timed,
-    // and a full app run starves the main actor long enough that a
-    // one-minute limit failed tests that were still making progress. A
-    // true deadlock here hangs the run until its job timeout instead.
-
     @Test func heartbeatLoopLongPollsFromTheHighestObservedRevision() async throws {
         let server = MockServer()
         await server.setRevisionWaitBound(.seconds(3600))
@@ -1962,8 +1716,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         defer { loop.cancel() }
         await server.waitForHeldRevisionRequests(1)
         let cursors = try #require(coordinator.cursors)
-        // The opening round's immediate heartbeat, then the long poll, whose
-        // only wait is its limit.
         #expect(await server.receivedRevisionAfters == [nil, cursors.highestObservedServerRevision])
         #expect(await clock.sleepRequest(1) == .init(offset: .seconds(35)))
         loop.cancel()
@@ -1990,12 +1742,9 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         #expect(await clock.sleepRequest(1) == .init(offset: .seconds(35)))
 
         await server.advance(itemID: "item-spec_approval")
-        // The change ends the poll, and the zero floor is already due.
         try #require(await clock.sleepRequest(2) == .init(offset: .zero))
         await server.waitForHeldRevisionRequests(1)
 
-        // The gap took the ordinary path: one immediate heartbeat saw it and
-        // one bootstrap closed it, with no refresh interval in between.
         #expect(await bootstrapCalls.count == 2)
         #expect(coordinator.cursors?.lastFullSnapshotRevision == start + 1)
         #expect(coordinator.store.freshness == .fresh)
@@ -2040,18 +1789,13 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         defer { loop.cancel() }
         await server.waitForHeldRevisionRequests(1)
         #expect(await clock.sleepRequest(1) == .init(offset: .seconds(35)))
-        // The change lands partway into the floor, which runs from the long
-        // poll's start, not from the change.
         clock.advance(by: .milliseconds(400))
         await server.advance(itemID: "item-spec_approval")
         let held = await clock.sleepRequest(2)
         try #require(held == .init(offset: floor))
-        // No round starts while the floor holds: the immediate heartbeat and
-        // the poll are still the only revision reads.
         #expect(await calls.count == 2)
 
         clock.advance(to: held)
-        // Arrival 3 is the round the change started.
         await nextRound.wait()
         loop.cancel()
         await loop.value
@@ -2069,10 +1813,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
             if await calls.incrementAndGet() == 4 { await secondLongPoll.open() }
         }
 
-        // A daemon that never answers stands in for a dead connection: the
-        // loop gives up on the poll at its limit, waits out the interval from
-        // the poll's start as for any unchanged answer, runs a round, and
-        // polls again.
         let interval = Duration.seconds(3600)
         let waitLimit = Duration.seconds(35)
         let loop = Task {
@@ -2104,8 +1844,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
             guard operationID == "getSyncRevision" else { return }
             switch await calls.incrementAndGet() {
             case 2:
-                // The first long poll fails in transport, as a dropped
-                // connection would.
                 throw InjectedFailure()
             case 3:
                 await nextRound.open()
@@ -2117,8 +1855,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         let interval = Duration.seconds(3600)
         let loop = Task { await coordinator.heartbeatLoop(every: interval, clock: clock) }
         defer { loop.cancel() }
-        // The failure ends the poll before its limit, so the loop backs off
-        // by the interval from the poll's start.
         #expect(await clock.sleepRequest(1) == .init(offset: .seconds(35)))
         let backoff = await clock.sleepRequest(2)
         try #require(backoff == .init(offset: interval))
@@ -2136,12 +1872,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         let bootstrapCalls = Counter()
         let reached = AsyncGate()
         let release = AsyncGate()
-        // Hold the pre-commit round on its run-list read, its last daemon read,
-        // so every read it makes precedes the commit: its bootstrap ran, and
-        // its run list observes no new revision, so it cannot close the gap
-        // itself. Only a round begun after the commit can surface the task.
-        // Holding earlier (on the bootstrap) would let this round's own later
-        // run-list read see the commit and re-bootstrap, masking coalescing.
         let firstRunList = ScriptedResponses([.hold(reached: reached, release: release)])
         await server.setAfterRespond { operationID in
             switch operationID {
@@ -2154,17 +1884,11 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
             }
         }
 
-        // The pre-commit round: bootstrap, then hold on the run-list read.
         let preCommitRound = Task { await coordinator.refresh() }
         await reached.wait()
 
-        // Commit a task while that round is held on its pre-commit reads.
         let taskID = try await submitTask(through: coordinator, source: "# Health check")
 
-        // The read-your-write refresh enters while the pre-commit round is
-        // still in flight. `Task.yield` lets it reach its wait on that round
-        // before we release it, so a regression that coalesced (returning on
-        // the pre-commit round) would leave the task unseen with one bootstrap.
         let afterCommit = Task { await coordinator.refreshAfterCommit() }
         await Task.yield()
         await release.open()
@@ -2194,7 +1918,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
             }
         }
 
-        // With nothing in flight it behaves exactly like `refresh()`.
         await coordinator.refreshAfterCommit()
 
         #expect(await heartbeatCalls.count == 1)
@@ -2211,8 +1934,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         let releaseFirst = AsyncGate()
         let reachedSecond = AsyncGate()
         let releaseSecond = AsyncGate()
-        // Hold each round on its heartbeat: the first is the pre-call round the
-        // read-your-write call must drain, the second is the round it starts.
         let heartbeats = ScriptedResponses([
             .hold(reached: reachedFirst, release: releaseFirst),
             .hold(reached: reachedSecond, release: releaseSecond),
@@ -2227,14 +1948,10 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         let preCommitRound = Task { await coordinator.refresh() }
         await reachedFirst.wait()
 
-        // The read-your-write call waits for the pre-call round, then starts
-        // its own; `reachedSecond` fires once that post-call round is in flight.
         let afterCommit = Task { await coordinator.refreshAfterCommit() }
         await releaseFirst.open()
         await reachedSecond.wait()
 
-        // A plain refresh coalesces onto the post-call round rather than
-        // opening a third round.
         let manual = Task { await coordinator.refresh() }
         await Task.yield()
         await releaseSecond.open()
@@ -2328,9 +2045,6 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
     }
 
     @Test func heartbeatCadenceStaysUnderTheStalenessThreshold() {
-        // The banner (and every app's heartbeat loop) trusts that a single
-        // missed beat cannot cross the staleness threshold: the cadence must
-        // divide well into it, so recovery keeps the banner clear (#1130).
         #expect(
             SyncCoordinator.heartbeatInterval < .seconds(SyncCoordinator.stalenessThreshold))
     }

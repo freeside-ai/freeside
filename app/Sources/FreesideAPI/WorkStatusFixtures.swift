@@ -1,11 +1,5 @@
 import Foundation
 
-/// Tasks and items at every position the work status view counts, and the
-/// ones it leaves out, for its tests and screenshots: several stages
-/// (`implement` among them), an unknown stage, two hold reasons with the
-/// capacity fold, a held task and a finished task with open cards, tasks
-/// with no position or stage, finished and stopped tasks, scoped items, and
-/// a task in another project.
 public enum WorkStatusFixtures {
     public static let project = "freeside"
     public static let otherProject = "atlas"
@@ -39,8 +33,6 @@ public enum WorkStatusFixtures {
         ]
     }
 
-    /// Open cards on two tasks, plus a project-scoped and a system-scoped
-    /// item, which the view never counts.
     public static func openItems() -> [Components.Schemas.AttentionItemSnapshot] {
         [
             taskItem("item-card", task: "task-card", minutesAgo: 2),
@@ -50,10 +42,6 @@ public enum WorkStatusFixtures {
         ]
     }
 
-    /// Two days of the project's work hours before the capture day, for
-    /// `MockServer.setWorkHours`: a day with every class, two hold reasons,
-    /// and two tasks, then a day of agent work alone. The bounds are UTC; the
-    /// mock replaces them with the request's.
     public static func workHoursDays() -> [Components.Schemas.WorkHoursDay] {
         [
             workHoursDay(
@@ -72,14 +60,8 @@ public enum WorkStatusFixtures {
         ]
     }
 
-    /// A task with hours that the screenshot tasks don't hold, so the Over
-    /// Time tab shows it by id.
     public static let unheldTaskID = "task-archived-3f9c"
 
-    /// A week of the project's work hours ending on the capture day, for
-    /// the Over Time tab (#3242): `workHoursDays()` on 2026-08-10 and 11,
-    /// a day waiting on you, a day mostly held, a zero day, a task the
-    /// screenshot tasks don't hold, and the capture day's first minutes.
     public static func workHoursWeekDays() -> [Components.Schemas.WorkHoursDay] {
         [
             workHoursDay(
@@ -109,13 +91,8 @@ public enum WorkStatusFixtures {
         ]
     }
 
-    /// The first date of the week `workHoursWeekDays()` covers.
     public static let workHoursWeekFrom = "2026-08-06"
 
-    /// The Over Time tab's answer for that week in UTC, as the mock serves
-    /// it at the capture instant, for screenshots that draw a state without
-    /// a fetch. A day that ended before `holdHistorySince` has its held
-    /// time read as other, as the daemon reads it; `empty` serves no hours.
     public static func workHoursWeek(
         holdHistorySince: Date = RunFixtures.screenshotInstant.addingTimeInterval(-30 * 86_400),
         skippedRunCount: Int = 0, empty: Bool = false

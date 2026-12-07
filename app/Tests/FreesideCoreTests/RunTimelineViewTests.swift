@@ -24,8 +24,6 @@ import Testing
         #expect(
             RunReviewSection.availabilityMessage(hasTimeline: true, state: .loaded, answered: false, freshness: .fresh)
                 == nil)
-        // A read that ran ahead of the snapshot leaves loaded review details
-        // current; failing sync does not.
         #expect(
             RunReviewSection.availabilityMessage(
                 hasTimeline: true, state: .loaded, answered: false, freshness: .unvalidated) == nil)
@@ -38,8 +36,6 @@ import Testing
                 RunReviewSection.availabilityMessage(
                     hasTimeline: true, state: .loaded, answered: false, freshness: freshness) != nil)
         }
-        // Details the daemon has answered stay quiet through a refetch and
-        // note only a failed one, while freshness holds (#1460).
         for state: SyncCoordinator.TimelineLoadState? in [nil, .idle, .loading, .loaded] {
             #expect(
                 RunReviewSection.availabilityMessage(hasTimeline: true, state: state, answered: true, freshness: .fresh)
@@ -53,7 +49,6 @@ import Testing
             RunReviewSection.availabilityMessage(
                 hasTimeline: true, state: .loading, answered: true, freshness: .unreachable)
                 == "Showing saved review details while refreshing…")
-        // Retry answers a failed load and nothing else.
         #expect(RunReviewSection.showsRetry(state: .unavailable))
         for state: SyncCoordinator.TimelineLoadState? in [nil, .idle, .loading, .loaded] {
             #expect(!RunReviewSection.showsRetry(state: state))
@@ -67,17 +62,12 @@ import Testing
         let running = [RunFixtures.reviewRound(.completed), RunFixtures.reviewRound(.running, round: 2)]
         #expect(RunReviewSection.ticks(running, pinnedNow: nil))
         #expect(RunReviewSection.ticks([RunFixtures.reviewRound(.pending)], pinnedNow: nil))
-        // A pinned clock is a test's or a screenshot's, and must not move.
         #expect(!RunReviewSection.ticks(running, pinnedNow: Date(timeIntervalSince1970: 0)))
-        // Rounds with a result show recorded instants, which do not age.
         #expect(!RunReviewSection.ticks([RunFixtures.reviewRound(.completed)], pinnedNow: nil))
         #expect(!RunReviewSection.ticks([RunFixtures.reviewRound(.failed)], pinnedNow: nil))
         #expect(!RunReviewSection.ticks([], pinnedNow: nil))
     }
 
-    /// Each observed invocation of the active, ready, and completed runs
-    /// draws its admission under its row, and a reviewer records its
-    /// lineage against the implementer (MockServer parity, #979).
     @Test func observedInvocationsCarryTheirAdmissions() throws {
         let timelines = RunFixtures.defaultTimelines()
         for runID in [RunFixtures.activeRunID, RunFixtures.readyRunID, RunFixtures.completedRunID] {
@@ -121,8 +111,6 @@ import Testing
             let round = RunFixtures.reviewRound(state)
             #expect(round.outcome == nil)
             #expect(round.findings_count == nil)
-            // The reviewer-output sheet's line, which the round facts use
-            // only for a round with a result.
             #expect(RunDisplay.reviewIdentity(round) == "Reviewer unknown · Model unknown")
             #expect(!RunDisplay.label(state).isEmpty)
         }
@@ -163,7 +151,6 @@ import Testing
         run.campaign_id = "campaign-short"
         #expect(RunDisplay.timelineTitle(run) == "Implementation · Attempt 2")
 
-        // `Run` carries no role: a run with no stage yet can't say its phase.
         let stages = run.stages
         run.stages = []
         #expect(RunDisplay.timelineTitle(run) == "Attempt 2")
@@ -178,7 +165,6 @@ import Testing
     }
 
     @Test func timelineTitleNamesASpecificationRunByItsPhase() {
-        // Its implementation run also carries attempt 1 (#1462).
         let run = RunFixtures.handedOffSpecificationRun().run
         #expect(run.attempt_number == 1)
         #expect(RunDisplay.timelineTitle(run) == "Specification")
@@ -190,9 +176,6 @@ import Testing
         func observation(_ id: String, at offset: TimeInterval) -> Components.Schemas.InvocationObservation {
             .init(invocation_id: id, run_id: run.id, status: .completed, live: false, observed_at: base + offset)
         }
-        // Attempt 1 re-observed after attempt 2, and the stray observed newest
-        // of all: attempt order, not observation time, decides the rows, and
-        // Unattributed sorts last however fresh its row.
         let first = observation("inv-\(run.id)-1", at: 120)
         let second = observation("inv-\(run.id)-2", at: 60)
         let stray = observation("inv-unknown", at: 240)
@@ -228,8 +211,6 @@ import Testing
                         number: 1, invocation_id: "inv-remediation-1")
                 ]))
         let base = Date(timeIntervalSinceReferenceDate: 1_000)
-        // The earlier production attempt is re-observed after the remediation
-        // attempt; the later stage still leads by attempt position.
         let production = Components.Schemas.InvocationObservation(
             invocation_id: "inv-\(run.id)-2", run_id: run.id, status: .completed, live: false, observed_at: base + 60)
         let remediation = Components.Schemas.InvocationObservation(
@@ -251,8 +232,6 @@ import Testing
             admissions: [], outcomes: RunFixtures.noOutcomes)
     }
 
-    // Current Run's chip (#3560) and the run page's live link share one
-    // rule: a running writer the daemon observes live.
     @Test func liveWriterIsTheRunningImplementationAttemptOrRemediation() throws {
         var run = try #require(RunFixtures.defaultRuns().first { $0.run.id == RunFixtures.activeRunID }).run
         let base = Date(timeIntervalSinceReferenceDate: 1_000)
@@ -263,7 +242,6 @@ import Testing
             RunHistoryPresentation.liveWriter(in: timeline(run, invocations: [attempt]), stages: run.stages)
                 == attempt)
 
-        // A remediation runs as an attempt of a further `implement` stage.
         run.stages.append(
             .init(
                 id: "remediation-1-\(run.id)", run_id: run.id, name: "implement",
@@ -298,7 +276,6 @@ import Testing
                 in: timeline(run, invocations: [reviewer], rounds: [round]), stages: run.stages) == nil)
         #expect(RunHistoryPresentation.liveWriter(in: timeline(run, invocations: [ended]), stages: run.stages) == nil)
         #expect(RunHistoryPresentation.liveWriter(in: timeline(run, invocations: []), stages: run.stages) == nil)
-        // The run page still opens the ended writer's kept transcript.
         #expect(RunHistoryPresentation.transcriptOpens(ended, stages: run.stages, reviewRounds: []))
     }
 
@@ -323,9 +300,6 @@ import Testing
             RunHistoryPresentation.liveWriter(in: timeline(run, invocations: [verifier]), stages: run.stages) == nil)
     }
 
-    // A sheet Current Run's chip opened outlives the chip (#3560): as the
-    // writer moves on it reads the ended outcome the run page's link would
-    // pass, and none while the writer hasn't ended.
     @Test func anOpenedTranscriptReadsTheEndedOutcomeTheRunPageWouldPass() throws {
         let run = try #require(RunFixtures.defaultRuns().first { $0.run.id == RunFixtures.activeRunID }).run
         let base = Date(timeIntervalSinceReferenceDate: 1_000)
@@ -355,7 +329,6 @@ import Testing
         let base = Date(timeIntervalSinceReferenceDate: 1_000)
         let owned = Components.Schemas.InvocationObservation(
             invocation_id: "inv-\(run.id)-2", run_id: run.id, status: .running, live: true, observed_at: base)
-        // Observed after the owned attempt, yet Unattributed is always last.
         let strayLater = Components.Schemas.InvocationObservation(
             invocation_id: "inv-zzz", run_id: run.id, status: .gone, live: false, observed_at: base + 100)
         let strayEarlier = Components.Schemas.InvocationObservation(
@@ -365,7 +338,6 @@ import Testing
             invocations: [owned, strayLater, strayEarlier], stages: run.stages)
 
         #expect(groups.map(\.label) == ["Implementation", RunTimelineGrouping.unattributedLabel])
-        // Within Unattributed, rows order by invocation_id, not observation.
         #expect(groups[1].invocations.map(\.invocation_id) == ["inv-aaa", "inv-zzz"])
     }
 
@@ -378,9 +350,6 @@ import Testing
             reviewRounds: timeline.review?.value1.rounds ?? [], milestones: timeline.milestones)
         let implementation = try #require(groups.first { $0.label == "Implementation" })
 
-        // The completed remediation attempt leads, then the gone attempt 2,
-        // then the failed attempt 1, even though the two early attempts carry
-        // the newest observed_at.
         #expect(
             implementation.invocations.map(\.invocation_id) == [
                 "inv-\(RunFixtures.refreshedRunID)-remediation-1",
@@ -415,15 +384,12 @@ import Testing
             ).first?.label ?? ""
         }
 
-        // Review requested after the newest implementation start leads;
-        // requested before it, Implementation leads.
         #expect(
             leadingLabel(reviewRequestedAt: newestImplementationStart.addingTimeInterval(60), observedShift: 0)
                 == "Review")
         #expect(
             leadingLabel(reviewRequestedAt: newestImplementationStart.addingTimeInterval(-60), observedShift: 0)
                 == "Implementation")
-        // Moving every observed_at far forward changes neither leader.
         #expect(
             leadingLabel(reviewRequestedAt: newestImplementationStart.addingTimeInterval(60), observedShift: 100_000)
                 == "Review")
@@ -441,11 +407,9 @@ import Testing
         let reviewObservation = Components.Schemas.InvocationObservation(
             invocation_id: "review-\(run.id)-1", run_id: run.id, status: .completed, live: false,
             observed_at: base + 1_000)
-        // A review round with no requested_at has no start fact.
         var round = RunFixtures.reviewRound(.completed)
         round.invocation_id = "review-\(run.id)-1"
         round.requested_at = nil
-        // The implementation attempt has an invocation_started start fact.
         let started = Components.Schemas.RunMilestone(
             run_id: run.id, kind: .invocation_started, invocation_id: owned.invocation_id, recorded_at: base)
 
@@ -528,7 +492,6 @@ import Testing
         #expect(RunDisplay.specificationLabel(active, approval: .approved) == "Approved specification")
         #expect(RunDisplay.specificationLabel(ready, approval: .approved) == "Approved specification")
         #expect(RunDisplay.specificationLabel(active, approval: .unavailable) == "Specification digest")
-        // The row that carries the digest takes a row label's case (R9).
         #expect(RunDisplay.specificationRowLabel(active, approval: .approved) == "Approved Specification")
         #expect(RunDisplay.specificationRowLabel(active, approval: .unapproved) == "Source Specification")
         #expect(RunDisplay.specificationRowLabel(active, approval: .unavailable) == "Specification Digest")
@@ -546,8 +509,6 @@ import Testing
         #expect(rows.map(\.value) == [run.id, run.task_id, campaign, parent, run.spec_digest])
         #expect(RunTimelineView.technicalSummary(run: run) == "run · task · campaign · parent · digest")
 
-        // A recorded hold's exact code is a row here, not a line in the
-        // page's callout, and the closed summary names it.
         let observed = Date(timeIntervalSince1970: 1_700_000_000)
         let hold = Components.Schemas.RunHold(
             run_id: run.id, reason: .verification_findings, first_observed_at: observed,
@@ -587,8 +548,6 @@ import Testing
         var bare = run
         bare.stages = []
         bare.latest_milestone = nil
-        // With no stage or milestone recorded, the line is whatever phase
-        // heading remains, or nothing at all.
         let remaining = RunDisplay.stageHeading(bare).map {
             [$0.label, $0.round].compactMap { $0 }.joined(separator: " · ")
         }
@@ -600,9 +559,6 @@ import Testing
         var specification = RunFixtures.defaultRuns()[0].run
         specification.stages[0].name = "specification"
 
-        // The header line, without the digest beside it, must not read
-        // "Specification digest"; the technical-details row is where a digest
-        // is named.
         #expect(
             RunDisplay.specificationHeaderLabel(active, approval: .unavailable)
                 == "Specification approval not confirmed")
@@ -624,8 +580,6 @@ import Testing
         #expect(rows.map(\.recordedAt) == milestones.reversed().map { Optional($0.recorded_at) })
     }
 
-    /// One label line: the milestone's kind joined by its detail, with the
-    /// attempt it belongs to on the sub line.
     @Test func historyRowsJoinTheDetailOntoTheLabelAndCarryTheContext() {
         let stamp = Date(timeIntervalSinceReferenceDate: 5_000)
         let milestones: [Components.Schemas.RunMilestone] = [
@@ -648,10 +602,6 @@ import Testing
         #expect(rows.map(\.context) == [nil, "ctx-inv-a", nil])
     }
 
-    /// The markers follow the task's event rail: the run's submission and a
-    /// remediator's start are stage starts, a failed work result and a
-    /// blocked publication are failures, and the newest of the rest leads
-    /// in ink.
     @Test func historyRowsMarkStageStartsAndFailures() {
         let rounds = [RemediationFixtures.findingsRound()]
         func milestone(
@@ -681,7 +631,6 @@ import Testing
             rows.map(TimelineRail.marker) == [
                 .current, .failure, .prior, .stageStart, .prior, .failure, .prior, .stageStart,
             ])
-        // A failure keeps its wax and a stage start its green at the head.
         #expect(
             RunHistoryPresentation.rows(milestones: [milestone(.publication_blocked)], context: { _ in nil })
                 .map(TimelineRail.marker) == [.failure])
@@ -717,10 +666,8 @@ import Testing
             milestones: RemediationFixtures.milestones(remediatorStarted: false), context: { _ in nil },
             reviewRounds: rounds)
 
-        // An ordinary entry: at the head it is the newest.
         #expect(rows.map(\.label).first == "Findings Adjudicated · Remediate 1 finding from Review 1")
         #expect(rows.map(\.isNewest) == [true, false, false, false])
-        // With no decision instant recorded, the row has no time.
         var undated = RemediationFixtures.findingsRound()
         undated.remediation?.value1.decided_at = nil
         #expect(
@@ -737,8 +684,6 @@ import Testing
         let later = Components.Schemas.RunMilestone(
             run_id: "run-1", kind: .invocation_started, invocation_id: "inv-b", recorded_at: stamp)
 
-        // Reversal is index-based, so equal timestamps never depend on a
-        // sort's stability: the later-recorded milestone leads every run.
         for _ in 0..<8 {
             let rows = RunHistoryPresentation.rows(milestones: [earlier, later], context: { $0 })
             #expect(rows.map(\.context) == ["inv-b", "inv-a"])
@@ -764,12 +709,10 @@ import Testing
 
         #expect(TaskDisplay.name(for: run, tasks: tasks) == RunFixtures.retryTaskName)
 
-        // The task snapshot wins over the run's own copy of the name.
         var renamed = try #require(tasks.first { $0.task.id == run.task_id })
         renamed.task.display_names.task = .init(text: "Renamed by the operator", source: ._operator)
         #expect(TaskDisplay.name(for: run, tasks: [renamed]).text == "Renamed by the operator")
 
-        // Without the task listed, the run's name; without that, the id.
         #expect(TaskDisplay.name(for: run, tasks: []) == RunFixtures.retryTaskName)
         var unnamed = run
         unnamed.display_names = nil
@@ -791,25 +734,18 @@ import Testing
                 snapshot: snapshot, cursors: cursors, cacheGeneration: cacheGeneration)
         }
 
-        // Same cursors, generation, and snapshot: an adopted-nothing
-        // heartbeat leaves the key unchanged, so the view does not refetch
-        // on every beat.
         #expect(key(cursors: cursors) == key(cursors: cursors))
 
-        // A same-epoch bootstrap advances the full-snapshot revision.
         let afterBootstrap = SyncCursors(
             syncEpoch: "epoch-1", lastFullSnapshotRevision: 11,
             highestObservedServerRevision: 11)
         #expect(key(cursors: cursors) != key(cursors: afterBootstrap))
 
-        // An epoch rotation changes the key even at an equal revision.
         let afterEpoch = SyncCursors(
             syncEpoch: "epoch-2", lastFullSnapshotRevision: 10,
             highestObservedServerRevision: 10)
         #expect(key(cursors: cursors) != key(cursors: afterEpoch))
 
-        // A bootstrap at an unchanged revision advances only the cache
-        // generation, and drops any read in flight, so the key must change.
         #expect(key(cursors: cursors) != key(cursors: cursors, cacheGeneration: 2))
     }
 
@@ -845,8 +781,6 @@ import Testing
             })
     }
 
-    /// Repeated purposes number among themselves in attempt order; a purpose
-    /// that occurs once stays unnumbered.
     @Test func repeatedSpecificationPurposesAreNumbered() {
         let stages = [specificationStage([.first_draft, .research_continuation, .research_continuation, .revision])]
         let labels = (1...4).map {
@@ -859,8 +793,6 @@ import Testing
             ])
     }
 
-    /// An attempt recorded before the purpose existed says nothing about why
-    /// it ran, so it keeps its invocation number and is no round (#1462).
     @Test func specificationAttemptWithoutPurposeKeepsTheInvocationLabel() {
         let stages = [specificationStage([nil, nil, .retry])]
         let labels = (1...3).map {
@@ -884,8 +816,6 @@ import Testing
     }
 
     @Test func passCountingFollowsTheCanonicalStageName() {
-        // `implement` folds into `implementation`, so these are passes 1 and 2
-        // of one series; the differently named stage between them isn't counted.
         let stages = [
             stage("implement", id: "s1", attempts: [(1, "inv-a")]),
             stage("audit", id: "s2", attempts: [(1, "inv-mid")]),
@@ -905,8 +835,6 @@ import Testing
     @Test func reviewRoundLabelWinsOverStages() {
         var round = RunFixtures.reviewRound(.completed, round: 3)
         round.invocation_id = "inv-review"
-        // Two implement stages would otherwise pass-qualify the label, and a
-        // stage even references the review invocation; the review round wins.
         let stages = [
             stage("implement", id: "s1", attempts: [(7, "inv-review")]),
             stage("implement", id: "s2", attempts: [(1, "inv-x")]),
@@ -933,17 +861,12 @@ import Testing
         }
         let rows = RunHistoryPresentation.rows(milestones: timeline.milestones, context: context)
 
-        // Each remediation-invocation milestone (admitted, started, terminal)
-        // carries the Pass 2 context; attempt 2's two milestones carry Pass 1,
-        // Round 2; and attempt 1's four milestones carry Pass 1, Round 1.
         func count(_ label: String) -> Int { rows.filter { $0.context == label }.count }
         #expect(count("Implementation · Pass 2 · Round 1") == 3)
         #expect(count("Implementation · Pass 1 · Round 2") == 2)
         #expect(count("Implementation · Pass 1 · Round 1") == 4)
     }
 
-    /// A strip segment scrolls the rail to the newest row recorded inside
-    /// it, else the newest before it (#3233).
     @Test func aStripSegmentScrollsToItsNewestRowElseTheOneBeforeIt() throws {
         let timeline = RunFixtures.timeStripTimeline()
         let rows = RunHistoryPresentation.rows(milestones: timeline.milestones, context: { _ in nil })
@@ -952,22 +875,14 @@ import Testing
             RunHistoryPresentation.scrollTarget(rows: rows, segment: strip.segments[index], barEnd: strip.end)
                 .map { rows[$0].label }
         }
-        // Other, 0 to 3: the admission, not the start at its end.
         #expect(target(0) == "Invocation Admitted")
-        // Agent working, 3 to 41: its start; the stop at 41 opens the wait.
         #expect(target(1) == "Invocation Started")
-        // Waiting on you, 41 to 100: the stop that raised the question.
         #expect(target(2) == "Execution Outcome Recorded · Blocked")
-        // Held, 100 to 132: nothing inside, so that same stop; the
-        // admission at 132 opens the next segment.
         #expect(target(3) == "Execution Outcome Recorded · Blocked")
-        // Waiting on you, 175 to now: nothing inside, so the export before it.
         #expect(target(7) == "Execution Export Recorded")
         #expect(strip.segments.count == 8)
     }
 
-    /// At the bar's end a row closes the last segment rather than falling
-    /// outside every segment.
     @Test func theBarsEndClosesTheLastSegment() {
         let end = RunFixtures.timeStripInstant(minute: 10)
         let rows = [
@@ -982,10 +897,6 @@ import Testing
         #expect(RunHistoryPresentation.scrollTarget(rows: rows, segment: early, barEnd: end) == nil)
     }
 
-    /// The run strip's legend leaves out a kind whose total draws as `0m`,
-    /// as the task strip's does (#3682): 20 seconds goes, 40 seconds,
-    /// drawn as `1m`, stays, and a strip with nothing to show keeps
-    /// `Other`.
     @Test @MainActor func theLegendNamesOnlyTheKindsWhoseTotalShowsAsMoreThanNothing() throws {
         let locale = Locale(identifier: "en_US")
         #expect(RunTimeStripView.legendKinds(try Self.timeStrip(), locale: locale) == RunTimeStrip.Kind.allCases)
@@ -1004,8 +915,6 @@ import Testing
         #expect(RunTimeStripView.legendKinds(strip([(.agentWorking, 20)]), locale: locale) == [.other])
     }
 
-    /// A held segment names its reason in the hold callout's words; other
-    /// segments name only their kind (#3237).
     @Test @MainActor func aHeldSegmentsLabelNamesItsReason() throws {
         let strip = try Self.timeStrip()
         func label(_ index: Int) -> String {
@@ -1020,8 +929,6 @@ import Testing
         #expect(label(2) == "Waiting on you, 59 minutes, Aug 12, 3:21\u{202F}AM to Aug 12, 4:20\u{202F}AM")
     }
 
-    /// The strip fixture as the run page draws it, with its served holds
-    /// and clocks.
     private static func timeStrip() throws -> RunTimeStrip.Strip {
         let timeline = RunFixtures.timeStripTimeline()
         return try #require(

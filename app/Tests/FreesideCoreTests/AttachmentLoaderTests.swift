@@ -8,7 +8,6 @@ import Testing
 
 @testable import FreesideCore
 
-/// Counts matching operations, for single-flight assertions.
 private actor RequestCounter {
     private(set) var count = 0
 
@@ -19,7 +18,6 @@ private actor RequestCounter {
     }
 }
 
-/// Holds completed downloads before processing so tests can observe permit lifetime.
 private actor DownloadProcessingProbe {
     private var isOpen = false
     private var active = 0
@@ -59,7 +57,6 @@ private actor DownloadProcessingProbe {
     var peakCount: Int { peak }
 }
 
-/// A cancellation-aware, manually released suspension point for timeout tests.
 private actor ManualGate {
     private var waiter: (UUID, CheckedContinuation<Void, any Error>)?
     private var cancelled: Set<UUID> = []
@@ -107,8 +104,6 @@ private actor ManualGate {
     }
 }
 
-/// Supplies one cancellation-aware gate per requested sleep and exposes the
-/// number of timers started, so progress-reset behavior is deterministic.
 private actor ManualSleeps {
     private let gates: [ManualGate]
     private var nextGate = 0
@@ -138,18 +133,8 @@ private actor ManualSleeps {
     }
 }
 
-/// A loader `sleep` that never fires, for tests that hold a `getAttachment`
-/// request at a gate before its first chunk. Under the real 15-second stall
-/// timeout, a loaded full run can let the timer win while the test holds the
-/// request, so the load ends `.timedOut` instead of with the result the test
-/// set up (#2694). It returns only by throwing once its task is cancelled,
-/// which `firstResult(for:)` does when the load settles, so no timer task
-/// outlives its load. Unlike `ManualGate`, it allows concurrent sleepers.
 private let neverFiringSleep: AttachmentLoader.Sleep = { _ in
     let (stream, continuation) = AsyncStream<Never>.makeStream()
-    // Iteration ends only when the task is cancelled. Finishing the stream
-    // afterward also keeps the continuation alive until then, so the stream
-    // can't end early.
     for await _ in stream {}
     continuation.finish()
     throw CancellationError()
@@ -195,8 +180,6 @@ private struct StreamingAttachmentTransport: ClientTransport {
     }
 }
 
-/// The card-side attachment path (#103): bytes fetched by digest from
-/// the mock, decoded by the platform, and cached in memory only.
 @Suite @MainActor struct AttachmentLoaderTests {
     @Test func anImageDigestDecodesToTheImagePhase() async throws {
         let loader = AttachmentLoader(client: APIClientFactory.mock(server: MockServer()))
@@ -658,8 +641,6 @@ private struct StreamingAttachmentTransport: ClientTransport {
     }
 
     @Test func aNonImageAttachmentIsNotAFailure() async throws {
-        // A verify log fetches fine but does not decode: the card keeps
-        // its plain digest row, distinct from the unavailable placeholder.
         let loader = AttachmentLoader(client: APIClientFactory.mock(server: MockServer()))
 
         await loader.load("sha256:log-spec_approval")
@@ -719,14 +700,9 @@ private struct StreamingAttachmentTransport: ClientTransport {
     }
 
     @Test func aMissingDigestAndATransportFailureAreFetchFailed() async throws {
-        // A metadata-free load (a conversation attachment) fetches, so a
-        // 404 or transport error is a transient fetch failure, distinct from
-        // the daemon-reported no-bytes `.unavailable` a bytes_absent
-        // reference produces.
         let server = MockServer()
         let loader = AttachmentLoader(client: APIClientFactory.mock(server: server))
 
-        // The deliberately unseeded fixture digest: an authoritative 404.
         await loader.load("sha256:img-blocked")
         #expect(loader.phase(for: "sha256:img-blocked") == .fetchFailed)
 
@@ -738,9 +714,6 @@ private struct StreamingAttachmentTransport: ClientTransport {
     }
 
     @Test func aFailedFetchRetriesOnTheNextVisit() async throws {
-        // fetchFailed is not settled (Codex P2 on #126): a transient
-        // failure at first look must not stick the placeholder for the
-        // whole session — the next card visit retries and recovers.
         let server = MockServer()
         let loader = AttachmentLoader(client: APIClientFactory.mock(server: server))
         await server.setBeforeRespond { operationID in
@@ -756,8 +729,6 @@ private struct StreamingAttachmentTransport: ClientTransport {
             return
         }
     }
-
-    // MARK: - Reference-metadata classification (plan §5.15)
 
     private func reference(
         mediaType: String,
@@ -833,9 +804,6 @@ private struct StreamingAttachmentTransport: ClientTransport {
             loader.phase(for: "sha256:log-spec_approval")
                 == .notImage(bytes: nil, byteCount: 42))
 
-        // Availability is mutable between reads: a later bytes_absent reference
-        // reclassifies the settled non-image to the explicit no-bytes state
-        // rather than keep offering content the daemon no longer serves.
         await loader.load(
             "sha256:log-spec_approval",
             reference: reference(
@@ -866,9 +834,6 @@ private struct StreamingAttachmentTransport: ClientTransport {
     }
 
     @Test func aRetainedImageStaysDisplayableWhenAvailabilityFlipsToBytesAbsent() async throws {
-        // A fetched image holds its bytes in memory, so an upstream eviction
-        // (bytes_absent on a later read) does not unshow it: only the no-bytes
-        // phases that hold nothing downgrade.
         let loader = AttachmentLoader(client: APIClientFactory.mock(server: MockServer()))
 
         await loader.load(
@@ -895,10 +860,6 @@ private struct StreamingAttachmentTransport: ClientTransport {
     }
 
     @Test func availabilityFlipToBytesAbsentDuringLoadEndsUnavailable() async throws {
-        // A refresh flips availability to bytes_absent while a fetch is in
-        // flight. The coalesced request fails (unseeded digest), and the newest
-        // reference must land the row on the explicit no-bytes state rather
-        // than the transient fetch error the running request produced.
         let digest = "sha256:img-inflight-absent"
         let gate = ManualGate()
         let server = MockServer()
@@ -924,9 +885,6 @@ private struct StreamingAttachmentTransport: ClientTransport {
     }
 
     @Test func availabilityRecoveryDuringLoadRefetchesAndResolves() async throws {
-        // The mirror direction: the in-flight fetch fails, but a refresh that
-        // keeps the reference available must trigger a re-fetch after the
-        // coalesced request rather than leaving the row stuck on .fetchFailed.
         let digest = "sha256:img-inflight-recover"
         let bytes = try makeTIFF(frames: [makeImage(width: 1, height: 1)])
         let gate = ManualGate()
@@ -934,8 +892,6 @@ private struct StreamingAttachmentTransport: ClientTransport {
         let server = MockServer(attachments: [digest: bytes])
         await server.setBeforeRespond { operationID in
             guard operationID == "getAttachment" else { return }
-            // Fail only the first (in-flight) fetch; the reconcile re-fetch
-            // then serves the seeded bytes.
             if await counter.record() == 1 {
                 try await gate.wait()
                 throw MockServer.ForcedStatus(500)
@@ -960,9 +916,6 @@ private struct StreamingAttachmentTransport: ClientTransport {
     }
 
     @Test func anOversizedNonImageClassifiesToTooLargeWithoutFetching() async throws {
-        // A non-image over the device cap must classify too-large up front
-        // rather than offer an "Open" that the same capped downloader cannot
-        // satisfy; the cap applies before the media-type split.
         let (server, counter) = await countingServer()
         let loader = AttachmentLoader(
             client: APIClientFactory.mock(server: server), maxBytes: 16)
@@ -995,10 +948,6 @@ private struct StreamingAttachmentTransport: ClientTransport {
     }
 
     @Test func anAvailableImageWhoseFetchFailsIsFetchFailedNotUnavailable() async throws {
-        // The metadata says available, so the loader fetches; the bytes are
-        // not actually present (an unseeded digest 404s). That is a transient
-        // fetch failure, NOT the daemon-reported no-bytes state, and the two
-        // must stay distinct.
         let loader = AttachmentLoader(client: APIClientFactory.mock(server: MockServer()))
 
         await loader.load(
@@ -1011,10 +960,6 @@ private struct StreamingAttachmentTransport: ClientTransport {
     }
 
     @Test func anOversizedAttachmentSettlesWithoutRetrying() async throws {
-        // Oversize is a fact of the immutable content, not a transient
-        // failure (Codex P2 on #126): the loader stops collecting at
-        // the cutoff, keeps the plain digest row, and never re-downloads
-        // on later card visits.
         let server = MockServer(
             attachments: ["sha256:img-huge": Data(repeating: 0x41, count: 64)])
         let counter = RequestCounter()
@@ -1167,15 +1112,11 @@ private struct StreamingAttachmentTransport: ClientTransport {
         }
         let loader = AttachmentLoader(client: APIClientFactory.mock(server: server))
 
-        // Concurrent loads of one digest coalesce onto one request, as
-        // a card's evidence row and claim row sharing a digest would.
         async let first: Void = loader.load("sha256:img-spec_approval")
         async let second: Void = loader.load("sha256:img-spec_approval")
         _ = await (first, second)
         #expect(await counter.count == 1)
 
-        // A settled digest serves from memory: content is immutable per
-        // digest, so revisiting the card refetches nothing.
         await loader.load("sha256:img-spec_approval")
         #expect(await counter.count == 1)
     }

@@ -4,9 +4,6 @@ import Testing
 
 @testable import FreesideModel
 
-/// The Over Time tab's projection (#3242): the classes in the strips'
-/// order, the scale, the hold-history and today marks, task names, and the
-/// period's dates, which a clock change never shifts.
 @Suite struct WorkHoursChartTests {
     private func chart(
         _ hours: Components.Schemas.WorkHours = WorkStatusFixtures.workHoursWeek()
@@ -33,7 +30,6 @@ import Testing
         #expect(chart.classes.map(\.seconds).reduce(0, +) == chart.elapsed)
     }
 
-    /// Every bar is drawn to the largest day's elapsed time.
     @Test func scalesToTheLargestDay() throws {
         let chart = try chart()
         #expect(chart.scale == 10_800)
@@ -46,17 +42,13 @@ import Testing
         #expect(chart.isEmpty && chart.scale == 0 && chart.days.count == WorkHoursPeriod.length)
     }
 
-    /// A day that ended before hold history began has none; a day it began
-    /// in names when; a later day is recorded.
     @Test func marksDaysBeforeHoldHistory() throws {
         let since = try instant("2026-08-09T14:00:00Z")
         let chart = try chart(WorkStatusFixtures.workHoursWeek(holdHistorySince: since))
         #expect(
             chart.days.map(\.holdHistory) == [.none, .none, .none, .began(since), .recorded, .recorded, .recorded])
         #expect(chart.startsBeforeHoldHistory)
-        // The daemon reads held time before then as other.
         #expect(chart.days[1].classes.map(\.seconds) == [2_400, 0, 0, 7_800])
-        // So a day hold history doesn't cover reports no held time.
         #expect(chart.days[1].reportedClasses.map(\.kind) == [.agentWorking, .waitingOnYou, .other])
         #expect(chart.days[3].reportedClasses.map(\.kind) == RunTimeStrip.Kind.allCases)
 
@@ -65,7 +57,6 @@ import Testing
         #expect(!covered.startsBeforeHoldHistory)
     }
 
-    /// A day that starts exactly when hold history began is recorded.
     @Test func aDayStartingAtHoldHistoryIsRecorded() throws {
         let since = try instant("2026-08-10T00:00:00Z")
         let chart = try chart(WorkStatusFixtures.workHoursWeek(holdHistorySince: since))
@@ -77,16 +68,12 @@ import Testing
         #expect(try chart().days.map(\.isPartial) == [false, false, false, false, false, false, true])
     }
 
-    /// A client clock ahead of the daemon's can ask for a day the daemon
-    /// hasn't reached; that day isn't today.
     @Test func aDayThatHasNotBegunIsNotPartial() throws {
         var hours = WorkStatusFixtures.workHoursWeek()
         hours.as_of = try instant("2026-08-11T23:00:00Z")
         #expect(try chart(hours).days.map(\.isPartial) == [false, false, false, false, false, true, false])
     }
 
-    /// A task the client holds takes its display name; any other keeps
-    /// only its id.
     @Test func namesTheTasksTheClientHolds() throws {
         let day = try #require(try chart().days.first { $0.date.text == "2026-08-09" })
         #expect(day.tasks.map(\.id) == ["task-card", WorkStatusFixtures.unheldTaskID])
@@ -109,12 +96,8 @@ import Testing
         #expect(CalendarDate(text) == nil)
     }
 
-    /// Berlin's autumn change, on 2026-10-25: the date an instant falls on
-    /// follows the zone's offset on each side, and a period across the
-    /// change keeps seven consecutive dates.
     @Test func periodDatesHoldAcrossAClockChange() throws {
         let berlin = try #require(TimeZone(identifier: "Europe/Berlin"))
-        // 00:30 local, in summer time and then in winter time.
         #expect(CalendarDate(containing: try instant("2026-10-24T22:30:00Z"), in: berlin).text == "2026-10-25")
         #expect(CalendarDate(containing: try instant("2026-10-25T23:30:00Z"), in: berlin).text == "2026-10-26")
         #expect(CalendarDate(containing: try instant("2026-10-25T22:30:00Z"), in: berlin).text == "2026-10-25")

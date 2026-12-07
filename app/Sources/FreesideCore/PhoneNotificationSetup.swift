@@ -1,33 +1,15 @@
 import SwiftUI
 
-/// How this iPhone gets its notifications: the steps that subscribe the ntfy
-/// app to this device's topic. Settings' Notifications pane shows it on the
-/// iPhone once this device's notifications switch is on, the only place the
-/// steps appear: pairing offers none, since a new device starts off. The
-/// last line says whether a notification's link has been opened on this
-/// phone since it paired. That is the one sign on the phone that setup
-/// worked, and it is an observation: any app can open such a link, and so
-/// can a notification sent before the phone paired again.
-///
-/// The ntfy iPhone app takes no link that would subscribe it, so the
-/// operator pastes the topic there by hand. The topic is a secret (whoever
-/// holds it reads this phone's notifications) and nobody needs to read it,
-/// so it is copied and never drawn. A server other than ntfy's own has to be
-/// entered in the ntfy app too, so only then is it shown.
 struct PhoneNotificationSetup: View {
     // swift-format-ignore: NeverForceUnwrap
     static let ntfyAppStoreURL = URL(string: "https://apps.apple.com/app/ntfy/id1625396347")!
 
     let subscription: DeviceNtfySubscription
-    /// When a notification's link was last opened under this pairing
-    /// (`NotificationOpenLog`), or nil when none has been.
     let openedAt: Date?
     @Environment(\.locale) private var locale
     @Environment(\.timeZone) private var timeZone
     @Environment(\.pinnedNow) private var pinnedNow
-    /// False where the pane's own head already names the steps.
     var showsHeading = true
-    /// True when the daemon advertises `device_test_notification` in `/health`.
     var testNotificationServed = false
     var testNotificationState: DevicesModel.TestNotificationState = .idle
     var onSendTestNotification: (() -> Void)? = nil
@@ -46,8 +28,6 @@ struct PhoneNotificationSetup: View {
             step(Self.subscribeStep(for: subscription)) {
                 VStack(alignment: .leading, spacing: 8) {
                     if !subscription.usesHostedServer {
-                        // The copy control draws in a screenshot too: a touch
-                        // platform has no hover to reveal it.
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
                             StackedFact(label: "Server") {
                                 Text(subscription.serverURL)
@@ -106,8 +86,6 @@ struct PhoneNotificationSetup: View {
         served ? sendTestStep : testStep
     }
 
-    /// Says what was observed, not that notifications work: any app can
-    /// open the link a notification carries.
     static let openedLabel = "Notification opened"
 
     static func subscribeStep(for subscription: DeviceNtfySubscription) -> String {

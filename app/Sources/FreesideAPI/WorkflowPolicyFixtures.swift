@@ -1,11 +1,6 @@
 import Foundation
 
-/// The workflow policy layers the mock daemon holds, and the projection the
-/// daemon's bootstrap renders from them (signet renderWorkflowPolicy): each
-/// pane key resolves the project's value over the general value over the
-/// built-in default.
 public struct WorkflowPolicyLayers: Sendable, Hashable {
-    /// One layer of one key: general when projectID is nil.
     public struct Layer: Sendable, Hashable {
         public var projectID: String?
         public var key: Components.Schemas.WorkflowPolicyKey
@@ -16,7 +11,6 @@ public struct WorkflowPolicyLayers: Sendable, Hashable {
         }
     }
 
-    /// The value a layer holds and the revision that set it.
     public struct Entry: Sendable, Hashable {
         public var value: String
         public var setBy: String
@@ -29,7 +23,6 @@ public struct WorkflowPolicyLayers: Sendable, Hashable {
         }
     }
 
-    /// The newest workflow policy revision, 0 when none was ever set.
     public var revision: Int
     public var entries: [Layer: Entry]
 
@@ -38,7 +31,6 @@ public struct WorkflowPolicyLayers: Sendable, Hashable {
         self.entries = entries
     }
 
-    /// The snapshot for the general section and each served project.
     public func snapshot(projects: [String], asOfRevision: Int64) -> Components.Schemas.WorkflowPolicySnapshot {
         .init(
             as_of_revision: asOfRevision, revision: revision,
@@ -65,17 +57,14 @@ public struct WorkflowPolicyLayers: Sendable, Hashable {
 }
 
 public enum WorkflowPolicyFixtures {
-    /// The project the mock daemon serves.
     public static let projectID = "freeside"
 
-    /// The pane's keys in pane order: the gates, then the caps.
     public static let paneKeys: [Components.Schemas.WorkflowPolicyKey] = [
         .gates_period_follow_up_filing, .gates_period_issue_comment, .gates_period_source_issue_closure,
         .follow_up_filing_period_max_per_day, .follow_up_filing_period_max_per_run,
         .follow_up_filing_period_max_depth,
     ]
 
-    /// The built-in default (domain.WorkflowPolicyKey.Default).
     public static func defaultValue(_ key: Components.Schemas.WorkflowPolicyKey) -> String {
         switch key {
         case .gates_period_follow_up_filing, .gates_period_issue_comment, .gates_period_source_issue_closure:
@@ -87,9 +76,6 @@ public enum WorkflowPolicyFixtures {
         }
     }
 
-    /// The mock's layers: the source-issue closure gate on for every
-    /// project, and a lower daily cap for the served project, so the pane
-    /// shows each origin.
     public static func defaultLayers() -> WorkflowPolicyLayers {
         .init(
             revision: 2,

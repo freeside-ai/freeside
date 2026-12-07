@@ -6,9 +6,6 @@ import Testing
 @testable import FreesideCore
 @testable import FreesideModel
 
-/// Get Code on the pairing screen (#3286): offered only while the screen
-/// pairs with this Mac's supervised daemon, filling the field as operator
-/// input.
 @Suite @MainActor struct PairingGetCodeTests {
     private struct StubSource: PairingCodeSource {
         let answer: Result<MintedPairingCode, PairingCodeFailure>
@@ -70,7 +67,6 @@ import Testing
         #expect(model.codeRequest == .failed(PairingCodeFailure.timedOut.message))
     }
 
-    /// Answers once the test opens the gate.
     private struct GatedSource: PairingCodeSource {
         let gate: AsyncStream<Void>
 
@@ -99,7 +95,6 @@ import Testing
     @Test func onlyThePairingScreenForThisMacsDaemonOffersGetCode() throws {
         #expect(try pairing(session(deploymentURL: Self.remoteDaemonURL)).canGetCode == false)
         #expect(try pairing(session(deploymentURL: prodDaemonURL, localDaemonURL: nil)).canGetCode == false)
-        // The dev daemon is another daemon to a prod app.
         let devDaemonURL = try #require(FreesideEnvironment.dev.supervisedAPIURL)
         #expect(try pairing(session(deploymentURL: devDaemonURL)).canGetCode == false)
 

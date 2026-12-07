@@ -102,8 +102,6 @@ import Testing
         #expect(inputs.selection == .attentionItem(itemID))
     }
 
-    /// The argument takes the API's action names, so each case must name
-    /// its own action and no two may share one.
     @Test func everyComposerNamesItsAPIAction() {
         let composers = LaunchInputs.Composer.allCases
         #expect(composers.map(\.rawValue) == composers.map(\.action.rawValue))
@@ -125,7 +123,6 @@ import Testing
         let inputs = LaunchInputs(
             colorSchemeRaw: nil, selectionRaw: "item-agent_question", composerRaw: "discuss")
         #expect(inputs.composer == nil)
-        // Only the composer is dropped: the item still opens.
         #expect(inputs.selection == .attentionItem("item-agent_question"))
     }
 
@@ -136,7 +133,6 @@ import Testing
         #expect(
             LaunchInputs(colorSchemeRaw: nil, selectionRaw: "item-nope", composerRaw: "discuss")
                 .composer == nil)
-        // A composer opens on an item, never on a task.
         #expect(
             LaunchInputs(
                 colorSchemeRaw: nil, selectionRaw: TaskFixtures.retryTaskID, composerRaw: "discuss"
@@ -155,7 +151,6 @@ import Testing
         #expect(
             LaunchInputs(colorSchemeRaw: nil, selectionRaw: TaskFixtures.retryTaskID).selection
                 == .task(TaskFixtures.retryTaskID))
-        // A run id opens the run's task with the run pushed.
         #expect(
             LaunchInputs(colorSchemeRaw: nil, selectionRaw: RunFixtures.activeRunID).selection
                 == .run(taskID: TaskFixtures.retryTaskID, runID: RunFixtures.activeRunID))

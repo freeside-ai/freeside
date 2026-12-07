@@ -40,8 +40,6 @@ struct FreesideMacApp: App {
     @State private var flowPreferences: DecisionFlowPreferences
     private let launchInputs: LaunchInputs
     private let environment: FreesideEnvironment
-    /// Mints codes for the Pair a Device window; nil without a supervised
-    /// daemon, when nothing offers the window.
     private let pairingCodeSource: BundledPairingCodeSource?
 
     init() {
@@ -50,8 +48,6 @@ struct FreesideMacApp: App {
         #else
             let isDebugBuild = false
         #endif
-        // A tier or launch input this app cannot honour exits before any
-        // window or LaunchAgent work, rather than guessing a daemon.
         let environment: FreesideEnvironment
         let session: AppSession
         do {
@@ -140,19 +136,13 @@ struct FreesideMacApp: App {
         }
         .menuBarExtraStyle(.window)
 
-        // Declared in every tier, because a scene builder can't bind an
-        // optional; without a supervised daemon nothing opens it.
         Window("Pair a Device", id: PairDeviceWindow.id) {
             if let pairingCodeSource {
                 PairDeviceWindow(source: pairingCodeSource)
             }
         }
         .windowResizability(.contentSize)
-        // Reopened at launch it would mint a code nobody asked for.
         .restorationBehavior(.disabled)
-        // Only the panel row and the Devices button open it, and both exist
-        // only with a supervised daemon; a Window-menu item would open an
-        // empty window in `ephemeral`.
         .commandsRemoved()
 
         Settings {
@@ -166,9 +156,6 @@ struct FreesideMacApp: App {
         daemon?.state ?? .unsupervised
     }
 
-    /// Whether the synced operating state says unattended operation is
-    /// stopped. The menu bar's heartbeat loop keeps it current with the
-    /// window closed, so the dot appears without opening the app.
     private var unattendedStopped: Bool {
         guard case .ready(let coordinator) = session.phase else { return false }
         return coordinator.unattendedStoppedMessage() != nil
@@ -197,11 +184,6 @@ struct FreesideMacApp: App {
             }
         #endif
         guard environment.isSupervised else {
-            // An ephemeral app has no LaunchAgent of its own, and every
-            // supervised one belongs to an installed app, so it builds no
-            // model and the menu says so rather than claiming a stopped
-            // daemon. This runs before the mock check, so ephemeral mock
-            // and pairing-demo launches take it too.
             return nil
         }
         let arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
@@ -212,17 +194,12 @@ struct FreesideMacApp: App {
             arguments["FreesidePairingDemo"] as? String == "YES"
             || arguments["FreesideMock"] as? String == "YES"
         if !hasExplicitServer, usesDevelopmentTransport {
-            // Mock launches must not mutate the installed LaunchAgent. The
-            // demo model keeps the menu inert without touching SMAppService.
             return DaemonMenuDemo.model(named: "stopped")
         }
         return DaemonMenuModel(environment: environment)
     }
 }
 
-/// The main window as AppKit holds it, recorded by the main scene's
-/// content. Each screen's `.navigationTitle` renames the window, so its
-/// title can't find it: a task page's window isn't titled "Freeside".
 @MainActor
 private enum MainWindow {
     static weak var current: NSWindow?
@@ -240,9 +217,6 @@ private struct MainWindowReader: NSViewRepresentable {
     }
 }
 
-/// The main window brought forward, or opened when it was closed, with the
-/// app activated: from the menu bar panel or the Settings window, another
-/// window or app is in front.
 @MainActor
 private func showMainWindow(_ openWindow: OpenWindowAction) {
     if let window = MainWindow.current, window.isVisible || window.isMiniaturized {
@@ -254,9 +228,6 @@ private func showMainWindow(_ openWindow: OpenWindowAction) {
     NSApplication.shared.activate()
 }
 
-/// The Settings window, with a seated finding card's Task link showing the
-/// task page in the main window, and the Usage pane's slot row the main
-/// window's list narrowed to a pool's slot waiters.
 private struct FreesideSettings: View {
     let session: AppSession
     let navigation: NavigationModel
@@ -281,13 +252,7 @@ private struct FreesideSettings: View {
     }
 }
 
-/// The menu-bar panel bound to the live daemon model and session. The
-/// panel itself is `DaemonMenuPanel` in FreesideCore, so the screenshot
-/// suite renders every daemon state; this wrapper supplies the counts and
-/// the handlers.
 private struct DaemonMenu: View {
-    /// Nil for an app with no supervised daemon; the panel then shows no
-    /// lifecycle control, so the optional handlers below never fire.
     let model: DaemonMenuModel?
     let session: AppSession
     let navigation: NavigationModel
@@ -322,19 +287,12 @@ private struct DaemonMenu: View {
         showMainWindow(openWindow)
     }
 
-    /// The Settings window on System Health, seating the named item's card
-    /// when one is supplied, the way the sidebar gear and the in-window
-    /// stopped indicator open it. The app activates first: from the menu bar
-    /// panel it is not active, so Settings would otherwise open behind the
-    /// frontmost app.
     private func showSystemHealth(finding itemID: String? = nil) {
         navigation.openSystemHealth(finding: itemID)
         NSApplication.shared.activate()
         openSettings()
     }
 
-    /// The Pair a Device window, with the app activated so it opens in
-    /// front of whatever the operator was using.
     private func showPairDevice() {
         openWindow(id: PairDeviceWindow.id)
         NSApplication.shared.activate()
@@ -347,8 +305,6 @@ private struct FreesideAppCommands: Commands {
     @FocusedValue(\.decisionCommandActions) private var decisionActions
 
     var body: some Commands {
-        // New Task takes the File > New slot (⌘N) instead of a Navigate row,
-        // so it reads as document creation rather than navigation.
         CommandGroup(replacing: .newItem) {
             if let descriptor = FreesideCommandDescriptor.all.first(where: { $0.id == .newTask }) {
                 Button(descriptor.title) { perform(.newTask) }
@@ -427,8 +383,6 @@ private enum FreesideMenuIcon {
             case .prod:
                 tinted(mark, NSColor.labelColor).draw(in: rect)
             case .dev:
-                // Mark 2: the black key on a yellow tile. The tile follows the
-                // menu bar's appearance, read when the handler draws.
                 let isDark =
                     NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
                 (isDark ? darkTile : lightTile).setFill()
@@ -436,17 +390,12 @@ private enum FreesideMenuIcon {
                     .fill()
                 tinted(mark, ink).draw(in: rect.insetBy(dx: 2, dy: 2))
                 if badgeColor != nil {
-                    // A real cutout, not a painted ring: the menu bar behind
-                    // it is translucent, and the brass "stopped" dot would
-                    // vanish against the yellow without the gap.
                     NSGraphicsContext.current?.compositingOperation = .clear
                     NSBezierPath(ovalIn: dot.insetBy(dx: -1.5, dy: -1.5)).fill()
                     NSGraphicsContext.current?.compositingOperation = .sourceOver
                 }
             }
             if let badgeColor {
-                // Top-right, over the key's bar; the dot is the status
-                // channel at this size, where the key's own dot is retired.
                 badgeColor.setFill()
                 NSBezierPath(ovalIn: dot).fill()
             }
@@ -457,8 +406,6 @@ private enum FreesideMenuIcon {
         return image
     }
 
-    /// The mark in one color, drawn offscreen so the tint never paints over
-    /// anything already on the canvas.
     private static func tinted(_ mark: NSImage, _ color: NSColor) -> NSImage {
         NSImage(size: mark.size, flipped: false) { rect in
             mark.draw(in: rect)
@@ -494,7 +441,6 @@ private enum DaemonMenuDemo {
         return DaemonMenuModel(
             service: DemoDaemonService(status: status),
             healthChecker: DemoHealthChecker(result: health),
-            // The demo checker ignores the URL; no daemon is contacted.
             daemonURL: URL(fileURLWithPath: "/dev/null"),
             registerOnFirstRun: false,
             readReadiness: { nil })
@@ -530,9 +476,6 @@ private struct DemoHealthChecker: DaemonHealthChecking {
         case .running:
             return DaemonHealth(version: "1.0.0", startedAt: startedAt)
         case .appBelowFloor:
-            // A daemon whose floor is far above any app's level, for the
-            // menu's update-needed demo state (#3109). This target reads no
-            // FreesideAPI constant, so the level is a literal.
             return DaemonHealth(
                 version: "1.0.0", startedAt: startedAt,
                 compatibilityLevel: 1_000, compatibilityFloor: 1_000)

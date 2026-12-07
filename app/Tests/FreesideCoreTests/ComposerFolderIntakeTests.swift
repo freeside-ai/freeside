@@ -7,9 +7,6 @@
 
     @testable import FreesideCore
 
-    /// A folder dropped on the Mac composer (#2591): the walk's skips and
-    /// limits, and how the composer tells a folder inside the project's
-    /// repository.
     @Suite struct ComposerFolderIntakeTests {
         private let fileManager = FileManager.default
 
@@ -24,8 +21,6 @@
             try Data(text.utf8).write(to: url)
         }
 
-        /// A sparse file of `size` bytes, so a test passes a limit without
-        /// writing the bytes.
         private func sparse(_ url: URL, size: Int) throws {
             try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             #expect(fileManager.createFile(atPath: url.path, contents: nil))
@@ -40,8 +35,6 @@
             ComposerFolderIntake.item(at: folder, repository: nil, held: held)
         }
 
-        // MARK: Walk
-
         @Test func theWalkSkipsGitAndDSStoreAndLeavesOutLinks() throws {
             let root = try temporaryDirectory()
             defer { try? fileManager.removeItem(at: root) }
@@ -52,7 +45,6 @@
             try write("gitdir: /elsewhere", to: folder.appendingPathComponent("vendor/.git"))
             try write("ds", to: folder.appendingPathComponent(".DS_Store"))
             try write("ds", to: folder.appendingPathComponent("screens/.DS_Store"))
-            // A `.git` that is a link is skipped by name, not listed.
             try fileManager.createSymbolicLink(
                 at: folder.appendingPathComponent("screens/.git"), withDestinationURL: root)
             try write("secret", to: root.appendingPathComponent("outside/secret.txt"))
@@ -88,8 +80,6 @@
             try write("a", to: folder.appendingPathComponent("a.log"))
             let unreadable = folder.appendingPathComponent("b.log")
             try write("b", to: unreadable)
-            // A read would fail on this file, so a count refusal proves the
-            // check ran first.
             try fileManager.setAttributes([.posixPermissions: 0], ofItemAtPath: unreadable.path)
             #expect(
                 walk(folder, held: .init(count: TaskAttachmentLimits.maxCount - 1, bytes: 0))
@@ -127,8 +117,6 @@
                 return
             }
             #expect(files.count == 2)
-            // 60 MiB read plus 60 MiB more passes the total, so the second
-            // is refused before its files are read.
             #expect(
                 items[1]
                     == .refused(
@@ -183,8 +171,6 @@
             #expect(draft.addFolder(name: name, files: files) == .refused("empty has no files to attach."))
         }
 
-        // MARK: Repository
-
         @Test func remoteURLsNameTheirRepository() {
             let cases: [(String, String?)] = [
                 ("git@github.com:freeside-ai/freeside.git", "freeside-ai/freeside"),
@@ -218,7 +204,6 @@
                     == ["git@github.com:freeside-ai/freeside.git", "https://github.com/someone/freeside"])
         }
 
-        /// A checkout at `root/name` whose config names `remote`.
         private func checkout(in root: URL, remote: String) throws -> URL {
             let checkout = root.appendingPathComponent("freeside")
             try write("[remote \"origin\"]\n\turl = \(remote)\n", to: checkout.appendingPathComponent(".git/config"))
@@ -237,7 +222,6 @@
             #expect(
                 ComposerFolderIntake.item(at: checkout, repository: "freeside-ai/freeside", held: Self.empty)
                     == .refused("freeside is the project's repository, which the agent already has."))
-            // Another project, or none known, uploads the folder.
             guard
                 case .folder =
                     ComposerFolderIntake.item(at: handoff, repository: "other/repo", held: Self.empty)

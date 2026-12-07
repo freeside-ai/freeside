@@ -72,8 +72,6 @@ import Testing
         #expect(list.working.isEmpty)
     }
 
-    /// #3670: a task's row counts its open decisions other than the one it
-    /// shows, by live status, and a scoped item's row counts none.
     @Test func aTaskRowCountsItsOtherOpenDecisions() {
         var concluded = taskItem("concluded", task: "several", created: 5)
         concluded.item.status = .resolved
@@ -141,7 +139,6 @@ import Testing
         #expect(all.rows.count == 40)
         #expect(all.hiddenCount == 0)
 
-        // A route to an older row grows the page to hold it.
         let held = FinishedPage(list.finished, limit: FinishedPage.initialLimit, holding: .task("task-20"))
         #expect(held.rows.last?.id == .task("task-20"))
         #expect(held.rows.count == 20)
@@ -211,8 +208,6 @@ import Testing
     }
 
     @Test func systemHealthFindingsStayOutOfEverySection() {
-        // Findings live on Settings' System Health pane (#2920), open or
-        // closed, blocking or not; another system-scoped item still lists.
         func finding(_ id: String, status: Components.Schemas.ItemStatus = .open, task taskID: String? = nil) -> Item {
             var snapshot = AttentionFixtures.fixture(type: .system_health)
             snapshot.item.id = id
@@ -297,7 +292,6 @@ import Testing
         #expect(
             UnifiedList(open: [], closed: [systemItem("system")], tasks: tasks, projectFilter: nil)
                 .offersNoProject)
-        // An item under a held task is the task's, so it isn't a scoped row.
         var underTask = taskItem("under-task", task: "task-a")
         underTask.item.project_id = ""
         #expect(!UnifiedList(open: [underTask], closed: [], tasks: tasks, projectFilter: nil).offersNoProject)
@@ -331,12 +325,8 @@ import Testing
             .init(project_id: "freeside", display_name: .init(text: "freeside-ai/freeside", source: .name)),
         ]
 
-        // Present list: offers exact configured ids, including one with no
-        // task and excluding a project that only has tasks.
         #expect(TaskDisplay.composerProjects(configured: configured, tasks: tasks) == ["empty-project", "freeside"])
-        // Present empty list: offers nothing even when tasks exist.
         #expect(TaskDisplay.composerProjects(configured: [], tasks: tasks) == [])
-        // Absent list (older daemon): falls back to synced tasks.
         #expect(TaskDisplay.composerProjects(configured: nil, tasks: tasks) == ["freeside", "retired"])
     }
 
@@ -404,11 +394,6 @@ import Testing
         #expect(row("Stopping", stage: .review).keyword == "Stopping")
     }
 
-    /// Acceptance (#3456): each ended lifecycle has its outcome and a live
-    /// task none; attempts submitted for one issue share a context line and
-    /// read as look-alikes by that issue even when their names differ; a
-    /// look-alike's context line ends with its short id (#3671), and a task
-    /// with neither an issue nor a look-alike draws no context line.
     @Test func issueRetriesShowTheirOutcomeAndShareTheirIssue() {
         #expect(
             [.finished, .stopped, .abandoned, .active].map { TaskDisplay.outcome(task("t", lifecycle: $0).task) }
@@ -446,9 +431,6 @@ import Testing
         #expect(TaskDisplay.finishedRow(snapshot, position: nil).cut == .faint)
     }
 
-    /// Each work status count opens the list filtered to exactly the tasks
-    /// it counted, with no scoped item or Finished row, alone and under a
-    /// project filter.
     @Test func aPositionFilterHoldsExactlyTheTasksItsCountHolds() throws {
         let open = WorkStatusFixtures.openItems()
         let tasks = WorkStatusFixtures.tasks()
@@ -476,9 +458,6 @@ import Testing
             current, showing: selection, open: WorkStatusFixtures.openItems(), closed: [], tasks: tasks, runs: runs)
     }
 
-    /// A route to a row the position filter hides drops it, and the project
-    /// filter too when that one also hides the row; a row no filter shows
-    /// leaves both.
     @Test func aRouteToAHiddenRowDropsTheFiltersThatHideIt() {
         let review = UnifiedList.Filters(projectID: nil, narrowing: .position(.stage("review")))
         #expect(filters(review, showing: .task("task-spec")) == .init(projectID: nil, narrowing: nil))
@@ -494,8 +473,6 @@ import Testing
         #expect(filters(freesideReview, showing: .task("no-such-task")) == freesideReview)
     }
 
-    /// A selected row the position filter shows stays after its task moves
-    /// to another position, until the selection moves on.
     @Test func theSelectedRowStaysUnderThePositionFilterAfterItMoves() throws {
         let implementation = UnifiedList.Filters(projectID: nil, narrowing: .position(.stage("implementation")))
         let selected = filters(implementation, showing: .task("task-implement"))
@@ -512,16 +489,12 @@ import Testing
         #expect(moved.rows.map(\.id) == [.task("task-implement"), .task("task-implementation")])
         #expect(filters(selected, showing: .task("task-implement"), tasks: tasks) == selected)
 
-        // Moving on releases the row; with no position filter nothing is kept.
         #expect(filters(selected, showing: nil, tasks: tasks).keptTaskID == nil)
         #expect(
             filters(selected, showing: .task("task-implementation"), tasks: tasks).keptTaskID == "task-implementation")
         #expect(filters(.init(projectID: nil, narrowing: nil), showing: .task("task-spec")).keptTaskID == nil)
     }
 
-    /// A run of `taskID`, held on `pool` the way the daemon projects a live
-    /// `usage_pool_exhausted` hold, or unheld when `pool` is nil. The list
-    /// reads only the task and the pool.
     private func run(_ id: String, task taskID: String, waitingOn pool: String?) -> Components.Schemas.RunSnapshot {
         var snapshot = RunFixtures.defaultRuns()[0]
         snapshot.run.id = id
@@ -540,10 +513,6 @@ import Testing
         ).rows.map(\.id)
     }
 
-    /// A pool's slot narrowing holds one row per task with a run waiting on
-    /// that pool, two runs of one task giving one row, in list order: no
-    /// run on another pool, no unheld run, and no scoped item or Finished
-    /// row.
     @Test func aSlotNarrowingHoldsOneRowPerTaskWaitingOnThePool() {
         let runs = [
             run("run-capacity-1", task: "task-capacity", waitingOn: "pool-a"),
@@ -556,9 +525,6 @@ import Testing
         #expect(slotWaiters(runs: []).isEmpty)
     }
 
-    /// The narrowing names the pool, not a task set: a task leaves once its
-    /// last waiting run's hold clears, unless it is the kept row, and the
-    /// narrowing stays on until cleared.
     @Test func aTaskLeavesTheSlotNarrowingWhenItsLastHoldClearsUnlessKept() {
         let waiting = [
             run("run-capacity-1", task: "task-capacity", waitingOn: "pool-a"),

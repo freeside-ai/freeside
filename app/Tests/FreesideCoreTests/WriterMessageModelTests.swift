@@ -5,14 +5,9 @@ import Testing
 
 @testable import FreesideModel
 
-/// #3633: the running sheet's composer offers a message only to a running
-/// cordoned implementer, sends it as one `send_writer_message`, and shows
-/// each answer; a send with no usable answer is kept for an explicit Retry.
 @Suite @MainActor struct WriterMessageModelTests {
     private static let runID = RunFixtures.activeRunID
-    /// The active run's running cordoned implementer.
     private static let running = "inv-\(RunFixtures.activeRunID)-2"
-    /// Its first implementer: cordoned, and no longer observed.
     private static let ended = "inv-\(RunFixtures.activeRunID)-1"
 
     private func coordinator(_ server: MockServer = MockServer()) async -> SyncCoordinator {
@@ -52,13 +47,11 @@ import Testing
             WriterMessageModel.offersComposer(invocationID: id, timeline: timeline, stages: stages)
         }
         #expect(offers(Self.running, timeline, stages))
-        // The production lane names its implementation stage `implement`.
         var implement = stages
         implement[0].name = "implement"
         #expect(offers(Self.running, timeline, implement))
 
         #expect(!offers(Self.ended, timeline, stages))
-        // A reviewer the timeline doesn't observe.
         #expect(!offers("review-\(Self.runID)-1", timeline, stages))
         var unlisted = stages
         unlisted[0].attempts.removeAll { $0.invocation_id == Self.running }
@@ -140,7 +133,6 @@ import Testing
 
         await model.retry()
 
-        // The daemon recorded the first send; the retry replays it.
         let held = await server.operatorMessages(runID: Self.runID, invocationID: Self.running)
         #expect(held.count == 1)
         #expect(model.draft.isEmpty && !model.hasUnanswered && model.failure == nil)
@@ -158,7 +150,6 @@ import Testing
         await model.send()
         #expect(model.hasUnanswered)
         model.draft = "First, then the tests."
-        // The Retry notice goes with Retry.
         #expect(!model.hasUnanswered && model.canSend && model.failure == nil)
     }
 
@@ -168,7 +159,6 @@ import Testing
         await server.setAfterRespond { operation in
             if operation == "submitCommand" { throw InjectedFailure() }
         }
-        // The daemon recorded and delivered it; only the answer was lost.
         let delivered = model(coordinator)
         delivered.draft = "Run the rig tests."
         await delivered.send()
@@ -176,7 +166,6 @@ import Testing
         delivered.settle(polled: await server.operatorMessages(runID: Self.runID, invocationID: Self.running))
         #expect(delivered.draft.isEmpty && !delivered.hasUnanswered && delivered.failure == nil)
 
-        // A refused record keeps the text and says why, as its answer would.
         let refused = model(coordinator, invocation: Self.ended)
         refused.draft = "Too late."
         await refused.send()
@@ -218,7 +207,6 @@ import Testing
             (.unreachable, "Offline. Connect to the daemon before sending a message."),
             (.unauthenticated, "Pair this device again before sending a message."),
             (.syncFailing, "The run isn't current. Refresh before sending a message."),
-            // Last: only a health read clears a compatibility verdict.
             (
                 .incompatible(.daemonBelowLevel(level: 1, daemonVersion: "0.1")),
                 "Update the app or the daemon before sending a message."
@@ -236,13 +224,11 @@ import Testing
         model.draft = "Sent here."
         await model.send()
         let sentID = model.messages(merging: []).first?.command_id ?? ""
-        // The poll read the message before it settled: the delivered answer wins.
         let polledBefore = message(sentID, ordinal: 1, state: .recorded)
         let other = message("other", ordinal: 2, state: .refused, refusal: .input_closed)
         let joined = model.messages(merging: [other, polledBefore])
         #expect(joined.map(\.command_id) == [sentID, "other"])
         #expect(joined.map(\.state) == [.delivered, .refused])
-        // A polled settled state stands over the answer.
         let polledRefused = message(sentID, ordinal: 1, state: .refused, refusal: .not_taken)
         #expect(model.messages(merging: [polledRefused]).map(\.state) == [.refused])
     }

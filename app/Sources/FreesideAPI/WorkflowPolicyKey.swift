@@ -1,9 +1,6 @@
 import Foundation
 
 extension Components.Schemas.WorkflowPolicyKey {
-    /// Whether the key takes value (domain.WorkflowPolicyKey.ValidateValue):
-    /// a gate "true" or "false", a cap a canonical positive decimal. The
-    /// mock daemon refuses any other, and the app sends no other.
     public func accepts(_ value: String) -> Bool {
         switch self {
         case .gates_period_follow_up_filing, .gates_period_issue_comment, .gates_period_source_issue_closure:

@@ -15,8 +15,6 @@
             case unstable(key: String, samples: [Sample])
         }
 
-        /// Draw into an explicit bitmap. ImageRenderer.cgImage's raster path
-        /// can change glyph-edge pixels after repeated identical captures.
         static func bitmap<Content: View>(_ renderer: ImageRenderer<Content>) throws -> CGImage {
             var image: CGImage?
             renderer.render(rasterizationScale: 1) { size, draw in
@@ -27,9 +25,6 @@
                         bitsPerComponent: 8, bytesPerRow: 0, space: space,
                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
                 else { return }
-                // The bitmap rounds up a fractional layout height. Keep the
-                // view top-aligned, as cgImage does, instead of adding that
-                // fractional remainder above the content.
                 context.translateBy(x: 0, y: ceil(size.height) - size.height)
                 draw(context)
                 image = context.makeImage()
@@ -73,7 +68,6 @@
             throw Failure.unstable(key: key, samples: samples)
         }
 
-        // Keep the dimensions-plus-RGBA digest format used by the manifests.
         static func digest(_ image: CGImage) throws -> String {
             let bytesPerRow = image.width * 4
             var pixels = Data(count: bytesPerRow * image.height)
@@ -100,9 +94,6 @@
             return data
         }
 
-        /// Write `manifest` to `url` only when the encoded bytes differ from
-        /// what is already on disk, so a no-op recording leaves tracked files
-        /// untouched.
         @discardableResult
         static func writeManifestIfChanged(_ manifest: [String: String], to url: URL) throws -> Bool {
             let data = try encodeManifest(manifest)
@@ -113,9 +104,6 @@
             return true
         }
 
-        /// Capture every selected family before writing any file, then write
-        /// only the files whose encoded bytes changed. An unstable surface
-        /// leaves previously reviewed manifests intact.
         static func record(
             capture: () async throws -> [(url: URL, manifest: [String: String])]
         ) async throws {

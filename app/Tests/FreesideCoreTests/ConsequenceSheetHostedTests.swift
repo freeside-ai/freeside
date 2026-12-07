@@ -7,8 +7,6 @@
 
     @testable import FreesideCore
 
-    /// The confirmation sheet over a real window (#2168): it binds the item
-    /// version the operator read, so a rewritten item takes it down.
     @Suite(.serialized, .needsWindowServerSession) @MainActor struct ConsequenceSheetHostedTests {
         @Test func aRewrittenNoticeClosesTheSheet() async throws {
             _ = FreesideFont.registration
@@ -51,7 +49,6 @@
             #expect(window.attachedSheet == nil)
         }
 
-        /// Runs the window until `condition` holds, for a few seconds at most.
         private func settle(until condition: () -> Bool) async {
             for _ in 0..<100 where !condition() { try? await Task.sleep(for: .milliseconds(30)) }
         }
@@ -62,8 +59,6 @@
                 guard seen.insert(ObjectIdentifier(object)).inserted, seen.count < 5_000,
                     let element = object as? NSObject
                 else { return nil }
-                // SwiftUI's elements answer through the client entry point in
-                // a test host (CardActionPlacementTests).
                 let read = NSSelectorFromString("_accessibilityValueForAttribute:clientError:")
                 guard element.responds(to: read), let implementation = element.method(for: read) else { return nil }
                 typealias ClientRead =

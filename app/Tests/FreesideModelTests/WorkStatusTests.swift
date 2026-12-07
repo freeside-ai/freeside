@@ -15,16 +15,10 @@ import Testing
 
     @Test func noTasksCountNothing() {
         #expect(WorkStatus(open: [], tasks: [], projectFilter: nil).groups.isEmpty)
-        // Scoped items alone aren't tasks.
         let scoped = WorkStatusFixtures.openItems().filter { !$0.item.id.hasSuffix("card") }
         #expect(WorkStatus(open: scoped, tasks: [], projectFilter: nil).groups.isEmpty)
     }
 
-    /// Each task lands in at most one group: an open card first, then a
-    /// hold, then a stage. `implement` counts as Implementation, an unknown
-    /// stage is its own group after the pipeline, `identity_parallelism`
-    /// counts with `usage_pool_exhausted`, and finished, stopped, and
-    /// scoped work isn't counted.
     @Test func eachTaskCountsOnceAtItsPositionInOrder() {
         let all = groups()
         #expect(
@@ -63,9 +57,6 @@ import Testing
         #expect(atlas.map(\.1) == [["task-other-project"]])
     }
 
-    /// Every row's bar reads one scale: the largest count, held groups
-    /// included. An all-zero tab fills nothing, and one dominant count
-    /// fills its track while a small count fills its share.
     @Test func barsShareTheLargestCountAsTheirScale() {
         #expect(WorkStatus(open: [], tasks: [], projectFilter: nil).largestCount == 0)
         #expect(WorkStatus.barFraction(0, largest: 0) == 0)
@@ -76,7 +67,6 @@ import Testing
         let status = WorkStatus(
             open: WorkStatusFixtures.openItems(), tasks: WorkStatusFixtures.tasks(), projectFilter: nil)
         #expect(status.largestCount == 2)
-        // Held groups alone still set the scale.
         let heldIDs: Set = ["task-base", "task-capacity", "task-parallel"]
         let held = WorkStatus(
             open: [], tasks: WorkStatusFixtures.tasks().filter { heldIDs.contains($0.task.id) }, projectFilter: nil)

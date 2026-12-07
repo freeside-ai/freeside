@@ -5,10 +5,6 @@ import Testing
 @testable import FreesideAPI
 @testable import FreesideModel
 
-/// A spec approval's Discuss with attachments (#2995): the bytes are saved
-/// with the pending command, uploaded by digest in order before it is sent,
-/// uploaded again on Retry, and deleted once no pending command or saved
-/// task submission names them.
 @Suite @MainActor struct DiscussAttachmentTests {
     private static let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3])
     private static let notes = Data("Notes for the agent.".utf8)
@@ -167,8 +163,6 @@ import Testing
         let stray = TaskAttachmentDraft.digest(of: Data("stray".utf8))
         try f.saved.save(digest: stray, bytes: Data("stray".utf8))
 
-        // The launch sweep deletes the stray and keeps what the restored
-        // command names.
         let relaunched = SyncCoordinator(
             client: APIClientFactory.mock(server: f.server), cache: f.cache, submissionAttachments: f.saved)
         #expect(f.saved.storedDigests() == Set(Self.digests))
@@ -305,7 +299,6 @@ import Testing
     }
 }
 
-/// Counts calls, returning each call's 1-based number.
 private actor CallCounter {
     private var count = 0
     func next() -> Int {
@@ -314,14 +307,12 @@ private actor CallCounter {
     }
 }
 
-/// The next forced status for a scripted operation, or nil to answer it.
 private actor ScriptedStatus {
     private var code: Int?
     func set(_ code: Int?) { self.code = code }
     func next() -> Int? { code }
 }
 
-/// A cache whose saves fail while `refuses` is set.
 private final class RefusingCacheStore: CacheStore, @unchecked Sendable {
     struct Refused: Error {}
     private let backing = InMemoryCacheStore()
@@ -339,7 +330,6 @@ private final class RefusingCacheStore: CacheStore, @unchecked Sendable {
     func discard() { backing.discard() }
 }
 
-/// An attachment store whose every save fails.
 private final class RefusingAttachmentStore: SubmissionAttachmentStore, @unchecked Sendable {
     struct Refused: Error {}
     private let backing = InMemorySubmissionAttachmentStore()

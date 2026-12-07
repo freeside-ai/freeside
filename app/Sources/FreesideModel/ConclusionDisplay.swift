@@ -1,14 +1,7 @@
 import Foundation
 import FreesideAPI
 
-/// What a closed card says about how it closed, read from the item's
-/// daemon-stamped `conclusion` (#2097). Every function here is pure over the
-/// item, so the card, the inbox row, and the tests read one answer. An item
-/// closed before the field existed carries no conclusion; it keeps the
-/// status sentence it always had and draws no outcome facts.
 package enum ConclusionDisplay {
-    /// The sentence a closed card leads with in place of its ask, and its
-    /// inbox row repeats; nil for an open item.
     package static func leadSentence(_ item: Components.Schemas.AttentionItem) -> String? {
         guard item.status != .open else { return nil }
         guard let conclusion = item.conclusion?.value1 else {
@@ -32,8 +25,6 @@ package enum ConclusionDisplay {
         }
     }
 
-    /// The decision's outcome in past tense. A revision supersedes the
-    /// item it revises, so a decision that superseded says so.
     private static func decidedSentence(
         _ action: Components.Schemas.Action, item: Components.Schemas.AttentionItem
     ) -> String {
@@ -90,12 +81,6 @@ package enum ConclusionDisplay {
         }
     }
 
-    /// The OUTCOME facts, in card order: who or what closed the item,
-    /// when, why, and what replaced it. A decision names its action and the
-    /// deciding device, "This device" when it is the one reading; a daemon
-    /// close names the daemon and its reason. Empty for an open item and
-    /// for one closed before conclusions existed. The time prints in
-    /// `locale` and `timeZone`, the view's environment.
     package static func facts(
         _ item: Components.Schemas.AttentionItem, thisDeviceID: String?, now: Date,
         locale: Locale, timeZone: TimeZone
@@ -122,9 +107,6 @@ package enum ConclusionDisplay {
         return rows
     }
 
-    /// The task whose timeline tells what followed the item's close: the
-    /// task its subject names. Nil when no synced task holds it, so the
-    /// card draws no link to a task the app cannot show.
     package static func timelineTaskID(
         for item: Components.Schemas.AttentionItem, in tasks: [Components.Schemas.TaskSnapshot]
     ) -> String? {
@@ -134,12 +116,6 @@ package enum ConclusionDisplay {
         return taskID
     }
 
-    /// The route the concluding decision applied to one finding, which a
-    /// closed card outlines in its inert route list. A decision routes the
-    /// findings it names and applies `proposed` to the rest: accepting the
-    /// recommendation applies it to all, and adjudicating keeps a dispute
-    /// row's settled route, which a row it omits must carry. Nil when no decision routed the finding: a daemon
-    /// close, or a decision that stopped or discussed instead.
     package static func appliedRoute(
         for findingID: String, proposed: Components.Schemas.AdjudicationRoute?,
         in item: Components.Schemas.AttentionItem

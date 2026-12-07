@@ -1,20 +1,5 @@
 import Foundation
 
-/// Keeps an `ephemeral` app's device credential beside the daemon it paired
-/// with: a `0600` file in the `-FreesideReadinessDir` that daemon publishes
-/// readiness to, so the pairing lasts as long as that root (plan §10). A
-/// relaunch on the same root opens paired; a new or deleted root has no file
-/// and pairs afresh.
-///
-/// Not the Keychain: a Debug build shares prod's Keychain identity, so a
-/// probe could prompt for or migrate a prod item. The file sits inside the
-/// daemon's own state directory, which already holds the readiness file's
-/// pairing code under the same same-user trust (plan §5.2).
-///
-/// The file names the deployment it belongs to, and `load()` answers nil
-/// for any other, so a token is never sent to a daemon that did not mint it.
-/// Like the Keychain store, it fails loud: a save that silently lost the
-/// credential would strand the device.
 public struct ReadinessDirectoryCredentialStore: DeviceCredentialStore {
     public static let fileName = "ephemeral-app-credential.json"
 
@@ -60,9 +45,6 @@ public struct ReadinessDirectoryCredentialStore: DeviceCredentialStore {
         return credential
     }
 
-    /// Writes a private temporary file and renames it over the old one, so a
-    /// reader sees the old credential or the new one, never a torn file, and
-    /// the token never sits in a file other users can read.
     public func save(_ credential: DeviceCredential) throws {
         let data = try JSONEncoder().encode(
             Stored(
@@ -85,8 +67,6 @@ public struct ReadinessDirectoryCredentialStore: DeviceCredentialStore {
         }
     }
 
-    /// Removes the file. Only a session that loaded this deployment's
-    /// credential from it re-pairs, so the file it removes is that one.
     public func delete() throws {
         guard unlink(fileURL.path) == 0 || errno == ENOENT else { throw Self.lastError() }
     }

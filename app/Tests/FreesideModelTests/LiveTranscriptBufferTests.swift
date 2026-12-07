@@ -13,9 +13,6 @@ import Testing
             omitted_before: omitted, unreadable_records: unreadable)
     }
 
-    /// Answers that continue from the held end append, and the next read
-    /// starts where the last one ended, past any records the daemon
-    /// withheld and only counted.
     @Test func appendsContiguousAnswers() {
         var buffer = LiveTranscriptBuffer()
         buffer.append(Self.live("{\"a\":1}\n", start: 0))
@@ -26,8 +23,6 @@ import Testing
         #expect(!buffer.omittedBefore)
     }
 
-    /// An answer that skips ahead replaces what is held and says earlier
-    /// records are missing, so the records shown stay contiguous.
     @Test func anAnswerThatSkipsAheadReplacesTheHeldRecords() {
         var buffer = LiveTranscriptBuffer()
         buffer.append(Self.live("{\"a\":1}\n", start: 0))
@@ -37,7 +32,6 @@ import Testing
         #expect(buffer.end == 908)
     }
 
-    /// Past the bound, whole records leave from the front.
     @Test func keepsABoundedTailOfWholeRecords() {
         var buffer = LiveTranscriptBuffer()
         let record = "{\"r\":\"" + String(repeating: "y", count: 1 << 16) + "\"}\n"
@@ -58,8 +52,6 @@ import Testing
         #expect(buffer == LiveTranscriptBuffer())
     }
 
-    /// Every answer that isn't live drops the held records and the offset
-    /// before the sheet shows anything else.
     @Test(arguments: [
         (Components.Schemas.InvocationTranscriptAvailability.available, LiveTranscriptBuffer.Next.keep),
         (.withheld, .withheld),

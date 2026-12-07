@@ -21,8 +21,6 @@ import Testing
     }
 
     @Test func holdAfterPublicationKeepsBothNavigationActionsVisible() {
-        // Both actions are reviewing-class and only one fills the reviewing
-        // slot, so the other must stay visible as a principal action.
         let requested = AttentionFixtures.publishBlockedAfterPublication().item.requested_decision
         let ranking = DecisionActionRanking(requested: requested)
         #expect(ranking.reviewing == .inspect_trust_failure)
@@ -33,8 +31,6 @@ import Testing
     }
 
     @Test func servedSurfaceIsAuthoritativeOverTheLocalFilter() {
-        // The daemon-served surface offers only two of the three requested
-        // actions, so the third is unavailable even though it is not `.pending`.
         let requested: [Components.Schemas.Action] = [.approve, .request_changes, .discuss]
         let served: [Components.Schemas.Action] = [.approve, .discuss]
         let ranking = DecisionActionRanking(requested: requested, servedActions: served)
@@ -46,18 +42,12 @@ import Testing
     }
 
     @Test func anEmptyServedSurfaceIsNotDecidableHere() {
-        // The device is offered nothing for the item: not decidable here, and
-        // every requested action is unavailable.
         let ranking = DecisionActionRanking(
             requested: [.approve, .discuss], servedActions: [])
         #expect(ranking.notDecidableHere)
         #expect(Set(ranking.unavailable) == [.approve, .discuss])
     }
 
-    /// Every Section 4 Phase 1 action, against the client's capability table:
-    /// one it can faithfully collect and execute is offered, one it cannot is
-    /// omitted from the action surface and recorded in the drill-down. No
-    /// action reaches a disabled control or roadmap copy (plan §9).
     @Test func everyPhase1ActionIsEitherOfferedOrRecordedAsUnavailable() {
         for action in Components.Schemas.Action.allCases {
             let ranking = DecisionActionRanking(requested: [action])
@@ -74,9 +64,6 @@ import Testing
         }
     }
 
-    /// Revision 40 carves `convert_to_policy` out of the Phase 1 decidability
-    /// claim: it is omitted from the action surface, never rendered as a
-    /// disabled control, and still recorded for the audit.
     @Test func convertToPolicyIsOmittedFromEveryOfferedBucket() {
         let ranking = DecisionActionRanking(
             requested: [.finish_now, .convert_to_policy, .continue_under_policy])
@@ -135,9 +122,6 @@ import Testing
         #expect(ranking.overflow == [.snooze, .mark_seen, .dismiss, .stop])
     }
 
-    /// The frames put continuing under policy and resuming unattended work
-    /// under More Actions, ahead of the consequential entries, and keep
-    /// Acknowledge in the row (R6).
     @Test func continuingAndResumingSitUnderMoreActionsAndAcknowledgeDoesNot() {
         let ranking = DecisionActionRanking(
             requested: [
@@ -151,8 +135,6 @@ import Testing
                 == [.snooze, .continue_under_policy, .resume_unattended, .stop_unattended])
     }
 
-    /// A card names the one further action it moves under More Actions; the
-    /// partition is otherwise the same on every card.
     @Test func aCardMayMoveOneMoreActionUnderMoreActions() {
         let requested: [Components.Schemas.Action] = [.approve, .request_changes, .discuss, .stop]
         let shared = DecisionActionRanking(requested: requested)
@@ -163,7 +145,6 @@ import Testing
         #expect(moved.principal == [.approve, .request_changes])
         #expect(moved.overflow == [.discuss, .stop])
 
-        // A recommended action stays the recommendation, wherever it would sit.
         let recommended = DecisionActionRanking(
             requested: requested, recommendedAction: .discuss, alsoOverflowing: [.discuss])
         #expect(recommended.recommended == .discuss)
@@ -226,8 +207,6 @@ import Testing
         #expect(AttentionDisplay.confirmationConsequence(.snooze, for: item) == nil)
     }
 
-    /// `-FreesideComposer` opens a composer only where a click on its button
-    /// could: offered, served to this device, validated, and submittable.
     @Test func aLaunchComposerOpensOnlyWhereItsButtonIsEnabled() {
         let requested = AttentionFixtures.fixture(type: .spec_approval).item.requested_decision
         func canPresent(
@@ -247,13 +226,9 @@ import Testing
 
         #expect(canPresent(.discuss))
         #expect(canPresent(.request_changes, served: requested))
-        // Not offered on this item.
         #expect(!canPresent(.return_to_agent))
-        // Offered, but the served surface leaves it out on this device.
         #expect(!canPresent(.discuss, served: [.approve, .request_changes, .stop]))
-        // Not yet validated, or a command is in flight.
         #expect(!canPresent(.discuss, actionsEnabled: false))
-        // Discuss while the conversation awaits the agent.
         #expect(!canPresent(.discuss, isSubmittable: false))
     }
 

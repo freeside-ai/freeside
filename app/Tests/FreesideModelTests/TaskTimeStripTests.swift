@@ -19,9 +19,6 @@ import Testing
             recorded_at: at(minute))
     }
 
-    /// A run submitted at `submitted` whose one invocation works from
-    /// `working` to `ended`, served newest first as the task timeline
-    /// serves it. With no `ended` the invocation is still working.
     private static func run(
         _ id: String, submitted: Int, working: Int, ended: Int? = nil, finished: Bool = true
     ) -> TaskTimeStrip.Run {
@@ -51,12 +48,6 @@ import Testing
         }
     }
 
-    /// The parts as text, `run-a: other 0-2, agent 2-10` or
-    /// `between 10-30`, with the strip's invariants checked on the way:
-    /// contiguous from start to end, every part longer than nothing, no two
-    /// between-runs parts or parts of one run touching, each run's segments
-    /// filling its part,
-    /// and totals that sum to the elapsed time.
     private static func shape(_ strip: TaskTimeStrip.Strip?) -> [String] {
         guard let strip else { return [] }
         var cursor = strip.start
@@ -98,8 +89,6 @@ import Testing
     }
 
     @Test func aGapBetweenTwoRunsIsBetweenRuns() {
-        // Served newest first, as the task timeline lists runs; the strip
-        // places them by start.
         let strip = Self.strip(
             [
                 Self.run("b", submitted: 30, working: 31, ended: 40),
@@ -121,8 +110,6 @@ import Testing
         #expect(strip?.betweenRuns == 0)
     }
 
-    /// A cut that lands on a segment's edge keeps the segment before it
-    /// whole and nothing after it.
     @Test func aRunStartingOnASegmentEdgeCutsThere() {
         let strip = Self.strip(
             [
@@ -132,8 +119,6 @@ import Testing
         #expect(Self.shape(strip) == ["a: other 0-2", "b: other 2-3, agent 3-30"])
     }
 
-    /// A run inside a longer one interrupts it; the longer run resumes when
-    /// it ends, and the strip still runs to the longer run's end.
     @Test func anEarlierRunOutlastingALaterOneResumesAfterIt() {
         let strip = Self.strip(
             [
@@ -146,8 +131,6 @@ import Testing
         #expect(strip?.end == Self.at(30))
     }
 
-    /// With a run inside a longer one and a third after both, time is
-    /// between runs only from the longer run's end.
     @Test func aContainedRunFollowedByAnotherLeavesNoFalseGap() {
         let strip = Self.strip(
             [
@@ -163,8 +146,6 @@ import Testing
         #expect(strip?.betweenRuns == TimeInterval(10 * 60))
     }
 
-    /// A run that starts with a longer one has no time of its own: the
-    /// longer run owns the shared time.
     @Test func aRunStartingWithALongerOneIsDropped() {
         let strip = Self.strip(
             [
@@ -203,11 +184,7 @@ import Testing
         #expect(strip?.end == Self.at(60))
     }
 
-    /// The daemon stable-sorts a run's milestones newest first, so an
-    /// invocation that started and ended in the same instant is served
-    /// start then ending. Reversing the list would put the ending first and
-    /// leave the start to run on to the next invocation.
-    @Test func equalInstantsKeepRecordOrder() {
+    @Test func equalInstantsKeepRecordOrderBecauseDaemonSortsNewestFirst() {
         let id = "a"
         let served = [
             Self.milestone(id, .terminal_recorded, 15, invocation: nil),
@@ -243,16 +220,12 @@ import Testing
         #expect(strip?.total(.waitingOnYou) == TimeInterval(15 * 60))
     }
 
-    // MARK: Run spans
-
     private static func spans(_ runs: [TaskTimeStrip.Run], now: Int) -> [String: String] {
         TaskTimeStrip.runSpans(runs: runs, attentionItems: [], now: at(now)).mapValues {
             "\(minute($0.start))-\(minute($0.end))"
         }
     }
 
-    /// One span per run, whole where another run cuts its part of the
-    /// bar, and a live run's ending at now; a run with no strip has none.
     @Test func eachRunSpansItsOwnStrip() {
         let runs = [
             Self.run("c", submitted: 40, working: 41, finished: false),
@@ -261,13 +234,9 @@ import Testing
             .init(runID: "empty", finished: false, milestones: []),
         ]
         #expect(Self.spans(runs, now: 60) == ["a": "0-30", "b": "5-10", "c": "40-60"])
-        // The bar cuts `a` around `b`; its span stays whole.
         #expect(Self.shape(Self.strip(runs, now: 60)).first == "a: other 0-2, agent 2-5")
     }
 
-    /// Each run's hold history and clocks reach its part (#3237): the
-    /// clocks' end finishes the run whatever `finished` says, and its hold
-    /// keeps its reason.
     @Test func aRunsHoldsAndClocksReachItsPart() {
         let milestones = [
             Self.milestone("a", .execution_export_recorded, 10), Self.milestone("a", .invocation_started, 6),

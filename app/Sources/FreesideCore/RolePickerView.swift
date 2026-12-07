@@ -2,40 +2,19 @@ import FreesideAPI
 import FreesideModel
 import SwiftUI
 
-/// One role's agent picker (#3027), the same view on both clients and from
-/// both entry points: New Task's role chips and the task page's Change
-/// Agent. Enrollment, Model, and Effort scroll together; the footer under
-/// them stays put and names the tuple the confirm writes.
-///
-/// A pick only stages (`RolePicker`). The view reports through `onConfirm`,
-/// with the selection to write, and `onCancel`, and through nothing else, so
-/// nothing reaches a draft or the daemon until the operator confirms. Its
-/// rows keep the order they opened in while a sync changes the catalog.
 struct RolePickerView: View {
     typealias Selection = AgentChoiceDisplay.Selection
 
     let catalog: AgentChoiceDisplay.Catalog?
     let policy: Components.Schemas.RoutingPolicy?
     let pools: [Components.Schemas.UsagePoolSnapshot]
-    /// A running task's live line for the role, read on every draw so the
-    /// footer's `Now` and the confirm follow a line that changes while the
-    /// picker is open. Nil in New Task.
     var liveMode: RolePicker.Mode? = nil
-    /// Why the client can't send a change now (stale sync, another change
-    /// waiting), which turns the confirm off with the reason shown.
     var unavailableReason: String? = nil
     let onConfirm: (Selection?) -> Void
     let onCancel: () -> Void
 
-    /// The clock the readings and discovery note are read against; nil
-    /// reads the system clock at each draw. The goldens pin it here, since
-    /// `content` is drawn outside a view graph that would carry an
-    /// environment value.
     var now: Date? = nil
 
-    /// Reports where the Enrollment section and the scroll view end, in the
-    /// picker's own space, for the popover layout test (#3675); nil reports
-    /// nothing.
     var layoutReport: ((RolePickerLayout.Part, CGRect) -> Void)? = nil
 
     @State private var picker: RolePicker
@@ -57,9 +36,6 @@ struct RolePickerView: View {
         self.onCancel = onCancel
     }
 
-    /// The staged picker against the live catalog and line. `absorb` also
-    /// runs on a catalog change, which keeps a dropped part's slot across
-    /// later syncs; here it covers the draw before that change lands.
     private var current: RolePicker {
         var current = picker
         current.absorb(catalog: catalog)
@@ -86,8 +62,6 @@ struct RolePickerView: View {
         .onChange(of: catalog) { picker.absorb(catalog: catalog) }
     }
 
-    /// The picker laid out in place of its scroll view, for the screenshot
-    /// suite.
     var content: some View {
         VStack(spacing: 0) {
             header
@@ -101,8 +75,6 @@ struct RolePickerView: View {
         FreesideSheetHeader(eyebrow: isDraft ? "Agent" : "Change agent", ask: title, askLineLimit: nil)
     }
 
-    /// Readings and the discovery note format in the locale and zone
-    /// installed where the picker draws, which a pinned screenshot sets.
     private var sections: some View {
         TimeFormatEnvironment { locale, timeZone in
             sections(locale: locale, timeZone: timeZone)
@@ -127,9 +99,6 @@ struct RolePickerView: View {
                             },
                             accessibilityValue: row.usage?.spoken)
                     },
-                    // A closure, not the method itself: Swift 6.3's IR
-                    // generation crashes on the thunk that converts the
-                    // isolated method to the binding's setter.
                     selection: Binding(get: { current.chosenRow }, set: { choose($0) }))
             }
             .onGeometryChange(for: CGRect.self) {
@@ -178,8 +147,6 @@ struct RolePickerView: View {
         }
     }
 
-    /// A row of pills, or, while nothing is staged that has any, a dim line
-    /// saying where they come from, so the section keeps its place.
     @ViewBuilder
     private func pills(
         _ pills: [RolePicker.Pill], named noun: String, pick: @escaping (String) -> Void
@@ -252,12 +219,6 @@ struct RolePickerView: View {
     }
 }
 
-/// An enrollment row's usage line (#3675): the tightest window's name
-/// leading and its reading trailing, the Usage pane's meter under them
-/// where the reading has a percent, then the reset and read time on a
-/// faint mono line. With no window reading it draws the provider's
-/// sentence or the collector's last attempt alone. Hidden from VoiceOver:
-/// the row speaks `usage.spoken` as its value.
 private struct EnrollmentUsageLine: View {
     let usage: AgentChoiceDisplay.EnrollmentUsage
     let isEnabled: Bool
@@ -306,8 +267,6 @@ private struct EnrollmentUsageLine: View {
             .foregroundStyle(isEnabled ? Color.inkDim : Color.inkFaint)
     }
 
-    /// The reading in `CapacityBlock`'s colours, so the colour always
-    /// carries a word; used up also reads semibold.
     private func value(_ capacity: UsageDisplay.WindowCapacity) -> some View {
         Text(capacity.value)
             .font(capacity.level == .usedUp ? FreesideFont.strongMonoValue : FreesideFont.monoValue)
@@ -323,9 +282,6 @@ private struct EnrollmentUsageLine: View {
     }
 }
 
-/// A Model or Effort pill: R33's pill, marked with the accent while it is
-/// the pick, its text faint while it can't be picked. On the phone it
-/// takes a 44pt touch height around the drawn pill.
 private struct RolePickerPill: View {
     let pill: RolePicker.Pill
     let pick: () -> Void
@@ -350,12 +306,6 @@ private struct RolePickerPill: View {
 }
 
 extension View {
-    /// Presents a role picker: a popover on the Mac, anchored on the view
-    /// this modifies, and a full sheet on the iPhone. The iPhone gets a
-    /// sheet outright rather than a popover that adapts, since a wide
-    /// iPhone in landscape would keep the popover. A dismissal (Escape, a
-    /// click outside, a swipe down) only sets `isPresented` false; the
-    /// picker's own confirm is the one thing that writes.
     func rolePickerPresentation(
         isPresented: Binding<Bool>, @ViewBuilder picker: @escaping () -> some View
     ) -> some View {
@@ -366,9 +316,6 @@ extension View {
         #endif
     }
 
-    /// The same, presented while `item` holds a value, which the picker
-    /// keeps while it closes: a picker whose content reads the value that
-    /// opened it uses this, so it doesn't draw empty on its way out.
     func rolePickerPresentation<Item: Identifiable>(
         item: Binding<Item?>, @ViewBuilder picker: @escaping (Item) -> some View
     ) -> some View {
@@ -389,18 +336,13 @@ extension View {
 }
 
 enum RolePickerLayout {
-    /// The Mac popover's width, which the goldens draw too.
     static let popoverWidth: CGFloat = 420
-    /// The Mac popover's height cap; past it the sections scroll between
-    /// the fixed header and footer.
     static let popoverMaxHeight: CGFloat = 640
 
-    /// The parts `RolePickerView.layoutReport` measures.
     enum Part {
         case enrollment
         case scroll
     }
 
-    /// The picker's own coordinate space, which `layoutReport` measures in.
     static let space = "rolePicker"
 }

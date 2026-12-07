@@ -1,9 +1,6 @@
 import Foundation
 import FreesideAPI
 
-/// Human-readable labels for the contract's enums. Behaviour-dispatch
-/// switches omit `default` on purpose: a new enum member must be handled
-/// here before the code compiles.
 package enum AttentionDisplay {
     package struct BindingRow: Equatable {
         package let label: String
@@ -15,41 +12,19 @@ package enum AttentionDisplay {
         }
     }
 
-    /// One Section 9 card fact: a daemon-produced value with the label the
-    /// card shows it under. Identifiers and digests render monospaced so a
-    /// fact that must be compared by eye reads as one.
     package struct FactRow: Equatable, Identifiable {
-        /// How a card draws the value. `value` is the same reading as plain
-        /// text on every form, for a summary, a test, or a stacking rule.
         package enum Form: Equatable {
             case plain
-            /// Counts in the diff cuts (R28): successive measurements of one
-            /// diff, earliest first.
             case diffs([DiffCounts])
-            /// A system-health item's admission posture, a state: the chip
-            /// sits in the value slot (R9).
             case posture(Components.Schemas.HealthPosture)
-            /// Another attention item, which the value links to (R3).
             case item(id: String)
-            /// A task, which the value links to when the client holds its
-            /// page (R3).
             case task(id: String)
-            /// A page outside the app, which the value links to (R3).
             case link(URL)
-            /// A recorded instant in the short time grammar (R8), with the
-            /// exact instant one gesture away.
             case instant(Date)
-            /// A sentence, such as the daemon's reason for a close: it
-            /// stacks under its label in the body face, since prose is not
-            /// a mono value.
             case prose
-            /// Offered agents, each its enrollment and its usage reading:
-            /// one block per offer, so a reading that wraps on a narrow
-            /// card never runs into the next offer (#3030).
             case offers([Offer])
         }
 
-        /// One offered agent and the reading the chooser prints for it.
         package struct Offer: Equatable {
             package let enrollment: String
             package let reading: String
@@ -97,8 +72,6 @@ package enum AttentionDisplay {
             self.form = .task(id: id)
         }
 
-        /// A value that names something with a page of its own. Without a
-        /// URL the value still draws, as the identifier it is.
         init(_ label: String, _ value: String, linking url: URL?) {
             self.label = label
             self.value = value
@@ -106,9 +79,6 @@ package enum AttentionDisplay {
             self.form = url.map(Form.link) ?? .plain
         }
 
-        /// `locale` and `timeZone` come from the view's environment, so a
-        /// pinned screenshot or a device in another zone prints the same
-        /// instant the other task surfaces do.
         init(_ label: String, instant: Date, now: Date, locale: Locale, timeZone: TimeZone) {
             self.label = label
             self.value = FreesideFormat.shortTime(instant, now: now, locale: locale, timeZone: timeZone)
@@ -123,7 +93,6 @@ package enum AttentionDisplay {
             self.form = .diffs(diffs)
         }
 
-        /// `value` reads one offer per line, `enrollment · reading`.
         init(_ label: String, offers: [Offer]) {
             self.label = label
             self.value = offers.map { "\($0.enrollment) · \($0.reading)" }.joined(separator: "\n")
@@ -141,8 +110,6 @@ package enum AttentionDisplay {
         package struct Segment: Equatable {
             package let value: String
             let isIdentifier: Bool
-            /// An agent-proposed task name: the row labels it as the
-            /// agent's claim (plan §9), as the task row does.
             package var isAgentClaim = false
         }
 
@@ -199,9 +166,6 @@ package enum AttentionDisplay {
         }
     }
 
-    /// What picking a route does to an external finding, drawn under the
-    /// route's label (R29). Nil on a finding with no review thread: the
-    /// reply these lines promise goes to that thread.
     package static func disputeRouteConsequence(
         _ route: Components.Schemas.AdjudicationRoute, external: Bool
     ) -> String? {
@@ -214,9 +178,6 @@ package enum AttentionDisplay {
         }
     }
 
-    /// The line on a dispute row whose route the adjudicator already settled:
-    /// what Apply keeps unless the operator picks another route. Nothing is
-    /// recorded or replied until Apply.
     package static func disputeSettledRoute(
         _ route: Components.Schemas.AdjudicationRoute, external: Bool
     ) -> String {
@@ -234,20 +195,14 @@ package enum AttentionDisplay {
         }
     }
 
-    /// Whether a route posts a reply in an external finding's thread: Decline
-    /// and Reply and Defer and Reply. The daemon requires the operator's
-    /// reason on exactly these and refuses one on any other route.
     package static func disputeRouteRepliesExternally(
         _ route: Components.Schemas.AdjudicationRoute, external: Bool
     ) -> Bool {
         external && (route == .decline || route == ._defer)
     }
 
-    /// The prompt in the reply reason field of a replying route.
     package static let disputeReplyReasonPlaceholder = "Reason for the reply"
 
-    /// The line under the reply reason field: where the reason goes, and
-    /// why Apply waits while the draft is blank or too long to send.
     package static func disputeReplyReasonHint(_ draft: String) -> String {
         let bytes = draft.trimmingCharacters(in: .whitespacesAndNewlines).utf8.count
         if bytes == 0 { return "Required. Posted with the reply in the reviewer's thread." }
@@ -256,16 +211,8 @@ package enum AttentionDisplay {
             : "Posted with the reply in the reviewer's thread."
     }
 
-    /// The mark on the offered route the adjudicator favored. The model's
-    /// route is "favored", not "recommended": a recommendation is what an
-    /// accept-all action applies, and this one fell below the dispatch
-    /// threshold, so nothing preselects it. The mark informs the pick, it
-    /// never makes it. `adjudication.lean` keeps its schema name.
     package static let disputedFindingFavoredMark = "Favored"
 
-    /// The trailing summary on a disputed finding's closed Reason and
-    /// Source fold: whether the model favored a route, its confidence, and
-    /// the review thread, so the closed fold still says what it holds.
     package static func disputedFindingReasonSummary(_ finding: Components.Schemas.DisputedFinding) -> String {
         var parts: [String] = []
         if let adjudication = finding.adjudication {
@@ -278,8 +225,6 @@ package enum AttentionDisplay {
         return parts.joined(separator: " · ")
     }
 
-    /// Why the model's route is only favored, inside the fold. Nil when the
-    /// confidence met the threshold, which says nothing about this.
     package static func disputedFindingThreshold(
         _ adjudication: Components.Schemas.DisputedFinding.adjudicationPayload
     ) -> String? {
@@ -290,9 +235,6 @@ package enum AttentionDisplay {
             : "\(confidence) confidence is below the dispatch threshold, so this is a favored route, not a recommendation."
     }
 
-    /// The favored route when the finding does not offer it, which no
-    /// option can carry as a mark: the lean is a model proposal and may
-    /// name a route the dispute cannot send.
     package static func disputedFindingUnofferedFavorite(_ finding: Components.Schemas.DisputedFinding) -> String? {
         guard let lean = finding.adjudication?.lean?.value1, !finding.offered_routes.contains(lean) else {
             return nil
@@ -301,8 +243,6 @@ package enum AttentionDisplay {
         return "The model favors \(route), which this finding does not offer."
     }
 
-    /// Where a disputed finding is and who raised it, as one mono line on
-    /// its face. Nil when it has neither a location nor a reviewer.
     package static func disputedFindingSource(_ finding: Components.Schemas.DisputedFinding) -> String? {
         let parts = [finding.location.map { findingLocation($0.value1) }, finding.external?.reviewer_login]
             .compactMap { $0 }
@@ -311,8 +251,6 @@ package enum AttentionDisplay {
 
     package static let disputedFindingNoAdjudication = "No adjudicator view was recorded for this finding."
 
-    /// The Apply label on a routed dispute, counting the picks (R32), so a
-    /// disabled button says how many findings still need a route.
     package static func applyFindingRoutesLabel(selected: Int, of total: Int) -> String {
         guard selected > 0 else { return label(.adjudicate_findings) }
         guard selected == total else { return "Apply \(selected) of \(total) Routes" }
@@ -351,24 +289,16 @@ package enum AttentionDisplay {
         case .system_health:
             return "How should this system-health condition be handled?"
         case .blocked:
-            // A blocked card offers no decision, so where the daemon typed
-            // the wait the card leads with it (survey frame 5.5).
             return blockedWaitSentence(item) ?? "What is keeping this run blocked?"
         case .unknown:
             return "Update this app to decide this item."
         }
     }
 
-    /// What a blocked run waits on, as a sentence, where the item's typed
-    /// wait says.
     static func blockedWaitSentence(_ item: Components.Schemas.AttentionItem) -> String? {
         item.blocked_on.map { "Waiting on \(phrase($0.value1.kind))." }
     }
 
-    /// A system-health finding's name: its diagnostic code as a label
-    /// (`work_held` reads "Work held"). The name says nothing of admission;
-    /// the System Health pane's header states admission and each row's
-    /// effect line states the finding's part in it (#3678).
     package static func findingName(_ item: Components.Schemas.AttentionItem) -> String {
         item.health_diagnostic.map { diagnosticLabel($0.value1.code) } ?? "System health finding"
     }
@@ -421,24 +351,12 @@ package enum AttentionDisplay {
         }
     }
 
-    /// An execution failure's card facts in three parts, so the card can
-    /// keep what failed beside the decision and fold the rest (#3358)
-    /// without matching rows by label. `cardFacts` returns them joined in
-    /// this order.
     package struct ExecutionFailureFacts: Equatable {
-        /// What failed: Outcome, Cause when the outcome has one, Stage,
-        /// then what the daemon recorded about why (#3440): the handoff
-        /// Check and its Evidence, the gauntlet's Findings, and a Retry row
-        /// when a retry would repeat the failure.
         package let failure: [FactRow]
-        /// What ran: Invocation, then the failed attempt's admission when
-        /// the item records it.
         package let run: [FactRow]
-        /// The Other Agents row, or nil when the item offers none.
         package let otherAgents: FactRow?
     }
 
-    /// Nil when the item carries no execution failure facts.
     package static func executionFailureFacts(
         _ item: Components.Schemas.AttentionItem,
         now: Date,
@@ -455,17 +373,9 @@ package enum AttentionDisplay {
             failure.handoff_check.map { .init("Check", label($0.check)) },
             failure.handoff_check.map { .init("Evidence", prose: $0.evidence) },
             failure.export_rejection.map { .init("Findings", prose: exportFindings($0.value1)) },
-            // Only the outlook that withholds Retry gets a row: the card
-            // must say why the action is missing, while a retry that may
-            // succeed shows as the action itself.
             failure.retry_outlook?.value1 == .would_repeat
                 ? .init("Retry", "Would repeat this failure") : nil,
         ].compactMap { $0 }
-        // The enrollments Retry With Another Agent offers, in the
-        // daemon's order, each with the reading the chooser prints for
-        // it, so the card shows the decision's main input before the
-        // chooser opens. One row, not a row per offer: a row's id is its
-        // label. A reading is shown, never weighed (#1722).
         let offers = (item.alternate_agents ?? []).map { offer in
             FactRow.Offer(
                 enrollment: offer.enrollment,
@@ -473,8 +383,6 @@ package enum AttentionDisplay {
                     for: offer.enrollment, pools: pools, now: now, locale: locale, timeZone: timeZone)
                     ?? "no usage reading")
         }
-        // What ran the failed attempt, as its admission recorded it; an
-        // item raised before the daemon recorded it carries none (#979).
         return ExecutionFailureFacts(
             failure: failureRows,
             run: [.init("Invocation", failure.invocation_id, monospaced: true)]
@@ -482,9 +390,6 @@ package enum AttentionDisplay {
             otherAgents: offers.isEmpty ? nil : .init("Other Agents", offers: offers))
     }
 
-    /// A rejected export's first findings, one line each as kind and path,
-    /// then how many more the gauntlet reported. The daemon screens each
-    /// path and sends at most five findings.
     static func exportFindings(_ rejection: Components.Schemas.ExportRejectionFacts) -> String {
         let lines = rejection.findings.map { finding in
             let kind = finding.kind.replacingOccurrences(of: "_", with: " ")
@@ -494,13 +399,6 @@ package enum AttentionDisplay {
         return (lines + (more > 0 ? ["and \(more) more"] : [])).joined(separator: "\n")
     }
 
-    /// The Section 9 "leads with" facts for one item type, read from the
-    /// item's typed fact fields. Every value is a daemon-produced card fact;
-    /// nothing here is derived from prose, logs, or event names, and a type
-    /// whose lead is a claim, an artifact, or its own module contributes no
-    /// row. The one exception is the Other Agents row, which prints each
-    /// offer's usage reading from `pools`; `locale` and `timeZone` come
-    /// from the view, so a pinned screenshot prints the same times.
     package static func cardFacts(
         _ item: Components.Schemas.AttentionItem,
         now: Date,
@@ -539,12 +437,6 @@ package enum AttentionDisplay {
             rows.append(.init("Completion evidence", dispute.completion_evidence, monospaced: true))
             return rows
         case .ready_for_final_review:
-            // Diff alone: the checklist's "Bound to" row above carries the
-            // readiness candidate's head and base, and Identifiers keep this
-            // diff's own base and head as Diff base and Diff head, so
-            // repeating them here made one datum render in three card modules
-            // (#1107). The required check's reading follows it (#3598), then
-            // an elapsed publication deadline (#2752).
             var rows: [FactRow] = []
             if let diff = item.diff_stats?.value1 {
                 rows.append(.init(diffFactLabel, diffStats(diff)))
@@ -566,19 +458,12 @@ package enum AttentionDisplay {
         case .system_health:
             var rows: [FactRow] = []
             if let diagnostic = item.health_diagnostic?.value1 {
-                // The label reads; the raw code stays copyable in Identifiers.
                 rows.append(.init("Diagnostic", diagnosticLabel(diagnostic.code)))
                 rows.append(.init("Impairs", label(diagnostic.impairs)))
             }
-            // Whether the finding gates unattended admission is a fact about
-            // it, so it reads with the diagnostic in either posture.
             if let posture = item.posture?.value1 {
                 rows.append(.init("Posture", posture: posture))
             }
-            // The task a finding is about, such as held work's, by its
-            // display name; the card opens it when the client holds it. The
-            // fallback is the task's id, never a run's, since the row is
-            // labeled Task.
             if let taskID = subjectTaskID(item) {
                 let name = nonempty(item.display_names?.value1.task.text) ?? taskID
                 rows.append(.init("Task", name, linkingTask: taskID))
@@ -587,14 +472,8 @@ package enum AttentionDisplay {
         case .blocked:
             guard let wait = item.blocked_on?.value1 else { return [] }
             var rows: [FactRow] = [
-                // The wait reads as the duration the inbox row already uses.
-                // Its exact start is an audit coordinate, so it stays with the
-                // other identifiers rather than leading the card as a
-                // monospaced timestamp.
                 .init("Waiting", relativeRowTime(wait.since, now: now))
             ]
-            // The item the run waits on is one the operator can open, so the
-            // row links to it; its id is a binding and stays in Identifiers.
             if let blockingItem = wait.item_id {
                 rows.append(.init("Blocked on", label(wait.kind), linkingItem: blockingItem))
             } else {
@@ -606,20 +485,12 @@ package enum AttentionDisplay {
             }
             return rows
         case .agent_question:
-            // The decisions lead the card, so these two say who stopped and
-            // what the run waits on, once, below them: they were a stage
-            // sentence and a caption inside the question module until the
-            // question took the lead (#1107).
             guard let facts = item.agent_question?.value1 else { return [] }
             var rows: [FactRow] = [.init("Stage", label(facts.stage))]
             if let kind = facts.kind?.value1 {
                 rows.append(.init("Blocked on", AgentQuestionPresentation.kindLabel(kind)))
             }
             return rows
-        // The ask leads a spec approval, the adjudication artifact leads
-        // finding_adjudication, the authenticated proposal snapshot leads
-        // task_proposal, and the recovery bindings these two recovery types
-        // lead with are already their own rows.
         case .spec_approval, .finding_adjudication, .task_proposal, .effect_proposal,
             .review_contradiction, .review_configuration:
             return []
@@ -628,13 +499,6 @@ package enum AttentionDisplay {
         }
     }
 
-    /// The authenticated-proposal card facts for an effect proposal, as pure
-    /// label/value pairs so a display test asserts the wording without a
-    /// view. Every value is a daemon fact from the snapshot; agent-written
-    /// text (a filing's title and body, a comment's body) is never a row
-    /// here and draws in its own unverified sections (`proposedIssueText`). The rows follow
-    /// `effect_kind`, never which arm happens to be present, and are empty
-    /// when the kind's arm is missing or the kind has no effect card.
     static func effectProposalRows(
         _ facts: Components.Schemas.EffectProposalFactsSnapshot
     ) -> [FactRow] {
@@ -658,10 +522,6 @@ package enum AttentionDisplay {
         }
     }
 
-    /// What approving an adoption adds to the repository's image policy.
-    /// The recipe digest is shortened as a card row shortens a revision; the
-    /// full digest and the refusal the card answers are audit coordinates,
-    /// kept for Identifiers (`imagePolicyAdoptionDetailRows`).
     private static func imagePolicyAdoptionRows(
         _ adoption: Components.Schemas.ImagePolicyAdoptionFacts
     ) -> [FactRow] {
@@ -679,9 +539,6 @@ package enum AttentionDisplay {
         ]
     }
 
-    /// A `sha256:` digest with its hex shortened as `shortRevision` shortens
-    /// a revision, the algorithm kept so the value still reads as a digest.
-    /// Any other value is returned whole.
     static func shortDigest(_ digest: String) -> String {
         let algorithm = "sha256:"
         guard digest.hasPrefix(algorithm) else { return digest }
@@ -695,14 +552,6 @@ package enum AttentionDisplay {
         "\(issue.repo)#\(issue.issue_number)"
     }
 
-    /// What approving an effect binds, as one sentence (frame 7.9). For a
-    /// source-issue closure: the candidate head, the base it would merge
-    /// into, and what the merge would do to the issue. For an image-policy
-    /// adoption: what it adds to the repository's image policy, and why.
-    /// The identifier (the head, or the registry hosts) is kept apart so the
-    /// card can set it in the identifier face; it is empty when the sentence
-    /// names none. Nil for an effect with nothing to state, which keeps its
-    /// rows instead.
     package struct EffectBinding: Equatable {
         package let lead: String
         package let head: String
@@ -729,10 +578,6 @@ package enum AttentionDisplay {
                 : " into \(closure.merge.base_ref) would leave \(issue) open.")
     }
 
-    /// The adoption sentence: the tip's recipe, the registry hosts, or both,
-    /// added to the policy so upkeep can rebuild. It names the effect, so the
-    /// card drops the "Effect" row under it. Nil for facts that add nothing,
-    /// which the decision model already refuses.
     private static func adoptionBinding(_ adoption: Components.Schemas.ImagePolicyAdoptionFacts) -> EffectBinding? {
         let hosts = adoption.registry_authorities
         let hostNoun = hosts.count == 1 ? "registry host " : "registry hosts "
@@ -749,9 +594,6 @@ package enum AttentionDisplay {
             outcome: " to the repository's image policy, so upkeep can rebuild the image.")
     }
 
-    /// The effect's rows as the card draws them. Where the binding
-    /// statement leads, it already names the effect and what the merge
-    /// does, so those two rows are not repeated under it.
     package static func effectProposalCardRows(
         _ facts: Components.Schemas.EffectProposalFactsSnapshot
     ) -> [FactRow] {
@@ -760,7 +602,6 @@ package enum AttentionDisplay {
         return rows.filter { $0.label != effectFactLabel && $0.label != onMergeFactLabel }
     }
 
-    /// The closure card names no PR (the facts carry none).
     private static func sourceIssueClosureRows(
         _ closure: Components.Schemas.SourceIssueClosureFacts,
         supersedes: Components.Schemas.EffectProposalRevisionFacts?
@@ -788,10 +629,6 @@ package enum AttentionDisplay {
                 case .some(false): "was leaving the issue open"
                 case nil: "differed"
                 }
-            // The full prior digest, as the sibling "Prior proposal" binding
-            // row shows it: shortRevision only abbreviates a bare hex object
-            // name, and a Digest is algorithm-prefixed, so shortening here
-            // would be a no-op that only reads as if it did something.
             rows.append(
                 .init(
                     "Superseded Proposal",
@@ -800,9 +637,6 @@ package enum AttentionDisplay {
         return rows
     }
 
-    /// What the daemon derived or checked for a filing: where the issue
-    /// would be filed, what it would carry, which finding it answers, and
-    /// what the title and body were screened under.
     private static func followUpFilingRows(
         _ filing: Components.Schemas.FollowUpFilingFacts
     ) -> [FactRow] {
@@ -818,9 +652,6 @@ package enum AttentionDisplay {
         ]
     }
 
-    /// What the daemon derived or checked for a comment: the repository and
-    /// issue it would post on, which the duplicate search's record names,
-    /// which finding it answers, and what the body was screened under.
     private static func issueCommentRows(
         _ comment: Components.Schemas.IssueCommentFacts
     ) -> [FactRow] {
@@ -836,9 +667,6 @@ package enum AttentionDisplay {
         ]
     }
 
-    /// One phrase while the title and body share a ruleset and verdict;
-    /// otherwise each field names its own, so a difference is never hidden
-    /// behind the other field's result.
     private static func textScreening(
         title: Components.Schemas.ScreenedIssueText,
         body: Components.Schemas.ScreenedIssueText
@@ -860,8 +688,6 @@ package enum AttentionDisplay {
         }
     }
 
-    /// The ruleset's own versioned name: the operator compares it with the
-    /// daemon's records, so it is not reworded.
     static func issueTextRulesetLabel(_ ruleset: Components.Schemas.IssueTextRuleset) -> String {
         switch ruleset {
         case .github_hyphen_issue_sol_1: return "github-issue/1"
@@ -876,17 +702,11 @@ package enum AttentionDisplay {
         }
     }
 
-    /// The agent-written text a follow-up filing or an issue comment would
-    /// publish, exactly as it would be sent. A comment has no title.
     package struct ProposedIssueText: Equatable {
         package let title: String?
         package let body: String
     }
 
-    /// A filing's title and body, or a comment's body, kept apart from
-    /// `effectProposalRows` so agent text never shares a row or a section
-    /// with a daemon fact. The text follows `effect_kind`: nil for any other
-    /// kind, even one that carries a stray filing or comment arm.
     package static func proposedIssueText(
         _ facts: Components.Schemas.EffectProposalFactsSnapshot
     ) -> ProposedIssueText? {
@@ -904,16 +724,9 @@ package enum AttentionDisplay {
         }
     }
 
-    /// The sentence under a filing's title and body, or a comment's body. The shared unverified
-    /// sentence says the daemon did not check the text; the daemon did
-    /// screen this text (the "Text screening" row), so the sentence says
-    /// what that screening does not establish.
     package static let screenedIssueTextExplanation =
         "Written by the agent. The daemon screened this text; it did not check that it is true."
 
-    /// The adoption's audit coordinates for Identifiers, in full: the repository
-    /// identity, the recipe digest the card row shortens, when the adoption
-    /// names one, and the upkeep refusal the card answers.
     package static func imagePolicyAdoptionDetailRows(
         _ facts: Components.Schemas.EffectProposalFactsSnapshot
     ) -> [BindingRow] {
@@ -930,9 +743,6 @@ package enum AttentionDisplay {
         return rows
     }
 
-    /// The filing's audit coordinates for Identifiers, in full: the card's rows
-    /// name the repository and finding for reading, and these are the
-    /// forge identity and digest an operator copies to compare.
     package static func followUpFilingDetailRows(
         _ facts: Components.Schemas.EffectProposalFactsSnapshot
     ) -> [BindingRow] {
@@ -946,9 +756,6 @@ package enum AttentionDisplay {
         ]
     }
 
-    /// The comment's audit coordinates for Identifiers, in full: the forge
-    /// identity, and the adjudication and duplicate-search digests that pin
-    /// the finding and the issue the comment targets.
     package static func issueCommentDetailRows(
         _ facts: Components.Schemas.EffectProposalFactsSnapshot
     ) -> [BindingRow] {
@@ -963,10 +770,6 @@ package enum AttentionDisplay {
         ]
     }
 
-    /// The effect kind, named neutrally: the "On merge" row carries whether
-    /// approving closes the issue, so this row must not assert the closing
-    /// action, or a resolve-false proposal (every daemon_fallback, and any
-    /// resolve-false inference-site one) would contradict it.
     package static func effectKindLabel(_ kind: Components.Schemas.EffectKind) -> String {
         switch kind {
         case .run_proposal: return "Run proposal"
@@ -991,11 +794,6 @@ package enum AttentionDisplay {
         }
     }
 
-    /// The mechanism that produced the closure flag (schema ClosureFlagOrigin,
-    /// plan §5.13): the inference site that authored the publication emitted
-    /// it, the daemon minted a resolve-false fallback because that site or
-    /// its admission failed, or the project's default policy set it without
-    /// asking the site. Not the human work proposal.
     static func closureOriginLabel(_ origin: Components.Schemas.ClosureFlagOrigin) -> String {
         switch origin {
         case .propose_site: return "Emitted by the inference site"
@@ -1005,14 +803,10 @@ package enum AttentionDisplay {
         }
     }
 
-    /// The failure card names the profile that failed: what ran it, who
-    /// pays, how it was contained, and where.
     private static func admittedFailureRows(
         _ admitted: Components.Schemas.InvocationAdmissionFacts?, hosts: ExecutionHostNames
     ) -> [FactRow] {
         guard let admitted else { return [] }
-        // The enrollment and selection digest are identifiers, so they render
-        // monospaced like the card's Invocation row.
         let identifiers: Set = ["Enrollment", "Selection"]
         return RunDisplay.profileRows(admitted, hosts: hosts).map {
             .init($0.label, $0.value, monospaced: identifiers.contains($0.label))
@@ -1026,25 +820,12 @@ package enum AttentionDisplay {
             + (cost.complete ? "" : ", still accruing")
     }
 
-    /// A served money amount with at least two decimals and never fewer
-    /// digits than served: `8.5` reads `8.50` and `8` reads `8.00`, while
-    /// `23.75` and `0.125` stay. It pads the text rather than formatting a
-    /// number, so nothing rounds and no locale changes the separator. An
-    /// amount outside the API's `CostSoFar.amount` pattern prints as served.
     static func moneyAmount(_ amount: String) -> String {
         guard let match = amount.wholeMatch(of: /(0|[1-9][0-9]*)(?:\.([0-9]+))?/) else { return amount }
         let fraction = String(match.2 ?? "")
         return "\(match.1).\(fraction + String(repeating: "0", count: max(0, 2 - fraction.count)))"
     }
 
-    /// The change's cumulative diff at round 1 beside the latest round the
-    /// daemon measured, both from `yield_history` (plan §9), as counts the
-    /// card draws in the diff cuts (R28). A round without `diff_metrics` is a
-    /// gap, and the label names the round wherever a gap would otherwise hide
-    /// it: with no round-1 measurement there is nothing to grow from, so the
-    /// row is the latest measured round's size alone; growth that stops short
-    /// of the last round says where it stops; and with no measurement at all
-    /// there is no row.
     private static func diffGrowth(_ item: Components.Schemas.AttentionItem) -> FactRow? {
         let rounds = item.yield_history?.value1.rounds ?? []
         guard let latest = rounds.last(where: { $0.diff_metrics != nil }),
@@ -1062,7 +843,6 @@ package enum AttentionDisplay {
             diffs: [diffCounts(first.cumulative), latestSize])
     }
 
-    /// The label of the fact that carries a candidate's whole diff.
     package static let diffFactLabel = "Diff"
 
     package static func fileCount(_ count: Int) -> String {
@@ -1073,7 +853,6 @@ package enum AttentionDisplay {
         .init(added: diff.additions, removed: diff.deletions)
     }
 
-    /// A whole diff as one plain line, in the order the Change row draws it.
     private static func diffStats(_ diff: Components.Schemas.DiffStats) -> String {
         "\(diffCounts(diff).plain) · \(fileCount(diff.files_changed))"
     }
@@ -1119,12 +898,6 @@ package enum AttentionDisplay {
         }
     }
 
-    /// An action's label where its item is known. On an item that binds
-    /// several findings, `accept_recommended_route` applies every proposed
-    /// route at once, so the label says so (visual audit D09), and past two
-    /// findings it carries their count: the findings stack above the
-    /// action, and the count says how many of them the one press settles.
-    /// The action and what it submits are the same either way.
     package static func label(
         _ action: Components.Schemas.Action,
         for item: Components.Schemas.AttentionItem?
@@ -1177,9 +950,6 @@ package enum AttentionDisplay {
         case .stop_unattended:
             return "New unattended work will not start until unattended operation is resumed."
         case .decline:
-            // An effect proposal has no run to start: declining a closure
-            // proposal only drops the proposed effect, so the shared task
-            // wording would misdescribe it.
             switch item._type {
             case .effect_proposal:
                 return "The proposal is dismissed and the effect is not applied."
@@ -1239,7 +1009,6 @@ package enum AttentionDisplay {
         }
     }
 
-    /// The ward handoff check that refused a run, named for what it checks.
     static func label(_ check: Components.Schemas.WardCheck) -> String {
         switch check {
         case .credential_separation: return "Credential separation"
@@ -1263,7 +1032,6 @@ package enum AttentionDisplay {
         }
     }
 
-    /// A review stop's attention kind, drawn as its keyword.
     package static func label(_ attention: Components.Schemas.ReviewAttention) -> String {
         switch attention {
         case .tradeoff: return "Tradeoff"
@@ -1275,9 +1043,6 @@ package enum AttentionDisplay {
         }
     }
 
-    /// The side of the pull request an excerpt was read from. The card
-    /// draws only the base's: the head is what the pull request holds, so
-    /// an unlabeled excerpt reads as the head.
     package static func label(_ side: Components.Schemas.ReviewExcerptSide) -> String {
         switch side {
         case .head: return "Head"
@@ -1286,8 +1051,6 @@ package enum AttentionDisplay {
         }
     }
 
-    /// Why the daemon could not read an excerpt, said in place of its text
-    /// so a stale or wrong pointer reads as one.
     package static func label(
         _ reason: Components.Schemas.ReviewExcerptUnresolved,
         side: Components.Schemas.ReviewExcerptSide
@@ -1306,23 +1069,18 @@ package enum AttentionDisplay {
         }
     }
 
-    /// An excerpt's file and lines: `path:10-11`, or `path:10` for one line.
     package static func excerptRange(_ excerpt: Components.Schemas.ReviewExcerpt) -> String {
         excerpt.start_line == excerpt.end_line
             ? "\(excerpt.path):\(excerpt.start_line)"
             : "\(excerpt.path):\(excerpt.start_line)-\(excerpt.end_line)"
     }
 
-    /// The same range as VoiceOver reads it, which would otherwise speak
-    /// `10-11` as a subtraction or a dash.
     package static func excerptSpokenRange(_ excerpt: Components.Schemas.ReviewExcerpt) -> String {
         excerpt.start_line == excerpt.end_line
             ? "\(excerpt.path), line \(excerpt.start_line)"
             : "\(excerpt.path), lines \(excerpt.start_line) to \(excerpt.end_line)"
     }
 
-    /// One trim the daemon made to fit the guide to a size cap, numbered
-    /// from 1 as the card numbers stops. The notice's indexes count from 0.
     package static func reviewGuideTrim(_ trim: Components.Schemas.ReviewGuideTrim) -> String {
         let stop = trim.stop.map { "Stop \($0 + 1)" }
         let excerpt = trim.excerpt.map { "excerpt \($0 + 1)" }
@@ -1343,7 +1101,6 @@ package enum AttentionDisplay {
         }
     }
 
-    /// Why a ready card shows no guide although the agent wrote one.
     package static func label(_ omission: Components.Schemas.ReviewGuideOmission) -> String {
         switch omission {
         case .file_too_large:
@@ -1353,8 +1110,6 @@ package enum AttentionDisplay {
         }
     }
 
-    /// A review stop as VoiceOver reads it, as one element: its place in the
-    /// guide, its kind, its title, and the agent's summary.
     package static func reviewStopAccessibilityLabel(
         _ stop: Components.Schemas.ReviewStop, number: Int, of count: Int
     ) -> String {
@@ -1385,10 +1140,6 @@ package enum AttentionDisplay {
         RunDisplay.label(reason)
     }
 
-    /// A diagnostic code in words: its `_`, `.`, and `-` parts joined by
-    /// spaces, in sentence case, so `backup_age.stale` reads "Backup age
-    /// stale". Codes are free-form and some are built at runtime, so a rule
-    /// covers every one where a table of names could not.
     package static func diagnosticLabel(_ code: String) -> String {
         let words = code.split(whereSeparator: { "_.-".contains($0) }).joined(separator: " ")
         return words.prefix(1).uppercased() + words.dropFirst()
@@ -1413,8 +1164,6 @@ package enum AttentionDisplay {
         }
     }
 
-    /// The same wait, mid-sentence: "PR checks" must not be lowercased into
-    /// "pr checks" by a caller.
     private static func phrase(_ kind: Components.Schemas.BlockedWaitKind) -> String {
         switch kind {
         case .spec_approval: return "specification approval"
@@ -1464,9 +1213,6 @@ package enum AttentionDisplay {
         }
     }
 
-    /// Row context comes from the daemon's own labels (`display_names`), which
-    /// carry whether each one is a chosen name or an identifier fallback. A
-    /// legacy item without them falls back to its raw identifiers.
     package static func rowContext(_ item: Components.Schemas.AttentionItem) -> RowContext {
         let names = item.display_names?.value1
         let project = RowContext.Segment(
@@ -1492,8 +1238,6 @@ package enum AttentionDisplay {
         return .init(project: project, workUnit: workUnit)
     }
 
-    /// The task an item's subject names: a task subject's own, or a run's
-    /// stored task. Project, system, and unscoped batch subjects name none.
     static func subjectTaskID(_ item: Components.Schemas.AttentionItem) -> String? {
         switch item.subject {
         case .task(let task): task.task_id
@@ -1553,9 +1297,6 @@ package enum AttentionDisplay {
         status != .open
     }
 
-    /// Whether the inbox marks an item unviewed (#2930): open, and no device
-    /// has opened its current decision surface. The value is a display hint the
-    /// daemon derives from card_opened; nothing else reads it.
     package static func isUnviewed(_ item: Components.Schemas.AttentionItem) -> Bool {
         item.status == .open && item.surface_first_opened_at == nil
     }
@@ -1591,9 +1332,6 @@ package enum AttentionDisplay {
             append("Evidence Digest", artifact.digest, seen: &seenEvidenceDigests)
         }
         for claim in item.agent_claims {
-            // The specification's daemon-bound digest is the one a reader
-            // pastes to verify the approval, so it names its own channel; every
-            // other claim keeps the generic label. The row's value is unchanged.
             let label =
                 claim.label == AgentClaimLabels.specification
                 ? "Specification Digest" : "Claim Digest"
@@ -1606,23 +1344,12 @@ package enum AttentionDisplay {
         return rows
     }
 
-    /// Section 9's audit record for actions this client cannot faithfully
-    /// collect and execute: they are omitted from the action surface and
-    /// listed in the drill-down, so an audit still shows what the daemon
-    /// asked for.
     package static func unavailableActionRows(
         _ actions: [Components.Schemas.Action]
     ) -> [BindingRow] {
         actions.map { .init(label: "Requested, Not Available Here", value: label($0)) }
     }
 
-    /// The card's exact values, the ones a reader copies rather than reads
-    /// (#2607: "if you'd copy it, it's in Identifiers; if you'd read it,
-    /// it's in the body"): stamps, ids, versions, revisions, and digests.
-    /// A task page gathers them in its Identifiers footer; a card with no
-    /// page keeps them in its own Identifiers fold. Together with
-    /// `detailReadingRows` they are every row the card's foot carries, each
-    /// once and unchanged.
     package static func detailIdentifierRows(
         _ item: Components.Schemas.AttentionItem,
         priorProposalDigest: String? = nil,
@@ -1662,12 +1389,6 @@ package enum AttentionDisplay {
         if !item.pr_head_sha.isEmpty {
             rows.append(.init(label: "PR Head", value: item.pr_head_sha))
         }
-        // The diff's own base and head, which no other layer is guaranteed to
-        // render: the checklist's "Bound to" row reads readiness_detail, which
-        // a legacy or fake-mode item can omit, and it shows the readiness
-        // candidate's coordinates rather than these. Audit coordinates belong
-        // with the identifiers, so the card can stop repeating them without
-        // losing them (#1107).
         if let diff = item.diff_stats?.value1 {
             rows.append(.init(label: "Diff Base", value: diff.base_sha))
             rows.append(.init(label: "Diff Head", value: diff.head_sha))
@@ -1690,9 +1411,6 @@ package enum AttentionDisplay {
         return rows
     }
 
-    /// The card's recorded rows a reader reads in words: the posture, the
-    /// readiness verdict with its requirements and waivers, and the review
-    /// rounds. The card's Recorded Context draws them under its reason.
     package static func detailReadingRows(
         _ item: Components.Schemas.AttentionItem
     ) -> [BindingRow] {
@@ -1710,10 +1428,6 @@ package enum AttentionDisplay {
         return value
     }
 
-    /// The required check's reading as a Facts row: its state, the failure's
-    /// class and failed jobs when it failed, and how many times the daemon
-    /// reran it on this head. Job names come from the repository's workflow
-    /// files, so the row shows them as the daemon screened them.
     private static func requiredCheckFact(_ check: Components.Schemas.RequiredCheck) -> FactRow {
         var parts: [String]
         switch check.state {
@@ -1740,12 +1454,6 @@ package enum AttentionDisplay {
         return .init("Required check", parts.joined(separator: " · "))
     }
 
-    /// One elapsed publication deadline as a Facts row: what the deadline
-    /// waited for, how long, and how long ago it passed. The daemon records
-    /// the checks deadline only while the required check is still pending,
-    /// and reads no review state, so the row says the wait ran out. Only the
-    /// two publication deadline kinds reach an item; any other kind draws
-    /// nothing.
     private static func elapsedDeadlineFact(
         _ elapsed: Components.Schemas.ElapsedDeadline,
         now: Date
@@ -1773,8 +1481,6 @@ package enum AttentionDisplay {
         }
     }
 
-    /// A deadline's length in the unit an operator reads it in: minutes
-    /// under an hour, hours otherwise.
     private static func deadlineDuration(_ seconds: Int64) -> String {
         seconds < 3_600 ? "\(max(1, seconds / 60)) min" : "\(seconds / 3_600) h"
     }
@@ -1819,8 +1525,6 @@ package enum AttentionDisplay {
         }
     }
 
-    /// The readiness binding's exact values: the evaluation set and, when
-    /// the detail is present, the bound head and base.
     static func readinessIdentifierRows(
         _ item: Components.Schemas.AttentionItem
     ) -> [BindingRow] {
@@ -1839,8 +1543,6 @@ package enum AttentionDisplay {
         return rows
     }
 
-    /// The readiness verdict and, when the detail is present, each
-    /// requirement and waiver, in words.
     static func readinessReadingRows(
         _ item: Components.Schemas.AttentionItem
     ) -> [BindingRow] {
@@ -1873,13 +1575,6 @@ package enum AttentionDisplay {
         return rows
     }
 
-    /// A revision shortened for a card row to the eight characters every
-    /// binding line uses; the card's Identifiers keep the full daemon value. Only a
-    /// hex object name is abbreviated. The other
-    /// coordinates a readiness invalidation carries on its axis, a base ref
-    /// and a "repository_id#pr_number" identity, put their meaning in the
-    /// tail, so truncating them can render two different values identically
-    /// and hide the very change the row exists to name.
     package static func shortRevision(_ value: String) -> String {
         guard value.count > 8, value.allSatisfy(\.isHexDigit) else { return value }
         return String(value.prefix(8))
@@ -1941,10 +1636,6 @@ package enum AttentionDisplay {
         ]
     }
 
-    /// A route named by the outcome accepting it produces (#1551). Every
-    /// route that parks the run starts with "Park". The daemon writes the
-    /// same labels into the card's reason (`domain.AdjudicationRouteLabel`
-    /// in daemon/internal/domain/finding_adjudication.go); change both.
     package static func label(_ route: Components.Schemas.AdjudicationRoute) -> String {
         switch route {
         case .remediate: return "Fix in this PR"
@@ -1987,9 +1678,6 @@ package enum AttentionDisplay {
         }
     }
 
-    /// Renders a finding location the way the daemon's canonical location string
-    /// does: "path" for a whole-file location, "path:line" for a single line, and
-    /// "path:start-end" for a range.
     package static func findingLocation(_ location: Components.Schemas.FindingLocation) -> String {
         if location.start_line == 0 && location.end_line == 0 {
             return location.path
@@ -2000,34 +1688,19 @@ package enum AttentionDisplay {
         return "\(location.path):\(location.start_line)-\(location.end_line)"
     }
 
-    /// How a finding's proposed route is labeled (#2608): one fixed keyword,
-    /// a compact mark (R21) naming who proposed the route, and the full
-    /// producer sentence, which the mark carries as hover help and the route
-    /// carries aloud. A fixed keyword replaced the sentence as the label,
-    /// because the sentence's length, not its "(unverified)" word, made the
-    /// labels hard to read.
     package struct AdjudicationProducerPresentation: Equatable {
         package static let keyword = "Proposed route"
 
-        /// Whether a model judged the route. Its words are then a quote
-        /// under the keyword with "(unverified)"; the daemon's or a human's
-        /// draw as plain text under the keyword alone.
         package let modelBacked: Bool
         package let mark: String
         package let sentence: String
-        /// The confidence a model's mark draws, as VoiceOver says it, since
-        /// the mark itself is drawn only; nil where the mark names none.
         package let spokenConfidence: String?
 
-        /// The keyword as drawn and spoken, with the unverified word where a
-        /// model judged.
         package var spokenKeyword: String {
             modelBacked ? "\(Self.keyword) (unverified)" : Self.keyword
         }
     }
 
-    /// `confidence` is the proposal's own, which a model's mark names; the
-    /// mark reads "Agent" alone when the adjudicator recorded none.
     package static func adjudicationProducerPresentation(
         _ producer: Components.Schemas.AdjudicationProducer,
         confidence: Components.Schemas.AdjudicationConfidence?
@@ -2054,8 +1727,6 @@ package enum AttentionDisplay {
                 sentence: "Model judgment with engine-authorized remediation",
                 spokenConfidence: nil)
         case .unknown:
-            // A producer this build doesn't know is never shown as the daemon or
-            // a human: it reads as an unverified claim.
             return .init(
                 modelBacked: true, mark: "Unverified", sentence: "Unverified proposal",
                 spokenConfidence: nil)
@@ -2103,13 +1774,6 @@ package enum AttentionDisplay {
         ]
     }
 
-    /// What declaring the item's host lost covers: the host, every attempt
-    /// that ends with the sign-in it runs under, and each sign-in to rotate,
-    /// once. The card and the confirmation sheet draw the same rows, and a
-    /// concluded card keeps them as the record of what to rotate. A notice
-    /// that closed some other way, as when the host came back, ended no
-    /// attempt, so its sign-ins are named without asking to rotate them. An
-    /// attempt's row is labeled with its invocation, which no two share.
     package static func hostLossRows(
         _ item: Components.Schemas.AttentionItem, hosts: ExecutionHostNames
     ) -> [FactRow] {
@@ -2125,7 +1789,6 @@ package enum AttentionDisplay {
             ]
     }
 
-    /// Each sign-in the item's attempts run under, once.
     private static func hostLossSignIns(_ item: Components.Schemas.AttentionItem) -> [String] {
         Set(item.host_loss_binding?.value1.launches.compactMap(\.auth_identity_id) ?? []).sorted()
     }

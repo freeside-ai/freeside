@@ -41,7 +41,6 @@ import Testing
     }
 
     private static let usedPairs: [Pair] = [
-        // Body, metadata, and controls on the grounds and washes they use.
         text("ink", FreesidePalette.ink, on: "ground", FreesidePalette.ground),
         text("ink", FreesidePalette.ink, on: "ground2", FreesidePalette.ground2),
         text("ink", FreesidePalette.ink, on: "ground3", FreesidePalette.ground3),
@@ -63,9 +62,6 @@ import Testing
             "inkDim", FreesidePalette.inkDim, on: "neutralWash", FreesidePalette.neutralWash),
         text("ground2", FreesidePalette.ground2, on: "accentText", FreesidePalette.accentText),
 
-        // Semantic text appears on ordinary grounds, pressed-button fills,
-        // and its own wash. The own-wash pair is intrinsic even when a
-        // current composition does not place text there yet.
         text(
             "accentText", FreesidePalette.accentText, on: "ground", FreesidePalette.ground),
         text(
@@ -95,10 +91,6 @@ import Testing
             "waterText", FreesidePalette.waterText, on: "waterWash",
             FreesidePalette.waterWash),
 
-        // The refined-interfaces cuts. The quote holds the agent's prose and
-        // a dim source line; a notice holds its tinted keyword, its sentence,
-        // and a dim trailing clause; a system callout sets ink on the accent
-        // wash.
         text("ink", FreesidePalette.ink, on: "quoteWash", FreesidePalette.quoteWash),
         text("inkDim", FreesidePalette.inkDim, on: "quoteWash", FreesidePalette.quoteWash),
         text(
@@ -123,8 +115,6 @@ import Testing
             FreesidePalette.noticeWaxWash),
         text("ink", FreesidePalette.ink, on: "neutralWash", FreesidePalette.neutralWash),
 
-        // A control's label on its hover fill and its press fill, in every
-        // label color a control takes.
         text("ink", FreesidePalette.ink, on: "hover", FreesidePalette.hover),
         text("inkDim", FreesidePalette.inkDim, on: "hover", FreesidePalette.hover),
         text("accentText", FreesidePalette.accentText, on: "hover", FreesidePalette.hover),
@@ -135,12 +125,8 @@ import Testing
         text(
             "waxText", FreesidePalette.waxText, on: "accentWashSoft",
             FreesidePalette.accentWashSoft),
-        // A selected sidebar row sits on the accent wash and can carry an
-        // urgent or a degraded chip.
         text("waxText", FreesidePalette.waxText, on: "accentWash", FreesidePalette.accentWash),
 
-        // Diff counts sit on a card or a section ground; diff lines sit on
-        // their own wash.
         text("diffAdd", FreesidePalette.diffAdd, on: "ground", FreesidePalette.ground),
         text("diffAdd", FreesidePalette.diffAdd, on: "ground2", FreesidePalette.ground2),
         text(
@@ -153,12 +139,6 @@ import Testing
             "diffRemove", FreesidePalette.diffRemove, on: "diffRemoveWash",
             FreesidePalette.diffRemoveWash),
 
-        // Every color a fact value draws in, on the stripe behind every
-        // other row of a fact group: ink for a plain value, inkDim for a
-        // technical value and the hold code, accentText for a linked value,
-        // the urgent pairing expiry, and the copy control, waxText for a
-        // blocking posture chip, which has no fill, and the diff cuts for
-        // the diff-count row.
         text("ink", FreesidePalette.ink, on: "factStripe", FreesidePalette.factStripe),
         text("inkDim", FreesidePalette.inkDim, on: "factStripe", FreesidePalette.factStripe),
         text(
@@ -170,23 +150,12 @@ import Testing
             "diffRemove", FreesidePalette.diffRemove, on: "factStripe",
             FreesidePalette.factStripe),
 
-        // Disabled and validating text. It must stay readable while reading
-        // as unavailable, so it clears the disabled floor rather than the
-        // body one, on every ground a disabled control can sit on. This is
-        // the label of the disabled recipe a sheet's submit takes while its
-        // form cannot be sent (faint ink on the rule border, no fill); the
-        // recipe's border is the `rule` hairline, covered below.
         disabledText("inkFaint", FreesidePalette.inkFaint, on: "ground", FreesidePalette.ground),
         disabledText(
             "inkFaint", FreesidePalette.inkFaint, on: "ground2", FreesidePalette.ground2),
         disabledText(
             "inkFaint", FreesidePalette.inkFaint, on: "ground3", FreesidePalette.ground3),
 
-        // Meaningful outlines and indicators. Standard structural hairlines
-        // stay decorative; Increased Contrast promotes them to ruleStrong.
-        // secondaryBorder is intentionally absent for the same reason rule
-        // is: it is a hairline at 1.61:1 by day and relies on the Increased
-        // Contrast promotion to ruleStrong, asserted above.
         border(
             "accentBorder", FreesidePalette.accentBorder, on: "ground",
             FreesidePalette.ground),
@@ -215,30 +184,13 @@ import Testing
         border(
             "quoteRule", FreesidePalette.quoteRule, on: "quoteWash", FreesidePalette.quoteWash),
 
-        // The capacity meter (R32): what is left fills the ground-3 track
-        // in the accent, or in wax when low. A used-up window's 1.5pt wax
-        // rim is the same colour on the same track, so the wax pair counts
-        // it. Both also clear the text floor above, as the value's colour.
         fill("accentText", FreesidePalette.accentText, on: "ground3", FreesidePalette.ground3),
         fill("waxText", FreesidePalette.waxText, on: "ground3", FreesidePalette.ground3),
 
-        // The composer and role chips (R33). Closed, a chip sits on
-        // ground-2, where inkDim (the role keyword and `Default`) and inkFaint
-        // (the keyword with no agent chosen) are already pinned above; the
-        // faint keyword never carries the state alone, since `Default`
-        // beside it says it in inkDim. Open or active, the chip takes the
-        // accent wash.
         text("ink", FreesidePalette.ink, on: "accentWash", FreesidePalette.accentWash),
         disabledText(
             "inkFaint", FreesidePalette.inkFaint, on: "accentWash", FreesidePalette.accentWash),
 
-        // itemBorder is intentionally absent, as rule and secondaryBorder
-        // are: a structural hairline that relies on the Increased Contrast
-        // promotion to ruleStrong, asserted above.
-        //
-        // milestonePrior and milestoneConnector are intentionally absent:
-        // stage-rail decoration is paired with mono labels and never carries
-        // state or meaning alone.
     ]
 
     private static func text(
@@ -250,9 +202,6 @@ import Testing
             backgroundName: backgroundName, background: background, minimum: 4.5)
     }
 
-    /// Disabled text carries no action, so the project floor for it is the
-    /// 3:1 non-text minimum rather than the 4.5:1 body minimum: it must be
-    /// readable enough to name the unavailable action, and no more.
     private static func disabledText(
         _ foregroundName: String, _ foreground: FreesideColorCuts,
         on backgroundName: String, _ background: FreesideColorCuts
@@ -271,8 +220,6 @@ import Testing
             backgroundName: backgroundName, background: background, minimum: 3)
     }
 
-    /// A fill that carries meaning, such as a meter's: the 3:1 non-text
-    /// minimum against the track it sits on, as a border has.
     private static func fill(
         _ foregroundName: String, _ foreground: FreesideColorCuts,
         on backgroundName: String, _ background: FreesideColorCuts

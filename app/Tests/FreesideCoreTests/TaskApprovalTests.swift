@@ -52,7 +52,6 @@ import Testing
         #expect(
             TaskDisplay.progressLines(fixture.task.task, position: retryPosition).joined()
                 .contains("Specification completed"))
-        // A revised campaign starts with its own unapproved specification.
         var revised = fixture.runs[1]
         revised.run.id = "revised-specification"
         revised.run.campaign_id = "revised-campaign"
@@ -246,8 +245,6 @@ import Testing
         #expect(coordinator.taskTimelineLoadStates[fixture.task.task.id] == .loaded)
         #expect(coordinator.cursors?.lastFullSnapshotRevision == revision)
         #expect(coordinator.cursors?.highestObservedServerRevision == fixture.history.as_of_revision)
-        // The failed read reported the daemon unreachable; a later partial
-        // read does not clear that, only a sync round does (#1947).
         #expect(coordinator.store.freshness == .unreachable)
         for _ in 0..<2 { await coordinator.refreshTaskTimeline(for: "missing-task") }
         #expect(coordinator.taskTimelinesByTaskID["missing-task"] == nil)

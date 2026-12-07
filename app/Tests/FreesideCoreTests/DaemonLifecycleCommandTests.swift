@@ -136,9 +136,6 @@
         }
     }
 
-    /// Polls yield at once; the timeout never elapses, and only the
-    /// command's cancellation ends its sleep. A real 30s timeout lost the race
-    /// to a poller starved of the main actor by another suite (#2323).
     private struct NeverTimingOutClock: DaemonLifecycleClock {
         func sleep(for duration: Duration) async throws {
             guard duration >= .seconds(1) else {
@@ -146,9 +143,6 @@
                 return
             }
             let (stream, continuation) = AsyncStream<Never>.makeStream()
-            // Iteration ends only when the task is cancelled. Finishing the
-            // stream afterward also keeps the continuation alive until then,
-            // so the stream can't end early.
             for await _ in stream {}
             continuation.finish()
             throw CancellationError()
@@ -195,8 +189,6 @@
         }
     }
 
-    /// Holds a dependency past cancellation, then releases it after the
-    /// command has returned. No wall-clock race determines the test outcome.
     private actor ProbeGate: DaemonHealthChecking, DaemonLifecycleClock {
         var probe: CheckedContinuation<Void, Never>?
         var waiter: CheckedContinuation<Void, Never>?

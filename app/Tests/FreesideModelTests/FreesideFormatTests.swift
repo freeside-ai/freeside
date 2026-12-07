@@ -20,8 +20,6 @@ import Testing
         #expect(text.contains("9:41"))
     }
 
-    /// A prior-year instant keeps its year in the date half, and the same
-    /// comma joins the time.
     @Test func aDifferentYearKeepsTheYearAheadOfTheComma() throws {
         let date = try instant("2025-12-31T18:05:00Z")
         let now = try instant("2026-01-02T00:00:00Z")
@@ -36,8 +34,6 @@ import Testing
         }
     }
 
-    /// The year is compared in the display time zone: 23:30 UTC on
-    /// New Year's Eve is already next year in Tokyo.
     @Test func comparesTheYearInTheDisplayTimeZone() throws {
         let date = try instant("2025-12-31T23:30:00Z")
         let now = try instant("2026-01-01T00:30:00Z")

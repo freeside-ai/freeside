@@ -26,7 +26,6 @@ import Testing
         #expect(try store.load() == credential)
         let mode = try FileManager.default.attributesOfItem(atPath: store.fileURL.path)[.posixPermissions]
         #expect((mode as? NSNumber)?.intValue == 0o600)
-        // The rename left no temporary file behind.
         let entries = try FileManager.default.contentsOfDirectory(atPath: directory.path)
         #expect(entries == [store.fileURL.lastPathComponent])
 
@@ -36,8 +35,6 @@ import Testing
     }
 
     @Test func anotherDeploymentsCredentialIsNeverLoaded() throws {
-        // The same root restarted on another port is another deployment: its
-        // token must not reach a daemon that did not mint it.
         let directory = try directory()
         defer { try? FileManager.default.removeItem(at: directory) }
         try ReadinessDirectoryCredentialStore(directory: directory, deploymentURL: runURL).save(credential)

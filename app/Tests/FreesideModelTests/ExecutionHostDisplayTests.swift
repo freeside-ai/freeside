@@ -6,8 +6,6 @@ import Testing
 @Suite struct ExecutionHostDisplayTests {
     private typealias Condition = Components.Schemas.ExecutionHostCondition
 
-    /// Each condition has its own words and the reach the contract gives it
-    /// (`ExecutionHostCondition`); one this app doesn't know states no reach.
     @Test func everyConditionHasItsOwnWordsAndItsReach() {
         let words = Condition.allCases.map(ExecutionHostDisplay.label)
         #expect(Set(words).count == Condition.allCases.count)
@@ -33,7 +31,6 @@ import Testing
         #expect(ExecutionHostDisplay.state([.no_simulator]) == .closed(.someLaunches))
         #expect(ExecutionHostDisplay.state([.no_simulator, .unknown]) == .closed(.someLaunches))
         #expect(ExecutionHostDisplay.state([.other_build, .memory_pressure]) == .closed(.everyLaunch))
-        // Never open: the daemon closed it for some reason.
         #expect(ExecutionHostDisplay.state([.unknown]) == .unrecognized)
         #expect(ExecutionHostDisplay.State.open.label == "Open")
         #expect(ExecutionHostDisplay.State.closed(.everyLaunch).label == "Closed to every launch")
@@ -56,8 +53,6 @@ import Testing
                 == "Runs as ops, the daemon owner's account")
     }
 
-    /// The daemon's own host is named only once another host is known; any
-    /// other host always is.
     @Test func anAttemptNamesTheDaemonsHostOnlyAmongSeveral() {
         let several = ExecutionHostNames(ExecutionHostFixtures.hosts())
         for names in [ExecutionHostNames(), ExecutionHostNames([MockServer.daemonHost])] {

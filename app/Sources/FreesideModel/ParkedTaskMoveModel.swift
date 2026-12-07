@@ -2,13 +2,8 @@ import Foundation
 import FreesideAPI
 import Observation
 
-/// A move of a parked task saved before it was sent: the exact command an
-/// explicit Retry resends, and its receipt once the daemon accepted it. Local
-/// delivery evidence, never an authority for the task's lines.
 public struct PendingParkedTaskMove: Codable, Equatable, Sendable {
     public let command: Components.Schemas.ClientCommand
-    /// The epoch the move was made in. A receipt from another epoch can't be
-    /// compared with the task sync shows.
     public let syncEpoch: String
     public var receipt: Components.Schemas.CommandResult?
 
@@ -19,28 +14,17 @@ public struct PendingParkedTaskMove: Codable, Equatable, Sendable {
             && !syncEpoch.isEmpty && command.expected_entity_version == nil && command.expected_bindings == nil
     }
 
-    /// The task the move names.
     public var taskID: String? {
         guard case .move_parked_task(let payload) = command.payload else { return nil }
         return payload.task_id
     }
 }
 
-/// Why a move failed, on the task it names, so only that task's page says so.
 package struct ParkedTaskMoveFailure: Equatable, Sendable {
     package let taskID: String
     package let message: String
 }
 
-/// Sends the operator's move of a task parked on its implementer's exhausted
-/// quota window to an enrollment the hold offers (`move_parked_task`, issue #869),
-/// modeled on `RoutingPolicyModel`: the command persists before it is sent,
-/// an unanswered send is retried only by an explicit Retry that resends it
-/// unchanged, and the move reads as recorded only once sync shows its
-/// revision. The daemon re-derives that the enrollment still qualifies, so the
-/// hold's offers are a snapshot, never an authority. The saved command,
-/// whether it is being sent, and its refusal live in the coordinator, where a
-/// reopened task page finds them.
 @MainActor @Observable
 package final class ParkedTaskMoveModel {
     private let coordinator: SyncCoordinator
@@ -54,7 +38,6 @@ package final class ParkedTaskMoveModel {
     }
     package var pending: PendingParkedTaskMove? { coordinator.pendingParkedTaskMove }
 
-    /// Why a task can't be moved now, or nil when it can.
     package var unavailableReason: String? {
         switch coordinator.store.freshness {
         case .fresh, .unvalidated:
@@ -66,9 +49,6 @@ package final class ParkedTaskMoveModel {
         }
     }
 
-    /// Whether the daemon serves the move: its `/health` lists
-    /// `parked_task_move` (#1266). An older daemon refuses the command, so
-    /// the page offers no move rather than one that can only fail.
     package var isServed: Bool { coordinator.daemonFeatures.contains(.parked_task_move) }
 
     package var canMove: Bool { isServed && unavailableReason == nil && pending == nil && !sending }
@@ -87,16 +67,12 @@ package final class ParkedTaskMoveModel {
         await send(entry)
     }
 
-    /// Whether Retry can resend the saved move: the daemon hasn't answered
-    /// it, it was made in the current epoch (sync settles it in any other),
-    /// and the device is still paired.
     package var canRetry: Bool {
         guard let entry = pending else { return false }
         return entry.receipt == nil && entry.syncEpoch == coordinator.cursors?.syncEpoch
             && coordinator.store.freshness != .unauthenticated
     }
 
-    /// Explicit retry only: resends the saved command unchanged.
     package func retry() async {
         guard canRetry, let entry = pending else { return }
         await send(entry)
@@ -115,18 +91,12 @@ package final class ParkedTaskMoveModel {
                 guard CommandResultTrust.accepts(receipt, for: entry.command) else { return }
                 var accepted = entry
                 accepted.receipt = receipt
-                // If this save fails, the unanswered command stays retryable.
                 guard coordinator.retainParkedTaskMove(accepted) else { return }
                 await coordinator.refreshAfterCommit()
                 coordinator.settleParkedTaskMove()
             case .conflict:
-                // No move refuses with a conflict; an unexpected one leaves
-                // the saved command unresolved.
                 break
             case .badRequest(let refusal):
-                // The task is no longer parked, the enrollment no longer
-                // qualifies or serves the choice, or this daemon's build
-                // doesn't serve the move: the daemon recorded nothing.
                 coordinator.finishParkedTaskMove()
                 let message = CommandRefusal.message(
                     refusal, otherwise: "The daemon refused the move (status 400). Nothing was changed.")
@@ -136,9 +106,6 @@ package final class ParkedTaskMoveModel {
                 let status = output.statusCode
                 switch status {
                 case 404:
-                    // The task is no longer parked, or the enrollment no
-                    // longer qualifies or serves the choice: the daemon
-                    // recorded nothing.
                     coordinator.finishParkedTaskMove()
                     let message = "The daemon refused the move (status \(status)). Nothing was changed."
                     failure = entry.taskID.map { .init(taskID: $0, message: message) }
@@ -148,7 +115,6 @@ package final class ParkedTaskMoveModel {
                 }
             }
         } catch {
-            // A missing or malformed answer leaves the saved command unresolved.
         }
     }
 }

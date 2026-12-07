@@ -33,7 +33,6 @@
                     keyCode: keypad ? 76 : 36))
         }
 
-        /// What the sheet's submit does: it sends only while the draft can.
         private final class Sheet {
             var canSubmit: Bool
             var submits = 0
@@ -45,7 +44,6 @@
             }
         }
 
-        /// An editor wired to a sheet's submit, its caret at the end.
         private func submittingEditor(_ text: String, canSubmit: Bool) -> (PromptTextView, Sheet) {
             let view = editor(text)
             view.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))

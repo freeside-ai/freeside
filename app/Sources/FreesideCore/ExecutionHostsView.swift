@@ -2,24 +2,16 @@ import FreesideAPI
 import SwiftUI
 
 extension EnvironmentValues {
-    /// What a run, a hold, or a card names an execution host by. Each window
-    /// root sets it; empty elsewhere, so a host shows its id.
     @Entry var executionHostNames = ExecutionHostNames()
 }
 
 extension View {
-    /// Gives a window's surfaces the execution hosts' names, and keeps the
-    /// list loaded while the window is on screen: when it appears, and again
-    /// when sync observes a newer revision.
     func executionHosts(_ model: ExecutionHostsModel) -> some View {
         environment(\.executionHostNames, model.names)
             .task(id: model.loadKey) { await model.loadIfStale() }
     }
 }
 
-/// The Daemon pane's Execution Hosts section: each host the daemon places
-/// cordoned work on, the account its runs execute as, and what closes it
-/// since when.
 struct ExecutionHostsSection: View {
     let model: ExecutionHostsModel
 
@@ -50,9 +42,6 @@ struct ExecutionHostsSection: View {
         }
     }
 
-    /// The host and its account, its state as a chip, and one line for each
-    /// condition. The conditions sit under the row rather than beside the
-    /// chip, so a long one keeps the row's whole width.
     private func row(_ host: Components.Schemas.ExecutionHost) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             SettingsRow(
@@ -63,8 +52,6 @@ struct ExecutionHostsSection: View {
             }
             if !host.conditions.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    // By position: two conditions this app doesn't know read
-                    // as the same value.
                     ForEach(Array(host.conditions.enumerated()), id: \.offset) { _, observed in
                         Text(conditionLine(observed))
                             .font(FreesideFont.cardBody)

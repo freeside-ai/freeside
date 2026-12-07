@@ -1,9 +1,6 @@
 import Foundation
 
-/// Stable task identities group a campaign's attempts in the sample snapshots.
 public enum TaskFixtures {
-    /// Complete daemon-shaped history, including the specification predecessor
-    /// that the default samples omit. The source and approved digests differ.
     public static func approvedCampaign() -> (
         task: Components.Schemas.TaskSnapshot, runs: [Components.Schemas.RunSnapshot],
         history: Components.Schemas.TaskTimeline
@@ -28,8 +25,6 @@ public enum TaskFixtures {
         return (task, runs, history)
     }
 
-    /// Synthetic daemon acknowledgement fixture. Stop acceptance in MockServer
-    /// remains pending; tests must explicitly supply this confirmed history.
     public static func confirmedStopped(_ snapshot: Components.Schemas.TaskSnapshot) -> Components.Schemas.TaskSnapshot
     {
         var result = snapshot
@@ -76,9 +71,6 @@ public enum TaskFixtures {
         return result
     }
 
-    /// Group the existing sample run observations by task. The sample run
-    /// collection omits some specification predecessors, so it supplies no
-    /// allocation or approval event for those incomplete campaign histories.
     public static func defaultTimelines() -> [Components.Schemas.TaskTimeline] {
         let runs = RunFixtures.defaultRuns().map(\.run)
         let timelines = Dictionary(uniqueKeysWithValues: RunFixtures.defaultTimelines().map { ($0.run_id, $0) })
@@ -89,8 +81,6 @@ public enum TaskFixtures {
         }
     }
 
-    /// `lineEvents` carries the task's `task_line_set` events: the wire Task
-    /// holds only each role's newest line, so its history comes from the caller.
     static func timeline(
         for task: Components.Schemas.Task, runs: [Components.Schemas.Run],
         timelines: [String: Components.Schemas.RunTimeline], revision: Int64, asOf: Date,
@@ -164,7 +154,6 @@ public enum TaskFixtures {
                 events += run.events
                 for milestone in run.milestones {
                     switch milestone.kind {
-                    // The daemon's projection (signet/task_history.go).
                     case .run_submitted, .invocation_started, .execution_export_recorded, .terminal_recorded,
                         .publication_ready, .publication_blocked, .verification_started, .verification_passed,
                         .verification_failed:
@@ -209,14 +198,9 @@ public enum TaskFixtures {
             events: events, sections: sections)
     }
 
-    /// The task holding the retry campaign (`run-freeside-656` and
-    /// `run-freeside-657`), the one row the Tasks list shows for both attempts.
     public static let retryTaskID = "task-\(RunFixtures.retryCampaignID)"
     public static let legacyTaskID = "task-\(RunFixtures.legacyRunID)"
 
-    /// The intake issue behind the named demo tasks, keyed by task id. The
-    /// legacy and oriole tasks have none: `Task.source` is null for demo work
-    /// without a recoverable intake reference.
     private static let issueNumbers: [String: Int] = [
         retryTaskID: 724,
         "task-campaign-freeside-ready": 654,
@@ -224,10 +208,6 @@ public enum TaskFixtures {
         "task-campaign-freeside-completed": 80,
     ]
 
-    /// `snapshot` re-sourced from a submitted work item. The mock rejects the
-    /// task unless its `attachments` hold bytes under `digest`, as the daemon's
-    /// blob store holds every submitted source. `issue` is the issue the
-    /// submitted text named, when it was a bare issue URL.
     public static func artifactSourced(
         _ snapshot: Components.Schemas.TaskSnapshot, artifactID: String, digest: String,
         issue: Components.Schemas.IssueSubjectRef? = nil
@@ -242,10 +222,6 @@ public enum TaskFixtures {
         return sourced
     }
 
-    /// Three tasks submitted as the URL of one issue (#3456), oldest first:
-    /// the operator abandoned the first, stopped the second, and the third
-    /// finished. Each takes the issue's title as its name and carries the
-    /// issue as `Task.issue`, an hour after the one before.
     public static func issueRetries() -> [Components.Schemas.TaskSnapshot] {
         guard let base = defaultTasks().first(where: { $0.task.id == "task-campaign-freeside-completed" }),
             let start = base.task.lifecycle_facts.first
@@ -261,7 +237,6 @@ public enum TaskFixtures {
             snapshot.task.last_activity_at = base.task.last_activity_at
                 .addingTimeInterval(TimeInterval(index - (ids.count - 1)) * 3600)
             guard index < ids.count - 1 else { return snapshot }
-            // The two earlier attempts ended before any completion.
             snapshot.task.lifecycle_facts = [start]
             snapshot.task.lifecycle = .active
             snapshot.task.wip = true
@@ -278,8 +253,6 @@ public enum TaskFixtures {
         return groups.keys.sorted().compactMap { id in groups[id].flatMap { task(id: id, runs: $0) } }
     }
 
-    /// The task strip's task (#3234): three runs with an hour and a quarter
-    /// between the last two, its runs, and its history.
     public static func taskStrip() -> (
         task: Components.Schemas.TaskSnapshot, runs: [Components.Schemas.RunSnapshot],
         history: Components.Schemas.TaskTimeline
@@ -295,9 +268,6 @@ public enum TaskFixtures {
         return (task, runs, history)
     }
 
-    /// The task strip's task with the triager's choice of the specifying
-    /// tier a minute after the task's first event (#3455): a Timeline event
-    /// whose reason explains it.
     public static func taskStripExplained() -> (
         task: Components.Schemas.TaskSnapshot, runs: [Components.Schemas.RunSnapshot],
         history: Components.Schemas.TaskTimeline
@@ -315,7 +285,6 @@ public enum TaskFixtures {
                         + "was found.",
                     escalated: false)),
             kind: .specifier_triaged, recorded_at: first.addingTimeInterval(60))
-        // Newest first, the triage after every event at or before its instant.
         let index =
             strip.history.events.firstIndex { $0.recorded_at <= triage.recorded_at }
             ?? strip.history.events.endIndex
@@ -323,8 +292,6 @@ public enum TaskFixtures {
         return strip
     }
 
-    /// The task snapshot the daemon would serve over `snapshots`, the
-    /// task's runs.
     private static func task(
         id: String, runs snapshots: [Components.Schemas.RunSnapshot]
     ) -> Components.Schemas.TaskSnapshot? {
@@ -343,8 +310,6 @@ public enum TaskFixtures {
                 campaigns.append(campaign)
             }
         }
-        // The runs carry the task's current name, as the daemon copies it;
-        // a run without display names belongs to an identifier-only task.
         let names = Components.Schemas.DisplayNames(
             project: newest.display_names?.value1.project ?? .init(text: newest.project_id, source: .identifier),
             task: newest.display_names?.value1.task ?? .init(text: id, source: .identifier))
@@ -354,9 +319,6 @@ public enum TaskFixtures {
         let source: Components.Schemas.Task.sourcePayload? = issue.map {
             .init(value1: .issue_subject(.init(kind: .issue_subject, issue_subject: $0)))
         }
-        // A started fact opens the task's log; a finished task adds a
-        // completion bound to the newest run, so wip reads false. Active
-        // tasks hold their slot (#1318).
         var lifecycleFacts: [Components.Schemas.TaskLifecycleFact] = [
             .init(kind: .started, run_id: runs.first?.id ?? newest.id, recorded_at: created)
         ]

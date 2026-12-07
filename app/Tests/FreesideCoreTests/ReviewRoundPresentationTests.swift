@@ -5,7 +5,6 @@ import Testing
 @testable import FreesideCore
 
 @Suite struct ReviewRoundPresentationTests {
-    /// A clock to place a round's request against.
     private static let now = Date(timeIntervalSince1970: 1_790_000_000)
 
     private static func requested(
@@ -23,8 +22,6 @@ import Testing
 
         var findings = RunFixtures.reviewRound(.completed, findings: true)
         #expect(ReviewRoundPresentation.verdict(findings, now: now) == "Findings · 1 open")
-        // Without dispositions the chip falls back to the findings count,
-        // and without that to the word alone; it never invents a number.
         findings.dispositions = nil
         #expect(ReviewRoundPresentation.verdict(findings, now: now) == "Findings · 3")
         findings.findings_count = nil
@@ -45,18 +42,13 @@ import Testing
         for state in [Components.Schemas.ReviewProgressState.pending, .running] {
             let round = Self.requested(state, minutesAgo: 12)
             #expect(ReviewRoundPresentation.elapsed(round, now: now) == "12m")
-            // The text moves with the clock, which is what a minute's tick
-            // redraws.
             #expect(ReviewRoundPresentation.elapsed(round, now: now.addingTimeInterval(60)) == "13m")
             #expect(ReviewRoundPresentation.elapsed(Self.requested(state, minutesAgo: 125), now: now) == "2h")
-            // A request time the daemon did not record leaves nothing to
-            // count from.
             var unrequested = round
             unrequested.requested_at = nil
             #expect(ReviewRoundPresentation.elapsed(unrequested, now: now) == nil)
             #expect(!ReviewRoundPresentation.isRunningLong(unrequested, now: now))
         }
-        // A round with a result keeps its recorded instant.
         for state in [Components.Schemas.ReviewProgressState.completed, .failed] {
             #expect(ReviewRoundPresentation.elapsed(Self.requested(state, minutesAgo: 12), now: now) == nil)
         }
@@ -76,14 +68,11 @@ import Testing
             #expect(ReviewRoundPresentation.verdict(fresh, now: now) == word)
             #expect(ReviewRoundPresentation.verdict(atTheBound, now: now) == word)
             #expect(ReviewRoundPresentation.verdict(long, now: now) == "\(word) · over 30m")
-            // A long round raises no Inbox item, so the chip keeps the ink
-            // cut even while another item is open for the run.
             for round in [fresh, long] {
                 #expect(ReviewRoundPresentation.cut(round, isCurrent: true, hasOpenAdjudication: false) == .ink)
                 #expect(ReviewRoundPresentation.cut(round, isCurrent: true, hasOpenAdjudication: true) == .ink)
             }
         }
-        // Only a round in progress runs long, however old its request.
         for state in [Components.Schemas.ReviewProgressState.completed, .failed] {
             #expect(!ReviewRoundPresentation.isRunningLong(Self.requested(state, minutesAgo: 47), now: now))
         }
@@ -101,8 +90,6 @@ import Testing
                 ReviewRoundPresentation.identity(RunFixtures.reviewRound(state, modelConfiguration: "codex/high"))
                     == "codex/high")
         }
-        // A round with a result keeps the line, where a missing identity is
-        // unknown.
         #expect(ReviewRoundPresentation.identity(RunFixtures.reviewRound(.completed)) == "openai · codex/high")
         #expect(
             ReviewRoundPresentation.identity(RunFixtures.reviewRound(.failed)) == "Reviewer unknown · Model unknown")
@@ -120,8 +107,6 @@ import Testing
             #expect(ReviewRoundPresentation.resultLines(round).isEmpty)
             #expect(ReviewRoundPresentation.missingCompletionLine(round) == nil)
         }
-        // A round with a result keeps both lines, and says which value is
-        // missing.
         #expect(
             ReviewRoundPresentation.resultLines(RunFixtures.reviewRound(.completed)) == [
                 "Outcome: Clean", "0 findings",
@@ -144,7 +129,6 @@ import Testing
         let clean = RunFixtures.reviewRound(.completed)
         #expect(ReviewRoundPresentation.cut(findings, isCurrent: true, hasOpenAdjudication: true) == .attention)
         #expect(ReviewRoundPresentation.cut(findings, isCurrent: true, hasOpenAdjudication: false) == .ink)
-        // An adjudication item never turns a clean or a prior round accent.
         #expect(ReviewRoundPresentation.cut(clean, isCurrent: true, hasOpenAdjudication: true) == .ink)
         #expect(ReviewRoundPresentation.cut(findings, isCurrent: false, hasOpenAdjudication: true) == .faint)
     }
@@ -164,8 +148,6 @@ import Testing
         #expect(!ReviewRoundPresentation.hasOpenAdjudication(runID: runID, in: [snapshot]))
     }
 
-    /// An earlier campaign's run draws the round before the newest as its
-    /// own line and folds the rest; the run page folds every earlier round.
     @Test func previousRoundLineSplitsTheRoundBeforeTheNewest() {
         let rounds = (1...3).reversed().map { RunFixtures.reviewRound(.completed, round: $0) }
         let line = ReviewRoundPresentation.split(rounds, previousRoundLine: true)
@@ -182,8 +164,6 @@ import Testing
         let two = [RunFixtures.reviewRound(.completed, round: 2), RunFixtures.reviewRound(.completed, round: 1)]
         #expect(
             ReviewRoundPresentation.priorSummary(two) == "Rounds 2 and 1 · clean at their bound heads")
-        // A single folded round leads with its title, which names the
-        // attempt it reviewed only when the producer is proven.
         #expect(
             ReviewRoundPresentation.priorSummary([two[1]])
                 == "Review 1 · clean at its bound head")
@@ -216,9 +196,7 @@ import Testing
     }
 
     @Test func dispositionsPhraseListsOnlyNonZeroCountsInOrder() {
-        // Absent: the daemon sent none, as for a round in progress.
         #expect(ReviewRoundPresentation.dispositionsPhrase(RunFixtures.reviewRound(.running)) == nil)
-        // All zero: a clean round disposed of nothing.
         #expect(ReviewRoundPresentation.dispositionsPhrase(RunFixtures.reviewRound(.completed)) == nil)
         var round = RunFixtures.reviewRound(.completed, findings: true)
         #expect(ReviewRoundPresentation.dispositionsPhrase(round) == "1 fixed, 1 deferred, 1 open")
@@ -229,9 +207,6 @@ import Testing
             ReviewRoundPresentation.compactSummary(RunFixtures.reviewRound(.failed, round: 2)) == "Round 2 · failed")
     }
 
-    /// Current Run's Review (#3375): at most two lines, the newest with its
-    /// chip, in water while it runs, and the one before it dim, linking its
-    /// reviewer output only when the daemon kept it, with no note when not.
     @Test func currentRunLinesDrawTheNewestTwoRounds() throws {
         let now = Self.now
         let running = RunFixtures.reviewRound(.running, round: 3, requestedAt: now.addingTimeInterval(-60))
@@ -246,7 +221,6 @@ import Testing
                 == .init(
                     round: running, isNewest: true, text: "Round 3", chip: .water("Running"),
                     linksReviewerOutput: false, elapsed: "1m"))
-        // Without evidence: no link, and the text carries no note about it.
         #expect(
             lines[1]
                 == .init(
@@ -256,8 +230,6 @@ import Testing
         let linked = ReviewRoundPresentation.currentRunLines([running, previous], now: now, hasOpenAdjudication: false)
         #expect(linked[1].linksReviewerOutput)
 
-        // A finished newest round keeps today's cut: ink, or attention
-        // while its findings wait on an adjudication.
         let finished = RunFixtures.reviewRound(.completed, round: 2, findings: true)
         #expect(
             ReviewRoundPresentation.currentRunLines([finished], now: now, hasOpenAdjudication: false).map(\.chip)
@@ -278,24 +250,19 @@ import Testing
     @Test func titleNamesTheAttemptEachRoundReviewed() {
         let rounds = [RemediationFixtures.findingsRound(), RemediationFixtures.reReview(.running)]
         let stages = RemediationFixtures.stages
-        // The same labels the run rail gives these attempts' milestones.
         #expect(
             ReviewRoundPresentation.title(rounds[0], in: rounds, stages: stages)
                 == "Review 1: Implementation · Pass 1 · Round 2")
         #expect(
             ReviewRoundPresentation.title(rounds[1], in: rounds, stages: stages)
                 == "Review 2: Remediation for Review 1")
-        // Without the run's stages the attempt is named by its kind.
         #expect(ReviewRoundPresentation.title(rounds[0], in: rounds) == "Review 1: Implementation")
         var feedback = rounds[1]
         feedback.subject = .init(value1: .init(kind: .operator_feedback, invocation_id: "inv-feedback"))
         #expect(ReviewRoundPresentation.title(feedback, in: rounds) == "Review 2: Operator feedback")
-        // An unproven producer makes no claim about what was reviewed.
         var unproven = rounds[1]
         unproven.subject = nil
         #expect(ReviewRoundPresentation.title(unproven, in: rounds, stages: stages) == "Review 2")
-        // Without the source round's facts the subject still names the round
-        // it answers.
         #expect(ReviewRoundPresentation.title(rounds[1], in: [rounds[1]]) == "Review 2: Remediation for Review 1")
     }
 
@@ -313,8 +280,6 @@ import Testing
     }
 
     @Test func evidenceNoteExplainsMissingOutputOnlyOnceTheRoundEnds() {
-        // A round in progress has produced no output yet, so nothing is
-        // missing and there is nothing to explain.
         #expect(ReviewRoundPresentation.evidenceNote(RunFixtures.reviewRound(.pending)) == nil)
         #expect(ReviewRoundPresentation.evidenceNote(RunFixtures.reviewRound(.running)) == nil)
         #expect(ReviewRoundPresentation.evidenceNote(RunFixtures.reviewRound(.completed)) == "Evidence unavailable")
@@ -328,13 +293,9 @@ import Testing
     }
 }
 
-/// A findings round whose adjudication started a remediation, and the
-/// re-review of the remediated head, as the daemon reports them.
 enum RemediationFixtures {
     static let implementer = "inv-impl"
     static let remediator = "inv-remediate-1-run"
-    /// A minute after the fixture round completes, so rendered facts read
-    /// in order.
     static let decidedAt = (RunFixtures.reviewRound(.completed).completed_at ?? .distantPast)
         .addingTimeInterval(60)
 
@@ -347,8 +308,6 @@ enum RemediationFixtures {
         return round
     }
 
-    /// The implementer is the second attempt of the run's first
-    /// `implement` stage; the remediator runs in a second one.
     static let stages: [Components.Schemas.Stage] = [
         .init(
             id: "stage-impl", run_id: "run", name: "implement",
@@ -368,7 +327,6 @@ enum RemediationFixtures {
         return round
     }
 
-    /// Oldest first: the implementer's milestones, then the remediator's.
     static func milestones(remediatorStarted: Bool) -> [Components.Schemas.RunMilestone] {
         func milestone(
             _ kind: Components.Schemas.RunMilestoneKind, _ invocation: String, _ offset: TimeInterval

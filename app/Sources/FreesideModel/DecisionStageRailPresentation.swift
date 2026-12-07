@@ -28,10 +28,6 @@ package struct DecisionStageRailPresentation: Equatable {
     package let entries: [Entry]
     package let summary: String
 
-    /// The stages the run reached, newest first, as a card lists history
-    /// (frame 5.3). A stage the run never reached is left out: above the
-    /// failure it would read as the latest event. The summary still counts
-    /// every stage.
     package var reachedNewestFirst: Self {
         .init(entries: entries.filter { $0.state != .pending }.reversed(), summary: summary)
     }

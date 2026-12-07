@@ -2,7 +2,6 @@ import Foundation
 import FreesideAPI
 import Observation
 
-/// Local delivery evidence, never an authority for current runtime state.
 public struct PendingTaskStop: Codable, Equatable, Sendable {
     public let command: Components.Schemas.ClientCommand
     public let taskName: String
@@ -33,8 +32,6 @@ package final class TaskStopModel {
 
     private unowned let coordinator: SyncCoordinator
     package private(set) var sending: Set<String> = []
-    /// Tasks whose confirmed Stop is in flight, from the start of its
-    /// validating sync round until the command is sent or refused.
     package private(set) var confirming: Set<String> = []
     package private(set) var messages: [String: String] = [:]
 
@@ -48,9 +45,6 @@ package final class TaskStopModel {
         pending.first { $0.taskID == taskID }
     }
 
-    /// Why Stop is not offered, or nil when it is. An unvalidated cache
-    /// still offers it: `confirm` validates current state before sending
-    /// (`devlog/2026-10-10-1726-validate-stop-on-confirm.md`).
     package var unavailableReason: String? {
         switch coordinator.store.freshness {
         case .fresh, .unvalidated:
@@ -81,10 +75,6 @@ package final class TaskStopModel {
                 taskName: snapshot.task.display_names.task.text, projectName: TaskDisplay.projectName(snapshot.task)))
     }
 
-    /// Sends the prepared command, unchanged, once a sync round whose first
-    /// read follows this call ended `.fresh` and the command's epoch, task,
-    /// and project still match what that round left. Otherwise nothing is
-    /// sent or saved.
     package func confirm(_ confirmation: Confirmation) async {
         let entry = confirmation.entry
         guard !confirming.contains(entry.taskID) else { return }
@@ -97,8 +87,6 @@ package final class TaskStopModel {
             return
         }
         let task = coordinator.tasks.first { $0.task.id == entry.taskID }?.task
-        // The round found the task already stopping. The control shows that
-        // synced cancellation, and there is no Stop left to confirm again.
         if task?.cancellation != nil { return }
         guard case .stop_task(let payload) = entry.command.payload,
             unavailableReason == nil, pending(for: entry.taskID) == nil,
@@ -111,7 +99,6 @@ package final class TaskStopModel {
         await send(entry)
     }
 
-    /// Explicit retry only. Epoch/version/target are never rewritten.
     package func retry(_ commandID: String) async {
         guard let entry = coordinator.pendingTaskStops[commandID], entry.receipt == nil else { return }
         guard coordinator.store.freshness != .unauthenticated else { return }
@@ -138,7 +125,6 @@ package final class TaskStopModel {
                 guard CommandResultTrust.accepts(receipt, for: entry.command) else { return }
                 var accepted = entry
                 accepted.receipt = receipt
-                // If this save fails, keep the original uncertain request retryable.
                 _ = coordinator.retainTaskStop(accepted)
                 await coordinator.refreshAfterCommit()
                 coordinator.settleTaskStops()
@@ -152,12 +138,10 @@ package final class TaskStopModel {
                     rejection.sync_epoch != payload.expected_sync_epoch
                         || rejection.replacement_task.entity_version != entry.command.expected_entity_version
                 else { return }
-                // Refresh through canonical sync; never install a conflict's rows.
                 coordinator.finishTaskStop(entry.command.command_id)
                 messages[taskID] = "Task state changed. Review the refreshed task and confirm Stop again."
                 await coordinator.refreshAfterCommit()
             case .badRequest(let refusal):
-                // The daemon refused the command before accepting it.
                 coordinator.finishTaskStop(entry.command.command_id)
                 messages[taskID] = CommandRefusal.message(
                     refusal,
@@ -169,8 +153,6 @@ package final class TaskStopModel {
                 let status = output.statusCode
                 switch status {
                 case 404:
-                    // These daemon responses reject the command before acceptance.
-                    // Other statuses may leave an earlier attempt's outcome unknown.
                     coordinator.finishTaskStop(entry.command.command_id)
                     messages[taskID] =
                         "Stop was rejected by the daemon (status \(status)). Review the refreshed task before confirming again."
@@ -180,7 +162,6 @@ package final class TaskStopModel {
                 }
             }
         } catch {
-            // Missing or malformed answers leave the saved command unresolved.
         }
     }
 }

@@ -14,7 +14,6 @@ import Testing
             projectFilter: store.projectID)
     }
 
-    /// A store holding `items` of a held task, and that task.
     private func task(
         holding itemIDs: [String] = ["item-a"]
     ) -> (store: InboxStore, task: Components.Schemas.TaskSnapshot) {
@@ -85,20 +84,15 @@ import Testing
         #expect(navigation.settingsRoute == [.list, .pane(.systemHealth), .finding("finding-a")])
         #expect(navigation.settingsPane == .systemHealth)
         #expect(navigation.settingsFinding == "finding-a")
-        // Opening a finding never touches the task route.
         #expect(navigation.path.isEmpty)
 
         navigation.closeFinding()
         #expect(navigation.settingsRoute == [.list, .pane(.systemHealth)])
         #expect(navigation.settingsFinding == nil)
-        // With no card open, closing changes nothing.
         navigation.closeFinding()
         #expect(navigation.settingsRoute == [.list, .pane(.systemHealth)])
     }
 
-    /// The entry every ambient health signal uses: the iPhone pushes the
-    /// path over the task route it leaves in place, and the Mac's window
-    /// reads the selected pane and seated finding from it.
     @Test func openingSystemHealthLandsOnThePaneWithOrWithoutAFinding() {
         let navigation = launch()
         navigation.route(to: .attentionItem("item-a"))
@@ -194,9 +188,6 @@ import Testing
         #expect(navigation.path == [.task(TaskFixtures.retryTaskID)])
     }
 
-    /// The Usage pane's slot row leaves Settings and asks the root once
-    /// for the list narrowed to the pool's slot waiters; the task route
-    /// stays for the root to settle.
     @Test func theSlotRowLeavesSettingsAndAsksForItsWaitersOnce() {
         let navigation = launch(selection: TaskFixtures.retryTaskID)
         navigation.pushSettingsPane(.usage)
@@ -223,7 +214,6 @@ import Testing
 
     @Test func theOneStackCarriesTheTaskRouteThenTheSettingsPath() {
         let navigation = launch()
-        // A list row pushes its destination as a phone route.
         navigation.setPhoneRoute([.destination(.task(TaskFixtures.retryTaskID))])
         #expect(navigation.path == [.task(TaskFixtures.retryTaskID)])
 
@@ -234,7 +224,6 @@ import Testing
                 .destination(.task(TaskFixtures.retryTaskID)), .settings(.list), .settings(.pane(.devices)),
             ])
 
-        // Back from the pane, then back from the list: the task stays.
         navigation.setPhoneRoute(Array(navigation.phoneRoute.dropLast()))
         #expect(navigation.settingsRoute == [.list])
         #expect(navigation.path == [.task(TaskFixtures.retryTaskID)])
@@ -256,8 +245,6 @@ import Testing
         #expect(navigation.launchComposer(for: "item-spec_approval") == .requestChanges)
         #expect(navigation.launchComposer(for: "item-agent_question") == nil)
 
-        // Selecting another item and coming back leaves the request alone;
-        // only the card that opens the composer consumes it.
         navigation.route(to: .attentionItem("item-agent_question"))
         navigation.route(to: .attentionItem("item-spec_approval"))
         #expect(navigation.launchComposer(for: "item-spec_approval") == .requestChanges)
@@ -308,7 +295,6 @@ import Testing
         #expect(navigation.runSelection == RunFixtures.activeRunID)
         #expect(navigation.operatorNavigationRevision == revision + 1)
 
-        // Popping the run clears its selection; the task stays.
         navigation.setPath([task])
         #expect(navigation.runSelection == nil)
         #expect(navigation.taskSelection == TaskFixtures.retryTaskID)
@@ -354,8 +340,6 @@ import Testing
     }
 
     @Test func aLinkedItemStaysRoutedWhenTheListDoesNotHoldIt() {
-        // A notification's link can name an item the list doesn't hold, one
-        // a cold start's cache hasn't caught up to, and its card must stay up.
         let store = InboxStore(client: APIClientFactory.mock(server: MockServer()))
         store.replaceAll(with: AttentionFixtures.defaultInbox().filter { $0.item.id == "item-blocked" })
         let navigation = NavigationModel(launchInputs: .standard())
@@ -364,7 +348,6 @@ import Testing
         navigation.repairSelection(in: list(store))
         #expect(navigation.path == [.attentionItem("item-spec_approval")])
 
-        // The same item reached any other way is repaired as before.
         navigation.route(to: .attentionItem("item-blocked"))
         navigation.route(to: .attentionItem("item-spec_approval"))
         #expect(navigation.linkedItemID == nil)
@@ -373,9 +356,6 @@ import Testing
     }
 
     @Test func aFindingOpenedFromTheStoppedNoticeStaysRouted() {
-        // No row holds a system health finding (#2920), so the card the
-        // stopped notice opens must survive the list changing under it, as
-        // when the operator acknowledges it, open or after it closes.
         let store = InboxStore(client: APIClientFactory.mock(server: MockServer()))
         let finding = AttentionFixtures.blockingSystemHealth()
         store.replaceAll(with: [finding])
@@ -397,11 +377,9 @@ import Testing
 
         navigation.route(toLinkedItem: "item-spec_approval")
         #expect(navigation.linkedItemID == "item-spec_approval")
-        // Routing to the linked item again keeps it.
         navigation.route(to: .attentionItem("item-spec_approval"))
         #expect(navigation.linkedItemID == "item-spec_approval")
 
-        // Back to the list, as the stack's back button writes it.
         navigation.setPath([])
         #expect(navigation.linkedItemID == nil)
 
@@ -410,8 +388,6 @@ import Testing
         #expect(navigation.linkedItemID == nil)
     }
 
-    /// Every link is counted, so the root can open its card even when the
-    /// route doesn't change. Nothing else is counted.
     @Test func everyLinkIsCountedEvenOneThatChangesNoRoute() {
         let launched = NavigationModel(
             launchInputs: LaunchInputs(colorSchemeRaw: nil, selectionRaw: "item-spec_approval"))
@@ -422,13 +398,11 @@ import Testing
         navigation.route(toLinkedItem: "item-spec_approval")
         #expect(navigation.linkOpenings == 1)
 
-        // A second link to the routed item changes no route and still counts.
         navigation.route(toLinkedItem: "item-spec_approval")
         #expect(navigation.linkOpenings == 2)
         #expect(navigation.path == [.attentionItem("item-spec_approval")])
         #expect(navigation.linkedItemID == "item-spec_approval")
 
-        // A link to another item routes as before.
         navigation.route(toLinkedItem: "item-blocked")
         #expect(navigation.linkOpenings == 3)
         #expect(navigation.path == [.attentionItem("item-blocked")])
@@ -481,8 +455,6 @@ import Testing
         navigation.repairSelection(in: list(store, tasks: [task]), previouslyOpen: previouslyOpen)
 
         #expect(navigation.path == [.attentionItem("item-b")])
-        // The repair is the list's move, so the next-item preference still
-        // runs when the concluded item's delay ends.
         #expect(
             navigation.advanceAfterConclusion(
                 itemID: "item-a", expectedOperatorNavigationRevision: revision,
@@ -538,7 +510,6 @@ import Testing
                 list: list(store)) == .advanced)
         #expect(navigation.attentionSelection == expectedNext)
 
-        // The item left the list while its receipt showed, and nothing is left.
         store.replaceAll(with: [])
         navigation.route(to: .attentionItem("item-spec_approval"))
         #expect(
@@ -588,8 +559,6 @@ import Testing
     }
 
     @Test func conclusionOpensTheTasksNextItemWithoutThePreference() {
-        // The task's row stays selected and still needs the operator, and
-        // selecting the row again can't open a card it already shows.
         let (store, task) = task(holding: ["item-a", "item-b"])
         let navigation = NavigationModel(launchInputs: .standard())
         navigation.route(to: .attentionItem("item-a"))
@@ -753,7 +722,6 @@ import Testing
                 selectionRaw: "item-spec_approval"))
         let expectedRevision = navigation.operatorNavigationRevision
 
-        // The list dropped the item, which a filter or a rebuild can.
         navigation.repairSelection(in: UnifiedList(open: [], closed: [], tasks: [], projectFilter: nil))
 
         #expect(
@@ -811,13 +779,9 @@ import Testing
         let (store, task) = task(holding: ["item-a", "item-b"])
         let rows = list(store, tasks: [task])
 
-        // A row, a link, and a popup all route to the item; the page reads
-        // the same route and leads with that card.
         #expect(
             NavigationModel.surface(for: .attentionItem("item-b"), in: rows)
                 == .taskPage(taskID: task.task.id, leadingItemID: "item-b"))
-        // The task itself seats no card, though it has items open; its row
-        // and a card's task link name the newest item instead.
         #expect(
             NavigationModel.surface(for: .task(task.task.id), in: rows)
                 == .taskPage(taskID: task.task.id, leadingItemID: nil))
@@ -845,15 +809,11 @@ import Testing
 
     @Test func anItemNoHeldTaskOwnsIsItsCardAlone() {
         let (store, _) = task()
-        // The store's item names a task this list doesn't hold, as a scoped
-        // item and a link ahead of the list both do.
         #expect(
             NavigationModel.surface(for: .attentionItem("item-a"), in: list(store))
                 == .card(itemID: "item-a"))
     }
 
-    /// The iPhone's one stack: a row pushes what the Mac's column draws, and
-    /// a deep link lands on the same page as the row.
     @Test func theOneStackPushesATaskAScopedItemAndADeepLink() {
         let (store, task) = task()
         let list = list(store, tasks: [task])
@@ -929,9 +889,6 @@ import Testing
                 == .taskPage(taskID: task.task.id, leadingItemID: "item-b"))
     }
 
-    /// A Timeline row's item opens over the page as a run does (#3454), so
-    /// the page under it is the one to return to; another such open
-    /// replaces the layer, and the selection stays the page's.
     @Test func anEarlierCardOpensOverThePageAndReturnsToIt() {
         let (store, task) = task(holding: ["item-a", "item-b"])
         let rows = list(store, tasks: [task])
@@ -946,7 +903,6 @@ import Testing
         #expect(navigation.holdsCard(in: rows), "the layer's card is work in progress")
         #expect(
             navigation.detailSurface(in: rows) == .taskPage(taskID: task.task.id, leadingItemID: "item-b"))
-        // The iPhone stack pushes the layer over the page.
         #expect(navigation.phoneRoute == [.destination(.task(task.task.id)), .destination(.attentionItem("item-b"))])
 
         navigation.openEarlierCard(itemID: "item-a")
@@ -958,15 +914,12 @@ import Testing
         navigation.closeEarlierCard()
         #expect(navigation.operatorNavigationRevision == revision, "no layer, nothing to close")
 
-        // Over an item's page the item stays selected under the layer.
         navigation.route(to: .attentionItem("item-a"))
         navigation.openEarlierCard(itemID: "item-b")
         #expect(navigation.attentionSelection == "item-a")
         #expect(navigation.earlierCardSelection == "item-b")
     }
 
-    /// A run opened from an earlier card's page opens over the route's page,
-    /// as from any page, and is no layer `closeEarlierCard` closes.
     @Test func aRunOpenedFromAnEarlierCardReplacesTheLayer() {
         let (_, task) = task()
         let navigation = NavigationModel(launchInputs: LaunchInputs(colorSchemeRaw: nil, selectionRaw: nil))
@@ -995,8 +948,6 @@ import Testing
         #expect(navigation.path == [.task(task.task.id), .run(taskID: task.task.id, runID: "run-a")])
     }
 
-    /// The card leading a task's route stays when a newer item arrives, so
-    /// the sheet or composer open on it stays too.
     @Test func aNewerItemDoesNotSwapTheCardLeadingATask() {
         let (store, task) = task(holding: ["item-new", "item-lead"])
         let navigation = NavigationModel(launchInputs: LaunchInputs(colorSchemeRaw: nil, selectionRaw: nil))
@@ -1007,8 +958,6 @@ import Testing
         #expect(navigation.path == [.attentionItem("item-lead")])
     }
 
-    /// An item opening under a reader on the task's page leaves the route on
-    /// the task, so no card is seated under them (#1460).
     @Test func anItemOpeningLeavesATaskRouteOnThePage() {
         let (store, task) = task(holding: ["item-new"])
         let navigation = NavigationModel(launchInputs: LaunchInputs(colorSchemeRaw: nil, selectionRaw: nil))
@@ -1028,8 +977,6 @@ import Testing
         #expect(!navigation.holdsCard(in: list(store, tasks: [task])))
     }
 
-    /// A task route holds no card even with items open, so a refresh that
-    /// opens one doesn't count as work in progress.
     @Test func aTaskRouteWithOpenItemsHoldsNoCard() {
         let (store, task) = task(holding: ["item-a"])
         let navigation = NavigationModel(launchInputs: LaunchInputs(colorSchemeRaw: nil, selectionRaw: nil))
@@ -1037,8 +984,6 @@ import Testing
         #expect(!navigation.holdsCard(in: list(store, tasks: [task])))
     }
 
-    /// The work status view stands for no row: no list selection reads it,
-    /// it holds no card, and list repair keeps it routed under any filter.
     @Test func workStatusSurvivesRepairAndSelectsNoRow() {
         let store = InboxStore(client: APIClientFactory.mock(server: MockServer()))
         store.selectProjectFilter(WorkStatusFixtures.otherProject)

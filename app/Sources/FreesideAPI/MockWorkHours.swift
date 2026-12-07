@@ -1,27 +1,18 @@
 import Foundation
 
-/// The mock's `GET /work-hours` (#3241). The daemon derives the figures from
-/// its runs; the mock serves the fixture days a test sets per project, and
-/// answers a date with no fixture with a zero day, as the daemon answers a
-/// date no run touched. The request checks and their messages are the
-/// daemon's (`parseWorkHoursRequest` in daemon/internal/signet).
 enum MockWorkHours {
-    /// A request that passed the daemon's checks.
     struct Request: Equatable {
         let from: String
         let days: Int
-        /// The zone as the request named it, which the response echoes.
         let timeZoneName: String
         let timeZone: TimeZone
         let projectID: String?
     }
 
-    /// A refused request: the daemon's 400 and its message.
     struct Refusal: Error, Equatable {
         let message: String
     }
 
-    /// The daemon's bound on `days` (`domain.MaxWorkHoursDays`).
     static let maxDays = 92
 
     static func parse(_ items: [URLQueryItem]) throws(Refusal) -> Request {
@@ -30,16 +21,11 @@ enum MockWorkHours {
         guard let days = Int(try required("days", in: items)), (1...maxDays).contains(days) else {
             throw Refusal(message: "days must be an integer from 1 to \(maxDays)")
         }
-        // The daemon's `domain.WorkHoursPeriodInRange`: the last date is at
-        // latest 9999-12-30, so every day's instants stay inside year 9999.
         guard let firstDate = dateParts(from).flatMap({ utc.date(from: $0) }),
             let after = utc.date(byAdding: .day, value: days, to: firstDate),
             utc.component(.year, from: after) < 10_000
         else { throw Refusal(message: "the period must end by 9999-12-30") }
         let zone = try required("time_zone", in: items)
-        // Foundation resolves the names Go's zone database holds, and also
-        // offsets such as "GMT+0500" that Go refuses; it renames "UTC" to
-        // "GMT" and returns nil for "Local", the daemon host's zone.
         guard let timeZone = TimeZone(identifier: zone), timeZone.identifier == zone || zone == "UTC",
             !zone.hasPrefix("GMT+"), !zone.hasPrefix("GMT-")
         else { throw Refusal(message: "time_zone \"\(zone)\" is not a known IANA time zone") }
@@ -48,8 +34,6 @@ enum MockWorkHours {
         return Request(from: from, days: days, timeZoneName: zone, timeZone: timeZone, projectID: projectID)
     }
 
-    /// The one non-empty value of `name`, refused missing, empty, or
-    /// repeated.
     private static func required(_ name: String, in items: [URLQueryItem]) throws(Refusal) -> String {
         let values = items.filter { $0.name == name }.map { $0.value ?? "" }
         guard let value = values.first else { throw Refusal(message: "\(name) is required") }
@@ -58,7 +42,6 @@ enum MockWorkHours {
         return value
     }
 
-    /// The calendar date `text` names, strictly YYYY-MM-DD, or nil.
     private static func dateParts(_ text: String) -> DateComponents? {
         let fields = text.split(separator: "-", omittingEmptySubsequences: false)
         guard fields.map(\.count) == [4, 2, 2], fields.allSatisfy({ $0.allSatisfy(\.isASCII) }),
@@ -74,8 +57,6 @@ enum MockWorkHours {
         return calendar
     }()
 
-    /// The `days` dates from `from` on, as YYYY-MM-DD; empty when `from`
-    /// names no date.
     static func dates(from: String, days: Int) -> [String] {
         guard let parts = dateParts(from), let first = utc.date(from: parts) else { return [] }
         return (0..<days).compactMap { offset in
@@ -86,8 +67,6 @@ enum MockWorkHours {
         }
     }
 
-    /// The first instant of `date` in `zone`. Foundation's start of day is
-    /// the daemon's: local midnight, or the clock change where one skips it.
     private static func startOfDate(_ date: String, in zone: TimeZone) -> Date? {
         guard var parts = dateParts(date) else { return nil }
         var calendar = Calendar(identifier: .gregorian)
@@ -96,10 +75,6 @@ enum MockWorkHours {
         return calendar.date(from: parts).map { calendar.startOfDay(for: $0) }
     }
 
-    /// The response to `request` from `fixtures`, each project's days by
-    /// date. A day's figures sum the fixtures for its date across the
-    /// projects the request covers, and its bounds come from the request's
-    /// zone, not the fixture.
     static func response(
         _ request: Request, fixtures: [String: [Components.Schemas.WorkHoursDay]], holdHistorySince: Date,
         asOf: Date
@@ -128,8 +103,6 @@ enum MockWorkHours {
             days: days)
     }
 
-    /// The sum of several days' figures, listed in the daemon's order:
-    /// held reasons and tasks largest first, then by name.
     private struct Figures {
         var elapsed: Int64 = 0
         var working: Int64 = 0

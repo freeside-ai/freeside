@@ -5,12 +5,6 @@ import Testing
 
 @testable import FreesideModel
 
-/// #2968: `POST /commands` declares 401, 403, 404, 413, and 500, which the
-/// generated client used to surface as `.undocumented`. Each command model
-/// classifies a declared status exactly as it classified the undocumented
-/// one. These run on Linux and cover the models whose own suites forced
-/// none of these statuses; the policy and stop suites force 413 with
-/// their other kept statuses.
 @Suite @MainActor struct SubmitCommandStatusTests {
     private func coordinator(_ server: MockServer) async -> SyncCoordinator {
         let result = SyncCoordinator(
@@ -34,8 +28,6 @@ import Testing
         }
     }
 
-    /// A line change: 400 and 404 refuse it and drop it; 401 and 403 are
-    /// the device's credential and keep it; 413 and 500 leave it unresolved.
     @Test(arguments: [400, 401, 403, 404, 413, 500])
     func aTaskLineChangeKeepsItsClassification(status: Int) async throws {
         let server = MockServer()
@@ -59,11 +51,8 @@ import Testing
         }
     }
 
-    /// A parked-task move: the same classification as a line change.
     @Test(arguments: [400, 401, 403, 404, 413, 500])
     func aParkedTaskMoveKeepsItsClassification(status: Int) async throws {
-        // The forced status answers before the daemon would check the park,
-        // so any task stands in for a parked one.
         let server = MockServer()
         let task = try #require(
             try await APIClientFactory.mock(server: server).getSyncBootstrap().ok.body.json.tasks.first)
@@ -89,7 +78,6 @@ import Testing
         }
     }
 
-    /// A usage refresh: the same classification as a line change.
     @Test(arguments: [400, 401, 403, 404, 413, 500])
     func aUsageRefreshKeepsItsClassification(status: Int) async throws {
         let server = MockServer()
@@ -111,9 +99,6 @@ import Testing
         }
     }
 
-    /// A task submission: every 4xx but 401 and 403 rejects it; 401 and 403
-    /// are the device's credential and 500 is ambiguous, so all keep it as
-    /// lost.
     @Test(arguments: [400, 401, 403, 404, 413, 500])
     func aTaskSubmissionKeepsItsClassification(status: Int) async throws {
         let server = MockServer()
@@ -139,9 +124,6 @@ import Testing
         }
     }
 
-    /// A decision: every 4xx, 403 included, is a definite refusal that
-    /// releases the ledger slot; a fresh command's 401 also releases it but
-    /// names the credential; a 500 is ambiguous and keeps it.
     @Test(arguments: [400, 401, 403, 404, 413, 500])
     func aDecisionKeepsItsClassification(status: Int) async throws {
         let server = MockServer()

@@ -1,14 +1,7 @@
 import SwiftUI
 
-/// The Notifications pane of Settings: this device's notifications switch.
-/// The daemon notifies a device only while its switch is on, and only of
-/// items opened after it was turned on; every device starts off. Delivery
-/// is ntfy's, and only an iPhone holds a subscription (its own credential),
-/// so the iPhone shows the setup steps once its switch is on, and the Mac
-/// says nothing listens there yet.
 struct NotificationsPane: View {
     let model: DevicesModel
-    /// When a notification's link was last opened under this pairing.
     let openedAt: Date?
     var client: SettingsClient = .current
     var rendersInteractiveControls = true

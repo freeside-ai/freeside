@@ -5,10 +5,6 @@ import Testing
 @testable import FreesideModel
 
 @Suite struct RunDisplayTests {
-    /// The observed #1184 case: a run submitted on day 1 whose last
-    /// observation lands on day 2 sorts above a run submitted later on day 2
-    /// with an earlier last observation. That is the comparator working as
-    /// designed, so the order is pinned.
     @Test func lateObservationLiftsAnEarlierStartedRunAndTheCardsShowIt() {
         let now = MetaLineClock.now
         var runs = MetaLineClock.threeRuns()
@@ -25,8 +21,6 @@ import Testing
         let activity = ordered.compactMap(\.run.last_activity_at)
         #expect(activity.count == runs.count)
         #expect(activity == activity.sorted(by: >))
-        // Each card names the instant that decided its place, so the order
-        // reads off the list rather than only out of the comparator.
         let shown = ordered.map { RunDisplay.metaLine($0.run, now: now) }
         #expect(Set(shown).count == shown.count)
     }
@@ -41,7 +35,6 @@ import Testing
 
         #expect(try shown(30 * 60) == "freeside · \(RunFixtures.retryTaskName.text) · last active 30m ago")
         #expect(try shown(86_400 - 60) == "freeside · \(RunFixtures.retryTaskName.text) · last active 23h ago")
-        // The dated form's text is locale-dependent, so assert its shape.
         let dated = try shown(86_400)
         #expect(dated.hasPrefix("freeside · \(RunFixtures.retryTaskName.text) · last active "))
         #expect(!dated.hasSuffix(" ago"))
@@ -66,17 +59,9 @@ import Testing
         #expect(RunDisplay.exactActivityTimestamp(run) == nil)
     }
 
-    /// One fixed clock and UTC instants for the meta-line and ordering
-    /// tests, so neither the wall clock nor the host time zone can move
-    /// a case across the 24-hour boundary.
     private enum MetaLineClock {
-        /// Two days past the newest instant these tests use, so every
-        /// fixed-date case lands on the dated side of the 24-hour boundary
-        /// and the relative cases set their own offsets from here.
         static let now = instant(day: 8, hour: 14, minute: 0)
 
-        /// 2026-09-01T00:00:00Z, offset arithmetically so the instants stay
-        /// UTC whatever the host time zone is.
         private static let september = Date(timeIntervalSince1970: 1_788_220_800)
 
         static func instant(day: Int, hour: Int, minute: Int) -> Date {
@@ -89,7 +74,6 @@ import Testing
                 .run
         }
 
-        /// Three distinctly identified snapshots to order.
         static func threeRuns() -> [Components.Schemas.RunSnapshot] {
             (0..<3).map { index in
                 var snapshot = RunFixtures.defaultRuns()[0]
@@ -207,8 +191,6 @@ import Testing
         #expect(RunDisplay.title(run) == "Implementation")
     }
 
-    /// A verification milestone places the run in Verification until its
-    /// next writer starts (#3446).
     @Test func verificationMilestonesPlaceTheRunInVerification() {
         var run = RunFixtures.defaultRuns()[0].run
         run.hold_reason = nil
@@ -223,8 +205,6 @@ import Testing
         #expect(RunDisplay.workflowPhase(run)?.stage == .implementation)
     }
 
-    /// A round in progress requested after the newest verification result
-    /// reads as Review; a finished round, or one the result follows, doesn't.
     @Test func anOpenReviewRoundAfterTheNewestVerificationResultReadsAsReview() {
         let base = Date(timeIntervalSince1970: 1_786_502_400)
         let passed = Components.Schemas.RunMilestone(
@@ -236,7 +216,6 @@ import Testing
         #expect(RunDisplay.openReviewRound([done, after], milestones: [passed]) == 2)
         #expect(RunDisplay.openReviewRound([before], milestones: [passed]) == nil)
         #expect(RunDisplay.openReviewRound([done], milestones: [passed]) == nil)
-        // A run that recorded no verification result: any round in progress.
         #expect(RunDisplay.openReviewRound([before], milestones: []) == 2)
 
         let run = RunFixtures.defaultRuns()[0].run
@@ -257,8 +236,6 @@ import Testing
         #expect(RunDisplay.title(specification) == "Specification")
     }
 
-    /// A specification invocation may be a research continuation or a
-    /// Discuss reply, so more of them is no new round (#1462).
     @Test func specificationHeadingCountsNoInvocationRound() throws {
         var run = RunFixtures.handedOffSpecificationRun().run
         let attempt = try #require(run.stages[0].attempts.first)
@@ -337,7 +314,6 @@ import Testing
                     == .supersession("Superseded by attempt 1"))
             #expect(!(RunDisplay.identityLine(run, runs: []) ?? "").contains("handed off"))
         }
-        // An equal-number successor on an implementation is still not a handoff.
         #expect(
             RunDisplay.identityLine(implementation, runs: RunFixtures.defaultRuns())
                 == "Attempt 1 · superseded by attempt 1")
@@ -407,8 +383,6 @@ import Testing
             ])
     }
 
-    /// A cordoned invocation names its class on the run page, so a cordoned
-    /// run never reads as warded (`docs/plan.md` §5.7, Cordoned Runs).
     @Test func aCordonedInvocationReadsAsCordoned() throws {
         let active = try #require(RunFixtures.defaultTimelines().first { $0.run_id == RunFixtures.activeRunID })
         let admission = try #require(RunDisplay.admission(for: "inv-\(RunFixtures.activeRunID)-2", in: active))
@@ -417,16 +391,12 @@ import Testing
                 == "Cordoned: host process on the owner's account")
     }
 
-    /// An attempt's host in the line, the profile, and the fold: none for an
-    /// admission without one or on the daemon's own host when that's the only
-    /// one known, and one for every other (#2168).
     @Test(
         arguments: [
             (nil, true, nil, nil),
             ("daemon", false, nil, nil),
             ("daemon", true, "Daemon's host", "Daemon's host"),
             (ExecutionHostFixtures.studioID, true, "studio", "host studio"),
-            // Not loaded, or no longer listed: its id.
             (ExecutionHostFixtures.studioID, false, ExecutionHostFixtures.studioID, "host h1a5c0de94b7e2f03"),
             ("h-removed", true, "h-removed", "host h-removed"),
         ] as [(String?, Bool, String?, String?)])
@@ -443,7 +413,6 @@ import Testing
             #expect(rows.first { $0.label == "Host" }?.value == row)
             #expect(rows.contains { $0.label == "Host" } == (row != nil))
         }
-        // Under the isolation it belongs with.
         if row != nil {
             #expect(
                 RunDisplay.admissionDetailRows(writer, hosts: names).map(\.label).suffix(3) == [
@@ -452,8 +421,6 @@ import Testing
         }
     }
 
-    /// A cordoned attempt on another host never reads as the owner's
-    /// account: it names that host's, or none when the host isn't known.
     @Test(
         arguments: [
             (nil, "Cordoned: host process on the owner's account"),
@@ -468,15 +435,12 @@ import Testing
         writer.execution_host_id = id
         #expect(
             RunDisplay.profileRows(writer, hosts: names).first { $0.label == "Isolation Class" }?.value == label)
-        // A ward's label doesn't turn on the host.
         writer.isolation_class = "fresh_vm_read_only_volume_handoff"
         #expect(
             RunDisplay.profileRows(writer, hosts: names).first { $0.label == "Isolation Class" }?.value
                 == "Warded: fresh VM, read-only volume handoff")
     }
 
-    /// A fact the admission did not record reads as unavailable, never as a
-    /// value from current configuration (#979).
     @Test func unrecordedAdmissionFactsReadUnavailable() {
         let legacy = RunFixtures.legacyAdmission("inv-1", at: RunFixtures.screenshotInstant)
         #expect(RunDisplay.admissionLine(legacy) == nil)
@@ -499,7 +463,6 @@ import Testing
             rows.filter { $0.label == "Independence" }.map(\.value) == [
                 "Differed from implementer", "Unknown against remediator",
             ])
-        // A review admission records no containment facts, so no class.
         #expect(rows.first { $0.label == "Credential Mode" }?.value == RunDisplay.unavailable)
         #expect(rows.first { $0.label == "Isolation Class" }?.value == RunDisplay.unavailable)
         #expect(rows.first { $0.label == "Enrollment" }?.value == "openai-a/codex_cli")
@@ -518,8 +481,6 @@ import Testing
         #expect(RunDisplay.admissionRows(facts).first { $0.label == "Effort" }?.value == "xhigh")
     }
 
-    /// A fact the summary line could not state stays in the fold as
-    /// unavailable (#979).
     @Test func admissionDetailsKeepUnrecordedProfileFacts() {
         let legacy = RunFixtures.legacyAdmission("inv-1", at: RunFixtures.screenshotInstant)
         let rows = RunDisplay.admissionDetailRows(legacy)
@@ -527,8 +488,6 @@ import Testing
         #expect(rows.prefix(3).map(\.value) == Array(repeating: RunDisplay.unavailable, count: 3))
     }
 
-    /// The summary line shows only the requested effort, so a clamp keeps
-    /// its Effort row, and so does an effort recorded only by its native name.
     @Test func admissionDetailsKeepAnEffortTheSummaryLineDoesNotState() {
         var facts = RunFixtures.writerAdmission("inv-1", at: RunFixtures.screenshotInstant)
         facts.requested_effort = .init(value1: .max)

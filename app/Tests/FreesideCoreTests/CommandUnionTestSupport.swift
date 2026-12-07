@@ -1,9 +1,5 @@
 import FreesideAPI
 
-// Test-only convenience accessors for the discriminated command unions, so the
-// existing decision-command tests read and mutate the decision arm directly.
-// The getter traps on a non-decision value, which never occurs in these tests;
-// the setter re-wraps, so a test can tweak a field after constructing.
 extension Components.Schemas.ClientCommand.payloadPayload {
     var asDecision: Components.Schemas.DecisionPayload {
         get {

@@ -5,7 +5,6 @@ struct RunReviewSection: View {
     let coordinator: SyncCoordinator
     let runID: String
     let facts: Components.Schemas.RunReviewFacts?
-    /// The run's stages, which name the attempt each round reviewed.
     let stages: [Components.Schemas.Stage]
     var hasTimeline = true
     @Environment(\.timeZone) private var timeZone
@@ -20,9 +19,6 @@ struct RunReviewSection: View {
         }
     }
 
-    /// Details the daemon has `answered` this session are current while
-    /// freshness holds, so a routine refetch shows no notice; only a failed
-    /// one does.
     static func availabilityMessage(
         hasTimeline: Bool, state: SyncCoordinator.TimelineLoadState?, answered: Bool,
         freshness: InboxStore.Freshness
@@ -39,15 +35,10 @@ struct RunReviewSection: View {
         return nil
     }
 
-    /// Retry reissues a read that failed. A saved or unconfirmed section
-    /// offers none: the view refetches it when the snapshot's revision moves.
     static func showsRetry(state: SyncCoordinator.TimelineLoadState?) -> Bool {
         state == .unavailable
     }
 
-    /// Whether the section runs its own clock: only while a round in
-    /// progress shows elapsed time, and never under a pinned clock, which a
-    /// test or screenshot sets to keep its render repeatable.
     static func ticks(_ rounds: [Components.Schemas.RunReviewRound], pinnedNow: Date?) -> Bool {
         pinnedNow == nil && rounds.contains(where: ReviewRoundPresentation.isInProgress)
     }
@@ -62,20 +53,11 @@ struct RunReviewSection: View {
     @State private var expandedFacts: Set<String>
     @State private var showsPriorRounds: Bool
 
-    /// Where the section's folds live when its host persists them (per task
-    /// id, with the rest of the task timeline's folds). Without it they are
-    /// view-local, which is what a screenshot and a host with no task want.
     struct Folds {
-        /// A round's facts, by the round's invocation id.
         let facts: (String) -> Binding<Bool>
         let priorRounds: Binding<Bool>
     }
     private let folds: Folds?
-    /// Whether the round before the newest stands as its own line with its
-    /// reviewer output, ahead of the fold: an earlier campaign's run on the
-    /// task page, where the last verdict is what the reader checks the
-    /// newest round against. The run page folds every earlier round.
-    /// Current Run draws `CurrentRunReview` instead.
     private let previousRoundLine: Bool
 
     init(
@@ -90,8 +72,6 @@ struct RunReviewSection: View {
         self.hasTimeline = hasTimeline
         self.previousRoundLine = previousRoundLine
         self.folds = folds
-        // A screenshot captures the open state by starting there; live use
-        // starts every fold collapsed.
         _expandedFacts = State(
             initialValue: startsExpanded ? Set(facts?.rounds.map(\.invocation_id) ?? []) : [])
         _showsPriorRounds = State(initialValue: startsExpanded)
@@ -110,9 +90,6 @@ struct RunReviewSection: View {
             }
             let rounds = RunHistoryPresentation.rounds(facts)
             if let current = rounds.first {
-                // The clock sits inside the section, around the rounds alone,
-                // so a tick redraws them without resetting the folds or the
-                // reviewer-output sheet held above it.
                 if Self.ticks(rounds, pinnedNow: pinnedNow) {
                     TimelineView(.periodic(from: .now, by: 60)) { context in
                         roundsBlock(current: current, prior: Array(rounds.dropFirst()), all: rounds, now: context.date)
@@ -122,9 +99,6 @@ struct RunReviewSection: View {
                         current: current, prior: Array(rounds.dropFirst()), all: rounds, now: pinnedNow ?? Date())
                 }
             } else if hasTimeline && availability == nil {
-                // Not tied to `.loaded`: answered details stay quiet through
-                // a refetch, and dropping this line while one is in flight
-                // moved everything under it on every sync round (F56).
                 Text("No review requested yet")
                     .font(FreesideFont.cardBody)
                     .foregroundStyle(Color.inkDim)
@@ -143,10 +117,6 @@ struct RunReviewSection: View {
         }
     }
 
-    /// The rounds, set apart by spacing alone (6.3, R26): the newest round's
-    /// verdict and facts, then, with `previousRoundLine`, the round before
-    /// it as one line, then every earlier round folded to a single
-    /// hollow-marker line.
     private func roundsBlock(
         current: Components.Schemas.RunReviewRound, prior allPrior: [Components.Schemas.RunReviewRound],
         all: [Components.Schemas.RunReviewRound], now: Date
@@ -186,8 +156,6 @@ struct RunReviewSection: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// The round before the newest as one hollow-marker line: its summary,
-    /// then its reviewer output, or the note saying why there is none.
     private func previousRow(
         _ round: Components.Schemas.RunReviewRound, in all: [Components.Schemas.RunReviewRound]
     ) -> some View {
@@ -236,8 +204,6 @@ struct RunReviewSection: View {
                         expandedFacts.remove(round.invocation_id)
                     }
                 })
-        // The link keeps a line of its own under the disclosure, in line
-        // with its label, so opening the facts never moves it.
         VStack(alignment: .leading, spacing: 6) {
             roundFacts(round, isExpanded: expanded)
             links(round, in: rounds)
@@ -311,9 +277,6 @@ struct RunReviewSection: View {
         }
     }
 
-    /// The round's own reviewer output and, for a re-review, the output of
-    /// the round whose findings it remediated, where those findings are
-    /// listed. A round in progress with neither has no line here at all.
     @ViewBuilder
     private func links(
         _ round: Components.Schemas.RunReviewRound, in rounds: [Components.Schemas.RunReviewRound]
@@ -324,8 +287,6 @@ struct RunReviewSection: View {
             .flatMap { $0.evidence.availability == .available ? $0 : nil }
         if note != nil || hasOutput || source != nil {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                // The disclosure's own chevron, hidden: the indent that
-                // lines the link up with the label at every type size.
                 Image(systemName: "arrowtriangle.right.fill")
                     .font(FreesideFont.disclosureGlyph)
                     .hidden()
@@ -345,8 +306,6 @@ struct RunReviewSection: View {
     }
 
     private func evidenceLink(_ title: String, round: Components.Schemas.RunReviewRound) -> some View {
-        // No fixed width: the label must wrap at large text sizes rather
-        // than widen the block past its card.
         Button {
             selection = Selection(round: round)
         } label: {
@@ -369,10 +328,6 @@ struct RunReviewSection: View {
     }
 }
 
-/// A review round's line: a marker, the row's content, and its time
-/// trailing; the time drops under the content when the line does not fit,
-/// as a Timeline event's does. A round in progress passes `elapsed`, which
-/// the row shows in place of the instant.
 private struct ReviewMarkedRow<Content: View>: View {
     let isCurrent: Bool
     let time: Date?
@@ -412,11 +367,6 @@ private struct ReviewMarkedRow<Content: View>: View {
     }
 }
 
-/// Current Run's Review on the task page (#3375): the newest round and
-/// the round before it, one line each, and nothing older, which run
-/// history holds with every round's facts. It draws no availability
-/// notice and no retry, since the Timeline's notice says when the history
-/// is saved, and nothing at all before a round exists.
 struct CurrentRunReview: View {
     let coordinator: SyncCoordinator
     let runID: String
@@ -432,8 +382,6 @@ struct CurrentRunReview: View {
     var body: some View {
         let rounds = RunHistoryPresentation.rounds(facts)
         if !rounds.isEmpty {
-            // The clock sits inside, around the lines alone, so a tick never
-            // resets the reviewer-output sheet.
             Group {
                 if RunReviewSection.ticks(Array(rounds.prefix(1)), pinnedNow: pinnedNow) {
                     TimelineView(.periodic(from: .now, by: 60)) { context in
@@ -488,18 +436,11 @@ struct CurrentRunReview: View {
                 }
             }
         )
-        // A line with a link keeps it its own element, so VoiceOver can
-        // reach it; any other line reads as one.
         .accessibilityElement(children: line.linksReviewerOutput ? .contain : .combine)
     }
 }
 
-/// The review round's derived strings and chip cut, kept apart from the view
-/// so the summaries are testable. Every value is already in `RunReviewRound`
-/// or the synced Inbox; nothing here asks the daemon for more.
 enum ReviewRoundPresentation {
-    /// A round with a request and no result: the daemon has asked for the
-    /// review and has not recorded how it ended.
     static func isInProgress(_ round: Components.Schemas.RunReviewRound) -> Bool {
         switch round.state {
         case .pending, .running: true
@@ -508,15 +449,8 @@ enum ReviewRoundPresentation {
         }
     }
 
-    /// How long a round is in progress before its chip says so. A
-    /// presentation number chosen in the client, not daemon policy: nothing
-    /// the daemon sends bounds a round's duration, and passing it raises no
-    /// alert and no Inbox item.
     static let longRunningAfter: TimeInterval = 30 * 60
 
-    /// The time since a round in progress was requested, in the grammar the
-    /// Inbox rows use (`12m`, `2h`), or nil for any other round and for one
-    /// whose request time the daemon did not record.
     static func elapsed(_ round: Components.Schemas.RunReviewRound, now: Date) -> String? {
         guard isInProgress(round), let requested = round.requested_at else { return nil }
         return AttentionDisplay.relativeRowTime(requested, now: now)
@@ -527,20 +461,12 @@ enum ReviewRoundPresentation {
         return now.timeIntervalSince(requested) > longRunningAfter
     }
 
-    /// The reviewer and model line. A round in progress names whichever of
-    /// the two the daemon sent and has no line when it sent neither: the
-    /// reviewer is not unknown, only not reported yet. A round with a result
-    /// keeps the full line, where a missing identity reads as unknown.
     static func identity(_ round: Components.Schemas.RunReviewRound) -> String? {
         guard isInProgress(round) else { return RunDisplay.reviewIdentity(round) }
         let sent = [round.provider, round.model_configuration].compactMap { $0 }
         return sent.isEmpty ? nil : sent.joined(separator: " · ")
     }
 
-    /// The outcome and findings-count lines of the round facts. A round with
-    /// a result always has both, and a value the daemon did not send reads
-    /// as unavailable, never as clean. A round in progress has neither line:
-    /// it has no result to be missing.
     static func resultLines(_ round: Components.Schemas.RunReviewRound) -> [String] {
         guard !isInProgress(round) else { return [] }
         return [
@@ -549,18 +475,10 @@ enum ReviewRoundPresentation {
         ]
     }
 
-    /// What the round facts say in place of a completion time the daemon did
-    /// not send: nothing while the round is in progress, where its absence
-    /// is expected.
     static func missingCompletionLine(_ round: Components.Schemas.RunReviewRound) -> String? {
         isInProgress(round) ? nil : "Completion time unavailable"
     }
 
-    /// The verdict chip: the round's state until it completes, then its
-    /// outcome. A round in progress past `longRunningAfter` says so in the
-    /// label; its cut does not change. Findings carry the open count when
-    /// the daemon sent dispositions, else the findings count, else the word
-    /// alone.
     static func verdict(_ round: Components.Schemas.RunReviewRound, now: Date) -> String {
         let long = isRunningLong(round, now: now) ? " · over \(Int(longRunningAfter / 60))m" : ""
         switch round.state {
@@ -579,8 +497,6 @@ enum ReviewRoundPresentation {
         }
     }
 
-    /// Faint for every round but the newest; attention only while the newest
-    /// round's findings have an open adjudication item for this run.
     static func cut(
         _ round: Components.Schemas.RunReviewRound, isCurrent: Bool, hasOpenAdjudication: Bool
     ) -> StateChip.Cut {
@@ -599,8 +515,6 @@ enum ReviewRoundPresentation {
         }
     }
 
-    /// `Head <8> · Base <8>`: the one binding line. The full digests stay in
-    /// Technical details.
     static func bindingLine(head: String, base: String) -> String {
         "Head \(head.prefix(8)) · Base \(base.prefix(8))"
     }
@@ -613,12 +527,6 @@ enum ReviewRoundPresentation {
         }
     }
 
-    /// `Review N: <attempt>`, naming the attempt it reviewed with the label
-    /// the history rails give that attempt's milestones, such as
-    /// `Implementation · Pass 1 · Round 2` or `Remediation for Review 1`, so
-    /// a round can be matched to its row. A round whose producer the daemon
-    /// could not prove reads `Review N` and makes no claim about it; its head
-    /// stays in the round facts.
     static func title(
         _ round: Components.Schemas.RunReviewRound, in rounds: [Components.Schemas.RunReviewRound],
         stages: [Components.Schemas.Stage] = []
@@ -628,7 +536,6 @@ enum ReviewRoundPresentation {
         return "\(name): \(RunHistoryPresentation.attemptLabel(for: subject, reviewRounds: rounds, stages: stages))"
     }
 
-    /// The earlier round whose findings a re-review's candidate remediated.
     static func sourceRound(
         of round: Components.Schemas.RunReviewRound, in rounds: [Components.Schemas.RunReviewRound]
     ) -> Components.Schemas.RunReviewRound? {
@@ -642,16 +549,10 @@ enum ReviewRoundPresentation {
         count == 1 ? "1 finding" : "\(count) findings"
     }
 
-    /// `Sent K findings to remediation` for a round whose findings
-    /// adjudication started a remediation.
     static func remediationLine(_ round: Components.Schemas.RunReviewRound) -> String? {
         round.remediation.map { "Sent \(findingsPhrase($0.value1.finding_ids.count)) to remediation" }
     }
 
-    /// Why a round that could have reviewer output shows no link to it, or
-    /// nil when there is nothing to explain: the output is available, or the
-    /// round is still in progress and has produced none yet, which is not a
-    /// failure to retain it.
     static func evidenceNote(_ round: Components.Schemas.RunReviewRound) -> String? {
         switch round.evidence.availability {
         case .available:
@@ -667,9 +568,6 @@ enum ReviewRoundPresentation {
         "\(bindingLine(head: round.head_sha, base: round.base_sha)) · \(sourceSummary(round.source.kind))"
     }
 
-    /// The rounds after the newest, split for drawing: with
-    /// `previousRoundLine` the first stands alone and the rest fold;
-    /// otherwise all of them fold.
     static func split(
         _ prior: [Components.Schemas.RunReviewRound], previousRoundLine: Bool
     ) -> (previous: Components.Schemas.RunReviewRound?, folded: [Components.Schemas.RunReviewRound]) {
@@ -677,21 +575,14 @@ enum ReviewRoundPresentation {
         return (previous, Array(prior.dropFirst()))
     }
 
-    /// The instant a round's row carries: when it completed, else when it
-    /// was requested.
     static func time(_ round: Components.Schemas.RunReviewRound) -> Date? {
         round.completed_at ?? round.requested_at
     }
 
-    /// The folded line for every round after the newest, newest first:
-    /// `Rounds 2 and 1 · clean at their bound heads`. A single
-    /// folded round leads with its title, so it names what it reviewed.
     static func priorSummary(
         _ rounds: [Components.Schemas.RunReviewRound], in all: [Components.Schemas.RunReviewRound] = [],
         stages: [Components.Schemas.Stage] = []
     ) -> String {
-        // The app's copy is English, so the list is too, whatever the device
-        // locale: "Rounds 3, 2, and 1", never "Rounds 3, 2 und 1".
         let numbers = rounds.map { String($0.round) }
         let list = numbers.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
         let name = rounds.count == 1 ? title(rounds[0], in: all + rounds, stages: stages) : "Rounds " + list
@@ -699,10 +590,8 @@ enum ReviewRoundPresentation {
         if rounds.allSatisfy({ $0.state == .completed && $0.outcome?.value1 == .clean }) {
             verdicts = rounds.count == 1 ? "clean at its bound head" : "clean at their bound heads"
         } else if rounds.count == 1 {
-            // "Round 1 · findings" for one round.
             verdicts = resultWord(rounds[0]) ?? ""
         } else {
-            // "1 with findings, 1 clean" across several rounds.
             let groups: [(String, (Components.Schemas.RunReviewRound) -> Bool)] = [
                 ("with findings", { $0.state == .completed && $0.outcome?.value1 == .findings }),
                 ("clean", { $0.state == .completed && $0.outcome?.value1 == .clean }),
@@ -718,10 +607,6 @@ enum ReviewRoundPresentation {
         return "\(name) · \(verdicts)"
     }
 
-    /// One round's result in a word or two, lower case to follow a title:
-    /// `findings`, `clean`, `failed`, `not completed`, or `outcome
-    /// unavailable` for a completed round the daemon sent no outcome for.
-    /// Nil for a state or outcome the client doesn't know.
     static func resultWord(_ round: Components.Schemas.RunReviewRound) -> String? {
         switch round.state {
         case .completed:
@@ -737,9 +622,6 @@ enum ReviewRoundPresentation {
         }
     }
 
-    /// What the operator did with a round's findings, non-zero counts only,
-    /// in the order fixed, declined, deferred, open: `2 fixed, 1 declined`.
-    /// Nil when the daemon sent no dispositions or every count is zero.
     static func dispositionsPhrase(_ round: Components.Schemas.RunReviewRound) -> String? {
         guard let counts = round.dispositions?.value1 else { return nil }
         let parts = [
@@ -751,41 +633,25 @@ enum ReviewRoundPresentation {
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 
-    /// Current Run's line for the round before the newest: `Round N`, its
-    /// result, and its dispositions, `Round 1 · findings · 2 fixed, 1
-    /// declined`. It names no attempt; run history does.
     static func compactSummary(_ round: Components.Schemas.RunReviewRound) -> String {
         (["Round \(round.round)", resultWord(round), dispositionsPhrase(round)].compactMap { $0 })
             .joined(separator: " · ")
     }
 
-    /// One line of Current Run's Review.
     struct CurrentRunLine: Equatable {
         enum Chip: Equatable {
-            /// A round in progress: the water outline the stage chip wears,
-            /// since both say where the work is.
             case water(String)
-            /// A finished round, in the cut `cut(_:isCurrent:hasOpenAdjudication:)` gives.
             case cut(String, StateChip.Cut)
         }
 
         let round: Components.Schemas.RunReviewRound
-        /// The newest round, which takes the filled marker and ink.
         let isNewest: Bool
         let text: String
         let chip: Chip?
-        /// Whether it links to its reviewer output. Only the round before
-        /// the newest does, and only when the daemon kept the output; with
-        /// none it says nothing about it, which run history explains.
         let linksReviewerOutput: Bool
-        /// A round in progress shows the time since its request.
         let elapsed: String?
     }
 
-    /// Current Run's Review lines (#3375), from rounds newest first: the
-    /// newest as `Round N` with its verdict chip and age, then the round
-    /// before it, dim, as `compactSummary` with its reviewer output when
-    /// available. Nothing older: run history holds every round.
     static func currentRunLines(
         _ rounds: [Components.Schemas.RunReviewRound], now: Date, hasOpenAdjudication: Bool
     ) -> [CurrentRunLine] {
@@ -883,13 +749,8 @@ struct ReviewEvidenceContent: View {
     let evidence: Components.Schemas.ReviewEvidence
     let presentation: ReviewEvidencePresentation
     @State private var showsRaw = false
-    /// The system italic's size for emphasis in a finding's title
-    /// (`DecisionSummaryText.inline`).
     @ScaledMetric(relativeTo: .body) private var findingEmphasisSize = FreesideLadder.current.body
 
-    /// The sheet's header (R11), shared with the screenshot surfaces: whose
-    /// claim this is, what it is, how far to trust it, and the round and
-    /// head it was recorded against.
     static func sheetHeader(for round: Components.Schemas.RunReviewRound) -> FreesideSheetHeader {
         FreesideSheetHeader(
             eyebrow: "Agent claims",
@@ -1007,8 +868,6 @@ struct ReviewEvidenceContent: View {
         KeywordLabel(text: title).accessibilityAddTraits(.isHeader)
     }
 
-    /// A reported finding's header: its severity, then its title in the
-    /// strong face, so the rating reads with the finding it rates (#2060).
     private func findingHead(severity: String, title: AttributedString?) -> Text {
         let rating = Text(FindingPresentation.severityLabel(severity))
             .font(FreesideFont.keyword)

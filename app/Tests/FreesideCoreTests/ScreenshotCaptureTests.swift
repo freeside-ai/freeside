@@ -11,8 +11,6 @@
         private enum ProbeError: Error { case stopped }
 
         @Test func uniformImageRowsStayUniform() throws {
-            // This fixture's gradient varies only vertically. The old cgImage
-            // path adds horizontal pixel variation during rasterization.
             let source = try #require(NSImage(data: AttentionFixtures.fixtureImagePNG))
             let renderer = ImageRenderer(
                 content: Image(nsImage: source).resizable().frame(width: 320, height: 200))
@@ -35,8 +33,6 @@
             let data = try #require(image.dataProvider?.data) as Data
             #expect(image.height == 9)
             #expect(data[3] == 255)
-            // SwiftUI snaps the solid rectangle to eight pixels; rounding
-            // the bitmap up must leave the spare row below, not above it.
             #expect(data[8 * image.bytesPerRow + 3] == 0)
         }
 

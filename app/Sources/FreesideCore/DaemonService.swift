@@ -48,9 +48,6 @@
         }
     }
 
-    /// The app's launchd boundary. Menu state depends only on this protocol;
-    /// production registration stays inside ServiceManagement and tests use a
-    /// fake without touching the user's launchd domain.
     @MainActor
     public protocol DaemonServiceControlling: AnyObject {
         var status: DaemonServiceStatus { get }
@@ -121,9 +118,6 @@
                 try service.register()
                 defaults.set(true, forKey: Self.registrationCurrentKey)
             } catch {
-                // Registration can be current but awaiting the user's Login
-                // Items approval. Remember that generation so an ordinary app
-                // relaunch does not unregister the pending request.
                 if status == .requiresApproval {
                     defaults.set(true, forKey: Self.registrationCurrentKey)
                 }

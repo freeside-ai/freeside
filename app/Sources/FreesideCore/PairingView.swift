@@ -7,8 +7,6 @@ import SwiftUI
     import UIKit
 #endif
 
-/// The device's front door until it holds a credential: the code shown
-/// by the daemon host plus a human label, exchanged once.
 struct PairingView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Bindable var model: PairingModel
@@ -33,15 +31,10 @@ struct PairingView: View {
             #if os(macOS)
                 .navigationTitle("Pair with Freeside")
             #else
-                // The ask names the screen, so the bar carries no title and
-                // stays only while it has Change server to hold.
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar(onChangeServer == nil ? .hidden : .visible, for: .navigationBar)
             #endif
         }
-        // One preview per pause in typing: the task restarts on every code
-        // change, so keystrokes inside the delay never reach the daemon, and
-        // the details refresh once the operator stops.
         .task(id: model.pairingCode) {
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled else { return }
@@ -49,8 +42,6 @@ struct PairingView: View {
         }
     }
 
-    /// Names Get Code when the screen offers it: only the Mac, pairing
-    /// with its own supervised daemon.
     static func instructions(offersGetCode: Bool) -> String {
         (offersGetCode
             ? "Choose Get Code for a one-time code from this Mac's daemon, or run the pairing command "
@@ -83,11 +74,6 @@ struct PairingView: View {
         }
     }
 
-    /// The one pairing composition, drawn live and by the screenshot suite.
-    /// `now` fixes the clock the expiry row reads; nil lets it tick.
-    /// `rendersInteractiveControls` false draws each field as static text,
-    /// because `ImageRenderer` cannot draw an AppKit-backed text field
-    /// off-screen.
     private func content(now: Date?, rendersInteractiveControls: Bool) -> some View {
         VStack(alignment: .leading, spacing: 22) {
             VStack(alignment: .leading, spacing: 12) {
@@ -153,8 +139,6 @@ struct PairingView: View {
                 } else {
                     switch model.preview {
                     case .refused:
-                        // The daemon refused the preview; without this the screen
-                        // would wait on host details that never come.
                         Text("This code isn't valid or has expired; run `freesided pairing-code`")
                             .font(FreesideFont.cardBody)
                             .foregroundStyle(Color.inkDim)
@@ -215,8 +199,6 @@ struct PairingView: View {
         .tint(.accentText)
     }
 
-    /// A field under its visible keyword. Each control carries the same
-    /// words as its accessibility label, so VoiceOver reads the label once.
     private func labeled(_ label: String, @ViewBuilder field: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             KeywordLabel(text: label)
@@ -260,9 +242,6 @@ struct PairingView: View {
             exact: expiry.formatted(.iso8601))
     }
 
-    /// The four pairing facts as the operator reads them (plan §5.14): what
-    /// is being joined, when the code dies, how the phone reaches the
-    /// daemon, and what it may do once paired.
     static func detailRows(_ facts: Components.Schemas.PairingFacts, now: Date) -> [DetailRow] {
         [
             DetailRow(label: "Host", value: facts.host_display_name),
@@ -272,14 +251,11 @@ struct PairingView: View {
         ]
     }
 
-    /// A fixed clock renders evidence; the live form ticks only its expiry row.
     @ViewBuilder
     static func detailsContent(_ facts: Components.Schemas.PairingFacts, now: Date? = nil) -> some View {
         ForEach(detailRows(facts, now: now ?? Date()), id: \.label) { row in
             if row.exact != nil, now == nil {
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
-                    // The schedule is only a tick. Its entry can be ahead of
-                    // the wall clock, which would expire the code early.
                     detailContent(expiryRow(until: facts.code_expires_at, at: Date()))
                 }
             } else {
@@ -306,14 +282,10 @@ struct PairingView: View {
         }
     }
 
-    /// The pairing composition with static fields and a fixed clock, for
-    /// the screenshot suite.
     func screenshotContent(now: Date) -> some View {
         content(now: now, rendersInteractiveControls: false)
     }
 
-    /// Fills the code from this Mac's own daemon; absent when the screen
-    /// pairs with any other daemon, and on the iPhone.
     @ViewBuilder private var getCodeButton: some View {
         if model.canGetCode {
             Button(model.codeRequest == .requesting ? "Getting Code…" : "Get Code") {

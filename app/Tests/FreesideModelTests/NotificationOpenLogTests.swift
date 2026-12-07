@@ -11,7 +11,6 @@ import Testing
         log.record(deviceID: "device-7", at: Self.opened)
 
         #expect(log.openedAt(deviceID: "device-7") == Self.opened)
-        // Pairing again mints a new device, which has opened nothing yet.
         #expect(log.openedAt(deviceID: "device-8") == nil)
     }
 

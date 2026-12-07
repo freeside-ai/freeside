@@ -4,35 +4,16 @@
 
     @testable import FreesideCore
 
-    /// The account usage view's states for the screenshot suite, each reached
-    /// through the mock daemon the way the app reaches it. Each state pins the
-    /// client clock it is drawn at, against the usage fixtures' instants.
     @MainActor enum AccountUsageScreenshots {
-        /// The usage fixtures' epoch (`UsageFixtures`).
         nonisolated private static let base = Date(timeIntervalSince1970: 1_786_502_400)
 
         enum State: CaseIterable {
-            /// The default pools: one with readings and refusal marks and two
-            /// enrollments to collect, one whose collector can't read usage,
-            /// and one with no reading yet. Two runs wait for a slot on the
-            /// first, so its slot row shows.
             case usage
-            /// The same pools once the client's clock passes the readings'
-            /// `stale_at`, with no run waiting for a slot.
             case stale
-            /// The #2389 shape for Claude under a setup token: a weekly share
-            /// with its reset, and a five-hour window with a status alone.
             case claudeVerdict
-            /// R32's low line: a weekly window with 12% left and a five-hour
-            /// window at the 15% line read low, and a 16% window beside
-            /// them stays fine.
             case low
-            /// A refresh the daemon never answered, waiting for Retry.
             case unconfirmed
-            /// A reassignment the daemon refused.
             case failed
-            /// A reassignment sync confirmed: the new collector has no reading
-            /// yet, and the pool's refusal mark outlives the old readings.
             case reassigned
 
             var surface: String {
@@ -47,8 +28,6 @@
                 }
             }
 
-            /// After the readings were observed and before they go stale,
-            /// except in the stale state.
             var now: Date {
                 base.addingTimeInterval(self == .stale ? 5_000 : 3_000)
             }
@@ -90,8 +69,6 @@
             return model
         }
 
-        /// Built here rather than in `UsageFixtures`, which mirrors the
-        /// daemon's bootstrap golden.
         private static func claudeVerdictPool() -> Components.Schemas.UsagePoolSnapshot {
             let enrollment = "enrollment-claude-setup-token"
             return .init(
@@ -123,7 +100,6 @@
                     recorded_exhausted_marks: []))
         }
 
-        /// A pool near its limits, built here as `claudeVerdictPool()` is.
         private static func lowPool() -> Components.Schemas.UsagePoolSnapshot {
             let enrollment = "enrollment-claude-low"
             func window(

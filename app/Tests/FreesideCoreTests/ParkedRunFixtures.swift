@@ -1,11 +1,5 @@
 import FreesideAPI
 
-/// Runs waiting for a slot on a usage pool, for the usage page's slot row
-/// (#2583, #3677).
-/// `RunFixtures` keeps its parked-run builder private, so each is a copy of
-/// the default specification run (no campaign, no hold) under its own run,
-/// task, stage, attempt, and invocation ids, held on `pool` the way the
-/// daemon projects a live `usage_pool_exhausted` hold.
 enum ParkedRunFixtures {
     static func run(_ id: String, on pool: String) -> Components.Schemas.RunSnapshot {
         guard var snapshot = RunFixtures.defaultRuns().first(where: { $0.run.id == "run-freeside-specification" })

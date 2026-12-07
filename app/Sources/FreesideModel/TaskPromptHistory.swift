@@ -2,8 +2,6 @@ import Crypto
 import Foundation
 import Observation
 
-/// Convenience data only: decoded text can populate a draft, never a command.
-/// The submission ledger remains the sole source of retry identity.
 @MainActor @Observable
 public final class TaskPromptHistory {
     struct Entry: Codable, Equatable {
@@ -55,8 +53,6 @@ public final class TaskPromptHistory {
         entries.reversed().filter { $0.projectID == projectID }.map(\.source)
     }
 
-    /// Called only with a result accepted by CommandResultTrust. Task IDs
-    /// suppress replay even when identical adjacent prompts were coalesced.
     func record(projectID: String, source: String, taskID: String) {
         guard !projectID.isEmpty, !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
             !taskID.isEmpty, !entries.contains(where: { $0.taskIDs.contains(taskID) })
@@ -81,8 +77,6 @@ public final class TaskPromptHistory {
     }
 }
 
-/// A browsing session snapshots its entries, preserving the exact draft
-/// until Down returns to it or a project switch ends the session.
 @MainActor @Observable
 package final class TaskPromptBrowseState {
     private var prompts: [String] = []

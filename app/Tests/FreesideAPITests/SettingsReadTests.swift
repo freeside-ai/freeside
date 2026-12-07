@@ -4,9 +4,6 @@ import OpenAPIRuntime
 import Testing
 
 @Suite struct SettingsReadTests {
-    /// Decodes the mock's `GET /settings` fixture through the generated client,
-    /// covering object, string-array, bare-string, and null values, and checks
-    /// `/health` advertises `settings`.
     @Test func settingsSnapshotDecodesEveryValueShape() async throws {
         let server = MockServer()
         let client = APIClientFactory.mock(server: server)
@@ -65,8 +62,6 @@ import Testing
         #expect(enabled.set_revision == nil)
     }
 
-    /// Verifies explicit JSON nulls from the Go daemon decode alongside object,
-    /// array, and bare-string values into `SettingsSnapshot`.
     @Test func settingsSnapshotDecodesExplicitNullWirePayload() throws {
         let json = """
             {

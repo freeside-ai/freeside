@@ -3,23 +3,6 @@ import FreesideAPI
 import FreesideCore
 import Testing
 
-/// The §5.14 real-daemon convergence pass (issue #72): the client
-/// halves of sync tests 1, 2, 8, 11, and 13–16, exercised against a
-/// running freeside-signet-dev harness instead of the in-process mock.
-/// The assertions mirror the mock suites (SyncCoordinatorTests,
-/// DecisionRevocationTests, AppSessionTests); what changes is the
-/// choreography, which here goes through real state: a second paired
-/// device where the mock had an actor hook, the control listener where
-/// it had seed/rotate methods, and a client-side failing transport
-/// where it had setBeforeRespond.
-///
-/// Serialized: every test shares one daemon process, and test 8's
-/// epoch rotation would read as a restore to any test in flight.
-/// Isolation within the shared process comes from unique item IDs and
-/// per-test paired devices. Swift Testing serializes only within a
-/// suite, so any future suite added to this target must carry
-/// `.serialized` too, or its tests race this one against the shared
-/// daemon.
 @Suite(.serialized, .enabled(if: ConvergenceEnvironment.isConfigured))
 @MainActor
 struct RealDaemonConvergenceTests {
@@ -56,8 +39,6 @@ struct RealDaemonConvergenceTests {
     @Test func submittedAgentChoicesBecomeTheTasksLinesAndReplayInAnyOrder() async throws {
         let device = try await ConvergenceHarness.pairDevice(displayName: "Agent choice")
         let coordinator = ConvergenceHarness.coordinator(for: device)
-        // The harness seeds these enrollments, with a discovery record on the
-        // Claude one only (freeside-signet-dev seedConvergenceEnrollments).
         let claude = UsageFixtures.selection("convergence-claude/claude_code", "opus", "high")
         let codex = UsageFixtures.selection("convergence-codex/codex_cli", "gpt-5.5-codex", "harness_default")
         let lines = try #require(
@@ -78,7 +59,6 @@ struct RealDaemonConvergenceTests {
             Issue.record("expected a submit_task record")
             return
         }
-        // The record echoes each choice in the encoding it was sent in.
         #expect(record.task_lines?.map(\.role) == lines.map(\.role))
         #expect(record.task_lines?.allSatisfy { $0.agent == nil } == true)
         #expect(record.task_lines?.map(\.selection?.value1) == lines.map(\.selection))
@@ -92,8 +72,6 @@ struct RealDaemonConvergenceTests {
             #expect(line.predecessor_id == nil && line.provenance == nil)
         }
 
-        // The same lines in another order are the same request; changed
-        // lines under the command id are refused 400, as the mock does.
         let replay = try await device.client.submitCommand(body: .json(command(lines.reversed()))).ok.body.json
         #expect(replay.record == created.record)
         let sonnet = UsageFixtures.selection("convergence-claude/claude_code", "sonnet", "high")
@@ -103,8 +81,6 @@ struct RealDaemonConvergenceTests {
             return
         }
 
-        // A model the enrollment's discovery record doesn't list is refused
-        // 400 under a fresh command, as the mock refuses it.
         let unserved = UsageFixtures.selection("convergence-claude/claude_code", "haiku", "high")
         let fresh = Components.Schemas.ClientCommand(
             command_id: UUID().uuidString, device_id: device.identity.deviceID,
@@ -151,8 +127,6 @@ struct RealDaemonConvergenceTests {
         #expect(current.task.lifecycle == task.task.lifecycle)
         #expect(current.task.lifecycle_facts == task.task.lifecycle_facts)
         #expect(current.task.current_position == task.task.current_position)
-        // Only a version above the current revision is rejected now (an older or
-        // equal version is accepted); unrelated revision movement no longer 409s.
         var stale = command
         stale.command_id = UUID().uuidString
         stale.expected_entity_version = after.revision + 1
@@ -178,7 +152,6 @@ struct RealDaemonConvergenceTests {
         }
         let before = try await device.client.getSyncBootstrap().ok.body.json
         let task = try #require(before.tasks.first { $0.task.id == created.task_id })
-        // The client prepares against this revision.
         let command = Components.Schemas.ClientCommand(
             command_id: UUID().uuidString, device_id: device.deviceID,
             expected_entity_version: task.entity_version,
@@ -186,8 +159,6 @@ struct RealDaemonConvergenceTests {
                 .init(
                     kind: .stop_task, task_id: task.task.id, project_id: task.task.project_id,
                     expected_sync_epoch: before.sync_epoch)))
-        // An unrelated write advances the global revision before the Stop lands,
-        // the way an engine observation refresh does while an agent runs.
         let filler = Components.Schemas.ClientCommand(
             command_id: UUID().uuidString, device_id: device.deviceID,
             payload: .submit_task(
@@ -195,7 +166,6 @@ struct RealDaemonConvergenceTests {
         _ = try await device.client.submitCommand(body: .json(filler)).ok.body.json
         let moved = try await device.client.getSyncRevision().ok.body.json
         #expect(moved.revision > task.entity_version)
-        // The Stop carrying the now-older version is still accepted and receipts.
         let result = try await device.client.submitCommand(body: .json(command)).ok.body.json
         #expect(CommandResultTrust.accepts(result, for: command))
         guard case .stop_task(let receipt) = result.record else {
@@ -209,13 +179,7 @@ struct RealDaemonConvergenceTests {
         #expect(current.task.cancellation?.value1.state == .requested)
     }
 
-    // MARK: - Pairing facts (plan §5.14)
-
     @Test func pairingPreviewReportsHostFactsAndLeavesTheCodeRedeemable() async throws {
-        // A real daemon names what a live code would join: loopback (the
-        // harness's only listener), a host name, an expiry still ahead,
-        // and the operator scope; the preview consumes nothing, so the
-        // same code then pairs with a grant carrying the same facts.
         let apiURL = try #require(ConvergenceEnvironment.apiURL)
         let code = try await ConvergenceHarness.control().mintPairingCode()
         let api = APIClientFactory.live(serverURL: apiURL)
@@ -233,15 +197,7 @@ struct RealDaemonConvergenceTests {
         #expect(grant.facts == facts)
     }
 
-    // MARK: - Cache semantics (tests 8 and 11)
-
-    @Test func epochChangeDiscardsTheCacheAndBootstraps() async throws {
-        // Test 8, client half: a restored daemon issues a new epoch and
-        // the client discards cursors and cache and bootstraps fresh.
-        // One deliberate difference from the mock test: the real
-        // daemon's revision is monotonic across epochs by design
-        // (store.NewEpoch never resets it), so the epoch change itself,
-        // not a revision comparison, is what invalidates the cursors.
+    @Test func epochChangeNotRevisionDiscardsCursorsAndBootstraps() async throws {
         let control = try ConvergenceHarness.control()
         let itemID = try await ConvergenceHarness.seedUniqueItem(label: "t8")
         let device = try await ConvergenceHarness.pairDevice(displayName: "Convergence 8")
@@ -263,20 +219,12 @@ struct RealDaemonConvergenceTests {
     }
 
     @Test func restoreEvictsTheCachedCardDespiteVersionRollback() async throws {
-        // #165 + #162 convergence gate: a real checkpoint/restore rolls the
-        // item version back below what the client cached and rotates the
-        // epoch in one operation. The epoch change must evict the higher-
-        // versioned card and bootstrap to the restored lower version, never
-        // letting the dead pre-restore row shadow the reset fetch (#162), and
-        // a decision validated afterward binds to the restored state.
         let control = try ConvergenceHarness.control()
-        let itemID = try await ConvergenceHarness.seedUniqueItem(label: "t165")  // version 1
+        let itemID = try await ConvergenceHarness.seedUniqueItem(label: "t165")
         let device = try await ConvergenceHarness.pairDevice(displayName: "Convergence 165")
         let cache = InMemoryCacheStore()
         let coordinator = ConvergenceHarness.coordinator(for: device, cache: cache)
 
-        // Checkpoint the version-1 world, bootstrap the client onto it, then
-        // advance the client past the checkpoint so it caches version 2.
         let checkpoint = try await control.checkpoint()
         await coordinator.bootstrap()
         let before = try #require(coordinator.cursors)
@@ -286,12 +234,9 @@ struct RealDaemonConvergenceTests {
         await coordinator.heartbeat()
         #expect(coordinator.store.snapshotsByID[itemID]?.item.item_version == 2)
 
-        // Restore: the version rolls back to 1 and the epoch rotates in one call.
         try await control.restore(checkpoint: checkpoint)
         await coordinator.heartbeat()
 
-        // The epoch changed, so the client discarded the cached version 2 and
-        // bootstrapped fresh onto the restored version 1.
         let after = try #require(coordinator.cursors)
         #expect(after.syncEpoch != before.syncEpoch)
         #expect(coordinator.store.freshness == .fresh)
@@ -299,8 +244,6 @@ struct RealDaemonConvergenceTests {
         #expect(coordinator.store.snapshotsByID[itemID]?.item.item_version == 1)
         #expect(cache.load()?.cursors?.syncEpoch == after.syncEpoch)
 
-        // A decision validated after the restore certifies against the
-        // restored card, not the evicted replacement (#162 generation guard).
         let model = DecisionModel(store: coordinator.store, itemID: itemID)
         await model.validate()
         #expect(model.actionsEnabled)
@@ -308,9 +251,6 @@ struct RealDaemonConvergenceTests {
     }
 
     @Test func partialRefetchAdvancesOnlyTheObservedCursor() async throws {
-        // Test 11, client half: a server-side write refetched
-        // item-by-item must not mark the whole cache current; the
-        // heartbeat then finds the gap and only the bootstrap closes it.
         let control = try ConvergenceHarness.control()
         let itemID = try await ConvergenceHarness.seedUniqueItem(label: "t11")
         let device = try await ConvergenceHarness.pairDevice(displayName: "Convergence 11")
@@ -367,11 +307,7 @@ struct RealDaemonConvergenceTests {
         #expect(run.run.stages.first?.attempts.first?.number == 1)
     }
 
-    // MARK: - Two-device convergence (tests 1 and 2)
-
     @Test func resolveOnOneDeviceConvergesTheOther() async throws {
-        // Test 1, client half: device A resolves; device B's heartbeat
-        // finds the gap and its bootstrap converges on the same state.
         let itemID = try await ConvergenceHarness.seedUniqueItem(label: "t1")
         let a = try await ConvergenceHarness.pairDevice(displayName: "Convergence 1A")
         let b = try await ConvergenceHarness.pairDevice(displayName: "Convergence 1B")
@@ -384,8 +320,6 @@ struct RealDaemonConvergenceTests {
         await model.validate()
         await model.submit(.stop)
         #expect(deviceA.store.snapshotsByID[itemID]?.item.status == .resolved)
-        // The real daemon stamps the decision instant with the conclusion
-        // (#171); this is the wire-shape proof the mock mirrors.
         #expect(deviceA.store.snapshotsByID[itemID]?.item.decided_at != nil)
         #expect(deviceB.store.snapshotsByID[itemID]?.item.status == .open)
 
@@ -401,10 +335,6 @@ struct RealDaemonConvergenceTests {
     }
 
     @Test func staleSecondDeviceSubmissionRendersTheReplacement() async throws {
-        // Test 2, client half: device B validated while the item was
-        // open, device A then resolved it, and B's submission against
-        // the superseded version is rejected with the replacement item
-        // rendered — never applied, never an error dead-end.
         let itemID = try await ConvergenceHarness.seedUniqueItem(label: "t2")
         let a = try await ConvergenceHarness.pairDevice(displayName: "Convergence 2A")
         let b = try await ConvergenceHarness.pairDevice(displayName: "Convergence 2B")
@@ -421,8 +351,6 @@ struct RealDaemonConvergenceTests {
         await modelA.validate()
         await modelA.submit(.stop)
 
-        // dismiss is a concluding action this item type offers; the
-        // point is the version binding, not which decision B picked.
         await modelB.submit(.dismiss)
 
         #expect(modelB.phase == .superseded)
@@ -432,10 +360,7 @@ struct RealDaemonConvergenceTests {
         #expect(replacement == deviceA.store.snapshotsByID[itemID])
     }
 
-    @Test func discussConvergesTheConversationAcrossTwoDevices() async throws {
-        // The harness has no engine, so this proves the signet transaction
-        // and cross-device conversation sync through awaiting_agent. Agent
-        // completion is covered by the stateful mock and production engine.
+    @Test func engineLessDiscussSyncsConversationToAwaitingAgent() async throws {
         let control = try ConvergenceHarness.control()
         let itemID = ConvergenceHarness.uniqueItemID("t693-discuss")
         let seeded = try await control.seedItemOutcome(
@@ -473,10 +398,7 @@ struct RealDaemonConvergenceTests {
         #expect(converged == model.conversation)
     }
 
-    @Test func requestChangesSupersedesAndEmptyInputSendsNothing() async throws {
-        // The engine-less harness proves the signet half: request_changes
-        // concludes superseded with decided_at. It deliberately cannot
-        // produce the next spec item; the production engine and mock cover it.
+    @Test func engineLessRequestChangesSupersedesAndEmptyInputSendsNothing() async throws {
         let control = try ConvergenceHarness.control()
         let itemID = ConvergenceHarness.uniqueItemID("t693-revision")
         let seeded = try await control.seedItemOutcome(
@@ -502,24 +424,11 @@ struct RealDaemonConvergenceTests {
         #expect(model.snapshot?.item.decided_at != nil)
     }
 
-    // MARK: - Pairing (tests 13 and 14)
-
     @Test func consumedAndUnknownCodesRejectUndifferentiated() async throws {
-        // Test 13, client face: a consumed code cannot pair a second
-        // device, and the UI can say no more than the daemon did. Pair is
-        // closed until the preview describes the code, so the two dead
-        // codes now surface on two paths and neither says why: a code
-        // consumed after its preview is refused with the one rejection
-        // message, and a never-minted code never opens Pair at all. The
-        // expired-code half is deliberately not driven here: the daemon
-        // collapses expired and consumed into one undifferentiated
-        // rejection (this very anti-probing contract), and expiry is
-        // pinned by signet's own clock-injected tests.
         let apiURL = try #require(ConvergenceEnvironment.apiURL)
         let control = try ConvergenceHarness.control()
         let code = try await control.mintPairingCode()
 
-        // Both devices see the same live code before either redeems it.
         let winner = PairingModel(
             client: APIClientFactory.live(serverURL: apiURL),
             credentials: InMemoryCredentialStore())
@@ -546,8 +455,6 @@ struct RealDaemonConvergenceTests {
         }
         #expect(message.contains("invalid, expired, or already used"))
 
-        // A never-minted code is refused by the preview, which reports no
-        // facts and no reason; the exchange is never attempted.
         let unknown = PairingModel(
             client: APIClientFactory.live(serverURL: apiURL),
             credentials: InMemoryCredentialStore())
@@ -561,9 +468,6 @@ struct RealDaemonConvergenceTests {
     }
 
     @Test func simultaneousPairingAttemptsYieldOneDevice() async throws {
-        // Test 14, client half: two concurrent exchanges of one code
-        // produce exactly one device; either racer may win, and the
-        // winner's token authorizes.
         let apiURL = try #require(ConvergenceEnvironment.apiURL)
         let control = try ConvergenceHarness.control()
         let code = try await control.mintPairingCode()
@@ -588,16 +492,7 @@ struct RealDaemonConvergenceTests {
         _ = try await authorized.getSyncRevision().ok
     }
 
-    // MARK: - Revocation honesty (tests 15 and 16)
-
     @Test func revokedDeviceCannotSubmitAPreparedCommand() async throws {
-        // Test 15, client half: revocation lands between preparing the
-        // decision and submitting it. The fresh submission dies at the
-        // credential gate before any acceptance, so nothing renders
-        // applied, nothing stays pending, and the device state
-        // surfaces. Absence of a side effect is asserted through the
-        // surviving device B, the real analogue of the mock's snapshot
-        // hook.
         let itemID = try await ConvergenceHarness.seedUniqueItem(label: "t15")
         let a = try await ConvergenceHarness.pairDevice(displayName: "Convergence 15A")
         let b = try await ConvergenceHarness.pairDevice(displayName: "Convergence 15B")
@@ -622,19 +517,6 @@ struct RealDaemonConvergenceTests {
     }
 
     @Test func revokedRetryOfAnUncommittedCommandStaysAmbiguousNotFalselyRejected() async throws {
-        // Test 16, client half, reject branch: the original attempt
-        // never reached the daemon, revocation lands while the command
-        // is unresolved, and the verbatim retry gets the credential
-        // gate's 401 — which proves nothing about commitment, so the
-        // slot stays held rather than settling as "not recorded".
-        //
-        // §5.14 lets a daemon serve a revoked retry its recorded result
-        // instead; the real daemon's authorizer rejects every revoked
-        // request before the service's idempotent replay can run, so
-        // the 401 branch is the only one observable over the wire (the
-        // replay branch is pinned by signet's service-level Go tests,
-        // and the client's rendering of it by the mock suite). The
-        // client is honest under either.
         let itemID = try await ConvergenceHarness.seedUniqueItem(label: "t16")
         let a = try await ConvergenceHarness.pairDevice(displayName: "Convergence 16A")
         let b = try await ConvergenceHarness.pairDevice(displayName: "Convergence 16B")
@@ -661,24 +543,12 @@ struct RealDaemonConvergenceTests {
         #expect(try await snapshot(of: itemID, via: b) == before)
     }
 
-    // MARK: - Attachment render (issue #128, acceptance 3)
-
     @Test func anUploadedImageRendersFromTheRealDaemon() async throws {
-        // #128 acceptance 3: an image uploaded to the real daemon reads
-        // back through getAttachment and decodes to the inline .image
-        // phase, where before the route existed every attachment settled
-        // as the unavailable placeholder (the failure Codex raised on
-        // #126). Mirrors the mock
-        // AttachmentLoaderTests.anImageDigestDecodesToTheImagePhase, here
-        // against a live freeside-signet-dev instead of MockServer.
         let device = try await ConvergenceHarness.pairDevice(displayName: "Convergence 128")
         let digest = try await ConvergenceHarness.uploadAttachment(
             AttentionFixtures.fixtureImagePNG, on: device)
         let loader = AttachmentLoader(client: device.client)
 
-        // The daemon projects `available` for a stored image; the loader
-        // classifies it as a within-cap image and fetches it to the .image
-        // phase (plan §5.15 typed states).
         await loader.load(
             digest,
             reference: AttachmentReference(
@@ -693,10 +563,6 @@ struct RealDaemonConvergenceTests {
     }
 
     @Test func anUnstoredDigestRendersTheUnavailablePlaceholder() async throws {
-        // The negative half: the daemon holds no bytes for this digest, so it
-        // projects `bytes_absent`, which the loader renders as the no-bytes
-        // `.unavailable` placeholder from the typed metadata alone — no fetch,
-        // and distinct from a transient `.fetchFailed`.
         let device = try await ConvergenceHarness.pairDevice(displayName: "Convergence 128N")
         let unstored = "sha256:" + String(repeating: "11", count: 32)
         let loader = AttachmentLoader(client: device.client)
@@ -709,14 +575,7 @@ struct RealDaemonConvergenceTests {
         #expect(loader.phase(for: unstored) == .unavailable)
     }
 
-    // MARK: - Text-claim carrier (issue #217)
-
     @Test func aTextClaimRoundTripsThroughTheRealDaemon() async throws {
-        // #217: the daemon constructs a markdown text claim (digest bound
-        // to the content by domain.ClaimText.ComputeDigest and re-validated
-        // on every decode) and the generated client must deliver the inline
-        // carrier intact through a real bootstrap — content, media type,
-        // and the claim digest's membership in the item's binding set.
         let control = try ConvergenceHarness.control()
         let itemID = ConvergenceHarness.uniqueItemID("t217")
         let summary = "Work on **\(itemID)** is ready; one decision is open."
@@ -732,31 +591,17 @@ struct RealDaemonConvergenceTests {
         #expect(text.media_type == .text_sol_markdown)
         #expect(text.content == summary)
         #expect(item.artifact_digests.contains(claim.digest))
-        // The §5.15 metadata rides the claim channel, agrees with the inline
-        // text's media type, and is always available (rendered in-band, so the
-        // daemon's projection never gates it on the blob store).
         #expect(claim.metadata.source == .claim)
         #expect(claim.metadata.media_type == .text_sol_markdown)
         #expect(claim.metadata.availability == .available)
     }
 
-    // MARK: - Policy matrix parity (issue #204)
-
-    /// Cross-language proof that the Swift fixture matrix
-    /// (`AttentionFixtures.phase1ActionSets`) and the daemon's authoritative
-    /// per-type action policy agree, for every (type, action) cell. It drives
-    /// the real policy over the control seed boundary — the wire-level port of
-    /// signet's `policy_test.go` — so it fails when *either* side's matrix
-    /// changes alone: the daemon's accept/reject verdict must equal the
-    /// fixture's classification for every action.
     @Test(arguments: AttentionFixtures.phase1Types)
     func daemonPolicyMatchesTheFixtureMatrix(
         _ type: Components.Schemas.AttentionType
     ) async throws {
         let control = try ConvergenceHarness.control()
         if type == .agent_question {
-            // Terminal-backed questions have a narrower producer contract than
-            // the type-level Signet policy exercised by the generic matrix.
             let producer = try await control.seedItemOutcome(
                 id: ConvergenceHarness.uniqueItemID("pol-agent_question-producer"),
                 type: type, actions: [.answer_and_retry, .stop])
@@ -767,35 +612,13 @@ struct RealDaemonConvergenceTests {
         }
         let allowed = try #require(AttentionFixtures.phase1ActionSets[type])
         let allowedSet = Set(allowed)
-        // Capability retry is parameterized by authenticated failure facts and
-        // a policy-derived manifest. This generic seed route deliberately
-        // constructs neither, so exercising that cell would test malformed-card
-        // rejection before the action policy. The daemon integration test covers
-        // its full offer, acceptance, allocation, and replay path instead.
-        // The alternate-agent retry is the same: its offers come from a failed
-        // admission and the routing policy, which the seed route doesn't build
-        // (daemon TestAlternateAgentRetryAdmitsTheChosenAgent covers it).
-        //
-        // open_pr on a hold is conditional on the item's pull request
-        // reference, which this seed route cannot attach. The daemon's
-        // TestOpenPRNeedsAPRReference (signet policy_test.go) covers that
-        // cell with and without the reference.
         func constructible(_ action: Components.Schemas.Action) -> Bool {
-            // Executable disputes require a persisted review, findings, and
-            // resolved scope, which the generic seed route cannot create.
-            // TestReviewDisputeHumanDecisionContinuesAndReplays and the external
-            // restart integration test exercise that authenticated action cell.
             action != .retry_with_capabilities && action != .retry_with_alternate_agent
                 && !(type == .publish_blocked && action == .open_pr)
                 && !(type == .review_dispute && action == .adjudicate_findings)
         }
         let constructibleAllowed = allowed.filter(constructible)
 
-        // The whole allowed set reaches the post-policy boundary. Task
-        // proposals then fail with the specialized-admission
-        // sentinel because this generic fixture route cannot atomically create
-        // their instance, carrier, and binding. Any disallowed action would fail
-        // earlier with the distinct policy error.
         let whole = try await control.seedItemOutcome(
             id: ConvergenceHarness.uniqueItemID("pol-\(type.rawValue)-all"),
             type: type, actions: constructibleAllowed)
@@ -810,10 +633,6 @@ struct RealDaemonConvergenceTests {
                 "allowed set for \(type.rawValue) rejected: \(whole.message ?? "")")
         }
 
-        // Each action's individual verdict must equal the fixture's
-        // classification: allowed → accepted; otherwise → the typed
-        // ErrActionNotAllowedForType 400. Removing an action from either side
-        // alone flips exactly these cells.
         for action in AttentionFixtures.phase1Actions where constructible(action) {
             let outcome = try await control.seedItemOutcome(
                 id: ConvergenceHarness.uniqueItemID("pol-\(type.rawValue)-\(action.rawValue)"),
@@ -839,8 +658,6 @@ struct RealDaemonConvergenceTests {
             }
         }
 
-        // Every type must offer at least one decision; the empty set is the
-        // client-visible ErrNoActions 400.
         let empty = try await control.seedItemOutcome(
             id: ConvergenceHarness.uniqueItemID("pol-\(type.rawValue)-empty"),
             type: type, actions: [])
@@ -850,10 +667,6 @@ struct RealDaemonConvergenceTests {
             "expected ErrNoActions for \(type.rawValue), got: \(empty.message ?? "")")
     }
 
-    /// blocked is retired (plan revision 84) and has no cell in the matrix
-    /// above: the daemon refuses an open item of the type before any action
-    /// policy runs. The mock's validity check returns the same message
-    /// (`MockContractValidationTests.retiredBlockedItemIsValidOnlyClosed`).
     @Test func daemonRefusesAnOpenBlockedItem() async throws {
         let control = try ConvergenceHarness.control()
         #expect(!AttentionFixtures.phase1Types.contains(.blocked))
@@ -867,9 +680,6 @@ struct RealDaemonConvergenceTests {
             "expected the retirement refusal, got: \(refused.message ?? "")")
     }
 
-    /// is rejected with a client-visible 400 without either enum's validation
-    /// being weakened — the values are sent as raw strings the typed Swift enums
-    /// cannot hold, and the daemon's domain gate rejects them.
     @Test func daemonRejectsUnknownTypeAndAction() async throws {
         let control = try ConvergenceHarness.control()
 

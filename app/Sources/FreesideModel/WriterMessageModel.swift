@@ -2,22 +2,9 @@ import Foundation
 import FreesideAPI
 import Observation
 
-/// Sends the operator's message to a running cordoned writer
-/// (`send_writer_message`, #3633) from its running transcript sheet, and
-/// joins the messages this device sent with the ones the transcript read
-/// returns.
-///
-/// Unlike `ParkedTaskMoveModel`, nothing is saved on the device: the
-/// daemon's record is idempotent and the transcript read returns it in
-/// `operator_messages`, so a message sent before a crash shows again from
-/// there, and a message is only worth resending while the run runs. An
-/// unanswered send stays in memory for an explicit Retry, which resends it
-/// unchanged.
 @MainActor @Observable
 package final class WriterMessageModel {
-    /// The most bytes a message's text may take (domain.MaxOperatorMessageBytes).
     package static let maxTextBytes = 8 << 10
-    /// The admitting backend that reads streamed input.
     package static let cordonedIsolationClass = "cordoned_host_process"
 
     private let coordinator: SyncCoordinator
@@ -26,12 +13,8 @@ package final class WriterMessageModel {
 
     package var draft = ""
     package private(set) var sending = false
-    /// Why the last answered send didn't take, or nil.
     private var lastRefusal: String?
-    /// The records the daemon answered this device's sends with, until the
-    /// transcript read returns them.
     package private(set) var sent: [Components.Schemas.OperatorMessage] = []
-    /// A send the daemon didn't answer usably, for Retry.
     private var unanswered: Components.Schemas.ClientCommand?
 
     package init(coordinator: SyncCoordinator, runID: String, invocationID: String) {
@@ -40,12 +23,6 @@ package final class WriterMessageModel {
         self.invocationID = invocationID
     }
 
-    /// Whether the sheet offers a composer: the timeline observes the
-    /// invocation live and running, an implementation stage lists it as an
-    /// attempt (the daemon's `recordedWriter`), and its execution admission
-    /// ran it cordoned. The daemon refuses a message to any other
-    /// invocation, so the sheet offers none rather than one that can only
-    /// fail. A timeline that isn't loaded offers none.
     package static func offersComposer(
         invocationID: String, timeline: Components.Schemas.RunTimeline?, stages: [Components.Schemas.Stage]
     ) -> Bool {
@@ -64,7 +41,6 @@ package final class WriterMessageModel {
         return running && writer && cordoned
     }
 
-    /// Why a message can't be sent now, or nil when it can.
     package var unavailableReason: String? {
         switch coordinator.store.freshness {
         case .fresh, .unvalidated:
@@ -76,25 +52,18 @@ package final class WriterMessageModel {
         }
     }
 
-    /// Whether the draft is text the daemon takes: a character that isn't
-    /// whitespace, within the byte bound.
     package static func isSendable(_ text: String) -> Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && text.utf8.count <= maxTextBytes
     }
 
-    /// The unanswered send, while the draft still holds its text. Editing
-    /// the draft makes it a new message.
     private var retryable: Components.Schemas.ClientCommand? {
         guard let unanswered, case .send_writer_message(let payload) = unanswered.payload, payload.text == draft
         else { return nil }
         return unanswered
     }
 
-    /// Whether Retry stands in for Send: the draft is the unanswered send's.
     package var hasUnanswered: Bool { retryable != nil }
 
-    /// Why the last send didn't take, or nil. The unanswered notice offers
-    /// Retry, so it shows only while Retry does.
     package var failure: String? {
         hasUnanswered ? "The daemon didn’t answer. Retry sends the same message again." : lastRefusal
     }
@@ -114,7 +83,6 @@ package final class WriterMessageModel {
         await submit(command)
     }
 
-    /// Explicit retry only: resends the unanswered command unchanged.
     package func retry() async {
         guard canRetry, let command = retryable else { return }
         await submit(command)
@@ -149,8 +117,6 @@ package final class WriterMessageModel {
             case .refused:
                 lastRefusal = Self.refusedNotice(message)
             case .unknown:
-                // A state this build doesn't know: the transcript read says
-                // where it stands.
                 sent.append(message)
             }
         case .badRequest(let refusal):
@@ -170,10 +136,6 @@ package final class WriterMessageModel {
         unanswered = command
     }
 
-    /// Settles an unanswered send from the transcript read: once the
-    /// daemon's record shows there, the send needs no Retry, and the draft
-    /// clears or says why as an answer would have. Without this, a field
-    /// edited after a lost answer would send the writer a second message.
     package func settle(polled: [Components.Schemas.OperatorMessage]) {
         guard let unanswered, !sending,
             let message = polled.first(where: { $0.command_id == unanswered.command_id })
@@ -191,10 +153,6 @@ package final class WriterMessageModel {
         "Not sent. \(refusalLabel(message.refusal?.value1))."
     }
 
-    /// The polled messages joined with this device's answered sends by
-    /// command, in ordinal order. A settled state beats `recorded`, since a
-    /// message settles once; otherwise the polled record, the newer read,
-    /// wins.
     package func messages(
         merging polled: [Components.Schemas.OperatorMessage]
     ) -> [Components.Schemas.OperatorMessage] {
@@ -219,9 +177,6 @@ package final class WriterMessageModel {
             refusal: record.refusal.map { .init(value1: $0.value1) })
     }
 
-    // MARK: Labels
-
-    /// Where a message stands, after `You ·`.
     package nonisolated static func stateLabel(_ message: Components.Schemas.OperatorMessage) -> String {
         switch message.state {
         case .recorded: "Waiting"
@@ -231,9 +186,6 @@ package final class WriterMessageModel {
         }
     }
 
-    /// Why a message didn't reach the writer, as one plain sentence without
-    /// its period. A refused record always carries a reason; none reads as
-    /// the unknown one.
     package nonisolated static func refusalLabel(_ refusal: Components.Schemas.OperatorMessageRefusal?) -> String {
         switch refusal {
         case .run_ended: "The run had ended"

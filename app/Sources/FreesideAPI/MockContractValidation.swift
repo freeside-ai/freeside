@@ -1,17 +1,6 @@
 import Crypto
 import Foundation
 
-/// Pure, state-free mirror of the daemon's contract validation over the
-/// generated wire shapes, extracted from `MockServer` (#205) so the actor
-/// changes only for state and transitions. Each function is an input →
-/// verdict predicate the actor calls during reconstruction and submission
-/// (domain.AttentionItem.Validate, TimingSummary.Validate,
-/// AttentionDelivery.Validate, signet's per-type action policy, and the
-/// command structure Signet checks before lookup plus the action input it
-/// checks after command-id replay). Nothing here reads actor state.
-/// `snapshotBreach` takes the approved-recipe set as a parameter so the
-/// actor's bridge can pass its own policy set. `MockContractValidationTests`
-/// pins each in isolation.
 enum MockContractValidation {
     static func cancellationTargetDigest(_ target: Components.Schemas.TaskCancellationTarget, epoch: String) -> String {
         var fields = [
@@ -39,8 +28,6 @@ enum MockContractValidation {
         return nil
     }
 
-    /// `servedDigests` is the mock's attachment store: an artifact-sourced
-    /// task names a digest a client fetches, so the mock must hold its bytes.
     static func taskSnapshotBreach(
         _ snapshot: Components.Schemas.TaskSnapshot, serverRevision: Int64, servedDigests: Set<String>
     ) -> String? {
@@ -106,8 +93,6 @@ enum MockContractValidation {
                 if task.issue?.value1 != issue { return "task issue differs from its intake issue" }
             }
         }
-        // The daemon projects an issue_subject task's intake issue, a submitted
-        // task's recorded issue, and nothing for a task with no source.
         if let issue = task.issue?.value1 {
             if task.source == nil { return "task issue without a source" }
             if issue.repo.isEmpty || issue.repository_id < 1 || issue.issue_number < 1 {
@@ -117,8 +102,6 @@ enum MockContractValidation {
         return nil
     }
 
-    /// Validate the observation fields copied into task history, mirroring
-    /// RunMilestone, RunHoldObservation, and the completion projection gate.
     static func taskTimelineObservationsBreach(_ timeline: Components.Schemas.RunTimeline) -> String? {
         for milestone in timeline.milestones {
             if milestone.run_id != timeline.run_id { return "milestone names another run" }
@@ -150,7 +133,6 @@ enum MockContractValidation {
             {
                 return "invalid task completion fact"
             }
-            // Optional for older daemons, but when present it must name this PR.
             if let reference = completion.pr_reference?.value1 {
                 if !validPRReferenceRepo(reference.repo) { return "invalid completion pr_reference repo" }
                 if reference.number != completion.pr_number {
@@ -166,10 +148,6 @@ enum MockContractValidation {
         return nil
     }
 
-    /// Validate the current hold's cordoned-launch fact, mirroring
-    /// domain.CordonedLaunchHold.Validate and the hold rule that the fact
-    /// rides only a cordoned_launch_cap hold. An `unknown` condition is one
-    /// this build's contract doesn't name, so this daemon couldn't write it.
     static func cordonedLaunchBreach(_ hold: Components.Schemas.RunHold?) -> String? {
         guard let hold, let fact = hold.cordoned_launch?.value1 else { return nil }
         if hold.reason != .cordoned_launch_cap { return "cordoned launch fact beside another hold reason" }
@@ -201,16 +179,8 @@ enum MockContractValidation {
         return nil
     }
 
-    /// The conditions the contract names, in the order a host lists them.
     static let knownHostConditions = Components.Schemas.ExecutionHostCondition.allCases.filter { $0 != .unknown }
 
-    /// Validate a served timeline's run time fields, mirroring what the
-    /// daemon serves (#3236): every span names the run and reads forward,
-    /// only the last span is open, the last span is open exactly when the run
-    /// is held and then carries the hold's cause and instants, and the active
-    /// time never exceeds the elapsed time. The schema leaves both fields
-    /// optional for daemons built before them, but this daemon always serves
-    /// them.
     static func runTimeBreach(_ timeline: Components.Schemas.RunTimeline) -> String? {
         guard let history = timeline.hold_history else { return "missing hold history" }
         for (index, span) in history.enumerated() {
@@ -239,12 +209,6 @@ enum MockContractValidation {
         return nil
     }
 
-    /// Validate a work-hours response (#3241) against the rules
-    /// `GET /work-hours` states: one day per date, consecutive from the
-    /// request's `from`; and in each day and the totals, classes that sum to
-    /// no more than the elapsed time, and held reasons that sum to no more
-    /// than the held time. Each figure is rounded down on its own, so the
-    /// sums may fall short but never exceed.
     static func workHoursBreach(_ hours: Components.Schemas.WorkHours, from: String, days: Int) -> String? {
         if hours.days.map(\.date) != MockWorkHours.dates(from: from, days: days) {
             return "work hours dates don't run consecutively from from"
@@ -277,13 +241,6 @@ enum MockContractValidation {
             held: totals.held_seconds, heldByReason: totals.held_by_reason)
     }
 
-    /// Validate a run timeline's outcome list, mirroring what
-    /// signet.ReadRunOutcomes can serve: an unreadable post carries only its
-    /// kind; a readable one names its finding and repository; a comment
-    /// always names its issue; only a completed post carries what it
-    /// created; only a refused or capped one carries a refusal reason; and a
-    /// cap is always read from its notice. The schema leaves the list
-    /// optional for daemons built before it, but this daemon always serves it.
     static func runOutcomesBreach(_ outcomes: Components.Schemas.RunOutcomes?) -> String? {
         guard let outcomes else { return "missing outcome list" }
         for post in outcomes.posts {
@@ -356,9 +313,6 @@ enum MockContractValidation {
         default:
             return "inconsistent production attempt lineage"
         }
-        // Mirrors domain.RunHoldObservation.Validate, whose pool the daemon
-        // copies onto the synced run: present exactly beside
-        // usage_pool_exhausted, and never empty.
         if (run.hold_usage_pool != nil) != (run.hold_reason?.value1 == .usage_pool_exhausted) {
             return "hold_usage_pool does not match hold_reason"
         }
@@ -384,19 +338,6 @@ enum MockContractValidation {
         return nil
     }
 
-    /// Field-for-field mirror of domain.AttentionItem.Validate over the
-    /// generated shapes. Checks the schema already makes unrepresentable
-    /// are omitted: invalid enum members, an agent producer class in
-    /// evidence, mixed provenance branches, a run_id on an unscoped
-    /// subject, and caller-set publish_eligible. Recipe approval is
-    /// runtime policy: snapshotBreach re-runs that gate against the
-    /// server's approved set, since Validate holds no policy.
-    /// The daemon's rules for the readiness detail (domain.ReadinessDetail and
-    /// AttentionItem.Validate): ready items only, never without the summary it
-    /// explains, bound to the summary's digest and class and to the published
-    /// head, a handoff tip and merge that agree with the base and head,
-    /// entries in key order, a proof exactly on a pass, a waiver only on a
-    /// required waiver-eligible non-pass, and never a blocked shape.
     static func readinessDetailBreach(
         _ detail: Components.Schemas.ReadinessDetail,
         item: Components.Schemas.AttentionItem
@@ -456,9 +397,6 @@ enum MockContractValidation {
         return nil
     }
 
-    /// domain.ReadinessDetail.validateHandoff: no tip is a legacy detail and
-    /// carries no merge; a tip past the base needs the merge of the candidate
-    /// head into it, and a tip at the base takes none.
     static func readinessDetailHandoffBreach(
         _ detail: Components.Schemas.ReadinessDetail
     ) -> String? {
@@ -485,10 +423,6 @@ enum MockContractValidation {
         return nil
     }
 
-    /// domain.validateOutcomeHandoffCheck, the export rejection's placement
-    /// and bounds, and DecideRetryOutlook (#3440): a handoff check rides a
-    /// handoff_check failure, which must carry one, or a loss; findings
-    /// ride only an export rejection; a present outlook is the derived one.
     static func failureDiagnosisBreach(_ failure: Components.Schemas.ExecutionFailureFacts) -> String? {
         if let check = failure.handoff_check {
             if !(failure.cause == .handoff_check || failure.outcome == .lost) {
@@ -561,8 +495,6 @@ enum MockContractValidation {
         if let conversation = item.conversation_id, conversation.isEmpty {
             return "empty conversation_id"
         }
-        // Mirrors domain.AttentionItem.Validate: blocked is retired (plan
-        // revision 84), and only a closed item of the type is valid.
         if item._type == .blocked, item.status == .open {
             return "retired attention type cannot be open"
         }
@@ -624,11 +556,6 @@ enum MockContractValidation {
                 if (round.outcome == .clean) != (round.findings_ingested == 0) {
                     return "review yield outcome disagrees with findings"
                 }
-                // diff_metrics mirrors the domain's pair validation: each
-                // pair is a valid DiffStats, both end at one head, and two
-                // pairs over the same base are the same comparison. Whether
-                // the bases match the run's review records is the daemon
-                // store's check; the app holds no records to check against.
                 if let metrics = round.diff_metrics {
                     for stats in [metrics.cumulative, metrics.round] {
                         if stats.files_changed < 0 || stats.additions < 0 || stats.deletions < 0
@@ -646,10 +573,6 @@ enum MockContractValidation {
                         return "review yield diff_metrics pairs disagree over one comparison"
                     }
                 }
-                // drift_verdict mirrors the domain's placement rule: a round
-                // shows its verdict only once the history holds a later
-                // round. The generated closed enum makes an unknown verdict
-                // unrepresentable here.
                 if round.drift_verdict != nil, index == history.rounds.count - 1 {
                     return "review yield drift_verdict on the last round"
                 }
@@ -659,14 +582,7 @@ enum MockContractValidation {
                 return "review yield terminal outcome disagrees with final round"
             }
         }
-        // commit_plan_notice mirrors the domain's optional daemon-derived
-        // reason (#222): the generated closed enum makes the daemon's
-        // ErrInvalidCommitPlanNotice arm unrepresentable here (an unknown
-        // reason fails decode), and nil is a valid absence, so no check
-        // remains to mirror.
         if item.item_version < 1 { return "non-positive item_version" }
-        // Posture mirrors the domain's explicit system_health-only admission
-        // effect. The generated enum makes an unknown posture unrepresentable.
         if let posture = item.posture?.value1 {
             if item._type != .system_health {
                 return "posture on a non-system_health item"
@@ -677,11 +593,6 @@ enum MockContractValidation {
         } else if item._type == .system_health {
             return "system_health item lacks posture"
         }
-        // blocking_supersession mirrors the domain's typed §4 condition
-        // (#319/#321): legal only on system_health, and its payload must
-        // name a positive repository id. The generated closed kind enum
-        // makes the daemon's unknown-kind arm unrepresentable here (an
-        // unknown kind fails decode).
         if let condition = item.blocking_supersession {
             if item._type != .system_health {
                 return "blocking_supersession on a non-system_health item"
@@ -790,10 +701,6 @@ enum MockContractValidation {
                 {
                     return "finding_adjudication proposal has an empty required field"
                 }
-                // finding_message may be empty (an unfingerprintable finding), but a
-                // present finding_location must be well-formed exactly as the domain
-                // requires: a non-empty path and either the whole-file marker (0,0) or
-                // a positive, non-inverted range.
                 if let location = proposal.finding_location?.value1 {
                     if location.path.isEmpty {
                         return "finding_adjudication proposal has an empty finding location path"
@@ -972,8 +879,6 @@ enum MockContractValidation {
                 return "retry_with_capabilities does not match offered manifests"
             }
         }
-        // domain.validateAlternateAgents: the action and its offers come
-        // together, on a type that can raise from a role's failure.
         let alternates = item.alternate_agents
         if item.requested_decision.contains(.retry_with_alternate_agent) != (alternates != nil) {
             return "retry_with_alternate_agent does not match alternate_agents"
@@ -994,10 +899,6 @@ enum MockContractValidation {
                 return "invalid alternate_agents"
             }
         }
-        // domain.validateElapsedDeadlines: publication deadlines on the
-        // ready item their watch armed against, each kind once, never
-        // elapsed before its deadline. A Date carries no zone, so the
-        // domain's UTC rule has no mirror here.
         if let elapsed = item.elapsed_deadlines {
             guard item._type == .ready_for_final_review else {
                 return "elapsed_deadlines on a different item type"
@@ -1013,9 +914,6 @@ enum MockContractValidation {
                 return "invalid elapsed_deadlines"
             }
         }
-        // domain.validateRequiredCheck: the reading only on the ready item,
-        // on its own head, with a failure class and failed jobs exactly when
-        // it failed, and the bounds the domain holds job names and reruns to.
         if let check = item.required_check?.value1 {
             guard item._type == .ready_for_final_review else {
                 return "required_check on a different item type"
@@ -1259,8 +1157,6 @@ enum MockContractValidation {
                 return "recommendation has an unknown source"
             }
         }
-        // An empty requested_decision is structurally valid (#96): which
-        // types must offer an action is signet policy (itemPolicyBreach).
         if let breach = timingBreach(item.timing) { return breach }
         var evidenceIDs = Set<String>()
         for artifact in item.evidence_snapshot {
@@ -1273,8 +1169,6 @@ enum MockContractValidation {
                 }
                 if bound.source_head_sha.isEmpty { return "empty source_head_sha" }
                 if bound.verification_recipe_digest.isEmpty { return "empty recipe digest" }
-                // Head-bound evidence must match the head the item names;
-                // head-independent evidence is exempt by design (§5.15).
                 if !item.pr_head_sha.isEmpty, bound.source_head_sha != item.pr_head_sha {
                     return "head-bound evidence names a different head than the item"
                 }
@@ -1284,11 +1178,6 @@ enum MockContractValidation {
                 }
                 if free.verification_recipe_digest.isEmpty { return "empty recipe digest" }
             }
-            // Evidence metadata (plan §5.15) mirrors domain.EvidenceMetadata
-            // and Artifact.Validate. The generated struct makes a missing
-            // metadata object and an invalid enum member unrepresentable
-            // (both fail decode); what stays checkable is the non-negative
-            // size and the run-channel source the container pins.
             if artifact.metadata.source != .run {
                 return "evidence artifact \(artifact.id) metadata source is not run"
             }
@@ -1299,32 +1188,17 @@ enum MockContractValidation {
                 return "duplicate evidence artifact id"
             }
         }
-        // An artifact id is a content address: it maps to one digest and
-        // never spans the two trust channels.
         var claimDigests: [String: String] = [:]
         for claim in item.agent_claims {
             if claim.label.isEmpty { return "empty claim label" }
             if claim.artifact_id.isEmpty { return "empty claim artifact_id" }
             if claim.digest.isEmpty { return "empty claim digest" }
-            // Claim metadata (plan §5.15) mirrors domain.EvidenceMetadata and
-            // AgentClaim.Validate. Missing metadata and invalid enum members
-            // are unrepresentable in the generated struct; what stays
-            // checkable is the non-negative size and the claim-channel source
-            // the container pins (the text-vs-metadata media type is checked
-            // with the inline-text carrier below).
             if claim.metadata.source != .claim {
                 return "claim \(claim.label) metadata source is not claim"
             }
             if claim.metadata.size_bytes < 0 {
                 return "negative claim metadata size_bytes"
             }
-            // Claim provenance is agent-pinned by the schema's producer enum,
-            // but the generated recipe-digest container accepts any JSON
-            // value, so the representable invariants to check are the
-            // non-empty fields domain.Provenance.Validate requires plus the
-            // agent-never-recipe-bound rule (agent + non-null digest is
-            // ErrProvenanceInconsistent on the daemon). Claims are not
-            // head-matched against the item; only evidence is (§5.15).
             switch claim.provenance {
             case .head_bound(let bound):
                 if bound.producer_invocation_id.isEmpty {
@@ -1342,16 +1216,7 @@ enum MockContractValidation {
                     return "claim recipe digest must be null"
                 }
             }
-            // Mirrors the daemon's text-carrier checks (#217). The generated
-            // media_type enum and Swift's always-valid-UTF-8 String make the
-            // daemon's ErrInvalidClaimMediaType and ErrClaimTextNotUTF8 arms
-            // unrepresentable here; what stays checkable is the sensitivity
-            // bar, the non-empty content, the inline size cap, and the
-            // binding rule that the claim's digest is the content's address.
             if let text = claim.text {
-                // Inline content is barred from the high-sensitivity tier:
-                // CachedState persists item metadata to disk, so memory-only
-                // prose travels the referenced attachment path (§5.14).
                 let sensitivity: Components.Schemas.SensitivityClass
                 switch claim.provenance {
                 case .head_bound(let bound): sensitivity = bound.sensitivity_class
@@ -1361,23 +1226,15 @@ enum MockContractValidation {
                     return "high-sensitivity claim carries inline text"
                 }
                 if text.content.isEmpty { return "empty claim text content" }
-                // Mirrors domain.MaxClaimTextBytes (64 KiB over UTF-8 bytes).
                 if text.content.utf8.count > 65536 {
                     return "claim text exceeds the inline size cap"
                 }
                 if sha256Digest(of: text.content) != claim.digest {
                     return "claim digest does not match its text content"
                 }
-                // An inline text claim renders the same bytes the metadata
-                // describes, so the two media types must agree (mirrors
-                // AgentClaim.Validate's ErrClaimTextMediaTypeMismatch; they
-                // are distinct generated enums over the same wire strings).
                 if text.media_type.rawValue != claim.metadata.media_type.rawValue {
                     return "claim text media_type disagrees with metadata media_type"
                 }
-                // size_bytes is a daemon-validated length the client renders,
-                // so for inline content it must equal the bytes displayed
-                // (mirrors AgentClaim.Validate's ErrClaimTextSizeMismatch).
                 if claim.metadata.size_bytes != Int64(text.content.utf8.count) {
                     return "claim size_bytes disagrees with its text content length"
                 }
@@ -1400,11 +1257,6 @@ enum MockContractValidation {
         return nil
     }
 
-    /// Mirrors domain.AttentionItem.validateConclusion and Conclusion.Validate
-    /// (#2097): a conclusion only on a closed item, with a cause that admits
-    /// the status; a decision on decided_at with no reason; a daemon close
-    /// with a reason and no decided_at. A closed item without one is a row
-    /// from before the field and passes.
     private static func conclusionBreach(_ item: Components.Schemas.AttentionItem) -> String? {
         guard let conclusion = item.conclusion?.value1 else { return nil }
         if item.status == .open { return "conclusion on an open item" }
@@ -1447,12 +1299,6 @@ enum MockContractValidation {
         return nil
     }
 
-    /// Mirrors domain.AttentionItem.validateReviewGuide and
-    /// ReviewGuide.Validate: the guide rides only a ready item, at its head,
-    /// parsed from exactly one reserved application/json claim without inline
-    /// text, and within the caps. String caps count Unicode scalars, as the
-    /// daemon counts code points. Generated enums already reject unknown
-    /// attention, side, and unresolved-reason members.
     private static func reviewGuideBreach(
         _ guide: Components.Schemas.ReviewGuide,
         on item: Components.Schemas.AttentionItem
@@ -1478,8 +1324,6 @@ enum MockContractValidation {
         else {
             return "review_guide claim must be head-bound to the guide's head"
         }
-        // The guide's prose rides inline, so its claim is held to the bar
-        // on inline claim text.
         if bound.sensitivity_class == .high_sensitivity {
             return "review_guide claim is high-sensitivity"
         }
@@ -1530,12 +1374,6 @@ enum MockContractValidation {
         return nil
     }
 
-    /// Mirrors domain.AttentionItem.validateReviewGuideNotice and
-    /// ReviewGuideNotice.Validate: the notice rides only a ready item, holds
-    /// exactly one of an omission (beside no guide) and non-empty trims
-    /// (beside the guide they shortened), and each trim carries the indexes
-    /// its cap applies at, naming entries the guide has, over a positive
-    /// limit.
     private static func reviewGuideNoticeBreach(
         _ notice: Components.Schemas.ReviewGuideNotice,
         on item: Components.Schemas.AttentionItem
@@ -1592,18 +1430,11 @@ enum MockContractValidation {
         value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// Mirrors domain.PRReference.Validate's repo rule: one owner/name pair
-    /// with neither part empty, "." or "..".
     private static func validPRReferenceRepo(_ repo: String) -> Bool {
         let parts = repo.split(separator: "/", omittingEmptySubsequences: false)
         return parts.count == 2 && !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." })
     }
 
-    /// Mirrors signet's validateRequestedActions over the authoritative
-    /// per-type table (phase1ActionSets matches the merged policy):
-    /// blocked is read-only and must offer the empty set (#96); every
-    /// other type must offer at least one action from its allowed set, and
-    /// open_pr only beside a pull request reference.
     static func itemPolicyBreach(
         _ item: Components.Schemas.AttentionItem
     ) -> String? {
@@ -1614,25 +1445,15 @@ enum MockContractValidation {
             if item._type == .blocked { return nil }
             return "no offered actions"
         }
-        // blocked's allowed set is empty, so any offered action on a
-        // blocked item fails here, exactly as signet rejects it.
         if let stray = item.requested_decision.first(where: { !allowed.contains($0) }) {
             return "action \(stray.rawValue) is not allowed for \(item._type.rawValue)"
         }
-        // open_pr navigates to the item's pull request, so signet rejects it
-        // on an item that carries none (a hold opened before publication).
         if item.requested_decision.contains(.open_pr), item.pr_reference?.value1 == nil {
             return "action open_pr is not allowed for \(item._type.rawValue) without a pr_reference"
         }
         return nil
     }
 
-    /// Whether a decoded request carries `unknown` anywhere. The app decodes
-    /// a value it doesn't know as `unknown` (UnknownTolerantEnum), and that
-    /// tolerance reaches the mock's request decoding too, where the daemon
-    /// refuses a value it doesn't register. No request enum gives `unknown` a
-    /// meaning of its own, so any `unknown` in a request is one the daemon
-    /// refuses.
     static func carriesUnknownMember(_ value: Any) -> Bool {
         if let member = value as? any UnknownTolerantEnum {
             return member.rawValue == "unknown"
@@ -1647,33 +1468,20 @@ enum MockContractValidation {
 
     struct RoutingPolicyShapeError: Error { let reason: String }
 
-    /// The daemon's agent-name rule (domain validAgentName): lowercase
-    /// letters, digits, `_`, and `-`, starting and ending alphanumeric, at most
-    /// 246 characters.
-    /// The daemon's selection shape check (domain TaskLineSelection.Validate):
-    /// each leg is a non-empty launch option value (ValidLaunchOptionValue),
-    /// at most 256 bytes, with no leading dash, whitespace, or non-graphic
-    /// character, since each leg reaches a harness argv.
     static func validLineSelection(_ selection: Components.Schemas.TaskLineSelection) -> Bool {
         [selection.enrollment_id, selection.model_id, selection.effort].allSatisfy(validLaunchOptionValue)
     }
 
-    /// domain.AlternateAgentChoice.Validate: an enrollment, and any model or
-    /// effort it names, is one launch option value.
     static func validAlternateAgentChoice(_ choice: Components.Schemas.AlternateAgentChoice) -> Bool {
         validLaunchOptionValue(choice.enrollment_id)
             && [choice.model_id, choice.effort].allSatisfy { $0.map(validLaunchOptionValue) ?? true }
     }
 
-    /// domain.ValidLaunchOptionValue: non-empty, at most 256 bytes, not
-    /// starting with "-", with no whitespace or non-graphic character.
     static func validLaunchOptionValue(_ value: String) -> Bool {
         !value.isEmpty && value.utf8.count <= 256 && !value.hasPrefix("-")
             && !value.unicodeScalars.contains { $0.properties.isWhitespace || !Self.isGraphic($0) }
     }
 
-    /// Go's unicode.IsGraphic: letters, marks, numbers, punctuation,
-    /// symbols, and the ASCII space.
     private static func isGraphic(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.properties.generalCategory {
         case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
@@ -1693,11 +1501,6 @@ enum MockContractValidation {
             && name.wholeMatch(of: /[a-z0-9]([a-z0-9_-]*[a-z0-9])?/) != nil
     }
 
-    /// The daemon's routing-policy shape check (domain.CanonicalRoutingPolicyRoles):
-    /// at least one role, each named once with a non-empty order of distinct
-    /// enrollment ids, each a launch option, returned in TaskLineRole order
-    /// so one policy has one form. A request orders enrollments only, so the
-    /// result holds enrollments and no agents.
     static func canonicalRoutingPolicyRoles(
         _ roles: [Components.Schemas.RoutingPolicyRoleInput]
     ) throws -> [Components.Schemas.RoutingPolicyRole] {
@@ -1723,12 +1526,6 @@ enum MockContractValidation {
         }
     }
 
-    /// The daemon's workflow policy change check
-    /// (domain.WorkflowPolicyChangeRequest.Validate): a known scope with a
-    /// project id exactly for the project scope, a known key, and a value the
-    /// key takes, a gate "true" or "false" and a cap a canonical positive
-    /// decimal. Nil when the change is well formed; the reason never quotes
-    /// the value or project.
     static func workflowPolicyChangeFault(_ payload: Components.Schemas.SetWorkflowPolicyPayload) -> String? {
         guard payload.scope != .unknown else { return "unknown workflow policy scope" }
         guard (payload.scope == .project) == (payload.project_id != nil), payload.project_id != "" else {
@@ -1757,10 +1554,6 @@ enum MockContractValidation {
             guard !payload.artifact_digests.contains("") else {
                 throw malformed("empty artifact digest")
             }
-            // Attachments mirror domain.NewCommand: entries are content
-            // addresses (empty is malformed) and a repeat is rejected rather
-            // than deduplicated, since order is authored content the daemon
-            // never canonicalizes.
             if let attachments = payload.attachments {
                 guard !attachments.contains("") else {
                     throw malformed("empty attachment digest")
@@ -1776,19 +1569,10 @@ enum MockContractValidation {
         case .submit_task(let payload):
             guard !payload.project_id.isEmpty else { throw malformed("empty project_id") }
             guard !payload.source.isEmpty else { throw malformed("empty source") }
-            // A submit_task command binds to no entity, so the decision envelope
-            // must be absent; carrying it is malformed (api/openapi.yaml).
             guard command.expected_entity_version == nil, command.expected_bindings == nil else {
                 throw malformed("submit_task must not carry expected_entity_version or expected_bindings")
             }
             if let name = payload.name {
-                // Mirror the daemon's operator-name bound (daemon operatorTaskName):
-                // trim surrounding whitespace, then require one line of 1 to 60
-                // Unicode code points. unicodeScalars, not String.count, because
-                // Swift counts grapheme clusters while the daemon counts runes, so a
-                // grapheme count would accept names the daemon refuses. The mock has
-                // no secret scanner, so the daemon's credential check has no mock
-                // counterpart; a secret-shaped name is refused only by the daemon.
                 let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmed.isEmpty else { throw malformed("blank name") }
                 guard !trimmed.unicodeScalars.contains(where: { $0 == "\r" || $0 == "\n" }) else {
@@ -1798,7 +1582,6 @@ enum MockContractValidation {
             }
         case .refresh_usage, .reassign_collector, .change_task_line, .set_routing_policy, .move_parked_task,
             .set_workflow_policy, .send_writer_message:
-            // An operator command binds to no entity version (api/openapi.yaml).
             guard command.expected_entity_version == nil, command.expected_bindings == nil else {
                 throw malformed("operator command must not carry expected_entity_version or expected_bindings")
             }
@@ -1861,9 +1644,6 @@ enum MockContractValidation {
                 payload.effect_proposal_revision == nil, payload.snooze_until == nil,
                 payload.capability_manifest_digest == nil
             else { throw malformed("invalid finding_routes") }
-            // The daemon's canonical message refuses a reason that trims to
-            // nothing or past the bound with ErrFindingRouteReasonInvalid (400)
-            // before it reads the item.
             let reasonsSendable = choices.allSatisfy { choice in
                 (choice.reason ?? "").isEmpty
                     || Components.Schemas.FindingRouteChoice.sendableReason(choice.reason ?? "") != nil
@@ -1883,8 +1663,6 @@ enum MockContractValidation {
                 payload.alternative_choices == nil
             else { throw malformed("invalid capability manifest selection") }
         case .retry_with_alternate_agent:
-            // The daemon's decision message is the choice alone
-            // (signet decisionMessage): no other input rides along.
             guard let choice = payload.alternate_agent_choice?.value1, validAlternateAgentChoice(choice),
                 (payload.message ?? "").isEmpty,
                 (payload.attachments ?? []).isEmpty,
@@ -1916,9 +1694,6 @@ enum MockContractValidation {
                 payload.alternative_choices == nil
             else { throw malformed("invalid request_changes message") }
         case .answer_and_retry, .answer_without_retry, .return_to_agent:
-            // With chosen options the message is an optional note under its
-            // own limit, and the rendered answer always fits the 8 KiB bound
-            // (signet decisionMessage, domain.RenderQuestionAnswers).
             let rendered = payload.question_answers.map {
                 Components.Schemas.QuestionAnswer.renderedMessage($0, note: payload.message ?? "")
             }
@@ -1949,9 +1724,6 @@ enum MockContractValidation {
                 revision.scope.declared_path_count <= 4096
             else { throw malformed("invalid task_proposal_revision") }
         case .approve_with_changes:
-            // The closure revision arm is structurally required (non-null), so
-            // only the cross-arm exclusions remain: the daemon owns target,
-            // provenance, and origin, and no other proposal input may ride along.
             guard payload.effect_proposal_revision != nil,
                 payload.task_proposal_revision == nil,
                 payload.snooze_until == nil,
@@ -2001,14 +1773,6 @@ enum MockContractValidation {
         }
     }
 
-    /// The policy set is passed rather than read from an actor so seed-time
-    /// derivation (which runs in init before `approvedRecipes` is stored)
-    /// can gate a parent through the same check the serve paths run. The
-    /// scanner also rejects non-positive snapshot metadata during
-    /// reconstruction, ahead of the item's own validation, and the read
-    /// path then re-runs the evidence gate against the current
-    /// approved-recipe set — trusted policy state, never the row's word
-    /// (EligibleForEvidenceSnapshot; the store trust-boundary re-gate).
     static func snapshotBreach(
         _ snapshot: Components.Schemas.AttentionItemSnapshot,
         approvedRecipes: Set<String>
@@ -2025,10 +1789,6 @@ enum MockContractValidation {
             if !approvedRecipes.contains(recipe) {
                 return "evidence artifact \(artifact.id) recipe is not approved"
             }
-            // The trusted bit is policy-computed, never the row's word:
-            // under an approved recipe the computation yields true, so a
-            // stale false is corrupt reconstructed data
-            // (EligibleForEvidenceSnapshot re-verifies it).
             if !artifact.publish_eligible {
                 return "evidence artifact \(artifact.id) carries a stale publish_eligible bit"
             }
@@ -2036,11 +1796,6 @@ enum MockContractValidation {
         return nil
     }
 
-    /// Field-for-field mirror of domain.TimingSummary.Validate: count
-    /// and endpoints must agree, receipts imply submission, receipt
-    /// minima fall on or after it (they carry no order between each
-    /// other), and the submit-to-open span exists exactly when both of
-    /// its endpoints do and equals their difference.
     static func timingBreach(_ timing: Components.Schemas.TimingSummary) -> String? {
         if timing.delivery_count < 0 { return "negative delivery_count" }
         for (name, endpoint) in [
@@ -2088,14 +1843,6 @@ enum MockContractValidation {
         return nil
     }
 
-    /// Re-validates one delivery snapshot before it is served, as the
-    /// daemon's read paths run validateSnapshot plus the domain validator
-    /// on every row (signet sync.go, store reconstruction): a seed the
-    /// daemon would fail closed on fails the mock's read loudly instead
-    /// of letting a client test pass against unservable cache state. The
-    /// generated variant structs already make status/receipt
-    /// correspondence unrepresentable; what stays checkable here is the
-    /// snapshot metadata, the identity fields, and receipt ordering.
     static func deliveryBreach(
         _ snapshot: Components.Schemas.AttentionDeliverySnapshot,
         serverRevision: Int64,
@@ -2110,9 +1857,6 @@ enum MockContractValidation {
             return "empty identity field"
         }
         if key.attempt < 1 { return "non-positive attempt" }
-        // submitted_at is required and never the type's zero value:
-        // AttentionDelivery.Validate rejects SubmittedAt.IsZero(), so a
-        // seed at or before the daemon zero instant is unproducible state.
         let submittedAt: Date
         switch snapshot.delivery {
         case .submitted(let row): submittedAt = row.submitted_at
@@ -2120,8 +1864,6 @@ enum MockContractValidation {
         case .opened(let row): submittedAt = row.submitted_at
         }
         if submittedAt == daemonZeroInstant { return "submitted_at is unset" }
-        // A delivery row exists only because the pipeline recorded it for
-        // an existing item; an orphan row is unrepresentable daemon state.
         if !hasParentItem { return "no parent item" }
         switch snapshot.delivery {
         case .submitted:
@@ -2143,9 +1885,6 @@ enum MockContractValidation {
         return nil
     }
 
-    /// Go's `time.Time{}` zero instant (serialized "0001-01-01T00:00:00Z"),
-    /// the exact value `AttentionDelivery.Validate` rejects as an unset
-    /// submitted_at.
     // swift-format-ignore: NeverForceUnwrap
     private static let daemonZeroInstant: Date = {
         var components = DateComponents()
@@ -2190,10 +1929,6 @@ enum MockContractValidation {
         return nil
     }
 
-    /// The content address of a text claim's UTF-8 bytes, in the
-    /// repository-wide "sha256:<hex>" form; the Swift twin of
-    /// domain.ClaimText.ComputeDigest, and the single derivation path the
-    /// fixtures and the validation mirror share.
     static func sha256Digest(of content: String) -> String {
         sha256Digest(of: Data(content.utf8))
     }
@@ -2202,17 +1937,12 @@ enum MockContractValidation {
         "sha256:" + SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Mirrors CapabilityManifest.ComputeDigest's versioned Go struct
-    /// encoding. Keep the field order exact because the digest addresses
-    /// those bytes, not an unordered JSON object.
     static func capabilityManifestDigest(name: String, egressProfile: String) -> String {
         sha256Digest(
             of: "{\"encoding_version\":1,\"name\":\(goJSONString(name)),"
                 + "\"egress_profile\":\(goJSONString(egressProfile))}")
     }
 
-    /// Mirrors Go's `json.Marshal([]SpecAddressalClaim)` byte-for-byte for
-    /// the two-field contract shape used as the durable claim body.
     static func addressalsDigest(
         _ addressals: [Components.Schemas.SpecAddressalClaim]
     ) -> String {
@@ -2222,10 +1952,6 @@ enum MockContractValidation {
         return sha256Digest(of: "[\(body)]")
     }
 
-    /// Go's json.Marshal of a string, byte for byte. It escapes per Unicode
-    /// scalar, not per Character: a `<` that a combining mark follows is one
-    /// Character, and a Character-wise replace would leave it raw where Go
-    /// escapes it.
     static func goJSONString(_ value: String) -> String {
         var out = "\""
         for scalar in value.unicodeScalars {
@@ -2245,18 +1971,10 @@ enum MockContractValidation {
         return out + "\""
     }
 
-    /// The generated runtime's RFC 3339 decoder accepts whole seconds, which
-    /// is also what the mock's `.iso8601` encoder emits. Derive
-    /// timing from those same instants so the duration always agrees with
-    /// the timestamps the generated client actually decodes, including when
-    /// a fixture supplies finer-grained `Date` values.
     static func wireDate(_ date: Date) -> Date {
         Date(timeIntervalSince1970: date.timeIntervalSince1970.rounded(.down))
     }
 
-    /// Mirrors `time.Time.Sub`: nanosecond spans outside `time.Duration`'s
-    /// int64 range saturate instead of trapping. Long but valid RFC 3339
-    /// fixture dates therefore remain servable just as they are in Go.
     static func durationNanoseconds(from start: Date, to end: Date) -> Int64 {
         let nanoseconds = (end.timeIntervalSince(start) * 1_000_000_000).rounded()
         if nanoseconds >= Double(Int64.max) { return Int64.max }

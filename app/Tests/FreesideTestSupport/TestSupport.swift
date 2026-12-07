@@ -4,7 +4,6 @@ import FreesideModel
 import HTTPTypes
 import OpenAPIRuntime
 
-/// A reusable one-shot gate: `wait()` suspends until `open()`.
 public actor AsyncGate {
     private var isOpen = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
@@ -29,7 +28,6 @@ public struct InjectedFailure: Error {
     public init() {}
 }
 
-/// The production tier's same-host daemon, the local daemon most tests use.
 // swift-format-ignore: NeverForceUnwrap
 public let prodDaemonURL = FreesideEnvironment.prod.supervisedAPIURL!
 
@@ -45,7 +43,6 @@ public func testDeviceToken(for deviceID: String, secretByte: UInt8 = 1) -> Stri
     return "fsd1.\(encodedID).\(encodedSecret)"
 }
 
-/// Throws on the first `times` calls to `consume()`; later calls pass.
 public actor InjectedFailures {
     private var remaining: Int
 
@@ -67,11 +64,6 @@ public func makeStore(server: MockServer) async -> InboxStore {
     return store
 }
 
-/// A well-formed command fixture for ledger persistence tests: the mock
-/// accepts its shape, and one naming an unknown item draws the
-/// authoritative rejection, never a validation error. The device
-/// defaults to the store default (`DeviceIdentity.mock`) so the entry
-/// survives the restore-time device re-gate.
 public func makeCommand(
     itemID: String, commandID: String = "cmd-fixture",
     deviceID: String = DeviceIdentity.mock.deviceID
@@ -93,9 +85,6 @@ public func makeCommand(
     )
 }
 
-/// Answers the first matching operation with a bare HTTP status instead
-/// of reaching the mock server (simulating a transient gateway/server
-/// failure before commit); everything else passes through.
 public struct StatusOverrideTransport: ClientTransport {
     public let base: MockServerTransport
     public let operationID: String
@@ -122,8 +111,6 @@ public struct StatusOverrideTransport: ClientTransport {
     }
 }
 
-/// Replaces one answered status body with undecodable JSON while preserving
-/// the status, so returned-object failure paths exercise generated decoding.
 public struct CorruptStatusBodyTransport: ClientTransport {
     public let base: MockServerTransport
     public let operationID: String
@@ -150,7 +137,6 @@ public struct CorruptStatusBodyTransport: ClientTransport {
     }
 }
 
-/// Counts how many times an operation ran, for asserting re-fetches.
 public actor Counter {
     public private(set) var count = 0
 
@@ -163,7 +149,6 @@ public actor Counter {
     }
 }
 
-/// True exactly once.
 public actor OneShot {
     private var fired = false
 
@@ -176,12 +161,10 @@ public actor OneShot {
     }
 }
 
-/// Scripts one behavior per matching call, in order; exhausted → pass.
 public actor ScriptedResponses {
     public enum Step {
         case pass
         case fail
-        /// Opens `reached`, then suspends until `release` opens.
         case hold(reached: AsyncGate, release: AsyncGate)
     }
 

@@ -3,8 +3,6 @@ import FreesideAPI
 
 @testable import FreesideCore
 
-/// Complete, synthetic relationships for history tests. Unlike the demo
-/// campaign samples, every approval here has a specification predecessor.
 enum TaskHistoryFixtures {
     enum Scenario: CaseIterable {
         case creation, approved, published, retry, revised, legacy
@@ -122,8 +120,6 @@ enum TaskHistoryFixtures {
                 }
             }
         }
-        // The daemon's order: newest first, and at one instant by kind, so
-        // a run's submission sits above the approval that started it.
         events.sort {
             $0.recorded_at != $1.recorded_at
                 ? $0.recorded_at > $1.recorded_at : $0.kind.rawValue < $1.kind.rawValue
@@ -134,10 +130,6 @@ enum TaskHistoryFixtures {
             events: events, sections: sections)
     }
 
-    /// `.published` after an admitted external review sent it back: the
-    /// re-entry withdrew the ready card two minutes after publication and
-    /// opened round 2, whose request follows two minutes on when
-    /// `requested`.
     static func externallyReviewed(requested: Bool) -> Components.Schemas.TaskTimeline {
         func at(_ minutes: Int) -> Date { instant.addingTimeInterval(TimeInterval(minutes * 60)) }
         let run = "history-implementation-1"
@@ -163,8 +155,6 @@ enum TaskHistoryFixtures {
         return timeline
     }
 
-    /// `externallyReviewed(requested: false)` once round 2's verification
-    /// has started: the run works the external round (#3446).
     static func externalRoundVerifying() -> Components.Schemas.TaskTimeline {
         let run = "history-implementation-1"
         let started = Components.Schemas.RunMilestone(
@@ -183,9 +173,6 @@ enum TaskHistoryFixtures {
         return timeline
     }
 
-    /// `.published` with the task's agent choices: the router's implementer
-    /// line, which passed over an exhausted pool, and an operator's change of
-    /// the reviewer line, which supersedes the one set at submission.
     static func linesSet() -> Components.Schemas.TaskTimeline {
         func at(_ minutes: Int) -> Date { instant.addingTimeInterval(TimeInterval(minutes * 60)) }
         let digest = "sha256:" + String(repeating: "a", count: 64)
@@ -237,7 +224,6 @@ enum TaskHistoryFixtures {
         return timeline
     }
 
-    /// A memory-only fold store with the history's Identifiers footer open.
     @MainActor
     static func identifiersOpen(_ history: Components.Schemas.TaskTimeline) -> TaskTimelineDisclosurePreferences {
         let disclosures = TaskTimelineDisclosurePreferences(defaults: nil)

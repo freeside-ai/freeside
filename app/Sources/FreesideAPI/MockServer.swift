@@ -2,18 +2,9 @@ import Foundation
 import HTTPTypes
 import OpenAPIRuntime
 
-/// An in-process mock of the daemon API that implements the contract's
-/// semantics over in-memory tables, rather than replaying canned bodies:
-/// command submission is idempotent by command_id and a stale submission
-/// is rejected with the current snapshot as the replacement (plan §5.14
-/// sync tests 2 and 4); the sync envelope carries the epoch/revision
-/// cursor (tests 8 and 11); and the device surface pairs, revokes, and
-/// authenticates bearer tokens (tests 13-16).
 public actor MockServer {
     public struct HealthUnavailableError: Error {}
 
-    /// Test hook run before every response; suspend it to hold a response
-    /// open, throw to fail the request.
     public typealias BeforeRespond = @Sendable (_ operationID: String) async throws -> Void
     public typealias CommandResultTransform =
         @Sendable (Components.Schemas.CommandResult) -> Components.Schemas.CommandResult
@@ -26,45 +17,22 @@ public actor MockServer {
     public typealias EffectProposalFactsTransform =
         @Sendable (Components.Schemas.EffectProposalFactsSnapshot) -> Components.Schemas.EffectProposalFactsSnapshot
 
-    /// Thrown from a `beforeRespond` hook to make the mock answer with a
-    /// specific HTTP status and a generic error-shaped body, modelling a
-    /// reachable daemon whose read failed. Distinct from an arbitrary
-    /// thrown error, which the transport lets propagate as a
-    /// transport-level outage; this one comes back as an answered
-    /// response. A non-2xx code (e.g. 500) surfaces to the generated
-    /// client as that status, `.undocumented` when the operation doesn't
-    /// declare it; a 2xx code (e.g. 200) pairs a success
-    /// status with that error-shaped body, so the client's schema decode
-    /// throws — a schema-skew stand-in for an incompatible 200 body.
     public struct ForcedStatus: Error, Sendable {
         public let code: Int
         public init(_ code: Int) { self.code = code }
     }
 
-    /// How the mock authenticates requests: `permissive` trusts every
-    /// caller (the pre-device inbox tests), `enforcing` requires an
-    /// active paired device's bearer token on everything except pairing,
-    /// as the daemon's fail-closed injected authorizer does (#105).
     public enum AuthMode: Sendable {
         case permissive
         case enforcing
     }
 
-    /// A seedable pairing code's lifecycle (plan §5.14 sync test 13):
-    /// only a valid code pairs, and consumption is single-winner
-    /// (test 14).
     public enum PairingCodeState: Sendable {
         case valid
         case expired
         case consumed
     }
 
-    /// The normalized body the daemon persists and replays against
-    /// (signet ClientCommand → domain.NewCommand): the payload and
-    /// device fields only, with the digest set canonicalized.
-    /// expected_entity_version and the provisional expected_bindings
-    /// map are acceptance-time inputs, never part of the recorded body,
-    /// so a retry with refreshed expectations still converges.
     struct NormalizedCommand: Equatable {
         let commandID: String
         let deviceID: String
@@ -89,9 +57,6 @@ public actor MockServer {
             itemVersion = payload.item_version
             prHeadSHA = payload.pr_head_sha
             artifactDigests = Array(Set(payload.artifact_digests)).sorted()
-            // Content fields normalize absent to empty (the daemon's record
-            // shape); attachment order is authored, so it is compared as
-            // sent, never canonicalized.
             self.message = message
             attachments = payload.attachments ?? []
             questionAnswers = payload.question_answers.map(CommandResultTrust.recordedQuestionAnswers)
@@ -100,10 +65,8 @@ public actor MockServer {
 
     private var itemsByID: [String: Components.Schemas.AttentionItemSnapshot] = [:]
     private var taskHistoryFixtures: [String: Components.Schemas.TaskTimeline] = [:]
-    /// The days `getWorkHours` serves, by project (MockWorkHours).
     private var workHoursFixtures: [String: [Components.Schemas.WorkHoursDay]] = [:]
     private var workHoursHoldHistorySince = RunFixtures.screenshotInstant.addingTimeInterval(-30 * 86_400)
-    /// The hosts `listExecutionHosts` serves, ordered by id.
     private var executionHosts: [Components.Schemas.ExecutionHost] = [MockServer.daemonHost]
     private var conversationsByID: [String: Components.Schemas.ConversationSnapshot] = [:]
     private var commandsByID: [String: NormalizedCommand] = [:]
@@ -114,13 +77,7 @@ public actor MockServer {
     private var proposalFactsByItemID: [String: Components.Schemas.TaskProposalFactsSnapshot] = [:]
     private var effectProposalFactsByItemID: [String: Components.Schemas.EffectProposalFactsSnapshot] = [:]
     private var proposalSnoozesByItemID: [String: Date] = [:]
-    /// The operator stop in force: the accepted stop_unattended command and
-    /// its accepting instant, cleared only by resume_unattended. It stands in
-    /// for the daemon's durable transition log, whose latest row wins.
     private var operatorStop: (commandID: String, since: Date)?
-    /// The update drain in force: when it began and whether it was forced.
-    /// It stands in for the daemon's update drain log, which never shares a
-    /// row with the operator stop, so neither lifts the other.
     private var updateDrain: (since: Date, forced: Bool)?
     private var currentTime = Date(timeIntervalSince1970: 1_786_502_645)
     private var revision: Int64 = 1 {
@@ -129,27 +86,17 @@ public actor MockServer {
     private var syncEpoch = "mock-epoch" {
         didSet { if syncEpoch != oldValue { releaseRevisionWaiters() } }
     }
-    /// Open `getSyncRevision` long polls, each released by a revision or
-    /// epoch move, its bound, or its task's cancellation, as the daemon's
-    /// `RevisionAfter` is.
     private var revisionWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     private var revisionWaiterArrivals: [(count: Int, waiter: CheckedContinuation<Void, Never>)] = []
     private var revisionWaitBound: Duration = .seconds(25)
-    /// Every `after` a `getSyncRevision` request carried, nil for the
-    /// immediate form, in arrival order.
     public private(set) var receivedRevisionAfters: [Int64?] = []
     private var epochGeneration = 1
     private var healthVersion = "mock"
     private var healthStartedAt = Date(timeIntervalSince1970: 1_725_184_800)
-    /// The level and floor `/health` reports, each omitted when nil as a
-    /// daemon built before #3109 omits them.
     private var healthCompatibilityLevel: Int? = APIContract.compatibilityLevel
     private var healthCompatibilityFloor: Int? = APIContract.compatibilityFloor
     private var healthContractDigest = APIContract.digest
     private var healthAvailable = true
-    /// The features `/health` lists, or nil to omit the field as a daemon
-    /// built before the list does. A command whose feature isn't listed is
-    /// refused as a kind this daemon doesn't serve.
     private var healthFeatures: [Components.Schemas.DaemonFeature]? = MockServer.servedFeatures
     private var backupHealthy = true
     private var beforeRespond: BeforeRespond?
@@ -160,92 +107,40 @@ public actor MockServer {
     private var serverRevisionTransform: ServerRevisionTransform?
     private var effectProposalFactsTransform: EffectProposalFactsTransform?
     private let automaticallyCompletesAgentWork: Bool
-    /// The trusted approved-recipe set the evidence gate re-runs
-    /// against; policy state owned by the server, never by the rows.
     private let approvedRecipes: Set<String>
     private let authMode: AuthMode
     private var pairingCodes: [String: PairingCodeState] = [:]
     private let configuredPairingFacts: Components.Schemas.PairingFacts
     private var devicesByID: [String: Components.Schemas.DeviceSnapshot] = [:]
-    /// Whole-token lookup: the mock never parses the token's segments,
-    /// exactly as the daemon treats it as one opaque credential whose
-    /// digest keys the stored record.
     private var deviceIDsByToken: [String: String] = [:]
     private var pairedDeviceCount = 0
-    /// When each device last made an authenticated request. Daemon parity:
-    /// activity is server bookkeeping outside the synchronized device row,
-    /// so recording it moves no entity version and no server revision.
     private var lastSeenByDeviceID: [String: Date] = [:]
-    /// Each device's notifications switch. Daemon parity: the switch lives
-    /// beside the device row, so setting it moves the server revision but
-    /// not the device's entity version, and a device with none is off.
     private var notificationsEnabledByDeviceID: [String: Bool] = [:]
-    /// What `POST /devices/{device_id}/test-notification` answers for the
-    /// calling device. Defaults to `.accepted`.
     public enum TestNotificationAnswer: Equatable, Sendable {
         case outcome(Components.Schemas.DeviceTestNotification)
         case tooRecent(retryAfter: Int = 30)
     }
     private var testNotificationAnswer: TestNotificationAnswer = .outcome(
         .init(outcome: .accepted, provider_status: nil, transport_failure: nil))
-    /// Pairing-grant test hooks. Defaults satisfy the contract; callers can
-    /// inject malformed values to exercise client-side returned-object gates.
     private let pairingNtfyServerURL: String
     private let pairingNtfyTopic: String?
     private let pairingDeviceToken: String?
-    /// The digest-addressed artifact bytes `getAttachment` serves
-    /// (plan §4: cards render image attachments directly from the
-    /// artifact store by digest). Content is immutable per digest: an
-    /// upload adds a digest that is absent and converges on one that is
-    /// present, and nothing rewrites an entry.
     private var attachmentsByDigest: [String: Data]
-    /// Delivery rows the receipt surface serves and advances, keyed by
-    /// the attempt's full identity as the daemon's composite key is.
-    /// Rows only seed through init; the one mutation is the opened
-    /// receipt, which advances an existing attempt and never creates one.
     private var deliveriesByKey: [DeliveryKey: Components.Schemas.AttentionDeliverySnapshot] = [:]
     private var runsByID: [String: Components.Schemas.RunSnapshot] = [:]
     private var tasksByID: [String: Components.Schemas.TaskSnapshot] = [:]
     private var schedulesByID: [String: Components.Schemas.ScheduleSnapshot] = [:]
-    /// Usage records by pool id. A pool with no record yet keeps
-    /// entity_version 0 and is stamped with the serving revision, as the
-    /// daemon projects it.
     private var usagePoolsByID: [String: Components.Schemas.UsagePoolSnapshot] = [:]
-    /// The current routing policy revision; the daemon stamps it with the
-    /// serving revision because the policy row stores none of its own.
     private var routingPolicy: Components.Schemas.RoutingPolicy?
-    /// The workflow policy layers, and the projects the daemon serves, which
-    /// bootstrap, heartbeat, and workflow_policy share and a project-scope
-    /// change must name. Repository bindings map a served project id to its
-    /// `owner/repo` display name.
     private var workflowPolicy: WorkflowPolicyLayers
     private var workflowProjects: [String]
     private var projectRepositories: [String: String]
-    /// The agent catalog: the enrollments a line's selection is checked
-    /// against, and the committed tree's half. A catalog with a null
-    /// lineup_revision models a daemon that holds no tree (the fake driver),
-    /// which refuses a policy.
     private var agentCatalog: Components.Schemas.AgentCatalog
-    /// Each task role's newest line version, cleared ones included, keyed by
-    /// taskLineKey: the wire TaskLine never carries a cleared version, so a
-    /// clear lives only here and as the role's absence from the task's
-    /// task_lines.
     private var taskLineHeads: [String: (version: Int, id: String, line: Components.Schemas.TaskLine?)] = [:]
-    /// The task_line_set events for the line versions this mock wrote, keyed
-    /// by task ID: taskLineHeads keeps only the newest version, and the wire
-    /// Task carries no history. Seeded lines add none, since the mock can't
-    /// name a seeded line's predecessor.
     private var taskLineEvents: [String: [Components.Schemas.TaskEvent]] = [:]
-    /// Task roles with a running attempt (setTaskLineRoleRunning).
     private var runningTaskLineRoles: Set<String> = []
     private var timelinesByRunID: [String: Components.Schemas.RunTimeline] = [:]
-    /// The operator messages send_writer_message recorded, in ordinal order,
-    /// keyed by run and invocation (operatorMessageKey).
     private var operatorMessagesByInvocation: [String: [Components.Schemas.OperatorMessage]] = [:]
-    // Comprehension telemetry (plan §8): the device capability contracts, the
-    // derived action surfaces keyed by their digest, and the recorded events
-    // keyed by (device, event_id). Written through their own operations; events
-    // never move the revision, mirroring the daemon's internal write path.
     private var capabilityContractsByDevice: [String: Components.Schemas.ClientCapabilityContract] = [:]
     private var actionSurfacesByDigest: [String: Components.Schemas.DecisionActionSurface] = [:]
     private var comprehensionEventsByKey: [String: Components.Schemas.ComprehensionEvent] = [:]
@@ -323,7 +218,6 @@ public actor MockServer {
         }
         for snapshot in tasks {
             tasksByID[snapshot.task.id] = snapshot
-            // A seeded line is its role's newest version.
             for line in snapshot.task.task_lines {
                 taskLineHeads[Self.taskLineKey(line.task_id, line.role)] = (line.version, line.id, line)
             }
@@ -336,9 +230,6 @@ public actor MockServer {
         self.workflowProjects = Array(Set(workflowProjects)).sorted()
         self.projectRepositories = projectRepositories
         self.agentCatalog = agentCatalog
-        // The server revision starts at or beyond every seeded snapshot's
-        // as_of_revision, so the heartbeat and the next CommandResult can
-        // never run backwards relative to what this mock lists.
         revision = max(
             1, items.map(\.as_of_revision).max() ?? 1,
             conversations.map(\.as_of_revision).max() ?? 1,
@@ -348,34 +239,9 @@ public actor MockServer {
             schedules.map(\.as_of_revision).max() ?? 1,
             timelines.map(\.as_of_revision).max() ?? 1,
             usagePools.map(\.as_of_revision).max() ?? 1)
-        // Seeded delivery rows exist only because the daemon's pipeline
-        // would have recorded them, and that pipeline re-derives the
-        // item's timing and raises its entity_version in the same write
-        // (SubmitDelivery → recomputeItemTiming), so a fixture item's
-        // authored timing is never trusted next to seeded rows: seeding
-        // applies the same derivation, entity_version bump, and
-        // unchanged-summary skip a live write would. item_version stays
-        // where the fixture put it, as it does in the daemon: a timing
-        // change is not a change to what the operator decides on.
-        // Only rows the daemon's PutAttentionDelivery would have accepted
-        // fold into the derivation: an invalid seed never reaches
-        // recomputeItemTiming in the daemon, and here it stays out of the
-        // served aggregates while every delivery-serving read still fails
-        // closed on it. The daemon records one SubmitDelivery transaction
-        // per row and raises entity_version on each summary-changing
-        // recompute, so seeding replays the rows one at a time in
-        // composite-key order rather than folding the set in one pretended
-        // write.
         let seedRevision = revision
         for itemID in Set(deliveriesByKey.keys.map(\.itemID)) {
             guard var snapshot = itemsByID[itemID] else { continue }
-            // Validate the parent snapshot before deriving. The daemon's
-            // recomputeItemTiming reconstructs the item through
-            // GetAttentionItemSnapshot and fails closed, so seed derivation
-            // must not rewrite an invalid parent (bad metadata, inconsistent
-            // timing, or an unapproved-recipe evidence gate) into a servable
-            // row. An invalid parent is left exactly as seeded; the serve
-            // paths' snapshotBreach then fails it closed, as the daemon does.
             if MockContractValidation.snapshotBreach(snapshot, approvedRecipes: approvedRecipes) != nil { continue }
             let rows =
                 deliveriesByKey
@@ -396,10 +262,6 @@ public actor MockServer {
             }
             itemsByID[itemID] = snapshot
         }
-        // The permissive mock's caller is the fixed mock identity, which
-        // never pairs here, so the device list is seeded with it and with
-        // the other states the Devices screen renders. An enforcing mock
-        // lists only what pairs with it, as the daemon does.
         if case .permissive = authMode {
             for entry in DeviceFixtures.defaultDevices() {
                 let id = Self.id(of: entry.device)
@@ -426,14 +288,10 @@ public actor MockServer {
         attachmentsByDigest[digest]
     }
 
-    /// The outcome of a digest-addressed upload (`uploadAttachment`).
     enum AttachmentUpload: Equatable {
         case created, converged, digestMismatch
     }
 
-    /// Stores uploaded bytes under their digest, as the daemon's blob store
-    /// does: the body must hash to the path digest, and a re-upload of a
-    /// stored digest converges without rewriting it.
     func storeAttachment(digest: String, bytes: Data) -> AttachmentUpload {
         guard MockContractValidation.sha256Digest(of: bytes) == digest else { return .digestMismatch }
         guard attachmentsByDigest[digest] == nil else { return .converged }
@@ -445,80 +303,52 @@ public actor MockServer {
         beforeRespond = hook
     }
 
-    /// Test hook run after the handler applied but before the response
-    /// returns; throw to simulate a committed command whose HTTP
-    /// response was lost (plan §5.14 sync test 4).
     public func setAfterRespond(_ hook: BeforeRespond?) {
         afterRespond = hook
     }
 
-    /// Mutates only the returned command result, never the server's stored
-    /// record, so clients can exercise returned-object trust boundaries.
     public func setCommandResultTransform(_ transform: CommandResultTransform?) {
         commandResultTransform = transform
     }
 
-    /// Mutates only the returned conversation, never the server's stored
-    /// row, so clients can exercise returned-object identity gates.
     public func setConversationTransform(_ transform: ConversationTransform?) {
         conversationTransform = transform
     }
 
-    /// Mutates only the returned bootstrap, never the server's stored rows,
-    /// so clients can exercise canonical-frontier trust boundaries.
     public func setBootstrapTransform(_ transform: BootstrapTransform?) {
         bootstrapTransform = transform
     }
 
-    /// Mutates only the returned heartbeat, never the server's stored rows,
-    /// so tests can simulate an older daemon that omits optional fields.
     public func setServerRevisionTransform(_ transform: ServerRevisionTransform?) {
         serverRevisionTransform = transform
     }
 
-    /// Mutates only the returned effect-proposal facts, never the server's
-    /// stored rows, so a client can exercise the facts-versus-item version
-    /// match gate that keeps a stale facts snapshot off the card.
     public func setEffectProposalFactsTransform(_ transform: EffectProposalFactsTransform?) {
         effectProposalFactsTransform = transform
     }
 
-    /// Controls the mock process boundary independently of synchronized
-    /// state, so liveness clients can exercise running, outage, and restart.
     public func setHealthAvailable(_ available: Bool) {
         healthAvailable = available
     }
 
-    /// Models live backup health, which can change admission without a
-    /// synchronized write or a new revision.
     public func setBackupHealthy(_ healthy: Bool) {
         backupHealthy = healthy
     }
 
-    /// Puts an update drain in force under the next revision, as a
-    /// client-visible write would. The daemon has no client command for it:
-    /// an update requests a drain over the control socket.
     public func requestUpdateDrain(forced: Bool = false) {
         revision += 1
         updateDrain = (since: currentTime, forced: forced)
     }
 
-    /// Lifts the update drain under the next revision, as the daemon does
-    /// when it restarts on a new build.
     public func liftUpdateDrain() {
         revision += 1
         updateDrain = nil
     }
 
-    /// Replaces the history `getTaskTimeline` serves for its task, as the
-    /// daemon's projection moves when an event is recorded.
     public func setTaskTimeline(_ timeline: Components.Schemas.TaskTimeline) {
         taskHistoryFixtures[timeline.task_id] = timeline
     }
 
-    /// Serves `days` as `project`'s work hours, and `holdHistorySince` as
-    /// when hold history began when given. Each day's date picks the
-    /// requested date it answers; the mock sets its bounds from the request.
     public func setWorkHours(
         project: String, days: [Components.Schemas.WorkHoursDay], holdHistorySince: Date? = nil
     ) {
@@ -526,22 +356,14 @@ public actor MockServer {
         if let holdHistorySince { workHoursHoldHistorySince = holdHistorySince }
     }
 
-    /// The daemon's own execution host as its migration seeds it: id and name
-    /// `daemon`, run as the daemon owner, in no condition.
     public static let daemonHost = Components.Schemas.ExecutionHost(
         id: "daemon", name: "daemon", run_account: .init(daemon_owner: true), conditions: [])
 
-    /// Replaces the execution hosts under the next revision, as a host write
-    /// moves the daemon's revision. The daemon always lists its own host, so
-    /// a fixture keeps `daemonHost` unless it means to model a daemon that
-    /// lost it.
     public func setExecutionHosts(_ hosts: [Components.Schemas.ExecutionHost]) {
         revision += 1
         executionHosts = hosts.sorted { $0.id < $1.id }
     }
 
-    /// Puts a host in a condition from now on, in the order the daemon lists
-    /// them. The accepting command owns the revision.
     private func setCondition(_ condition: Components.Schemas.ExecutionHostCondition, onExecutionHost id: String) {
         guard let index = executionHosts.firstIndex(where: { $0.id == id }) else { return }
         let order = MockContractValidation.knownHostConditions
@@ -562,8 +384,6 @@ public actor MockServer {
             projects: SettingsFixtures.defaultProjectRecords())
     }
 
-    /// The work hours for `request` at the fixture clock, or nil for a
-    /// project the mock doesn't have, as the daemon answers 404.
     func workHours(_ request: MockWorkHours.Request) -> Components.Schemas.WorkHours? {
         if let project = request.projectID, workHoursFixtures[project] == nil, !workflowProjects.contains(project) {
             return nil
@@ -573,62 +393,39 @@ public actor MockServer {
             asOf: RunFixtures.screenshotInstant)
     }
 
-    /// Replaces the agent catalog without a synchronized write, as a daemon
-    /// restarted on a changed agent tree serves a new catalog and lineup
-    /// revision at the same sync revision.
     public func setAgentCatalog(_ catalog: Components.Schemas.AgentCatalog) {
         agentCatalog = catalog
     }
 
-    /// Replaces the served project list without a synchronized write, as a
-    /// daemon restarted on a changed client-task policy file serves a new
-    /// project list at the same sync revision.
     public func setWorkflowProjects(_ projects: [String], repositories: [String: String]? = nil) {
         workflowProjects = Array(Set(projects)).sorted()
         if let repositories { projectRepositories = repositories }
     }
 
-    /// Sets or clears one project's repository display name (`owner/repo`).
     public func setProjectRepository(_ repo: String?, for projectID: String) {
         projectRepositories[projectID] = repo
     }
 
-    /// Shortens how long a `getSyncRevision` long poll waits with no change
-    /// (the daemon's is 25 seconds), so a test can reach the bound.
     public func setRevisionWaitBound(_ bound: Duration) {
         revisionWaitBound = bound
     }
 
-    /// Returns once at least `count` `getSyncRevision` long polls are held,
-    /// so a test can act during a wait without sleeping.
     public func waitForHeldRevisionRequests(_ count: Int) async {
         if revisionWaiters.count >= count { return }
         await withCheckedContinuation { revisionWaiterArrivals.append((count, $0)) }
     }
 
-    /// Serves a compatibility level and floor other than this client's, or
-    /// omits either when nil, so a test can exercise the app's refusal of an
-    /// incompatible daemon (#3109). The mock, like the daemon, still serves
-    /// every request; only the app decides.
     public func setHealthCompatibility(level: Int?, floor: Int?) {
         healthCompatibilityLevel = level
         healthCompatibilityFloor = floor
     }
 
-    /// Serves a contract digest other than this client's, so a test can show
-    /// a digest difference alone never stops an app (#3109).
     public func setHealthContractDigest(_ digest: String) {
         healthContractDigest = digest
     }
 
-    /// Every feature the mock serves unless a test withholds one.
     public static let servedFeatures = Components.Schemas.DaemonFeature.allCases.filter { $0 != .unknown }
 
-    /// Serves `features` from `/health`, or omits the field when nil, as an
-    /// older daemon does. A command of a feature not listed then answers the
-    /// 400 a daemon gives a command kind it predates: the generated client
-    /// can't encode a kind it doesn't know, so withholding a feature is how a
-    /// test reaches that path.
     public func setHealthFeatures(_ features: [Components.Schemas.DaemonFeature]?) {
         healthFeatures = features
     }
@@ -641,8 +438,6 @@ public actor MockServer {
         healthAvailable = true
     }
 
-    /// Bumps the live item's versions as if a concurrent write applied,
-    /// so a submission prepared against the old snapshot is stale.
     public func advance(itemID: String) {
         guard var snapshot = itemsByID[itemID] else { return }
         revision += 1
@@ -652,8 +447,6 @@ public actor MockServer {
         itemsByID[itemID] = snapshot
     }
 
-    /// Advances one run projection and its computed timeline under the next
-    /// revision, modeling a daemon observation write for partial-sync tests.
     public func advanceRun(id: String) {
         guard var snapshot = runsByID[id] else { return }
         revision += 1
@@ -665,11 +458,6 @@ public actor MockServer {
         }
     }
 
-    /// Appends one milestone to a run's computed timeline and advances both
-    /// the run projection and the timeline under the next revision, modeling a
-    /// daemon observation write that records a new event. `advanceRun` only
-    /// bumps the revision cursors, which cannot model a live run emitting
-    /// timeline events; this can.
     public func recordMilestone(runID: String, kind: Components.Schemas.RunMilestoneKind) {
         guard var timeline = timelinesByRunID[runID], var snapshot = runsByID[runID] else { return }
         revision += 1
@@ -685,9 +473,6 @@ public actor MockServer {
         runsByID[runID] = snapshot
     }
 
-    /// Advances one pool's usage record under the next revision, modeling a
-    /// daemon collection write: the write stamps the revision and raises the
-    /// record's version, so a pool with no record gains its first.
     public func advanceUsagePool(id: String) {
         guard var snapshot = usagePoolsByID[id] else { return }
         revision += 1
@@ -701,15 +486,10 @@ public actor MockServer {
         convergeProposalSnoozes()
     }
 
-    /// The server's current canonical snapshot, for test assertions.
     public func snapshot(itemID: String) -> Components.Schemas.AttentionItemSnapshot? {
         itemsByID[itemID]
     }
 
-    /// Simulates a daemon restore (plan §5.14 sync test 8): a new sync
-    /// epoch, optionally rewinding the revision to the restored state's.
-    /// When the revision rewinds, the mock restamps computed run resources
-    /// into that restored epoch as the real restored store would.
     public func rotateEpoch(revision restored: Int64? = nil) {
         epochGeneration += 1
         syncEpoch = "mock-epoch-\(epochGeneration)"
@@ -733,9 +513,6 @@ public actor MockServer {
         }
     }
 
-    /// Replaces the durable attention and conversation frontier and drops
-    /// write history, modelling a restore whose snapshot predates some rows
-    /// and commands.
     public func restoreAttentionState(
         items: [Components.Schemas.AttentionItemSnapshot],
         conversations: [Components.Schemas.ConversationSnapshot] = [],
@@ -747,8 +524,6 @@ public actor MockServer {
             uniqueKeysWithValues: conversations.map { ($0.conversation.id, $0) })
         commandsByID.removeAll()
         resultsByCommandID.removeAll()
-        // The restored store carries its own transition and drain logs;
-        // this restore models one with no stop or drain in force.
         operatorStop = nil
         updateDrain = nil
         pendingSpecificationReplacements.removeAll()
@@ -758,44 +533,21 @@ public actor MockServer {
         proposalSnoozesByItemID.removeAll()
     }
 
-    // MARK: - Devices and pairing
-
-    /// Seeds a pairing code in the given lifecycle state; only `valid`
-    /// can ever be consumed. The mock keys codes by plaintext where the
-    /// daemon stores a keyed digest; the lifecycle semantics are what
-    /// the client tests exercise.
     public func seedPairingCode(_ code: String, state: PairingCodeState = .valid) {
         pairingCodes[code] = state
     }
 
-    /// The device's current snapshot, for test assertions.
     public func device(id: String) -> Components.Schemas.DeviceSnapshot? {
         devicesByID[id]
     }
 
-    /// Every pairing failure is one undifferentiated rejection, so an
-    /// unauthenticated caller cannot probe code validity.
     struct PairingRejectedError: Error {}
 
-    /// Pairing and revocation instants are fixed, not wall-clock, so
-    /// device snapshots stay deterministic under test equality.
     private static let pairedInstant = Date(timeIntervalSince1970: 1_767_323_045)
     private static let revokedInstant = Date(timeIntervalSince1970: 1_767_326_645)
-    /// The instant an authenticated request is recorded at: after pairing
-    /// and before revocation, and fixed like both. The daemon refreshes a
-    /// recorded instant only once it is several minutes old; a fixed
-    /// instant satisfies that trivially.
     private static let seenInstant = Date(timeIntervalSince1970: 1_767_323_105)
-    /// The decision instant a concluding command stamps (daemon parity,
-    /// #171): fixed like the pairing instants so item snapshots stay
-    /// deterministic under test equality.
     private static let decidedInstant = Date(timeIntervalSince1970: 1_767_330_245)
 
-    /// The process-fixed pairing facts the mock daemon reports (plan
-    /// §5.14): a stable host name, the code's expiry ten minutes past the
-    /// pairing instant, loopback, and the single operator scope. Fixed
-    /// like the pairing instants so previews and grants stay deterministic
-    /// under test equality.
     public static let pairingFacts = Components.Schemas.PairingFacts(
         host_display_name: "mock-daemon.local",
         code_expires_at: pairedInstant.addingTimeInterval(600),
@@ -803,15 +555,6 @@ public actor MockServer {
         granted_scope: ._operator
     )
 
-    /// The default mock with a quota failure and a quota-parked task that
-    /// each offer `UsageFixtures.alternateAgentOffers()`, on pools that read
-    /// current, stale, and unsupported at `now` (`-FreesideAlternates`,
-    /// #1722). The parked task is the retry campaign's: its active run
-    /// holds on the weekly window the provider refused its lineup
-    /// implementer on `UsageFixtures.readingPoolID`, the pool's recorded
-    /// refusal, instead of verification findings. Its task history is
-    /// seeded, so a move from its menu is recorded as the daemon records
-    /// one.
     public static func alternates(now: Date) -> MockServer {
         let runID = RunFixtures.activeRunID
         var timelines = RunFixtures.defaultTimelines()
@@ -854,10 +597,6 @@ public actor MockServer {
             automaticallyCompletesAgentWork: true)
     }
 
-    /// Reports the facts a live code would grant without consuming it: the
-    /// code's state never changes here, so a previewed code still pairs
-    /// exactly once, and a dead code is rejected exactly as pairing
-    /// rejects it (test 13's undifferentiated 403).
     func previewPairing(
         _ request: Components.Schemas.PairingPreviewRequest
     ) throws -> Components.Schemas.PairingFacts {
@@ -873,15 +612,9 @@ public actor MockServer {
         guard pairingCodes[request.pairing_code] == .valid else {
             throw PairingRejectedError()
         }
-        // Single-winner consumption (test 14): the actor serializes
-        // requests, so the first flips the code and every other attempt,
-        // however simultaneous at its caller, finds it consumed.
         pairingCodes[request.pairing_code] = .consumed
         pairedDeviceCount += 1
         let deviceID = "device-\(pairedDeviceCount)"
-        // The contract's token shape: version prefix, unpadded-base64url
-        // device id, secret. Deterministic here; entropy is the daemon's
-        // concern, and nothing in the mock parses the token back apart.
         let idSegment = Data(deviceID.utf8).base64EncodedString()
             .replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_")
@@ -893,8 +626,6 @@ public actor MockServer {
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
         let token = pairingDeviceToken ?? "fsd1.\(idSegment).\(secretSegment)"
-        // Devices are synchronized entities (#64): pairing is a
-        // client-visible write and increments the server revision.
         revision += 1
         let snapshot = Components.Schemas.DeviceSnapshot(
             as_of_revision: revision,
@@ -905,8 +636,6 @@ public actor MockServer {
                     display_name: request.display_name,
                     status: .active,
                     paired_at: Self.pairedInstant,
-                    // The contract requires the key with an explicit
-                    // null; an empty container encodes as JSON null.
                     revoked_at: try .init(unvalidatedValue: nil)
                 ))
         )
@@ -933,8 +662,6 @@ public actor MockServer {
         guard let current = devicesByID[id] else { return .unknown }
         switch current.device {
         case .revoked:
-            // Terminal and idempotent (#64): an identical replay passes
-            // without a write, so no version or revision moves.
             return .revoked(current)
         case .active(let active):
             revision += 1
@@ -955,15 +682,10 @@ public actor MockServer {
         }
     }
 
-    /// Every paired device, active or revoked, in id order with its
-    /// last-seen instant and notifications switch (GET /devices). The entry
-    /// is built from the device snapshot alone, so no token can reach it.
     func listDevices() -> [Components.Schemas.DeviceListEntry] {
         devicesByID.keys.sorted().compactMap(listEntry(id:))
     }
 
-    /// A revoked device lists off whatever its stored switch says, as the
-    /// daemon's list does.
     private func listEntry(id: String) -> Components.Schemas.DeviceListEntry? {
         devicesByID[id].map {
             let active = if case .active = $0.device { true } else { false }
@@ -978,13 +700,9 @@ public actor MockServer {
 
     enum NotificationsOutcome {
         case set(Components.Schemas.DeviceListEntry)
-        /// No such device, or a revoked one: a revoked device has no switch.
         case unknown
     }
 
-    /// Sets a device's notifications switch (PUT
-    /// /devices/{device_id}/notifications). Daemon parity: a request for
-    /// the stored value writes nothing and moves no revision.
     func setDeviceNotifications(id: String, enabled: Bool) -> NotificationsOutcome {
         guard let current = devicesByID[id], case .active = current.device else { return .unknown }
         if (notificationsEnabledByDeviceID[id] ?? false) != enabled {
@@ -994,9 +712,6 @@ public actor MockServer {
         return listEntry(id: id).map { .set($0) } ?? .unknown
     }
 
-    /// Configures what `POST /devices/{device_id}/test-notification` returns
-    /// for an active calling device, so tests can exercise every outcome and
-    /// the 429 rate-limit refusal.
     public func setTestNotificationAnswer(_ answer: TestNotificationAnswer) {
         testNotificationAnswer = answer
     }
@@ -1025,7 +740,6 @@ public actor MockServer {
     }
 
     enum AuthOutcome {
-        /// Permissive mode: the caller is whoever it claims to be.
         case anonymous
         case device(id: String)
         case revokedDevice(id: String)
@@ -1040,20 +754,12 @@ public actor MockServer {
         else { return .unauthorized }
         switch snapshot.device {
         case .active:
-            // Recorded before the handler runs, so a device listing the
-            // devices sees its own request (daemon parity).
             lastSeenByDeviceID[deviceID] = Self.seenInstant
             return .device(id: deviceID)
         case .revoked: return .revokedDevice(id: deviceID)
         }
     }
 
-    /// Test 16's may-branch: a revoked device's verbatim retry of its own
-    /// committed command may return the recorded result (the contract
-    /// permits recorded-result or rejection; the daemon decides in #67).
-    /// The mock takes the permissive branch so the client's rendering
-    /// path is exercisable; every other request from a revoked device
-    /// stays rejected, and this lookup writes nothing.
     func recordedResultForRevokedRetry(
         _ command: Components.Schemas.ClientCommand, deviceID: String
     ) -> Components.Schemas.CommandResult? {
@@ -1066,12 +772,8 @@ public actor MockServer {
             return resultsByCommandID[command.command_id]
         case .stop_task, .refresh_usage, .reassign_collector, .change_task_line, .set_routing_policy,
             .move_parked_task, .set_workflow_policy, .send_writer_message:
-            // Active-device authority is required even for Stop and operator
-            // command replay; the daemon gates the device before its replay read.
             return nil
         case .submit_task:
-            // A submit_task record carries no normalized body; its recorded
-            // result replays for the same device.
             guard let recorded = resultsByCommandID[command.command_id],
                 case .submit_task(let record) = recorded.record,
                 record.device_id == deviceID
@@ -1080,8 +782,6 @@ public actor MockServer {
         }
     }
 
-    // MARK: - Contract semantics
-
     enum SubmitOutcome {
         case ok(Components.Schemas.CommandResult)
         case stale(Components.Schemas.StaleVersionRejection)
@@ -1089,7 +789,6 @@ public actor MockServer {
         case taskLineRejected(Components.Schemas.TaskLineChangeRejection)
         case routingPolicyRejected(Components.Schemas.RoutingPolicyRejection)
         case workflowPolicyRejected(Components.Schemas.WorkflowPolicyRejection)
-        /// The command's feature is withheld: the daemon's build predates it.
         case unservedKind
     }
 
@@ -1097,35 +796,21 @@ public actor MockServer {
         let itemID: String
     }
 
-    /// A reused command_id with a different body is misuse, never a
-    /// replay; the daemon converges only on a byte-identical command
-    /// (store.PutCommand, ErrImmutableConflict).
     public struct ImmutableConflictError: Error {
         public let commandID: String
     }
 
-    /// A command naming a valid action outside the item's
-    /// requested_decision set is rejected; the daemon enforces the
-    /// offered set (store.PutCommand, ErrActionNotOffered).
     public struct ActionNotOfferedError: Error {
         public let commandID: String
         public let action: Components.Schemas.Action
         public let itemID: String
     }
 
-    /// A pending action's accepted effect belongs to a later unit; the
-    /// signet boundary rejects a genuinely new pending command after the
-    /// replay lookup and the item-policy re-gate, rather than record a
-    /// command whose effect would be silently dropped
-    /// (ErrUnsupportedAction).
     public struct UnsupportedActionError: Error {
         public let commandID: String
         public let action: Components.Schemas.Action
     }
 
-    /// A malformed command is rejected before any lookup, as the signet
-    /// boundary does (domain.NewCommand validation plus the
-    /// expected-version check, both ahead of the replay read).
     public struct MalformedCommandError: Error {
         public let commandID: String
         public let reason: String
@@ -1143,21 +828,11 @@ public actor MockServer {
         public let reason: String
     }
 
-    /// The durable row fails current signet policy
-    /// (validateRequestedActions): it offers an action outside its
-    /// type's allowed set, offers nothing, or is the read-only blocked
-    /// type. Such a row is no authority for accepting any command.
     public struct ItemPolicyError: Error {
         public let itemID: String
         public let reason: String
     }
 
-    /// The durable row itself is malformed (the daemon's
-    /// GetAttentionItemSnapshot re-runs domain.AttentionItem.Validate
-    /// before signet policy): most importantly, a binding set that is
-    /// not the canonical union of the rendered digests would let an
-    /// approval display one set while binding another (the
-    /// stale-approval class, plan §3.1).
     public struct InvalidItemError: Error {
         public let itemID: String
         public let reason: String
@@ -1171,9 +846,6 @@ public actor MockServer {
         try await afterRespond?(operationID)
     }
 
-    /// The daemon's restart readiness read (store.RestartReadiness). The mock
-    /// runs no work, so nothing blocks and it is ready exactly while a drain
-    /// is in force.
     func restartReadiness() -> Components.Schemas.RestartReadiness {
         .init(
             ready: updateDrain != nil,
@@ -1202,10 +874,6 @@ public actor MockServer {
         return serverRevisionTransform?(value) ?? value
     }
 
-    /// The heartbeat with the daemon's long-poll rule: a request whose
-    /// `after` equals the revision is held until the revision or epoch
-    /// moves, the wait bound elapses, or the request is cancelled; any other
-    /// request answers at once. Every answer is read when it is sent.
     func serverRevision(after: Int64?) async -> Components.Schemas.ServerRevision {
         receivedRevisionAfters.append(after)
         guard let after, after == revision else { return serverRevision() }
@@ -1248,11 +916,6 @@ public actor MockServer {
             features: healthFeatures, version: healthVersion, started_at: healthStartedAt)
     }
 
-    /// One canonical snapshot of every synchronized resource from a
-    /// single actor-isolated read, as the daemon's bootstrap is one
-    /// Store.Read (plan §5.14): the cursor pair and the rows can never
-    /// be torn. The run fixtures are deterministic daemon observations used by both
-    /// app platforms and their screenshot workflow.
     func bootstrapSnapshot() throws -> Components.Schemas.BootstrapSnapshot {
         let snapshot = Components.Schemas.BootstrapSnapshot(
             sync_epoch: syncEpoch,
@@ -1273,8 +936,6 @@ public actor MockServer {
         return bootstrapTransform?(snapshot) ?? snapshot
     }
 
-    /// Every pool's usage record in pool id order, a pool with no record
-    /// stamped with the serving revision (signet usagePoolSnapshots).
     func listUsagePools() -> [Components.Schemas.UsagePoolSnapshot] {
         usagePoolsByID.keys.sorted().compactMap { id in
             guard var snapshot = usagePoolsByID[id] else { return nil }
@@ -1283,26 +944,14 @@ public actor MockServer {
         }
     }
 
-    /// The current routing policy at the serving revision, its version the
-    /// policy revision (signet currentRoutingPolicySnapshot).
     func routingPolicySnapshot() -> Components.Schemas.RoutingPolicySnapshot? {
         routingPolicy.map {
             .init(as_of_revision: revision, entity_version: Int64($0.revision), policy: $0)
         }
     }
 
-    /// The finding code on the notice an operator stop raises, as the
-    /// daemon's signet stamps it.
     static let stoppedNoticeDiagnostic = "unattended_operation_stopped"
 
-    /// The daemon's unattended-admission projection (signet
-    /// unattendedOperationSnapshot over store.UnattendedOperationGate): the
-    /// operator stop first, bound to its open resume notice, then every other
-    /// open blocking system_health item in id order, then an update drain. The
-    /// daemon starts sending the drain in #3104. The notice is itself a
-    /// blocking item, so it is reported once, as the operator stop. The mock
-    /// evaluates backup supersession against its live backup-health switch,
-    /// which defaults to healthy and moves no revision.
     func unattendedOperationSnapshot() -> Components.Schemas.UnattendedOperationSnapshot {
         let items: [Components.Schemas.AttentionItem] = itemsByID.keys.sorted().compactMap {
             itemsByID[$0]?.item
@@ -1380,8 +1029,6 @@ public actor MockServer {
         let reason: String
     }
 
-    /// The stored timeline with the run time fields the daemon derives at
-    /// each read: the hold history and the clocks at the timeline's as_of.
     func runTimeline(id: String) -> Components.Schemas.RunTimeline? {
         guard var timeline = timelinesByRunID[id] else { return nil }
         timeline.hold_history = MockRunTime.holdHistory(timeline)
@@ -1449,14 +1096,6 @@ public actor MockServer {
         let reason: String
     }
 
-    /// Re-validates one delivery snapshot before it is served, as the
-    /// daemon's read paths run validateSnapshot plus the domain validator
-    /// on every row (signet sync.go, store reconstruction): a seed the
-    /// daemon would fail closed on fails the mock's read loudly instead
-    /// of letting a client test pass against unservable cache state. The
-    /// generated variant structs already make status/receipt
-    /// correspondence unrepresentable; what stays checkable here is the
-    /// snapshot metadata, the identity fields, and receipt ordering.
     private func validated(
         _ snapshot: Components.Schemas.AttentionDeliverySnapshot
     ) throws -> Components.Schemas.AttentionDeliverySnapshot {
@@ -1469,30 +1108,16 @@ public actor MockServer {
         return snapshot
     }
 
-    /// Deliveries in the store's deterministic composite-key order
-    /// (item, device, channel, attempt), as the daemon lists them; every
-    /// served row re-validates first (see `validated`).
     func listAttentionDeliveries() throws -> [Components.Schemas.AttentionDeliverySnapshot] {
         try deliveriesByKey.sorted { $0.key < $1.key }.map { try validated($0.value) }
     }
 
-    /// One item's delivery rows in composite-key order (the daemon's
-    /// ListAttentionItemDeliveries): a missing parent item is a loud
-    /// not-found rather than an indistinguishable empty history, the
-    /// parent reconstructs through the item gate (the daemon validates
-    /// the item snapshot in the same read), and the whole delivery table
-    /// validates (the daemon's ListAttentionDeliveries gates every row)
-    /// before the item filter.
     func listAttentionItemDeliveries(
         itemID: String
     ) throws -> [Components.Schemas.AttentionDeliverySnapshot] {
         guard try servedSnapshot(itemID: itemID) != nil else {
             throw UnknownItemError(itemID: itemID)
         }
-        // Validate the entire table before filtering: the daemon lists all
-        // rows through the shared decode gate (which cannot skip a gate the
-        // Get runs) ahead of the item filter, so one corrupt row for any
-        // item fails the listing closed rather than serving this item.
         for delivery in deliveriesByKey.values {
             _ = try validated(delivery)
         }
@@ -1506,11 +1131,6 @@ public actor MockServer {
         case unknown
     }
 
-    /// The one client write on the deliveries surface (#130): advances an
-    /// existing attempt to opened with a daemon-stamped receipt, replays
-    /// idempotently without consuming revision, and never creates a row.
-    /// The device is the caller's credential identity; permissive mode has
-    /// none, so there the row matches on the path identity alone.
     func reportDeliveryOpened(
         itemID: String, channel: String, attempt: Int, deviceID: String?
     ) throws -> ReceiptOutcome {
@@ -1520,26 +1140,13 @@ public actor MockServer {
                     && (deviceID == nil || $0.deviceID == deviceID)
             }), var snapshot = deliveriesByKey[key]
         else { return .unknown }
-        // Validate the whole delivery table before the replay check and
-        // before any mutation, as the daemon reconstructs every row (store
-        // decode gate) via recomputeItemTiming's ListAttentionDeliveries,
-        // which cannot skip a gate the Get runs, ahead of
-        // RecordDeliveryOpened's write. The list reconstructs the entire
-        // table before the service filters to this item, so one corrupt
-        // row for any item fails the receipt closed with no effect rather
-        // than being healed into a servable 200. The target row validates
-        // as part of the table; the served snapshot is its stored value.
         for delivery in deliveriesByKey.values {
             _ = try validated(delivery)
         }
-        // The daemon's recompute reads the parent item through the
-        // reconstruction gate (GetAttentionItemSnapshot): an absent
-        // parent surfaces as not-found, a corrupt one fails closed.
         guard try servedSnapshot(itemID: key.itemID) != nil else { return .unknown }
         let opened: Components.Schemas.AttentionDeliveryOpened
         switch snapshot.delivery {
         case .opened:
-            // Idempotent replay: the recorded row, no revision movement.
             return .ok(snapshot)
         case .submitted(let row):
             opened = .init(
@@ -1568,8 +1175,6 @@ public actor MockServer {
         return .ok(snapshot)
     }
 
-    // MARK: - Comprehension telemetry (plan §8)
-
     struct CapabilityInvalidError: Error { let reason: String }
     struct ActionSurfaceMismatchError: Error { let commandID: String }
     struct InvalidComprehensionEventError: Error {
@@ -1588,9 +1193,6 @@ public actor MockServer {
         case unknownItem
     }
 
-    /// Registers the device's capability contract (plan §5.14, §8). Idempotent
-    /// by content: the same canonical action set yields the same digest, and
-    /// registering it again never moves the revision.
     func registerCapabilityContract(
         deviceID: String, actions: [Components.Schemas.Action]
     ) throws -> Components.Schemas.ClientCapabilityContract {
@@ -1606,10 +1208,6 @@ public actor MockServer {
         return contract
     }
 
-    /// Derives, and records on first sight, the device's action surface for the
-    /// item's current decision surface: the intersection of the item's requested
-    /// decisions with the device's capability contract. Telemetry evidence only;
-    /// never widens the offered actions.
     func getActionSurface(deviceID: String, itemID: String) throws -> ActionSurfaceOutcome {
         guard let current = try servedSnapshot(itemID: itemID) else { return .unknownItem }
         guard let contract = capabilityContractsByDevice[deviceID] else { return .noContract }
@@ -1629,12 +1227,6 @@ public actor MockServer {
         return .ok(surface)
     }
 
-    /// Ingests one comprehension event, idempotent by (device, event_id).
-    /// Action-bearing kinds must reference a matching accepted command. As the
-    /// daemon does, the first `card_opened` bound to the served item's current
-    /// decision-surface digest stamps `surface_first_opened_at` and moves the
-    /// revision once, leaving `entity_version` alone; every other event, a
-    /// repeat open, and an open of an older surface move nothing.
     func recordComprehensionEvent(
         deviceID: String, eventID: String, input: Components.Schemas.ComprehensionEventInput
     ) throws -> ComprehensionEventOutcome {
@@ -1648,8 +1240,6 @@ public actor MockServer {
             guard let commandID = input.command_id, !commandID.isEmpty,
                 let surfaceDigest = input.decision_action_surface_digest,
                 let recorded = resultsByCommandID[commandID],
-                // Comprehension events reference an accepted decision command; a
-                // task submission carries no item or decision evidence.
                 case .decision(let record) = recorded.record,
                 record.device_id == deviceID,
                 record.item_id == input.item_id,
@@ -1684,11 +1274,6 @@ public actor MockServer {
         return .ok(event)
     }
 
-    /// Revalidates a referenced action surface and derives the daemon-stamped
-    /// decision evidence for a command. The client's surface is never trusted: a
-    /// foreign, stale, or unknown surface, or a selected action the surface does
-    /// not offer, throws ActionSurfaceMismatchError. When neither a surface nor a
-    /// recommendation is present, the command carries no evidence.
     private func stampedDecisionEvidence(
         for command: Components.Schemas.ClientCommand,
         item current: Components.Schemas.AttentionItemSnapshot
@@ -1723,12 +1308,6 @@ public actor MockServer {
             recommendation_source: recommendationSource.map { .init(value1: $0) })
     }
 
-    /// Mirrors the daemon's recomputeItemTiming (signet delivery.go): the
-    /// receipt's write re-derives the item's timing aggregates from the
-    /// full delivery set in the same "transaction" (same revision), and
-    /// raises entity_version only when the summary actually changed: an
-    /// aggregate-neutral receipt writes nothing. item_version never moves
-    /// on a timing change.
     private func recomputeItemTiming(itemID: String) {
         guard let snapshot = itemsByID[itemID],
             let next = Self.withDerivedTiming(
@@ -1739,10 +1318,6 @@ public actor MockServer {
         itemsByID[itemID] = next
     }
 
-    /// The item snapshot after the daemon's timing write: derived
-    /// aggregates, entity_version raised, item_version unchanged, snapshot
-    /// stamped at the given revision; nil when the summary is unchanged
-    /// (no write for an aggregate-neutral event).
     private static func withDerivedTiming(
         _ snapshot: Components.Schemas.AttentionItemSnapshot,
         rows: [Components.Schemas.AttentionDelivery],
@@ -1757,8 +1332,6 @@ public actor MockServer {
         return next
     }
 
-    /// The item's timing aggregates as the daemon derives them from the
-    /// full delivery set (domain WithTiming).
     private static func derivedTiming(
         from rows: [Components.Schemas.AttentionDelivery]
     ) -> Components.Schemas.TimingSummary {
@@ -1793,19 +1366,8 @@ public actor MockServer {
         )
     }
 
-    /// Read paths re-validate every row they would serve, as the
-    /// daemon's reconstruction does (GetAttentionItemSnapshot and
-    /// store ListAttentionItems re-run decode().Validate() and the
-    /// evidence gate, failing the whole read on the first bad row): a
-    /// seed the daemon could never serve fails the read loudly instead
-    /// of being hidden, so a partially reconstructed inbox is
-    /// unrepresentable. Evidence eligibility beyond the binding
-    /// invariant is already unrepresentable in the generated shapes.
     func listAttentionItems() throws -> [Components.Schemas.AttentionItemSnapshot] {
         convergeProposalSnoozes()
-        // The daemon's list query orders by item id (store list.go), not
-        // by insertion, so seeded scenarios see the same stable order a
-        // real inbox would.
         let snapshots = itemsByID.keys.sorted().compactMap { id in
             proposalSnoozesByItemID[id] == nil ? itemsByID[id] : nil
         }
@@ -1817,8 +1379,6 @@ public actor MockServer {
         return snapshots.map(projectingEvidenceAvailability)
     }
 
-    /// nil means truly absent (404); an invalid row is a thrown
-    /// reconstruction failure, never a not-found.
     func servedSnapshot(
         itemID: String
     ) throws -> Components.Schemas.AttentionItemSnapshot? {
@@ -1837,8 +1397,6 @@ public actor MockServer {
             let digest = snapshot.item.evidence_snapshot.first?.digest
         else { return nil }
         if var facts = proposalFactsByItemID[itemID] {
-            // As the daemon does, stamp the served item's revision, which a
-            // first card open raises (#2930); the card requires them equal.
             facts.as_of_revision = snapshot.as_of_revision
             return facts
         }
@@ -1855,56 +1413,30 @@ public actor MockServer {
                 touches_control_plane: false))
     }
 
-    /// Serves the authenticated source-issue-closure facts for one
-    /// effect-proposal item, mirroring `taskProposalFacts`: a snoozed or
-    /// non-effect_proposal item is invisible (nil, which the transport renders
-    /// as 404). An override in `effectProposalFactsByItemID` (set by an
-    /// approve_with_changes replacement) wins over the default fixture facts,
-    /// which are built from the served snapshot's version tuple.
     func effectProposalFacts(
         itemID: String
     ) throws -> Components.Schemas.EffectProposalFactsSnapshot? {
         guard let snapshot = try servedSnapshot(itemID: itemID), snapshot.item._type == .effect_proposal
         else { return nil }
         if var facts = effectProposalFactsByItemID[itemID] {
-            // Stamped with the served item's revision, as task facts are.
             facts.as_of_revision = snapshot.as_of_revision
             return facts
         }
         return AttentionFixtures.effectProposalFacts(for: snapshot)
     }
 
-    /// The facts endpoint's response-boundary read: the authoritative facts
-    /// with the test transform applied. The transform mutates only what the
-    /// client reads, never the authority the command paths (revision
-    /// validation and application) validate and apply against, so those paths
-    /// call `effectProposalFacts` directly.
     func effectProposalFactsResponse(
         itemID: String
     ) throws -> Components.Schemas.EffectProposalFactsSnapshot? {
         try effectProposalFacts(itemID: itemID).map { effectProposalFactsTransform?($0) ?? $0 }
     }
 
-    /// The actor's convenience wrapper over
-    /// `MockContractValidation.snapshotBreach`, supplying its own trusted
-    /// approved-recipe set — never the row's word — so the read paths
-    /// re-run the evidence gate against current policy during
-    /// reconstruction (EligibleForEvidenceSnapshot; the store
-    /// trust-boundary re-gate).
     func snapshotBreach(
         _ snapshot: Components.Schemas.AttentionItemSnapshot
     ) -> String? {
         MockContractValidation.snapshotBreach(snapshot, approvedRecipes: approvedRecipes)
     }
 
-    /// Recomputes each evidence and claim reference's availability from the
-    /// byte store on the way out, mirroring signet.projectEvidenceAvailability
-    /// (plan §5.15): run evidence and referenced claims are available only
-    /// when the digest's bytes are held, and an inline text claim renders
-    /// in-band without a fetch, so it is always available. The persisted
-    /// availability is never trusted on the wire; it is recomputed per read
-    /// exactly as the daemon does immediately before serialization, so it can
-    /// differ from the stored value and between two reads of the same item.
     func projectingEvidenceAvailability(
         _ snapshot: Components.Schemas.AttentionItemSnapshot
     ) -> Components.Schemas.AttentionItemSnapshot {
@@ -1924,8 +1456,6 @@ public actor MockServer {
         return snapshot
     }
 
-    /// The named feature a command belongs to, or nil for a command every
-    /// daemon serves.
     static func feature(
         of payload: Components.Schemas.ClientCommand.payloadPayload
     )
@@ -1940,24 +1470,15 @@ public actor MockServer {
     }
 
     func submitCommand(_ command: Components.Schemas.ClientCommand) throws -> SubmitOutcome {
-        // The daemon refuses a kind it doesn't serve on the kind alone,
-        // before it decodes the payload (signet submitCommand's default arm).
         if let feature = Self.feature(of: command.payload), !(healthFeatures ?? []).contains(feature) {
             return .unservedKind
         }
-        // A daemon that predates question_answers refuses the member when it
-        // decodes the payload strictly, so withholding the feature reaches it.
         if case .decision(let payload) = command.payload, payload.question_answers != nil,
             !(healthFeatures ?? []).contains(.question_option_answers)
         {
             throw MalformedCommandError(commandID: command.command_id, reason: "unknown member question_answers")
         }
         convergeProposalSnoozes()
-        // Structural well-formedness precedes every lookup, as the signet
-        // boundary orders it (domain.NewCommand, then
-        // expected_entity_version): ids identify, versions are positive,
-        // and digests content-address. Parameterized action content is
-        // interpreted only for a genuinely new command below.
         try MockContractValidation.validateStructure(command)
         switch command.payload {
         case .stop_task(let payload):
@@ -1988,10 +1509,6 @@ public actor MockServer {
         _ payload: Components.Schemas.DecisionPayload
     ) throws -> SubmitOutcome {
         if let original = commandsByID[command.command_id] {
-            // Replay is determined first, as the daemon orders it: a
-            // reused id converges only on an identical normalized body,
-            // and a different one is an immutable conflict even when its
-            // new action would be rejected on other grounds.
             guard original == Self.normalizedReplayCommand(command, payload),
                 let recorded = resultsByCommandID[command.command_id]
             else {
@@ -2005,36 +1522,19 @@ public actor MockServer {
         guard let current = itemsByID[payload.item_id] else {
             throw UnknownItemError(itemID: payload.item_id)
         }
-        // Row re-validation precedes signet policy, as the daemon orders
-        // it (Submit fetches through GetAttentionItemSnapshot, whose
-        // scanner rejects bad metadata and re-runs AttentionItem
-        // Validate): a forged seed must fail closed before any binding
-        // comparison that would trust the same forged field.
         if let breach = snapshotBreach(current) {
             throw InvalidItemError(itemID: payload.item_id, reason: breach)
         }
-        // Durable-item policy re-gates before the pending-action gate,
-        // as signet.Submit orders it (validateRequestedActions): a row
-        // offering actions outside its type's allowed set is no
-        // authority for accepting anything. blocked is read-only (#97):
-        // its empty offered set means any command against it falls to
-        // the action-not-offered gate below, as on the daemon.
         if let breach = MockContractValidation.itemPolicyBreach(current.item) {
             throw ItemPolicyError(itemID: payload.item_id, reason: breach)
         }
         if proposalSnoozesByItemID[payload.item_id] != nil {
             throw ProposalSnoozedError(itemID: payload.item_id)
         }
-        // The pending gate runs only for a genuinely new command against
-        // a policy-valid item (ErrUnsupportedAction).
         if case .pending = ActionOutcome.of(payload.action) {
             throw UnsupportedActionError(
                 commandID: command.command_id, action: payload.action)
         }
-        // Match Signet's command-id-first contract: malformed typed action
-        // content cannot displace a recorded result when its normalized
-        // durable command body is unchanged. New commands still fail closed
-        // before lifecycle and binding decisions.
         try MockContractValidation.validateActionInput(command)
         if payload.action == .discuss,
             let missingDigest = payload.attachments?.first(where: {
@@ -2045,11 +1545,6 @@ public actor MockServer {
                 commandID: command.command_id,
                 reason: "attachment \(missingDigest) is not stored")
         }
-        // Openness before binding equality, as the daemon orders it. Per
-        // the recorded #65 decision (devlog 2026-07-15-1655), a closed
-        // item shares the API's 409 replacement-snapshot shape with
-        // staleness: closure at any version reports the canonical closed
-        // item, never a rebind invitation.
         guard current.item.status == .open else {
             return .stale(
                 .init(
@@ -2061,9 +1556,6 @@ public actor MockServer {
             command.expected_entity_version != current.entity_version
             || payload.item_version != current.item.item_version
             || payload.pr_head_sha != current.item.pr_head_sha
-            // The item's set is canonical; the payload's is canonicalized
-            // before comparison (domain.NewCommand), so order and
-            // duplicates do not affect binding equality.
             || Array(Set(payload.artifact_digests)).sorted() != current.item.artifact_digests
         if stale {
             return .stale(
@@ -2072,16 +1564,10 @@ public actor MockServer {
                     replacement_item: projectingEvidenceAvailability(current)
                 ))
         }
-        // The command binds the live item; the action must also be one it
-        // offered. Checked after staleness, as the daemon orders it: a
-        // stale client re-decides against the replacement's offered set.
         guard current.item.requested_decision.contains(payload.action) else {
             throw ActionNotOfferedError(
                 commandID: command.command_id, action: payload.action, itemID: payload.item_id)
         }
-        // Revalidate a referenced action surface and derive the daemon-stamped
-        // decision evidence before any state mutation (plan §8). A foreign,
-        // stale, or unknown surface rejects here, never widening the offered set.
         let stampedEvidence = try stampedDecisionEvidence(for: command, item: current)
         if payload.action == .retry_with_capabilities {
             guard let digest = payload.capability_manifest_digest?.value1,
@@ -2094,11 +1580,6 @@ public actor MockServer {
                     reason: "capability manifest was not offered")
             }
         }
-        // signet validateAlternateAgentRetryDecision: the choice names an
-        // enrollment the item offered, and the engine's chosenSelection
-        // holds its model and effort to the enrollment's catalog. Whether the
-        // offer still qualifies against current state has no mock analogue,
-        // so an offered enrollment is accepted.
         if payload.action == .retry_with_alternate_agent {
             guard let choice = payload.alternate_agent_choice?.value1,
                 current.item.alternate_agents?.contains(where: { $0.enrollment == choice.enrollment_id }) == true
@@ -2109,11 +1590,6 @@ public actor MockServer {
             }
             _ = try chosenSelection(choice, commandID: command.command_id)
         }
-        // signet applyDeclareHostLost: the bound host must be listed,
-        // unreachable or on another build, and not already lost. The daemon
-        // also compares the binding with the launches the host holds; the
-        // mock keeps no launch records, so it accepts any binding over a host
-        // that passes those checks.
         if payload.action == .declare_host_lost {
             guard let hostID = current.item.host_loss_binding?.value1.host_id,
                 let conditions = executionHosts.first(where: { $0.id == hostID })?.conditions.map(\.condition),
@@ -2125,10 +1601,6 @@ public actor MockServer {
                     reason: "the host loss this item offers no longer matches the host")
             }
         }
-        // The daemon's answer_route policy (signet validateAnswerRoute): an
-        // implementation-stage question must name where the answer goes, and
-        // both retry_implementation and revise_specification are accepted
-        // (#1083); no other command may carry a route.
         let routedAnswer =
             payload.action == .answer_and_retry && current.item._type == .agent_question
             && current.item.agent_question?.value1.stage == .implementation
@@ -2142,8 +1614,6 @@ public actor MockServer {
             throw MalformedCommandError(
                 commandID: command.command_id, reason: "answer_route is not allowed for this command")
         }
-        // signet validateQuestionAnswers: chosen options ride only on an
-        // agent_question and answer each of its decisions exactly.
         if let answers = payload.question_answers {
             guard current.item._type == .agent_question, let question = current.item.agent_question?.value1 else {
                 throw MalformedCommandError(
@@ -2189,8 +1659,6 @@ public actor MockServer {
                     commandID: command.command_id, reason: "snooze_until is not in the future")
             }
         case .concludes(_) where payload.action == .adjudicate_findings:
-            // Every row without a settled route is answered; a settled row
-            // may be left out, which keeps its route.
             guard let findings = current.item.review_dispute?.value1.findings,
                 let choices = payload.finding_routes,
                 choices.allSatisfy({ choice in
@@ -2202,8 +1670,6 @@ public actor MockServer {
             else {
                 throw InvalidFindingAdjudicationDecisionError(reason: "finding routes are incomplete or not offered")
             }
-            // A decline or defer on an external finding posts a reply, so it
-            // needs the operator's reason; every other choice refuses one.
             for choice in choices {
                 let external = findings.first { $0.finding_id == choice.finding_id }?.external != nil
                 let repliesExternally = external && (choice.route == .decline || choice.route == ._defer)
@@ -2247,14 +1713,6 @@ public actor MockServer {
                 && payload.answer_route?.value1 == .revise_specification,
                 let provenance = current.item.agent_claims.first?.provenance
             {
-                // Mirror the daemon route (#1083 D8): the answer files as
-                // specification feedback and a revised spec_approval supersedes
-                // the conceptual baseline. The fixture synthesizes that baseline
-                // (a prior approved specification) shaped like a spec_approval and
-                // keyed on the question, so the existing replacement path mints
-                // the revised card whose spec_revision names the question and
-                // whose prior_comments carries the answer. The mock does not mint
-                // a new campaign or run; #1209 owns those fixtures.
                 let baselineBody = "# Specification\n\nThe blocked implementation's approved specification."
                 var baseline = current
                 baseline.item._type = .spec_approval
@@ -2299,13 +1757,6 @@ public actor MockServer {
             discussing.item.conversation_id = conversationID
             itemsByID[payload.item_id] = discussing
         case .stopsUnattended:
-            // The daemon's stop transaction (signet applyStopUnattended,
-            // #319): conclude the decided item and ensure exactly one open
-            // notice offers resume_unattended — a duplicate open notice
-            // would still block after the other one resumed, so a second
-            // stop converges on the existing one. The durable transition
-            // is recorded for every accepted stop, converged or not, and
-            // rides the bootstrap's unattended_operation.
             itemsByID[payload.item_id] = concluded(current, as: .resolved, by: command, payload)
             operatorStop = (commandID: command.command_id, since: currentTime)
             let alreadyOffered = itemsByID.values.contains {
@@ -2363,23 +1814,13 @@ public actor MockServer {
                     ))
             }
         case .resumesUnattended:
-            // The daemon's resume transaction concludes the stopped notice
-            // and appends the resumed transition, lifting the operator stop.
             itemsByID[payload.item_id] = concluded(current, as: .resolved, by: command, payload)
             operatorStop = nil
         case .recoversReview:
-            // The daemon also appends the exact-row transition; it has no API
-            // surface, so resolving the carrier is the mock's observable parity.
             itemsByID[payload.item_id] = concluded(current, as: .resolved, by: command, payload)
         case .adoptsReviewConfiguration:
-            // The daemon also appends the profile-supersession-bound
-            // transition; it has no API surface, so resolving the carrier is
-            // the mock's observable parity.
             itemsByID[payload.item_id] = concluded(current, as: .resolved, by: command, payload)
         case .resolvesReenrollment:
-            // The daemon additionally records and re-gates the verified
-            // operation transition; the carrier resolution is the sync-visible
-            // portion the mock can mirror.
             itemsByID[payload.item_id] = concluded(current, as: .resolved, by: command, payload)
         case .revisesProposal where current.item._type == .effect_proposal:
             guard let closure = payload.effect_proposal_revision?.value1.source_issue_closure,
@@ -2417,7 +1858,6 @@ public actor MockServer {
             replacement.as_of_revision = revision
             replacement.entity_version = 1
             replacement.item.id = replacementID
-            // A new item on a new surface: nobody has opened it (#2930).
             replacement.item.surface_first_opened_at = nil
             replacement.item.reason = "Approve the revised source-issue-closure proposal"
             replacement.item.evidence_snapshot = [artifact]
@@ -2482,7 +1922,6 @@ public actor MockServer {
             replacement.as_of_revision = revision
             replacement.entity_version = 1
             replacement.item.id = replacementID
-            // A new item on a new surface: nobody has opened it (#2930).
             replacement.item.surface_first_opened_at = nil
             replacement.item.reason = "Start the revised daemon-enumerated work subject"
             replacement.item.evidence_snapshot = [artifact]
@@ -2527,11 +1966,8 @@ public actor MockServer {
             itemsByID[payload.item_id] = snoozed
             proposalSnoozesByItemID[payload.item_id] = until
         case .records:
-            // The command record is the whole server-side effect; the
-            // item row is left untouched (signet outcomeRecords).
             break
         case .pending:
-            // Unreachable: the pending gate above already rejected it.
             throw UnsupportedActionError(
                 commandID: command.command_id, action: payload.action)
         }
@@ -2545,13 +1981,8 @@ public actor MockServer {
                     item_id: payload.item_id,
                     item_version: payload.item_version,
                     pr_head_sha: payload.pr_head_sha,
-                    // The record persists the canonical set (domain.NewCommand),
-                    // whatever order or duplication the payload carried.
                     artifact_digests: Array(Set(payload.artifact_digests)).sorted(),
                     action: payload.action,
-                    // Conversation content renders in the record even when empty
-                    // (one byte-form per write-once record, domain.NewCommand);
-                    // attachment order is authored, never canonicalized.
                     message: recordedMessage,
                     attachments: payload.attachments ?? [],
                     answer_route: payload.answer_route.map { .init(value1: $0.value1) },
@@ -2587,10 +2018,6 @@ public actor MockServer {
         guard var snapshot = try task(id: payload.task_id), snapshot.task.project_id == payload.project_id else {
             throw UnknownItemError(itemID: payload.task_id)
         }
-        // Accept any revision the client could have observed (1..current):
-        // unrelated writes advance the revision on a live task. Only a stale
-        // epoch or a version above the current revision is rejected, mirroring
-        // the daemon's StopTask rule.
         guard let expectedVersion = command.expected_entity_version, payload.expected_sync_epoch == syncEpoch,
             expectedVersion >= 1, expectedVersion <= revision
         else {
@@ -2633,24 +2060,13 @@ public actor MockServer {
         return .ok(commandResultTransform?(result) ?? result)
     }
 
-    // MARK: - Operator commands
-
-    /// An operator command the daemon refuses as invalid client input (400):
-    /// an enrollment not on the pool, an enrollment the daemon doesn't hold,
-    /// or a malformed order.
     public struct OperatorCommandRejectedError: Error {
         public let commandID: String
         public let reason: String
     }
 
-    /// A set_routing_policy against a daemon that holds no committed agent
-    /// tree: the daemon's hook fails closed with
-    /// signet.ErrOperatorSettingUnavailable, which it answers as a 400 that
-    /// records nothing.
     public struct OperatorSettingUnavailableError: Error {}
 
-    /// Marks whether an attempt of a task's role is running; while it runs,
-    /// change_task_line for that role is refused (domain.ErrTaskLineRoleRunning).
     public func setTaskLineRoleRunning(taskID: String, role: Components.Schemas.TaskLineRole, running: Bool) {
         if running {
             runningTaskLineRoles.insert(Self.taskLineKey(taskID, role))
@@ -2663,10 +2079,6 @@ public actor MockServer {
         "\(taskID)/\(role.rawValue)"
     }
 
-    /// Replays a recorded operator command, as the daemon's receipt replay
-    /// does: the recorded result for the same request, an immutable conflict
-    /// for any other body or kind under the command_id, nil when none is
-    /// recorded.
     private func replayOperatorCommand(_ command: Components.Schemas.ClientCommand) throws -> SubmitOutcome? {
         guard let recorded = resultsByCommandID[command.command_id] else { return nil }
         guard CommandResultTrust.accepts(recorded, for: command) else {
@@ -2683,8 +2095,6 @@ public actor MockServer {
         return .ok(commandResultTransform?(result) ?? result)
     }
 
-    /// Records a refresh request. Readings arrive through the pool's usage
-    /// record (advanceUsagePool), never through the receipt.
     private func submitRefreshUsageCommand(
         _ command: Components.Schemas.ClientCommand, _ payload: Components.Schemas.RefreshUsagePayload
     ) throws -> SubmitOutcome {
@@ -2699,13 +2109,6 @@ public actor MockServer {
                     pool: payload.pool, requested_at: currentTime)))
     }
 
-    /// Records a collector reassignment to an enrollment on the pool and, in
-    /// the same revision, the pool record it leaves, as the daemon's
-    /// `usagecollect.ReassignTx` does: the new collector, with the old
-    /// collector's readings, plan, model map, and refresh status cleared.
-    /// Availability answers and refusal marks stay, because they describe the
-    /// pool; a reading's exhausted mark goes with its reading. Naming the
-    /// current collector records only the receipt.
     private func submitReassignCollectorCommand(
         _ command: Components.Schemas.ClientCommand, _ payload: Components.Schemas.ReassignCollectorPayload
     ) throws -> SubmitOutcome {
@@ -2735,9 +2138,6 @@ public actor MockServer {
                     pool: payload.pool, collector: payload.enrollment_id, recorded_at: currentTime)))
     }
 
-    /// Changes or clears one role's line on a task (engine.ChangeTaskLineTx):
-    /// a role that already has the line records nothing new, and a role whose
-    /// attempt runs refuses with the current task.
     private func submitChangeTaskLineCommand(
         _ command: Components.Schemas.ClientCommand, _ payload: Components.Schemas.ChangeTaskLinePayload
     ) throws -> SubmitOutcome {
@@ -2747,8 +2147,6 @@ public actor MockServer {
         let key = Self.taskLineKey(payload.task_id, payload.role)
         let head = taskLineHeads[key]
         let same = selection == head?.line?.selection?.value1 && head?.line?.agent == nil
-        // The daemon checks the selection first, then answers a request for
-        // the line the role already has before it asks whether the role runs.
         if let selection {
             try validateLineSelection(selection, field: "selection", commandID: command.command_id)
         }
@@ -2795,12 +2193,6 @@ public actor MockServer {
                     line: taskLineHeads[key]?.line.map { .init(value1: $0) })))
     }
 
-    /// Moves a task parked on its implementer's exhausted quota window to an
-    /// enrollment its hold offers (engine.MoveParkedTaskTx). The mock pins
-    /// only the implementer, under the offer's pool, and releases the hold as
-    /// the parked attempt's start would; a task with no such hold, an
-    /// enrollment the hold does not offer, or a model or effort it does not
-    /// serve, is refused and records nothing.
     private func submitMoveParkedTaskCommand(
         _ command: Components.Schemas.ClientCommand, _ payload: Components.Schemas.MoveParkedTaskPayload
     ) throws -> SubmitOutcome {
@@ -2839,10 +2231,6 @@ public actor MockServer {
                 retry.id,
             ]
             .joined(separator: "/"))
-        // The provenance names the enrollment the move left, with the hold's
-        // mark, when the policy orders it (engine.movedPastMark): a v2 line's
-        // selection's enrollment. A v1 line names no enrollment, and an
-        // agents-form role orders nothing (engine.roleOrder, #2599).
         let leftEnrollment = head?.line.flatMap { $0.selection?.value1.enrollment_id }
         let left = leftEnrollment.flatMap { enrollment -> String? in
             let ordered = routingPolicy?.roles.contains { ($0.enrollments ?? []).contains(enrollment) }
@@ -2888,11 +2276,6 @@ public actor MockServer {
                     task_id: payload.task_id, choice: payload.choice, retry: retry, lines: [line])))
     }
 
-    /// The selection a choice from an offer runs on the implementer
-    /// (engine chosenSelection): the choice's enrollment with its model and
-    /// effort, or the implementer lineup line's where it names none. The
-    /// enrollment's discovered catalog must serve the pair; one with no
-    /// catalog takes only the lineup's. A refusal names the field.
     private func chosenSelection(
         _ choice: Components.Schemas.AlternateAgentChoice, commandID: String
     ) throws -> Components.Schemas.TaskLineSelection {
@@ -2913,11 +2296,6 @@ public actor MockServer {
         return selection
     }
 
-    /// Records the task_line_set event for a line version this mock wrote,
-    /// as the daemon's taskHistoryEvents builds it: the mock writes only v2
-    /// versions, so the selection is nil only on a cleared version, and the
-    /// superseded pair is the previous version in its own encoding, nil for
-    /// version 1 or after a cleared version.
     private func recordTaskLineEvent(
         taskID: String, lineID: String, role: Components.Schemas.TaskLineRole,
         selection: Components.Schemas.TaskLineSelection?, version: Int,
@@ -2934,18 +2312,10 @@ public actor MockServer {
                 kind: .task_line_set, recorded_at: currentTime))
     }
 
-    /// A selection as one string, for the mock's line identities.
     private static func selectionText(_ selection: Components.Schemas.TaskLineSelection) -> String {
         [selection.enrollment_id, selection.model_id, selection.effort].joined(separator: "/")
     }
 
-    /// The daemon's store check of a line's selection (signet
-    /// validateLineSelection, domain DiscoveredModelCatalog.Serves): the
-    /// enrollment is one the catalog lists, and when it has a discovery
-    /// record, the model is one the record lists, by id or else by resolved
-    /// model, at an effort one of those entries lists, or harness_default.
-    /// Claude Code's native-default model id names no catalog model. The
-    /// refusal names field and its leg, never the selection's text.
     private func validateLineSelection(
         _ selection: Components.Schemas.TaskLineSelection, field: String, commandID: String
     ) throws {
@@ -2972,9 +2342,6 @@ public actor MockServer {
         }
     }
 
-    /// Replaces the routing policy (engine.SetRoutingPolicyTx) when the
-    /// client's expected_revision names the current one; the orders the
-    /// current revision already holds record no new revision.
     private func submitSetRoutingPolicyCommand(
         _ command: Components.Schemas.ClientCommand, _ payload: Components.Schemas.SetRoutingPolicyPayload
     ) throws -> SubmitOutcome {
@@ -2993,8 +2360,6 @@ public actor MockServer {
                 .init(message: "the routing policy changed", current_policy: routingPolicy.map { .init(value1: $0) }))
         }
         guard let lineupRevision = agentCatalog.lineup_revision?.value1 else { throw OperatorSettingUnavailableError() }
-        // The daemon refuses an enrollment it doesn't hold by the role and
-        // position (engine.checkRoutingPolicyEnrollments), never the id.
         let held = Set(agentCatalog.enrollments.map(\.enrollment_id))
         for role in roles {
             if let position = role.enrollments?.firstIndex(where: { !held.contains($0) }) {
@@ -3003,7 +2368,6 @@ public actor MockServer {
                         + "routing policy enrollment is not one the store holds")
             }
         }
-        // The drain-first account must be the pool of an ordered enrollment.
         if let account = payload.drain_first_account {
             let ordered = Set(roles.flatMap { $0.enrollments ?? [] })
             guard
@@ -3031,10 +2395,6 @@ public actor MockServer {
                     expected_revision: payload.expected_revision, recorded: recorded, policy: policy)))
     }
 
-    /// Sets or clears one workflow policy layer (engine.SetWorkflowPolicyTx)
-    /// when the client's expected_revision names the current one; the value
-    /// the layer already holds records no new revision. The shape was checked
-    /// in validateStructure.
     private func submitSetWorkflowPolicyCommand(
         _ command: Components.Schemas.ClientCommand, _ payload: Components.Schemas.SetWorkflowPolicyPayload
     ) throws -> SubmitOutcome {
@@ -3069,17 +2429,8 @@ public actor MockServer {
                     revision: workflowPolicy.revision)))
     }
 
-    /// The most bytes a writer message's text may take
-    /// (domain.MaxOperatorMessageBytes).
     public static let maxWriterMessageBytes = 8 << 10
 
-    /// Records a message to a running cordoned writer and settles it at once,
-    /// in the daemon's order (signet.sendOperatorMessage): bad text is refused
-    /// before the replay read, and an invocation that isn't a cordoned writer
-    /// of the run records nothing. The mock has no run to offer the message
-    /// to, so a writer the timeline observes running takes it, and any other
-    /// writer's run has ended. The record isn't synchronized, so the revision
-    /// doesn't move.
     private func submitSendWriterMessageCommand(
         _ command: Components.Schemas.ClientCommand, _ payload: Components.Schemas.SendWriterMessagePayload
     ) throws -> SubmitOutcome {
@@ -3092,8 +2443,6 @@ public actor MockServer {
                 reason: "operator message text must be UTF-8 text of 1 to \(Self.maxWriterMessageBytes) bytes")
         }
         if let replay = try replayOperatorCommand(command) { return replay }
-        // An execution admission names its invocation's run, so one the
-        // run's timeline doesn't hold is not found, as on the daemon.
         guard let snapshot = runsByID[payload.run_id], let timeline = timelinesByRunID[payload.run_id],
             let admission = timeline.admissions.first(where: {
                 $0.invocation_id == payload.invocation_id && $0.kind == .execution
@@ -3101,8 +2450,6 @@ public actor MockServer {
         else {
             throw UnknownItemError(itemID: payload.invocation_id)
         }
-        // signet.recordedWriter: an attempt of an implementation stage, which
-        // the production lane names `implement` (domain.CanonicalStageRole).
         let recordedWriter = snapshot.run.stages.contains { stage in
             (stage.name == "implementation" || stage.name == "implement")
                 && stage.attempts.contains { $0.invocation_id == payload.invocation_id }
@@ -3132,8 +2479,6 @@ public actor MockServer {
                     settled_at: message.settled_at, refusal: message.refusal.map { .init(value1: $0.value1) })))
     }
 
-    /// The messages operators sent one writer invocation, in ordinal order,
-    /// for the transcript read's operator_messages.
     public func operatorMessages(runID: String, invocationID: String) -> [Components.Schemas.OperatorMessage] {
         operatorMessagesByInvocation[Self.operatorMessageKey(runID, invocationID)] ?? []
     }
@@ -3142,30 +2487,18 @@ public actor MockServer {
         "\(runID)/\(invocationID)"
     }
 
-    /// Creates new work for each distinct command ID and replays the original
-    /// result for an exact retry. The mock accepts any project; transport owns
-    /// revoked-device refusal, as for a decision command.
     private func submitTaskCommand(
         _ command: Components.Schemas.ClientCommand,
         _ payload: Components.Schemas.SubmitTaskPayload
     ) throws -> SubmitOutcome {
-        // The lines are checked and put in role order before the replay
-        // check, as the daemon does (signet canonicalTaskLines), so a retry
-        // listing the same lines in another order is the same request.
         var payload = payload
         let requestedLines = payload.task_lines
         payload.task_lines = try Self.canonicalTaskLines(payload.task_lines, commandID: command.command_id)
-        // Attachments are resolved before the replay check too, as the daemon
-        // does (signet ResolveTaskAttachments); their order is part of the
-        // request, so the stored request below compares it.
         let attachments = try resolveTaskAttachments(payload.attachments, commandID: command.command_id)
         var request = command
         request.payload = .submit_task(payload)
         let digest = MockContractValidation.sha256Digest(of: payload.source)
         if let recorded = resultsByCommandID[command.command_id] {
-            // A reused command_id replays only a submit_task result for the same
-            // device, project, source, name, and set of lines; anything else is
-            // an immutable conflict, matching the daemon's replay guard.
             guard case .submit_task(let record) = recorded.record,
                 record.device_id == command.device_id,
                 record.project_id == payload.project_id,
@@ -3178,8 +2511,6 @@ public actor MockServer {
             }
             return .ok(commandResultTransform?(recorded) ?? recorded)
         }
-        // Checked after the replay, in the order the client sent them, as the
-        // daemon checks them against its store (signet validateLineSelections).
         for (index, line) in (requestedLines ?? []).enumerated() {
             try validateLineSelection(
                 line.selection, field: "task_lines[\(index)].selection", commandID: command.command_id)
@@ -3190,10 +2521,6 @@ public actor MockServer {
         let taskID = "task-submitted-\(suffix)"
         let runID = "run-submitted-\(suffix)"
         let name = Self.submittedTaskName(operatorName: payload.name, source: payload.source, fallback: taskID)
-        // The daemon puts the source in the blob store before it records the
-        // task (signet task_submission), and the task names it as its
-        // work-item artifact, so the read endpoints can serve the text by
-        // the digest the task carries. Stored only for a fresh submission.
         attachmentsByDigest[digest] = Data(payload.source.utf8)
         revision += 1
         materializeSubmittedTask(
@@ -3214,10 +2541,6 @@ public actor MockServer {
         return .ok(commandResultTransform?(result) ?? result)
     }
 
-    /// The daemon's task-line check for a submission (domain
-    /// CanonicalTaskLineChoices): absent stays absent; a present list names
-    /// at least one role, each once, with a well-formed selection, and comes
-    /// back in TaskLineRole order. The store check is validateLineSelection.
     private static func canonicalTaskLines(
         _ lines: [Components.Schemas.TaskLineInput]?, commandID: String
     ) throws -> [Components.Schemas.TaskLineInput]? {
@@ -3233,12 +2556,6 @@ public actor MockServer {
         return Components.Schemas.TaskLineRole.allCases.compactMap { role in lines.first { $0.role == role } }
     }
 
-    /// The daemon's attachment check for a submission (signet
-    /// ResolveTaskAttachments and domain ValidateTaskAttachments): absent is
-    /// none; a present list is non-empty, every name and claim is well formed,
-    /// every digest is stored, and the sizes, count, and names fit the task's
-    /// limits. Each attachment takes its media type from its bytes' leading
-    /// signature and its size from the stored bytes, in submitted order.
     private func resolveTaskAttachments(
         _ inputs: [Components.Schemas.TaskAttachmentInput]?, commandID: String
     ) throws -> [Components.Schemas.TaskAttachment] {
@@ -3281,20 +2598,11 @@ public actor MockServer {
         return resolved
     }
 
-    /// The attachment names of a stored submit_task request as UTF-8 bytes.
-    /// The request comparison above uses String equality, which is canonical
-    /// equivalence; the daemon's request digest tells an NFC name from its
-    /// NFD form, so a replay renamed that way conflicts there and here.
     private static func attachmentNameBytes(_ command: Components.Schemas.ClientCommand?) -> [[UInt8]]? {
         guard case .submit_task(let payload)? = command?.payload else { return nil }
         return payload.attachments?.map { Array($0.name.utf8) }
     }
 
-    /// submittedTaskName mirrors the daemon: a trimmed operator-supplied name
-    /// wins (the daemon stores the whitespace-trimmed canonical form); a source
-    /// whose first non-empty line is a Markdown heading names the task from that
-    /// heading; anything else keeps the identifier fallback. The name has already
-    /// passed validateCommand, so a non-empty trim is guaranteed here.
     private static func submittedTaskName(
         operatorName: String?, source: String, fallback: String
     ) -> Components.Schemas.DisplayName {
@@ -3317,9 +2625,6 @@ public actor MockServer {
         return .init(text: fallback, source: .identifier)
     }
 
-    /// materializeSubmittedTask makes the created task and its specification run
-    /// visible to the read endpoints so a submission is followed by read-your-
-    /// write. The run is templated from a fixture to keep a valid shape.
     private func materializeSubmittedTask(
         taskID: String, runID: String, campaignID: String, artifactID: String,
         projectID: String, name: Components.Schemas.DisplayName, sourceDigest: String,
@@ -3328,9 +2633,6 @@ public actor MockServer {
     ) {
         let displayNames = Components.Schemas.DisplayNames(
             project: .init(text: projectID, source: .identifier), task: name)
-        // Template the run from a fixture for a valid shape, then clear the
-        // stages so their bindings do not name the fixture's run (a contract
-        // breach the read endpoints reject).
         if var template = RunFixtures.defaultRuns().first?.run {
             template.id = runID
             template.project_id = projectID
@@ -3346,9 +2648,6 @@ public actor MockServer {
             template.stages = []
             runsByID[runID] = .init(as_of_revision: revision, entity_version: 1, run: template)
         }
-        // The specification run's timeline carries its submission milestone. A
-        // campaign-backed run must show run-submitted evidence, so without this
-        // taskTimeline throws when the newly submitted task's timeline is opened.
         timelinesByRunID[runID] = .init(
             as_of_revision: revision, as_of: currentTime, run_id: runID,
             milestones: [
@@ -3357,14 +2656,6 @@ public actor MockServer {
                     invocation_id: "inv-\(runID)-1", recorded_at: currentTime)
             ],
             invocations: [], admissions: [], verifications: [], outcomes: RunFixtures.noOutcomes)
-        // The task projects its one specification run: an active, work-in-progress
-        // task positioned at that run, with the run and its campaign in the task's
-        // membership so taskTimeline agrees with the run store (mirrors the daemon
-        // and TaskFixtures.defaultTasks). Without the membership and position the
-        // task read is self-inconsistent and read-your-write on the timeline fails.
-        // Each operator line is version 1 of its role, set by the command when
-        // the task is created (engine SubmitTask), so a later change_task_line
-        // supersedes it.
         let taskLines = lines.map { line in
             let id = MockContractValidation.sha256Digest(
                 of: [taskID, line.role.rawValue, Self.selectionText(line.selection), "1", "", commandID]
@@ -3394,8 +2685,6 @@ public actor MockServer {
         tasksByID[taskID] = .init(as_of_revision: revision, entity_version: 1, task: task)
     }
 
-    /// Completes asynchronous mock work explicitly. Read endpoints never call
-    /// this hook, matching the daemon's side-effect-free reads.
     public func completePendingAgentWork() {
         for commandID in pendingSpecificationReplacements.keys.sorted() {
             guard var replacement = pendingSpecificationReplacements.removeValue(forKey: commandID)
@@ -3540,10 +2829,6 @@ public actor MockServer {
         }
     }
 
-    /// Reconstruct the body Signet compares on command-id replay. A valid
-    /// typed payload becomes its canonical durable message; malformed typed
-    /// input falls back to the raw structural message, so the already-written
-    /// command remains the sole replay authority.
     private static func normalizedReplayCommand(
         _ command: Components.Schemas.ClientCommand,
         _ payload: Components.Schemas.DecisionPayload
@@ -3580,10 +2865,6 @@ public actor MockServer {
                 + "\(revision.scope.touches_control_plane)")
     }
 
-    /// A distinct digest for a revised closure proposal: an approve_with_changes
-    /// flips only resolves, so the digest is derived from the prior digest and
-    /// the new flag. It must differ from the prior digest, which the caller
-    /// already ensured by rejecting an unchanged resolves.
     private static func closureProposalDigest(prior: String, resolves: Bool) -> String {
         MockContractValidation.sha256Digest(of: "\(prior)|resolves:\(resolves)")
     }
@@ -3620,10 +2901,6 @@ public actor MockServer {
             && revision.scope.touches_control_plane == facts.scope.touches_control_plane
     }
 
-    /// The concluding decision's item side: version bump, terminal status,
-    /// and the decision instant stamped in the same mutation as the flip
-    /// (signet concludeItem, #171), with the conclusion naming the command
-    /// (#2097); a retry replays the recorded result and never re-stamps.
     private func concluded(
         _ snapshot: Components.Schemas.AttentionItemSnapshot,
         as status: Components.Schemas.ItemStatus,
@@ -3640,12 +2917,6 @@ public actor MockServer {
         return applied
     }
 
-    /// The decision conclusion signet's commandDecision records: the
-    /// command, its action and device with the device's name at decision
-    /// time, and the route list a route-carrying action sent, sorted by
-    /// finding. The daemon refuses a command from a device it has no row
-    /// for; the permissive mock accepts unpaired devices, so it names one
-    /// by its id.
     private func decisionConclusion(
         _ command: Components.Schemas.ClientCommand,
         _ payload: Components.Schemas.DecisionPayload,
@@ -3654,7 +2925,6 @@ public actor MockServer {
         let routes: [Components.Schemas.AlternativeChoice]? =
             switch payload.action {
             case .adjudicate_findings:
-                // The conclusion records each route, never the reply reason.
                 payload.finding_routes?.map { .init(finding_id: $0.finding_id, route: $0.route) }
             case .choose_alternative_route: payload.alternative_choices
             default: nil
@@ -3676,8 +2946,6 @@ public actor MockServer {
                         answer_route: payload.answer_route.map { .init(value1: $0.value1) }))))
     }
 
-    /// A conclusion the daemon writes on its own close: cause, instant, the
-    /// one-sentence reason, and the replacement it minted, if any.
     static func daemonConclusion(
         _ cause: Components.Schemas.ConclusionCause, at instant: Date, reason: String,
         successor: String? = nil

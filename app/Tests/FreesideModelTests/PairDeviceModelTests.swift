@@ -3,8 +3,6 @@ import Testing
 
 @testable import FreesideModel
 
-/// A source that answers from a queue, one answer per `mint()`, and can
-/// hold an answer until the test releases it.
 private actor ScriptedPairingCodeSource: PairingCodeSource {
     private var answers: [Result<MintedPairingCode, PairingCodeFailure>]
     private var gate: CheckedContinuation<Void, Never>?

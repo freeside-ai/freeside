@@ -1,10 +1,5 @@
 import SwiftUI
 
-/// The iPhone's Settings: a grouped list of the eight panes, pushed from the
-/// bottom bar's gear, each row trailing a summary of its pane and pushing
-/// it, as the 4 Nov 2026 handoff draws it (`phoneSettings`, canvas band 1).
-/// The stack's back button returns to Freeside. Only iOS presents it; it
-/// compiles on the Mac too so the screenshot suite renders it.
 struct SettingsList: View {
     let navigation: NavigationModel
     let sync: SettingsSync
@@ -27,9 +22,6 @@ struct SettingsList: View {
         #if os(iOS)
             .navigationTitle("Settings")
         #endif
-        // Here, not in the Devices pane, because the Devices row states the
-        // list. On appear, and again when the heartbeat observes a newer
-        // revision.
         .task(id: sync.devices.observedRevision) {
             guard rendersInteractiveControls else { return }
             await sync.devices.loadIfStale()
@@ -46,8 +38,6 @@ struct SettingsList: View {
                 }
                 .buttonStyle(.plain)
             }
-            // The iPhone holds no daemon version: it comes from the Mac's
-            // menu-bar model (the handoff's "Values sync lacks").
             if let host {
                 Text(host)
                     .font(FreesideFont.cardBody)
@@ -70,9 +60,6 @@ struct SettingsList: View {
         }
     }
 
-    /// The label, the pane's summary in dim mono, and the chevron that says
-    /// the row opens. At the accessibility sizes the summary drops under
-    /// the label.
     private func row(_ label: String, summary: String) -> some View {
         Group {
             if dynamicTypeSize.isAccessibilitySize {

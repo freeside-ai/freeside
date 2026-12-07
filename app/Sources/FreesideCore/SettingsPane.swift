@@ -1,8 +1,6 @@
 import FreesideAPI
 import SwiftUI
 
-/// Which client draws Settings, as a value so the screenshot suite can
-/// render the iPhone's words from a Mac host.
 enum SettingsClient {
     case mac
     case iPhone
@@ -25,10 +23,6 @@ enum SettingsClient {
     }
 }
 
-/// What the Settings panes and the iPhone list's summaries read from a
-/// paired session. The models are built once per coordinator by the window
-/// or the root view that holds them, so the list's summaries and the pane
-/// it pushes read the same state.
 @MainActor
 struct SettingsSync {
     let devices: DevicesModel
@@ -38,45 +32,29 @@ struct SettingsSync {
     let executionHosts: ExecutionHostsModel
     let freshness: InboxStore.Freshness
     let lastUpdatedAt: Date?
-    /// The highest server revision the heartbeat observed.
     let revision: Int64?
     let projects: [String]
-    /// This device's id, for when a notification's link was last opened
-    /// here.
     let deviceID: String
-    /// Passed to the Devices pane's revoke confirmation.
     let unresolvedActionCount: Int
-    /// The synced inbox: the System Health pane lists its findings, and the
-    /// Mac seats a finding's card on it.
     let store: InboxStore
-    /// The unattended-admission gate as the last bootstrap reported it
-    /// (#980), which the standing stopped indicator also reads.
     let unattendedOperation: Components.Schemas.UnattendedOperationSnapshot?
 
     var findings: SystemHealthFindings {
         SystemHealthFindings(open: store.openSnapshots, closed: store.closedSnapshots)
     }
 
-    /// Paired device names by id, once the Devices list has loaded, so the
-    /// Agents pane names the device that set the policy.
     var deviceNames: [String: String] {
         let rows = [devices.currentDevice].compactMap(\.self) + devices.otherDevices + devices.revokedDevices
         return Dictionary(rows.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
     }
 }
 
-/// The words trailing each row of the iPhone's Settings list: what the pane
-/// it opens holds, in a few mono words.
 @MainActor
 enum SettingsSummary {
-    /// General: the one preference the app stores.
     static func general(_ preferences: DecisionFlowPreferences) -> String {
         preferences.advancesToNextItem ? "Advance on" : "Advance off"
     }
 
-    /// Agents: an unanswered change, or the enrollments the policy orders
-    /// (the agent names an older revision recorded), each once, in role
-    /// order.
     static func agents(_ routing: RoutingPolicyModel) -> String {
         if let pending = routing.pending, pending.receipt == nil { return "Unconfirmed" }
         guard let policy = routing.policy else { return "No policy" }
@@ -85,8 +63,6 @@ enum SettingsSummary {
         return names.isEmpty ? "Lineup order" : names.joined(separator: " · ")
     }
 
-    /// Workflow: an unanswered command, or the gates that ask first in any
-    /// section.
     static func workflow(_ workflow: WorkflowPolicyModel) -> String {
         if let pending = workflow.pending, pending.receipt == nil { return "Unconfirmed" }
         guard workflow.policy != nil else { return "Not synced" }
@@ -101,7 +77,6 @@ enum SettingsSummary {
         }
     }
 
-    /// Usage: an unanswered command, or how many pools sync holds.
     static func usage(_ usage: AccountUsageModel) -> String {
         if let pending = usage.pending, pending.receipt == nil { return "Unconfirmed" }
         switch usage.pools.count {
@@ -111,8 +86,6 @@ enum SettingsSummary {
         }
     }
 
-    /// Devices: this device, how many others are paired, and how many are
-    /// revoked, once the list has loaded.
     static func devices(_ devices: DevicesModel, client: SettingsClient) -> String {
         switch devices.loadState {
         case .loading:
@@ -132,7 +105,6 @@ enum SettingsSummary {
         }
     }
 
-    /// Notifications: this device's switch, once the list has loaded.
     static func notifications(_ devices: DevicesModel) -> String {
         switch devices.loadState {
         case .loading: "Loading…"
@@ -141,8 +113,6 @@ enum SettingsSummary {
         }
     }
 
-    /// System Health on the iPhone: how many findings are open, and how
-    /// many of those block unattended work.
     static func systemHealth(_ findings: SystemHealthFindings) -> String {
         switch (findings.openCount, findings.blockingCount) {
         case (0, _): "Nothing open"
@@ -151,13 +121,10 @@ enum SettingsSummary {
         }
     }
 
-    /// System Health in the Mac source list: the open count, or nothing
-    /// when none is open.
     static func systemHealthCount(_ findings: SystemHealthFindings) -> String? {
         findings.openCount == 0 ? nil : "\(findings.openCount)"
     }
 
-    /// Daemon, in the words the freshness banner's keyword uses.
     static func daemon(_ freshness: InboxStore.Freshness) -> String {
         switch freshness {
         case .unvalidated: "Checking"
@@ -170,8 +137,6 @@ enum SettingsSummary {
     }
 }
 
-/// The daemon's host as Settings names it: the host, with the port when the
-/// address carries one, as a development instance's does.
 enum SettingsHost {
     static func line(_ url: URL?) -> String? {
         guard let host = url?.host() else { return nil }
@@ -179,11 +144,6 @@ enum SettingsHost {
     }
 }
 
-// MARK: - Pane grammar
-
-/// The pane's opening: the title in the serif, one dim line under it. A
-/// view whose title is a sentence rather than its own name passes a
-/// keyword, drawn above the title as the sheet header draws its eyebrow.
 struct SettingsPaneHead: View {
     var keyword: String? = nil
     let title: String
@@ -212,7 +172,6 @@ struct SettingsPaneHead: View {
     }
 }
 
-/// A section of a pane: its keyword head (R1) over its groups.
 struct SettingsSection<Content: View>: View {
     let keyword: String
     @ViewBuilder let content: Content
@@ -226,7 +185,6 @@ struct SettingsSection<Content: View>: View {
     }
 }
 
-/// Grouped rows on one bordered box with a hairline between each (R3).
 struct SettingsGroup<Element, ID: Hashable, Row: View>: View {
     let elements: [Element]
     let id: KeyPath<Element, ID>
@@ -262,10 +220,6 @@ extension SettingsGroup where Element: Hashable, ID == Element {
     }
 }
 
-/// One row of a group: the label in the fact-label face with one dim line
-/// under it, an optional wax warning under that, and the control at the
-/// value. At the accessibility sizes the control drops under the label, so
-/// a long label never squeezes it.
 struct SettingsRow<Control: View>: View {
     let label: String
     var line: String? = nil
@@ -321,11 +275,6 @@ extension SettingsRow where Control == EmptyView {
     }
 }
 
-/// A popup's trigger (the canvas's `popupCtl`): the value in the sans
-/// medium, then a dim `⌃⌄`, on ground-2 in a box with the window border. A
-/// label, not a control: a pane puts it inside its `Menu`, which
-/// `ImageRenderer` can't draw, so the goldens show the label. The value
-/// wraps past 280 points, so a long one never takes the whole row.
 struct SettingsPopupLabel: View {
     let text: String
     @Environment(\.isEnabled) private var isEnabled
@@ -351,7 +300,6 @@ struct SettingsPopupLabel: View {
     }
 }
 
-/// A pane's padding inside the window or the pushed page.
 enum SettingsPaneInsets {
     static func grammar(_ client: SettingsClient) -> EdgeInsets {
         switch client {
@@ -360,15 +308,11 @@ enum SettingsPaneInsets {
         }
     }
 
-    /// The space between a pane's sections.
     static func sectionSpacing(_ client: SettingsClient) -> CGFloat {
         client == .mac ? 18 : 20
     }
 }
 
-/// Proposes at most `maxWidth` to its one subview and takes the subview's
-/// own size, so a long text wraps at the cap while a short one keeps its
-/// width. A `frame(maxWidth:)` would take the whole cap whenever offered it.
 private struct CappedWidth: Layout {
     let maxWidth: CGFloat
 
@@ -385,10 +329,6 @@ private struct CappedWidth: Layout {
     }
 }
 
-// MARK: - General
-
-/// The General pane: the one preference the app stores, the Decision Flow
-/// toggle (◆1 of the 4 Nov 2026 handoff).
 struct GeneralPane: View {
     let preferences: DecisionFlowPreferences
     var client: SettingsClient = .current
@@ -403,10 +343,6 @@ struct GeneralPane: View {
     }
 }
 
-/// A drawn switch for the screenshot suite: `ImageRenderer` doesn't draw
-/// `Toggle`. The canvas's `toggle`: 34 by 20, the accent with a ground-2
-/// knob on the right when on, ground-3 with a bordered knob on the left
-/// when off.
 struct SettingsToggleStandIn: View {
     let isOn: Bool
 
@@ -427,11 +363,6 @@ struct SettingsToggleStandIn: View {
     }
 }
 
-// MARK: - The pane switch
-
-/// One Settings pane, shared by the Mac window and the iPhone's pushed
-/// page. `sync` is nil before the device pairs; the panes that read the
-/// daemon then say so, and General still works.
 struct SettingsPaneView: View {
     let page: NavigationModel.SettingsPage
     let sync: SettingsSync?
@@ -441,11 +372,8 @@ struct SettingsPaneView: View {
     #if os(macOS)
         var mac: DaemonPane.MacDaemon? = nil
     #endif
-    /// Opens a System Health finding's card.
     var openFinding: (String) -> Void = { _ in }
-    /// Shows the list narrowed to the tasks waiting for a slot on a pool.
     var openSlotWaiters: (String) -> Void = { _ in }
-    /// Where the System Health pane keeps its History fold's state.
     var listDefaults: UserDefaults = .standard
     var rendersInteractiveControls = true
 
@@ -529,8 +457,6 @@ struct SettingsPaneView: View {
         }
     }
 
-    /// The Devices pane's Pair a Device…: the Mac's, with a supervised
-    /// daemon; never the iPhone's.
     private var pairDevice: (() -> Void)? {
         #if os(macOS)
             mac?.pairDevice
@@ -539,9 +465,6 @@ struct SettingsPaneView: View {
         #endif
     }
 
-    /// Unpaired, the Mac still draws its supervised daemon with Start or
-    /// Stop, as the menu-bar panel does; with no daemon to draw it says
-    /// to pair, as the other panes do.
     @ViewBuilder private var daemonPane: some View {
         let daemonSync = sync.map {
             DaemonPane.Sync(

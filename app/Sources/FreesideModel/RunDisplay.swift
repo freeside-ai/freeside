@@ -9,12 +9,6 @@ package enum RunDisplay {
         case completion(String)
     }
 
-    /// Newest activity first, falling back to submission, with undated runs
-    /// last and the id as the tie-breaker. Ordering by last activity lets an
-    /// operator find a run relative to the last thing that happened to it,
-    /// which is what the list is scanned for; the cost is that a late
-    /// observation can lift a finished run above later-started ones, so the
-    /// row shows the instant that decided its place.
     static func sortedRuns(
         _ runs: [Components.Schemas.RunSnapshot]
     ) -> [Components.Schemas.RunSnapshot] {
@@ -34,10 +28,6 @@ package enum RunDisplay {
         }
     }
 
-    /// The stage's round: its attempt count. Specification has none, since
-    /// its attempts are invocations (a research continuation, a Discuss
-    /// reply, a revision, a retry) and the client can't tell them apart, so
-    /// a count would read a reply as a new round (#1462).
     static func round(_ stage: Components.Schemas.Stage) -> String? {
         guard !stage.attempts.isEmpty, canonicalStageName(stage.name) != "specification" else { return nil }
         return "Round \(stage.attempts.count)"
@@ -49,12 +39,6 @@ package enum RunDisplay {
         let completed: Set<Components.Schemas.StageName>
     }
 
-    /// Production runs append implementation passes without recording review
-    /// or verification stages. A verification milestone or publication
-    /// progress supplies that position (#3446); Review is completed by
-    /// position here, and only `openReviewRound` shows a live review round.
-    /// The holds that place a run in Verification: the publication cycle's
-    /// (daemon/internal/domain/observation.go).
     package static let publicationHoldReasons: Set<Components.Schemas.RunHoldReason> = [
         .verification_findings, .trust_blocked, .base_advanced, .recipe_revoked,
         .scope_conflict, .publication_environment, .external_conflict, .verification_memory_limit,
@@ -79,15 +63,10 @@ package enum RunDisplay {
         return WorkflowPhase(stage: .implementation, round: round(stage), completed: [])
     }
 
-    /// The milestones a run records around its verification.
     static let verificationMilestones: Set<Components.Schemas.RunMilestoneKind> = [
         .verification_started, .verification_passed, .verification_failed,
     ]
 
-    /// The newest review round the run waits on: one pending or running,
-    /// requested after the run's newest verification result. A run records
-    /// no review stage, so this is how the run page reads "Review · Round N"
-    /// while an external round's review is open (#3446). Nil when none is.
     package static func openReviewRound(
         _ rounds: [Components.Schemas.RunReviewRound], milestones: [Components.Schemas.RunMilestone]
     ) -> Int? {
@@ -100,11 +79,6 @@ package enum RunDisplay {
         }.map(\.round).max()
     }
 
-    /// Shared by the row title and timeline header so they agree on the phase
-    /// and round the run records. `openReviewRound`, from the run's timeline,
-    /// names a review round in progress, so only the run page, which holds
-    /// the timeline, reads "Review · Round N"; a caller without it passes
-    /// none.
     package static func stageHeading(
         _ run: Components.Schemas.Run, task: Components.Schemas.Task? = nil,
         attentionItems: [Components.Schemas.AttentionItemSnapshot] = [], openReviewRound: Int? = nil
@@ -129,18 +103,11 @@ package enum RunDisplay {
         return (stageLabel(stage.name), round(stage))
     }
 
-    /// A run that has no stage yet is titled by its project so the row is never blank.
     static func title(_ run: Components.Schemas.Run) -> String {
         guard let heading = stageHeading(run) else { return projectName(run) }
         return [heading.label, heading.round].compactMap { $0 }.joined(separator: " · ")
     }
 
-    /// The row's meta line: project, work unit when named, and when the run
-    /// was last active. The activity instant is the one `sortedRuns` orders
-    /// by, so the list's order can be read off the cards. Under a day it
-    /// reads as the inbox's coarse relative time; from a day on it carries
-    /// the date, so two runs at the same clock time on different days never
-    /// read alike. The submission instant stays on the run timeline.
     static func metaLine(_ run: Components.Schemas.Run, now: Date) -> String {
         var parts = [projectName(run)]
         if let workUnit = run.display_names?.value1.task.text, !workUnit.isEmpty {
@@ -159,33 +126,19 @@ package enum RunDisplay {
         return "last active \(AttentionDisplay.relativeRowTime(activity, now: now)) ago"
     }
 
-    /// The exact last-activity instant behind the row's coarse segment,
-    /// for the macOS hover help.
     static func exactActivityTimestamp(_ run: Components.Schemas.Run) -> String? {
         run.last_activity_at?.formatted(.iso8601)
     }
 
-    /// The daemon's production lane records its implementation stage as
-    /// `implement` (daemon/internal/engine/production_workflow.go), so that
-    /// name reads as the implementation stage rather than a fifth one.
     package static func canonicalStageName(_ name: String) -> String {
         name == "implement" ? Components.Schemas.StageName.implementation.rawValue : name
     }
 
-    /// A workflow stage takes its display label; any other recorded name
-    /// is shown capitalized.
     package static func stageLabel(_ name: String) -> String {
         Components.Schemas.StageName(rawValue: canonicalStageName(name))
             .map(AttentionDisplay.label) ?? name.capitalized
     }
 
-    /// The timeline title names the run's phase, as the task page's run
-    /// card does: `Specification` for a run whose only stage is
-    /// specification, `Implementation · Attempt N` for any other campaign
-    /// run that has a stage. `Run` carries no role, so a campaign run with
-    /// no stage yet keeps `Attempt N`. A run outside a campaign, or missing
-    /// its attempt number, is titled by its short id. The exact id is in
-    /// the header's technical details.
     package static func timelineTitle(_ run: Components.Schemas.Run) -> String {
         guard run.campaign_id != nil, let attempt = run.attempt_number else {
             return "Run \(ShortIdentifier.short(run.id))"
@@ -195,8 +148,6 @@ package enum RunDisplay {
         return "\(AttentionDisplay.label(.implementation)) · Attempt \(attempt)"
     }
 
-    /// The daemon builds a specification run with a single specification
-    /// stage, and an implementation run never records one.
     private static func isSpecificationOnly(_ run: Components.Schemas.Run) -> Bool {
         run.stages.count == 1 && canonicalStageName(run.stages[0].name) == "specification"
     }
@@ -206,17 +157,8 @@ package enum RunDisplay {
         return project.isEmpty ? run.project_id : project
     }
 
-    /// The pipeline's stages in order: the generated cases without
-    /// `unknown`, the member the app decodes a stage it doesn't know as.
     static let pipelineStages = Components.Schemas.StageName.allCases.filter { $0 != .unknown }
 
-    /// The four workflow stages in order, then any stage the daemon
-    /// recorded under another name. Production uses its derived workflow
-    /// phase; other runs use the last recorded stage. Stages left behind read
-    /// completed, the current stage carries outcome and lifecycle, and the rest are pending.
-    /// A `stage` the task names over the run's own phase (`TaskDisplay.CurrentStage`)
-    /// is current instead, with the stages before it completed, so the
-    /// spoken rail says what the heading does.
     static func stageRail(
         _ run: Components.Schemas.Run, stage named: Components.Schemas.StageName? = nil
     ) -> DecisionStageRailPresentation {
@@ -228,8 +170,6 @@ package enum RunDisplay {
             names.append((name: name, label: stageLabel(name)))
         }
         let phase = workflowPhase(run)
-        // A stage this build doesn't know names no position on the rail, so
-        // it marks no stage completed.
         let override = named.flatMap { $0 == phase?.stage || $0 == .unknown ? nil : $0 }
         let current = override?.rawValue ?? phase?.stage.rawValue ?? recorded.last
         let completed =
@@ -241,8 +181,6 @@ package enum RunDisplay {
                 if completed.contains(name) {
                     .completed
                 } else if name == current {
-                    // A run that finished its own phase is under way again
-                    // in the stage the task names.
                     override != nil && currentStageState(run) == .completed ? .current : currentStageState(run)
                 } else if recorded.contains(name) {
                     .completed
@@ -257,10 +195,6 @@ package enum RunDisplay {
                 .joined(separator: ", "))
     }
 
-    /// An unobserved run marks nothing current: the daemon recorded no
-    /// milestone, so the rail must not claim a stage is under way. A stopped
-    /// or abandoned run marks nothing current either: its stage neither
-    /// finished nor failed. A handed-off specification run finished its stage.
     private static func currentStageState(
         _ run: Components.Schemas.Run
     ) -> DecisionStageRailPresentation.State {
@@ -275,9 +209,6 @@ package enum RunDisplay {
         }
     }
 
-    /// The daemon constructs a single specification stage and permits retry
-    /// parents only on implementation runs. Classify from the source so a
-    /// partially loaded list does not turn a handoff into retry wording.
     private static func isSpecificationHandoff(_ run: Components.Schemas.Run) -> Bool {
         run.campaign_id != nil && run.attempt_number != nil
             && run.lifecycle == .finished && run.superseded_by != nil
@@ -312,13 +243,8 @@ package enum RunDisplay {
         run.billable_cost_so_far.map { AttentionDisplay.costSoFar($0.value1) }
     }
 
-    /// The value a row shows for a fact the admission did not record. It is
-    /// never filled from current configuration (#979).
     package static let unavailable = "Unavailable"
 
-    /// One line naming what ran an invocation and where: harness, model,
-    /// effort, and the host an attempt names, skipping any the admission did
-    /// not record. Nil when it recorded none.
     package static func admissionLine(
         _ facts: Components.Schemas.InvocationAdmissionFacts, hosts: ExecutionHostNames = .init()
     ) -> String? {
@@ -331,9 +257,6 @@ package enum RunDisplay {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    /// The admission's facts as labeled rows, with each value the admission
-    /// did not record shown as unavailable: the profile, the operating mode,
-    /// and, for a review, one independence row per writing role.
     package static func admissionRows(
         _ facts: Components.Schemas.InvocationAdmissionFacts, hosts: ExecutionHostNames = .init()
     ) -> [AttentionDisplay.BindingRow] {
@@ -342,12 +265,6 @@ package enum RunDisplay {
             + (facts.independence ?? []).map { row("Independence", independence($0)) }
     }
 
-    /// The admission's rows less the ones `admissionLine` already states, for
-    /// the run page's `Admission Details` fold. A fact the admission did not
-    /// record keeps its unavailable row, and a clamped effort keeps its row,
-    /// because the summary line shows only the requested effort. The host
-    /// keeps its row too: the fold is where an attempt's placement is read
-    /// with its isolation.
     package static func admissionDetailRows(
         _ facts: Components.Schemas.InvocationAdmissionFacts, hosts: ExecutionHostNames = .init()
     ) -> [AttentionDisplay.BindingRow] {
@@ -364,18 +281,12 @@ package enum RunDisplay {
         return admissionRows(facts, hosts: hosts).filter { !stated.contains($0.label) }
     }
 
-    /// The first four rows' labels in lowercase, then how many more, as the
-    /// closed fold's summary: `enrollment · selection · cost owner ·
-    /// credential mode · 3 more`.
     package static func admissionDetailsSummary(_ rows: [AttentionDisplay.BindingRow]) -> String {
         let named = rows.prefix(4).map { $0.label.lowercased() }
         let more = rows.count - named.count
         return (named + (more > 0 ? ["\(more) more"] : [])).joined(separator: " · ")
     }
 
-    /// What ran an invocation, who pays for it, how it was contained, and
-    /// the host it ran on. Unlike the other rows, Host is left out rather
-    /// than shown as unavailable when there is none to name.
     package static func profileRows(
         _ facts: Components.Schemas.InvocationAdmissionFacts, hosts: ExecutionHostNames = .init()
     ) -> [AttentionDisplay.BindingRow] {
@@ -409,8 +320,6 @@ package enum RunDisplay {
         }
     }
 
-    /// The requested effort, with the harness's own name for it when the two
-    /// differ, so a clamp (max passed as xhigh) is shown, never hidden.
     private static func effort(_ facts: Components.Schemas.InvocationAdmissionFacts) -> String? {
         guard let requested = facts.requested_effort?.value1 else { return facts.native_effort }
         let name = label(requested)
@@ -418,30 +327,18 @@ package enum RunDisplay {
         return "\(name) (passed as \(native))"
     }
 
-    /// The admission of one invocation of the run, nil when the run's
-    /// timeline records none for it.
     package static func admission(
         for invocationID: String, in timeline: Components.Schemas.RunTimeline
     ) -> Components.Schemas.InvocationAdmissionFacts? {
         timeline.admissions.last { $0.invocation_id == invocationID }
     }
 
-    /// The latest execution admission for `role` among a run's admissions:
-    /// the one the task page's Current Run reads, skipping reviews and the
-    /// run's other roles.
     package static func latestExecutionAdmission(
         _ timeline: Components.Schemas.RunTimeline, role: Components.Schemas.RoleName
     ) -> Components.Schemas.InvocationAdmissionFacts? {
         timeline.admissions.last { $0.kind == .execution && $0.role?.value1 == role }
     }
 
-    /// The admitting backend in words. Each known class leads with warded or
-    /// cordoned, because a cordoned run is never shown as warded
-    /// (`docs/plan.md` §5.7, Cordoned Runs). The backend is an open string on
-    /// the wire; a class this client does not know shows its daemon name,
-    /// which is what `freesided doctor` prints. A cordoned run on another
-    /// host names that host's run account, which need not be the owner's,
-    /// and no account when this client doesn't know the host.
     package static func isolationLabel(
         _ backend: String, hostID: String?, hosts: ExecutionHostNames
     ) -> String {
@@ -531,8 +428,6 @@ package enum RunDisplay {
         return .milestone("No milestone recorded")
     }
 
-    /// What a run's specification digest is, which the header says as a
-    /// sentence and the Identifiers section says as a row label.
     private enum SpecificationStanding {
         case source
         case approved
@@ -561,8 +456,6 @@ package enum RunDisplay {
         }
     }
 
-    /// The Identifiers row that carries the digest. A row label is
-    /// Title Case (R9); the header's line is prose and keeps its own case.
     package static func specificationRowLabel(
         _ run: Components.Schemas.Run, approval: TaskDisplay.SpecificationApproval
     ) -> String {
@@ -573,11 +466,6 @@ package enum RunDisplay {
         }
     }
 
-    /// The run header's plain specification line, without the digest that moved
-    /// to technical details. A source or approved run names itself; an
-    /// unavailable approval says so rather than labelling a digest that is no
-    /// longer beside it. `specificationRowLabel` names the technical-details
-    /// row that still carries the digest.
     package static func specificationHeaderLabel(
         _ run: Components.Schemas.Run, approval: TaskDisplay.SpecificationApproval
     ) -> String {
@@ -603,8 +491,6 @@ package enum RunDisplay {
 
     package static func label(_ value: Components.Schemas.RunMilestoneKind) -> String {
         switch value {
-        // The milestone says one agent invocation ended, whatever its result.
-        // The raw kind read as "Terminal Recorded", as if the task were done.
         case .terminal_recorded: "Invocation Ended"
         default: value.rawValue.replacingOccurrences(of: "_", with: " ").capitalized
         }
@@ -647,17 +533,6 @@ package enum RunDisplay {
         }
     }
 
-    /// A hold's typed fact in words, beside the hold's label, which stays one
-    /// short phrase per reason: a capacity hold's pool or memory, and the
-    /// selection part an admission hold refused. Reads only the fact that
-    /// belongs to the hold's reason, and only when the hold is `runID`'s:
-    /// another run's hold, another reason, or a missing fact (a stored
-    /// `identity_parallelism` hold names no pool, and most admission holds
-    /// name no part) has none. The words carry no tense, because a finished
-    /// run's hold is a past observation. The memory figures are the
-    /// reservations the hold recorded, not live use. A cordoned launch's
-    /// hosts are `holdHosts`; its fact is how many older launches are ahead,
-    /// after the host's own state when the daemon's is the only one known.
     package static func holdFact(
         _ hold: Components.Schemas.RunHold, runID: String, hosts: ExecutionHostNames = .init()
     ) -> String? {
@@ -690,19 +565,12 @@ package enum RunDisplay {
         }
     }
 
-    /// One host a held cordoned launch was considered for, and what closed
-    /// it to the launch.
     package struct HoldHost: Equatable, Identifiable {
         package let id: String
         package let name: String
         package let state: String
     }
 
-    /// The hosts a `cordoned_launch_cap` hold considered, under the same run
-    /// and reason checks as `holdFact`. None on a deployment with only the
-    /// daemon's own host: `holdFact` says its state, with no host to tell it
-    /// from. With others known it's named even alone, since a launch started
-    /// again is considered for its recorded host only.
     package static func holdHosts(
         _ hold: Components.Schemas.RunHold, runID: String, hosts: ExecutionHostNames
     ) -> [HoldHost] {
@@ -731,8 +599,6 @@ package enum RunDisplay {
         return host
     }
 
-    /// What closed the host to the launch, each condition under its own
-    /// words and a full count with its figures.
     private static func hostState(_ host: Components.Schemas.CordonedLaunchHost) -> String {
         guard !host.conditions.isEmpty else { return "Open to this launch" }
         return host.conditions.map { condition in
@@ -746,11 +612,6 @@ package enum RunDisplay {
         .joined(separator: " · ")
     }
 
-    /// What a task held with this fact waits for. It promises that the wait
-    /// clears itself only while some host is open, or closed by nothing but
-    /// launches that will end, and asks for a limit only where a host has
-    /// none set. A hold that considered one host speaks of that host: others
-    /// may be open, but the launch can't run on them.
     package static func cordonedLaunchGuidance(_ launch: Components.Schemas.CordonedLaunchHold) -> String {
         func lacksLimit(_ host: Components.Schemas.CordonedLaunchHost) -> Bool {
             host.cordoned_count?.value1.limit == 0
@@ -779,9 +640,6 @@ package enum RunDisplay {
             : "\(wait) This work waits for \(launch.hosts.count == 1 ? "it" : "a host") to open."
     }
 
-    /// The part of a refused selection the daemon doesn't serve, naming the
-    /// enrollment the daemon holds for a model or effort. The hold never
-    /// carries what the operator typed, so neither does this.
     package static func unservedFact(_ unserved: Components.Schemas.AdmissionUnserved) -> String {
         let enrollment = unserved.enrollment_id ?? "the enrollment"
         switch unserved.part {
@@ -792,8 +650,6 @@ package enum RunDisplay {
         }
     }
 
-    /// MiB as GiB with one decimal. `String(format:)` ignores the device
-    /// locale, so the figure and its screenshots read the same everywhere.
     private static func gibibytes(_ mib: Int) -> String {
         String(format: "%.1f GiB", Double(mib) / 1024)
     }

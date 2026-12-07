@@ -2,28 +2,14 @@ import FreesideAPI
 import FreesideModel
 import SwiftUI
 
-/// Rule 13 (#1131): an ended writer invocation's `Open Transcript` link on
-/// the run page, with a dim mono `unverified` beside it. A tap reads the
-/// invocation's transcript reference and prompt, fetches the bytes through
-/// the shared attachment loader, so the card's size and availability gates
-/// apply, and opens the transcript sheet. A read with no transcript, one
-/// over the device's size cap, and a fetch that fails each say so under the
-/// link and open nothing.
-///
-/// A running writer's link (#1926) opens the running sheet straight away,
-/// which reads the live transcript itself and becomes the finished or
-/// failed sheet once the writer's transcript is kept.
 struct InvocationTranscriptLink: View {
     let coordinator: SyncCoordinator
     let runID: String
     let invocationID: String
-    /// The stage and attempt, such as `Implementation · Round 1`.
     let title: String
     let outcome: AgentTranscriptSheet.Outcome
     let workingTime: TimeInterval?
-    /// When a running writer started, for its sheet's `Working for`.
     var startedAt: Date?
-    /// False in screenshots: the link draws without its action.
     var rendersInteractiveControls = true
 
     private struct Opened: Identifiable {
@@ -70,7 +56,6 @@ struct InvocationTranscriptLink: View {
             }
             .font(FreesideFont.noticeAction)
             .foregroundStyle(Color.accentText)
-            // Its own anchor: two sheets on one view present unreliably.
             .sheet(isPresented: $followsRunning) {
                 RunningTranscriptSheet(
                     coordinator: coordinator, runID: runID, invocationID: invocationID, title: title,

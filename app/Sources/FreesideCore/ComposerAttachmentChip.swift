@@ -2,14 +2,8 @@ import CoreGraphics
 import FreesideModel
 import SwiftUI
 
-/// One attachment in the New Task composer (#2590), on R33's composer-chip
-/// pill: a thumbnail for an image or a document glyph for a file, then the
-/// name, its size in dim, and a remove control. The name truncates in the
-/// middle so its extension stays visible.
 struct ComposerAttachmentChip: View {
     let attachment: DraftAttachment
-    /// The image's decoded thumbnail; nil for a file or bytes that don't
-    /// decode, which draw the document glyph.
     let thumbnail: CGImage?
     let onRemove: () -> Void
 
@@ -63,11 +57,6 @@ struct ComposerAttachmentChip: View {
     }
 }
 
-/// One attached folder in the New Task composer (#2591), on the same pill
-/// as a file: a folder glyph, the name, its file count and total size in
-/// dim, and a remove control that removes every file in it. Where the row
-/// is too narrow, the facts truncate before the name, so the name always
-/// shows; VoiceOver reads them all.
 struct ComposerFolderChip: View {
     let name: String
     let fileCount: Int
@@ -85,8 +74,6 @@ struct ComposerFolderChip: View {
                 .foregroundStyle(Color.inkDim)
                 .frame(width: 18, height: 18)
                 .accessibilityHidden(true)
-            // Layout priority, not ViewThatFits: ViewThatFits never settled
-            // inside the chip flow at some text sizes.
             Text(name)
                 .font(FreesideFont.trailingSummary)
                 .foregroundStyle(Color.ink)

@@ -22,8 +22,6 @@
             for legacyProjection in [true, false] {
                 var visible = tasks
                 if legacyProjection {
-                    // Reconstruct the old wire projection over identical
-                    // cancellation/abandonment facts: newest runs remain active.
                     visible[0].task.lifecycle = .active
                     visible[1].task.lifecycle = .active
                 }

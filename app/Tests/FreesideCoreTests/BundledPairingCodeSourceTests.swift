@@ -3,14 +3,11 @@ import Testing
 
 @testable import FreesideCore
 
-/// The CLI runner against fixture scripts standing in for the bundled
-/// `freesided`. No fixture's failure text may carry its code.
 @Suite struct BundledPairingCodeSourceTests {
     private static let code = "7KQ4M2XP"
     private static let line =
         #"{"api_url":"http://127.0.0.1:7331","pairing_code":"\#(code)","expires_at":"2026-11-16T23:35:16.5Z"}"#
 
-    /// Writes `body` as an executable shell script in a fresh directory.
     private func fixture(_ body: String) throws -> URL {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("pairing-code-\(UUID().uuidString)", isDirectory: true)
@@ -33,7 +30,6 @@ import Testing
     }
 
     @Test func aCodeOnStdoutIsReturned() async throws {
-        // The fixture checks it got the arguments the app passes.
         let script = try fixture(
             #"""
             [ "$1" = pairing-code ] && [ "$2" = -state-dir ] && [ "$3" = /state/daemon ] || exit 9
@@ -69,22 +65,14 @@ import Testing
     }
 
     @Test func aHangingCLITimesOut() async throws {
-        // `exec`, so terminating the process ends the sleep and its pipe.
         let script = try fixture("exec sleep 120")
 
         let result = await mint(script, timeout: .milliseconds(300))
 
-        // Only the deadline yields `.timedOut`, and it wins only by firing
-        // before the CLI exits and its output arrives, so the result alone
-        // proves the deadline cut short a CLI that would run 120 s. It does
-        // not pin the 300 ms value. No wall-clock bound: under the parallel
-        // `swift test` run one measured scheduling delay, not the timeout,
-        // and reached 14 s in CI (#3314).
         #expect(result == .failure(.timedOut))
     }
 
     @Test func cancellingAMintStopsTheCLI() async throws {
-        // A CLI left running would still mint a code nobody sees.
         let script = try fixture(#"echo $$ > "$(dirname "$0")/pid"; exec sleep 30"#)
         let pidFile = script.deletingLastPathComponent().appendingPathComponent("pid")
         let minting = Task { await mint(script, timeout: .seconds(30)) }

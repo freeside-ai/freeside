@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// The General pane's body: the Decision Flow toggle, the one preference
-/// the app stores (◆1 of the 4 Nov 2026 handoff).
 struct DecisionFlowSettingsView: View {
     let preferences: DecisionFlowPreferences
     var rendersInteractiveControls = true

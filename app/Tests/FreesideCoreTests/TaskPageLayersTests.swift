@@ -18,8 +18,6 @@ import Testing
         let now = start.addingTimeInterval(86_400)
         let on = FreesideFormat.shortDate(start, now: now, locale: enUS, timeZone: utc)
         let runs = earlier.runs.count == 1 ? "1 run" : "\(earlier.runs.count) runs"
-        // An earlier campaign says how many runs and when, never why it
-        // ended: no recorded fact carries that.
         let earlierSummary = TaskTimelinePresentation.sectionSummary(
             earlier, now: now, locale: enUS, timeZone: utc)
         #expect(earlierSummary == "\(runs) · \(on)")
@@ -65,8 +63,6 @@ import Testing
         #expect(TaskTimelinePresentation.hasRunDetails(bare))
     }
 
-    /// The run the task stands on repeats the task's chip; every other run
-    /// is history, so faint, and says only what is known.
     @Test func runChipRepeatsTheTaskForItsCurrentRunAndIsFaintOtherwise() throws {
         let fixture = TaskProgressFixtures.make("Verification")
         let currentID = try #require(fixture.task.current_position?.value1.run_id)
@@ -96,9 +92,6 @@ import Testing
         #expect(known.cut == .faint)
     }
 
-    /// A run something ended never reads as in progress: the daemon leaves
-    /// a handed-off specification run and an abandoned task's runs
-    /// unconcluded, so the chip drops their pending outcome (#1462).
     @Test func runChipNeverCallsAnEndedRunInProgress() throws {
         var fixture = TaskProgressFixtures.make("Verification")
         let currentID = try #require(fixture.task.current_position?.value1.run_id)
@@ -109,7 +102,6 @@ import Testing
                 .label
         }
 
-        // A specification run its implementation run superseded handed off.
         var specification = Components.Schemas.TaskTimelineRun(
             run_id: "run-spec", role: .init(value1: .specification), attempt_number: 1,
             superseded_by: currentID, milestones: [], events: [])
@@ -119,7 +111,6 @@ import Testing
         #expect(handedOff.label == "Handed Off")
         #expect(handedOff.cut == .faint)
 
-        // A superseded implementation run with no final outcome.
         var implementation = Components.Schemas.TaskTimelineRun(
             run_id: "run-impl-1", role: .init(value1: .implementation), attempt_number: 1,
             superseded_by: currentID, milestones: [], events: [])
@@ -128,8 +119,6 @@ import Testing
         unobserved.outcome = .unobserved
         #expect(chip(implementation, synced: unobserved) == "Superseded")
 
-        // With no successor, a live task's earlier run keeps its outcome; an
-        // ended task's shows none.
         implementation.superseded_by = nil
         specification.superseded_by = nil
         #expect(chip(implementation) == RunDisplay.label(Components.Schemas.RunOutcome.pending))
@@ -139,7 +128,6 @@ import Testing
             #expect(chip(specification) == nil)
         }
 
-        // A final outcome stays.
         var failed = pending
         failed.outcome = .failed
         implementation.superseded_by = currentID
@@ -176,23 +164,16 @@ import Testing
         let reloaded = TaskTimelineDisclosurePreferences(defaults: defaults)
         #expect(reloaded.isExpanded(.campaign("campaign-1"), taskID: "task-a"))
         #expect(reloaded.isExpanded(.run("run-1"), taskID: "task-a"))
-        // One task's folds never open another's, and a run's fold is not
-        // its details fold.
         #expect(!reloaded.isExpanded(.campaign("campaign-1"), taskID: "task-b"))
         #expect(!reloaded.isExpanded(.runDetails("run-1"), taskID: "task-a"))
         #expect(reloaded.isExpanded(.roundFacts("review-1"), taskID: "task-b"))
 
-        // Closing the last open fold drops the task's entry entirely.
         reloaded.setExpanded(false, .roundFacts("review-1"), taskID: "task-b")
         let stored = defaults.dictionary(forKey: "FreesideTaskTimelineExpandedSections")
         #expect(stored?["task-b"] == nil)
         #expect(stored?["task-a"] != nil)
     }
 
-    /// Acceptance 6 (#2611): the Task fold is gone and the current
-    /// campaign never folds: a device that stored either open keeps the
-    /// value, and the page reads neither, while an earlier campaign's
-    /// stored fold still opens it.
     @Test func aStoredCurrentCampaignFoldIsIgnoredAndAnEarlierOneKept() throws {
         let page = TaskStageFixtures.page(.secondCampaign)
         let history = try #require(page.history)
@@ -205,17 +186,12 @@ import Testing
             [page.task.id: ["task", "campaign:\(currentCampaign)", "campaign:\(earlierCampaign)"]],
             forKey: "FreesideTaskTimelineExpandedSections")
 
-        // The page asks only after the earlier campaigns' folds: the
-        // current campaign's stored state is never read, and the earlier
-        // campaign's opens as it was left.
         let store = TaskTimelineDisclosurePreferences(defaults: defaults)
         let folded = TaskTimelinePresentation.earlierSections(page.task, in: history)
         #expect(folded.map(\.campaign_id) == [earlierCampaign])
         #expect(folded.allSatisfy { store.isExpanded(.campaign($0.campaign_id), taskID: page.task.id) })
     }
 
-    /// The Task Events fold is gone: a device that stored it open keeps the
-    /// value, and it opens nothing.
     @Test func aStoredFoldForTheOldEventsDisclosureOpensNothing() throws {
         let suite = "TaskPageLayersTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -231,8 +207,6 @@ import Testing
         }
     }
 
-    /// The Identifiers footer persists under its own stable key, starts
-    /// closed, and is no other fold.
     @Test func theIdentifiersFoldHasItsOwnKey() throws {
         #expect(TaskTimelineDisclosurePreferences.Section.identifiers.id == "identifiers")
         let others: [TaskTimelineDisclosurePreferences.Section] = [
@@ -253,8 +227,6 @@ import Testing
         #expect(others.allSatisfy { !reloaded.isExpanded($0, taskID: "task-a") })
     }
 
-    /// The head's Attachments fold persists under its own key, starts
-    /// closed, opens and closes per task, and is no other fold.
     @Test func theAttachmentsFoldHasItsOwnKey() throws {
         #expect(TaskTimelineDisclosurePreferences.Section.attachments.id == "attachments")
         let others: [TaskTimelineDisclosurePreferences.Section] = [
@@ -277,9 +249,6 @@ import Testing
         #expect(!TaskTimelineDisclosurePreferences(defaults: defaults).isExpanded(.attachments, taskID: "task-a"))
     }
 
-    /// Each earlier thread's fold persists under its conversation id,
-    /// starts closed, opens and closes per task, and shares no state with
-    /// another thread's fold.
     @Test func eachEarlierThreadKeepsItsOwnFold() throws {
         let suite = "TaskPageLayersTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -306,9 +275,6 @@ import Testing
             !TaskTimelineDisclosurePreferences(defaults: nil).isExpanded(.campaign("campaign-1"), taskID: "task-a"))
     }
 
-    /// A new campaign is prepended, so a campaign's position changes while
-    /// its id does not: the fold follows the id, and the legacy section with
-    /// no campaign has its own stable key.
     @Test func aCampaignFoldFollowsItsIdNotItsPosition() throws {
         var history = TaskHistoryFixtures.history(.revised)
         let earlier = try #require(history.sections.last)
@@ -325,9 +291,6 @@ import Testing
                 != TaskTimelineDisclosurePreferences.Section.campaign("outside-campaign").id)
     }
 
-    /// Acceptance 1 (#2611): an active task's Current Run holds its current
-    /// run at every stage, the run's line, and its Review only once a round
-    /// exists. Since #3375 it holds no earlier attempts.
     @Test(arguments: [
         TaskStageFixtures.Scenario.specification, .implementation, .review, .verification, .retry, .returned,
         .remediation,
@@ -350,10 +313,6 @@ import Testing
         #expect(current.run.role?.value1 == (specifies ? .specification : .implementation))
         #expect(current.line == (specifies ? "codex · pool S" : "claude · pool A"))
 
-        // Review draws only once the run's timeline holds a round, and
-        // never for a specification run. The scripts record rounds only
-        // for a decided review, so the review stage gains its Review once
-        // its round is in the run's timeline, below.
         let recorded = runTimelines[current.run.run_id]?.review?.value1.rounds.isEmpty == false
         #expect(current.showsReview == (recorded && !specifies))
         #expect(recorded == (scenario == .remediation))
@@ -367,7 +326,6 @@ import Testing
         #expect(withRound.showsReview == !specifies)
     }
 
-    /// A finished task, or a history not yet loaded, has no Current Run.
     @Test func aFinishedTaskHasNoCurrentRun() throws {
         var page = TaskStageFixtures.page(.verification)
         let history = try #require(page.history)
@@ -377,8 +335,6 @@ import Testing
             page.task.lifecycle = lifecycle
             #expect(TaskTimelinePresentation.currentRunSection(page.task, timeline: history, runTimelines: [:]) == nil)
         }
-        // Its page draws the rail, then the earlier campaigns, with no
-        // run of the newest drawn as a card.
         let newest = try #require(history.sections.first).runs.map { TaskTimelinePresentation.Entry.run($0.run_id) }
         #expect(
             !TaskTimelinePresentation.entries(history, task: page.task).contains {
@@ -386,8 +342,6 @@ import Testing
             })
     }
 
-    /// #3560: Current Run names the live writer its chip opens, with the
-    /// run page's title, once it holds the run's timeline and snapshot.
     @Test func currentRunNamesItsLiveWriter() throws {
         let page = TaskStageFixtures.page(.implementation)
         let history = try #require(page.history)
@@ -417,18 +371,13 @@ import Testing
         let live = try #require(try section([run.id: runTimeline], runs: page.runs).liveTranscript)
         #expect(live.invocationID == writer)
         #expect(live.title == "Implementation · Round \(attempt.number)")
-        // VoiceOver names what the chip opens and whose it is.
         #expect(
             CurrentRunTranscriptChip(transcript: live).spokenLabel
                 == "Transcript, Implementation · Round \(attempt.number)")
-        // Neither without the run's timeline nor without its snapshot.
         #expect(try section([:], runs: page.runs).liveTranscript == nil)
         #expect(try section([run.id: runTimeline], runs: []).liveTranscript == nil)
     }
 
-    /// Acceptance 3 (#2611): the Timeline has no fold around the current
-    /// campaign, so it draws open with nothing stored; each earlier
-    /// campaign folds below the rail, closed until opened, by its id.
     @Test func onlyEarlierCampaignsFoldAndEachIsRememberedByItsId() throws {
         let page = TaskStageFixtures.page(.secondCampaign)
         let history = try #require(page.history)
@@ -441,8 +390,6 @@ import Testing
         store.setExpanded(true, .campaign(earlier[0].campaign_id), taskID: page.task.id)
         #expect(store.isExpanded(.campaign(earlier[0].campaign_id), taskID: page.task.id))
 
-        // The current campaign is the section holding the current run,
-        // wherever it sits, else the history's first.
         var moved = page.task
         moved.current_position?.value1.run_id = try #require(history.sections[1].runs.first?.run_id)
         #expect(
@@ -454,10 +401,6 @@ import Testing
                 == [history.sections[1].campaign_id])
     }
 
-    /// #3455, #3681: while Current Run is drawn, the runs section lists
-    /// every run but the current one, newest first, an earlier campaign's
-    /// among them, even when the current one is not the newest; once the
-    /// task finishes and Current Run is gone, it lists every run.
     @Test func theRunsSectionLeavesOutOnlyCurrentRunsRun() throws {
         let page = TaskStageFixtures.page(.secondCampaign)
         let history = try #require(page.history)
@@ -472,8 +415,6 @@ import Testing
         let current = try #require(
             TaskTimelinePresentation.currentRunSection(page.task, timeline: history, runTimelines: [:]))
         #expect(rows(page.task) == every.filter { $0 != current.run.run_id })
-        // A current position naming an older run leaves out that run and
-        // keeps the newest.
         var older = page.task
         let olderID = try #require(history.sections.last?.runs.first?.run_id)
         #expect(olderID != every.first)
@@ -484,9 +425,6 @@ import Testing
         #expect(rows(finished) == every)
     }
 
-    /// #3681: the runs section's three states. A current run and an
-    /// earlier one give `Earlier Runs` with the earlier run; a current run
-    /// alone gives no section; a finished task gives `Runs` with every run.
     @Test func theRunsSectionIsEarlierRunsUnderCurrentRun() {
         let at = Date(timeIntervalSince1970: 1_786_502_400)
         func timeline(_ runIDs: [String]) -> Components.Schemas.TaskTimeline {
@@ -506,7 +444,6 @@ import Testing
             if finished { task.lifecycle = .finished }
             return TaskTimelinePresentation.runsSection(task, in: timeline)
         }
-        // With no current position, Current Run names the newest run.
         let earlier = section(timeline(["run-2", "run-1"]))
         #expect(earlier?.title == "Earlier Runs")
         #expect(earlier?.runs.map(\.run_id) == ["run-1"])
@@ -516,8 +453,6 @@ import Testing
         #expect(finished?.runs.map(\.run_id) == ["run-2", "run-1"])
     }
 
-    /// #3455: the stage strip names a run by its stage, an implementation
-    /// run by its attempt alone; a run with no role takes its title.
     @Test func aStageBlockNamesItsRunsStage() {
         func run(_ role: Components.Schemas.TaskRunRole?, attempt: Int?) -> Components.Schemas.TaskTimelineRun {
             .init(
@@ -530,8 +465,6 @@ import Testing
         #expect(TaskTimelinePresentation.stageLabel(run(nil, attempt: 3)) == "Attempt 3")
     }
 
-    /// #3455: a run's line reports the span the Elapsed bar draws for it,
-    /// and a run with no strip of its own reports nothing.
     @Test func aRunLineReportsItsWholeSpan() {
         let base = Date(timeIntervalSince1970: 1_786_502_400)
         func at(_ minute: Int) -> Date { base.addingTimeInterval(TimeInterval(minute * 60)) }
@@ -549,13 +482,11 @@ import Testing
         #expect(lines["a"] == .init(length: "1h 13m", start: start))
         #expect(lines["empty"] == .init(length: nil, start: nil))
         #expect(TaskTimelinePresentation.runLineSpokenValue(lines["a"]) == "1h 13m, started \(start)")
-        // The chip or reason the line draws beside its title leads what it says.
         #expect(
             TaskTimelinePresentation.runLineSpokenValue(lines["a"], leading: "Failed")
                 == "Failed, 1h 13m, started \(start)")
     }
 
-    /// The guidance link leads to the very item whose lookup produced it.
     @Test func inboxGuidanceCarriesTheItemItNames() throws {
         let approval = TaskProgressFixtures.make("Approval required")
         let position = try #require(approval.position)

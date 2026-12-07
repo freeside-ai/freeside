@@ -1,12 +1,6 @@
 import Foundation
 
-/// Deterministic, schema-valid attention items: one per Phase 1 attention
-/// type, with `requested_decision` transcribed from plan §4's per-type
-/// action table. Built in Swift from the generated schema types (no JSON
-/// resources or decode step), so a schema change breaks these at compile
-/// time.
 public enum AttentionFixtures {
-    /// A daemon-authored stop with the recovery guidance supplied on its card.
     public static func durableStop() -> Components.Schemas.AttentionItem {
         var item = fixture(type: .system_health).item
         item.id = "system-health-daemon-stop-1"
@@ -22,17 +16,10 @@ public enum AttentionFixtures {
         return item
     }
 
-    /// The recipe digest every fixture's evidence is produced under;
-    /// MockServer's default approved set contains exactly this digest.
     public static let approvedRecipeDigest = "sha256:recipe-approved"
 
-    /// A fixed creation instant shared by the seeded inbox so screenshots and
-    /// cache tests never depend on the host clock.
     public static let createdInstant = Date(timeIntervalSince1970: 1_767_323_045)
 
-    /// The Phase 1 attention types an item can be open as, in the schema's
-    /// enum order. `blocked` is retired (plan revision 84) and is not one:
-    /// the daemon raises none and refuses an open one.
     public static let phase1Types: [Components.Schemas.AttentionType] = [
         .spec_approval,
         .execution_failure,
@@ -49,14 +36,8 @@ public enum AttentionFixtures {
         .system_health,
     ]
 
-    /// Every attention type the daemon can send, `blocked` included, in the
-    /// schema's enum order: the generated cases without `unknown`, the member
-    /// the app decodes a type it doesn't know as. A fixture exists for each.
     public static let fixtureTypes = Components.Schemas.AttentionType.allCases.filter { $0 != .unknown }
 
-    /// An open item of a type a newer daemon added, as this build decodes it:
-    /// its type reads `unknown`, and it keeps the daemon's reason and the
-    /// action the daemon offers.
     public static func newerTypeFixture() -> Components.Schemas.AttentionItemSnapshot {
         var snapshot = fixture(type: .review_contradiction)
         snapshot.item._type = .unknown
@@ -65,11 +46,6 @@ public enum AttentionFixtures {
         return snapshot
     }
 
-    /// Plan §4's per-type action sets (docs/plan.md §4 "Actions"; approve
-    /// is not universal), matching signet's authoritative
-    /// allowedActionsByType policy. The retired `blocked` type keeps its
-    /// entry for the closed items stored before its retirement: the policy
-    /// pins it to no actions, and the schema permits the empty set (#96).
     public static let phase1ActionSets: [Components.Schemas.AttentionType: [Components.Schemas.Action]] = [
         .spec_approval: [.approve, .request_changes, .discuss, .stop],
         .execution_failure: [.retry, .retry_with_capabilities, .retry_with_alternate_agent, .discuss, .stop],
@@ -84,15 +60,11 @@ public enum AttentionFixtures {
             .accept_recommended_route, .choose_alternative_route, .discuss, .stop,
         ],
         .ready_for_final_review: [.open_pr, .return_to_agent, .mark_seen, .dismiss, .stop],
-        // open_pr is conditional: signet accepts it on a hold only when the
-        // item carries its pull request reference.
         .publish_blocked: [
             .rerun_trust_evaluation, .inspect_trust_failure, .open_pr, .stop,
         ],
         .task_proposal: [.start, .start_with_changes, .decline, .snooze],
         .effect_proposal: [.approve, .approve_with_changes, .decline, .snooze],
-        // declare_host_lost is conditional: signet accepts it only on an item
-        // that carries its host_loss_binding.
         .system_health: [
             .acknowledge, .run_doctor, .stop_unattended, .resume_unattended,
             .resolve_reenrollment, .declare_host_lost,
@@ -100,12 +72,6 @@ public enum AttentionFixtures {
         .blocked: [],
     ]
 
-    /// Every Phase 1 action, in the schema's enum order: the Swift analogue of
-    /// Go's `domain.AllActions`, hand-authored like `phase1Types` rather than
-    /// derived. The cross-language policy-parity suite enumerates each type's
-    /// *disallowed* complement against this list, so a daemon that reassigned an
-    /// action would surface; `FixtureTests` guards it against the union of
-    /// `phase1ActionSets` so it cannot silently omit a member.
     public static let phase1Actions: [Components.Schemas.Action] = [
         .approve, .request_changes, .discuss, .stop,
         .finish_now, .apply_then_finish, .continue_under_policy, .convert_to_policy,
@@ -120,17 +86,9 @@ public enum AttentionFixtures {
         .accept_recommended_route, .choose_alternative_route, .adjudicate_findings,
     ]
 
-    /// The default mock inbox: one open item per Phase 1 type, an open
-    /// blocking system health finding beside that type's advisory one, then
-    /// the closed cards (`closedInbox()`). The blocking finding stops the
-    /// mock's unattended admission, as the seeded development daemon's
-    /// does, so the System Health pane and the stopped indicator both have
-    /// something to show.
     public static func defaultInbox() -> [Components.Schemas.AttentionItemSnapshot] {
         phase1Types.map { type in
             var snapshot = fixture(type: type)
-            // A mixed inbox (#2930): these open items' cards were already
-            // opened on some device, so they render without the unviewed mark.
             if viewedTypes.contains(type) {
                 snapshot.item.surface_first_opened_at = createdInstant.addingTimeInterval(600)
             }
@@ -138,29 +96,19 @@ public enum AttentionFixtures {
         } + [blockingSystemHealth()] + closedInbox()
     }
 
-    /// The open default-inbox types served as already viewed.
     public static let viewedTypes: Set<Components.Schemas.AttentionType> = [
         .execution_failure, .publish_blocked,
     ]
 
-    /// The durable stop as an open blocking finding, created before the
-    /// advisory one, so the System Health pane's posture-first order is the
-    /// one that puts it first.
     public static func blockingSystemHealth() -> Components.Schemas.AttentionItemSnapshot {
         var snapshot = fixture(type: .system_health)
         snapshot.item = durableStop()
         snapshot.item.id = "item-system_health-blocking"
         snapshot.item.created_at = createdInstant.addingTimeInterval(-1800)
-        // The default finding is a Codex re-enrollment; a durable stop
-        // binds no enrollment.
         snapshot.item.codex_reenrollment_recovery_binding = nil
         return snapshot
     }
 
-    /// Held work (#3026): the advisory notice the daemon raises when a run
-    /// has waited 15 minutes on a task line admission refused. Its subject
-    /// is the run's task, here the demo specification task, and its reason
-    /// is `HeldWorkNoticeItem`'s wording with an unserved-model refusal.
     public static func heldWorkSystemHealth() -> Components.Schemas.AttentionItemSnapshot {
         var snapshot = fixture(type: .system_health)
         let taskID = "task-run-freeside-specification"
@@ -187,22 +135,13 @@ public enum AttentionFixtures {
         return snapshot
     }
 
-    /// One closed card per way an item concludes (#2097): an operator's
-    /// decision with routes, an expiry, a supersession with its successor,
-    /// and the daemon's own resolution.
     public static func closedInbox() -> [Components.Schemas.AttentionItemSnapshot] {
         [decidedReviewDispute(), expiredPublishBlocked(), supersededEffectProposal(), resolvedSystemHealth()]
     }
 
-    /// The routed dispute decided from the other paired device: one finding
-    /// remediated, one deferred.
     public static func decidedReviewDispute() -> Components.Schemas.AttentionItemSnapshot {
         var snapshot = routedReviewDispute()
-        // The previous round's dispute: a routed dispute's id names its
-        // run and round.
         snapshot.item.review_dispute?.value1.round = 1
-        // A closed card leads with what happened, so its reason reads as
-        // the history it is rather than the open card's instruction.
         snapshot.item.reason =
             "The reviewer's findings were disputed; the run was held until the dispute was adjudicated."
         return closedByDecision(
@@ -215,14 +154,12 @@ public enum AttentionFixtures {
             ])
     }
 
-    /// A publication hold that expired when its task's workflow closed.
     public static func expiredPublishBlocked() -> Components.Schemas.AttentionItemSnapshot {
         closedByDaemon(
             fixture(type: .publish_blocked), id: "item-publish_blocked-expired", cause: .expired, after: 5400,
             reason: "Expired when the task's workflow was closed. The operator stopped the task.")
     }
 
-    /// An effect proposal the daemon replaced with the default open one.
     public static func supersededEffectProposal() -> Components.Schemas.AttentionItemSnapshot {
         closedByDaemon(
             fixture(type: .effect_proposal), id: "item-effect_proposal-superseded", cause: .superseded,
@@ -230,16 +167,12 @@ public enum AttentionFixtures {
             successor: fixture(type: .effect_proposal).item.id)
     }
 
-    /// A health notice the daemon resolved when its condition cleared.
     public static func resolvedSystemHealth() -> Components.Schemas.AttentionItemSnapshot {
         closedByDaemon(
             fixture(type: .system_health), id: "item-system_health-resolved", cause: .resolved_by_daemon,
             after: 3600, reason: "Resolved when an execution driver was configured.")
     }
 
-    /// The strip run's two cards (#3233): the agent's question, answered
-    /// 59 minutes after it stopped, and the final review, open since the
-    /// second attempt exported.
     public static func timeStripItems() -> [Components.Schemas.AttentionItemSnapshot] {
         let runID = RunFixtures.timeStripRunID
         let subject = Components.Schemas.Subject.run(
@@ -267,9 +200,6 @@ public enum AttentionFixtures {
         return [question, review]
     }
 
-    /// The task strip's two cards (#3234): the first attempt's question,
-    /// answered 31 minutes after it stopped, and the retry's final review,
-    /// open since two minutes after its export.
     public static func taskStripItems() -> [Components.Schemas.AttentionItemSnapshot] {
         func subject(_ runID: String) -> Components.Schemas.Subject {
             .run(
@@ -300,10 +230,6 @@ public enum AttentionFixtures {
         return [question, review]
     }
 
-    /// `snapshot` as the daemon closes it for `cause`, `offset` seconds
-    /// after the fixtures' creation instant: the status the cause names,
-    /// the next item version, and a conclusion with `reason` and the
-    /// successor. A decision is not a daemon cause (`closedByDecision`).
     public static func closedByDaemon(
         _ snapshot: Components.Schemas.AttentionItemSnapshot, id: String,
         cause: Components.Schemas.ConclusionCause, after offset: TimeInterval, reason: String,
@@ -324,9 +250,6 @@ public enum AttentionFixtures {
         return closed
     }
 
-    /// `snapshot` closed to `status` by an accepted command `offset`
-    /// seconds after the fixtures' creation instant: decided_at and the
-    /// decision conclusion carry the same instant, as the daemon stamps them.
     public static func closedByDecision(
         _ snapshot: Components.Schemas.AttentionItemSnapshot, id: String,
         status: Components.Schemas.ItemStatus, after offset: TimeInterval, commandID: String,
@@ -377,9 +300,6 @@ public enum AttentionFixtures {
         return snapshot
     }
 
-    /// The routed dispute with one finding whose message carries Markdown
-    /// as a reviewer writes it: a short first sentence, a code span, and a
-    /// list (#2060).
     public static func markdownReviewDispute() -> Components.Schemas.AttentionItemSnapshot {
         var snapshot = routedReviewDispute()
         snapshot.item.review_dispute?.value1.findings?.removeLast()
@@ -391,10 +311,6 @@ public enum AttentionFixtures {
         return snapshot
     }
 
-    /// The routed dispute as the per-finding path raises it (#3436): every
-    /// finding of the round, with one external finding the adjudicator
-    /// already declined. That row carries its settled route, which Apply
-    /// keeps unless the operator picks another.
     public static func settledReviewDispute() -> Components.Schemas.AttentionItemSnapshot {
         var snapshot = routedReviewDispute()
         snapshot.item.reason =
@@ -422,8 +338,6 @@ public enum AttentionFixtures {
         return snapshot
     }
 
-    /// A published handoff deliberately joined to the sample task's current
-    /// run. The general inbox fixtures have independent subject identities.
     public static func publishedTaskReady(degraded: Bool = false) -> Components.Schemas.AttentionItemSnapshot {
         var snapshot = degraded ? degradedReady() : fixture(type: .ready_for_final_review)
         snapshot.item.project_id = "freeside"
@@ -434,11 +348,6 @@ public enum AttentionFixtures {
         return snapshot
     }
 
-    /// A ready item carrying a two-stop review guide: one excerpt the daemon
-    /// read on head and one it could not read on base. The guide's reserved
-    /// claim is head-bound application/json without inline text, as import
-    /// leaves it. Mirrors the daemon's attention_item_ready_review_guide
-    /// golden; the default ready fixture keeps review_guide null.
     public static func readyWithReviewGuide() -> Components.Schemas.AttentionItemSnapshot {
         var snapshot = fixture(type: .ready_for_final_review)
         snapshot.item.id = "item-ready-review-guide"
@@ -467,7 +376,6 @@ public enum AttentionFixtures {
                 stops: [
                     .init(
                         title: "Start with the guide's validation",
-                        // Backticks pin verbatim drawing: Markdown would set a code span.
                         summary: "`Validate` enforces every cap the schema cannot express.",
                         attention: .contract,
                         excerpts: [
@@ -493,10 +401,6 @@ public enum AttentionFixtures {
         return snapshot
     }
 
-    /// The guide fixture as the daemon stores it after trimming the agent's
-    /// guide to its caps: 13 stops cut to 12 and the first stop's first
-    /// excerpt cut from 116 lines to 80. Mirrors the daemon's
-    /// attention_item_ready_review_guide_trimmed golden notice.
     public static func readyWithTrimmedReviewGuide() -> Components.Schemas.AttentionItemSnapshot {
         var snapshot = readyWithReviewGuide()
         snapshot.item.id = "item-ready-review-guide-trimmed"
@@ -510,10 +414,6 @@ public enum AttentionFixtures {
         return snapshot
     }
 
-    /// A ready item whose agent wrote a guide over the 64 KiB read bound:
-    /// the daemon left it out, so the item carries no guide and no guide
-    /// claim, only the notice. Mirrors the daemon's
-    /// attention_item_ready_review_guide_omitted golden.
     public static func readyWithOmittedReviewGuide() -> Components.Schemas.AttentionItemSnapshot {
         var snapshot = fixture(type: .ready_for_final_review)
         snapshot.item.id = "item-ready-review-guide-omitted"
@@ -549,9 +449,6 @@ public enum AttentionFixtures {
         return snapshot
     }
 
-    /// A dispute whose disputed-finding claim arrived as an attachment with
-    /// no inline text, so the card has to lead with the attachment's own
-    /// state rather than with prose.
     public static func disputeWithoutInlineText() -> Components.Schemas.AttentionItemSnapshot {
         var snapshot = fixture(type: .review_dispute)
         snapshot.item.id = "item-dispute-no-inline-text"
@@ -564,9 +461,6 @@ public enum AttentionFixtures {
         return snapshot
     }
 
-    /// A question that stopped on two decisions, each with a long question,
-    /// a long blocker, and tradeoffs that run to several lines, so the card's
-    /// wrapping and the order of repeated decisions have something to show.
     public static func longQuestion() -> Components.Schemas.AttentionItemSnapshot {
         var snapshot = fixture(type: .agent_question)
         snapshot.item.id = "item-long-question"
@@ -620,9 +514,6 @@ public enum AttentionFixtures {
         return snapshot
     }
 
-    /// The long question asked again at the specification stage, where the
-    /// owner answered both decisions before (#3443): the first with an
-    /// option the agent didn't recommend, the second with typed text.
     public static let previousTypedAnswer =
         "Translate for clients older than 2.4 only, and log each translated request so we can chase them."
 
@@ -645,12 +536,6 @@ public enum AttentionFixtures {
         return snapshot
     }
 
-    /// A review_diminishing_returns item that parked on `cause`. The base
-    /// fixture carries low_value_streak; this names any other cause.
-    /// `verdict` shapes the drift facts and matters only under drift_audit,
-    /// the one cause that carries them. `simplificationOnContinue` and
-    /// `longReversalList` matter only under the over_hardened verdict, the
-    /// one verdict that carries reversals; each variant has its own item id.
     public static func reviewDiminishing(
         cause: Components.Schemas.ReviewDiminishingCause,
         verdict: Components.Schemas.DriftVerdict = .over_hardened,
@@ -687,8 +572,6 @@ public enum AttentionFixtures {
                     rationale: "Every caller constructs the clock; the guard is unreachable."),
             ]
             if longReversalList {
-                // Single-digit ids keep the list ascending in string order,
-                // which validation requires: finding-10 sorts before finding-2.
                 reversals += [
                     .init(
                         finding_id: "finding-3", undo: "Remove the fallback to a default region.",
@@ -737,9 +620,6 @@ public enum AttentionFixtures {
         return snapshot
     }
 
-    /// A revised approval card beside the initial `spec_revision: null`
-    /// fixture. Tests and screenshot surfaces use this to exercise the typed
-    /// revision projection without changing the default inbox's stable ids.
     public static func revisedSpecification() -> Components.Schemas.AttentionItemSnapshot {
         var snapshot = fixture(type: .spec_approval)
         let priorSpecification = """
@@ -790,9 +670,6 @@ public enum AttentionFixtures {
         ]
         let addressalsDigest = MockContractValidation.addressalsDigest(addressals)
         snapshot.item.id = "spec-approval-run-spec_approval-2"
-        // `reason` stays the summary-claim text inherited from the base
-        // fixture: the daemon sets it from the agent summary on every
-        // specification iteration, revisions included (#1098).
         snapshot.item.item_version = 2
         if let specificationIndex = snapshot.item.agent_claims.firstIndex(where: {
             $0.label == "Specification"
@@ -842,8 +719,6 @@ public enum AttentionFixtures {
         return snapshot
     }
 
-    /// The deterministic thread carried by the default spec-approval card.
-    /// Other discuss-capable cards acquire a conversation on first submit.
     public static func defaultConversations() -> [Components.Schemas.ConversationSnapshot] {
         let id = "conv-item-spec_approval"
         return [
@@ -877,17 +752,10 @@ public enum AttentionFixtures {
         ]
     }
 
-    /// The message ids of `longConversation()`, for the views and tests
-    /// that expand one by id.
     public static let longPlainMessageID = "msg-agent-long-plain"
     public static let longCodeMessageID = "msg-agent-long-code"
     public static let longAttachmentMessageID = "msg-user-long-attachment"
 
-    /// A thread whose bodies exercise bounded messages: a short one, long
-    /// prose in paragraphs, many short code-like lines, and a long message
-    /// carrying an attachment. Kept apart from `defaultConversations()`,
-    /// which MockServer serves and the sync and cache tests compare
-    /// against, so the default mock data does not change.
     public static func longConversation() -> Components.Schemas.ConversationSnapshot {
         let id = "conv-long-fixture"
         let prose = [
@@ -942,10 +810,6 @@ public enum AttentionFixtures {
             ))
     }
 
-    /// The evaluation behind the ready fixture's clean verdict, matching the
-    /// daemon's golden: the production set's two required checks passed
-    /// against the published head and the admitted base, and the handoff
-    /// found the target tip still at that base.
     static func cleanReadinessDetail(head: String) -> Components.Schemas.ReadinessDetail {
         .init(
             evaluation_set_digest: "sha256:evaluation-clean",
@@ -970,8 +834,6 @@ public enum AttentionFixtures {
             ])
     }
 
-    /// The clean evaluation whose handoff found the target tip moved past
-    /// the admitted base and verified the head's merge into it.
     public static func movedTipReadinessDetail(head: String) -> Components.Schemas.ReadinessDetail {
         var detail = cleanReadinessDetail(head: head)
         detail.handoff_tip = "facefeed"
@@ -979,12 +841,6 @@ public enum AttentionFixtures {
         return detail
     }
 
-    /// A ready fixture carrying the other valid readiness class. The default
-    /// inbox remains clean; tests and screenshots can opt into this one to
-    /// prove degraded readiness survives sync and renders distinctly. Its
-    /// detail carries the waived required policy failure, with the waiver's
-    /// identity and granting authority, beside an optional check that never
-    /// ran, so the card can list why the verdict is degraded.
     public static func degradedReady() -> Components.Schemas.AttentionItemSnapshot {
         var snapshot = fixture(type: .ready_for_final_review)
         snapshot.item.id = "item-ready_for_final_review-degraded"
@@ -1020,22 +876,12 @@ public enum AttentionFixtures {
         return snapshot
     }
 
-    /// A second effect-proposal fixture serving `recommended` provenance
-    /// facts. It stays out of `defaultInbox()`: that list is one open item per
-    /// type and the inbox screenshots pin it, so tests and screenshot surfaces
-    /// opt into this one to exercise the recommended trust level beside the
-    /// default `verified` item.
     public static func recommendedEffectProposal() -> Components.Schemas.AttentionItemSnapshot {
         var snapshot = fixture(type: .effect_proposal)
         snapshot.item.id = "item-effect_proposal-recommended"
         return snapshot
     }
 
-    /// An effect-proposal fixture whose effect is a follow-up issue filing
-    /// (plan §5.17). It offers approve, decline, and snooze: the daemon
-    /// refuses `approve_with_changes` for a filing, which admits no
-    /// revision. It names no pull request head, because a filing binds no
-    /// merge. Like the recommended closure it stays out of `defaultInbox()`.
     public static func followUpFilingEffectProposal() -> Components.Schemas.AttentionItemSnapshot {
         var snapshot = fixture(type: .effect_proposal)
         snapshot.item.id = followUpFilingItemID
@@ -1047,9 +893,6 @@ public enum AttentionFixtures {
 
     static let followUpFilingItemID = "item-effect_proposal-filing"
 
-    /// The issue body the filing fixture proposes. Several paragraphs and
-    /// two lines Markdown would format, so a card that renders it shows
-    /// both wrapping and that the text is drawn as it would be sent.
     static let followUpFilingBody = """
         Review of the delivery scheduler found that a failed delivery is retried \
         with no upper bound while the receiver keeps answering 503.
@@ -1063,12 +906,6 @@ public enum AttentionFixtures {
         - Record an exhausted budget as a typed failure cause.
         """
 
-    /// An effect-proposal fixture whose effect adopts an image policy
-    /// (plan §5.7, Project-image upkeep): the recipe digest and registry host
-    /// one policy-class upkeep refusal needs. Like the daemon's card, its
-    /// subject is the card's proposal batch, it offers approve, decline, and
-    /// snooze, and it names no pull request head, because an adoption binds
-    /// no merge. Like the filing it stays out of `defaultInbox()`.
     public static func imagePolicyAdoptionEffectProposal() -> Components.Schemas.AttentionItemSnapshot {
         var snapshot = fixture(type: .effect_proposal)
         snapshot.item.id = imagePolicyAdoptionItemID
@@ -1082,11 +919,6 @@ public enum AttentionFixtures {
 
     static let imagePolicyAdoptionItemID = "item-effect_proposal-adoption"
 
-    /// An effect-proposal fixture whose effect comments on the open issue a
-    /// deferred finding's duplicate search matched (plan §7). Like the
-    /// daemon's card, its subject is the card's proposal batch, it offers
-    /// approve, decline, and snooze, since a comment admits no revision, and
-    /// it names no pull request head. It stays out of `defaultInbox()`.
     public static func issueCommentEffectProposal() -> Components.Schemas.AttentionItemSnapshot {
         var snapshot = fixture(type: .effect_proposal)
         snapshot.item.id = issueCommentItemID
@@ -1100,8 +932,6 @@ public enum AttentionFixtures {
 
     static let issueCommentItemID = "item-effect_proposal-comment"
 
-    /// The comment body the comment fixture proposes: the daemon's fixed
-    /// lead, the search's reason, and the finding's draft.
     static let issueCommentBody = """
         A review finding on a Freeside work unit matches this issue.
 
@@ -1111,17 +941,6 @@ public enum AttentionFixtures {
         with no upper bound while the receiver keeps answering 503.
         """
 
-    /// The bounded effect facts a client reads for one effect-proposal
-    /// item, built from the served snapshot's version tuple and evidence
-    /// digest. The default `item-effect_proposal` carries a source-issue
-    /// closure with `verified` provenance from `propose_site`; the named
-    /// `item-effect_proposal-recommended` carries `recommended`; the named
-    /// `item-effect_proposal-filing` carries a follow-up filing instead of
-    /// a closure, the named `item-effect_proposal-adoption` an image
-    /// policy adoption, and the named `item-effect_proposal-comment` an
-    /// issue comment. The opaque subject handle and policy identity stay
-    /// server-side, as they do for task_proposal. Returns nil for any
-    /// non-effect_proposal item.
     public static func effectProposalFacts(
         for snapshot: Components.Schemas.AttentionItemSnapshot
     ) -> Components.Schemas.EffectProposalFactsSnapshot? {
@@ -1215,11 +1034,6 @@ public enum AttentionFixtures {
                         base_sha: "deadbeef"))))
     }
 
-    /// A ready fixture whose verdict the daemon has invalidated: the item is
-    /// superseded because the pull request's head moved past the head the
-    /// detail was bound to (`readiness_invalidation.bound`), so the card must
-    /// render the bound verdict as stale beside the observed head, never as
-    /// the current verdict.
     public static func staleReady() -> Components.Schemas.AttentionItemSnapshot {
         var snapshot = fixture(type: .ready_for_final_review)
         snapshot.item.id = "item-ready_for_final_review-stale"
@@ -1237,11 +1051,6 @@ public enum AttentionFixtures {
         return snapshot
     }
 
-    /// The open ready item after its pull request's checks deadline elapsed
-    /// (issue #2752): the daemon appended the elapse at the next item
-    /// version, nine minutes before the screenshot clock. The default inbox
-    /// keeps the ready item with no elapsed deadline; tests and screenshots
-    /// opt into this one.
     public static func readyWithElapsedChecksDeadline() -> Components.Schemas.AttentionItemSnapshot {
         var snapshot = fixture(type: .ready_for_final_review)
         snapshot.item.id = "item-ready_for_final_review-deadline"
@@ -1255,11 +1064,6 @@ public enum AttentionFixtures {
         return snapshot
     }
 
-    /// The open ready item after its required check failed on a runner that
-    /// never started and the daemon spent both reruns (issue #3598): the
-    /// card stays failed and names the job, so a person decides. The
-    /// default inbox keeps the ready item with no reading; tests and
-    /// screenshots opt into this one.
     public static func readyWithFailedRequiredCheck() -> Components.Schemas.AttentionItemSnapshot {
         var snapshot = fixture(type: .ready_for_final_review)
         snapshot.item.id = "item-ready_for_final_review-required-check"
@@ -1273,11 +1077,6 @@ public enum AttentionFixtures {
         return snapshot
     }
 
-    /// The implementation failure as a quota exhaustion, whose card offers
-    /// the routing policy's second agent on another pool (issue #869) in
-    /// place of capability profiles, which no quota failure offers. The
-    /// default inbox keeps the invalid-configuration failure; tests and
-    /// screenshots opt into this one.
     public static func quotaFailure() -> Components.Schemas.AttentionItemSnapshot {
         var snapshot = fixture(type: .execution_failure)
         snapshot.item.execution_failure?.value1.cause = .quota
@@ -1292,10 +1091,6 @@ public enum AttentionFixtures {
         return snapshot
     }
 
-    /// The implementation failure as an import refusal of what the run wrote
-    /// to its evidence channel (#3180): the cause names invalid evidence,
-    /// and the card offers no other agent or capabilities, since neither
-    /// escapes a fault in the run's own output.
     public static func invalidEvidenceFailure() -> Components.Schemas.AttentionItemSnapshot {
         var snapshot = fixture(type: .execution_failure)
         snapshot.item.id = "item-execution_failure-invalid_evidence"
@@ -1307,10 +1102,6 @@ public enum AttentionFixtures {
         return snapshot
     }
 
-    /// F42 (#3440): export verification refused the handoff over the entry
-    /// cap, which lost the run. The loss names the check and its screened
-    /// evidence, and since the content itself decided the refusal, a retry
-    /// would repeat it: the card offers no Retry and says so.
     public static func handoffCheckLossFailure() -> Components.Schemas.AttentionItemSnapshot {
         var snapshot = fixture(type: .execution_failure)
         snapshot.item.id = "item-execution_failure-handoff_check"
@@ -1326,9 +1117,6 @@ public enum AttentionFixtures {
         return snapshot
     }
 
-    /// F60 (#3440): the gauntlet rejected the export. The card lists the
-    /// first five findings of twelve, and a credential-shaped path shows
-    /// only as its `path:` token.
     public static func exportRejectedFailure() -> Components.Schemas.AttentionItemSnapshot {
         var snapshot = fixture(type: .execution_failure)
         snapshot.item.id = "item-execution_failure-export_rejected"
@@ -1350,20 +1138,12 @@ public enum AttentionFixtures {
         return snapshot
     }
 
-    /// The default inbox with the invalid-configuration failure replaced by
-    /// the quota failure, offering `UsageFixtures.alternateAgentOffers()`,
-    /// for `-FreesideAlternates` (#1722). The item keeps its id, so
-    /// `-FreesideSelect item-execution_failure` opens it.
     public static func alternatesInbox() -> [Components.Schemas.AttentionItemSnapshot] {
         var failure = quotaFailure()
         failure.item.alternate_agents = UsageFixtures.alternateAgentOffers()
         return defaultInbox().map { $0.item.id == failure.item.id ? failure : $0 }
     }
 
-    /// A hold raised after the run's pull request already existed: the item
-    /// carries that pull request's reference and offers viewing it beside
-    /// inspecting the trust failure. The default inbox keeps the hold opened
-    /// before publication; tests and screenshots opt into this one.
     public static func publishBlockedAfterPublication() -> Components.Schemas.AttentionItemSnapshot {
         var snapshot = fixture(type: .publish_blocked)
         snapshot.item.id = "item-publish_blocked-after-publication"
@@ -1372,13 +1152,6 @@ public enum AttentionFixtures {
         return snapshot
     }
 
-    /// The bytes behind the default inbox's attachment digests, for the
-    /// mock's digest-addressed read path (plan §4: cards render image
-    /// attachments directly from the artifact store by digest). Every
-    /// `log-` evidence digest resolves to text (a non-image attachment
-    /// keeps its plain digest row) and every `img-` claim digest to the
-    /// fixture PNG. The closed `blocked` fixture's digests are never seeded,
-    /// so that item exercises the missing-attachment placeholder.
     public static func defaultAttachments() -> [String: Data] {
         var bytes: [String: Data] = [:]
         for type in phase1Types {
@@ -1389,28 +1162,16 @@ public enum AttentionFixtures {
         return bytes
     }
 
-    /// A small deterministic PNG (320×200 gradient, metadata stripped),
-    /// embedded so the platform-portable FreesideAPI target needs no
-    /// bundle resources or image frameworks to serve fixture bytes.
     // swift-format-ignore: NeverForceUnwrap
     public static let fixtureImagePNG = Data(
         base64Encoded:
             "iVBORw0KGgoAAAANSUhEUgAAAUAAAADIEAIAAABG9nO/AAAEfUlEQVR42u3dsa0dOQwFUBogsI24DFfgcBbYuoz/+hrF7sCxG+AG0wNvMOdUoEwgRV59+/nz16/fvwsAWNR16qv+TR8DAN6l58zXuIABYFXXqY8LGAB2dZ3RggaAZV2ntKABYFmXN2AAWNdz10cLGgB2aUEDQIAWNAAEPEEcV/oYAPAuKmAACOgRxAEA6wRxAECAKWgACHABA0BA1xlBHACwTAUMAAH+AwaAgCeIwwUMAKu67rEHDADLvAEDQIALGAACeiRhAcA6FTAABHQdQ1gAsM0aEgAE+A8YAAJ6Tn3NlT4GALxL1ymfMQDAMi1oAAiwhgQAAV2COABg3TOE5QIGgFV+QwKAAEEcABBgCAsAAqwhAUCAIA4ACOhRAQPAOm/AABAgiAMAAlTAABDQdUoQBwAs69GCBoB1WtAAEPAEcVzpYwDAu3TdgjgAYJsoSgAI8B8wAAT4jhAAArrO2AMGgGXWkAAgQBY0AAQYwgKAAGtIABDgMwYACLCGBAABWtAAEGAICwACuu7xGQMALBPEAQAB3oABIMAUNAAEPC3oK30MAHiXHr8hAcA6LWgACDCEBQAB1pAAIKDrCOIAgG2iKAEgQAsaAAK6zpiCBoBlXXfZAwaAZdaQACCgRxAHAKxTAQNAgCloAAjoOiWIAwCWaUEDQIAkLAAIEMQBAAFdpz5zpY8BAO/iDRgAAroEcQDAOkNYABCgBQ0AAV23IA4A2KYCBoAAWdAAECCIAwACek59VMAAsEsLGgACDGEBQIAkLAAIUAEDQIAhLAAIsIYEAAGmoAEgwAUMAAFd93zqSh8DAN7Ff8AAEGANCQACBHEAQEDXGXvAALDMFDQABPRoQQPAOkNYABCgBQ0AAV1nPlrQALBLBQwAAd6AASDAFDQABHTdJYgDAJZpQQNAgCxoAAhQAQNAgP+AASDgCeK40scAgHcRxAEAAS5gAAjoOmMKGgCW9RxBHACwzRoSAAQI4gCAABUwAASYggaAgB6/IQHAOmtIABCgBQ0AAYawACCg69RHCxoAdvWogAFgnTdgAAiQhAUAAV1n7AEDwLKnBX2ljwEA7yKIAwACegxhAcA6QRwAENB1C+IAgG32gAEgQAsaAAJ6BHEAwDpBHAAQ4A0YAAIEcQBAgAoYAAIkYQFAQNcZQRwAsEwLGgACBHEAQECXIA4AWNdzC+IAgG3PG/CVPgYAvIsWNAAEGMICgICuU96AAWCZLGgACBBFCQAB3oABIMAUNAAEGMICgAAtaAAIMIQFAAHWkAAgoOv2BgwA27wBA0CANSQACDCEBQABWtAAENB16qMFDQC7ngr4Sh8DAN6lyxswAKzrEcQBAOt8xgAAAVrQABAgCxoAAlTAABDQI4gDANZ13YI4AGCbKEoACPAGDAABviMEgICuM4I4AGCZ/4ABIEAQBwAEGMICgABvwAAQYAoaAAKeIawrfQwAeBdJWAAQoAUNAAFdtyEsANhmDQkAAr59//Pj73//pI8BAO+iAgaAgK5T3oABYJksaAAI0IIGgID/AXOWWIKW1YGjAAAAAElFTkSuQmCC"
     )!
 
-    /// The default inbox's item ids, in inbox order: the canonical value
-    /// list for the `-FreesideSelect` launch argument. The "Running"
-    /// section of app/README.md mirrors this list for capture workflows;
-    /// keep them in sync.
     public static func defaultInboxItemIDs() -> [String] {
         defaultInbox().map(\.item.id)
     }
 
-    /// One valid open item of the given type. The artifact_digests set is
-    /// the sorted, deduplicated union of the evidence and claim digests,
-    /// as the daemon derives it. The retired `blocked` type is the one
-    /// exception: its fixture is superseded, the only state the daemon
-    /// still stores one in.
     public static func fixture(
         type: Components.Schemas.AttentionType
     ) -> Components.Schemas.AttentionItemSnapshot {
@@ -1461,8 +1222,6 @@ public enum AttentionFixtures {
         let priority: Components.Schemas.Priority
         let interruption: Components.Schemas.InterruptionClass
         switch type {
-        // An effect proposal opens at its planned gate; only the closure
-        // notice is exceptional (daemon/internal/signet/effect_proposal.go).
         case .spec_approval, .ready_for_final_review, .task_proposal, .effect_proposal,
             .review_diminishing_returns, .finding_adjudication:
             priority = type == .spec_approval ? .high : .normal
@@ -1481,11 +1240,6 @@ public enum AttentionFixtures {
         guard let allowed = phase1ActionSets[type] else {
             preconditionFailure("phase1ActionSets is total over phase1Types")
         }
-        // The default hold was opened before publication, so it carries no
-        // pull request reference and cannot offer open_pr.
-        // The default failure's cause, an invalid configuration, is one no
-        // other agent escapes, so it offers none (quotaFailure does).
-        // The default finding names no host, so it offers no declaration.
         let actions =
             type == .publish_blocked
             ? allowed.filter { $0 != .open_pr }
@@ -1495,12 +1249,6 @@ public enum AttentionFixtures {
                     ? allowed.filter { $0 != .retry_with_alternate_agent }
                     : type == .system_health ? allowed.filter { $0 != .declare_host_lost } : allowed
 
-        // Every card keeps its referenced screenshot claim; cards whose type
-        // carries §9's summary layer also get an inline text claim, whose
-        // digest is computed over the content so the mock's binding check and
-        // the fixture can never disagree. The purely mechanical types
-        // (system_health, and the retired blocked) carry daemon facts alone
-        // (§9), so they stay text-free.
         var agentClaims: [Components.Schemas.AgentClaim] = [
             agentClaim(
                 label: "screenshot",
@@ -1536,11 +1284,6 @@ public enum AttentionFixtures {
                 provenance: claimProvenance,
                 text: .init(media_type: .text_sol_markdown, content: specification))
         }
-        // Section 9's agent_question card is self-contained: the typed
-        // decisions on the item say what is blocked and enumerate the
-        // options, and the item's Question claim carries the same decisions
-        // as the content-addressed artifact the asking invocation wrote
-        // (the daemon's agent_question producers, #990).
         if type == .agent_question {
             agentClaims.insert(
                 jsonClaim(
@@ -1603,20 +1346,10 @@ public enum AttentionFixtures {
                     ))
             }
         }
-        // A task-proposal or effect-proposal item is the exact store-derived
-        // carrier for one proposal digest. Unlike ordinary attention cards it
-        // has no agent claims, so its single artifact digest equals the proposal
-        // digest: the daemon's facts reads require exactly that
-        // (GetTaskProposalFacts, GetEffectProposalFacts), so the fixture must
-        // match or it would serve a snapshot the daemon rejects.
         if type == .task_proposal || type == .effect_proposal {
             agentClaims = []
         }
 
-        // The daemon-derived commit-plan notice (plan §5.6) rides the review
-        // card in the seeded inbox, matching the daemon's golden fixture: a
-        // present plan a single_commit repository consumed but did not
-        // honor. Every other card keeps the null render.
         let commitPlanNotice: Components.Schemas.AttentionItem.commit_plan_noticePayload? =
             type == .ready_for_final_review ? .init(value1: .present_but_not_honored) : nil
         let prReference: Components.Schemas.AttentionItem.pr_referencePayload? =
@@ -1643,8 +1376,6 @@ public enum AttentionFixtures {
                             round: 1, findings_ingested: 2, new_findings: 2,
                             recurring_findings: 0, fixed: 1, declined: 0, deferred: 1,
                             outcome: .findings),
-                        // Round 1 was not audited. The last round never
-                        // carries a verdict.
                         .init(
                             round: 2, findings_ingested: 2, new_findings: 1,
                             recurring_findings: 1, fixed: 1, declined: 1, deferred: 0,
@@ -1660,11 +1391,6 @@ public enum AttentionFixtures {
             yieldHistory = .init(
                 value1: .init(
                     rounds: [
-                        // Round 1 has no predecessor, so its two pairs are
-                        // the same comparison. Round 2 carries no metrics:
-                        // an omitted diff_metrics is how a gap shows. Rounds
-                        // 1 and 2 were audited; round 3 is the last round, so
-                        // it carries no drift_verdict.
                         .init(
                             round: 1, findings_ingested: 4, new_findings: 4,
                             recurring_findings: 0, fixed: 2, declined: 1, deferred: 1,
@@ -1978,11 +1704,6 @@ public enum AttentionFixtures {
         return .init(as_of_revision: 1, entity_version: 1, item: item)
     }
 
-    /// A single-finding `finding_adjudication` card whose recommended route is
-    /// `route`, with the consequence-led `reason` and recommendation text the
-    /// daemon writes for it (#1551). Supported for the routes a single-finding
-    /// card shows in practice: `remediate` (a post-Discuss revision),
-    /// `park_revision`, and `park_separate_work`.
     public static func findingAdjudicationFixture(
         route: Components.Schemas.AdjudicationRoute
     ) -> Components.Schemas.AttentionItemSnapshot {
@@ -2066,11 +1787,6 @@ public enum AttentionFixtures {
         return snapshot
     }
 
-    /// The two-finding `finding_adjudication` card with finding messages of
-    /// the length a reviewer writes: an explanation of a sentence or two,
-    /// where the default fixture carries one line each. The layout budget is
-    /// measured against this card, so it cannot pass on fixture brevity
-    /// (#1033, #1141).
     public static func findingAdjudicationRealisticMessages()
         -> Components.Schemas.AttentionItemSnapshot
     {
@@ -2089,8 +1805,6 @@ public enum AttentionFixtures {
             "The change adds a retry path to the command handler, but no regression test covers "
             + "a resend after a lost response, so the write-once identity can break again "
             + "without any check failing."
-        // Reasons of the length an adjudicator writes, so the budget and the
-        // screenshots draw them clamped (#2608).
         binding.proposals[0].rationale =
             "The finding assumes the handler should retry with a fresh command identity. The "
             + "approved specification makes command identity write-once at the daemon boundary: a "
@@ -2105,9 +1819,6 @@ public enum AttentionFixtures {
         return snapshot
     }
 
-    /// The realistic card binding six findings, each with a distinct id,
-    /// for the layout budget at a count where every reason clamps to one
-    /// line (#2608).
     public static func findingAdjudicationSixFindings()
         -> Components.Schemas.AttentionItemSnapshot
     {
@@ -2127,9 +1838,6 @@ public enum AttentionFixtures {
         return snapshot
     }
 
-    /// The routed dispute with messages of the length a reviewer writes,
-    /// for the layout budget: both run to 180 characters or more, as the
-    /// finding-adjudication card's realistic messages do (#1141).
     public static func routedReviewDisputeRealisticMessages()
         -> Components.Schemas.AttentionItemSnapshot
     {
@@ -2150,9 +1858,6 @@ public enum AttentionFixtures {
         return snapshot
     }
 
-    /// The realistic card with one message a reviewer split into a short
-    /// first sentence and a second one with a code span, so the head runs
-    /// in the title and the rest draws under it (#2060).
     public static func findingAdjudicationMarkdownMessages()
         -> Components.Schemas.AttentionItemSnapshot
     {
@@ -2195,12 +1900,6 @@ public enum AttentionFixtures {
             ))
     }
 
-    /// Valid claim metadata (plan §5.15): the claim channel, a fixed
-    /// creation instant, and a media type that agrees with any inline text
-    /// (the daemon rejects a text claim whose media type disagrees). A
-    /// no-text claim carries the fixture screenshot's image/png. The stored
-    /// availability is arbitrary because the mock recomputes it from its byte
-    /// store on every read; `.available` matches the daemon's producer stamp.
     static func claimMetadata(
         text: Components.Schemas.ClaimText?
     ) -> Components.Schemas.EvidenceMetadata {
@@ -2221,13 +1920,8 @@ public enum AttentionFixtures {
             availability: .available)
     }
 
-    /// The label the daemon's agent_question producers give the decisions
-    /// claim. Keep in sync with domain.AgentQuestionClaimLabel.
     public static let agentQuestionClaimLabel = "Question"
 
-    /// The decisions the fixture's agent_question card carries: one blocked
-    /// implementer question with two labeled options and a recommendation
-    /// that names one label exactly (domain.ValidateDecisions).
     public static let agentQuestionDecisions: [Components.Schemas.Decision] = [
         .init(
             question: "Which order should the migration run in?",
@@ -2248,18 +1942,12 @@ public enum AttentionFixtures {
             recommendation: "Store first, then API")
     ]
 
-    /// The canonical bytes of the decisions artifact the Question claim
-    /// names: sorted keys, no whitespace, the daemon's encoding of the same
-    /// array.
     static var agentQuestionDecisionsJSON: Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        // The fixture decisions are static literals, so encoding cannot fail.
         return (try? encoder.encode(agentQuestionDecisions)) ?? Data()
     }
 
-    /// A labeled agent claim over a JSON artifact with valid claim-channel
-    /// metadata for its bytes.
     static func jsonClaim(
         label: String,
         artifactID: String,
@@ -2280,8 +1968,6 @@ public enum AttentionFixtures {
                 availability: .available))
     }
 
-    /// A labeled agent claim carrying valid claim-channel metadata derived
-    /// from its inline text (or the fixture image when it has none).
     static func agentClaim(
         label: String,
         artifactID: String,
@@ -2298,8 +1984,6 @@ public enum AttentionFixtures {
             metadata: claimMetadata(text: text))
     }
 
-    /// Valid run-channel evidence metadata (plan §5.15) for the fixture's
-    /// verify-log artifact. Availability is recomputed by the mock on read.
     static func evidenceMetadata(
         mediaType: Components.Schemas.EvidenceMediaType,
         sizeBytes: Int
@@ -2312,10 +1996,6 @@ public enum AttentionFixtures {
             availability: .available)
     }
 
-    /// The `spec_approval` fixture's `freeside.summary` claim text, which is
-    /// also its `reason`: the daemon's `acceptSpecification` writes both from
-    /// the agent's summary, so a fixture that gave them different sentences
-    /// hid the duplication the card used to render (#1098).
     static let specApprovalSummary = "Work on **spec_approval** is ready; one decision is open."
 
     private static func reason(type: Components.Schemas.AttentionType) -> String {
@@ -2347,7 +2027,6 @@ public enum AttentionFixtures {
         case .system_health:
             return "active-resource observation is temporarily unavailable"
         case .blocked:
-            // Consistent with the typed blocked_on wait the card leads with.
             return "the run is waiting on specification approval"
         case .unknown:
             preconditionFailure("no fixture for an unknown attention type")

@@ -1,12 +1,6 @@
 import Foundation
 import FreesideAPI
 
-/// The bytes of attachments a saved, unconfirmed task submission (#2590) or
-/// a pending discuss command (#2995) names, by digest, so Retry can upload
-/// them again after a failed upload, a lost response, or a relaunch. It
-/// holds nothing else: the coordinator deletes bytes as soon as no saved
-/// submission or pending command names them, so attachments are not cached
-/// long-term (plan §5.14).
 public protocol SubmissionAttachmentStore: Sendable {
     func save(digest: String, bytes: Data) throws
     func load(digest: String) -> Data?
@@ -14,9 +8,6 @@ public protocol SubmissionAttachmentStore: Sendable {
     func storedDigests() -> Set<String>
 }
 
-/// One file per digest under `submission-attachments/` in a deployment's
-/// cache directory, beside `cache.json`, written atomically. Protected on
-/// iOS like the cache and excluded from backup.
 public struct DiskSubmissionAttachmentStore: SubmissionAttachmentStore {
     struct MalformedDigest: Error {}
 
@@ -56,15 +47,12 @@ public struct DiskSubmissionAttachmentStore: SubmissionAttachmentStore {
         return Set(names.map { "sha256:" + $0 }.filter(TaskAttachmentLimits.validDigest))
     }
 
-    /// The file for a well-formed digest; nil otherwise, so no digest can
-    /// name a path outside the directory.
     private func fileURL(_ digest: String) -> URL? {
         guard TaskAttachmentLimits.validDigest(digest) else { return nil }
         return directory.appendingPathComponent(String(digest.dropFirst("sha256:".count)))
     }
 }
 
-/// Keeps nothing across instances; for mock, ephemeral, and test sessions.
 public final class InMemorySubmissionAttachmentStore: SubmissionAttachmentStore, @unchecked Sendable {
     private let lock = NSLock()
     private var bytesByDigest: [String: Data] = [:]
@@ -89,8 +77,6 @@ public final class InMemorySubmissionAttachmentStore: SubmissionAttachmentStore,
 }
 
 extension Components.Schemas.ClientCommand {
-    /// The digests of the attachments this command names: a task
-    /// submission's or a discuss message's; none for any other command.
     var attachmentDigests: Set<String> {
         switch payload {
         case .submit_task(let payload): Set((payload.attachments ?? []).map(\.digest))

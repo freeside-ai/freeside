@@ -4,32 +4,16 @@ import FreesideAPI
 @testable import FreesideCore
 @testable import FreesideModel
 
-/// Task histories in the daemon's order, for the event rail. Each one is
-/// written oldest first, as it happened, and handed over newest first, as
-/// the daemon sends it. Where two events share an instant the daemon puts
-/// the one whose kind sorts first on top, and the script is written to
-/// match: a specification's approval sits under the submission of the run
-/// it starts.
 enum TaskStageFixtures {
     enum Scenario: CaseIterable {
-        /// A specification run that has started and nothing more.
         case specification
-        /// An approved specification and a first implementation attempt.
         case implementation
-        /// The first attempt's work under review.
         case review
-        /// One campaign through a clean review to a blocked publication.
         case verification
-        /// A failed attempt and a second one, with no review between.
         case retry
-        /// A second attempt after a review found something.
         case returned
-        /// A second campaign whose specification run has started.
         case secondCampaign
-        /// A run the daemon recorded without a role or an attempt number.
         case noRole
-        /// The first review's findings sent to a remediator that has
-        /// started, with one finding declined.
         case remediation
     }
 
@@ -37,23 +21,18 @@ enum TaskStageFixtures {
 
     struct Script {
         private(set) var sections: [Components.Schemas.TaskTimelineSection] = []
-        /// Each run's review rounds by run id, as its run timeline holds
-        /// them: the review facts the task's events do not carry.
         private(set) var reviewRounds: [String: [Components.Schemas.RunReviewRound]] = [:]
         private var oldestFirst: [Components.Schemas.TaskEvent] = []
         private var minute = -240
 
         private var now: Date { RunFixtures.screenshotInstant.addingTimeInterval(TimeInterval(minute * 60)) }
 
-        /// Moves the clock on. Events written without a wait between them
-        /// share an instant.
         mutating func wait(_ minutes: Int = 7) { minute += minutes }
 
         mutating func event(_ kind: Components.Schemas.TaskEventKind, run: String? = nil, pr: Int? = nil) {
             oldestFirst.append(.init(kind: kind, recorded_at: now, run_id: run, pr_number: pr))
         }
 
-        /// The task's one triage record, which names no run.
         mutating func triage(_ triage: Components.Schemas.TaskEventTriage) {
             oldestFirst.append(.init(triage: .init(value1: triage), kind: .specifier_triaged, recorded_at: now))
         }
@@ -75,8 +54,6 @@ enum TaskStageFixtures {
                     specification_run_id: specification))
         }
 
-        /// A run's submission and, a minute on, the start of its first
-        /// invocation.
         mutating func submit(
             _ run: String, role: Components.Schemas.TaskRunRole?, attempt: Int?, campaign: String?
         ) {
@@ -111,7 +88,6 @@ enum TaskStageFixtures {
                 .init(milestone: .init(value1: milestone), kind: .run_milestone, recorded_at: now, run_id: run))
         }
 
-        /// A work result: the run's `pass`th invocation ending.
         mutating func result(
             _ run: String, _ terminal: Components.Schemas.ObservedInvocationStatus, pass: Int = 1
         ) {
@@ -133,11 +109,6 @@ enum TaskStageFixtures {
                     kind: kind, recorded_at: now, run_id: run))
         }
 
-        /// The decision on a completed round's findings, now: `remediate` of
-        /// them go to the invocation `remediator` and `declined` are
-        /// declined. A round whose every finding is declined has no
-        /// remediator and no remediation record. The round's times are its
-        /// review events'.
         mutating func decide(
             _ run: String, round: Int, remediate: Int, declined: Int, remediator: String? = nil
         ) {
@@ -186,8 +157,6 @@ enum TaskStageFixtures {
                 events: oldestFirst.reversed(), sections: sections)
         }
 
-        /// The run timelines a client caches for the runs with review
-        /// rounds, milestones oldest first.
         var runTimelines: [Components.Schemas.RunTimeline] {
             sections.flatMap(\.runs).compactMap { run in
                 reviewRounds[run.run_id].map {
@@ -207,15 +176,10 @@ enum TaskStageFixtures {
     static let campaign = "stage-campaign-1"
     static let remediator = "\(implementationRun)-remediation-1"
 
-    /// The task and its current run as a client holds them beside
-    /// `history(scenario)`: the run is working, with no hold, except that a
-    /// task at Verification is held on its findings.
     static func page(_ scenario: Scenario) -> TaskProgressFixtures.Case {
         page(history(scenario), heldOnFindings: scenario == .verification)
     }
 
-    /// `page(_:)` for any history whose newest section's newest run is the
-    /// current one.
     static func page(
         _ history: Components.Schemas.TaskTimeline, heldOnFindings: Bool = false
     ) -> TaskProgressFixtures.Case {
@@ -242,9 +206,6 @@ enum TaskStageFixtures {
         return page
     }
 
-    /// A coordinator holding `page` and `runTimelines` as a confirmed-fresh
-    /// sync would, and the task's snapshot, for drawing the whole task page.
-    /// `otherTasks` sit in the list beside it, such as a look-alike twin.
     @MainActor
     static func coordinator(
         _ page: TaskProgressFixtures.Case, runTimelines: [Components.Schemas.RunTimeline] = [],
@@ -266,8 +227,6 @@ enum TaskStageFixtures {
         return (coordinator, task)
     }
 
-    /// An item of `type` under this fixture's task, created `hoursOld` hours before
-    /// the fixture's newest item.
     static func item(
         _ type: Components.Schemas.AttentionType, id: String, hoursOld: Int
     ) -> Components.Schemas.AttentionItemSnapshot {
@@ -278,9 +237,6 @@ enum TaskStageFixtures {
         return snapshot
     }
 
-    /// The task line a page's status line names for `role`: the router's,
-    /// choosing `pool` by policy order, or an operator's when `pool` is nil,
-    /// since only a router line names a pool.
     static func line(
         _ role: Components.Schemas.TaskLineRole, agent: String, pool: String?
     ) -> Components.Schemas.TaskLine {
@@ -312,7 +268,6 @@ enum TaskStageFixtures {
         script.event(.task_started, run: specificationRun)
         script.campaign(campaign, specification: specificationRun)
         if scenario == .specification {
-            // The triager escalated the specifier before its first admission.
             script.triage(
                 .init(
                     outcome: .answered, tier: .init(value1: .escalated),
@@ -358,16 +313,11 @@ enum TaskStageFixtures {
             script.wait(2)
             script.review(implementationRun, round: 2, .review_requested)
             script.wait(9)
-            // The round's own invocation ends, which the round's entry
-            // already says.
             script.milestone(
                 implementationRun, .terminal_recorded, invocation: "\(implementationRun)-review-2",
                 terminal: .completed)
             script.review(implementationRun, round: 2, .review_completed, outcome: .findings)
             script.wait(4)
-            // The daemon records the first pass's result after the review of
-            // its work was requested, and a fix-up pass in the same attempt
-            // records a second one.
             script.result(implementationRun, .completed)
             script.milestone(implementationRun, .invocation_started, invocation: "\(implementationRun)-invocation-2")
             script.wait(12)
@@ -380,8 +330,6 @@ enum TaskStageFixtures {
         script.wait(6)
         script.verify(implementationRun, clean: false)
         script.wait(2)
-        // The daemon records the attempt's result when the publication
-        // cycle closes, after the review of its work.
         script.milestone(implementationRun, .publication_blocked, hold: .verification_findings)
         script.result(implementationRun, .completed)
         return script

@@ -5,9 +5,6 @@ import Testing
 @testable import FreesideModel
 
 @Suite struct AttentionDisplayTests {
-    /// The unviewed mark (#2930) is for open items no device has opened at
-    /// their current surface; a closed item never carries it, whatever the
-    /// daemon serves.
     @Test func onlyAnOpenUnopenedItemIsUnviewed() {
         var item = AttentionFixtures.fixture(type: .spec_approval).item
         for status in Components.Schemas.ItemStatus.allCases {
@@ -19,9 +16,6 @@ import Testing
         }
     }
 
-    /// The quota failure's card shows each offer's usage reading (#3030),
-    /// one line per offer in the daemon's order, in the words the Choose
-    /// Another Agent dialog uses, so the card and the dialog agree.
     @Test func otherAgentsRowCarriesEachOffersReading() throws {
         let now = Date(timeIntervalSince1970: 1_767_400_000)
         let locale = Locale(identifier: "en_US_POSIX")
@@ -66,7 +60,6 @@ import Testing
         #expect(lines[3] == "\(unlisted) · no usage reading")
     }
 
-    /// A failure with no offers keeps no Other Agents row, pools or not.
     @Test func noOffersMeansNoOtherAgentsRow() {
         let now = Date(timeIntervalSince1970: 1_767_400_000)
         var item = AttentionFixtures.quotaFailure().item
@@ -76,8 +69,6 @@ import Testing
         #expect(!facts.contains { $0.label == "Other Agents" })
     }
 
-    /// The failure facts split into what failed, what ran, and the other
-    /// agents (#3358), and `cardFacts` joins them in that order.
     @Test func executionFailureFactsSplitWhatFailedFromWhatRan() throws {
         let now = Date(timeIntervalSince1970: 1_767_400_000)
         let pools = UsageFixtures.alternatesUsagePools(now: now)
@@ -120,8 +111,6 @@ import Testing
         #expect(!AttentionDisplay.hasExternalDisputedFindings(AttentionFixtures.fixture(type: .review_dispute).item))
     }
 
-    /// Each external route carries its own consequence under its label
-    /// (R29); a finding with no review thread has no reply to promise.
     @Test func externalDisputeRoutesCarryTheirConsequences() {
         #expect(
             AttentionDisplay.disputeRouteConsequence(.remediate, external: true)
@@ -137,8 +126,6 @@ import Testing
         }
     }
 
-    /// Only a route that replies in an external thread asks for the
-    /// operator's reason, and the hint says why Apply waits on a long one.
     @Test func replyingRoutesAskForAReason() {
         #expect(AttentionDisplay.disputeRouteRepliesExternally(.decline, external: true))
         #expect(AttentionDisplay.disputeRouteRepliesExternally(._defer, external: true))
@@ -156,9 +143,6 @@ import Testing
                 == "Too long to post. Shorten it to send the reply.")
     }
 
-    /// The model's route is favored, never recommended: the fold's closed
-    /// line says whether one is favored, at what confidence, on which
-    /// thread, and the sentence inside says why it is only favored.
     @Test func disputedFindingFoldNamesTheFavoredRouteConfidenceAndThreshold() throws {
         let findings = try #require(AttentionFixtures.routedReviewDispute().item.review_dispute?.value1.findings)
         #expect(AttentionDisplay.disputedFindingFavoredMark == "Favored")
@@ -180,7 +164,6 @@ import Testing
         #expect(
             AttentionDisplay.disputedFindingThreshold(try #require(noRoute.adjudication))
                 == "Low confidence is below the dispatch threshold, so the model favors no route.")
-        // A finding with no review thread drops the thread segment.
         #expect(AttentionDisplay.disputedFindingReasonSummary(findings[1]) == "no favored route · low confidence")
 
         var noBlock = favoring
@@ -191,8 +174,6 @@ import Testing
         heldAbove.below_threshold = false
         #expect(AttentionDisplay.disputedFindingThreshold(heldAbove) == nil)
 
-        // A favored route the finding does not offer has no option to mark,
-        // so the fold names it.
         var unoffered = findings[1]
         unoffered.adjudication?.lean = .init(value1: .remediate)
         #expect(
@@ -214,8 +195,6 @@ import Testing
 
             #expect(!summary.isEmpty)
             #expect(summary.first?.isUppercase == true)
-            // A system-health finding's row is its name, not a sentence
-            // (#3678); every other summary is one.
             #expect(type == .system_health || summary.hasSuffix("."))
             #expect(summary != item.reason)
         }
@@ -234,15 +213,11 @@ import Testing
                 == "Verification status is unavailable; final review is requested.")
     }
 
-    /// The mechanical rows read their typed fields, so rewording the daemon's
-    /// prose cannot change what the row asserts.
     @Test func mechanicalRowSummariesComeFromTypedFactsNotProse() {
         var systemHealth = AttentionFixtures.fixture(type: .system_health).item
         systemHealth.reason = "any prose at all"
         #expect(AttentionDisplay.rowSummary(systemHealth) == "Run projection unavailable")
 
-        // blocked is retired: only a closed item exists, and its row says so
-        // instead of naming a wait nothing is on any more.
         let blocked = AttentionFixtures.fixture(type: .blocked).item
         #expect(AttentionDisplay.rowSummary(blocked) == "This blocked item is superseded.")
     }
@@ -279,7 +254,6 @@ import Testing
             AttentionDisplay.exactRowTimestamp(due, now: now)
                 == due.expires_when?.formatted(.iso8601))
 
-        // A closed row shows its age and ignores a deadline it no longer has.
         due.created_at = now.addingTimeInterval(-18 * 3_600)
         due.status = .resolved
         #expect(AttentionDisplay.relativeRowTime(due, now: now) == "18h")
@@ -287,8 +261,6 @@ import Testing
             AttentionDisplay.exactRowTimestamp(due, now: now)
                 == due.created_at?.formatted(.iso8601))
 
-        // A retired blocked item is only ever closed. Its row counts from
-        // creation like any other, not from the wait it once recorded.
         var blocked = AttentionFixtures.fixture(type: .blocked).item
         blocked.created_at = now.addingTimeInterval(-18 * 3_600)
         blocked.blocked_on = .init(
@@ -317,9 +289,6 @@ import Testing
         #expect(full.first { $0.label == "Disputed findings" }?.value == "finding-1, finding-2")
     }
 
-    /// Section 9's per-type leads: every fact a card shows is read from a
-    /// typed field, so clearing that field clears the fact rather than
-    /// leaving a value recovered from prose.
     @Test func everyTypedLeadComesFromItsOwnFactFieldAndDisappearsWithIt() {
         let expected: [Components.Schemas.AttentionType: [String]] = [
             .execution_failure: [
@@ -353,8 +322,6 @@ import Testing
             #expect(AttentionDisplay.cardFacts(item, now: now).isEmpty)
         }
 
-        // The remaining types lead with an ask, an artifact, or their own
-        // module, so they contribute no fact rows.
         for type in [
             Components.Schemas.AttentionType.spec_approval,
             .finding_adjudication, .task_proposal, .review_contradiction, .review_configuration,
@@ -366,9 +333,6 @@ import Testing
         }
     }
 
-    /// An elapsed publication deadline (#2752) draws as its own fact after
-    /// the Change row, with its exact instant in Identifiers; a ready item
-    /// with none draws neither.
     @Test func elapsedDeadlinesRenderAsFactsAndIdentifiers() throws {
         let now = AttentionFixtures.createdInstant.addingTimeInterval(18 * 3_600)
         var item = AttentionFixtures.readyWithElapsedChecksDeadline().item
@@ -397,9 +361,6 @@ import Testing
         #expect(!AttentionDisplay.detailIdentifierRows(plain).contains { $0.label.hasSuffix("Deadline Elapsed") })
     }
 
-    /// The required check's reading (#3598) draws as one fact after the
-    /// Change row: its state, a failure's class, the reruns spent, and the
-    /// failed jobs. A ready item with no reading draws none.
     @Test func requiredCheckRendersAsOneFact() throws {
         let now = AttentionFixtures.createdInstant.addingTimeInterval(18 * 3_600)
         var item = AttentionFixtures.readyWithFailedRequiredCheck().item
@@ -447,11 +408,8 @@ import Testing
                     "platform-team", "Subscription, contained", "Provider only",
                     "Warded: fresh VM, read-only volume handoff",
                 ])
-        // The identifiers render monospaced, the admission's other facts plain.
         #expect(
             failureFacts.filter(\.monospaced).map(\.label) == ["Invocation", "Enrollment", "Selection"])
-        // An item raised before the daemon recorded its admission shows only
-        // the failure's own facts.
         var unrecorded = AttentionFixtures.fixture(type: .execution_failure).item
         unrecorded.execution_failure?.value1.admitted = nil
         #expect(
@@ -488,19 +446,14 @@ import Testing
             AttentionDisplay.cardFacts(blocked, now: now).map(\.label)
                 == ["Waiting", "Blocked on", "Pull Request"])
         #expect(AttentionDisplay.cardFacts(blocked, now: now).last?.value == "owner/repo#7")
-        // Nothing to open: the wait names no item.
         #expect(AttentionDisplay.cardFacts(blocked, now: now)[1] == .init("Blocked on", "PR checks"))
 
-        // The card reads the wait as a duration in the register the inbox row
-        // uses; the exact instant stays among the identifiers.
         #expect(AttentionDisplay.cardFacts(blocked, now: now)[0].value == "18h")
         #expect(
             AttentionDisplay.detailIdentifierRows(blocked)
                 .contains { $0.label == "Waiting Since" && $0.value.hasPrefix("2026-") })
     }
 
-    /// A served money amount pads to two decimals and never rounds
-    /// (#3682); an amount outside the served pattern prints as served.
     @Test func moneyAmountPadsToTwoDecimalsWithoutRounding() {
         #expect(AttentionDisplay.moneyAmount("8.5") == "8.50")
         #expect(AttentionDisplay.moneyAmount("8") == "8.00")
@@ -511,9 +464,6 @@ import Testing
         #expect(AttentionDisplay.moneyAmount("abc") == "abc")
     }
 
-    /// Survey frame 5.5: a blocked card leads with the wait its typed facts
-    /// name and links to the item the run waits on. That item's id is a
-    /// binding, so the Identifiers keep it (R17).
     @Test func aBlockedCardLeadsWithItsTypedWaitAndLinksTheBlockingItem() throws {
         let now = AttentionFixtures.createdInstant.addingTimeInterval(18 * 3_600)
         var blocked = AttentionFixtures.fixture(type: .blocked).item
@@ -534,8 +484,6 @@ import Testing
         #expect(AttentionDisplay.ask(blocked) == "What is keeping this run blocked?")
     }
 
-    /// Survey frame 5.5: the posture reads with the diagnostic as a chip, in
-    /// either posture, and comes from its own typed field.
     @Test func systemHealthFactsCarryThePostureAsAState() {
         let now = AttentionFixtures.createdInstant
         var item = AttentionFixtures.fixture(type: .system_health).item
@@ -549,9 +497,6 @@ import Testing
         #expect(AttentionDisplay.cardFacts(item, now: now).map(\.label) == ["Posture"])
     }
 
-    /// Held work (#3026): the card names the held task and links to it,
-    /// shows the diagnostic as words, and keeps the raw code copyable in
-    /// Identifiers. A system-scoped finding names no task.
     @Test func aTaskFindingsCardNamesItsTaskAndKeepsTheCodeInIdentifiers() {
         let now = AttentionFixtures.createdInstant
         var held = AttentionFixtures.heldWorkSystemHealth().item
@@ -569,21 +514,17 @@ import Testing
             AttentionDisplay.detailIdentifierRows(held)
                 .contains(.init(label: "Diagnostic Code", value: "work_held")))
 
-        // A run subject names its stored task.
         held.subject = .run(
             .init(subject_type: .run, subject_id: "run-1", run_id: "run-1", task_id: "task-1"))
         #expect(
             AttentionDisplay.cardFacts(held, now: now).last
                 == .init("Task", "Time grammar for inbox rows", linkingTask: "task-1"))
 
-        // A legacy item without names falls back to the task's id, not
-        // the run's.
         held.display_names = nil
         #expect(
             AttentionDisplay.cardFacts(held, now: now).last
                 == .init("Task", "task-1", linkingTask: "task-1"))
 
-        // A run with no stored task, and a system finding, name no task.
         held.subject = .run(.init(subject_type: .run, subject_id: "run-1", run_id: "run-1", task_id: nil))
         #expect(!AttentionDisplay.cardFacts(held, now: now).contains { $0.label == "Task" })
         let system = AttentionFixtures.fixture(type: .system_health).item
@@ -602,7 +543,6 @@ import Testing
             AttentionDisplay.rowContext(run).workUnit
                 == .init(value: RunFixtures.readyTaskName.text, isIdentifier: false, isAgentClaim: true))
 
-        // A system item has no task, so nothing to mark.
         var system = AttentionFixtures.fixture(type: .system_health).item
         system.display_names = run.display_names
         #expect(AttentionDisplay.rowContext(system).workUnit == nil)
@@ -654,22 +594,17 @@ import Testing
                 == "The current invocation is discarded. Work already exported stays; the round in flight does not.")
     }
 
-    /// A cause is present exactly when the outcome failed, so a canceled or
-    /// lost run's card shows no Cause row rather than an empty one.
     @Test func executionFailureShowsCauseOnlyForAFailedOutcome() {
         let now = AttentionFixtures.createdInstant.addingTimeInterval(18 * 3_600)
         var canceled = AttentionFixtures.fixture(type: .execution_failure).item
         canceled.execution_failure?.value1.outcome = .canceled
         canceled.execution_failure?.value1.cause = nil
-        // The admitted rows follow and are covered by typedLeadsRenderTheirDaemonValues.
         canceled.execution_failure?.value1.admitted = nil
         #expect(
             AttentionDisplay.cardFacts(canceled, now: now).map(\.label)
                 == ["Outcome", "Stage", "Invocation"])
     }
 
-    /// The failed attempt's host sits with its isolation in Run Details, and
-    /// a deployment with one host shows none (#2168).
     @Test func executionFailureNamesTheAttemptsHost() throws {
         var item = AttentionFixtures.quotaFailure().item
         item.execution_failure?.value1.admitted?.value1.isolation_class = "cordoned_host_process"
@@ -691,10 +626,6 @@ import Testing
                 == "Isolation Class: Cordoned: host process on the owner's account")
     }
 
-    /// F42 and F60 (#3440): the failure group names the handoff check and
-    /// its evidence, or the gauntlet's first findings and how many more,
-    /// and says a retry would repeat the failure, since the card then
-    /// offers none.
     @Test func executionFailureShowsItsDiagnosis() {
         let now = AttentionFixtures.createdInstant.addingTimeInterval(18 * 3_600)
         func failureRows(_ item: Components.Schemas.AttentionItem) -> [String] {
@@ -720,15 +651,11 @@ import Testing
                 """,
                 "Retry: Would repeat this failure",
             ])
-        // A retry that may succeed shows as the action, not a row.
         var retryable = AttentionFixtures.fixture(type: .execution_failure).item
         retryable.execution_failure?.value1.retry_outlook = .init(value1: .may_succeed)
         #expect(!failureRows(retryable).contains { $0.hasPrefix("Retry") })
     }
 
-    /// Routes read as the outcome of accepting them, never as enum values,
-    /// and every route that parks the run says so first (#1551). The daemon's
-    /// `domain.AdjudicationRouteLabel` writes the same words into the reason.
     @Test func adjudicationRouteLabelsNameTheOutcome() {
         let labels: [Components.Schemas.AdjudicationRoute: String] = [
             .remediate: "Fix in this PR",
@@ -755,8 +682,6 @@ import Testing
 
         #expect(rows.count == item.artifact_digests.count)
         #expect(rows.first?.label == "Evidence Digest")
-        // The specification claim names its own channel; every other claim
-        // keeps the generic label, and no row's value changes.
         let specDigest = item.agent_claims.first { $0.label == "Specification" }?.digest
         #expect(rows.contains { $0.label == "Specification Digest" && $0.value == specDigest })
         #expect(
@@ -785,9 +710,6 @@ import Testing
 
         let rows = AttentionDisplay.attachmentDigestRows(item)
 
-        // agent_claims[0] on this fixture is the specification claim, so its
-        // digest row reads "Specification Digest"; the evidence channel keeps
-        // the same value under its own label from the separate seen-set.
         #expect(rows.contains(.init(label: "Evidence Digest", value: digest)))
         #expect(rows.contains(.init(label: "Specification Digest", value: digest)))
     }
@@ -802,7 +724,6 @@ import Testing
         #expect(digests == item.evidence_snapshot.dropLast().map(\.digest))
     }
 
-    /// The posture reads in words, so it sits with the reading rows.
     @Test func detailReadingRowsIncludeEveryPresentPosture() {
         var item = AttentionFixtures.fixture(type: .system_health).item
         for (posture, label): (Components.Schemas.HealthPosture, String) in [
@@ -827,11 +748,6 @@ import Testing
         #expect(rows.contains(.init(label: "Head", value: "cafebabe")))
     }
 
-    /// The diff's base and head are audit coordinates, so the Identifiers carry them
-    /// whatever the readiness shape. The card renders Diff alone (#1107), and
-    /// the checklist's "Bound to" row needs `readiness_detail`, which the
-    /// schema lets a legacy or fake-mode item omit, so without these rows a
-    /// legacy item renders its diff's base nowhere at all.
     @Test func detailIdentifiersCarryTheDiffBaseAndHead() {
         let item = AttentionFixtures.fixture(type: .ready_for_final_review).item
 
@@ -938,9 +854,6 @@ import Testing
         #expect(AttentionDisplay.codexReenrollmentRecoveryRows(item).isEmpty)
     }
 
-    /// The card lists what declaring the host lost covers (#2168): the
-    /// host by its name, each attempt with its sign-in, and each sign-in to
-    /// rotate once. The concluded card keeps the list.
     @Test(arguments: [
         ExecutionHostFixtures.unreachableNotice(), ExecutionHostFixtures.declaredLostNotice(),
     ])
@@ -964,9 +877,6 @@ import Testing
                     notice.item, hosts: ExecutionHostNames(ExecutionHostFixtures.hosts()))[...])
     }
 
-    /// Two sign-ins and none, and a host the client doesn't hold: it keeps
-    /// its id, and only sign-ins that exist ask for rotation, in the sheet's
-    /// consequence too.
     @Test func aHostLossNamesOnlyTheSignInsItHas() {
         var item = ExecutionHostFixtures.unreachableNotice().item
         item.host_loss_binding?.value1.launches[0].auth_identity_id = "codex-primary"
@@ -988,8 +898,6 @@ import Testing
         #expect(AttentionDisplay.confirmationConsequence(.declare_host_lost, for: item) == running + ".")
     }
 
-    /// The host came back, or the notice was only acknowledged: no attempt
-    /// ended, so the sign-ins are named without asking to rotate them.
     @Test func aNoticeClosedWithoutALossAsksForNoRotation() {
         let notice = ExecutionHostFixtures.unreachableNotice()
         let acknowledged = AttentionFixtures.closedByDecision(
@@ -1023,11 +931,6 @@ import Testing
             ])
     }
 
-    /// Every producer labels its route with the same fixed keyword; a model's
-    /// judgment carries "(unverified)" and draws as a quote, and a compact
-    /// mark names who proposed it, with the full producer sentence kept for
-    /// hover help and VoiceOver, and the confidence the mark draws said
-    /// aloud too (#2608).
     @Test(arguments: [
         (
             Components.Schemas.AdjudicationProducer.model,
@@ -1143,12 +1046,6 @@ import Testing
                 == [.init(label: "Readiness", value: "Clean")])
     }
 
-    /// Diff growth compares round 1 with the latest measured round, as
-    /// counts the card draws in the diff cuts (R28). A round without metrics
-    /// is a gap, and the label names the round a gap would hide: without
-    /// round 1 the row is the latest measured round's size alone, growth
-    /// that stops short of the last round says where, and without any
-    /// measurement there is no row.
     @Test func diffGrowthHandlesBothMetricGaps() throws {
         let now = AttentionFixtures.createdInstant
         func diffRow(_ item: Components.Schemas.AttentionItem) -> AttentionDisplay.FactRow? {
@@ -1171,12 +1068,10 @@ import Testing
         item.yield_history?.value1.rounds[latest].diff_metrics = nil
         #expect(diffRow(item) == nil)
 
-        // Round 1 measured alone is a size, not growth.
         item = AttentionFixtures.fixture(type: .review_diminishing_returns).item
         item.yield_history?.value1.rounds[latest].diff_metrics = nil
         #expect(diffRow(item) == .init("Diff Size at Round 1", diffs: [first]))
 
-        // Growth measured only to an earlier round names that round.
         item = AttentionFixtures.fixture(type: .review_diminishing_returns).item
         let measured = try #require(item.yield_history?.value1.rounds[latest].diff_metrics)
         item.yield_history?.value1.rounds[latest].diff_metrics = nil
@@ -1185,7 +1080,6 @@ import Testing
             diffRow(item)
                 == .init("Diff Growth to Round 2", diffs: [first, last]))
 
-        // The row needs no cost: every cause shows it from the yield history.
         item = AttentionFixtures.reviewDiminishing(cause: .growth_without_blockers).item
         item.billable_cost_so_far = nil
         #expect(AttentionDisplay.cardFacts(item, now: now).map(\.label) == ["Diff Growth"])
@@ -1227,21 +1121,15 @@ import Testing
         #expect(value(verified, "Effect") == "Source issue closure")
         #expect(value(verified, "Target Issue") == "owner/repo#724")
         #expect(value(verified, "On Merge") == "Closes the issue")
-        // Origin names the mechanism that emitted the flag (the inference
-        // site), not the human work proposal.
         #expect(value(verified, "Closure Flag") == "Emitted by the inference site")
 
-        // A verified and a recommended closure differ in their Reference row;
-        // only the recommended card says the person is confirming the reference.
         #expect(value(verified, "Reference") != value(recommended, "Reference"))
         #expect(value(recommended, "Reference")?.lowercased().contains("confirm") == true)
         #expect(value(verified, "Reference")?.lowercased().contains("confirm") == false)
 
-        // The card names the issue reference but shows no PR number.
         #expect(verified.contains { $0.value == "owner/repo#724" })
         #expect(verified.allSatisfy { !$0.label.lowercased().contains("pr") })
 
-        // Bound to names the merge the approval binds to: the head and the base.
         let bound = try #require(value(verified, "Bound to"))
         #expect(bound.contains("cafebabe"))
         #expect(bound.contains("main@deadbeef"))
@@ -1256,8 +1144,6 @@ import Testing
 
         let rows = AttentionDisplay.effectProposalRows(facts)
         #expect(value(rows, "On Merge") == "Doesn't close the issue")
-        // The Effect row names the kind neutrally, so a resolve-false proposal
-        // does not contradict the "On Merge" row.
         #expect(value(rows, "Effect") == "Source issue closure")
     }
 
@@ -1337,7 +1223,6 @@ import Testing
             AttentionDisplay.effectBinding(facts)?.plain
                 == "Approving adds the tip's recipe to the repository's image policy, so upkeep can rebuild the image.")
 
-        // Facts that add nothing state nothing, and keep the "Effect" row.
         facts.image_policy_adoption?.value1.recipe_digest = nil
         #expect(AttentionDisplay.effectBinding(facts) == nil)
         #expect(AttentionDisplay.effectProposalCardRows(facts).first?.label == "Effect")
@@ -1409,9 +1294,6 @@ import Testing
         let facts = try filingFacts()
         let filing = try #require(facts.follow_up_filing?.value1)
 
-        // The agent wrote the title and body, so no daemon-fact row carries
-        // either; the card draws them from proposedIssueText in their own
-        // unverified sections.
         for row in AttentionDisplay.effectProposalRows(facts) {
             #expect(!row.value.contains(filing.title.text))
             #expect(!row.value.contains(filing.body.text))
@@ -1437,8 +1319,6 @@ import Testing
     }
 
     @Test func filingTextAndDetailRowsFollowTheEffectKindNotTheArm() throws {
-        // A closure that carries a stray filing arm draws closure rows only:
-        // the display follows effect_kind, as the match gate does.
         var closure = try #require(
             AttentionFixtures.effectProposalFacts(for: AttentionFixtures.fixture(type: .effect_proposal)))
         closure.follow_up_filing = try filingFacts().follow_up_filing
@@ -1447,7 +1327,6 @@ import Testing
         #expect(AttentionDisplay.followUpFilingDetailRows(closure).isEmpty)
         #expect(value(AttentionDisplay.effectProposalRows(closure), "Effect") == "Source issue closure")
 
-        // A filing kind with no filing arm draws nothing.
         var armless = try filingFacts()
         armless.follow_up_filing = nil
         #expect(AttentionDisplay.effectProposalRows(armless).isEmpty)
@@ -1475,9 +1354,6 @@ import Testing
         let facts = try commentFacts()
         let comment = try #require(facts.issue_comment?.value1)
 
-        // The body quotes the agent's finding and the search's reason, so no
-        // daemon-fact row carries it; the card draws it as the proposed
-        // comment in its own unverified section.
         for row in AttentionDisplay.effectProposalRows(facts) {
             #expect(!row.value.contains(comment.body.text))
         }
@@ -1502,14 +1378,12 @@ import Testing
     }
 
     @Test func commentTextAndDetailRowsFollowTheEffectKindNotTheArm() throws {
-        // A filing that carries a stray comment arm draws the filing only.
         var filing = try filingFacts()
         filing.issue_comment = try commentFacts().issue_comment
         #expect(AttentionDisplay.issueCommentDetailRows(filing).isEmpty)
         #expect(AttentionDisplay.proposedIssueText(filing)?.title != nil)
         #expect(value(AttentionDisplay.effectProposalRows(filing), "Effect") == "Follow-up issue filing")
 
-        // A comment kind with no comment arm draws nothing.
         var armless = try commentFacts()
         armless.issue_comment = nil
         #expect(AttentionDisplay.effectProposalRows(armless).isEmpty)
@@ -1548,9 +1422,6 @@ import Testing
                 source_issue_closure: .init(resolves: false)))
         let row = value(AttentionDisplay.effectProposalRows(revised), "Superseded Proposal")
         #expect(row?.contains("leaving the issue open") == true)
-        // The prior digest is shown in full, as the sibling "Prior Proposal"
-        // binding row does; a Digest is algorithm-prefixed, so it is not
-        // abbreviated.
         #expect(row?.contains("sha256:prior-effect") == true)
     }
 

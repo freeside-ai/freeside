@@ -5,8 +5,6 @@
 
     @testable import FreesideCore
 
-    /// The sidebar's sync dot: colour only for attention, failure over
-    /// staleness, and hover text that names a failure before the age.
     @MainActor
     struct SyncStatusDotTests {
         private let now = Date(timeIntervalSinceReferenceDate: 10_000)

@@ -34,8 +34,6 @@ import Testing
         await server.setAfterRespond { operation in
             if operation == "submitCommand" { try await lost.consume() }
         }
-        // Dismissing the first composer and opening another must not replace
-        // its saved command, even when both drafts contain identical text.
         _ = await TaskSubmissionModel(coordinator: first).submit(projectID: "project-1", source: "Add health checks.")
         _ = await TaskSubmissionModel(coordinator: first).submit(projectID: "project-1", source: "Add health checks.")
         let saved = first.pendingTaskSubmissions
@@ -124,8 +122,6 @@ import Testing
         #expect(recovered.selectPending(command.command_id) != nil)
         #expect(await attempts.count == 2)
 
-        // Restore authentication for the same device. Re-pairing as a new
-        // device remains forbidden by the ledger's ownership boundary.
         await server.setBeforeRespond { operation in
             if operation == "submitCommand" { await attempts.increment() }
         }

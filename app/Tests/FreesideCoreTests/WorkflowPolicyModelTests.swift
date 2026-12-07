@@ -6,9 +6,6 @@ import Testing
 @testable import FreesideCore
 @testable import FreesideModel
 
-/// #3145: the workflow policy layers read from sync, and a change is a
-/// saved command that reads as recorded only once sync shows its revision,
-/// as the routing policy's does.
 @Suite @MainActor struct WorkflowPolicyModelTests {
     private let project = WorkflowPolicyFixtures.projectID
 
@@ -27,8 +24,6 @@ import Testing
     ) -> Components.Schemas.WorkflowPolicySetting? {
         model.settings(in: section).first { $0.key == key }
     }
-
-    // MARK: Reading
 
     @Test func syncAdoptsTheLayersAndARelaunchRestoresThem() async throws {
         let cache = InMemoryCacheStore()
@@ -52,7 +47,6 @@ import Testing
         let comment = try #require(setting(model, .project(project), .gates_period_issue_comment))
         #expect(WorkflowPolicyView.valueText(comment) == "Off")
         #expect(WorkflowPolicyView.originText(comment.origin, in: .project(project)) == "default")
-        // Only a project row its own layer sets offers the reset.
         #expect(WorkflowPolicyModel.canReset(perDay, in: .project(project)))
         #expect(!WorkflowPolicyModel.canReset(projectClosure, in: .project(project)))
         #expect(!WorkflowPolicyModel.canReset(generalClosure, in: .general))
@@ -67,8 +61,6 @@ import Testing
         #expect(SettingsSummary.workflow(WorkflowPolicyModel(coordinator: empty)) == "No gate asks first")
     }
 
-    /// #3679: an off gate's line says what it does today, which only the
-    /// filing and comment gates need.
     @Test func anOffGateSaysWhatItDoesToday() async throws {
         let model = WorkflowPolicyModel(coordinator: await coordinator())
         let clause = { (key: Components.Schemas.WorkflowPolicyKey) in
@@ -83,8 +75,6 @@ import Testing
         #expect(clause(.gates_period_source_issue_closure) == nil)
     }
 
-    /// #3679: a project section lists only what its own layer overrides,
-    /// counts the rest, and offers to override any of the rest.
     @Test(arguments: [0, 1, 6])
     func aProjectListsOnlyItsOverrides(overridden: Int) async throws {
         let keys = WorkflowPolicyFixtures.paneKeys
@@ -109,7 +99,6 @@ import Testing
         case 1: #expect(line == "The other 5 settings follow General.")
         default: #expect(line == nil)
         }
-        // General always lists every setting.
         #expect(model.settings(in: .general).count == keys.count)
     }
 
@@ -123,7 +112,6 @@ import Testing
         let coordinator = await coordinator()
         let model = WorkflowPolicyModel(coordinator: coordinator)
         await model.addOverride(.gates_period_source_issue_closure, projectID: project)
-        // One change recorded: the revision moves from 2 to 3.
         #expect(coordinator.workflowPolicy?.revision == 3)
         let confirmed = try #require(model.confirmed)
         #expect(confirmed.scope == .project && confirmed.project_id == project)
@@ -141,8 +129,6 @@ import Testing
         #expect(WorkflowPolicyView.capChoices(current: "10") == [1, 2, 3, 5, 10, 20, 50])
         #expect(WorkflowPolicyView.capChoices(current: "7") == [1, 2, 3, 5, 7, 10, 20, 50])
     }
-
-    // MARK: Changing
 
     @Test func aChangeIsConfirmedByTheSyncedRevision() async throws {
         let cache = InMemoryCacheStore()
@@ -244,7 +230,6 @@ import Testing
             submissionDaemonID: "mock")
         #expect(restored.pendingWorkflowPolicyChange == saved)
         await restored.refresh()
-        // A relaunch never resends on its own.
         #expect(restored.pendingWorkflowPolicyChange == saved)
         let restoredModel = WorkflowPolicyModel(coordinator: restored)
         await restoredModel.retry()

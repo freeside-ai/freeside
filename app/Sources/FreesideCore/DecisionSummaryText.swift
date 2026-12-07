@@ -1,25 +1,12 @@
 import SwiftUI
 
-/// An agent summary's blocks on a card: the card's body face at one size
-/// (`FreesideFont.summary`, or the card body's among card-body lines; see
-/// `Size`), so a paragraph reflows to the card's width, a list hangs under
-/// its markers, and a heading is a heavier line, never a larger one. The specification reader draws the same blocks at reading
-/// size (`SpecificationReaderView`). A card is not a reader: nothing here
-/// scrolls sideways, and no block outgrows the text beside it. The blocks arrive
-/// inert (`SpecificationMarkdown`): links carry no action, images no URL.
 struct DecisionSummaryText: View {
     let blocks: [SpecificationBlock]
     var color: Color = .ink
     var size: Size = .statement
 
-    /// The one size the blocks draw at.
     enum Size {
-        /// The statement's size (`FreesideFont.summary`), for a summary in
-        /// its own quote.
         case statement
-        /// The card body's size (`FreesideFont.cardBody(strong:code:)`), for
-        /// Markdown among card-body lines, such as a review finding on the
-        /// adjudication card or the review-evidence sheet.
         case body
 
         func font(strong: Bool = false, code: Bool = false) -> Font {
@@ -30,9 +17,6 @@ struct DecisionSummaryText: View {
         }
     }
 
-    /// The bundled Plex faces have no italic, so emphasis takes the system
-    /// italic at the drawn size. A sized system font does not follow
-    /// Dynamic Type by itself.
     @ScaledMetric(relativeTo: .body) private var statementEmphasisSize = FreesideLadder.current.statement
     @ScaledMetric(relativeTo: .body) private var bodyEmphasisSize = FreesideLadder.current.body
 
@@ -48,7 +32,6 @@ struct DecisionSummaryText: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// Items of one list sit closer than the paragraphs around them.
     private func gap(before index: Int) -> CGFloat {
         guard index > 0 else { return 0 }
         return blocks[index].isListLine && blocks[index - 1].isListLine ? 3 : 8
@@ -61,8 +44,6 @@ struct DecisionSummaryText: View {
         case .paragraph(let text):
             prose(inline(text))
         case .plainText(let text), .raw(let text):
-            // Source the parser kept as written is still prose on a card:
-            // literal, in the summary's face.
             literal(text, font: size.font())
         case .listItem(let ordinal, let depth, let text):
             listLine(marker: ordinal.map { "\($0)." } ?? "•", depth: depth) { prose(inline(text)) }
@@ -117,11 +98,6 @@ struct DecisionSummaryText: View {
         return Self.inline(text, size: size, emphasisSize: emphasisSize, heading: heading)
     }
 
-    /// Inline typography at one size: strong text takes the semibold and
-    /// code the mono of that size's face, and emphasis the system italic at
-    /// `emphasisSize`, a Dynamic Type scaled point size. A heading is the
-    /// semibold of the same face. Shared with a finding's title, which runs
-    /// in with its keyword as one `Text`.
     static func inline(
         _ text: AttributedString, size: Size, emphasisSize: CGFloat, heading: Bool = false
     ) -> AttributedString {

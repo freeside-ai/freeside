@@ -8,14 +8,7 @@
     @testable import FreesideCore
     @testable import FreesideModel
 
-    /// The Mac's run page in a window, refreshed the way sync refreshes a
-    /// live run each round: the daemon's revision moves, the coordinator
-    /// bootstraps, and the page refetches a timeline that draws the same
-    /// rows (F56, #3455). The read is held so the page spends a visible
-    /// while in `.loading`, as it does against a real daemon.
     @Suite(.serialized, .needsWindowServerSession) @MainActor struct RunTimelineRefetchTests {
-        /// The page as the root view builds it: the run looked up from the
-        /// coordinator on every pass, so a bootstrap hands it a new snapshot.
         struct Root: View {
             let coordinator: SyncCoordinator
             let runID: String
@@ -27,9 +20,6 @@
             }
         }
 
-        /// A live run with no review round yet, whose Review section says
-        /// so: the line the page used to drop while a refetch was in flight,
-        /// which moved everything under it.
         @Test func aRefetchThatDrawsTheSameRowsLeavesThePageStill() async throws {
             _ = FreesideFont.registration
             let runID = "run-freeside-specification"
@@ -39,8 +29,6 @@
             await coordinator.bootstrap()
             let host = NSHostingView(
                 rootView: Root(coordinator: coordinator, runID: runID)
-                    // A pinned clock keeps the strip and times from moving
-                    // on their own while the test watches the pixels.
                     .environment(\.pinnedNow, RunFixtures.timeStripNow))
             let window = NSWindow(
                 contentRect: CGRect(x: 0, y: 0, width: 820, height: 300), styleMask: [.titled],
@@ -77,9 +65,6 @@
                     + "task \(String(describing: coordinator.taskTimelineLoadStates[taskID])), "
                     + "freshness \(coordinator.store.freshness)"
             }
-            /// Until the page has drawn the same frame for half a second
-            /// with both of its reads answered: a fixed wait reads a slow
-            /// machine's late layout as movement.
             func settleStill() async throws -> (height: CGFloat, pixels: Data) {
                 var last: (height: CGFloat, pixels: Data)?
                 var since = Date()
@@ -108,9 +93,6 @@
             let (height, still) = try await settleStill()
             let offset = scroll.contentView.bounds.minY
 
-            // The refetch's read is held until the test has watched the
-            // page in `.loading`, so a busy machine can't answer it
-            // between two looks.
             let reads = Atomic(0)
             let released = Atomic(false)
             await server.setBeforeRespond { operation in
