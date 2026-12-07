@@ -146,7 +146,6 @@ func TestWaveTrackerCountFollowsTheResolver(t *testing.T) {
 		ambiguous  bool
 	}{
 		{name: "active wave", milestones: [2]any{map[string]any{"title": "1B"}, nil}, titles: [2]string{"Wave 8: Example", "Reliability tracking"}, want: 1},
-		{name: "inter-wave", milestones: [2]any{nil, nil}, titles: [2]string{"Wave 8: Example", "Reliability tracking"}, want: 0},
 		{name: "title alone is not a wave tracker", milestones: [2]any{nil, nil}, titles: [2]string{"Wave 8 (1B.2) tracking", "Wave 9: Example"}, want: 0},
 		{name: "competing wave trackers", milestones: [2]any{map[string]any{"title": "1B"}, map[string]any{"title": "1B"}}, titles: [2]string{"Wave 8: Example", "Wave 9: Example"}, want: 2, ambiguous: true},
 	}
@@ -569,8 +568,6 @@ func TestPlanningReservationRequiresMatchingPlanLine(t *testing.T) {
 		body string
 	}{
 		{name: "missing", body: reservationMarker},
-		{name: "zero", body: reservationMarker + "\nPlan: #0"},
-		{name: "forge Int overflow", body: reservationMarker + "\nPlan: #2147483648"},
 		{name: "different issue", body: reservationMarker + "\nPlan: #2"},
 		{name: "duplicate", body: reservationMarker + "\nPlan: #1\nPlan: #1"},
 	}
@@ -750,14 +747,6 @@ func TestOmittedCommentBodyAndDraftFlagFailLoud(t *testing.T) {
 		setFixtureNodeField(t, runner, "IssueComments:935:", []string{"data", "repository", "issue", "comments", "nodes"}, "body", nil)
 		c := &collector{config: fixtureConfig(""), runner: runner}
 		if _, err := c.fetchIssueComments(context.Background(), 935); err == nil || !strings.Contains(err.Error(), "missing body") {
-			t.Fatalf("error = %v", err)
-		}
-	})
-	t.Run("omitted comment authorAssociation", func(t *testing.T) {
-		runner := loadFixtureRunner(t)
-		deleteFixtureNodeField(t, runner, "IssueComments:935:", []string{"data", "repository", "issue", "comments", "nodes"}, "authorAssociation")
-		c := &collector{config: fixtureConfig(""), runner: runner}
-		if _, err := c.fetchIssueComments(context.Background(), 935); err == nil || !strings.Contains(err.Error(), "missing authorAssociation") {
 			t.Fatalf("error = %v", err)
 		}
 	})

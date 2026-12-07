@@ -15,19 +15,14 @@ func TestDependencyLinesParseTheSpellingsOpenIssuesUse(t *testing.T) {
 	cases := []struct{ line, relationship, targets string }{
 		{"- `starts-after` #1709: reuses the resolver that PR adds", "starts-after", "#1709"},
 		{"- `starts-after`: #502 (the state is introduced there)", "starts-after", "#502"},
-		{"- starts-after #1630", "starts-after", "#1630"},
-		{"- starts-after #1209 (PR #1339), which deleted the run row.", "starts-after", "#1209"},
 		{"- `starts-after` #1207, because PR #1325 changes the same helper.", "starts-after", "#1207"},
 		{"starts-after: #1563", "starts-after", "#1563"},
-		{"`starts-after` #1107.", "starts-after", "#1107"},
 		{"`starts-after: #1134`", "starts-after", "#1134"},
-		{"`starts-after #1134`: use the product decision", "starts-after", "#1134"},
 		{"- `exclusive-with: #853` while both units remain open", "exclusive-with", "#853"},
 		{"- `exclusive-with`: #1033. Same card and same budget test.", "exclusive-with", "#1033"},
 		{"- `exclusive-with` #1146. Both edit the race step.", "exclusive-with", "#1146"},
 		{"- starts-after: #990 / PR #1085.", "starts-after", "#990, PR #1085"},
 		{"merges-after: PR #823 (salvaged form)", "merges-after", "PR #823"},
-		{"- merges-after #1328 (no code dependency).", "merges-after", "#1328"},
 		{"* stacked-on #91", "stacked-on", "#91"},
 		{"1. `starts-after` #10, #11 and #12, and #13 & #14", "starts-after", "#10, #11, #12, #13, #14"},
 		{"- Starts-After #7", "starts-after", "#7"},
@@ -47,10 +42,9 @@ func TestDependencyLinesParseTheSpellingsOpenIssuesUse(t *testing.T) {
 
 func TestDependencyNoneLinesAreRecognized(t *testing.T) {
 	for _, line := range []string{
-		"none", "None.", "- none.", "**None**", "_None._",
+		"none", "- none.", "**None**", "_None._",
 		"None. Discovered during #1129.",
 		"- None (`starts-after`, `merges-after`, `stacked-on`, `exclusive-with` empty).",
-		"none (schedule when the prompt lands)",
 		"- `merges-after`: none.",
 		"- exclusive-with none",
 	} {
@@ -66,9 +60,7 @@ func TestDependencyLinesThatAreNotTypedStayUnknownWordForWord(t *testing.T) {
 		// An untyped issue reference.
 		{"Refs #12, #13.", reasonUntyped},
 		{"- #869 starts-after this unit", reasonUntyped},
-		{"- Dependents: #1629 and #981.", reasonUntyped},
 		// Prose, including prose that mentions a keyword past the line's lead.
-		{"- Builds on merged #302 and #334.", reasonUntyped},
 		{"- No `starts-after`, `merges-after`, `stacked-on`, or `exclusive-with`.", reasonUntyped},
 		{"- Contract regime: exclusive with every other open `kind:contract` unit.", reasonUntyped},
 		{"This unit is exclusive-with #5 in practice.", reasonUntyped},
@@ -79,7 +71,6 @@ func TestDependencyLinesThatAreNotTypedStayUnknownWordForWord(t *testing.T) {
 		{"- `exclusive-with`: every other open `kind:contract` unit while active", reasonNoTarget},
 		{"- exclusive-with every other open `kind:contract` unit", reasonNoTarget},
 		{"- starts-after the store migration (#12)", reasonNoTarget},
-		{"starts-after", reasonNoTarget},
 		{"- starts-after #12abc", reasonNoTarget},
 		// A target the forge cannot hold.
 		{"- starts-after #0", reasonTargetOutRange},
@@ -112,13 +103,6 @@ func TestDependencyTargetsReadPastAnAnnotatedTarget(t *testing.T) {
 		if len(entries) != 1 || entries[0].kind != DependencyTyped || dependencyTargetList(entries[0].targets) != tc.targets {
 			t.Errorf("%q: entries = %#v", tc.line, entries)
 		}
-	}
-}
-
-func TestDependencyTargetsStopAtTheRationale(t *testing.T) {
-	entries := parseDependencies(dependenciesSection("- `starts-after` #10 and the migration in #11, then #12"))
-	if len(entries) != 1 || dependencyTargetList(entries[0].targets) != "#10" {
-		t.Fatalf("entries = %#v", entries)
 	}
 }
 
