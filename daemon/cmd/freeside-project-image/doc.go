@@ -1,5 +1,5 @@
-// Command freeside-project-image manually exercises the reusable project-image
-// builder that freesided onboard will later invoke directly.
+// Command freeside-project-image manually runs the project-image builder that
+// onboarding uses.
 //
 // With -reuse-if-admissible and -source, it first looks for an image already
 // recorded in -db that serves the request, and returns it without building.
