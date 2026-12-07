@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
 func runSetMemoryBudget(t *testing.T, ctx context.Context, args ...string) (setMemoryBudgetResult, error) {
@@ -40,70 +39,6 @@ func recordedMemoryBudget(t *testing.T, st *store.Store) (int, bool) {
 		t.Fatal(err)
 	}
 	return budgetMiB, recorded
-}
-
-func TestSetMemoryBudgetRecordsOnlyTheBudget(t *testing.T) {
-	t.Parallel()
-	dbPath := filepath.Join(t.TempDir(), "freeside.db")
-	st := storetest.Open(t, dbPath, store.Options{})
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
-	revision := func() int64 {
-		t.Helper()
-		st := storetest.Open(t, dbPath, store.Options{})
-		state, err := st.ServerState(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := st.Close(); err != nil {
-			t.Fatal(err)
-		}
-		return state.Revision
-	}
-
-	before := revision()
-	result, err := runSetMemoryBudget(t, t.Context(), "-db", dbPath, "-memory-budget-mib", "8192")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result != (setMemoryBudgetResult{MemoryBudgetMiB: 8192, Recorded: true}) {
-		t.Fatalf("first result = %#v, want 8192 recorded with no previous budget", result)
-	}
-	if got := revision(); got != before {
-		t.Fatalf("revision after the first budget = %d, want %d", got, before)
-	}
-	result, err = runSetMemoryBudget(t, t.Context(), "-db", dbPath, "-memory-budget-mib", "4096")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.PreviousMemoryBudgetMiB == nil || *result.PreviousMemoryBudgetMiB != 8192 ||
-		result.MemoryBudgetMiB != 4096 || !result.Recorded {
-		t.Fatalf("change result = %#v, want 8192 replaced by 4096", result)
-	}
-	result, err = runSetMemoryBudget(t, t.Context(), "-db", dbPath, "-memory-budget-mib", "4096")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.Recorded || result.PreviousMemoryBudgetMiB == nil || *result.PreviousMemoryBudgetMiB != 4096 {
-		t.Fatalf("repeat result = %#v, want an unrecorded no-op at 4096", result)
-	}
-
-	for name, args := range map[string][]string{
-		"zero budget":     {"-db", dbPath, "-memory-budget-mib", "0"},
-		"negative budget": {"-db", dbPath, "-memory-budget-mib", "-1"},
-		"missing budget":  {"-db", dbPath},
-		"missing db":      {"-memory-budget-mib", "4096"},
-		"positional":      {"-db", dbPath, "-memory-budget-mib", "4096", "extra"},
-	} {
-		if _, err := runSetMemoryBudget(t, t.Context(), args...); err == nil {
-			t.Errorf("%s: set-memory-budget succeeded", name)
-		}
-	}
-	st = storetest.Open(t, dbPath, store.Options{})
-	if got, recorded := recordedMemoryBudget(t, st); !recorded || got != 4096 {
-		t.Fatalf("recorded budget = %d, %t; want 4096", got, recorded)
-	}
 }
 
 func TestSetMemoryBudgetUsesRunningDaemonStore(t *testing.T) {

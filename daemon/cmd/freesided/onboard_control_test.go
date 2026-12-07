@@ -36,6 +36,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/operations"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/repotemplate"
 	"github.com/freeside-ai/freeside/daemon/internal/scheduler"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -297,6 +298,8 @@ type daemonOnboardOptions struct {
 	recipePath    string
 }
 
+var onboardSourceRepos repotemplate.Cache[string]
+
 func newDaemonOnboardFixture(t *testing.T, opts daemonOnboardOptions) *daemonOnboardFixture {
 	t.Helper()
 	root := t.TempDir()
@@ -326,17 +329,21 @@ func newDaemonOnboardFixture(t *testing.T, opts daemonOnboardOptions) *daemonOnb
 	}
 	sourceDir, commitSHA := opts.sourceDir, opts.commitSHA
 	if sourceDir == "" {
-		sourceDir = filepath.Join(root, "source")
-		if err := os.MkdirAll(filepath.Join(sourceDir, ".freeside"), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(sourceDir, ".freeside", "verify.json"), []byte(onboardTestRecipeBody), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		deputyTestGit(t, sourceDir, "init", "-q")
-		deputyTestGit(t, sourceDir, "add", ".")
-		deputyTestGit(t, sourceDir, "commit", "-qm", "recipe")
-		commitSHA = strings.TrimSpace(deputyTestGit(t, sourceDir, "rev-parse", "HEAD"))
+		sourceDir, commitSHA = onboardSourceRepos.Copy(t, onboardTestRecipeBody, func() (string, string) {
+			dir := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(dir, ".freeside"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, ".freeside", "verify.json"), []byte(onboardTestRecipeBody), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			deputyTestGit(t, dir, "init", "-q")
+			deputyTestGit(t, dir, "config", "maintenance.auto", "false")
+			deputyTestGit(t, dir, "config", "gc.auto", "0")
+			deputyTestGit(t, dir, "add", ".")
+			deputyTestGit(t, dir, "commit", "-qm", "recipe")
+			return dir, strings.TrimSpace(deputyTestGit(t, dir, "rev-parse", "HEAD"))
+		})
 	}
 
 	seedTemplateStore(t, dbPath)

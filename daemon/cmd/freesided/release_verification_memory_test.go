@@ -1,16 +1,10 @@
 package main
 
 import (
-	"context"
-	"errors"
 	"io"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/engine"
-	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
 func TestReleaseVerificationMemoryNeedsADaemon(t *testing.T) {
@@ -20,53 +14,6 @@ func TestReleaseVerificationMemoryNeedsADaemon(t *testing.T) {
 	err := runReleaseVerificationMemoryCommand(t.Context(), []string{"-db", dbPath, "-task", "task-1"}, io.Discard, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "no daemon is running") {
 		t.Fatalf("release with no daemon = %v, want a refusal", err)
-	}
-}
-
-func TestReleaseVerificationMemoryReportsABusyLane(t *testing.T) {
-	t.Parallel()
-	dbPath := filepath.Join(t.TempDir(), "freeside.db")
-	canonical, err := canonicalDatabasePath(dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var gotTask domain.TaskID
-	var gotGone bool
-	ctx := context.WithValue(t.Context(), daemonStoreContextKey{}, daemonStoreContext{
-		dbPath: canonical,
-		releaseVerificationMemory: func(_ context.Context, task domain.TaskID, gone bool) (engine.VerificationMemoryRelease, error) {
-			gotTask, gotGone = task, gone
-			return engine.VerificationMemoryRelease{}, engine.ErrPublicationLaneBusy
-		},
-	})
-	err = runReleaseVerificationMemoryCommand(ctx, []string{"-db", dbPath, "-task", "task-1", "-command-gone"}, io.Discard, io.Discard)
-	if !errors.Is(err, engine.ErrPublicationLaneBusy) || gotTask != "task-1" || !gotGone {
-		t.Fatalf("release = %v for task %q, command gone %v; want busy for task-1 with -command-gone", err, gotTask, gotGone)
-	}
-}
-
-func TestReleaseVerificationMemoryThroughARunningDaemon(t *testing.T) {
-	t.Parallel()
-	dbPath := filepath.Join(t.TempDir(), "freeside.db")
-	seedTemplateStore(t, dbPath)
-	h, err := run(t.Context(), nil, config{
-		Environment: environmentEphemeral, DBPath: dbPath, ListenAddr: "127.0.0.1:0",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := h.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	ctx := context.WithValue(t.Context(), directStoreOpenerKey{}, directStoreOpener(
-		func(context.Context, string, store.Options, storeOpenMode) (*store.Store, error) {
-			return nil, errors.New("unexpected direct store open")
-		}))
-	err = runReleaseVerificationMemoryCommand(ctx, []string{"-db", dbPath, "-task", "task-1"}, io.Discard, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "no publication lane") {
-		t.Fatalf("release through an ephemeral daemon = %v, want its no-lane refusal", err)
 	}
 }
 

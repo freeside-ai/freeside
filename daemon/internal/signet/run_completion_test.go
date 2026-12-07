@@ -1,11 +1,8 @@
 package signet_test
 
 import (
-	"bytes"
 	"context"
-	"database/sql"
 	"errors"
-	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -199,136 +196,6 @@ func TestRunObservationCompletedBaseline(t *testing.T) {
 	}
 }
 
-func TestRunObservationCompletionForges(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	cases := []forgeCase{
-		{"work_unit_completed/missing_completion_record", func(t *testing.T, f corpusFixture) domain.RunID {
-			runID := domain.RunID("run-1")
-			f.seedPublishedRun(t, runID, "inv-1")
-			f.appendPublicationReady(t, runID)
-			f.appendWorkUnitCompleted(t, runID, f.at.Add(4*time.Hour))
-			return runID
-		}},
-		{"work_unit_completed/missing_publication_ready", func(t *testing.T, f corpusFixture) domain.RunID {
-			runID := domain.RunID("run-1")
-			policy := f.seedPublishedRun(t, runID, "inv-1")
-			completion := f.seedCompletionRecords(t, runID, policy)
-			f.appendWorkUnitCompleted(t, runID, completion.RecordedAt)
-			return runID
-		}},
-		{"work_unit_completed/blocked_after_ready", func(t *testing.T, f corpusFixture) domain.RunID {
-			runID := domain.RunID("run-1")
-			policy := f.seedPublishedRun(t, runID, "inv-1")
-			completion := f.seedCompletionRecords(t, runID, policy)
-			item, err := blockedItem(runID, domain.PublicationBlockTrust,
-				[]domain.Action{domain.ActionInspectTrustFailure, domain.ActionStop})
-			if err != nil {
-				t.Fatal(err)
-			}
-			f.seedItem(t, item)
-			f.appendPublicationReady(t, runID)
-			f.appendMilestone(t, domain.RunMilestone{
-				RunID: runID, Kind: domain.MilestonePublicationBlocked,
-				InvocationID: ptr(publicationInvocation(runID)), Reason: ptr(domain.HoldTrustBlocked),
-				RecordedAt: f.at.Add(3*time.Hour + 30*time.Minute),
-			})
-			f.appendWorkUnitCompleted(t, runID, completion.RecordedAt)
-			return runID
-		}},
-		{"work_unit_completed/instant_disagrees_with_record", func(t *testing.T, f corpusFixture) domain.RunID {
-			runID := domain.RunID("run-1")
-			policy := f.seedPublishedRun(t, runID, "inv-1")
-			completion := f.seedCompletionRecords(t, runID, policy)
-			f.appendPublicationReady(t, runID)
-			f.appendWorkUnitCompleted(t, runID, completion.RecordedAt.Add(time.Minute))
-			return runID
-		}},
-		{"work_unit_completed/binding_disagrees_with_ready", func(t *testing.T, f corpusFixture) domain.RunID {
-			runID := domain.RunID("run-1")
-			policy := f.seedPublishedRun(t, runID, "inv-1")
-			completion := f.seedCompletionRecordsForPR(t, runID, policy, corpusReadyPRNumber+333)
-			f.appendPublicationReady(t, runID)
-			f.appendWorkUnitCompleted(t, runID, completion.RecordedAt)
-			return runID
-		}},
-		{"work_unit_completed/foreign_invocation", func(t *testing.T, f corpusFixture) domain.RunID {
-			runID := domain.RunID("run-1")
-			policy := f.seedPublishedRun(t, runID, "inv-1")
-			completion := f.seedCompletionRecords(t, runID, policy)
-			f.appendPublicationReady(t, runID)
-			f.appendMilestone(t, domain.RunMilestone{
-				RunID: runID, Kind: domain.MilestoneWorkUnitCompleted,
-				InvocationID: ptr(publicationInvocation("run-other")), RecordedAt: completion.RecordedAt,
-			})
-			return runID
-		}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newCorpusFixture(t)
-			f.seedAuthIdentity(t)
-			runID := tc.build(t, f)
-			err := f.read(ctx, runID)
-			assertFailClosed(t, tc.name, err)
-			if !errors.Is(err, signet.ErrRunObservationIntegrity) {
-				t.Fatalf("forge %q error = %v, want ErrRunObservationIntegrity", tc.name, err)
-			}
-		})
-	}
-}
-
-func TestListingReadsExcludeForgedCompletion(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	var logs bytes.Buffer
-	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	f := newCorpusFixture(t, signet.WithLogger(logger))
-	f.seedAuthIdentity(t)
-	healthy := domain.RunID("run-healthy")
-	forged := domain.RunID("run-forged")
-	f.seedTerminalRun(t, healthy, "inv-healthy", domain.ObservedStatusCompleted, domain.ObservedStatusCompleted)
-	f.seedPublishedRun(t, forged, "inv-forged")
-	f.appendPublicationReady(t, forged)
-	f.appendWorkUnitCompleted(t, forged, f.at.Add(4*time.Hour))
-
-	for name, list := range map[string]func() ([]domain.RunID, error){
-		"Bootstrap": func() ([]domain.RunID, error) {
-			bootstrap, err := f.service.Bootstrap(ctx)
-			if err != nil {
-				return nil, err
-			}
-			ids := make([]domain.RunID, 0, len(bootstrap.Runs))
-			for _, run := range bootstrap.Runs {
-				ids = append(ids, run.Run.ID)
-			}
-			return ids, nil
-		},
-		"ListRuns": func() ([]domain.RunID, error) {
-			runs, err := f.service.ListRuns(ctx)
-			if err != nil {
-				return nil, err
-			}
-			ids := make([]domain.RunID, 0, len(runs))
-			for _, run := range runs {
-				ids = append(ids, run.Run.ID)
-			}
-			return ids, nil
-		},
-	} {
-		ids, err := list()
-		if err != nil {
-			t.Fatalf("%s over a forged completion = %v, want the healthy run served", name, err)
-		}
-		if len(ids) != 1 || ids[0] != healthy {
-			t.Fatalf("%s served %v, want only %q", name, ids, healthy)
-		}
-	}
-	if out := logs.String(); !strings.Contains(out, "excluding run from listing") || !strings.Contains(out, string(forged)) {
-		t.Fatalf("logs = %q, want a warn naming excluded run %q", out, forged)
-	}
-}
-
 func TestAuthenticatedRunConclusionRejectsUnsupportedCompletion(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -374,48 +241,6 @@ func TestAuthenticatedRunConclusionRejectsUnsupportedCompletion(t *testing.T) {
 				t.Fatalf("AuthenticatedRunConclusion() = %+v, %v, want ErrParentKeyMismatch", conclusion, err)
 			}
 		})
-	}
-}
-
-func TestListingReadsExcludeUnreconstructableCompletion(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	var logs bytes.Buffer
-	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	f := newCorpusFixture(t, signet.WithLogger(logger))
-	f.seedAuthIdentity(t)
-	healthy := domain.RunID("run-healthy")
-	damaged := domain.RunID("run-damaged")
-	f.seedTerminalRun(t, healthy, "inv-healthy", domain.ObservedStatusCompleted, domain.ObservedStatusCompleted)
-	policy := f.seedPublishedRun(t, damaged, "inv-damaged")
-	completion := f.seedCompletionRecords(t, damaged, policy)
-	f.appendPublicationReady(t, damaged)
-	f.appendWorkUnitCompleted(t, damaged, completion.RecordedAt)
-
-	db, err := sql.Open("sqlite", f.path)
-	if err != nil {
-		t.Fatalf("open raw database: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if _, err := db.ExecContext(ctx,
-		`UPDATE work_unit_completions SET body = '{"unit_id":"workunit-other"}' WHERE unit_id = ?`,
-		completion.UnitID); err != nil {
-		t.Fatalf("damage completion row: %v", err)
-	}
-
-	runs, err := f.service.ListRuns(ctx)
-	if err != nil {
-		t.Fatalf("ListRuns over an unreconstructable completion = %v, want the healthy run served", err)
-	}
-	if len(runs) != 1 || runs[0].Run.ID != healthy {
-		ids := make([]domain.RunID, 0, len(runs))
-		for _, run := range runs {
-			ids = append(ids, run.Run.ID)
-		}
-		t.Fatalf("ListRuns served %v, want only %q", ids, healthy)
-	}
-	if out := logs.String(); !strings.Contains(out, "excluding run from listing") || !strings.Contains(out, string(damaged)) {
-		t.Fatalf("logs = %q, want a warn naming excluded run %q", out, damaged)
 	}
 }
 

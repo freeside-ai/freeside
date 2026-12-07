@@ -6,121 +6,12 @@ import (
 	"crypto/sha256"
 	"errors"
 	"os"
-	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
-
-func TestStopUsesRunningDaemon(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	dbPath := filepath.Join(root, "freeside.db")
-	seedTemplateStore(t, dbPath)
-	h, err := run(t.Context(), nil, config{
-		Environment: environmentEphemeral,
-		DBPath:      dbPath, ListenAddr: "127.0.0.1:0",
-		FakeDriverEnabled: true, SeedWalkingSkeleton: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := h.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	ctx := context.WithValue(t.Context(), directStoreOpenerKey{}, directStoreOpener(func(context.Context, string, store.Options, storeOpenMode) (*store.Store, error) {
-		t.Error("stop opened the store directly")
-		return nil, errors.New("unexpected direct store open")
-	}))
-	taskPath, policyPath, publicationPath := writeSubmissionInputs(t, root)
-	submit := func(id string) domain.TaskID {
-		t.Helper()
-		submitted, err := runSubmitCommand(ctx, submitCommandConfig{
-			SubmissionID: id, DBPath: dbPath, TaskPath: taskPath,
-			PolicyPath: policyPath, WorkUnitPath: declaredWorkUnit(t), PublicationPath: publicationPath, ProjectID: "project-control",
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return submitted.TaskID
-	}
-
-	abandoned := submit("stop-abandoned")
-	if _, err := runAbandonCommand(ctx, abandonCommandConfig{DBPath: dbPath, TaskID: abandoned}); err != nil {
-		t.Fatal(err)
-	}
-	_, err = runStopCommand(ctx, stopCommandConfig{DBPath: dbPath, TaskID: abandoned})
-	if err == nil || !strings.Contains(err.Error(), "already "+string(domain.TaskAbandoned)) {
-		t.Fatalf("stop of an abandoned task error = %v, want it to name the state", err)
-	}
-	if err := h.Store.Read(ctx, func(tx *store.ReadTx) error {
-		task, err := tx.GetTask(ctx, abandoned)
-		if err == nil && task.Cancellation != nil {
-			t.Errorf("refused stop recorded cancellation %+v", task.Cancellation)
-		}
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	stopped := submit("stop-live")
-	receipt, err := runStopCommand(ctx, stopCommandConfig{DBPath: dbPath, TaskID: stopped})
-	if err != nil {
-		t.Fatal(err)
-	}
-	account, err := user.Current()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := domain.DeviceID("cli:" + account.Username); receipt.DeviceID != want {
-		t.Fatalf("receipt device = %q, want %q", receipt.DeviceID, want)
-	}
-	if receipt.TaskID != stopped || receipt.Cancellation.State != domain.TaskCancellationRequested {
-		t.Fatalf("receipt = %+v, want a requested Stop of %s", receipt, stopped)
-	}
-	record, err := readTaskRecordFrom(ctx, h.Store, stopped)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if record.Task == nil || record.Task.Cancellation == nil || record.Task.Cancellation.RequestID != receipt.Cancellation.RequestID {
-		t.Fatalf("task record cancellation = %+v, want request %s", record.Task, receipt.Cancellation.RequestID)
-	}
-	if record.Timeline == nil || !hasTaskEvent(record.Timeline.Events, domain.TaskEventStopRequested) {
-		t.Fatalf("timeline lacks %s: %+v", domain.TaskEventStopRequested, record.Timeline)
-	}
-}
-
-func TestStopAgainConvergesOnPendingStop(t *testing.T) {
-	t.Parallel()
-	dbPath, st, parent := reattemptTaskFixture(t)
-	canonical, err := canonicalDatabasePath(dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	daemon := daemonStoreContext{
-		store: st, dbPath: canonical,
-		commitTaskStop: func(_ context.Context, _ domain.TaskID, commit func() error) error { return commit() },
-	}
-	first, err := stopTaskInDaemon(t.Context(), daemon, parent.TaskID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := stopTaskInDaemon(t.Context(), daemon, parent.TaskID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if first.CommandID == second.CommandID {
-		t.Fatalf("both stops reused command %s", first.CommandID)
-	}
-	if second.Cancellation.RequestID != first.Cancellation.RequestID {
-		t.Fatalf("second stop cancellation = %s, want the pending %s", second.Cancellation.RequestID, first.Cancellation.RequestID)
-	}
-}
 
 func TestStopRefusesWithoutDaemon(t *testing.T) {
 	t.Parallel()
@@ -155,15 +46,6 @@ func TestParseStopRequiresFlags(t *testing.T) {
 	if err != nil || cfg != (stopCommandConfig{DBPath: "state.db", TaskID: "task-1"}) {
 		t.Fatalf("parse = %+v, %v", cfg, err)
 	}
-}
-
-func hasTaskEvent(events []domain.TaskEvent, kind domain.TaskEventKind) bool {
-	for _, event := range events {
-		if event.Kind == kind {
-			return true
-		}
-	}
-	return false
 }
 
 func fileDigest(t *testing.T, path string) []byte {

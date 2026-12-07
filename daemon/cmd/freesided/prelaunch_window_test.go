@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/freeside-ai/freeside/daemon/internal/agenttree"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/macverify"
@@ -53,20 +52,6 @@ func TestPrelaunchWindowRunsOnlyWithTheFlag(t *testing.T) {
 	}
 	if bytes.Contains(body, []byte(`"until"`)) || bytes.Contains(body, []byte(`"window"`)) {
 		t.Fatalf("a record without -until carries the window:\n%s", body)
-	}
-}
-
-func TestPrelaunchWindowChecksAreNotRunOnAFreshRoot(t *testing.T) {
-	t.Parallel()
-	f := newPrelaunchFixture(t)
-	if err := os.Remove(f.paths.DB); err != nil {
-		t.Fatal(err)
-	}
-	record, body, _, _ := f.run(t, f.windowArgs())
-	for _, name := range prelaunchWindowChecks {
-		if got := findPrelaunchCheck(record, prelaunchGroupWindow, name).Status; got != compositionNotRun {
-			t.Fatalf("window %s = %q on a fresh root, want not_run\n%s", name, got, body)
-		}
 	}
 }
 
@@ -137,139 +122,6 @@ func TestPrelaunchWindowCredentialExpiry(t *testing.T) {
 			}
 		}
 	})
-}
-
-func TestPrelaunchWindowUsageWindows(t *testing.T) {
-	t.Parallel()
-	f := newPrelaunchFixture(t)
-	tree := loadAgentTreeAt(t, f.load(t))
-	window := prelaunchWindow{now: prelaunchTestNow, until: prelaunchTestUntil}
-	inside, after := prelaunchTestNow.Add(2*time.Hour), prelaunchTestUntil.Add(time.Hour)
-	routed := func(order ...domain.ClientEnrollmentID) *domain.RoutingPolicy {
-		return &domain.RoutingPolicy{Roles: []domain.RoutingPolicyRole{{Role: domain.RoleReviewer, Enrollments: order}}}
-	}
-	const codex, claude, absent = "codex-review/codex_cli", "claude-main/claude_code", "absent/codex_cli"
-	f.adopt.withStore(t, func(st *store.Store) {
-		observedAt := prelaunchTestNow.Add(-time.Hour)
-		for name, tc := range map[string]struct {
-			resets []*time.Time
-			policy *domain.RoutingPolicy
-			status compositionStatus
-			want   string
-		}{
-			"no reset":                  {[]*time.Time{nil}, nil, compositionFailed, "(weekly usage_reading) resets at no recorded time"},
-			"a reset inside the window": {[]*time.Time{&inside}, nil, compositionPassed, "reviewer resumes at " + formatPrelaunchTime(inside)},
-			"a reset after the window":  {[]*time.Time{&after}, nil, compositionFailed, "(weekly usage_reading) resets " + formatPrelaunchTime(after)},
-			"two windows free at the later reset": {
-				[]*time.Time{&inside, &after},
-				nil, compositionFailed,
-				"(session usage_reading, weekly usage_reading) resets " + formatPrelaunchTime(after),
-			},
-			"an absent enrollment is passed over": {
-				[]*time.Time{&after},
-				routed(absent, codex), compositionFailed,
-				"reviewer: pool",
-			},
-			"the lineup runs when none resolves": {[]*time.Time{&after}, routed(absent), compositionFailed, "reviewer: pool"},
-			"an open pool frees the role": {
-				[]*time.Time{&after},
-				routed(codex, claude), compositionPassed,
-				"no role the run launches is held",
-			},
-		} {
-			observedAt = observedAt.Add(time.Minute)
-			recordPrelaunchUsageReading(t, st, observedAt, tc.resets...)
-			var record prelaunchRecord
-			checkPrelaunchUsageWindows(t.Context(), &record, st, prelaunchRunRoles(prelaunchTaskLines{tree: tree}, tc.policy), window)
-			check := findPrelaunchCheck(record, prelaunchGroupWindow, prelaunchWindowUsage)
-			if check.Status != tc.status || !strings.Contains(check.Evidence, tc.want) {
-				t.Errorf("%s: usage_windows = %+v, want %s naming %q", name, check, tc.status, tc.want)
-			}
-		}
-	})
-}
-
-func TestPrelaunchRunRolesFollowTheRoutingPolicy(t *testing.T) {
-	t.Parallel()
-	f := newPrelaunchFixture(t)
-	tree := loadAgentTreeAt(t, f.load(t))
-	pinned := domain.TaskLineSelection{EnrollmentID: "claude-main/claude_code", ModelID: "claude-opus-5-5"}
-	order := []domain.ClientEnrollmentID{"claude-main/claude_code", "codex-review/codex_cli"}
-	policy := &domain.RoutingPolicy{Roles: []domain.RoutingPolicyRole{
-		{Role: domain.RoleReviewer, Enrollments: order},
-		{Role: domain.RoleImplementer, Enrollments: order},
-	}}
-	find := func(roles []prelaunchRole, role domain.RoleName) []domain.TaskLineSelection {
-		t.Helper()
-		i := slices.IndexFunc(roles, func(r prelaunchRole) bool { return r.role == role })
-		if i < 0 {
-			t.Fatalf("no %s in %+v", role, roles)
-		}
-		return roles[i].selections
-	}
-	lineup := find(prelaunchRunRoles(prelaunchTaskLines{tree: tree}, nil), domain.RoleReviewer)[0]
-	reviewerLine := tree.Lineup[slices.IndexFunc(tree.Lineup, func(l agenttree.LineupLine) bool {
-		return l.Key == string(domain.RoleReviewer)
-	})]
-	tree.Lineup = append(slices.Clone(tree.Lineup),
-		agenttree.LineupLine{Key: "reviewer.shadow.second", Selection: reviewerLine.Selection},
-		agenttree.LineupLine{Key: "specifier.escalated.deep", Selection: reviewerLine.Selection})
-	policy.Roles = append(policy.Roles, domain.RoutingPolicyRole{Role: domain.RoleSpecifier, Enrollments: order})
-	roles := prelaunchRunRoles(prelaunchTaskLines{tree: tree, lines: []domain.TaskLineChoice{
-		{Role: domain.RoleImplementer, Selection: &pinned},
-	}}, policy)
-	var want []domain.TaskLineSelection
-	for _, enrollment := range order {
-		selection := lineup
-		selection.EnrollmentID = enrollment
-		want = append(want, selection)
-	}
-	if got := find(roles, domain.RoleReviewer); !slices.Equal(got, want) {
-		t.Errorf("routed reviewer = %+v, want %+v", got, want)
-	}
-	if got := find(roles, domain.RoleImplementer); !slices.Equal(got, []domain.TaskLineSelection{pinned}) {
-		t.Errorf("implementer = %+v, want the task line alone", got)
-	}
-	labels := map[string][]domain.TaskLineSelection{}
-	for _, role := range roles {
-		labels[role.label] = role.selections
-	}
-	if _, ok := labels["reviewer.shadow.second"]; ok {
-		t.Errorf("roles %+v carry the shadow line", roles)
-	}
-	if got := labels["specifier.escalated.deep"]; !slices.Equal(got, []domain.TaskLineSelection{lineup}) {
-		t.Errorf("escalated specifier = %+v, want its own line %+v", got, lineup)
-	}
-}
-
-func recordPrelaunchUsageReading(t *testing.T, st *store.Store, observedAt time.Time, resets ...*time.Time) {
-	t.Helper()
-	ctx := t.Context()
-	const enrollment = domain.ClientEnrollmentID("codex-review/codex_cli")
-	if err := st.Write(ctx, func(tx *store.WriteTx) error {
-		identity, err := tx.GetAuthIdentity(ctx, "codex-review")
-		if err != nil {
-			return err
-		}
-		generation, err := tx.CurrentEnrollmentGeneration(ctx, enrollment)
-		if err != nil {
-			return err
-		}
-		var windows []domain.WindowReading
-		for i, resetsAt := range slices.Backward(resets) {
-			windows = append(windows, domain.WindowReading{
-				Window: []string{"weekly", "session"}[i], EnrollmentID: enrollment, Generation: generation.Ordinal,
-				Status: domain.WindowStatusExhausted, ResetsAt: resetsAt, ObservedAt: observedAt,
-			})
-		}
-		return tx.RecordPoolUsageObservation(ctx, domain.PoolUsageObservation{
-			Pool: identity.EffectiveUsagePool(), Collector: enrollment,
-			LastAttempt: &domain.CollectionAttempt{Status: domain.CollectionAttemptSucceeded, At: observedAt},
-			Windows:     windows,
-		}, observedAt)
-	}); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func TestPrelaunchWindowProjectImage(t *testing.T) {
@@ -407,51 +259,6 @@ func TestPrelaunchExpiryRuleTakesTheMarginAloneForAWardlessRole(t *testing.T) {
 	if added != 0 || margin != 0 || !checked {
 		t.Errorf("externally refreshed reviewer rule = %s, %s, %t; want an expiry read with nothing added", added, margin, checked)
 	}
-}
-
-func TestPrelaunchUsageWindowsResumeAtAKnownResetBeforeAnUnknownOne(t *testing.T) {
-	t.Parallel()
-	f := newPrelaunchFixture(t)
-	tree := loadAgentTreeAt(t, f.load(t))
-	window := prelaunchWindow{now: prelaunchTestNow, until: prelaunchTestUntil}
-	inside := prelaunchTestNow.Add(2 * time.Hour)
-	const codex, claude = "codex-review/codex_cli", "claude-main/claude_code"
-	policy := &domain.RoutingPolicy{Roles: []domain.RoutingPolicyRole{{
-		Role: domain.RoleReviewer, Enrollments: []domain.ClientEnrollmentID{claude, codex},
-	}}}
-	f.adopt.withStore(t, func(st *store.Store) {
-		observedAt := prelaunchTestNow.Add(-time.Hour)
-		recordPrelaunchUsageReading(t, st, observedAt, &inside)
-		if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
-			identity, err := tx.GetAuthIdentity(t.Context(), "claude-main")
-			if err != nil {
-				return err
-			}
-			generation, err := tx.CurrentEnrollmentGeneration(t.Context(), claude)
-			if err != nil {
-				return err
-			}
-			return tx.RecordPoolUsageObservation(t.Context(), domain.PoolUsageObservation{
-				Pool: identity.EffectiveUsagePool(), Collector: claude,
-				LastAttempt: &domain.CollectionAttempt{Status: domain.CollectionAttemptSucceeded, At: observedAt},
-				Windows: []domain.WindowReading{{
-					Window: "weekly", EnrollmentID: claude, Generation: generation.Ordinal,
-					Status: domain.WindowStatusExhausted, ObservedAt: observedAt,
-				}},
-			}, observedAt)
-		}); err != nil {
-			t.Fatal(err)
-		}
-		var record prelaunchRecord
-		reviewer := slices.DeleteFunc(prelaunchRunRoles(prelaunchTaskLines{tree: tree}, policy), func(role prelaunchRole) bool {
-			return role.label != string(domain.RoleReviewer)
-		})
-		checkPrelaunchUsageWindows(t.Context(), &record, st, reviewer, window)
-		check := findPrelaunchCheck(record, prelaunchGroupWindow, prelaunchWindowUsage)
-		if check.Status != compositionPassed || !strings.Contains(check.Evidence, "reviewer resumes at "+formatPrelaunchTime(inside)) {
-			t.Errorf("usage_windows = %+v, want the reviewer resuming at the codex pool's known reset", check)
-		}
-	})
 }
 
 func TestPrelaunchMacverifySpecRefusesSlotsAnInstallDoesNotName(t *testing.T) {

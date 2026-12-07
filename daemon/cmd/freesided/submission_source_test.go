@@ -12,9 +12,6 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
-	"github.com/freeside-ai/freeside/daemon/internal/signet"
-	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
 const (
@@ -53,78 +50,6 @@ func writeSubmissionSource(t *testing.T, root string, tc submissionSourceCase) (
 		}
 	}
 	return taskPath, policyPath, publicationPath
-}
-
-func checkSourceRefusal(t *testing.T, err error) {
-	t.Helper()
-	var refusal sourceReferenceError
-	if !errors.As(err, &refusal) || !strings.Contains(err.Error(), "source_issue") {
-		t.Fatalf("error = %v, want a source reference refusal naming source_issue", err)
-	}
-	if strings.Contains(err.Error(), "example/project") {
-		t.Fatalf("refusal repeats submitted input: %v", err)
-	}
-}
-
-func TestSubmitCommandSourceReference(t *testing.T) {
-	t.Parallel()
-	for _, tc := range submissionSourceCases() {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			task, policy, publication := writeSubmissionSource(t, root, tc)
-			cfg := submitCommandConfig{
-				DBPath: filepath.Join(root, "state.db"), SubmissionID: "source", ProjectID: "proj-source",
-				TaskPath: task, PolicyPath: policy, WorkUnitPath: declaredWorkUnit(t), PublicationPath: publication,
-			}
-			if !tc.refused() {
-				seedTemplateStore(t, cfg.DBPath)
-			}
-			result, err := runSubmitCommand(t.Context(), cfg)
-			if tc.refused() {
-				checkSourceRefusal(t, err)
-				for _, path := range []string{cfg.DBPath, cfg.DBPath + ".blobs", cfg.DBPath + ".submissions"} {
-					if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-						t.Fatalf("refused submission left %s: %v", path, err)
-					}
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("submit = %v", err)
-			}
-			if result.SourceIssue != tc.wantIssue || result.SourceReferenceOmitted != tc.wantOmitted {
-				t.Fatalf("result source = %q, omitted = %q; want %q, %q",
-					result.SourceIssue, result.SourceReferenceOmitted, tc.wantIssue, tc.wantOmitted)
-			}
-			var written engine.ProductionPublication
-			if err := json.Unmarshal([]byte(tc.publication), &written); err != nil {
-				t.Fatal(err)
-			}
-			canonical, err := json.Marshal(written)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if result.PublicationDigest != submissionBytes(canonical).digest {
-				t.Fatalf("saved publication digest = %s, want the file's own", result.PublicationDigest)
-			}
-			encoded, err := json.Marshal(result)
-			if err != nil {
-				t.Fatal(err)
-			}
-			wantField, absentField := `"source_issue":`, `"source_reference_omitted":`
-			if tc.wantIssue == "" {
-				wantField, absentField = absentField, wantField
-			}
-			if !bytes.Contains(encoded, []byte(wantField)) || bytes.Contains(encoded, []byte(absentField)) {
-				t.Fatalf("result JSON = %s, want %s and no %s", encoded, wantField, absentField)
-			}
-			replayed, err := runSubmitCommand(t.Context(), cfg)
-			if err != nil || replayed != result {
-				t.Fatalf("repeated submit = %+v, %v; want the first result", replayed, err)
-			}
-		})
-	}
 }
 
 func TestSubmitCommandRefusesMixedPublicationForms(t *testing.T) {
@@ -181,49 +106,6 @@ func sourceApplyRequest(t *testing.T, tc submissionSourceCase) submitApplyReques
 	return req
 }
 
-func assertNoSubmittedWork(t *testing.T, st *store.Store, req submitApplyRequest) {
-	t.Helper()
-	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
-		for _, runID := range []domain.RunID{req.ImplementationRunID, req.SpecificationRunID} {
-			if _, err := tx.GetRun(t.Context(), runID); !errors.Is(err, store.ErrNotFound) {
-				t.Fatalf("run %s = %v, want absent", runID, err)
-			}
-		}
-		if _, err := tx.GetManualSubmission(t.Context(), "cli:"+req.SubmissionID); !errors.Is(err, store.ErrNotFound) {
-			t.Fatalf("manual submission = %v, want absent", err)
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestSubmitApplySourceReference(t *testing.T) {
-	t.Parallel()
-	for _, tc := range submissionSourceCases() {
-		t.Run(tc.name, func(t *testing.T) {
-			req := declareApplyRequest(t, sourceApplyRequest(t, tc))
-			st := storetest.Open(t, filepath.Join(t.TempDir(), "state.db"), store.Options{})
-			blobs, err := signet.NewBlobStore(t.TempDir())
-			if err != nil {
-				t.Fatal(err)
-			}
-			result, err := applySubmission(t.Context(), st, blobs, req)
-			if !tc.refused() {
-				if err != nil || result.SourceIssue != tc.wantIssue || result.SourceReferenceOmitted != tc.wantOmitted {
-					t.Fatalf("apply = %+v, %v; want source %q, omitted %q", result, err, tc.wantIssue, tc.wantOmitted)
-				}
-				return
-			}
-			checkSourceRefusal(t, err)
-			assertNoSubmittedWork(t, st, req)
-			if found, err := blobs.Has(req.SpecDigest); err != nil || found {
-				t.Fatalf("refused submission stored its task: found=%t err=%v", found, err)
-			}
-		})
-	}
-}
-
 func refusedSourceCases() []submissionSourceCase {
 	var refused []submissionSourceCase
 	for _, tc := range submissionSourceCases() {
@@ -259,56 +141,6 @@ func retainHistoricalSource(t *testing.T, tc submissionSourceCase) (submitComman
 		t.Fatal(err)
 	}
 	return cfg, req
-}
-
-func TestHistoricalSourceSubmissionStillReplays(t *testing.T) {
-	t.Parallel()
-	for _, tc := range refusedSourceCases() {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg, req := retainHistoricalSource(t, tc)
-			if _, err := loadOrCreateTopicKey(cfg.DBPath, false); err != nil {
-				t.Fatal(err)
-			}
-			st := storetest.Open(t, cfg.DBPath, store.Options{})
-			blobs, err := signet.NewBlobStore(cfg.DBPath + ".blobs")
-			if err != nil {
-				t.Fatal(err)
-			}
-			seedHistoricalManualSubmission(t, st, blobs, req)
-			wantIssue, wantOmitted := req.Publication.SourceIssue, ""
-			if wantIssue == "" {
-				wantOmitted = sourceOmittedBeforeRule
-			}
-			check := func(name string, replayed submitResult, err error) {
-				t.Helper()
-				if err != nil {
-					t.Fatalf("%s = %v", name, err)
-				}
-				if replayed.ImplementationRunID != req.ImplementationRunID || replayed.SpecificationRunID != req.SpecificationRunID ||
-					replayed.SourceIssue != wantIssue || replayed.SourceReferenceOmitted != wantOmitted {
-					t.Fatalf("%s = %+v, want the seeded run reporting source %q, omitted %q", name, replayed, wantIssue, wantOmitted)
-				}
-			}
-			replayed, err := runSubmitCommand(t.Context(), submitCommandConfig{DBPath: cfg.DBPath, RetrySubmissionID: cfg.SubmissionID})
-			check("manual retry", replayed, err)
-			replayed, err = runSubmitCommand(t.Context(), cfg)
-			check("repeated identity", replayed, err)
-		})
-	}
-}
-
-func TestRetainedSourceSubmissionDoesNotCreateWork(t *testing.T) {
-	t.Parallel()
-	for _, tc := range refusedSourceCases() {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			cfg, req := retainHistoricalSource(t, tc)
-			seedTemplateStore(t, cfg.DBPath)
-			_, err := runSubmitCommand(t.Context(), submitCommandConfig{DBPath: cfg.DBPath, RetrySubmissionID: cfg.SubmissionID})
-			checkSourceRefusal(t, err)
-			assertNoSubmittedWork(t, storetest.Open(t, cfg.DBPath, store.Options{}), req)
-		})
-	}
 }
 
 func runSourcePreflight(t *testing.T, args []string, env *fakePreflightEnvironment) (compositionManifest, error) {

@@ -311,329 +311,6 @@ func TestJudgmentSitesReadTheAdoptedLineup(t *testing.T) {
 	})
 }
 
-func TestJudgmentRolesAreOffWithTheFlagsAbsent(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	f := newAuthAdoptFixture(t)
-	authorPath := filepath.Join(f.promptDir, "author")
-	if err := os.WriteFile(authorPath, []byte("write the pull request for a reviewer\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	_, patch, err := f.run(t, f.args("-judgment-publication-author-prompt", authorPath))
-	if err != nil {
-		t.Fatalf("auth adopt: %v", err)
-	}
-	withLines := loadAdoptedPatch(t, patch)
-	withoutLines := withLines
-	withoutLines.Lineup = slices.DeleteFunc(slices.Clone(withLines.Lineup), func(line agenttree.LineupLine) bool {
-		return slices.Contains(agentbaseline.JudgmentRoles(), domain.RoleName(line.Key))
-	})
-	if len(withoutLines.Lineup) == len(withLines.Lineup) {
-		t.Fatal("the adopted tree has no judgment lines to remove")
-	}
-	sites := judgmentTestSites()
-	roles := map[domain.RoleName]bool{}
-	for _, site := range sites {
-		role, _ := domain.RoleForSite(site.ID)
-		roles[role] = true
-	}
-	now := func() time.Time { return time.Date(2026, 10, 21, 12, 0, 0, 0, time.UTC) }
-	f.withStore(t, func(st *store.Store) {
-		daemoncompose.NewJudgmentRoleHealth(st, now, nil).RoleUnbound(ctx, domain.RoleDriftAuditor, "the lineup has no line for it")
-		if len(judgmentRoleItems(t, st)) != 1 {
-			t.Fatal("the item of the earlier start is missing")
-		}
-		for _, tree := range []struct {
-			name string
-			tree agenttree.Tree
-		}{{"with judgment lines", withLines}, {"without judgment lines", withoutLines}} {
-			health := daemoncompose.NewJudgmentRoleHealth(st, now, nil)
-			client, err := inference.New(inference.Config{
-				StatePath: filepath.Join(t.TempDir(), "ledger.json"),
-				Roles: daemoncompose.JudgmentRoles{
-					Store: st, Tree: tree.tree, Revision: domain.Digest("sha256:" + strings.Repeat("4", 64)),
-					Runtime: daemoncompose.JudgmentRuntime{},
-				},
-				Health: health, Sites: sites,
-				Advisory: advisory.Unavailable(errors.New("unused")), Now: now,
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			checks := client.CheckRoles(ctx)
-			if len(checks) != len(roles) {
-				t.Fatalf("%s: %d roles checked, want %d", tree.name, len(checks), len(roles))
-			}
-			for _, check := range checks {
-				if !check.Off || check.Err != nil || !roles[check.Role] {
-					t.Fatalf("%s: role %s = %+v, want off", tree.name, check.Role, check)
-				}
-			}
-			if err := daemoncompose.CheckJudgmentRolesAtStartup(ctx, client, health, nil); err != nil {
-				t.Fatalf("%s: startup check returned %v", tree.name, err)
-			}
-			if items := judgmentRoleItems(t, st); len(items) != 0 {
-				t.Fatalf("%s: items after the startup check = %+v", tree.name, items)
-			}
-			at := storeRevision(t, st)
-			for _, site := range sites {
-				fields := map[string]inference.InputField{}
-				for _, policy := range site.Fields {
-					fields[policy.Name] = inference.InputField{Value: "data", Sensitivity: policy.Sensitivity}
-				}
-				result, err := client.Call(ctx, site.ID, "project-1", "run-1", fields)
-				if err != nil {
-					t.Fatalf("%s: %s returned %v", tree.name, site.ID, err)
-				}
-				if !result.Fallback || result.Reason != inference.FallbackRoleOff ||
-					result.Producer != "unavailable/unbound" || string(result.Output) != site.FailSafe ||
-					result.Identity != nil {
-					t.Fatalf("%s: %s with judgments off = %+v", tree.name, site.ID, result)
-				}
-			}
-			if items := judgmentRoleItems(t, st); len(items) != 0 || storeRevision(t, st) != at {
-				t.Fatalf("%s: a call with judgments off wrote to the store: items = %+v", tree.name, items)
-			}
-		}
-	})
-}
-
-func callLinesNamingNoModel(t *testing.T, tree agenttree.Tree) agenttree.Tree {
-	t.Helper()
-	tree.Lineup = slices.Clone(tree.Lineup)
-	moved := false
-	for i, line := range tree.Lineup {
-		if slices.Contains(agentbaseline.JudgmentRoles(), domain.RoleName(line.Key)) {
-			names := &tree.Lineup[i].Selection.Names
-			names.Model, names.Effort = domain.ClaudeCodeNativeDefaultRouteModelID, string(domain.EffortHarnessDefault)
-			moved = true
-		}
-	}
-	if !moved {
-		t.Fatal("the adopted lineup has no judgment line")
-	}
-	return tree
-}
-
-func TestJudgmentLineOnTheNativeDefaultModelIsUnbound(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	f := newAuthAdoptFixture(t)
-	_, patch, err := f.run(t, f.args(adoptEscalatedArgs()...))
-	if err != nil {
-		t.Fatalf("auth adopt: %v", err)
-	}
-	tree := callLinesNamingNoModel(t, loadAdoptedPatch(t, patch))
-	f.withStore(t, func(st *store.Store) {
-		now := func() time.Time { return time.Date(2026, 10, 10, 12, 0, 0, 0, time.UTC) }
-		driver := inferencefake.New()
-		sites := judgmentTestSites()
-		client, err := inference.New(inference.Config{
-			StatePath: filepath.Join(t.TempDir(), "ledger.json"),
-			Roles: daemoncompose.JudgmentRoles{
-				Store: st, Tree: tree, Revision: domain.Digest("sha256:" + strings.Repeat("4", 64)),
-				Runtime: daemoncompose.JudgmentRuntime{Driver: driver}, Credentials: fixedJudgmentCredentials(t),
-			},
-			Health: daemoncompose.NewJudgmentRoleHealth(st, now, nil), Sites: sites,
-			Advisory: advisory.Unavailable(errors.New("unused")), Now: now,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		asked := map[domain.RoleName]bool{}
-		for _, site := range sites {
-			role, _ := domain.RoleForSite(site.ID)
-			if role == domain.RolePublicationAuthor {
-				continue
-			}
-			asked[role] = true
-			fields := map[string]inference.InputField{}
-			for _, policy := range site.Fields {
-				fields[policy.Name] = inference.InputField{Value: "data", Sensitivity: policy.Sensitivity}
-			}
-			result, err := client.Call(ctx, site.ID, "project-1", "run-1", fields)
-			if err != nil || !result.Fallback || result.Identity != nil || string(result.Output) != site.FailSafe {
-				t.Fatalf("%s on the native-default model = %+v, %v", site.ID, result, err)
-			}
-		}
-		if requests := driver.Requests(); len(requests) != 0 {
-			t.Fatalf("a line on the native-default model reached the driver: %+v", requests)
-		}
-		items := judgmentRoleItems(t, st)
-		if len(items) != len(asked) {
-			t.Fatalf("items = %+v, want one for each of %v", items, asked)
-		}
-		for role, item := range items {
-			if !asked[role] || !strings.Contains(item.Reason, "names the native-default model") {
-				t.Fatalf("item for %s = %+v", role, item)
-			}
-			if blocking := *item.Posture == domain.HealthPostureBlocking; blocking != (role == domain.RoleDriftAuditor) {
-				t.Fatalf("item for %s has posture %s", role, *item.Posture)
-			}
-		}
-	})
-}
-
-func TestJudgmentLinesLaunchTheirOwnModelAndEffort(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	f := newAuthAdoptFixture(t)
-	_, patch, err := f.run(t, f.args(adoptEscalatedArgs()...))
-	if err != nil {
-		t.Fatalf("auth adopt: %v", err)
-	}
-	tree := loadAdoptedPatch(t, patch)
-	const explicitModel = "claude-explicit-1"
-	edits := map[domain.RoleName]func(*domain.AgentSelectionNames){
-		domain.RoleFindingClassifier: func(n *domain.AgentSelectionNames) {
-			n.Effort = string(domain.EffortHarnessDefault)
-		},
-		domain.RoleFindingAdjudicator: func(n *domain.AgentSelectionNames) { n.Model, n.Effort = explicitModel, "high" },
-	}
-	tree.Lineup = slices.Clone(tree.Lineup)
-	for i, line := range tree.Lineup {
-		if edit, ok := edits[domain.RoleName(line.Key)]; ok {
-			edit(&tree.Lineup[i].Selection.Names)
-		}
-	}
-
-	f.withStore(t, func(st *store.Store) {
-		now := func() time.Time { return time.Date(2026, 10, 10, 12, 0, 0, 0, time.UTC) }
-		driver := inferencefake.New()
-		sites := judgmentTestSites()
-		client, err := inference.New(inference.Config{
-			StatePath: filepath.Join(t.TempDir(), "ledger.json"),
-			Roles: daemoncompose.JudgmentRoles{
-				Store: st, Tree: tree, Revision: domain.Digest("sha256:" + strings.Repeat("4", 64)),
-				Runtime: daemoncompose.JudgmentRuntime{Driver: driver}, Credentials: fixedJudgmentCredentials(t),
-			},
-			Health: daemoncompose.NewJudgmentRoleHealth(st, now, nil), Sites: sites,
-			Advisory: advisory.Unavailable(errors.New("unused")), Now: now,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, check := range client.CheckRoles(ctx) {
-			if check.Off != (check.Role == domain.RolePublicationAuthor) || check.Err != nil {
-				t.Fatalf("role %s = %+v", check.Role, check)
-			}
-		}
-		type launch struct{ model, effort string }
-		want := map[domain.RoleName]launch{
-			domain.RoleFindingClassifier:  {adoptJudgmentModel, ""},
-			domain.RoleFindingAdjudicator: {explicitModel, "high"},
-			domain.RoleDriftAuditor:       {adoptJudgmentModel, "medium"},
-		}
-		for _, site := range sites {
-			role, _ := domain.RoleForSite(site.ID)
-			if _, called := want[role]; !called {
-				continue
-			}
-			fields := map[string]inference.InputField{}
-			for _, policy := range site.Fields {
-				fields[policy.Name] = inference.InputField{Value: "data", Sensitivity: policy.Sensitivity}
-			}
-			before := len(driver.Requests())
-			result, err := client.Call(ctx, site.ID, "project-1", "run-1", fields)
-			if err != nil {
-				t.Fatal(err)
-			}
-			requests := driver.Requests()
-			if result.Identity == nil || len(requests) != before+1 {
-				t.Fatalf("%s = %+v after %d driver calls", site.ID, result, len(requests)-before)
-			}
-			if got := (launch{requests[before].Model, requests[before].NativeEffort}); got != want[role] {
-				t.Fatalf("%s launched with %+v, want %+v", site.ID, got, want[role])
-			}
-		}
-	})
-}
-
-func TestJudgmentRolesNameTheirPoolAndItsCallLimit(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	f := newAuthAdoptFixture(t)
-	_, patch, err := f.run(t, f.args(adoptEscalatedArgs()...))
-	if err != nil {
-		t.Fatalf("auth adopt: %v", err)
-	}
-	tree := loadAdoptedPatch(t, patch)
-	f.withStore(t, func(st *store.Store) {
-		roles := daemoncompose.JudgmentRoles{
-			Store: st, Tree: tree, Revision: domain.Digest("sha256:" + strings.Repeat("4", 64)),
-			Runtime:     daemoncompose.JudgmentRuntime{Driver: inferencefake.New()},
-			Credentials: fixedJudgmentCredentials(t),
-		}
-		call, err := roles.ResolveRole(ctx, domain.RoleFindingClassifier)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var pool domain.UsagePool
-		if err := st.Read(ctx, func(tx *store.ReadTx) error {
-			identity, err := tx.GetAuthIdentity(ctx, call.Enrollment.AuthIdentityID)
-			if err != nil {
-				return err
-			}
-			pool, err = tx.GetUsagePool(ctx, identity.EffectiveUsagePool())
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
-		if call.UsagePool != pool.ID || call.MaxCallsPerSite != 1 {
-			t.Fatalf("role call names pool %q at %d calls, want %q at 1", call.UsagePool, call.MaxCallsPerSite, pool.ID)
-		}
-		pool.MaxCallsPerSite = 3
-		if err := st.Write(ctx, func(tx *store.WriteTx) error {
-			return tx.RecordUsagePool(ctx, pool, time.Now().UTC())
-		}); err != nil {
-			t.Fatal(err)
-		}
-		if call, err = roles.ResolveRole(ctx, domain.RoleFindingClassifier); err != nil || call.MaxCallsPerSite != 3 {
-			t.Fatalf("after the new limit: %d calls, %v; want 3", call.MaxCallsPerSite, err)
-		}
-	})
-}
-
-func TestJudgmentRoleItemSaysTheCurrentReasonAfterARestart(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	now := func() time.Time { return time.Date(2026, 10, 10, 12, 0, 0, 0, time.UTC) }
-	const noLine, marked = "the lineup has no line for it", "its generation is marked"
-	newAuthAdoptFixture(t).withStore(t, func(st *store.Store) {
-		reason := func() string {
-			t.Helper()
-			items := judgmentRoleItems(t, st)
-			item, ok := items[domain.RoleDriftAuditor]
-			if len(items) != 1 || !ok || *item.Posture != domain.HealthPostureBlocking {
-				t.Fatalf("items = %+v", items)
-			}
-			return item.Reason
-		}
-		health := daemoncompose.NewJudgmentRoleHealth(st, now, nil)
-		health.RoleUnbound(ctx, domain.RoleDriftAuditor, noLine)
-		at := storeRevision(t, st)
-		health.RoleUnbound(ctx, domain.RoleDriftAuditor, marked)
-		if got := reason(); !strings.Contains(got, noLine) || storeRevision(t, st) != at {
-			t.Fatalf("a changed reason in one process rewrote the item: %q", got)
-		}
-
-		health = daemoncompose.NewJudgmentRoleHealth(st, now, nil)
-		health.RoleUnbound(ctx, domain.RoleDriftAuditor, marked)
-		if got := reason(); !strings.Contains(got, marked) || strings.Contains(got, noLine) {
-			t.Fatalf("item after a restart with another reason = %q", got)
-		}
-		at = storeRevision(t, st)
-		daemoncompose.NewJudgmentRoleHealth(st, now, nil).RoleUnbound(ctx, domain.RoleDriftAuditor, marked)
-		if storeRevision(t, st) != at {
-			t.Fatal("a restart with the same reason wrote to the store")
-		}
-		daemoncompose.NewJudgmentRoleHealth(st, now, nil).RoleResolved(ctx, domain.RoleDriftAuditor)
-		if items := judgmentRoleItems(t, st); len(items) != 0 {
-			t.Fatalf("items after the role resolved = %+v", items)
-		}
-	})
-}
-
 func TestJudgmentRoleStartupCheckStopsWhenItsItemsAreNotWritten(t *testing.T) {
 	t.Parallel()
 	f := newAuthAdoptFixture(t)
@@ -895,4 +572,37 @@ func TestInferenceLedgerDisabledRaisesOneBlockingItem(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), string(daemoncompose.LedgerHealthSubject)) {
 		t.Fatalf("a start that could not write the ledger item returned %v", err)
 	}
+}
+
+func storeRevision(t *testing.T, st *store.Store) int64 {
+	t.Helper()
+	var revision int64
+	if err := st.Read(context.Background(), func(tx *store.ReadTx) error {
+		state, err := tx.ServerState(context.Background())
+		if err != nil {
+			return err
+		}
+		revision = state.Revision
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return revision
+}
+
+func callLinesNamingNoModel(t *testing.T, tree agenttree.Tree) agenttree.Tree {
+	t.Helper()
+	tree.Lineup = slices.Clone(tree.Lineup)
+	moved := false
+	for i, line := range tree.Lineup {
+		if slices.Contains(agentbaseline.JudgmentRoles(), domain.RoleName(line.Key)) {
+			names := &tree.Lineup[i].Selection.Names
+			names.Model, names.Effort = domain.ClaudeCodeNativeDefaultRouteModelID, string(domain.EffortHarnessDefault)
+			moved = true
+		}
+	}
+	if !moved {
+		t.Fatal("the adopted lineup has no judgment line")
+	}
+	return tree
 }

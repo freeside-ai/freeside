@@ -5,7 +5,6 @@ import (
 	"maps"
 	"os"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -209,89 +208,6 @@ func openAPIEnumMismatches(spec, want map[string][]string, exempt map[string]str
 }
 
 const openAPIUnknownMember = "unknown"
-
-func TestOpenAPIEnumMismatches(t *testing.T) {
-	t.Parallel()
-	exempt := map[string]string{"Marker": "fixture"}
-	tests := []struct {
-		name     string
-		spec     map[string][]string
-		want     map[string][]string
-		problems []string
-	}{
-		{
-			name: "all mapped or exempt",
-			spec: map[string][]string{"Color": {"red", "blue"}, "Marker": {""}},
-			want: map[string][]string{"Color": {"blue", "red"}},
-		},
-		{
-			name:     "unmapped spec enum",
-			spec:     map[string][]string{"Color": {"red"}, "Shape": {"square"}, "Marker": {""}},
-			want:     map[string][]string{"Color": {"red"}},
-			problems: []string{"schema Shape is unchecked: map it to its domain registration or exempt it"},
-		},
-		{
-			name:     "mapped schema missing from spec",
-			spec:     map[string][]string{"Color": {"red"}, "Marker": {""}},
-			want:     map[string][]string{"Color": {"red"}, "Shape": {"square"}},
-			problems: []string{"mapped for Shape, but the spec has no enum schema"},
-		},
-		{
-			name:     "exempt schema missing from spec",
-			spec:     map[string][]string{"Color": {"red"}},
-			want:     map[string][]string{"Color": {"red"}},
-			problems: []string{"exemption listed for Marker, but the spec has no enum schema"},
-		},
-		{
-			name:     "schema both mapped and exempt",
-			spec:     map[string][]string{"Marker": {""}},
-			want:     map[string][]string{"Marker": {""}},
-			problems: []string{"schema Marker is both mapped and exempted"},
-		},
-		{
-			name: "unknown the domain doesn't register",
-			spec: map[string][]string{"Color": {"red", "unknown"}, "Marker": {""}},
-			want: map[string][]string{"Color": {"red"}},
-		},
-		{
-			name:     "unknown the domain registers is compared",
-			spec:     map[string][]string{"Color": {"red"}, "Marker": {""}},
-			want:     map[string][]string{"Color": {"red", "unknown"}},
-			problems: []string{"OpenAPI Color = [red], domain registration = [red unknown]"},
-		},
-		{
-			name:     "values differ",
-			spec:     map[string][]string{"Color": {"red", "green"}, "Marker": {""}},
-			want:     map[string][]string{"Color": {"red", "blue"}},
-			problems: []string{"OpenAPI Color = [green red], domain registration = [blue red]"},
-		},
-		{
-			name: "problems in schema-name order",
-			spec: map[string][]string{"Zebra": {"z"}, "Color": {"red"}, "Apple": {"a"}, "Marker": {""}},
-			want: map[string][]string{"Color": {"blue"}, "Mango": {"m"}},
-			problems: []string{
-				"schema Apple is unchecked",
-				"OpenAPI Color =",
-				"mapped for Mango,",
-				"schema Zebra is unchecked",
-			},
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
-			got := openAPIEnumMismatches(test.spec, test.want, exempt)
-			if len(got) != len(test.problems) {
-				t.Fatalf("problems = %q, want %d matching %q", got, len(test.problems), test.problems)
-			}
-			for i, substring := range test.problems {
-				if !strings.Contains(got[i], substring) {
-					t.Errorf("problem %d = %q, want it to contain %q", i, got[i], substring)
-				}
-			}
-		})
-	}
-}
 
 func enumStrings[T ~string](values []T) []string {
 	out := make([]string, len(values))

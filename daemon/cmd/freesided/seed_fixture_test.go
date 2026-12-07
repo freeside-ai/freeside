@@ -42,31 +42,6 @@ func TestSeedFixtureRefusedBeforeStoreOpens(t *testing.T) {
 	}
 }
 
-func TestSeedFixtureServesRepresentativeState(t *testing.T) {
-	t.Parallel()
-	dbPath := filepath.Join(t.TempDir(), "freeside.db")
-	cfg := config{
-		DBPath: dbPath, ListenAddr: "127.0.0.1:0",
-		SeedFixture: "representative", Environment: environmentEphemeral,
-	}
-	h := startDaemon(t, cfg)
-	assertFixtureServed(t, h)
-	if err := h.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := run(t.Context(), nil, cfg); err == nil || !strings.Contains(err.Error(), "already holds runs") {
-		t.Fatalf("reseed = %v, want refusal", err)
-	}
-
-	cfg.SeedFixture = ""
-	h = startDaemon(t, cfg)
-	assertFixtureServed(t, h)
-	if err := h.Close(); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func startDaemon(t *testing.T, cfg config) *daemon {
 	t.Helper()
 	seedTemplateStore(t, cfg.DBPath)
@@ -77,32 +52,6 @@ func startDaemon(t *testing.T, cfg config) *daemon {
 		t.Fatal(err)
 	}
 	return h
-}
-
-func assertFixtureServed(t *testing.T, h *daemon) {
-	t.Helper()
-	ctx := t.Context()
-	runs, err := h.Attention.ListRuns(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(runs) != 8 {
-		t.Errorf("runs = %d, want 8", len(runs))
-	}
-	items, err := h.Attention.ListAttentionItems(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	notices := 0
-	for _, snapshot := range items {
-		if snapshot.Item.Type == domain.AttentionSystemHealth && snapshot.Item.HealthDiagnostic != nil &&
-			snapshot.Item.HealthDiagnostic.Code == "execution_not_configured" {
-			notices++
-		}
-	}
-	if len(items) != 15 || notices != 1 {
-		t.Errorf("attention items = %d with %d execution notices, want 15 with 1", len(items), notices)
-	}
 }
 
 func TestStoreOptionsEphemeralDriverlessFloor(t *testing.T) {

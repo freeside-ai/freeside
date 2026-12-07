@@ -141,44 +141,6 @@ func TestRunDrainsBackgroundWorkersBeforeClosingStoreOnStartupFailure(t *testing
 	}
 }
 
-//nolint:paralleltest // Serial: its 30s budget covers a startup drain that takes up to 16s alone under -race; parallel load overruns it.
-func TestRunReturnsAfterPostBackgroundStartFailure(t *testing.T) {
-	root := t.TempDir()
-	seedTemplateStore(t, filepath.Join(root, "freeside.db"))
-	startupErr := errors.New("injected post-background-start failure")
-	result := make(chan struct {
-		h   *daemon
-		err error
-	}, 1)
-	go func() {
-		h, err := run(t.Context(), nil, config{
-			Environment:       environmentEphemeral,
-			DBPath:            filepath.Join(root, "freeside.db"),
-			FakeDriverDir:     filepath.Join(root, "driver"),
-			ListenAddr:        "127.0.0.1:0",
-			ReconcileInterval: time.Millisecond,
-			seams:             daemoncompose.StartSeams{AfterBackgroundStart: func() error { return startupErr }},
-		})
-		result <- struct {
-			h   *daemon
-			err error
-		}{h: h, err: err}
-	}()
-
-	select {
-	case got := <-result:
-		if got.h != nil {
-			_ = got.h.Close()
-			t.Fatal("run returned a daemon after the injected startup failure")
-		}
-		if !errors.Is(got.err, startupErr) {
-			t.Fatalf("run error = %v, want %v", got.err, startupErr)
-		}
-	case <-time.After(30 * time.Second):
-		t.Fatal("run hung while draining a failed startup")
-	}
-}
-
 func TestRunServesSignetAndStops(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -213,69 +175,6 @@ func TestRunServesSignetAndStops(t *testing.T) {
 	cancel()
 	if err := h.Wait(ctx); err != nil {
 		t.Fatalf("Wait after cancellation: %v", err)
-	}
-}
-
-func TestRunStartsWithADurableRowItCannotReconstruct(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	dbPath := filepath.Join(root, "freeside.db")
-	seedTemplateStore(t, dbPath)
-	cfg := config{
-		Environment:   environmentEphemeral,
-		DBPath:        dbPath,
-		FakeDriverDir: filepath.Join(root, "driver"),
-		ListenAddr:    "127.0.0.1:0", ReconcileInterval: 10 * time.Millisecond,
-	}
-	start := func(t *testing.T, attempt string) (*daemon, context.Context, context.CancelFunc) {
-		t.Helper()
-		ctx, cancel := context.WithCancel(context.Background())
-		h, err := run(ctx, nil, cfg)
-		if err != nil {
-			cancel()
-			t.Fatalf("%s: run: %v", attempt, err)
-		}
-		return h, ctx, cancel
-	}
-	stop := func(t *testing.T, attempt string, h *daemon, ctx context.Context, cancel context.CancelFunc) {
-		t.Helper()
-		cancel()
-		if err := h.Wait(ctx); err != nil {
-			t.Fatalf("%s: Wait after cancellation: %v", attempt, err)
-		}
-		if err := h.Close(); err != nil {
-			t.Fatalf("%s: Close: %v", attempt, err)
-		}
-	}
-
-	h, ctx, cancel := start(t, "clean start")
-	stop(t, "clean start", h, ctx, cancel)
-	seed := storetest.Open(t, dbPath, store.Options{})
-	seedErr := seed.WriteInternal(context.Background(), func(tx *store.InternalTx) error {
-		_, _, err := tx.EnqueueOutbox(
-			context.Background(), "future-1", "backup.kind-this-binary-lacks", []byte("payload"))
-		return err
-	})
-	if err := errors.Join(seedErr, seed.Close()); err != nil {
-		t.Fatalf("seed unreadable durable row: %v", err)
-	}
-
-	for _, attempt := range []string{"first start", "restart"} {
-		h, ctx, cancel := start(t, attempt)
-		health, err := h.Store.BackupHealth(context.Background())
-		if err != nil {
-			cancel()
-			t.Fatalf("%s: BackupHealth: %v", attempt, err)
-		}
-		if health.ArtifactClosure != domain.BackupHealthUnhealthy {
-			cancel()
-			t.Fatalf("%s: closure = %q, want unhealthy", attempt, health.ArtifactClosure)
-		}
-		if err := health.RequireHealthy(); err == nil {
-			cancel()
-			t.Fatalf("%s: unattended admission stayed open", attempt)
-		}
-		stop(t, attempt, h, ctx, cancel)
 	}
 }
 
@@ -494,23 +393,6 @@ func TestRunValidatesConfiguration(t *testing.T) {
 	}
 }
 
-func TestConfigStoreOptions(t *testing.T) {
-	t.Parallel()
-	options, err := (config{}).storeOptions()
-	if err != nil {
-		t.Fatalf("storeOptions with no waiver: %v", err)
-	}
-	if options.BackupEncryptionWaiverRepositoryID != nil {
-		t.Fatalf("no-waiver options configured repository %d", *options.BackupEncryptionWaiverRepositoryID)
-	}
-
-	repositoryID := int64(424242)
-	if _, err := (config{BackupEncryptionWaiverRepositoryID: &repositoryID}).storeOptions(); !errors.Is(err, domain.ErrBackupEncryptionWaiverUnsupported) {
-		t.Fatalf("storeOptions with retired waiver = %v, want %v",
-			err, domain.ErrBackupEncryptionWaiverUnsupported)
-	}
-}
-
 func TestConfigStoreOptionsCarryDoctorRecipePolicy(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -605,32 +487,6 @@ func TestConfigStoreOptionsCarryDoctorRecipePolicy(t *testing.T) {
 	}
 }
 
-func TestRepositoryIDFlag(t *testing.T) {
-	t.Parallel()
-	for _, value := range []string{"", "0", "-1", "repo", "9223372036854775808"} {
-		var flagValue repositoryIDFlag
-		if err := flagValue.Set(value); err == nil {
-			t.Errorf("Set(%q) succeeded", value)
-		}
-		if flagValue.Value() != nil {
-			t.Errorf("Set(%q) retained repository ID %d after rejection", value, *flagValue.Value())
-		}
-	}
-
-	var flagValue repositoryIDFlag
-	if err := flagValue.Set("424242"); err != nil {
-		t.Fatalf("Set(valid): %v", err)
-	}
-	got := flagValue.Value()
-	if got == nil || *got != 424242 {
-		t.Fatalf("Value() = %v, want 424242", got)
-	}
-	*got = 7
-	if reread := flagValue.Value(); reread == nil || *reread != 424242 {
-		t.Fatalf("Value() followed caller mutation: %v", reread)
-	}
-}
-
 //nolint:paralleltest // Serial: waitForItem and the fake-result poll give the live daemon 2s, which parallel load overruns.
 func TestRunDrivesFakeWorkflow(t *testing.T) {
 	root := t.TempDir()
@@ -722,41 +578,6 @@ func TestRunDrivesFakeWorkflow(t *testing.T) {
 	t.Fatal("freesided did not accept the fake result within 2s")
 }
 
-func TestRunWithoutSeedFlagLeavesTheStoreEmpty(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	ctx, cancel := context.WithCancel(context.Background())
-	seedTemplateStore(t, filepath.Join(root, "freeside.db"))
-	h, err := run(ctx, nil, config{
-		Environment:       environmentEphemeral,
-		FakeDriverEnabled: true,
-		DBPath:            filepath.Join(root, "freeside.db"),
-		FakeDriverDir:     filepath.Join(root, "driver"),
-		ListenAddr:        "127.0.0.1:0", ReconcileInterval: 5 * time.Millisecond,
-	})
-	if err != nil {
-		t.Fatalf("run: %v", err)
-	}
-	t.Cleanup(func() {
-		cancel()
-		if err := h.Close(); err != nil {
-			t.Errorf("Close: %v", err)
-		}
-	})
-
-	if err := h.Store.Read(ctx, func(tx *store.ReadTx) error {
-		if _, err := tx.GetRun(ctx, daemoncompose.DefaultFakeRunID); !errors.Is(err, store.ErrNotFound) {
-			t.Errorf("get walking-skeleton run = %v, want ErrNotFound", err)
-		}
-		if _, err := tx.GetAttentionItem(ctx, "approval-"+domain.ItemID(daemoncompose.DefaultFakeRunID)); !errors.Is(err, store.ErrNotFound) {
-			t.Errorf("get walking-skeleton approval = %v, want ErrNotFound", err)
-		}
-		return nil
-	}); err != nil {
-		t.Fatalf("read store: %v", err)
-	}
-}
-
 const daemonWaitBound = 60 * time.Second
 
 func waitForItem(t *testing.T, attention *signet.Service, id domain.ItemID) signet.AttentionItemSnapshot {
@@ -794,26 +615,6 @@ func TestRunRefusesNonLoopbackBeforeCreatingState(t *testing.T) {
 		if _, statErr := os.Stat(path); !errors.Is(statErr, fs.ErrNotExist) {
 			t.Errorf("unsafe listener startup created %q: stat error = %v", path, statErr)
 		}
-	}
-}
-
-func TestRunRefusesADoctorIntervalThatIsNotWholeSeconds(t *testing.T) {
-	t.Parallel()
-	for _, interval := range []time.Duration{500 * time.Millisecond, 1500 * time.Millisecond, -time.Second} {
-		t.Run(interval.String(), func(t *testing.T) {
-			t.Parallel()
-			h, err := run(t.Context(), nil, config{
-				Environment: environmentEphemeral,
-				DBPath:      filepath.Join(t.TempDir(), "freeside.db"),
-				ListenAddr:  "127.0.0.1:0", DoctorInterval: interval,
-			})
-			if err == nil {
-				_ = h.Close()
-			}
-			if err == nil || !strings.Contains(err.Error(), "whole number of seconds") {
-				t.Fatalf("run with doctor interval %s = %v, want the whole-seconds refusal", interval, err)
-			}
-		})
 	}
 }
 

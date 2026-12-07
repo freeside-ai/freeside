@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/agenttree"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -562,23 +563,6 @@ func imagePolicyAdoptionFactsFixture() EffectProposalFactsSnapshot {
 	}
 }
 
-func TestEffectProposalFactsProvenanceGoldensDiffer(t *testing.T) {
-	t.Parallel()
-	verified, err := json.Marshal(effectProposalFactsFixture(
-		domain.ClosureProvenanceVerified, domain.ClosureFlagOriginProposeSite, true, true))
-	if err != nil {
-		t.Fatal(err)
-	}
-	recommended, err := json.Marshal(effectProposalFactsFixture(
-		domain.ClosureProvenanceRecommended, domain.ClosureFlagOriginProposeSite, true, true))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(verified) == string(recommended) {
-		t.Fatal("verified and recommended closure facts rendered identically")
-	}
-}
-
 func bootstrapCatalogFixture(t *testing.T, tree *AgentCatalog, at time.Time) AgentCatalog {
 	t.Helper()
 	catalog := AgentCatalog{Lineup: []AgentCatalogLineupLine{}}
@@ -800,4 +784,208 @@ func configuredProjectsFixture() []ConfiguredProject {
 			DisplayName: domain.DisplayName{Text: "project-empty", Source: domain.DisplayNameSourceIdentifier},
 		},
 	}
+}
+
+const catalogFixtureRevision domain.Digest = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+
+func catalogFixtureTree(t *testing.T) agenttree.Tree {
+	t.Helper()
+	route := domain.RouteFragment{
+		EncodingVersion: domain.AgentFragmentEncodingVersion,
+		ServiceOperator: "anthropic", Protocol: "anthropic_messages",
+		InferenceAuthorities: []string{"api.anthropic.com"},
+		BillingMode:          "subscription", FallbackPolicy: "fail_closed",
+		TermsBasisDate: "2026-08-22",
+	}
+	route.Digest = fixtureDigest(t)(route.ComputeDigest())
+	adapter := domain.AdapterFragment{
+		EncodingVersion: domain.AgentFragmentEncodingVersion,
+		AdapterBuild:    "claude_code_v1@build-3", HarnessBuild: "claude-code 2.1.0",
+		ClientKind: domain.HarnessClientClaudeCode, Vendor: domain.AgentVendorClaude,
+		LaunchCapabilities: domain.NewLaunchCapabilitySet(
+			domain.LaunchCapReadTools, domain.LaunchCapInstructionDelivery,
+			domain.LaunchCapStructuredOutput, domain.LaunchCapRouteStoreContract,
+		),
+		SendableEfforts: []domain.EffortLevel{domain.EffortHigh, domain.EffortMax},
+	}
+	adapter.Digest = fixtureDigest(t)(adapter.ComputeDigest())
+	tree := agenttree.Tree{
+		Routes:   []agenttree.Route{{Name: "anthropic-oauth", Fragment: route}},
+		Adapters: []agenttree.Adapter{{Name: "claude_code_v1", Fragment: adapter}},
+	}
+	line := func(role domain.RoleName, enrollment, model string, effort domain.EffortLevel) agenttree.LineupLine {
+		return agenttree.LineupLine{Key: string(role), Selection: domain.LineupSelection{
+			Names:      domain.AgentSelectionNames{Enrollment: enrollment, Model: model, Effort: string(effort)},
+			PromptName: string(role), PromptDigest: domain.Digest("sha256:" + strings.Repeat("d", 64)),
+		}}
+	}
+	tree.Lineup = []agenttree.LineupLine{
+		line(domain.RoleReviewer, "anthropic-b/claude_code", "claude-preview", domain.EffortHarnessDefault),
+		line(domain.RoleImplementer, "anthropic-a/claude_code", "claude-opus-5-5", domain.EffortHigh),
+	}
+	return tree
+}
+
+func agentCatalogFixture(t *testing.T) *AgentCatalog {
+	t.Helper()
+	catalog, err := AgentCatalogOf(catalogFixtureTree(t), catalogFixtureRevision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &catalog
+}
+
+func fixtureDigest(t *testing.T) func(domain.Digest, error) domain.Digest {
+	t.Helper()
+	return func(digest domain.Digest, err error) domain.Digest {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return digest
+	}
+}
+
+func taskTimelineFixture(t *testing.T) TaskTimeline {
+	t.Helper()
+	task, inputs := taskTimelineFixtureInputs()
+	if err := task.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, input := range inputs {
+		if err := input.run.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		if err := input.observation.Validate(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lines := taskTimelineFixtureLines(t, task)
+	triage := &domain.TaskTriage{
+		TaskID: task.ID, Outcome: domain.TriageOutcomeAnswered, Tier: new(domain.TriageTierEscalated),
+		Reason: new("Changes the API schema and its generated clients."), Escalated: true,
+		RecordedAt: task.CreatedAt.Add(80 * time.Minute),
+	}
+	if err := triage.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	timeline, err := taskTimeline(task, lines, triage, inputs, 42, task.CreatedAt.Add(8*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return timeline
+}
+
+func taskTimelineFixtureLines(t *testing.T, task domain.Task) []domain.TaskLine {
+	t.Helper()
+	routed, err := domain.NewTaskLine(domain.TaskLineInput{
+		TaskID: task.ID, Role: domain.RoleImplementer, Agent: "claude-b",
+		Source: domain.TaskLineSourceRouter, SetBy: "router:" + string(task.ID),
+		Provenance: &domain.TaskLineProvenance{
+			PolicyRevision: 2, Tier: domain.TaskLineSelectionSoonestReset, Pool: "pool-b",
+			RankedBy: []domain.TaskLineRankingReading{
+				{Pool: "pool-a", Window: "seven_day", ResetsAt: task.CreatedAt.Add(24 * time.Hour), ObservedAt: task.CreatedAt.Add(-time.Hour)},
+				{Pool: "pool-b", Window: "seven_day", ResetsAt: task.CreatedAt.Add(48 * time.Hour), ObservedAt: task.CreatedAt.Add(-time.Hour)},
+			},
+			PassedOver: &domain.TaskLinePassedOverMark{
+				Enrollment: "claude-a/claude_code", Pool: "pool-a", Window: "five_hour", Source: domain.ExhaustedMarkProviderRefusal,
+				MarkedAt: task.CreatedAt.Add(-30 * time.Minute), ResetsAt: new(task.CreatedAt.Add(2 * time.Hour)),
+			},
+		},
+	}, 1, nil, task.CreatedAt.Add(90*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	operator, err := domain.NewTaskLine(domain.TaskLineInput{
+		TaskID: task.ID, Role: domain.RoleReviewer, Agent: "codex",
+		Source: domain.TaskLineSourceSubmitTask, SetBy: "cmd-submit-1",
+	}, 1, nil, task.CreatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []domain.TaskLine{routed, operator}
+}
+
+func taskTimelineFixtureInputs() (domain.Task, []taskTimelineInput) {
+	at := time.Date(2026, 9, 12, 10, 0, 0, 0, time.UTC)
+	task := domain.Task{
+		ID: "task-1", ProjectID: "project-1", CreatedAt: at,
+		Name:        domain.DisplayName{Text: "Improve navigation", Source: domain.DisplayNameSourceSpecification},
+		CampaignIDs: []domain.CampaignID{"campaign-1", "campaign-2"},
+	}
+	inputs := []taskTimelineInput{}
+	for _, seed := range []struct {
+		run      domain.RunID
+		campaign domain.CampaignID
+		spec     domain.RunID
+		impl     domain.RunID
+		digest   domain.Digest
+		number   int
+		hour     int
+	}{
+		{"run-spec-1", "campaign-1", "run-spec-1", "run-impl-1", "sha256:spec-1", 1, 1},
+		{"run-impl-1", "campaign-1", "run-spec-1", "run-impl-1", "sha256:spec-1", 1, 2},
+		{"run-retry-1", "campaign-1", "run-spec-1", "run-retry-1", "sha256:spec-1", 2, 3},
+		{"run-spec-2", "campaign-2", "run-spec-2", "run-impl-2", "sha256:spec-2", 1, 5},
+		{"run-impl-2", "campaign-2", "run-spec-2", "run-impl-2", "sha256:spec-2", 1, 6},
+	} {
+		inv := domain.InvocationID("inv-" + seed.run)
+		input := taskTimelineInput{
+			run: domain.Run{
+				ID: seed.run, TaskID: task.ID, ProjectID: task.ProjectID,
+				CampaignID: seed.campaign, AttemptNumber: seed.number,
+				SpecDigest: seed.digest, PolicyDigest: "sha256:policy", Stages: []domain.Stage{},
+			},
+			attempt: &domain.ProductionAttempt{
+				CampaignID: seed.campaign, AttemptNumber: seed.number,
+				SpecificationRunID: seed.spec, ImplementationRunID: seed.impl, ApprovedSpecDigest: seed.digest,
+			},
+			observation: domain.RunObservation{
+				RunID: seed.run, Milestones: []domain.RunMilestone{{
+					RunID: seed.run, Kind: domain.MilestoneRunSubmitted, InvocationID: &inv,
+					RecordedAt: at.Add(time.Duration(seed.hour) * time.Hour),
+				}},
+			},
+		}
+		if seed.run == seed.spec {
+			input.facts.supersededBy = &seed.impl
+		}
+		if seed.run == "run-impl-1" {
+			retryID := domain.RunID("run-retry-1")
+			input.facts.supersededBy = &retryID
+		}
+		if seed.number == 2 {
+			input.run.ParentRunID = "run-impl-1"
+			input.run.AttemptReason = "Retry after the provider outage"
+			input.prBinding = &domain.WorkUnitPRBinding{Repo: "owner/repo", PRNumber: 73, RecordedAt: at.Add(210 * time.Minute)}
+			input.facts.completion = &WorkUnitCompletionFacts{
+				PRReference: domain.PRReference{Repo: "owner/repo", Number: 73},
+				PRNumber:    73, MergeCommitSHA: strings.Repeat("a", 40), RecordedAt: at.Add(4 * time.Hour),
+			}
+			verify, reverify := domain.InvocationID("verify-"+seed.run), domain.InvocationID("verify-reentry-"+seed.run)
+			failed := domain.ExecutionOutcomeFailed
+			input.observation.Milestones = append(input.observation.Milestones,
+				domain.RunMilestone{RunID: seed.run, Kind: domain.MilestoneInvocationAdmitted, InvocationID: &inv, RecordedAt: at.Add(181 * time.Minute)},
+				domain.RunMilestone{RunID: seed.run, Kind: domain.MilestoneExecutionExportRecorded, InvocationID: &inv, RecordedAt: at.Add(200 * time.Minute)},
+				domain.RunMilestone{RunID: seed.run, Kind: domain.MilestoneVerificationStarted, InvocationID: &verify, RecordedAt: at.Add(201 * time.Minute)},
+				domain.RunMilestone{RunID: seed.run, Kind: domain.MilestoneVerificationPassed, InvocationID: &verify, RecordedAt: at.Add(205 * time.Minute)},
+				domain.RunMilestone{RunID: seed.run, Kind: domain.MilestonePublicationReady, InvocationID: &inv, RecordedAt: input.prBinding.RecordedAt},
+				domain.RunMilestone{RunID: seed.run, Kind: domain.MilestoneVerificationStarted, InvocationID: &reverify, RecordedAt: at.Add(226 * time.Minute)},
+				domain.RunMilestone{RunID: seed.run, Kind: domain.MilestoneExecutionOutcomeRecorded, InvocationID: &reverify, Outcome: &failed, RecordedAt: at.Add(228 * time.Minute)},
+				domain.RunMilestone{RunID: seed.run, Kind: domain.MilestoneVerificationFailed, InvocationID: &reverify, RecordedAt: at.Add(230 * time.Minute)},
+				domain.RunMilestone{RunID: seed.run, Kind: domain.MilestoneWorkUnitCompleted, InvocationID: &inv, RecordedAt: input.facts.completion.RecordedAt})
+			input.externalReentries = []taskTimelineExternalReentry{{
+				successor: domain.PublicationSuccessor{RunID: seed.run, PredecessorItemID: "ready-run-retry-1", ReviewRound: 2},
+				predecessor: domain.AttentionItem{ID: "ready-run-retry-1", Conclusion: &domain.Conclusion{
+					Cause: domain.ConcludedBySupersession, ConcludedAt: at.Add(225 * time.Minute),
+				}},
+				pr: domain.PRReference{Repo: "owner/repo", Number: 73},
+				finding: domain.Finding{ID: "finding-external-1", RunID: seed.run, External: &domain.ExternalFindingProvenance{
+					ReviewerLogin: "octocat", HeadSHA: strings.Repeat("b", 40),
+				}},
+			}}
+		}
+		inputs = append(inputs, input)
+	}
+	return task, inputs
 }

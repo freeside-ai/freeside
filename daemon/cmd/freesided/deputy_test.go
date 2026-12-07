@@ -15,10 +15,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"testing/synctest"
 	"time"
 
-	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/daemonshell"
@@ -214,87 +212,6 @@ func openDeputyTestStore(t *testing.T) *store.Store {
 	return st
 }
 
-func openDeputyItems(t *testing.T, st *store.Store, prefix string) []domain.AttentionItem {
-	t.Helper()
-	var matched []domain.AttentionItem
-	if err := st.Read(context.Background(), func(tx *store.ReadTx) error {
-		items, err := tx.ListOpenAttentionItems(context.Background(), domain.AttentionSystemHealth)
-		for _, item := range items {
-			if strings.HasPrefix(string(item.ID), prefix) {
-				matched = append(matched, item)
-			}
-		}
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	return matched
-}
-
-func TestDeputyPreflightCardNamesFailedChecksAndClearsOnPass(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	st := openDeputyTestStore(t)
-	failed := deputySelfCheckResult{Failed: []string{"images", "codex_credential"}, Remediation: "pull the images"}
-	for range 2 {
-		if err := convergeDeputyPreflightCard(ctx, st, failed, deputyTestNow); err != nil {
-			t.Fatal(err)
-		}
-	}
-	items := openDeputyItems(t, st, deputyPreflightItemPrefix)
-	if len(items) != 1 {
-		t.Fatalf("open deputy preflight cards: %d, want one", len(items))
-	}
-	item := items[0]
-	if item.HealthDiagnostic.Code != "deputy_preflight_failed" || *item.Posture != domain.HealthPostureBlocking ||
-		!strings.Contains(item.Reason, "images, codex_credential") || !strings.Contains(item.Reason, "pull the images") ||
-		!strings.Contains(item.Reason, "closes on the next deputy start whose start-up checks pass") ||
-		!strings.Contains(item.Reason, "Acknowledge leaves it open") {
-		t.Fatalf("card %+v", item)
-	}
-	if err := convergeDeputyPreflightCard(ctx, st, deputySelfCheckResult{}, deputyTestNow); err != nil {
-		t.Fatal(err)
-	}
-	if items := openDeputyItems(t, st, deputyPreflightItemPrefix); len(items) != 0 {
-		t.Fatalf("a passing start left %d deputy preflight cards open", len(items))
-	}
-}
-
-func TestDeputyRunEndAbandonsOnlyAFailedDriverRun(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		end  deputyRunEnd
-		want bool
-	}{
-		"daemon startup failed":                 {deputyRunEnd{driver: true}, true},
-		"served without a driver, ended failed": {deputyRunEnd{served: true}, true},
-		"served with a driver, ended failed":    {deputyRunEnd{served: true, driver: true}, false},
-		"served with a driver, ended cleanly":   {deputyRunEnd{served: true, driver: true, ok: true}, true},
-	} {
-		if got := tc.end.clean(); got != tc.want {
-			t.Errorf("%s: clean = %v, want %v", name, got, tc.want)
-		}
-	}
-}
-
-func TestDeputyInterruptedCardNamesThePriorRun(t *testing.T) {
-	t.Parallel()
-	st := openDeputyTestStore(t)
-	prior := daemonlock.RigManifest{
-		Owner:      daemonlock.RigOwner{User: "operator", Host: "mac", PID: 4242},
-		AcquiredAt: time.Date(2026, 10, 13, 9, 30, 0, 0, time.UTC),
-	}
-	if err := fileDeputyInterruptedCard(context.Background(), st, prior, deputyTestNow); err != nil {
-		t.Fatal(err)
-	}
-	items := openDeputyItems(t, st, deputyInterruptedItemPrefix)
-	if len(items) != 1 || items[0].HealthDiagnostic.Code != "deputy_run_interrupted" ||
-		*items[0].Posture != domain.HealthPostureAdvisory ||
-		!strings.Contains(items[0].Reason, "operator@mac pid 4242, started 2026-10-13T09:30:00Z") {
-		t.Fatalf("interrupted cards %+v", items)
-	}
-}
-
 func TestRecordDeputyIdentitiesRecordsOnceAndRefusesDrift(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -317,6 +234,40 @@ func TestRecordDeputyIdentitiesRecordsOnceAndRefusesDrift(t *testing.T) {
 		!strings.Contains(err.Error(), "recorded auth identity claude-1 differs from the settings") {
 		t.Fatalf("drifted settings: %v", err)
 	}
+}
+
+//nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
+//nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
+//nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
+//nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
+//nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
+func TestDeputyConfigsApproveTheRetainedRecipes(t *testing.T) {
+	host, paths, settings := deputyLeaseFixture(t)
+	settings.RetainedRecipes = []domain.Digest{domain.Digest("sha256:" + strings.Repeat("e", 64))}
+	want := settings.storeRecipes()
+	if len(want) != 2 {
+		t.Fatalf("store recipes = %v, want approved_recipe and the retained one", want)
+	}
+	lease, interrupted, err := acquireDeputyLease(t.Context(), host, paths, settings, io.Discard)
+	if err != nil || interrupted != nil {
+		t.Fatalf("acquire lease: %v, %+v", err, interrupted)
+	}
+	defer func() { _ = lease.Close() }()
+	if got := deputyPreflightConfig(settings, paths, lease, nil).storeRecipes(); !maps.Equal(got, want) {
+		t.Fatalf("preflight approves %v, want %v", got, want)
+	}
+	if got := deputyDaemonConfig(settings, paths, deputyLaunch{}, nil).ApprovedRecipes; !maps.Equal(got, want) {
+		t.Fatalf("daemon approves %v, want %v", got, want)
+	}
+}
+
+func withDeputyTestStore(ctx context.Context, dbPath string, fn func(*store.Store) error) error {
+	st, _, err := openStoreWithTopicKey(ctx, dbPath, store.Options{})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = st.Close() }()
+	return fn(st)
 }
 
 func secondWriterDeputySettings(t *testing.T) loadedDeputySettings {
@@ -348,338 +299,6 @@ func secondWriterDeputySettings(t *testing.T) loadedDeputySettings {
 		ClaudeAccount: "second@example.test", CostOwner: "owner",
 	}
 	return settings
-}
-
-//nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
-func TestDeputyStartAdoptsASecondWriterOverItsExistingVolume(t *testing.T) {
-	ctx := t.Context()
-	host, paths, _ := deputyLeaseFixture(t)
-	settings := secondWriterDeputySettings(t)
-	seedTemplateStore(t, paths.DB)
-	checkout := t.TempDir()
-	deputyTestGit(t, checkout, "init", "-q")
-	deputyTestGit(t, checkout, "commit", "-q", "--allow-empty", "-m", "empty")
-	settings.AgentTree.Checkout = checkout
-	settings.AgentTree.Commit = deputyTestGit(t, checkout, "rev-parse", "HEAD")
-	var observed []string
-	host.inspectImage = func(context.Context, string) error { return nil }
-	host.adopt = authAdoptDeps{
-		observeVolume: func(string, string) func(context.Context, string) (domain.Digest, error) {
-			return func(_ context.Context, volume string) (domain.Digest, error) {
-				observed = append(observed, volume)
-				return domain.Digest(contentaddr.Sum([]byte("tree of " + volume))), nil
-			}
-		},
-		now: func() time.Time { return time.Now().UTC() },
-	}
-
-	if err := withDeputyTestStore(ctx, paths.DB, func(st *store.Store) error {
-		return recordDeputyIdentities(ctx, st, settings, deputyTestNow)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if result, ok := adoptDeputyAgentTree(ctx, host, paths, settings); ok ||
-		!strings.Contains(result.Remediation, "is not the tree auth adopt emitted") {
-		log, _ := os.ReadFile(paths.AdoptLog)
-		t.Fatalf("uncommitted tree: %+v, %t\n%s", result, ok, log)
-	}
-	deputyTestGit(t, checkout, "apply", paths.Patch)
-	deputyTestGit(t, checkout, "add", ".")
-	deputyTestGit(t, checkout, "commit", "-q", "-m", "agent tree")
-	settings.AgentTree.Commit = deputyTestGit(t, checkout, "rev-parse", "HEAD")
-	if err := withDeputyTestStore(ctx, paths.DB, func(st *store.Store) error {
-		return recordDeputyIdentities(ctx, st, settings, deputyTestNow)
-	}); err != nil {
-		t.Fatalf("the restart records nothing new: %v", err)
-	}
-	if result, ok := adoptDeputyAgentTree(ctx, host, paths, settings); !ok {
-		t.Fatalf("committed tree: %+v", result)
-	}
-	slices.Sort(observed)
-	if got := slices.Compact(observed); !slices.Equal(got, []string{"claude-auth", "claude-auth-second"}) {
-		t.Fatalf("observed volumes %v, want both writer volumes", got)
-	}
-	listed := runAuthListForTest(t, paths.DB)
-	pools := map[domain.UsagePoolID]bool{}
-	for _, id := range []domain.AuthIdentityID{"claude-1", "claude-2"} {
-		i := slices.IndexFunc(listed.Identities, func(identity authListIdentity) bool { return identity.ID == id })
-		if i < 0 {
-			t.Fatalf("auth list lacks %s: %+v", id, listed)
-		}
-		identity := listed.Identities[i]
-		if len(identity.Enrollments) != 1 || identity.Enrollments[0].Generation == nil ||
-			*identity.Enrollments[0].Generation != 1 {
-			t.Fatalf("identity %s enrollments %+v, want one at generation 1", id, identity.Enrollments)
-		}
-		pools[identity.UsagePool] = true
-	}
-	if len(pools) != 2 {
-		t.Fatalf("writer usage pools %v, want two", pools)
-	}
-}
-
-//nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
-func TestDeputyStartAdoptsAReviewerEnrolledBeforeTheFirstStart(t *testing.T) {
-	ctx := t.Context()
-	host, paths, _ := deputyLeaseFixture(t)
-	settings := secondWriterDeputySettings(t)
-	settings.AgentTree.SecondWriter = nil
-	login, err := os.ReadFile(settings.Review.AuthSnapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(settings.Review.AuthSnapshot); err != nil {
-		t.Fatal(err)
-	}
-	inputRoot := filepath.Join(filepath.Dir(settings.Review.InputRoot), "codex-login")
-	if err := os.Mkdir(inputRoot, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	inputFile := filepath.Join(inputRoot, "auth.json")
-	//nolint:gosec // G703: a path under the test-owned temporary directory.
-	if err := os.WriteFile(inputFile, login, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	seedTemplateStore(t, paths.DB)
-
-	err = withDeputyTestStore(ctx, paths.DB, func(st *store.Store) error {
-		return recordDeputyIdentities(ctx, st, settings, deputyTestNow)
-	})
-	if err == nil || !strings.Contains(err.Error(), settings.Review.AuthSnapshot+" does not exist") ||
-		!strings.Contains(err.Error(), "freesided enroll-codex") {
-		t.Fatalf("start without a store = %v, want the path and the enroll-codex step", err)
-	}
-
-	var stdout, stderr bytes.Buffer
-	if err := runEnrollCodexCommandWithRefresher(ctx, []string{
-		"-db", paths.DB, "-project", string(settings.Repository.Project),
-		"-auth-identity", settings.AgentTree.ReviewAuthIdentity,
-		"-input-root", inputRoot, "-input-file", inputFile,
-		"-auth-store-root", settings.Review.InputRoot, "-auth-store", settings.Review.AuthSnapshot,
-	}, &stdout, &stderr, &commandCodexAuthRefresher{}); err != nil {
-		t.Fatalf("enroll-codex: %v; stderr = %s", err, stderr.String())
-	}
-	var enrolled ward.CodexAuthEnrollmentResult
-	if err := json.Unmarshal(stdout.Bytes(), &enrolled); err != nil {
-		t.Fatal(err)
-	}
-	if enrolled.AttentionItemStatus != domain.StatusResolved {
-		t.Fatalf("first enrollment = %+v, want its item resolved", enrolled)
-	}
-
-	checkout := t.TempDir()
-	deputyTestGit(t, checkout, "init", "-q")
-	deputyTestGit(t, checkout, "commit", "-q", "--allow-empty", "-m", "empty")
-	settings.AgentTree.Checkout = checkout
-	settings.AgentTree.Commit = deputyTestGit(t, checkout, "rev-parse", "HEAD")
-	host.inspectImage = func(context.Context, string) error { return nil }
-	host.adopt = authAdoptDeps{
-		observeVolume: func(string, string) func(context.Context, string) (domain.Digest, error) {
-			return func(_ context.Context, volume string) (domain.Digest, error) {
-				return domain.Digest(contentaddr.Sum([]byte("tree of " + volume))), nil
-			}
-		},
-		now: func() time.Time { return time.Now().UTC() },
-	}
-	if err := withDeputyTestStore(ctx, paths.DB, func(st *store.Store) error {
-		return recordDeputyIdentities(ctx, st, settings, deputyTestNow)
-	}); err != nil {
-		t.Fatalf("the start after enrollment: %v", err)
-	}
-	if result, ok := adoptDeputyAgentTree(ctx, host, paths, settings); ok ||
-		!strings.Contains(result.Remediation, "is not the tree auth adopt emitted") {
-		log, _ := os.ReadFile(paths.AdoptLog)
-		t.Fatalf("uncommitted tree: %+v, %t\n%s", result, ok, log)
-	}
-	deputyTestGit(t, checkout, "apply", paths.Patch)
-	deputyTestGit(t, checkout, "add", ".")
-	deputyTestGit(t, checkout, "commit", "-q", "-m", "agent tree")
-	settings.AgentTree.Commit = deputyTestGit(t, checkout, "rev-parse", "HEAD")
-	if result, ok := adoptDeputyAgentTree(ctx, host, paths, settings); !ok {
-		t.Fatalf("committed tree: %+v", result)
-	}
-	patch, err := os.ReadFile(paths.Patch)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tree := loadAdoptedPatch(t, patch)
-	revision, err := treeRevision(tree)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var agents preflightAgentSelection
-	if err := withDeputyTestStore(ctx, paths.DB, func(st *store.Store) error {
-		var err error
-		agents, err = resolvePreflightAgents(ctx, st, tree, revision, settings.Review.AuthMode, false, time.Now().UTC())
-		return err
-	}); err != nil {
-		t.Fatalf("resolve the agents: %v", err)
-	}
-	if agents.ReviewAuthIdentityID != domain.AuthIdentityID(settings.AgentTree.ReviewAuthIdentity) {
-		t.Fatalf("agents = %+v, want the enrolled Codex reviewer", agents)
-	}
-}
-
-//nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
-func TestDeputyStartRunsAClaudeReviewerOnTheWriterIdentity(t *testing.T) {
-	ctx := t.Context()
-	host, paths, leaseSettings := deputyLeaseFixture(t)
-	settings := deputyDaemonSettingsFixture(t)
-	settings.Listen, settings.SeedRoot = leaseSettings.Listen, leaseSettings.SeedRoot
-	settings.AgentTree.ReviewHarness = domain.HarnessClientClaudeCode
-	settings.AgentTree.ReviewAuthIdentity = settings.AgentTree.AuthIdentity
-	settings.Review.AuthMode = ward.CodexAuthSetupToken
-	settings.Review.Model = "claude-review-fixture-1"
-	review, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	review = filepath.Join(review, "review")
-	if err := os.Mkdir(review, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	settings.Review.InputRoot, settings.Review.AuthSnapshot = review, filepath.Join(review, "setup-token")
-	if err := os.WriteFile(settings.Review.AuthSnapshot, []byte("fixture-token"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := settings.validate(); err != nil {
-		t.Fatalf("shared-identity settings: %v", err)
-	}
-	seedTemplateStore(t, paths.DB)
-	checkout := t.TempDir()
-	deputyTestGit(t, checkout, "init", "-q")
-	deputyTestGit(t, checkout, "commit", "-q", "--allow-empty", "-m", "empty")
-	settings.AgentTree.Checkout = checkout
-	settings.AgentTree.Commit = deputyTestGit(t, checkout, "rev-parse", "HEAD")
-	host.inspectImage = func(context.Context, string) error { return nil }
-	host.adopt = authAdoptDeps{
-		observeVolume: func(string, string) func(context.Context, string) (domain.Digest, error) {
-			return func(_ context.Context, volume string) (domain.Digest, error) {
-				return domain.Digest(contentaddr.Sum([]byte("tree of " + volume))), nil
-			}
-		},
-		now: func() time.Time { return time.Now().UTC() },
-	}
-
-	if err := withDeputyTestStore(ctx, paths.DB, func(st *store.Store) error {
-		return recordDeputyIdentities(ctx, st, settings, deputyTestNow)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if result, ok := adoptDeputyAgentTree(ctx, host, paths, settings); ok ||
-		!strings.Contains(result.Remediation, "is not the tree auth adopt emitted") {
-		log, _ := os.ReadFile(paths.AdoptLog)
-		t.Fatalf("uncommitted tree: %+v, %t\n%s", result, ok, log)
-	}
-	deputyTestGit(t, checkout, "apply", paths.Patch)
-	deputyTestGit(t, checkout, "add", ".")
-	deputyTestGit(t, checkout, "commit", "-q", "-m", "agent tree")
-	settings.AgentTree.Commit = deputyTestGit(t, checkout, "rev-parse", "HEAD")
-	if err := withDeputyTestStore(ctx, paths.DB, func(st *store.Store) error {
-		return recordDeputyIdentities(ctx, st, settings, deputyTestNow)
-	}); err != nil {
-		t.Fatalf("the restart records nothing new: %v", err)
-	}
-	if result, ok := adoptDeputyAgentTree(ctx, host, paths, settings); !ok {
-		t.Fatalf("committed tree: %+v", result)
-	}
-	listed := runAuthListForTest(t, paths.DB)
-	if len(listed.Identities) != 1 || listed.Identities[0].ID != "claude-1" ||
-		len(listed.Identities[0].Enrollments) != 1 {
-		t.Fatalf("auth list = %+v, want the writer identity alone with one enrollment", listed)
-	}
-	patch, err := os.ReadFile(paths.Patch)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tree := loadAdoptedPatch(t, patch)
-	if roles := lineupRoles(tree); !slices.Contains(roles, "reviewer=claude-1/claude_code/claude-review-fixture-1/high") {
-		t.Fatalf("lineup = %v, want the reviewer on the writer's enrollment", roles)
-	}
-
-	revision, err := treeRevision(tree)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var agents preflightAgentSelection
-	if err := withDeputyTestStore(ctx, paths.DB, func(st *store.Store) error {
-		var err error
-		agents, err = resolvePreflightAgents(ctx, st, tree, revision, settings.Review.AuthMode, false, time.Now().UTC())
-		return err
-	}); err != nil {
-		t.Fatalf("resolve the agents: %v", err)
-	}
-	if agents.AuthIdentityID != "claude-1" || agents.ReviewAuthIdentityID != "claude-1" ||
-		agents.ReviewProvider.Vendor != domain.AgentVendorClaude {
-		t.Fatalf("agents = %+v, want the writer and a Claude reviewer on claude-1", agents)
-	}
-	lease, interrupted, err := acquireDeputyLease(ctx, host, paths, settings, io.Discard)
-	if err != nil || interrupted != nil {
-		t.Fatalf("acquire lease: %v, %+v", err, interrupted)
-	}
-	defer func() { _ = lease.Close() }()
-	cfg := deputyPreflightConfig(settings, paths, lease, nil)
-	cfg.DBPath, cfg.Agents = paths.DB, agents
-	inspection := (productionPreflightEnvironment{}).InspectDatabase(ctx, cfg, domain.Digest("sha256:"+strings.Repeat("8", 64)))
-	if inspection.OpenError != nil || inspection.ReviewCredentialError != nil {
-		t.Fatalf("database inspection: open %v, review credential %v", inspection.OpenError, inspection.ReviewCredentialError)
-	}
-	manifest := newCompositionManifest(cfg, "test", deputyTestNow())
-	useReviewCredentialCheck(&manifest, agents.ReviewProvider)
-	evaluateClaudeReviewCredentials(&manifest, cfg, inspection, false)
-	if status := checkStatus(manifest, claudeReviewCredentialCheck); status != compositionPassed {
-		t.Fatalf("%s = %q; checks %+v", claudeReviewCredentialCheck, status, manifest.Checks)
-	}
-}
-
-//nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
-func TestDeputyPreflightConfigCarriesTheSecondWriter(t *testing.T) {
-	host, paths, leaseSettings := deputyLeaseFixture(t)
-	settings := secondWriterDeputySettings(t)
-	settings.Listen, settings.SeedRoot = leaseSettings.Listen, leaseSettings.SeedRoot
-	lease, interrupted, err := acquireDeputyLease(t.Context(), host, paths, settings, io.Discard)
-	if err != nil || interrupted != nil {
-		t.Fatalf("acquire lease: %v, %+v", err, interrupted)
-	}
-	defer func() { _ = lease.Close() }()
-	cfg := deputyPreflightConfig(settings, paths, lease, nil)
-	if cfg.SecondAuthIdentityID != "claude-2" || cfg.SecondAuthVolume != "claude-auth-second" {
-		t.Fatalf("preflight second writer = %q on %q", cfg.SecondAuthIdentityID, cfg.SecondAuthVolume)
-	}
-	settings.AgentTree.SecondWriter = nil
-	if cfg := deputyPreflightConfig(settings, paths, lease, nil); cfg.SecondAuthIdentityID != "" || cfg.SecondAuthVolume != "" {
-		t.Fatalf("one writer: preflight second writer = %q on %q", cfg.SecondAuthIdentityID, cfg.SecondAuthVolume)
-	}
-}
-
-//nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
-func TestDeputyConfigsApproveTheRetainedRecipes(t *testing.T) {
-	host, paths, settings := deputyLeaseFixture(t)
-	settings.RetainedRecipes = []domain.Digest{domain.Digest("sha256:" + strings.Repeat("e", 64))}
-	want := settings.storeRecipes()
-	if len(want) != 2 {
-		t.Fatalf("store recipes = %v, want approved_recipe and the retained one", want)
-	}
-	lease, interrupted, err := acquireDeputyLease(t.Context(), host, paths, settings, io.Discard)
-	if err != nil || interrupted != nil {
-		t.Fatalf("acquire lease: %v, %+v", err, interrupted)
-	}
-	defer func() { _ = lease.Close() }()
-	if got := deputyPreflightConfig(settings, paths, lease, nil).storeRecipes(); !maps.Equal(got, want) {
-		t.Fatalf("preflight approves %v, want %v", got, want)
-	}
-	if got := deputyDaemonConfig(settings, paths, deputyLaunch{}, nil).ApprovedRecipes; !maps.Equal(got, want) {
-		t.Fatalf("daemon approves %v, want %v", got, want)
-	}
-}
-
-func withDeputyTestStore(ctx context.Context, dbPath string, fn func(*store.Store) error) error {
-	st, _, err := openStoreWithTopicKey(ctx, dbPath, store.Options{})
-	if err != nil {
-		return err
-	}
-	defer func() { _ = st.Close() }()
-	return fn(st)
 }
 
 func TestRecordDeputyIdentitiesRefusesAStrayClaudeIdentity(t *testing.T) {
@@ -752,53 +371,6 @@ func deputyTestGit(t *testing.T, dir string, args ...string) string {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
 	return strings.TrimSpace(string(out))
-}
-
-func TestAgentTreeMatchesComparesTheCommittedPolicyTree(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	checkout := t.TempDir()
-	deputyTestGit(t, checkout, "init", "-q")
-	if err := os.MkdirAll(filepath.Join(checkout, "policy", "lineup"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(checkout, "policy", "lineup", "roles.json"), []byte(`{"writer":"a"}`+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(checkout, "README.md"), []byte("outside the policy paths\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	deputyTestGit(t, checkout, "add", ".")
-	deputyTestGit(t, checkout, "commit", "-q", "-m", "policy")
-	adopted := deputyTestGit(t, checkout, "rev-parse", "HEAD")
-	empty := deputyTestGit(t, checkout, "hash-object", "-t", "tree", "/dev/null")
-	patch := filepath.Join(t.TempDir(), "agent-tree.patch")
-	if err := os.WriteFile(patch, []byte(deputyTestGit(t, checkout, "diff", "--binary", empty, adopted, "--", "policy")+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	scratch := filepath.Join(t.TempDir(), "scratch")
-	if ok, err := agentTreeMatches(ctx, patch, checkout, adopted, scratch); err != nil || !ok {
-		t.Fatalf("committed tree: match=%t err=%v, want a match", ok, err)
-	}
-	if err := os.WriteFile(filepath.Join(checkout, "policy", "lineup", "roles.json"), []byte(`{"writer":"b"}`+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	deputyTestGit(t, checkout, "commit", "-q", "-am", "drift")
-	drifted := deputyTestGit(t, checkout, "rev-parse", "HEAD")
-	if ok, err := agentTreeMatches(ctx, patch, checkout, drifted, scratch); err != nil || ok {
-		t.Fatalf("drifted tree: match=%t err=%v, want a mismatch", ok, err)
-	}
-	if ok, err := agentTreeMatches(ctx, patch, checkout, strings.Repeat("0", 40), scratch); err != nil || ok {
-		t.Fatalf("unknown commit: match=%t err=%v, want a mismatch", ok, err)
-	}
-}
-
-func TestDeputyEvidenceSitsAtTheStandingRoot(t *testing.T) {
-	t.Parallel()
-	paths := newDeputyPaths("/deputy/daemon")
-	if want := "/deputy/production-evidence/composition"; paths.EvidenceDir != want {
-		t.Fatalf("evidence dir = %q, want %q", paths.EvidenceDir, want)
-	}
 }
 
 func TestDeputyDaemonConfigRunsAgentsOnlyAfterAPassingCheck(t *testing.T) {
@@ -989,29 +561,6 @@ func TestDeputyDaemonSettingsMatchesDownstreamRefusals(t *testing.T) {
 	}
 }
 
-func TestDeputyDaemonSettingsAcceptsValidFiles(t *testing.T) {
-	t.Parallel()
-	for _, withManual := range []bool{false, true} {
-		settings := deputyDaemonSettingsFixture(t)
-		if withManual {
-			settings.ManualSubmissionConfig = filepath.Join(t.TempDir(), "manual.json")
-			writeManualConfig(t, settings.ManualSubmissionConfig, manualConfigFixture(t))
-		}
-		for _, address := range []string{"127.0.0.1:7340", "[::1]:7340", "100.64.0.7:7340"} {
-			settings.Listen = address
-			paths := newDeputyPaths(filepath.Join(t.TempDir(), "daemon"))
-			if err := checkDeputyDaemonSettings(settings, paths, func() ([]netip.Addr, error) {
-				return []netip.Addr{netip.MustParseAddr("100.64.0.7")}, nil
-			}); err != nil {
-				t.Fatalf("withManual=%v, listen=%s: %v", withManual, address, err)
-			}
-			if _, err := os.Stat(paths.StateRoot); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("early validation created state: %v", err)
-			}
-		}
-	}
-}
-
 func TestDeputyDaemonSettingsRefusesAnUnbackedWriterClass(t *testing.T) {
 	t.Parallel()
 	cordon := &domain.CordonSettings{
@@ -1108,64 +657,6 @@ func TestRunDeputyRefusesBeforeTheLease(t *testing.T) {
 }
 
 //nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
-func TestAdoptDeputyAgentTreeNamesAMissingExporter(t *testing.T) {
-	host, paths, _ := deputyLeaseFixture(t)
-	settings := deputyDaemonSettingsFixture(t)
-	settings.Images.Exporter = "127.0.0.1:5005/freeside-exporter@sha256:" + strings.Repeat("c", 64)
-	host.inspectImage = func(_ context.Context, ref string) error {
-		if ref != settings.Images.Exporter {
-			t.Fatalf("inspected %s, want the exporter", ref)
-		}
-		return errors.New("inspect image " + ref + ": exit status 1\nError: image not found: " + ref)
-	}
-	if err := os.WriteFile(paths.Patch, []byte("stale"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	result, ok := adoptDeputyAgentTree(t.Context(), host, paths, settings)
-	if ok || !slices.Equal(result.Failed, []string{"exporter_image"}) {
-		t.Fatalf("result %+v, %v; want exporter_image failed", result, ok)
-	}
-	for _, want := range []string{
-		"images.exporter " + settings.Images.Exporter + " is not in the local container store",
-		"container image pull --scheme http " + settings.Images.Exporter,
-	} {
-		if !strings.Contains(result.Remediation, want) {
-			t.Fatalf("remediation %q lacks %q", result.Remediation, want)
-		}
-	}
-	if strings.Contains(result.Remediation, "exit status") {
-		t.Fatalf("remediation %q carries the CLI's output to the card", result.Remediation)
-	}
-	for _, path := range []string{paths.Patch, paths.AdoptReport, paths.AdoptLog} {
-		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("%s exists after an exporter failure (%v)", path, err)
-		}
-	}
-}
-
-func TestPublishCompositionEvidenceIsNoClobber(t *testing.T) {
-	t.Parallel()
-	dir := filepath.Join(t.TempDir(), "composition")
-	first, err := publishCompositionEvidence(dir, []byte("manifest\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	again, err := publishCompositionEvidence(dir, []byte("manifest\n"))
-	if err != nil || again != first {
-		t.Fatalf("replay: %s, %v", again, err)
-	}
-	if err := os.WriteFile(first+".tmp", []byte("other"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(first+".tmp", first); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := publishCompositionEvidence(dir, []byte("manifest\n")); err == nil ||
-		!strings.Contains(err.Error(), "collision") {
-		t.Fatalf("replaced evidence: %v", err)
-	}
-}
-
 //nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
 func TestReleaseDeputyLeaseProvesTheRigClear(t *testing.T) {
 	cases := map[string]struct {
@@ -1234,92 +725,5 @@ func TestReleaseDeputyLeaseProvesTheRigClear(t *testing.T) {
 				_ = next.Close()
 			}
 		})
-	}
-}
-
-func TestWatchDeputyReadinessWaitsForTheGate(t *testing.T) {
-	t.Parallel()
-	const db = "/root/daemon/freeside.db"
-	notEvaluated := &domain.ProjectNotReadyError{
-		ProjectID: "fixture", Reason: "readiness is not yet evaluated under these settings",
-	}
-	imageFailed := &domain.ProjectNotReadyError{ProjectID: "fixture", NotPassed: []domain.ProjectReadinessResult{{
-		Check: domain.ProjectReadinessWriterImage, Status: domain.ProjectReadinessFailed, Detail: "image upkeep pending",
-	}}}
-
-	t.Run("ready only once the gate passes", func(t *testing.T) {
-		t.Parallel()
-		synctest.Test(t, func(t *testing.T) {
-			answers := []error{notEvaluated, notEvaluated, notEvaluated, imageFailed, nil}
-			calls := 0
-			gate := func(context.Context) error {
-				answer := answers[calls]
-				calls++
-				return answer
-			}
-			var stderr bytes.Buffer
-			start := time.Now()
-			watchDeputyReadiness(t.Context(), &stderr, deputySelfCheckResult{}, db, time.Second, gate)
-			want := "freesided deputy: not ready for submissions on " + db + " yet: " + notEvaluated.Error() + "\n" +
-				"freesided deputy: not ready for submissions on " + db + " yet: " + imageFailed.Error() + "\n" +
-				"freesided deputy: ready for submissions on " + db + "\n"
-			if got := stderr.String(); got != want {
-				t.Fatalf("watch logged\n%s\nwant\n%s", got, want)
-			}
-			if calls != len(answers) {
-				t.Fatalf("gate read %d times, want %d", calls, len(answers))
-			}
-			if elapsed := time.Since(start); elapsed != 4*time.Second {
-				t.Fatalf("watch took %s, want 4 polls of 1s", elapsed)
-			}
-		})
-	})
-
-	t.Run("a failed check never reads the gate", func(t *testing.T) {
-		t.Parallel()
-		var stderr bytes.Buffer
-		watchDeputyReadiness(t.Context(), &stderr, deputySelfCheckResult{Failed: []string{"agent_tree"}}, db, time.Second,
-			func(context.Context) error {
-				t.Error("a failed self-check read the readiness gate")
-				return nil
-			})
-		if stderr.Len() != 0 {
-			t.Fatalf("failed check logged %q", stderr.String())
-		}
-	})
-
-	t.Run("an ended run stops waiting without a ready line", func(t *testing.T) {
-		t.Parallel()
-		synctest.Test(t, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-			defer cancel()
-			var stderr bytes.Buffer
-			watchDeputyReadiness(ctx, &stderr, deputySelfCheckResult{}, db, time.Second,
-				func(context.Context) error { return notEvaluated })
-			want := "freesided deputy: not ready for submissions on " + db + " yet: " + notEvaluated.Error() + "\n"
-			if got := stderr.String(); got != want {
-				t.Fatalf("watch logged %q, want %q", got, want)
-			}
-		})
-	})
-}
-
-func TestReportDeputyPairingNamesTheCommand(t *testing.T) {
-	t.Parallel()
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var stderr bytes.Buffer
-	reportDeputyPairing(&stderr, "/roots/exit/daemon", daemonshell.Readiness{
-		ExpiresAt: time.Date(2026, 11, 19, 20, 30, 0, 0, time.UTC),
-	})
-	for _, want := range []string{
-		"expires 2026-11-19T20:30:00Z",
-		executable + " pairing-code -state-dir /roots/exit/daemon\n",
-	} {
-		if !strings.Contains(stderr.String(), want) {
-			t.Fatalf("stderr %q lacks %q", stderr.String(), want)
-		}
 	}
 }

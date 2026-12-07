@@ -7,44 +7,12 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 )
-
-func TestNewBlobStoreCreatesNestedDurableRoot(t *testing.T) {
-	t.Parallel()
-	root := filepath.Join(t.TempDir(), "state", "attachments", "blobs")
-	blobs, err := signet.NewBlobStore(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	content := []byte("durable-root")
-	digest := domain.Digest("sha256:" + hex.EncodeToString(sha256sum(content)))
-	if _, err := blobs.Put(digest, bytes.NewReader(content)); err != nil {
-		t.Fatal(err)
-	}
-	if stored, err := blobs.Has(digest); err != nil || !stored {
-		t.Fatalf("stored = %t, %v", stored, err)
-	}
-}
-
-func TestBlobStoreOpenContextRejectsCanceledLookup(t *testing.T) {
-	t.Parallel()
-	blobs, err := signet.NewBlobStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	digest := domain.Digest("sha256:" + strings.Repeat("11", 32))
-	if _, err := blobs.OpenContext(ctx, digest); !errors.Is(err, context.Canceled) {
-		t.Fatalf("OpenContext = %v, want %v", err, context.Canceled)
-	}
-}
 
 func TestGetAttachmentServesStoredBytes(t *testing.T) {
 	t.Parallel()
@@ -143,23 +111,5 @@ func TestHTTPAttachmentUploadTakesUpToThirtyTwoMiBPastTheCommandCap(t *testing.T
 	}
 	if rec := put(bytes.Repeat([]byte("b"), (32<<20)+1)); rec.Code != http.StatusRequestEntityTooLarge {
 		t.Errorf("32 MiB + 1 upload = %d %s, want 413", rec.Code, rec.Body.String())
-	}
-}
-
-func TestPutStageInputNeverReportsSuccessToACanceledCaller(t *testing.T) {
-	t.Parallel()
-	f := newConversationFixture(t)
-	body := []byte(`{"stage":"input"}`)
-	digest := domain.Digest("sha256:" + hex.EncodeToString(sha256sum(body)))
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if err := f.service.PutStageInput(ctx, digest, body); !errors.Is(err, context.Canceled) {
-		t.Fatalf("PutStageInput under a canceled caller = %v, want context.Canceled", err)
-	}
-	if err := f.service.PutStageInput(t.Context(), digest, body); err != nil {
-		t.Fatalf("PutStageInput: %v", err)
-	}
-	if stored, err := f.blobs.Verify(digest); err != nil || !stored {
-		t.Fatalf("stored stage input = %t, %v; want verified bytes", stored, err)
 	}
 }

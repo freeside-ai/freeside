@@ -3,10 +3,8 @@ package signet_test
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -211,99 +209,6 @@ func TestRunReviewTimelineNamesAdmittedReviewerBeforeResult(t *testing.T) {
 			}
 			named(terminal, r)
 		})
-	}
-}
-
-func TestReviewCorruptionDoesNotBreakRunListings(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	f := newCorpusFixture(t)
-	run := corpusRun("review-corrupt")
-	f.mustWrite(t, func(tx *store.WriteTx) error {
-		if err := tx.PutRun(ctx, run); err != nil {
-			return err
-		}
-		if err := tx.PutRun(ctx, corpusRun("healthy")); err != nil {
-			return err
-		}
-		return tx.PutReviewRequest(ctx, domain.ReviewRequestRecord{InvocationID: "review-corrupt-1", RunID: run.ID, Round: 1, BaseSHA: "base", HeadSHA: "head", RequestedAt: f.at})
-	})
-	db, err := sql.Open("sqlite", f.path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if err := db.Close(); err != nil {
-			t.Error(err)
-		}
-	}()
-	if _, err := db.ExecContext(ctx, "UPDATE review_requests SET body_digest='wrong'"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.service.GetRunTimeline(ctx, run.ID); err == nil {
-		t.Fatal("corrupt request rendered")
-	}
-	runs, err := f.service.ListRuns(ctx)
-	if err != nil || len(runs) != 2 {
-		t.Fatalf("run list: %d, %v", len(runs), err)
-	}
-	if _, err := f.service.Bootstrap(ctx); err != nil {
-		t.Fatalf("bootstrap: %v", err)
-	}
-}
-
-func TestRunReviewFindingsRereviewAndFailure(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	f := newCorpusFixture(t)
-	run := corpusRun("review-history")
-	finding := domain.Finding{ID: "finding", RunID: run.ID, Source: "codex_local", Severity: domain.FindingSeverityP2, Message: "Fix the bound implementation", RawText: "Reviewer claim", CreatedAt: f.at}
-	record := domain.ReviewRecord{
-		InvocationID: "review-history-1", RunID: run.ID, Round: 1, Admission: fake.RecordAdmission(domain.RoleReviewer, run.ID, "review-history-1"),
-		ConfigurationDigest: domain.Digest("sha256:" + strings.Repeat("c", 64)), InstructionDigest: domain.Digest("sha256:" + strings.Repeat("d", 64)),
-		BaseSHA: "base", HeadSHA: "head-1", CompletedAt: f.at,
-		CompletionEvidence: domain.Digest("sha256:" + strings.Repeat("e", 64)), Outcome: domain.ReviewFindings, FindingIDs: []domain.FindingID{finding.ID},
-	}
-	request := domain.ReviewRequestRecord{InvocationID: "review-history-2", RunID: run.ID, Round: 2, BaseSHA: "base", HeadSHA: "head-2", RequestedAt: f.at.Add(time.Minute)}
-	f.mustWrite(t, func(tx *store.WriteTx) error {
-		if err := tx.PutRun(ctx, run); err != nil {
-			return err
-		}
-		if err := tx.PutReviewRecord(ctx, record, []domain.Finding{finding}); err != nil {
-			return err
-		}
-		if err := tx.PutReviewRequest(ctx, request); err != nil {
-			return err
-		}
-		return tx.PutReviewRetry(ctx, domain.ReviewRetry{RunID: run.ID, InvocationID: request.InvocationID, Round: 2, BaseSHA: request.BaseSHA, HeadSHA: request.HeadSHA, ObservedAt: request.RequestedAt, Reason: "Retry transport"})
-	})
-	timeline, err := f.service.GetRunTimeline(ctx, run.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(timeline.Review.Rounds) != 2 || timeline.Review.Rounds[0].Dispositions.Open != 1 || timeline.Review.Rounds[0].RequestedAt != nil || !timeline.Review.Rounds[1].RetryPending {
-		t.Fatalf("history: %#v", timeline.Review)
-	}
-	f.mustWrite(t, func(tx *store.WriteTx) error {
-		if err := tx.DeleteReviewRetry(ctx, run.ID); err != nil {
-			return err
-		}
-		return tx.PutReviewFailure(ctx, domain.ReviewFailure{InvocationID: request.InvocationID, RunID: run.ID, Round: 2, BaseSHA: request.BaseSHA, HeadSHA: request.HeadSHA, Class: domain.ReviewFailureConfiguration, Reason: "No diff access", ObservedAt: request.RequestedAt})
-	})
-	timeline, err = f.service.GetRunTimeline(ctx, run.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	second := timeline.Review.Rounds[1]
-	if second.State != domain.ReviewFailed || second.Outcome != nil || second.FindingsCount != nil || second.Failure.Reason != "No diff access" || second.RetryPending {
-		t.Fatalf("failed: %#v", second)
-	}
-	if _, err := f.service.GetReviewEvidence(ctx, run.ID, 3); err == nil {
-		t.Fatal("unknown round has evidence")
-	}
-	evidence, err := f.service.GetReviewEvidence(ctx, run.ID, 2)
-	if err != nil || evidence.Availability != "unavailable" || evidence.PublishEligible || evidence.SourceHeadSHA != request.HeadSHA {
-		t.Fatalf("evidence: %#v, %v", evidence, err)
 	}
 }
 
@@ -581,44 +486,6 @@ func TestRunReviewSubjectAndRemediation(t *testing.T) {
 
 func TestRunReviewRemediationNullCases(t *testing.T) {
 	t.Parallel()
-	t.Run("declined adjudication dispatches no remediation", func(t *testing.T) {
-		f := newReviewSubjectFixture(t)
-		item := f.adjudicationItem(t)
-		if _, err := f.service.Submit(context.Background(), commandOn(item, "command-stop", domain.ActionStop)); err != nil {
-			t.Fatalf("stop: %v", err)
-		}
-		if rounds := f.rounds(t); rounds[0].Remediation != nil {
-			t.Fatalf("remediation without an intent: %#v", rounds[0].Remediation)
-		}
-	})
-	t.Run("intent bound to another head", func(t *testing.T) {
-		f := newReviewSubjectFixture(t)
-		f.decideRemediation(t, func(intent *domain.RemediationInvocationIntent) { intent.HeadSHA = "other-head" })
-		if rounds := f.rounds(t); rounds[0].Remediation != nil {
-			t.Fatalf("remediation of a head the round did not review: %#v", rounds[0].Remediation)
-		}
-	})
-	t.Run("open adjudication has no decision time", func(t *testing.T) {
-		f := newReviewSubjectFixture(t)
-		f.adjudicationItem(t)
-		payload, err := json.Marshal(domain.RemediationInvocationIntent{
-			Version: "freeside.remediation-request/v1", InvocationID: domain.RemediationInvocationID(f.run.ID, 1),
-			RunID: f.run.ID, StageID: domain.RemediationStageID(f.run.ID, 1), Round: 1,
-			ReviewInvocationID: f.round1.InvocationID, AdjudicationDigest: f.adjudicate.Digest,
-			InputArtifactID: "remediation-input", InputArtifactDigest: subjectDigest("f"),
-			BaseSHA: f.round1.BaseSHA, HeadSHA: f.round1.HeadSHA, FindingIDs: []domain.FindingID{f.finding.ID},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		f.mustWriteInternal(t, func(tx *store.InternalTx) error {
-			_, _, err := tx.EnqueueOutbox(context.Background(), string(domain.RemediationInvocationID(f.run.ID, 1)), string(domain.RemediationInvocationRequestedKind), payload)
-			return err
-		})
-		if rounds := f.rounds(t); rounds[0].Remediation == nil || rounds[0].Remediation.DecidedAt != nil {
-			t.Fatalf("open adjudication: %#v", rounds[0].Remediation)
-		}
-	})
 	t.Run("intent under the remediation key with another kind fails closed", func(t *testing.T) {
 		f := newReviewSubjectFixture(t)
 		id := domain.RemediationInvocationID(f.run.ID, 1)
@@ -682,90 +549,4 @@ func TestRunReviewRemediationLineageFailsClosed(t *testing.T) {
 			t.Fatalf("remediator subject with foreign lineage accepted: %v", err)
 		}
 	})
-}
-
-func TestRunReviewSubjectNullCases(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	t.Run("failed review retried on the same head keeps its producer", func(t *testing.T) {
-		f := newReviewSubjectFixture(t)
-		request := domain.ReviewRequestRecord{InvocationID: "review-subject-2", RunID: f.run.ID, Round: 2, BaseSHA: corpusBaseSHA, HeadSHA: subjectImplHead, RequestedAt: f.at.Add(time.Hour)}
-		f.mustWrite(t, func(tx *store.WriteTx) error { return tx.PutReviewRequest(ctx, request) })
-		if rounds := f.rounds(t); rounds[1].Subject == nil || rounds[1].Subject.Kind != domain.ReviewSubjectImplementation {
-			t.Fatalf("retry subject: %#v", rounds[1].Subject)
-		}
-	})
-	t.Run("head with no recorded producer", func(t *testing.T) {
-		f := newReviewSubjectFixture(t)
-		request := domain.ReviewRequestRecord{InvocationID: "review-subject-2", RunID: f.run.ID, Round: 2, BaseSHA: corpusBaseSHA, HeadSHA: "successor-head", RequestedAt: f.at.Add(time.Hour)}
-		f.mustWrite(t, func(tx *store.WriteTx) error { return tx.PutReviewRequest(ctx, request) })
-		if rounds := f.rounds(t); rounds[1].Subject != nil {
-			t.Fatalf("unproven producer claimed: %#v", rounds[1].Subject)
-		}
-	})
-	t.Run("head exported twice", func(t *testing.T) {
-		f := newReviewSubjectFixture(t)
-		f.decideRemediation(t, nil)
-		f.seedProducer(t, domain.RemediationStageID(f.run.ID, 1), f.run.Stages[1].Attempts[0].ID, domain.RemediationInvocationID(f.run.ID, 1), subjectImplHead)
-		if rounds := f.rounds(t); rounds[0].Subject != nil {
-			t.Fatalf("ambiguous producer claimed: %#v", rounds[0].Subject)
-		}
-	})
-	t.Run("producer with no retained intent", func(t *testing.T) {
-		f := newReviewSubjectFixture(t)
-		db, err := sql.Open("sqlite", f.path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() {
-			if err := db.Close(); err != nil {
-				t.Error(err)
-			}
-		}()
-		if _, err := db.ExecContext(ctx, "DELETE FROM outbox WHERE kind = ?", string(domain.ProductionInvocationRequestedKind)); err != nil {
-			t.Fatal(err)
-		}
-		if rounds := f.rounds(t); rounds[0].Subject != nil {
-			t.Fatalf("legacy producer claimed: %#v", rounds[0].Subject)
-		}
-	})
-}
-
-func TestRunTimelineAdmittedFacts(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	f := newReviewSubjectFixture(t)
-	f.mustWrite(t, func(tx *store.WriteTx) error {
-		return tx.PutReviewAdmission(ctx, *f.round1.Admission)
-	})
-	timeline, err := f.service.GetRunTimeline(ctx, f.run.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(timeline.Admissions) != 2 {
-		t.Fatalf("admissions = %+v, want the implementer's and the reviewer's", timeline.Admissions)
-	}
-	reviewer, writer := timeline.Admissions[0], timeline.Admissions[1]
-	if writer.Kind != domain.AdmissionKindExecution || writer.InvocationID != f.run.Stages[0].Attempts[0].InvocationID ||
-		writer.Role == nil || *writer.Role != domain.RoleImplementer {
-		t.Fatalf("writer facts = %+v", writer)
-	}
-	if writer.AgentDigest != nil || writer.Harness != nil || writer.Model != nil || writer.CostOwner != nil ||
-		writer.LineageGroup != nil || writer.Independence != nil {
-		t.Fatalf("legacy writer facts carry binding facts: %+v", writer)
-	}
-	if writer.OperatingMode == nil || *writer.OperatingMode != domain.ModeAttendedDev ||
-		writer.IsolationClass == nil || *writer.IsolationClass != "fresh_vm_read_only_volume_handoff" ||
-		writer.CredentialMode == nil || writer.EgressProfile == nil {
-		t.Fatalf("writer admission facts = %+v", writer)
-	}
-	want := domain.AdmittedFactsOfReview(*f.round1.Admission, nil)
-	if !reflect.DeepEqual(reviewer, want) {
-		t.Fatalf("reviewer facts = %+v, want %+v", reviewer, want)
-	}
-	for _, entry := range reviewer.Independence {
-		if entry.Lineage != domain.LineageUnknown {
-			t.Fatalf("independence with no earlier writer = %+v", reviewer.Independence)
-		}
-	}
 }

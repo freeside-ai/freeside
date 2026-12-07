@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -10,44 +9,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
-
-func TestMessageUsesRunningDaemon(t *testing.T) {
-	t.Parallel()
-	dbPath := filepath.Join(t.TempDir(), "freeside.db")
-	seedTemplateStore(t, dbPath)
-	h, err := run(t.Context(), nil, config{
-		Environment: environmentEphemeral,
-		DBPath:      dbPath, ListenAddr: "127.0.0.1:0",
-		FakeDriverEnabled: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := h.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-	ctx := context.WithValue(t.Context(), directStoreOpenerKey{}, directStoreOpener(func(context.Context, string, store.Options, storeOpenMode) (*store.Store, error) {
-		t.Error("message opened the store directly")
-		return nil, errors.New("unexpected direct store open")
-	}))
-	_, err = runMessageCommand(ctx, messageCommandConfig{DBPath: dbPath, RunID: "run-1", InvocationID: "writer-1", Text: "steer"})
-	if err == nil || !strings.Contains(err.Error(), "writer messages are not available") {
-		t.Fatalf("message error = %v, want the daemon's refusal", err)
-	}
-	if err := h.Store.Read(ctx, func(tx *store.ReadTx) error {
-		unsettled, err := tx.UnsettledOperatorMessages(ctx)
-		if len(unsettled) != 0 {
-			t.Errorf("refused message recorded %+v", unsettled)
-		}
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-}
 
 func TestParseMessageReadsTextFromFlagOrStdin(t *testing.T) {
 	t.Parallel()

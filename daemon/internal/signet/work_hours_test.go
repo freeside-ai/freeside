@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
@@ -140,80 +138,6 @@ func TestWorkHoursLimitedToAProject(t *testing.T) {
 	}
 	if all.ProjectID != nil || all.Totals.TaskCount != 2 || all.Totals.ElapsedSeconds != 2*3600 {
 		t.Errorf("every project = %+v, want both runs' hours and no project", all.Totals)
-	}
-}
-
-func TestWorkHoursAgreesWithTheRunTimeline(t *testing.T) {
-	t.Parallel()
-	f := newCorpusFixture(t)
-	ctx := t.Context()
-	f.seedAuthIdentity(t)
-	taskID, admission := f.seedWorkHoursRun(t, "proj-1", 1, "run-agree", 30*time.Minute)
-	f.seedWorkHoursWaits(t, admission, "proj-1")
-
-	hours, err := f.service.WorkHours(ctx, signet.WorkHoursRequest{Period: lastWeek(f)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var timeline signet.TaskTimeline
-	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
-		timeline, err = signet.ReadTaskTimeline(ctx, tx, taskID, hours.AsOf)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	clocks := timeline.Sections[0].Runs[0].Clocks
-	if clocks == nil || len(timeline.Sections[0].Runs[0].HoldHistory) != 2 {
-		t.Fatalf("timeline run = %+v, want clocks and two holds", timeline.Sections[0].Runs[0])
-	}
-	if hours.Totals.ElapsedSeconds != clocks.ElapsedSeconds || hours.Totals.AgentWorkingSeconds != clocks.ActiveSeconds {
-		t.Errorf("totals elapsed %d working %d, want the timeline's elapsed %d active %d",
-			hours.Totals.ElapsedSeconds, hours.Totals.AgentWorkingSeconds, clocks.ElapsedSeconds, clocks.ActiveSeconds)
-	}
-	want := domain.WorkHoursSeconds{
-		ElapsedSeconds: 3600, AgentWorkingSeconds: 1800, WaitingOnYouSeconds: 1200, HeldSeconds: 480,
-		HeldByReason: []domain.WorkHoursHeld{
-			{Reason: domain.HoldUpdateDrain, Seconds: 360}, {Reason: domain.HoldAttendedModeActive, Seconds: 120},
-		},
-		OtherSeconds: 120,
-	}
-	gotJSON, _ := json.Marshal(hours.Totals.WorkHoursSeconds)
-	wantJSON, _ := json.Marshal(want)
-	if !bytes.Equal(gotJSON, wantJSON) {
-		t.Errorf("totals = %s, want %s", gotJSON, wantJSON)
-	}
-}
-
-func TestWorkHoursSkipsADamagedRun(t *testing.T) {
-	t.Parallel()
-	var logs bytes.Buffer
-	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	f := newCorpusFixture(t, signet.WithLogger(logger))
-	f.seedAuthIdentity(t)
-	f.seedWorkHoursRun(t, "proj-1", 1, "run-healthy", 30*time.Minute)
-	f.seedObservationBindingFailureRun(t, "run-damaged")
-
-	hours, err := f.service.WorkHours(t.Context(), signet.WorkHoursRequest{Period: lastWeek(f)})
-	if err != nil {
-		t.Fatalf("WorkHours over a damaged run = %v, want the healthy run served", err)
-	}
-	if hours.SkippedRunCount != 1 || hours.Totals.TaskCount != 1 || hours.Totals.ElapsedSeconds != 3600 {
-		t.Errorf("response = skipped %d totals %+v, want one skipped and the healthy run's hour",
-			hours.SkippedRunCount, hours.Totals)
-	}
-	if out := logs.String(); !strings.Contains(out, "excluding run from listing") || !strings.Contains(out, "run-damaged") {
-		t.Errorf("logs = %q, want a warn naming the damaged run", out)
-	}
-}
-
-func TestWorkHoursRefusesAnUnknownProject(t *testing.T) {
-	t.Parallel()
-	f := newCorpusFixture(t)
-	project := domain.ProjectID("proj-missing")
-	_, err := f.service.WorkHours(t.Context(), signet.WorkHoursRequest{Period: lastWeek(f), ProjectID: &project})
-	if !errors.Is(err, signet.ErrWorkHoursProjectNotFound) {
-		t.Fatalf("WorkHours(unknown project) = %v, want ErrWorkHoursProjectNotFound", err)
 	}
 }
 

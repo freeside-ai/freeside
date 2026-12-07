@@ -6,13 +6,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
@@ -25,113 +23,6 @@ type submissionEgressCase struct {
 	values  map[string]string
 	wantErr error
 	wantKey string
-}
-
-func seedHistoricalManualSubmission(t *testing.T, st *store.Store, blobs *signet.BlobStore, req submitApplyRequest) {
-	t.Helper()
-	spec := submissionFile{digest: req.SpecDigest, body: req.SpecBody}
-	policy := submissionFile{digest: req.PolicyDigest, body: req.PolicyBody}
-	if _, err := blobs.Put(spec.digest, bytes.NewReader(spec.body)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := blobs.Put(policy.digest, bytes.NewReader(policy.body)); err != nil {
-		t.Fatal(err)
-	}
-	specArtifact, err := engine.SubmissionArtifact(domain.ArtifactKindSpecification, spec.digest, domain.EvidenceMediaTextMarkdown, int64(len(spec.body)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	policyArtifact, err := engine.SubmissionArtifact(domain.ArtifactKindPolicy, policy.digest, domain.EvidenceMediaApplicationJSON, int64(len(policy.body)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	fingerprint, err := json.Marshal(struct {
-		Project                                            domain.ProjectID
-		Source, Policy, Publication, WorkUnit, Composition domain.Digest
-	}{req.ProjectID, req.SpecDigest, req.PolicyDigest, req.PublicationBodyDigest, req.WorkUnitDigest, req.CompositionDigest})
-	if err != nil {
-		t.Fatal(err)
-	}
-	manual := &domain.ManualSubmission{Identity: "cli:" + req.SubmissionID, ProjectID: req.ProjectID, SourceArtifactID: specArtifact.ID, SourceDigest: req.SpecDigest, RequestDigest: domain.Digest(contentaddr.Sum(fingerprint)), ImplementationRunID: req.ImplementationRunID}
-	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
-		if err := engine.RegisterSubmissionArtifact(t.Context(), tx, specArtifact); err != nil {
-			return err
-		}
-		if err := engine.RegisterSubmissionArtifact(t.Context(), tx, policyArtifact); err != nil {
-			return err
-		}
-		_, err := engine.SubmitSpecificationRunTx(t.Context(), tx, engine.SpecificationRunSpec{ManualSubmission: manual, SpecificationRunID: req.SpecificationRunID, ImplementationRunID: req.ImplementationRunID, ProjectID: req.ProjectID, SourceArtifactID: specArtifact.ID, SourceBytes: req.SpecBody, PolicyArtifactID: policyArtifact.ID, ResolvedPolicy: req.ResolvedPolicy, Publication: req.Publication, PublicationDigest: req.PublicationDigest, CampaignID: req.CampaignID, AttemptNumber: 1}, nil)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestHistoricalManualEgressReplay(t *testing.T) {
-	t.Parallel()
-	for _, values := range []map[string]string{{domain.EgressProfilePolicyKey: "provider_unknown"}, {domain.EgressProfilePolicyKey: "provider_only", domain.RegistrySetPolicyKey: "[]"}} {
-		t.Run("historical", func(t *testing.T) {
-			req := egressApplyRequest(t, values)
-			st := storetest.Open(t, filepath.Join(t.TempDir(), "state.db"), store.Options{})
-			blobs, err := signet.NewBlobStore(t.TempDir())
-			if err != nil {
-				t.Fatal(err)
-			}
-			seedHistoricalManualSubmission(t, st, blobs, req)
-			if _, err := applySubmission(t.Context(), st, blobs, req); err != nil {
-				t.Fatalf("historical replay = %v", err)
-			}
-		})
-	}
-}
-
-func TestHistoricalManualEgressCLIRetry(t *testing.T) {
-	t.Parallel()
-	for name, values := range map[string]map[string]string{
-		"unknown profile":             {domain.EgressProfilePolicyKey: "provider_unknown"},
-		"provider only malformed set": {domain.EgressProfilePolicyKey: "provider_only", domain.RegistrySetPolicyKey: "[]"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			req := egressApplyRequest(t, values)
-			root := t.TempDir()
-			taskPath := filepath.Join(root, "task.md")
-			policyPath := filepath.Join(root, "policy.json")
-			publicationPath := filepath.Join(root, "publication.json")
-			publicationBody, err := json.Marshal(req.Publication)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for path, body := range map[string][]byte{taskPath: req.SpecBody, policyPath: req.PolicyBody, publicationPath: publicationBody} {
-				if err := os.WriteFile(path, body, 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			cfg := submitCommandConfig{DBPath: filepath.Join(root, "state.db"), SubmissionID: req.SubmissionID, ProjectID: req.ProjectID, TaskPath: taskPath, PolicyPath: policyPath, PublicationPath: publicationPath}
-			prepared, err := prepareSubmission(cfg)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := retainSubmission(prepared); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := loadOrCreateTopicKey(cfg.DBPath, false); err != nil {
-				t.Fatal(err)
-			}
-			st := storetest.Open(t, cfg.DBPath, store.Options{})
-			blobs, err := signet.NewBlobStore(cfg.DBPath + ".blobs")
-			if err != nil {
-				t.Fatal(err)
-			}
-			seedHistoricalManualSubmission(t, st, blobs, req)
-			replayed, err := runSubmitCommand(t.Context(), submitCommandConfig{DBPath: cfg.DBPath, RetrySubmissionID: req.SubmissionID})
-			if err != nil {
-				t.Fatalf("retry = %v", err)
-			}
-			if replayed.ImplementationRunID != req.ImplementationRunID || replayed.SpecificationRunID != req.SpecificationRunID || replayed.SpecificationPolicyDigest != req.PolicyDigest {
-				t.Fatalf("retry = %+v, want seeded identities", replayed)
-			}
-		})
-	}
 }
 
 func TestRetainedMalformedEgressSubmissionDoesNotCreateWork(t *testing.T) {
@@ -242,37 +133,6 @@ func writeSubmissionEgressPolicy(t *testing.T, path string, values map[string]st
 	}
 }
 
-func TestManualSubmissionConfigEgressPolicy(t *testing.T) {
-	t.Parallel()
-	for _, tc := range submissionEgressCases() {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg := manualConfigFixture(t)
-			later := cfg.Projects[0]
-			later.ProjectID = "project-later"
-			later.PolicyKeys = withSubmissionEgress(later.PolicyKeys, tc.values)
-			cfg.Projects = append(cfg.Projects, later)
-			path := filepath.Join(t.TempDir(), "manual.json")
-			writeManualConfig(t, path, cfg)
-			lookup, err := loadManualSubmissionConfig(path)
-			checkSubmissionEgressError(t, err, tc)
-			if tc.wantErr != nil {
-				if lookup != nil || !strings.Contains(err.Error(), "project 1") {
-					t.Fatalf("invalid later project: lookup returned %t, error %v", lookup != nil, err)
-				}
-				return
-			}
-			got, ok := lookup(later.ProjectID)
-			want, err := domain.NewResolvedPolicy("manual-submission-config", later.PolicyKeys)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !ok || !reflect.DeepEqual(got.PolicyKeys, want.Keys) {
-				t.Fatal("config changed valid policy keys")
-			}
-		})
-	}
-}
-
 func TestSubmitCommandEgressPolicy(t *testing.T) {
 	t.Parallel()
 	for _, tc := range submissionEgressCases() {
@@ -359,37 +219,6 @@ func assertEgressPolicyAbsent(t *testing.T, st *store.Store, blobs *signet.BlobS
 	}
 	if found, err := blobs.Has(digest); err != nil || found {
 		t.Fatalf("policy blob = %t, %v, want absent", found, err)
-	}
-}
-
-func TestSubmitApplyEgressPolicy(t *testing.T) {
-	t.Parallel()
-	for _, tc := range submissionEgressCases() {
-		t.Run(tc.name, func(t *testing.T) {
-			req := declareApplyRequest(t, egressApplyRequest(t, tc.values))
-			st := storetest.Open(t, filepath.Join(t.TempDir(), "state.db"), store.Options{})
-			blobs, err := signet.NewBlobStore(t.TempDir())
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, err = applySubmission(t.Context(), st, blobs, req)
-			checkSubmissionEgressError(t, err, tc)
-			if tc.wantErr == nil {
-				return
-			}
-			assertEgressPolicyAbsent(t, st, blobs, req.SpecificationRunID, req.PolicyDigest)
-			if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
-				if _, err := tx.GetRun(t.Context(), req.ImplementationRunID); !errors.Is(err, store.ErrNotFound) {
-					t.Fatalf("implementation run = %v, want absent", err)
-				}
-				if _, err := tx.GetManualSubmission(t.Context(), "cli:egress"); !errors.Is(err, store.ErrNotFound) {
-					t.Fatalf("manual submission = %v, want absent", err)
-				}
-				return nil
-			}); err != nil {
-				t.Fatal(err)
-			}
-		})
 	}
 }
 

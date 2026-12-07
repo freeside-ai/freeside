@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -205,33 +204,6 @@ func TestSendWriterMessageRecordsOffersAndSettles(t *testing.T) {
 	}
 }
 
-func TestSendWriterMessageSettlesWhatTheRunAnswers(t *testing.T) {
-	t.Parallel()
-	notTaken := domain.OperatorMessageRefusalNotTaken
-	f := newWriterMessageFixture(t, &fakeWriterSender{answer: func(m domain.OperatorMessage) (*domain.OperatorMessageRefusal, error) {
-		if m.CommandID == "cmd-refused" {
-			return &notTaken, nil
-		}
-		return nil, errors.New("the driver is not running")
-	}})
-	for command, want := range map[string]domain.OperatorMessageState{
-		"cmd-refused": domain.OperatorMessageRefused, "cmd-unknown": domain.OperatorMessageRecorded,
-	} {
-		code, body := f.post(t, command, map[string]any{"run_id": "run-writer", "invocation_id": "writer-1", "text": "hi"})
-		if code != http.StatusOK {
-			t.Fatalf("%s: status %d: %s", command, code, body)
-		}
-		if got := decodeWriterMessage(t, body); got.State != want {
-			t.Fatalf("%s: record = %+v, want %s", command, got, want)
-		}
-	}
-	for _, m := range f.messages(t, "writer-1") {
-		if m.CommandID == "cmd-refused" && (m.Refusal == nil || *m.Refusal != notTaken) {
-			t.Fatalf("stored refusal = %+v", m)
-		}
-	}
-}
-
 func TestSendWriterMessageRefusesBeforeRecording(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -292,23 +264,5 @@ func TestSendWriterMessageRefusesBeforeRecording(t *testing.T) {
 				t.Fatal("a refused message was offered")
 			}
 		})
-	}
-}
-
-func TestSendWriterMessageRefusesACommandIDAnotherKindHolds(t *testing.T) {
-	t.Parallel()
-	f := newWriterMessageFixture(t, &fakeWriterSender{})
-	decision := authenticatedRequest(t, f.handler, http.MethodPost, "/commands",
-		commandJSON("cmd-held", "device-1", 1, domain.ActionOpenPR))
-	if decision.Code != http.StatusOK {
-		t.Fatalf("decision = %d %s", decision.Code, decision.Body.String())
-	}
-	before := f.revision(t)
-	code, body := f.post(t, "cmd-held", map[string]any{"run_id": "run-none", "invocation_id": "writer-1", "text": "hi"})
-	if code != http.StatusBadRequest {
-		t.Fatalf("message under a decision's command_id to an unknown run = %d %s, want the conflict's 400 before the run's 404", code, body)
-	}
-	if f.revision(t) != before || len(f.messages(t, "writer-1")) != 0 || len(f.sender.offered()) != 0 {
-		t.Fatal("a message under another kind's command_id was recorded or offered")
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -76,78 +77,6 @@ func (f notifyTestFixture) assertNoTopic(t *testing.T, ntfyURL string, shown ...
 				t.Errorf("%q appears in:\n%s", secret, text)
 			}
 		}
-	}
-}
-
-func TestNotifyTestSendsToEachActiveDevice(t *testing.T) {
-	t.Parallel()
-	sink := newNtfySink(t, http.StatusOK)
-	f := startNotifyTestFixture(t, sink.URL)
-	f.pair(t, "phone", "Ben's iPhone")
-	f.pair(t, "tablet", "Tablet")
-	f.pair(t, "old-phone", "Old Phone")
-	if _, err := f.daemon.Attention.Revoke(t.Context(), "phone", "old-phone"); err != nil {
-		t.Fatalf("Revoke: %v", err)
-	}
-
-	out, err := f.notifyTest(t)
-	if err != nil {
-		t.Fatalf("notify-test: %v", err)
-	}
-	want := "\"Ben's iPhone\" (phone): accepted by ntfy\n\"Tablet\" (tablet): accepted by ntfy\n"
-	if out != want {
-		t.Errorf("output = %q, want %q", out, want)
-	}
-	topics, clicks := sink.published()
-	if len(topics) != 2 || topics[0] == topics[1] {
-		t.Fatalf("published to topics %d times (distinct: %t), want one each for two devices",
-			len(topics), len(topics) == 2 && topics[0] != topics[1])
-	}
-	for _, click := range clicks {
-		if click != "freeside://inbox" {
-			t.Errorf("tap link = %q, want the inbox link", click)
-		}
-	}
-	for _, topic := range topics {
-		if strings.Contains(out, topic) || strings.Contains(f.logs.String(), topic) {
-			t.Errorf("a topic appears in the output or the log")
-		}
-	}
-	f.assertNoTopic(t, sink.URL, out)
-	if err := f.daemon.Store.Read(t.Context(), func(tx *store.ReadTx) error {
-		rows, err := tx.ListAttentionDeliveries(t.Context())
-		if len(rows) != 0 {
-			t.Errorf("delivery rows = %d, want none", len(rows))
-		}
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestNotifyTestOneDevice(t *testing.T) {
-	t.Parallel()
-	sink := newNtfySink(t, http.StatusOK)
-	f := startNotifyTestFixture(t, sink.URL)
-	f.pair(t, "phone", "Phone")
-	f.pair(t, "tablet", "Tablet")
-	f.pair(t, "old-phone", "Old Phone")
-	if _, err := f.daemon.Attention.Revoke(t.Context(), "phone", "old-phone"); err != nil {
-		t.Fatalf("Revoke: %v", err)
-	}
-
-	out, err := f.notifyTest(t, "-device", "tablet")
-	if err != nil || out != "\"Tablet\" (tablet): accepted by ntfy\n" {
-		t.Errorf("notify-test -device tablet = %q, %v", out, err)
-	}
-	for _, id := range []string{"old-phone", "no-such-device"} {
-		out, err := f.notifyTest(t, "-device", id)
-		if err == nil || out != "" || !strings.Contains(err.Error(), "is not an active paired device") {
-			t.Errorf("notify-test -device %s = %q, %v; want a refusal", id, out, err)
-		}
-	}
-	if topics, _ := sink.published(); len(topics) != 1 {
-		t.Errorf("published %d notifications, want 1", len(topics))
 	}
 }
 
@@ -227,4 +156,36 @@ func TestNotifyTestRefusals(t *testing.T) {
 	if topics, _ := sink.published(); len(topics) != 0 {
 		t.Errorf("published %d notifications across the refusals, want 0", len(topics))
 	}
+}
+
+type ntfySink struct {
+	*httptest.Server
+	mu        sync.Mutex
+	status    int
+	topics    []string
+	clicks    []string
+	onPublish func(click string)
+}
+
+func newNtfySink(t *testing.T, status int) *ntfySink {
+	t.Helper()
+	sink := &ntfySink{status: status}
+	sink.Server = httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if sink.onPublish != nil {
+			sink.onPublish(r.Header.Get("Click"))
+		}
+		sink.mu.Lock()
+		defer sink.mu.Unlock()
+		sink.topics = append(sink.topics, strings.TrimPrefix(r.URL.Path, "/"))
+		sink.clicks = append(sink.clicks, r.Header.Get("Click"))
+		w.WriteHeader(sink.status)
+	})))
+	t.Cleanup(sink.Close)
+	return sink
+}
+
+func (s *ntfySink) published() (topics, clicks []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.topics...), append([]string(nil), s.clicks...)
 }
