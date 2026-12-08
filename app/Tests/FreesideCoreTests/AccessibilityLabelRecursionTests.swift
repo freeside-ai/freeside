@@ -64,8 +64,6 @@
     }
 
     @MainActor enum AccessibilityInsertionProbe {
-        private static let runLoopTurn: TimeInterval = 0.01
-
         static func recursingElements(in view: some View, width: CGFloat = 560) throws -> [String] {
             _ = FreesideFont.registration
             let detector = try #require(
@@ -87,7 +85,7 @@
             let root = try #require(window.contentView)
             func settle() {
                 root.layoutSubtreeIfNeeded()
-                RunLoop.main.run(until: Date().addingTimeInterval(runLoopTurn))
+                RunLoop.main.run(until: .now)
                 root.layoutSubtreeIfNeeded()
             }
 
