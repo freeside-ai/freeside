@@ -96,7 +96,8 @@ jobs:
             scripts/check-agent-image.sh scripts/check-commit-messages.sh \
             scripts/check-migration-history.sh
           select_component app app/ api/openapi.yaml scripts/check.sh \
-            daemon/internal/signet/testdata/action-outcomes.golden
+            daemon/internal/signet/testdata/action-outcomes.golden \
+            scripts/swift-build-warm.sh scripts/swift-build-times.py
           select_component api api/ scripts/check.sh scripts/api-contract-digest.sh \
             scripts/api-compatibility-check.sh
           select_component docs docs/plan.md docs/history/decisions.md \
@@ -106,7 +107,8 @@ jobs:
             .claude/skills/ .agents/skills/
           select_component convergence app/ daemon/ api/openapi.yaml \
             scripts/run-convergence.sh scripts/check.sh \
-            images/agent-claude/ images/agent-codex/
+            images/agent-claude/ images/agent-codex/ \
+            scripts/swift-build-warm.sh scripts/swift-build-times.py
           select_component vocabulary daemon/ api/ app/ prompts/ scripts/
 
   daemon:

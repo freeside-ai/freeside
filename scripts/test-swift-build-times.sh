@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # test-swift-build-times.sh — fixtures for scripts/swift-build-times.py, which
 # app-ci.yml's `swift-build-cache` job runs to record each tracked app/ file's
-# modification time and SHA-256 in the saved build (#3294). Each case builds a
-# throwaway git repository under a temporary directory and records it. Needs
+# modification time and SHA-256 in the saved build (#3294), and which
+# convergence-ci.yml's restore runs to give unchanged files those times back.
+# Each case builds a throwaway git repository under a temporary directory and
+# records or applies its record. Needs
 # git and python3; no network. Exit code: 0 when every assertion passes, 1
 # otherwise.
 set -euo pipefail
@@ -84,6 +86,14 @@ put() {
   if [ -n "${3:-}" ]; then
     python3 -c 'import os,sys; n=int(sys.argv[2]); os.utime(sys.argv[1], ns=(n, n))' "$REPO/$1" "$3"
   fi
+}
+
+set_mtime() { # <path> <mtime-ns>
+  python3 -c 'import os,sys; n=int(sys.argv[2]); os.utime(sys.argv[1], ns=(n, n))' "$1" "$2"
+}
+
+mtime() { # <path>
+  python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_mtime_ns)' "$1"
 }
 
 sha256() { # <path>
@@ -198,8 +208,40 @@ assert_rc 1
 assert_contains 'git ls-files'
 assert_no_record
 
+begin_case "apply gives unchanged files their time and leaves changed and new files alone"
+put Same.swift 'same' 1700000000000000001
+put Edited.swift 'old' 1700000000000000002
+put SameSize.swift 'abc' 1700000000000000003
+record
+assert_rc 0
+printf 'edited' >"$REPO/Edited.swift"
+printf 'xyz' >"$REPO/SameSize.swift"
+put New.swift 'new'
+for f in Same.swift Edited.swift SameSize.swift New.swift; do
+  set_mtime "$REPO/$f" 1800000000000000000
+done
+run apply "$REPO" "$RECORD"
+assert_rc 0
+assert_contains 'applied recorded times to 1 of 4 tracked files'
+assert_contains '2 changed, 1 not in the record'
+assert_equal 1700000000000000001 "$(mtime "$REPO/Same.swift")" 'unchanged file time'
+for f in Edited.swift SameSize.swift New.swift; do
+  assert_equal 1800000000000000000 "$(mtime "$REPO/$f")" "$f time"
+done
+
+begin_case "apply with an unusable record exits 3 and changes no time"
+put A.swift 'a' 1700000000000000000
+record
+assert_rc 0
+printf '%s' "$(cat "$RECORD")" >"$RECORD"
+set_mtime "$REPO/A.swift" 1800000000000000000
+run apply "$REPO" "$RECORD"
+assert_rc 3
+assert_contains 'no usable record'
+assert_equal 1800000000000000000 "$(mtime "$REPO/A.swift")" 'time after a refused apply'
+
 begin_case "a missing subcommand or argument is a usage error"
-for args in '' 'record' "record $REPO" 'apply x y'; do
+for args in '' 'record' "record $REPO" 'apply' "apply $REPO" 'erase x y'; do
   # shellcheck disable=SC2086 # split the case's words on purpose
   run $args
   assert_rc 2
