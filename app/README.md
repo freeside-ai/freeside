@@ -667,23 +667,29 @@ of its `swift --version`; and the tree is `git rev-parse HEAD:app`, which
 covers every file's name, mode, and content. The key leaves out
 `$ImageVersion`, which changes with every weekly image even when Xcode does
 not. App CI's `swift-build-cache` job writes it on a push to `main` when the
-key is absent. Its entry also holds `app/.build/source-times.tsv`, each
-tracked `app/` file's modification time and SHA-256 as the build saw them,
-which `scripts/swift-build-times.py record` writes after the build. Nothing
-reads it yet: #3295 will restore those times to unchanged files after a
-fallback restore, and the `v3` prefix keeps that fallback from matching an
-entry without the record, such as a `v2` entry #3313's builds saved. The
-`convergence` job restores the entry, and on an exact hit for a PR without
-the app component runs `swift test --skip-build` (`CONVERGENCE_SKIP_BUILD`,
-`scripts/run-convergence.sh --skip-build`).
-Because the key names the tree of `app/`, a PR that changes `app/` misses by
-construction, so a stale artifact cannot register as a pass; an app PR also
-builds on a hit. There is no fallback key: a partial build still recompiles
-every project module (#2249). After an Xcode or toolchain change every run
-misses until the next push to `main` that touches `app/`, and PRs build as
-before meanwhile. CI builds the bundle without debug info
-(`-debug-info-format none`, both in the writer and in the `convergence`
-job's `CONVERGENCE_NO_DEBUG_INFO`, `scripts/run-convergence.sh
+key is absent, building with `scripts/swift-fixed-env.sh` and then running
+`scripts/swift-build-warm.sh save`. The hook writes
+`app/.build/source-times.tsv`, each tracked `app/` file's modification time
+and SHA-256 as the build saw them (`scripts/swift-build-times.py record`),
+copies SwiftPM's manifest cache into the entry, and prunes what SwiftPM
+regenerates. The `convergence` job restores the entry, falling back to the
+newest entry for the same image, Xcode, and toolchain when the tree's own is
+absent; the key's `v3` prefix keeps that fallback from matching an entry
+without the record. After a fallback restore, `scripts/swift-build-warm.sh
+restore` gives each file whose content matches the record its recorded time
+back and restores the manifest cache, so SwiftPM recompiles only what
+changed; a changed or new file keeps its checkout time and is rebuilt. When
+the entry has no usable record, the job deletes the restored build and
+builds cold. The job then builds through the same fixed environment
+(`CONVERGENCE_FIXED_SWIFT_ENV`, `scripts/run-convergence.sh
+--fixed-swift-env`), because SwiftPM keys its manifest cache on the whole
+environment. On an exact hit for a PR without the app component it runs
+`swift test --skip-build` instead (`CONVERGENCE_SKIP_BUILD`,
+`scripts/run-convergence.sh --skip-build`); an app PR always builds. After
+an Xcode or toolchain change every run misses until the next push to `main`
+that touches `app/`, and PRs build cold meanwhile. CI builds the bundle
+without debug info (`-debug-info-format none`, both in the writer and in the
+`convergence` job's `CONVERGENCE_NO_DEBUG_INFO`, `scripts/run-convergence.sh
 --no-debug-info`), which saves build time (#3292): assertion failures keep
 their source locations, which Swift Testing records through macros, but a
 crash backtrace in CI loses its line numbers. Local runs keep debug info.

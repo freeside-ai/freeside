@@ -2,6 +2,7 @@
 # run-convergence.sh — the §5.14 real-daemon convergence pass (issue #72).
 #
 # Usage: run-convergence.sh [--all-tests] [--skip-build] [--harness <path>] [--no-debug-info]
+#                           [--fixed-swift-env]
 #
 # Builds the freeside-signet-dev harness from daemon/, launches it on
 # loopback with a temporary state directory, reads the readiness line
@@ -72,6 +73,11 @@
 # SwiftPM rebuilds app/.build whenever the flags change, so they keep
 # sharing it with plain `swift build` and `swift test`.
 #
+# --fixed-swift-env runs the build through scripts/swift-fixed-env.sh, so
+# its environment matches the one app-ci.yml's cached build ran in, and
+# SwiftPM reuses the manifest cache the restored build carries. Only CI
+# sets it (CONVERGENCE_FIXED_SWIFT_ENV).
+#
 # In a slot of the macOS verification executor (#3155) the sandbox admits
 # only the slot's reserved ports, which the room passes as
 # FREESIDE_VERIFY_PORTS, comma-separated. When it is set, the harness
@@ -89,11 +95,13 @@ all_tests=""
 skip_build=""
 harness=""
 debug_info_args=()
+fixed_swift_env=""
 while (($# > 0)); do
   case "$1" in
     --all-tests) all_tests=1 ;;
     --skip-build) skip_build=1 ;;
     --no-debug-info) debug_info_args=(-debug-info-format none) ;;
+    --fixed-swift-env) fixed_swift_env=1 ;;
     --harness)
       if (($# < 2)); then
         echo "run-convergence: --harness needs a path" >&2
@@ -381,11 +389,15 @@ fi
 # swift_args, so a flag added there reaches each of them.
 run_args=("${swift_args[@]}")
 if [[ -z "$skip_build" ]]; then
+  build_env=()
+  if [[ -n "$fixed_swift_env" ]]; then
+    build_env=(bash "$repo_root/scripts/swift-fixed-env.sh")
+  fi
   build_args=(--build-tests --only-use-versions-from-resolved-file ${sandbox_args[@]+"${sandbox_args[@]}"} ${debug_info_args[@]+"${debug_info_args[@]}"})
   echo "running: swift build ${build_args[*]}" >&2
   (
     cd "$repo_root/app" &&
-      swift build "${build_args[@]}"
+      ${build_env[@]+"${build_env[@]}"} swift build "${build_args[@]}"
   ) 2>&1 | tee "$workdir/swift-build.log"
   run_args+=(--skip-build)
 fi

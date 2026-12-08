@@ -210,6 +210,11 @@
 #                          `-debug-info-format none`
 #                          (run-convergence.sh --no-debug-info); only CI
 #                          sets it, matching app-ci.yml's cached build
+#   CONVERGENCE_FIXED_SWIFT_ENV
+#                          non-empty runs the Swift build in the fixed
+#                          environment of scripts/swift-fixed-env.sh
+#                          (run-convergence.sh --fixed-swift-env); only CI
+#                          sets it, matching app-ci.yml's cached build
 #   CONVERGENCE_SCREENSHOT_SHARDS
 #                          with CONVERGENCE_ALL_TESTS, the number of
 #                          concurrent slices the screenshot regression
@@ -1011,7 +1016,8 @@ scripts_trackercollect() {
 
 convergence_run() {
   in_dir "$ROOT" bash scripts/run-convergence.sh ${CONVERGENCE_ALL_TESTS:+--all-tests} ${CONVERGENCE_HARNESS:+--harness "$CONVERGENCE_HARNESS"} \
-    ${CONVERGENCE_SKIP_BUILD:+--skip-build} ${CONVERGENCE_NO_DEBUG_INFO:+--no-debug-info}
+    ${CONVERGENCE_SKIP_BUILD:+--skip-build} ${CONVERGENCE_NO_DEBUG_INFO:+--no-debug-info} \
+    ${CONVERGENCE_FIXED_SWIFT_ENV:+--fixed-swift-env}
 }
 
 # --- docs ------------------------------------------------------------------

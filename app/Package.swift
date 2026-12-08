@@ -75,6 +75,11 @@ var targets: [Target] = [
     )
 #endif
 
+let skipLLVMVerification = SwiftSetting.unsafeFlags(["-Xfrontend", "-disable-llvm-verify"])
+for target in targets {
+    target.swiftSettings = (target.swiftSettings ?? []) + [skipLLVMVerification]
+}
+
 let package = Package(
     name: "FreesideApp",
     platforms: [

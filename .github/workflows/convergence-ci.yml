@@ -58,6 +58,15 @@ jobs:
       SWIFT_FORMAT_VERSION: 6.4.4
     steps:
       - uses: actions/checkout@v4
+      - name: Turn Spotlight off
+        run: sudo mdutil -a -i off
+      - name: Start the xcrun lookups
+        run: |
+          (
+            sdk="$(xcrun --sdk macosx --show-sdk-path)"
+            xcrun --sdk "$sdk" --show-sdk-platform-path
+            for tool in swift metal xctest vtool; do xcrun --sdk "$sdk" --find "$tool"; done
+          ) >"$RUNNER_TEMP/xcrun-lookups.log" 2>&1 </dev/null &
       # The Swift build cache key's parts: the OS, the pinned Xcode build,
       # the toolchain, and app/'s git tree, which covers every file's name,
       # mode, and content (hashFiles hashes contents only, so a rename would
@@ -219,14 +228,16 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           # app/.build with the test bundle, saved by app-ci.yml's
-          # `swift-build-cache` job on a push to main (#2291). The key
-          # names app/'s git tree, so a hit holds a build of exactly this
-          # tree, and a stale artifact cannot register as a pass: any app/
-          # change misses. No fallback key: an inexact entry is a partial
-          # build SwiftPM must re-scan and partly recompile, which saved
-          # under a minute when #2249 measured it.
+          # `swift-build-cache` job on a push to main (#2291).
           path: app/.build
           key: swift-build-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-key.outputs.image }}-${{ steps.swift-key.outputs.xcode }}-${{ steps.swift-key.outputs.toolchain }}-${{ steps.swift-key.outputs.tree }}
+          restore-keys: swift-build-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-key.outputs.image }}-${{ steps.swift-key.outputs.xcode }}-${{ steps.swift-key.outputs.toolchain }}-
+      - name: Prepare the restored Swift build
+        if: steps.swift-build.outputs.cache-hit != 'true' && steps.swift-build.outputs.cache-matched-key != ''
+        run: |
+          status=0
+          bash scripts/swift-build-warm.sh restore app || status=$?
+          if [ "$status" -eq 3 ]; then rm -rf app/.build; elif [ "$status" -ne 0 ]; then exit "$status"; fi
       - name: Run the convergence pass (scripts/check.sh)
         env:
           CONVERGENCE_ALL_TESTS: ${{ inputs.app_tests && '1' || '' }}
@@ -241,6 +252,7 @@ jobs:
           # a run that misses builds its own (#3292). Assertion failures keep
           # their source locations; crash backtraces lose line numbers.
           CONVERGENCE_NO_DEBUG_INFO: '1'
+          CONVERGENCE_FIXED_SWIFT_ENV: '1'
         run: bash scripts/check.sh convergence
       # Runs whenever the gate started and the job wasn't cancelled, so a
       # format finding shows even when the convergence pass failed. The

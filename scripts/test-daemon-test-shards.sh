@@ -389,6 +389,16 @@ class Coverage(unittest.TestCase):
         for helper in ('scripts/daemon-test-shards.py', 'scripts/daemon-test-shards.json'):
             self.assertIn(helper, selector)
             self.assertIn('      - "' + helper + '"', workflow)
+        app_selector = re.search(r'          select_component app (.*?)(?=\n          select_component)',
+                                 caller, re.S).group(1)
+        convergence_selector = re.search(
+            r'          select_component convergence (.*?)(?=\n          select_component)', caller, re.S).group(1)
+        app_push = (root / '.github/workflows/app-ci.yml').read_text()
+        for helper in ('scripts/swift-build-warm.sh', 'scripts/swift-build-times.py',
+                       'scripts/swift-fixed-env.sh'):
+            self.assertIn(helper, app_selector)
+            self.assertIn(helper, convergence_selector)
+            self.assertIn('      - "' + helper + '"', app_push)
         # The PR's macOS Swift tests run in the convergence job when app is
         # selected; app-ci.yml itself requests no macOS job on push and no
         # macOS test job at all, so a PR asks for three macOS jobs, not five.
@@ -430,14 +440,26 @@ class Coverage(unittest.TestCase):
                         convergence.index('- name: Run the convergence pass'))
         self.assertLess(convergence.index('- name: Run the convergence pass'),
                         convergence.index('- name: Collect the swift-format gate\n'))
-        # The Swift build cache (#2291): an exact key over all of app/ with
-        # no fallback, and the build skipped only on that hit and never for
-        # an app PR, whose --all-tests run must compile its own changes.
         swift_build = re.search(r'^      - name: Restore the Swift build\n(.*?)(?=^      (?:- |#))',
                                 convergence, re.M | re.S).group(1)
         self.assertIn('        id: swift-build\n        uses: actions/cache/restore@v4\n', swift_build)
         self.assertIn(swift_build_cache, swift_build)
-        self.assertNotIn('restore-keys', swift_build)
+        exact_key = re.search(r'^          key: (.*)\n', swift_build, re.M).group(1)
+        self.assertTrue(exact_key.endswith('-${{ steps.swift-key.outputs.tree }}'))
+        self.assertIn('          restore-keys: ' + exact_key[:-len('${{ steps.swift-key.outputs.tree }}')] + '\n',
+                      swift_build)
+        prepare = re.search(r'^      - name: Prepare the restored Swift build\n(.*?)(?=^      (?:- |#))',
+                            convergence, re.M | re.S).group(1)
+        self.assertIn("        if: steps.swift-build.outputs.cache-hit != 'true' && "
+                      "steps.swift-build.outputs.cache-matched-key != ''\n", prepare)
+        self.assertIn('bash scripts/swift-build-warm.sh restore app || status=$?\n', prepare)
+        self.assertIn('if [ "$status" -eq 3 ]; then rm -rf app/.build; '
+                      'elif [ "$status" -ne 0 ]; then exit "$status"; fi\n', prepare)
+        self.assertLess(convergence.index('- name: Restore the Swift build\n'),
+                        convergence.index('- name: Prepare the restored Swift build\n'))
+        self.assertLess(convergence.index('- name: Prepare the restored Swift build\n'),
+                        convergence.index('- name: Run the convergence pass'))
+        self.assertIn("          CONVERGENCE_FIXED_SWIFT_ENV: '1'\n", convergence)
         self.assertIn("CONVERGENCE_SKIP_BUILD: ${{ steps.swift-build.outputs.cache-hit == 'true' && "
                       "!inputs.app_tests && '1' || '' }}", convergence)
         self.assertLess(convergence.index('- name: Restore the Swift build\n'),
@@ -461,18 +483,14 @@ class Coverage(unittest.TestCase):
         self.assertNotIn('restore-keys', lookup)
         self.assertIn("        if: steps.swift-build.outputs.cache-hit != 'true'\n"
                       "        working-directory: app\n"
-                      "        run: swift build --only-use-versions-from-resolved-file --build-tests "
-                      + no_debug_info + "\n", writer)
+                      "        run: bash ../scripts/swift-fixed-env.sh swift build "
+                      "--only-use-versions-from-resolved-file --build-tests " + no_debug_info + "\n", writer)
         self.assertIn("        if: steps.swift-build.outputs.cache-hit != 'true'\n"
                       "        uses: actions/cache/save@v4\n        with:\n          path: app/.build\n"
                       "          key: ${{ steps.swift-build.outputs.cache-primary-key }}\n", writer)
-        # The entry carries the source file times the build saw (#3294):
-        # recorded only when it builds, after the build and before the
-        # save, so the record describes the saved build.
         record_times = ("      - name: Record the source file times\n"
                         "        if: steps.swift-build.outputs.cache-hit != 'true'\n"
-                        "        run: python3 scripts/swift-build-times.py record app "
-                        "app/.build/source-times.tsv\n")
+                        "        run: bash scripts/swift-build-warm.sh save app\n")
         self.assertIn(record_times, writer)
         self.assertLess(writer.index('- name: Build app/ with its tests\n'), writer.index(record_times))
         self.assertLess(writer.index(record_times), writer.index('- name: Save the Swift build\n'))
@@ -505,7 +523,8 @@ class Coverage(unittest.TestCase):
         self.assertIn('    --no-debug-info) debug_info_args=(' + no_debug_info + ') ;;\n', runner)
         self.assertIn("          CONVERGENCE_NO_DEBUG_INFO: '1'\n", step('Run the convergence pass (scripts/check.sh)'))
         check = (root / 'scripts/check.sh').read_text()
-        self.assertIn('${CONVERGENCE_SKIP_BUILD:+--skip-build} ${CONVERGENCE_NO_DEBUG_INFO:+--no-debug-info}\n', check)
+        self.assertIn('${CONVERGENCE_SKIP_BUILD:+--skip-build} ${CONVERGENCE_NO_DEBUG_INFO:+--no-debug-info} \\\n'
+                      '    ${CONVERGENCE_FIXED_SWIFT_ENV:+--fixed-swift-env}\n', check)
         self.assertEqual(re.findall(r'^ *sandbox_args=\((.*)\)$', runner, re.M),
                          ['', '--disable-sandbox'])
         self.assertIn('if [[ -n "${APP_MACVERIFY:-}" ]]; then\n'
