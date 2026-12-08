@@ -20,6 +20,21 @@ name: pull request
 
 on:
   pull_request:
+    paths-ignore:
+      - .github/workflows/pull-request.yml
+      - .github/workflows/swift-warm-trial.yml
+      - .github/workflows/app-ci.yml
+      - .github/workflows/convergence-ci.yml
+      - app/Package.swift
+      - scripts/swift-build-times.py
+      - scripts/swift-build-warm.sh
+      - scripts/swift-fixed-env.sh
+      - scripts/run-convergence.sh
+      - scripts/check.sh
+      - scripts/test-daemon-test-shards.sh
+      - scripts/swift-warm-trial.sh
+      - scripts/swift-heldout-trial.sh
+      - trial/**
 
 permissions:
   contents: read

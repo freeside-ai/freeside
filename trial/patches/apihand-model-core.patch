@@ -1,0 +1,48 @@
+diff --git a/app/Sources/FreesideAPI/MockServer.swift b/app/Sources/FreesideAPI/MockServer.swift
+index 4bb7dccf0..abb0917ac 100644
+--- a/app/Sources/FreesideAPI/MockServer.swift
++++ b/app/Sources/FreesideAPI/MockServer.swift
+@@ -3,6 +3,7 @@ import HTTPTypes
+ import OpenAPIRuntime
+ 
+ public actor MockServer {
++    public static let climbProbeFixture = "climb-probe"
+     public struct HealthUnavailableError: Error {}
+ 
+     public typealias BeforeRespond = @Sendable (_ operationID: String) async throws -> Void
+diff --git a/app/Sources/FreesideCore/PairingView.swift b/app/Sources/FreesideCore/PairingView.swift
+index 28839a65f..d22d955ce 100644
+--- a/app/Sources/FreesideCore/PairingView.swift
++++ b/app/Sources/FreesideCore/PairingView.swift
+@@ -8,6 +8,7 @@ import SwiftUI
+ #endif
+ 
+ struct PairingView: View {
++    static let climbProbeCore = "climb-probe"
+     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+     @Bindable var model: PairingModel
+     var onChangeServer: (() -> Void)? = nil
+diff --git a/app/Sources/FreesideModel/TaskDisplay.swift b/app/Sources/FreesideModel/TaskDisplay.swift
+index c4ef6112a..8808cc3b1 100644
+--- a/app/Sources/FreesideModel/TaskDisplay.swift
++++ b/app/Sources/FreesideModel/TaskDisplay.swift
+@@ -2,6 +2,7 @@ import Foundation
+ import FreesideAPI
+ 
+ package enum TaskDisplay {
++    package static let climbProbe = "climb-probe"
+     package struct CurrentStage: Equatable {
+         package let stage: Components.Schemas.StageName
+         package let round: String?
+diff --git a/app/Tests/FreesideCoreTests/PairingExpiryTests.swift b/app/Tests/FreesideCoreTests/PairingExpiryTests.swift
+index 7e86b0c9a..16508c72e 100644
+--- a/app/Tests/FreesideCoreTests/PairingExpiryTests.swift
++++ b/app/Tests/FreesideCoreTests/PairingExpiryTests.swift
+@@ -10,6 +10,7 @@ import Testing
+ 
+ @MainActor
+ struct PairingExpiryTests {
++    @Test func climbProbe() { #expect(Bool(true)) }
+     private let now = Date(timeIntervalSinceReferenceDate: 10_000)
+ 
+     @Test(arguments: [

@@ -1,0 +1,9 @@
+diff --git a/app/Apps/macOS/FreesideMacApp.swift b/app/Apps/macOS/FreesideMacApp.swift
+index cbc71bc3b..d4d628ec2 100644
+--- a/app/Apps/macOS/FreesideMacApp.swift
++++ b/app/Apps/macOS/FreesideMacApp.swift
+@@ -484,3 +484,4 @@ private struct DemoHealthChecker: DaemonHealthChecking {
+         }
+     }
+ }
++

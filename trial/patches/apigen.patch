@@ -1,0 +1,59 @@
+diff --git a/app/Sources/FreesideAPI/GeneratedSources/Types.swift b/app/Sources/FreesideAPI/GeneratedSources/Types.swift
+index 068e4a743..110f7d2a3 100644
+--- a/app/Sources/FreesideAPI/GeneratedSources/Types.swift
++++ b/app/Sources/FreesideAPI/GeneratedSources/Types.swift
+@@ -4284,6 +4284,8 @@ public enum Components {
+         ///
+         /// - Remark: Generated from `#/components/schemas/Task`.
+         public struct Task: Codable, Hashable, Sendable {
++            /// - Remark: Generated from `#/components/schemas/Task/climb_probe`.
++            public var climb_probe: Swift.String?
+             /// - Remark: Generated from `#/components/schemas/Task/id`.
+             public var id: Swift.String
+             /// - Remark: Generated from `#/components/schemas/Task/project_id`.
+@@ -4428,6 +4430,7 @@ public enum Components {
+             /// Creates a new `Task`.
+             ///
+             /// - Parameters:
++            ///   - climb_probe:
+             ///   - id:
+             ///   - project_id:
+             ///   - display_names:
+@@ -4445,6 +4448,7 @@ public enum Components {
+             ///   - task_lines: Each role's current line, in TaskLineRole order: the lines the task's next admission of that role reads. A role with no line takes its agent from the lineup and is absent.
+             ///   - attachments: The files the task's submission carried, in submitted order; an empty array for a task with none.
+             public init(
++                climb_probe: Swift.String? = nil,
+                 id: Swift.String,
+                 project_id: Swift.String,
+                 display_names: Components.Schemas.DisplayNames,
+@@ -4462,6 +4466,7 @@ public enum Components {
+                 task_lines: [Components.Schemas.TaskLine],
+                 attachments: [Components.Schemas.TaskAttachment]
+             ) {
++                self.climb_probe = climb_probe
+                 self.id = id
+                 self.project_id = project_id
+                 self.display_names = display_names
+@@ -4480,6 +4485,7 @@ public enum Components {
+                 self.attachments = attachments
+             }
+             public enum CodingKeys: String, CodingKey {
++                case climb_probe
+                 case id
+                 case project_id
+                 case display_names
+diff --git a/app/Sources/FreesideAPI/openapi.yaml b/app/Sources/FreesideAPI/openapi.yaml
+index 839caefc1..a220fc858 100644
+--- a/app/Sources/FreesideAPI/openapi.yaml
++++ b/app/Sources/FreesideAPI/openapi.yaml
+@@ -3268,6 +3268,9 @@ components:
+                  lifecycle, current_position, campaign_ids, run_ids, wip, lifecycle_facts, cancellation,
+                  task_lines, attachments]
+       properties:
++        climb_probe:
++          type: string
++          nullable: true
+         id:
+           type: string
+           minLength: 1

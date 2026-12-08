@@ -1,0 +1,12 @@
+diff --git a/app/Tests/FreesideCoreTests/PairingExpiryTests.swift b/app/Tests/FreesideCoreTests/PairingExpiryTests.swift
+index 7e86b0c9a..16508c72e 100644
+--- a/app/Tests/FreesideCoreTests/PairingExpiryTests.swift
++++ b/app/Tests/FreesideCoreTests/PairingExpiryTests.swift
+@@ -10,6 +10,7 @@ import Testing
+ 
+ @MainActor
+ struct PairingExpiryTests {
++    @Test func climbProbe() { #expect(Bool(true)) }
+     private let now = Date(timeIntervalSinceReferenceDate: 10_000)
+ 
+     @Test(arguments: [

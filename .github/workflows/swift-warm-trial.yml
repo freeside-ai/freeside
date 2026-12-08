@@ -1,0 +1,118 @@
+name: swift warm trial
+
+# Trial only, on a draft PR that never merges: the climb's CI held-out cases
+# (scripts/swift-heldout-trial.sh). A save job builds each held-out PR's base
+# as main's swift-build-cache job would; a PR job restores them and times each
+# held-out merge's build the way the convergence job builds it.
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/swift-warm-trial.yml
+      - scripts/swift-heldout-trial.sh
+      - trial/heldout.tsv
+
+permissions:
+  contents: read
+
+jobs:
+  save:
+    name: held-out save
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app
+    steps:
+      - uses: actions/checkout@v4
+      - name: Turn Spotlight off
+        run: sudo mdutil -a -i off
+      - name: Resolve the toolchain as the real job does
+        run: |
+          swift --version
+          xcodebuild -version
+      - name: Restore the SwiftPM mirror
+        uses: actions/cache/restore@v4
+        with:
+          path: .swiftpm-mirror
+          key: swiftpm-mirror-v1-${{ hashFiles('app/Package.resolved') }}
+          restore-keys: swiftpm-mirror-v1-
+      - name: Link the SwiftPM mirror into SwiftPM's cache
+        run: |
+          mkdir -p .swiftpm-mirror ~/Library/Caches/org.swift.swiftpm
+          rm -rf ~/Library/Caches/org.swift.swiftpm/repositories
+          ln -s "$PWD/.swiftpm-mirror" ~/Library/Caches/org.swift.swiftpm/repositories
+      - name: Build each base cold and run the save hook
+        run: |
+          cp scripts/swift-heldout-trial.sh "$RUNNER_TEMP/swift-heldout-trial.sh"
+          bash "$RUNNER_TEMP/swift-heldout-trial.sh" save
+      - name: Save the held-out builds
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/heldout-builds
+          key: swift-heldout-trial-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Upload the save logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: swift-heldout-save
+          path: ${{ runner.temp }}/heldout
+
+  pr:
+    name: held-out pr
+    needs: save
+    runs-on: xcode-27
+    timeout-minutes: 75
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app
+    steps:
+      - uses: actions/checkout@v4
+      - name: Turn Spotlight off
+        run: sudo mdutil -a -i off
+      - name: Start the xcrun lookups
+        run: |
+          (
+            sdk="$(xcrun --sdk macosx --show-sdk-path)"
+            xcrun --sdk "$sdk" --show-sdk-platform-path
+            for tool in swift metal xctest vtool; do xcrun --sdk "$sdk" --find "$tool"; done
+          ) >"$RUNNER_TEMP/xcrun-lookups.log" 2>&1 </dev/null &
+          for platform in appletvos iphoneos watchos xros; do
+            xcrun --sdk "$platform" --show-sdk-platform-path >"$RUNNER_TEMP/xcrun-$platform.log" 2>&1 </dev/null &
+          done
+      - name: Start the process sampler
+        run: bash scripts/swift-warm-trial.sh sampler
+      - name: Resolve the toolchain as the real job does
+        run: |
+          swift --version
+          xcodebuild -version
+      - name: Restore the SwiftPM mirror
+        uses: actions/cache/restore@v4
+        with:
+          path: .swiftpm-mirror
+          key: swiftpm-mirror-v1-${{ hashFiles('app/Package.resolved') }}
+          restore-keys: swiftpm-mirror-v1-
+      - name: Link the SwiftPM mirror into SwiftPM's cache
+        run: |
+          mkdir -p .swiftpm-mirror ~/Library/Caches/org.swift.swiftpm
+          rm -rf ~/Library/Caches/org.swift.swiftpm/repositories
+          ln -s "$PWD/.swiftpm-mirror" ~/Library/Caches/org.swift.swiftpm/repositories
+      - name: Restore the held-out builds
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/heldout-builds
+          key: swift-heldout-trial-${{ github.run_id }}-${{ github.run_attempt }}
+          fail-on-cache-miss: true
+      - name: Time each held-out merge's restored build
+        run: |
+          cp scripts/swift-heldout-trial.sh "$RUNNER_TEMP/swift-heldout-trial.sh"
+          bash "$RUNNER_TEMP/swift-heldout-trial.sh" pr
+      - name: Show the results
+        if: always()
+        run: bash "$RUNNER_TEMP/swift-heldout-trial.sh" report
+      - name: Upload the held-out logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: swift-heldout-pr
+          path: |
+            ${{ runner.temp }}/heldout
+            ${{ runner.temp }}/trial/ps.log
