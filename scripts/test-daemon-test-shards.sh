@@ -394,7 +394,8 @@ class Coverage(unittest.TestCase):
         convergence_selector = re.search(
             r'          select_component convergence (.*?)(?=\n          select_component)', caller, re.S).group(1)
         app_push = (root / '.github/workflows/app-ci.yml').read_text()
-        for helper in ('scripts/swift-build-warm.sh', 'scripts/swift-build-times.py'):
+        for helper in ('scripts/swift-build-warm.sh', 'scripts/swift-build-times.py',
+                       'scripts/swift-fixed-env.sh'):
             self.assertIn(helper, app_selector)
             self.assertIn(helper, convergence_selector)
             self.assertIn('      - "' + helper + '"', app_push)
@@ -458,6 +459,7 @@ class Coverage(unittest.TestCase):
                         convergence.index('- name: Prepare the restored Swift build\n'))
         self.assertLess(convergence.index('- name: Prepare the restored Swift build\n'),
                         convergence.index('- name: Run the convergence pass'))
+        self.assertIn("          CONVERGENCE_FIXED_SWIFT_ENV: '1'\n", convergence)
         self.assertIn("CONVERGENCE_SKIP_BUILD: ${{ steps.swift-build.outputs.cache-hit == 'true' && "
                       "!inputs.app_tests && '1' || '' }}", convergence)
         self.assertLess(convergence.index('- name: Restore the Swift build\n'),
@@ -481,8 +483,8 @@ class Coverage(unittest.TestCase):
         self.assertNotIn('restore-keys', lookup)
         self.assertIn("        if: steps.swift-build.outputs.cache-hit != 'true'\n"
                       "        working-directory: app\n"
-                      "        run: swift build --only-use-versions-from-resolved-file --build-tests "
-                      + no_debug_info + "\n", writer)
+                      "        run: bash ../scripts/swift-fixed-env.sh swift build "
+                      "--only-use-versions-from-resolved-file --build-tests " + no_debug_info + "\n", writer)
         self.assertIn("        if: steps.swift-build.outputs.cache-hit != 'true'\n"
                       "        uses: actions/cache/save@v4\n        with:\n          path: app/.build\n"
                       "          key: ${{ steps.swift-build.outputs.cache-primary-key }}\n", writer)
@@ -521,7 +523,8 @@ class Coverage(unittest.TestCase):
         self.assertIn('    --no-debug-info) debug_info_args=(' + no_debug_info + ') ;;\n', runner)
         self.assertIn("          CONVERGENCE_NO_DEBUG_INFO: '1'\n", step('Run the convergence pass (scripts/check.sh)'))
         check = (root / 'scripts/check.sh').read_text()
-        self.assertIn('${CONVERGENCE_SKIP_BUILD:+--skip-build} ${CONVERGENCE_NO_DEBUG_INFO:+--no-debug-info}\n', check)
+        self.assertIn('${CONVERGENCE_SKIP_BUILD:+--skip-build} ${CONVERGENCE_NO_DEBUG_INFO:+--no-debug-info} \\\n'
+                      '    ${CONVERGENCE_FIXED_SWIFT_ENV:+--fixed-swift-env}\n', check)
         self.assertEqual(re.findall(r'^ *sandbox_args=\((.*)\)$', runner, re.M),
                          ['', '--disable-sandbox'])
         self.assertIn('if [[ -n "${APP_MACVERIFY:-}" ]]; then\n'

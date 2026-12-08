@@ -10,6 +10,7 @@ on:
       - "daemon/internal/signet/testdata/action-outcomes.golden"
       - "scripts/swift-build-warm.sh"
       - "scripts/swift-build-times.py"
+      - "scripts/swift-fixed-env.sh"
       - ".github/workflows/app-ci.yml"
   # Pull requests run this through pull-request.yml, which selects it
   # from the changed paths and reports the required check. The macOS
@@ -159,6 +160,8 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app
     steps:
       - uses: actions/checkout@v4
+      - name: Turn Spotlight off
+        run: sudo mdutil -a -i off
       # Byte for byte the step in convergence-ci.yml's `convergence` job,
       # which carries the rationale; the workflow guard pins them equal.
       - name: Resolve the Swift build key
@@ -192,7 +195,7 @@ jobs:
       - name: Build app/ with its tests
         if: steps.swift-build.outputs.cache-hit != 'true'
         working-directory: app
-        run: swift build --only-use-versions-from-resolved-file --build-tests -debug-info-format none
+        run: bash ../scripts/swift-fixed-env.sh swift build --only-use-versions-from-resolved-file --build-tests -debug-info-format none
       - name: Record the source file times
         if: steps.swift-build.outputs.cache-hit != 'true'
         run: bash scripts/swift-build-warm.sh save app
