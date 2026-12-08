@@ -373,22 +373,11 @@ func TestCheckDatabaseReleasesTheDaemonLockAfterAStoppedCheck(t *testing.T) {
 
 func TestRemoveCheckDatabaseDirReportsACopyItCannotRemove(t *testing.T) {
 	t.Parallel()
-	dir := filepath.Join(t.TempDir(), checkDatabaseDirName)
-	locked := filepath.Join(dir, "locked")
-	if err := os.MkdirAll(locked, 0o700); err != nil {
+	notADirectory := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(notADirectory, []byte("file"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(locked, "freeside.db"), []byte("copy"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(locked, 0o500); err != nil { //nolint:gosec // a test-owned directory made unwritable so its file cannot be removed
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := os.Chmod(locked, 0o700); err != nil { //nolint:gosec // a test-owned directory needs its search bit back for cleanup
-			t.Error(err)
-		}
-	})
+	dir := filepath.Join(notADirectory, checkDatabaseDirName)
 	err := removeCheckDatabaseDir(dir)
 	if err == nil || !strings.Contains(err.Error(), dir) {
 		t.Fatalf("removeCheckDatabaseDir = %v, want the unremovable copy reported by path", err)
