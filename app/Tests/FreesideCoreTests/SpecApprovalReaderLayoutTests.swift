@@ -12,14 +12,14 @@
                 "## Section \($0)\n\nPreserve existing sessions during migration and verify the new reader.\n\n"
             }.joined() + "## Final paragraph\n\nThe complete specification ends here."
 
-        @Test func byteLimitSpecificationMountsOnlyVisibleBlocks() {
-            let host = mount(text: String(repeating: "# task\n\n", count: 8192), width: 480, height: 900)
+        @Test func byteLimitSpecificationMountsOnlyVisibleBlocks() async throws {
+            let host = try await mount(text: String(repeating: "# task\n\n", count: 8192), width: 480, height: 900)
             defer { host.close() }
             #expect((1..<256).contains(mountedText(in: host).count))
         }
 
-        @Test func denseDiffUsesBoundedChunksAndMeasuresTheFinalLine() throws {
-            let host = mount(
+        @Test func denseDiffUsesBoundedChunksAndMeasuresTheFinalLine() async throws {
+            let host = try await mount(
                 SpecApprovalReaderViewport {
                     UnifiedDiffView(
                         unified: "@@ -0,0 +1,20001 @@\n" + String(repeating: "+a\n-b\n", count: 10_000)
@@ -30,7 +30,7 @@
                 }, width: 480, height: 900)
             defer { host.close() }
             #expect((1..<400).contains(mountedText(in: host).count))
-            try reachesEnd(verticalScroll(in: host))
+            try await reachesEnd(verticalScroll(in: host))
             let scroll = try #require(scrolls(in: host).first { $0.hasHorizontalScroller })
             #expect(try #require(scroll.documentView).frame.width > scroll.contentSize.width)
             #expect(
@@ -39,9 +39,9 @@
                 })
         }
 
-        @Test func longSpecificationUsesTheWholeTallViewport() throws {
-            let short = mount(text: longText, width: 480, height: 400)
-            let tall = mount(text: longText, width: 480, height: 900)
+        @Test func longSpecificationUsesTheWholeTallViewport() async throws {
+            let short = try await mount(text: longText, width: 480, height: 400)
+            let tall = try await mount(text: longText, width: 480, height: 900)
             defer {
                 short.close()
                 tall.close()
@@ -51,11 +51,11 @@
 
             #expect(tallScroll.contentSize.height > 800)
             #expect(tallScroll.contentSize.height - shortScroll.contentSize.height > 450)
-            try reachesEnd(tallScroll)
+            try await reachesEnd(tallScroll)
         }
 
-        @Test func shortSpecificationHasNoMinimumHeightInnerViewport() throws {
-            let host = mount(text: "# Short specification\n\nFinal paragraph.", width: 480, height: 900)
+        @Test func shortSpecificationHasNoMinimumHeightInnerViewport() async throws {
+            let host = try await mount(text: "# Short specification\n\nFinal paragraph.", width: 480, height: 900)
             defer { host.close() }
             let scroll = try verticalScroll(in: host)
             let document = try #require(scroll.documentView)
@@ -64,8 +64,8 @@
             #expect(scroll.contentView.bounds.minY == 0)
         }
 
-        @Test func narrowLargeTextKeepsDigestAndCodeReachable() throws {
-            let host = mount(
+        @Test func narrowLargeTextKeepsDigestAndCodeReachable() async throws {
+            let host = try await mount(
                 text: longText + "\n\n```swift\n" + String(repeating: "longCodeLine", count: 30) + "\n```",
                 width: 320, height: 500, size: .accessibility3)
             defer { host.close() }
@@ -73,18 +73,18 @@
             let document = try #require(scroll.documentView)
 
             #expect(document.frame.width <= 320)
-            try reachesEnd(scroll)
-            settle(host)
+            try await reachesEnd(scroll)
+            try await settle(host)
             let horizontal = try #require(scrolls(in: host).first { $0.hasHorizontalScroller })
             let codeWidth = try #require(horizontal.documentView).frame.width
             #expect(codeWidth > horizontal.contentSize.width)
         }
 
         @Test(arguments: [DynamicTypeSize.large, .accessibility3], [30, 160])
-        func diffHasOneVerticalOwnerAndKeepsHorizontalOverflow(size: DynamicTypeSize, lineCount: Int) throws {
+        func diffHasOneVerticalOwnerAndKeepsHorizontalOverflow(size: DynamicTypeSize, lineCount: Int) async throws {
             let lastLine = "+line \(lineCount) " + String(repeating: "漢🙂é wide ", count: 30)
-            let host = FreesideFont.$screenshotDynamicTypeSize.withValue(size) {
-                mount(
+            let host = try await FreesideFont.$screenshotDynamicTypeSize.withValue(size) {
+                try await mount(
                     SpecApprovalReaderViewport {
                         UnifiedDiffView(
                             unified: "@@ -1,1 +1,\(lineCount) @@\n"
@@ -99,8 +99,8 @@
             }
             defer { host.close() }
             let vertical = try verticalScroll(in: host)
-            try reachesEnd(vertical)
-            settle(host)
+            try await reachesEnd(vertical)
+            try await settle(host)
             let horizontal = try #require(scrolls(in: host).first { $0.hasHorizontalScroller })
             let lines = try #require(horizontal.documentView)
             #expect(lines.frame.width > horizontal.contentSize.width)
@@ -110,8 +110,8 @@
             #expect(lastRowFrame.maxY <= vertical.documentVisibleRect.maxY + 1)
         }
 
-        @Test func laterDenseHunkStartsCollapsed() {
-            let host = mount(
+        @Test func laterDenseHunkStartsCollapsed() async throws {
+            let host = try await mount(
                 SpecApprovalReaderViewport {
                     UnifiedDiffView(
                         unified: "@@ -1 +1 @@\n-old\n+new\n@@ -10 +10,200 @@\n"
@@ -123,8 +123,8 @@
             #expect(!mountedText(in: host).contains { $0.string.contains("hidden row") })
         }
 
-        @Test func shortDiffLinesFillTheHunk() throws {
-            let host = mount(
+        @Test func shortDiffLinesFillTheHunk() async throws {
+            let host = try await mount(
                 SpecApprovalReaderViewport {
                     UnifiedDiffView(
                         unified: "@@ -1 +1 @@\n-old\n+new", linesAdded: 1, linesRemoved: 1,
@@ -136,7 +136,7 @@
             #expect(abs(lines.frame.width - horizontal.contentSize.width) <= 1)
         }
 
-        @Test func otherWindowsDrawAtTheirOwnSizeWhileAReaderIsLarge() throws {
+        @Test func otherWindowsDrawAtTheirOwnSizeWhileAReaderIsLarge() async throws {
             let bystander = DrawRecorder()
             let other = NSWindow(
                 contentRect: CGRect(x: 0, y: 0, width: 120, height: 60), styleMask: [.borderless],
@@ -145,28 +145,28 @@
             other.contentView = NSHostingView(rootView: RecordingView(recorder: bystander))
             other.orderFront(nil)
             defer { other.close() }
-            let host = mount(text: longText, width: 320, height: 500, size: .accessibility3)
+            let host = try await mount(text: longText, width: 320, height: 500, size: .accessibility3)
             defer { host.close() }
             var later: ReaderHost?
             defer { later?.close() }
 
-            let steps: [(name: String, run: () throws -> Void)] = [
-                ("settle", { settle(host) }),
-                ("scroll", { try reachesEnd(verticalScroll(in: host)) }),
-                ("mount", { later = mount(text: longText, width: 320, height: 500, size: .accessibility3) }),
+            let steps: [(name: String, run: () async throws -> Void)] = [
+                ("settle", { try await settle(host) }),
+                ("scroll", { try await reachesEnd(verticalScroll(in: host)) }),
+                ("mount", { later = try await mount(text: longText, width: 320, height: 500, size: .accessibility3) }),
             ]
             for step in steps {
                 bystander.draws = []
                 bystander.count += 1
-                try step.run()
+                try await step.run()
                 #expect(bystander.draws == [.init(count: bystander.count, size: nil)], "\(step.name)")
             }
         }
 
-        @Test func readerRowsDrawAtTheReaderSizeThroughout() throws {
+        @Test func readerRowsDrawAtTheReaderSizeThroughout() async throws {
             let rows = DrawRecorder()
-            let host = FreesideFont.$screenshotDynamicTypeSize.withValue(.accessibility3) {
-                mount(
+            let host = try await FreesideFont.$screenshotDynamicTypeSize.withValue(.accessibility3) {
+                try await mount(
                     SpecApprovalReaderViewport {
                         LazyVStack(spacing: 0) {
                             ForEach(0..<60, id: \.self) { _ in
@@ -185,17 +185,17 @@
             }
             expectReaderSize("mount")
             rows.count += 1
-            settle(host)
+            try await settle(host)
             expectReaderSize("update")
-            try reachesEnd(verticalScroll(in: host))
+            try await reachesEnd(verticalScroll(in: host))
             expectReaderSize("scroll")
         }
 
         private func mount(
             text: String, width: CGFloat, height: CGFloat, size: DynamicTypeSize = .large
-        ) -> ReaderHost {
-            FreesideFont.$screenshotDynamicTypeSize.withValue(size) {
-                mount(
+        ) async throws -> ReaderHost {
+            try await FreesideFont.$screenshotDynamicTypeSize.withValue(size) {
+                try await mount(
                     SpecApprovalReaderViewport {
                         SpecificationReaderView(
                             text: text, mediaType: .text_sol_markdown,
@@ -206,7 +206,7 @@
             }
         }
 
-        private func mount(_ view: some View, width: CGFloat, height: CGFloat) -> ReaderHost {
+        private func mount(_ view: some View, width: CGFloat, height: CGFloat) async throws -> ReaderHost {
             _ = FreesideFont.registration
             let driver = ScrollDriver()
             let host = ReaderHost(
@@ -222,9 +222,9 @@
             window.isReleasedWhenClosed = false
             window.contentView = host
             host.testWindow = window
-            FreesideFont.$screenshotDynamicTypeSize.withValue(nil) {
+            try await FreesideFont.$screenshotDynamicTypeSize.withValue(nil) {
                 window.orderFront(nil)
-                settle(host)
+                try await settle(host)
             }
             return host
         }
@@ -274,18 +274,18 @@
             return try #require(vertical.first)
         }
 
-        private func reachesEnd(_ scroll: NSScrollView) throws {
+        private func reachesEnd(_ scroll: NSScrollView) async throws {
             let document = try #require(scroll.documentView)
             var ancestor: NSView? = scroll
             while ancestor != nil && !(ancestor is ReaderHost) { ancestor = ancestor?.superview }
             let host = try #require(ancestor as? ReaderHost)
             for _ in 0..<5 {
                 host.driver?.toEnd?()
-                settle(host)
+                try await settle(host)
                 scroll.contentView.scroll(
                     to: NSPoint(x: 0, y: max(0, document.frame.maxY - scroll.contentSize.height)))
                 scroll.reflectScrolledClipView(scroll.contentView)
-                settle(host)
+                try await settle(host)
             }
             #expect(scroll.documentVisibleRect.maxY >= document.frame.maxY - 1)
             #expect(scroll.documentVisibleRect.minY < document.frame.maxY)
@@ -314,12 +314,11 @@
             return own + view.subviews.flatMap { mountedText(in: $0) }
         }
 
-        private func settle(_ host: NSView) {
-            let deadline = Date().addingTimeInterval(0.05)
-            repeat {
+        private func settle(_ host: NSView) async throws {
+            for _ in 0..<5 {
                 host.layoutSubtreeIfNeeded()
-                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
-            } while Date() < deadline
+                try await Task.sleep(for: .milliseconds(10))
+            }
         }
     }
 #endif
