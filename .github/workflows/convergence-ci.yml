@@ -58,6 +58,15 @@ jobs:
       SWIFT_FORMAT_VERSION: 6.4.4
     steps:
       - uses: actions/checkout@v4
+      - name: Turn Spotlight off
+        run: sudo mdutil -a -i off
+      - name: Start the xcrun lookups
+        run: |
+          (
+            sdk="$(xcrun --sdk macosx --show-sdk-path)"
+            xcrun --sdk "$sdk" --show-sdk-platform-path
+            for tool in swift metal xctest vtool; do xcrun --sdk "$sdk" --find "$tool"; done
+          ) >"$RUNNER_TEMP/xcrun-lookups.log" 2>&1 </dev/null &
       # The Swift build cache key's parts: the OS, the pinned Xcode build,
       # the toolchain, and app/'s git tree, which covers every file's name,
       # mode, and content (hashFiles hashes contents only, so a rename would
@@ -248,6 +257,7 @@ jobs:
           # a run that misses builds its own (#3292). Assertion failures keep
           # their source locations; crash backtraces lose line numbers.
           CONVERGENCE_NO_DEBUG_INFO: '1'
+          CONVERGENCE_FIXED_SWIFT_ENV: '1'
         run: bash scripts/check.sh convergence
       # Runs whenever the gate started and the job wasn't cancelled, so a
       # format finding shows even when the convergence pass failed. The
