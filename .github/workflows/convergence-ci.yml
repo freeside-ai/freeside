@@ -67,6 +67,9 @@ jobs:
             xcrun --sdk "$sdk" --show-sdk-platform-path
             for tool in swift metal xctest vtool; do xcrun --sdk "$sdk" --find "$tool"; done
           ) >"$RUNNER_TEMP/xcrun-lookups.log" 2>&1 </dev/null &
+          for platform in appletvos iphoneos watchos xros; do
+            xcrun --sdk "$platform" --show-sdk-platform-path >"$RUNNER_TEMP/xcrun-$platform.log" 2>&1 </dev/null &
+          done
       # The Swift build cache key's parts: the OS, the pinned Xcode build,
       # the toolchain, and app/'s git tree, which covers every file's name,
       # mode, and content (hashFiles hashes contents only, so a rename would
