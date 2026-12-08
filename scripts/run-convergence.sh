@@ -470,7 +470,7 @@ while true; do
   if ((SECONDS >= deadline)); then
     abort_stalled_runs
   fi
-  sleep 2
+  sleep 0.2
 done
 
 # Wait for every run before printing, so one failure doesn't cut the
