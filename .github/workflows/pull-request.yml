@@ -20,6 +20,11 @@ name: pull request
 
 on:
   pull_request:
+    paths-ignore:
+      - .github/workflows/pull-request.yml
+      - .github/workflows/swift-warm-diag.yml
+      - scripts/swift-warm-diag.sh
+      - scripts/swift-build-times.py
 
 permissions:
   contents: read

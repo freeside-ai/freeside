@@ -1,0 +1,72 @@
+name: swift warm diag
+
+# Diagnostic only, on a draft PR that never merges: one macOS job that times
+# where a job's first swift build spends the seconds before SwiftPM's own
+# build clock starts, on main's restored Swift build.
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/swift-warm-diag.yml
+      - scripts/swift-warm-diag.sh
+
+permissions:
+  contents: read
+
+jobs:
+  diag:
+    name: swift warm diag
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the process sampler
+        run: bash scripts/swift-warm-diag.sh sampler
+      - name: Time the toolchain's first uses and a tiny package
+        run: bash scripts/swift-warm-diag.sh early
+      - name: Resolve the Swift build key
+        id: swift-key
+        run: |
+          toolchain="$(swift --version 2>&1 | grep -o 'swiftlang-[^ )]*' | head -n1)"
+          xcode="$(xcodebuild -version | awk '/^Build version/ {print $3}')"
+          tree="$(git rev-parse HEAD:app)"
+          echo "image=${ImageOS}" >>"$GITHUB_OUTPUT"
+          echo "xcode=${xcode}" >>"$GITHUB_OUTPUT"
+          echo "toolchain=${toolchain}" >>"$GITHUB_OUTPUT"
+          echo "tree=${tree}" >>"$GITHUB_OUTPUT"
+      - name: Restore the SwiftPM mirror
+        uses: actions/cache/restore@v4
+        with:
+          path: .swiftpm-mirror
+          key: swiftpm-mirror-v1-${{ hashFiles('app/Package.resolved') }}
+          restore-keys: swiftpm-mirror-v1-
+      - name: Link the SwiftPM mirror into SwiftPM's cache
+        run: |
+          mkdir -p .swiftpm-mirror ~/Library/Caches/org.swift.swiftpm
+          rm -rf ~/Library/Caches/org.swift.swiftpm/repositories
+          ln -s "$PWD/.swiftpm-mirror" ~/Library/Caches/org.swift.swiftpm/repositories
+      - name: Restore main's Swift build
+        id: swift-build
+        uses: actions/cache/restore@v4
+        with:
+          path: app/.build
+          key: swift-build-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-key.outputs.image }}-${{ steps.swift-key.outputs.xcode }}-${{ steps.swift-key.outputs.toolchain }}-${{ steps.swift-key.outputs.tree }}-diag
+          restore-keys: swift-build-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-key.outputs.image }}-${{ steps.swift-key.outputs.xcode }}-${{ steps.swift-key.outputs.toolchain }}-
+      - name: Apply the recorded source times
+        run: |
+          echo "matched: ${{ steps.swift-build.outputs.cache-matched-key }}"
+          du -sh app/.build || true
+          python3 scripts/swift-build-times.py apply app app/.build/source-times.tsv
+      - name: Time the app's package load and builds
+        run: bash scripts/swift-warm-diag.sh app
+      - name: Show the timestamped heads
+        if: always()
+        run: bash scripts/swift-warm-diag.sh report
+      - name: Upload the diagnostic logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: swift-warm-diag
+          path: ${{ runner.temp }}/diag
