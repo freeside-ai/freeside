@@ -65,6 +65,17 @@ TWO_SLICES_PHASES = {'harness': 40.736611, 'loading': 50.417461, 'build': 305.09
                      'slice_0': 288.266, 'slice_1': 98.06}
 
 
+def two_build_steps():
+    return TWO_SLICES.replace(
+        'running: swift build --build-tests --only-use-versions-from-resolved-file',
+        'running: swift build --target FreesideCore --only-use-versions-from-resolved-file').replace(
+        '2026-11-17T02:17:51.0827930Z [486 / 488] FreesideCoreTests-product\n',
+        '2026-11-17T02:15:00.0000000Z Build complete! (133.34 sec)\n'
+        '2026-11-17T02:15:00.1000000Z running: swift build --build-tests --only-use-versions-from-resolved-file\n'
+        '2026-11-17T02:15:02.1000000Z Building for debugging...\n'
+        '2026-11-17T02:17:51.0827930Z [486 / 488] FreesideCoreTests-product\n')
+
+
 def one_slice():
     """TWO_SLICES as a one-slice run: no selector, and no shard-1 log."""
     lines = []
@@ -103,6 +114,19 @@ class ParseLog(unittest.TestCase):
 
     def test_two_slices(self):
         self.assertPhases(parse(TWO_SLICES), TWO_SLICES_PHASES)
+
+    def test_two_build_steps_sum_their_loading_and_build(self):
+        want = dict(TWO_SLICES_PHASES, loading=50.417461 + 2.0, build=305.094103 - 2.1)
+        self.assertPhases(parse(two_build_steps()), want)
+
+    def test_build_lines_must_form_ordered_groups(self):
+        with self.assertRaisesRegex(phases.LogError,
+                                    "phase 'build': marker 'built' appears 1 times for 2 swift build commands"):
+            parse(without(two_build_steps(), 'Build complete! (133.34 sec)'))
+        overlapping = two_build_steps().replace('2026-11-17T02:15:00.0000000Z Build complete!',
+                                                '2026-11-17T02:15:01.0000000Z Build complete!')
+        with self.assertRaisesRegex(phases.LogError, "phase 'build': timestamps go backward between"):
+            parse(overlapping)
 
     def test_linked_scratch_paths_line_ends_the_clone_phase(self):
         linked = TWO_SLICES.replace('cloned app/.build 2 times in', 'linked app/.build into 2 slice scratch paths in')

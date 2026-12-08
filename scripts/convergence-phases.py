@@ -24,11 +24,15 @@ the job's non-skipped steps before `Run the convergence pass
 timestamp in the job log to the next (`gh run view --job ID --log`):
 
     harness   `##[group]Run bash scripts/check.sh convergence` to `harness ready: api=`
-    loading   `running: swift build` to `Building for `
-    build     `Building for ` to `Build complete!`
-    clone     `Build complete!` to `cloned app/.build K times in`, or
+    loading   each `running: swift build` to its `Building for `, summed
+    build     each `Building for ` to its `Build complete!`, summed
+    clone     the last `Build complete!` to `cloned app/.build K times in`, or
               `linked app/.build into K slice scratch paths in`
     tests     the first `HH:MM:SS starting: ` to `HH:MM:SS all runs finished`
+
+`run-convergence.sh` builds in two `swift build` steps since #4348, the
+libraries and then the test targets, so a log holds one or two groups of the
+three build lines; the two build phases sum over the groups.
 
 The harness phase starts at the step's own group line, so it holds the
 harness build whether or not the log prints `building freeside-signet-dev`.
@@ -44,9 +48,10 @@ are print times. Main and slice I are each the sum of that log's
 startup, so they don't sum to the test phase, which is wall time.
 
 Fails loudly, exit 1: fewer than N qualifying jobs, a missing or repeated
-marker, timestamps out of phase order, a process log with no passing
-summary, slice logs not numbered 0 to K-1, or a failed test run or
-`run-convergence:` error line. It never reports a short or missing phase.
+marker, build lines that don't form whole groups, timestamps out of phase
+order, a process log with no passing summary, slice logs not numbered 0 to
+K-1, or a failed test run or `run-convergence:` error line. It never reports
+a short or missing phase.
 """
 
 import argparse
@@ -61,9 +66,6 @@ JOB = 'convergence / convergence (real daemon + Swift client)'
 APP_STEP = 'Verify pinned swift-format version'
 PASS_STEP = 'Run the convergence pass (scripts/check.sh)'
 
-# Marker lines in the order they appear, each matched against a log line's
-# text after its timestamp. `starting` repeats once per process; the parser
-# takes the first and checks the count against the clone line.
 MARKERS = [
     ('step', re.compile(r'##\[group\]Run bash scripts/check\.sh convergence$')),
     ('ready', re.compile(r'harness ready: api=')),
@@ -78,6 +80,8 @@ PHASES = [('harness', 'step', 'ready'), ('loading', 'build_command', 'compiling'
           ('build', 'compiling', 'built'), ('clone', 'built', 'cloned'),
           ('tests', 'starting', 'finished')]
 PHASE_OF = {marker: phase for phase, start, end in reversed(PHASES) for marker in (end, start)}
+BUILD_STEP = ('build_command', 'compiling', 'built')
+REPEATING = set(BUILD_STEP) | {'starting'}
 SECTION = re.compile(r'==> (main|shard-\d+)\.log <==$')
 PASSED = re.compile(r'✔ Test run with .* passed after ([0-9.]+) seconds')
 FAILED = re.compile(r'✘ Test run with |run-convergence: ')
@@ -130,15 +134,34 @@ def parse_log(lines):
         phase = PHASE_OF[name]
         if not hits:
             raise LogError(f'phase {phase!r}: missing marker {name!r}')
-        if len(hits) > 1 and name != 'starting':
+        if len(hits) > 1 and name not in REPEATING:
             raise LogError(f'phase {phase!r}: marker {name!r} appears {len(hits)} times')
         if previous is not None and hits[0][0] < previous:
             raise LogError(f'phase {phase!r}: timestamps go backward at marker {name!r}')
-        found[name], counts[name], previous = hits[0], len(hits), hits[0][0]
-    slices = int(found['cloned'][1].group(1) or found['cloned'][1].group(2))
+        found[name], counts[name] = hits, len(hits)
+        previous = hits[-1][0] if name == 'built' else hits[0][0]
+    steps = counts['build_command']
+    for name in BUILD_STEP[1:]:
+        if counts[name] != steps:
+            raise LogError(f'phase {PHASE_OF[name]!r}: marker {name!r} appears {counts[name]} times '
+                           f'for {steps} swift build commands')
+    build_times = [found[name][i][0] for i in range(steps) for name in BUILD_STEP]
+    if build_times != sorted(build_times):
+        raise LogError("phase 'build': timestamps go backward between swift build steps")
+    slices = int(found['cloned'][0][1].group(1) or found['cloned'][0][1].group(2))
     if counts['starting'] != slices + 1:
         raise LogError(f"phase 'tests': {counts['starting']} processes started for {slices} slices")
-    result = {phase: found[end][0] - found[start][0] for phase, start, end in PHASES}
+
+    def span(start, end, step=0):
+        return found[end][step][0] - found[start][step][0]
+
+    result = {
+        'harness': span('step', 'ready'),
+        'loading': sum(span('build_command', 'compiling', i) for i in range(steps)),
+        'build': sum(span('compiling', 'built', i) for i in range(steps)),
+        'clone': found['cloned'][0][0] - found['built'][-1][0],
+        'tests': span('starting', 'finished'),
+    }
 
     sums, current = {}, None
     for _, text in printed:
