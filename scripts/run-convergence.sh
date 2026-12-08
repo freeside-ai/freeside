@@ -17,9 +17,9 @@
 # CI uses it so one macOS job covers the whole Darwin-only suite
 # (FreesideCoreTests, the screenshot regressions) and the convergence pass;
 # the build is the same either way, since `--filter` selects at run time
-# (#2248). It builds the test bundle once, then runs every suite but
-# ScreenshotRegressionTests in one `swift test` while the screenshot matrix
-# renders as concurrent slices beside it, each slice a `swift test` with
+# (#2248). It runs every suite but ScreenshotRegressionTests in one
+# `swift test` while the screenshot matrix renders as concurrent slices
+# beside it, each slice a `swift test` with
 # FREESIDE_SCREENSHOT_SHARD=<index>/<count>. Each slice also runs its share
 # of the accessibility insertion pass, split by surface name (#3291), and
 # slice 0 runs the suite's other tests. The matrix and the pass run serially
@@ -41,6 +41,9 @@
 # process tree, and every run's log, stops those processes, and exits 1.
 # Ending itself guarantees the logs print even when an external cancel
 # signal would never let the EXIT trap finish (#3311).
+#
+# Both paths build the test bundle once with `swift build --build-tests`,
+# then run every `swift test` with --skip-build.
 #
 # --skip-build runs the test bundle already in app/.build instead of
 # building one. CI sets it only on an exact hit of the Swift build cache,
@@ -73,9 +76,13 @@
 # SwiftPM rebuilds app/.build whenever the flags change, so they keep
 # sharing it with plain `swift build` and `swift test`.
 #
-# --fixed-swift-env runs the build through scripts/swift-fixed-env.sh, so
-# its environment matches the one app-ci.yml's cached build ran in, and
-# SwiftPM reuses the manifest cache the restored build carries. Only CI
+# --fixed-swift-env runs every `swift build`, on both paths, through
+# scripts/swift-fixed-env.sh, so its environment matches the one
+# app-ci.yml's cached build ran in, and SwiftPM reuses the manifest cache
+# the restored build carries. The `swift test` runs keep the caller's
+# environment: each carries per-run variables the tests read, such as the
+# convergence URLs, and SwiftPM keys its manifest cache on every variable,
+# so they could not match the cached build's environment anyway. Only CI
 # sets it (CONVERGENCE_FIXED_SWIFT_ENV).
 #
 # In a slot of the macOS verification executor (#3155) the sandbox admits
@@ -364,9 +371,19 @@ swift_args=(--only-use-versions-from-resolved-file ${sandbox_args[@]+"${sandbox_
 if [[ -z "$all_tests" ]]; then
   swift_args+=(--filter FreesideConvergenceTests)
 fi
-if [[ -n "$skip_build" ]]; then
-  swift_args+=(--skip-build)
+if [[ -z "$skip_build" ]]; then
+  build_env=()
+  if [[ -n "$fixed_swift_env" ]]; then
+    build_env=(bash "$repo_root/scripts/swift-fixed-env.sh")
+  fi
+  build_args=(--build-tests --only-use-versions-from-resolved-file ${sandbox_args[@]+"${sandbox_args[@]}"} ${debug_info_args[@]+"${debug_info_args[@]}"})
+  echo "running: swift build ${build_args[*]}" >&2
+  (
+    cd "$repo_root/app" &&
+      ${build_env[@]+"${build_env[@]}"} swift build "${build_args[@]}"
+  ) 2>&1 | tee "$workdir/swift-build.log"
 fi
+swift_args+=(--skip-build)
 if [[ -z "$all_tests" ]]; then
   echo "running: swift test ${swift_args[*]}" >&2
   test_log="$workdir/swift-test.log"
@@ -383,25 +400,7 @@ if [[ -z "$all_tests" ]]; then
   exit 0
 fi
 
-# --all-tests: build once, then run every suite but the screenshot
-# regressions on app/.build while the regressions run as slices, each on
-# its own scratch path linked to app/.build (see the header). Every run takes
-# swift_args, so a flag added there reaches each of them.
-run_args=("${swift_args[@]}")
-if [[ -z "$skip_build" ]]; then
-  build_env=()
-  if [[ -n "$fixed_swift_env" ]]; then
-    build_env=(bash "$repo_root/scripts/swift-fixed-env.sh")
-  fi
-  build_args=(--build-tests --only-use-versions-from-resolved-file ${sandbox_args[@]+"${sandbox_args[@]}"} ${debug_info_args[@]+"${debug_info_args[@]}"})
-  echo "running: swift build ${build_args[*]}" >&2
-  (
-    cd "$repo_root/app" &&
-      ${build_env[@]+"${build_env[@]}"} swift build "${build_args[@]}"
-  ) 2>&1 | tee "$workdir/swift-build.log"
-  run_args+=(--skip-build)
-fi
-main_args=("${run_args[@]}" --skip ScreenshotRegressionTests)
+main_args=("${swift_args[@]}" --skip ScreenshotRegressionTests)
 
 link_start=$SECONDS
 for ((i = 0; i < shards; i++)); do
@@ -438,7 +437,7 @@ for ((i = 0; i < shards; i++)); do
   if ((i == 0)); then
     filters=(--filter ScreenshotRegressionTests)
   fi
-  shard_args=("${run_args[@]}" --scratch-path "$workdir/shard-$i" "${filters[@]}")
+  shard_args=("${swift_args[@]}" --scratch-path "$workdir/shard-$i" "${filters[@]}")
   selector=""
   if ((shards > 1)); then
     selector="$i/$shards"
