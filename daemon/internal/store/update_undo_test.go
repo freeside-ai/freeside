@@ -622,22 +622,24 @@ func TestUndoUpdateRefusesARestoredCopyAtANewerSchema(t *testing.T) {
 func TestUndoUpdateRemovesTheCheckpointLastSoAFailedRemovalResumes(t *testing.T) {
 	t.Parallel()
 	f := newUndoFixture(t, migrated(t))
-	localBackupDir := filepath.Dir(f.localBackup)
-	if err := os.Chmod(localBackupDir, 0o500); err != nil { //nolint:gosec // a test-owned directory made unwritable so its backup cannot be removed
+	aside := filepath.Join(t.TempDir(), "latest.backup")
+	if err := os.Rename(f.localBackup, aside); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if err := os.Chmod(localBackupDir, 0o700); err != nil { //nolint:gosec // a test-owned directory needs its write bit back for cleanup
-			t.Error(err)
-		}
-	})
-	if _, err := store.UndoUpdate(t.Context(), f.db, f.checkpoint, f.sha256); err == nil {
-		t.Fatal("UndoUpdate removed a backup in an unwritable directory")
+	if err := os.MkdirAll(filepath.Join(f.localBackup, "held"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := store.UndoUpdate(t.Context(), f.db, f.checkpoint, f.sha256)
+	if err == nil || !strings.Contains(err.Error(), f.localBackup) {
+		t.Fatalf("UndoUpdate with a non-empty directory at the backup = %v, want its removal refused by path", err)
 	}
 	if _, err := os.Stat(f.checkpoint); err != nil {
 		t.Fatalf("checkpoint after a failed removal: %v, want it kept for the rerun", err)
 	}
-	if err := os.Chmod(localBackupDir, 0o700); err != nil { //nolint:gosec // a test-owned directory gets its write bit back for the rerun
+	if err := os.RemoveAll(f.localBackup); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(aside, f.localBackup); err != nil {
 		t.Fatal(err)
 	}
 	result, err := store.UndoUpdate(t.Context(), f.db, f.checkpoint, f.sha256)

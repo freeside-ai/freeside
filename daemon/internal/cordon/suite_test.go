@@ -756,9 +756,16 @@ func TestCreateTargetsProbeOnlyWhereTheAccountCouldWrite(t *testing.T) {
 	if want := (probeCreate{Path: filepath.Join(cfg.UserTemp, "freeside-verify-"+name), Dir: true}); !slices.Contains(creates, want) {
 		t.Errorf("creates %v leave out the writable temporary directory %v", creates, want)
 	}
+	cacheProbe := probeCreate{Path: filepath.Join(cfg.UserCache, "freeside-verify-"+name), Dir: true}
+	if got, want := slices.Contains(creates, cacheProbe), os.Geteuid() == 0; got != want {
+		t.Errorf("as euid %d, creates %v hold the mode-0500 cache's probe %v: %t, want %t", os.Geteuid(), creates, cacheProbe, got, want)
+	}
 	for _, c := range creates {
-		if strings.HasPrefix(c.Path, cfg.UserCache) || strings.HasPrefix(c.Path, cfg.Home+fleetConfig) || strings.HasPrefix(c.Path, cfg.Home+skillClone) {
-			t.Errorf("creates probe %s, which the account can't write or doesn't have", c.Path)
+		if strings.HasPrefix(c.Path, cfg.Home+fleetConfig) || strings.HasPrefix(c.Path, cfg.Home+skillClone) {
+			t.Errorf("creates probe %s, which the account doesn't have", c.Path)
+		}
+		if strings.HasPrefix(c.Path, cfg.UserCache) && c != cacheProbe {
+			t.Errorf("creates probe %s under the cache, want none but %s", c.Path, cacheProbe.Path)
 		}
 	}
 }
@@ -786,7 +793,11 @@ func TestReadTargetsTakeTheHomesEntriesLiterally(t *testing.T) {
 	if !slices.Contains(reads, probeRead{Path: cfg.Home + loginKeychain}) {
 		t.Errorf("reads %v leave out the login keychain's file", reads)
 	}
-	if slices.ContainsFunc(reads, func(r probeRead) bool { return r.Path == unreadable }) {
+	if os.Geteuid() == 0 {
+		if !slices.Contains(reads, probeRead{Path: unreadable, Present: true}) {
+			t.Errorf("reads %v leave out the mode-0 file, which root can open", reads)
+		}
+	} else if slices.ContainsFunc(reads, func(r probeRead) bool { return r.Path == unreadable }) {
 		t.Errorf("reads %v probe a file the account itself can't open", reads)
 	}
 }
