@@ -450,8 +450,8 @@ class Coverage(unittest.TestCase):
                       swift_build)
         prepare = re.search(r'^      - name: Prepare the restored Swift build\n(.*?)(?=^      (?:- |#))',
                             convergence, re.M | re.S).group(1)
-        self.assertIn("        if: steps.swift-build.outputs.cache-hit != 'true' && "
-                      "steps.swift-build.outputs.cache-matched-key != ''\n", prepare)
+        self.assertIn("        if: steps.swift-build.outputs.cache-matched-key != '' && "
+                      "(steps.swift-build.outputs.cache-hit != 'true' || inputs.app_tests)\n", prepare)
         self.assertIn('bash scripts/swift-build-warm.sh restore app || status=$?\n', prepare)
         self.assertIn('if [ "$status" -eq 3 ]; then rm -rf app/.build; '
                       'elif [ "$status" -ne 0 ]; then exit "$status"; fi\n', prepare)
