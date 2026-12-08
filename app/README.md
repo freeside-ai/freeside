@@ -675,17 +675,22 @@ copies SwiftPM's manifest cache into the entry, and prunes what SwiftPM
 regenerates. The `convergence` job restores the entry, falling back to the
 newest entry for the same image, Xcode, and toolchain when the tree's own is
 absent; the key's `v3` prefix keeps that fallback from matching an entry
-without the record. After a fallback restore, `scripts/swift-build-warm.sh
-restore` gives each file whose content matches the record its recorded time
-back and restores the manifest cache, so SwiftPM recompiles only what
-changed; a changed or new file keeps its checkout time and is rebuilt. When
-the entry has no usable record, the job deletes the restored build and
-builds cold. The job then builds through the same fixed environment
+without the record. After a fallback restore, and after an exact hit when
+the app tests run, `scripts/swift-build-warm.sh restore` gives each file
+whose content matches the record its recorded time back and restores the
+manifest cache, so SwiftPM recompiles only what changed; a changed or new
+file keeps its checkout time and is rebuilt. On an exact hit every file
+matches, so nothing recompiles. When the entry has no usable record, the job
+deletes the restored build and builds cold. Every `swift build` the job runs,
+with or without the app tests, goes through the same fixed environment
 (`CONVERGENCE_FIXED_SWIFT_ENV`, `scripts/run-convergence.sh
 --fixed-swift-env`), because SwiftPM keys its manifest cache on the whole
-environment. On an exact hit for a PR without the app component it runs
-`swift test --skip-build` instead (`CONVERGENCE_SKIP_BUILD`,
-`scripts/run-convergence.sh --skip-build`); an app PR always builds. After
+environment. The `swift test` runs keep the job's environment, so they
+re-evaluate the manifests: each run carries its own variables, such as the
+convergence URLs and the screenshot slice. On an exact hit for a PR without
+the app component the job runs `swift test --skip-build` with no build
+(`CONVERGENCE_SKIP_BUILD`, `scripts/run-convergence.sh --skip-build`); an
+app PR always builds. After
 an Xcode or toolchain change every run misses until the next push to `main`
 that touches `app/`, and PRs build cold meanwhile. CI builds the bundle
 without debug info (`-debug-info-format none`, both in the writer and in the
