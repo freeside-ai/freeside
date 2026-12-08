@@ -722,10 +722,12 @@ matrix as concurrent slices beside the other suites
 (`scripts/run-convergence.sh --all-tests`, #2292). Each slice runs its share
 of the matrix and of the accessibility insertion pass (#3291), and the job
 fails when a slice log lacks the insertion pass's own pass line. Each slice
-is a `swift test --skip-build --scratch-path` run on its own APFS clone of
-`app/.build` (`cp -c -R`), because SwiftPM holds the `app/.build` lock for
-the whole of a `swift test` run: concurrent `swift test` runs on one scratch
-path wait for each other and save nothing.
+is a `swift test --skip-build --scratch-path` run on its own scratch path,
+because SwiftPM holds the scratch path's lock for the whole of a `swift test`
+run: concurrent `swift test` runs on one scratch path wait for each other and
+save nothing. That scratch path holds a copy of
+`app/.build/workspace-state.json` and symlinks to `app/.build`'s `artifacts`,
+`checkouts`, and `out`, which a `--skip-build` run only reads.
 
 To measure where that job's time goes, run
 `python3 -I scripts/convergence-phases.py [--jobs N] [--scan M] [--created RANGE]`
@@ -733,7 +735,7 @@ from the repository root (#3290). It reads the newest N (default 20) successful
 `convergence` jobs on app PRs, and only those: a PR without the app component
 runs a different, much shorter job. It prints each job's total, setup before
 the pass, harness build and start, package loading, `swift build`, the
-`app/.build` clones, and the test phase, then their medians and ranges. One
+`app/.build` setup, and the test phase, then their medians and ranges. One
 CI run proves nothing, because runner speed alone moved the same build
 between 154 and 373 s. The main process and slice rows are the sum of each
 process's `swift test` run summaries, so they are test time, not wall time,

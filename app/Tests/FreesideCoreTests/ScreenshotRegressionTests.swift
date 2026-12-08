@@ -2062,6 +2062,64 @@
                 }
             }
 
+            try await appendDecisionCardSurfaces(
+                to: &surfaces,
+                at: dynamicTypeSize,
+                client: client,
+                inbox: inbox,
+                specification: specification,
+                store: store)
+            let adjudicationSnapshot = AttentionFixtures.fixture(type: .finding_adjudication)
+            let adjudication = adjudicationSnapshot.item
+            let routes: [Components.Schemas.AdjudicationRoute] = [.remediate, .park_revision, .park_separate_work]
+            let adjudicationValidated = await validatedDecision(
+                adjudicationSnapshot,
+                drawing: routes.map { AttentionFixtures.findingAdjudicationFixture(route: $0).item })
+            let recommendedDetail = DecisionDetailView(
+                store: adjudicationValidated.store,
+                itemID: adjudication.id,
+                loadsAttachments: false,
+                showsValidationProgress: false,
+                model: adjudicationValidated.model
+            )
+            let tasks = TaskFixtures.defaultTasks()
+            try await appendRunAndTaskSurfaces(
+                to: &surfaces,
+                at: dynamicTypeSize,
+                adjudication: adjudication,
+                client: client,
+                dispute: dispute,
+                inbox: inbox,
+                recommendedDetail: recommendedDetail,
+                routes: routes,
+                specification: specification,
+                store: store,
+                tasks: tasks,
+                usage: usage)
+            try await appendPanelSurfaces(
+                to: &surfaces,
+                at: dynamicTypeSize,
+                adjudication: adjudication,
+                client: client,
+                health: health,
+                inbox: inbox,
+                recommendedDetail: recommendedDetail,
+                server: server,
+                specification: specification,
+                store: store,
+                tasks: tasks,
+                unreachable: unreachable)
+            return surfaces
+        }
+
+        private func appendDecisionCardSurfaces(
+            to surfaces: inout [Surface],
+            at dynamicTypeSize: DynamicTypeSize,
+            client: Client,
+            inbox: [Components.Schemas.AttentionItemSnapshot],
+            specification: Components.Schemas.AttentionItemSnapshot,
+            store: InboxStore
+        ) async throws {
             var drawnTypes = Set<Components.Schemas.AttentionType>()
             for snapshot in inbox where snapshot.item.status == .open && drawnTypes.insert(snapshot.item._type).inserted
             {
@@ -2809,19 +2867,22 @@
                 }
             }
 
-            let adjudicationSnapshot = AttentionFixtures.fixture(type: .finding_adjudication)
-            let adjudication = adjudicationSnapshot.item
-            let routes: [Components.Schemas.AdjudicationRoute] = [.remediate, .park_revision, .park_separate_work]
-            let adjudicationValidated = await validatedDecision(
-                adjudicationSnapshot,
-                drawing: routes.map { AttentionFixtures.findingAdjudicationFixture(route: $0).item })
-            let recommendedDetail = DecisionDetailView(
-                store: adjudicationValidated.store,
-                itemID: adjudication.id,
-                loadsAttachments: false,
-                showsValidationProgress: false,
-                model: adjudicationValidated.model
-            )
+        }
+
+        private func appendRunAndTaskSurfaces(
+            to surfaces: inout [Surface],
+            at dynamicTypeSize: DynamicTypeSize,
+            adjudication: Components.Schemas.AttentionItem,
+            client: Client,
+            dispute: Components.Schemas.AttentionItemSnapshot,
+            inbox: [Components.Schemas.AttentionItemSnapshot],
+            recommendedDetail: DecisionDetailView,
+            routes: [Components.Schemas.AdjudicationRoute],
+            specification: Components.Schemas.AttentionItemSnapshot,
+            store: InboxStore,
+            tasks: [Components.Schemas.TaskSnapshot],
+            usage: AccountUsageModel
+        ) async throws {
             let preferencesSuite = "FreesideScreenshotFootPreferences-\(UUID().uuidString)"
             guard let preferencesDefaults = UserDefaults(suiteName: preferencesSuite) else {
                 throw ScreenshotError.preferencesUnavailable
@@ -2939,7 +3000,6 @@
             guard let activeRun = runs.first(where: { $0.run.id == RunFixtures.activeRunID }) else {
                 throw ScreenshotError.missingActiveRun
             }
-            let tasks = TaskFixtures.defaultTasks()
             guard let retryTask = tasks.first(where: { $0.task.id == TaskFixtures.retryTaskID }) else {
                 throw ScreenshotError.missingRetryTask
             }
@@ -3959,6 +4019,22 @@
                 }
             }
 
+        }
+
+        private func appendPanelSurfaces(
+            to surfaces: inout [Surface],
+            at dynamicTypeSize: DynamicTypeSize,
+            adjudication: Components.Schemas.AttentionItem,
+            client: Client,
+            health: Components.Schemas.AttentionItemSnapshot,
+            inbox: [Components.Schemas.AttentionItemSnapshot],
+            recommendedDetail: DecisionDetailView,
+            server: MockServer,
+            specification: Components.Schemas.AttentionItemSnapshot,
+            store: InboxStore,
+            tasks: [Components.Schemas.TaskSnapshot],
+            unreachable: Components.Schemas.AttentionItemSnapshot
+        ) async throws {
             await server.seedPairingCode("483911")
             let pairing = PairingModel(
                 client: client,
@@ -5276,7 +5352,6 @@
                             view: view))
                 }
             }
-            return surfaces
         }
 
         private func taskStyleSurfaces() -> [Surface] {

@@ -26,7 +26,8 @@ timestamp in the job log to the next (`gh run view --job ID --log`):
     harness   `##[group]Run bash scripts/check.sh convergence` to `harness ready: api=`
     loading   `running: swift build` to `Building for `
     build     `Building for ` to `Build complete!`
-    clone     `Build complete!` to `cloned app/.build K times in`
+    clone     `Build complete!` to `cloned app/.build K times in`, or
+              `linked app/.build into K slice scratch paths in`
     tests     the first `HH:MM:SS starting: ` to `HH:MM:SS all runs finished`
 
 The harness phase starts at the step's own group line, so it holds the
@@ -69,7 +70,7 @@ MARKERS = [
     ('build_command', re.compile(r'running: swift build ')),
     ('compiling', re.compile(r'Building for ')),
     ('built', re.compile(r'Build complete!')),
-    ('cloned', re.compile(r'cloned app/\.build (\d+) times in ')),
+    ('cloned', re.compile(r'(?:cloned app/\.build (\d+) times|linked app/\.build into (\d+) slice scratch paths) in ')),
     ('starting', re.compile(r'\d\d:\d\d:\d\d starting: ')),
     ('finished', re.compile(r'\d\d:\d\d:\d\d all runs finished$')),
 ]
@@ -134,7 +135,7 @@ def parse_log(lines):
         if previous is not None and hits[0][0] < previous:
             raise LogError(f'phase {phase!r}: timestamps go backward at marker {name!r}')
         found[name], counts[name], previous = hits[0], len(hits), hits[0][0]
-    slices = int(found['cloned'][1].group(1))
+    slices = int(found['cloned'][1].group(1) or found['cloned'][1].group(2))
     if counts['starting'] != slices + 1:
         raise LogError(f"phase 'tests': {counts['starting']} processes started for {slices} slices")
     result = {phase: found[end][0] - found[start][0] for phase, start, end in PHASES}

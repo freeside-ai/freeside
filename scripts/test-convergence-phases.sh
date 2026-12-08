@@ -104,6 +104,10 @@ class ParseLog(unittest.TestCase):
     def test_two_slices(self):
         self.assertPhases(parse(TWO_SLICES), TWO_SLICES_PHASES)
 
+    def test_linked_scratch_paths_line_ends_the_clone_phase(self):
+        linked = TWO_SLICES.replace('cloned app/.build 2 times in', 'linked app/.build into 2 slice scratch paths in')
+        self.assertPhases(parse(linked), TWO_SLICES_PHASES)
+
     def test_one_slice(self):
         want = dict(TWO_SLICES_PHASES)
         del want['slice_1']
