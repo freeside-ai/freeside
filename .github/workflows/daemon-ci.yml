@@ -238,7 +238,20 @@ jobs:
           DAEMON_TEST_SHARD_COUNT: ${{ matrix.count }}
           DAEMON_TEST_INTEGRATION_SHARDS: 3
           DAEMON_TEST_EVIDENCE_DIR: ${{ github.workspace }}/evidence
-        run: bash scripts/check.sh daemon test
+          GOCACHE: ${{ steps.go-cache.outputs.build }}
+          GOMODCACHE: ${{ steps.go-cache.outputs.mod }}
+        run: |
+          mapfile -d '' -t runner_env < <(env -0)
+          sudo env "${runner_env[@]}" bash -c '
+            [ "$(id -u)" = 0 ] || { echo "daemon test: euid $(id -u), want 0" >&2; exit 1; }
+            [ -n "${DAEMON_TEST_SHARD_KIND:-}" ] || { echo "daemon test: the shard environment did not reach root" >&2; exit 1; }
+            exec bash scripts/check.sh daemon test'
+      - name: Return the caches and workspace to the runner user
+        if: always()
+        env:
+          GOCACHE_DIR: ${{ steps.go-cache.outputs.build }}
+          GOMODCACHE_DIR: ${{ steps.go-cache.outputs.mod }}
+        run: sudo chown -R "$(id -u):$(id -g)" "$GOCACHE_DIR" "$GOMODCACHE_DIR" "$GITHUB_WORKSPACE"
       - name: Compile the freesided test binary for the saved cache
         if: github.event_name == 'push' && matrix.kind == 'rest'
         working-directory: daemon
