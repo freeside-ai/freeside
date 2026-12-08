@@ -233,7 +233,7 @@ jobs:
           key: swift-build-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-key.outputs.image }}-${{ steps.swift-key.outputs.xcode }}-${{ steps.swift-key.outputs.toolchain }}-${{ steps.swift-key.outputs.tree }}
           restore-keys: swift-build-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-key.outputs.image }}-${{ steps.swift-key.outputs.xcode }}-${{ steps.swift-key.outputs.toolchain }}-
       - name: Prepare the restored Swift build
-        if: steps.swift-build.outputs.cache-hit != 'true' && steps.swift-build.outputs.cache-matched-key != ''
+        if: steps.swift-build.outputs.cache-matched-key != '' && (steps.swift-build.outputs.cache-hit != 'true' || inputs.app_tests)
         run: |
           status=0
           bash scripts/swift-build-warm.sh restore app || status=$?

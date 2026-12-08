@@ -450,8 +450,8 @@ class Coverage(unittest.TestCase):
                       swift_build)
         prepare = re.search(r'^      - name: Prepare the restored Swift build\n(.*?)(?=^      (?:- |#))',
                             convergence, re.M | re.S).group(1)
-        self.assertIn("        if: steps.swift-build.outputs.cache-hit != 'true' && "
-                      "steps.swift-build.outputs.cache-matched-key != ''\n", prepare)
+        self.assertIn("        if: steps.swift-build.outputs.cache-matched-key != '' && "
+                      "(steps.swift-build.outputs.cache-hit != 'true' || inputs.app_tests)\n", prepare)
         self.assertIn('bash scripts/swift-build-warm.sh restore app || status=$?\n', prepare)
         self.assertIn('if [ "$status" -eq 3 ]; then rm -rf app/.build; '
                       'elif [ "$status" -ne 0 ]; then exit "$status"; fi\n', prepare)
@@ -533,6 +533,20 @@ class Coverage(unittest.TestCase):
             self.assertNotIn('APP_MACVERIFY', workflow.read_text(), workflow.name)
         self.assertEqual(re.findall(r'^ *swift_args\+=\((.*)\)$', runner, re.M),
                          ['--filter FreesideConvergenceTests', '--skip-build'])
+        build_line = '      ${build_env[@]+"${build_env[@]}"} swift build "${build_args[@]}"\n'
+        self.assertEqual(re.findall(r'^[^#\n]*\bswift build\b.*$', runner, re.M),
+                         ['  echo "running: swift build ${build_args[*]}" >&2', build_line.rstrip('\n')])
+        self.assertIn('  if [[ -n "$fixed_swift_env" ]]; then\n'
+                      '    build_env=(bash "$repo_root/scripts/swift-fixed-env.sh")\n  fi\n', runner)
+        convergence_only = runner.index('if [[ -z "$all_tests" ]]; then\n  echo "running: swift test')
+        self.assertLess(runner.index(build_line), runner.index('\nswift_args+=(--skip-build)\n'))
+        self.assertLess(runner.index('\nswift_args+=(--skip-build)\n'), convergence_only)
+        swift_tests = re.findall(r'^.*\bswift test "\$\{.*$', runner, re.M)
+        self.assertEqual(len(swift_tests), 3)
+        for line in swift_tests:
+            self.assertNotIn('build_env', line)
+        self.assertEqual(re.findall(r'^[^#\n]*swift-fixed-env\.sh.*$', runner, re.M),
+                         ['    build_env=(bash "$repo_root/scripts/swift-fixed-env.sh")'])
         # The convergence harness cache (#3293): macos-main writes the
         # binary on a push to main, keyed on daemon/'s git tree, and the
         # convergence job restores it on an exact key with no fallback, so
