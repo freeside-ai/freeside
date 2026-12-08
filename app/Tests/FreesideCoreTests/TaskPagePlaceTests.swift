@@ -160,7 +160,7 @@ import Testing
     import AppKit
     import Synchronization
 
-    @Suite(.serialized, .needsWindowServerSession) @MainActor struct TaskPagePlaceHostedTests {
+    @Suite(.needsWindowServerSession) @MainActor struct TaskPagePlaceHostedTests {
         final class Served: Sendable {
             struct State: Sendable {
                 var items: [Components.Schemas.AttentionItemSnapshot] = []
