@@ -8,3 +8,4 @@ set -euo pipefail
 
 exec env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin "HOME=${HOME:?}" \
   "DEVELOPER_DIR=${DEVELOPER_DIR:?}" LANG=en_US.UTF-8 "$@"
+
