@@ -23,11 +23,13 @@
 # of the accessibility insertion pass, split by surface name (#3291), and
 # slice 0 runs the suite's other tests. The matrix and the pass run serially
 # on the main actor, so one process left two of the runner's three cores
-# idle for most of the job (#2292). Each slice runs from its own clone of
-# app/.build through `--scratch-path` (`cp -c`: an APFS clone with no extra
-# disk, or a full copy where the volume can't clone), because
-# SwiftPM holds the app/.build lock for a whole `swift test` run, so
-# concurrent runs on one scratch path would run one after another.
+# idle for most of the job (#2292). Each slice runs on its own
+# `--scratch-path`, because SwiftPM holds the scratch path's lock for a
+# whole `swift test` run, so concurrent runs on one scratch path would run
+# one after another. A slice's scratch path holds a copy of app/.build's
+# workspace-state.json and symlinks to its artifacts, checkouts, and out:
+# a `swift test --skip-build` run reads those and writes only its own lock
+# and markers at the top of the scratch path.
 # CONVERGENCE_SCREENSHOT_SHARDS sets the slice count: default the smaller of
 # the core count and 2, because on the three-core runner two slices beat
 # three, whose extra process slowed the other suites more than it sped the
@@ -374,8 +376,8 @@ if [[ -z "$all_tests" ]]; then
 fi
 
 # --all-tests: build once, then run every suite but the screenshot
-# regressions on app/.build while the regressions run as slices, each in
-# its own APFS clone of app/.build (see the header). Every run takes
+# regressions on app/.build while the regressions run as slices, each on
+# its own scratch path linked to app/.build (see the header). Every run takes
 # swift_args, so a flag added there reaches each of them.
 run_args=("${swift_args[@]}")
 if [[ -z "$skip_build" ]]; then
@@ -389,25 +391,16 @@ if [[ -z "$skip_build" ]]; then
 fi
 main_args=("${run_args[@]}" --skip ScreenshotRegressionTests)
 
-# Wait for every clone before failing, so cleanup never removes a
-# directory a clone is still writing.
-clone_start=$SECONDS
-clone_pids=()
+link_start=$SECONDS
 for ((i = 0; i < shards; i++)); do
-  cp -c -R "$repo_root/app/.build" "$workdir/shard-$i" &
-  clone_pids+=($!)
+  scratch="$workdir/shard-$i"
+  mkdir "$scratch"
+  cp "$repo_root/app/.build/workspace-state.json" "$scratch/"
+  for entry in artifacts checkouts out; do
+    ln -s "$repo_root/app/.build/$entry" "$scratch/$entry"
+  done
 done
-clone_failed=""
-for pid in "${clone_pids[@]}"; do
-  if ! wait "$pid"; then
-    clone_failed=1
-  fi
-done
-if [[ -n "$clone_failed" ]]; then
-  echo "run-convergence: cloning app/.build failed" >&2
-  exit 1
-fi
-echo "cloned app/.build $shards times in $((SECONDS - clone_start))s" >&2
+echo "linked app/.build into $shards slice scratch paths in $((SECONDS - link_start))s" >&2
 
 # Redirected to a file, the test process's stdout is block-buffered, so a
 # stopped run would lose its unflushed tail (including the hung test's
