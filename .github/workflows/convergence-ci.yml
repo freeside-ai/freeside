@@ -227,6 +227,13 @@ jobs:
           # under a minute when #2249 measured it.
           path: app/.build
           key: swift-build-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-key.outputs.image }}-${{ steps.swift-key.outputs.xcode }}-${{ steps.swift-key.outputs.toolchain }}-${{ steps.swift-key.outputs.tree }}
+          restore-keys: swift-build-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-key.outputs.image }}-${{ steps.swift-key.outputs.xcode }}-${{ steps.swift-key.outputs.toolchain }}-
+      - name: Prepare the restored Swift build
+        if: steps.swift-build.outputs.cache-hit != 'true' && steps.swift-build.outputs.cache-matched-key != ''
+        run: |
+          status=0
+          bash scripts/swift-build-warm.sh restore app || status=$?
+          if [ "$status" -eq 3 ]; then rm -rf app/.build; elif [ "$status" -ne 0 ]; then exit "$status"; fi
       - name: Run the convergence pass (scripts/check.sh)
         env:
           CONVERGENCE_ALL_TESTS: ${{ inputs.app_tests && '1' || '' }}

@@ -193,7 +193,7 @@ jobs:
         run: swift build --only-use-versions-from-resolved-file --build-tests -debug-info-format none
       - name: Record the source file times
         if: steps.swift-build.outputs.cache-hit != 'true'
-        run: python3 scripts/swift-build-times.py record app app/.build/source-times.tsv
+        run: bash scripts/swift-build-warm.sh save app
       - name: Record the Swift build size
         if: steps.swift-build.outputs.cache-hit != 'true'
         run: du -sh app/.build
