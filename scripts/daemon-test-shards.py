@@ -70,6 +70,10 @@ DARWIN_SELECTION = [
     {"package": "internal/exec/claude", "families": [
         "TestRuntimeDependencyCleanupDoesNotFollowReplacementSymlink"],
      "reason": "filesystem: the non-Linux mv branch"},
+    {"package": "internal/cordon", "families": [
+        "TestCreateTargetsProbeOnlyWhereTheAccountCouldWrite",
+        "TestReadTargetsTakeTheHomesEntriesLiterally"],
+     "reason": "uid: their mode cases hold only for an ordinary user, and Linux CI runs as root"},
 ]
 
 # The rest shard's heaviest packages, heaviest first, by their walls in the
