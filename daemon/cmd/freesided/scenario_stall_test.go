@@ -26,6 +26,8 @@ func TestScenarioStalledProjectHoldsUpNoOther(t *testing.T) {
 	for _, row := range []struct {
 		name         string
 		held         []string
+		calls        []string
+		armOn        outboundCall
 		fromDelivery bool
 		stopsAt      outboundCall
 	}{
@@ -49,10 +51,18 @@ func TestScenarioStalledProjectHoldsUpNoOther(t *testing.T) {
 			name: "everything", held: []string{github, git, research},
 			stopsAt: outboundCall{git, "FetchBase"},
 		},
+		{
+			name: "push", held: []string{git}, calls: []string{"PushHead"}, fromDelivery: true,
+			stopsAt: outboundCall{git, "PushHead"},
+		},
+		{
+			name: "github after push", held: []string{github}, armOn: outboundCall{git, "PushHead"}, fromDelivery: true,
+			stopsAt: outboundCall{github, "Token"},
+		},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()
-			hold := newOutboundHold(a.ID, row.held)
+			hold := newOutboundHold(a.ID, row.held, row.calls, row.armOn)
 			if !row.fromDelivery {
 				hold.start()
 			}
@@ -148,19 +158,23 @@ type outboundCall struct{ transport, call string }
 type outboundHold struct {
 	project    domain.ProjectID
 	transports []string
+	calls      []string
+	armOn      outboundCall
 	reached    chan outboundCall
 	released   chan struct{}
 
 	mu       sync.Mutex
 	started  bool
+	armed    bool
 	ended    bool
 	held     int
 	returned int
 }
 
-func newOutboundHold(project domain.ProjectID, transports []string) *outboundHold {
+func newOutboundHold(project domain.ProjectID, transports, calls []string, armOn outboundCall) *outboundHold {
 	return &outboundHold{
-		project: project, transports: transports,
+		project: project, transports: transports, calls: calls, armOn: armOn,
+		armed:   armOn == outboundCall{},
 		reached: make(chan outboundCall, 1), released: make(chan struct{}),
 	}
 }
@@ -181,7 +195,11 @@ func (h *outboundHold) release() {
 }
 
 func (h *outboundHold) before(project domain.ProjectID, transport, call string) {
-	if project != h.project || !slices.Contains(h.transports, transport) || !h.hold(outboundCall{transport, call}) {
+	if project != h.project {
+		return
+	}
+	h.arm(outboundCall{transport, call})
+	if !h.matches(transport, call) || !h.hold(outboundCall{transport, call}) {
 		return
 	}
 	<-h.released
@@ -190,10 +208,22 @@ func (h *outboundHold) before(project domain.ProjectID, transport, call string) 
 	h.returned++
 }
 
+func (h *outboundHold) arm(call outboundCall) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.started && call == h.armOn {
+		h.armed = true
+	}
+}
+
+func (h *outboundHold) matches(transport, call string) bool {
+	return slices.Contains(h.transports, transport) && (h.calls == nil || slices.Contains(h.calls, call))
+}
+
 func (h *outboundHold) hold(call outboundCall) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if !h.started || h.ended {
+	if !h.started || !h.armed || h.ended {
 		return false
 	}
 	if h.held == 0 {
