@@ -691,7 +691,7 @@ that conflicted, whoever rebased reads what the resolution changed:
 
 The record has two forms, and `scripts/landing-measures.py` counts both as
 rebase records, with the limits its header states: a lander comment counts
-when posted before the merge or within an hour after it, and a hand-back
+when posted before the merge or within two hours after it, and a hand-back
 comment never counts.
 
 - **The author's:** after a rebase the author ran, the reading goes in the

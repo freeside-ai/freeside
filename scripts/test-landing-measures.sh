@@ -295,9 +295,9 @@ with tempfile.TemporaryDirectory() as repo:
                                 user="owner")],
                    43: [comment(1, "the range-diff looks fine",
                                 user="chatgpt-codex-connector[bot]"),
-                        comment(3, "range-diff an hour and a minute after "
+                        comment(4, "range-diff two hours and a minute after "
                                    "the merge", user="owner", minute=1)],
-                   44: [comment(2, "Rebased onto #43, half an hour after "
+                   44: [comment(3, "Rebased onto #43, an hour and a half after "
                                    "the merge.\n\n```\n$ git range-diff A B C\n```",
                                 user="owner", minute=30)],
                    45: [comment(1, "`rebase-conflict`: the range-diff drops "

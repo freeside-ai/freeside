@@ -49,7 +49,7 @@ What each measure reads:
    Audit): merged PR bodies whose Verification section mentions
    range-diff, the author's record of a rebase the author ran, and merged
    PRs that carry a comment by a non-bot user mentioning range-diff, posted
-   before the merge or within an hour after it and not a hand-back comment,
+   before the merge or within two hours after it and not a hand-back comment,
    the lander's record of a rebase it resolved or reworked.
 3. Wait to land. Per merged PR, hours from ready-for-review (the last
    ready_for_review event, else creation) to merge, from the last push
@@ -69,9 +69,9 @@ What it cannot see:
 - The rebase record's two forms are matched by the word range-diff alone, so
   a Verification section or comment that mentions range-diff for another
   reason also matches, and a record that omits the word is missed. Any
-  non-bot comment mentioning range-diff before the merge or in the hour
-  after it counts; a lander comment posted more than an hour after the
-  merge is missed. A hand-back comment is recognized only by its pairing
+  non-bot comment mentioning range-diff before the merge or in the two
+  hours after it counts; a lander comment posted more than two hours after
+  the merge is missed. A hand-back comment is recognized only by its pairing
   with a hand-back label, so a hand-back with no label is not excluded.
 - A hand-back comment has no fixed format; the reason is a heuristic read of
   it, and a hand-back label with no comment by the same actor in the
@@ -136,7 +136,7 @@ HAND_BACK_LABELS = ("needs-rework", "needs-human")
 BASE_ROLES = {"read", "triage", "write", "maintain", "admin"}
 APPROVER_ROLES = {"write", "maintain", "admin"}
 HAND_BACK_COMMENT_WINDOW = dt.timedelta(hours=1)
-LANDER_COMMENT_WINDOW = dt.timedelta(hours=1)
+LANDER_COMMENT_WINDOW = dt.timedelta(hours=2)
 GUARD_TOKEN = re.compile(r"`([a-z]+(?:-[a-z]+)+)`")
 BASE_CHANGES = """query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) {
@@ -940,7 +940,7 @@ def render(snapshot, failures, conflicts, records, waits, discards, top):
             "- Both rebase-record forms are matched by the word range-diff "
             "alone, so a Verification section or non-bot comment that "
             "mentions it for another reason counts. A comment counts when "
-            "posted before the merge or within an hour after it; a hand-back "
+            "posted before the merge or within two hours after it; a hand-back "
             "comment is excluded only when paired with a hand-back label.",
             "- A hand-back comment has no fixed format: its reason is the "
             "first backticked guard-shaped token, else its first line, and "
