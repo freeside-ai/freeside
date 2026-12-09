@@ -696,8 +696,8 @@ struct TaskPageView: View {
                 withRunLines(timeline) { lines in
                     currentRunLead(current.run, in: timeline, lines: lines)
                 }
-                if current.line != nil || current.externalRound != nil || current.showsReview
-                    || !current.specificationSteps.isEmpty
+                if current.line != nil || current.externalRound != nil || current.verificationStep != nil
+                    || current.showsReview || !current.specificationSteps.isEmpty
                 {
                     VStack(alignment: .leading, spacing: 8) {
                         if let line = current.line {
@@ -717,6 +717,10 @@ struct TaskPageView: View {
                             currentRunRow("Steps") { TimelineRail(rows: current.specificationSteps) }
                                 .accessibilityElement(children: .contain)
                         }
+                        if let step = current.verificationStep {
+                            currentRunRow("Step") { verificationStepValue(step) }
+                                .accessibilityElement(children: .combine)
+                        }
                         if current.showsReview {
                             currentRunRow("Review") {
                                 CurrentRunReview(
@@ -730,6 +734,20 @@ struct TaskPageView: View {
             }
         }
         .accessibilityElement(children: .contain)
+        .task(id: current.verifying ? current.run.run_id : nil) {
+            guard current.verifying, screenshotTimeline == nil else { return }
+            await followVerification(runID: current.run.run_id)
+        }
+    }
+
+    private static let verificationPollInterval: Duration = .seconds(5)
+
+    private func followVerification(runID: String) async {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: Self.verificationPollInterval)
+            guard !Task.isCancelled else { return }
+            await coordinator.pollTimeline(for: runID)
+        }
     }
 
     @ViewBuilder
@@ -913,7 +931,31 @@ struct TaskPageView: View {
         }
     }
 
-    private static let currentRunRowLabels = ["Agent", "Round", "Steps", "Review"]
+    private static let currentRunRowLabels = ["Agent", "Round", "Steps", "Step", "Review"]
+
+    @ViewBuilder
+    private func verificationStepValue(_ step: TaskTimelinePresentation.VerificationStep) -> some View {
+        let content = { (now: Date) in
+            VStack(alignment: .leading, spacing: 2) {
+                Text(
+                    "\(step.number) of \(step.count) · "
+                        + RunTimeStripView.duration(max(0, now.timeIntervalSince(step.startedAt)), locale: locale)
+                )
+                .font(FreesideFont.cardBody)
+                .foregroundStyle(Color.ink)
+                Text(step.command)
+                    .font(FreesideFont.monoValue)
+                    .foregroundStyle(Color.inkDim)
+                    .lineLimit(2)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        if pinnedNow == nil {
+            TimelineView(.periodic(from: .now, by: 60)) { context in content(context.date) }
+        } else {
+            content(now)
+        }
+    }
 
     @ViewBuilder
     private func externalRoundValue(_ round: TaskTimelinePresentation.ExternalRound) -> some View {
@@ -1852,6 +1894,15 @@ enum TaskTimelinePresentation {
         let externalRound: ExternalRound?
         var liveTranscript: LiveTranscript?
         var specificationSteps: [TimelineRail.Row] = []
+        var verifying = false
+        var verificationStep: VerificationStep?
+    }
+
+    struct VerificationStep: Equatable {
+        let number: Int
+        let count: Int
+        let command: String
+        let startedAt: Date
     }
 
     struct LiveTranscript: Equatable {
@@ -1945,7 +1996,13 @@ enum TaskTimelinePresentation {
                 runs.first { $0.run.id == run.run_id }.flatMap { liveTranscript(runTimeline, stages: $0.run.stages) }
             },
             specificationSteps: run.role?.value1 == .specification
-                ? specificationSteps(runID: run.run_id, timeline: timeline) : [])
+                ? specificationSteps(runID: run.run_id, timeline: timeline) : [],
+            verifying: runTimeline.map(RunDisplay.isVerifying) ?? false,
+            verificationStep: runTimeline?.current_verification_step.map(\.value1).map {
+                VerificationStep(
+                    number: $0.ordinal + 1, count: $0.step_count, command: RunDisplay.commandLine($0.argv),
+                    startedAt: $0.started_at)
+            })
     }
 
     static func specificationSteps(

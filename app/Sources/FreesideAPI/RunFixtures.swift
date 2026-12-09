@@ -358,6 +358,22 @@ public enum RunFixtures {
             outcomes: noOutcomes)
     }
 
+    public static func verifyingTimeline(runID: String, stepStartedAt: Date) -> Components.Schemas.RunTimeline {
+        .init(
+            as_of_revision: 12, as_of: screenshotInstant, run_id: runID,
+            milestones: [
+                milestone(.run_submitted, runID: runID, minute: 0),
+                milestone(.invocation_started, runID: runID, minute: 1),
+                milestone(.execution_export_recorded, runID: runID, minute: 30),
+                milestone(.verification_started, runID: runID, invocationID: "verify-\(runID)-1", minute: 31),
+            ],
+            invocations: [], admissions: [], outcomes: noOutcomes,
+            current_verification_step: .init(
+                value1: .init(
+                    ordinal: 1, step_count: 3, argv: ["bash", "scripts/check.sh", "daemon", "test"],
+                    started_at: stepStartedAt)))
+    }
+
     public static let readyVerification = Components.Schemas.RunVerificationFacts(
         invocation_id: "verify-\(readyRunID)-1", isolation_class: nil,
         commands: [

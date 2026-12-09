@@ -689,6 +689,19 @@ public final class SyncCoordinator {
             revision: \.as_of_revision)
     }
 
+    public func pollTimeline(for runID: String) async {
+        let generation = timelineGenerations[runID]
+        let requestCacheGeneration = cacheGeneration
+        guard case .ok(let ok)? = try? await store.client.getRunTimeline(path: .init(run_id: runID)),
+            let timeline = try? ok.body.json, !Task.isCancelled,
+            timelineGenerations[runID] == generation, requestCacheGeneration == cacheGeneration,
+            timeline.run_id == runID,
+            timeline.as_of_revision >= timelinesByRunID[runID]?.as_of_revision ?? .min
+        else { return }
+        timelinesByRunID[runID] = timeline
+        observe(revision: timeline.as_of_revision)
+    }
+
     public func refreshTaskTimeline(for taskID: String) async {
         let key = taskHistoryKey(taskID)
         while let existing = taskHistoryRequests[taskID], existing.key == key {
@@ -911,6 +924,12 @@ public final class SyncCoordinator {
         persist()
     }
 
+    static func withoutLiveState(_ timeline: Components.Schemas.RunTimeline) -> Components.Schemas.RunTimeline {
+        var cached = timeline
+        cached.current_verification_step = nil
+        return cached
+    }
+
     @discardableResult
     private func persist() -> Bool {
         let pending = store.pendingCommandsByItemID
@@ -942,7 +961,9 @@ public final class SyncCoordinator {
                     workflowPolicy: cursors == nil ? nil : workflowPolicy,
                     usagePools: cursors == nil ? [] : usagePools,
                     runTimelines: cursors == nil
-                        ? [] : timelinesByRunID.keys.sorted().compactMap { timelinesByRunID[$0] },
+                        ? []
+                        : timelinesByRunID.keys.sorted().compactMap { timelinesByRunID[$0] }
+                            .map(Self.withoutLiveState),
                     tasks: cursors == nil ? [] : tasks,
                     taskTimelines: cursors == nil
                         ? [] : taskTimelinesByTaskID.keys.sorted().compactMap { taskTimelinesByTaskID[$0] },
