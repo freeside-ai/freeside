@@ -19,8 +19,14 @@ Rules:
   CI runs on every pull request, to no selector; any other step to the scripts
   selector. A scripts command with no steps, or with steps that map to more
   than one of these, is refused.
+- A selector entry is a directory prefix ending in /, an exact file, or an
+  exclusion `!<exact README.md path>` that drops that one file from CI's
+  selection. An exclusion that names a directory, a glob, or any file whose
+  basename isn't README.md is refused.
 - A command mapped to a selector carries "paths" equal, as a set, to that
-  selector's entries.
+  selector's entries without its exclusions. The daemon's recipe format
+  refuses globs and has no exclusion, so verification still runs on a
+  README-only change: broader than CI, which is the safe direction.
 - A command mapped to no selector, or that names no check.sh component at
   all, carries no "paths": it always runs.
 - "run_all_on" holds .github/workflows/, which every selector matches
@@ -48,6 +54,9 @@ COMPONENT_SELECTORS = {
 }
 ALWAYS_RUN_SCRIPTS_STEPS = {"tier-a-paths", "credential-literals", "recipe-selectors", "test-guards"}
 REQUIRED_RUN_ALL_ON = (".github/workflows/", "scripts/check.sh")
+EXCLUSION_PREFIX = "!"
+EXCLUDABLE_BASENAME = "README.md"
+GLOB_CHARACTERS = set("*?[]{}")
 RECIPE_KEYS = {"commands", "capture", "run_all_on"}
 COMMAND_KEYS = {"argv", "room", "history", "paths"}
 
@@ -96,12 +105,38 @@ def selector_for(argv):
     return kinds.pop(), None
 
 
+def is_exclusion(entry):
+    return entry.startswith(EXCLUSION_PREFIX)
+
+
+def included(entries):
+    return {entry for entry in entries if not is_exclusion(entry)}
+
+
+def exclusion_problems(found):
+    problems = []
+    for name, entries in found.items():
+        for entry in entries:
+            if not is_exclusion(entry):
+                continue
+            path = entry[len(EXCLUSION_PREFIX) :]
+            exact_readme = (
+                not path.startswith("/")
+                and path.rsplit("/", 1)[-1] == EXCLUDABLE_BASENAME
+                and not GLOB_CHARACTERS & set(path)
+            )
+            if not exact_readme:
+                problems.append(f"selector {name!r} excludes {path!r}, which is not an exact {EXCLUDABLE_BASENAME} path")
+    return problems
+
+
 def command_argv(command):
     return command if isinstance(command, list) else command.get("argv", [])
 
 
 def disagreements(recipe, found):
     problems = [f"recipe carries key {key!r}" for key in sorted(set(recipe) - RECIPE_KEYS)]
+    problems.extend(exclusion_problems(found))
     for index, command in enumerate(recipe.get("commands", [])):
         argv = command_argv(command)
         label = f"command {index} ({' '.join(argv)})"
@@ -119,10 +154,9 @@ def disagreements(recipe, found):
         if name not in found:
             problems.append(f"{label} maps to selector {name!r}, which pull-request.yml does not define")
             continue
-        if paths is None or set(paths) != set(found[name]):
-            problems.append(
-                f"{label} paths {sorted(paths or [])} differ from selector {name!r} {sorted(found[name])}"
-            )
+        expected = included(found[name])
+        if paths is None or set(paths) != expected:
+            problems.append(f"{label} paths {sorted(paths or [])} differ from selector {name!r} {sorted(expected)}")
     run_all_on = recipe.get("run_all_on") or []
     for entry in REQUIRED_RUN_ALL_ON:
         if entry not in run_all_on:

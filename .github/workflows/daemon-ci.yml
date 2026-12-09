@@ -16,6 +16,7 @@ on:
       - "scripts/check-commit-messages.sh"
       - "scripts/check-migration-history.sh"
       - ".github/workflows/daemon-ci.yml"
+      - "!daemon/README.md"
   workflow_call:
 
 permissions:

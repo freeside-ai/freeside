@@ -6507,11 +6507,12 @@ at the new head when nothing it covers changed there.
   stale, which `api digest` misses when the digest constants were refreshed.
   The first three commands always run. Every other command carries the
   `paths` of the `select_component` call in `pull-request.yml` that runs
-  the same check, so it runs when CI would (A command can name the paths
-  that make it run, above). The `daemon` selector names the files outside
-  `daemon/` that daemon tests read: `api/openapi.yaml`, `prompts/`, and the
-  `check-agent-image.sh`, `check-commit-messages.sh`, and
-  `check-migration-history.sh` scripts. `run_all_on` holds the recipe itself,
+  the same check, without that call's `!` README exclusions, so it runs
+  whenever CI would and also on a README-only change (A command can name
+  the paths that make it run, above). The `daemon` selector names the
+  files outside `daemon/` that daemon tests read: `api/openapi.yaml`,
+  `prompts/`, and the `check-agent-image.sh`, `check-commit-messages.sh`,
+  and `check-migration-history.sh` scripts. `run_all_on` holds the recipe itself,
   `scripts/check.sh`, `.github/workflows/`, and the Go and Swift
   dependency manifests (`daemon/go.mod`, `scripts/trackercollect/go.mod`,
   and both `Package.resolved` files). `scripts/check-recipe-selectors.py`,

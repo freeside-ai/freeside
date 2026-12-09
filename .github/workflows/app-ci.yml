@@ -12,6 +12,10 @@ on:
       - "scripts/swift-build-times.py"
       - "scripts/swift-fixed-env.sh"
       - ".github/workflows/app-ci.yml"
+      - "!app/README.md"
+      - "!app/Sources/README.md"
+      - "!app/Tests/README.md"
+      - "!app/CommentTools/README.md"
   # Pull requests run this through pull-request.yml, which selects it
   # from the changed paths and reports the required check. The macOS
   # Swift tests and the swift-format gate run in convergence-ci.yml's one

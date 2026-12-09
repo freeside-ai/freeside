@@ -14,9 +14,6 @@ name: pull request
 # convergence-ci.yml has no push trigger; its list stays the union of the
 # app and daemon lists, and it runs the macOS Swift tests whenever app is
 # selected (`app_tests`), so `app` itself requests no macOS test job.
-# The verification recipe (.freeside/verify.json) copies these lists into
-# its commands' "paths", so a change here changes the recipe too;
-# recipe-selectors.yml fails when they disagree.
 
 on:
   pull_request:
@@ -66,13 +63,16 @@ jobs:
             select_all=true
           fi
 
-          # Every filter entry is a directory prefix (ending in /) or an
-          # exact file. A workflow change selects every component, since
-          # this caller and every called workflow live there.
           changed_under() {
-            local file pattern
+            local file pattern excluded
             for file in "${files[@]}"; do
+              excluded=false
+              for pattern in "$@"; do
+                [[ $pattern == "!$file" ]] && excluded=true
+              done
+              [[ $excluded == true ]] && continue
               for pattern in .github/workflows/ "$@"; do
+                [[ $pattern == '!'* ]] && continue
                 if [[ $pattern == */ && $file == "$pattern"* ]] || [[ $file == "$pattern" ]]; then
                   return 0
                 fi
@@ -94,11 +94,12 @@ jobs:
             scripts/daemon-test-shards.py scripts/daemon-test-shards.json \
             images/agent-claude/ images/agent-codex/ api/openapi.yaml prompts/ \
             scripts/check-agent-image.sh scripts/check-commit-messages.sh \
-            scripts/check-migration-history.sh
+            scripts/check-migration-history.sh '!daemon/README.md'
           select_component app app/ api/openapi.yaml scripts/check.sh \
             daemon/internal/signet/testdata/action-outcomes.golden \
             scripts/swift-build-warm.sh scripts/swift-build-times.py \
-            scripts/swift-fixed-env.sh
+            scripts/swift-fixed-env.sh '!app/README.md' '!app/Sources/README.md' \
+            '!app/Tests/README.md' '!app/CommentTools/README.md'
           select_component api api/ scripts/check.sh scripts/api-contract-digest.sh \
             scripts/api-compatibility-check.sh
           select_component docs docs/plan.md docs/history/decisions.md \
@@ -110,7 +111,9 @@ jobs:
             scripts/run-convergence.sh scripts/check.sh \
             images/agent-claude/ images/agent-codex/ \
             scripts/swift-build-warm.sh scripts/swift-build-times.py \
-            scripts/swift-fixed-env.sh
+            scripts/swift-fixed-env.sh '!daemon/README.md' '!app/README.md' \
+            '!app/Sources/README.md' '!app/Tests/README.md' \
+            '!app/CommentTools/README.md'
           select_component vocabulary daemon/ api/ app/ prompts/ scripts/
 
   daemon:
