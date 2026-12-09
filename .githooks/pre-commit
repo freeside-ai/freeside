@@ -34,7 +34,9 @@ inputs=(
   api/openapi.yaml
   app/Sources/FreesideAPI/openapi-generator-config.yaml
   app/Package.resolved
+  app/scripts/generate-api-client.sh
   app/scripts/write-tolerant-enums.sh
+  scripts/api-contract-digest.sh
 )
 
 # Trigger only when the commit stages a change to an input. Comparing the index
