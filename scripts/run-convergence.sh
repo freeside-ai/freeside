@@ -42,8 +42,14 @@
 # Ending itself guarantees the logs print even when an external cancel
 # signal would never let the EXIT trap finish (#3311).
 #
-# Both paths build the test bundle once with `swift build --build-tests`,
-# then run every `swift test` with --skip-build.
+# Both paths build the test bundle once, in two `swift build` steps with the
+# same flags, then run every `swift test` with --skip-build. The first step,
+# `--target FreesideCore`, builds the library targets; the second,
+# `--build-tests`, builds only the test targets. Asked to rebuild libraries
+# and test targets in one invocation, Swift Build runs them one product after
+# another, while the library step schedules the libraries side by side; on a
+# restored build whose generated API client changed, the two steps took about
+# 25 s against 34 s locally, with byte-identical outputs (#4348).
 #
 # --skip-build runs the test bundle already in app/.build instead of
 # building one. CI sets it only on an exact hit of the Swift build cache,
@@ -376,12 +382,17 @@ if [[ -z "$skip_build" ]]; then
   if [[ -n "$fixed_swift_env" ]]; then
     build_env=(bash "$repo_root/scripts/swift-fixed-env.sh")
   fi
+  swift_build() {
+    echo "running: swift build $*" >&2
+    (
+      cd "$repo_root/app" &&
+        ${build_env[@]+"${build_env[@]}"} swift build "$@"
+    ) 2>&1 | tee -a "$workdir/swift-build.log"
+  }
+  library_args=(--target FreesideCore --only-use-versions-from-resolved-file ${sandbox_args[@]+"${sandbox_args[@]}"} ${debug_info_args[@]+"${debug_info_args[@]}"})
   build_args=(--build-tests --only-use-versions-from-resolved-file ${sandbox_args[@]+"${sandbox_args[@]}"} ${debug_info_args[@]+"${debug_info_args[@]}"})
-  echo "running: swift build ${build_args[*]}" >&2
-  (
-    cd "$repo_root/app" &&
-      ${build_env[@]+"${build_env[@]}"} swift build "${build_args[@]}"
-  ) 2>&1 | tee "$workdir/swift-build.log"
+  swift_build "${library_args[@]}"
+  swift_build "${build_args[@]}"
 fi
 swift_args+=(--skip-build)
 if [[ -z "$all_tests" ]]; then

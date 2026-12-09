@@ -519,6 +519,11 @@ class Coverage(unittest.TestCase):
         self.assertIn('  build_args=(--build-tests --only-use-versions-from-resolved-file '
                       '${sandbox_args[@]+"${sandbox_args[@]}"} '
                       '${debug_info_args[@]+"${debug_info_args[@]}"})\n', runner)
+        self.assertIn('  library_args=(--target FreesideCore --only-use-versions-from-resolved-file '
+                      '${sandbox_args[@]+"${sandbox_args[@]}"} '
+                      '${debug_info_args[@]+"${debug_info_args[@]}"})\n', runner)
+        self.assertEqual(re.findall(r'^ *swift_build (.*)$', runner, re.M),
+                         ['"${library_args[@]}"', '"${build_args[@]}"'])
         self.assertEqual(re.findall(r'debug_info_args=\(([^)]*)\)', runner), ['', no_debug_info])
         self.assertIn('    --no-debug-info) debug_info_args=(' + no_debug_info + ') ;;\n', runner)
         self.assertIn("          CONVERGENCE_NO_DEBUG_INFO: '1'\n", step('Run the convergence pass (scripts/check.sh)'))
@@ -533,13 +538,15 @@ class Coverage(unittest.TestCase):
             self.assertNotIn('APP_MACVERIFY', workflow.read_text(), workflow.name)
         self.assertEqual(re.findall(r'^ *swift_args\+=\((.*)\)$', runner, re.M),
                          ['--filter FreesideConvergenceTests', '--skip-build'])
-        build_line = '      ${build_env[@]+"${build_env[@]}"} swift build "${build_args[@]}"\n'
+        build_line = '        ${build_env[@]+"${build_env[@]}"} swift build "$@"\n'
         self.assertEqual(re.findall(r'^[^#\n]*\bswift build\b.*$', runner, re.M),
-                         ['  echo "running: swift build ${build_args[*]}" >&2', build_line.rstrip('\n')])
+                         ['    echo "running: swift build $*" >&2', build_line.rstrip('\n')])
         self.assertIn('  if [[ -n "$fixed_swift_env" ]]; then\n'
                       '    build_env=(bash "$repo_root/scripts/swift-fixed-env.sh")\n  fi\n', runner)
         convergence_only = runner.index('if [[ -z "$all_tests" ]]; then\n  echo "running: swift test')
-        self.assertLess(runner.index(build_line), runner.index('\nswift_args+=(--skip-build)\n'))
+        self.assertLess(runner.index(build_line), runner.index('  swift_build "${library_args[@]}"\n'))
+        self.assertLess(runner.index('  swift_build "${build_args[@]}"\n'),
+                        runner.index('\nswift_args+=(--skip-build)\n'))
         self.assertLess(runner.index('\nswift_args+=(--skip-build)\n'), convergence_only)
         swift_tests = re.findall(r'^.*\bswift test "\$\{.*$', runner, re.M)
         self.assertEqual(len(swift_tests), 3)
