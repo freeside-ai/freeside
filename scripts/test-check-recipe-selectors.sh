@@ -3,8 +3,10 @@
 #
 # Writes a synthetic recipe and pull-request workflow per case, with no git
 # and no network, runs scripts/check-recipe-selectors.py against them, and
-# asserts the PR workflow runs the check on every pull request. Exit code:
-# 0 when every assertion passes, 1 otherwise.
+# asserts the PR workflow runs the check on every pull request. It also runs
+# the real select step from pull-request.yml against stubbed file lists to
+# check which component README files skip CI. Exit code: 0 when every
+# assertion passes, 1 otherwise.
 set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -37,8 +39,8 @@ begin_case() {
             local component=$1 selected=false
           }
           select_component daemon daemon/ scripts/check.sh \
-            images/agent-claude/
-          select_component app app/ api/openapi.yaml
+            images/agent-claude/ '!daemon/README.md'
+          select_component app app/ api/openapi.yaml '!app/README.md'
           select_component scripts scripts/ .githooks/
           select_component vocabulary daemon/ app/ scripts/
 YML
@@ -216,6 +218,27 @@ run_check
 assert_rc 1
 assert_contains "recipe carries key 'Run_All_On'"
 
+begin_case "a recipe that carries an exclusion fails"
+agreeing
+edit_recipe 'r["commands"][1]["paths"].append("!daemon/README.md")'
+run_check
+assert_rc 1
+assert_contains "differ from selector 'daemon'"
+
+begin_case "an exclusion naming a directory fails"
+agreeing
+sed -i.bak "s|'!daemon/README.md'|'!daemon/'|" "$DIR/workflow.yml"
+run_check
+assert_rc 1
+assert_contains "selector 'daemon' excludes 'daemon/', which is not an exact README.md path"
+
+begin_case "an exclusion naming a file other than README.md fails"
+agreeing
+sed -i.bak "s|'!daemon/README.md'|'!daemon/main.go'|" "$DIR/workflow.yml"
+run_check
+assert_rc 1
+assert_contains "selector 'daemon' excludes 'daemon/main.go', which is not an exact README.md path"
+
 begin_case "a selector defined twice is an input error"
 agreeing
 echo '          select_component app app/' >>"$DIR/workflow.yml"
@@ -265,6 +288,70 @@ RC=$?
 set -e
 assert_rc 0
 assert_contains 'PASS: recipe-selectors workflow is unconditional and required'
+
+begin_case "the real select step skips component README files and nothing else"
+set +e
+OUT=$(python3 - "$SCRIPT_DIR/.." 2>&1 <<'PY'
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+root = Path(sys.argv[1])
+caller = (root / '.github/workflows/pull-request.yml').read_text()
+body = caller.split('        run: |\n', 1)[1].split('\n  daemon:', 1)[0]
+script = """if (( BASH_VERSINFO[0] < 4 )); then
+mapfile() {
+  [[ $1 == -t && $2 == files ]] || return 1
+  files=()
+  while IFS= read -r line; do files[${#files[@]}]=$line; done
+}
+fi
+""" + '\n'.join(line[10:] for line in body.splitlines())
+app_readmes = ['app/README.md', 'app/Sources/README.md', 'app/Tests/README.md', 'app/CommentTools/README.md']
+cases = [
+    (['daemon/README.md'], False, False, False),
+    (app_readmes, False, False, False),
+    (['daemon/internal/inference/triager_prompt.md'], True, False, True),
+    (['daemon/internal/importer/testdata/x.md'], True, False, True),
+    (['app/Sources/FreesideCore/Fonts/LICENSE-SourceSerif.md'], False, True, True),
+    (['app/Sources/FreesideCore/Fonts/README.md'], False, True, True),
+    (['daemon/README.md', 'daemon/main.go'], True, False, True),
+    (['app/README.md', 'app/Sources/FreesideCore/X.swift'], False, True, True),
+]
+failures = []
+with tempfile.TemporaryDirectory() as temporary:
+    directory = Path(temporary)
+    fake = directory / 'gh'
+    fake.write_text('#!/bin/sh\nprintf "%s\\n" "$CHANGED_PATHS"\n')
+    fake.chmod(0o755)
+    output = directory / 'outputs'
+    for paths, daemon, app, convergence in cases:
+        output.write_text('')
+        env = dict(os.environ, PATH=str(directory) + os.pathsep + os.environ['PATH'],
+                   CHANGED_PATHS='\n'.join(paths), CHANGED_FILES=str(len(paths)),
+                   GITHUB_OUTPUT=str(output), GITHUB_REPOSITORY='freeside-ai/freeside', PR='1')
+        result = subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True)
+        if result.returncode != 0:
+            failures.append(f'{paths}: exit {result.returncode}: {result.stderr}')
+            continue
+        selected = dict(line.split('=', 1) for line in output.read_text().splitlines())
+        expected = {'daemon': daemon, 'app': app, 'convergence': convergence, 'vocabulary': True}
+        for component, want in expected.items():
+            if selected.get(component) != str(want).lower():
+                failures.append(f'{paths}: {component}={selected.get(component)}, want {str(want).lower()}')
+for failure in failures:
+    print('FAIL: ' + failure)
+if not failures:
+    print('PASS: select step skips exactly the listed README files')
+sys.exit(1 if failures else 0)
+PY
+)
+RC=$?
+set -e
+assert_rc 0
+assert_contains 'PASS: select step skips exactly the listed README files'
 
 echo
 echo "passed $pass assertion(s), failed $fail"
