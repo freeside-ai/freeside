@@ -298,7 +298,11 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 				if err != nil {
 					return nil, err
 				}
-				return &scenarioRoom{ProcRoom: verify.ProcRoom{Home: home}, recipe: recipe}, nil
+				room := &scenarioRoom{ProcRoom: verify.ProcRoom{Home: home}, recipe: recipe}
+				if hold := sc.BeforeVerificationCommand; hold != nil {
+					room.before = func(ctx context.Context) error { return hold(ctx, image.Repository) }
+				}
+				return room, nil
 			},
 			NewBoundRoom: nil,
 		},
