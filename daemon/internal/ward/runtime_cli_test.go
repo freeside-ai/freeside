@@ -706,6 +706,36 @@ func TestListInspectExportWithholdStderr(t *testing.T) {
 	}
 }
 
+func TestExitedReadKeepsStderrOutOfItsText(t *testing.T) {
+	t.Parallel()
+	bin := filepath.Join(t.TempDir(), "container-fixture")
+	execfixture.Write(t, bin, []byte("#!/bin/sh\nprintf 'XPC connection interrupted\\n' >&2\nexit 7\n"), 0o700)
+	rt := NewCLIRuntime(bin)
+	ctx := context.Background()
+	calls := map[string]struct {
+		call   func() error
+		marked bool
+	}{
+		"inspect": {func() error { _, err := rt.Inspect(ctx, "gate-name"); return err }, true},
+		"list":    {func() error { _, err := rt.ListContainers(ctx); return err }, true},
+		"export":  {func() error { return rt.ExportRootFS(ctx, "gate-name", &bytes.Buffer{}, 0) }, false},
+	}
+	for name, tc := range calls {
+		t.Run(name, func(t *testing.T) {
+			err := tc.call()
+			if got := errors.Is(err, errRuntimeReadExited); got != tc.marked {
+				t.Fatalf("%s marked as an exited read = %v, want %v (err %v)", name, got, tc.marked, err)
+			}
+			if strings.Contains(err.Error(), "XPC") {
+				t.Errorf("%s error text carried stderr: %v", name, err)
+			}
+			if tc.marked && !strings.Contains(string(runtimeReadStderr(err)), "XPC connection interrupted") {
+				t.Errorf("%s lost its stderr tail: %q", name, runtimeReadStderr(err))
+			}
+		})
+	}
+}
+
 func TestRuntimeStderrKeepsItsTail(t *testing.T) {
 	t.Parallel()
 	bin := filepath.Join(t.TempDir(), "container-fixture")

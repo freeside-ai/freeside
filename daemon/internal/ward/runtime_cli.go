@@ -57,8 +57,18 @@ const (
 
 func (c *CLIRuntime) run(ctx context.Context, args ...string) ([]byte, error) {
 	stdout := procbound.NewTailBuffer(maxRuntimeOutput)
-	if err := c.runTo(ctx, stdout, false, args...); err != nil {
-		return nil, err
+	stderr := procbound.NewTailBuffer(maxRuntimeReadStderr)
+	cmd := osexec.CommandContext(ctx, c.bin, args...) //nolint:gosec // bin is operator-configured; caller fields reach argv only through the fail-closed spec phrasing above
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	started := time.Now()
+	if err := procbound.Run(cmd, procbound.DefaultWaitDelay); err != nil {
+		wrapped := fmt.Errorf("container %s: %w", contextEndedOperation(ctx, args[0], started), err)
+		var exit *osexec.ExitError
+		if ctx.Err() == nil && errors.As(err, &exit) && exit.Exited() {
+			return nil, &runtimeReadExit{err: wrapped, stderr: stderr.Bytes()}
+		}
+		return nil, wrapped
 	}
 	if stdout.Truncated() {
 		return nil, fmt.Errorf("container %s: stdout exceeded the %d-byte cap", args[0], maxRuntimeOutput)
@@ -73,6 +83,29 @@ func (c *CLIRuntime) runDiscard(ctx context.Context, reportStderr bool, args ...
 func (c *CLIRuntime) runTo(ctx context.Context, stdout io.Writer, reportStderr bool, args ...string) error {
 	cmd := osexec.CommandContext(ctx, c.bin, args...) //nolint:gosec // bin is operator-configured; caller fields reach argv only through the fail-closed spec phrasing above
 	return runPrepared(ctx, cmd, stdout, reportStderr, args[0])
+}
+
+const maxRuntimeReadStderr = 512
+
+var errRuntimeReadExited = errors.New("container CLI read exited non-zero")
+
+type runtimeReadExit struct {
+	err    error
+	stderr []byte
+}
+
+func (e *runtimeReadExit) Error() string { return e.err.Error() }
+
+func (e *runtimeReadExit) Unwrap() error { return e.err }
+
+func (e *runtimeReadExit) Is(target error) bool { return target == errRuntimeReadExited }
+
+func runtimeReadStderr(err error) []byte {
+	var exit *runtimeReadExit
+	if errors.As(err, &exit) {
+		return exit.stderr
+	}
+	return nil
 }
 
 var errStderrTruncated = errors.New("stderr truncated")

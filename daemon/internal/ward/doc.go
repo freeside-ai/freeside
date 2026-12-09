@@ -192,6 +192,20 @@
 // Revisit when Apple container exposes immutable runtime IDs or conditional
 // deletion.
 //
+// # Read Retry
+//
+// New wraps its runtime so a list or inspect call whose CLI ran and exited
+// non-zero is retried up to runtimeReadRetries times, one PollInterval apart,
+// inside the caller's context. A check still passes only on a read that
+// succeeded, so a retry can delay a failure but never turn one into a pass. A
+// decode failure, a wrong identity, a killed CLI, or an ended context is not
+// retried, and no mutation is. The error text stays the exit status alone,
+// because list and inspect stderr can name an object the gate didn't create
+// (devlog/2026-07-16-1720-ward-handoff-backend.md, round 31); each failed
+// attempt instead logs its call, target, attempt, error, and the screened
+// 512-byte stderr tail to the daemon log
+// (devlog/2026-12-09-0911-ward-read-retry.md).
+//
 // # Restart Safety
 //
 // Restart safety pairs the handoff journal (an injected seam, like the lease
@@ -364,6 +378,8 @@
 //     lifecycle, and the read-only base attestation
 //   - runtime_cli.go CLIRuntime, the os/exec-backed Apple container
 //     implementation (one of two os/exec importers, with verification_room.go)
+//   - runtime_retry.go the wrapper New puts around its runtime that retries a
+//     list or inspect the CLI exited on (Read Retry)
 //   - runtime_ops.go runtimeOps, the runtime and configuration primitives the
 //     handoff gate and the review lifecycle share
 //   - helper_role.go runHelperRole, the one create-to-absence sequence a
