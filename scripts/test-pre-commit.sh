@@ -306,6 +306,21 @@ set -e
 assert_rc 1
 assert_contains 'Generated API client changed'
 
+begin_case "tolerant-enum writer edit staged alone is refused, then succeeds"
+setup_repo
+cat >"$REPO/app/scripts/write-tolerant-enums.sh" <<'WRITER'
+#!/usr/bin/env bash
+printf 'tolerant: v2\n' >"$(dirname "$0")/../Sources/FreesideAPI/TolerantEnums.swift"
+WRITER
+git -C "$REPO" add app/scripts/write-tolerant-enums.sh
+commit_git commit -q -m 'Change the tolerant-enum writer'
+assert_rc 1
+assert_contains 'app/Sources/FreesideAPI/TolerantEnums.swift'
+assert_file_exists "$ARGSFILE"
+git -C "$REPO" add app/Sources/FreesideAPI/TolerantEnums.swift
+commit_git commit -q -m 'Change the tolerant-enum writer and regenerate'
+assert_rc 0
+
 begin_case "no-git: an up-to-date tree passes and stays unchanged"
 setup_export
 cp -R "$EXPORT" "$TMP/before$case_number"
