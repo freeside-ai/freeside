@@ -167,6 +167,7 @@ jobs:
           version: ${{ env.GOLANGCI_LINT_VERSION }}
           working-directory: daemon
           skip-cache: true
+          args: --verbose --show-stats
       - name: Save golangci-lint cache
         if: github.event_name == 'push'
         uses: actions/cache/save@v4
