@@ -642,10 +642,16 @@ enum RunHistoryPresentation {
     ) -> Bool {
         let id = invocation.invocation_id
         if invocation.live {
+            let liveStages: Set<String> = [
+                Components.Schemas.StageName.specification.rawValue,
+                Components.Schemas.StageName.implementation.rawValue,
+            ]
             return invocation.status == .running
                 && stages.contains { stage in
-                    RunDisplay.canonicalStageName(stage.name) == Components.Schemas.StageName.implementation.rawValue
-                        && stage.attempts.contains { $0.invocation_id == id }
+                    liveStages.contains(RunDisplay.canonicalStageName(stage.name))
+                        && stage.attempts.contains {
+                            $0.invocation_id == id && $0.purpose?.value1 != .discussion_reply
+                        }
                 }
         }
         let ended: Set<Components.Schemas.ObservedInvocationStatus> = [

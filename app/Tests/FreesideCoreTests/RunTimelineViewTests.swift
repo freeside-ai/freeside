@@ -279,7 +279,7 @@ import Testing
         #expect(RunHistoryPresentation.transcriptOpens(ended, stages: run.stages, reviewRounds: []))
     }
 
-    @Test func liveWriterSkipsAWriterNotObservedLiveAndANonImplementationStage() throws {
+    @Test func liveWriterSkipsAWriterNotObservedLiveAndAVerifier() throws {
         var run = try #require(RunFixtures.defaultRuns().first { $0.run.id == RunFixtures.activeRunID }).run
         let base = Date(timeIntervalSinceReferenceDate: 1_000)
         let unobserved = Components.Schemas.InvocationObservation(
@@ -298,6 +298,32 @@ import Testing
             RunHistoryPresentation.liveWriter(in: timeline(run, invocations: [unobserved]), stages: run.stages) == nil)
         #expect(
             RunHistoryPresentation.liveWriter(in: timeline(run, invocations: [verifier]), stages: run.stages) == nil)
+    }
+
+    @Test func liveWriterPicksARunningSpecifierButNotADiscussReply() throws {
+        var run = try #require(RunFixtures.defaultRuns().first { $0.run.id == RunFixtures.activeRunID }).run
+        let base = Date(timeIntervalSinceReferenceDate: 1_000)
+        run.stages = [
+            .init(
+                id: "specification-\(run.id)", run_id: run.id, name: "specification",
+                attempts: [
+                    .init(
+                        id: "attempt-specification-1", stage_id: "specification-\(run.id)", number: 1,
+                        invocation_id: "inv-specification-1"),
+                    .init(
+                        id: "attempt-specification-2", stage_id: "specification-\(run.id)", number: 2,
+                        invocation_id: "inv-specification-2", purpose: .init(value1: .discussion_reply)),
+                ])
+        ]
+        let specifier = Components.Schemas.InvocationObservation(
+            invocation_id: "inv-specification-1", run_id: run.id, status: .running, live: true, observed_at: base)
+        let reply = Components.Schemas.InvocationObservation(
+            invocation_id: "inv-specification-2", run_id: run.id, status: .running, live: true, observed_at: base)
+
+        #expect(
+            RunHistoryPresentation.liveWriter(in: timeline(run, invocations: [specifier]), stages: run.stages)
+                == specifier)
+        #expect(RunHistoryPresentation.liveWriter(in: timeline(run, invocations: [reply]), stages: run.stages) == nil)
     }
 
     @Test func anOpenedTranscriptReadsTheEndedOutcomeTheRunPageWouldPass() throws {
