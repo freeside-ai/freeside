@@ -10,7 +10,13 @@
 # later carries the inverse change, which a clean 3-way merge would
 # silently apply to already-merged work (#47 reverting #48).
 #
-# Exit code: 0 when every assertion passes, 1 otherwise.
+# MERGE_RESULT_AUDIT_CASES, when set, names the cases to run as
+# space-separated two-digit numbers (for example "08 13"); unset runs
+# every case in order. A set value that names no case, or a number with
+# no case, is a usage error.
+#
+# Exit code: 0 when every assertion passes, 1 otherwise, 2 for a bad
+# MERGE_RESULT_AUDIT_CASES.
 set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -602,29 +608,25 @@ case_23() {
   assert_contains "partial clone"
 }
 
-case_01
-case_02
-case_03
-case_04
-case_05
-case_06
-case_07
-case_08
-case_09
-case_10
-case_11
-case_12
-case_13
-case_14
-case_15
-case_16
-case_17
-case_18
-case_19
-case_20
-case_21
-case_22
-case_23
+if [ -n "${MERGE_RESULT_AUDIT_CASES+x}" ]; then
+  read -ra selected_cases <<<"$MERGE_RESULT_AUDIT_CASES"
+  if [ "${#selected_cases[@]}" -eq 0 ]; then
+    echo "MERGE_RESULT_AUDIT_CASES is set but names no case: '$MERGE_RESULT_AUDIT_CASES'" >&2
+    exit 2
+  fi
+  for n in "${selected_cases[@]}"; do
+    if ! declare -F "case_$n" >/dev/null; then
+      echo "MERGE_RESULT_AUDIT_CASES names no such case: '$n'" >&2
+      exit 2
+    fi
+  done
+else
+  mapfile -t selected_cases < <(declare -F | awk '$3 ~ /^case_[0-9][0-9]$/ { print substr($3, 6) }' | LC_ALL=C sort)
+fi
+
+for n in "${selected_cases[@]}"; do
+  "case_$n"
+done
 
 # ---------------------------------------------------------------- summary
 echo
