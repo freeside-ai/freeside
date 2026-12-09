@@ -223,17 +223,26 @@ func TestBuildCacheUpkeepKeepsTheNewestCaches(t *testing.T) {
 
 func TestBuildCacheUpkeepTriesATipOnce(t *testing.T) {
 	t.Parallel()
+	failedOutput := "dropped head\n" + strings.Repeat("passing suite\n", buildCacheFailureOutputBytes/14) +
+		"FAIL [55 a run without a slot]\n"
 	for name, test := range map[string]struct {
-		room    cacheRoom
-		wantErr bool
-		stored  int
-		runs    int
+		room     cacheRoom
+		wantErr  bool
+		errHas   []string
+		errLacks string
+		stored   int
+		runs     int
 	}{
 		"stored":        {stored: 1, runs: 2},
 		"nothing to do": {room: cacheRoom{idle: true}, runs: 2},
-		"a failed command": {wantErr: true, runs: 1, room: cacheRoom{fail: func([]string) (verify.StepResult, error) {
-			return verify.StepResult{ExitCode: 1}, nil
-		}}},
+		"a failed command": {
+			wantErr: true, runs: 1,
+			errHas:   []string{"exited 1\n", "passing suite\nFAIL [55 a run without a slot]"},
+			errLacks: "dropped head",
+			room: cacheRoom{fail: func([]string) (verify.StepResult, error) {
+				return verify.StepResult{ExitCode: 1, Output: []byte(failedOutput)}, nil
+			}},
+		},
 		"a failed last command": {wantErr: true, runs: 2, room: cacheRoom{fail: func(argv []string) (verify.StepResult, error) {
 			if argv[1] == "test" {
 				return verify.StepResult{ExitCode: 1}, nil
@@ -249,8 +258,17 @@ func TestBuildCacheUpkeepTriesATipOnce(t *testing.T) {
 			f := newCacheBuildFixture(t)
 			*f.room = test.room
 			f.room.t = t
-			if err := f.build.Build(t.Context(), f.tip); (err != nil) != test.wantErr {
+			err := f.build.Build(t.Context(), f.tip)
+			if (err != nil) != test.wantErr {
 				t.Fatalf("first build = %v, want an error: %t", err, test.wantErr)
+			}
+			for _, want := range test.errHas {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("first build = %v, want it to contain %q", err, want)
+				}
+			}
+			if test.errLacks != "" && strings.Contains(err.Error(), test.errLacks) {
+				t.Fatalf("first build = %v, want the output past %d bytes dropped", err, buildCacheFailureOutputBytes)
 			}
 			if err := f.build.Build(t.Context(), f.tip); err != nil {
 				t.Fatalf("second build = %v, want nothing to do", err)
