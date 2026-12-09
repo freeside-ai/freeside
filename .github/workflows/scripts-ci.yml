@@ -89,7 +89,8 @@ jobs:
   # Only the real exclusive rename runs here. The stand-in rename matrix
   # needs no macOS: the `test` job's suites step runs it, rename-race
   # injections included, and this run repeats every other case with the
-  # real rename and the real Foundation URL validator.
+  # real rename and the real Foundation URL validator, except the two
+  # mutation cases, which skip here and run in the `test` job.
   mac-installer:
     name: Mac installer real-Swift matrix
     runs-on: macos-26
