@@ -8,7 +8,12 @@
 # through such a symlink, a differently cased spelling, a relative spelling,
 # macOS's /System/Volumes/Data alias (on Darwin only), and an unresolvable
 # `..`; that an unset HOME still checks the passwd home; and that it accepts an ordinary temp path and a
-# sibling whose name only shares a root's prefix. The passwd home is the real
+# sibling whose name only shares a root's prefix. With a checkout argument, it
+# accepts a cordon run's own run/tmp, and a not-yet-created path under it,
+# when the checkout is that run's run/worktree, under either root; and refuses
+# that run/tmp without the checkout, another run's run/tmp, the run's ctl/, the
+# state dir, a run/tmp whose run directory isn't under cordon-runs, and a
+# run/tmp that is a symlink into the state dir. The passwd home is the real
 # account's and is only resolved, never written.
 #
 # Exit code: 0 when every assertion passes, 1 otherwise.
@@ -33,16 +38,23 @@ ln -s "$DEV/daemon" "$TMP/links/to-dev-daemon"
 ln -s "$PROD/daemon/freeside.db" "$TMP/links/to-prod-db"
 ln -s "$DEV/not-yet" "$TMP/links/dangling-to-dev"
 
+RUNS="$PROD/daemon/cordon-runs"
+DEV_RUNS="$DEV/daemon/cordon-runs"
+mkdir -p "$RUNS/c1/run/worktree" "$RUNS/c1/run/tmp" "$RUNS/c1/ctl" "$RUNS/c2/run/tmp" \
+  "$RUNS/c3/run/worktree" "$DEV_RUNS/d1/run/worktree" "$DEV_RUNS/d1/run/tmp" \
+  "$PROD/daemon/other/run/worktree" "$PROD/daemon/other/run/tmp"
+ln -s "$PROD/daemon" "$RUNS/c3/run/tmp"
+
 # A second home whose roots do not exist yet, and whose Application Support
 # is itself a symlink, as a relocated Library can be.
 EMPTY_HOME=$TMP/empty-home
 mkdir -p "$EMPTY_HOME/Library" "$TMP/elsewhere/Application Support"
 ln -s "$TMP/elsewhere/Application Support" "$EMPTY_HOME/Library/Application Support"
 
-# check <expect: refuse|accept> <home|UNSET> <path> [cwd]; the helper runs
-# under set -u, as every caller does.
+# check <expect: refuse|accept> <home|UNSET> <path> [cwd] [checkout]; the
+# helper runs under set -u, as every caller does.
 check() {
-  local expect=$1 home=$2 path=$3 cwd=${4:-$TMP} out rc
+  local expect=$1 home=$2 path=$3 cwd=${4:-$TMP} checkout=${5:-} out rc
   set +e
   out=$(
     cd "$cwd" || exit 99
@@ -50,8 +62,8 @@ check() {
     bash -c '
       set -euo pipefail
       source "$1"
-      refuse_supervised_path test-path "$2"
-    ' _ "$SCRIPT_DIR/supervised-paths.sh" "$path" 2>&1
+      refuse_supervised_path test-path "$2" ${3:+"$3"}
+    ' _ "$SCRIPT_DIR/supervised-paths.sh" "$path" "$checkout" 2>&1
   )
   rc=$?
   set -e
@@ -60,7 +72,7 @@ check() {
     pass=$((pass + 1))
   else
     fail=$((fail + 1))
-    echo "FAIL: expected $expect for \"$path\" (HOME=$home, cwd=$cwd): rc=$rc"
+    echo "FAIL: expected $expect for \"$path\" (HOME=$home, cwd=$cwd, checkout=$checkout): rc=$rc"
     printf '%s\n' "$out" | sed 's/^/    | /'
   fi
 }
@@ -109,6 +121,19 @@ fi
 
 echo "case: an unresolvable path is refused"
 check refuse "$HOME_DIR" "$TMP/plain/missing/../escape"
+
+echo "case: a cordon run's own run/tmp is accepted only from that run's worktree"
+check accept "$HOME_DIR" "$RUNS/c1/run/tmp" "$TMP" "$RUNS/c1/run/worktree"
+check accept "$HOME_DIR" "$RUNS/c1/run/tmp/new/harness" "$TMP" "$RUNS/c1/run/worktree"
+check accept "$HOME_DIR" "$DEV_RUNS/d1/run/tmp" "$TMP" "$DEV_RUNS/d1/run/worktree"
+check refuse "$HOME_DIR" "$RUNS/c1/run/tmp"
+check refuse "$HOME_DIR" "$DEV_RUNS/d1/run/tmp"
+check refuse "$HOME_DIR" "$RUNS/c2/run/tmp" "$TMP" "$RUNS/c1/run/worktree"
+check refuse "$HOME_DIR" "$RUNS/c1/ctl" "$TMP" "$RUNS/c1/run/worktree"
+check refuse "$HOME_DIR" "$PROD/daemon" "$TMP" "$RUNS/c1/run/worktree"
+check refuse "$HOME_DIR" "$DEV/daemon" "$TMP" "$DEV_RUNS/d1/run/worktree"
+check refuse "$HOME_DIR" "$PROD/daemon/other/run/tmp" "$TMP" "$PROD/daemon/other/run/worktree"
+check refuse "$HOME_DIR" "$RUNS/c3/run/tmp" "$TMP" "$RUNS/c3/run/worktree"
 
 echo "case: ordinary paths are accepted"
 check accept "$HOME_DIR" "$TMP/plain"

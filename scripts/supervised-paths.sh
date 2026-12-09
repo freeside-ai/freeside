@@ -4,7 +4,10 @@
 # Sourced, not executed. Defines refuse_supervised_path, which development and
 # exercise scripts call on every state path before they create or use it:
 #
-#   refuse_supervised_path <label> <path> || exit 2
+#   refuse_supervised_path <label> <path> [<checkout>] || exit 2
+#
+# It returns 0 when <path> is outside every supervised root; otherwise it
+# prints why to stderr and returns 1.
 #
 # A supervised root is `Library/Application Support/Freeside` (prod) or
 # `Library/Application Support/Freeside Dev` (dev), under both $HOME and the
@@ -19,6 +22,19 @@
 # This is an early, readable refusal, not the authority: freesided's own
 # environment guard still runs, including the hard-link check for database
 # sidecars that this helper does not copy.
+#
+# The optional <checkout> is the caller's own checkout, for a harness that a
+# cordoned check runs, whose TMPDIR the cordon puts inside the daemon's state
+# dir. When the checkout's physical path is exactly
+# `<D>/cordon-runs/<run id>/run/worktree`, a path that resolves to
+# `<D>/cordon-runs/<run id>/run/tmp` or below it is accepted, compared as exact
+# physical paths with no case folding. Every other path under a supervised
+# root is still refused, including the run's ctl/, another run's directory,
+# and the database, as is a run/tmp that is a symlink out of its run. This
+# keeps #1501's property: the harness writes only into the run directory that
+# already holds the checkout it runs from, and under the cordon Seatbelt
+# denies the rest of the state root. A checkout that cannot be resolved, or
+# has any other shape, grants nothing.
 #
 # Bash 3.2 compatible (macOS /bin/bash): no ${x,,}, mapfile, or associative
 # arrays.
@@ -69,10 +85,9 @@ supervised_account_home() {
   printf '%s\n' "$account_home"
 }
 
-# refuse_supervised_path <label> <path>: returns 0 when <path> is outside every
-# supervised root; otherwise prints why to stderr and returns 1.
 refuse_supervised_path() {
-  local label=$1 path=$2 resolved folded home homes=() tier dir root folded_root
+  local label=$1 path=$2 checkout=${3:-} resolved folded home homes=() tier dir root folded_root
+  local run_dir run_id runs_dir
   [[ -z "${HOME:-}" ]] || homes+=("$HOME")
   if home=$(supervised_account_home); then
     homes+=("$home")
@@ -84,6 +99,16 @@ refuse_supervised_path() {
   if ! resolved=$(supervised_physical_path "$path"); then
     echo "refusing $label \"$path\": it cannot be resolved to check it against the supervised state roots" >&2
     return 1
+  fi
+  if [[ -n "$checkout" ]] && checkout=$(supervised_physical_path "$checkout") &&
+    [[ "$checkout" == */run/worktree ]]; then
+    run_dir=${checkout%/run/worktree}
+    run_id=${run_dir##*/}
+    runs_dir=${run_dir%/*}
+    if [[ -n "$run_id" && "$run_id" != . && "$run_id" != .. && "${runs_dir##*/}" == cordon-runs ]] &&
+      [[ "$resolved" == "$run_dir/run/tmp" || "$resolved" == "$run_dir/run/tmp/"* ]]; then
+      return 0
+    fi
   fi
   folded=$(printf '%s' "$resolved" | tr '[:upper:]' '[:lower:]')
   for home in "${homes[@]}"; do
