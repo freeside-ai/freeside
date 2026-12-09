@@ -1,8 +1,8 @@
 ---
 title: Freeside Project Plan
-revision: 148
+revision: 149
 status: active
-updated: 2026-12-07
+updated: 2026-12-09
 ---
 
 # Freeside
@@ -8834,14 +8834,17 @@ working, until it closes.
   140).
 - **Stage 2: many projects, and the process-wide waits removed.** Every
   gate and loop resolves per project, and a task waits only for the five
-  resource limits or its own project's state. Exit: tasks from two
-  projects on different images are in flight at once in one daemon, their
-  verifications overlap, and breaking one project's readiness holds only
-  that project; and with one project's GitHub, research, and provider calls
-  stalled, the other still dispatches, verifies, and publishes, and the only
-  waits observed are the five resource limits (Section
+  resource limits or its own project's state. Exit: a live run shows tasks
+  from two projects on different images in flight at once in one daemon,
+  and the only waits it observes are the five resource limits (Section
   [5.4](#54-credential-modes-egress-profiles-and-concurrency)), a project's
   own state, and bounds kept on purpose, such as oldest-first memory order.
+  The two projects' verifications overlapping, and breaking one project's
+  readiness holding only that project, are each shown by a live run
+  until an automated test shows it. Automated tests show that with one
+  project's GitHub, research, and provider calls stalled, the other still
+  dispatches, verifies, and publishes; a running daemon has no way to
+  stall one project's calls (revision 149).
 - **Stage 3: operate and measure.** Measure the installed daemon's pace with
   the resource limits raised to what the host carries, and close or
   re-scope the open issues the change affects. Exit: a week's measured pace
@@ -9083,31 +9086,41 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 148 ("A Person Adopts a Swift Manifest Change on a Card"):
+Revision 149 ("Automated Tests Show Part of Stage 2's Exit"):
 
-1. **Image upkeep answers a Swift manifest change with an adoption card**
-   (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes),
-   Project-image upkeep). The card is bound to its refusal record, the
-   package directory, and the SHA-256 digests of the tip's `Package.swift`
-   and `Package.resolved`. Approving it records that pair for the
-   repository, and upkeep rebuilds at any tip whose manifests equal an
-   adopted pair. An unsupported Swift input or an unreadable manifest
-   still raises neither a card nor a task, and a publication rebuild
-   never reads an adopted pair.
-2. **The image-policy adoption card may carry Swift manifest digests**
-   (Section [5.8](#58-control-plane-trust)), beside the recipe digest and
-   registry hosts, and only for a Swift-manifest-class refusal.
+1. **A live run still shows Stage 2's outcome** (Section
+   [11](#11-roadmap-build-order-and-coordination), One Daemon for Every
+   Project, in Three Stages): tasks from two projects on different images
+   in flight at once in one daemon, with the only waits observed the five
+   resource limits, a project's own state, and bounds kept on purpose. A
+   test shows one named wait at a time, never that nothing else made a
+   task wait.
+2. **Overlapping verifications and per-project readiness stay with a live
+   run until automated tests show them** (same section). #3871 makes two
+   projects' verifications overlap on one daemon, and #3878 breaks one
+   project's readiness in the set the daemon composes for two served
+   projects and shows the gates where work starts hold only that project.
+3. **Automated tests show that one project's stalled calls hold up no
+   other** (same section). #3873 holds one project at its push and at the
+   publisher's first GitHub call after it, and #3872 at its provider calls
+   and at all its calls together; in each, the other project still reaches
+   its pull request. These clauses have no live form, since nothing stalls one
+   project's calls on a running daemon.
+4. **Stage 2 counts five resource limits** (same section), the five
+   Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)
+   lists, with the cordoned count on each host as the fifth. The plan's
+   text already said five; the owner settled on 2026-12-09 that Stage 2's
+   proof counts five too.
 
-Rejected: narrowing the gate so a `Package.swift` change that leaves the
-dependencies alone rebuilds without a person, since `Package.swift` is
-Swift code whose dependencies can't be read without running it, and the
-image bakes platform-conditional packages `Package.resolved` doesn't pin;
-and re-onboarding the project for each change, which revision 98 rules out
-as the normal loop.
+Rejected: building a runtime stall of one project's calls (#3875, closed
+as not planned) to keep the stalled-call clauses in the live run, since it
+means new code in the token-bearing GitHub, git, and research transports,
+and egress control over writers that call the provider from inside their
+ward or cordon, all to stage one proof.
 
-(Planned in #4316; the owner accepts the revision by merging its pull
+(Planned in #3874; the owner accepts the revision by merging its pull
 request;
-[decision note](../devlog/2026-12-07-0956-swift-manifest-adoption.md).)
+[decision note](../devlog/2026-12-09-0921-stage-2-exit-tests.md).)
 
 ## 14. Risks
 
