@@ -470,7 +470,8 @@ public final class SyncCoordinator {
         let task = Task { @MainActor [weak self] in
             guard let self else { return false }
             defer { self.lastAttemptAt = .now }
-            if let health = await Self.readHealth(store.client) {
+            let health = await Self.readHealth(store.client)
+            if let health {
                 if let incompatibility = DaemonIncompatibility.verdict(for: health, appLevel: appCompatibilityLevel) {
                     store.freshness = .incompatible(incompatibility)
                     return false
@@ -480,15 +481,9 @@ public final class SyncCoordinator {
             } else if case .incompatible = store.freshness {
                 return false
             }
-            await heartbeat()
-            let observedBeforeRuns = cursors?.highestObservedServerRevision
-            await refreshRuns()
-            if let cursors,
-                cursors.highestObservedServerRevision > cursors.lastFullSnapshotRevision,
-                store.freshness == .unvalidated
-                    || cursors.highestObservedServerRevision != observedBeforeRuns
-            {
-                await heartbeat()
+            await readSyncState()
+            if health != nil, store.freshness == .unreachable {
+                await readSyncState()
             }
             return store.freshness == .fresh
         }
@@ -500,6 +495,19 @@ public final class SyncCoordinator {
             refreshToken = nil
         }
         return endedFresh
+    }
+
+    private func readSyncState() async {
+        await heartbeat()
+        let observedBeforeRuns = cursors?.highestObservedServerRevision
+        await refreshRuns()
+        if let cursors,
+            cursors.highestObservedServerRevision > cursors.lastFullSnapshotRevision,
+            store.freshness == .unvalidated
+                || cursors.highestObservedServerRevision != observedBeforeRuns
+        {
+            await heartbeat()
+        }
     }
 
     public func automaticRefresh() async {
@@ -818,7 +826,11 @@ public final class SyncCoordinator {
             guard self[keyPath: generations][id] == requestGeneration,
                 requestCacheGeneration == cacheGeneration
             else { return }
-            publish(diagnosed)
+            if diagnosed == .unreachable {
+                await refresh()
+            } else {
+                publish(diagnosed)
+            }
         }
     }
 
