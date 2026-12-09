@@ -4944,3 +4944,95 @@ ward or cordon, all to stage one proof.
 (Planned in #3874; the owner accepts the revision by merging its pull
 request;
 [decision note](../../devlog/2026-12-09-0921-stage-2-exit-tests.md).)
+
+## Revision 150 ("Cordon Every Agent Role Under Two Execution Modes"):
+
+1. **Two execution modes replace the role split, with cordoned mode as the
+   default** (Section
+   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned
+   Runs, Operating Modes, and Execution Hosts; Sections
+   [1](../plan.md#1-what-freeside-is), [2](../plan.md#2-goals-and-non-goals),
+   [5.1](../plan.md#51-overview), [5.3](../plan.md#53-execution-stagedriver-and-reviewsource),
+   [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency),
+   [10](../plan.md#10-operations-and-onboarding),
+   [11](../plan.md#11-roadmap-build-order-and-coordination), and
+   [15](../plan.md#15-naming-and-references)). A project runs in cordoned mode (the
+   default) or ward mode, with no mixing; the existing per-task setting can
+   still put one task in ward mode, only in a project with a project image. In
+   cordoned mode, every role (specifier, researcher, implementer, remediator,
+   reviewer, and shadow reviewer) runs under the cordon, and every recipe
+   command runs as a cordoned check on a host unless the operator's explicit
+   setting sends a task's macOS-host commands to the slot executor. In ward
+   mode, every role runs in a ward and candidates are verified in a clean
+   room. A project moves to cordoned mode only once every cordoned launch its
+   roles and recipe need has passed conformance; until then it keeps running
+   as it does today, the one exception to no mixing, and how an existing
+   project moves (Freeside's own and its `history` commands included) stays
+   with #4003 and the units this revision calls for. A task's mode can only
+   tighten once the task is admitted: a move to ward mode applies from its
+   next admission, and a move to cordoned mode only to tasks not yet
+   admitted, so a candidate a warded run helped write is always verified in
+   ward mode. Execution mode is separate
+   from operating mode (`attended_dev` or `unattended`). The newly cordoned
+   roles stay on the daemon's host in this revision, with fleet placement of
+   every role as later work. The Simulator and desktop-control settings stay
+   limited to writers and checks only.
+2. **Cordoned mode starts no ward** (Section
+   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned
+   Verification and macOS Execution; Sections
+   [5.5](../plan.md#55-the-ci-trust-boundary),
+   [5.6](../plan.md#56-the-gauntlet-workspace-handoff-import-and-clean-verification),
+   [5.15](../plan.md#515-evidence-and-images), [6](../plan.md#6-verification), and
+   [7](../plan.md#7-review-policy)). Every candidate in cordoned mode gets cordoned
+   checks for every recipe command (including commands naming the project
+   image's room and adopted hand-back heads, unless the operator's explicit
+   setting sends a task's macOS-host commands to the slot executor), so the
+   repository's CI and the owner's review are the independent check for every
+   candidate in cordoned mode. `history` recipe commands keep today's rule on
+   the cordoned-check path (refused) until #4003 decides Freeside's own switch
+   and `history` commands. Image and build-cache upkeep, which keep a project
+   image ready for ward mode, are unchanged. The operator's explicit
+   slot-executor setting stays available for tasks in projects with a project
+   image.
+3. **Adapter conformance gates every cordoned role and harness** (Section
+   [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency), Admission and
+   Antigravity; Section [7](../plan.md#7-review-policy)). A harness runs a role cordoned
+   only on a passing conformance record covering that cordoned launch,
+   including the review floor for a cordoned reviewer (fresh context, a
+   checkout it can't write, and no read of its task's writer worktree or any
+   writer run's saved session, a requirement not built yet that both the
+   host's proof and the adapter build's conformance record must show). A
+   cordoned-mode project whose selected reviewer lacks that record has review
+   refused under a visible hold and never moved to a ward. A shadow reviewer
+   whose harness has no such record is refused under its own visible hold and
+   never holds the routed review. Until a cordoned Codex review launch passes
+   conformance, a cordoned-mode project needs a Claude reviewer; Antigravity
+   serves ward mode only until a cordoned launch passes.
+4. **Newly cordoned roles take `host_open` without waiting for #3477, and
+   cordoned reviewers accept the shared-host residual** (Section
+   [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency), Machine
+   Capacity and Research for the Specifier; Section
+   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned
+   Runs; Section [7](../plan.md#7-review-policy); Section [14](../plan.md#14-risks)). Cordoned
+   specifier, researcher, and reviewer launches run under `host_open` while
+   keeping their existing launch shapes (no web tool on the specifier; search
+   as the researcher's only tool on questions alone; both reviewers keep their
+   review tools unchanged), count against their host's cordoned count, and
+   hold a usage-pool slot until no process of the run is alive. A cordoned
+   reviewer shares the daemon's host with writers, as the owner accepted for
+   cordoned checks (revision 137).
+
+Rejected: keeping the writer-only role split recorded on 2026-11-19 (which the
+owner corrected as misstating the decision, "The goal was to have EVERYTHING
+on cordon", and which left #3475 paying ward handoff retries and up to 14.8 GB
+of ward VM memory during verification and review); keeping project-image
+verification commands in a ward in cordoned mode; reading a task's mode at
+each admission (which would let a cleared ward setting move untrusted code to
+host checks); silently moving a cordoned-mode review to a ward when a harness
+lacks a cordoned review record; blocking cordoning the specifier and
+researcher on #3477; and requiring fleet placement of every role in this
+revision.
+
+(Owner decisions of 2026-12-09, correcting the 2026-11-19 record on #3464;
+planned in #4380; the owner accepts the revision by merging its pull request;
+[decision note](../../devlog/2026-12-09-0934-cordon-every-role.md).)
