@@ -121,6 +121,14 @@
 // run can outlive the pass and write newer versions, avoiding stale-version
 // refusals.
 //
+// The reconciler concludes a publication successor's blocked card once that
+// cycle's task is dispatched and its pull request has merged, because nothing
+// else re-evaluates that card: the engine has finished with the cycle, and a
+// merge at a head the work unit isn't bound to never records completion. A
+// hold whose task is still queued stays the engine's, and the reconciler only
+// records its pull request's end. A pull request closed without merging leaves
+// the card open for the owner's Stop.
+//
 // Image upkeep shares the publication lane's project-image rebuild. Without
 // -base-build-ref that rebuild is nil, so upkeep keeps current images and
 // records what it cannot rebuild. The rebuild builder holds no token source;
