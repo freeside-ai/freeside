@@ -114,14 +114,36 @@ func (s *Service) GetInvocationTranscript(
 
 func recordedWriter(run domain.Run, id domain.InvocationID) bool {
 	for _, stage := range run.Stages {
-		if role, err := domain.CanonicalStageRole(stage.Name); err != nil || role != domain.StageNameImplementation {
+		if role, err := domain.CanonicalStageRole(stage.Name); err != nil || !liveWriterStage(role) {
 			continue
 		}
 		for _, attempt := range stage.Attempts {
 			if attempt.InvocationID == id {
-				return true
+				return liveWriterPurpose(attempt.Purpose)
 			}
 		}
+	}
+	return false
+}
+
+func liveWriterStage(role domain.StageName) bool {
+	switch role {
+	case domain.StageNameSpecification, domain.StageNameImplementation:
+		return true
+	case domain.StageNameReview, domain.StageNameVerification:
+	}
+	return false
+}
+
+func liveWriterPurpose(purpose *domain.AttemptPurpose) bool {
+	if purpose == nil {
+		return true
+	}
+	switch *purpose {
+	case domain.AttemptPurposeFirstDraft, domain.AttemptPurposeResearchContinuation,
+		domain.AttemptPurposeQuestionAnswer, domain.AttemptPurposeRevision, domain.AttemptPurposeRetry:
+		return true
+	case domain.AttemptPurposeDiscussionReply:
 	}
 	return false
 }

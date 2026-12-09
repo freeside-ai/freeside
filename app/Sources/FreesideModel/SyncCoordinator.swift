@@ -111,9 +111,11 @@ public final class SyncCoordinator {
 
     package func taskReviewRequestKey(for taskID: String, revision: Int64) -> TaskReviewRequestKey? {
         guard let history = taskTimelinesByTaskID[taskID], let cursors else { return nil }
+        let currentRunID = tasks.first { $0.task.id == taskID }?.task.current_position?.value1.run_id
         var seen = Set<String>()
         let runIDs = history.sections.flatMap(\.runs).filter {
-            ($0.role == nil || $0.role?.value1 == .implementation) && seen.insert($0.run_id).inserted
+            ($0.role == nil || $0.role?.value1 == .implementation || $0.run_id == currentRunID)
+                && seen.insert($0.run_id).inserted
         }.map(\.run_id)
         return .init(
             taskID: taskID, taskRevision: revision, historyRevision: history.as_of_revision,

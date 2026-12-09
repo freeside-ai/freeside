@@ -5584,6 +5584,25 @@
                     writer, at: RunFixtures.screenshotInstant, isolationClass: "cordoned_host_process")
             ]
             placed.admissions[0].execution_host_id = ExecutionHostFixtures.studioID
+            var specifying = TaskStageFixtures.page(.specification)
+            specifying.task.task_lines = [TaskStageFixtures.line(.specifier, agent: "claude", pool: "A")]
+            let specifyingRun = try #require(specifying.runs.first).run
+            let specifier = try #require(
+                specifyingRun.stages.last {
+                    RunDisplay.canonicalStageName($0.name) == Components.Schemas.StageName.specification.rawValue
+                }?.attempts.last?.invocation_id)
+            let liveSpecifier = Components.Schemas.RunTimeline(
+                as_of_revision: 12, as_of: RunFixtures.screenshotInstant, run_id: specifyingRun.id, milestones: [],
+                invocations: [
+                    .init(
+                        invocation_id: specifier, run_id: specifyingRun.id, status: .running, live: true,
+                        observed_at: RunFixtures.screenshotInstant)
+                ],
+                review: nil,
+                admissions: [
+                    RunFixtures.writerAdmission(specifier, role: .specifier, at: RunFixtures.screenshotInstant)
+                ],
+                outcomes: RunFixtures.noOutcomes)
             var externalRound = TaskStageFixtures.page(TaskHistoryFixtures.externalRoundVerifying())
             externalRound.task.task_lines = lines
             externalRound.runs[0].run.outcome = .pending
@@ -5616,6 +5635,7 @@
                 ("task-page-working", working, nil, false, [], []),
                 ("task-page-live-writer", working, nil, false, [], [liveWriter]),
                 ("task-page-host", working, nil, false, [], [placed]),
+                ("task-page-live-specifier", specifying, nil, false, [], [liveSpecifier]),
                 ("task-page-external-round", externalRound, nil, false, [], []),
                 ("task-page-finished", finished, nil, false, [], []),
             ] {

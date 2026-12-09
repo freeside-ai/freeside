@@ -3200,7 +3200,8 @@ alongside an authentication error, and only the exit status tells them apart.
 The live view below is no exception.
 
 **Live view of a running writer** (revision 132; built in #1926 on tracker
-#3461 for implementation writers, remediations included). The operator may
+#3461 for implementation writers, remediations included, and in #4356 for
+specification writers). The operator may
 watch a running stage's writer. This is the
 one exception to reading a writer's output only after it is gone, and it
 holds only under these conditions:

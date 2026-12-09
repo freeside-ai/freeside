@@ -105,13 +105,19 @@ import Testing
         #expect(coordinator.taskTimelinesByTaskID[history.task_id]?.sections.flatMap(\.runs).first?.role == nil)
     }
 
-    @Test func specificationTaskDoesNotReadReviewTimelines() async throws {
+    @Test func aRetriedSpecificationKeepsItsAgentLine() async throws {
         var run = try #require(RunFixtures.defaultRuns().first { $0.run.id == "run-freeside-specification" })
         run.run.campaign_id = "campaign-specification"
         run.run.attempt_number = 1
         var task = try #require(TaskFixtures.defaultTasks().first { $0.task.id == run.run.task_id })
         task.task.campaign_ids = ["campaign-specification"]
-        let server = MockServer(runs: [run], tasks: [task])
+        var timeline = try #require(RunFixtures.defaultTimelines().first { $0.run_id == run.run.id })
+        let at = Date(timeIntervalSinceReferenceDate: 1_000)
+        var retried = RunFixtures.writerAdmission(
+            "inv-specification-2", role: .specifier, at: at.addingTimeInterval(60))
+        retried.model = "claude-fable-5-2"
+        timeline.admissions = [RunFixtures.writerAdmission("inv-specification-1", role: .specifier, at: at), retried]
+        let server = MockServer(runs: [run], tasks: [task], timelines: [timeline])
         let coordinator = SyncCoordinator(client: APIClientFactory.mock(server: server), cache: InMemoryCacheStore())
         await loadTask(coordinator, id: run.run.task_id)
         let history = try #require(coordinator.taskTimelinesByTaskID[run.run.task_id])
@@ -122,8 +128,18 @@ import Testing
             if operation == "getRunTimeline" { await calls.increment() }
         }
         await coordinator.refreshTaskReviews(for: run.run.task_id, revision: 12)
-        #expect(await calls.count == 0)
-        #expect(coordinator.timelinesByRunID.isEmpty)
+        #expect(await calls.count == 1)
+        let current = try #require(
+            TaskTimelinePresentation.currentRunSection(
+                task.task, timeline: history, runTimelines: coordinator.timelinesByRunID))
+        #expect(current.line == "Claude Code · claude-fable-5-2 · effort high · unattended")
+
+        task.task.current_position = nil
+        let finished = MockServer(runs: [run], tasks: [task], timelines: [timeline])
+        let other = SyncCoordinator(client: APIClientFactory.mock(server: finished), cache: InMemoryCacheStore())
+        await loadTask(other, id: run.run.task_id)
+        await other.refreshTaskReviews(for: run.run.task_id, revision: 12)
+        #expect(other.timelinesByRunID.isEmpty)
     }
 
     @Test func repeatedMembershipReadsEachRunOnceAndMissingHistoryReadsNothing() async throws {
@@ -1256,6 +1272,34 @@ import Testing
                 == "claude-a/claude_code · opus · high · pool A")
         page.task.task_lines = []
         #expect(TaskTimelinePresentation.currentRunLine(page.task, run: run, runTimeline: nil) == nil)
+    }
+
+    @Test func aSpecificationRunListsItsTriageAndLaterStepsNewestFirst() throws {
+        var script = TaskStageFixtures.script(.specification)
+        script.wait()
+        script.result(TaskStageFixtures.specificationRun, .failed)
+        script.wait()
+        script.milestone(
+            TaskStageFixtures.specificationRun, .invocation_started,
+            invocation: "\(TaskStageFixtures.specificationRun)-invocation-2")
+        let page = TaskStageFixtures.page(script.timeline)
+        let current = try #require(
+            TaskTimelinePresentation.currentRunSection(page.task, timeline: page.history, runTimelines: [:]))
+        let steps = current.specificationSteps
+        #expect(
+            steps.map(\.label) == [
+                "Invocation Started", "Invocation Ended · Failed", "Invocation Started", "Run Submitted",
+                "Specifying tier · Escalated",
+            ])
+        #expect(steps.map(\.kind) == [.event, .failure, .event, .event, .event])
+        #expect(steps.first?.isNewest == true)
+        #expect(steps.last?.explanation == "Changes the API schema and its generated clients.")
+
+        let implementation = TaskStageFixtures.page(.implementation)
+        let implementing = try #require(
+            TaskTimelinePresentation.currentRunSection(
+                implementation.task, timeline: implementation.history, runTimelines: [:]))
+        #expect(implementing.specificationSteps.isEmpty)
     }
 
     @Test func theTaskGroupHoldsTheRepositoryAndPolicyDigest() throws {
