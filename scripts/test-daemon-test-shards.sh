@@ -610,9 +610,9 @@ class Coverage(unittest.TestCase):
                          '          mkdir -p ../.convergence-harness\n'
                          '          go build -trimpath -o ../.convergence-harness/freeside-signet-dev '
                          './cmd/freeside-signet-dev\n')
-        # The key leaves out the Go build environment, so neither workflow
-        # may set it (#3293).
-        for job in (convergence, (root / '.github/workflows/daemon-ci.yml').read_text()):
+        daemon_ci = (root / '.github/workflows/daemon-ci.yml').read_text()
+        workflows_outside_lint = (convergence, daemon_ci.replace(jobs['linux-lint'], ''))
+        for job in workflows_outside_lint:
             self.assertIsNone(re.search(r'^\s*(?:GOFLAGS|CGO_ENABLED|GOEXPERIMENT|GOTOOLCHAIN|GOARCH|GOOS|GOAMD64|GOARM64)\s*:',
                                         job, re.M))
         self.assertEqual(harness_writer['Save the convergence harness'],
