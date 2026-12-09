@@ -97,9 +97,8 @@ REST_PACKAGE_ORDER = [
 ]
 
 
-# Packages that run in a shard of their own and so are left out of rest.
-# cmd/freesided is the slowest package and alone bounds the rest shard (#2251).
-OWN_PACKAGES = {"integration": "/internal/integration", "freesided": "/cmd/freesided"}
+OWN_PACKAGES = {"integration": "/internal/integration", "freesided": "/cmd/freesided",
+                "store": "/internal/store"}
 
 
 def require(condition, message):
@@ -408,15 +407,15 @@ def run(args):
         only = None
         if args.kind == "darwin":
             only = list(darwin)
-        elif args.kind == "freesided":
-            only = [own_package(packages, "freesided")]
+        elif args.kind in ("freesided", "store"):
+            only = [own_package(packages, args.kind)]
         inventory = discover(args.go, args.daemon, args.kind == "integration", packages=packages, only=only)
         if args.kind == "integration":
             weights = json.loads(args.weights.read_text())
             bins = partition(inventory[package], count, weights)
             selected = {package: bins[args.index - 1]}
             commands = [base + ["-run", run_pattern(selected[package]), package]]
-        elif args.kind == "freesided":
+        elif args.kind in ("freesided", "store"):
             selected = inventory
             commands = [base + list(selected)]
         else:
@@ -544,11 +543,6 @@ def latest_attempts(paths):
 
 
 def verify_reports(paths, shards="all", daemon=ROOT / "daemon"):
-    # A platform's shard set is declared by the workflow: PRs run the darwin
-    # selection alone on macOS and a push to main runs every shard there, so
-    # each gate verifies full coverage of its declared set and still rejects
-    # a shard outside it. The rest set is rest plus freesided: every
-    # non-integration package.
     require(shards in ("all", "rest", "integration", "darwin"), "invalid shard selection")
     require(paths, "missing shard reports")
     paths, reports = latest_attempts(paths)
@@ -563,7 +557,7 @@ def verify_reports(paths, shards="all", daemon=ROOT / "daemon"):
     if shards == "darwin":
         expected = [("darwin", 1, 1)]
     else:
-        expected = [("rest", 1, 1), ("freesided", 1, 1)] if shards != "integration" else []
+        expected = [("rest", 1, 1), ("freesided", 1, 1), ("store", 1, 1)] if shards != "integration" else []
         if shards != "rest":
             expected += [("integration", i, count) for i in range(1, count + 1)]
     require(Counter((r["kind"], r["index"], r["count"]) for r in reports) == Counter(expected),
@@ -573,6 +567,7 @@ def verify_reports(paths, shards="all", daemon=ROOT / "daemon"):
             "invalid package inventory")
     package = own_package(packages, "integration")
     freesided = own_package(packages, "freesided")
+    store = own_package(packages, "store")
     identity = read_json(paths[0].parent / "metadata.json")
     require(isinstance(identity, dict) and all(identity.get(k) for k in
             ("tested_commit", "production_tree", "go", "platform")), "missing tested identity")
@@ -604,6 +599,9 @@ def verify_reports(paths, shards="all", daemon=ROOT / "daemon"):
         elif report["kind"] == "freesided":
             require(set(discovered) == {freesided} and selected == discovered,
                     "freesided shard omitted a package or family")
+        elif report["kind"] == "store":
+            require(set(discovered) == {store} and selected == discovered,
+                    "store shard omitted a package or family")
         elif report["kind"] == "darwin":
             darwin = darwin_packages(packages, daemon)
             require(set(discovered) == set(darwin) and selected == darwin_families(darwin, discovered),
@@ -691,7 +689,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     shard = commands.add_parser("run")
-    shard.add_argument("--kind", choices=("rest", "freesided", "integration", "darwin"), required=True)
+    shard.add_argument("--kind", choices=("rest", "freesided", "store", "integration", "darwin"), required=True)
     shard.add_argument("--index", type=int, required=True, help="one-based shard index")
     shard.add_argument("--count", type=int, required=True)
     shard.add_argument("--integration-count", type=int)
