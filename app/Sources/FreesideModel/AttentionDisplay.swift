@@ -303,6 +303,20 @@ package enum AttentionDisplay {
         item.health_diagnostic.map { diagnosticLabel($0.value1.code) } ?? "System health finding"
     }
 
+    package static func finishedRowTitle(_ item: Components.Schemas.AttentionItem) -> String {
+        "\(title(item)) · \(daemonReason(item) ?? rowSummary(item))"
+    }
+
+    package static func finishedRowContext(_ item: Components.Schemas.AttentionItem) -> String {
+        let context = rowContext(item)
+        return ([context.project] + [context.workUnit].compactMap { $0 }).map(\.value).joined(separator: " · ")
+    }
+
+    private static func daemonReason(_ item: Components.Schemas.AttentionItem) -> String? {
+        guard let conclusion = item.conclusion?.value1, conclusion.cause != .decision else { return nil }
+        return nonempty(conclusion.reason)
+    }
+
     package static func rowSummary(_ item: Components.Schemas.AttentionItem) -> String {
         if let lead = ConclusionDisplay.leadSentence(item) { return lead }
         switch item._type {

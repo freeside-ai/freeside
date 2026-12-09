@@ -47,7 +47,12 @@ struct FinishedRowView: View {
                     }
                 }
                 if let context {
-                    SidebarRowContext(text: context)
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        SidebarRowContext(text: context)
+                        if marksAgentClaim {
+                            CompactMark(text: Self.agentMark)
+                        }
+                    }
                 }
             }
         }
@@ -62,7 +67,16 @@ struct FinishedRowView: View {
     }
 
     func spokenLabel(at now: Date) -> String {
-        ([titleText(at: now)] + spokenStatus + [context, time(at: now)?.text].compactMap { $0 }).joined(separator: ", ")
+        let spokenContext = context.map { marksAgentClaim ? "\($0), \(Self.agentMark)" : $0 }
+        return ([titleText(at: now)] + spokenStatus + [spokenContext, time(at: now)?.text].compactMap { $0 })
+            .joined(separator: ", ")
+    }
+
+    private static let agentMark = "Agent"
+
+    private var marksAgentClaim: Bool {
+        guard case .item(let item) = subject else { return false }
+        return AttentionDisplay.rowContext(item).workUnit?.isAgentClaim == true
     }
 
     var glyph: String? {
@@ -84,8 +98,12 @@ struct FinishedRowView: View {
     }
 
     var context: String? {
-        guard case .task(let task, _, let showsIdentifier) = subject else { return nil }
-        return TaskDisplay.finishedContext(task, showsIdentifier: showsIdentifier)
+        switch subject {
+        case .task(let task, _, let showsIdentifier):
+            TaskDisplay.finishedContext(task, showsIdentifier: showsIdentifier)
+        case .item(let item):
+            AttentionDisplay.finishedRowContext(item)
+        }
     }
 
     var spokenStatus: [String] {
@@ -103,7 +121,7 @@ struct FinishedRowView: View {
                 name: task.display_names.task, font: FreesideFont.rowTitle, monoFont: FreesideFont.monoValue,
                 color: .inkDim, lineLimit: lineLimit)
         case .item(let item):
-            Text(AttentionDisplay.rowSummary(item))
+            Text(AttentionDisplay.finishedRowTitle(item))
                 .font(FreesideFont.rowTitle)
                 .foregroundStyle(Color.inkDim)
                 .lineLimit(lineLimit)
@@ -117,7 +135,7 @@ struct FinishedRowView: View {
                 ? "\(task.display_names.task.text), \(TaskDisplay.lookAlikeCreated(task, now: now, locale: locale, timeZone: timeZone))"
                 : task.display_names.task.text
         case .item(let item):
-            AttentionDisplay.rowSummary(item)
+            AttentionDisplay.finishedRowTitle(item)
         }
     }
 
