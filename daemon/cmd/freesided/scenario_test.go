@@ -416,6 +416,22 @@ func assertScenarioPublished(t *testing.T, attention *signet.Service, task domai
 	}
 }
 
+func findScenarioPullRequest(
+	t *testing.T, attention *signet.Service, task domain.TaskID, run domain.RunID,
+) (domain.PRReference, bool) {
+	t.Helper()
+	timeline, err := attention.GetTaskTimeline(t.Context(), task)
+	if err != nil {
+		t.Fatalf("task timeline: %v", err)
+	}
+	for _, event := range timeline.Events {
+		if event.Kind == domain.TaskEventPROpened && event.RunID != nil && *event.RunID == run && event.PRReference != nil {
+			return *event.PRReference, true
+		}
+	}
+	return domain.PRReference{}, false
+}
+
 func waitForScenarioItem(t *testing.T, attention *signet.Service, id domain.ItemID) signet.AttentionItemSnapshot {
 	t.Helper()
 	deadline := time.Now().Add(scenarioWaitBound)
