@@ -9469,7 +9469,12 @@ Decision records: `devlog/2026-11-28-2153-cordoned-self-check.md`,
 - **The record.** Each command's room, class, and host are stored when the
   report is (`verification_commands`), and the run timeline shows them as
   `verifications`: one entry per verification, shown as its checks' class
-  when any command ran as a check.
+  when any command ran as a check. The command a running verification
+  started most recently is kept in memory only and served as
+  `current_verification_step`: its ordinal, the recipe's command count, its
+  argv, and when it started. It stays until the next command starts, is
+  null once `Verify` returns and after a restart, and nothing reads it but
+  the app, which never saves it to its cache.
 - **A project with no CI.** The project's CI is the independent check, so
   the pull request's Verification section says `Not run: an independent
   check; Freeside found no CI for this repository` when the audit taken at

@@ -828,6 +828,7 @@ func (w *productionPublicationWorkflow) runVerification(
 		return verify.Result{}, errors.Join(err, w.releaseVerification(ctx, task, binding.run, nil),
 			w.releaseRoomChecks(ctx, rooms))
 	}
+	reportStep, endStep := w.verificationProgress.begin(task.RunID, w.clock())
 	verified, err := verify.Verify(ctx, checkoutDir, verify.Options{
 		HeadSHA: imported.CommitSHA, BaseSHA: binding.admission.Base.BaseSHA,
 		InvocationID: task.verificationInvocationID(), RecipeSource: verify.ConfigRecipe(recipe),
@@ -840,7 +841,9 @@ func (w *productionPublicationWorkflow) runVerification(
 		Policy: verify.Policy{ExtraVerificationControlPatterns: slices.Clone(
 			binding.profile.ProtectedPaths.ExtraVerificationControlPatterns,
 		)},
+		Progress: reportStep,
 	})
+	endStep()
 	if releaseErr := errors.Join(w.releaseVerification(ctx, task, binding.run, err),
 		w.releaseRoomChecks(ctx, rooms)); releaseErr != nil {
 		return verify.Result{}, errors.Join(err, releaseErr)

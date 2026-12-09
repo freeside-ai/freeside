@@ -160,6 +160,8 @@
 //     publication outcomes
 //   - production_verification.go running verification under an approved recipe
 //     and checkpointing its verdict
+//   - verification_progress.go the step a running verification started most
+//     recently, kept in memory for display
 //   - verification_memory_held.go end-of-task proof for held verification
 //     reservations, its alert, and operator release
 //   - production_remediation_source.go authenticating a remediation source tree

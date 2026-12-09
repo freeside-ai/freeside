@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -175,6 +176,9 @@ func runRecipe(ctx context.Context, g *gitRunner, opts Options, recipe Recipe, s
 			steps = append(steps, Step{Argv: cmd.Argv, Room: cmd.Class, NotApplicable: skips[i]})
 			writeTranscriptSkip(transcript, cmd.Argv)
 			continue
+		}
+		if opts.Progress != nil {
+			opts.Progress(StepProgress{Ordinal: i, StepCount: len(recipe.Commands), Argv: slices.Clone(cmd.Argv)})
 		}
 		workspace := filepath.Join(scratch, fmt.Sprintf("workspace-%d", i))
 		if err := g.materialize(ctx, opts.treeSHA(), workspace); err != nil {

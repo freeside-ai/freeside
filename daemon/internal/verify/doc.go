@@ -25,6 +25,11 @@
 //     entrypoints, lint config, or the recipe path are risk-flagged from the
 //     importer's audited change account; gating stays downstream.
 //
+// Progress: an optional Options.Progress callback hears each recipe command
+// just before the verifier prepares and runs it, with its index, the recipe's
+// command count, and its argv from the trusted recipe. It is display only: it returns nothing, carries no
+// command output and no time, and a run's Result is the same without it.
+//
 // Outcome split, matching the importer: integrity violations (invalid options,
 // unreadable trusted recipe, head mismatch, room failure) fail closed with
 // typed errors and no Result; policy signals accumulate as Findings without
