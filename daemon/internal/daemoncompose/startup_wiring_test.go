@@ -71,7 +71,7 @@ func newWiringFixture(t *testing.T) *wiringFixture {
 	f.attention = newAttentionService(f.store, intake.blobs, StartOptions{Now: func() time.Time { return intake.now }},
 		nil, "wiring-test", domain.ConnectionLoopback, nil,
 		func(project domain.ProjectID) (engine.ManualInitiator, bool) { return manual, project == wiringProject },
-		nil, 0, &doctorAvailable, f.late, engine.NewRunningWork())
+		nil, 0, &doctorAvailable, f.late, engine.NewRunningWork(), engine.NewVerificationProgress())
 	wiring := &ClaudeComposition{
 		readiness: &projectReadinessSet{evaluators: []*projectReadinessEvaluator{f.evaluator}},
 		janitor:   &janitorSession{janitor: &stubJanitorRunner{}},

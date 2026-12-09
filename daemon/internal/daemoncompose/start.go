@@ -357,12 +357,13 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 		return liftUpdateDrainAtStart(ctx, updateDrain, logger)
 	}
 	running := engine.NewRunningWork()
+	verificationProgress := engine.NewVerificationProgress()
 	usageRefreshAge, usage, claudeUsageCaptures, err := newUsageCollection(st, cfg)
 	if err != nil {
 		return nil, err
 	}
 	attention := newAttentionService(st, blobs, cfg, pairingKey, hostName, connectionMode, topicKey,
-		cfg.ManualInitiator, usage, usageRefreshAge, &doctorAvailable, late, running)
+		cfg.ManualInitiator, usage, usageRefreshAge, &doctorAvailable, late, running, verificationProgress)
 	if cfg.FakeDriverEnabled {
 		workflow, err = ComposeFakeWorkflow(
 			st, attention, cfg.WrapFakeDriver(driver), lock, bound, running, cfg.Logger)
@@ -378,7 +379,7 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 	} else if cfg.Claude != nil {
 		var claude *ClaudeWorkflow
 		claude, err = ComposeClaudeWorkflow(ctx, st, attention, blobs, lock, bound, claudeStartup, cfg.ManualProjects,
-			claudeUsageCaptures, &doctorConvergenceLock, &startupSessionCloser, late, running)
+			claudeUsageCaptures, &doctorConvergenceLock, &startupSessionCloser, late, running, verificationProgress)
 		if err != nil {
 			return nil, composeErr(err)
 		}
@@ -658,7 +659,7 @@ func newAttentionService(
 	connectionMode domain.ConnectionMode, topicKey []byte,
 	manualInitiator func(domain.ProjectID) (engine.ManualInitiator, bool),
 	usage *usagecollect.Coordinator, usageRefreshAge time.Duration, doctorAvailable *atomic.Bool,
-	late *StartupBindings, running *engine.RunningWork,
+	late *StartupBindings, running *engine.RunningWork, verificationProgress *engine.VerificationProgress,
 ) *signet.Service {
 	attention := signet.NewService(st,
 		signet.WithTaskStopGuard(func(stopCtx context.Context, taskID domain.TaskID, commit func() error) error {
@@ -697,6 +698,7 @@ func newAttentionService(
 		signet.WithHostFacts(signet.HostFacts{DisplayName: hostName, ConnectionMode: connectionMode}),
 		signet.WithClock(cfg.Now),
 		signet.WithRunningWork(running.Counts),
+		signet.WithVerificationProgress(currentVerificationStep(verificationProgress)),
 		signet.WithLogger(cfg.Logger),
 		signet.WithDoctorSchedule(DoctorScheduleID, doctorAvailable.Load),
 		signet.WithBlobStore(blobs),
@@ -1019,4 +1021,16 @@ func (d *Daemon) startScenarioLoops(
 		d.ComponentExited(parent, ctx, daemonshell.ComponentScheduler,
 			scenarioWiring.Scheduler.Run(ctx, cfg.SchedulerInterval))
 	})
+}
+
+func currentVerificationStep(progress *engine.VerificationProgress) func(domain.RunID) *signet.CurrentVerificationStep {
+	return func(id domain.RunID) *signet.CurrentVerificationStep {
+		step, ok := progress.Current(id)
+		if !ok {
+			return nil
+		}
+		return &signet.CurrentVerificationStep{
+			Ordinal: step.Ordinal, StepCount: step.StepCount, Argv: step.Argv, StartedAt: step.StartedAt,
+		}
+	}
 }

@@ -284,5 +284,6 @@
     "elapsed_seconds": 10800,
     "active_seconds": 0,
     "active_intervals": []
-  }
+  },
+  "current_verification_step": null
 }

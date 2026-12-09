@@ -193,6 +193,33 @@ import Testing
         #expect(relaunched.answeredTaskTimelineIDs.isEmpty)
     }
 
+    @Test func aVerificationPollAdoptsTheNextStepThatMovesNoRevision() async throws {
+        let server = server()
+        let cache = InMemoryCacheStore()
+        let coordinator = SyncCoordinator(client: APIClientFactory.mock(server: server), cache: cache)
+        let runID = RunFixtures.activeRunID
+        await coordinator.refresh()
+        await coordinator.refreshTimeline(for: runID)
+        let revision = try #require(coordinator.timelinesByRunID[runID]).as_of_revision
+        let step = Components.Schemas.CurrentVerificationStep(
+            ordinal: 2, step_count: 3, argv: ["go", "test", "./..."], started_at: RunFixtures.screenshotInstant)
+        await server.setCurrentVerificationStep(runID: runID, step)
+
+        await coordinator.pollTimeline(for: runID)
+        #expect(coordinator.timelinesByRunID[runID]?.current_verification_step?.value1 == step)
+        #expect(coordinator.timelinesByRunID[runID]?.as_of_revision == revision)
+        #expect(coordinator.timelineLoadStates[runID] == .loaded)
+
+        await coordinator.refreshTimeline(for: runID)
+        #expect(coordinator.timelinesByRunID[runID]?.current_verification_step?.value1 == step)
+        let cached = try #require(cache.load()?.runTimelines.first { $0.run_id == runID })
+        #expect(cached.current_verification_step == nil)
+
+        await server.setCurrentVerificationStep(runID: runID, nil)
+        await coordinator.pollTimeline(for: runID)
+        #expect(coordinator.timelinesByRunID[runID]?.current_verification_step == nil)
+    }
+
     @Test func loadedSectionsStayQuietUntilSyncFails() async throws {
         let server = server()
         let coordinator = SyncCoordinator(client: APIClientFactory.mock(server: server), cache: InMemoryCacheStore())
@@ -1220,6 +1247,31 @@ import Testing
         #expect(line == .init(state: keyword, cut: .faint, stage: nil, remaining: finished))
         #expect(line.spoken == "\(keyword), \(finished)")
         #expect(status(page, open: [question("open", hoursOld: 2)]).stage == nil)
+    }
+
+    @Test func currentRunShowsTheVerificationStepOnlyWhileVerificationRunsOne() throws {
+        let page = TaskStageFixtures.page(.implementation)
+        let run = try #require(TaskTimelinePresentation.currentRun(page.task, in: page.history))
+        let started = RunFixtures.screenshotInstant
+        var timeline = RunFixtures.verifyingTimeline(runID: run.run_id, stepStartedAt: started)
+        let current = try #require(
+            TaskTimelinePresentation.currentRunSection(
+                page.task, timeline: page.history, runTimelines: [run.run_id: timeline]))
+        #expect(current.verifying)
+        #expect(
+            current.verificationStep
+                == .init(number: 2, count: 3, command: "bash scripts/check.sh daemon test", startedAt: started))
+
+        timeline.current_verification_step = nil
+        timeline.milestones.append(
+            .init(
+                run_id: run.run_id, kind: .verification_passed, invocation_id: "verify-\(run.run_id)-1",
+                recorded_at: started.addingTimeInterval(60)))
+        let finished = try #require(
+            TaskTimelinePresentation.currentRunSection(
+                page.task, timeline: page.history, runTimelines: [run.run_id: timeline]))
+        #expect(!finished.verifying)
+        #expect(finished.verificationStep == nil)
     }
 
     @Test func currentRunsLineReadsTheAdmissionThenThePool() throws {

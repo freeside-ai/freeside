@@ -67,6 +67,22 @@ package enum RunDisplay {
         .verification_started, .verification_passed, .verification_failed,
     ]
 
+    package static func isVerifying(_ timeline: Components.Schemas.RunTimeline) -> Bool {
+        timeline.milestones.filter { verificationMilestones.contains($0.kind) }
+            .max { $0.recorded_at < $1.recorded_at }?.kind == .verification_started
+    }
+
+    package static func commandLine(_ argv: [String]) -> String {
+        argv.map { token in
+            guard token.isEmpty || token.contains(where: { $0.isWhitespace || $0 == "\"" || $0 == "\\" }) else {
+                return token
+            }
+            let escaped = token.replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "\"", with: "\\\"")
+            return "\"" + escaped + "\""
+        }.joined(separator: " ")
+    }
+
     package static func openReviewRound(
         _ rounds: [Components.Schemas.RunReviewRound], milestones: [Components.Schemas.RunMilestone]
     ) -> Int? {

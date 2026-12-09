@@ -155,7 +155,7 @@ func ComposeClaudeWorkflow(
 	lock *daemonlock.Lock, bound ward.LaunchBound, cfg ClaudeStartupConfig,
 	manualProjects map[domain.ProjectID]engine.ManualInitiator, claudeUsageCaptures engine.ClaudeUsageSink,
 	doctorConvergenceLock *sync.Mutex, startupSessionCloser *SessionCloser, late *StartupBindings,
-	running *engine.RunningWork,
+	running *engine.RunningWork, verificationProgress *engine.VerificationProgress,
 ) (_ *ClaudeWorkflow, err error) {
 	var (
 		claudeWiring *ClaudeComposition
@@ -371,8 +371,9 @@ func ComposeClaudeWorkflow(
 	production.Publication = engine.ProductionPublicationConfig{
 		WorkDir:          filepath.Join(cfg.Claude.SeedRoot, "production-publication"),
 		VerifyScratchDir: verifyScratchDir, BuildCaches: buildCaches,
-		Transport: claudeWiring.publicationTransport,
-		Publisher: claudeWiring.publisher, Artifacts: blobs,
+		VerificationProgress: verificationProgress,
+		Transport:            claudeWiring.publicationTransport,
+		Publisher:            claudeWiring.publisher, Artifacts: blobs,
 		ApprovedRecipes:                 cfg.ApprovedRecipes,
 		RemediationPromptPackageDigest:  claudeWiring.remediationPromptPackage,
 		ReviewSource:                    claudeWiring.reviewSource,

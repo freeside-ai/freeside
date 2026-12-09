@@ -498,6 +498,13 @@ import Testing
         #expect(RunDisplay.admissionDetailRows(facts).first { $0.label == "Effort" }?.value == "xhigh")
     }
 
+    @Test func aCommandLineQuotesOnlyTheTokensThatWouldReadAmbiguously() {
+        #expect(RunDisplay.commandLine(["go", "test", "./..."]) == "go test ./...")
+        #expect(
+            RunDisplay.commandLine(["bash", "-c", "make check", "", #"say "hi""#, #"a\b"#])
+                == #"bash -c "make check" "" "say \"hi\"" "a\\b""#)
+    }
+
     @Test func theLatestExecutionAdmissionSkipsReviewsAndOtherRoles() throws {
         let active = try #require(RunFixtures.defaultTimelines().first { $0.run_id == RunFixtures.activeRunID })
         #expect(

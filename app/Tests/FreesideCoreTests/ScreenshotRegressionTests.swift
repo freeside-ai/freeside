@@ -5654,6 +5654,8 @@
                     RunFixtures.writerAdmission(specifier, role: .specifier, at: RunFixtures.screenshotInstant)
                 ],
                 outcomes: RunFixtures.noOutcomes)
+            let verifying = RunFixtures.verifyingTimeline(
+                runID: workingRun.id, stepStartedAt: screenshotNow.addingTimeInterval(-7 * 60))
             var externalRound = TaskStageFixtures.page(TaskHistoryFixtures.externalRoundVerifying())
             externalRound.task.task_lines = lines
             externalRound.runs[0].run.outcome = .pending
@@ -5687,6 +5689,7 @@
                 ("task-page-live-writer", working, nil, false, [], [liveWriter]),
                 ("task-page-host", working, nil, false, [], [placed]),
                 ("task-page-live-specifier", specifying, nil, false, [], [liveSpecifier]),
+                ("task-page-verifying", working, nil, false, [], [verifying]),
                 ("task-page-external-round", externalRound, nil, false, [], []),
                 ("task-page-finished", finished, nil, false, [], []),
             ] {

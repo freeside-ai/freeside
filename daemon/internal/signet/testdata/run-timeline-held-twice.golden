@@ -73,5 +73,6 @@
         "ended_at": "2026-11-16T09:40:00Z"
       }
     ]
-  }
+  },
+  "current_verification_step": null
 }

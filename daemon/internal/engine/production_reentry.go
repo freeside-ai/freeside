@@ -728,6 +728,7 @@ func (w *productionPublicationWorkflow) verifyReentry(
 		return productionReentryCheckpoint{}, errors.Join(err, w.releaseVerification(ctx, task, binding.run, nil),
 			w.releaseRoomChecks(ctx, rooms))
 	}
+	reportStep, endStep := w.verificationProgress.begin(task.RunID, w.clock())
 	verified, err := verify.Verify(ctx, checkoutDir, verify.Options{
 		HeadSHA: task.HeadSHA, BaseSHA: baseSHA, EvaluatedSHA: binding.evaluatedSHA,
 		InvocationID: task.verificationInvocationID(), RecipeSource: verify.ConfigRecipe(recipe),
@@ -740,7 +741,9 @@ func (w *productionPublicationWorkflow) verifyReentry(
 		Policy: verify.Policy{ExtraVerificationControlPatterns: slices.Clone(
 			binding.profile.ProtectedPaths.ExtraVerificationControlPatterns,
 		)},
+		Progress: reportStep,
 	})
+	endStep()
 	if releaseErr := errors.Join(w.releaseVerification(ctx, task, binding.run, err),
 		w.releaseRoomChecks(ctx, rooms)); releaseErr != nil {
 		return productionReentryCheckpoint{}, errors.Join(err, releaseErr)

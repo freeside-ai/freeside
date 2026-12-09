@@ -32,6 +32,13 @@ type Options struct {
 	GitPath         string
 	Now             time.Time
 	Policy          Policy
+	Progress        func(StepProgress)
+}
+
+type StepProgress struct {
+	Ordinal   int
+	StepCount int
+	Argv      []string
 }
 
 type Policy struct {

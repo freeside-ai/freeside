@@ -87,5 +87,6 @@
     "complete": true
   },
   "hold_history": [],
-  "clocks": null
+  "clocks": null,
+  "current_verification_step": null
 }

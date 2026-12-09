@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
@@ -617,6 +618,43 @@ func TestVerifyFailureAfterSkipFails(t *testing.T) {
 	}
 	if len(res.Steps) != 3 || res.Steps[1].NotApplicable == nil || res.Steps[2].ExitCode != 1 {
 		t.Errorf("steps = %+v, want docs run, daemon skipped, app failed", res.Steps)
+	}
+}
+
+func TestVerifyReportsEachRunStepAsItStartsWithoutChangingTheResult(t *testing.T) {
+	t.Parallel()
+	changes := []importer.Change{{Path: "app/View.swift", Kind: importer.ChangeAdded, Mode: "100644", Digest: "sha256:bb"}}
+	checkout, opts, image := verifyFixture(t, map[string]string{"app/View.swift": "struct V {}\n"}, changes)
+	mac := &recordingRoom{}
+	opts.RecipeSource = ConfigRecipe([]byte(rulesRecipeBytes))
+	opts.Rooms = map[ExecutionClass]Room{ClassProjectImage: image, ClassMacOSHost: mac}
+	opts.Now = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	plain, err := Verify(context.Background(), checkout, opts)
+	if err != nil {
+		t.Fatalf("Verify without progress: %v", err)
+	}
+	type heard struct {
+		progress StepProgress
+		runsDone int
+	}
+	var got []heard
+	opts.Progress = func(p StepProgress) {
+		got = append(got, heard{p, len(image.runs) + len(mac.runs)})
+	}
+	image.runs, mac.runs = nil, nil
+	reported, err := Verify(context.Background(), checkout, opts)
+	if err != nil {
+		t.Fatalf("Verify with progress: %v", err)
+	}
+	want := []heard{
+		{StepProgress{Ordinal: 0, StepCount: 3, Argv: []string{"bash", "scripts/check.sh", "docs"}}, 0},
+		{StepProgress{Ordinal: 2, StepCount: 3, Argv: []string{"bash", "scripts/check.sh", "app", "test"}}, 1},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("progress = %+v, want %+v", got, want)
+	}
+	if !reflect.DeepEqual(reported, plain) {
+		t.Errorf("result with progress = %+v, want %+v", reported, plain)
 	}
 }
 

@@ -180,6 +180,15 @@ type RunTimeline struct {
 	Outcomes          RunOutcomes                       `json:"outcomes"`
 	HoldHistory       []domain.RunHoldSpan              `json:"hold_history"`
 	Clocks            *domain.RunClocks                 `json:"clocks"`
+
+	CurrentVerificationStep *CurrentVerificationStep `json:"current_verification_step"`
+}
+
+type CurrentVerificationStep struct {
+	Ordinal   int       `json:"ordinal"`
+	StepCount int       `json:"step_count"`
+	Argv      []string  `json:"argv"`
+	StartedAt time.Time `json:"started_at"`
 }
 
 type ConversationSnapshot struct {
@@ -1032,6 +1041,9 @@ func (s *Service) GetRunTimeline(ctx context.Context, id domain.RunID) (RunTimel
 	}
 	for _, fault := range faults {
 		s.logger.Warn("run outcome list incomplete", "run_id", id, "error", fault)
+	}
+	if s.verificationProgress != nil {
+		out.CurrentVerificationStep = s.verificationProgress(id)
 	}
 	return out, nil
 }

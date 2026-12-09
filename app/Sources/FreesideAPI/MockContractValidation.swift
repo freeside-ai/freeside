@@ -181,6 +181,13 @@ enum MockContractValidation {
 
     static let knownHostConditions = Components.Schemas.ExecutionHostCondition.allCases.filter { $0 != .unknown }
 
+    static func currentVerificationStepBreach(_ timeline: Components.Schemas.RunTimeline) -> String? {
+        guard let step = timeline.current_verification_step?.value1 else { return nil }
+        if step.ordinal < 0 || step.ordinal >= step.step_count { return "current verification step outside its recipe" }
+        if step.argv.isEmpty { return "current verification step without a command" }
+        return nil
+    }
+
     static func runTimeBreach(_ timeline: Components.Schemas.RunTimeline) -> String? {
         guard let history = timeline.hold_history else { return "missing hold history" }
         for (index, span) in history.enumerated() {

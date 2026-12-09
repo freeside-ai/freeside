@@ -125,6 +125,7 @@ type ProductionPublicationConfig struct {
 	AfterTerminal             func() error
 	AfterTaskLockRelease      func() error
 	TransitionHook            DurableTransitionHook
+	VerificationProgress      *VerificationProgress
 }
 
 type ProductionVerificationRoom interface {
@@ -252,6 +253,7 @@ type productionPublicationWorkflow struct {
 	afterTaskLockRelease              func() error
 	transitionHook                    DurableTransitionHook
 	running                           *RunningWork
+	verificationProgress              *VerificationProgress
 	passMu                            sync.Mutex
 	runs                              laneRuns
 	outcomes                          publicationOutcomes
@@ -386,6 +388,7 @@ func newProductionPublicationWorkflow(
 		holdOnly:          cfg.HoldOnly,
 		recipeReadTimeout: cfg.RecipeReadTimeout,
 		holdRetryInterval: cfg.HoldRetryInterval, now: cfg.Now,
+		verificationProgress:        cfg.VerificationProgress,
 		holdRetryAfter:              make(map[string]time.Time),
 		successorObservationPending: make(map[string]int),
 		reviewRetryAfter:            make(map[domain.RunID]time.Time),

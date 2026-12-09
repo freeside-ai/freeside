@@ -41,6 +41,7 @@ type Service struct {
 	writerMessages        func() WriterMessageSender
 	imageUpkeepWake       func()
 	runningWork           func() map[domain.RestartBlockerKind]int
+	verificationProgress  func(domain.RunID) *CurrentVerificationStep
 	closing               chan struct{}
 	closeOnce             sync.Once
 	unseenMu              sync.Mutex
@@ -89,6 +90,10 @@ func WithImageUpkeepWake(wake func()) Option {
 
 func WithRunningWork(counts func() map[domain.RestartBlockerKind]int) Option {
 	return func(s *Service) { s.runningWork = counts }
+}
+
+func WithVerificationProgress(current func(domain.RunID) *CurrentVerificationStep) Option {
+	return func(s *Service) { s.verificationProgress = current }
 }
 
 func WithTaskStopGuard(guard func(context.Context, domain.TaskID, func() error) error) Option {

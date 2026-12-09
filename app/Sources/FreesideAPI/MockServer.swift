@@ -458,6 +458,12 @@ public actor MockServer {
         }
     }
 
+    public func setCurrentVerificationStep(runID: String, _ step: Components.Schemas.CurrentVerificationStep?) {
+        guard var timeline = timelinesByRunID[runID] else { return }
+        timeline.current_verification_step = step.map { .init(value1: $0) }
+        timelinesByRunID[runID] = timeline
+    }
+
     public func recordMilestone(runID: String, kind: Components.Schemas.RunMilestoneKind) {
         guard var timeline = timelinesByRunID[runID], var snapshot = runsByID[runID] else { return }
         revision += 1

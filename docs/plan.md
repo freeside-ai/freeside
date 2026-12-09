@@ -5866,6 +5866,9 @@ groups a task's specification runs, campaigns, and implementation attempts;
 `RunTimeline` retains the exact run's events. Both are projections of recorded
 history, not new execution identities. Task snapshots and timeline reads obey
 the same revision, epoch, and read-transaction guarantees below as run data.
+The run timeline's current verification step is the one exception: live
+daemon state that is never recorded, shown for display only, null after a
+restart, and outside those guarantees.
 
 `ServerState {sync_epoch, revision}`
 
