@@ -6,20 +6,35 @@
     @testable import FreesideCore
 
     @Suite(.serialized, .needsWindowServerSession) @MainActor struct TranscriptSheetFocusTests {
-        @Test func aRunningTranscriptOpensWithTheComposerUnfocused() async throws {
+        @Test func aRunningTranscriptOpensWithTheComposerUnfocusedAndLeavesItFocusedOnceChosen() async throws {
             _ = FreesideFont.registration
             let window = NSWindow(
                 contentRect: CGRect(x: 0, y: 0, width: 900, height: 900), styleMask: [.titled],
                 backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             defer { window.close() }
-            window.contentView = NSHostingView(rootView: Presenter())
+            let feed = Feed()
+            window.contentView = NSHostingView(rootView: Presenter(feed: feed))
             window.makeKeyAndOrderFront(nil)
             await settle { window.attachedSheet != nil }
             let sheet = try #require(window.attachedSheet)
             try? await Task.sleep(for: .milliseconds(300))
 
             #expect(!(sheet.firstResponder is NSTextView))
+
+            let commandL = try #require(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                    windowNumber: sheet.windowNumber, context: nil, characters: "l",
+                    charactersIgnoringModifiers: "l", isARepeat: false, keyCode: 37))
+            #expect(sheet.performKeyEquivalent(with: commandL))
+            await settle { sheet.firstResponder is NSTextView }
+            #expect(sheet.firstResponder is NSTextView)
+
+            feed.running.presentation = AgentTranscriptPresentation(
+                bytes: Array(AgentTranscriptScreenshots.transcript(.running).utf8), streamEnded: false)
+            try? await Task.sleep(for: .milliseconds(300))
+            #expect(sheet.firstResponder is NSTextView)
         }
 
         @Test func scrollingKeysMoveByALineOrAPageWithinTheTranscript() {
@@ -40,7 +55,13 @@
             for _ in 0..<100 where !condition() { try? await Task.sleep(for: .milliseconds(30)) }
         }
 
+        @Observable final class Feed {
+            var running = AgentTranscriptSheet.Running()
+        }
+
         private struct Presenter: View {
+            let feed: Feed
+
             var body: some View {
                 Color.clear
                     .frame(width: 900, height: 900)
@@ -48,10 +69,7 @@
                         AgentTranscriptSheet(
                             digest: AgentTranscriptScreenshots.digest, bytes: [], mediaType: "application/jsonl",
                             title: "Implementation · Attempt 1", outcome: .running,
-                            running: AgentTranscriptSheet.Running(
-                                presentation: AgentTranscriptPresentation(
-                                    bytes: Array(AgentTranscriptScreenshots.transcript(.running).utf8),
-                                    streamEnded: false)),
+                            running: feed.running,
                             composer: WriterMessageComposer(
                                 draft: .constant(""), canSend: false, showsRetry: false, canRetry: false,
                                 sending: false, notice: nil, send: {}, retry: {}))
