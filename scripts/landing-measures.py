@@ -48,8 +48,9 @@ What each measure reads:
    record's two forms (AGENTS.md, Integration Ordering and Merge-Result
    Audit): merged PR bodies whose Verification section mentions
    range-diff, the author's record of a rebase the author ran, and merged
-   PRs that carry a comment by a non-bot user mentioning range-diff, the
-   lander's record of a rebase it resolved or reworked.
+   PRs that carry a comment by a non-bot user mentioning range-diff, posted
+   before the merge or within an hour after it and not a hand-back comment,
+   the lander's record of a rebase it resolved or reworked.
 3. Wait to land. Per merged PR, hours from ready-for-review (the last
    ready_for_review event, else creation) to merge, from the last push
    (the push of the merged head) to merge, and from approval (the latest
@@ -67,9 +68,11 @@ What it cannot see:
   added; filtering to that check's job is a later change.
 - The rebase record's two forms are matched by the word range-diff alone, so
   a Verification section or comment that mentions range-diff for another
-  reason also matches, a hand-back comment among them, and a record that
-  omits the word is missed. A lander comment counts only when posted before
-  the merge, though the skill's order comments after it (#2362).
+  reason also matches, and a record that omits the word is missed. Any
+  non-bot comment mentioning range-diff before the merge or in the hour
+  after it counts; a lander comment posted more than an hour after the
+  merge is missed. A hand-back comment is recognized only by its pairing
+  with a hand-back label, so a hand-back with no label is not excluded.
 - A hand-back comment has no fixed format; the reason is a heuristic read of
   it, and a hand-back label with no comment by the same actor in the
   previous hour reads as "(no hand-back comment)".
@@ -133,6 +136,7 @@ HAND_BACK_LABELS = ("needs-rework", "needs-human")
 BASE_ROLES = {"read", "triage", "write", "maintain", "admin"}
 APPROVER_ROLES = {"write", "maintain", "admin"}
 HAND_BACK_COMMENT_WINDOW = dt.timedelta(hours=1)
+LANDER_COMMENT_WINDOW = dt.timedelta(hours=1)
 GUARD_TOKEN = re.compile(r"`([a-z]+(?:-[a-z]+)+)`")
 BASE_CHANGES = """query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) {
@@ -534,11 +538,8 @@ def hand_back_reason(body):
     return " ".join(lines[0].split())[:120] if lines else "(empty comment)"
 
 
-def pr_hand_backs(pr, events):
-    """Every hand-back label event on one PR, whenever it happened, with the
-    reason from the comment the same actor posted in the hour before it,
-    oldest first."""
-    found = []
+def hand_back_pairs(events):
+    pairs = []
     for e in events:
         if e["event"] != "labeled" or e.get("label") not in HAND_BACK_LABELS:
             continue
@@ -547,10 +548,16 @@ def pr_hand_backs(pr, events):
                     and c["user"] == e["user"] and c["created_at"]
                     and at - HAND_BACK_COMMENT_WINDOW
                     <= parse_time(c["created_at"]) <= at]
-        reason = (hand_back_reason(comments[-1]["body"]) if comments
-                  else "(no hand-back comment)")
-        found.append({"number": pr["number"], "at": at,
-                      "actor": e["user"], "reason": reason})
+        pairs.append((e, comments[-1] if comments else None))
+    return pairs
+
+
+def pr_hand_backs(pr, events):
+    found = [{"number": pr["number"], "at": parse_time(label["created_at"]),
+              "actor": label["user"],
+              "reason": (hand_back_reason(comment["body"]) if comment
+                         else "(no hand-back comment)")}
+             for label, comment in hand_back_pairs(events)]
     return sorted(found, key=lambda h: h["at"])
 
 
@@ -731,11 +738,12 @@ def verification_section(body):
 
 
 def lander_rebase_comment(pr, events):
-    """Whether a non-bot comment before the merge mentions range-diff: the
-    lander comments the range-diff of a rebase it resolved or reworked."""
-    merged_at = parse_time(pr["mergedAt"])
+    latest = parse_time(pr["mergedAt"]) + LANDER_COMMENT_WINDOW
+    hand_back_comments = {id(comment) for _, comment in hand_back_pairs(events)
+                          if comment is not None}
     return any(e["event"] == "commented" and e["created_at"]
-               and parse_time(e["created_at"]) <= merged_at
+               and parse_time(e["created_at"]) <= latest
+               and id(e) not in hand_back_comments
                and not (e["user"] or "").endswith("[bot]")
                and "range-diff" in (e["body"] or "").lower()
                for e in events)
@@ -931,8 +939,9 @@ def render(snapshot, failures, conflicts, records, waits, discards, top):
             "#2017 added.",
             "- Both rebase-record forms are matched by the word range-diff "
             "alone, so a Verification section or non-bot comment that "
-            "mentions it for another reason counts, and a lander comment "
-            "posted after the merge does not (#2362).",
+            "mentions it for another reason counts. A comment counts when "
+            "posted before the merge or within an hour after it; a hand-back "
+            "comment is excluded only when paired with a hand-back label.",
             "- A hand-back comment has no fixed format: its reason is the "
             "first backticked guard-shaped token, else its first line, and "
             f"a hand-back label with no comment by the same actor "

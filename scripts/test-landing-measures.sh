@@ -280,23 +280,36 @@ with tempfile.TemporaryDirectory() as repo:
            [("rebase-conflict", 1, [60]), ("Stopped at step 2.", 1, [60]),
             ("(no hand-back comment)", 1, [61]), ("checks-failed", 1, [63])])
 
-    # Measure 2's rebase records and measure 4. #42 carries the lander's
-    # range-diff comment; #43's only range-diff mention is Codex's.
     records = m.rebase_records(snapshot([
         pr(40, t(0), "a", merged=t(1), merge="m",
            body="## Why\nrange-diff\n## Verification\n- Checked: git range-diff A...B"),
         pr(41, t(0), "a", merged=t(1), merge="m",
            body="## Why\nrange-diff elsewhere\n## Verification\n- Passed: tests"),
         pr(42, t(0), "a", merged=t(2), merge="m"),
-        pr(43, t(0), "a", merged=t(2), merge="m")],
+        pr(43, t(0), "a", merged=t(2), merge="m"),
+        pr(44, t(0), "a", merged=t(2), merge="m"),
+        pr(45, t(0), "a", merged=t(2), merge="m"),
+        pr(46, t(0), "a", merged=t(2), merge="m")],
         timelines={42: [comment(1, "Rebased onto #41. Renamed the call.\n\n"
                                    "```\n$ git range-diff A B C\n1:  x = 1:  y\n```",
                                 user="owner")],
                    43: [comment(1, "the range-diff looks fine",
                                 user="chatgpt-codex-connector[bot]"),
-                        comment(3, "range-diff after the merge", user="owner")]}))
+                        comment(3, "range-diff an hour and a minute after "
+                                   "the merge", user="owner", minute=1)],
+                   44: [comment(2, "Rebased onto #43, half an hour after "
+                                   "the merge.\n\n```\n$ git range-diff A B C\n```",
+                                user="owner", minute=30)],
+                   45: [comment(1, "`rebase-conflict`: the range-diff drops "
+                                   "a call; handing back before the merge.",
+                                user="owner"),
+                        labeled(1, "needs-rework", minute=10)],
+                   46: [comment(2, "`checks-failed` after the range-diff; "
+                                   "handing back after the merge.",
+                                user="owner", minute=20),
+                        labeled(2, "needs-human", minute=40)]}))
     expect("rebase records", records,
-           {"merged": 4, "with_range_diff": [40], "with_lander_comment": [42]})
+           {"merged": 7, "with_range_diff": [40], "with_lander_comment": [42, 44]})
     # #53's only hand-back before its close predates the window; the label
     # added after the close is not its close reason.
     closed = [pr(50, t(0), "a", closed=t(4), title="Probe | CI"),
@@ -397,7 +410,7 @@ with tempfile.TemporaryDirectory() as repo:
             raise AssertionError(f"render lacks {heading}")
     if "| `x.txt` | 2 | #1, #2, #5 |" not in page or "Probe \\| CI" not in page:
         raise AssertionError("render lost the conflict table or a table escape")
-    for text in ("| lease-failed |", "1 of 4 carry a lander comment",
+    for text in ("| lease-failed |", "2 of 7 carry a lander comment",
                  "- Approved to merge: 0 PRs.",
                  "label: 5 PRs (#20, #21, #22, #23, #24)."):
         if text not in page:

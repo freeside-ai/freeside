@@ -691,7 +691,8 @@ that conflicted, whoever rebased reads what the resolution changed:
 
 The record has two forms, and `scripts/landing-measures.py` counts both as
 rebase records, with the limits its header states: a lander comment counts
-only when posted before the merge (#2362).
+when posted before the merge or within an hour after it, and a hand-back
+comment never counts.
 
 - **The author's:** after a rebase the author ran, the reading goes in the
   PR's Verification section, as a bullet that names `git range-diff` and
