@@ -1098,7 +1098,8 @@ fi
             report = json.loads((darwin / 'execution.json').read_text())
             # Whole packages share one command; each filtered package runs
             # alone, because one -run pattern applies to every package.
-            base = [str(fake), 'test', '-json', '-count=1']
+            self.assertGreater(shards.DARWIN_PARALLEL, 3)
+            base = [str(fake), 'test', '-json', '-count=1', f'-parallel={shards.DARWIN_PARALLEL}']
             whole = [p for p, families in selection.items() if families is None]
             self.assertEqual(report['commands'], [base + whole] + [
                 base + ['-run', '^(' + '|'.join(sorted(families)) + ')$', p]

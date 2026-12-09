@@ -76,6 +76,8 @@ DARWIN_SELECTION = [
      "reason": "uid: their mode cases hold only for an ordinary user, and Linux CI runs as root"},
 ]
 
+DARWIN_PARALLEL = 16
+
 # The rest shard's heaviest packages, heaviest first, by their walls in the
 # rest shard of PR run 42279424310 (156.9, 120.1, 93.8, 63.4, 62.7, 27.5,
 # 20.8, and 19.6 s). `go test -p` starts packages in argument order, so
@@ -392,6 +394,8 @@ def run(args):
     count = args.count if args.kind == "integration" else (args.integration_count or 3)
     bins = []
     base = [args.go, "test", "-json", "-count=1"]
+    if args.kind == "darwin":
+        base.append(f"-parallel={DARWIN_PARALLEL}")
     if args.kind == "rest":
         # The rest shard runs every family unfiltered, so its own run events
         # give its inventory (run_inventory) and no compiled discovery runs.
@@ -459,7 +463,6 @@ def run(args):
         write_json(directory, "inventory.json", inventory)
     report.update({"kind": args.kind, "index": args.index, "count": args.count,
                    "integration_count": count, "commands": commands, "inventory": selected})
-    # The commands do not show the width; GOFLAGS reaches go test through the environment.
     report["goflags"] = os.environ.get("GOFLAGS", "")
     write_json(directory, "execution.json", report)
     print(f"accounted for {len(report['cases'])} default test cases", file=sys.stderr)
