@@ -45,8 +45,12 @@ concurrency:
 
 jobs:
   test:
-    name: lint and test
+    name: lint and test (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     env:
       SHELLCHECK_VERSION: "0.11.0"
       # sha256 of shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz.
@@ -55,20 +59,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: bash syntax check (scripts/check.sh)
+        if: matrix.shard == 1
         run: bash scripts/check.sh scripts syntax
       - name: skill mirror check (scripts/check.sh)
+        if: matrix.shard == 1
         run: bash scripts/check.sh scripts skill-mirrors
       - name: Install shellcheck (pinned binary, checksum-verified)
+        if: matrix.shard == 1
         run: |
           set -euo pipefail
           curl -fsSL -o shellcheck.tar.xz \
             "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
           echo "${SHELLCHECK_SHA256}  shellcheck.tar.xz" | sha256sum -c -
           tar -xJf shellcheck.tar.xz "shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
-      - name: shellcheck, regression suites (scripts/check.sh)
-        # One step per script call: check.sh echoes each command, so a
-        # failing suite is still named in the log.
-        run: SHELLCHECK=./shellcheck-v${SHELLCHECK_VERSION}/shellcheck bash scripts/check.sh scripts shellcheck suites
+      - name: shellcheck (scripts/check.sh)
+        if: matrix.shard == 1
+        run: SHELLCHECK=./shellcheck-v${SHELLCHECK_VERSION}/shellcheck bash scripts/check.sh scripts shellcheck
+      - name: regression suites, shard ${{ matrix.shard }}/3 (scripts/check.sh)
+        env:
+          SCRIPTS_SUITE_SHARD: ${{ matrix.shard }}/3
+        run: bash scripts/check.sh scripts suites
 
   trackercollect:
     name: trackercollect (build, test, vet)
