@@ -244,7 +244,12 @@
             if shard != nil, selectedFamilies != nil {
                 throw ScreenshotError.familyAndShardConflict
             }
+            let clock = ContinuousClock()
+            let fixturesStarted = clock.now
             let allSurfaces = try await insertionSurfaces()
+            let fixtures = fixturesStarted.duration(to: clock.now)
+            let tracing = environment["FREESIDE_SCREENSHOT_TRACE"] == "1"
+            var totals = InsertionTotals()
             let surfaces: [Surface]
             if let selectedFamilies {
                 let allowed = Set(selectedFamilies)
@@ -262,20 +267,64 @@
             for surface in surfaces where slice?.contains(surface.name) ?? true {
                 inserted.insert(surface.name)
                 let width = surface.width ?? canvasWidth
-                let view = surface.view
+                let buildStarted = clock.now
+                let built = surface.view
+                let build = buildStarted.duration(to: clock.now)
+                let view =
+                    built
                     .environment(\.locale, Locale(identifier: "en_US_POSIX"))
                     .environment(\.calendar, Calendar(identifier: .gregorian))
                     .environment(\.timeZone, timeZone)
                     .environment(\.pinnedNow, screenshotNow)
                     .transformEnvironment(\.horizontalSizeClass) { if width <= 430 { $0 = .compact } }
-                let elements = try AccessibilityInsertionProbe.recursingElements(in: view, width: width)
-                if !elements.isEmpty { recursing[surface.name] = elements }
+                let probeStarted = clock.now
+                let measurement = try AccessibilityInsertionProbe.measuredInsertion(of: view, width: width)
+                let probe = probeStarted.duration(to: clock.now)
+                var one = InsertionTotals()
+                one.add(build: build, probe: probe, measurement)
+                totals.add(build: build, probe: probe, measurement)
+                if tracing { print("INSERTION_SURFACE \(surface.name) \(one.summary)") }
+                if !measurement.recursing.isEmpty { recursing[surface.name] = measurement.recursing }
             }
+            let selection = shard.map { "\($0.index)/\($0.count)" } ?? "all"
+            print(
+                "INSERTION_SUMMARY slice=\(selection) surfaces=\(inserted.count) fixtures=\(InsertionTotals.seconds(fixtures)) \(totals.summary)"
+            )
             if let shard, let slice {
                 #expect(inserted == slice)
                 #expect(!inserted.isEmpty, "slice \(shard.index)/\(shard.count) inserted no surface")
             }
             #expect(recursing.isEmpty, "label lookups recursed on: \(recursing)")
+        }
+
+        private struct InsertionTotals {
+            var build = Duration.zero
+            var setup = Duration.zero
+            var activation = Duration.zero
+            var settle = Duration.zero
+            var walk = Duration.zero
+            var teardown = Duration.zero
+            var nodes = 0
+
+            mutating func add(build: Duration, probe: Duration, _ measurement: AccessibilityInsertionProbe.Measurement)
+            {
+                self.build += build
+                setup += measurement.setup
+                activation += measurement.activation
+                settle += measurement.settle
+                walk += measurement.walk
+                teardown += probe - measurement.setup - measurement.activation - measurement.settle - measurement.walk
+                nodes += measurement.nodes
+            }
+
+            var summary: String {
+                "build=\(Self.seconds(build)) setup=\(Self.seconds(setup)) activation=\(Self.seconds(activation)) settle=\(Self.seconds(settle)) walk=\(Self.seconds(walk)) teardown=\(Self.seconds(teardown)) nodes=\(nodes)"
+            }
+
+            static func seconds(_ duration: Duration) -> String {
+                let (whole, fraction) = duration.components
+                return String(format: "%.3f", Double(whole) + Double(fraction) / 1e18)
+            }
         }
 
         private func insertionSurfaces() async throws -> [Surface] {
