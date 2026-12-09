@@ -506,9 +506,9 @@ and run `swift test --package-path app --filter
 ScreenshotRegressionTests/probeScreenshotDeterminism`. The optional
 `FREESIDE_SCREENSHOT_PROBE_MODE` is `selected` (the default), `reverse`,
 `construct`, `render`, `prefix`, or `contrast`. Every mode constructs the
-ordinary fixture set;
-`construct` adds another unrendered set, while `render` also draws that extra
-set before the selected keys. `prefix` renders the ordinary fixtures preceding
+ordinary fixture set and builds the view of each surface it renders;
+`construct` adds another set and builds its views unrendered, while `render`
+also draws that extra set before the selected keys. `prefix` renders the ordinary fixtures preceding
 the first selected key. `FREESIDE_SCREENSHOT_PROBE_REPETITIONS` repeats selected
 captures and checks that their digests agree. Sample diagnostics include the key, dimensions,
 and digest. A diagnostic subset refuses `FREESIDE_RECORD_SCREENSHOTS=1` and

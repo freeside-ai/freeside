@@ -64,7 +64,22 @@
     }
 
     @MainActor enum AccessibilityInsertionProbe {
+        struct Measurement {
+            let recursing: [String]
+            let nodes: Int
+            let setup: Duration
+            let activation: Duration
+            let settle: Duration
+            let walk: Duration
+        }
+
         static func recursingElements(in view: some View, width: CGFloat = 560) throws -> [String] {
+            try measuredInsertion(of: view, width: width).recursing
+        }
+
+        static func measuredInsertion(of view: some View, width: CGFloat = 560) throws -> Measurement {
+            let clock = ContinuousClock()
+            let started = clock.now
             _ = FreesideFont.registration
             let detector = try #require(
                 LabelReentryDetector.install(),
@@ -89,18 +104,28 @@
                 root.layoutSubtreeIfNeeded()
             }
 
+            let setUp = clock.now
             settle()
             var activation = Walk(detector: detector)
             activation.visit(root, depth: 0)
+            let activated = clock.now
             insertion.inserted = true
             settle()
+            let settled = clock.now
             var walk = Walk(detector: detector)
             walk.visit(root, depth: 0)
+            let walked = clock.now
             try #require(
                 walk.seen.count > activation.seen.count,
                 "the walk after insertion read no more than the walk before it")
             try #require(!walk.truncated, "the accessibility tree outran the walk's bounds")
-            return walk.recursing
+            return Measurement(
+                recursing: walk.recursing,
+                nodes: walk.seen.count,
+                setup: started.duration(to: setUp),
+                activation: setUp.duration(to: activated),
+                settle: activated.duration(to: settled),
+                walk: settled.duration(to: walked))
         }
 
         private static func setAssistiveClientAttributes(_ on: Bool) {

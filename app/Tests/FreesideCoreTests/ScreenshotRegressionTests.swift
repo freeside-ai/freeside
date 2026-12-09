@@ -16,7 +16,7 @@
             let colorScheme: ColorScheme
             let contrast: LaunchInputs.Contrast?
             let nativeAppearance: Bool
-            let view: AnyView
+            let makeView: @MainActor () throws -> AnyView
 
             init(
                 name: String,
@@ -24,14 +24,14 @@
                 colorScheme: ColorScheme = .light,
                 contrast: LaunchInputs.Contrast? = nil,
                 nativeAppearance: Bool = false,
-                view: AnyView
+                view: @autoclosure @escaping @MainActor () throws -> AnyView
             ) {
                 self.name = name
                 self.width = width
                 self.colorScheme = colorScheme
                 self.contrast = contrast
                 self.nativeAppearance = nativeAppearance
-                self.view = view
+                self.makeView = view
             }
         }
 
@@ -244,7 +244,12 @@
             if shard != nil, selectedFamilies != nil {
                 throw ScreenshotError.familyAndShardConflict
             }
+            let clock = ContinuousClock()
+            let fixturesStarted = clock.now
             let allSurfaces = try await insertionSurfaces()
+            let fixtures = fixturesStarted.duration(to: clock.now)
+            let tracing = environment["FREESIDE_SCREENSHOT_TRACE"] == "1"
+            var totals = InsertionTotals()
             let surfaces: [Surface]
             if let selectedFamilies {
                 let allowed = Set(selectedFamilies)
@@ -262,20 +267,64 @@
             for surface in surfaces where slice?.contains(surface.name) ?? true {
                 inserted.insert(surface.name)
                 let width = surface.width ?? canvasWidth
-                let view = surface.view
+                let buildStarted = clock.now
+                let built = try surface.makeView()
+                let build = buildStarted.duration(to: clock.now)
+                let view =
+                    built
                     .environment(\.locale, Locale(identifier: "en_US_POSIX"))
                     .environment(\.calendar, Calendar(identifier: .gregorian))
                     .environment(\.timeZone, timeZone)
                     .environment(\.pinnedNow, screenshotNow)
                     .transformEnvironment(\.horizontalSizeClass) { if width <= 430 { $0 = .compact } }
-                let elements = try AccessibilityInsertionProbe.recursingElements(in: view, width: width)
-                if !elements.isEmpty { recursing[surface.name] = elements }
+                let probeStarted = clock.now
+                let measurement = try AccessibilityInsertionProbe.measuredInsertion(of: view, width: width)
+                let probe = probeStarted.duration(to: clock.now)
+                var one = InsertionTotals()
+                one.add(build: build, probe: probe, measurement)
+                totals.add(build: build, probe: probe, measurement)
+                if tracing { print("INSERTION_SURFACE \(surface.name) \(one.summary)") }
+                if !measurement.recursing.isEmpty { recursing[surface.name] = measurement.recursing }
             }
+            let selection = shard.map { "\($0.index)/\($0.count)" } ?? "all"
+            print(
+                "INSERTION_SUMMARY slice=\(selection) surfaces=\(inserted.count) fixtures=\(InsertionTotals.seconds(fixtures)) \(totals.summary)"
+            )
             if let shard, let slice {
                 #expect(inserted == slice)
                 #expect(!inserted.isEmpty, "slice \(shard.index)/\(shard.count) inserted no surface")
             }
             #expect(recursing.isEmpty, "label lookups recursed on: \(recursing)")
+        }
+
+        private struct InsertionTotals {
+            var build = Duration.zero
+            var setup = Duration.zero
+            var activation = Duration.zero
+            var settle = Duration.zero
+            var walk = Duration.zero
+            var teardown = Duration.zero
+            var nodes = 0
+
+            mutating func add(build: Duration, probe: Duration, _ measurement: AccessibilityInsertionProbe.Measurement)
+            {
+                self.build += build
+                setup += measurement.setup
+                activation += measurement.activation
+                settle += measurement.settle
+                walk += measurement.walk
+                teardown += probe - measurement.setup - measurement.activation - measurement.settle - measurement.walk
+                nodes += measurement.nodes
+            }
+
+            var summary: String {
+                "build=\(Self.seconds(build)) setup=\(Self.seconds(setup)) activation=\(Self.seconds(activation)) settle=\(Self.seconds(settle)) walk=\(Self.seconds(walk)) teardown=\(Self.seconds(teardown)) nodes=\(nodes)"
+            }
+
+            static func seconds(_ duration: Duration) -> String {
+                let (whole, fraction) = duration.components
+                return String(format: "%.3f", Double(whole) + Double(fraction) / 1e18)
+            }
         }
 
         private func insertionSurfaces() async throws -> [Surface] {
@@ -353,14 +402,14 @@
                         let image: CGImage
                         if item.isSupplemental {
                             image = try await render(
-                                item.surface.view,
+                                try item.surface.makeView(),
                                 at: size.value,
                                 width: item.surface.width ?? canvasWidth,
                                 colorScheme: item.surface.colorScheme,
                                 key: item.key)
                         } else {
                             image = try await render(
-                                item.surface.view,
+                                try item.surface.makeView(),
                                 at: size.value,
                                 width: item.surface.width ?? canvasWidth,
                                 colorScheme: item.surface.colorScheme,
@@ -435,10 +484,11 @@
                     } else {
                         extras = mode == "construct" || mode == "render" ? try await makeSurfaces(at: size.value) : []
                     }
+                    let extraViews = try extras.map { try $0.makeView() }
                     if mode == "render" || mode == "prefix" {
-                        for surface in extras {
+                        for (surface, view) in zip(extras, extraViews) {
                             _ = try await render(
-                                surface.view, at: size.value, width: surface.width ?? canvasWidth,
+                                view, at: size.value, width: surface.width ?? canvasWidth,
                                 colorScheme: surface.colorScheme, contrast: surface.contrast,
                                 nativeAppearance: surface.nativeAppearance,
                                 key: "extra-\(surface.name)-\(size.name)")
@@ -447,16 +497,17 @@
                     let selected = surfaces.filter { keys.contains("\($0.name)-\(size.name)") }
                     for surface in mode == "reverse" ? Array(selected.reversed()) : selected {
                         let key = "\(surface.name)-\(size.name)"
+                        let view = try surface.makeView()
                         var firstDigest: String?
                         for repetition in 0..<repetitions {
                             if mode == "contrast" {
                                 _ = try await render(
-                                    surface.view, at: size.value, width: surface.width ?? canvasWidth,
+                                    view, at: size.value, width: surface.width ?? canvasWidth,
                                     colorScheme: surface.colorScheme, contrast: .increased,
                                     nativeAppearance: surface.nativeAppearance, key: "increased-\(key)")
                             }
                             let image = try await render(
-                                surface.view, at: size.value, width: surface.width ?? canvasWidth,
+                                view, at: size.value, width: surface.width ?? canvasWidth,
                                 colorScheme: surface.colorScheme, contrast: probeContrast ?? surface.contrast,
                                 nativeAppearance: surface.nativeAppearance, key: key)
                             let actual = try digest(image)
@@ -470,7 +521,7 @@
                         }
                         found.insert(key)
                     }
-                    withExtendedLifetime(extras) {}
+                    withExtendedLifetime(extraViews) {}
                 }
             }
             guard found == keys, !found.isEmpty else {
@@ -1125,8 +1176,8 @@
                     view: AnyView(
                         DecisionFeedbackBanner(feedback: feedback, onView: { _ in })
                             .padding())))
-            surfaces.append(
-                Surface(name: "attachment-states", width: 480, view: await attachmentStates()))
+            let attachmentStatesView = await attachmentStates()
+            surfaces.append(Surface(name: "attachment-states", width: 480, view: attachmentStatesView))
             surfaces.append(
                 Surface(
                     name: "message-composer",
@@ -4777,7 +4828,7 @@
                         width: surface.width,
                         colorScheme: .dark,
                         view: AnyView(
-                            surface.view
+                            try surface.makeView()
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(Color.ground))))
             }
