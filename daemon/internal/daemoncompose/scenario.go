@@ -1,6 +1,7 @@
 package daemoncompose
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"maps"
@@ -27,6 +28,7 @@ type Scenario struct {
 	SecondSubscription        bool
 	OtherProjects             []ScenarioProject
 	PublicationTransitionHook engine.DurableTransitionHook
+	BeforeVerificationCommand func(ctx context.Context, repository string) error
 	Outbound                  *ScenarioOutbound
 }
 

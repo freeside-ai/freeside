@@ -224,6 +224,16 @@ func (s scenarioReviewSource) RequestReview(ctx context.Context, id domain.Invoc
 type scenarioRoom struct {
 	verify.ProcRoom
 	recipe []byte
+	before func(context.Context) error
+}
+
+func (r *scenarioRoom) Run(ctx context.Context, workdir string, argv []string) (verify.StepResult, error) {
+	if r.before != nil {
+		if err := r.before(ctx); err != nil {
+			return verify.StepResult{}, err
+		}
+	}
+	return r.ProcRoom.Run(ctx, workdir, argv)
 }
 
 func (r scenarioRoom) ReadRecipe(context.Context) ([]byte, error) {

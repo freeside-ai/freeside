@@ -1,10 +1,13 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -117,6 +120,117 @@ func TestScenarioCleanRunPublishes(t *testing.T) {
 	if err := restarted.Close(); err != nil {
 		t.Fatalf("close restarted daemon: %v", err)
 	}
+}
+
+func TestScenarioTwoProjectsVerifyAtOnce(t *testing.T) {
+	t.Parallel()
+	two := daemoncompose.TwoProjectsScenario()
+	projects := two.Projects()
+	waitCtx, stopWaiting := context.WithTimeout(t.Context(), scenarioWaitBound)
+	defer stopWaiting()
+	var mu sync.Mutex
+	verifying := map[string]bool{}
+	together := make(chan struct{})
+	verifyingCount := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(verifying)
+	}
+	two.BeforeVerificationCommand = func(ctx context.Context, repository string) error {
+		mu.Lock()
+		if !verifying[repository] {
+			verifying[repository] = true
+			if len(verifying) == len(projects) {
+				close(together)
+			}
+		}
+		mu.Unlock()
+		select {
+		case <-together:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-waitCtx.Done():
+			return fmt.Errorf("%d of %d projects' verifications started within %s", verifyingCount(), len(projects), scenarioWaitBound)
+		}
+	}
+	cfg := scenarioConfig(t, &two)
+	h := startDaemon(t, cfg)
+	recordScenarioDevice(t, h)
+	submitted := make([]submitResult, len(projects))
+	for i, project := range projects {
+		submitted[i] = submitScenarioProject(t, cfg, project)
+		approveScenarioSpecification(t, h, submitted[i].RunID)
+	}
+	select {
+	case <-together:
+	case <-waitCtx.Done():
+		t.Fatalf("%d of %d projects' verifications started within %s, want both running at once",
+			verifyingCount(), len(projects), scenarioWaitBound)
+	}
+	for i, project := range projects {
+		run := submitted[i].RunID
+		assertScenarioPublished(t, h.Attention, submitted[i].TaskID, run)
+		if opened := scenarioPullRequest(t, h.Attention, submitted[i].TaskID, run); opened.Repo != project.Repo {
+			t.Errorf("%s published %+v, want a pull request in %s", project.ID, opened, project.Repo)
+		}
+		admission := scenarioAdmission(t, h.Store, run)
+		if base := admission.Base; base.Repo != project.Repo || base.RepositoryID != project.RepositoryID {
+			t.Errorf("%s was admitted on %+v, want %s", project.ID, base, project.Repo)
+		}
+		if err := h.Store.Read(t.Context(), func(tx *store.ReadTx) error {
+			image, found, err := tx.GetProjectImageByRef(t.Context(), admission.ImageRef)
+			if err != nil {
+				return err
+			}
+			if !found || image.Repository != project.Repo || image.CommitSHA != admission.Base.BaseSHA ||
+				image.RecipeDigest != verify.RecipeDigest(project.Recipe) {
+				t.Errorf("%s ran in %+v, want its own image at its own base and recipe", project.ID, image)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+}
+
+func scenarioPullRequest(t *testing.T, attention *signet.Service, task domain.TaskID, run domain.RunID) domain.PRReference {
+	t.Helper()
+	timeline, err := attention.GetTaskTimeline(t.Context(), task)
+	if err != nil {
+		t.Fatalf("task timeline: %v", err)
+	}
+	for _, event := range timeline.Events {
+		if event.Kind == domain.TaskEventPROpened && event.RunID != nil && *event.RunID == run && event.PRReference != nil {
+			return *event.PRReference
+		}
+	}
+	t.Fatalf("run %s opened no pull request; events: %+v", run, timeline.Events)
+	return domain.PRReference{}
+}
+
+func scenarioAdmission(t *testing.T, st *store.Store, id domain.RunID) domain.ExecutionAdmission {
+	t.Helper()
+	for _, stage := range waitForScenarioRun(t, st, id).Stages {
+		if len(stage.Attempts) == 0 {
+			continue
+		}
+		invocation := stage.Attempts[0].InvocationID
+		var admission domain.ExecutionAdmission
+		if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
+			var err error
+			admission, err = tx.GetExecutionAdmissionRecord(t.Context(), invocation)
+			return err
+		}); err != nil {
+			t.Fatalf("read admission of %s: %v", invocation, err)
+		}
+		return admission
+	}
+	t.Fatalf("run %s started no invocation", id)
+	return domain.ExecutionAdmission{}
 }
 
 func scenarioConfig(t *testing.T, played *daemoncompose.Scenario) config {
