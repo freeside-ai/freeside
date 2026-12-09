@@ -2198,7 +2198,7 @@ func TestSuiteSeedAndAuditCommandsMeetAtTheCredentialTokenAndTheAuditGatesOnTheM
 	if err != nil {
 		t.Fatalf("NewSuite = %v", err)
 	}
-	rt := b.rt.(*fakeRuntime)
+	rt := b.rt.(retryingReadRuntime).Runtime.(*fakeRuntime)
 	rt.exportTarPath = buildTar(t, writerArchive(t, s.fx.RunID))
 	scriptRegistryExport(t, s, rt)
 	scriptHappyProbes(s, rt)

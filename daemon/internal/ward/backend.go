@@ -77,6 +77,7 @@ func New(rt Runtime, cfg Config) (*Backend, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: daemon executable identity: %w", ErrInvalidConfig, err)
 	}
+	rt = withReadRetry(rt, cfg)
 	return &Backend{
 		rt:              rt,
 		cfg:             cfg,
@@ -250,6 +251,9 @@ func (b *Backend) RetireConformance(ctx context.Context, image string, recorder 
 }
 
 func runtimeConfigurationIdentity(rt Runtime) (string, error) {
+	if retrying, ok := rt.(retryingReadRuntime); ok {
+		rt = retrying.Runtime
+	}
 	cli, ok := rt.(*CLIRuntime)
 	if !ok {
 		return fmt.Sprintf("%T", rt), nil

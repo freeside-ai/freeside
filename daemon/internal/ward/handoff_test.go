@@ -5,9 +5,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"net"
 	"net/netip"
@@ -2638,6 +2640,132 @@ func TestHandoffWaitStoppedCeilingBudget(t *testing.T) {
 	fx.rt.runningInspects[names.Agent] = 9
 	if _, err := fx.run(t); err != nil {
 		t.Fatalf("Handoff with a non-multiple stop timeout = %v, want success", err)
+	}
+}
+
+func exitedReadError(call, stderr string) error {
+	return &runtimeReadExit{err: fmt.Errorf("container %s: exit status 1", call), stderr: []byte(stderr)}
+}
+
+func TestHandoffSurvivesTransientReadFailures(t *testing.T) {
+	t.Parallel()
+	names := namesFor(testHandoffSpec().RunID)
+	const transient = 3
+	for _, id := range []string{names.Agent, names.Exporter, names.Observer} {
+		t.Run("inspect "+id, func(t *testing.T) {
+			t.Parallel()
+			fx := newHandoffFixture(t)
+			seen, failed := 0, 0
+			fx.rt.onInspect = func(got string, rep InspectReport) (InspectReport, error) {
+				if got != id {
+					return rep, nil
+				}
+				seen++
+				if seen > 1 && failed < transient {
+					failed++
+					return InspectReport{}, exitedReadError("inspect", "")
+				}
+				return rep, nil
+			}
+			if _, err := fx.runSeeded(t); err != nil {
+				t.Fatalf("Handoff after %d transient inspect failures = %v, want success", failed, err)
+			}
+			if failed != transient {
+				t.Fatalf("inspect of %s failed %d times, want %d", id, failed, transient)
+			}
+		})
+	}
+	t.Run("list", func(t *testing.T) {
+		t.Parallel()
+		fx := newHandoffFixture(t)
+		failed := 0
+		fx.rt.onListContainers = func(list []ContainerSummary) ([]ContainerSummary, error) {
+			tearingDown := slices.ContainsFunc(list, func(c ContainerSummary) bool {
+				return c.ID == names.Exporter && c.State == StateStopped
+			})
+			if tearingDown && failed < transient {
+				failed++
+				return nil, exitedReadError("list", "")
+			}
+			return list, nil
+		}
+		if _, err := fx.runSeeded(t); err != nil {
+			t.Fatalf("Handoff after %d transient list failures = %v, want success", failed, err)
+		}
+		if failed != transient {
+			t.Fatalf("list failed %d times, want %d", failed, transient)
+		}
+	})
+}
+
+func TestHandoffPersistentReadFailureFailsTheSameCheck(t *testing.T) {
+	t.Parallel()
+	names := namesFor(testHandoffSpec().RunID)
+	const stderr = "XPC interrupted near github_pat_" + "0123456789abcdefghijklmnop"
+	screened := domain.ScreenFailureEvidence(stderr)
+	if screened == stderr {
+		t.Fatal("the stderr fixture carries no credential the screen redacts")
+	}
+	cases := []struct {
+		name     string
+		err      error
+		attempts int
+		logged   int
+	}{
+		{"exited", exitedReadError("inspect", stderr), runtimeReadRetries + 1, runtimeReadRetries + 1},
+		{"unmarked", errors.New("container inspect: exit status 1"), 1, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fx := newHandoffFixture(t)
+			var logs bytes.Buffer
+			fx.cfg.Logger = slog.New(slog.NewJSONHandler(&logs, nil))
+			fx.rt.runningInspects[names.Agent] = 1
+			sawRunning, attempts := false, 0
+			fx.rt.onInspect = func(got string, rep InspectReport) (InspectReport, error) {
+				if got != names.Agent {
+					return rep, nil
+				}
+				sawRunning = sawRunning || rep.State == StateRunning
+				if sawRunning && rep.State == StateStopped {
+					attempts++
+					return InspectReport{}, tc.err
+				}
+				return rep, nil
+			}
+			_, err := fx.run(t)
+			wantCheckFailure(t, err, CheckWriterTermination)
+			if !strings.HasSuffix(err.Error(), "inspect: container inspect: exit status 1") {
+				t.Errorf("error = %q, want today's inspect text", err)
+			}
+			if attempts != tc.attempts {
+				t.Errorf("stopped-agent inspect ran %d times, want %d", attempts, tc.attempts)
+			}
+			logged := 0
+			for line := range bytes.Lines(logs.Bytes()) {
+				var rec struct {
+					Msg     string
+					Target  string
+					Attempt int
+					Stderr  string
+				}
+				if err := json.Unmarshal(line, &rec); err != nil {
+					t.Fatalf("decode log line %q: %v", line, err)
+				}
+				if rec.Msg != "container runtime read failed" {
+					continue
+				}
+				logged++
+				if rec.Target != names.Agent || rec.Attempt != logged || rec.Stderr != screened {
+					t.Errorf("failed-read log = %+v, want target %s, attempt %d, stderr %q",
+						rec, names.Agent, logged, screened)
+				}
+			}
+			if logged != tc.logged {
+				t.Errorf("logged %d failed reads, want %d", logged, tc.logged)
+			}
+		})
 	}
 }
 
