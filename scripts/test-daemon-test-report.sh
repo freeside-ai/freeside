@@ -221,7 +221,7 @@ else:
                REPORT_SCENARIO="pass", REPORT_SHARED="no", REPORT_GO_ENV=str(go_env),
                HOME=str(caller_home), DAEMON_TEST_STATE_DIR=str(state), DAEMON_TEST_MAX_RUNS="1")
     for name in list(env):
-        if name == "GOMAXPROCS" or name == "DAEMON_TEST_SANDBOX" or (
+        if name in ("GOMAXPROCS", "DAEMON_TEST_SANDBOX", "GOCACHE", "GOMODCACHE", "GOPATH", "GOENV") or (
                 name.startswith("FREESIDE_") and "_LIVE" in name[len("FREESIDE"):]):
             del env[name]
     go_values = [str(go_env / name) for name in ("cache", "modcache", "path", "env")]
