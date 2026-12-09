@@ -696,7 +696,9 @@ struct TaskPageView: View {
                 withRunLines(timeline) { lines in
                     currentRunLead(current.run, in: timeline, lines: lines)
                 }
-                if current.line != nil || current.externalRound != nil || current.showsReview {
+                if current.line != nil || current.externalRound != nil || current.showsReview
+                    || !current.specificationSteps.isEmpty
+                {
                     VStack(alignment: .leading, spacing: 8) {
                         if let line = current.line {
                             currentRunRow("Agent") {
@@ -710,6 +712,10 @@ struct TaskPageView: View {
                         if let round = current.externalRound {
                             currentRunRow("Round") { externalRoundValue(round) }
                                 .accessibilityElement(children: .combine)
+                        }
+                        if !current.specificationSteps.isEmpty {
+                            currentRunRow("Steps") { TimelineRail(rows: current.specificationSteps) }
+                                .accessibilityElement(children: .contain)
                         }
                         if current.showsReview {
                             currentRunRow("Review") {
@@ -907,7 +913,7 @@ struct TaskPageView: View {
         }
     }
 
-    private static let currentRunRowLabels = ["Agent", "Round", "Review"]
+    private static let currentRunRowLabels = ["Agent", "Round", "Steps", "Review"]
 
     @ViewBuilder
     private func externalRoundValue(_ round: TaskTimelinePresentation.ExternalRound) -> some View {
@@ -1845,6 +1851,7 @@ enum TaskTimelinePresentation {
         let showsReview: Bool
         let externalRound: ExternalRound?
         var liveTranscript: LiveTranscript?
+        var specificationSteps: [TimelineRail.Row] = []
     }
 
     struct LiveTranscript: Equatable {
@@ -1936,7 +1943,27 @@ enum TaskTimelinePresentation {
                 runID: run.run_id, timeline: timeline, rounds: runTimeline?.review?.value1.rounds ?? []),
             liveTranscript: runTimeline.flatMap { runTimeline in
                 runs.first { $0.run.id == run.run_id }.flatMap { liveTranscript(runTimeline, stages: $0.run.stages) }
-            })
+            },
+            specificationSteps: run.role?.value1 == .specification
+                ? specificationSteps(runID: run.run_id, timeline: timeline) : [])
+    }
+
+    static func specificationSteps(
+        runID: String, timeline: Components.Schemas.TaskTimeline
+    ) -> [TimelineRail.Row] {
+        var rows = events(timeline).filter { event in
+            event.kind == .specifier_triaged
+                || (event.kind == .task_line_set && event.line?.value1.role == .specifier)
+                || (event.kind == .run_milestone && event.milestone?.value1.run_id == runID)
+        }.map { event in
+            let triage = event.triage?.value1
+            let answered = triage?.outcome == .answered
+            return TimelineRail.Row(
+                kind: recordsFailure(event) ? .failure : .event, label: label(event), recordedAt: event.recorded_at,
+                context: answered ? nil : triage?.reason, explanation: answered ? triage?.reason : nil)
+        }
+        if !rows.isEmpty { rows[0].isNewest = true }
+        return rows
     }
 
     static func liveTranscript(

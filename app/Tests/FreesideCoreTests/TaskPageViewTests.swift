@@ -1274,6 +1274,34 @@ import Testing
         #expect(TaskTimelinePresentation.currentRunLine(page.task, run: run, runTimeline: nil) == nil)
     }
 
+    @Test func aSpecificationRunListsItsTriageAndLaterStepsNewestFirst() throws {
+        var script = TaskStageFixtures.script(.specification)
+        script.wait()
+        script.result(TaskStageFixtures.specificationRun, .failed)
+        script.wait()
+        script.milestone(
+            TaskStageFixtures.specificationRun, .invocation_started,
+            invocation: "\(TaskStageFixtures.specificationRun)-invocation-2")
+        let page = TaskStageFixtures.page(script.timeline)
+        let current = try #require(
+            TaskTimelinePresentation.currentRunSection(page.task, timeline: page.history, runTimelines: [:]))
+        let steps = current.specificationSteps
+        #expect(
+            steps.map(\.label) == [
+                "Invocation Started", "Invocation Ended · Failed", "Invocation Started", "Run Submitted",
+                "Specifying tier · Escalated",
+            ])
+        #expect(steps.map(\.kind) == [.event, .failure, .event, .event, .event])
+        #expect(steps.first?.isNewest == true)
+        #expect(steps.last?.explanation == "Changes the API schema and its generated clients.")
+
+        let implementation = TaskStageFixtures.page(.implementation)
+        let implementing = try #require(
+            TaskTimelinePresentation.currentRunSection(
+                implementation.task, timeline: implementation.history, runTimelines: [:]))
+        #expect(implementing.specificationSteps.isEmpty)
+    }
+
     @Test func theTaskGroupHoldsTheRepositoryAndPolicyDigest() throws {
         let retry = try #require(
             TaskFixtures.defaultTasks().first { $0.task.id == TaskFixtures.retryTaskID }
