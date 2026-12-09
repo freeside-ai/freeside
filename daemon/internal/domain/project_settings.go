@@ -17,6 +17,7 @@ const (
 	ProjectSectionRepository       ProjectSettingsSection = "repository"
 	ProjectSectionAllowedPaths     ProjectSettingsSection = "allowed_paths"
 	ProjectSectionApprovedRecipe   ProjectSettingsSection = "approved_recipe"
+	ProjectSectionRetainedRecipes  ProjectSettingsSection = "retained_recipes"
 	ProjectSectionAgentImage       ProjectSettingsSection = "agent_image"
 	ProjectSectionRecipeBinding    ProjectSettingsSection = "recipe_binding"
 	ProjectSectionHandBackLabel    ProjectSettingsSection = "hand_back_label"
@@ -28,14 +29,14 @@ const (
 )
 
 var AllProjectSettingsSections = []ProjectSettingsSection{
-	ProjectSectionRepository, ProjectSectionAllowedPaths, ProjectSectionApprovedRecipe,
+	ProjectSectionRepository, ProjectSectionAllowedPaths, ProjectSectionApprovedRecipe, ProjectSectionRetainedRecipes,
 	ProjectSectionAgentImage, ProjectSectionRecipeBinding, ProjectSectionHandBackLabel, ProjectSectionWriterClass,
 	ProjectSectionEnabled, ProjectSectionSimulator, ProjectSectionDesktopControl, ProjectSectionSlotVerification,
 }
 
 func (s ProjectSettingsSection) valid() bool {
 	switch s {
-	case ProjectSectionRepository, ProjectSectionAllowedPaths, ProjectSectionApprovedRecipe,
+	case ProjectSectionRepository, ProjectSectionAllowedPaths, ProjectSectionApprovedRecipe, ProjectSectionRetainedRecipes,
 		ProjectSectionAgentImage, ProjectSectionRecipeBinding, ProjectSectionHandBackLabel, ProjectSectionWriterClass,
 		ProjectSectionEnabled, ProjectSectionSimulator, ProjectSectionDesktopControl, ProjectSectionSlotVerification:
 		return true
@@ -53,7 +54,7 @@ func ParseProjectSettingsSection(name string) (ProjectSettingsSection, error) {
 
 func (s ProjectSettingsSection) Optional() bool {
 	switch s {
-	case ProjectSectionAgentImage, ProjectSectionRecipeBinding, ProjectSectionHandBackLabel,
+	case ProjectSectionRetainedRecipes, ProjectSectionAgentImage, ProjectSectionRecipeBinding, ProjectSectionHandBackLabel,
 		ProjectSectionWriterClass, ProjectSectionEnabled, ProjectSectionSimulator, ProjectSectionDesktopControl,
 		ProjectSectionSlotVerification:
 		return true
@@ -73,6 +74,7 @@ type ProjectSettings struct {
 	Repository       ProjectRepositorySettings `json:"repository"`
 	AllowedPaths     []string                  `json:"allowed_paths"`
 	ApprovedRecipe   Digest                    `json:"approved_recipe"`
+	RetainedRecipes  []Digest                  `json:"retained_recipes"`
 	AgentImage       *ImageRef                 `json:"agent_image"`
 	RecipeBinding    *RecipeBinding            `json:"recipe_binding"`
 	HandBackLabel    *string                   `json:"hand_back_label"`
@@ -140,6 +142,8 @@ func (s ProjectSettings) ValidateSection(section ProjectSettingsSection) error {
 			return errors.New("approved_recipe is not a sha256 digest")
 		}
 		return nil
+	case ProjectSectionRetainedRecipes:
+		return validateRetainedRecipes(s.RetainedRecipes)
 	case ProjectSectionAgentImage:
 		if s.AgentImage == nil {
 			return errors.New("agent_image is required")
@@ -194,6 +198,21 @@ func (s ProjectSettings) ValidateSection(section ProjectSettingsSection) error {
 	return fmt.Errorf("project settings section %q: %w", section, ErrUnknownSettingsSection)
 }
 
+func validateRetainedRecipes(recipes []Digest) error {
+	if len(recipes) == 0 {
+		return errors.New("retained_recipes is empty")
+	}
+	for i, recipe := range recipes {
+		if !contentaddr.Valid(string(recipe)) {
+			return fmt.Errorf("retained_recipes entry %q is not a sha256 digest", recipe)
+		}
+		if slices.Contains(recipes[:i], recipe) {
+			return fmt.Errorf("retained_recipes repeats %q", recipe)
+		}
+	}
+	return nil
+}
+
 func validateProjectRepositorySettings(r ProjectRepositorySettings) error {
 	if !projectRepositoryPattern.MatchString(r.Repo) || strings.Contains(r.Repo, "..") {
 		return errors.New("repository.repo is not owner/name")
@@ -215,6 +234,8 @@ func (s *ProjectSettings) field(section ProjectSettingsSection) any {
 		return &s.AllowedPaths
 	case ProjectSectionApprovedRecipe:
 		return &s.ApprovedRecipe
+	case ProjectSectionRetainedRecipes:
+		return &s.RetainedRecipes
 	case ProjectSectionAgentImage:
 		return &s.AgentImage
 	case ProjectSectionRecipeBinding:
@@ -247,6 +268,8 @@ func (s ProjectSettings) SectionValue(section ProjectSettingsSection) (json.RawM
 
 func (s ProjectSettings) unset(section ProjectSettingsSection) bool {
 	switch section {
+	case ProjectSectionRetainedRecipes:
+		return s.RetainedRecipes == nil
 	case ProjectSectionAgentImage:
 		return s.AgentImage == nil
 	case ProjectSectionRecipeBinding:
@@ -408,6 +431,11 @@ func (r ProjectSettingsRecord) Enabled() (bool, error) {
 func (r ProjectSettingsRecord) ApprovedRecipe() (_ Digest, ok bool, _ error) {
 	settings, set, err := r.sectionAlone(ProjectSectionApprovedRecipe)
 	return settings.ApprovedRecipe, set, err
+}
+
+func (r ProjectSettingsRecord) RetainedRecipes() ([]Digest, error) {
+	settings, _, err := r.sectionAlone(ProjectSectionRetainedRecipes)
+	return settings.RetainedRecipes, err
 }
 
 func (r ProjectSettingsRecord) RecipeBinding() (*RecipeBinding, error) {

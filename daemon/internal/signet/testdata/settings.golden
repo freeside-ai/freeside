@@ -160,6 +160,13 @@
           "set_revision": null
         },
         {
+          "section": "retained_recipes",
+          "value": null,
+          "set_by": null,
+          "set_at": null,
+          "set_revision": null
+        },
+        {
           "section": "agent_image",
           "value": null,
           "set_by": null,
@@ -250,6 +257,13 @@
           "set_by": "cli:operator",
           "set_at": "2026-11-26T09:12:00Z",
           "set_revision": 3
+        },
+        {
+          "section": "retained_recipes",
+          "value": null,
+          "set_by": null,
+          "set_at": null,
+          "set_revision": null
         },
         {
           "section": "agent_image",

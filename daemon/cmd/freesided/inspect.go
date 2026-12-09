@@ -203,8 +203,8 @@ type errorKindReporter interface {
 const unapprovedRecipeNote = "freesided inspect: this read approved %d verification recipes, so it " +
 	"could not read evidence it reports as unapproved_recipe. Pass -approved-recipe " +
 	"once per digest the daemon was launched with: approved_recipe in <root>/daemon/settings.json " +
-	"for a deputy root. The installed daemon's root approves each project's current approved_recipe " +
-	"section itself, so there it needs only a recipe a project has since replaced.\n"
+	"for a deputy root. The installed daemon's root approves each project's approved_recipe and " +
+	"retained_recipes sections itself, so there it needs only a replaced recipe the project didn't retain.\n"
 
 func readTaskRecordFrom(ctx context.Context, st *store.Store, id domain.TaskID) (taskRecord, error) {
 	var record taskRecord

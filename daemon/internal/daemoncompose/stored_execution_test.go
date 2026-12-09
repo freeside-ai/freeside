@@ -206,6 +206,20 @@ func TestStoredSwitchesKeepReadingPastAnUnreadableProject(t *testing.T) {
 	}
 }
 
+func TestStoredSwitchesApproveEachProjectsRetainedRecipes(t *testing.T) {
+	t.Parallel()
+	retained := domain.Digest("sha256:" + strings.Repeat("d", 64))
+	got := storedSwitches{recipes: map[domain.Digest]bool{}}
+	got.add(domain.ProjectSettingsRecord{ProjectID: "project-widgets", Sections: []domain.ProjectSettingsRevision{
+		{ProjectID: "project-widgets", Section: domain.ProjectSectionApprovedRecipe, Value: json.RawMessage(`"` + storedTestDigest + `"`)},
+		{ProjectID: "project-widgets", Section: domain.ProjectSectionRetainedRecipes, Value: json.RawMessage(`["` + string(retained) + `"]`)},
+	}}, slog.New(slog.DiscardHandler))
+	want := map[domain.Digest]bool{storedTestDigest: true, retained: true}
+	if !maps.Equal(got.recipes, want) {
+		t.Errorf("recipes %v, want the approved and the retained digest", got.recipes)
+	}
+}
+
 func TestDecideStoredExecutionServesEveryUsableProject(t *testing.T) {
 	t.Parallel()
 	first, second := domain.ProjectID("project-gadgets"), domain.ProjectID("project-widgets")

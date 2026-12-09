@@ -84,6 +84,14 @@ func (s *storedSwitches) add(record domain.ProjectSettingsRecord, logger *slog.L
 	case ok:
 		s.recipes[recipe] = true
 	}
+	retained, err := record.RetainedRecipes()
+	if err != nil {
+		logger.Warn("project's retained recipes do not read; the store will not approve them",
+			"project", string(project), "error", err)
+	}
+	for _, recipe := range retained {
+		s.recipes[recipe] = true
+	}
 }
 
 func storedStoreOptions(opts store.Options, recipes map[domain.Digest]bool) store.Options {
