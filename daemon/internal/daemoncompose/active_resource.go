@@ -516,6 +516,7 @@ func (r *ActiveResourceReconciler) reconcileProject(
 	items := slices.DeleteFunc(activeResourceItems(snapshots), func(item domain.AttentionItem) bool {
 		return item.ProjectID != project
 	})
+	pulls := make(observedPulls)
 	for _, item := range items {
 		if item.Type == domain.AttentionPublishBlocked {
 			if err := r.reconcileHeldResource(ctx, item, &result); err != nil {
@@ -534,6 +535,7 @@ func (r *ActiveResourceReconciler) reconcileProject(
 				result.Failures = append(result.Failures,
 					fmt.Errorf("recover ready resource completion %s: %w", item.ID, err))
 			} else {
+				pulls.note(observation.pull)
 				if observation.material || observation.completion != nil {
 					if err := r.commit(ctx, observation); err != nil {
 						return result, fmt.Errorf("commit ready resource completion %s: %w", item.ID, err)
@@ -583,6 +585,7 @@ func (r *ActiveResourceReconciler) reconcileProject(
 			continue
 		}
 		delete(r.observationFailures, item.ID)
+		pulls.note(observation.pull)
 		if err := r.convergeObservationHealth(ctx, snapshots, item, true); err != nil {
 			return result, fmt.Errorf("resolve ready resource observation health %s: %w", item.ID, err)
 		}
@@ -665,7 +668,173 @@ func (r *ActiveResourceReconciler) reconcileProject(
 			}
 		}
 	}
+	r.concludeEndedCycleHolds(ctx, snapshots, project, pulls, &result)
 	return result, nil
+}
+
+type observedPullKey struct {
+	repositoryID int64
+	prNumber     int
+}
+
+type observedPulls map[observedPullKey]domain.PullMergeFact
+
+func (o observedPulls) note(pull *domain.PullMergeFact) {
+	if pull != nil {
+		o[observedPullKey{repositoryID: pull.RepositoryID, prNumber: pull.PRNumber}] = *pull
+	}
+}
+
+func (r *ActiveResourceReconciler) concludeEndedCycleHolds(
+	ctx context.Context, snapshots []store.Snapshotted[domain.AttentionItem], project domain.ProjectID,
+	pulls observedPulls, result *activeResourceReconcileResult,
+) {
+	for _, snapshot := range snapshots {
+		item := snapshot.Value
+		if item.ProjectID != project || item.Type != domain.AttentionPublishBlocked ||
+			item.Status != domain.StatusOpen || item.Subject.RunID == nil || item.PRReference == nil {
+			continue
+		}
+		if err := r.concludeEndedCycleHold(ctx, item, pulls); err != nil {
+			result.Failures = append(result.Failures,
+				fmt.Errorf("conclude ended publication cycle hold %s: %w", item.ID, err))
+		}
+	}
+}
+
+func (r *ActiveResourceReconciler) concludeEndedCycleHold(
+	ctx context.Context, item domain.AttentionItem, pulls observedPulls,
+) error {
+	var (
+		binding  domain.HeldItemPRBinding
+		ended    bool
+		recorded *domain.PullMergeFact
+	)
+	if err := r.Store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		if binding, ended, err = endedCycleHoldBinding(ctx, tx, item); err != nil || !ended {
+			return err
+		}
+		latest, err := tx.LatestPullMergeFact(ctx, binding.RepositoryID, binding.PRNumber)
+		switch {
+		case err == nil:
+			recorded = &latest
+		case !errors.Is(err, store.ErrNotFound):
+			return err
+		}
+		return nil
+	}); err != nil || !ended {
+		return err
+	}
+	fresh, observed := pulls[observedPullKey{repositoryID: binding.RepositoryID, prNumber: binding.PRNumber}]
+	if !observed && (recorded == nil || !recorded.Merged) {
+		var err error
+		if fresh, err = r.observeHeldPull(ctx, binding); err != nil {
+			return err
+		}
+		pulls.note(&fresh)
+		observed = true
+	}
+	if observed && !fresh.Merged {
+		return nil
+	}
+	return r.Store.Write(ctx, func(tx *store.WriteTx) error {
+		current, err := tx.GetAttentionItem(ctx, item.ID)
+		if err != nil {
+			return err
+		}
+		if current.Status != domain.StatusOpen || current.ItemVersion != item.ItemVersion {
+			return nil
+		}
+		currentBinding, ended, err := endedCycleHoldBinding(ctx, &tx.ReadTx, current)
+		if err != nil || !ended {
+			return err
+		}
+		if currentBinding != binding {
+			return fmt.Errorf("held binding changed during reconciliation: %w", store.ErrImmutableConflict)
+		}
+		if observed {
+			if _, err := tx.AppendPullMergeFact(ctx, fresh); err != nil {
+				return err
+			}
+		}
+		latest, err := tx.LatestPullMergeFact(ctx, binding.RepositoryID, binding.PRNumber)
+		if err != nil {
+			return err
+		}
+		if !latest.Merged {
+			return nil
+		}
+		current.ItemVersion++
+		concluded, err := current.ConcludeByDaemon(domain.ConcludedByDaemon, r.Now().UTC(), fmt.Sprintf(
+			"Resolved because pull request #%d merged as %s after this publication cycle stopped.",
+			binding.PRNumber, latest.MergeCommitSHA), nil)
+		if err != nil {
+			return err
+		}
+		return tx.PutAttentionItem(ctx, concluded)
+	})
+}
+
+func endedCycleHoldBinding(
+	ctx context.Context, tx *store.ReadTx, item domain.AttentionItem,
+) (domain.HeldItemPRBinding, bool, error) {
+	binding, err := tx.GetHeldItemPRBinding(ctx, item.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return binding, false, nil
+	}
+	if err != nil {
+		return binding, false, err
+	}
+	successor, err := tx.PublicationSuccessorForBlockedItem(ctx, *item.Subject.RunID, item.ID)
+	if err != nil || successor == nil {
+		return binding, false, err
+	}
+	task, err := tx.GetOutbox(ctx, successor.TaskKey())
+	if errors.Is(err, store.ErrNotFound) {
+		return binding, false, nil
+	}
+	if err != nil || !task.Dispatched() {
+		return binding, false, err
+	}
+	declaration, err := tx.GetWorkUnitDeclarationByRun(ctx, *item.Subject.RunID)
+	if errors.Is(err, store.ErrNotFound) {
+		return binding, true, nil
+	}
+	if err != nil {
+		return binding, false, err
+	}
+	_, err = tx.GetWorkUnitCompletion(ctx, declaration.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return binding, true, nil
+	}
+	return binding, false, err
+}
+
+func (r *ActiveResourceReconciler) observeHeldPull(
+	ctx context.Context, binding domain.HeldItemPRBinding,
+) (domain.PullMergeFact, error) {
+	observed, err := r.Pull(ctx, binding.Repo, binding.PRNumber)
+	if err != nil {
+		return domain.PullMergeFact{}, fmt.Errorf("observe pull %s#%d: %w", binding.Repo, binding.PRNumber, err)
+	}
+	if err := validateObservedPullIdentityCoordinates(observed.BaseRepoID, observed.Number); err != nil {
+		return domain.PullMergeFact{}, fmt.Errorf("observe pull %s#%d: %w", binding.Repo, binding.PRNumber, err)
+	}
+	if observed.BaseRepoID != binding.RepositoryID || observed.Number != binding.PRNumber {
+		return domain.PullMergeFact{}, fmt.Errorf("observe pull %s#%d returned identity %d#%d",
+			binding.Repo, binding.PRNumber, observed.BaseRepoID, observed.Number)
+	}
+	fact := domain.PullMergeFact{
+		Repo: binding.Repo, RepositoryID: observed.BaseRepoID,
+		PRNumber: observed.Number, State: domain.PullRequestState(observed.State),
+		Merged: observed.Merged, MergeCommitSHA: observed.MergeCommitSHA,
+		BaseRef: observed.BaseRef, HeadSHA: observed.HeadSHA, ObservedAt: r.Now().UTC(),
+	}
+	if err := fact.Validate(); err != nil {
+		return domain.PullMergeFact{}, fmt.Errorf("observe pull %s#%d: %w", binding.Repo, binding.PRNumber, err)
+	}
+	return fact, nil
 }
 
 func (r *ActiveResourceReconciler) observeRepositoryTip(ctx context.Context, watch repositoryTipWatch) error {

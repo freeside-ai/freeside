@@ -14,12 +14,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/domain/domaintest"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/observe/observedb"
+	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
@@ -808,6 +810,104 @@ func TestReadinessReentryStopsOnFailedVerification(t *testing.T) {
 	if review.Round != 1 {
 		t.Fatalf("a failed verification still reached review round %d", review.Round)
 	}
+}
+
+func TestReadinessReentryStopCardResolvesWhenItsPullRequestMerges(t *testing.T) {
+	t.Parallel()
+	p := newProductionPublicationHarness(t, "")
+	p.publishReady(t)
+	pushed := p.pushToPullRequest(t, "FOLLOWUP.md", "pushed after readiness\n")
+	if _, started := p.invalidateReady(t, domain.ReadinessInvalidation{
+		Reason: domain.ReadinessInvalidationHeadChanged, Bound: p.replay.HeadSHA, Observed: pushed,
+	}); !started {
+		t.Fatal("a head change started no re-entry")
+	}
+	p.room.fail = true
+	if result, err := p.reconcileLanes(); err != nil || result.BlockedItemsCreated != 1 {
+		t.Fatalf("failed verification result = %#v, %v", result, err)
+	}
+	stop := p.reentryStopItem(t)
+	var held domain.HeldItemPRBinding
+	if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
+		var err error
+		held, err = tx.GetHeldItemPRBinding(p.ctx, stop.ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mergeCommit := strings.Repeat("b", 40)
+	merged := false
+	pulls := 0
+	reconciler := daemoncompose.ActiveResourceReconciler{
+		Store: p.store,
+		Pull: func(context.Context, string, int) (publish.PullObservation, error) {
+			pulls++
+			observation := publish.PullObservation{
+				BaseRepoID: held.RepositoryID, Number: held.PRNumber, State: "open",
+				BaseRef: held.BaseRef, HeadSHA: pushed,
+			}
+			if merged {
+				observation.State, observation.Merged, observation.MergeCommitSHA = "closed", true, mergeCommit
+			}
+			return observation, nil
+		},
+		Now: func() time.Time { return time.Now().UTC() },
+	}
+
+	result, err := reconciler.Reconcile(p.ctx)
+	if err != nil || len(result.Failures) != 0 {
+		t.Fatalf("open pull request pass = %v, %v", result.Failures, err)
+	}
+	if pulls > 1 {
+		t.Fatalf("one pass polled the pull request %d times", pulls)
+	}
+	if got := p.attentionItem(t, stop.ID); got.Status != domain.StatusOpen || got.ItemVersion != stop.ItemVersion {
+		t.Fatalf("an open pull request changed the stop card: status %s version %d", got.Status, got.ItemVersion)
+	}
+
+	merged = true
+	result, err = reconciler.Reconcile(p.ctx)
+	if err != nil || len(result.Failures) != 0 {
+		t.Fatalf("merged pull request pass = %v, %v", result.Failures, err)
+	}
+	got := p.attentionItem(t, stop.ID)
+	if got.Status != domain.StatusResolved || got.Conclusion == nil ||
+		got.Conclusion.Cause != domain.ConcludedByDaemon ||
+		!strings.Contains(got.Conclusion.Reason, fmt.Sprintf("#%d", held.PRNumber)) ||
+		!strings.Contains(got.Conclusion.Reason, mergeCommit) {
+		t.Fatalf("stop card after the merge: status %s, conclusion %+v", got.Status, got.Conclusion)
+	}
+	if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
+		run, err := tx.GetRun(p.ctx, p.runID)
+		if err != nil {
+			return err
+		}
+		open, err := tx.ListOpenAttentionItemRecordsForTask(p.ctx, run.TaskID)
+		if err != nil {
+			return err
+		}
+		for _, item := range open {
+			if item.Type == domain.AttentionPublishBlocked {
+				t.Errorf("task %s still has an open blocked card %s", run.TaskID, item.ID)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (p *productionPublicationHarness) attentionItem(t *testing.T, id domain.ItemID) domain.AttentionItem {
+	t.Helper()
+	var item domain.AttentionItem
+	if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
+		var err error
+		item, err = tx.GetAttentionItem(p.ctx, id)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return item
 }
 
 func TestReadinessReentryStopsOnTreeVerificationRefuses(t *testing.T) {
