@@ -61,9 +61,25 @@
 //     config file in a cordon-denied credentials directory, removed on
 //     return, never in argv or any process environment.
 //
+// The workflow audit (GitHubWorkflowAuditor) records each workflow and local
+// action file in its evidence in one of two forms, named by the entry's form.
+// A .yml or .yaml file goes in the yaml_comments_removed form: lines holding
+// only a comment are dropped with their line endings, trailing comments with
+// the whitespace before them, every other byte stays, and no blob SHA is
+// kept, so a change to YAML comments alone leaves workflow_audit_digest
+// unchanged. The lexical pass in removeYAMLCommentCandidates only guesses at
+// block scalars and quotes, so yamlWithoutComments accepts its result only
+// when yaml.v3 decodes the file before and after as exactly one document with
+// matching node trees. Every other file keeps the raw form, its bytes and
+// blob SHA, so any byte change to it drifts. The facts the audit derives and
+// issueCommentClosureDigest still read raw bytes.
+//
 // Facts about GitHub and git this package relies on, which no unit test here
 // can check:
 //
+//   - GitHub's workflow parser ignores every span yaml.v3 reads as a YAML
+//     comment, so the yaml_comments_removed form leaves out nothing GitHub
+//     runs.
 //   - GitHub's create-ref API names a commit the repository already holds, so
 //     a candidate's HeadSHA must exist there before publication; Publisher
 //     creates refs and never uploads git objects.
