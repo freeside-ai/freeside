@@ -195,9 +195,51 @@ import Testing
         #expect(failed.context == "freeside · #80")
         let legacy = try #require(TaskFixtures.defaultTasks().first { $0.task.id == TaskFixtures.legacyTaskID }).task
         #expect(FinishedRowView(subject: .task(legacy, status: "Finished", showsIdentifier: false)).context == nil)
-        let item = FinishedRowView(subject: .item(AttentionFixtures.fixture(type: .agent_question).item))
+        let question = AttentionFixtures.fixture(type: .agent_question).item
+        let item = FinishedRowView(subject: .item(question))
         #expect(item.glyph == nil)
-        #expect(item.context == nil)
+        #expect(item.context?.hasPrefix(AttentionDisplay.rowContext(question).project.value) == true)
+    }
+
+    @Test @MainActor func finishedRowsOfWithdrawnCardsNameTheirKindReasonAndSubject() throws {
+        let subjects = ["batch-image-policy-adoption-a", "batch-image-policy-adoption-b"]
+        let items = subjects.enumerated().map { index, subjectID in
+            AttentionFixtures.withdrawnImagePolicyAdoption(
+                id: "item-\(subjectID)", subjectID: subjectID, after: 600 * Double(index + 1)
+            ).item
+        }
+        let now = AttentionFixtures.createdInstant.addingTimeInterval(86_400)
+        let labels = items.map { FinishedRowView(subject: .item($0)).spokenLabel(at: now) }
+        #expect(labels[0] != labels[1])
+        for (label, (item, subjectID)) in zip(labels, zip(items, subjects)) {
+            let reason = try #require(item.conclusion?.value1.reason)
+            #expect(label.contains(AttentionDisplay.title(.effect_proposal)), "\(label)")
+            #expect(label.contains(reason), "\(label)")
+            #expect(label.contains(subjectID), "\(label)")
+        }
+        var agentNamed = items[0]
+        agentNamed.display_names = .init(
+            value1: .init(
+                project: .init(text: "owner/repo", source: .name),
+                task: .init(text: "Bound delivery retries", source: .agent)))
+        #expect(
+            FinishedRowView(subject: .item(agentNamed)).spokenLabel(at: now)
+                .contains("owner/repo · Bound delivery retries, Agent"))
+        #expect(!labels[0].contains("Agent"))
+
+        let expired = AttentionFixtures.expiredPublishBlocked().item
+        #expect(
+            AttentionDisplay.finishedRowTitle(expired)
+                == "Publish Blocked · Expired when the task's workflow was closed. The operator stopped the task.")
+        let resolved = AttentionFixtures.resolvedSystemHealth().item
+        #expect(
+            AttentionDisplay.finishedRowTitle(resolved)
+                == "System Health · Resolved when an execution driver was configured.")
+        var decided = AttentionFixtures.decidedReviewDispute().item
+        let decidedSentence = try #require(ConclusionDisplay.leadSentence(decided))
+        #expect(AttentionDisplay.finishedRowTitle(decided) == "Review Dispute · \(decidedSentence)")
+        decided.conclusion = nil
+        #expect(AttentionDisplay.finishedRowTitle(decided) == "Review Dispute · This review dispute item is resolved.")
     }
 
     @Test func lookAlikeMarkerIsTimeThenShortIDWithYearOnlyWhenNotNow() throws {

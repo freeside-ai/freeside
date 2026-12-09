@@ -167,6 +167,22 @@ public enum AttentionFixtures {
             successor: fixture(type: .effect_proposal).item.id)
     }
 
+    public static func withdrawnImagePolicyAdoption(
+        id: String, subjectID: String, after offset: TimeInterval
+    ) -> Components.Schemas.AttentionItemSnapshot {
+        var adoption = imagePolicyAdoptionEffectProposal()
+        adoption.item.subject = .proposal_batch(
+            .init(subject_type: .proposal_batch, subject_id: subjectID, run_id: nil))
+        adoption.item.display_names = .init(
+            value1: .init(
+                project: .init(text: "owner/repo", source: .name),
+                task: .init(text: subjectID, source: .identifier)))
+        return closedByDaemon(
+            adoption, id: id, cause: .superseded, after: offset,
+            reason: "Withdrawn: the repository no longer needs this adoption, "
+                + "because its tip or admitted image changed.")
+    }
+
     public static func resolvedSystemHealth() -> Components.Schemas.AttentionItemSnapshot {
         closedByDaemon(
             fixture(type: .system_health), id: "item-system_health-resolved", cause: .resolved_by_daemon,

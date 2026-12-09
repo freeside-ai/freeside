@@ -938,6 +938,21 @@
                             store: clear, tasks: tasks, runs: runs,
                             navigation: screenshotNavigation(selecting: nil), preferences: finishedOnly
                         ).screenshotContent(now: screenshotNow, sidebarHeight: 640, finishedLimit: 2))))
+            let superseded = InboxStore(client: APIClientFactory.mock(server: MockServer()))
+            superseded.replaceAll(
+                with: ["a", "b", "c"].enumerated().map { index, suffix in
+                    AttentionFixtures.withdrawnImagePolicyAdoption(
+                        id: "item-effect_proposal-adoption-\(suffix)",
+                        subjectID: "batch-image-policy-adoption-\(suffix)", after: 600 * Double(index + 1))
+                } + [AttentionFixtures.supersededEffectProposal()])
+            surfaces.append(
+                Surface(
+                    name: "unified-list-finished-superseded", width: 320,
+                    view: AnyView(
+                        UnifiedListView(
+                            store: superseded, tasks: [], runs: runs,
+                            navigation: screenshotNavigation(selecting: nil), preferences: finishedOnly
+                        ).screenshotContent(now: screenshotNow, sidebarHeight: 400))))
             for colorScheme in [ColorScheme.light, .dark] {
                 surfaces.append(
                     Surface(
