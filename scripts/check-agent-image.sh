@@ -165,14 +165,18 @@ claim_watchdog_state() { # <state-file> <value>
 	return "$claim_status"
 }
 
-# Live process-group members other than the leader. Zombies (Z state) are already dead and do not count. Returns
-# nonzero if the process table cannot be read, so the caller fails closed
-# instead of mistaking an inspection failure for an empty group.
 runtime_group_members() { # <pgid>
-	local pgid=$1 snapshot
-	snapshot=$(ps -A -o pid=,pgid=,stat= 2>/dev/null) || return 2
-	printf '%s\n' "$snapshot" | awk -v pgid="$pgid" '
-		$2 == pgid && $1 != pgid && substr($3, 1, 1) != "Z" { print $1 }'
+	local pgid=$1 listing pid state
+	listing=$(pgrep -g "$pgid" 2>/dev/null) || [ "$?" -eq 1 ] || return 2
+	for pid in $listing; do
+		[ "$pid" != "$pgid" ] || continue
+		if [ -d /proc/self ]; then
+			state=$(awk '$1 == "State:" { print substr($2, 1, 1); exit }' \
+				"/proc/$pid/status" 2>/dev/null) || continue
+			[ -n "$state" ] && [ "$state" != Z ] || continue
+		fi
+		printf '%s\n' "$pid"
+	done
 }
 
 # Drain a runtime group that was just SIGKILLed. On macOS a single group KILL

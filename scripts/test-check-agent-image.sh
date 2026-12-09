@@ -44,9 +44,6 @@ trap 'rm -rf "$TMP"' EXIT
 #                      distinct process group
 #   orphan-inspect-<id>-<n> starts a same-group helper with checker-facing
 #                      descriptors closed, then returns the normal fixture
-#   record-pgid        when present, a hanging inspect records its process
-#                      group id (the drained group) to runtime-pgid before
-#                      hanging, for run_checker_with_ps_stub's member mode
 #   hang-delete        when present, delete never returns after logging
 #   delete_fail        when present, delete exits 1 after logging
 #   run_output         output for a `container run` preflight
@@ -94,12 +91,6 @@ inspect)
   n=$(($(cat "$count_file" 2>/dev/null || echo 0) + 1))
   printf '%s' "$n" >"$count_file"
   if [ -f "$dir/hang-inspect-$id-$n" ]; then
-    # Record this inspect's process group before hanging. It runs inside the
-    # bounded runtime job, so its pgid is the group the checker will drain; the
-    # ps stub (run_checker_with_ps_stub) replays it. Use a real ps, not the
-    # stub that may be on PATH.
-    [ ! -f "$dir/record-pgid" ] ||
-      "${REAL_PS:-ps}" -o pgid= -p "$$" | tr -d '[:space:]' >"$dir/runtime-pgid"
     exec sleep 30
   fi
   if [ -f "$dir/ignore-term-inspect-$id-$n" ]; then
@@ -224,33 +215,18 @@ run_checker_then_term() {
   OUT=$(cat "$checker_output")
 }
 
-# Exercise the post-kill drain's failure path deterministically. Prepends a
-# `ps` stub for the checker's process only, so the suite's own ps (used by
-# assert_helper_stopped) is untouched. Mode `member` always reports one live
-# member of the drained group (its pgid replayed from runtime-pgid, which a
-# record-pgid hanging inspect writes), so the drain never empties. Mode `fail`
-# makes ps exit nonzero, so the group probe fails. REAL_PS lets the stand-in
-# record its real pgid without hitting this stub.
-run_checker_with_ps_stub() { # <member|fail>
-  ps_stub_dir=$CASE_DIR/ps-bin
-  mkdir -p "$ps_stub_dir"
-  printf '%s' "${1:?}" >"$CASE_DIR/ps-stub-mode"
-  cat >"$ps_stub_dir/ps" <<'PS_STUB'
-#!/usr/bin/env bash
-set -euo pipefail
-dir=${STUB_DIR:?}
-case "$(cat "$dir/ps-stub-mode")" in
-member) printf '999999 %s S\n' "$(cat "$dir/runtime-pgid" 2>/dev/null || echo 0)" ;;
-fail) exit 1 ;;
-esac
-PS_STUB
-  chmod +x "$ps_stub_dir/ps"
-  real_ps=$(command -v ps)
+run_checker_with_stub() { # <command> <member|fail|refuse>
+  stub_bin_dir=$CASE_DIR/stub-bin
+  mkdir -p "$stub_bin_dir"
+  case "$2" in
+  member) stub_body="echo $$" ;;
+  fail) stub_body='exit 3' ;;
+  refuse) stub_body='echo "Operation not permitted" >&2; exit 126' ;;
+  esac
+  printf '#!/usr/bin/env bash\n%s\n' "$stub_body" >"$stub_bin_dir/$1"
+  chmod +x "$stub_bin_dir/$1"
   set +e
-  OUT=$(env \
-    PATH="$ps_stub_dir:$PATH" \
-    REAL_PS="$real_ps" \
-    "$CHECKER" example.test/agent:1 "$STUB" 2>&1)
+  OUT=$(env PATH="$stub_bin_dir:$PATH" "$CHECKER" example.test/agent:1 "$STUB" 2>&1)
   RC=$?
   set -e
 }
@@ -304,29 +280,23 @@ assert_helper_stopped() {
     pass=$((pass + 1))
     return
   fi
-  helper_state=""
   if [ -r "/proc/$helper_pid/status" ]; then
-    if helper_state=$(awk '$1 == "State:" { print substr($2, 1, 1); exit }' \
-      "/proc/$helper_pid/status"); then
-      :
+    helper_state=$(awk '$1 == "State:" { print substr($2, 1, 1); exit }' \
+      "/proc/$helper_pid/status" 2>/dev/null || true)
+    if [ "$helper_state" = Z ] || ! kill -0 "$helper_pid" 2>/dev/null; then
+      pass=$((pass + 1))
     else
-      helper_state=""
+      report_failure "forked runtime helper is still alive: $helper_pid (state ${helper_state:-unknown})"
     fi
-  else
-    if helper_state=$(ps -o state= -p "$helper_pid" 2>/dev/null |
-      awk 'NR == 1 { print substr($1, 1, 1) }'); then
-      :
-    else
-      helper_state=""
-    fi
+    return
   fi
-  if [ "$helper_state" = Z ]; then
-    pass=$((pass + 1))
-  elif [ -z "$helper_state" ] && ! kill -0 "$helper_pid" 2>/dev/null; then
-    pass=$((pass + 1))
-  else
-    report_failure "forked runtime helper is still alive: $helper_pid (state ${helper_state:-unknown})"
-  fi
+  pgrep_status=0
+  pgrep -F "$CASE_DIR/helper-pid" >/dev/null 2>&1 || pgrep_status=$?
+  case "$pgrep_status" in
+  1) pass=$((pass + 1)) ;;
+  0) report_failure "forked runtime helper is still alive: $helper_pid" ;;
+  *) report_failure "could not inspect forked runtime helper $helper_pid: pgrep exited $pgrep_status" ;;
+  esac
 }
 
 # ------------------------------------------------- existing behavior holds
@@ -764,10 +734,9 @@ assert_lacks "could not inspect process group"
 
 begin_case "39a a group that never empties after the timeout is reported"
 printf '' >"$CASE_DIR/hang-inspect-probe-1-1"
-printf '' >"$CASE_DIR/record-pgid"
 compliant_report probe-1 >"$CASE_DIR/inspect-probe-1-2.json"
 export FREESIDE_CHECK_AGENT_IMAGE_RUNTIME_BOUND_SECONDS=1
-run_checker_with_ps_stub member
+run_checker_with_stub pgrep member
 assert_rc 1
 assert_contains "runtime call exceeded 1s"
 assert_contains "still has members after cancellation"
@@ -775,14 +744,23 @@ assert_deletes "--force probe-1"
 
 begin_case "39b an uninspectable process table after the timeout is reported"
 printf '' >"$CASE_DIR/hang-inspect-probe-1-1"
-printf '' >"$CASE_DIR/record-pgid"
 compliant_report probe-1 >"$CASE_DIR/inspect-probe-1-2.json"
 export FREESIDE_CHECK_AGENT_IMAGE_RUNTIME_BOUND_SECONDS=1
-run_checker_with_ps_stub fail
+run_checker_with_stub pgrep fail
 assert_rc 1
 assert_contains "runtime call exceeded 1s"
 assert_contains "could not inspect process group"
 assert_deletes "--force probe-1"
+
+begin_case "39c the drain doesn't need ps"
+printf '' >"$CASE_DIR/hang-inspect-probe-1-1"
+compliant_report probe-1 >"$CASE_DIR/inspect-probe-1-2.json"
+export FREESIDE_CHECK_AGENT_IMAGE_RUNTIME_BOUND_SECONDS=1
+run_checker_with_stub ps refuse
+assert_rc 1
+assert_contains "runtime call exceeded 1s"
+assert_deletes "--force probe-1"
+assert_lacks "could not inspect process group"
 
 # --------------------- detector battery: adversarial input-space fixtures
 # Each document stands in for the whole inspect report. Duplicates of every
