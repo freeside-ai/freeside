@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -462,4 +463,154 @@ func TestComposedDaemonBuildsTheImageForANewTip(t *testing.T) {
 			t.Errorf("builder received %v, want one build for the new tip %s; logs:\n%s", builder.commits, newTip, logs.String())
 		}
 	})
+}
+
+type twoProjectWiring struct {
+	*wiredDaemon
+	set    *projectReadinessSet
+	served []*readinessFixture
+}
+
+func newTwoProjectWiring(t *testing.T) *twoProjectWiring {
+	t.Helper()
+	intake := newIntakeFixture(t)
+	widgets := readinessFixtureOn(t, intake.store)
+	w := &twoProjectWiring{served: []*readinessFixture{widgets, widgets.secondProject()}}
+	var projects []ServedProject
+	repositoryIDs := map[string]int64{}
+	for _, f := range w.served {
+		projects = append(projects, ServedProject{
+			ProjectID: f.authority.ProjectID, Repo: f.authority.Repo, RepositoryID: f.authority.RepositoryID,
+			BaseRef: f.authority.BaseRef, AgentImage: f.agentImage,
+			SettingsRevisions: &domain.SettingsRevisions{Instance: 1, Project: storeReadinessSettings(t, f)},
+		})
+		repositoryIDs[f.authority.Repo] = f.authority.RepositoryID
+	}
+	base := selectorBaseInputs("a", nil)
+	w.set = composeProjectReadiness(intake.store, ClaudeDriverConfig{OperatingMode: domain.ModeUnattended}.serving(projects),
+		readinessReviewDigest, projectReadinessGitHub{
+			observeTip: func(_ context.Context, repo, branch string) (string, error) {
+				if branch != "main" {
+					return "", fmt.Errorf("%s has no branch %q", repo, branch)
+				}
+				return selectorBase, nil
+			},
+			fetchTip: func(_ context.Context, repo, _, _, _ string) (int64, error) {
+				return repositoryIDs[repo], nil
+			},
+			appBotIdentity: &fakeBotIdentity{},
+			baseInputs:     readBase(base),
+		}, func() time.Time { return widgets.now })
+	for _, e := range w.set.evaluators {
+		if readiness := widgets.evaluate(e); !readiness.Ready() {
+			t.Fatalf("fresh %s not ready: %+v", e.project, readiness.NotPassed())
+		}
+	}
+
+	initiator := intakeInitiatorFor(t, domain.InitiatorModePropose, domain.ProvenanceOverride, 5)
+	w.wiredDaemon, _ = composeWiredDaemon(t, intake, w.set,
+		engine.ManualInitiator{PolicyKeys: initiator.PolicyKeys, CommitAuthor: initiator.CommitAuthor},
+		readinessProject, otherReadinessProject)
+	return w
+}
+
+func storeReadinessSettings(t *testing.T, f *readinessFixture) int {
+	t.Helper()
+	sections := storedProject(f.authority.Repo, f.authority.RepositoryID, f.authority.BaseRef)
+	sections[domain.ProjectSectionApprovedRecipe] = `"` + string(f.authority.ApprovedRecipe) + `"`
+	sections[domain.ProjectSectionAgentImage] = `"` + string(f.agentImage) + `"`
+	var record domain.ProjectSettingsRecord
+	if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
+		for _, section := range domain.AllProjectSettingsSections {
+			value, ok := sections[section]
+			if !ok {
+				continue
+			}
+			if _, err := tx.AppendProjectSettingsRevision(t.Context(), domain.ProjectSettingsInput{
+				ProjectID: f.authority.ProjectID, Section: section, Value: json.RawMessage(value), SetBy: "cli:operator",
+			}, f.now); err != nil {
+				return err
+			}
+		}
+		var err error
+		record, err = tx.ProjectSettingsRecord(t.Context(), f.authority.ProjectID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return record.Revision
+}
+
+func (w *twoProjectWiring) refresh(t *testing.T) {
+	t.Helper()
+	if err := w.set.refresh(t.Context(), w.served[0].doctor()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func refusedForTrust(err error, project domain.ProjectID) bool {
+	var notReady *domain.ProjectNotReadyError
+	return errors.As(err, &notReady) && notReady.ProjectID == project &&
+		len(notReady.NotPassed) > 0 && notReady.NotPassed[0].Check == domain.ProjectReadinessTrustProfile
+}
+
+func TestComposedDaemonHoldsOnlyTheProjectWhoseReadinessBroke(t *testing.T) {
+	t.Parallel()
+	w := newTwoProjectWiring(t)
+	for at, fixture := range w.served {
+		broken, healthy := fixture.authority.ProjectID, w.served[1-at].authority.ProjectID
+		round := "break-" + string(broken)
+		discuss := func(project domain.ProjectID) string { return "cmd-discuss-" + round + "-" + string(project) }
+		submit := func(project domain.ProjectID, stage string) string {
+			return "cmd-submit-" + round + "-" + stage + "-" + string(project)
+		}
+		run := func(project domain.ProjectID) domain.RunID {
+			return domain.RunID("run-" + round + "-" + string(project))
+		}
+		for _, project := range []domain.ProjectID{broken, healthy} {
+			w.approveRun(t, project, run(project), "cmd-approve-"+round+"-"+string(project))
+		}
+		for _, project := range []domain.ProjectID{broken, healthy} {
+			w.requestStage(t, run(project), discuss(project))
+		}
+
+		fixture.trust(readinessReviewDigest, fixture.authority.RepositoryID+1, "broken/**")
+		w.refresh(t)
+		if w.started(t, discuss(broken)) {
+			t.Errorf("%s: the engine started a run of the broken project %s", round, broken)
+		}
+		if !w.started(t, discuss(healthy)) {
+			t.Errorf("%s: the engine held a run of the ready project %s", round, healthy)
+		}
+		if err := w.submitTo(t, broken, submit(broken, "broken")); !refusedForTrust(err, broken) ||
+			w.submitted(t, submit(broken, "broken")) {
+			t.Errorf("%s: client submission to the broken project = %v, want its trust_profile refusal and no record",
+				round, err)
+		}
+		if err := w.submitTo(t, healthy, submit(healthy, "broken")); err != nil || !w.submitted(t, submit(healthy, "broken")) {
+			t.Errorf("%s: client submission to the ready project %s = %v, want accepted and recorded", round, healthy, err)
+		}
+		if err := w.gateFor(t, broken); !refusedForTrust(err, broken) {
+			t.Errorf("%s: control routes' gate for the broken project = %v, want its trust_profile refusal", round, err)
+		}
+		if err := w.gateFor(t, healthy); err != nil {
+			t.Errorf("%s: control routes' gate for the ready project %s = %v", round, healthy, err)
+		}
+
+		fixture.trust(readinessReviewDigest, fixture.authority.RepositoryID, "repaired/**")
+		w.refresh(t)
+		if !w.started(t, discuss(broken)) {
+			t.Errorf("%s: the engine did not start the held run once %s was repaired", round, broken)
+		}
+		if err := w.submitTo(t, broken, submit(broken, "repaired")); err != nil ||
+			!w.submitted(t, submit(broken, "repaired")) {
+			t.Errorf("%s: client submission once %s was repaired = %v, want accepted and recorded", round, broken, err)
+		}
+		if err := w.gateFor(t, broken); err != nil {
+			t.Errorf("%s: control routes' gate once %s was repaired = %v", round, broken, err)
+		}
+		if t.Failed() {
+			return
+		}
+	}
 }
