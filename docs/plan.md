@@ -1,6 +1,6 @@
 ---
 title: Freeside Project Plan
-revision: 150
+revision: 151
 status: active
 updated: 2026-12-09
 ---
@@ -2756,7 +2756,20 @@ asks for one; and neither the audit nor the acceptance covers a script a
 workflow runs or a remote action named by a mutable ref, the gaps Section
 [5.11](#511-github-integration-reconciliation-plus-intake) names for
 `issue_comment` workflows. Not yet built: #3140 builds the acceptance, and
-until it lands every merged workflow change still needs a profile review.
+until it lands every merged workflow change still needs a profile review,
+except one to YAML comments alone.
+
+**A YAML comment change isn't drift.** The audit records each workflow and
+local action YAML file with its YAML comments removed and every other byte
+kept, so a change to comments alone leaves the profile's digest unchanged
+(revision 151). The audit uses that form only when its YAML parser confirms
+the removal changes nothing else in the file; otherwise it records the raw
+bytes, and any change drifts. A `#` inside a script or a quoted string is
+content, not a comment, so changing it still drifts. The `issue_comment` and
+`issues` workflow digests (Section
+[5.11](#511-github-integration-reconciliation-plus-intake)) still cover every
+byte, so a comment change to a workflow they list still pauses comments and
+filings until the owner reviews the profile.
 
 Phase 1A supports one repository with a machine-readable profile. A human
 reviews it once; the daemon binds it by digest; drift fails closed, except
@@ -9262,97 +9275,27 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 150 ("Cordon Every Agent Role Under Two Execution Modes"):
+Revision 151 ("A YAML Comment Change Isn't Drift"):
 
-1. **Two execution modes replace the role split, with cordoned mode as the
-   default** (Section
-   [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned
-   Runs, Operating Modes, and Execution Hosts; Sections
-   [1](#1-what-freeside-is), [2](#2-goals-and-non-goals),
-   [5.1](#51-overview), [5.3](#53-execution-stagedriver-and-reviewsource),
-   [5.4](#54-credential-modes-egress-profiles-and-concurrency),
-   [10](#10-operations-and-onboarding),
-   [11](#11-roadmap-build-order-and-coordination), and
-   [15](#15-naming-and-references)). A project runs in cordoned mode (the
-   default) or ward mode, with no mixing; the existing per-task setting can
-   still put one task in ward mode, only in a project with a project image. In
-   cordoned mode, every role (specifier, researcher, implementer, remediator,
-   reviewer, and shadow reviewer) runs under the cordon, and every recipe
-   command runs as a cordoned check on a host unless the operator's explicit
-   setting sends a task's macOS-host commands to the slot executor. In ward
-   mode, every role runs in a ward and candidates are verified in a clean
-   room. A project moves to cordoned mode only once every cordoned launch its
-   roles and recipe need has passed conformance; until then it keeps running
-   as it does today, the one exception to no mixing, and how an existing
-   project moves (Freeside's own and its `history` commands included) stays
-   with #4003 and the units this revision calls for. A task's mode can only
-   tighten once the task is admitted: a move to ward mode applies from its
-   next admission, and a move to cordoned mode only to tasks not yet
-   admitted, so a candidate a warded run helped write is always verified in
-   ward mode. Execution mode is separate
-   from operating mode (`attended_dev` or `unattended`). The newly cordoned
-   roles stay on the daemon's host in this revision, with fleet placement of
-   every role as later work. The Simulator and desktop-control settings stay
-   limited to writers and checks only.
-2. **Cordoned mode starts no ward** (Section
-   [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned
-   Verification and macOS Execution; Sections
-   [5.5](#55-the-ci-trust-boundary),
-   [5.6](#56-the-gauntlet-workspace-handoff-import-and-clean-verification),
-   [5.15](#515-evidence-and-images), [6](#6-verification), and
-   [7](#7-review-policy)). Every candidate in cordoned mode gets cordoned
-   checks for every recipe command (including commands naming the project
-   image's room and adopted hand-back heads, unless the operator's explicit
-   setting sends a task's macOS-host commands to the slot executor), so the
-   repository's CI and the owner's review are the independent check for every
-   candidate in cordoned mode. `history` recipe commands keep today's rule on
-   the cordoned-check path (refused) until #4003 decides Freeside's own switch
-   and `history` commands. Image and build-cache upkeep, which keep a project
-   image ready for ward mode, are unchanged. The operator's explicit
-   slot-executor setting stays available for tasks in projects with a project
-   image.
-3. **Adapter conformance gates every cordoned role and harness** (Section
-   [5.4](#54-credential-modes-egress-profiles-and-concurrency), Admission and
-   Antigravity; Section [7](#7-review-policy)). A harness runs a role cordoned
-   only on a passing conformance record covering that cordoned launch,
-   including the review floor for a cordoned reviewer (fresh context, a
-   checkout it can't write, and no read of its task's writer worktree or any
-   writer run's saved session, a requirement not built yet that both the
-   host's proof and the adapter build's conformance record must show). A
-   cordoned-mode project whose selected reviewer lacks that record has review
-   refused under a visible hold and never moved to a ward. A shadow reviewer
-   whose harness has no such record is refused under its own visible hold and
-   never holds the routed review. Until a cordoned Codex review launch passes
-   conformance, a cordoned-mode project needs a Claude reviewer; Antigravity
-   serves ward mode only until a cordoned launch passes.
-4. **Newly cordoned roles take `host_open` without waiting for #3477, and
-   cordoned reviewers accept the shared-host residual** (Section
-   [5.4](#54-credential-modes-egress-profiles-and-concurrency), Machine
-   Capacity and Research for the Specifier; Section
-   [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned
-   Runs; Section [7](#7-review-policy); Section [14](#14-risks)). Cordoned
-   specifier, researcher, and reviewer launches run under `host_open` while
-   keeping their existing launch shapes (no web tool on the specifier; search
-   as the researcher's only tool on questions alone; both reviewers keep their
-   review tools unchanged), count against their host's cordoned count, and
-   hold a usage-pool slot until no process of the run is alive. A cordoned
-   reviewer shares the daemon's host with writers, as the owner accepted for
-   cordoned checks (revision 137).
+1. **The workflow audit ignores YAML comments** (Section
+   [5.5](#55-the-ci-trust-boundary)). It records each workflow and local
+   action YAML file with its YAML comments removed, only when its parser
+   confirms the removal changes nothing else, so a merged change to
+   comments alone needs no profile review. Any other byte change still
+   drifts, including a `#` line inside a script or a quoted string. The
+   audit's derived facts and the `issue_comment` and `issues` workflow
+   digests still read every byte.
 
-Rejected: keeping the writer-only role split recorded on 2026-11-19 (which the
-owner corrected as misstating the decision, "The goal was to have EVERYTHING
-on cordon", and which left #3475 paying ward handoff retries and up to 14.8 GB
-of ward VM memory during verification and review); keeping project-image
-verification commands in a ward in cordoned mode; reading a task's mode at
-each admission (which would let a cleared ward setting move untrusted code to
-host checks); silently moving a cordoned-mode review to a ward when a harness
-lacks a cordoned review record; blocking cordoning the specifier and
-researcher on #3477; and requiring fleet placement of every role in this
-revision.
+Rejected: comparing parsed documents, which would trust that our parser
+agrees with GitHub's on everything rather than only on what a comment is;
+and keeping profiles approved before this revision valid, which would need
+a second digest and would leave them comment-sensitive until re-approved.
+Each onboarded repository drifts once after the upgrade, and the owner
+re-onboards it once.
 
-(Owner decisions of 2026-12-09, correcting the 2026-11-19 record on #3464;
-planned in #4380; the owner accepts the revision by merging its pull request;
-[decision note](../devlog/2026-12-09-0934-cordon-every-role.md).)
+(Planned in #4369; the owner accepts the revision by merging its pull
+request;
+[decision note](../devlog/2026-12-09-1600-yaml-comments-not-drift.md).)
 
 ## 14. Risks
 

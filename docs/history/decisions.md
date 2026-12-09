@@ -5036,3 +5036,25 @@ revision.
 (Owner decisions of 2026-12-09, correcting the 2026-11-19 record on #3464;
 planned in #4380; the owner accepts the revision by merging its pull request;
 [decision note](../../devlog/2026-12-09-0934-cordon-every-role.md).)
+
+## Revision 151 ("A YAML Comment Change Isn't Drift"):
+
+1. **The workflow audit ignores YAML comments** (Section
+   [5.5](../plan.md#55-the-ci-trust-boundary)). It records each workflow and local
+   action YAML file with its YAML comments removed, only when its parser
+   confirms the removal changes nothing else, so a merged change to
+   comments alone needs no profile review. Any other byte change still
+   drifts, including a `#` line inside a script or a quoted string. The
+   audit's derived facts and the `issue_comment` and `issues` workflow
+   digests still read every byte.
+
+Rejected: comparing parsed documents, which would trust that our parser
+agrees with GitHub's on everything rather than only on what a comment is;
+and keeping profiles approved before this revision valid, which would need
+a second digest and would leave them comment-sensitive until re-approved.
+Each onboarded repository drifts once after the upgrade, and the owner
+re-onboards it once.
+
+(Planned in #4369; the owner accepts the revision by merging its pull
+request;
+[decision note](../../devlog/2026-12-09-1600-yaml-comments-not-drift.md).)

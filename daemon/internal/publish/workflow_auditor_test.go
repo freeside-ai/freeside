@@ -42,6 +42,7 @@ type auditFixtureServer struct {
 	environmentWait   int
 	requiredApprovals int
 	localAction       string
+	actionScript      string
 	baseOnlyWorkflow  string
 	reusableWorkflow  string
 	runnerOverflow    bool
@@ -86,6 +87,9 @@ func (f *auditFixtureServer) handler(w http.ResponseWriter, r *http.Request) {
 		if f.localAction != "" {
 			entries = append(entries, `{"path":".github/actions/release/action.yml","type":"blob","sha":"action-blob"}`)
 		}
+		if f.actionScript != "" {
+			entries = append(entries, `{"path":".github/actions/release/run.sh","type":"blob","sha":"script-blob"}`)
+		}
 		if f.baseOnlyWorkflow != "" {
 			entries = append(entries, `{"path":".github/workflows/base-only.yml","type":"blob","sha":"base-only-blob"}`)
 		}
@@ -106,6 +110,9 @@ func (f *auditFixtureServer) handler(w http.ResponseWriter, r *http.Request) {
 	case "/repos/freeside-ai/evidence-repo/contents/.github/actions/release/action.yml":
 		encoded := base64.StdEncoding.EncodeToString([]byte(f.localAction))
 		_, _ = fmt.Fprintf(w, `{"type":"file","encoding":"base64","content":%q,"sha":"action-blob","path":".github/actions/release/action.yml"}`, encoded)
+	case "/repos/freeside-ai/evidence-repo/contents/.github/actions/release/run.sh":
+		encoded := base64.StdEncoding.EncodeToString([]byte(f.actionScript))
+		_, _ = fmt.Fprintf(w, `{"type":"file","encoding":"base64","content":%q,"sha":"script-blob","path":".github/actions/release/run.sh"}`, encoded)
 	case "/repos/freeside-ai/evidence-repo/contents/.github/workflows/base-only.yml":
 		encoded := base64.StdEncoding.EncodeToString([]byte(f.baseOnlyWorkflow))
 		_, _ = fmt.Fprintf(w, `{"type":"file","encoding":"base64","content":%q,"sha":"base-only-blob","path":".github/workflows/base-only.yml"}`, encoded)
@@ -203,7 +210,7 @@ func TestGitHubWorkflowAuditorProducesFreshObservation(t *testing.T) {
 	for _, want := range []string{
 		`"dynamic_workflows":[]`,
 		`"path":".github/workflows/publish.yml"`,
-		`"sha":"workflow-blob"`,
+		`"form":"yaml_comments_removed"`,
 		`"branch_protection"`,
 		`"rulesets"`,
 		`"protection_rules"`,

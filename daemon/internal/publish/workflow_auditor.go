@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	workflowAuditEncodingVersion = "freeside-workflow-audit/v2"
+	workflowAuditEncodingVersion = "freeside-workflow-audit/v3"
 	auditPageSize                = 100
 	auditMaxPages                = 100
 )
@@ -45,16 +45,18 @@ func NewGitHubWorkflowAuditor(ts TokenSource, client *http.Client, baseURL strin
 }
 
 type auditedWorkflow struct {
-	Path    string `json:"path"`
-	SHA     string `json:"sha"`
-	State   string `json:"state"`
-	Content []byte `json:"content"`
+	Path    string      `json:"path"`
+	Form    auditedForm `json:"form"`
+	SHA     string      `json:"sha,omitempty"`
+	State   string      `json:"state"`
+	Content []byte      `json:"content"`
 }
 
 type auditedFile struct {
-	Path    string `json:"path"`
-	SHA     string `json:"sha"`
-	Content []byte `json:"content"`
+	Path    string      `json:"path"`
+	Form    auditedForm `json:"form"`
+	SHA     string      `json:"sha,omitempty"`
+	Content []byte      `json:"content"`
 }
 
 type auditDynamicWorkflow struct {
@@ -202,12 +204,22 @@ func (a *GitHubWorkflowAuditor) collect(ctx context.Context, repo repoRef, sha, 
 	if err != nil {
 		return workflowAuditEvidence{}, workflowFacts{}, err
 	}
+	evidenceWorkflows := make([]auditedWorkflow, len(workflows))
+	for i, workflow := range workflows {
+		workflow.Form, workflow.SHA, workflow.Content = auditedEvidenceForm(workflow.Path, workflow.SHA, workflow.Content)
+		evidenceWorkflows[i] = workflow
+	}
+	evidenceLocalActions := make([]auditedFile, len(localActions))
+	for i, action := range localActions {
+		action.Form, action.SHA, action.Content = auditedEvidenceForm(action.Path, action.SHA, action.Content)
+		evidenceLocalActions[i] = action
+	}
 	evidence := workflowAuditEvidence{
 		Version: workflowAuditEncodingVersion, Repo: repo.path(),
 		DefaultWorkflowPermissions: string(defaultPerms), CanApprovePullRequestReview: canApprove,
 		ActionsPermissions: actionsPermissions, SelectedActions: selectedActions,
-		Workflows: workflows, DynamicWorkflows: dynamicWorkflows,
-		LocalActions: localActions, Environments: environments, Runners: runners,
+		Workflows: evidenceWorkflows, DynamicWorkflows: dynamicWorkflows,
+		LocalActions: evidenceLocalActions, Environments: environments, Runners: runners,
 		BranchProtection: branchProtection, Rulesets: rulesets,
 	}
 	return evidence, facts, nil
