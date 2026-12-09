@@ -6052,6 +6052,32 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/RunTimeline/clocks`.
             public var clocks: Components.Schemas.RunTimeline.clocksPayload?
+            /// The recipe command this run's verification started most recently. Live daemon state, not recorded history: the daemon keeps it in memory only, so it is null after a restart, and a change to it moves no as_of_revision. Null whenever no verification of the run is in progress.
+            ///
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunTimeline/current_verification_step`.
+            public struct current_verification_stepPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/RunTimeline/current_verification_step/value1`.
+                public var value1: Components.Schemas.CurrentVerificationStep
+                /// Creates a new `current_verification_stepPayload`.
+                ///
+                /// - Parameters:
+                ///   - value1:
+                public init(value1: Components.Schemas.CurrentVerificationStep) {
+                    self.value1 = value1
+                }
+                public init(from decoder: any Swift.Decoder) throws {
+                    self.value1 = try .init(from: decoder)
+                }
+                public func encode(to encoder: any Swift.Encoder) throws {
+                    try self.value1.encode(to: encoder)
+                }
+            }
+            /// The recipe command this run's verification started most recently. Live daemon state, not recorded history: the daemon keeps it in memory only, so it is null after a restart, and a change to it moves no as_of_revision. Null whenever no verification of the run is in progress.
+            ///
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunTimeline/current_verification_step`.
+            public var current_verification_step: Components.Schemas.RunTimeline.current_verification_stepPayload?
             /// Creates a new `RunTimeline`.
             ///
             /// - Parameters:
@@ -6069,6 +6095,7 @@ public enum Components {
             ///   - outcomes:
             ///   - hold_history: Every hold the run has been under, oldest first. The current hold, when there is one, is the last entry, with a null cleared_at and the same reason, invocation, and instants as hold, which keeps the hold's detail. An empty list on a run older than the daemon that began keeping hold history is not proof the run was never held. A finished run's last span can extend past its clocks' ended_at; that time belongs to no clock.
             ///   - clocks: Where the run's time went, computed at as_of from the milestones; null for a run with no milestone, because there is nothing to measure from.
+            ///   - current_verification_step: The recipe command this run's verification started most recently. Live daemon state, not recorded history: the daemon keeps it in memory only, so it is null after a restart, and a change to it moves no as_of_revision. Null whenever no verification of the run is in progress.
             public init(
                 as_of_revision: Components.Schemas.AsOfRevision,
                 as_of: Foundation.Date,
@@ -6083,7 +6110,8 @@ public enum Components {
                 verifications: [Components.Schemas.RunVerificationFacts]? = nil,
                 outcomes: Components.Schemas.RunOutcomes? = nil,
                 hold_history: [Components.Schemas.RunHoldSpan]? = nil,
-                clocks: Components.Schemas.RunTimeline.clocksPayload? = nil
+                clocks: Components.Schemas.RunTimeline.clocksPayload? = nil,
+                current_verification_step: Components.Schemas.RunTimeline.current_verification_stepPayload? = nil
             ) {
                 self.as_of_revision = as_of_revision
                 self.as_of = as_of
@@ -6099,6 +6127,7 @@ public enum Components {
                 self.outcomes = outcomes
                 self.hold_history = hold_history
                 self.clocks = clocks
+                self.current_verification_step = current_verification_step
             }
             public enum CodingKeys: String, CodingKey {
                 case as_of_revision
@@ -6115,6 +6144,7 @@ public enum Components {
                 case outcomes
                 case hold_history
                 case clocks
+                case current_verification_step
             }
         }
         /// What a run produced besides its pull request: each follow-up issue it filed or proposed, each issue comment it posted or proposed, and each finding whose latest disposition set it aside. Read from the proposal, intent, and disposition records and the notices the filer and comment dispatcher raised; it decides nothing. Only the run timeline carries it. complete is false when part of the list could not be read; the parts that could are still listed, and an unreadable post is listed as unreadable.
@@ -14759,6 +14789,53 @@ public enum Components {
                 case invocation_id
                 case isolation_class
                 case commands
+            }
+        }
+        /// The recipe command a running verification started most recently. It stays current until the next command starts or the verification ends, so started_at includes the command's setup and the command may already have exited. It names the trusted recipe's own command, never anything the command printed. A command the change set can't affect is never current, though it counts in step_count.
+        ///
+        ///
+        /// - Remark: Generated from `#/components/schemas/CurrentVerificationStep`.
+        public struct CurrentVerificationStep: Codable, Hashable, Sendable {
+            /// The command's index in the recipe, the numbering VerificationCommandFacts.ordinal uses.
+            ///
+            ///
+            /// - Remark: Generated from `#/components/schemas/CurrentVerificationStep/ordinal`.
+            public var ordinal: Swift.Int
+            /// Every command in the recipe, skipped ones included.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CurrentVerificationStep/step_count`.
+            public var step_count: Swift.Int
+            /// The command's argument vector from the trusted recipe.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CurrentVerificationStep/argv`.
+            public var argv: [Swift.String]
+            /// When the daemon started the command.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CurrentVerificationStep/started_at`.
+            public var started_at: Foundation.Date
+            /// Creates a new `CurrentVerificationStep`.
+            ///
+            /// - Parameters:
+            ///   - ordinal: The command's index in the recipe, the numbering VerificationCommandFacts.ordinal uses.
+            ///   - step_count: Every command in the recipe, skipped ones included.
+            ///   - argv: The command's argument vector from the trusted recipe.
+            ///   - started_at: When the daemon started the command.
+            public init(
+                ordinal: Swift.Int,
+                step_count: Swift.Int,
+                argv: [Swift.String],
+                started_at: Foundation.Date
+            ) {
+                self.ordinal = ordinal
+                self.step_count = step_count
+                self.argv = argv
+                self.started_at = started_at
+            }
+            public enum CodingKeys: String, CodingKey {
+                case ordinal
+                case step_count
+                case argv
+                case started_at
             }
         }
         /// Where one recipe command of a verification ran.

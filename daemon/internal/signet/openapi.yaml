@@ -4114,6 +4114,16 @@ components:
             Where the run's time went, computed at as_of from the milestones;
             null for a run with no milestone, because there is nothing to
             measure from.
+        current_verification_step:
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/CurrentVerificationStep"
+          description: >
+            The recipe command this run's verification started most
+            recently. Live daemon state, not recorded history: the daemon
+            keeps it in memory only, so it is null after a restart, and a
+            change to it moves no as_of_revision. Null whenever no
+            verification of the run is in progress.
       example:
         as_of_revision: 42
         as_of: "2026-01-02T03:14:06Z"
@@ -9169,6 +9179,43 @@ components:
           description: The verification's commands in recipe order.
           items:
             $ref: "#/components/schemas/VerificationCommandFacts"
+
+    CurrentVerificationStep:
+      type: object
+      description: >
+        The recipe command a running verification started most recently.
+        It stays current until the next command starts or the verification
+        ends, so started_at includes the command's setup and the command may
+        already have exited. It names the trusted recipe's own command, never
+        anything the command printed. A command the change set can't affect
+        is never current, though it counts in step_count.
+      required: [ordinal, step_count, argv, started_at]
+      properties:
+        ordinal:
+          type: integer
+          minimum: 0
+          description: >
+            The command's index in the recipe, the numbering
+            VerificationCommandFacts.ordinal uses.
+        step_count:
+          type: integer
+          minimum: 1
+          description: Every command in the recipe, skipped ones included.
+        argv:
+          type: array
+          minItems: 1
+          items:
+            type: string
+          description: The command's argument vector from the trusted recipe.
+        started_at:
+          type: string
+          format: date-time
+          description: When the daemon started the command.
+      example:
+        ordinal: 1
+        step_count: 3
+        argv: ["go", "test", "./..."]
+        started_at: "2026-01-02T03:10:00Z"
 
     VerificationCommandFacts:
       type: object
