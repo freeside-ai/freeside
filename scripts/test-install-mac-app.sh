@@ -8,7 +8,9 @@
 # identity and runs on Linux as well as macOS. URL cases pass through to a real
 # Swift toolchain when one is available and report explicit skips otherwise.
 # `FREESIDE_TEST_REAL_RENAME=true` uses macOS Swift for the production-exclusive
-# rename while keeping the build and signing boundaries stubbed.
+# rename while keeping the build and signing boundaries stubbed. The two
+# mutation cases, which prove the suite catches a broken installer, run only
+# without it.
 #
 # Exit code: 0 when every assertion passes, 1 otherwise.
 set -euo pipefail
@@ -1283,21 +1285,25 @@ assert_absent "$destination"
 assert_absent "$destination.install-superseded"
 assert_absent "$destination.install-staging"
 
-begin_case "update verification failure restores the previous inode" 15
-destination=$CASE_DIR/Applications/Freeside.app
-superseded=$destination.install-superseded
-make_recovery_app "$destination"
-old_inode=$(inode "$destination")
-export STUB_BUILD_SUCCEEDS=true
-export STUB_FAIL_VERIFY_CALL=4
-run_installer
-assert_rc 1
-assert_contains "the app failed signature verification: $destination"
-assert_contains "restored the previous install"
-assert_exists "$destination/Contents/marker"
-assert_absent "$superseded"
-assert_inode "$destination" "$old_inode" \
-    "verification rollback did not preserve the previous install inode"
+run_update_verification_rollback_case() {
+    begin_case "update verification failure restores the previous inode" "$1"
+    destination=$CASE_DIR/Applications/Freeside.app
+    superseded=$destination.install-superseded
+    make_recovery_app "$destination"
+    old_inode=$(inode "$destination")
+    export STUB_BUILD_SUCCEEDS=true
+    export STUB_FAIL_VERIFY_CALL=4
+    run_installer
+    assert_rc 1
+    assert_contains "the app failed signature verification: $destination"
+    assert_contains "restored the previous install"
+    assert_exists "$destination/Contents/marker"
+    assert_absent "$superseded"
+    assert_inode "$destination" "$old_inode" \
+        "verification rollback did not preserve the previous install inode"
+}
+
+run_update_verification_rollback_case 15
 
 begin_case "signal between update renames restores the previous inode" 16
 destination=$CASE_DIR/Applications/Freeside.app
@@ -2682,8 +2688,47 @@ run_accepted_url_case "server URL accepts portless https with a path" url-accept
 run_accepted_url_case "server URL accepts a bracketed IPv6 host" url-accept-ipv6 \
     "http://[::1]:8080"
 
-if [[ "${FREESIDE_CAN_GO_RED_CHILD:-false}" != true ]]; then
-    begin_case "rollback mutation makes the suite fail" can-go-red-rollback
+run_case_with_fresh_counts_against() {
+    local INSTALLER=$1
+    local pass=0
+    local fail=0
+    local skip=0
+    shift
+    "$@"
+    [[ "$fail" -eq 0 ]]
+}
+
+run_target_against_mutant() {
+    local mutant=$1
+    local target=$2
+    shift 2
+    set +e
+    (
+        set -e
+        run_case_with_fresh_counts_against "$mutant" "$@"
+    ) >"$CASE_DIR/mutant-case.log" 2>&1
+    local mutant_rc=$?
+    set -e
+    if [[ "$mutant_rc" -ne 0 ]] &&
+        grep -Fq "FAIL [$target]" "$CASE_DIR/mutant-case.log"; then
+        pass=$((pass + 1))
+    else
+        OUT=$(tail -40 "$CASE_DIR/mutant-case.log")
+        report_failure "mutant did not fail the target case [$target]"
+    fi
+}
+
+mutation_cases_skipped_here() {
+    if [[ "${FREESIDE_TEST_REAL_RENAME:-false}" == true ]]; then
+        skip=$((skip + 1))
+        echo "SKIP [$CASE]: mutation cases run in the Linux scripts / lint and test job"
+        return 0
+    fi
+    return 1
+}
+
+begin_case "rollback mutation makes its target case fail" can-go-red-rollback
+if ! mutation_cases_skipped_here; then
     mutant=$CASE_DIR/install-mac-app-no-rollback.sh
     sed "s/^        mv \"\\\$superseded\" \"\\\$destination\" &&$/        true \&\&/" \
         "$INSTALLER" >"$mutant"
@@ -2694,49 +2739,29 @@ if [[ "${FREESIDE_CAN_GO_RED_CHILD:-false}" != true ]]; then
     else
         pass=$((pass + 1))
     fi
-    set +e
-    FREESIDE_CAN_GO_RED_CHILD=true \
-        FREESIDE_INSTALLER_UNDER_TEST=$mutant \
-        bash "$0" >"$CASE_DIR/mutant-suite.log" 2>&1
-    mutant_rc=$?
-    set -e
-    if [[ "$mutant_rc" -ne 0 ]] &&
-        grep -Fq "FAIL [update verification failure restores the previous inode]" \
-            "$CASE_DIR/mutant-suite.log"; then
-        pass=$((pass + 1))
-    else
-        OUT=$(tail -40 "$CASE_DIR/mutant-suite.log")
-        report_failure "rollback mutant did not fail the targeted swap case"
-    fi
+    run_target_against_mutant "$mutant" \
+        "update verification failure restores the previous inode" \
+        run_update_verification_rollback_case can-go-red-rollback-target
+fi
 
-    begin_case "URL-validator mutation makes the suite fail" can-go-red-url
-    if [[ "$has_real_swift" != true ]]; then
-        skip=$((skip + 1))
-        echo "SKIP [$CASE]: no real Swift toolchain; macOS CI runs this case"
+begin_case "URL-validator mutation makes its target case fail" can-go-red-url
+if mutation_cases_skipped_here; then
+    :
+elif [[ "$has_real_swift" != true ]]; then
+    skip=$((skip + 1))
+    echo "SKIP [$CASE]: no real Swift toolchain; the Linux scripts / lint and test job runs this case"
+else
+    mutant=$CASE_DIR/install-mac-app-no-url-validation.sh
+    sed "s/^if \\[\\[ \"\\\$server_url_given\" == true \\]\\] && ! swift -e /if false \&\& ! swift -e /" \
+        "$INSTALLER" >"$mutant"
+    if cmp -s "$INSTALLER" "$mutant" || ! bash -n "$mutant"; then
+        report_failure "URL-validator mutation anchor did not match the installer"
     else
-        mutant=$CASE_DIR/install-mac-app-no-url-validation.sh
-        sed "s/^if \\[\\[ \"\\\$server_url_given\" == true \\]\\] && ! swift -e /if false \&\& ! swift -e /" \
-            "$INSTALLER" >"$mutant"
-        if cmp -s "$INSTALLER" "$mutant" || ! bash -n "$mutant"; then
-            report_failure "URL-validator mutation anchor did not match the installer"
-        else
-            pass=$((pass + 1))
-        fi
-        set +e
-        FREESIDE_CAN_GO_RED_CHILD=true \
-            FREESIDE_INSTALLER_UNDER_TEST=$mutant \
-            bash "$0" >"$CASE_DIR/mutant-suite.log" 2>&1
-        mutant_rc=$?
-        set -e
-        if [[ "$mutant_rc" -ne 0 ]] &&
-            grep -Fq "FAIL [server URL rejects port zero]" \
-                "$CASE_DIR/mutant-suite.log"; then
-            pass=$((pass + 1))
-        else
-            OUT=$(tail -40 "$CASE_DIR/mutant-suite.log")
-            report_failure "URL-validator mutant did not fail the targeted URL case"
-        fi
+        pass=$((pass + 1))
     fi
+    run_target_against_mutant "$mutant" "server URL rejects port zero" \
+        run_rejected_url_case "server URL rejects port zero" \
+        can-go-red-url-target "http://localhost:0"
 fi
 
 echo "$pass assertions passed, $fail failed, $skip skipped"
