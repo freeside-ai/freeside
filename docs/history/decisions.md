@@ -5058,3 +5058,51 @@ re-onboards it once.
 (Planned in #4369; the owner accepts the revision by merging its pull
 request;
 [decision note](../../devlog/2026-12-09-1600-yaml-comments-not-drift.md).)
+
+## Revision 152 ("The Operator May Watch a Running Reviewer"):
+
+1. **A running reviewer joins the live view, under the writer's five
+   conditions** (Section
+   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Writer
+   Outcome Authority). "Reviewer" covers the routed reviewer and the shadow
+   reviewer. The view stays read-only, daemon-pulled, scanned before
+   display with the same credential rules, granting nothing, and labeled
+   unverified and inert. For a reviewer it is never a finding, a verdict,
+   evidence, or an outcome signal, it stores nothing it shows, and a pull
+   never delays or changes the reviewer's result, stop, or teardown.
+   Steering stays a writer's: nothing sends input to a running reviewer.
+2. **The read, not where the output sits, makes it safe beside a review
+   credential** (Sections
+   [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency) and
+   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes)). The
+   daemon runs its own fixed read of the reviewer's output, at the place
+   it already reads that output once the reviewer ends. The read runs
+   nothing the reviewer can change, takes only a regular file, follows no
+   link, and never reads the credential or the reviewer's home, so
+   Antigravity's invariant holds.
+3. **The owner accepts the reviewer residual** (Section [14](../plan.md#14-risks)).
+   Content the credential rules miss reaches the operator's clients while
+   the reviewer runs, including the review credential its run holds, an
+   Antigravity sign-in among them, and a credential whose shape no rule
+   names, such as a Codex sign-in today, passes the scan even in plain
+   form. For a shadow reviewer, and for a routed one whose output isn't
+   kept, such as one stopped or lost mid-run, no client would otherwise
+   see that raw output. A routed reviewer's kept output is already shown
+   after the run without a credential scan (#4412), and a match in the
+   view doesn't withhold it.
+4. **Discussion replies and every other judgment call stay unread while
+   they run** (Sections
+   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes) and
+   [5.14](../plan.md#514-client-synchronization-and-conversations)).
+
+Rejected: reviewers staying unread while they run, which leaves the
+operator a long review with nothing to read; and a separate, weaker set
+of conditions for reviewers, since a reviewer's run holds a credential as
+a writer's does and its output is no less agent-controlled.
+
+Nothing in this revision is built yet: #4398 builds the reviewer's view.
+
+(Owner decision of 2026-12-08 that having no live view outside
+implementation is a problem; planned in #4411; the owner accepts the
+revision by merging its pull request;
+[decision note](../../devlog/2026-12-09-1302-reviewer-live-view.md).)
