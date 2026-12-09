@@ -3,6 +3,7 @@
 
 import argparse
 from collections import Counter
+from datetime import datetime
 import hashlib
 import json
 import math
@@ -673,6 +674,53 @@ def metadata(args):
     write_json(args.evidence_dir, "metadata.json", value)
 
 
+def event_time(text):
+    match = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)", text)
+    require(match, f"malformed event time: {text!r}")
+    stamp, fraction, zone = match.groups()
+    zone = "+00:00" if zone == "Z" else zone
+    return datetime.fromisoformat(f"{stamp}.{(fraction or '')[:6].ljust(6, '0')}{zone}").timestamp()
+
+
+def family_costs(elapsed):
+    children = {}
+    for name in elapsed:
+        if "/" in name:
+            children.setdefault(name.rsplit("/", 1)[0], []).append(name)
+    def cost(name):
+        return max(elapsed[name], sum(cost(child) for child in children.get(name, [])))
+    return {name: cost(name) for name in elapsed if "/" not in name}
+
+
+def weights(paths):
+    suffix = OWN_PACKAGES["integration"]
+    value = {}
+    for path in paths:
+        elapsed, times = {}, []
+        for event in read_events(path):
+            require(isinstance(event, dict), "execution event is not an object")
+            package, name, seconds = event.get("Package"), event.get("Test"), event.get("Elapsed")
+            if not (isinstance(package, str) and package.endswith(suffix)):
+                continue
+            if isinstance(event.get("Time"), str):
+                times.append(event_time(event["Time"]))
+            if (isinstance(name, str) and event.get("Action") in ("pass", "fail", "skip")
+                    and type(seconds) in (int, float) and math.isfinite(seconds) and seconds >= 0):
+                require(name not in elapsed, f"duplicate test outcome: {name}")
+                elapsed[name] = seconds
+        costs = family_costs(elapsed)
+        if not costs:
+            continue
+        require(times, f"integration events carry no times: {path}")
+        total = sum(costs.values())
+        scale = (max(times) - min(times)) / total if total else 0
+        for name, seconds in costs.items():
+            require(name not in value, f"duplicate integration family: {name}")
+            value[name] = max(round(seconds * scale, 2), 0.01)
+    require(value, "no integration families in the test events")
+    return value
+
+
 def gate(needs, expected, skipped=()):
     # A child that runs only on the other event (the macOS push job on a PR)
     # must be present and skipped, never absent, failed, or quietly run.
@@ -711,6 +759,8 @@ def main():
     verification.add_argument("--daemon", type=Path, default=ROOT / "daemon",
                               help="the module whose darwin-only test files the darwin set adds")
     verification.add_argument("reports", type=Path, nargs="+")
+    weighting = commands.add_parser("weights", help="print integration family weights from test events")
+    weighting.add_argument("events", type=Path, nargs="+", help="integration shards' tests.jsonl files")
     identity = commands.add_parser("metadata")
     identity.add_argument("--evidence-dir", type=Path, required=True)
     final = commands.add_parser("gate")
@@ -727,6 +777,8 @@ def main():
             compare(args)
         elif args.command == "verify":
             verify_reports(args.reports, args.shards, args.daemon)
+        elif args.command == "weights":
+            print(json.dumps(weights(args.events), indent=2, sort_keys=True))
         elif args.command == "metadata":
             metadata(args)
         else:

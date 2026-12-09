@@ -157,8 +157,23 @@ successful fresh baselines and three consecutive successful candidates on
 matched production, toolchain, image-family, and cache conditions, with a
 candidate median of at most 360 seconds and at least 50% below baseline.
 Every candidate integration execution must be at most 300 seconds. Weights
-use the larger observed family duration from Linux and macOS execution;
-revisit the three-shard layout as allocation and rest-job costs change.
+come from Linux integration execution; revisit the three-shard layout as
+allocation and rest-job costs change. A family's weight estimates its share
+of its shard's wall time: its own elapsed time or its subtests' summed
+weights, whichever is larger, since a family whose subtests run in parallel
+reports almost none itself, scaled by the shard's wall time over the summed
+costs of its families, since contention stretches each test's elapsed time.
+To refresh them, download the three Linux integration shard directories of
+one attempt of a green main push, print the new file from their raw events,
+and replace the old file only when that succeeds:
+
+```sh
+gh run download --repo freeside-ai/freeside <run> \
+  --pattern 'daemon-linux-integration-*-<run>-<attempt>' --dir /tmp/weights
+python3 scripts/daemon-test-shards.py weights /tmp/weights/*/tests.jsonl \
+  >/tmp/weights.json && mv /tmp/weights.json scripts/daemon-test-shards.json
+```
+
 Review coverage, cache hit/miss/size evidence, and timing together. Other
 selected components can keep `required` running longer.
 

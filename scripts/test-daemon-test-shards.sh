@@ -111,6 +111,39 @@ class Coverage(unittest.TestCase):
         with self.assertRaises(ValueError):
             shards.validate_partition(['TestA', 'TestB'], [['TestA'], ['TestA']])
 
+    def test_weights_scale_family_costs_to_shard_wall_time(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            def write(name, records):
+                file = directory / name
+                file.write_text(''.join(json.dumps(r) + '\n' for r in records))
+                return str(file)
+            def done(test, elapsed, second=0, package=integration, action='pass'):
+                return {'Time': f'2026-12-09T10:00:{second:02d}.5Z', 'Package': package, 'Test': test,
+                        'Action': action, 'Elapsed': elapsed}
+            first = write('first.jsonl', [
+                {'Time': '2026-12-09T10:00:00.500000000Z', 'Package': integration, 'Action': 'start'},
+                {'Package': integration, 'Test': 'TestA', 'Action': 'output', 'Output': 'ok\n', 'Elapsed': 9},
+                done('TestA/x', 2), done('TestA/y', 3), done('TestA', 0),
+                done('TestB/z', 0.5), done('TestB', 1),
+                done('TestC/p/q', 4), done('TestC/p', 0), done('TestC', 0),
+                done('TestD', 1.234), done('TestE', 0.766), done('TestZero', 0),
+                done('TestRest', 3, 30, package='module/rest'),
+                done(None, 20, 6)])
+            second = write('second.jsonl', [done('ExampleThing', 0.004, action='skip')])
+            command = [sys.executable, str(path), 'weights']
+            result = subprocess.run(command + [first, second], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            expected = {'ExampleThing': 0.01, 'TestA': 2.5, 'TestB': 0.5, 'TestC': 2.0, 'TestD': 0.62,
+                        'TestE': 0.38, 'TestZero': 0.01}
+            self.assertEqual(result.stdout, json.dumps(expected, indent=2, sort_keys=True) + '\n')
+            shards.partition(list(expected), 2, json.loads(result.stdout))
+            rest_only = write('rest.jsonl', [done('TestRest', 3, package='module/rest')])
+            for inputs in ([first, first], [rest_only]):
+                with self.subTest(inputs=inputs):
+                    result = subprocess.run(command + inputs, capture_output=True, text=True)
+                    self.assertEqual((result.returncode, result.stdout), (1, ''))
+
     def test_discovery_from_compiled_output(self):
         listing = []
         for package, names in inventory.items():
