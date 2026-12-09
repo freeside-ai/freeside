@@ -4908,3 +4908,39 @@ as the normal loop.
 (Planned in #4316; the owner accepts the revision by merging its pull
 request;
 [decision note](../../devlog/2026-12-07-0956-swift-manifest-adoption.md).)
+
+## Revision 149 ("Automated Tests Show Part of Stage 2's Exit"):
+
+1. **A live run still shows Stage 2's outcome** (Section
+   [11](../plan.md#11-roadmap-build-order-and-coordination), One Daemon for Every
+   Project, in Three Stages): tasks from two projects on different images
+   in flight at once in one daemon, with the only waits observed the five
+   resource limits, a project's own state, and bounds kept on purpose. A
+   test shows one named wait at a time, never that nothing else made a
+   task wait.
+2. **Overlapping verifications and per-project readiness stay with a live
+   run until automated tests show them** (same section). #3871 makes two
+   projects' verifications overlap on one daemon, and #3878 breaks one
+   project's readiness in the set the daemon composes for two served
+   projects and shows the gates where work starts hold only that project.
+3. **Automated tests show that one project's stalled calls hold up no
+   other** (same section). #3873 holds one project at its push and at the
+   publisher's first GitHub call after it, and #3872 at its provider calls
+   and at all its calls together; in each, the other project still reaches
+   its pull request. These clauses have no live form, since nothing stalls one
+   project's calls on a running daemon.
+4. **Stage 2 counts five resource limits** (same section), the five
+   Section [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency)
+   lists, with the cordoned count on each host as the fifth. The plan's
+   text already said five; the owner settled on 2026-12-09 that Stage 2's
+   proof counts five too.
+
+Rejected: building a runtime stall of one project's calls (#3875, closed
+as not planned) to keep the stalled-call clauses in the live run, since it
+means new code in the token-bearing GitHub, git, and research transports,
+and egress control over writers that call the provider from inside their
+ward or cordon, all to stage one proof.
+
+(Planned in #3874; the owner accepts the revision by merging its pull
+request;
+[decision note](../../devlog/2026-12-09-0921-stage-2-exit-tests.md).)
