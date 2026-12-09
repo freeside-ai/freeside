@@ -16,7 +16,7 @@
             let colorScheme: ColorScheme
             let contrast: LaunchInputs.Contrast?
             let nativeAppearance: Bool
-            let view: AnyView
+            let makeView: @MainActor () throws -> AnyView
 
             init(
                 name: String,
@@ -24,14 +24,14 @@
                 colorScheme: ColorScheme = .light,
                 contrast: LaunchInputs.Contrast? = nil,
                 nativeAppearance: Bool = false,
-                view: AnyView
+                view: @autoclosure @escaping @MainActor () throws -> AnyView
             ) {
                 self.name = name
                 self.width = width
                 self.colorScheme = colorScheme
                 self.contrast = contrast
                 self.nativeAppearance = nativeAppearance
-                self.view = view
+                self.makeView = view
             }
         }
 
@@ -268,7 +268,7 @@
                 inserted.insert(surface.name)
                 let width = surface.width ?? canvasWidth
                 let buildStarted = clock.now
-                let built = surface.view
+                let built = try surface.makeView()
                 let build = buildStarted.duration(to: clock.now)
                 let view =
                     built
@@ -402,14 +402,14 @@
                         let image: CGImage
                         if item.isSupplemental {
                             image = try await render(
-                                item.surface.view,
+                                try item.surface.makeView(),
                                 at: size.value,
                                 width: item.surface.width ?? canvasWidth,
                                 colorScheme: item.surface.colorScheme,
                                 key: item.key)
                         } else {
                             image = try await render(
-                                item.surface.view,
+                                try item.surface.makeView(),
                                 at: size.value,
                                 width: item.surface.width ?? canvasWidth,
                                 colorScheme: item.surface.colorScheme,
@@ -484,10 +484,11 @@
                     } else {
                         extras = mode == "construct" || mode == "render" ? try await makeSurfaces(at: size.value) : []
                     }
+                    let extraViews = try extras.map { try $0.makeView() }
                     if mode == "render" || mode == "prefix" {
-                        for surface in extras {
+                        for (surface, view) in zip(extras, extraViews) {
                             _ = try await render(
-                                surface.view, at: size.value, width: surface.width ?? canvasWidth,
+                                view, at: size.value, width: surface.width ?? canvasWidth,
                                 colorScheme: surface.colorScheme, contrast: surface.contrast,
                                 nativeAppearance: surface.nativeAppearance,
                                 key: "extra-\(surface.name)-\(size.name)")
@@ -496,16 +497,17 @@
                     let selected = surfaces.filter { keys.contains("\($0.name)-\(size.name)") }
                     for surface in mode == "reverse" ? Array(selected.reversed()) : selected {
                         let key = "\(surface.name)-\(size.name)"
+                        let view = try surface.makeView()
                         var firstDigest: String?
                         for repetition in 0..<repetitions {
                             if mode == "contrast" {
                                 _ = try await render(
-                                    surface.view, at: size.value, width: surface.width ?? canvasWidth,
+                                    view, at: size.value, width: surface.width ?? canvasWidth,
                                     colorScheme: surface.colorScheme, contrast: .increased,
                                     nativeAppearance: surface.nativeAppearance, key: "increased-\(key)")
                             }
                             let image = try await render(
-                                surface.view, at: size.value, width: surface.width ?? canvasWidth,
+                                view, at: size.value, width: surface.width ?? canvasWidth,
                                 colorScheme: surface.colorScheme, contrast: probeContrast ?? surface.contrast,
                                 nativeAppearance: surface.nativeAppearance, key: key)
                             let actual = try digest(image)
@@ -519,7 +521,7 @@
                         }
                         found.insert(key)
                     }
-                    withExtendedLifetime(extras) {}
+                    withExtendedLifetime(extraViews) {}
                 }
             }
             guard found == keys, !found.isEmpty else {
@@ -1174,8 +1176,8 @@
                     view: AnyView(
                         DecisionFeedbackBanner(feedback: feedback, onView: { _ in })
                             .padding())))
-            surfaces.append(
-                Surface(name: "attachment-states", width: 480, view: await attachmentStates()))
+            let attachmentStatesView = await attachmentStates()
+            surfaces.append(Surface(name: "attachment-states", width: 480, view: attachmentStatesView))
             surfaces.append(
                 Surface(
                     name: "message-composer",
@@ -4826,7 +4828,7 @@
                         width: surface.width,
                         colorScheme: .dark,
                         view: AnyView(
-                            surface.view
+                            try surface.makeView()
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(Color.ground))))
             }
