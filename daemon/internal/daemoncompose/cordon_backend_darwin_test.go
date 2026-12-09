@@ -52,9 +52,11 @@ func TestComposeConfiguredCordonNamesTheCordonCheck(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			cordonCfg, _, state := cordonFixture(t)
+			cordonCfg, account, state := cordonFixture(t)
 			tc.edit(&cordonCfg, state)
-			_, err := composeConfiguredCordon(t.Context(), nil, ClaudeDriverConfig{StateDir: state, Cordon: cordonCfg}, refusingSeeder{})
+			_, err := composeCordonForAccount(
+				t.Context(), nil, ClaudeDriverConfig{StateDir: state, Cordon: cordonCfg}, account, refusingSeeder{},
+			)
 			named := namedCompositionFailure(err)
 			if named == nil || named.Check != "cordon" || !strings.Contains(named.Evidence, tc.evidence) ||
 				!strings.Contains(named.Fix, "freesided settings set -section cordon") {
