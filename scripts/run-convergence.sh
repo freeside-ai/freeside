@@ -100,6 +100,10 @@
 # since SwiftPM's sandbox does not nest inside the room's. With neither set,
 # the script runs exactly as CI runs it.
 #
+# The script refuses a TMPDIR under a supervised daemon's state root
+# (scripts/supervised-paths.sh) before mktemp creates anything there, unless
+# it is the checkout's own cordon run run/tmp, where a cordoned check runs it.
+#
 # Requires: Go (daemon toolchain, unless --harness), Swift (app toolchain),
 # macOS.
 set -euo pipefail
@@ -190,9 +194,7 @@ fi
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=scripts/supervised-paths.sh
 source "$repo_root/scripts/supervised-paths.sh"
-# mktemp puts the harness state under TMPDIR; refuse a supervised one before
-# anything is created there.
-refuse_supervised_path "run-convergence TMPDIR" "${TMPDIR:-/tmp}" || exit 2
+refuse_supervised_path "run-convergence TMPDIR" "${TMPDIR:-/tmp}" "$repo_root" || exit 2
 workdir="$(mktemp -d)"
 harness_pid=""
 # The --all-tests runs, which write to logs under $workdir. Cleanup prints
