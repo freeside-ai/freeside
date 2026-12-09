@@ -271,6 +271,7 @@ class Coverage(unittest.TestCase):
         lint, build = jobs['linux-lint'], jobs['linux-build']
         self.assertIn('golangci/golangci-lint-action@v8', lint)
         self.assertRegex(lint, r'key: daemon-lint-v1-.*-\$\{\{ github.sha \}\}\n')
+        self.assertEqual(lint.count('-${{ env.GOFLAGS }}-'), 2)
         self.assertIn("      - name: Save golangci-lint cache\n        if: github.event_name == 'push'\n", lint)
         self.assertEqual(lint.count('actions/cache/save'), 1)
         self.assertNotIn('golangci-lint', build)
@@ -610,9 +611,9 @@ class Coverage(unittest.TestCase):
                          '          mkdir -p ../.convergence-harness\n'
                          '          go build -trimpath -o ../.convergence-harness/freeside-signet-dev '
                          './cmd/freeside-signet-dev\n')
-        # The key leaves out the Go build environment, so neither workflow
-        # may set it (#3293).
-        for job in (convergence, (root / '.github/workflows/daemon-ci.yml').read_text()):
+        daemon_ci = (root / '.github/workflows/daemon-ci.yml').read_text()
+        workflows_outside_lint = (convergence, daemon_ci.replace(jobs['linux-lint'], ''))
+        for job in workflows_outside_lint:
             self.assertIsNone(re.search(r'^\s*(?:GOFLAGS|CGO_ENABLED|GOEXPERIMENT|GOTOOLCHAIN|GOARCH|GOOS|GOAMD64|GOARM64)\s*:',
                                         job, re.M))
         self.assertEqual(harness_writer['Save the convergence harness'],
