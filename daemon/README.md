@@ -2961,11 +2961,15 @@ reviews run one at a time until you raise that pool's limit with this command.
 Characterizing an identity into a shared pool never raises concurrency: the
 pool takes the lower of its limit and the limit the identity brings.
 
-**A limit above 1 does not yet give parallel writer runs.** Every Claude
-writer handoff still holds the identity's exclusive auth-store lease for the
-whole invocation, so a second concurrent writer on the same identity fails
-its stage instead of waiting. Raise the limit only after #1585 lets writer
-executions share an identity.
+**Writers on one identity run side by side.** A warded Claude writer mounts
+its identity's setup token read-only, so its handoff takes the identity's
+shared read hold, not the exclusive mutation lease that auth-store changes
+such as enrollment and refresh take (#1585). The pool's
+`-max-parallel-executions` bounds how many of its launches run at once,
+writers included: one past the limit waits under `usage_pool_exhausted`. A
+warded writer also reserves from the memory budget, and a cordoned or
+uncordoned writer takes a place in its host's cordoned count (Bound
+Container Memory).
 
 `freesided deputy` records the writer identity at 1 on a fresh state root and never rewrites a recorded identity. After a
 raise, watch the daemon log and the paired clients for auth, rate-limit, or
