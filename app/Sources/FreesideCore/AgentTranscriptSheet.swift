@@ -36,6 +36,7 @@ struct AgentTranscriptSheet: View {
     @State private var showsRaw: Bool
     @State private var scrollPosition = ScrollPosition(edge: .bottom)
     @State private var isAtEnd = true
+    @State private var runningScroll = UnobservedScrollGeometry()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.locale) private var locale
@@ -109,6 +110,7 @@ struct AgentTranscriptSheet: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .modifier(MacTranscriptFocus(applies: rendersScrollableContent, scroll: scrollFromKey))
             if let composer {
                 composer
                     .padding(.horizontal, isCompact ? 16 : 20)
@@ -132,6 +134,20 @@ struct AgentTranscriptSheet: View {
             guard !Task.isCancelled else { return }
             presentation = parsed
         }
+    }
+
+    private var showsRunningConversation: Bool {
+        outcome == .running && !showsRaw && running?.notice == nil && running?.presentation != nil
+    }
+
+    private func scrollFromKey(_ press: KeyPress) -> KeyPress.Result {
+        guard press.modifiers.isDisjoint(with: [.command, .option, .control]), showsRunningConversation,
+            let geometry = runningScroll.geometry,
+            let target = TranscriptKeyScroll.target(
+                for: press.key, shift: press.modifiers.contains(.shift), in: geometry)
+        else { return .ignored }
+        scrollPosition.scrollTo(y: target)
+        return .handled
     }
 
     private var viewLink: some View {
@@ -197,6 +213,13 @@ struct AgentTranscriptSheet: View {
             } action: { _, atEnd in
                 isAtEnd = atEnd
             }
+            .onScrollGeometryChange(for: TranscriptKeyScroll.Geometry.self) { geometry in
+                TranscriptKeyScroll.Geometry(
+                    offset: geometry.contentOffset.y, viewport: geometry.containerSize.height,
+                    content: geometry.contentSize.height)
+            } action: { _, geometry in
+                runningScroll.geometry = geometry
+            }
             .onChange(of: presentation) {
                 if isAtEnd { scrollPosition.scrollTo(edge: .bottom) }
             }
@@ -230,6 +253,34 @@ private struct MacSheetSize: ViewModifier {
         #if os(macOS)
             if applies {
                 content.frame(minWidth: 480, idealWidth: 720, minHeight: 420, idealHeight: 640)
+            } else {
+                content
+            }
+        #else
+            content
+        #endif
+    }
+}
+
+private final class UnobservedScrollGeometry {
+    var geometry: TranscriptKeyScroll.Geometry?
+}
+
+private struct MacTranscriptFocus: ViewModifier {
+    let applies: Bool
+    let scroll: (KeyPress) -> KeyPress.Result
+    @FocusState private var focused: Bool
+
+    func body(content: Content) -> some View {
+        #if os(macOS)
+            if applies {
+                content
+                    .focusable(interactions: .edit)
+                    .focused($focused)
+                    .focusEffectDisabled()
+                    .defaultFocus($focused, true)
+                    .onAppear { focused = true }
+                    .onKeyPress(keys: TranscriptKeyScroll.keys, action: scroll)
             } else {
                 content
             }

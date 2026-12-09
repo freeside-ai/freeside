@@ -64,6 +64,7 @@ struct WriterMessageComposer: View {
                     }
                 }
                 .accessibilityLabel("Message to the agent")
+                .background(focusShortcut)
         } else {
             Group {
                 if draft.isEmpty {
@@ -80,6 +81,17 @@ struct WriterMessageComposer: View {
             .frame(maxWidth: .infinity, minHeight: Self.fieldHeight, alignment: .topLeading)
             .background(fieldFrame(isFocused: false))
         }
+    }
+
+    @ViewBuilder private var focusShortcut: some View {
+        #if os(macOS)
+            Button("") { fieldIsFocused = true }
+                .buttonStyle(.plain)
+                .keyboardShortcut("l", modifiers: .command)
+                .frame(width: 0, height: 0)
+                .opacity(0)
+                .accessibilityHidden(true)
+        #endif
     }
 
     private var placeholder: some View {
