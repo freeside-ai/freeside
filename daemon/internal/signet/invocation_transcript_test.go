@@ -81,14 +81,23 @@ func newTranscriptFixture(t *testing.T) transcriptFixture {
 
 func (f transcriptFixture) seedWriter(t *testing.T, runID domain.RunID, invocation domain.InvocationID, claims ...domain.AgentClaim) {
 	t.Helper()
+	f.seedStageWriter(t, runID, "implementation", invocation, claims...)
+}
+
+func (f transcriptFixture) seedStageWriter(
+	t *testing.T, runID domain.RunID, stageName string, invocation domain.InvocationID, claims ...domain.AgentClaim,
+) {
+	t.Helper()
 	attempt := corpusAttempt(runID, invocation)
 	agentInvocation, err := domain.NewAgentInvocation(
 		invocation, []domain.ArtifactID{domain.ArtifactID("spec-" + invocation)}, nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
+	run := corpusRun(runID, attempt)
+	run.Stages[0].Name = stageName
 	f.mustWrite(t, func(tx *store.WriteTx) error {
-		return tx.PutRun(context.Background(), corpusRun(runID, attempt))
+		return tx.PutRun(context.Background(), run)
 	})
 	f.seedAdmission(t, runID, corpusStageID(runID), attempt.ID, invocation)
 	f.mustWrite(t, func(tx *store.WriteTx) error {
@@ -269,46 +278,66 @@ func TestInvocationTranscriptPromptIsNullUnlessServed(t *testing.T) {
 
 func TestInvocationTranscriptServesARunningWriter(t *testing.T) {
 	t.Parallel()
-	f := newTranscriptFixture(t)
-	f.seedWriter(t, "run-live", "writer-live")
-	live := &stubLive{
-		availability: signet.InvocationTranscriptLive,
-		live: &signet.LiveTranscript{
-			Start: 8, End: 24, Records: []byte(`{"type":"user"}` + "\n"), OmittedBefore: true, UnreadableRecords: 2,
-		},
-	}
-	*f.live = live
-	code, body := f.getQuery(t, "run-live", "writer-live", "?after=8")
-	if code != http.StatusOK {
-		t.Fatalf("GET = %d %s", code, body)
-	}
-	var got signet.InvocationTranscript
-	if err := json.Unmarshal(body, &got); err != nil {
-		t.Fatal(err)
-	}
-	if got.Availability != signet.InvocationTranscriptLive || got.Transcript != nil || got.Live == nil ||
-		string(got.Live.Records) != `{"type":"user"}`+"\n" || got.Live.Start != 8 || got.Live.End != 24 ||
-		!got.Live.OmittedBefore || got.Live.UnreadableRecords != 2 {
-		t.Fatalf("live answer = %s", body)
-	}
-	if asks := live.asked(); !slices.Equal(asks, []string{"writer-live@8"}) {
-		t.Fatalf("reader asked %q", asks)
-	}
+	for _, stage := range []string{"implementation", "specification"} {
+		t.Run(stage, func(t *testing.T) {
+			t.Parallel()
+			f := newTranscriptFixture(t)
+			runID, invocation := domain.RunID("run-"+stage), domain.InvocationID(stage+"-live")
+			f.seedStageWriter(t, runID, stage, invocation)
+			live := &stubLive{
+				availability: signet.InvocationTranscriptLive,
+				live: &signet.LiveTranscript{
+					Start: 8, End: 24, Records: []byte(`{"type":"user"}` + "\n"), OmittedBefore: true, UnreadableRecords: 2,
+				},
+			}
+			*f.live = live
+			code, body := f.getQuery(t, runID, invocation, "?after=8")
+			if code != http.StatusOK {
+				t.Fatalf("GET = %d %s", code, body)
+			}
+			var got signet.InvocationTranscript
+			if err := json.Unmarshal(body, &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Availability != signet.InvocationTranscriptLive || got.Transcript != nil || got.Live == nil ||
+				string(got.Live.Records) != `{"type":"user"}`+"\n" || got.Live.Start != 8 || got.Live.End != 24 ||
+				!got.Live.OmittedBefore || got.Live.UnreadableRecords != 2 {
+				t.Fatalf("live answer = %s", body)
+			}
+			if asks := live.asked(); !slices.Equal(asks, []string{string(invocation) + "@8"}) {
+				t.Fatalf("reader asked %q", asks)
+			}
 
-	*f.live = &stubLive{availability: signet.InvocationTranscriptLive, live: &signet.LiveTranscript{}}
-	if _, body := f.get(t, "run-live", "writer-live"); !bytes.Contains(body, []byte(`"records":""`)) {
-		t.Errorf("empty live answer = %s", body)
-	}
+			*f.live = &stubLive{availability: signet.InvocationTranscriptLive, live: &signet.LiveTranscript{}}
+			if _, body := f.get(t, runID, invocation); !bytes.Contains(body, []byte(`"records":""`)) {
+				t.Errorf("empty live answer = %s", body)
+			}
 
-	*f.live = &stubLive{availability: signet.InvocationTranscriptWithheld}
-	got = f.mustGet(t, "run-live", "writer-live")
-	if got.Availability != signet.InvocationTranscriptWithheld || got.Live != nil || got.Transcript != nil {
-		t.Fatalf("withheld answer = %#v", got)
-	}
+			*f.live = &stubLive{availability: signet.InvocationTranscriptWithheld}
+			got = f.mustGet(t, runID, invocation)
+			if got.Availability != signet.InvocationTranscriptWithheld || got.Live != nil || got.Transcript != nil {
+				t.Fatalf("withheld answer = %#v", got)
+			}
 
-	*f.live = &stubLive{availability: signet.InvocationTranscriptUnavailable}
-	if got := f.mustGet(t, "run-live", "writer-live"); got.Availability != signet.InvocationTranscriptUnavailable || got.Live != nil {
-		t.Fatalf("no handoff running = %#v", got)
+			*f.live = &stubLive{availability: signet.InvocationTranscriptUnavailable}
+			if got := f.mustGet(t, runID, invocation); got.Availability != signet.InvocationTranscriptUnavailable || got.Live != nil {
+				t.Fatalf("no handoff running = %#v", got)
+			}
+
+			kept := &stubLive{availability: signet.InvocationTranscriptLive, live: &signet.LiveTranscript{Records: []byte("leak\n")}}
+			*f.live = kept
+			digest := f.storeBytes(t, []byte("stream\n"))
+			ended := domain.InvocationID(stage + "-ended")
+			f.seedStageWriter(t, domain.RunID("run-ended-"+stage), stage, ended,
+				transcriptClaimFixture(ended, domain.ArtifactID("agent-transcript-"+ended), digest, domain.EvidenceMediaApplicationJSONL))
+			if got := f.mustGet(t, domain.RunID("run-ended-"+stage), ended); got.Availability != signet.InvocationTranscriptAvailable ||
+				got.Live != nil || got.Transcript == nil {
+				t.Fatalf("ended writer = %#v", got)
+			}
+			if asks := kept.asked(); len(asks) != 0 {
+				t.Errorf("live reader asked %q once a transcript was kept", asks)
+			}
+		})
 	}
 }
 
@@ -331,13 +360,23 @@ func TestInvocationTranscriptReadsOnlyARunningWriterLive(t *testing.T) {
 		t.Fatalf("ended writer whose bytes are gone = %#v", got)
 	}
 
-	for _, name := range []string{"review", "verification", "specification"} {
+	for _, name := range []string{"review", "verification"} {
 		runID := domain.RunID("run-" + name)
 		invocation := domain.InvocationID(name + "-invocation")
 		f.seedStageInvocation(t, runID, name, invocation)
 		if got := f.mustGet(t, runID, invocation); got.Availability != signet.InvocationTranscriptUnavailable || got.Live != nil {
 			t.Errorf("%s invocation = %#v, want unavailable", name, got)
 		}
+	}
+
+	reply := corpusAttempt("run-reply", "reply-invocation")
+	reply.Purpose = new(domain.AttemptPurposeDiscussionReply)
+	replyRun := corpusRun("run-reply", reply)
+	replyRun.Stages[0].Name = "specification"
+	f.mustWrite(t, func(tx *store.WriteTx) error { return tx.PutRun(context.Background(), replyRun) })
+	f.seedAdmission(t, "run-reply", corpusStageID("run-reply"), reply.ID, "reply-invocation")
+	if got := f.mustGet(t, "run-reply", "reply-invocation"); got.Availability != signet.InvocationTranscriptUnavailable || got.Live != nil {
+		t.Errorf("specification discussion reply = %#v, want unavailable", got)
 	}
 
 	f.seedWriter(t, "run-mine", "writer-mine")
