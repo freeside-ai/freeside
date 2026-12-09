@@ -67,7 +67,7 @@ func (tx *InternalTx) checkRecipeSource(ctx context.Context, revision domain.Pro
 			}
 		}
 	case domain.ProjectSectionRepository, domain.ProjectSectionAllowedPaths, domain.ProjectSectionApprovedRecipe,
-		domain.ProjectSectionHandBackLabel, domain.ProjectSectionEnabled, domain.ProjectSectionSimulator,
+		domain.ProjectSectionRetainedRecipes, domain.ProjectSectionHandBackLabel, domain.ProjectSectionEnabled, domain.ProjectSectionSimulator,
 		domain.ProjectSectionDesktopControl:
 		return nil
 	}
@@ -136,6 +136,11 @@ func (tx *ReadTx) storedProjectRecipes(ctx context.Context) (map[domain.Digest]b
 		}
 		if recipe, ok, err := record.ApprovedRecipe(); err == nil && ok {
 			recipes[recipe] = true
+		}
+		if retained, err := record.RetainedRecipes(); err == nil {
+			for _, recipe := range retained {
+				recipes[recipe] = true
+			}
 		}
 	}
 	return recipes, nil

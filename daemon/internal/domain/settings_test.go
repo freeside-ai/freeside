@@ -3,6 +3,7 @@ package domain_test
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -402,6 +403,13 @@ func TestSettingsSectionRefusalsNameTheField(t *testing.T) {
 		{domain.ProjectSectionAllowedPaths, `[]`, "allowed_paths is empty"},
 		{domain.ProjectSectionAllowedPaths, `["src/**,docs/**"]`, "allowed_paths holds an empty entry or a comma"},
 		{domain.ProjectSectionApprovedRecipe, `"sha256:abc"`, "approved_recipe is not a sha256 digest"},
+		{domain.ProjectSectionRetainedRecipes, `[]`, "retained_recipes is empty"},
+		{domain.ProjectSectionRetainedRecipes, `["sha256:abc"]`, `retained_recipes entry "sha256:abc" is not a sha256 digest`},
+		{
+			domain.ProjectSectionRetainedRecipes,
+			`["sha256:` + strings.Repeat("a", 64) + `","sha256:` + strings.Repeat("a", 64) + `"]`,
+			"retained_recipes repeats",
+		},
 		{domain.ProjectSectionAgentImage, `"registry.local/agent:latest"`, "agent_image is not a digest-pinned image reference"},
 		{
 			domain.ProjectSectionRecipeBinding,
@@ -619,6 +627,33 @@ func TestApprovedRecipeReadsAlone(t *testing.T) {
 	}
 	if got, ok, err := record.ApprovedRecipe(); !ok || err != nil || got != recipe {
 		t.Fatalf("recipe: %q, ok %t, error %v; want %q", got, ok, err, recipe)
+	}
+}
+
+func TestRetainedRecipesMayHoldTheApprovedRecipe(t *testing.T) {
+	project := projectSettingsFixture()
+	older := domain.Digest("sha256:" + strings.Repeat("e", 64))
+	var revisions []domain.ProjectSettingsRevision
+	for _, section := range domain.AllProjectSettingsSections {
+		value, err := project.SectionValue(section)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if section == domain.ProjectSectionRetainedRecipes {
+			value = json.RawMessage(`["` + string(older) + `","` + string(project.ApprovedRecipe) + `"]`)
+		}
+		revisions = append(revisions, projectRevision(t, len(revisions)+1, section, value))
+	}
+	record, err := domain.NewProjectSettingsRecord("project-widgets", revisions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := record.Settings(); err != nil {
+		t.Fatalf("Settings with the approved recipe also retained: %v", err)
+	}
+	got, err := record.RetainedRecipes()
+	if err != nil || !slices.Equal(got, []domain.Digest{older, project.ApprovedRecipe}) {
+		t.Fatalf("RetainedRecipes = %v, %v; want both digests", got, err)
 	}
 }
 

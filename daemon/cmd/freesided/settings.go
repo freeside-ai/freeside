@@ -38,6 +38,9 @@ const repositoryTakeEffect = nextGateTakeEffect + "; the tip watch and readiness
 const recipeTakeEffect = nextGateTakeEffect + "; work on an image built from the old recipe blocks at publication, " +
 	"and readiness follows at the daemon's next start"
 
+const retainedRecipesTakeEffect = "at once for stored evidence a newly retained recipe approves; " +
+	"a recipe dropped from the list stays approved until the daemon's next start"
+
 const nextUpkeepTakeEffect = "at the next image upkeep pass"
 
 func settingsSetTakesEffect(project domain.ProjectID, section string) string {
@@ -61,6 +64,8 @@ func projectSectionTakesEffect(section domain.ProjectSettingsSection) string {
 		return repositoryTakeEffect
 	case domain.ProjectSectionApprovedRecipe:
 		return recipeTakeEffect
+	case domain.ProjectSectionRetainedRecipes:
+		return retainedRecipesTakeEffect
 	case domain.ProjectSectionWriterClass, domain.ProjectSectionSimulator, domain.ProjectSectionDesktopControl:
 		return nextAdmissionTakeEffect
 	case domain.ProjectSectionSlotVerification:

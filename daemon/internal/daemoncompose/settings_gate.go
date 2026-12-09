@@ -89,7 +89,8 @@ func CheckProjectSettingsSection(settings domain.ProjectSettings, section domain
 		if publish.ValidateRepository(settings.RecipeBinding.Repository) != nil {
 			return errors.New("recipe_binding.repository is not owner/name")
 		}
-	case domain.ProjectSectionAgentImage, domain.ProjectSectionWriterClass, domain.ProjectSectionEnabled,
+	case domain.ProjectSectionRetainedRecipes, domain.ProjectSectionAgentImage, domain.ProjectSectionWriterClass,
+		domain.ProjectSectionEnabled,
 		domain.ProjectSectionSimulator, domain.ProjectSectionDesktopControl, domain.ProjectSectionSlotVerification:
 	}
 	return nil

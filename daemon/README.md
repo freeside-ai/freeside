@@ -2094,8 +2094,9 @@ Reading the record:
   daemon ran with: `approved_recipe` and each `retained_recipes` digest in
   `<root>/daemon/settings.json` for a deputy root. On the installed
   daemon's root every read, direct or served, also approves each project's
-  current `approved_recipe` section, enabled or not, so a direct read there
-  needs the flag only for a recipe a project has since replaced. A direct
+  current `approved_recipe` and `retained_recipes` sections, enabled or
+  not, so a direct read there needs the flag only for a replaced recipe
+  the project didn't retain. A direct
   read that meets `unapproved_recipe` says so on stderr; stdout stays one
   JSON line.
 - **The timeline's and the card's shapes are part of the record's version.**
@@ -2269,7 +2270,7 @@ A project holds:
 | --- | --- |
 | `project_id`, `repository`, `repository_id` | The project and the repository its `projects` row binds. `repository` and `repository_id` are `null` for a project with settings but no row, and every field below is then `null` or empty. |
 | `approved_recipe` | The project's `approved_recipe` settings section, or `null` when unset. Readiness's writer-image check compares the image's recipe with this alone. |
-| `approved_recipes` | The repository's effective approved recipe set, sorted: the operator's recipes, every stored project's recipe, and the digests the repository's image-policy adoptions approved. A direct read knows the operator's recipes only from `-approved-recipe`. |
+| `approved_recipes` | The repository's effective approved recipe set, sorted: the operator's recipes, every stored project's `approved_recipe` and `retained_recipes` digests, and the digests the repository's image-policy adoptions approved. A direct read knows the operator's recipes only from `-approved-recipe`. |
 | `admitted_image` | The `claude_code` admitted-image pointer's image: `id`, `image_ref`, `commit_sha`, `recipe_digest`, and the pointer's `advanced_at`. `null` when no pointer is recorded. |
 | `tip` | The recorded default-branch tip observation: `branch`, `tip_sha`, `observed_at`, and `upkeep_tip_sha`, the tip upkeep last measured (`null` when none). `null` when no tip is recorded. |
 | `latest_refusal` | The newest `claude_code` image-upkeep refusal: `id`, `tip_sha`, `class`, `findings`, `measured_from_image_id`, `recorded_at`, and `answered`, true when an image-policy adoption cites it. `null` when none. |
@@ -3569,9 +3570,9 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   `agent_cli_sha256`, `projects`, `protected_roots`), and
   `execution_host_launcher` (`socket`); a project holds `repository`
   (`repo`, `repository_id`, `base_ref`), `allowed_paths`,
-  `approved_recipe`, `agent_image`, `recipe_binding`, `hand_back_label`,
-  `writer_class`, `simulator`, `desktop_control`, `slot_verification`, and
-  `enabled`. A value
+  `approved_recipe`, `retained_recipes`, `agent_image`, `recipe_binding`,
+  `hand_back_label`, `writer_class`, `simulator`, `desktop_control`,
+  `slot_verification`, and `enabled`. A value
   takes the fields its `settings.json` key
   has, less the launch-only ones `import` lists below; `agent_image` is
   the file's `images.agent`, and `host_tools.container` is new, because
@@ -3598,6 +3599,24 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   the project authority refuses its tasks with `ErrNoImageServedBeside`
   under that composition, until a composition can serve projects with and
   without an image together (#3825).
+- **`retained_recipes` keeps a replaced recipe's evidence readable.** It
+  takes a list of sha256 digests the project approved before, none
+  repeated, and refuses an empty list; `-clear` removes it. The store
+  approves each digest beside `approved_recipe`, so cards and evidence
+  recorded under an earlier recipe still read, back up, and can be
+  written again. It approves evidence only: the writer-image check, the
+  recipe-binding check, and the publication lane, verification included,
+  still compare against `approved_recipe` alone, so a retained digest
+  admits no new work and a task bound to an image under it still blocks
+  at publication. A digest may also be `approved_recipe`, since the
+  sections are written one at a time. Clearing the section, or dropping
+  a digest from it, stops approving that recipe, and evidence that names
+  it fails to read again; drop one only once no stored card names it. It is the deputy's `retained_recipes` key for
+  the installed daemon, and `import` doesn't carry that key over. A build
+  from before the section can't read a store that has a revision of it,
+  set or cleared, as with any section added later than the build;
+  `undo-update` is unaffected, since it restores the database from
+  before the update.
 - **`images.agent_base` names a no-image project's specifier image.** The
   `images` section takes an optional `agent_base` beside `exporter` and
   `review`: the digest-pinned Freeside Claude agent base
@@ -3659,7 +3678,7 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
 - **Only an optional section clears.** `-clear` records a revision that
   clears `judgment`, `manual_submission_config`, `macos_verification`,
   `cordoned_launches`, `image_builds`, `execution`, `cordon`,
-  `execution_host_launcher`, or a project's
+  `execution_host_launcher`, or a project's `retained_recipes`,
   `agent_image`, `recipe_binding`, `hand_back_label`, `writer_class`,
   `simulator`, `desktop_control`, `slot_verification`, or `enabled`;
   clearing any other section
@@ -3715,7 +3734,11 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   store; a run whose first writer already ran keeps its class (Cordoned
   Launches, Uncordoned Classes). `slot_verification` applies at the next
   verification, which reads it when it picks where a candidate's commands
-  run. Every other
+  run. A digest added to `retained_recipes` approves stored evidence at
+  once, since the store reads the section in each transaction; the start
+  also adds the digests it finds to the set it fixes for the daemon's
+  life, the one local backups check, so a digest dropped from the list
+  stays approved until the next start. Every other
   section, `agent_image` and `enabled` included, takes effect at the
   daemon's next start, so `freesided execution resume` restarts it on
   them.
@@ -3956,10 +3979,14 @@ check here, and the per-project checks are the readiness record's
 (`project_readiness`).
 
 The store opens under the unattended admission floor and approves the
-current `approved_recipe` of every project that has settings, enabled or
-not, read in each transaction, so evidence a project recorded stays
-readable after it is turned off or its recipe changes while the daemon
-runs. The publication lane gates each task against only its own project's
+current `approved_recipe` and each `retained_recipes` digest of every
+project that has settings, enabled or not, read in each transaction, so
+evidence a project recorded stays readable after it is turned off or its
+recipe changes while the daemon runs. A recipe change outlives the next
+start only when the replaced digest is in `retained_recipes`: the start
+approves only the current sections, and a card whose evidence names any
+other recipe fails the start's checks (The walk, under Run The Pre-Spend
+Checks Before A Launch). The publication lane gates each task against only its own project's
 recipe (#3209). A run's
 record reads through `freesided inspect task` as a deputy run's does.
 
@@ -7363,7 +7390,13 @@ the record's review-configuration digest), `project_image` (set
 `images.agent` to the onboarding's `project_image.image_ref`), then
 `approved_recipe` (set it to that image's `recipe_digest`, and move the
 recipe it replaces into `retained_recipes` so the root's earlier evidence
-still reads).
+still reads). On the installed daemon's root both are project settings
+sections (Store Instance And Project Settings): first set the project's
+`retained_recipes` to the digests it already lists plus the one being
+replaced, with `freesided settings set -project <id> -section
+retained_recipes -value '["sha256:…"]'`, then set `approved_recipe`.
+Without that step, `prod`'s next start refuses every card whose evidence
+names the replaced recipe, and composes no execution.
 
 **The admitted-image pointer.** `images.agent` and `-agent-image` only
 seed the repository's admitted-image pointer for the Claude agent base
