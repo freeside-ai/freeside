@@ -222,6 +222,12 @@ func composeConfiguredCordon(
 	if err != nil {
 		return nil, cordonCheckError(fmt.Errorf("configure the cordon: %w", err))
 	}
+	return composeCordonForAccount(ctx, proofs, cfg, account, seeder)
+}
+
+func composeCordonForAccount(
+	ctx context.Context, proofs *cordonProofs, cfg ClaudeDriverConfig, account CordonAccount, seeder cordon.Seeder,
+) (*ComposedCordon, error) {
 	var ports []int
 	if cfg.HostVerification.Root != "" {
 		ports = macverify.Config{Slots: cfg.HostVerification.Slots, PortBase: cfg.HostVerification.PortBase}.ReservedPortList()

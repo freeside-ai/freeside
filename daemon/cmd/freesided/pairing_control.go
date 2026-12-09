@@ -21,6 +21,8 @@ import (
 
 const pairingControlFileName = "pairing-control.json"
 
+var pairingSocketPrefix = cordon.ControlSocketPrefix
+
 type pairingControlAddress struct {
 	SocketPath string `json:"socket_path"`
 }
@@ -83,7 +85,7 @@ func newPairingControl(dbPath, stateDir string) (_ *pairingControl, err error) {
 			err = errors.Join(err, p.Close())
 		}
 	}()
-	dir, err := os.MkdirTemp(cordon.ControlSocketParent, cordon.ControlSocketPrefix)
+	dir, err := os.MkdirTemp(cordon.ControlSocketParent, pairingSocketPrefix)
 	if err != nil {
 		return nil, fmt.Errorf("create pairing socket directory: %w", err)
 	}

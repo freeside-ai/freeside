@@ -579,7 +579,9 @@ the socket address as `<db>.control.json` beside the database with mode
 `0600`. The socket answers any caller on the daemon's account, so every
 cordoned launch's rule file denies connecting to a socket under that prefix
 and writing there, whichever daemon made it, and the cordon's conformance
-suite proves it (#3832). Commands
+suite proves it (#3832). The `cmd/freesided` tests serve their sockets under
+`/tmp/freeside-test-pairing-*` instead, so they run inside a cordoned run, and
+a test fails if the daemon's prefix stops matching the cordon's. Commands
 that take `-db` first acquire `<db>.daemon.lock`. If the lock is free, they
 hold it while opening the store directly. If the daemon holds it, live commands
 use the socket and maintenance commands ask the operator to stop the daemon.
