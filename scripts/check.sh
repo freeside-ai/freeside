@@ -190,6 +190,25 @@
 # name at least one package. Shard runs refuse them, and the PASS line names
 # them so a narrow run never reads as a full one.
 #
+# Scripts suites:
+#   Every scripts/test-*.sh is a hermetic regression suite (synthetic repos
+#   and command stand-ins, no network); a new suite joins by name. The
+#   `suites` step runs each one in name order.
+#   SCRIPTS_SUITE_SHARD  i/n runs only shard i of n (one-based, no leading
+#                        zeros, i <= n <= 999), as CI's scripts matrix does;
+#                        unset runs every suite. A malformed value is a
+#                        usage error, checked only when `suites` is among
+#                        the steps. The shards partition the discovered
+#                        suites: longest first by the measured seconds this
+#                        file fixes in SCRIPTS_SUITE_SECONDS (any other
+#                        suite weighs 1), then by name, each to the shard
+#                        with the least total weight so far, ties to the
+#                        lowest shard.
+#                        Every suite lands in exactly one shard, so a stale
+#                        timing only skews the balance. A shard runs its
+#                        suites in name order, and the PASS line names the
+#                        shard so a shard's pass never reads as a full run.
+#
 # Convergence runs:
 #   CONVERGENCE_ALL_TESTS  non-empty runs every Swift test suite in the
 #                          convergence pass (run-convergence.sh --all-tests),
@@ -237,9 +256,9 @@
 #   1  a step failed (its command's output says which), or the daemon lint
 #      check refused the PATH golangci-lint
 #   2  usage error: unknown component or step, malformed daemon test limit,
-#      partition count, sandbox setting, or Go cache limit, or a misplaced
-#      `--` (anywhere but after `daemon test`, with nothing after it, or in
-#      a shard run)
+#      partition count, sandbox setting, or Go cache limit, a malformed
+#      SCRIPTS_SUITE_SHARD, or a misplaced `--` (anywhere but after
+#      `daemon test`, with nothing after it, or in a shard run)
 set -euo pipefail
 
 PROG=$(basename "$0")
@@ -253,6 +272,8 @@ GOLANGCI_LINT_PIN=2.15.0
 SHELLCHECK=${SHELLCHECK:-shellcheck}
 VACUUM=${VACUUM:-go run github.com/daveshanley/vacuum@v0.29.9}
 APP_MACVERIFY=${APP_MACVERIFY:-}
+SCRIPTS_SUITE_SECONDS='test-install-ios-app.sh:53 test-exit-root.sh:52 test-install-mac-app.sh:42 test-check-agent-image.sh:32 test-check.sh:25 test-dev-instance.sh:24 test-exit-run-watchdog.sh:17 test-prod-onboard.sh:14 test-daemon-liveness-probe.sh:7 test-daemon-test-shards.sh:5'
+scripts_suite_shard=''
 
 COMPONENTS='daemon app api scripts convergence docs'
 steps_for() { # <component>; prints the component's steps in default order
@@ -994,11 +1015,48 @@ scripts_shellcheck() {
   # shellcheck disable=SC2086 # SHELLCHECK may carry arguments
   run $SHELLCHECK "${files[@]}"
 }
-scripts_suites() {
-  # Every scripts/test-*.sh is a hermetic regression suite (synthetic
-  # repos and command stand-ins, no network); a new suite joins by name.
+scripts_suite_read_shard() {
+  if [[ ! $SCRIPTS_SUITE_SHARD =~ ^([1-9][0-9]{0,2})/([1-9][0-9]{0,2})$ ]] ||
+      [ "${BASH_REMATCH[1]}" -gt "${BASH_REMATCH[2]}" ]; then
+    echo "$PROG: SCRIPTS_SUITE_SHARD must be i/n with 1 <= i <= n <= 999, got '$SCRIPTS_SUITE_SHARD'" >&2
+    exit 2
+  fi
+  scripts_suite_shard=$SCRIPTS_SUITE_SHARD
+}
+scripts_suite_shard_members() { # <i/n>; prints shard i's suite names in name order
   local t
-  for t in "$ROOT"/scripts/test-*.sh; do run bash "$t"; done
+  for t in "$ROOT"/scripts/test-*.sh; do basename "$t"; done |
+    awk -v seconds="$SCRIPTS_SUITE_SECONDS" '
+      BEGIN {
+        n = split(seconds, pairs, " ")
+        for (i = 1; i <= n; i++) {
+          split(pairs[i], kv, ":")
+          weight[kv[1]] = kv[2]
+        }
+      }
+      { print ($0 in weight ? weight[$0] : 1), $0 }
+    ' |
+    LC_ALL=C sort -k1,1nr -k2,2 |
+    awk -v shard="${1%/*}" -v count="${1#*/}" '
+      {
+        best = 1
+        for (s = 2; s <= count; s++) if (load[s] < load[best]) best = s
+        load[best] += $1
+        if (best == shard) print $2
+      }
+    ' |
+    LC_ALL=C sort
+}
+scripts_suites() {
+  local t name names
+  if [ -z "$scripts_suite_shard" ]; then
+    for t in "$ROOT"/scripts/test-*.sh; do run bash "$t"; done
+    return
+  fi
+  names=$(scripts_suite_shard_members "$scripts_suite_shard")
+  while IFS= read -r name; do
+    [ -z "$name" ] || run bash "$ROOT/scripts/$name"
+  done <<<"$names"
 }
 scripts_vocabulary() { in_dir "$ROOT" bash scripts/check-vocabulary.sh; }
 scripts_tier_a_paths() { in_dir "$ROOT" bash scripts/check-tier-a-paths.sh; }
@@ -1090,12 +1148,19 @@ if [ "$component" = daemon ]; then
   esac
   daemon_trim_go_cache
 fi
+if [ "$component" = scripts ] && [ -n "${SCRIPTS_SUITE_SHARD+x}" ]; then
+  case " $* " in
+    *' suites '*) scripts_suite_read_shard ;;
+  esac
+fi
 
 for step in "$@"; do
   echo "== $component $step" >&2
   "${component}_${step//-/_}"
 done
-if [ "${#daemon_test_args[@]}" -eq 0 ]; then
+if [ -n "$scripts_suite_shard" ]; then
+  echo "PASS: $component ${*} (suites shard $scripts_suite_shard)"
+elif [ "${#daemon_test_args[@]}" -eq 0 ]; then
   echo "PASS: $component ${*}"
 else
   echo "PASS: $component ${*} -- ${daemon_test_args[*]}"

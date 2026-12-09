@@ -21,7 +21,7 @@ export FREESIDE_GOCACHE_LIMIT_GB=0
 for name in $(compgen -e); do
   if [[ $name == FREESIDE_* && ${name#FREESIDE} == *_LIVE* ]]; then unset "$name"; fi
 done
-unset DAEMON_TEST_SANDBOX
+unset DAEMON_TEST_SANDBOX SCRIPTS_SUITE_SHARD
 # The cgo flag cases state what each step inherits; a developer's own value
 # would change every expectation.
 unset CGO_CPPFLAGS
@@ -1609,6 +1609,80 @@ begin_case "another component doesn't run the trim"
 run_trim_check -- scripts syntax
 assert_rc 0
 assert_record ''
+
+suite_root=$TMP/suite-root
+suite_record=$TMP/suite-record
+mkdir -p "$suite_root/scripts"
+cp "$CHECK" "$suite_root/scripts/check.sh"
+real_suites=$(for t in "$SCRIPT_DIR"/test-*.sh; do basename "$t"; done | LC_ALL=C sort)
+cat >"$TMP/suite-stand-in" <<'STUB'
+printf '%s\n' "${BASH_SOURCE[0]##*/}" >>"$SUITE_RECORD"
+STUB
+while IFS= read -r name; do
+  cp "$TMP/suite-stand-in" "$suite_root/scripts/$name"
+done <<<"$real_suites"
+run_suite_check() { # <env assignment or -u NAME>...; sets OUT and RC
+  : >"$suite_record"
+  set +e
+  OUT=$(env "$@" SUITE_RECORD="$suite_record" bash "$suite_root/scripts/check.sh" scripts suites 2>&1)
+  RC=$?
+  set -e
+}
+
+begin_case "scripts suites shards 1/3..3/3 partition every suite once"
+: >"$TMP/suite-union"
+for shard in 1/3 2/3 3/3; do
+  run_suite_check SCRIPTS_SUITE_SHARD="$shard"
+  assert_rc 0
+  assert_contains "PASS: scripts suites (suites shard $shard)"
+  if [ -s "$suite_record" ]; then
+    pass=$((pass + 1))
+  else
+    report_failure "shard $shard ran no suite"
+  fi
+  cat "$suite_record" >>"$TMP/suite-union"
+done
+repeated=$(LC_ALL=C sort "$TMP/suite-union" | uniq -d)
+if [ -z "$repeated" ]; then
+  pass=$((pass + 1))
+else
+  OUT=$repeated
+  report_failure "suites ran in more than one shard"
+fi
+if [ "$(LC_ALL=C sort -u "$TMP/suite-union")" = "$real_suites" ]; then
+  pass=$((pass + 1))
+else
+  OUT=$(diff <(LC_ALL=C sort -u "$TMP/suite-union") <(printf '%s\n' "$real_suites") || true)
+  report_failure "the shards' union is not every scripts/test-*.sh"
+fi
+
+begin_case "unset SCRIPTS_SUITE_SHARD runs every suite once, in name order"
+run_suite_check -u SCRIPTS_SUITE_SHARD
+assert_rc 0
+assert_contains 'PASS: scripts suites'
+case $OUT in
+  *'(suites shard'*) report_failure "unsharded PASS line names a shard" ;;
+  *) pass=$((pass + 1)) ;;
+esac
+glob_order=$(for t in "$suite_root"/scripts/test-*.sh; do basename "$t"; done)
+if [ "$(cat "$suite_record")" = "$glob_order" ]; then
+  pass=$((pass + 1))
+else
+  OUT=$(diff "$suite_record" <(printf '%s\n' "$glob_order") || true)
+  report_failure "unsharded run did not run every suite once in name order"
+fi
+
+begin_case "malformed SCRIPTS_SUITE_SHARD is a usage error before any suite runs"
+for shard in 0/3 4/3 3 a/3 1/0 01/3 1/3/1 ''; do
+  run_suite_check SCRIPTS_SUITE_SHARD="$shard"
+  assert_rc 2
+  assert_contains "SCRIPTS_SUITE_SHARD must be i/n"
+  if [ ! -s "$suite_record" ]; then
+    pass=$((pass + 1))
+  else
+    report_failure "SCRIPTS_SUITE_SHARD='$shard' ran a suite"
+  fi
+done
 
 echo "assertions: $pass passed, $fail failed"
 if [ "$fail" -ne 0 ]; then
