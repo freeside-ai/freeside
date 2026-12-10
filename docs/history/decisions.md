@@ -4674,7 +4674,7 @@ can't run the Simulator at all.
 ## Revision 142 ("Landing Queue"):
 
 1. **Landing owner-approved PRs is a deferred capability** (Section [5.19](../plan.md#519-deferred-subsystems-provisional-contracts),
-   [Landing Queue](../plan.md#landing-queue-deferred)), placed in Phase 2 (Section [11](../plan.md#11-roadmap-build-order-and-coordination)).
+   [Landing Queue](../plan.md#landing-queue-withdrawn)), placed in Phase 2 (Section [11](../plan.md#11-roadmap-build-order-and-coordination)).
    A new component is the sole lander for a repository. It lands one PR at a
    time in approval order, holds a PR behind its recorded prerequisites, and
    cleans up after each merge. An approval binds to the exact head and the
@@ -5106,3 +5106,34 @@ Nothing in this revision is built yet: #4398 builds the reviewer's view.
 implementation is a problem; planned in #4411; the owner accepts the
 revision by merging its pull request;
 [decision note](../../devlog/2026-12-09-1302-reviewer-live-view.md).)
+
+## Revision 153 ("Freeside Builds No Lander"):
+
+1. **The landing queue is withdrawn** (Section [5.19](../plan.md#519-deferred-subsystems-provisional-contracts), Landing Queue).
+   Freeside builds no lander. Merging stays on GitHub, outside Freeside,
+   by whatever process the project runs, such as this repository's
+   `land-approved-prs` skill. Goal 7 is unchanged. Freeside publishes
+   ready PRs and reworks the PRs handed back to it (Section [7](../plan.md#7-review-policy)).
+2. **A lander is a repository role, and Freeside acts for one operator**
+   (Sections [1](../plan.md#1-what-freeside-is) and [5.19](../plan.md#519-deferred-subsystems-provisional-contracts)). A lander inside the daemon would either run
+   beside another lander, with no single approval order, or need authority
+   across operators that this plan doesn't grant.
+3. **Nothing else points at the queue** (Sections [2](../plan.md#2-goals-and-non-goals), [5.16](../plan.md#516-the-durable-scheduler), [7](../plan.md#7-review-policy), and [11](../plan.md#11-roadmap-build-order-and-coordination)).
+   Non-Goal 1 and Section [5.16](../plan.md#516-the-durable-scheduler) drop their pointers to it. The gap after
+   the ready card stays named and uncommitted. Phase 2 no longer lists the
+   queue.
+
+Rejected: a first version that lands only Freeside-published PRs beside
+the skill, which two council rounds made safe but which kept two landers
+ordering their own approvals; dividing PRs between the landers or sharing
+the skill's lock, each of which patches that split rather than removing
+it; naming one daemon the repository's lander in the Landing Record,
+because trusting a lander across operators is the multi-user decision
+itself; and a separate lander project, which meets the same authority
+question at a cost one owner starting batches doesn't justify.
+
+Nothing was built, so nothing is removed.
+
+(Owner decision of 2026-12-10;
+the owner accepts the revision by merging its pull request;
+[decision note](../../devlog/2026-12-10-1030-withdraw-landing-queue.md).)
