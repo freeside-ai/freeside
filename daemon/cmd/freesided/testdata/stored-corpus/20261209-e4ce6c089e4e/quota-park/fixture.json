@@ -1,0 +1,9 @@
+{
+  "build_commit": "e4ce6c089e4e7e9f7edbad29051d3e07dab93033",
+  "schema_version": 162,
+  "case": "quota-park",
+  "produced_at": "2026-12-10T04:43:36Z",
+  "produced_by": "FREESIDE_STORED_CORPUS_OUT=<corpus> go test ./cmd/freesided -run '^TestWriteStoredCorpus$' -count=1",
+  "task_id": "task-AJ4X6FHT4PYPDJTEG3QD5PCHNK",
+  "run_id": "run-889ec9d22372446cf168b3c97c11ec881e2b5e258d71c5747b952d6247f7eb44"
+}

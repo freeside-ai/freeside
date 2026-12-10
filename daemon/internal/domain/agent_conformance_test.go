@@ -18,6 +18,7 @@ func TestNewAdapterConformanceCanonicalizesItsInput(t *testing.T) {
 	local := time.FixedZone("UTC+2", 2*60*60)
 	record, err := domain.NewAdapterConformance(domain.AdapterConformanceInput{
 		AdapterDigest:      adapter.Digest,
+		RunnerClass:        domain.BackendFreshVMReadOnlyVolumeHandoff,
 		Outcome:            domain.ConformancePassed,
 		ProvedCapabilities: capabilities,
 		ProvedAt:           time.Date(2026, 1, 2, 5, 4, 5, 0, local),
@@ -43,7 +44,8 @@ func TestAdapterLaunchCoverageRefusalNamesTheMissingCapabilities(t *testing.T) {
 	if len(missing) == 0 {
 		t.Fatal("fixture launch requires nothing beyond read_tools")
 	}
-	err := domain.ValidateAdapterLaunchCoverage(narrow, narrow.AdapterDigest, launch)
+	err := domain.ValidateAdapterLaunchCoverage(
+		narrow, narrow.AdapterDigest, domain.BackendFreshVMReadOnlyVolumeHandoff, launch)
 	if !errors.Is(err, domain.ErrLaunchCapabilityUnproved) {
 		t.Fatalf("uncovered launch = %v, want %v", err, domain.ErrLaunchCapabilityUnproved)
 	}

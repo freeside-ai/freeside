@@ -99,7 +99,7 @@ func TestAdapterConformanceRecoveryRetainsInputsUntilQuiescent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
-		record, _, err := tx.LatestAdapterConformance(t.Context(), adapter.Digest)
+		record, _, err := tx.LatestAdapterConformance(t.Context(), adapter.Digest, domain.BackendFreshVMReadOnlyVolumeHandoff, nil)
 		if err == nil && record.Outcome != domain.ConformanceFailed {
 			t.Fatal("recovered output retained an older proof")
 		}

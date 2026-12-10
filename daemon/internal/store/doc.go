@@ -169,8 +169,11 @@
 // therefore no decoded trust bit to honor.
 //
 // The adapter conformance log is append-only (repeated outcomes are real
-// passes, not conflicts), and the current declaration per adapter digest is
-// the newest row by id, never proved_at (see Timestamp ordering above). Every
+// passes, not conflicts). A build's record is every row that carries its
+// adapter digest, and the current declaration per adapter digest, runner
+// class, and launch stage is the newest row by id, never proved_at (see
+// Timestamp ordering above), so a warded pass and a cordoned pass never
+// replace each other and neither do two cordoned launches. Every
 // execution-host write bumps ServerState.Revision, so callers observing a host
 // condition open Write only when observed state differs from stored state.
 // Removing a host keeps its conformance records as history; re-adding a host

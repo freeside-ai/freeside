@@ -1,0 +1,15 @@
+{
+  "adapter_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "runner_class": "cordoned_host_process",
+  "launch": "implementation",
+  "outcome": "passed",
+  "proved_capabilities": [
+    "context_severance",
+    "instruction_delivery",
+    "mutation_tools",
+    "read_tools",
+    "structured_output"
+  ],
+  "generation": 7,
+  "proved_at": "2026-01-02T03:04:05Z"
+}

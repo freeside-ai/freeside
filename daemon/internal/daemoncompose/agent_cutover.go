@@ -259,7 +259,7 @@ func CheckWriterRoles(
 	prompts map[domain.RoleName]domain.Digest, now time.Time,
 ) *RoleAdmissionError {
 	for _, role := range []domain.RoleName{domain.RoleSpecifier, domain.RoleImplementer, domain.RoleRemediator} {
-		_, err := agents.CheckRole(ctx, st, role, prompts[role], now)
+		_, err := agents.CheckRole(ctx, st, role, domain.BackendFreshVMReadOnlyVolumeHandoff, prompts[role], now)
 		if err != nil && !errors.Is(err, domain.ErrGenerationIntegrityMarked) {
 			return &RoleAdmissionError{Role: role, Err: err}
 		}

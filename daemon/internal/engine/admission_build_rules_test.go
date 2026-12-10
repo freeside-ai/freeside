@@ -15,7 +15,7 @@ func TestBuildAdmissionRefusesAnAgentClosureItsOfferDisagreesWith(t *testing.T) 
 		t.Fatalf("admit = %t, %v", ok, err)
 	}
 	agent, err := resolveAgentAdmission(t.Context(), f.store, *f.engine.admission.environment.Agents,
-		f.run.ID, domain.RoleImplementer, admitted.StageInputs.PromptPackageDigest, admitted.AdmittedAt)
+		f.run.ID, domain.RoleImplementer, domain.BackendFreshVMReadOnlyVolumeHandoff, admitted.StageInputs.PromptPackageDigest, admitted.AdmittedAt)
 	if err != nil {
 		t.Fatal(err)
 	}

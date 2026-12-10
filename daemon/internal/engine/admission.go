@@ -970,8 +970,12 @@ func (e *Engine) admitAttemptIn(
 		if err := env.Agents.routeBeforeAdmission(ctx, e.store, binding.run.ID, role, admittedAt); err != nil {
 			return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
 		}
+		launchClass := class
+		if launchClass == "" {
+			launchClass = domain.BackendFreshVMReadOnlyVolumeHandoff
+		}
 		resolved, err := resolveAgentAdmission(
-			ctx, e.store, *env.Agents, binding.run.ID, role, promptPackageDigest, admittedAt,
+			ctx, e.store, *env.Agents, binding.run.ID, role, launchClass, promptPackageDigest, admittedAt,
 		)
 		if err != nil {
 			return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)

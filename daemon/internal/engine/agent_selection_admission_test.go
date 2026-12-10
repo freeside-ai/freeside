@@ -38,7 +38,7 @@ func TestStageAdmissionRecordsTheSelection(t *testing.T) {
 	prompt := agentTestPrompts[domain.RoleImplementer].Digest
 	admit := func(t *testing.T, f *agentAdmissionFixture) (agentAdmission, error) {
 		t.Helper()
-		return resolveAgentAdmission(ctx, f.store, f.selection, f.run.ID, domain.RoleImplementer, prompt, agentTestAt)
+		return resolveAgentAdmission(ctx, f.store, f.selection, f.run.ID, domain.RoleImplementer, domain.BackendFreshVMReadOnlyVolumeHandoff, prompt, agentTestAt)
 	}
 	assertSelected := func(t *testing.T, f *agentAdmissionFixture, admitted agentAdmission) {
 		t.Helper()

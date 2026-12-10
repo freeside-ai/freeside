@@ -313,17 +313,17 @@ func TestDeclaredCapabilitiesCoverTheWriterLaunchesOnly(t *testing.T) {
 	byDigest := map[domain.Digest]domain.AdapterConformance{}
 	for _, adapter := range []domain.AdapterFragment{claude, codex, codexV1} {
 		byDigest[adapter.Digest] = must(domain.NewAdapterConformance(domain.AdapterConformanceInput{
-			AdapterDigest: adapter.Digest, Outcome: domain.ConformancePassed,
+			AdapterDigest: adapter.Digest, RunnerClass: domain.BackendFreshVMReadOnlyVolumeHandoff, Outcome: domain.ConformancePassed,
 			ProvedCapabilities: adapter.LaunchCapabilities, ProvedAt: provedAt,
 		}))
 	}
 	for _, stage := range []domain.StageName{domain.StageNameSpecification, domain.StageNameImplementation} {
 		launch := must(agentbaseline.Launch(stage))
-		if err := domain.ValidateAdapterLaunchCoverage(byDigest[claude.Digest], claude.Digest, launch); err != nil {
+		if err := domain.ValidateAdapterLaunchCoverage(byDigest[claude.Digest], claude.Digest, domain.BackendFreshVMReadOnlyVolumeHandoff, launch); err != nil {
 			t.Fatalf("%s launch on the Claude adapter: %v", stage, err)
 		}
 		for _, adapter := range []domain.AdapterFragment{codex, codexV1} {
-			err := domain.ValidateAdapterLaunchCoverage(byDigest[adapter.Digest], adapter.Digest, launch)
+			err := domain.ValidateAdapterLaunchCoverage(byDigest[adapter.Digest], adapter.Digest, domain.BackendFreshVMReadOnlyVolumeHandoff, launch)
 			if !errors.Is(err, domain.ErrLaunchCapabilityUnproved) {
 				t.Fatalf("%s launch on %s = %v", stage, adapter.AdapterBuild, err)
 			}
@@ -331,7 +331,7 @@ func TestDeclaredCapabilitiesCoverTheWriterLaunchesOnly(t *testing.T) {
 	}
 	review := must(agentbaseline.Launch(domain.StageNameReview))
 	for _, adapter := range []domain.AdapterFragment{claude, codex, codexV1} {
-		err := domain.ValidateAdapterLaunchCoverage(byDigest[adapter.Digest], adapter.Digest, review)
+		err := domain.ValidateAdapterLaunchCoverage(byDigest[adapter.Digest], adapter.Digest, domain.BackendFreshVMReadOnlyVolumeHandoff, review)
 		if !errors.Is(err, domain.ErrLaunchCapabilityUnproved) {
 			t.Fatalf("review launch on %s = %v, want %v", adapter.AdapterBuild, err, domain.ErrLaunchCapabilityUnproved)
 		}

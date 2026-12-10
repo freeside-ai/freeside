@@ -126,12 +126,12 @@ func TestAdapterConformanceRunFailuresAndOtherAdapters(t *testing.T) {
 			if runErr == nil {
 				t.Fatal("incomplete run passed")
 			}
-			err := proveAdapterOnCandidates(t.Context(), st, []engine.RoleAgent{{Adapter: adapter}}, noRecheck, func(engine.RoleAgent) (domain.LaunchCapabilitySet, error) { return observed, runErr })
+			err := proveAdapterOnCandidates(t.Context(), st, WardAdapterProof, []engine.RoleAgent{{Adapter: adapter}}, noRecheck, func(engine.RoleAgent) (domain.LaunchCapabilitySet, error) { return observed, runErr })
 			if overran := kind == "timeout"; adapterProofOverran(err) != overran || (!overran && err != nil) {
 				t.Fatalf("proof = %v, want an overrun only for a timeout", err)
 			}
 			if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
-				record, _, err := tx.LatestAdapterConformance(t.Context(), adapter.Digest)
+				record, _, err := tx.LatestAdapterConformance(t.Context(), adapter.Digest, domain.BackendFreshVMReadOnlyVolumeHandoff, nil)
 				if err == nil && (record.Outcome != domain.ConformanceFailed || record.ProvedCapabilities != nil) {
 					t.Fatalf("incomplete run retained proof: %+v", record)
 				}
@@ -145,14 +145,14 @@ func TestAdapterConformanceRunFailuresAndOtherAdapters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := proveAdapterOnCandidates(t.Context(), st, []engine.RoleAgent{{Adapter: codex}}, noRecheck, func(engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
+	if err := proveAdapterOnCandidates(t.Context(), st, WardAdapterProof, []engine.RoleAgent{{Adapter: codex}}, noRecheck, func(engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
 		t.Fatal("launched another adapter")
 		return nil, nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
-		_, found, err := tx.LatestAdapterConformance(t.Context(), codex.Digest)
+		_, found, err := tx.LatestAdapterConformance(t.Context(), codex.Digest, domain.BackendFreshVMReadOnlyVolumeHandoff, nil)
 		if found {
 			t.Fatal("non-Claude adapter got a record")
 		}
@@ -194,7 +194,7 @@ func TestAdapterProofRetriesOnlyAnOverrunEverywhere(t *testing.T) {
 				candidates[i] = engine.RoleAgent{Adapter: adapter}
 			}
 			next := 0
-			err := proveAdapterOnCandidates(t.Context(), st, candidates, noRecheck, func(engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
+			err := proveAdapterOnCandidates(t.Context(), st, WardAdapterProof, candidates, noRecheck, func(engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
 				r := tc.results[next]
 				next++
 				return r.seen, r.err
@@ -203,7 +203,7 @@ func TestAdapterProofRetriesOnlyAnOverrunEverywhere(t *testing.T) {
 				t.Fatalf("proof = %v, want overran %t", err, tc.wantOverran)
 			}
 			if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
-				record, _, err := tx.LatestAdapterConformance(t.Context(), adapter.Digest)
+				record, _, err := tx.LatestAdapterConformance(t.Context(), adapter.Digest, domain.BackendFreshVMReadOnlyVolumeHandoff, nil)
 				if err == nil && record.Outcome != domain.ConformanceFailed {
 					t.Fatalf("record = %+v, want the failure to revoke the earlier pass", record)
 				}
@@ -240,7 +240,7 @@ func TestAdapterProofSkipsAnExpiringCredential(t *testing.T) {
 			t.Parallel()
 			st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
 			var launched []domain.ClientEnrollmentID
-			if err := proveAdapterOnCandidates(t.Context(), st, tc.candidates, noRecheck, func(agent engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
+			if err := proveAdapterOnCandidates(t.Context(), st, WardAdapterProof, tc.candidates, noRecheck, func(agent engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
 				launched = append(launched, agent.Enrollment.ID)
 				return testObservedClaudeCapabilities(), nil
 			}); err != nil {
@@ -250,7 +250,7 @@ func TestAdapterProofSkipsAnExpiringCredential(t *testing.T) {
 				t.Fatalf("launched %v, want %v", launched, tc.launched)
 			}
 			if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
-				_, found, err := tx.LatestAdapterConformance(t.Context(), adapter.Digest)
+				_, found, err := tx.LatestAdapterConformance(t.Context(), adapter.Digest, domain.BackendFreshVMReadOnlyVolumeHandoff, nil)
 				if found != (tc.launched != nil) {
 					t.Fatalf("record found = %t after launching %v", found, launched)
 				}
@@ -277,7 +277,7 @@ func TestAdapterRecoveryPendingStopsTheProof(t *testing.T) {
 	first.Generation.EnrollmentID, second.Generation.EnrollmentID = first.Enrollment.ID, second.Enrollment.ID
 	var launched []domain.ClientEnrollmentID
 	pending := &adapterRecoveryPending{errors.New("runtime still present")}
-	err = proveAdapterOnCandidates(t.Context(), st, []engine.RoleAgent{first, second}, noRecheck, func(agent engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
+	err = proveAdapterOnCandidates(t.Context(), st, WardAdapterProof, []engine.RoleAgent{first, second}, noRecheck, func(agent engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
 		launched = append(launched, agent.Enrollment.ID)
 		return nil, pending
 	})
@@ -288,7 +288,7 @@ func TestAdapterRecoveryPendingStopsTheProof(t *testing.T) {
 		t.Fatalf("launched %v, want only the first candidate", launched)
 	}
 	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
-		record, _, err := tx.LatestAdapterConformance(t.Context(), adapter.Digest)
+		record, _, err := tx.LatestAdapterConformance(t.Context(), adapter.Digest, domain.BackendFreshVMReadOnlyVolumeHandoff, nil)
 		if err == nil && record.Outcome != domain.ConformanceFailed {
 			t.Fatalf("recovery pending recorded %+v, want failed", record)
 		}
@@ -299,7 +299,7 @@ func TestAdapterRecoveryPendingStopsTheProof(t *testing.T) {
 }
 
 func recordTestClaudeAdapterConformance(ctx context.Context, st *store.Store, at time.Time) error {
-	return RecordObservedAdapterConformance(ctx, st, testObservedClaudeCapabilities(), nil, at)
+	return RecordObservedAdapterConformance(ctx, st, WardAdapterProof, testObservedClaudeCapabilities(), nil, at)
 }
 
 func TestRecordObservedAdapterConformance(t *testing.T) {
@@ -308,7 +308,7 @@ func TestRecordObservedAdapterConformance(t *testing.T) {
 	provedAt := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
 	observed := slices.DeleteFunc(testObservedClaudeCapabilities(), func(c domain.LaunchCapability) bool { return c == domain.LaunchCapMutationTools })
 	observed = append(observed, domain.LaunchCapAuxiliaryInferenceControl)
-	if err := RecordObservedAdapterConformance(t.Context(), st, observed, nil, provedAt); err != nil {
+	if err := RecordObservedAdapterConformance(t.Context(), st, WardAdapterProof, observed, nil, provedAt); err != nil {
 		t.Fatal(err)
 	}
 	adapters, err := agentbaseline.Adapters()
@@ -324,7 +324,7 @@ func TestRecordObservedAdapterConformance(t *testing.T) {
 		var found bool
 		if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
 			var err error
-			record, found, err = tx.LatestAdapterConformance(t.Context(), adapter.Digest)
+			record, found, err = tx.LatestAdapterConformance(t.Context(), adapter.Digest, domain.BackendFreshVMReadOnlyVolumeHandoff, nil)
 			return err
 		}); err != nil {
 			t.Fatal(err)
@@ -338,16 +338,16 @@ func TestRecordObservedAdapterConformance(t *testing.T) {
 		if !found || record.Outcome != domain.ConformancePassed || record.ProvedCapabilities.Has(domain.LaunchCapMutationTools) || record.ProvedCapabilities.Has(domain.LaunchCapAuxiliaryInferenceControl) {
 			t.Fatalf("unobserved or undeclared capability recorded: %+v", record)
 		}
-		if err := domain.ValidateAdapterLaunchCoverage(record, adapter.Digest, implementation); !errors.Is(err, domain.ErrLaunchCapabilityUnproved) {
+		if err := domain.ValidateAdapterLaunchCoverage(record, adapter.Digest, domain.BackendFreshVMReadOnlyVolumeHandoff, implementation); !errors.Is(err, domain.ErrLaunchCapabilityUnproved) {
 			t.Fatalf("writer coverage = %v", err)
 		}
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		if err := RecordObservedAdapterConformance(ctx, st, testObservedClaudeCapabilities(), context.DeadlineExceeded, provedAt); err != nil {
+		if err := RecordObservedAdapterConformance(ctx, st, WardAdapterProof, testObservedClaudeCapabilities(), context.DeadlineExceeded, provedAt); err != nil {
 			t.Fatal(err)
 		}
 		if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
-			latest, _, err := tx.LatestAdapterConformance(t.Context(), adapter.Digest)
+			latest, _, err := tx.LatestAdapterConformance(t.Context(), adapter.Digest, domain.BackendFreshVMReadOnlyVolumeHandoff, nil)
 			if err == nil && (latest.Generation <= record.Generation || latest.Outcome != domain.ConformanceFailed || latest.ProvedCapabilities != nil) {
 				t.Fatalf("failed run did not supersede prior proof: %+v", latest)
 			}
@@ -373,7 +373,7 @@ func TestAdapterProofReturnsARecheckFailureWithoutLaunching(t *testing.T) {
 		t.Fatal(err)
 	}
 	storeFailure := errors.New("database is locked")
-	err = proveAdapterOnCandidates(t.Context(), st, []engine.RoleAgent{{Adapter: adapter}, {Adapter: adapter}},
+	err = proveAdapterOnCandidates(t.Context(), st, WardAdapterProof, []engine.RoleAgent{{Adapter: adapter}, {Adapter: adapter}},
 		func(engine.RoleAgent) error { return storeFailure },
 		func(engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
 			t.Fatal("launched a candidate whose recheck failed")
@@ -393,7 +393,7 @@ func TestAdapterProofLaunchesNothingOnceCanceled(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := proveAdapterOnCandidates(ctx, st, []engine.RoleAgent{{Adapter: adapter}}, noRecheck,
+	if err := proveAdapterOnCandidates(ctx, st, WardAdapterProof, []engine.RoleAgent{{Adapter: adapter}}, noRecheck,
 		func(engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
 			t.Fatal("launched a candidate after cancellation")
 			return nil, nil
@@ -417,7 +417,7 @@ func TestUnloadableSelectionRecordsAFailedAdapterProof(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
-		record, _, err := tx.LatestAdapterConformance(t.Context(), adapter.Digest)
+		record, _, err := tx.LatestAdapterConformance(t.Context(), adapter.Digest, domain.BackendFreshVMReadOnlyVolumeHandoff, nil)
 		if err == nil && record.Outcome != domain.ConformanceFailed {
 			t.Fatalf("record = %+v, want an unloadable selection to revoke the earlier pass", record)
 		}

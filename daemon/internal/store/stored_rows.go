@@ -252,9 +252,14 @@ var storedRowKinds = []storedRowKind{
 			return discard2(tx.InstallationMintHold(ctx, k.n[0]))
 		})},
 
-	{"adapter conformance", []string{"adapter_conformance_records"}, eachKey(`SELECT DISTINCT adapter_digest FROM adapter_conformance_records`, "s",
+	{"adapter conformance", []string{"adapter_conformance_records"}, eachKey(`SELECT DISTINCT adapter_digest, runner_class, launch_stage FROM adapter_conformance_records`, "sss",
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {
-			return discard2(tx.LatestAdapterConformance(ctx, domain.Digest(k.s[0])))
+			var launch *domain.StageName
+			if k.s[2] != "" {
+				stage := domain.StageName(k.s[2])
+				launch = &stage
+			}
+			return discard2(tx.LatestAdapterConformance(ctx, domain.Digest(k.s[0]), domain.RunnerBackendClass(k.s[1]), launch))
 		})},
 	{"backend conformance", []string{"backend_conformance_records"}, eachKey(`SELECT DISTINCT host_id, backend FROM backend_conformance_records`, "ss",
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {

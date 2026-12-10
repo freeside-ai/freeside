@@ -31,7 +31,7 @@ func TestAgentAdmissionCredentialMustOutliveTheDeadlineAndTheMargin(t *testing.T
 			writer := *f.lineSelection(t, agentTestWriterAgent)
 			writer.EnrollmentID = enrollment.ID
 			f.submitLineSelection(t, domain.RoleImplementer, &writer)
-			_, err := resolveAgentAdmission(context.Background(), f.store, f.selection, f.run.ID, domain.RoleImplementer,
+			_, err := resolveAgentAdmission(context.Background(), f.store, f.selection, f.run.ID, domain.RoleImplementer, domain.BackendFreshVMReadOnlyVolumeHandoff,
 				agentTestPrompts[domain.RoleImplementer].Digest, agentTestAt)
 			if !tc.refused {
 				if err != nil {

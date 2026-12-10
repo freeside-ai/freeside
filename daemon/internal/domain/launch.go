@@ -196,6 +196,10 @@ func (l LaunchSpec) RequiredCapabilities() LaunchCapabilitySet {
 	return NewLaunchCapabilitySet(required...)
 }
 
+func (l LaunchSpec) RequiredCapabilitiesUnder(proofClass RunnerBackendClass) LaunchCapabilitySet {
+	return LaunchCapabilitiesProvableUnder(proofClass, l.RequiredCapabilities())
+}
+
 type SessionMode string
 
 const (

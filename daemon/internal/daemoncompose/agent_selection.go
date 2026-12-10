@@ -74,16 +74,38 @@ func (l *AdapterConformanceLeaser) Bind(id domain.InvocationID, agent engine.Rol
 	}
 }
 
-func RecordObservedAdapterConformance(ctx context.Context, st *store.Store, observed domain.LaunchCapabilitySet, runErr error, provedAt time.Time) error {
+type AdapterProof struct {
+	Class  domain.RunnerBackendClass
+	Launch *domain.StageName
+}
+
+var WardAdapterProof = AdapterProof{Class: domain.BackendFreshVMReadOnlyVolumeHandoff}
+
+func CordonedAdapterProof(launch domain.StageName) AdapterProof {
+	return AdapterProof{Class: domain.BackendCordonedHostProcess, Launch: &launch}
+}
+
+func (p AdapterProof) provable(adapter domain.AdapterFragment) domain.LaunchCapabilitySet {
+	return domain.LaunchCapabilitiesProvableUnder(p.Class, adapter.LaunchCapabilities)
+}
+
+func RecordObservedAdapterConformance(
+	ctx context.Context, st *store.Store, proof AdapterProof,
+	observed domain.LaunchCapabilitySet, runErr error, provedAt time.Time,
+) error {
 	adapter, err := agentbaseline.ClaudeWardAdapter()
 	if err != nil {
 		return err
 	}
-	input := domain.AdapterConformanceInput{AdapterDigest: adapter.Digest, Outcome: domain.ConformanceFailed, ProvedAt: provedAt}
+	input := domain.AdapterConformanceInput{
+		AdapterDigest: adapter.Digest, RunnerClass: proof.Class, Launch: proof.Launch,
+		Outcome: domain.ConformanceFailed, ProvedAt: provedAt,
+	}
 	if runErr == nil {
 		input.Outcome = domain.ConformancePassed
+		provable := proof.provable(adapter)
 		for _, capability := range observed {
-			if adapter.LaunchCapabilities.Has(capability) {
+			if provable.Has(capability) {
 				input.ProvedCapabilities = append(input.ProvedCapabilities, capability)
 			}
 		}
@@ -176,14 +198,17 @@ func proveClaudeAdapter(
 ) error {
 	selection, err := LoadAgentSelection(ctx, cfg)
 	if err != nil {
-		return RecordObservedAdapterConformance(ctx, st, nil, err, time.Now().UTC())
+		return RecordObservedAdapterConformance(ctx, st, WardAdapterProof, nil, err, time.Now().UTC())
 	}
-	return ProveSelectedClaudeAdapter(ctx, st, *selection, func(agent engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
+	return ProveSelectedClaudeAdapter(ctx, st, WardAdapterProof, *selection, func(agent engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
 		return observeClaudeAdapter(ctx, backend, cfg, image, base, leaser, agent)
 	})
 }
 
-func ProveSelectedClaudeAdapter(ctx context.Context, st *store.Store, selection engine.AgentSelection, observe func(engine.RoleAgent) (domain.LaunchCapabilitySet, error)) error {
+func ProveSelectedClaudeAdapter(
+	ctx context.Context, st *store.Store, proof AdapterProof, selection engine.AgentSelection,
+	observe func(engine.RoleAgent) (domain.LaunchCapabilitySet, error),
+) error {
 	var candidates []engine.RoleAgent
 	implementer, err := engine.ResolveRole(ctx, st, selection.Tree, domain.RoleImplementer)
 	if err == nil {
@@ -195,7 +220,7 @@ func ProveSelectedClaudeAdapter(ctx context.Context, st *store.Store, selection 
 			"role", domain.RoleImplementer, "error", err)
 	case err != nil:
 		slog.Warn("cannot resolve implementer for Claude adapter conformance", "error", err)
-		return RecordObservedAdapterConformance(ctx, st, nil, err, time.Now().UTC())
+		return RecordObservedAdapterConformance(ctx, st, proof, nil, err, time.Now().UTC())
 	default:
 		candidates = append(candidates, implementer)
 	}
@@ -213,7 +238,7 @@ func ProveSelectedClaudeAdapter(ctx context.Context, st *store.Store, selection 
 		candidates = append(candidates, selected)
 	}
 	recheck := func(agent engine.RoleAgent) error { return recheckProofCandidate(ctx, st, agent) }
-	return proveAdapterOnCandidates(ctx, st, candidates, recheck, observe)
+	return proveAdapterOnCandidates(ctx, st, proof, candidates, recheck, observe)
 }
 
 var errProofCandidateStale = errors.New("the subscription changed after the adapter proof's candidates were read")
@@ -263,13 +288,14 @@ func selectForLaunch(selection engine.AgentSelection, role domain.RoleName, agen
 }
 
 func proveAdapterOnCandidates(
-	ctx context.Context, st *store.Store, candidates []engine.RoleAgent,
+	ctx context.Context, st *store.Store, proof AdapterProof, candidates []engine.RoleAgent,
 	recheck func(engine.RoleAgent) error, observe func(engine.RoleAgent) (domain.LaunchCapabilitySet, error),
 ) error {
 	adapter, err := agentbaseline.ClaudeWardAdapter()
 	if err != nil {
 		return err
 	}
+	expected := proof.provable(adapter)
 	var (
 		ran        bool
 		allOverran = true
@@ -302,16 +328,16 @@ func proveAdapterOnCandidates(
 		observed, runErr := observe(candidate)
 		var pending *adapterRecoveryPending
 		if errors.As(runErr, &pending) {
-			if err := RecordObservedAdapterConformance(ctx, st, observed, runErr, time.Now().UTC()); err != nil {
+			if err := RecordObservedAdapterConformance(ctx, st, proof, observed, runErr, time.Now().UTC()); err != nil {
 				return err
 			}
 			slog.Warn("Claude adapter conformance failed; writer admission held",
 				"enrollment", candidate.Enrollment.ID, "error", runErr)
 			return runErr
 		}
-		missing := domain.MissingLaunchCapabilities(domain.NewLaunchCapabilitySet(observed...), adapter.LaunchCapabilities)
+		missing := domain.MissingLaunchCapabilities(domain.NewLaunchCapabilitySet(observed...), expected)
 		if runErr == nil && len(missing) == 0 {
-			return RecordObservedAdapterConformance(ctx, st, observed, nil, time.Now().UTC())
+			return RecordObservedAdapterConformance(ctx, st, proof, observed, nil, time.Now().UTC())
 		}
 		slog.Warn("Claude adapter conformance fell short on one subscription",
 			"enrollment", candidate.Enrollment.ID, "missing", missing, "error", runErr)
@@ -324,7 +350,7 @@ func proveAdapterOnCandidates(
 		slog.Warn("skipping Claude adapter conformance: no subscription could run the proof; the adapter's last record stands")
 		return nil
 	}
-	if err := RecordObservedAdapterConformance(ctx, st, firstSeen, firstErr, time.Now().UTC()); err != nil {
+	if err := RecordObservedAdapterConformance(ctx, st, proof, firstSeen, firstErr, time.Now().UTC()); err != nil {
 		return err
 	}
 	if allOverran {
@@ -462,7 +488,7 @@ func recoverAdapterConformance(ctx context.Context, st *store.Store, backend ada
 			intent.Spec.RunID != claude.RunIDFor(intent.InvocationID) {
 			return fmt.Errorf("invalid adapter conformance recovery record %s", path)
 		}
-		if err := RecordObservedAdapterConformance(ctx, st, nil, errors.New("interrupted adapter proof"), time.Now().UTC()); err != nil {
+		if err := RecordObservedAdapterConformance(ctx, st, WardAdapterProof, nil, errors.New("interrupted adapter proof"), time.Now().UTC()); err != nil {
 			return err
 		}
 		release := leaser.Bind(intent.InvocationID, intent.Agent)

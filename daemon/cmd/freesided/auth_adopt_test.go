@@ -1089,13 +1089,13 @@ func assertAdoptedPatchResolvesAndAdmitsEveryRole(t *testing.T, f *authAdoptFixt
 			prompt, writer := prompts[role]
 			if !writer {
 				if _, err := selection.CheckRole(
-					ctx, st, role, agent.Line.PromptDigest, now,
+					ctx, st, role, domain.BackendFreshVMReadOnlyVolumeHandoff, agent.Line.PromptDigest, now,
 				); !errors.Is(err, engine.ErrAgentNotAdmissible) {
 					t.Fatalf("stage admission of review role %s = %v", role, err)
 				}
 				continue
 			}
-			binding, err := selection.CheckRole(ctx, st, role, prompt.Digest, now)
+			binding, err := selection.CheckRole(ctx, st, role, domain.BackendFreshVMReadOnlyVolumeHandoff, prompt.Digest, now)
 			if err != nil {
 				t.Fatalf("admit %s: %v", role, err)
 			}
