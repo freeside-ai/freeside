@@ -80,95 +80,70 @@ ps) family=procps ;;
 	exit 127
 	;;
 esac
-if [ "$family" != go ]; then
-	toolchain=/tmp/freeside-project-$family
-	complete() {
-		case "$family" in
-		vacuum) [ -x "$toolchain/vacuum" ] ;;
-		shellcheck) [ -x "$toolchain/shellcheck" ] ;;
-		python) [ -x "$toolchain/bin/python3" ] ;;
-		procps) [ -x "$toolchain/usr/bin/ps" ] && [ -f "$toolchain/usr/lib/aarch64-linux-gnu/libproc2.so.0" ] ;;
-		esac
-	}
-	if ! complete; then
-		staging=$(/usr/bin/busybox mktemp -d "/tmp/freeside-project-$family.XXXXXX")
-		case "$family" in
-		vacuum)
-			/usr/bin/busybox gzip -dc /opt/freeside/project-toolchain/vacuum.tar.gz |
-				/usr/bin/busybox tar -xf - -C "$staging" vacuum
-			;;
-		shellcheck)
-			/usr/bin/busybox xz -dc /opt/freeside/project-toolchain/shellcheck.tar.xz |
-				/usr/bin/busybox tar -xf - -C "$staging" --strip-components=1
-			;;
-		python)
-			/usr/bin/busybox gzip -dc /opt/freeside/project-toolchain/python.tar.gz |
-				/usr/bin/busybox tar -xf - -C "$staging" --strip-components=1
-			;;
-		procps)
-			/usr/bin/busybox dpkg-deb -x /opt/freeside/project-toolchain/procps.deb "$staging"
-			/usr/bin/busybox dpkg-deb -x /opt/freeside/project-toolchain/libproc2.deb "$staging"
-			;;
-		esac
-		/usr/bin/busybox mv -T "$staging" "$toolchain" 2>/dev/null ||
-			/usr/bin/busybox rm -rf "$staging"
-		if ! complete; then
-			echo "project $family root is incomplete" >&2
-			exit 126
-		fi
-	fi
+toolchain=/tmp/freeside-project-$family
+complete() {
 	case "$family" in
-	vacuum) exec "$toolchain/vacuum" "$@" ;;
-	shellcheck) exec "$toolchain/shellcheck" "$@" ;;
-	python) exec "$toolchain/bin/python3" "$@" ;;
+	go) [ -x "$toolchain/go/bin/go" ] && [ -x "$toolchain/go/bin/gofmt" ] && [ -x "$toolchain/golangci-lint/golangci-lint" ] ;;
+	vacuum) [ -x "$toolchain/vacuum" ] ;;
+	shellcheck) [ -x "$toolchain/shellcheck" ] ;;
+	python) [ -x "$toolchain/bin/python3" ] ;;
+	procps) [ -x "$toolchain/usr/bin/ps" ] && [ -f "$toolchain/usr/lib/aarch64-linux-gnu/libproc2.so.0" ] ;;
+	esac
+}
+if ! complete; then
+	staging=$(/usr/bin/busybox mktemp -d "/tmp/freeside-project-$family.XXXXXX")
+	trap '/usr/bin/busybox rm -rf "$staging"' EXIT
+	case "$family" in
+	go)
+		/usr/bin/busybox mkdir "$staging/golangci-lint"
+		/usr/bin/busybox gzip -dc /opt/freeside/project-toolchain/go.tar.gz |
+			/usr/bin/busybox tar -xf - -C "$staging"
+		/usr/bin/busybox gzip -dc /opt/freeside/project-toolchain/golangci-lint.tar.gz |
+			/usr/bin/busybox tar -xf - -C "$staging/golangci-lint" --strip-components=1
+		;;
+	vacuum)
+		/usr/bin/busybox gzip -dc /opt/freeside/project-toolchain/vacuum.tar.gz |
+			/usr/bin/busybox tar -xf - -C "$staging" vacuum
+		;;
+	shellcheck)
+		/usr/bin/busybox xz -dc /opt/freeside/project-toolchain/shellcheck.tar.xz |
+			/usr/bin/busybox tar -xf - -C "$staging" --strip-components=1
+		;;
+	python)
+		/usr/bin/busybox gzip -dc /opt/freeside/project-toolchain/python.tar.gz |
+			/usr/bin/busybox tar -xf - -C "$staging" --strip-components=1
+		;;
 	procps)
-		export LD_LIBRARY_PATH="$toolchain/usr/lib/aarch64-linux-gnu"
-		exec "$toolchain/usr/bin/ps" "$@"
+		/usr/bin/busybox dpkg-deb -x /opt/freeside/project-toolchain/procps.deb "$staging"
+		/usr/bin/busybox dpkg-deb -x /opt/freeside/project-toolchain/libproc2.deb "$staging"
 		;;
 	esac
-fi
-owned_toolchain=false
-if [ -n "${FREESIDE_PROJECT_GO_ROOT:-}" ]; then
-	toolchain=$FREESIDE_PROJECT_GO_ROOT
-	case "$toolchain" in
-	/tmp/freeside-project-go.*) ;;
-	*)
-		echo "invalid inherited project Go root" >&2
-		exit 126
-		;;
-	esac
-	if [ ! -x "$toolchain/go/bin/go" ] || [ ! -x "$toolchain/golangci-lint/golangci-lint" ]; then
-		echo "inherited project Go root is incomplete" >&2
+	/usr/bin/busybox mv -T "$staging" "$toolchain" 2>/dev/null ||
+		/usr/bin/busybox rm -rf "$staging"
+	trap - EXIT
+	if ! complete; then
+		echo "project $family root is incomplete" >&2
 		exit 126
 	fi
-else
-	toolchain=$(/usr/bin/busybox mktemp -d /tmp/freeside-project-go.XXXXXX)
-	owned_toolchain=true
-	export FREESIDE_PROJECT_GO_ROOT=$toolchain
-	trap '/usr/bin/busybox rm -rf "$toolchain"' EXIT
-	/usr/bin/busybox mkdir "$toolchain/golangci-lint"
-	/usr/bin/busybox gzip -dc /opt/freeside/project-toolchain/go.tar.gz |
-		/usr/bin/busybox tar -xf - -C "$toolchain"
-	/usr/bin/busybox gzip -dc /opt/freeside/project-toolchain/golangci-lint.tar.gz |
-		/usr/bin/busybox tar -xf - -C "$toolchain/golangci-lint" --strip-components=1
 fi
-export GOTOOLCHAIN=local GOPROXY=off GOWORK=off GOMODCACHE=/opt/freeside/go-mod-cache
-export GOCACHE="${GOCACHE:-${HOME:-/tmp}/.cache/go-build}"
-case "${0##*/}" in
+case "$family" in
 go)
-	set -- "$toolchain/go/bin/go" "$@"
+	export GOTOOLCHAIN=local GOPROXY=off GOWORK=off GOMODCACHE=/opt/freeside/go-mod-cache
+	export GOCACHE="${GOCACHE:-${HOME:-/tmp}/.cache/go-build}"
+	case "${0##*/}" in
+	go) exec "$toolchain/go/bin/go" "$@" ;;
+	gofmt) exec "$toolchain/go/bin/gofmt" "$@" ;;
+	golangci-lint) exec "$toolchain/golangci-lint/golangci-lint" "$@" ;;
+	esac
 	;;
-gofmt)
-	set -- "$toolchain/go/bin/gofmt" "$@"
-	;;
-golangci-lint)
-	set -- "$toolchain/golangci-lint/golangci-lint" "$@"
+vacuum) exec "$toolchain/vacuum" "$@" ;;
+shellcheck) exec "$toolchain/shellcheck" "$@" ;;
+python) exec "$toolchain/bin/python3" "$@" ;;
+procps)
+	export LD_LIBRARY_PATH="$toolchain/usr/lib/aarch64-linux-gnu"
+	exec "$toolchain/usr/bin/ps" "$@"
 	;;
 esac
-if [ "$owned_toolchain" = false ]; then
-	exec "$@"
-fi
-"$@"
 `
 
 func goPrepareScript(moduleDir string) string {
