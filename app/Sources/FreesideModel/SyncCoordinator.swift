@@ -70,6 +70,7 @@ public final class SyncCoordinator {
     private var syncGeneration = 0
     package private(set) var cacheGeneration = 0
     private var runListGeneration = 0
+    private var adoptedSnapshotCount = 0
     private var timelineGenerations: [String: Int] = [:]
     private var taskTimelineGenerations: [String: Int] = [:]
     private struct TaskHistoryKey: Equatable {
@@ -498,9 +499,12 @@ public final class SyncCoordinator {
     }
 
     private func readSyncState() async {
+        let adoptionsBeforeHeartbeat = adoptedSnapshotCount
         await heartbeat()
         let observedBeforeRuns = cursors?.highestObservedServerRevision
-        await refreshRuns()
+        if adoptedSnapshotCount == adoptionsBeforeHeartbeat {
+            await refreshRuns()
+        }
         if let cursors,
             cursors.highestObservedServerRevision > cursors.lastFullSnapshotRevision,
             store.freshness == .unvalidated
@@ -846,6 +850,7 @@ public final class SyncCoordinator {
             discardCache()
         }
         cacheGeneration += 1
+        adoptedSnapshotCount += 1
         taskReviewRequests = [:]
         configuredProjects = snapshot.projects
         tasks = snapshot.tasks
