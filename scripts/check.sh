@@ -906,12 +906,7 @@ app_test() {
   [[ -z $APP_MACVERIFY ]] || flags+=(--disable-sandbox)
   in_dir "$ROOT/app" swift test "${flags[@]}"
 }
-# The Linux-clean targets alone, as the Linux CI job runs them in the
-# swift image: FreesideModel and its tests beside FreesideAPI's. On macOS
-# it runs the same suites but proves less: an Apple-only import in the
-# model still compiles there, so only the Linux job catches one.
 app_linux() {
-  in_dir "$ROOT/app" swift build --only-use-versions-from-resolved-file --target FreesideModel
   in_dir "$ROOT/app" swift test --only-use-versions-from-resolved-file \
     --filter 'FreesideAPITests|FreesideModelTests'
 }
