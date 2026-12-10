@@ -373,6 +373,14 @@ func (c *CLIRuntime) BootLog(ctx context.Context, id string) ([]byte, error) {
 	return c.run(ctx, "logs", "--boot", id)
 }
 
+func (c *CLIRuntime) Stats(ctx context.Context, id string) (ContainerStats, error) {
+	out, err := c.run(ctx, "stats", "--format", "json", "--no-stream", id)
+	if err != nil {
+		return ContainerStats{}, err
+	}
+	return decodeStats(out, id)
+}
+
 func (c *CLIRuntime) DeleteContainer(ctx context.Context, id string) error {
 	return c.runDiscard(ctx, true, "delete", id)
 }
@@ -787,6 +795,41 @@ func decodeInspect(out []byte, id string) (InspectReport, error) {
 		return InspectReport{}, fmt.Errorf("inspect %q returned a configuration with a mismatched identity", id)
 	}
 	return ctrs[0].toReport(), nil
+}
+
+type cliStats struct {
+	ID               string  `json:"id"`
+	MemoryUsageBytes *uint64 `json:"memoryUsageBytes"`
+	MemoryLimitBytes *uint64 `json:"memoryLimitBytes"`
+	BlockReadBytes   *uint64 `json:"blockReadBytes"`
+}
+
+func decodeStats(out []byte, id string) (ContainerStats, error) {
+	if err := RejectDuplicateJSONKeys(out); err != nil {
+		return ContainerStats{}, fmt.Errorf("decode stats output for %q: invalid JSON structure", id)
+	}
+	var entries []cliStats
+	if err := json.Unmarshal(out, &entries); err != nil {
+		return ContainerStats{}, fmt.Errorf("decode stats output for %q: %w", id, err)
+	}
+	if len(entries) != 1 {
+		return ContainerStats{}, fmt.Errorf("stats %q returned %d containers, want 1", id, len(entries))
+	}
+	e := entries[0]
+	if e.ID != id {
+		return ContainerStats{}, fmt.Errorf("stats %q returned a report with a mismatched identity", id)
+	}
+	stats := ContainerStats{ID: e.ID}
+	if e.MemoryUsageBytes != nil {
+		stats.MemoryUsageBytes, stats.MemoryUsageObserved = *e.MemoryUsageBytes, true
+	}
+	if e.MemoryLimitBytes != nil {
+		stats.MemoryLimitBytes, stats.MemoryLimitObserved = *e.MemoryLimitBytes, true
+	}
+	if e.BlockReadBytes != nil {
+		stats.BlockReadBytes, stats.BlockReadObserved = *e.BlockReadBytes, true
+	}
+	return stats, nil
 }
 
 func decodeContainerList(out []byte) ([]ContainerSummary, error) {

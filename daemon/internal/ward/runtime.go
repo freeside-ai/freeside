@@ -144,6 +144,16 @@ type ContainerSummary struct {
 	CreationDate   string
 }
 
+type ContainerStats struct {
+	ID                  string
+	MemoryUsageBytes    uint64
+	MemoryLimitBytes    uint64
+	BlockReadBytes      uint64
+	MemoryUsageObserved bool
+	MemoryLimitObserved bool
+	BlockReadObserved   bool
+}
+
 type Runtime interface {
 	CreateNetwork(ctx context.Context, name string, labels []Label) error
 	DeleteNetwork(ctx context.Context, name string) error
@@ -158,6 +168,7 @@ type Runtime interface {
 	StopContainer(ctx context.Context, id string) error
 	Inspect(ctx context.Context, id string) (InspectReport, error)
 	BootLog(ctx context.Context, id string) ([]byte, error)
+	Stats(ctx context.Context, id string) (ContainerStats, error)
 	DeleteContainer(ctx context.Context, id string) error
 	ListContainers(ctx context.Context) ([]ContainerSummary, error)
 	ExportRootFS(ctx context.Context, id string, dest io.Writer, maxBytes int64) error

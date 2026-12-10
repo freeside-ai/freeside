@@ -330,6 +330,14 @@
 //     (devlog/2026-11-02-1210-vm-overhead-reservation.md) covers that
 //     overhead.
 //   - Reports no peak memory: container stats gives current usage only.
+//   - `container stats --format json --no-stream <id>` prints a one-entry
+//     array. memoryUsageBytes and memoryLimitBytes are bytes, and the limit
+//     equals the declared size; blockReadBytes is a running total since the
+//     container started. A stopped container prints `[]`. Each field is
+//     optional in 1.1.0's source, so a missing one reads as no pressure.
+//   - A writer that rereads its file cache at its memory limit keeps running
+//     and logs no kill line to the boot log, so only those stats show it
+//     (docs/spikes/ward-density.md, Memory Thrash).
 //   - Export asks the already-running XPC service to write a private temp
 //     archive, so a resource limit on the CLI child does not bound that
 //     writer, and ward never claims it does.
