@@ -55,6 +55,11 @@ func (t *TaskSubmitter) submit(ctx context.Context, tx *store.WriteTx, in signet
 	if err != nil {
 		return signet.TaskSubmissionResult{}, err
 	}
+	if in.RefuseUnfinishedDuplicate {
+		if err := refuseUnfinishedDuplicateSource(ctx, &tx.ReadTx, in.ProjectID, sourceArtifact.ID); err != nil {
+			return signet.TaskSubmissionResult{}, err
+		}
+	}
 	if err := RegisterSubmissionArtifact(ctx, tx, sourceArtifact); err != nil {
 		return signet.TaskSubmissionResult{}, err
 	}
@@ -168,6 +173,23 @@ func (t *TaskSubmitter) submit(ctx context.Context, tx *store.WriteTx, in signet
 		return signet.TaskSubmissionResult{}, fmt.Errorf("record task attachments: %w", err)
 	}
 	return signet.TaskSubmissionResult{TaskID: task.ID, SpecificationRunID: submitted.Run.ID, Name: task.Name}, nil
+}
+
+func refuseUnfinishedDuplicateSource(
+	ctx context.Context, tx *store.ReadTx, project domain.ProjectID, source domain.ArtifactID,
+) error {
+	tasks, err := tx.ListTasks(ctx)
+	if err != nil {
+		return err
+	}
+	for _, row := range tasks {
+		task := row.Value
+		if task.ProjectID == project && task.Source != nil && task.Source.WorkItemArtifactID == source &&
+			task.DisplayLifecycle(nil) == nil {
+			return &signet.UnfinishedDuplicateError{TaskID: task.ID}
+		}
+	}
+	return nil
 }
 
 func submissionIdentity(origin domain.TaskSubmissionOrigin, commandID string) (string, error) {

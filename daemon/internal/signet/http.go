@@ -400,6 +400,8 @@ type submitTaskPayloadRequest struct {
 	Name        *string                 `json:"name"`
 	TaskLines   []domain.TaskLineChoice `json:"task_lines"`
 	Attachments []TaskAttachmentInput   `json:"attachments"`
+
+	RefuseUnfinishedDuplicate bool `json:"refuse_unfinished_duplicate"`
 }
 
 func (h httpHandler) submitCommand(w http.ResponseWriter, r *http.Request, authenticatedDevice domain.DeviceID) {
@@ -608,6 +610,7 @@ func (h httpHandler) submitTaskCommand(w http.ResponseWriter, r *http.Request, r
 		SubmitTask: SubmitTaskPayload{
 			ProjectID: arm.ProjectID, Source: arm.Source, Name: name,
 			TaskLines: arm.TaskLines, Attachments: arm.Attachments,
+			RefuseUnfinishedDuplicate: arm.RefuseUnfinishedDuplicate,
 		},
 	})
 	if err != nil {
@@ -904,6 +907,15 @@ type commandRequestRejection struct {
 }
 
 func writeCommandError(w http.ResponseWriter, service *Service, err error) {
+	var duplicate *UnfinishedDuplicateError
+	if errors.As(err, &duplicate) {
+		writeJSON(w, http.StatusConflict, struct {
+			Message string        `json:"message"`
+			Reason  string        `json:"reason"`
+			TaskID  domain.TaskID `json:"task_id"`
+		}{Message: duplicate.Error(), Reason: "unfinished_duplicate", TaskID: duplicate.TaskID})
+		return
+	}
 	var roleRunning *TaskLineChangeRejectionError
 	if errors.As(err, &roleRunning) {
 		writeJSON(w, http.StatusConflict, struct {

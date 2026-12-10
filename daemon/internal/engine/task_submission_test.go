@@ -668,3 +668,113 @@ func TestRegisterSubmissionArtifactKeepsTheFirstRowAndRefusesADivergentDigest(t 
 		t.Fatal(err)
 	}
 }
+
+func flaggedSubmitCmd(commandID, project, source string) signet.ClientCommand {
+	command := submitCmd(commandID, project, source, "")
+	command.SubmitTask.RefuseUnfinishedDuplicate = true
+	return command
+}
+
+func taskCount(t *testing.T, s *store.Store) int {
+	t.Helper()
+	var n int
+	if err := s.Read(context.Background(), func(tx *store.ReadTx) error {
+		tasks, err := tx.ListTasks(context.Background())
+		n = len(tasks)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestSubmitTaskRefusesUnfinishedDuplicateOnlyWhenAsked(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	service, s, _ := newSubmitTaskHarness(t)
+	const source = "Refuse me while the first one runs."
+	first, err := service.Submit(ctx, flaggedSubmitCmd("cmd-1", "project-1", source))
+	if err != nil {
+		t.Fatalf("first: %v", err)
+	}
+	replay, err := service.Submit(ctx, flaggedSubmitCmd("cmd-1", "project-1", source))
+	if err != nil {
+		t.Fatalf("replay of an accepted flagged command: %v", err)
+	}
+	if !reflect.DeepEqual(*replay.Submission, *first.Submission) || replay.Revision != first.Revision {
+		t.Fatalf("replay = %+v, want %+v", replay, first)
+	}
+
+	_, err = service.Submit(ctx, flaggedSubmitCmd("cmd-2", "project-1", source))
+	var duplicate *signet.UnfinishedDuplicateError
+	if !errors.As(err, &duplicate) || duplicate.TaskID != first.Submission.TaskID {
+		t.Fatalf("duplicate error = %v, want UnfinishedDuplicateError naming %s", err, first.Submission.TaskID)
+	}
+	if strings.Contains(err.Error(), source) {
+		t.Fatalf("refusal echoes the source: %v", err)
+	}
+	if got := taskCount(t, s); got != 1 {
+		t.Fatalf("tasks after refusal = %d, want 1", got)
+	}
+	if err := s.Read(ctx, func(tx *store.ReadTx) error {
+		if _, err := tx.GetTaskSubmission(ctx, "cmd-2"); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("refused submission record error = %v, want ErrNotFound", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := service.Submit(ctx, flaggedSubmitCmd("cmd-3", "project-2", source)); err != nil {
+		t.Fatalf("same source in another project: %v", err)
+	}
+	if _, err := service.Submit(ctx, flaggedSubmitCmd("cmd-4", "project-1", source+"\n")); err != nil {
+		t.Fatalf("different source in the same project: %v", err)
+	}
+
+	if err := s.Write(ctx, func(tx *store.WriteTx) error {
+		_, err := tx.AbandonTask(ctx, first.Submission.TaskID, time.Now())
+		return err
+	}); err != nil {
+		t.Fatalf("abandon: %v", err)
+	}
+	after, err := service.Submit(ctx, flaggedSubmitCmd("cmd-2", "project-1", source))
+	if err != nil {
+		t.Fatalf("resubmit after the first task was abandoned: %v", err)
+	}
+	if after.Submission.TaskID == first.Submission.TaskID {
+		t.Fatalf("resubmission reused task %s", after.Submission.TaskID)
+	}
+}
+
+func TestSubmitTaskConcurrentFlaggedDuplicatesAcceptOne(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	service, s, _ := newSubmitTaskHarness(t)
+	const source = "Two callers ask for refusal at once."
+	var wg sync.WaitGroup
+	results := make([]signet.CommandResult, 2)
+	errs := make([]error, 2)
+	for i, id := range []string{"cmd-a", "cmd-b"} {
+		wg.Add(1)
+		go func(i int, id string) {
+			defer wg.Done()
+			results[i], errs[i] = service.Submit(ctx, flaggedSubmitCmd(id, "project-1", source))
+		}(i, id)
+	}
+	wg.Wait()
+	accepted, refused := 0, 1
+	if errs[0] != nil {
+		accepted, refused = 1, 0
+	}
+	if errs[accepted] != nil {
+		t.Fatalf("both refused: %v, %v", errs[0], errs[1])
+	}
+	var duplicate *signet.UnfinishedDuplicateError
+	if !errors.As(errs[refused], &duplicate) || duplicate.TaskID != results[accepted].Submission.TaskID {
+		t.Fatalf("refusal = %v, want UnfinishedDuplicateError naming %s", errs[refused], results[accepted].Submission.TaskID)
+	}
+	if got := taskCount(t, s); got != 1 {
+		t.Fatalf("tasks = %d, want 1", got)
+	}
+}
