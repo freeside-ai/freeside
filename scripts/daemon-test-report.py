@@ -9,7 +9,8 @@ one limit. While every slot is held it waits, naming the holders every 30
 seconds; the wait is not timed. Its go test child gets what check.sh gives
 its own: -timeout 30m, and while a slot is held, TMPDIR=<slot>.tmp.noindex
 (which Spotlight skips), HOME=<slot>.home.noindex with GOCACHE, GOMODCACHE,
-GOPATH, and GOENV as go env reports them under the caller's HOME, on macOS
+GOPATH, and GOENV as go env reports them under the caller's HOME and with
+MISE_DATA_DIR and MISE_CONFIG_DIR as check.sh resolves them there, on macOS
 the sandbox-exec profile scripts/daemon-test.sb, and, under a limit above 1,
 GOMAXPROCS of cores / limit rounded up, minimum 2, unless GOMAXPROCS is
 already set. The exceptions match check.sh's: an opt-in live-suite variable
@@ -254,6 +255,13 @@ def go_values(go, daemon):
     return dict(zip(GO_VARIABLES, lines))
 
 
+def mise_values(environ):
+    data = environ.get("XDG_DATA_HOME") or os.path.join(environ["HOME"], ".local/share")
+    config = environ.get("XDG_CONFIG_HOME") or os.path.join(environ["HOME"], ".config")
+    return dict(MISE_DATA_DIR=environ.get("MISE_DATA_DIR") or os.path.join(data, "mise"),
+                MISE_CONFIG_DIR=environ.get("MISE_CONFIG_DIR") or os.path.join(config, "mise"))
+
+
 def sandbox_prefix(system, environ, profile, paths):
     """Returns the sandbox-exec prefix check.sh puts ahead of go test, or [].
 
@@ -377,7 +385,7 @@ def main():
                                          dict(REAL_HOME=env["HOME"], GOCACHE=values["GOCACHE"],
                                               GOMODCACHE=values["GOMODCACHE"], SLOT_HOME=test_home,
                                               SLOT_TMP=test_tmp, SLOT_DECOY=slot.name + ".decoy"))
-                env.update(values, HOME=str(test_home))
+                env.update(values, **mise_values(env), HOME=str(test_home))
             if limit > 1 and "GOMAXPROCS" not in env and not os.cpu_count():
                 print("daemon-test-report: cannot count cores; keeping Go's GOMAXPROCS", file=sys.stderr)
             gomaxprocs = derived_gomaxprocs(os.cpu_count(), limit, env)
