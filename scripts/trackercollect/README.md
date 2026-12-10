@@ -10,7 +10,7 @@ scheduling, and its `claims` subcommand reports claim states a tracker's
 text can't show; see Contract Occupancy, Unit Coordination Evidence,
 Scheduling State, and Tracker Claims below.
 
-The runtime requires Go 1.27.4 and an authenticated `gh` CLI with access to the
+The runtime requires Go 1.27.5 and an authenticated `gh` CLI with access to the
 target repository. Run it from this module:
 
 ```sh
