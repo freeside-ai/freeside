@@ -37,7 +37,7 @@ func InvocationStallNotice(
 				return ResolveInvocationStallNotices(ctx, tx, open, now().UTC(),
 					"Resolved when the writer recovered or its wait ended.")
 			}
-			reason := invocationStallReason(id, interval, report.MemoryPressure)
+			reason := invocationStallReason(id, interval, report)
 			if len(open) == 1 && open[0].Reason == reason {
 				return nil
 			}
@@ -54,13 +54,18 @@ func InvocationStallNotice(
 	}
 }
 
-func invocationStallReason(id domain.InvocationID, interval time.Duration, pressure *ward.MemoryPressure) string {
+const writerBusyCPUShare = 0.05
+
+const (
+	writerSilenceResolves = "This notice resolves itself when provider responses resume or the writer stops."
+	writerQuietAction     = "Check the run's live transcript, and if its last tool command is stuck, use Stop Task " +
+		"on its task. Otherwise the writer still ends at its unchanged hard budget."
+)
+
+func invocationStallReason(id domain.InvocationID, interval time.Duration, report ward.StallReport) string {
+	pressure := report.MemoryPressure
 	if pressure == nil {
-		return fmt.Sprintf(
-			"Invocation %s has had no provider response for %s. The writer is still running, "+
-				"possibly a long tool command, and its hard budget is unchanged. "+
-				"This notice resolves itself when provider responses resume or the writer stops.",
-			id, interval)
+		return invocationSilenceReason(id, interval, report.Silence)
 	}
 	return fmt.Sprintf(
 		"Invocation %s is at its %d MiB memory limit and has been rereading about %.1f GiB a minute "+
@@ -71,10 +76,28 @@ func invocationStallReason(id domain.InvocationID, interval time.Duration, press
 		int(pressure.Held/time.Minute), int(ward.MemoryPressureEndWindow/time.Minute))
 }
 
+func invocationSilenceReason(id domain.InvocationID, interval time.Duration, silence *ward.WriterSilence) string {
+	quiet := fmt.Sprintf("Invocation %s has had no provider response for %s.", id, interval)
+	if silence == nil {
+		return quiet + " A quiet provider is all the daemon observed, because the writer's container CPU use " +
+			"wasn't available. " + writerQuietAction + " " + writerSilenceResolves
+	}
+	used := fmt.Sprintf("%s of CPU time in %s of that silence",
+		silence.CPU.Round(10*time.Millisecond), silence.Over.Round(time.Second))
+	if float64(silence.CPU) >= writerBusyCPUShare*float64(silence.Over) {
+		return quiet + " The writer used " + used + ", so a tool command is most likely running. " +
+			"Nothing needs doing: the writer still ends at its unchanged hard budget, " +
+			"and Stop Task on its task ends it sooner. " + writerSilenceResolves
+	}
+	return quiet + " The writer used almost no CPU (" + used + "), so it may be waiting on something " +
+		"that won't finish. " + writerQuietAction + " " + writerSilenceResolves
+}
+
 func InvocationStalledItem(
 	ctx context.Context, tx *store.WriteTx, id domain.InvocationID, interval time.Duration, createdAt time.Time,
 ) (domain.AttentionItem, error) {
-	return invocationStalledItem(ctx, tx, id, invocationStallReason(id, interval, nil), createdAt)
+	reason := invocationStallReason(id, interval, ward.StallReport{Stalled: true})
+	return invocationStalledItem(ctx, tx, id, reason, createdAt)
 }
 
 func invocationStalledItem(

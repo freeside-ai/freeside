@@ -80,8 +80,32 @@ func TestInvocationStallNoticeLifecycle(t *testing.T) {
 		first.Posture == nil || *first.Posture != domain.HealthPostureAdvisory ||
 		first.Subject.Type != domain.SubjectSystem ||
 		!slices.Equal(first.RequestedDecision, []domain.Action{domain.ActionAcknowledge}) ||
-		!strings.Contains(first.Reason, string(inv)) || !strings.Contains(first.Reason, "5m0s") {
+		!strings.Contains(first.Reason, string(inv)) || !strings.Contains(first.Reason, "5m0s") ||
+		!strings.Contains(first.Reason, "A quiet provider is all the daemon observed") ||
+		!strings.Contains(first.Reason, "use Stop Task") {
 		t.Fatalf("stall notice = %+v", first)
+	}
+
+	for _, tc := range []struct {
+		silence ward.WriterSilence
+		want    []string
+	}{
+		{ward.WriterSilence{CPU: 72 * time.Second, Over: 4*time.Minute + 30*time.Second}, []string{
+			"used 1m12s of CPU time in 4m30s of that silence", "a tool command is most likely running",
+			"Nothing needs doing", "unchanged hard budget",
+		}},
+		{ward.WriterSilence{CPU: 230 * time.Millisecond, Over: 4*time.Minute + 30*time.Second}, []string{
+			"used almost no CPU (230ms of CPU time in 4m30s of that silence)", "use Stop Task",
+			"unchanged hard budget",
+		}},
+	} {
+		stepReport(inv, ward.StallReport{Stalled: true, Silence: &tc.silence})
+		notice := onlyOpen(inv)
+		for _, phrase := range append(tc.want, string(inv), "5m0s", "resolves itself") {
+			if !strings.Contains(notice.Reason, phrase) {
+				t.Fatalf("notice for %+v = %q, want %q", tc.silence, notice.Reason, phrase)
+			}
+		}
 	}
 
 	pressured := ward.StallReport{Stalled: true, MemoryPressure: &ward.MemoryPressure{
