@@ -6529,15 +6529,19 @@ at the new head when nothing it covers changed there.
   then `docs`, `api lint digest policy`, `daemon vet lint build test`,
   `scripts vocabulary`, `scripts syntax shellcheck
   suites skill-mirrors trackercollect` (the Go and scripts commands sized
-  above), then `bash scripts/check.sh app generate` and
-  `bash scripts/check.sh app linux`. The `api` command names its steps,
+  above), then `app generate` and `app linux`, both run as
+  `env APP_MACVERIFY=1 bash scripts/check.sh app <step>`. There the
+  switch adds `--disable-sandbox` to their SwiftPM calls: in a cordoned
+  check SwiftPM's own `sandbox-exec` can't nest inside the cordon's
+  sandbox and fails with `sandbox_apply: Operation not permitted`. The
+  `api` command names its steps,
   `lint digest policy`, and leaves out `compat`: the step needs `oasdiff`
   and the merge base's spec, and the project image has neither, so a bare
   `check.sh api` failed the image's proof. CI's `required` still runs
   `compat`; running it in the recipe is #3262. Five run on the macOS
   verification executor (`macos_host`): `app format`, `app test`,
   `app build-mac`, `app build-ios`, and `convergence run`. The last four
-  run as `env APP_MACVERIFY=1 bash scripts/check.sh <component> <step>`.
+  also run as `env APP_MACVERIFY=1 bash scripts/check.sh <component> <step>`.
   The switch adds the executor flags documented under Install the macOS
   Verification Executor, because the recipe can't name the job's
   `../source-packages` itself: `verify.ParseRecipe` refuses a `..` path
