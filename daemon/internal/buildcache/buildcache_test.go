@@ -2,15 +2,21 @@ package buildcache
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -22,6 +28,261 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
+
+const (
+	seedCacheProgVerb = "buildcache-seed-prog"
+	goCacheEntrySize  = 175
+)
+
+type seedProgRequest struct {
+	ID       int64  `json:"ID"`
+	Command  string `json:"Command"`
+	ActionID []byte `json:"ActionID,omitempty"`
+	OutputID []byte `json:"OutputID,omitempty"`
+	BodySize int64  `json:"BodySize,omitempty"`
+}
+
+type seedProgResponse struct {
+	ID            int64      `json:"ID"`
+	Err           string     `json:"Err,omitempty"`
+	KnownCommands []string   `json:"KnownCommands,omitempty"`
+	Miss          bool       `json:"Miss,omitempty"`
+	OutputID      []byte     `json:"OutputID,omitempty"`
+	Size          int64      `json:"Size,omitempty"`
+	Time          *time.Time `json:"Time,omitempty"`
+	DiskPath      string     `json:"DiskPath,omitempty"`
+}
+
+func TestMain(m *testing.M) {
+	if len(os.Args) >= 2 && os.Args[1] == seedCacheProgVerb {
+		for _, arg := range os.Args[2:] {
+			if strings.HasPrefix(arg, "-test.") {
+				fmt.Fprintf(os.Stderr, "%s: unexpected test flag %q\n", seedCacheProgVerb, arg)
+				os.Exit(2)
+			}
+		}
+		if len(os.Args) != 4 {
+			fmt.Fprintf(os.Stderr, "%s: want host and destination directories\n", seedCacheProgVerb)
+			os.Exit(2)
+		}
+		if err := runSeedCacheProg(os.Args[2], os.Args[3]); err != nil {
+			fmt.Fprintf(os.Stderr, "%s: %v\n", seedCacheProgVerb, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+func runSeedCacheProg(hostDir, dstDir string) error {
+	out := bufio.NewWriter(os.Stdout)
+	enc := json.NewEncoder(out)
+	send := func(resp seedProgResponse) error {
+		if err := enc.Encode(resp); err != nil {
+			return err
+		}
+		return out.Flush()
+	}
+	if err := send(seedProgResponse{ID: 0, KnownCommands: []string{"get", "put", "close"}}); err != nil {
+		return err
+	}
+	dec := json.NewDecoder(os.Stdin)
+	for {
+		var req seedProgRequest
+		if err := dec.Decode(&req); err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return err
+		}
+		switch req.Command {
+		case "get":
+			if err := send(handleSeedCacheGet(req.ID, req.ActionID, hostDir, dstDir)); err != nil {
+				return err
+			}
+		case "put":
+			resp, err := handleSeedCachePut(dec, req, dstDir)
+			if err != nil {
+				return err
+			}
+			if err := send(resp); err != nil {
+				return err
+			}
+		case "close":
+			return send(seedProgResponse{ID: req.ID})
+		default:
+			if err := send(seedProgResponse{ID: req.ID, Err: fmt.Sprintf("unknown command %q", req.Command)}); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+func handleSeedCacheGet(id int64, actionID []byte, hostDir, dstDir string) seedProgResponse {
+	if len(actionID) != sha256.Size {
+		return seedProgResponse{ID: id, Miss: true}
+	}
+	if oid, size, diskPath, _, ok := readSeedCacheEntry(dstDir, actionID); ok {
+		return seedProgResponse{ID: id, OutputID: oid[:], Size: size, DiskPath: diskPath}
+	}
+	oid, size, _, data, ok := readSeedCacheEntry(hostDir, actionID)
+	if !ok {
+		return seedProgResponse{ID: id, Miss: true}
+	}
+	diskPath, err := writeSeedCacheEntry(dstDir, actionID, oid[:], data, true)
+	if err != nil {
+		return seedProgResponse{ID: id, Miss: true}
+	}
+	return seedProgResponse{ID: id, OutputID: oid[:], Size: size, DiskPath: diskPath}
+}
+
+func handleSeedCachePut(dec *json.Decoder, req seedProgRequest, dstDir string) (seedProgResponse, error) {
+	var body []byte
+	if req.BodySize > 0 {
+		if err := dec.Decode(&body); err != nil {
+			return seedProgResponse{}, err
+		}
+	}
+	if req.BodySize < 0 || int64(len(body)) != req.BodySize || len(req.ActionID) != sha256.Size || len(req.OutputID) != sha256.Size {
+		return seedProgResponse{}, fmt.Errorf("invalid put request for id %d", req.ID)
+	}
+	diskPath, err := writeSeedCacheEntry(dstDir, req.ActionID, req.OutputID, body, !testData(body))
+	if err != nil {
+		return seedProgResponse{}, err
+	}
+	return seedProgResponse{ID: req.ID, DiskPath: diskPath}, nil
+}
+
+func readSeedCacheEntry(dir string, actionID []byte) (oid [sha256.Size]byte, size int64, diskPath string, data []byte, ok bool) {
+	aidHex := hex.EncodeToString(actionID)
+	indexPath := filepath.Join(dir, aidHex[:2], aidHex+"-a")
+	indexFile, err := os.Open(indexPath) //nolint:gosec // G304: hex-addressed Go build cache entry under test cache directory
+	if err != nil {
+		return oid, 0, "", nil, false
+	}
+	defer indexFile.Close() //nolint:errcheck // read-only handle
+	indexInfo, err := indexFile.Stat()
+	if err != nil || !indexInfo.Mode().IsRegular() || indexInfo.Size() != goCacheEntrySize {
+		return oid, 0, "", nil, false
+	}
+	raw, err := io.ReadAll(io.LimitReader(indexFile, goCacheEntrySize+1))
+	if err != nil || len(raw) != goCacheEntrySize {
+		return oid, 0, "", nil, false
+	}
+	if raw[0] != 'v' || raw[1] != '1' || raw[2] != ' ' || raw[67] != ' ' || raw[132] != ' ' || raw[153] != ' ' || raw[174] != '\n' {
+		return oid, 0, "", nil, false
+	}
+	var gotAID [sha256.Size]byte
+	if n, err := hex.Decode(gotAID[:], raw[3:67]); err != nil || n != sha256.Size || !bytes.Equal(gotAID[:], actionID) {
+		return oid, 0, "", nil, false
+	}
+	if n, err := hex.Decode(oid[:], raw[68:132]); err != nil || n != sha256.Size {
+		return oid, 0, "", nil, false
+	}
+	size, err = strconv.ParseInt(strings.TrimLeft(string(raw[133:153]), " "), 10, 64)
+	if err != nil || size < 0 {
+		return oid, 0, "", nil, false
+	}
+	ts, err := strconv.ParseInt(strings.TrimLeft(string(raw[154:174]), " "), 10, 64)
+	if err != nil || ts < 0 {
+		return oid, 0, "", nil, false
+	}
+	oidHex := hex.EncodeToString(oid[:])
+	diskPath = filepath.Join(dir, oidHex[:2], oidHex+"-d")
+	dataFile, err := os.Open(diskPath) //nolint:gosec // G304: hex-addressed Go build cache object under test cache directory
+	if err != nil {
+		return oid, 0, "", nil, false
+	}
+	defer dataFile.Close() //nolint:errcheck // read-only handle
+	dataInfo, err := dataFile.Stat()
+	if err != nil || !dataInfo.Mode().IsRegular() || dataInfo.Size() != size {
+		return oid, 0, "", nil, false
+	}
+	data, err = io.ReadAll(io.LimitReader(dataFile, size+1))
+	if err != nil || int64(len(data)) != size || testData(data) || sha256.Sum256(data) != oid {
+		return oid, 0, "", nil, false
+	}
+	return oid, size, diskPath, data, true
+}
+
+func writeSeedCacheEntry(dstDir string, actionID, outputID, data []byte, writeIndex bool) (string, error) {
+	oidHex := hex.EncodeToString(outputID)
+	dataDir := filepath.Join(dstDir, oidHex[:2])
+	dataPath := filepath.Join(dataDir, oidHex+"-d")
+	if info, err := os.Stat(dataPath); err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(data)) { //nolint:gosec // G703: hex-addressed test cache object
+		if err := os.MkdirAll(dataDir, 0o700); err != nil { //nolint:gosec // G703: hex-addressed test cache subdirectory
+			return "", err
+		}
+		if err := os.WriteFile(dataPath, data, 0o600); err != nil { //nolint:gosec // G703: hex-addressed test cache object
+			return "", err
+		}
+	}
+	if writeIndex {
+		aidHex := hex.EncodeToString(actionID)
+		indexDir := filepath.Join(dstDir, aidHex[:2])
+		indexPath := filepath.Join(indexDir, aidHex+"-a")
+		if err := os.MkdirAll(indexDir, 0o700); err != nil { //nolint:gosec // G703: hex-addressed test cache subdirectory
+			return "", err
+		}
+		entry := fmt.Sprintf("v1 %s %s %20d %20d\n", aidHex, oidHex, int64(len(data)), time.Now().UnixNano())
+		if err := os.WriteFile(indexPath, []byte(entry), 0o600); err != nil { //nolint:gosec // G703: hex-addressed test cache entry
+			return "", err
+		}
+	}
+	return dataPath, nil
+}
+
+func joinQuotedGoArgs(args ...string) (string, bool) {
+	quoted := make([]string, len(args))
+	for i, arg := range args {
+		if arg == "" {
+			return "", false
+		}
+		switch {
+		case !strings.ContainsRune(arg, '\''):
+			quoted[i] = "'" + arg + "'"
+		case !strings.ContainsRune(arg, '"'):
+			quoted[i] = `"` + arg + `"`
+		default:
+			return "", false
+		}
+	}
+	return strings.Join(quoted, " "), true
+}
+
+func seedBuildCache(t *testing.T, goBin, module, goFlags, seed, scratchCache, binPath string) {
+	t.Helper()
+	hostCmd := exec.Command(goBin, "env", "GOCACHE")
+	hostCmd.Dir = module
+	hostCmd.Env = append(os.Environ(), "GOWORK=off", "GOTOOLCHAIN=local", "GO111MODULE=on")
+	hostOut, hostErr := hostCmd.Output()
+	hostDir := strings.TrimSpace(string(hostOut))
+
+	cacheEnv := []string{"GOCACHE=" + seed, "GOCACHEPROG="}
+	if hostErr == nil && hostDir != "" && hostDir != "off" {
+		if info, err := os.Stat(hostDir); err == nil && info.IsDir() {
+			if exe, err := os.Executable(); err == nil {
+				if prog, ok := joinQuotedGoArgs(exe, seedCacheProgVerb, hostDir, seed); ok {
+					cacheEnv = []string{"GOCACHE=" + scratchCache, "GOCACHEPROG=" + prog}
+				}
+			}
+		}
+	}
+
+	for _, args := range [][]string{
+		{"test", "-c", "-o", binPath, "."},
+		{"test", "-c", "-cover", "-o", binPath, "."},
+	} {
+		cmd := exec.Command(goBin, args...) //nolint:gosec // G204: fixed test invocation
+		cmd.Dir = module
+		cmd.Env = append(os.Environ(),
+			"GOENV=off", "GOFLAGS="+goFlags, "GOWORK=off", "GOPROXY=off", "GOTOOLCHAIN=local", "GO111MODULE=on")
+		cmd.Env = append(cmd.Env, cacheEnv...)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("go %s: %v\n%s", strings.Join(args, " "), err, output)
+		}
+	}
+}
 
 var builtAt = time.Date(2026, 11, 29, 6, 0, 0, 0, time.UTC)
 
@@ -554,12 +815,17 @@ func Marked() bool {
 `, marker), 0o600)
 	writeFile(t, filepath.Join(module, "m_test.go"),
 		"package m\n\nimport \"testing\"\n\nfunc TestIt(t *testing.T) { Marked() }\n", 0o600)
+	goFlags := "-mod=mod"
+	if slices.Contains(strings.Fields(os.Getenv("GOFLAGS")), "-trimpath") {
+		goFlags = "-mod=mod -trimpath"
+	}
 	run := func(cache string, args ...string) string {
 		t.Helper()
 		cmd := exec.Command(goBin, append([]string{"test"}, args...)...) //nolint:gosec // G204: fixed test invocation
 		cmd.Dir = module
 		cmd.Env = append(os.Environ(),
-			"GOCACHE="+cache, "GOFLAGS=-mod=mod", "GOWORK=off", "GOPROXY=off", "GOTOOLCHAIN=local", "GO111MODULE=on")
+			"GOENV=off", "GOCACHE="+cache, "GOCACHEPROG=", "GOFLAGS="+goFlags,
+			"GOWORK=off", "GOPROXY=off", "GOTOOLCHAIN=local", "GO111MODULE=on")
 		output, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("go test: %v\n%s", err, output)
@@ -577,8 +843,14 @@ func Marked() bool {
 		return output, string(body)
 	}
 
+	seed := newDir()
+	seedBuildCache(t, goBin, module, goFlags, seed, filepath.Join(newDir(), "seed-gocache"), filepath.Join(newDir(), "m.test"))
+
 	work := newDir()
 	built := filepath.Join(work, GoBuildDir)
+	if err := os.CopyFS(built, os.DirFS(seed)); err != nil {
+		t.Fatal(err)
+	}
 	writeFile(t, marker, "", 0o600)
 	run(built, ".")
 	if output := run(built, "."); !strings.Contains(output, "(cached)") {
@@ -599,7 +871,10 @@ func Marked() bool {
 	if err := os.Remove(marker); err != nil {
 		t.Fatal(err)
 	}
-	_, cold := profiled(filepath.Join(newDir(), "cold"))
+	coldOut, cold := profiled(seed)
+	if strings.Contains(coldOut, "(cached)") {
+		t.Fatalf("the seeded cache reused a test result:\n%s", coldOut)
+	}
 	copyOf := func() string {
 		t.Helper()
 		dst := filepath.Join(newDir(), "copy")

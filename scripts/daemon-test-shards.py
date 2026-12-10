@@ -99,7 +99,9 @@ REST_PACKAGE_ORDER = [
 
 
 OWN_PACKAGES = {"integration": "/internal/integration", "freesided": "/cmd/freesided",
-                "store": "/internal/store"}
+                "store": "/internal/store", "engine": "/internal/engine",
+                "publish": "/internal/publish"}
+SINGLE_PACKAGE_SHARDS = tuple(k for k in OWN_PACKAGES if k != "integration")
 BUILD_OUTPUT_ACTION = "build-output"
 BUILD_FAIL_ACTION = "build-fail"
 
@@ -416,7 +418,7 @@ def run(args):
         only = None
         if args.kind == "darwin":
             only = list(darwin)
-        elif args.kind in ("freesided", "store"):
+        elif args.kind in SINGLE_PACKAGE_SHARDS:
             only = [own_package(packages, args.kind)]
         inventory = discover(args.go, args.daemon, args.kind == "integration", packages=packages, only=only)
         if args.kind == "integration":
@@ -424,7 +426,7 @@ def run(args):
             bins = partition(inventory[package], count, weights)
             selected = {package: bins[args.index - 1]}
             commands = [base + ["-run", run_pattern(selected[package]), package]]
-        elif args.kind in ("freesided", "store"):
+        elif args.kind in SINGLE_PACKAGE_SHARDS:
             selected = inventory
             commands = [base + list(selected)]
         else:
@@ -566,7 +568,7 @@ def verify_reports(paths, shards="all", daemon=ROOT / "daemon"):
     if shards == "darwin":
         expected = [("darwin", 1, 1)]
     else:
-        expected = [("rest", 1, 1), ("freesided", 1, 1), ("store", 1, 1)] if shards != "integration" else []
+        expected = [("rest", 1, 1)] + [(kind, 1, 1) for kind in SINGLE_PACKAGE_SHARDS] if shards != "integration" else []
         if shards != "rest":
             expected += [("integration", i, count) for i in range(1, count + 1)]
     require(Counter((r["kind"], r["index"], r["count"]) for r in reports) == Counter(expected),
@@ -575,8 +577,7 @@ def verify_reports(paths, shards="all", daemon=ROOT / "daemon"):
     require(isinstance(packages, list) and packages and len(set(packages)) == len(packages),
             "invalid package inventory")
     package = own_package(packages, "integration")
-    freesided = own_package(packages, "freesided")
-    store = own_package(packages, "store")
+    own = {kind: own_package(packages, kind) for kind in SINGLE_PACKAGE_SHARDS}
     identity = read_json(paths[0].parent / "metadata.json")
     require(isinstance(identity, dict) and all(identity.get(k) for k in
             ("tested_commit", "production_tree", "go", "platform")), "missing tested identity")
@@ -605,12 +606,10 @@ def verify_reports(paths, shards="all", daemon=ROOT / "daemon"):
             # raw events instead of trusting the saved file.
             require(discovered == run_inventory(read_events(directory / "tests.jsonl"), rest),
                     "rest inventory differs from raw events")
-        elif report["kind"] == "freesided":
-            require(set(discovered) == {freesided} and selected == discovered,
-                    "freesided shard omitted a package or family")
-        elif report["kind"] == "store":
-            require(set(discovered) == {store} and selected == discovered,
-                    "store shard omitted a package or family")
+        elif report["kind"] in SINGLE_PACKAGE_SHARDS:
+            kind = report["kind"]
+            require(set(discovered) == {own[kind]} and selected == discovered,
+                    f"{kind} shard omitted a package or family")
         elif report["kind"] == "darwin":
             darwin = darwin_packages(packages, daemon)
             require(set(discovered) == set(darwin) and selected == darwin_families(darwin, discovered),
@@ -745,7 +744,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     shard = commands.add_parser("run")
-    shard.add_argument("--kind", choices=("rest", "freesided", "store", "integration", "darwin"), required=True)
+    shard.add_argument("--kind", choices=("rest", *SINGLE_PACKAGE_SHARDS, "integration", "darwin"), required=True)
     shard.add_argument("--index", type=int, required=True, help="one-based shard index")
     shard.add_argument("--count", type=int, required=True)
     shard.add_argument("--integration-count", type=int)

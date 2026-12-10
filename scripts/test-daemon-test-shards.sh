@@ -30,8 +30,11 @@ spec.loader.exec_module(shards)
 integration = 'module/internal/integration'
 freesided = 'module/cmd/freesided'
 store = 'module/internal/store'
+engine = 'module/internal/engine'
+publish = 'module/internal/publish'
 inventory = {integration: ['ExampleThing', 'FuzzThing', 'TestA', 'TestNew'], 'module/rest': ['TestRest'],
-             freesided: ['TestServe'], store: ['TestStore']}
+             freesided: ['TestServe'], store: ['TestStore'], engine: ['TestEngine'],
+             publish: ['TestPublish']}
 
 
 def events(selected):
@@ -86,7 +89,8 @@ for p, names in data.items():
 def darwin_fixture():
     # Every declared darwin package, each with a family the selection leaves
     # out, beside packages the selection must never reach.
-    data = {integration: ['TestA'], 'module/elsewhere': ['TestElsewhere'], store: ['TestStore']}
+    data = {integration: ['TestA'], 'module/elsewhere': ['TestElsewhere'], store: ['TestStore'],
+            engine: ['TestEngine']}
     for entry in shards.DARWIN_SELECTION:
         data['module/' + entry['package']] = (entry['families'] or ['TestWhole']) + ['TestUnlisted']
     return data
@@ -231,7 +235,7 @@ class Coverage(unittest.TestCase):
             if event.get('Test') == 'TestNew' and event['Action'] == 'pass':
                 event['Action'] = 'skip'
         report = shards.account(data, inventory)
-        self.assertEqual(len(report['cases']), 8)
+        self.assertEqual(len(report['cases']), 10)
         self.assertEqual(next(c for c in report['cases'] if c['name'] == 'TestNew')['outcome'], 'skip')
 
     def test_execution_cannot_pass_with_missing_duplicate_foreign_or_failed_case(self):
@@ -293,7 +297,8 @@ class Coverage(unittest.TestCase):
             self.assertIn('bash scripts/check.sh daemon test', tests)
             # A PR's macOS job runs the declared darwin selection; the full
             # rest shard runs there only after the merge, in macos-main.
-            single = ([('rest', '1', '1'), ('freesided', '1', '1'), ('store', '1', '1')] if platform == 'linux'
+            single = ([('rest', '1', '1'), ('freesided', '1', '1'), ('store', '1', '1'),
+                       ('engine', '1', '1'), ('publish', '1', '1')] if platform == 'linux'
                       else [('darwin', '1', '1')])
             self.assertEqual([r for r in re.findall(rows, tests) if r[0] != 'integration'], single)
             self.assertIn('DAEMON_TEST_INTEGRATION_SHARDS: 3', tests)
@@ -330,14 +335,15 @@ class Coverage(unittest.TestCase):
         self.assertEqual(linux.count(namespace), 2)
         self.assertNotIn('${{ matrix.kind }}-${{ hashFiles', linux)
         linux_steps = dict(re.findall(r'^      - name: (.*?)\n(.*?)(?=^      - |\Z)', linux, re.M | re.S))
-        compile_freesided = 'Compile the freesided and store test binaries for the saved cache'
-        self.assertEqual(linux_steps[compile_freesided],
+        compile_own = 'Compile the freesided, store, engine, and publish test binaries for the saved cache'
+        self.assertEqual(linux_steps[compile_own],
                          "        if: github.event_name == 'push' && matrix.kind == 'rest'\n"
                          '        working-directory: daemon\n'
-                         "        run: go test -trimpath -count=1 -run '^$' ./cmd/freesided ./internal/store\n")
+                         "        run: go test -trimpath -count=1 -run '^$' "
+                         './cmd/freesided ./internal/store ./internal/engine ./internal/publish\n')
         titles = list(linux_steps)
-        self.assertLess(titles.index('test (scripts/check.sh)'), titles.index(compile_freesided))
-        self.assertLess(titles.index(compile_freesided), titles.index("Trim the build cache to this job's outputs"))
+        self.assertLess(titles.index('test (scripts/check.sh)'), titles.index(compile_own))
+        self.assertLess(titles.index(compile_own), titles.index("Trim the build cache to this job's outputs"))
         # macOS: a PR runs the darwin selection alone, restores the rest
         # namespace, and saves no cache; a push to main runs the full rest
         # shard and the three integration shards in one job, warms the cache
@@ -391,20 +397,19 @@ class Coverage(unittest.TestCase):
                                  r' *DAEMON_TEST_EVIDENCE_DIR: \$\{\{ github.workspace \}\}/evidence/([\w-]+)\n'
                                  r' *run: bash scripts/check.sh daemon test\n', main)
         self.assertEqual(shard_steps, [('rest', '1', '1', '3', 'rest'), ('freesided', '1', '1', '3', 'freesided'),
-                                       ('store', '1', '1', '3', 'store')] +
+                                       ('store', '1', '1', '3', 'store'), ('engine', '1', '1', '3', 'engine'),
+                                       ('publish', '1', '1', '3', 'publish')] +
                          [('integration', str(i), '3', '3', f'integration-{i}') for i in range(1, 4)])
-        self.assertEqual(main.count('bash scripts/check.sh daemon test'), 6)
-        # Every shard after the first runs once the compile step passed, even
-        # when an earlier shard failed, so one run reports all of them (#3824).
+        self.assertEqual(main.count('bash scripts/check.sh daemon test'), 8)
         main_steps = dict(re.findall(r'^      - name: (.*?)\n(.*?)(?=^      - |\Z)', main, re.M | re.S))
         self.assertIn('        id: compile\n', main_steps['Compile every test binary'])
         keep_going = "        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}\n"
         shard_titles = [title for title in main_steps if title.startswith('test, ')]
-        self.assertEqual(len(shard_titles), 6)
+        self.assertEqual(len(shard_titles), 8)
         self.assertNotIn('        if:', main_steps[shard_titles[0]])
         for title in shard_titles[1:]:
             self.assertIn(keep_going, main_steps[title])
-        self.assertIn('for shard in rest freesided store integration-1 integration-2 integration-3; do\n', main)
+        self.assertIn('for shard in rest freesided store engine publish integration-1 integration-2 integration-3; do\n', main)
         self.assertIn('metadata --evidence-dir "evidence/$shard"', main)
         upload = re.search(r'^      - name: Upload test evidence\n(.*?)(?=^      - )', main, re.M | re.S).group(1)
         self.assertIn('        if: always()\n', upload)
@@ -1164,8 +1169,9 @@ sys.exit(entry.get('rc', 0))
 
     def test_rest_shard_passes_hinted_packages_first(self):
         listed = ['module/a', 'module/internal/ward', 'module/b', 'module/internal/store',
-                  'module/cmd/freesided', 'module/c']
-        hinted = ['module/cmd/freesided', 'module/internal/store', 'module/internal/ward']
+                  'module/internal/engine', 'module/internal/publish', 'module/cmd/freesided', 'module/c']
+        hinted = ['module/cmd/freesided', 'module/internal/store', 'module/internal/publish',
+                  'module/internal/engine', 'module/internal/ward']
         unhinted = ['module/a', 'module/b', 'module/c']
         self.assertEqual(shards.rest_order(listed), hinted + unhinted)
         with tempfile.TemporaryDirectory() as temporary:
@@ -1183,10 +1189,9 @@ sys.exit(entry.get('rc', 0))
                 env=dict(os.environ, SHARD_FIXTURE=str(fixture), SHARD_EXECUTE='yes'),
                 capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
-            # The fake go runs packages in fixture order, so the command, not
-            # the event stream, shows the order go test receives.
             report = shards.read_json(output / 'execution.json')
-            own = {'module/cmd/freesided', 'module/internal/store'}
+            own = {'module/cmd/freesided', 'module/internal/store', 'module/internal/engine',
+                   'module/internal/publish'}
             rest_hinted = [p for p in hinted if p not in own]
             self.assertEqual(report['commands'], [[str(fake), 'test', '-json', '-count=1'] + rest_hinted + unhinted])
             # The run-derived inventories that verify and compare read keep
@@ -1237,6 +1242,7 @@ sys.exit(entry.get('rc', 0))
             del env['GOFLAGS']
             reports = []
             for kind, index, count in [('rest', 1, 1), ('freesided', 1, 1), ('store', 1, 1),
+                                       ('engine', 1, 1), ('publish', 1, 1),
                                        ('integration', 1, 2), ('integration', 2, 2)]:
                 output = directory / f'{kind}-{index}'
                 env.pop('GOFLAGS', None)
@@ -1250,18 +1256,19 @@ sys.exit(entry.get('rc', 0))
                     'go': 'go version test', 'platform': ['darwin', 'arm64'], 'ImageOS': 'macos26',
                     'GITHUB_RUN_ID': '1', 'GITHUB_RUN_ATTEMPT': '1'}))
                 reports.append(output / 'execution.json')
-            # The evidence names the width that produced it, empty when unset.
-            self.assertEqual([shards.read_json(r)['goflags'] for r in reports], ['-p=6', '', '', '', ''])
-            # The rest shard runs one unfiltered command and takes its
-            # inventory from that run.
+            self.assertEqual([shards.read_json(r)['goflags'] for r in reports], ['-p=6', '', '', '', '', '', ''])
             self.assertEqual(shards.read_json(reports[0])['commands'],
                              [[str(fake), 'test', '-json', '-count=1', 'module/rest']])
             self.assertEqual(shards.read_json(reports[0].parent / 'inventory.json'), {'module/rest': ['TestRest']})
-            for report, package, families in [(reports[1], freesided, ['TestServe']), (reports[2], store, ['TestStore'])]:
+            own_shards = [(reports[1], freesided, 'freesided', ['TestServe']),
+                          (reports[2], store, 'store', ['TestStore']),
+                          (reports[3], engine, 'engine', ['TestEngine']),
+                          (reports[4], publish, 'publish', ['TestPublish'])]
+            for report, package, _, families in own_shards:
                 self.assertEqual(shards.read_json(report.parent / 'inventory.json'), {package: families})
                 self.assertEqual(shards.read_json(report)['commands'],
                                  [[str(fake), 'test', '-json', '-count=1', package]])
-            for own, name in [(freesided, 'freesided'), (store, 'store')]:
+            for _, own, name, _ in own_shards:
                 fixture.write_text(json.dumps({p: n for p, n in inventory.items() if p != own}))
                 for kind in ('rest', name):
                     with self.subTest(missing=name, kind=kind):
@@ -1302,12 +1309,12 @@ sys.exit(entry.get('rc', 0))
             identity.write_text(saved)
             with patch.dict(os.environ, GITHUB_SHA='head', GITHUB_RUN_ID='1', GITHUB_RUN_ATTEMPT='1'):
                 shards.verify_reports(reports)
-                shards.verify_reports(reports[:3], 'rest')
-                shards.verify_reports(reports[3:], 'integration')
-                with self.assertRaisesRegex(ValueError, 'missing, duplicate, or unexpected shard'):
-                    shards.verify_reports(reports[:1] + reports[2:])
-                with self.assertRaisesRegex(ValueError, 'missing, duplicate, or unexpected shard'):
-                    shards.verify_reports(reports[:2] + reports[3:])
+                shards.verify_reports(reports[:5], 'rest')
+                shards.verify_reports(reports[5:], 'integration')
+                for missing_index in range(1, 5):
+                    with self.subTest(missing_index=missing_index), \
+                            self.assertRaisesRegex(ValueError, 'missing, duplicate, or unexpected shard'):
+                        shards.verify_reports(reports[:missing_index] + reports[missing_index + 1:])
                 with self.assertRaisesRegex(ValueError, 'duplicate shard evidence in one attempt'):
                     shards.verify_reports(reports + reports[1:2])
                 with self.assertRaisesRegex(ValueError, 'exactly one rest shard'):
@@ -1321,20 +1328,18 @@ sys.exit(entry.get('rc', 0))
                 rest_inventory.write_text(json.dumps({integration: inventory[integration]}))
                 with self.assertRaisesRegex(ValueError, 'rest shard omitted'):
                     shards.verify_reports(reports)
-                # A saved rest inventory, and the report beside it, must match
-                # the one re-derived from the raw events.
                 saved_report = reports[0].read_text()
                 rest_inventory.write_text(json.dumps({'module/rest': []}))
                 reports[0].write_text(json.dumps(dict(json.loads(saved_report), inventory={'module/rest': []})))
                 with self.assertRaisesRegex(ValueError, 'rest inventory differs from raw events'):
-                    shards.verify_reports(reports[:3], 'rest')
+                    shards.verify_reports(reports[:5], 'rest')
                 rest_inventory.write_text(saved_inventory)
                 reports[0].write_text(json.dumps(dict(json.loads(saved_report), goflags='-skip=TestRest')))
                 with self.assertRaisesRegex(ValueError, 'GOFLAGS filtered'):
-                    shards.verify_reports(reports[:3], 'rest')
+                    shards.verify_reports(reports[:5], 'rest')
                 reports[0].write_text(saved_report)
                 saved_packages = (reports[0].parent / 'packages.json').read_text()
-                for report, own, name in [(reports[1], freesided, 'freesided'), (reports[2], store, 'store')]:
+                for report, own, name, _ in own_shards:
                     own_inventory = report.parent / 'inventory.json'
                     saved_inventory = own_inventory.read_text()
                     own_inventory.write_text(json.dumps(dict(json.loads(saved_inventory), **{'module/rest': ['TestRest']})))
@@ -1348,7 +1353,7 @@ sys.exit(entry.get('rc', 0))
                     for each in reports:
                         (each.parent / 'packages.json').write_text(saved_packages)
                 verify = [sys.executable, str(path), 'verify']
-                self.assertEqual(subprocess.run(verify + ['--shards', 'rest'] + list(map(str, reports[:3])),
+                self.assertEqual(subprocess.run(verify + ['--shards', 'rest'] + list(map(str, reports[:5])),
                                                 capture_output=True).returncode, 0)
                 self.assertNotEqual(subprocess.run(verify + ['--shards', 'integration'],
                                                    capture_output=True).returncode, 0)
@@ -1416,7 +1421,7 @@ sys.exit(entry.get('rc', 0))
                     lines = [line.split(' ') for line in result.stdout.splitlines()]
                     self.assertEqual([fields for fields in lines if fields[0] == 'rest'],
                                      [['rest', 'module/rest'], ['rest', freesided], ['rest', store],
-                                      ['rest', 'module/other']])
+                                      ['rest', engine], ['rest', publish], ['rest', 'module/other']])
                     partitions = [fields for fields in lines if fields[0] == 'integration']
                     self.assertEqual(len(partitions), count)
                     self.assertEqual(lines[-count:], partitions)

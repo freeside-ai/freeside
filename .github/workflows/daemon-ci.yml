@@ -184,6 +184,8 @@ jobs:
           - {kind: rest, index: 1, count: 1}
           - {kind: freesided, index: 1, count: 1}
           - {kind: store, index: 1, count: 1}
+          - {kind: engine, index: 1, count: 1}
+          - {kind: publish, index: 1, count: 1}
           - {kind: integration, index: 1, count: 3}
           - {kind: integration, index: 2, count: 3}
           - {kind: integration, index: 3, count: 3}
@@ -249,10 +251,10 @@ jobs:
           GOCACHE_DIR: ${{ steps.go-cache.outputs.build }}
           GOMODCACHE_DIR: ${{ steps.go-cache.outputs.mod }}
         run: sudo chown -R "$(id -u):$(id -g)" "$GOCACHE_DIR" "$GOMODCACHE_DIR" "$GITHUB_WORKSPACE"
-      - name: Compile the freesided and store test binaries for the saved cache
+      - name: Compile the freesided, store, engine, and publish test binaries for the saved cache
         if: github.event_name == 'push' && matrix.kind == 'rest'
         working-directory: daemon
-        run: go test -trimpath -count=1 -run '^$' ./cmd/freesided ./internal/store
+        run: go test -trimpath -count=1 -run '^$' ./cmd/freesided ./internal/store ./internal/engine ./internal/publish
       - name: Record cache size after tests
         if: always()
         run: |
@@ -434,7 +436,7 @@ jobs:
           echo "macos-main-wait: reached ${MAX_WAIT_SECONDS}s wait cap; proceeding"
 
   macos-main:
-    name: macos (test, rest + freesided + store + integration 1-3/3)
+    name: macos (test, rest + freesided + store + engine + publish + integration 1-3/3)
     runs-on: fleet-mini
     if: github.event_name == 'push'
     needs: [macos-main-wait]
@@ -481,7 +483,7 @@ jobs:
           CACHE_HIT: ${{ steps.go-build-cache.outputs.cache-hit }}
           CACHE_KEY: ${{ steps.go-build-cache.outputs.cache-matched-key }}
         run: |
-          for shard in rest freesided store integration-1 integration-2 integration-3; do
+          for shard in rest freesided store engine publish integration-1 integration-2 integration-3; do
             python3 scripts/daemon-test-shards.py metadata --evidence-dir "evidence/$shard"
           done
           du -sk "$(cd daemon && go env GOCACHE)" "$(cd daemon && go env GOMODCACHE)" >evidence/cache-before.txt
@@ -555,6 +557,24 @@ jobs:
           DAEMON_TEST_SHARD_COUNT: 1
           DAEMON_TEST_INTEGRATION_SHARDS: 3
           DAEMON_TEST_EVIDENCE_DIR: ${{ github.workspace }}/evidence/store
+        run: bash scripts/check.sh daemon test
+      - name: test, engine 1/1 (scripts/check.sh)
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        env:
+          DAEMON_TEST_SHARD_KIND: engine
+          DAEMON_TEST_SHARD_INDEX: 1
+          DAEMON_TEST_SHARD_COUNT: 1
+          DAEMON_TEST_INTEGRATION_SHARDS: 3
+          DAEMON_TEST_EVIDENCE_DIR: ${{ github.workspace }}/evidence/engine
+        run: bash scripts/check.sh daemon test
+      - name: test, publish 1/1 (scripts/check.sh)
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
+        env:
+          DAEMON_TEST_SHARD_KIND: publish
+          DAEMON_TEST_SHARD_INDEX: 1
+          DAEMON_TEST_SHARD_COUNT: 1
+          DAEMON_TEST_INTEGRATION_SHARDS: 3
+          DAEMON_TEST_EVIDENCE_DIR: ${{ github.workspace }}/evidence/publish
         run: bash scripts/check.sh daemon test
       - name: test, integration 1/3 (scripts/check.sh)
         # A failed earlier shard must not hide this one's failures (#3824).
