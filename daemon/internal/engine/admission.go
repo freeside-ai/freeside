@@ -337,6 +337,10 @@ func readTaskMode(
 	return taskModeAnswer{mode: mode, movedToCordoned: project.MovedToCordoned}, nil
 }
 
+func (a taskModeAnswer) cordonsTheSpecifier() bool {
+	return a.mode == domain.ExecutionModeCordoned && a.movedToCordoned
+}
+
 func admittedInWardMode(admission domain.ExecutionAdmission) bool {
 	if admission.ExecutionMode != "" {
 		return admission.ExecutionMode == domain.ExecutionModeWard
@@ -680,10 +684,12 @@ func (e *Engine) admitAttemptIn(
 	if err != nil {
 		return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
 	}
-	cordoned := false
+	cordoned, daemonHostOnly := false, false
 	var class domain.RunnerBackendClass
-	if role, ok := wardRole(binding.run, stage, invocationID); ok &&
-		(role == domain.RoleImplementer || role == domain.RoleRemediator) {
+	role, hasRole := wardRole(binding.run, stage, invocationID)
+	if hasRole && role == domain.RoleSpecifier && answer.cordonsTheSpecifier() {
+		class, cordoned, daemonHostOnly = domain.BackendCordonedHostProcess, true, true
+	} else if hasRole && (role == domain.RoleImplementer || role == domain.RoleRemediator) {
 		class, err = e.writerClass(ctx, binding.run, project, answer.mode)
 		if err != nil {
 			return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
@@ -747,6 +753,9 @@ func (e *Engine) admitAttemptIn(
 		var refusals error
 		closed = make(map[domain.ExecutionHostID][]domain.ExecutionHostCondition)
 		for _, host := range slices.Sorted(maps.Keys(e.admission.cordons)) {
+			if daemonHostOnly && host != domain.DaemonHostID {
+				continue
+			}
 			cordon := e.admission.cordons[host]
 			snapshot, err := exec.CheckCapabilities(cordon.backend, floor)
 			if err != nil {
@@ -760,11 +769,13 @@ func (e *Engine) admitAttemptIn(
 			}
 			hosts = append(hosts, hostAdmission{host: host, snapshot: snapshot, configurationDigest: digest})
 		}
-		named, err := e.admission.namedCordonOffers(ctx, e.store, env.OperatingMode, floor, closed)
-		if err != nil {
-			return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
+		if !daemonHostOnly {
+			named, err := e.admission.namedCordonOffers(ctx, e.store, env.OperatingMode, floor, closed)
+			if err != nil {
+				return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
+			}
+			hosts = append(hosts, named...)
 		}
-		hosts = append(hosts, named...)
 		if len(hosts) == 0 {
 			return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID,
 				errors.Join(ErrCordonNotConformant, store.ErrBackendNotConformant, refusals))
@@ -868,8 +879,10 @@ func (e *Engine) admitAttemptIn(
 	}
 	var capabilityManifestDigest *domain.Digest
 	if cordoned {
-		if err := e.refuseCordonedManifest(ctx, binding.run); err != nil {
-			return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
+		if role != domain.RoleSpecifier {
+			if err := e.refuseCordonedManifest(ctx, binding.run); err != nil {
+				return store.AdmissionOffers{}, false, fmt.Errorf("admit invocation %q: %w", invocationID, err)
+			}
 		}
 		env.EgressProfile = domain.EgressHostOpen
 	} else if stage.Name == productionStageName {
@@ -912,9 +925,8 @@ func (e *Engine) admitAttemptIn(
 				"admit invocation %q: %w", invocationID, err)
 		}
 	}
-	_, wardWriter := wardRole(binding.run, stage, invocationID)
 	stageInputs, err := e.stageInputSnapshot(
-		ctx, binding, inputDigest, promptPackageDigest, isSpecification, wardWriter,
+		ctx, binding, inputDigest, promptPackageDigest, isSpecification, hasRole,
 	)
 	if err != nil {
 		return store.AdmissionOffers{}, false, fmt.Errorf(
