@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
-	"time"
+	"sync/atomic"
 
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -76,6 +76,9 @@ type Engine struct {
 	running                 *RunningWork
 	dispatchHold            <-chan struct{}
 	dispatchHoldLogged      sync.Once
+	wake                    wakeSignal
+	offPassWakes            sync.WaitGroup
+	attemptsInFlight        atomic.Bool
 }
 
 func WithDaemonLock(lock *daemonlock.Lock) Option {
@@ -195,6 +198,8 @@ func New(st *store.Store, attention *signet.Service, driver exec.StageDriver, op
 		taskNamesActive: make(map[domain.TaskID]struct{}),
 		logger:          slog.New(slog.DiscardHandler),
 	}
+	e.research.wake = &e.wake
+	e.startChecks.wake = &e.wake
 	for _, opt := range opts {
 		if opt == nil {
 			return nil, errors.New("new engine: nil option")
@@ -229,6 +234,7 @@ func New(st *store.Store, attention *signet.Service, driver exec.StageDriver, op
 		if err := e.productionPublication.requireRecipeAuthority(); err != nil {
 			return nil, fmt.Errorf("configure production publication: %w", err)
 		}
+		e.productionPublication.runs.wake = &e.wake
 		if e.inference.SupportsSite(inference.AdjudicatorSiteID) {
 			e.productionPublication.findingAdjudicator = &productionFindingAdjudicator{
 				client: e.inference, store: e.store, artifacts: e.productionPublication.artifacts,
@@ -250,6 +256,21 @@ type ReconcileResult struct {
 	ReadyItemsCreated         int
 	BlockedItemsCreated       int
 	LastPRNumber              int
+}
+
+func (r ReconcileResult) progressed() bool {
+	return r.RunTransitions != 0 ||
+		r.InvocationsStarted != 0 ||
+		r.ResultsAccepted != 0 ||
+		r.PublicationTasksCompleted != 0 ||
+		r.ReadyCleanItemsCreated != 0 ||
+		r.ReadyDegradedItemsCreated != 0 ||
+		r.ReadyItemsCreated != 0 ||
+		r.BlockedItemsCreated != 0
+}
+
+func (e *Engine) loopSignals() (<-chan struct{}, <-chan struct{}) {
+	return e.store.RevisionChanged(), e.wake.changed()
 }
 
 func (e *Engine) Reconcile(ctx context.Context) (ReconcileResult, error) {
@@ -395,7 +416,10 @@ func (e *Engine) beginPublicationPass(ctx context.Context) (end func(), run bool
 	return end, true, nil
 }
 
-func (e *Engine) Run(ctx context.Context, interval time.Duration) error {
+func (e *Engine) Run(ctx context.Context, cadence LoopCadence) error {
+	if err := cadence.validate("run engine"); err != nil {
+		return err
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	namingDone := make(chan struct{})
 	go func() {
@@ -407,69 +431,44 @@ func (e *Engine) Run(ctx context.Context, interval time.Duration) error {
 		<-namingDone
 		e.waitOffPass()
 	}()
-	return runReconcileLoop(ctx, e.logger, "run engine", interval, func(ctx context.Context) error {
-		_, err := e.Reconcile(ctx)
-		return err
+	return runReconcileLoop(ctx, e.logger, "run engine", cadence, e.loopSignals, func(ctx context.Context) (bool, error) {
+		result, err := e.Reconcile(ctx)
+		inFlight := e.attemptsInFlight.Swap(false)
+		return result.progressed() || inFlight, err
 	})
 }
 
 func (e *Engine) waitOffPass() {
 	e.triages.Wait()
 	e.discussions.Wait()
-	e.research.runs.Wait()
+	e.research.wait()
 	e.diagnoses.Wait()
-	e.startChecks.runs.Wait()
+	e.startChecks.wait()
+	e.offPassWakes.Wait()
 }
 
-func (e *Engine) RunProductionPublications(ctx context.Context, interval time.Duration) error {
+func (e *Engine) RunProductionPublications(ctx context.Context, cadence LoopCadence) error {
 	if e.productionPublication == nil {
 		return errors.New("production publication workflow is not configured")
+	}
+	if err := cadence.validate("run production publications"); err != nil {
+		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer func() {
 		cancel()
 		e.productionPublication.runs.Wait()
 	}()
-	return runReconcileLoop(ctx, e.logger, "run production publications", interval,
-		func(ctx context.Context) error {
-			_, err := e.reconcileProductionPublications(ctx, false)
-			return err
+	return runReconcileLoop(ctx, e.logger, "run production publications", cadence, e.loopSignals,
+		func(ctx context.Context) (bool, error) {
+			result, err := e.reconcileProductionPublications(ctx, false)
+			return result.progressed(), err
 		})
 }
 
-func (e *Engine) RunTaskCancellations(ctx context.Context, interval time.Duration) error {
-	return runReconcileLoop(ctx, e.logger, "run task cancellations", interval, e.ReconcileTaskCancellations)
-}
-
-func runReconcileLoop(
-	ctx context.Context,
-	logger *slog.Logger,
-	name string,
-	interval time.Duration,
-	pass func(context.Context) error,
-) error {
-	if interval <= 0 {
-		return fmt.Errorf("%s: interval %s must be positive", name, interval)
-	}
-	logger = logger.With("loop", name)
-	logger.Info("reconcile loop started", "interval", interval)
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		if err := pass(ctx); err != nil {
-			if ctx.Err() != nil {
-				logger.Info("reconcile loop stopped during shutdown")
-				return nil
-			}
-			logger.Error("reconcile pass failed", "error", err)
-			return err
-		}
-		logger.Debug("reconcile pass complete")
-		select {
-		case <-ctx.Done():
-			logger.Info("reconcile loop stopped")
-			return nil
-		case <-ticker.C:
-		}
-	}
+func (e *Engine) RunTaskCancellations(ctx context.Context, cadence LoopCadence) error {
+	return runReconcileLoop(ctx, e.logger, "run task cancellations", cadence, e.loopSignals,
+		func(ctx context.Context) (bool, error) {
+			return false, e.ReconcileTaskCancellations(ctx)
+		})
 }

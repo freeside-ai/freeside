@@ -495,7 +495,7 @@ func TestEngineRunCancelsTaskNameWorker(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		done := make(chan error, 1)
-		go func() { done <- e.Run(ctx, time.Hour) }()
+		go func() { done <- e.Run(ctx, LoopCadence{Busy: time.Hour, Idle: time.Hour}) }()
 		<-started
 		cancel()
 		if err := <-done; err != nil {

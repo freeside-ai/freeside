@@ -10,9 +10,11 @@ import (
 )
 
 type researchFetches struct {
-	runs keyedrun.Group[domain.InvocationID]
-	mu   sync.Mutex
-	done map[domain.InvocationID]fetchedResearch
+	runs  keyedrun.Group[domain.InvocationID]
+	wake  *wakeSignal
+	wakes sync.WaitGroup
+	mu    sync.Mutex
+	done  map[domain.InvocationID]fetchedResearch
 }
 
 type fetchedResearch struct {
@@ -30,7 +32,7 @@ func (r *researchFetches) take(
 	if ok {
 		return result.ids, true, result.err
 	}
-	r.runs.Go(id, func() {
+	r.wake.afterDone(&r.wakes, r.runs.Go(id, func() {
 		ids, err := fetch(ctx)
 		if ctx.Err() != nil {
 			return
@@ -41,14 +43,21 @@ func (r *researchFetches) take(
 			r.done = map[domain.InvocationID]fetchedResearch{}
 		}
 		r.done[id] = fetchedResearch{ids: ids, err: err}
-	})
+	}))
 	return nil, false, nil
 }
 
+func (r *researchFetches) wait() {
+	r.runs.Wait()
+	r.wakes.Wait()
+}
+
 type startChecks struct {
-	runs keyedrun.Group[startCheckKey]
-	mu   sync.Mutex
-	done map[startCheckKey]error
+	runs  keyedrun.Group[startCheckKey]
+	wake  *wakeSignal
+	wakes sync.WaitGroup
+	mu    sync.Mutex
+	done  map[startCheckKey]error
 }
 
 type startCheckKey struct {
@@ -65,7 +74,7 @@ func (c *startChecks) take(
 		delete(c.done, id)
 		return true, err
 	}
-	c.runs.Go(id, func() {
+	c.wake.afterDone(&c.wakes, c.runs.Go(id, func() {
 		err := check(ctx)
 		if ctx.Err() != nil {
 			return
@@ -76,8 +85,13 @@ func (c *startChecks) take(
 			c.done = map[startCheckKey]error{}
 		}
 		c.done[id] = err
-	})
+	}))
 	return false, nil
+}
+
+func (c *startChecks) wait() {
+	c.runs.Wait()
+	c.wakes.Wait()
 }
 
 var errStartAuthorityPending = errors.New("start authority check in progress")

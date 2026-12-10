@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -152,5 +153,44 @@ func TestUnknownInvocationWaitsOnlyWhileItsIntentIsPending(t *testing.T) {
 	h.engine.driver = inspectDriver{started, exec.ErrUnknownInvocation}
 	if _, _, err := h.engine.collectTerminal(t.Context(), "specification-run", attempt()); !errors.Is(err, exec.ErrUnknownInvocation) {
 		t.Fatalf("unknown after dispatch = %v, want the invocation lost", err)
+	}
+}
+
+type statusInspectDriver struct {
+	exec.StageDriver
+	status exec.Status
+}
+
+func (d statusInspectDriver) Inspect(context.Context, domain.InvocationID) (exec.Inspection, error) {
+	return exec.Inspection{Status: d.status, Live: d.status == exec.StatusRunning}, nil
+}
+
+func TestRunningInspectionMarksAttemptsInFlight(t *testing.T) {
+	t.Parallel()
+	h := newDrainDispatchFixture(t, nil)
+	h.fixture.submit(t)
+	if got := h.dispatch(t); got != 1 {
+		t.Fatalf("started %d, want 1", got)
+	}
+	var attempt domain.Attempt
+	if err := h.fixture.store.Read(t.Context(), func(tx *store.ReadTx) error {
+		run, err := tx.GetRun(t.Context(), "specification-run")
+		for _, stage := range run.Stages {
+			for _, a := range stage.Attempts {
+				if a.InvocationID == h.invocationID {
+					attempt = a
+				}
+			}
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.engine.driver = statusInspectDriver{StageDriver: h.engine.driver, status: exec.StatusRunning}
+	if _, ready, err := h.engine.collectTerminal(t.Context(), "specification-run", attempt); ready || err != nil {
+		t.Fatalf("running inspect = %t, %v; want not ready and nil", ready, err)
+	}
+	if !h.engine.attemptsInFlight.Swap(false) {
+		t.Fatal("StatusRunning inspection did not mark attemptsInFlight")
 	}
 }

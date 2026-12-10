@@ -5,7 +5,10 @@
 // Engine runs three independent loops: Run (calling Reconcile) advances
 // durable workflow state and dispatches invocations, RunProductionPublications
 // drives slow clones, verification, review, and GitHub work, and
-// RunTaskCancellations enforces committed task fences. Reconcile delegates slow
+// RunTaskCancellations enforces committed task fences. Each loop wakes on a
+// store revision or a finished off-pass worker, stays on the busy interval
+// while it makes progress or an attempt is running, and otherwise falls back
+// to the idle tick that drives wall-clock work. Reconcile delegates slow
 // network and model calls to off-pass workers so no pass waits on a network or
 // model call, and every step derives from durable state so retry and restart
 // share the first-execution path.
@@ -13,6 +16,7 @@
 // Layout, by concept:
 //
 //   - engine.go Engine, its options, and the Reconcile and Run loops
+//   - reconcile_loop.go reconcile loop cadence, wake signal, and backoff wait
 //   - off_pass.go off-pass network and model workers and the results they hand
 //     the next pass
 //   - fake_workflow.go the walking-skeleton fake workflow

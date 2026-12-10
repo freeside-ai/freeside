@@ -387,6 +387,20 @@ func TestRunValidatesConfiguration(t *testing.T) {
 	if _, err := run(ctx, nil, config{
 		Environment: environmentEphemeral,
 		DBPath:      filepath.Join(t.TempDir(), "freeside.db"),
+		ListenAddr:  "127.0.0.1:0", ReconcileIdleInterval: -time.Second,
+	}); err == nil {
+		t.Fatal("run accepted a negative reconcile idle interval")
+	}
+	if _, err := run(ctx, nil, config{
+		Environment: environmentEphemeral,
+		DBPath:      filepath.Join(t.TempDir(), "freeside.db"),
+		ListenAddr:  "127.0.0.1:0", ReconcileInterval: 2 * time.Second, ReconcileIdleInterval: time.Second,
+	}); err == nil {
+		t.Fatal("run accepted a reconcile idle interval below the reconcile interval")
+	}
+	if _, err := run(ctx, nil, config{
+		Environment: environmentEphemeral,
+		DBPath:      filepath.Join(t.TempDir(), "freeside.db"),
 		ListenAddr:  "127.0.0.1:0", AttentionDeliveryInterval: -time.Second,
 	}); err == nil {
 		t.Fatal("run accepted a negative attention delivery interval")

@@ -9,6 +9,8 @@ import (
 
 type laneRuns struct {
 	group  keyedrun.Group[domain.RunID]
+	wake   *wakeSignal
+	wakes  sync.WaitGroup
 	mu     sync.Mutex
 	busy   map[domain.RunID]bool
 	closed bool
@@ -33,6 +35,7 @@ func (l *laneRuns) Go(runID domain.RunID, fn func()) <-chan struct{} {
 	})
 	if done != nil {
 		l.busy[runID] = true
+		l.wake.afterDone(&l.wakes, done)
 	}
 	return done
 }
@@ -52,4 +55,5 @@ func (l *laneRuns) Wait() {
 	l.closed = true
 	l.mu.Unlock()
 	l.group.Wait()
+	l.wakes.Wait()
 }

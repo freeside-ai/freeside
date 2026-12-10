@@ -306,7 +306,9 @@ func TestPublicationLoopStopsOnATaskErrorAfterJoiningItsRuns(t *testing.T) {
 	}
 
 	stopped := make(chan error, 1)
-	go func() { stopped <- e.RunProductionPublications(t.Context(), time.Hour) }()
+	go func() {
+		stopped <- e.RunProductionPublications(t.Context(), LoopCadence{Busy: time.Hour, Idle: time.Hour})
+	}()
 	for !laneClosed(&w.runs) {
 		select {
 		case err := <-stopped:
