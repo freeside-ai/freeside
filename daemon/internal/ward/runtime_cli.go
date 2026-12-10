@@ -802,6 +802,7 @@ type cliStats struct {
 	MemoryUsageBytes *uint64 `json:"memoryUsageBytes"`
 	MemoryLimitBytes *uint64 `json:"memoryLimitBytes"`
 	BlockReadBytes   *uint64 `json:"blockReadBytes"`
+	CPUUsageUsec     *uint64 `json:"cpuUsageUsec"`
 }
 
 func decodeStats(out []byte, id string) (ContainerStats, error) {
@@ -828,6 +829,9 @@ func decodeStats(out []byte, id string) (ContainerStats, error) {
 	}
 	if e.BlockReadBytes != nil {
 		stats.BlockReadBytes, stats.BlockReadObserved = *e.BlockReadBytes, true
+	}
+	if e.CPUUsageUsec != nil {
+		stats.CPUUsageUsec, stats.CPUUsageObserved = *e.CPUUsageUsec, true
 	}
 	return stats, nil
 }

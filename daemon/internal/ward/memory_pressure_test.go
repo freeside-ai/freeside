@@ -21,6 +21,7 @@ func thrashingSample(reads uint64) ContainerStats {
 		MemoryUsageBytes: testDeclaredBytes - testDeclaredBytes/50, MemoryUsageObserved: true,
 		MemoryLimitBytes: testDeclaredBytes, MemoryLimitObserved: true,
 		BlockReadBytes: reads, BlockReadObserved: true,
+		CPUUsageUsec: reads / thrashStep * uint64(time.Second/time.Microsecond), CPUUsageObserved: true,
 	}
 }
 
@@ -73,6 +74,15 @@ func TestHandoffEndsAWriterThrashingAtItsMemoryLimit(t *testing.T) {
 	fx.cfg.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 	names := namesFor(hs.RunID)
 	start := clock.Now()
+	fx.cfg.StallInterval = 2 * time.Minute
+	var reportsMu sync.Mutex
+	var reports []StallReport
+	hs.Stall = func(_ context.Context, r StallReport) error {
+		reportsMu.Lock()
+		defer reportsMu.Unlock()
+		reports = append(reports, r)
+		return nil
+	}
 	var ended time.Time
 	var endArgv []string
 	fx.rt.onExecRead = func(_ context.Context, id string, argv []string, _ int) ([]byte, error) {
@@ -103,6 +113,12 @@ func TestHandoffEndsAWriterThrashingAtItsMemoryLimit(t *testing.T) {
 	if rec := j.snapshot(hs.RunID); rec == nil || !rec.WriterMemoryLimitKill {
 		t.Fatalf("journal record = %+v, want the memory-limit kill marked", rec)
 	}
+	reportsMu.Lock()
+	if len(reports) == 0 || reports[0].MemoryPressure != nil || reports[0].Silence == nil ||
+		reports[0].Silence.CPU <= 0 || reports[0].Silence.Over <= 0 {
+		t.Errorf("first stall report = %+v, want a silence report carrying the writer's CPU use", reports)
+	}
+	reportsMu.Unlock()
 	for _, want := range []string{
 		`msg="ward launch"`, "ended=memory_limit", "memory_limit_kill=true",
 		"thrash_read_bytes_per_minute=" + strconv.FormatUint(2*thrashStep, 10),
@@ -252,6 +268,9 @@ func TestThrashWatchEndsOnlySustainedRereadsAtTheLimit(t *testing.T) {
 			if ended, _ := w.endedWriter(); ended != wantEnded || rt.ends != tc.ends {
 				t.Fatalf("ended = %v after %d end commands, want %v after %d", ended, rt.ends, wantEnded, tc.ends)
 			}
+			if cpu := w.latestCPU(); (cpu == nil) != wantEnded {
+				t.Fatalf("latest CPU sample = %+v with ended %v, want one from every read until the writer ends", cpu, wantEnded)
+			}
 		})
 	}
 }
@@ -280,7 +299,7 @@ func TestStallWatchReportsMemoryPressureAsItsOwnState(t *testing.T) {
 	for _, p := range []*MemoryPressure{nil, pressure(1), pressure(2), nil} {
 		now = now.Add(time.Minute)
 		lastByte = now
-		w.poll(p)
+		w.poll(p, nil)
 		w.calls.Wait()
 	}
 	w.finish()

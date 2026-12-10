@@ -531,7 +531,10 @@ func (b *Backend) Handoff(ctx context.Context, hs HandoffSpec) (result *HandoffR
 	thrash := newThrashWatch(b.rt, b.cfg, hs, names.Agent)
 	err = b.runtimeOps.waitStoppedObserving(
 		ctx, names.Agent, st.agent, st.ownershipLabel, b.cfg.WriterStopTimeout,
-		func(ctx context.Context) { st.stall.poll(thrash.poll(ctx)) },
+		func(ctx context.Context) {
+			pressure := thrash.poll(ctx)
+			st.stall.poll(pressure, thrash.latestCPU())
+		},
 	)
 	unregisterLive()
 	if err != nil {

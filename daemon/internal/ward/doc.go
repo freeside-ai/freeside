@@ -333,8 +333,10 @@
 //   - `container stats --format json --no-stream <id>` prints a one-entry
 //     array. memoryUsageBytes and memoryLimitBytes are bytes, and the limit
 //     equals the declared size; blockReadBytes is a running total since the
-//     container started. A stopped container prints `[]`. Each field is
-//     optional in 1.1.0's source, so a missing one reads as no pressure.
+//     container started, and cpuUsageUsec is the container's CPU time in
+//     microseconds, also a running total since it started. A stopped
+//     container prints `[]`. Each field is optional in 1.1.0's source, so a
+//     missing one reads as no pressure, or as CPU use unobserved.
 //   - A writer that rereads its file cache at its memory limit keeps running
 //     and logs no kill line to the boot log, so only those stats show it
 //     (docs/spikes/ward-density.md, Memory Thrash).
@@ -428,11 +430,12 @@
 //     writer input volume
 //   - instruction.go the Claude instruction bundle composed from the
 //     exact-base snapshot, its seeding, and its observation from another VM
-//   - stall.go stallWatch, the running writer's stall heartbeat (§5.12)
+//   - stall.go stallWatch, the running writer's stall heartbeat (§5.12),
+//     and the CPU time the writer used during a provider silence
 //   - memory_pressure.go thrashWatch, which samples a running writer's
-//     stats and, when it rereads from disk at its memory limit for
-//     MemoryPressureEndWindow, ends the agent's processes so the writer
-//     fails as a memory-limit kill
+//     stats, keeps its latest CPU time for the stall watch, and, when it
+//     rereads from disk at its memory limit for MemoryPressureEndWindow,
+//     ends the agent's processes so the writer fails as a memory-limit kill
 //   - writer_outcome.go the writer's exit-status marker proof and
 //     ErrWriterFailed
 //   - failure_evidence.go bounded diagnostic output from a failed launch
