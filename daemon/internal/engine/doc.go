@@ -194,7 +194,7 @@
 //     inside image upkeep (§5.7)
 //   - production_rebuild.go, project_image_build_gate.go
 //     candidate image rebuilds and the project-image build gate
-//   - build_cache_choice.go choosing a stored build cache for verification
+//   - build_cache_choice.go choosing a stored build cache for verification and writers
 //   - build_cache_upkeep.go building a cache from a served default-branch tip
 //   - backup_payloads.go outbox blob extractors read by the backup checkpoint
 //

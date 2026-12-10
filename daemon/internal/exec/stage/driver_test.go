@@ -3011,6 +3011,10 @@ func TestRecoveryOfLostHandoffReportsNoResult(t *testing.T) {
 		return &ward.RecoveryResult{Outcome: ward.RecoveryLoss}, nil
 	}}
 	d := newTestDriver(t, gate, newStubExports())
+	d.SetBuildCache(func(context.Context, domain.BaseRevision, domain.ImageRef, string) ward.BuildCacheSource {
+		t.Error("recovery called the build-cache chooser")
+		return stubBuildCacheSource{}
+	})
 	spec := testStartSpec()
 	inputs := stageInputs(t, &spec)
 	instructions, _ := ward.VendorInstructionsFromStageInputs(inputs)
@@ -3031,4 +3035,79 @@ func TestRecoveryOfLostHandoffReportsNoResult(t *testing.T) {
 	if _, err := d.Collect(ctx, testInvoke); !errors.Is(err, exec.ErrNoResult) {
 		t.Fatalf("Collect after loss = %v, want ErrNoResult", err)
 	}
+}
+
+type stubBuildCacheSource struct{}
+
+func (stubBuildCacheSource) Unpack(context.Context, string) (domain.Digest, error) {
+	return "", nil
+}
+
+func TestHandoffSpecBuildCacheSelection(t *testing.T) {
+	t.Parallel()
+	t.Run("implementation passes base image and seed", func(t *testing.T) {
+		t.Parallel()
+		d := newTestDriver(t, &stubGate{}, newStubExports())
+		in := testHandoffIntent(t, d)
+		want := stubBuildCacheSource{}
+		calls := 0
+		var gotBase domain.BaseRevision
+		var gotImage domain.ImageRef
+		var gotCheckout string
+		d.SetBuildCache(func(
+			_ context.Context, base domain.BaseRevision, image domain.ImageRef, checkoutDir string,
+		) ward.BuildCacheSource {
+			calls++
+			gotBase, gotImage, gotCheckout = base, image, checkoutDir
+			return want
+		})
+		hs, err := d.handoffSpec(context.Background(), in)
+		if err != nil {
+			t.Fatalf("handoffSpec = %v", err)
+		}
+		if calls != 1 {
+			t.Fatalf("chooser calls = %d, want 1", calls)
+		}
+		if gotBase != in.Spec.Base || gotImage != in.Spec.ImageRef || gotCheckout != in.Seed {
+			t.Errorf("chooser got (%+v, %q, %q), want (%+v, %q, %q)",
+				gotBase, gotImage, gotCheckout, in.Spec.Base, in.Spec.ImageRef, in.Seed)
+		}
+		if hs.BuildCache != want {
+			t.Errorf("hs.BuildCache = %v, want %v", hs.BuildCache, want)
+		}
+	})
+
+	t.Run("specification never calls chooser", func(t *testing.T) {
+		t.Parallel()
+		d := newTestDriver(t, &stubGate{}, newStubExports())
+		in := testHandoffIntent(t, d)
+		in.Spec.StageID = domain.SpecificationStageID(in.Spec.RunID)
+		called := false
+		d.SetBuildCache(func(context.Context, domain.BaseRevision, domain.ImageRef, string) ward.BuildCacheSource {
+			called = true
+			return stubBuildCacheSource{}
+		})
+		hs, err := d.handoffSpec(context.Background(), in)
+		if err != nil {
+			t.Fatalf("handoffSpec = %v", err)
+		}
+		if called {
+			t.Error("specification stage called the build-cache chooser")
+		}
+		if hs.BuildCache != nil {
+			t.Error("specification stage received a build cache")
+		}
+	})
+
+	t.Run("provider build cache is refused", func(t *testing.T) {
+		t.Parallel()
+		d := newTestDriver(t, &stubGate{}, newStubExports())
+		d.provider = testProvider{handoffMutate: func(hs *ward.HandoffSpec) {
+			hs.BuildCache = stubBuildCacheSource{}
+		}}
+		in := testHandoffIntent(t, d)
+		if _, err := d.handoffSpec(context.Background(), in); !errors.Is(err, ErrUnsupportedStart) {
+			t.Fatalf("handoffSpec = %v, want ErrUnsupportedStart", err)
+		}
+	})
 }

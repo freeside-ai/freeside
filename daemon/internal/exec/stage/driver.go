@@ -47,6 +47,7 @@ type Config struct {
 	PreJob               func(context.Context, domain.InvocationID, domain.ImageRef) error
 	Stall                func(ctx context.Context, id domain.InvocationID, stalled bool) error
 	AdoptedRegistryHosts func(ctx context.Context, repositoryID int64) ([]string, error)
+	BuildCache           func(ctx context.Context, base domain.BaseRevision, image domain.ImageRef, checkoutDir string) ward.BuildCacheSource
 	Import               importer.Options
 	Preparation          []string
 	Now                  func() time.Time
@@ -82,6 +83,7 @@ type Driver struct {
 	stall               func(context.Context, domain.InvocationID, bool) error
 	recoveryStall       func(context.Context, RecoveryStall) error
 	adoptedHosts        func(context.Context, int64) ([]string, error)
+	buildCache          func(context.Context, domain.BaseRevision, domain.ImageRef, string) ward.BuildCacheSource
 	imports             importer.Options
 	prepare             []string
 	now                 func() time.Time
@@ -202,6 +204,17 @@ func (d *Driver) validatedProviderRunID(id domain.InvocationID) (string, error) 
 }
 
 func (d *Driver) handoffSpec(ctx context.Context, in intent) (ward.HandoffSpec, error) {
+	hs, err := d.handoffSpecWithoutBuildCache(ctx, in)
+	if err != nil {
+		return ward.HandoffSpec{}, err
+	}
+	if d.buildCache != nil && in.Spec.StageID != domain.SpecificationStageID(in.Spec.RunID) {
+		hs.BuildCache = d.buildCache(ctx, in.Spec.Base, in.Spec.ImageRef, in.Seed)
+	}
+	return hs, nil
+}
+
+func (d *Driver) handoffSpecWithoutBuildCache(ctx context.Context, in intent) (ward.HandoffSpec, error) {
 	providerInput := providerHandoffInputFrom(in)
 	hs, err := d.provider.HandoffSpec(ctx, providerInput)
 	if err != nil {
@@ -255,6 +268,11 @@ func (d *Driver) handoffSpec(ctx context.Context, in intent) (ward.HandoffSpec, 
 	case len(hs.RegistryHosts) != 0:
 		return ward.HandoffSpec{}, fmt.Errorf(
 			"%w: provider handoff chose a registry set; it comes from the run's policy",
+			ErrUnsupportedStart,
+		)
+	case hs.BuildCache != nil:
+		return ward.HandoffSpec{}, fmt.Errorf(
+			"%w: provider handoff chose a build cache; it comes from the daemon",
 			ErrUnsupportedStart,
 		)
 	case !vendorInstructionsEqual(hs.Agent.VendorInstructions, in.Instructions):
@@ -498,6 +516,7 @@ func New(cfg Config) (*Driver, error) {
 		stall:           cfg.Stall,
 		recoveryStall:   cfg.RecoveryStall,
 		adoptedHosts:    cfg.AdoptedRegistryHosts,
+		buildCache:      cfg.BuildCache,
 		imports:         cfg.Import, prepare: slices.Clone(cfg.Preparation),
 		now: cfg.Now, lifetime: cfg.Lifetime, hostLost: cfg.HostLost,
 		logger: pipelineLogger(
@@ -695,7 +714,7 @@ func (d *Driver) StartWithInputs(
 		if _, _, err := d.cordonLaunch(ctx, in); err != nil {
 			return err
 		}
-	} else if _, err := d.handoffSpec(ctx, in); err != nil {
+	} else if _, err := d.handoffSpecWithoutBuildCache(ctx, in); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
@@ -738,6 +757,12 @@ func (d *Driver) SetRecoveryLauncher(launch func(context.Context, domain.RunID, 
 
 func (d *Driver) SetRecoveryObserver(observe func(context.Context, domain.RunID, func(context.Context) error) error) {
 	d.recoveryObserver = observe
+}
+
+func (d *Driver) SetBuildCache(
+	choose func(ctx context.Context, base domain.BaseRevision, image domain.ImageRef, checkoutDir string) ward.BuildCacheSource,
+) {
+	d.buildCache = choose
 }
 
 func WithTaskCancellation(ctx, task context.Context) context.Context {

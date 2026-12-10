@@ -364,6 +364,7 @@ func ComposeClaudeWorkflow(
 	verifyScratchDir := filepath.Join(stateDir, "verify-scratch")
 	buildCaches := openBuildCaches(stateDir, cfg.Logger)
 	composeBuildCaches(upkeeps, buildCaches, cfg, claudeWiring, memory, verifyScratchDir)
+	claudeWiring.setWriterBuildCache(st, buildCaches, verifyScratchDir, cfg.Logger)
 	if claudeWiring.bindImageUpkeep != nil {
 		claudeWiring.bindImageUpkeep(upkeeps.pendingResolution)
 	}

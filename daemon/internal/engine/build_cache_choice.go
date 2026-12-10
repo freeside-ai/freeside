@@ -11,8 +11,59 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/buildcache"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/gitrun"
+	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
+	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
+
+func WriterBuildCache(
+	st *store.Store, caches *buildcache.Store, workDir string, logger *slog.Logger,
+) func(ctx context.Context, base domain.BaseRevision, image domain.ImageRef, checkoutDir string) ward.BuildCacheSource {
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	return func(
+		ctx context.Context, base domain.BaseRevision, imageRef domain.ImageRef, checkoutDir string,
+	) ward.BuildCacheSource {
+		if st == nil || caches == nil {
+			return nil
+		}
+		log := logger.With("base", base.BaseSHA, "image", string(imageRef))
+		var (
+			image domain.ProjectImage
+			found bool
+		)
+		if err := st.Read(ctx, func(tx *store.ReadTx) error {
+			var err error
+			image, found, err = tx.GetProjectImageByRef(ctx, imageRef)
+			return err
+		}); err != nil {
+			log.Warn("no build cache chosen; writer runs cold", "error", err)
+			return nil
+		}
+		if !found {
+			log.Info("no project image record for writer image; writer runs cold")
+			return nil
+		}
+		if image.RepositoryID != base.RepositoryID {
+			log.Warn("writer project image belongs to another repository; writer runs cold",
+				"image_repository_id", image.RepositoryID, "base_repository_id", base.RepositoryID)
+			return nil
+		}
+		record, err := chooseBuildCache(ctx, caches, image, workDir, checkoutDir, base.BaseSHA)
+		if err != nil {
+			log.Warn("no build cache chosen; writer runs cold", "error", err)
+			return nil
+		}
+		if record == nil {
+			log.Info("no stored build cache fits; writer runs cold")
+			return nil
+		}
+		log.Info("writer seeds from a build cache",
+			"build_cache", string(record.Digest), "build_cache_commit", record.CommitSHA)
+		return chosenBuildCache{caches: caches, record: *record, logger: log}
+	}
+}
 
 func (w *productionPublicationWorkflow) verificationBuildCache(
 	ctx context.Context, binding productionBinding, checkoutDir, baseSHA string,
