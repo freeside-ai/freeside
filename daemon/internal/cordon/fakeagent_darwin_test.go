@@ -216,8 +216,22 @@ func steer() int {
 	}
 }
 
+func nohupSleepCommand() (*exec.Cmd, error) {
+	out, err := exec.Command("/usr/bin/nohup", "/usr/bin/true").CombinedOutput()
+	if err == nil {
+		return exec.Command("/usr/bin/nohup", "/bin/sleep", "600"), nil
+	}
+	if strings.Contains(string(out), "can't detach from console") {
+		return exec.Command("/bin/sh", "-c", "trap '' HUP; exec /bin/sleep 600"), nil
+	}
+	return nil, fmt.Errorf("probe /usr/bin/nohup: %w: %s", err, strings.TrimSpace(string(out)))
+}
+
 func spawnSurvivors() error {
-	nohup := exec.Command("/usr/bin/nohup", "/bin/sleep", "600")
+	nohup, err := nohupSleepCommand()
+	if err != nil {
+		return err
+	}
 	if err := nohup.Start(); err != nil {
 		return err
 	}

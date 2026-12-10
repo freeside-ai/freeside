@@ -74,6 +74,30 @@ Round 1, Codex gpt-6.2-sol at high effort, told to refute both diffs:
   single affected PR (or landing any behind-`main` PR first) switches it to
   `fleet-mini` without changing its head OID.
 
+## Live Proof Findings (2026-12-10)
+
+Running `#4489` live on `fleet-mini` passed `convergence` (Swift tests,
+screenshot regressions, and `swift-format`), `app / apps` (`xcodebuild`), and
+`scripts / Mac installer`, and exposed two persistent/headless LaunchDaemon
+issues that were fixed on `#4489`:
+
+- **Go module cache tar extraction failed on read-only `0555` directories:**
+  `actions/cache@v4` on `GOMODCACHE` logged `Can't unlink already-existing
+  object: Permission denied` against `/Users/ci/go/pkg/mod`. Skipped `Cache Go
+  modules` when `runner.environment == 'self-hosted'` in `daemon-ci.yml` and
+  `convergence-ci.yml` so `fleet-mini` uses `ci`'s persistent module cache.
+- **`/usr/bin/nohup` exits 127 inside a headless `LaunchDaemon`:** Apple's
+  `/usr/bin/nohup` calls `_vprocmgr_detach_from_console(0)` before `execvp` and
+  exits 127 (`can't detach from console`) when running under `ci`'s `system`
+  LaunchDaemon (`DesktopSession: false`, `Console: false`). That caused
+  `TestHostLaunchThatDiedWhileTheDaemonWasDownEndsLost` to see a dead zombie
+  `nohup` before killing `supervisor` or `agent`. `spawnSurvivors()` in
+  `daemon/internal/cordon/fakeagent_darwin_test.go` now probes
+  `/usr/bin/nohup /usr/bin/true` and falls back to `/bin/sh -c "trap '' HUP;
+  exec /bin/sleep 600"` only when stderr reports `"can't detach from console"`,
+  preserving `/usr/bin/nohup` on GUI hosts and all three live-survivor
+  assertions everywhere.
+
 ## Revisit When
 
 - Any collaborator with triage, write, or admin access is added to

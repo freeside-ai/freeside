@@ -18,8 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 )
 
@@ -192,43 +190,15 @@ func TestHostLaunchThatDiedWhileTheDaemonWasDownEndsLost(t *testing.T) {
 		t.Fatalf("Launch after Detach = %v, want ErrDetached", err)
 	}
 	supervisor := claimedSupervisor(t, l, id)
-	names := []string{"nohup", "doubleFork", "setsid"}
-	snap := func(stage string) string {
-		var parts []string
-		for i, pid := range survivors {
-			name := fmt.Sprintf("s%d", i)
-			if i < len(names) {
-				name = names[i]
-			}
-			p, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
-			if err != nil {
-				parts = append(parts, fmt.Sprintf("%s(%d):err=%v", name, pid, err))
-				continue
-			}
-			comm := unix.ByteSliceToString(p.Proc.P_comm[:])
-			parts = append(parts, fmt.Sprintf("%s(%d):pid=%d,stat=%d,ppid=%d,xstat=%d,comm=%q", name, pid, p.Proc.P_pid, p.Proc.P_stat, p.Eproc.Ppid, p.Proc.P_xstat, comm))
-		}
-		return stage + ": " + strings.Join(parts, "; ")
-	}
-	trace := []string{snap("before-kill")}
-	for i, pid := range []int{supervisor, agent} {
-		killErr := syscall.Kill(pid, syscall.SIGKILL)
-		if killErr != nil && !errors.Is(killErr, syscall.ESRCH) {
-			t.Fatal(killErr)
+	for _, pid := range []int{supervisor, agent} {
+		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+			t.Fatal(err)
 		}
 		awaitDead(t, pid)
-		label := "after-supervisor-kill"
-		if i == 1 {
-			label = "after-agent-kill"
-		}
-		trace = append(trace, fmt.Sprintf("%s(killErr=%v)", snap(label), killErr))
 	}
-	for i, pid := range survivors {
+	for _, pid := range survivors {
 		if !processLive(t, pid) {
-			errOut, _ := os.ReadFile(l.stderr)
-			supErr, _ := os.ReadFile(l.supervisorStderr)
-			txOut, _ := os.ReadFile(l.transcript)
-			t.Fatalf("survivor[%d] %d died with the agent, so the proof has nothing to end\n%s\nstderr=%q\nsupervisorStderr=%q\ntranscript=%q", i, pid, strings.Join(trace, "\n"), string(errOut), string(supErr), string(txOut))
+			t.Fatalf("survivor %d died with the agent, so the proof has nothing to end", pid)
 		}
 	}
 
