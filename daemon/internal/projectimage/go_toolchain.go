@@ -18,8 +18,8 @@ import (
 )
 
 const (
-	goToolchainVersion       = "1.27.4"
-	goToolchainArchiveSHA256 = "3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92"
+	goToolchainVersion       = "1.27.5"
+	goToolchainArchiveSHA256 = "6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb"
 	goToolchainArchivePath   = "/opt/freeside/project-toolchain/go.tar.gz"
 
 	golangciLintVersion       = "2.15.0"

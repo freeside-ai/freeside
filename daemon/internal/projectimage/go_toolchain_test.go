@@ -219,7 +219,7 @@ func TestBuildContextRefusesUnsupportedGoInputs(t *testing.T) {
 		},
 		{
 			"go directive above the baked version", "daemon",
-			tree{"daemon/go.mod": "module example.test/m\n\ngo 1.27.5\n"},
+			tree{"daemon/go.mod": "module example.test/m\n\ngo 1.27.6\n"},
 			"above the baked Go " + goToolchainVersion, false,
 		},
 		{
