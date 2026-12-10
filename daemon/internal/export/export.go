@@ -21,6 +21,7 @@ type Options struct {
 	MaxEvidenceTotalBytes int64
 	MaxCommitPlanBytes    int64
 	RefuseLinkedFiles     bool
+	SkipBlobSync          bool
 }
 
 const DefaultMaxBlobs = 9_000
@@ -34,6 +35,10 @@ func DefaultOptions() Options {
 		MaxEvidenceBlobBytes:  100 << 20,
 		MaxEvidenceTotalBytes: 1 << 30,
 	}
+}
+
+func (o Options) syncBlobs() bool {
+	return !o.SkipBlobSync
 }
 
 const ManifestFilename = "manifest.json"
@@ -72,7 +77,7 @@ func Export(fsys fs.FS, outDir string, opts Options) (Manifest, error) {
 	if err != nil {
 		return Manifest{}, err
 	}
-	if err := writeEvidence(fsys, outDir, evidence); err != nil {
+	if err := writeEvidence(fsys, outDir, evidence, opts); err != nil {
 		return Manifest{}, err
 	}
 	if err := writeCommitPlan(outDir, plan); err != nil {
@@ -85,7 +90,7 @@ func Export(fsys fs.FS, outDir string, opts Options) (Manifest, error) {
 }
 
 func writeBlobs(fsys fs.FS, outDir string, entries []Entry, opts Options) error {
-	bw, err := newBlobWriter(outDir, "blobs")
+	bw, err := newBlobWriter(outDir, "blobs", opts.syncBlobs())
 	if err != nil {
 		return err
 	}

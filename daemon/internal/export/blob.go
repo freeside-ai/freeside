@@ -13,16 +13,17 @@ import (
 )
 
 type blobWriter struct {
-	dir     string
-	written map[Digest]bool
+	dir       string
+	syncBlobs bool
+	written   map[Digest]bool
 }
 
-func newBlobWriter(outDir, channelDir string) (*blobWriter, error) {
+func newBlobWriter(outDir, channelDir string, syncBlobs bool) (*blobWriter, error) {
 	dir := filepath.Join(outDir, channelDir, "sha256")
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, fmt.Errorf("create blob directory: %w", err)
 	}
-	return &blobWriter{dir: dir, written: map[Digest]bool{}}, nil
+	return &blobWriter{dir: dir, syncBlobs: syncBlobs, written: map[Digest]bool{}}, nil
 }
 
 func (w *blobWriter) blobs() int { return len(w.written) }
@@ -73,8 +74,14 @@ func (w *blobWriter) digestAndStore(fsys fs.FS, p string, store bool, capture io
 		return blobResult{digest: d, size: n, stored: true}, nil
 	}
 	final := filepath.Join(w.dir, contentaddr.Hex(string(d)))
-	if err := tmp.Commit(final); err != nil {
-		return blobResult{}, fmt.Errorf("commit blob for %q: %w", p, err)
+	var commitErr error
+	if w.syncBlobs {
+		commitErr = tmp.Commit(final)
+	} else {
+		commitErr = tmp.CommitWithoutSync(final)
+	}
+	if commitErr != nil {
+		return blobResult{}, fmt.Errorf("commit blob for %q: %w", p, commitErr)
 	}
 	w.written[d] = true
 	return blobResult{digest: d, size: n, stored: true, bytesWritten: n}, nil

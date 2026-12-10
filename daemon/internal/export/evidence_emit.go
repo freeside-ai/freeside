@@ -104,11 +104,11 @@ func validateUTF8EvidenceSource(fsys fs.FS, sourcePath string, size int64) error
 	}
 }
 
-func writeEvidence(fsys fs.FS, outDir string, sources []resolvedEvidenceSource) error {
+func writeEvidence(fsys fs.FS, outDir string, sources []resolvedEvidenceSource, opts Options) error {
 	if len(sources) == 0 {
 		return nil
 	}
-	bw, err := newBlobWriter(outDir, EvidenceBlobsDirname)
+	bw, err := newBlobWriter(outDir, EvidenceBlobsDirname, opts.syncBlobs())
 	if err != nil {
 		return err
 	}
