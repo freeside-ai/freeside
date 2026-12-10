@@ -23,6 +23,7 @@ func rewindAdmittedAgentBases(t *testing.T, ctx context.Context, db *sql.DB) {
 func rewindAgentBaseBumpSchedule(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	execAll(t, ctx, db,
+		`DELETE FROM schema_migrations WHERE name = '0165_device_scope.sql'`,
 		`ALTER TABLE review_admissions DROP COLUMN execution_host_id`,
 		`ALTER TABLE review_admissions DROP COLUMN runner_class`,
 		`DELETE FROM schema_migrations WHERE name = '0164_review_admission_class.sql'`,

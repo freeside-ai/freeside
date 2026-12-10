@@ -53,6 +53,7 @@ func (p *productionPublicationHarness) submitReturnToAgent(t *testing.T, command
 	if err := p.store.Write(p.ctx, func(tx *store.WriteTx) error {
 		return tx.PutDevice(p.ctx, domain.Device{
 			ID: feedbackDevice, DisplayName: "Feedback device", Status: domain.DeviceActive, PairedAt: p.now,
+			Scope: domain.DeviceScopeOperator,
 		})
 	}); err != nil {
 		t.Fatal(err)

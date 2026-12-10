@@ -168,6 +168,10 @@ public final class TaskSubmissionModel {
                 coordinator.finishTaskSubmission(command.command_id)
                 state = .rejected("\(attachment.name) changed after it was saved, so nothing was submitted.")
                 return false
+            case .forbidden:
+                coordinator.store.publish(.unauthenticated)
+                state = .lost
+                return false
             case .undocumented(let statusCode, _):
                 switch statusCode {
                 case 401, 403:

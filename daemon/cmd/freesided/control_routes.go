@@ -139,7 +139,7 @@ func (s pairingControlSocket) Serve() error { return s.pairing.Serve() }
 func (s pairingControlSocket) Close() error { return s.pairing.Close() }
 
 func (s pairingControlSocket) Configure(
-	apiURL string, mint func(context.Context) (string, domain.PairingCode, error),
+	apiURL string, mint func(context.Context, domain.DeviceScope) (string, domain.PairingCode, error),
 ) {
 	s.pairing.configure(apiURL, mint)
 }

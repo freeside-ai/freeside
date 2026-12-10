@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
@@ -29,18 +30,24 @@ func runPairingCodeCommand(ctx context.Context, args []string, stdout, stderr io
 	flags := flag.NewFlagSet("freesided pairing-code", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	stateDir := flags.String("state-dir", "", "existing state directory of the running daemon (required)")
+	scopeFlag := flags.String("scope", string(domain.DeviceScopeOperator),
+		"scope the paired device gets: operator, or submit_only (read the revision and submit tasks)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 {
 		return errors.New("unexpected positional arguments")
 	}
+	scope, err := domain.ParseDeviceScope(*scopeFlag)
+	if err != nil {
+		return fmt.Errorf("-scope: %w", err)
+	}
 	canonical, client, closeClient, err := pairingControlClient(*stateDir, 5*time.Second)
 	if err != nil {
 		return err
 	}
 	defer closeClient()
-	body, err := json.Marshal(pairingCodeRequest{StateDir: canonical})
+	body, err := json.Marshal(pairingCodeRequestFor(canonical, scope))
 	if err != nil {
 		return err
 	}
@@ -139,4 +146,12 @@ func pairingControlLockHeld(lockPath string) (bool, error) {
 		return false, err
 	}
 	return false, syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+}
+
+func pairingCodeRequestFor(stateDir string, scope domain.DeviceScope) pairingCodeRequest {
+	request := pairingCodeRequest{StateDir: stateDir}
+	if scope != domain.DeviceScopeOperator {
+		request.Scope = string(scope)
+	}
+	return request
 }

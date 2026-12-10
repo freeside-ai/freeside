@@ -642,7 +642,8 @@ public actor MockServer {
                     display_name: request.display_name,
                     status: .active,
                     paired_at: Self.pairedInstant,
-                    revoked_at: try .init(unvalidatedValue: nil)
+                    revoked_at: try .init(unvalidatedValue: nil),
+                    scope: ._operator
                 ))
         )
         devicesByID[deviceID] = snapshot
@@ -680,7 +681,8 @@ public actor MockServer {
                         display_name: active.display_name,
                         status: .revoked,
                         paired_at: active.paired_at,
-                        revoked_at: Self.revokedInstant
+                        revoked_at: Self.revokedInstant,
+                        scope: active.scope
                     ))
             )
             devicesByID[id] = snapshot

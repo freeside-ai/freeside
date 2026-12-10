@@ -459,6 +459,7 @@ func approveSubmittedSpecification(t *testing.T, acceptedBody string) approvedSu
 	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
 		if err := tx.PutDevice(t.Context(), domain.Device{
 			ID: "device-submit", DisplayName: "Operator", Status: domain.DeviceActive, PairedAt: now,
+			Scope: domain.DeviceScopeOperator,
 		}); err != nil {
 			return err
 		}

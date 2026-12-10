@@ -53,6 +53,7 @@ func (f notifyTestFixture) pair(t *testing.T, id domain.DeviceID, name string) {
 		return tx.PutDevice(ctx, domain.Device{
 			ID: id, DisplayName: name,
 			Status: domain.DeviceActive, PairedAt: time.Date(2026, 7, 21, 12, 0, 0, 0, time.UTC),
+			Scope: domain.DeviceScopeOperator,
 		})
 	}); err != nil {
 		t.Fatalf("put device %s: %v", id, err)

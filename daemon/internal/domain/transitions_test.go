@@ -553,6 +553,7 @@ func TestValidateDeviceTransition(t *testing.T) {
 	active := domain.Device{
 		ID: "device-1", DisplayName: "Ben's iPhone",
 		Status: domain.DeviceActive, PairedAt: paired,
+		Scope: domain.DeviceScopeOperator,
 	}
 	revoked := active
 	revoked.Status = domain.DeviceRevoked
@@ -578,6 +579,7 @@ func TestValidateDeviceTransition(t *testing.T) {
 		{"identity changes", active, func() domain.Device { d := active; d.ID = "device-other"; return d }()},
 		{"paired_at changes", active, func() domain.Device { d := active; d.PairedAt = paired.Add(time.Minute); return d }()},
 		{"revoked reactivates", revoked, active},
+		{"scope changes", active, func() domain.Device { d := active; d.Scope = domain.DeviceScopeSubmitOnly; return d }()},
 		{"recorded revoked_at changes", revoked, func() domain.Device {
 			d := revoked
 			d.RevokedAt = ptr(paired.Add(2 * time.Hour))
@@ -597,6 +599,7 @@ func TestValidatePairingCodeTransition(t *testing.T) {
 	created := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	fresh := domain.PairingCode{
 		CodeHash: "sha256:code", CreatedAt: created, ExpiresAt: created.Add(10 * time.Minute),
+		Scope: domain.DeviceScopeOperator,
 	}
 	consumed := fresh
 	consumed.ConsumedAt = ptr(created.Add(time.Minute))
@@ -618,6 +621,7 @@ func TestValidatePairingCodeTransition(t *testing.T) {
 		{"created_at changes", fresh, func() domain.PairingCode { p := fresh; p.CreatedAt = created.Add(time.Second); return p }()},
 		{"expires_at changes", fresh, func() domain.PairingCode { p := fresh; p.ExpiresAt = created.Add(time.Hour); return p }()},
 		{"consumption cleared", consumed, fresh},
+		{"scope changes", fresh, func() domain.PairingCode { p := fresh; p.Scope = domain.DeviceScopeSubmitOnly; return p }()},
 		{"consumed_at rewritten", consumed, func() domain.PairingCode {
 			p := consumed
 			p.ConsumedAt = ptr(created.Add(2 * time.Minute))

@@ -12,6 +12,7 @@ func TestPairingCodeValidate(t *testing.T) {
 	base := time.Date(2026, 5, 6, 7, 8, 9, 0, time.UTC)
 	valid := domain.PairingCode{
 		CodeHash: "sha256:e5da4a1cdb3c241cc8b3f2a9d7ba70a679960729bd9d8700791d412b34feef97", CreatedAt: base, ExpiresAt: base.Add(10 * time.Minute),
+		Scope: domain.DeviceScopeOperator,
 	}
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("valid pairing code rejected: %v", err)
@@ -36,6 +37,8 @@ func TestPairingCodeValidate(t *testing.T) {
 	}{
 		{"empty code_hash", func(p *domain.PairingCode) { p.CodeHash = "" }, domain.ErrEmptyID},
 		{"plaintext code as code_hash", func(p *domain.PairingCode) { p.CodeHash = "483911" }, domain.ErrPlaintextCredential},
+		{"zero scope", func(p *domain.PairingCode) { p.Scope = "" }, domain.ErrInvalidDeviceScope},
+		{"unregistered scope", func(p *domain.PairingCode) { p.Scope = "unknown" }, domain.ErrInvalidDeviceScope},
 		{"zero created_at", func(p *domain.PairingCode) { p.CreatedAt = time.Time{} }, domain.ErrMissingTimestamp},
 		{"zero expires_at", func(p *domain.PairingCode) { p.ExpiresAt = time.Time{} }, domain.ErrMissingTimestamp},
 		{"expires before created", func(p *domain.PairingCode) {

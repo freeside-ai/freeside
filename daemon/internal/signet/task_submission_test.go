@@ -70,7 +70,7 @@ func newSubmitTaskService(t *testing.T, submitter signet.TaskSubmitter, deviceSt
 		t.Fatalf("NewBlobStore: %v", err)
 	}
 	pairedAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	device := domain.Device{ID: "device-1", DisplayName: "Test Mac", Status: deviceStatus, PairedAt: pairedAt}
+	device := domain.Device{ID: "device-1", DisplayName: "Test Mac", Status: deviceStatus, PairedAt: pairedAt, Scope: domain.DeviceScopeOperator}
 	if deviceStatus == domain.DeviceRevoked {
 		revokedAt := pairedAt.Add(time.Hour)
 		device.RevokedAt = &revokedAt
@@ -193,7 +193,15 @@ func TestSubmitTaskCommandRejectsReusedCommandID(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	submitter := &fakeTaskSubmitter{}
-	service, _ := newSubmitTaskService(t, submitter, domain.DeviceActive)
+	service, st := newSubmitTaskService(t, submitter, domain.DeviceActive)
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
+		return tx.PutDevice(ctx, domain.Device{
+			ID: "device-2", DisplayName: "Other Mac", Status: domain.DeviceActive,
+			PairedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), Scope: domain.DeviceScopeOperator,
+		})
+	}); err != nil {
+		t.Fatalf("seed second device: %v", err)
+	}
 
 	if _, err := service.Submit(ctx, submitTaskCommand("cmd-1", "Add a health endpoint.", "Health endpoint")); err != nil {
 		t.Fatalf("submit: %v", err)
@@ -383,6 +391,7 @@ func newRealSubmitTaskHandlerAndStore(t *testing.T) (http.Handler, *store.Store)
 		return tx.PutDevice(ctx, domain.Device{
 			ID: "device-1", DisplayName: "Mac", Status: domain.DeviceActive,
 			PairedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+			Scope:    domain.DeviceScopeOperator,
 		})
 	}); err != nil {
 		t.Fatalf("seed device: %v", err)

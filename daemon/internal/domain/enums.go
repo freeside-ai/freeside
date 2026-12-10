@@ -938,13 +938,16 @@ func (m ConnectionMode) valid() bool {
 
 type DeviceScope string
 
-const DeviceScopeOperator DeviceScope = "operator"
+const (
+	DeviceScopeOperator   DeviceScope = "operator"
+	DeviceScopeSubmitOnly DeviceScope = "submit_only"
+)
 
-var AllDeviceScopes = []DeviceScope{DeviceScopeOperator}
+var AllDeviceScopes = []DeviceScope{DeviceScopeOperator, DeviceScopeSubmitOnly}
 
 func (s DeviceScope) valid() bool {
 	switch s {
-	case DeviceScopeOperator:
+	case DeviceScopeOperator, DeviceScopeSubmitOnly:
 		return true
 	default:
 		return false

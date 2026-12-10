@@ -866,6 +866,7 @@ func TestCodexAuthStateRequiresVerifiedCommandBackedRecovery(t *testing.T) {
 
 	device := domain.Device{
 		ID: "device-1", DisplayName: "operator", Status: domain.DeviceActive, PairedAt: at,
+		Scope: domain.DeviceScopeOperator,
 	}
 	if err := st.Write(ctx, func(tx *store.WriteTx) error { return tx.PutDevice(ctx, device) }); err != nil {
 		t.Fatal(err)

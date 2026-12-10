@@ -324,6 +324,7 @@ func (f corpusFixture) resolvePublicationBlockByRerun(
 		return tx.PutDevice(ctx, domain.Device{
 			ID: deviceID, DisplayName: "Corpus reevaluation device",
 			Status: domain.DeviceActive, PairedAt: f.at,
+			Scope: domain.DeviceScopeOperator,
 		})
 	})
 	if _, err := f.service.Submit(ctx, signet.ClientCommand{
@@ -489,6 +490,7 @@ func TestRunObservationCorpusValidBaselines(t *testing.T) {
 			return tx.PutDevice(ctx, domain.Device{
 				ID: deviceID, DisplayName: "Corpus legacy stop device",
 				Status: domain.DeviceActive, PairedAt: f.at,
+				Scope: domain.DeviceScopeOperator,
 			})
 		})
 		if _, err := f.service.Submit(ctx, signet.ClientCommand{

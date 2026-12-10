@@ -108,11 +108,13 @@ func TestSignetWireGoldens(t *testing.T) {
 	device := domain.Device{
 		ID: "device-569", DisplayName: "Fixture iPhone",
 		Status: domain.DeviceActive, PairedAt: createdAt,
+		Scope: domain.DeviceScopeOperator,
 	}
 	revokedAt := createdAt.Add(48 * time.Hour)
 	revokedDevice := domain.Device{
 		ID: "device-570", DisplayName: "Fixture Mac",
 		Status: domain.DeviceRevoked, PairedAt: createdAt, RevokedAt: &revokedAt,
+		Scope: domain.DeviceScopeOperator,
 	}
 	pairingFacts := PairingFacts{
 		HostDisplayName: "fixture-host.local",

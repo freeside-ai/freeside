@@ -622,6 +622,7 @@ func taskLineProposal(t *testing.T, f *agentAdmissionFixture) (ProposalAdmission
 	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.PutDevice(ctx, domain.Device{
 			ID: "device-lines", DisplayName: "Mac", Status: domain.DeviceActive, PairedAt: agentTestAt.Add(-time.Hour),
+			Scope: domain.DeviceScopeOperator,
 		})
 	}); err != nil {
 		t.Fatal(err)

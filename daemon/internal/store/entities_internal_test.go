@@ -699,6 +699,7 @@ func TestSnapshotRejectsForgedMetadata(t *testing.T) {
 	device := domain.Device{
 		ID: "device-1", DisplayName: "Ben's iPhone", Status: domain.DeviceActive,
 		PairedAt: time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC),
+		Scope:    domain.DeviceScopeOperator,
 	}
 	deviceBody, err := encode(device)
 	if err != nil {

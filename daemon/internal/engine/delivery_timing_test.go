@@ -33,6 +33,7 @@ func newDeliveryNotifier(t *testing.T, st *store.Store) *deliveryNotifier {
 	device := domain.Device{
 		ID: "device-notified", DisplayName: "notified phone",
 		Status: domain.DeviceActive, PairedAt: now,
+		Scope: domain.DeviceScopeOperator,
 	}
 	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
 		return tx.PutDevice(t.Context(), device)

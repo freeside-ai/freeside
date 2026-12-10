@@ -278,13 +278,16 @@ func (s *Service) submitDecisionTransaction(ctx context.Context, in ClientComman
 	var result CommandResult
 	approvedFiling, approvedAdoption := false, false
 	err = s.store.Write(ctx, func(tx *store.WriteTx) error {
+		if err := gateCommandSenderScope(ctx, tx, command.DeviceID, domain.CommandKindDecision); err != nil {
+			return fmt.Errorf("submit command %q: %w", command.CommandID, err)
+		}
 		_, _, getErr := tx.GetCommandSnapshot(ctx, command.CommandID)
 		if getErr != nil && !errors.Is(getErr, store.ErrNotFound) {
 			return getErr
 		}
 		replay := getErr == nil
 		if !replay {
-			if err := gateActiveDevice(ctx, tx, command.DeviceID); err != nil {
+			if err := gateActiveCommandSender(ctx, tx, command.DeviceID, domain.CommandKindDecision); err != nil {
 				return fmt.Errorf("submit command %q: %w", command.CommandID, err)
 			}
 			if err := validateLineSelections(ctx, &tx.ReadTx, in.Payload.TaskLines); err != nil {

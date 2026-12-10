@@ -42,7 +42,7 @@ func (s *Service) submitDelivery(
 		hint notification
 	)
 	err := s.store.Write(ctx, func(tx *store.WriteTx) error {
-		if err := gateActiveDevice(ctx, tx, deviceID); err != nil {
+		if err := gateActiveOperator(ctx, tx, deviceID); err != nil {
 			return err
 		}
 		item, _, err := tx.GetAttentionItemSnapshot(ctx, itemID)
@@ -141,7 +141,7 @@ func nextAttempt(ctx context.Context, tx *store.WriteTx, itemID domain.ItemID, d
 func (s *Service) RecordDeliveryOpened(ctx context.Context, itemID domain.ItemID, deviceID domain.DeviceID, channel string, attempt int) (domain.AttentionDelivery, error) {
 	var out domain.AttentionDelivery
 	err := s.store.Write(ctx, func(tx *store.WriteTx) error {
-		if err := gateActiveDevice(ctx, tx, deviceID); err != nil {
+		if err := gateActiveOperator(ctx, tx, deviceID); err != nil {
 			return err
 		}
 		row, err := tx.GetAttentionDelivery(ctx, itemID, deviceID, channel, attempt)

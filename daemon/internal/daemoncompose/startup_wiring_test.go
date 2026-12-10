@@ -83,6 +83,7 @@ func composeWiredDaemon(
 	if err := d.store.Write(t.Context(), func(tx *store.WriteTx) error {
 		return tx.PutDevice(t.Context(), domain.Device{
 			ID: wiringDevice, DisplayName: "Mac", Status: domain.DeviceActive, PairedAt: intake.now,
+			Scope: domain.DeviceScopeOperator,
 		})
 	}); err != nil {
 		t.Fatal(err)

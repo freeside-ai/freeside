@@ -115,6 +115,7 @@ func (f *workflowFixture) seedDevices(t *testing.T) {
 		for _, id := range []domain.DeviceID{deviceA, deviceB} {
 			if err := tx.PutDevice(ctx, domain.Device{
 				ID: id, DisplayName: string(id), Status: domain.DeviceActive, PairedAt: pairedAt,
+				Scope: domain.DeviceScopeOperator,
 			}); err != nil {
 				return err
 			}
@@ -476,6 +477,7 @@ func TestWorkflowEngineRejectsUnmarkedInvocation(t *testing.T) {
 		return tx.PutDevice(ctx, domain.Device{
 			ID: deviceA, DisplayName: "Device A", Status: domain.DeviceActive,
 			PairedAt: time.Date(2026, 7, 21, 12, 0, 0, 0, time.UTC),
+			Scope:    domain.DeviceScopeOperator,
 		})
 	}); err != nil {
 		t.Fatalf("seed lookalike workflow: %v", err)

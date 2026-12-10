@@ -106,7 +106,7 @@ package final class ExecutionHostsModel {
         case .undocumented(401, _):
             fail(Self.unpairedMessage)
             coordinator.store.publish(.unauthenticated)
-        case .undocumented, nil:
+        case .forbidden, .undocumented, nil:
             fail(Self.loadFailureMessage)
         }
     }

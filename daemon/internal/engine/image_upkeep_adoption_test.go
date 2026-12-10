@@ -68,6 +68,7 @@ func newAdoptionHarnessFrom(
 		return tx.PutDevice(ctx, domain.Device{
 			ID: "device-1", DisplayName: "phone", Status: domain.DeviceActive,
 			PairedAt: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC),
+			Scope:    domain.DeviceScopeOperator,
 		})
 	}); err != nil {
 		t.Fatal(err)

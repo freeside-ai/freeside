@@ -64,7 +64,7 @@ func TestExternalReviewDisputeHumanDecisionSurvivesRestart(t *testing.T) {
 				t.Fatal(err)
 			}
 			if err := p.store.Write(p.ctx, func(tx *store.WriteTx) error {
-				return tx.PutDevice(p.ctx, domain.Device{ID: "human-device", DisplayName: "Human decision device", Status: domain.DeviceActive, PairedAt: p.now})
+				return tx.PutDevice(p.ctx, domain.Device{ID: "human-device", DisplayName: "Human decision device", Status: domain.DeviceActive, PairedAt: p.now, Scope: domain.DeviceScopeOperator})
 			}); err != nil {
 				t.Fatal(err)
 			}

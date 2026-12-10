@@ -147,7 +147,7 @@ func (s *Service) commitReceipt(
 ) (CommandResult, error) {
 	var result CommandResult
 	err := s.store.Write(ctx, func(tx *store.WriteTx) error {
-		if err := gateActiveDevice(ctx, tx, in.DeviceID); err != nil {
+		if err := gateActiveCommandSender(ctx, tx, in.DeviceID, in.Kind); err != nil {
 			return err
 		}
 		if old, snap, err := tx.GetCommandReceipt(ctx, in.CommandID); err == nil {

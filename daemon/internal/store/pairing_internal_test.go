@@ -120,8 +120,9 @@ func TestConsumePairingCodeLeavesExpiryToTheService(t *testing.T) {
 	code := domain.PairingCode{
 		CodeHash:  domain.Digest("sha256:" + strings.Repeat("ab", 32)),
 		CreatedAt: minted, ExpiresAt: minted.Add(10 * time.Minute),
+		Scope: domain.DeviceScopeOperator,
 	}
-	device := domain.Device{ID: "device-late", DisplayName: "Late", Status: domain.DeviceActive, PairedAt: minted}
+	device := domain.Device{ID: "device-late", DisplayName: "Late", Status: domain.DeviceActive, PairedAt: minted, Scope: domain.DeviceScopeOperator}
 	if err := st.Write(ctx, func(tx *WriteTx) error {
 		if err := tx.PutDevice(ctx, device); err != nil {
 			return err
@@ -150,14 +151,16 @@ func newPairingTamperFixture(t *testing.T) pairingTamperFixture {
 	consumed := domain.PairingCode{
 		CodeHash:  domain.Digest("sha256:" + strings.Repeat("aa", 32)),
 		CreatedAt: minted, ExpiresAt: minted.Add(10 * time.Minute),
+		Scope: domain.DeviceScopeOperator,
 	}
 	fresh := domain.PairingCode{
 		CodeHash:  domain.Digest("sha256:" + strings.Repeat("bb", 32)),
 		CreatedAt: minted, ExpiresAt: minted.Add(10 * time.Minute),
+		Scope: domain.DeviceScopeOperator,
 	}
 	if err := st.Write(ctx, func(tx *WriteTx) error {
 		for _, id := range []domain.DeviceID{"device-paired", "device-other"} {
-			if err := tx.PutDevice(ctx, domain.Device{ID: id, DisplayName: string(id), Status: domain.DeviceActive, PairedAt: minted}); err != nil {
+			if err := tx.PutDevice(ctx, domain.Device{ID: id, DisplayName: string(id), Status: domain.DeviceActive, PairedAt: minted, Scope: domain.DeviceScopeOperator}); err != nil {
 				return err
 			}
 		}
@@ -224,6 +227,7 @@ func TestGetDeviceCredentialRefusesAForgedKind(t *testing.T) {
 	device := domain.Device{
 		ID: "device-forged", DisplayName: "Forged", Status: domain.DeviceActive,
 		PairedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+		Scope:    domain.DeviceScopeOperator,
 	}
 	if err := st.Write(ctx, func(tx *WriteTx) error { return tx.PutDevice(ctx, device) }); err != nil {
 		t.Fatal(err)
@@ -239,5 +243,37 @@ func TestGetDeviceCredentialRefusesAForgedKind(t *testing.T) {
 	})
 	if !errors.Is(err, domain.ErrInvalidCredentialKind) {
 		t.Fatalf("GetDeviceCredential of a forged kind = %v, want ErrInvalidCredentialKind", err)
+	}
+}
+
+func TestGetDeviceRefusesABodyWithoutARegisteredScope(t *testing.T) {
+	t.Parallel()
+	for name, update := range map[string]string{
+		"missing":      `UPDATE devices SET body = json_remove(body, '$.scope') WHERE id = ?`,
+		"unregistered": `UPDATE devices SET body = json_set(body, '$.scope', 'unknown') WHERE id = ?`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			st := openTestStore(t)
+			device := domain.Device{
+				ID: "device-scopeless", DisplayName: "Scopeless", Status: domain.DeviceActive,
+				PairedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+				Scope:    domain.DeviceScopeSubmitOnly,
+			}
+			if err := st.Write(ctx, func(tx *WriteTx) error { return tx.PutDevice(ctx, device) }); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.db.ExecContext(ctx, update, string(device.ID)); err != nil {
+				t.Fatalf("tamper: %v", err)
+			}
+			err := st.Read(ctx, func(tx *ReadTx) error {
+				_, err := tx.GetDevice(ctx, device.ID)
+				return err
+			})
+			if !errors.Is(err, domain.ErrInvalidDeviceScope) {
+				t.Fatalf("GetDevice of a %s scope = %v, want ErrInvalidDeviceScope", name, err)
+			}
+		})
 	}
 }

@@ -27,6 +27,7 @@ var (
 	ErrInvalidDeliveryStatus            = errors.New("invalid delivery status")
 	ErrInvalidDeviceStatus              = errors.New("invalid device status")
 	ErrInvalidCredentialKind            = errors.New("invalid device credential kind")
+	ErrInvalidDeviceScope               = errors.New("invalid device scope")
 	ErrInvalidInterruptionClass         = errors.New("invalid interruption class")
 	ErrInvalidAction                    = errors.New("invalid action")
 	ErrInvalidCommandKind               = errors.New("invalid command kind")

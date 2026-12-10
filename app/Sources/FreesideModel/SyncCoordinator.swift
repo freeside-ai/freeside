@@ -308,6 +308,10 @@ public final class SyncCoordinator {
                 } else {
                     await bootstrap()
                 }
+            case .forbidden:
+                let diagnosed = failureFreshness(status: 403)
+                guard generation == syncGeneration else { return }
+                publish(diagnosed)
             case .undocumented(let statusCode, _):
                 let diagnosed = failureFreshness(status: statusCode)
                 guard generation == syncGeneration else { return }
@@ -386,6 +390,10 @@ public final class SyncCoordinator {
                 }
             case .badRequest:
                 let diagnosed = failureFreshness(status: 400)
+                guard generation == syncGeneration else { return }
+                publish(diagnosed)
+            case .forbidden:
+                let diagnosed = failureFreshness(status: 403)
                 guard generation == syncGeneration else { return }
                 publish(diagnosed)
             case .undocumented(let statusCode, _):
@@ -589,6 +597,12 @@ public final class SyncCoordinator {
                     await performHeartbeat()
                 }
                 persistSnapshot()
+            case .forbidden:
+                let diagnosed = failureFreshness(status: 403)
+                guard requestGeneration == runListGeneration,
+                    requestCacheGeneration == cacheGeneration
+                else { return }
+                publish(diagnosed)
             case .undocumented(let statusCode, _):
                 let diagnosed = failureFreshness(status: statusCode)
                 guard requestGeneration == runListGeneration,
@@ -627,7 +641,7 @@ public final class SyncCoordinator {
                 evidence.source == round.source, !evidence.publish_eligible
             else { throw ReviewEvidenceReadError.bindingMismatch }
             return evidence
-        case .notFound, .undocumented:
+        case .notFound, .forbidden, .undocumented:
             throw ReviewEvidenceReadError.unavailable
         }
     }
@@ -672,7 +686,7 @@ public final class SyncCoordinator {
             throw InvocationTranscriptReadError.offsetRefused
         case .notFound:
             throw InvocationTranscriptReadError.unavailable
-        case .undocumented:
+        case .forbidden, .undocumented:
             throw InvocationTranscriptReadError.failed
         }
     }
@@ -693,6 +707,7 @@ public final class SyncCoordinator {
                 switch try await store.client.getRunTimeline(path: .init(run_id: runID)) {
                 case .ok(let ok): .ok(try ok.body.json)
                 case .notFound: .notFound
+                case .forbidden: .undocumented(status: 403)
                 case .undocumented(let statusCode, _): .undocumented(status: statusCode)
                 }
             },
@@ -748,6 +763,7 @@ public final class SyncCoordinator {
                 switch try await store.client.getTaskTimeline(path: .init(task_id: taskID)) {
                 case .ok(let ok): .ok(try ok.body.json)
                 case .notFound: .notFound
+                case .forbidden: .undocumented(status: 403)
                 case .undocumented(let statusCode, _): .undocumented(status: statusCode)
                 }
             },

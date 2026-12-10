@@ -202,6 +202,7 @@ func TestReportDeliveryOpenedRegatesItemOnReplay(t *testing.T) {
 	device := domain.Device{
 		ID: "device-1", DisplayName: "Ben's iPhone",
 		Status: domain.DeviceActive, PairedAt: start,
+		Scope: domain.DeviceScopeOperator,
 	}
 	if err := approving.Write(ctx, func(tx *store.WriteTx) error { return tx.PutDevice(ctx, device) }); err != nil {
 		t.Fatalf("seed device: %v", err)
@@ -249,7 +250,7 @@ func TestPairingTopicMatchesDeliveryTopic(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := newDeliveryFixture(t)
-	code, _, err := f.service.MintPairingCode(ctx)
+	code, _, err := f.service.MintPairingCode(ctx, domain.DeviceScopeOperator)
 	if err != nil {
 		t.Fatalf("MintPairingCode: %v", err)
 	}

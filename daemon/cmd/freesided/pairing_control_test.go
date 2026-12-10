@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -255,15 +256,24 @@ func pairingTestHealth(t *testing.T, client *http.Client, endpoint string) signe
 func startPairingControlTest(t *testing.T, peerUID func(*net.UnixConn) (uint32, error)) (*pairingControl, *atomic.Int64) {
 	t.Helper()
 	var calls atomic.Int64
+	p := serveTestPairingControl(t, peerUID, func(_ context.Context, scope domain.DeviceScope) (string, domain.PairingCode, error) {
+		calls.Add(1)
+		return "TESTCODE", domain.PairingCode{ExpiresAt: time.Now().Add(10 * time.Minute), Scope: scope}, nil
+	})
+	return p, &calls
+}
+
+func serveTestPairingControl(
+	t *testing.T, peerUID func(*net.UnixConn) (uint32, error),
+	mint func(context.Context, domain.DeviceScope) (string, domain.PairingCode, error),
+) *pairingControl {
+	t.Helper()
 	stateDir := t.TempDir()
 	p, err := newPairingControl(filepath.Join(stateDir, "freeside.db"), stateDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.configure("http://127.0.0.1:7331", func(context.Context) (string, domain.PairingCode, error) {
-		calls.Add(1)
-		return "TESTCODE", domain.PairingCode{ExpiresAt: time.Now().Add(10 * time.Minute)}, nil
-	})
+	p.configure("http://127.0.0.1:7331", mint)
 	if peerUID != nil {
 		p.peerUID = peerUID
 	}
@@ -278,7 +288,57 @@ func startPairingControlTest(t *testing.T, peerUID func(*net.UnixConn) (uint32, 
 	if err := p.publish(); err != nil {
 		t.Fatal(err)
 	}
-	return p, &calls
+	return p
+}
+
+func TestPairingCodeCarriesItsScopeToTheMint(t *testing.T) {
+	t.Parallel()
+	var minted []domain.DeviceScope
+	var mu sync.Mutex
+	p := serveTestPairingControl(t, nil, func(_ context.Context, scope domain.DeviceScope) (string, domain.PairingCode, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		minted = append(minted, scope)
+		return "TESTCODE", domain.PairingCode{ExpiresAt: time.Now().Add(10 * time.Minute), Scope: scope}, nil
+	})
+	for _, args := range [][]string{{}, {"-scope", "operator"}, {"-scope", "submit_only"}} {
+		if err := runPairingCodeCommand(t.Context(), append([]string{"-state-dir", p.stateDir}, args...), io.Discard, io.Discard); err != nil {
+			t.Fatalf("pairing-code %v: %v", args, err)
+		}
+	}
+	var stdout bytes.Buffer
+	if err := runPairingCodeCommand(t.Context(), []string{"-state-dir", p.stateDir, "-scope", "admin"}, &stdout, io.Discard); err == nil || stdout.Len() != 0 {
+		t.Fatalf("pairing-code -scope admin = %v with output %q, want a refusal before any request", err, stdout.String())
+	}
+
+	canonical, client, closeIdle, err := pairingControlClient(p.stateDir, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeIdle()
+	for scope, wantStatus := range map[string]int{"admin": http.StatusBadRequest, "": http.StatusOK} {
+		body, err := json.Marshal(pairingCodeRequest{StateDir: canonical, Scope: scope})
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := client.Post("http://pairing-control/pairing-code", "application/json", bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = response.Body.Close()
+		if response.StatusCode != wantStatus {
+			t.Errorf("control request for scope %q = %d, want %d", scope, response.StatusCode, wantStatus)
+		}
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	want := []domain.DeviceScope{
+		domain.DeviceScopeOperator, domain.DeviceScopeOperator, domain.DeviceScopeSubmitOnly, domain.DeviceScopeOperator,
+	}
+	if !slices.Equal(minted, want) {
+		t.Fatalf("minted scopes = %v, want %v", minted, want)
+	}
 }
 
 func TestPairingControlRejectsUnauthorizedPeers(t *testing.T) {
@@ -493,7 +553,7 @@ func TestPairingControlMintFailureEchoesNoCodeOrError(t *testing.T) {
 		t.Fatal(err)
 	}
 	const leaked = "LEAKCODE"
-	p.configure("http://127.0.0.1:7331", func(context.Context) (string, domain.PairingCode, error) {
+	p.configure("http://127.0.0.1:7331", func(context.Context, domain.DeviceScope) (string, domain.PairingCode, error) {
 		return leaked, domain.PairingCode{}, errors.New("mint failed holding code " + leaked + " and token fsd1.secret")
 	})
 	served := make(chan error, 1)
@@ -553,5 +613,21 @@ func TestPairingControlAbsentProbeReleasesTheLockAtOnce(t *testing.T) {
 	}
 	if err := again.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPairingCodeOmitsTheOperatorScopeForAnOlderDaemon(t *testing.T) {
+	t.Parallel()
+	for scope, want := range map[domain.DeviceScope]string{
+		domain.DeviceScopeOperator:   `{"state_dir":"/state"}`,
+		domain.DeviceScopeSubmitOnly: `{"state_dir":"/state","scope":"submit_only"}`,
+	} {
+		body, err := json.Marshal(pairingCodeRequestFor("/state", scope))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(body) != want {
+			t.Errorf("request for %q = %s, want %s", scope, body, want)
+		}
 	}
 }

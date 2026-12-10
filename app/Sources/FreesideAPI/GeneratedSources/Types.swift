@@ -83,6 +83,8 @@ public protocol APIProtocol: Sendable {
     /// or project-list change that moves no revision reaches the client by
     /// the 25-second bound at the latest.
     ///
+    /// Both operator and submit_only devices may read it.
+    ///
     ///
     /// - Remark: HTTP `GET /sync/revision`.
     /// - Remark: Generated from `#/paths//sync/revision/get(getSyncRevision)`.
@@ -337,6 +339,8 @@ public protocol APIProtocol: Sendable {
     /// is rejected with 409 naming that task and writes nothing. Only
     /// explicit manual Retry reuses a saved command; clients never resend
     /// automatically.
+    /// A submit_only device may send only `submit_task`, without attachments;
+    /// every other command kind answers 403, and so does a replay of one.
     /// A stop_task command durably requests cancellation without an attention
     /// item. It binds the observed sync epoch and task version: the epoch must
     /// match, and expected_entity_version is accepted when it is between 1 and
@@ -638,6 +642,8 @@ extension APIProtocol {
     /// `ServerRevision`, read when the daemon answers, so a verdict, lineup,
     /// or project-list change that moves no revision reaches the client by
     /// the 25-second bound at the latest.
+    ///
+    /// Both operator and submit_only devices may read it.
     ///
     ///
     /// - Remark: HTTP `GET /sync/revision`.
@@ -1019,6 +1025,8 @@ extension APIProtocol {
     /// is rejected with 409 naming that task and writes nothing. Only
     /// explicit manual Retry reuses a saved command; clients never resend
     /// automatically.
+    /// A submit_only device may send only `submit_task`, without attachments;
+    /// every other command kind answers 403, and so does a replay of one.
     /// A stop_task command durably requests cancellation without an attention
     /// item. It binds the observed sync epoch and task version: the epoch must
     /// match, and expected_entity_version is accepted when it is between 1 and
@@ -9677,7 +9685,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/DeviceListEntry/last_seen_at`.
             public var last_seen_at: Foundation.Date?
-            /// Whether the daemon notifies this device of new attention items. Off by default: a newly paired device, and any device whose switch was never set, reads false and is sent nothing. Set through `PUT /devices/{device_id}/notifications`, which moves the server revision but not this device's entity_version. Turning a device on does not deliver items already open; only items created after that moment are sent.
+            /// Whether the daemon notifies this device of new attention items. Off by default: a newly paired device, and any device whose switch was never set, reads false and is sent nothing. Set through `PUT /devices/{device_id}/notifications`, which moves the server revision but not this device's entity_version. Turning a device on does not deliver items already open; only items created after that moment are sent. A submit_only device reads false whatever its switch, because it is never sent attention items.
             ///
             ///
             /// - Remark: Generated from `#/components/schemas/DeviceListEntry/notifications_enabled`.
@@ -9689,7 +9697,7 @@ public enum Components {
             ///   - entity_version:
             ///   - device:
             ///   - last_seen_at: The device's most recent authenticated request, at a coarse granularity: the daemon refreshes it only once the recorded instant is several minutes old, so it can trail the true last request by that much. Null means the device has made no authenticated request since the daemon began recording activity. Recording it never moves the server revision or this device's entity_version, so a change here is observable only by reading the list again. A revoked device keeps the instant it was last seen while active.
-            ///   - notifications_enabled: Whether the daemon notifies this device of new attention items. Off by default: a newly paired device, and any device whose switch was never set, reads false and is sent nothing. Set through `PUT /devices/{device_id}/notifications`, which moves the server revision but not this device's entity_version. Turning a device on does not deliver items already open; only items created after that moment are sent.
+            ///   - notifications_enabled: Whether the daemon notifies this device of new attention items. Off by default: a newly paired device, and any device whose switch was never set, reads false and is sent nothing. Set through `PUT /devices/{device_id}/notifications`, which moves the server revision but not this device's entity_version. Turning a device on does not deliver items already open; only items created after that moment are sent. A submit_only device reads false whatever its switch, because it is never sent attention items.
             public init(
                 as_of_revision: Components.Schemas.AsOfRevision,
                 entity_version: Components.Schemas.EntityVersion,
@@ -12796,12 +12804,14 @@ public enum Components {
             case tailscale = "tailscale"
             case unknown = "unknown"
         }
-        /// The authority a pairing grants the new device (domain.DeviceScope). There is no device role model today, so the vocabulary has one member: operator, the operator's full authority over this daemon (every ClientCommand), revocable from the host.
+        /// The authority a pairing grants the new device (domain.DeviceScope). The daemon host picks it when it mints the pairing code, and the device keeps it for life. operator is the operator's full authority over this daemon (every ClientCommand), revocable from the host. submit_only reads `GET /sync/revision` and sends `submit_task` commands without attachments, and every other authenticated route and command kind refuses it with 403. The daemon never sends unknown.
         ///
         ///
         /// - Remark: Generated from `#/components/schemas/DeviceScope`.
         @frozen public enum DeviceScope: String, Codable, Hashable, Sendable, CaseIterable {
             case _operator = "operator"
+            case submit_only = "submit_only"
+            case unknown = "unknown"
         }
         /// The successful pairing exchange: the new device's snapshot and its bearer token plus the device-scoped ntfy subscription. This response is the only surface for either private value; neither is exposed on Device or through sync, so another device cannot enumerate the topic. The daemon stores only the token's digest, so a lost token means revoking the device and pairing again.
         ///
@@ -20059,6 +20069,8 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/DeviceActive/revoked_at`.
             public var revoked_at: OpenAPIRuntime.OpenAPIValueContainer?
+            /// - Remark: Generated from `#/components/schemas/DeviceActive/scope`.
+            public var scope: Components.Schemas.DeviceScope
             /// Creates a new `DeviceActive`.
             ///
             /// - Parameters:
@@ -20067,18 +20079,21 @@ public enum Components {
             ///   - status:
             ///   - paired_at:
             ///   - revoked_at: Always null; an active device is not revoked.
+            ///   - scope:
             public init(
                 id: Swift.String,
                 display_name: Swift.String,
                 status: Components.Schemas.DeviceActive.statusPayload,
                 paired_at: Foundation.Date,
-                revoked_at: OpenAPIRuntime.OpenAPIValueContainer? = nil
+                revoked_at: OpenAPIRuntime.OpenAPIValueContainer? = nil,
+                scope: Components.Schemas.DeviceScope
             ) {
                 self.id = id
                 self.display_name = display_name
                 self.status = status
                 self.paired_at = paired_at
                 self.revoked_at = revoked_at
+                self.scope = scope
             }
             public enum CodingKeys: String, CodingKey {
                 case id
@@ -20086,6 +20101,7 @@ public enum Components {
                 case status
                 case paired_at
                 case revoked_at
+                case scope
             }
         }
         /// A revoked device carries its recorded revocation instant; the state is terminal (a fresh pairing is a new device).
@@ -20107,6 +20123,8 @@ public enum Components {
             public var paired_at: Foundation.Date
             /// - Remark: Generated from `#/components/schemas/DeviceRevoked/revoked_at`.
             public var revoked_at: Foundation.Date
+            /// - Remark: Generated from `#/components/schemas/DeviceRevoked/scope`.
+            public var scope: Components.Schemas.DeviceScope
             /// Creates a new `DeviceRevoked`.
             ///
             /// - Parameters:
@@ -20115,18 +20133,21 @@ public enum Components {
             ///   - status:
             ///   - paired_at:
             ///   - revoked_at:
+            ///   - scope:
             public init(
                 id: Swift.String,
                 display_name: Swift.String,
                 status: Components.Schemas.DeviceRevoked.statusPayload,
                 paired_at: Foundation.Date,
-                revoked_at: Foundation.Date
+                revoked_at: Foundation.Date,
+                scope: Components.Schemas.DeviceScope
             ) {
                 self.id = id
                 self.display_name = display_name
                 self.status = status
                 self.paired_at = paired_at
                 self.revoked_at = revoked_at
+                self.scope = scope
             }
             public enum CodingKeys: String, CodingKey {
                 case id
@@ -20134,6 +20155,7 @@ public enum Components {
                 case status
                 case paired_at
                 case revoked_at
+                case scope
             }
         }
     }
@@ -20177,6 +20199,34 @@ public enum Components {
     public enum RequestBodies {}
     /// Types generated from the `#/components/responses` section of the OpenAPI document.
     public enum Responses {
+        public struct ScopeRefused: Sendable, Hashable {
+            /// - Remark: Generated from `#/components/responses/ScopeRefused/content`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/components/responses/ScopeRefused/content/application\/json`.
+                case json(Components.Schemas._Error)
+                /// The associated value of the enum case if `self` is `.json`.
+                ///
+                /// - Throws: An error if `self` is not `.json`.
+                /// - SeeAlso: `.json`.
+                public var json: Components.Schemas._Error {
+                    get throws {
+                        switch self {
+                        case let .json(body):
+                            return body
+                        }
+                    }
+                }
+            }
+            /// Received HTTP response body
+            public var body: Components.Responses.ScopeRefused.Body
+            /// Creates a new `ScopeRefused`.
+            ///
+            /// - Parameters:
+            ///   - body: Received HTTP response body
+            public init(body: Components.Responses.ScopeRefused.Body) {
+                self.body = body
+            }
+        }
         public struct NotFound: Sendable, Hashable {
             /// - Remark: Generated from `#/components/responses/NotFound/content`.
             @frozen public enum Body: Sendable, Hashable {
@@ -20430,6 +20480,30 @@ public enum Operations {
                     }
                 }
             }
+            /// The authenticated device's scope does not reach this operation: a submit_only device reads only `GET /sync/revision` and sends only `submit_task` commands. The daemon applied no effect.
+            ///
+            ///
+            /// - Remark: Generated from `#/paths//sync/bootstrap/get(getSyncBootstrap)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses.ScopeRefused)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Components.Responses.ScopeRefused {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
             /// Undocumented response.
             ///
             /// A response with a code that is not documented in the OpenAPI document.
@@ -20493,6 +20567,8 @@ public enum Operations {
     /// `ServerRevision`, read when the daemon answers, so a verdict, lineup,
     /// or project-list change that moves no revision reaches the client by
     /// the 25-second bound at the latest.
+    ///
+    /// Both operator and submit_only devices may read it.
     ///
     ///
     /// - Remark: HTTP `GET /sync/revision`.
@@ -20644,6 +20720,30 @@ public enum Operations {
                     }
                 }
             }
+            /// The authenticated device's scope does not reach this operation: a submit_only device reads only `GET /sync/revision` and sends only `submit_task` commands. The daemon applied no effect.
+            ///
+            ///
+            /// - Remark: Generated from `#/paths//sync/revision/get(getSyncRevision)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses.ScopeRefused)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Components.Responses.ScopeRefused {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
             /// Undocumented response.
             ///
             /// A response with a code that is not documented in the OpenAPI document.
@@ -20752,6 +20852,30 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// The authenticated device's scope does not reach this operation: a submit_only device reads only `GET /sync/revision` and sends only `submit_task` commands. The daemon applied no effect.
+            ///
+            ///
+            /// - Remark: Generated from `#/paths//restart-readiness/get(getRestartReadiness)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses.ScopeRefused)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Components.Responses.ScopeRefused {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
                             response: self
                         )
                     }
@@ -20878,6 +21002,30 @@ public enum Operations {
                     }
                 }
             }
+            /// The authenticated device's scope does not reach this operation: a submit_only device reads only `GET /sync/revision` and sends only `submit_task` commands. The daemon applied no effect.
+            ///
+            ///
+            /// - Remark: Generated from `#/paths//execution-hosts/get(listExecutionHosts)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses.ScopeRefused)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Components.Responses.ScopeRefused {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
             /// Undocumented response.
             ///
             /// A response with a code that is not documented in the OpenAPI document.
@@ -20996,6 +21144,30 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// The authenticated device's scope does not reach this operation: a submit_only device reads only `GET /sync/revision` and sends only `submit_task` commands. The daemon applied no effect.
+            ///
+            ///
+            /// - Remark: Generated from `#/paths//settings/get(getSettings)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses.ScopeRefused)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Components.Responses.ScopeRefused {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
                             response: self
                         )
                     }
@@ -21243,6 +21415,30 @@ public enum Operations {
                     }
                 }
             }
+            /// The authenticated device's scope does not reach this operation: a submit_only device reads only `GET /sync/revision` and sends only `submit_task` commands. The daemon applied no effect.
+            ///
+            ///
+            /// - Remark: Generated from `#/paths//work-hours/get(getWorkHours)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses.ScopeRefused)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Components.Responses.ScopeRefused {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
             /// No entity exists under the identifier.
             ///
             /// - Remark: Generated from `#/paths//work-hours/get(getWorkHours)/responses/404`.
@@ -21379,6 +21575,30 @@ public enum Operations {
                     }
                 }
             }
+            /// The authenticated device's scope does not reach this operation: a submit_only device reads only `GET /sync/revision` and sends only `submit_task` commands. The daemon applied no effect.
+            ///
+            ///
+            /// - Remark: Generated from `#/paths//attention/items/get(listAttentionItems)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses.ScopeRefused)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Components.Responses.ScopeRefused {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
             /// Undocumented response.
             ///
             /// A response with a code that is not documented in the OpenAPI document.
@@ -21507,6 +21727,30 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// The authenticated device's scope does not reach this operation: a submit_only device reads only `GET /sync/revision` and sends only `submit_task` commands. The daemon applied no effect.
+            ///
+            ///
+            /// - Remark: Generated from `#/paths//attention/items/{item_id}/get(getAttentionItem)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses.ScopeRefused)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Components.Responses.ScopeRefused {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
                             response: self
                         )
                     }
@@ -21668,6 +21912,30 @@ public enum Operations {
                     }
                 }
             }
+            /// The authenticated device's scope does not reach this operation: a submit_only device reads only `GET /sync/revision` and sends only `submit_task` commands. The daemon applied no effect.
+            ///
+            ///
+            /// - Remark: Generated from `#/paths//attention/items/{item_id}/task-proposal/get(getTaskProposalFacts)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses.ScopeRefused)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Components.Responses.ScopeRefused {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
             /// No entity exists under the identifier.
             ///
             /// - Remark: Generated from `#/paths//attention/items/{item_id}/task-proposal/get(getTaskProposalFacts)/responses/404`.
@@ -21824,6 +22092,30 @@ public enum Operations {
                     }
                 }
             }
+            /// The authenticated device's scope does not reach this operation: a submit_only device reads only `GET /sync/revision` and sends only `submit_task` commands. The daemon applied no effect.
+            ///
+            ///
+            /// - Remark: Generated from `#/paths//attention/items/{item_id}/effect-proposal/get(getEffectProposalFacts)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses.ScopeRefused)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Components.Responses.ScopeRefused {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
             /// No entity exists under the identifier.
             ///
             /// - Remark: Generated from `#/paths//attention/items/{item_id}/effect-proposal/get(getEffectProposalFacts)/responses/404`.
@@ -21975,6 +22267,30 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// The authenticated device's scope does not reach this operation: a submit_only device reads only `GET /sync/revision` and sends only `submit_task` commands. The daemon applied no effect.
+            ///
+            ///
+            /// - Remark: Generated from `#/paths//attention/items/{item_id}/deliveries/get(listAttentionItemDeliveries)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses.ScopeRefused)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Components.Responses.ScopeRefused {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
                             response: self
                         )
                     }
@@ -22250,7 +22566,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The authenticated device is no longer active: the handler's active-device re-gate refuses the receipt with no effect (plan §5.14 sync test 15 posture). A revoked credential normally fails the security scheme with 401 before the handler runs; this 403 is the residual race where an authorizer still vouches for a device revoked in between.
+            /// The authenticated device is no longer active: the handler's active-device re-gate refuses the receipt with no effect (plan §5.14 sync test 15 posture). A revoked credential normally fails the security scheme with 401 before the handler runs; this 403 is the residual race where an authorizer still vouches for a device revoked in between. A submit_only device also gets 403 here, and the receipt has no effect.
             ///
             ///
             /// - Remark: Generated from `#/paths//attention/items/{item_id}/deliveries/{channel}/{attempt}/opened/put(reportDeliveryOpened)/responses/403`.
@@ -22410,6 +22726,30 @@ public enum Operations {
                     }
                 }
             }
+            /// The authenticated device's scope does not reach this operation: a submit_only device reads only `GET /sync/revision` and sends only `submit_task` commands. The daemon applied no effect.
+            ///
+            ///
+            /// - Remark: Generated from `#/paths//runs/get(listRuns)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses.ScopeRefused)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Components.Responses.ScopeRefused {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
             /// Undocumented response.
             ///
             /// A response with a code that is not documented in the OpenAPI document.
@@ -22537,6 +22877,30 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// The authenticated device's scope does not reach this operation: a submit_only device reads only `GET /sync/revision` and sends only `submit_task` commands. The daemon applied no effect.
+            ///
+            ///
+            /// - Remark: Generated from `#/paths//runs/{run_id}/get(getRun)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses.ScopeRefused)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Components.Responses.ScopeRefused {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
                             response: self
                         )
                     }
@@ -22698,6 +23062,30 @@ public enum Operations {
                     }
                 }
             }
+            /// The authenticated device's scope does not reach this operation: a submit_only device reads only `GET /sync/revision` and sends only `submit_task` commands. The daemon applied no effect.
+            ///
+            ///
+            /// - Remark: Generated from `#/paths//tasks/{task_id}/timeline/get(getTaskTimeline)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses.ScopeRefused)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Components.Responses.ScopeRefused {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
             /// No entity exists under the identifier.
             ///
             /// - Remark: Generated from `#/paths//tasks/{task_id}/timeline/get(getTaskTimeline)/responses/404`.
@@ -22849,6 +23237,30 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// The authenticated device's scope does not reach this operation: a submit_only device reads only `GET /sync/revision` and sends only `submit_task` commands. The daemon applied no effect.
+            ///
+            ///
+            /// - Remark: Generated from `#/paths//runs/{run_id}/timeline/get(getRunTimeline)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses.ScopeRefused)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Components.Responses.ScopeRefused {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
                             response: self
                         )
                     }
@@ -23014,6 +23426,30 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// The authenticated device's scope does not reach this operation: a submit_only device reads only `GET /sync/revision` and sends only `submit_task` commands. The daemon applied no effect.
+            ///
+            ///
+            /// - Remark: Generated from `#/paths//runs/{run_id}/review/{round}/evidence/get(getReviewEvidence)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses.ScopeRefused)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Components.Responses.ScopeRefused {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
                             response: self
                         )
                     }
@@ -23255,6 +23691,30 @@ public enum Operations {
                     }
                 }
             }
+            /// The authenticated device's scope does not reach this operation: a submit_only device reads only `GET /sync/revision` and sends only `submit_task` commands. The daemon applied no effect.
+            ///
+            ///
+            /// - Remark: Generated from `#/paths//runs/{run_id}/invocations/{invocation_id}/transcript/get(getInvocationTranscript)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses.ScopeRefused)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Components.Responses.ScopeRefused {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
             /// No entity exists under the identifier.
             ///
             /// - Remark: Generated from `#/paths//runs/{run_id}/invocations/{invocation_id}/transcript/get(getInvocationTranscript)/responses/404`.
@@ -23391,6 +23851,30 @@ public enum Operations {
                     }
                 }
             }
+            /// The authenticated device's scope does not reach this operation: a submit_only device reads only `GET /sync/revision` and sends only `submit_task` commands. The daemon applied no effect.
+            ///
+            ///
+            /// - Remark: Generated from `#/paths//schedules/get(listSchedules)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses.ScopeRefused)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Components.Responses.ScopeRefused {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
             /// Undocumented response.
             ///
             /// A response with a code that is not documented in the OpenAPI document.
@@ -23519,6 +24003,30 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// The authenticated device's scope does not reach this operation: a submit_only device reads only `GET /sync/revision` and sends only `submit_task` commands. The daemon applied no effect.
+            ///
+            ///
+            /// - Remark: Generated from `#/paths//conversations/{conversation_id}/get(getConversation)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses.ScopeRefused)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Components.Responses.ScopeRefused {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
                             response: self
                         )
                     }
@@ -23687,6 +24195,30 @@ public enum Operations {
                     }
                 }
             }
+            /// The authenticated device's scope does not reach this operation: a submit_only device reads only `GET /sync/revision` and sends only `submit_task` commands. The daemon applied no effect.
+            ///
+            ///
+            /// - Remark: Generated from `#/paths//attention/items/{item_id}/action-surface/get(getActionSurface)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses.ScopeRefused)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Components.Responses.ScopeRefused {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
             public struct Conflict: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/attention/items/{item_id}/action-surface/GET/responses/409/content`.
                 @frozen public enum Body: Sendable, Hashable {
@@ -23817,6 +24349,8 @@ public enum Operations {
     /// is rejected with 409 naming that task and writes nothing. Only
     /// explicit manual Retry reuses a saved command; clients never resend
     /// automatically.
+    /// A submit_only device may send only `submit_task`, without attachments;
+    /// every other command kind answers 403, and so does a replay of one.
     /// A stop_task command durably requests cancellation without an attention
     /// item. It binds the observed sync epoch and task version: the epoch must
     /// match, and expected_entity_version is accepted when it is between 1 and
@@ -24098,7 +24632,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The command's `device_id` does not match the authenticated device, or the device is no longer active: the active-device gate runs again inside the accepting transaction. The daemon applied no command effect and saved no command result.
+            /// The command's `device_id` does not match the authenticated device, the device is no longer active, or its scope can't send this command: a submit_only device sends only `submit_task`, and never one that names an attachment. The active-device and scope gates run again inside the accepting transaction, and the scope gate runs before a replay is looked up. The daemon applied no command effect and saved no command result.
             ///
             ///
             /// - Remark: Generated from `#/paths//commands/post(submitCommand)/responses/403`.
@@ -24818,6 +25352,30 @@ public enum Operations {
                     }
                 }
             }
+            /// The authenticated device's scope does not reach this operation: a submit_only device reads only `GET /sync/revision` and sends only `submit_task` commands. The daemon applied no effect.
+            ///
+            ///
+            /// - Remark: Generated from `#/paths//devices/get(listDevices)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses.ScopeRefused)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Components.Responses.ScopeRefused {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
             /// Undocumented response.
             ///
             /// A response with a code that is not documented in the OpenAPI document.
@@ -24956,6 +25514,30 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// The authenticated device's scope does not reach this operation: a submit_only device reads only `GET /sync/revision` and sends only `submit_task` commands. The daemon applied no effect.
+            ///
+            ///
+            /// - Remark: Generated from `#/paths//devices/{device_id}/revoke/post(revokeDevice)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses.ScopeRefused)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Components.Responses.ScopeRefused {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
                             response: self
                         )
                     }
@@ -25216,7 +25798,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The calling device was revoked after the request was authenticated; the gate runs again inside the writing transaction, as `POST /devices/{device_id}/revoke` does.
+            /// The calling device was revoked after the request was authenticated, or it is a submit_only device; the gate runs again inside the writing transaction, as `POST /devices/{device_id}/revoke` does.
             ///
             ///
             /// - Remark: Generated from `#/paths//devices/{device_id}/notifications/put(setDeviceNotifications)/responses/403`.
@@ -25434,7 +26016,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The calling device was revoked after the request was authenticated. Nothing was published.
+            /// The calling device was revoked after the request was authenticated, or it is a submit_only device. Nothing was published.
             ///
             ///
             /// - Remark: Generated from `#/paths//devices/{device_id}/test-notification/post(sendDeviceTestNotification)/responses/403`.
@@ -25755,6 +26337,30 @@ public enum Operations {
                     }
                 }
             }
+            /// The authenticated device's scope does not reach this operation: a submit_only device reads only `GET /sync/revision` and sends only `submit_task` commands. The daemon applied no effect.
+            ///
+            ///
+            /// - Remark: Generated from `#/paths//devices/{device_id}/capability-contract/put(registerCapabilityContract)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses.ScopeRefused)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Components.Responses.ScopeRefused {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
             /// No entity exists under the identifier.
             ///
             /// - Remark: Generated from `#/paths//devices/{device_id}/capability-contract/put(registerCapabilityContract)/responses/404`.
@@ -25906,6 +26512,30 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// The authenticated device's scope does not reach this operation: a submit_only device reads only `GET /sync/revision` and sends only `submit_task` commands. The daemon applied no effect.
+            ///
+            ///
+            /// - Remark: Generated from `#/paths//attachments/{digest}/get(getAttachment)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses.ScopeRefused)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Components.Responses.ScopeRefused {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
                             response: self
                         )
                     }
@@ -26135,6 +26765,30 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// The authenticated device's scope does not reach this operation: a submit_only device reads only `GET /sync/revision` and sends only `submit_task` commands. The daemon applied no effect.
+            ///
+            ///
+            /// - Remark: Generated from `#/paths//attachments/{digest}/put(uploadAttachment)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Components.Responses.ScopeRefused)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Components.Responses.ScopeRefused {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
                             response: self
                         )
                     }
@@ -26426,7 +27080,8 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The authenticated device is no longer active.
+            /// The authenticated device is no longer active, or it is a submit_only device.
+            ///
             ///
             /// - Remark: Generated from `#/paths//telemetry/comprehension/{event_id}/put(recordComprehensionEvent)/responses/403`.
             ///

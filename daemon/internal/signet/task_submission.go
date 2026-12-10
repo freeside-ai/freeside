@@ -83,6 +83,9 @@ func (s *Service) submitTask(ctx context.Context, in ClientCommand) (CommandResu
 	}
 	var result CommandResult
 	err = s.store.Write(ctx, func(tx *store.WriteTx) error {
+		if err := gateSubmitTaskScope(ctx, tx, in.DeviceID, p); err != nil {
+			return fmt.Errorf("submit command %q: %w", in.CommandID, err)
+		}
 		if recorded, snap, getErr := tx.GetTaskSubmissionSnapshot(ctx, in.CommandID); getErr == nil {
 			original, err := tx.TaskSubmissionRequestDigest(ctx, in.CommandID)
 			if err != nil {
@@ -100,7 +103,7 @@ func (s *Service) submitTask(ctx context.Context, in ClientCommand) (CommandResu
 		} else if !errors.Is(getErr, store.ErrNotFound) {
 			return getErr
 		}
-		if err := gateActiveDevice(ctx, tx, in.DeviceID); err != nil {
+		if err := gateActiveCommandSender(ctx, tx, in.DeviceID, domain.CommandKindSubmitTask); err != nil {
 			return err
 		}
 		if err := validateLineSelections(ctx, &tx.ReadTx, requestedLines); err != nil {

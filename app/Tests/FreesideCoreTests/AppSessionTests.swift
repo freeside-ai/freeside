@@ -448,6 +448,26 @@ private final class ReloadFailingAfterDeleteCredentialStore: DeviceCredentialSto
         #expect(model.canSubmit)
     }
 
+    @Test(arguments: [Components.Schemas.DeviceScope.submit_only, .unknown])
+    func nonOperatorCodeLeavesPairDisabled(scope: Components.Schemas.DeviceScope) async {
+        var facts = MockServer.pairingFacts
+        facts.granted_scope = scope
+        let server = MockServer(
+            authMode: .enforcing, pairingCodes: ["483911": .valid], pairingFacts: facts)
+        let model = PairingModel(
+            client: APIClientFactory.mock(server: server),
+            credentials: InMemoryCredentialStore(),
+            pairingCode: "483911",
+            displayName: "Studio Mac")
+
+        await model.refreshFacts()
+
+        #expect(model.facts?.granted_scope == scope)
+        #expect(!model.canSubmit)
+        #expect(await model.pair() == nil)
+        #expect(PairingModel.scopeLabel(scope).hasSuffix("this app needs an operator code"))
+    }
+
     @Test func deviceNamePrefillRemainsEditable() {
         let model = PairingModel(
             client: APIClientFactory.mock(),

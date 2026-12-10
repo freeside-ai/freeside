@@ -117,7 +117,9 @@ func TestHTTPSetDeviceNotificationsRefuses(t *testing.T) {
 	if _, err := f.service.Revoke(ctx, f.device.ID, doomedID); err != nil {
 		t.Fatalf("Revoke: %v", err)
 	}
-	raced := signet.NewHTTPHandler(f.service, func(*http.Request) (domain.DeviceID, bool) { return doomedID, true })
+	raced := signet.NewHTTPHandler(f.service, func(*http.Request) (signet.AuthorizedDevice, bool) {
+		return signet.AuthorizedDevice{ID: doomedID, Scope: domain.DeviceScopeOperator}, true
+	})
 	auth := "Bearer " + callerToken
 	before := f.revision(t)
 

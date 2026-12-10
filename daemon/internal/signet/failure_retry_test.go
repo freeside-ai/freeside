@@ -111,6 +111,7 @@ func newFailureRetryFixture(t *testing.T, withTask bool, opts ...Option) failure
 	if err := st.Write(ctx, func(tx *store.WriteTx) error {
 		if err := tx.PutDevice(ctx, domain.Device{
 			ID: "device-1", DisplayName: "Operator Mac", Status: domain.DeviceActive, PairedAt: now,
+			Scope: domain.DeviceScopeOperator,
 		}); err != nil {
 			return err
 		}

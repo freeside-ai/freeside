@@ -8,7 +8,8 @@
       "display_name": "Fixture iPhone",
       "status": "active",
       "paired_at": "2026-08-10T12:34:56Z",
-      "revoked_at": null
+      "revoked_at": null,
+      "scope": "operator"
     }
   },
   "ntfy_subscription": {

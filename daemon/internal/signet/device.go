@@ -16,32 +16,93 @@ import (
 
 var ErrDeviceNotActive = errors.New("device is not active")
 
-func gateActiveDevice(ctx context.Context, tx *store.WriteTx, id domain.DeviceID) error {
+var ErrDeviceScopeRefused = errors.New("device scope does not allow this request")
+
+func readCallingDevice(ctx context.Context, tx *store.WriteTx, id domain.DeviceID) (domain.Device, error) {
 	device, err := tx.GetDevice(ctx, id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return fmt.Errorf("device %q: %w", id, ErrDeviceNotActive)
+			return domain.Device{}, fmt.Errorf("device %q: %w", id, ErrDeviceNotActive)
 		}
+		return domain.Device{}, err
+	}
+	return device, nil
+}
+
+func refuseUnlessActive(device domain.Device) error {
+	if device.Status != domain.DeviceActive {
+		return fmt.Errorf("device %q: %w", device.ID, ErrDeviceNotActive)
+	}
+	return nil
+}
+
+func refuseUnlessMaySend(device domain.Device, kind domain.CommandKind) error {
+	if !device.Scope.MaySend(kind) {
+		return fmt.Errorf("device %q scope %q sending %q: %w", device.ID, device.Scope, kind, ErrDeviceScopeRefused)
+	}
+	return nil
+}
+
+func gateActiveOperator(ctx context.Context, tx *store.WriteTx, id domain.DeviceID) error {
+	device, err := readCallingDevice(ctx, tx, id)
+	if err != nil {
 		return err
 	}
-	if device.Status != domain.DeviceActive {
-		return fmt.Errorf("device %q: %w", id, ErrDeviceNotActive)
+	if err := refuseUnlessActive(device); err != nil {
+		return err
+	}
+	if device.Scope != domain.DeviceScopeOperator {
+		return fmt.Errorf("device %q scope %q: %w", id, device.Scope, ErrDeviceScopeRefused)
+	}
+	return nil
+}
+
+func gateActiveCommandSender(ctx context.Context, tx *store.WriteTx, id domain.DeviceID, kind domain.CommandKind) error {
+	device, err := readCallingDevice(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	if err := refuseUnlessActive(device); err != nil {
+		return err
+	}
+	return refuseUnlessMaySend(device, kind)
+}
+
+func gateCommandSenderScope(ctx context.Context, tx *store.WriteTx, id domain.DeviceID, kind domain.CommandKind) error {
+	device, err := readCallingDevice(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	return refuseUnlessMaySend(device, kind)
+}
+
+func gateSubmitTaskScope(ctx context.Context, tx *store.WriteTx, id domain.DeviceID, payload SubmitTaskPayload) error {
+	device, err := readCallingDevice(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	if err := refuseUnlessMaySend(device, domain.CommandKindSubmitTask); err != nil {
+		return err
+	}
+	if len(payload.Attachments) != 0 && !device.Scope.MayNameAttachments() {
+		return fmt.Errorf("device %q scope %q naming attachments: %w", id, device.Scope, ErrDeviceScopeRefused)
 	}
 	return nil
 }
 
 func NewRequestAuthorizer(st *store.Store) RequestAuthorizer {
-	return func(r *http.Request) (domain.DeviceID, bool) {
+	return func(r *http.Request) (AuthorizedDevice, bool) {
 		token, ok := bearerToken(r.Header.Get("Authorization"))
 		if !ok {
-			return "", false
+			return AuthorizedDevice{}, false
 		}
 		deviceID, ok := parseDeviceToken(token)
 		if !ok {
-			return "", false
+			return AuthorizedDevice{}, false
 		}
 		presented := credentialDigest(token)
 		authorized := false
+		var scope domain.DeviceScope
 		err := st.Read(r.Context(), func(tx *store.ReadTx) error {
 			credential, err := tx.GetDeviceCredential(r.Context(), deviceID)
 			if err != nil {
@@ -60,12 +121,13 @@ func NewRequestAuthorizer(st *store.Store) RequestAuthorizer {
 			authorized = credential.Kind == domain.CredentialHash &&
 				subtle.ConstantTimeCompare([]byte(credential.Credential), []byte(presented)) == 1 &&
 				device.Status == domain.DeviceActive
+			scope = device.Scope
 			return nil
 		})
 		if err != nil || !authorized {
-			return "", false
+			return AuthorizedDevice{}, false
 		}
-		return deviceID, true
+		return AuthorizedDevice{ID: deviceID, Scope: scope}, true
 	}
 }
 
@@ -98,7 +160,7 @@ var errRevokeReplay = errors.New("idempotent revocation replay: recorded snapsho
 func (s *Service) Revoke(ctx context.Context, caller, id domain.DeviceID) (DeviceSnapshot, error) {
 	var out DeviceSnapshot
 	err := s.store.Write(ctx, func(tx *store.WriteTx) error {
-		if err := gateActiveDevice(ctx, tx, caller); err != nil {
+		if err := gateActiveOperator(ctx, tx, caller); err != nil {
 			return fmt.Errorf("revoke device %q: caller %w", id, err)
 		}
 		device, snap, err := tx.GetDeviceSnapshot(ctx, id)

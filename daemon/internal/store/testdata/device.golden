@@ -3,5 +3,6 @@
   "display_name": "Ben's iPhone",
   "status": "active",
   "paired_at": "2026-01-02T03:04:05Z",
-  "revoked_at": null
+  "revoked_at": null,
+  "scope": "operator"
 }

@@ -14,6 +14,7 @@ func TestDeviceValidateTiesRevokedAtToRevokedStatus(t *testing.T) {
 	valid := domain.Device{
 		ID: "device-1", DisplayName: "Ben's iPhone",
 		Status: domain.DeviceActive, PairedAt: base,
+		Scope: domain.DeviceScopeOperator,
 	}
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("valid device rejected: %v", err)
@@ -34,6 +35,8 @@ func TestDeviceValidateTiesRevokedAtToRevokedStatus(t *testing.T) {
 		{"empty display_name", func(d *domain.Device) { d.DisplayName = "" }, domain.ErrEmptyField},
 		{"invalid status", func(d *domain.Device) { d.Status = "paused" }, domain.ErrInvalidDeviceStatus},
 		{"zero status", func(d *domain.Device) { d.Status = "" }, domain.ErrInvalidDeviceStatus},
+		{"zero scope", func(d *domain.Device) { d.Scope = "" }, domain.ErrInvalidDeviceScope},
+		{"unregistered scope", func(d *domain.Device) { d.Scope = "unknown" }, domain.ErrInvalidDeviceScope},
 		{"zero paired_at", func(d *domain.Device) { d.PairedAt = time.Time{} }, domain.ErrMissingTimestamp},
 		{"active with revoked_at", func(d *domain.Device) {
 			d.RevokedAt = ptr(base.Add(time.Hour))

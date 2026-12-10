@@ -413,6 +413,7 @@ func TestActiveResourceHandBackAcknowledgedNoticeSuppressesRepeat(t *testing.T) 
 		return tx.PutDevice(context.Background(), domain.Device{
 			ID: "device-1", DisplayName: "test device",
 			Status: domain.DeviceActive, PairedAt: activeResourceTestTime,
+			Scope: domain.DeviceScopeOperator,
 		})
 	}); err != nil {
 		t.Fatalf("seed device: %v", err)

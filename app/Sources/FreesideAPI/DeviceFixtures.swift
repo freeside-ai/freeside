@@ -36,7 +36,8 @@ public enum DeviceFixtures {
                         display_name: "Old iPad",
                         status: .revoked,
                         paired_at: referenceInstant.addingTimeInterval(-120 * day),
-                        revoked_at: referenceInstant.addingTimeInterval(-45 * day))),
+                        revoked_at: referenceInstant.addingTimeInterval(-45 * day),
+                        scope: ._operator)),
                 last_seen_at: nil,
                 notifications_enabled: false),
         ]
@@ -46,6 +47,6 @@ public enum DeviceFixtures {
         .active(
             .init(
                 id: id, display_name: name, status: .active, paired_at: pairedAt,
-                revoked_at: OpenAPIValueContainer(nilLiteral: ())))
+                revoked_at: OpenAPIValueContainer(nilLiteral: ()), scope: ._operator))
     }
 }
