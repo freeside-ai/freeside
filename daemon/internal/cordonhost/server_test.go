@@ -256,6 +256,15 @@ func launchRequest(t *testing.T, runID string) cordon.LaunchRequest {
 	return cordon.LaunchRequest{
 		Class: domain.BackendCordonedHostProcess, RunID: runID, Repository: "owner/repo", BaseRef: "main", BaseSHA: "0123456789abcdef0123456789abcdef01234567",
 		Prompt: []byte("the prompt"), Args: []string{"-p"}, Token: token,
+		HostInstructions: fixtureInstructions(),
+	}
+}
+
+func fixtureInstructions() ward.VendorInstructions {
+	body := []byte("the operator's host instruction\n")
+	return ward.VendorInstructions{
+		Vendor: domain.AgentVendorClaude, Delivery: domain.VendorInstructionDeliveryAppendFile,
+		Present: true, Digest: domain.Digest(contentaddr.Sum(body)), Body: body,
 	}
 }
 
@@ -443,6 +452,9 @@ func TestServedLaunchSeedsFromTheConnection(t *testing.T) {
 	backend.launch = func(ctx context.Context, req cordon.LaunchRequest) (cordon.LaunchResult, error) {
 		if string(req.Token.Reveal()) != fixtureToken {
 			return cordon.LaunchResult{}, errors.New("the token did not arrive")
+		}
+		if !reflect.DeepEqual(req.HostInstructions, fixtureInstructions()) {
+			return cordon.LaunchResult{}, fmt.Errorf("the host instructions arrived as %+v", req.HostInstructions)
 		}
 		worktree := filepath.Join(runs, req.RunID)
 		if err := req.Seeder.FetchBaseWorktree(ctx, req.Repository, req.BaseRef, req.BaseSHA, worktree); err != nil {

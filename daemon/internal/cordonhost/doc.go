@@ -28,6 +28,9 @@
 //   - Token: crosses once in the launch frame; both sides clear their copy
 //     once wrapped or written, and the launcher hands it straight to the
 //     backend.
+//   - Instructions: the launch frame carries the operator's host
+//     instruction, and the launcher's backend composes the launch's
+//     instruction file from it and the worktree it seeds.
 //   - Runner class: launch and suite frames name their class (the launcher
 //     refuses a class it holds no backend for); operations keyed by run ID
 //     name none.

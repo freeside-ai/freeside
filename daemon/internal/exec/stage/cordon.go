@@ -115,6 +115,7 @@ func (d *Driver) cordonLaunch(ctx context.Context, in intent) (CordonLaunch, Cor
 		return CordonLaunch{}, CordonExportRequest{}, err
 	}
 	launch.Prompt = slices.Clone(launch.Prompt)
+	launch.Instructions.Body = slices.Clone(launch.Instructions.Body)
 	launch.Args = slices.Clone(launch.Args)
 	req.Sources = slices.Clone(req.Sources)
 	switch {
@@ -130,6 +131,9 @@ func (d *Driver) cordonLaunch(ctx context.Context, in intent) (CordonLaunch, Cor
 	case !bytes.Equal(launch.Prompt, []byte(in.Prompt)):
 		return CordonLaunch{}, CordonExportRequest{}, fmt.Errorf(
 			"%w: cordoned launch prompt differs from durable input", ErrUnsupportedStart)
+	case !vendorInstructionsEqual(launch.Instructions, in.Instructions):
+		return CordonLaunch{}, CordonExportRequest{}, fmt.Errorf(
+			"%w: cordoned launch instructions differ from the durable input", ErrUnsupportedStart)
 	case slices.ContainsFunc(launch.Args, settingsArg):
 		return CordonLaunch{}, CordonExportRequest{}, fmt.Errorf(
 			"%w: cordoned launch arguments set the CLI's settings", ErrUnsupportedStart)

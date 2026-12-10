@@ -171,6 +171,8 @@
 ;; root's socket denial above would otherwise refuse it.
 (allow network-outbound
   (remote unix-socket (subpath (param "RUN_ROOT"))))
+(allow file-read* file-read-data file-read-xattr
+  (subpath (param "GIVEN_ROOT")))
 
 ;; The run-end proof's tag: only processes under this launch's rules are
 ;; denied its metadata, so sandbox_check finds them however they detached.

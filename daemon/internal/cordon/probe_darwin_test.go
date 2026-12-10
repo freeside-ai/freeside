@@ -195,7 +195,7 @@ func probeUnderRules(t *testing.T, cfg Config, dir, name string, ruleFile []byte
 	if err := os.WriteFile(path, ruleFile, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	argv := append([]string{"-f", path}, sandboxParams(cfg, filepath.Join(dir, "run"), filepath.Join(dir, "tag"))...)
+	argv := append([]string{"-f", path}, sandboxParams(cfg, filepath.Join(dir, "run"), filepath.Join(dir, "given"), filepath.Join(dir, "tag"))...)
 	argv = append(append(argv, self), append(slices.Clone(probeVerb), spec.arg())...)
 	cmd := exec.Command(sandboxExec, argv...) //nolint:gosec // G204: this test binary under its own rule file
 	var out strings.Builder

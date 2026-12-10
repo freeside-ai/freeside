@@ -29,23 +29,41 @@
 // pipe, and export. Rationale:
 // devlog/2026-11-26-0355-cordoned-check-launch.md.
 //
-// Each launch directory, <RunsRoot>/<RunID>, has three parts:
+// Each launch directory, <RunsRoot>/<RunID>, has four parts:
 //
-//	run/       RUN_ROOT, the one place the rules reopen
+//	run/       RUN_ROOT, the one place the rules reopen for writing
 //	  worktree/  the seeded checkout and the agent's working directory
 //	  config/    CLAUDE_CONFIG_DIR, Freeside's, never the owner's
 //	  tmp/       TMPDIR
 //	  mise-state/ MISE_STATE_DIR, so mise's trust in the worktree's config
 //	             ends with the run
+//	given/     GIVEN_ROOT, what the daemon hands a writer to read:
+//	           CLAUDE.md, its instruction bundle
 //	ctl/       rule file, proof tag and control, transcript (agent stdout
 //	           or a check's combined streams), stderr, prompt, inbox and
 //	           input-closed marker, supervisor stderr, and records
 //	           (record.go: request, claim, cancellation, end, and export)
 //	export/    export manifests and blobs, once Export runs
 //
-// ctl and export sit under a protected root outside RUN_ROOT, so the launch
-// can neither read nor write them. The worktree is untrusted: the daemon runs
-// no hook, config, or script from it and touches it only to seed it.
+// given, ctl, and export sit under a protected root outside RUN_ROOT. The
+// launch can neither read nor write ctl and export. The rules reopen given
+// for reading only, so the launch can't change, replace, rename, or add to
+// what the daemon wrote there. The worktree is untrusted: the daemon runs no
+// hook, config, or script from it, and after seeding it reads only its
+// CLAUDE.md files and their imports, as data.
+//
+// A writer's instructions (instructions.go) are the bundle the ward gives a
+// warded writer: after seeding and before any process starts, Launch composes
+// it with ward.ComposeClaudeInstructions from the worktree and the operator's
+// host instruction, adds the Simulator section for a Simulator class, writes
+// it to given/CLAUDE.md, and names that file with --append-system-prompt-file.
+// The worktree holds exactly the base then, so the bytes equal the ward's for
+// the same base and host instruction. It composes on the launching host, so a
+// named host's launcher does it from the host instruction its launch frame
+// carries. No argument carries instruction text, and Launch refuses a request
+// whose arguments set a system prompt. A base the composer refuses fails the
+// launch after its directory is claimed, so the run ends lost, with nothing
+// started. Rationale: devlog/2026-12-09-2010-cordon-instructions-file.md.
 //
 // While a writer runs, the daemon (or a named host's launcher) reads byte
 // ranges of ctl/transcript for the live view (ReadLiveTranscript). The launch

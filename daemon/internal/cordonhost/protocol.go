@@ -137,6 +137,7 @@ type launchBody struct {
 	BaseRef      string                    `json:"base_ref"`
 	BaseSHA      string                    `json:"base_sha"`
 	Prompt       []byte                    `json:"prompt"`
+	Instructions ward.VendorInstructions   `json:"instructions"`
 	Args         []string                  `json:"args"`
 	Token        []byte                    `json:"token"`
 	RequireProof bool                      `json:"require_proof"`

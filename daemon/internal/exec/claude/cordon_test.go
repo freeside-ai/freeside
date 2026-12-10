@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"path"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -39,7 +40,7 @@ func TestCordonLaunchArgs(t *testing.T) {
 		{"plain", func(*stage.ProviderHandoffInput) {}, cli},
 		{"instructions", func(in *stage.ProviderHandoffInput) {
 			in.Instructions.Present, in.Instructions.Body = true, []byte("# Host\nBe terse.\n")
-		}, append(slices.Clone(cli), "--append-system-prompt", "# Host\nBe terse.\n")},
+		}, cli},
 		{"specification with model and effort", func(in *stage.ProviderHandoffInput) {
 			in.Spec.RunID = "run-provider-spec"
 			in.Spec.StageID = domain.SpecificationStageID(in.Spec.RunID)
@@ -48,11 +49,11 @@ func TestCordonLaunchArgs(t *testing.T) {
 			"--json-schema", specify.OutputJSONSchema, "--model", "claude-opus-5-5", "--effort", "xhigh")},
 		{"simulator", func(in *stage.ProviderHandoffInput) {
 			in.Spec.RunnerClass = domain.BackendUncordonedSimulatorHostProcess
-		}, append(slices.Clone(cli), "--append-system-prompt", simulatorInstructions)},
+		}, cli},
 		{"simulator with instructions", func(in *stage.ProviderHandoffInput) {
 			in.Spec.RunnerClass = domain.BackendUncordonedSimulatorHostProcess
 			in.Instructions.Present, in.Instructions.Body = true, []byte("# Host\nBe terse.\n")
-		}, append(slices.Clone(cli), "--append-system-prompt", "# Host\nBe terse.\n\n"+simulatorInstructions)},
+		}, cli},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -68,6 +69,9 @@ func TestCordonLaunchArgs(t *testing.T) {
 			if launch.InvocationID != in.InvocationID || launch.RunID != in.RunID || req.RunID != in.RunID ||
 				launch.Base != in.Spec.Base || !bytes.Equal(launch.Prompt, []byte(in.Prompt)) {
 				t.Fatalf("launch = %+v, req run %q; want the input's identity, base, and prompt", launch, req.RunID)
+			}
+			if !reflect.DeepEqual(launch.Instructions, in.Instructions) {
+				t.Fatalf("launch instructions = %+v, want the input's %+v", launch.Instructions, in.Instructions)
 			}
 		})
 	}
@@ -128,16 +132,6 @@ func TestCordonLaunchRefusals(t *testing.T) {
 		{"another vendor's instructions", func(in *stage.ProviderHandoffInput) {
 			in.Instructions = instructions(domain.AgentVendorCodex, []byte("x"))
 		}},
-		{"instructions over the argument limit", func(in *stage.ProviderHandoffInput) {
-			in.Instructions = instructions(domain.AgentVendorClaude, bytes.Repeat([]byte("x"), cordonInstructionArgBytes+1))
-		}},
-		{"instructions over the argument limit with the Simulator's", func(in *stage.ProviderHandoffInput) {
-			in.Spec.RunnerClass = domain.BackendUncordonedSimulatorHostProcess
-			in.Instructions = instructions(domain.AgentVendorClaude, bytes.Repeat([]byte("x"), cordonInstructionArgBytes))
-		}},
-		{"instructions with a NUL", func(in *stage.ProviderHandoffInput) {
-			in.Instructions = instructions(domain.AgentVendorClaude, []byte("a\x00b"))
-		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -152,19 +146,4 @@ func TestCordonLaunchRefusals(t *testing.T) {
 
 func instructions(vendor domain.AgentVendor, body []byte) ward.VendorInstructions {
 	return ward.VendorInstructions{Vendor: vendor, Present: true, Body: body}
-}
-
-func TestCordonLaunchLeavesTheInstructionsBodyUnwritten(t *testing.T) {
-	t.Parallel()
-	in := testCordonInput()
-	in.Spec.RunnerClass = domain.BackendUncordonedSimulatorHostProcess
-	body := make([]byte, 0, 4096)
-	body = append(body, "# Host\n\n\n"...)
-	in.Instructions = instructions(domain.AgentVendorClaude, body)
-	if _, _, err := (claudeProvider{}).CordonLaunch(context.Background(), in); err != nil {
-		t.Fatalf("CordonLaunch: %v", err)
-	}
-	if got := string(body[:cap(body)][:len(body)+len(simulatorInstructions)]); got != "# Host\n\n\n"+strings.Repeat("\x00", len(simulatorInstructions)) {
-		t.Errorf("the instructions body was written to: %q", got)
-	}
 }

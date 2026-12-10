@@ -22,8 +22,6 @@ import (
 
 var ErrUncordonedClass = errors.New("cordon: the backend has no rule file for an uncordoned class")
 
-const SimulatorPrefixVariable = "FREESIDE_SIMULATOR_DEVICE_PREFIX"
-
 type EndedBy string
 
 const (
@@ -49,16 +47,17 @@ type Seeder interface {
 }
 
 type LaunchRequest struct {
-	Class        domain.RunnerBackendClass
-	RunID        string
-	Repository   string
-	BaseRef      string
-	BaseSHA      string
-	Prompt       []byte
-	Args         []string
-	Token        ward.SetupToken
-	RequireProof bool
-	Seeder       Seeder
+	Class            domain.RunnerBackendClass
+	RunID            string
+	Repository       string
+	BaseRef          string
+	BaseSHA          string
+	Prompt           []byte
+	HostInstructions ward.VendorInstructions
+	Args             []string
+	Token            ward.SetupToken
+	RequireProof     bool
+	Seeder           Seeder
 }
 
 type LaunchResult struct {
@@ -97,7 +96,7 @@ type layout struct {
 	ended, exportRecord, request, claim, cancel         string
 	prompt, supervisorStderr                            string
 	messages, inputClosed                               string
-	dir, export                                         string
+	dir, export, given, instructions                    string
 	simulator, baseline, simulatorEnd, held, deviceHold string
 }
 
@@ -117,6 +116,7 @@ func layoutFor(runsRoot, runID string) layout {
 		prompt: filepath.Join(ctl, "prompt"), supervisorStderr: filepath.Join(ctl, "supervisor.stderr"),
 		messages: filepath.Join(ctl, "messages"), inputClosed: filepath.Join(ctl, "input-closed.json"),
 		dir: dir, export: filepath.Join(dir, "export"),
+		given: filepath.Join(dir, "given"), instructions: filepath.Join(dir, "given", instructionsFile),
 		simulator: simulator, baseline: filepath.Join(simulator, "baseline.json"),
 		simulatorEnd: filepath.Join(simulator, "ended.json"),
 		held:         filepath.Join(ctl, "held.json"), deviceHold: filepath.Join(ctl, "device-hold.json"),
@@ -151,7 +151,7 @@ const sandboxExec = "/usr/bin/sandbox-exec"
 const canaryProgram = "/bin/cat"
 
 func confinedArgv(cfg Config, l layout, program string, args ...string) []string {
-	argv := append([]string{sandboxExec, "-f", l.rules}, sandboxParams(cfg, l.runRoot, l.tag)...)
+	argv := append([]string{sandboxExec, "-f", l.rules}, sandboxParams(cfg, l.runRoot, l.given, l.tag)...)
 	return append(append(argv, "--", program), args...)
 }
 
@@ -162,8 +162,9 @@ var cliSettings = []string{
 
 var cliInput = []string{"--input-format", "stream-json"}
 
-func agentArgs(args []string) []string {
-	return append(append(slices.Clone(cliSettings), cliInput...), args...)
+func agentArgs(instructions string, args []string) []string {
+	fixed := append(append(slices.Clone(cliSettings), cliInput...), cliInstructions, instructions)
+	return append(fixed, args...)
 }
 
 func (b *Backend) Launch(ctx context.Context, req LaunchRequest) (LaunchResult, error) {
@@ -186,6 +187,10 @@ func (b *Backend) Launch(ctx context.Context, req LaunchRequest) (LaunchResult, 
 	if err := b.seed(ctx, req.Seeder, req.Repository, req.BaseRef, req.BaseSHA, l); err != nil {
 		return LaunchResult{}, err
 	}
+	instructions, err := b.giveInstructions(l, req.HostInstructions)
+	if err != nil {
+		return LaunchResult{}, err
+	}
 	if err := writeExclusive(l.prompt, req.Prompt); err != nil {
 		return LaunchResult{}, err
 	}
@@ -202,7 +207,7 @@ func (b *Backend) Launch(ctx context.Context, req LaunchRequest) (LaunchResult, 
 	return b.supervise(ctx, l, supervisorRequest{
 		RunID: req.RunID, Repository: req.Repository, BaseRef: req.BaseRef, BaseSHA: req.BaseSHA,
 		Program: supervisedProcess{
-			Argv: b.programArgv(l, b.cfg.AgentCLI, agentArgs(req.Args)...),
+			Argv: b.programArgv(l, b.cfg.AgentCLI, agentArgs(instructions, req.Args)...),
 			Dir:  l.worktree,
 			Env:  env,
 		},
@@ -245,6 +250,12 @@ func (r LaunchRequest) validate() error {
 				return fmt.Errorf("cordon: a launch fixes the agent CLI's %s itself", fixed)
 			}
 		}
+		if setsSystemPrompt(arg) {
+			return errors.New("cordon: a launch gives the agent CLI its instructions itself, and its arguments set a system prompt")
+		}
+	}
+	if err := ward.ValidateClaudeHostInstructions(r.HostInstructions); err != nil {
+		return fmt.Errorf("cordon: a launch's host instructions: %w", err)
 	}
 	if !utf8.Valid(r.Prompt) {
 		return errors.New("cordon: a launch's prompt must be UTF-8")
@@ -290,7 +301,7 @@ func (b *Backend) prepare(l layout) error {
 	if err := os.Mkdir(filepath.Dir(l.runRoot), 0o700); err != nil {
 		return fmt.Errorf("cordon: claim launch directory: %w", err)
 	}
-	for _, dir := range []string{l.runRoot, l.config, l.tmp, l.miseState, l.tools, l.ctl} {
+	for _, dir := range []string{l.runRoot, l.config, l.tmp, l.miseState, l.tools, l.ctl, l.given} {
 		if err := os.Mkdir(dir, 0o700); err != nil {
 			return fmt.Errorf("cordon: create %s: %w", dir, err)
 		}

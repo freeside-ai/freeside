@@ -142,6 +142,7 @@ type CordonLaunch struct {
 	RunID        string
 	Base         domain.BaseRevision
 	Prompt       []byte
+	Instructions ward.VendorInstructions
 	Args         []string
 }
 

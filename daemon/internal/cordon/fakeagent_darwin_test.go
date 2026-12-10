@@ -43,7 +43,7 @@ func TestMain(m *testing.M) {
 	if len(args) > 0 && args[0] == "commit-plan" {
 		os.Exit(commitplancheck.Run(context.Background(), args[1:], os.Stdout, os.Stderr))
 	}
-	if fixed := agentArgs(nil); len(args) >= len(fixed) && slices.Equal(args[:len(fixed)], fixed) {
+	if fixed := agentArgs("", nil); len(args) >= len(fixed) && slices.Equal(args[:len(fixed)-1], fixed[:len(fixed)-1]) {
 		args = args[len(fixed):]
 	}
 	if len(args) >= len(standInVerb) && slices.Equal(args[:len(standInVerb)], standInVerb) {
