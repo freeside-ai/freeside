@@ -201,6 +201,7 @@ type followerConfig struct {
 	Prove        func(context.Context, domain.ImageRef) error
 	Retire       func(context.Context, domain.ImageRef) error
 	ProveAdapter func(context.Context, domain.ImageRef) error
+	ProveHeld    func(context.Context) (ran bool, err error)
 	AfterProof   func(context.Context)
 	Start        domain.ImageRef
 	Now          func() time.Time
@@ -224,6 +225,7 @@ type conformanceFollower struct {
 	latest     domain.ImageRef
 	retries    int
 	retryEpoch int
+	retryImage bool
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -289,13 +291,13 @@ func (f *conformanceFollower) pass(image domain.ImageRef) {
 	}
 	err := f.cfg.Prove(f.ctx, image)
 	switch {
-	case adapterProofOverran(err):
+	case adapterProofRetryable(err):
 		if f.ctx.Err() == nil {
 			f.clearFailure(image)
 			f.cfg.Logger.Warn("conformance recorded for the selected writer image, but its adapter proof ran out its budget",
 				"image", image, "error", err)
 			f.endAdapterRetries()
-			f.settleAdapterProof(f.ctx, image, err)
+			f.settleAdapterProofs(f.ctx, image, true, false)
 		}
 	case err != nil:
 		if f.ctx.Err() == nil {
@@ -306,25 +308,27 @@ func (f *conformanceFollower) pass(image domain.ImageRef) {
 	default:
 		f.clearFailure(image)
 		f.cfg.Logger.Info("conformance recorded for the selected writer image", "image", image)
-		f.settleAdapterProof(f.ctx, image, nil)
+		f.endAdapterRetries()
+		f.settleAdapterProofs(f.ctx, image, false, true)
 	}
 }
 
-func (f *conformanceFollower) retryAdapterProof(image domain.ImageRef) {
+func (f *conformanceFollower) retryAdapterProof(image domain.ImageRef, imageProofPending bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.ctx.Err() != nil || f.cfg.ProveAdapter == nil {
 		return
 	}
+	f.retryImage = imageProofPending
 	f.retryEpoch++
 	f.retries++
 	if f.retries > adapterProofRetries {
-		f.cfg.Logger.Warn("the adapter proof ran out its budget on every retry; writer admission stays held "+
+		f.cfg.Logger.Warn("an adapter proof didn't finish on any retry; the writers it covers stay held "+
 			"until the next scheduled conformance pass or a restart", "image", image, "retries", adapterProofRetries)
 		return
 	}
 	wait := followerBackoff(f.retries)
-	f.cfg.Logger.Warn("the adapter proof ran out its budget; the daemon retries it after a backoff",
+	f.cfg.Logger.Warn("an adapter proof didn't finish; the daemon retries it after a backoff",
 		"image", image, "retry", f.retries, "max_retries", adapterProofRetries, "wait", wait)
 	f.wg.Add(1)
 	go f.adapterRetry(image, f.retryEpoch, wait)
@@ -342,15 +346,19 @@ func (f *conformanceFollower) adapterRetry(image domain.ImageRef, epoch int, wai
 	f.passMu.Lock()
 	defer f.passMu.Unlock()
 	f.mu.Lock()
-	overtaken := epoch != f.retryEpoch
+	overtaken, retryImage := epoch != f.retryEpoch, f.retryImage
 	f.mu.Unlock()
 	if overtaken {
 		return
 	}
+	if !retryImage {
+		f.settleAdapterProofs(f.ctx, image, false, false)
+		return
+	}
 	if !slices.Contains(f.cfg.Ledger.ProvenImages(), string(image)) {
-		f.endAdapterRetries()
 		f.cfg.Logger.Info("adapter proof retry skipped: its image has no published proof, so its next pass proves the adapter",
 			"image", image)
+		f.settleAdapterProofs(f.ctx, image, false, false)
 		return
 	}
 	f.cfg.Logger.Info("retrying the adapter proof", "image", image)
@@ -358,24 +366,47 @@ func (f *conformanceFollower) adapterRetry(image domain.ImageRef, epoch int, wai
 	if f.ctx.Err() != nil {
 		return
 	}
-	if err != nil && !adapterProofOverran(err) {
-		f.endAdapterRetries()
-		f.cfg.Logger.Warn("adapter proof retry failed; writer admission stays held until the next scheduled "+
+	if err != nil && !adapterProofRetryable(err) {
+		f.cfg.Logger.Warn("adapter proof retry failed; the writers it covers stay held until the next scheduled "+
 			"conformance pass or a restart", "image", image, "error", err)
+		f.settleAdapterProofs(f.ctx, image, false, false)
 		return
 	}
 	f.settleAdapterProof(f.ctx, image, err)
 }
 
 func (f *conformanceFollower) settleAdapterProof(ctx context.Context, image domain.ImageRef, err error) {
-	if adapterProofOverran(err) {
-		f.retryAdapterProof(image)
-		return
+	pending := adapterProofRetryable(err)
+	f.settleAdapterProofs(ctx, image, pending, !pending)
+}
+
+func (f *conformanceFollower) settleAdapterProofs(
+	ctx context.Context, image domain.ImageRef, imageProofPending, imageProofSettled bool,
+) {
+	heldPending, heldSettled := f.proveHeld(ctx)
+	if imageProofPending || heldPending {
+		f.retryAdapterProof(image, imageProofPending)
+	} else {
+		f.endAdapterRetries()
 	}
-	f.endAdapterRetries()
-	if f.cfg.AfterProof != nil {
+	if (imageProofSettled || heldSettled) && f.cfg.AfterProof != nil {
 		f.cfg.AfterProof(ctx)
 	}
+}
+
+func (f *conformanceFollower) proveHeld(ctx context.Context) (pending, settled bool) {
+	if f.cfg.ProveHeld == nil || ctx.Err() != nil {
+		return false, false
+	}
+	ran, err := f.cfg.ProveHeld(ctx)
+	switch {
+	case adapterProofRetryable(err):
+		return true, false
+	case err != nil:
+		f.cfg.Logger.Warn("the cordoned adapter proof failed; the writers it covers stay held until the next scheduled "+
+			"conformance pass or a restart", "error", err)
+	}
+	return false, ran
 }
 
 func (f *conformanceFollower) endAdapterRetries() {
@@ -462,8 +493,8 @@ func (f *conformanceFollower) runScheduled(ctx context.Context) error {
 	for _, image := range reprove {
 		err := f.reprove(ctx, image)
 		switch {
-		case adapterProofOverran(err):
-			f.cfg.Logger.Warn("scheduled conformance pass recorded the image, but its adapter proof ran out its budget",
+		case adapterProofRetryable(err):
+			f.cfg.Logger.Warn("scheduled conformance pass recorded the image, but an adapter proof didn't finish",
 				"image", image, "error", err)
 		case reservationRefusedForGood(err):
 			continue
@@ -490,7 +521,7 @@ func (f *conformanceFollower) runScheduled(ctx context.Context) error {
 
 func (f *conformanceFollower) reprove(ctx context.Context, image domain.ImageRef) error {
 	err := f.proveScheduled(ctx, image)
-	if err == nil || adapterProofOverran(err) || !runtimeCommandFailure(err) || ctx.Err() != nil {
+	if err == nil || adapterProofRetryable(err) || !runtimeCommandFailure(err) || ctx.Err() != nil {
 		return err
 	}
 	f.cfg.Logger.Warn("scheduled conformance pass failed on a runtime command; retrying it once",
@@ -503,7 +534,7 @@ func (f *conformanceFollower) reprove(ctx context.Context, image domain.ImageRef
 	case <-timer.C:
 	}
 	err = f.proveScheduled(ctx, image)
-	if err != nil && !adapterProofOverran(err) && runtimeCommandFailure(err) {
+	if err != nil && !adapterProofRetryable(err) && runtimeCommandFailure(err) {
 		return &reproveRuntimeFailure{err: err}
 	}
 	return err
@@ -511,7 +542,7 @@ func (f *conformanceFollower) reprove(ctx context.Context, image domain.ImageRef
 
 func (f *conformanceFollower) proveScheduled(ctx context.Context, image domain.ImageRef) error {
 	err := f.cfg.Prove(ctx, image)
-	if err == nil || adapterProofOverran(err) {
+	if err == nil || adapterProofRetryable(err) {
 		f.clearFailure(image)
 		return err
 	}

@@ -172,22 +172,22 @@ func (e *adapterProofOverranError) Error() string {
 
 func (e *adapterProofOverranError) Unwrap() error { return e.err }
 
-func adapterProofOverran(err error) bool {
+func adapterProofRetryable(err error) bool {
 	switch e := err.(type) { //nolint:errorlint // walks the chain itself: errors.As would take one overran member of a join for the whole
 	case nil:
 		return false
-	case *adapterProofOverranError:
+	case *adapterProofOverranError, *cordonProofRetryError:
 		return true
 	case interface{ Unwrap() []error }:
 		members := e.Unwrap()
 		for _, member := range members {
-			if !adapterProofOverran(member) {
+			if !adapterProofRetryable(member) {
 				return false
 			}
 		}
 		return len(members) > 0
 	case interface{ Unwrap() error }:
-		return adapterProofOverran(e.Unwrap())
+		return adapterProofRetryable(e.Unwrap())
 	}
 	return false
 }
@@ -326,6 +326,21 @@ func proveAdapterOnCandidates(
 			return fmt.Errorf("recheck adapter proof candidate %s: %w", candidate.Enrollment.ID, err)
 		}
 		observed, runErr := observe(candidate)
+		var unlaunched *cordonProofRetryError
+		if errors.As(runErr, &unlaunched) && ran {
+			if err := RecordObservedAdapterConformance(ctx, st, proof, firstSeen, firstErr, time.Now().UTC()); err != nil {
+				return err
+			}
+			slog.Warn("Claude adapter conformance fell short on one subscription and didn't run on the next; "+
+				"writer admission held while the daemon retries it",
+				"enrollment", firstAgent, "error", firstErr, "unlaunched", candidate.Enrollment.ID, "unlaunched_error", runErr)
+			return runErr
+		}
+		if errors.As(runErr, &unlaunched) {
+			slog.Warn("Claude adapter conformance didn't run; the adapter's last record stands while the daemon retries it",
+				"enrollment", candidate.Enrollment.ID, "error", runErr)
+			return runErr
+		}
 		var pending *adapterRecoveryPending
 		if errors.As(runErr, &pending) {
 			if err := RecordObservedAdapterConformance(ctx, st, proof, observed, runErr, time.Now().UTC()); err != nil {
@@ -341,7 +356,7 @@ func proveAdapterOnCandidates(
 		}
 		slog.Warn("Claude adapter conformance fell short on one subscription",
 			"enrollment", candidate.Enrollment.ID, "missing", missing, "error", runErr)
-		allOverran = allOverran && adapterProofOverran(runErr)
+		allOverran = allOverran && adapterProofRetryable(runErr)
 		if !ran {
 			ran, firstSeen, firstErr, firstAgent = true, observed, runErr, candidate.Enrollment.ID
 		}

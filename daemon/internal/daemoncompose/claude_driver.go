@@ -1047,6 +1047,35 @@ func composeClaudeDriver(
 		driverLifetime = cordonDriverLifetime(ctx, cordonCloser.detach)
 	}
 
+	var (
+		proveHeldCordoned func(context.Context) (bool, error)
+		cordonProofRetry  bool
+	)
+	if len(hostGates) > 0 {
+		cordonProof := &CordonAdapterProof{
+			Store: st,
+			Selection: func(ctx context.Context) (*engine.AgentSelection, error) {
+				return LoadAgentSelection(ctx, cfg)
+			},
+			Hosts: cordonProofHosts(hostGates), ReadToken: gateConfig.readToken,
+			StateDir: cfg.StateDir, SeedRoot: cfg.SeedRoot,
+			RequireProof: gateConfig.unattended,
+			Logger:       logger.With("subsystem", "cordoned_adapter_conformance"),
+		}
+		proofBase := cfg.served()[0]
+		cordonProof.Base = domain.BaseRevision{
+			Repo: proofBase.Repo, RepositoryID: proofBase.RepositoryID, BaseRef: proofBase.BaseRef,
+		}
+		proveHeldCordoned = cordonProof.ProveHeld
+		if cfg.RunConformance {
+			if cordonProofRetry, err = cordonProof.ProveAtStart(ctx); err != nil {
+				return nil, errors.Join(fmt.Errorf("run cordoned adapter conformance: %w", err), cordonCloser.Close(ctx))
+			}
+		} else if err := cordonProof.Recover(ctx); err != nil {
+			return nil, errors.Join(fmt.Errorf("recover cordoned adapter conformance: %w", err), cordonCloser.Close(ctx))
+		}
+	}
+
 	var follower *conformanceFollower
 	driver, driverErr := claude.New(claude.Config{
 		Lifetime:     driverLifetime,
@@ -1135,6 +1164,7 @@ func composeClaudeDriver(
 		ProveAdapter: func(runCtx context.Context, image domain.ImageRef) error {
 			return runAdapterProofRetry(runCtx, st, backend, cfg, conformanceLeaser, work, image)
 		},
+		ProveHeld: proveHeldCordoned,
 		AfterProof: func(runCtx context.Context) {
 			if err := selectionGate.recheck(runCtx, func(checkCtx context.Context) *RoleAdmissionError {
 				return CheckWriterRoles(checkCtx, st, *agents, writerPrompts, utcNow())
@@ -1146,8 +1176,8 @@ func composeClaudeDriver(
 		Now:    time.Now,
 		Logger: logger.With("subsystem", "writer_image_conformance"),
 	})
-	if startOverran {
-		follower.retryAdapterProof(startImage)
+	if startOverran || cordonProofRetry {
+		follower.retryAdapterProof(startImage, startOverran)
 	}
 	var (
 		selectImage     engine.ImageSelection
@@ -1384,7 +1414,7 @@ func startClaudeConformance(
 	if cfg.RunConformance {
 		proveErr := prove(ctx, startImage)
 		switch {
-		case adapterProofOverran(proveErr):
+		case adapterProofRetryable(proveErr):
 			logger.Warn("the start's adapter proof ran out its budget; the daemon starts and retries it after a backoff",
 				"image", startImage, "error", proveErr)
 			overran = true

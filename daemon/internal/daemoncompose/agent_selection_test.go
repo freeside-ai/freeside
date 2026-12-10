@@ -67,10 +67,10 @@ func TestAdapterProofPastItsBudgetSaysSo(t *testing.T) {
 				!strings.Contains(fmt.Sprint(err), "the daemon retries the proof after a backoff") {
 				t.Fatalf("error %q does not say the proof ran past its budget", err)
 			}
-			if !adapterProofOverran(err) || errors.Is(err, context.DeadlineExceeded) {
+			if !adapterProofRetryable(err) || errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("error %v is not an overrun with the deadline kept out of its chain", err)
 			}
-			if joined := errors.Join(err, errors.New("release the reservation")); adapterProofOverran(joined) {
+			if joined := errors.Join(err, errors.New("release the reservation")); adapterProofRetryable(joined) {
 				t.Fatalf("error %v reads as an overrun alone", joined)
 			}
 		})
@@ -81,7 +81,7 @@ func TestAdapterProofPastItsBudgetSaysSo(t *testing.T) {
 			return nil, errKilled
 		})
 		_, err := runAdapterConformance(t.Context(), gate, input, nil)
-		if !errors.Is(err, errKilled) || err.Error() != errKilled.Error() || adapterProofOverran(err) {
+		if !errors.Is(err, errKilled) || err.Error() != errKilled.Error() || adapterProofRetryable(err) {
 			t.Fatalf("error %v, want the gate's error unchanged", err)
 		}
 	})
@@ -127,7 +127,7 @@ func TestAdapterConformanceRunFailuresAndOtherAdapters(t *testing.T) {
 				t.Fatal("incomplete run passed")
 			}
 			err := proveAdapterOnCandidates(t.Context(), st, WardAdapterProof, []engine.RoleAgent{{Adapter: adapter}}, noRecheck, func(engine.RoleAgent) (domain.LaunchCapabilitySet, error) { return observed, runErr })
-			if overran := kind == "timeout"; adapterProofOverran(err) != overran || (!overran && err != nil) {
+			if overran := kind == "timeout"; adapterProofRetryable(err) != overran || (!overran && err != nil) {
 				t.Fatalf("proof = %v, want an overrun only for a timeout", err)
 			}
 			if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
@@ -199,7 +199,7 @@ func TestAdapterProofRetriesOnlyAnOverrunEverywhere(t *testing.T) {
 				next++
 				return r.seen, r.err
 			})
-			if adapterProofOverran(err) != tc.wantOverran || (!tc.wantOverran && err != nil) {
+			if adapterProofRetryable(err) != tc.wantOverran || (!tc.wantOverran && err != nil) {
 				t.Fatalf("proof = %v, want overran %t", err, tc.wantOverran)
 			}
 			if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
@@ -259,6 +259,39 @@ func TestAdapterProofSkipsAnExpiringCredential(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestAFailedCordonedProofIsRecordedWhenTheNextSubscriptionCannotLaunch(t *testing.T) {
+	t.Parallel()
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+	adapter, err := agentbaseline.ClaudeWardAdapter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordObservedAdapterConformance(t.Context(), st, cordonedWriterProof,
+		cordonedWriterProof.provable(adapter), nil, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if stands, err := adapterProofStands(t.Context(), st, cordonedWriterProof); err != nil || !stands {
+		t.Fatalf("earlier cordoned pass stands = %t, %v; want it standing", stands, err)
+	}
+	first, second := engine.RoleAgent{Adapter: adapter}, engine.RoleAgent{Adapter: adapter}
+	first.Enrollment.ID, second.Enrollment.ID = "claude-first/claude_code", "claude-second/claude_code"
+	first.Generation.EnrollmentID, second.Generation.EnrollmentID = first.Enrollment.ID, second.Enrollment.ID
+	unlaunched := &cordonProofRetryError{errors.New("no host could launch it")}
+	err = proveAdapterOnCandidates(t.Context(), st, cordonedWriterProof, []engine.RoleAgent{first, second}, noRecheck,
+		func(agent engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
+			if agent.Enrollment.ID == first.Enrollment.ID {
+				return nil, errors.New("the launch exited 1")
+			}
+			return nil, unlaunched
+		})
+	if !errors.Is(err, unlaunched) || !adapterProofRetryable(err) {
+		t.Fatalf("proof = %v, want the retryable unlaunched error", err)
+	}
+	if stands, err := adapterProofStands(t.Context(), st, cordonedWriterProof); err != nil || stands {
+		t.Fatalf("cordoned pass stands = %t, %v after a subscription failed the proof; want the failure recorded", stands, err)
 	}
 }
 
