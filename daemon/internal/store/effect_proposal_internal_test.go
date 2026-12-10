@@ -1684,6 +1684,30 @@ func TestProposalSnoozeReleasesOnceAtExpiry(t *testing.T) {
 	if got := version(); got != snoozedVersion+1 {
 		t.Fatalf("item version after a repeat pass = %d, want %d", got, snoozedVersion+1)
 	}
+	t.Run("snoozed read refuses a release after now", func(t *testing.T) {
+		err := f.st.Read(ctx, func(tx *ReadTx) error {
+			_, err := tx.ProposalSnoozed(ctx, f.item.ID, until.Add(-time.Minute))
+			return err
+		})
+		if !errors.Is(err, errRowInconsistent) {
+			t.Fatalf("snoozed read before the recorded release = %v, want row inconsistency", err)
+		}
+	})
+
+	if _, err := f.st.db.ExecContext(ctx, `UPDATE effect_proposal_snoozes SET snooze_until = ? WHERE command_id = 'command-snooze'`,
+		formatTime(until.Add(time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	if pending(until.Add(2 * time.Minute)) {
+		t.Fatal("release pending for an instance whose latest snooze is released")
+	}
+	err := f.st.Read(ctx, func(tx *ReadTx) error {
+		_, err := tx.ProposalSnoozed(ctx, f.item.ID, until.Add(2*time.Minute))
+		return err
+	})
+	if !errors.Is(err, errRowInconsistent) {
+		t.Fatalf("snoozed read over a tampered released snooze = %v, want row inconsistency", err)
+	}
 }
 
 func TestRevisionAuthoredByAnotherActionIsRefusedOnRead(t *testing.T) {
@@ -1911,6 +1935,23 @@ func TestProposalSnoozeReadsFollowTheLatestOfTwoSnoozes(t *testing.T) {
 	}
 	if !snoozed {
 		t.Fatalf("snoozed at %v = false, want true under the second snooze", between)
+	}
+
+	if _, err := f.st.db.ExecContext(ctx, `UPDATE effect_proposal_snoozes SET snooze_until = ? WHERE command_id = 'command-snooze-1'`,
+		formatTime(firstUntil.Add(time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.Read(ctx, func(tx *ReadTx) error {
+		_, err := tx.ProposalSnoozeReleasePending(ctx, secondUntil)
+		return err
+	}); !errors.Is(err, errRowInconsistent) {
+		t.Fatalf("pending scan over a tampered earlier snooze = %v, want row inconsistency", err)
+	}
+	if err := f.st.Write(ctx, func(tx *WriteTx) error {
+		_, err := tx.ReleaseExpiredProposalSnoozes(ctx, secondUntil)
+		return err
+	}); !errors.Is(err, errRowInconsistent) {
+		t.Fatalf("release pass over a tampered earlier snooze = %v, want row inconsistency", err)
 	}
 }
 

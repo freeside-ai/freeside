@@ -2021,28 +2021,40 @@ func (tx *ReadTx) ProposalSnoozed(
 		return false, err
 	}
 	latest := snoozes[len(snoozes)-1]
+	if latest.releasedAt != nil && latest.releasedAt.After(now) {
+		return false, fmt.Errorf("proposal snooze for item %q future release: %w", itemID, errRowInconsistent)
+	}
 	return now.Before(latest.until), nil
 }
 
-func (tx *ReadTx) ProposalSnoozeReleasePending(ctx context.Context, now time.Time) (bool, error) {
+func (tx *ReadTx) pendingProposalSnoozeItems(ctx context.Context) ([]domain.ItemID, error) {
 	rows, err := tx.tx.QueryContext(ctx, `SELECT c.item_id FROM effect_proposal_snoozes s
 		JOIN commands c ON c.command_id = s.command_id
 		WHERE s.rowid = (
 			SELECT MAX(latest.rowid) FROM effect_proposal_snoozes latest WHERE latest.instance_id = s.instance_id)
+			AND s.released_at IS NULL
 		ORDER BY c.item_id`)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	var itemIDs []domain.ItemID
 	for rows.Next() {
 		var itemID string
 		if err := rows.Scan(&itemID); err != nil {
 			_ = rows.Close()
-			return false, err
+			return nil, err
 		}
 		itemIDs = append(itemIDs, domain.ItemID(itemID))
 	}
 	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	return itemIDs, nil
+}
+
+func (tx *ReadTx) ProposalSnoozeReleasePending(ctx context.Context, now time.Time) (bool, error) {
+	itemIDs, err := tx.pendingProposalSnoozeItems(ctx)
+	if err != nil {
 		return false, err
 	}
 	for _, itemID := range itemIDs {
@@ -2051,10 +2063,7 @@ func (tx *ReadTx) ProposalSnoozeReleasePending(ctx context.Context, now time.Tim
 			return false, err
 		}
 		latest := snoozes[len(snoozes)-1]
-		if latest.releasedAt != nil && latest.releasedAt.After(now) {
-			return false, fmt.Errorf("proposal snooze for item %q future release: %w", itemID, errRowInconsistent)
-		}
-		if latest.releasedAt == nil && !now.Before(latest.until) {
+		if !now.Before(latest.until) {
 			return true, nil
 		}
 	}
@@ -2062,24 +2071,8 @@ func (tx *ReadTx) ProposalSnoozeReleasePending(ctx context.Context, now time.Tim
 }
 
 func (tx *WriteTx) ReleaseExpiredProposalSnoozes(ctx context.Context, now time.Time) (bool, error) {
-	rows, err := tx.tx.QueryContext(ctx, `SELECT c.item_id FROM effect_proposal_snoozes s
-		JOIN commands c ON c.command_id = s.command_id
-		WHERE s.rowid = (
-			SELECT MAX(latest.rowid) FROM effect_proposal_snoozes latest WHERE latest.instance_id = s.instance_id)
-		ORDER BY c.item_id`)
+	itemIDs, err := tx.pendingProposalSnoozeItems(ctx)
 	if err != nil {
-		return false, err
-	}
-	var itemIDs []domain.ItemID
-	for rows.Next() {
-		var itemID string
-		if err := rows.Scan(&itemID); err != nil {
-			_ = rows.Close()
-			return false, err
-		}
-		itemIDs = append(itemIDs, domain.ItemID(itemID))
-	}
-	if err := rows.Close(); err != nil {
 		return false, err
 	}
 	released := false
@@ -2089,10 +2082,7 @@ func (tx *WriteTx) ReleaseExpiredProposalSnoozes(ctx context.Context, now time.T
 			return false, err
 		}
 		latest := snoozes[len(snoozes)-1]
-		if latest.releasedAt != nil && latest.releasedAt.After(now) {
-			return false, fmt.Errorf("proposal snooze for item %q future release: %w", itemID, errRowInconsistent)
-		}
-		if latest.releasedAt != nil || now.Before(latest.until) {
+		if now.Before(latest.until) {
 			continue
 		}
 		item, err := tx.GetAttentionItem(ctx, latest.command.ItemID)
