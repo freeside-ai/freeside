@@ -566,6 +566,10 @@ var storedRowKinds = []storedRowKind{
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {
 			return discard(tx.TaskExecutionMode(ctx, domain.TaskID(k.s[0])))
 		})},
+	{"project cordoned mode", []string{"project_cordoned_modes"}, eachKey(`SELECT project_id FROM project_cordoned_modes`, "s",
+		func(ctx context.Context, tx *ReadTx, k rowKey) error {
+			return discard2(tx.ProjectCordonedMode(ctx, domain.ProjectID(k.s[0])))
+		})},
 	{"task slot verification", []string{"task_slot_verifications"}, eachKey(`SELECT task_id FROM task_slot_verifications`, "s",
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {
 			return discard(tx.TaskSlotVerification(ctx, domain.TaskID(k.s[0])))
