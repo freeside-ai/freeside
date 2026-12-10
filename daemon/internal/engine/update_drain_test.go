@@ -402,6 +402,113 @@ func TestForcedDrainCancelsAndHoldsTheRerun(t *testing.T) {
 	}
 }
 
+func TestForcedDrainLiftsOnNewBuildAndStartsRerunOnce(t *testing.T) {
+	t.Parallel()
+	f := newRunningCampaignFixture(t)
+	attentionItemIDs := func() []domain.ItemID {
+		var ids []domain.ItemID
+		if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
+			items, err := tx.ListAttentionItems(t.Context())
+			if err != nil {
+				return err
+			}
+			ids = make([]domain.ItemID, len(items))
+			for i, item := range items {
+				ids[i] = item.Value.ID
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return ids
+	}
+	pendingProductionOutbox := func() []store.QueueEntry {
+		var pending []store.QueueEntry
+		if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
+			var err error
+			pending, err = tx.ListPendingOutbox(t.Context(), KindProductionInvocationRequested)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return pending
+	}
+
+	baselineItems := attentionItemIDs()
+
+	oldDrain := UpdateDrain{Store: f.store, Build: drainOldBuild, Now: func() time.Time { return f.now.UTC() }}
+	forced, err := oldDrain.Force(t.Context(), f.engine.CancelRootImplementations)
+	if err != nil || !forced.Forced || forced.Build != drainOldBuild {
+		t.Fatalf("force drain = %+v, %v; want a forced drain on %s", forced, err, drainOldBuild)
+	}
+	f.collect(t, f.run, f.attempt)
+	second := f.wantRerun(t, 2, f.run, daemonCancelRerunReason)
+	if losses := f.chainLosses(t, second); losses != 0 {
+		t.Fatalf("chain losses after a forced drain = %d, want 0", losses)
+	}
+
+	secondInv := productionInvocationID(second.ID)
+	f.driver.Script(secondInv, stillRunning)
+	if err := dispatchParked(t, f, second); !errors.Is(err, store.ErrUpdateDrainInForce) {
+		t.Fatalf("dispatch under the drain = %v, want ErrUpdateDrainInForce", err)
+	}
+	if hold, held := holdOn(t, f, second.ID); !held || hold.Reason != domain.HoldUpdateDrain {
+		t.Fatalf("re-run hold = %+v (held %t), want update_drain", hold, held)
+	}
+	if inspection, err := f.driver.Inspect(t.Context(), secondInv); !errors.Is(err, exec.ErrUnknownInvocation) {
+		t.Fatalf("held re-run inspection = %+v, %v; want ErrUnknownInvocation", inspection, err)
+	}
+
+	f = f.restart(t)
+	restarted := UpdateDrain{Store: f.store, Build: drainNewBuild, Now: func() time.Time { return f.now.UTC() }}
+	if lifted, err := restarted.LiftForBuild(t.Context()); err != nil || !lifted {
+		t.Fatalf("new-build lift = %t, %v; want true, nil", lifted, err)
+	}
+	if drain := drainState(t, f.store); drain != nil {
+		t.Fatalf("drain after new-build lift = %+v, want none", drain)
+	}
+	if hold, held := holdOn(t, f, second.ID); held {
+		t.Fatalf("hold after new-build lift = %+v, want none", hold)
+	}
+	wantLog := []drainLogRow{
+		{State: domain.UpdateDrainDraining, Build: drainOldBuild, Forced: true},
+		{State: domain.UpdateDrainLifted, Build: drainNewBuild},
+	}
+	if log := readDrainLog(t, f.dbPath); !reflect.DeepEqual(log, wantLog) {
+		t.Fatalf("drain log = %+v, want %+v", log, wantLog)
+	}
+
+	if pending := pendingProductionOutbox(); len(pending) != 1 || pending[0].IdempotencyKey != string(secondInv) {
+		t.Fatalf("pending production outbox before dispatch = %+v, want one entry for %s", pending, secondInv)
+	}
+	if err := dispatchParked(t, f, second); err != nil {
+		t.Fatalf("dispatch after new-build lift = %v, want the re-run to start", err)
+	}
+	if inspection, err := f.driver.Inspect(t.Context(), secondInv); err != nil || inspection.Status != exec.StatusRunning {
+		t.Fatalf("re-run inspection = %+v, %v; want running, nil", inspection, err)
+	}
+	started, err := f.specificationFixture.run(second.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage, ok := findProductionStage(started)
+	if !ok || len(stage.Attempts) != 1 || stage.Attempts[0].InvocationID != secondInv {
+		t.Fatalf("started re-run stages = %+v, want one attempt %s", started.Stages, secondInv)
+	}
+	if pending := pendingProductionOutbox(); len(pending) != 0 {
+		t.Fatalf("pending production outbox after dispatch = %+v, want none", pending)
+	}
+	if _, found := f.attemptRun(t, 3); found {
+		t.Fatal("new-build lift allocated a duplicate re-run")
+	}
+	if got := attentionItemIDs(); !reflect.DeepEqual(got, baselineItems) {
+		t.Fatalf("attention items = %v, want baseline %v", got, baselineItems)
+	}
+	if f.hasCard(t, secondInv) {
+		t.Fatalf("re-run %s raised an execution_failure card", secondInv)
+	}
+}
+
 func TestForcedDrainSurvivesACrashOnEitherSide(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
