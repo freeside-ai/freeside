@@ -596,16 +596,18 @@ assert_contains '/scripts/check.sh'
 assert_contains '/app/scripts/generate-api-client.sh'
 assert_contains '/.githooks/commit-msg'
 
-begin_case "app linux builds FreesideModel alone and runs only the Linux suites"
-# The step calls swift twice, so this stand-in appends one line per call.
+begin_case "app linux runs only the Linux suites in one swift test call"
 stub=$TMP/swift
 printf '#!/usr/bin/env bash\necho "$*" >>"%s.args"\n' "$stub" >"$stub"
 chmod +x "$stub"
 PATH="$TMP:$PATH" run_check app linux
 assert_rc 0
 OUT=$(cat "$stub.args")
-assert_contains 'build --only-use-versions-from-resolved-file --target FreesideModel'
-assert_contains 'test --only-use-versions-from-resolved-file --filter FreesideAPITests|FreesideModelTests'
+if [ "$OUT" = 'test --only-use-versions-from-resolved-file --filter FreesideAPITests|FreesideModelTests' ]; then
+  pass=$((pass + 1))
+else
+  report_failure "expected one swift test invocation without a separate build"
+fi
 rm -f "$stub" "$stub.args"
 
 # The executor cases compare each tool's whole argument list, so an unset
