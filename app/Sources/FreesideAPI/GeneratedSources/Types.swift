@@ -274,9 +274,9 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /runs/{run_id}/review/{round}/evidence`.
     /// - Remark: Generated from `#/paths//runs/{run_id}/review/{round}/evidence/get(getReviewEvidence)`.
     func getReviewEvidence(_ input: Operations.getReviewEvidence.Input) async throws -> Operations.getReviewEvidence.Output
-    /// Read a writer invocation's transcript, ended or running, and its prompt
+    /// Read a writer's or reviewer's transcript, ended or running, and its prompt
     ///
-    /// For an ended writer invocation of this run, returns the agent-transcript claim the daemon recorded and the prompt the writer received. The claim carries a digest; the client fetches its bytes from GET /attachments/{digest}. For a writer that is still running and has recorded no claim, returns its transcript's complete records after the `after` offset, each scanned against the daemon's credential rules before it leaves the daemon, or withheld once a rule matches. A live answer is display-only: never stored, never evidence, and inert. Everything here is the agent's own, unverified account. The invocation's recorded admission must name this run, else 404. A claim set that disagrees with the invocation fails the read with no partial content.
+    /// For an ended writer invocation of this run, returns the agent-transcript claim the daemon recorded and the prompt the writer received. The claim carries a digest; the client fetches its bytes from GET /attachments/{digest}. For a writer or reviewer that is still running and has recorded no claim, returns its transcript's complete records after the `after` offset, each scanned against the daemon's credential rules before it leaves the daemon, or withheld once a rule matches. A reviewer's transcript is the events file its CLI writes, read from the path the daemon reads its result from, so a reviewer whose CLI writes nothing there until it exits shows nothing while it runs. A live answer is display-only: never stored, never evidence, and inert. Everything here is the agent's own, unverified account. The invocation's recorded admission, or a reviewer's review admission, must name this run, else 404. A claim set that disagrees with the invocation fails the read with no partial content.
     ///
     ///
     /// - Remark: HTTP `GET /runs/{run_id}/invocations/{invocation_id}/transcript`.
@@ -925,9 +925,9 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Read a writer invocation's transcript, ended or running, and its prompt
+    /// Read a writer's or reviewer's transcript, ended or running, and its prompt
     ///
-    /// For an ended writer invocation of this run, returns the agent-transcript claim the daemon recorded and the prompt the writer received. The claim carries a digest; the client fetches its bytes from GET /attachments/{digest}. For a writer that is still running and has recorded no claim, returns its transcript's complete records after the `after` offset, each scanned against the daemon's credential rules before it leaves the daemon, or withheld once a rule matches. A live answer is display-only: never stored, never evidence, and inert. Everything here is the agent's own, unverified account. The invocation's recorded admission must name this run, else 404. A claim set that disagrees with the invocation fails the read with no partial content.
+    /// For an ended writer invocation of this run, returns the agent-transcript claim the daemon recorded and the prompt the writer received. The claim carries a digest; the client fetches its bytes from GET /attachments/{digest}. For a writer or reviewer that is still running and has recorded no claim, returns its transcript's complete records after the `after` offset, each scanned against the daemon's credential rules before it leaves the daemon, or withheld once a rule matches. A reviewer's transcript is the events file its CLI writes, read from the path the daemon reads its result from, so a reviewer whose CLI writes nothing there until it exits shows nothing while it runs. A live answer is display-only: never stored, never evidence, and inert. Everything here is the agent's own, unverified account. The invocation's recorded admission, or a reviewer's review admission, must name this run, else 404. A claim set that disagrees with the invocation fails the read with no partial content.
     ///
     ///
     /// - Remark: HTTP `GET /runs/{run_id}/invocations/{invocation_id}/transcript`.
@@ -6990,7 +6990,7 @@ public enum Components {
             case withheld = "withheld"
             case unknown = "unknown"
         }
-        /// One writer invocation's transcript, prompt, and operator messages. None of it is verified evidence. The transcript and prompt are agent context: the transcript is the agent CLI's stream, and the prompt is the text the daemon rendered for the writer. The operator messages are what operators sent the writer. For an ended writer, the client fetches the transcript's bytes by digest from GET /attachments/{digest}. For a running writer, `live` carries its records directly.
+        /// One writer or reviewer invocation's transcript, prompt, and operator messages. None of it is verified evidence. The transcript and prompt are agent context: the transcript is the agent CLI's stream, and the prompt is the text the daemon rendered for the writer. The operator messages are what operators sent the writer. For an ended writer, the client fetches the transcript's bytes by digest from GET /attachments/{digest}. For a running writer or reviewer, `live` carries its records directly.
         ///
         ///
         /// - Remark: Generated from `#/components/schemas/InvocationTranscript`.
@@ -7027,7 +7027,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/InvocationTranscript/transcript`.
             public var transcript: Components.Schemas.InvocationTranscript.transcriptPayload?
-            /// A running writer's scanned records, served only when availability is live; null otherwise.
+            /// A running writer's or reviewer's scanned records, served only when availability is live; null otherwise.
             ///
             ///
             /// - Remark: Generated from `#/components/schemas/InvocationTranscript/live`.
@@ -7048,7 +7048,7 @@ public enum Components {
                     try self.value1.encode(to: encoder)
                 }
             }
-            /// A running writer's scanned records, served only when availability is live; null otherwise.
+            /// A running writer's or reviewer's scanned records, served only when availability is live; null otherwise.
             ///
             ///
             /// - Remark: Generated from `#/components/schemas/InvocationTranscript/live`.
@@ -7070,7 +7070,7 @@ public enum Components {
             ///   - invocation_id:
             ///   - availability:
             ///   - transcript: The invocation's agent-transcript claim, served only when availability is available; null when the invocation recorded none or the blob store no longer holds its bytes.
-            ///   - live: A running writer's scanned records, served only when availability is live; null otherwise.
+            ///   - live: A running writer's or reviewer's scanned records, served only when availability is live; null otherwise.
             ///   - prompt: The prompt the writer received, read from the stage driver's record and re-checked against the invocation's admission; null when none is held or the record fails that check.
             ///   - operator_messages: The messages operators sent this invocation, in ordinal order, whatever availability is. They are the operator's own input, apart from the agent's transcript: the transcript's credential scan never reads them, and a withheld transcript withholds none.
             public init(
@@ -7100,7 +7100,7 @@ public enum Components {
                 case operator_messages
             }
         }
-        /// A running writer's complete transcript records in the byte range [start, end) of its transcript, read while it runs. The daemon holds a bounded window in memory only and stores none of it. Unverified and inert: a client renders it as text, never follows a link or loads an image from it, and drops it once an answer stops being live.
+        /// A running writer's or reviewer's complete transcript records in the byte range [start, end) of its transcript, read while it runs. The daemon holds a bounded window in memory only and stores none of it. Unverified and inert: a client renders it as text, never follows a link or loads an image from it, and drops it once an answer stops being live.
         ///
         ///
         /// - Remark: Generated from `#/components/schemas/LiveTranscript`.
@@ -23007,9 +23007,9 @@ public enum Operations {
             }
         }
     }
-    /// Read a writer invocation's transcript, ended or running, and its prompt
+    /// Read a writer's or reviewer's transcript, ended or running, and its prompt
     ///
-    /// For an ended writer invocation of this run, returns the agent-transcript claim the daemon recorded and the prompt the writer received. The claim carries a digest; the client fetches its bytes from GET /attachments/{digest}. For a writer that is still running and has recorded no claim, returns its transcript's complete records after the `after` offset, each scanned against the daemon's credential rules before it leaves the daemon, or withheld once a rule matches. A live answer is display-only: never stored, never evidence, and inert. Everything here is the agent's own, unverified account. The invocation's recorded admission must name this run, else 404. A claim set that disagrees with the invocation fails the read with no partial content.
+    /// For an ended writer invocation of this run, returns the agent-transcript claim the daemon recorded and the prompt the writer received. The claim carries a digest; the client fetches its bytes from GET /attachments/{digest}. For a writer or reviewer that is still running and has recorded no claim, returns its transcript's complete records after the `after` offset, each scanned against the daemon's credential rules before it leaves the daemon, or withheld once a rule matches. A reviewer's transcript is the events file its CLI writes, read from the path the daemon reads its result from, so a reviewer whose CLI writes nothing there until it exits shows nothing while it runs. A live answer is display-only: never stored, never evidence, and inert. Everything here is the agent's own, unverified account. The invocation's recorded admission, or a reviewer's review admission, must name this run, else 404. A claim set that disagrees with the invocation fails the read with no partial content.
     ///
     ///
     /// - Remark: HTTP `GET /runs/{run_id}/invocations/{invocation_id}/transcript`.
@@ -23023,7 +23023,7 @@ public enum Operations {
                 ///
                 /// - Remark: Generated from `#/paths/runs/{run_id}/invocations/{invocation_id}/transcript/GET/path/run_id`.
                 public var run_id: Components.Parameters.RunID
-                /// A writer invocation admitted for this run.
+                /// A writer or reviewer invocation admitted for this run.
                 ///
                 /// - Remark: Generated from `#/paths/runs/{run_id}/invocations/{invocation_id}/transcript/GET/path/invocation_id`.
                 public var invocation_id: Swift.String
@@ -23031,7 +23031,7 @@ public enum Operations {
                 ///
                 /// - Parameters:
                 ///   - run_id: The run's identifier.
-                ///   - invocation_id: A writer invocation admitted for this run.
+                ///   - invocation_id: A writer or reviewer invocation admitted for this run.
                 public init(
                     run_id: Components.Parameters.RunID,
                     invocation_id: Swift.String
@@ -23043,7 +23043,7 @@ public enum Operations {
             public var path: Operations.getInvocationTranscript.Input.Path
             /// - Remark: Generated from `#/paths/runs/{run_id}/invocations/{invocation_id}/transcript/GET/query`.
             public struct Query: Sendable, Hashable {
-                /// For a running writer, the transcript byte offset the client already holds: 0, or the `end` of an earlier live answer for this invocation. Absent means 0. Ignored when the answer isn't live.
+                /// For a running writer or reviewer, the transcript byte offset the client already holds: 0, or the `end` of an earlier live answer for this invocation. Absent means 0. Ignored when the answer isn't live.
                 ///
                 ///
                 /// - Remark: Generated from `#/paths/runs/{run_id}/invocations/{invocation_id}/transcript/GET/query/after`.
@@ -23051,7 +23051,7 @@ public enum Operations {
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
-                ///   - after: For a running writer, the transcript byte offset the client already holds: 0, or the `end` of an earlier live answer for this invocation. Absent means 0. Ignored when the answer isn't live.
+                ///   - after: For a running writer or reviewer, the transcript byte offset the client already holds: 0, or the `end` of an earlier live answer for this invocation. Absent means 0. Ignored when the answer isn't live.
                 public init(after: Swift.Int64? = nil) {
                     self.after = after
                 }
