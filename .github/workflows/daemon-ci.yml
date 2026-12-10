@@ -23,6 +23,10 @@ on:
         description: Skip macos-tests and the macos gate because convergence runs the darwin shard
         type: boolean
         default: false
+      macos_runner:
+        description: macOS runner label for PR jobs
+        type: string
+        default: xcode-27
 
 permissions:
   contents: read
@@ -282,7 +286,7 @@ jobs:
 
   macos-tests:
     name: macos (test, ${{ matrix.kind }} ${{ matrix.index }}/${{ matrix.count }})
-    runs-on: xcode-27
+    runs-on: ${{ inputs.macos_runner || 'xcode-27' }}
     if: github.event_name != 'push' && !inputs.darwin_in_convergence
     strategy:
       fail-fast: false
@@ -430,7 +434,7 @@ jobs:
 
   macos-main:
     name: macos (test, rest + freesided + store + integration 1-3/3)
-    runs-on: xcode-27
+    runs-on: fleet-mini
     if: github.event_name == 'push'
     needs: [macos-main-wait]
     steps:

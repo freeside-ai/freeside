@@ -25,6 +25,11 @@ on:
   # and convergence-ci.yml's `convergence`), and `swift-build-cache`
   # saves the Swift build `convergence` restores.
   workflow_call:
+    inputs:
+      macos_runner:
+        description: macOS runner label for PR jobs
+        type: string
+        default: xcode-27
 
 permissions:
   contents: read
@@ -107,13 +112,14 @@ jobs:
   # up-to-date rule, and this build warms no cache a PR restores.
   apps:
     name: apps (macOS + iOS)
-    runs-on: xcode-27
+    runs-on: ${{ inputs.macos_runner || 'xcode-27' }}
     if: github.event_name != 'push'
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app
+      DEVELOPER_DIR: ${{ (inputs.macos_runner || 'xcode-27') == 'fleet-mini' && '/Applications/Xcode.app' || '/Applications/Xcode_27.2.app' }}
     steps:
       - uses: actions/checkout@v4
       - name: Restore the SwiftPM mirror
+        if: runner.environment != 'self-hosted'
         uses: actions/cache/restore@v4
         with:
           # The bare git mirrors xcodebuild clones the pinned checkouts
@@ -131,6 +137,7 @@ jobs:
           key: swiftpm-mirror-v1-${{ hashFiles('app/Package.resolved') }}
           restore-keys: swiftpm-mirror-v1-
       - name: Link the SwiftPM mirror into SwiftPM's cache
+        if: runner.environment != 'self-hosted'
         run: |
           mkdir -p .swiftpm-mirror ~/Library/Caches/org.swift.swiftpm
           rm -rf ~/Library/Caches/org.swift.swiftpm/repositories
@@ -157,30 +164,37 @@ jobs:
   # entry that carries one; #3313's v2 entries don't.
   swift-build-cache:
     name: swift build cache (main)
-    runs-on: xcode-27
+    runs-on: fleet-mini
     if: github.event_name == 'push'
     env:
       # The image and Xcode of convergence-ci.yml's `convergence` job, which
       # carries the rationale; the workflow guard pins them equal, because
       # the build key names both.
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app
+      DEVELOPER_DIR: /Applications/Xcode.app
     steps:
       - uses: actions/checkout@v4
       - name: Turn Spotlight off
+        if: runner.environment != 'self-hosted'
         run: sudo mdutil -a -i off
       # Byte for byte the step in convergence-ci.yml's `convergence` job,
       # which carries the rationale; the workflow guard pins them equal.
       - name: Resolve the Swift build key
         id: swift-key
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
+          image="${ImageOS:-}"
+          if [ -z "${image}" ] && [ "${RUNNER_ENVIRONMENT:-}" = "self-hosted" ]; then
+            image="self-hosted-macos-$(sw_vers -productVersion)"
+          fi
           toolchain="$(swift --version 2>&1 | grep -o 'swiftlang-[^ )]*' | head -n1)"
           xcode="$(xcodebuild -version | awk '/^Build version/ {print $3}')"
           tree="$(git rev-parse HEAD:app)"
-          if [ -z "${ImageOS:-}" ] || [ -z "${xcode}" ] || [ -z "${toolchain}" ] || [ -z "${tree}" ]; then
-            echo "swift-key: empty part (ImageOS=${ImageOS:-} xcode=${xcode} toolchain=${toolchain} tree=${tree})" >&2
+          if [ -z "${image}" ] || [ -z "${xcode}" ] || [ -z "${toolchain}" ] || [ -z "${tree}" ]; then
+            echo "swift-key: empty part (image=${image} xcode=${xcode} toolchain=${toolchain} tree=${tree})" >&2
             exit 1
           fi
-          echo "image=${ImageOS}" >>"$GITHUB_OUTPUT"
+          echo "image=${image}" >>"$GITHUB_OUTPUT"
           echo "xcode=${xcode}" >>"$GITHUB_OUTPUT"
           echo "toolchain=${toolchain}" >>"$GITHUB_OUTPUT"
           echo "tree=${tree}" >>"$GITHUB_OUTPUT"

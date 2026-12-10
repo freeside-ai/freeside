@@ -348,7 +348,7 @@ class Coverage(unittest.TestCase):
         self.assertNotIn('${{ matrix.kind }}-${{ hashFiles', macos_tests)
         self.assertIn("    if: github.event_name != 'push' && !inputs.darwin_in_convergence\n", macos_tests)
         self.assertIn('bash scripts/check.sh daemon build', macos_tests)
-        self.assertIn('    runs-on: xcode-27\n', macos_tests)
+        self.assertIn("    runs-on: ${{ inputs.macos_runner || 'xcode-27' }}\n", macos_tests)
         self.assertNotIn('actions/cache/save', macos_tests)
         daemon_call = re.search(r'^  workflow_call:\n(.*?)(?=^\S|\Z)', workflow, re.M | re.S).group(1)
         daemon_darwin_input = re.search(r'^      darwin_in_convergence:\n(.*?)(?=^      \S|\Z)',
@@ -379,7 +379,7 @@ class Coverage(unittest.TestCase):
         main = jobs['macos-main']
         self.assertIn("    if: github.event_name == 'push'\n", main)
         self.assertIn('    needs: [macos-main-wait]\n', main)
-        self.assertIn('    runs-on: xcode-27\n', main)
+        self.assertIn('    runs-on: fleet-mini\n', main)
         self.assertIn('fetch-depth: 2', main)
         self.assertLess(main.index("go test -trimpath -count=1 -run '^$' ./..."), main.index('bash scripts/check.sh daemon test'))
         # The cache this job saves is the one the PR darwin shard and the
@@ -508,7 +508,7 @@ class Coverage(unittest.TestCase):
         # its drift check never formats a file under app/: it formats a
         # copy under $RUNNER_TEMP, so the build's sources keep their times.
         def step(name):
-            return re.search(r'^      - name: ' + re.escape(name) + r'\n(.*?)(?=^      (?:- |#))',
+            return re.search(r'^      - name: ' + re.escape(name) + r'\n(.*?)(?=^      (?:- |#)|\Z)',
                              convergence, re.M | re.S).group(1)
         start, collect = step('Start the swift-format gate'), step('Collect the swift-format gate')
         self.assertIn('        id: format-gate\n        if: inputs.app_tests\n', start)
@@ -553,7 +553,8 @@ class Coverage(unittest.TestCase):
                         convergence.index('- name: Run the convergence pass'))
         app = (root / '.github/workflows/app-ci.yml').read_text()
         app_jobs = dict(re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)', app, re.M | re.S))
-        self.assertEqual({name for name, body in app_jobs.items() if re.search(r'runs-on: (?:macos|xcode)', body)},
+        self.assertEqual({name for name, body in app_jobs.items()
+                          if re.search(r'runs-on: (?:macos|xcode|fleet-mini|\$\{\{ inputs\.macos_runner)', body)},
                          {'apps', 'swift-build-cache'})
         self.assertIn("    if: github.event_name != 'push'\n", app_jobs['apps'])
         self.assertNotIn('swift test', app_jobs['apps'])
@@ -585,10 +586,26 @@ class Coverage(unittest.TestCase):
                                job, re.M | re.S).group(0) for job in (convergence, writer)]
         self.assertEqual(key_steps[0], key_steps[1])
         self.assertIn('        id: swift-key\n', key_steps[0])
-        for pin, expected in ((r'^    runs-on: (.+)$', 'xcode-27'),
-                              (r'^      DEVELOPER_DIR: (.+)$', '/Applications/Xcode_27.2.app')):
-            values = [re.search(pin, job, re.M).group(1) for job in (convergence, writer, app_jobs['apps'])]
-            self.assertEqual(values, [expected, expected, expected])
+        pr_runner = "${{ inputs.macos_runner || 'xcode-27' }}"
+        pr_dev_dir = "${{ (inputs.macos_runner || 'xcode-27') == 'fleet-mini' && '/Applications/Xcode.app' || '/Applications/Xcode_27.2.app' }}"
+        self.assertEqual([re.search(r'^    runs-on: (.+)$', job, re.M).group(1)
+                          for job in (convergence, writer, app_jobs['apps'])],
+                         [pr_runner, 'fleet-mini', pr_runner])
+        self.assertEqual([re.search(r'^      DEVELOPER_DIR: (.+)$', job, re.M).group(1)
+                          for job in (convergence, writer, app_jobs['apps'])],
+                         [pr_dev_dir, '/Applications/Xcode.app', pr_dev_dir])
+        for job in (convergence, writer):
+            spotlight = re.search(r'^      - name: Turn Spotlight off\n(.*?)(?=^      (?:- |#))',
+                                  job, re.M | re.S).group(1)
+            self.assertIn("        if: runner.environment != 'self-hosted'\n", spotlight)
+        for job in (convergence, app_jobs['apps']):
+            link = re.search(r'^      - name: Link the SwiftPM mirror into SwiftPM\'s cache\n(.*?)(?=^      (?:- |#))',
+                             job, re.M | re.S).group(1)
+            self.assertIn("        if: runner.environment != 'self-hosted'\n", link)
+        self.assertIn("          FREESIDE_SCREENSHOT_OUTPUT: ${{ runner.temp }}/freeside-screenshot-regressions\n",
+                      step('Run the convergence pass (scripts/check.sh)'))
+        self.assertIn("          path: ${{ runner.temp }}/freeside-screenshot-regressions\n",
+                      step('Upload screenshot mismatch renders'))
         # The writer's build is the bundle run-convergence.sh runs with
         # --skip-build, so the script's `swift test` arguments stay pinned:
         # a build flag added there needs the same flag in the writer's
@@ -623,7 +640,7 @@ class Coverage(unittest.TestCase):
                       '  sandbox_args=(--disable-sandbox)\nfi\n', runner)
         scripts_ci = (root / '.github/workflows/scripts-ci.yml').read_text()
         scripts_jobs = dict(re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)', scripts_ci, re.M | re.S))
-        self.assertIn('    runs-on: xcode-27\n', scripts_jobs['mac-installer'])
+        self.assertIn("    runs-on: ${{ inputs.macos_runner || 'xcode-27' }}\n", scripts_jobs['mac-installer'])
         for workflow in sorted((root / '.github/workflows').glob('*.y*ml')):
             workflow_text = workflow.read_text()
             self.assertNotIn('APP_MACVERIFY', workflow_text, workflow.name)
@@ -798,7 +815,8 @@ class Coverage(unittest.TestCase):
         self.assertIn('  workflow_call:\n', scripts_ci)
         scripts_jobs = dict(re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)',
                                        scripts_ci.split('\njobs:\n', 1)[1], re.M | re.S))
-        self.assertEqual({name for name, body in scripts_jobs.items() if re.search(r'runs-on: (?:macos|xcode)', body)},
+        self.assertEqual({name for name, body in scripts_jobs.items()
+                          if re.search(r'runs-on: (?:macos|xcode|fleet-mini|\$\{\{ inputs\.macos_runner)', body)},
                          {'mac-installer'})
         self.assertIn("    if: github.event_name != 'push' && inputs.mac_installer\n", scripts_jobs['mac-installer'])
         self.assertNotIn('actions/cache/save', scripts_jobs['mac-installer'])
@@ -864,6 +882,58 @@ fi
                 result = subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn('daemon=' + expected + '\n', output.read_text())
+
+    def test_select_routes_in_repo_approved_and_rework_prs_to_fleet_mini(self):
+        caller = (root / '.github/workflows/pull-request.yml').read_text()
+        caller_jobs = dict(re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)', caller, re.M | re.S))
+        self.assertIn('      macos_runner: ${{ steps.select.outputs.macos_runner }}\n', caller_jobs['select'])
+        for component in ('daemon', 'app', 'scripts', 'convergence'):
+            self.assertIn('      macos_runner: ${{ needs.select.outputs.macos_runner }}\n',
+                          caller_jobs[component], component)
+            wf = (root / '.github/workflows' / f'{component}-ci.yml').read_text()
+            self.assertRegex(
+                wf,
+                r'(?m)^      macos_runner:\n'
+                r'        description: .*\n'
+                r'        type: string\n'
+                r'        default: xcode-27\n',
+            )
+        body = caller.split('        run: |\n', 1)[1].split('\n  daemon:', 1)[0]
+        script = '\n'.join(line[10:] for line in body.splitlines())
+        script = '''if (( BASH_VERSINFO[0] < 4 )); then
+mapfile() {
+  [[ $1 == -t && $2 == files ]] || return 1
+  files=()
+  while IFS= read -r line; do files[${#files[@]}]=$line; done
+}
+fi
+''' + script
+        cases = [
+            ('freeside-ai/freeside', '["approved"]', 'fleet-mini'),
+            ('freeside-ai/freeside', '["needs-rework"]', 'fleet-mini'),
+            ('freeside-ai/freeside', '["bug","approved"]', 'fleet-mini'),
+            ('freeside-ai/freeside', '[]', 'xcode-27'),
+            ('freeside-ai/freeside', '["bug"]', 'xcode-27'),
+            ('attacker/freeside', '["approved"]', 'xcode-27'),
+            ('attacker/freeside', '["needs-rework"]', 'xcode-27'),
+            ('', '["approved"]', 'xcode-27'),
+            ('freeside-ai/freeside', 'not-json', 'xcode-27'),
+        ]
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            fake = directory / 'gh'
+            fake.write_text('#!/bin/sh\nprintf "daemon/main.go\\n"\n')
+            fake.chmod(0o755)
+            for head_repo, labels, expected in cases:
+                output = directory / 'outputs'
+                output.write_text('')
+                env = dict(os.environ, PATH=str(directory) + os.pathsep + os.environ['PATH'],
+                           CHANGED_FILES='1', GITHUB_OUTPUT=str(output),
+                           GITHUB_REPOSITORY='freeside-ai/freeside', PR='1',
+                           PR_HEAD_REPO=head_repo, PR_LABELS=labels)
+                result = subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f'macos_runner={expected}\n', output.read_text(), (head_repo, labels))
 
     def test_macos_main_wait_yields_and_fails_open(self):
         workflow = (root / '.github/workflows/daemon-ci.yml').read_text()
