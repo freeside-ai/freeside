@@ -597,20 +597,6 @@ assert_contains '/scripts/check.sh'
 assert_contains '/app/scripts/generate-api-client.sh'
 assert_contains '/.githooks/commit-msg'
 
-begin_case "app linux runs only the Linux suites in one swift test call"
-stub=$TMP/swift
-printf '#!/usr/bin/env bash\necho "$*" >>"%s.args"\n' "$stub" >"$stub"
-chmod +x "$stub"
-PATH="$TMP:$PATH" run_check app linux
-assert_rc 0
-OUT=$(cat "$stub.args")
-if [ "$OUT" = 'test --only-use-versions-from-resolved-file --filter FreesideAPITests|FreesideModelTests' ]; then
-  pass=$((pass + 1))
-else
-  report_failure "expected one swift test invocation without a separate build"
-fi
-rm -f "$stub" "$stub.args"
-
 # The executor cases compare each tool's whole argument list, so an unset
 # APP_MACVERIFY shows CI's command line unchanged and a set one shows the
 # exact flags the executor's room needs, nothing more.
@@ -677,6 +663,19 @@ $xcode_room_setting
 $ios_settings
 build"
 rm -f "$swift_stub" "$swift_stub.args" "$xcode_stub" "$xcode_stub.args"
+
+begin_case "app linux runs only the Linux suites in one swift test call"
+swift_stub=$TMP/swift
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" >>"%s.args"\n' "$swift_stub" >"$swift_stub"
+chmod +x "$swift_stub"
+PATH="$TMP:$PATH" APP_MACVERIFY='' run_check app linux
+assert_rc 0
+app_args_match "$swift_stub" $'test\n--only-use-versions-from-resolved-file\n--filter\nFreesideAPITests|FreesideModelTests'
+rm -f "$swift_stub.args"
+PATH="$TMP:$PATH" APP_MACVERIFY=1 run_check app linux
+assert_rc 0
+app_args_match "$swift_stub" $'test\n--only-use-versions-from-resolved-file\n--disable-sandbox\n--filter\nFreesideAPITests|FreesideModelTests'
+rm -f "$swift_stub" "$swift_stub.args"
 
 begin_case "app format covers hand-written Swift and excludes generated sources"
 stub=$(make_stub xcrun 0)

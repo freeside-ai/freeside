@@ -19,6 +19,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 export GIT_CONFIG_GLOBAL=/dev/null
 export GIT_CONFIG_SYSTEM=/dev/null
+unset APP_MACVERIFY
 
 pass=0
 fail=0
@@ -328,6 +329,33 @@ generate_export
 assert_rc 0
 assert_file_exists "$ARGSFILE"
 assert_trees_equal "$TMP/before$case_number" "$EXPORT"
+
+assert_swift_args() { # <expected>; compares the stub's whole recorded argument list
+  OUT=$(cat "$ARGSFILE")
+  if [ "$OUT" = "$1" ]; then
+    pass=$((pass + 1))
+  else
+    report_failure "unexpected swift arguments"
+  fi
+}
+
+begin_case "no-git: swift package gets CI's arguments without APP_MACVERIFY"
+setup_export
+generate_export
+assert_rc 0
+assert_swift_args "$(printf '%s\n' package --package-path "$EXPORT/app" \
+  --only-use-versions-from-resolved-file plugin \
+  --allow-writing-to-package-directory generate-code-from-openapi \
+  --target FreesideAPI)"
+
+begin_case "no-git: APP_MACVERIFY disables SwiftPM's sandbox before plugin"
+setup_export
+APP_MACVERIFY=1 generate_export
+assert_rc 0
+assert_swift_args "$(printf '%s\n' package --package-path "$EXPORT/app" \
+  --only-use-versions-from-resolved-file --disable-sandbox plugin \
+  --allow-writing-to-package-directory generate-code-from-openapi \
+  --target FreesideAPI)"
 
 begin_case "no-git: a schema edit without regeneration is drift"
 setup_export
