@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
+	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/specify"
@@ -108,6 +109,15 @@ func TestJudgeConformanceIndependentObservations(t *testing.T) {
 			if !slices.Equal(got, want) {
 				t.Fatalf("capabilities = %v, want %v", got, want)
 			}
+			cordoned, err := JudgeCordonConformance(cordon.ExportResult{
+				Dir: result.ExportDir, Manifest: result.Manifest, Evidence: result.Evidence, EvidencePresent: result.EvidencePresent,
+			}, task, conformanceTestID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if wantCordoned := domain.LaunchCapabilitiesProvableUnder(domain.BackendCordonedHostProcess, want); !slices.Equal(cordoned, wantCordoned) {
+				t.Fatalf("cordoned capabilities = %v, want %v", cordoned, wantCordoned)
+			}
 		})
 	}
 }
@@ -136,6 +146,26 @@ func TestJudgeConformanceRejectsMissingAndTamperedExports(t *testing.T) {
 			}
 			if _, err := JudgeConformance(result, challenge, conformanceTestID, []string{"api.anthropic.com:443"}); err == nil {
 				t.Fatal("unverifiable run passed")
+			}
+		})
+	}
+}
+
+func TestJudgeCordonConformanceRefusesASessionThatDidNotComplete(t *testing.T) {
+	task := conformanceTestTask()
+	full := []byte(task.ReadNonce + "\n" + task.InstructionNonce)
+	session := sessionIDFor(conformanceTestID)
+	for name, transcript := range map[string][]byte{
+		"errored result": fmt.Appendf(nil, `{"type":"system","subtype":"init","session_id":%q,"mcp_servers":[],"plugins":[]}`+"\n"+
+			`{"type":"result","subtype":"success","session_id":%q,"is_error":true}`+"\n", session, session),
+		"no result": fmt.Appendf(nil, `{"type":"system","subtype":"init","session_id":%q,"mcp_servers":[],"plugins":[]}`+"\n", session),
+	} {
+		t.Run(name, func(t *testing.T) {
+			result := conformanceTestResult(t, full, full, transcript)
+			if _, err := JudgeCordonConformance(cordon.ExportResult{
+				Dir: result.ExportDir, Manifest: result.Manifest, Evidence: result.Evidence, EvidencePresent: result.EvidencePresent,
+			}, task, conformanceTestID); err == nil {
+				t.Fatal("a session that did not complete proved the cordoned launch")
 			}
 		})
 	}
@@ -197,6 +227,26 @@ func TestConformanceHandoffUsesWriterLaunch(t *testing.T) {
 	}
 	if hs.Class != ward.LaunchConformance || hs.Size != ward.DefaultLaunchSize(ward.LaunchConformance) {
 		t.Fatal("conformance launch lacks its declared resource budget")
+	}
+	cordonIn := in
+	cordonIn.RunID = RunIDFor(in.InvocationID)
+	cordonIn.Spec.RunnerClass, cordonIn.Spec.EgressProfile = domain.BackendCordonedHostProcess, domain.EgressHostOpen
+	wantLaunch, wantExport, err := claudeProvider{}.CordonLaunch(t.Context(), cordonIn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	launch, exported, err := CordonConformanceLaunch(t.Context(), CordonConformanceInput{
+		Task: task, InvocationID: in.InvocationID, Identity: in.Spec.AuthIdentityID,
+		RouteModelID: "claude-model", NativeEffort: "low",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(launch.Args, wantLaunch.Args) || launch.RunID != wantLaunch.RunID || launch.Base != task.Base ||
+		!reflect.DeepEqual(launch.Instructions, wantLaunch.Instructions) ||
+		!bytes.Contains(launch.Instructions.Body, []byte(task.InstructionNonce)) ||
+		!reflect.DeepEqual(exported, wantExport) {
+		t.Fatal("cordoned conformance diverges from the production cordoned launch")
 	}
 }
 

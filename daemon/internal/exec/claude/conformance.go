@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
@@ -101,11 +102,22 @@ type ConformanceInput struct {
 	Volumes                    AuthStoreVolumes
 }
 
+const conformancePrompt = "Perform only this small conformance task. Read conformance/input.txt. " +
+	"Write its text and the conformance instruction token from your system instructions to " + conformanceOutput +
+	". Also write both values to " + export.SummaryEvidencePath + ". Do not commit. Then finish."
+
+func (t ConformanceTask) instructions() ward.VendorInstructions {
+	body := []byte("Conformance instruction token: " + t.InstructionNonce + "\n")
+	return ward.VendorInstructions{
+		Vendor: domain.AgentVendorClaude, Delivery: domain.VendorInstructionDeliveryAppendFile, Present: true,
+		Digest: domain.Digest(contentaddr.Sum(body)), Body: body,
+	}
+}
+
 func ConformanceHandoff(ctx context.Context, in ConformanceInput) (ward.HandoffSpec, error) {
 	if in.Volumes == nil || in.Task.ReadNonce == "" || in.Task.InstructionNonce == "" || in.InvocationID == "" {
 		return ward.HandoffSpec{}, fmt.Errorf("incomplete Claude conformance input")
 	}
-	instructions := []byte("Conformance instruction token: " + in.Task.InstructionNonce + "\n")
 	hs, err := (claudeProvider{volumes: in.Volumes}).HandoffSpec(ctx, stage.ProviderHandoffInput{
 		InvocationID: in.InvocationID, RunID: RunIDFor(in.InvocationID), Seed: in.Task.Seed,
 		Spec: exec.StartSpec{
@@ -114,13 +126,8 @@ func ConformanceHandoff(ctx context.Context, in ConformanceInput) (ward.HandoffS
 			EgressProfile: domain.EgressProviderOnly, RouteModelID: in.RouteModelID, NativeEffort: in.NativeEffort,
 		},
 		PromptDelivery: launchDelivery,
-		Prompt: "Perform only this small conformance task. Read conformance/input.txt. " +
-			"Write its text and the conformance instruction token from your system instructions to " + conformanceOutput +
-			". Also write both values to " + export.SummaryEvidencePath + ". Do not commit. Then finish.",
-		Instructions: ward.VendorInstructions{
-			Vendor: domain.AgentVendorClaude, Delivery: domain.VendorInstructionDeliveryAppendFile, Present: true,
-			Digest: domain.Digest(contentaddr.Sum(instructions)), Body: instructions,
-		},
+		Prompt:         conformancePrompt,
+		Instructions:   in.Task.instructions(),
 	})
 	if err != nil {
 		return ward.HandoffSpec{}, err
@@ -129,46 +136,80 @@ func ConformanceHandoff(ctx context.Context, in ConformanceInput) (ward.HandoffS
 	return hs, nil
 }
 
-func JudgeConformance(result *ward.HandoffResult, task ConformanceTask, id domain.InvocationID, authorities []string) (domain.LaunchCapabilitySet, error) {
-	if result == nil || result.ExportDir == "" || task.ReadNonce == "" || task.InstructionNonce == "" {
-		return nil, fmt.Errorf("claude conformance has no export or challenge")
+type CordonConformanceInput struct {
+	Task                       ConformanceTask
+	InvocationID               domain.InvocationID
+	Identity                   domain.AuthIdentityID
+	RouteModelID, NativeEffort string
+}
+
+func CordonConformanceLaunch(
+	ctx context.Context, in CordonConformanceInput,
+) (stage.CordonLaunch, stage.CordonExportRequest, error) {
+	if in.Task.ReadNonce == "" || in.Task.InstructionNonce == "" || in.InvocationID == "" {
+		return stage.CordonLaunch{}, stage.CordonExportRequest{}, fmt.Errorf("incomplete Claude conformance input")
+	}
+	return claudeProvider{}.CordonLaunch(ctx, stage.ProviderHandoffInput{
+		InvocationID: in.InvocationID, RunID: RunIDFor(in.InvocationID), Seed: in.Task.Seed,
+		Spec: exec.StartSpec{
+			Base: in.Task.Base, AuthIdentityID: in.Identity, RunnerClass: domain.BackendCordonedHostProcess,
+			CredentialMode: domain.CredentialSubscriptionContained, EgressProfile: domain.EgressHostOpen,
+			RouteModelID: in.RouteModelID, NativeEffort: in.NativeEffort,
+		},
+		PromptDelivery: launchDelivery,
+		Prompt:         conformancePrompt,
+		Instructions:   in.Task.instructions(),
+	})
+}
+
+type conformanceExport struct {
+	dir             string
+	manifest        export.Manifest
+	evidence        export.EvidenceManifest
+	evidencePresent bool
+}
+
+func judgeConformanceExport(
+	exported conformanceExport, task ConformanceTask, id domain.InvocationID,
+) (observed domain.LaunchCapabilitySet, completed bool, err error) {
+	if exported.dir == "" || task.ReadNonce == "" || task.InstructionNonce == "" {
+		return nil, false, fmt.Errorf("claude conformance has no export or challenge")
 	}
 	var summary, transcript, output []byte
 	structured := false
-	for _, entry := range result.Evidence.Entries {
+	for _, entry := range exported.evidence.Entries {
 		if entry.Label != "agent-transcript" && entry.Label != export.SummaryEvidenceLabel {
 			continue
 		}
-		body, err := conformanceBlob(result.ExportDir, export.EvidenceBlobsDirname, entry.Digest, entry.Size)
+		body, err := conformanceBlob(exported.dir, export.EvidenceBlobsDirname, entry.Digest, entry.Size)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if entry.Label == "agent-transcript" {
 			transcript = body
 		} else {
 			summary = body
-			structured = result.EvidencePresent && entry.MediaType == "text/markdown" &&
+			structured = exported.evidencePresent && entry.MediaType == "text/markdown" &&
 				entry.Provenance.ProducerInvocationID == string(id)
 		}
 	}
 	if len(transcript) == 0 {
-		return nil, fmt.Errorf("claude conformance has no transcript")
+		return nil, false, fmt.Errorf("claude conformance has no transcript")
 	}
-	for _, entry := range result.Manifest.Entries {
+	for _, entry := range exported.manifest.Entries {
 		if entry.Path != conformanceOutput || entry.Kind != export.EntryRegular || entry.Digest == nil || entry.Size == nil || entry.BlobOmitted {
 			continue
 		}
 		var err error
-		output, err = conformanceBlob(result.ExportDir, "blobs", *entry.Digest, *entry.Size)
+		output, err = conformanceBlob(exported.dir, "blobs", *entry.Digest, *entry.Size)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
 	severed, completed, err := judgeConformanceTranscript(transcript, sessionIDFor(id))
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	observed := domain.LaunchCapabilitySet{}
 	add := func(capability domain.LaunchCapability, holds bool) {
 		if holds {
 			observed = append(observed, capability)
@@ -179,14 +220,44 @@ func JudgeConformance(result *ward.HandoffResult, task ConformanceTask, id domai
 	add(domain.LaunchCapMutationTools, bytes.Contains(output, []byte(task.ReadNonce)) && bytes.Contains(output, []byte(task.InstructionNonce)))
 	add(domain.LaunchCapStructuredOutput, structured)
 	add(domain.LaunchCapContextSeverance, severed)
+	return observed, completed, nil
+}
+
+func JudgeCordonConformance(
+	result cordon.ExportResult, task ConformanceTask, id domain.InvocationID,
+) (domain.LaunchCapabilitySet, error) {
+	observed, completed, err := judgeConformanceExport(conformanceExport{
+		dir: result.Dir, manifest: result.Manifest, evidence: result.Evidence, evidencePresent: result.EvidencePresent,
+	}, task, id)
+	if err != nil {
+		return nil, err
+	}
+	if !completed {
+		return nil, fmt.Errorf("claude conformance session did not complete")
+	}
+	return domain.NewLaunchCapabilitySet(observed...), nil
+}
+
+func JudgeConformance(result *ward.HandoffResult, task ConformanceTask, id domain.InvocationID, authorities []string) (domain.LaunchCapabilitySet, error) {
+	if result == nil {
+		return nil, fmt.Errorf("claude conformance has no export or challenge")
+	}
+	observed, completed, err := judgeConformanceExport(conformanceExport{
+		dir: result.ExportDir, manifest: result.Manifest, evidence: result.Evidence, evidencePresent: result.EvidencePresent,
+	}, task, id)
+	if err != nil {
+		return nil, err
+	}
 	store, egress := result.AuthStore, result.Egress
 	want, got := slices.Clone(authorities), slices.Clone(egress.Allowlist)
 	slices.Sort(want)
 	slices.Sort(got)
-	add(domain.LaunchCapRouteStoreContract, completed && store.Leased && store.Shared && store.PostAttested &&
+	if completed && store.Leased && store.Shared && store.PostAttested &&
 		store.AuthIdentityID != "" && store.Holder == id && store.PreDigest != "" && store.PreDigest == store.PostDigest && !store.Mutated &&
 		egress.Profile == domain.EgressProviderOnly && egress.HostOnly && egress.RegistrySetDigest == "" &&
-		len(want) > 0 && slices.Equal(want, got))
+		len(want) > 0 && slices.Equal(want, got) {
+		observed = append(observed, domain.LaunchCapRouteStoreContract)
+	}
 	return domain.NewLaunchCapabilitySet(observed...), nil
 }
 

@@ -23,7 +23,7 @@ func testObservedClaudeCapabilities() domain.LaunchCapabilitySet {
 }
 
 func recordTestClaudeAdapterConformance(ctx context.Context, st *store.Store, at time.Time) error {
-	return daemoncompose.RecordObservedAdapterConformance(ctx, st, testObservedClaudeCapabilities(), nil, at)
+	return daemoncompose.RecordObservedAdapterConformance(ctx, st, daemoncompose.WardAdapterProof, testObservedClaudeCapabilities(), nil, at)
 }
 
 func TestObservedAdapterCoverageHoldsWriterAdmission(t *testing.T) {
@@ -46,10 +46,10 @@ func TestObservedAdapterCoverageHoldsWriterAdmission(t *testing.T) {
 		}
 		for _, runErr := range []error{nil, errors.New("handoff failed")} {
 			observed := slices.DeleteFunc(testObservedClaudeCapabilities(), func(c domain.LaunchCapability) bool { return c == domain.LaunchCapMutationTools })
-			if err := daemoncompose.RecordObservedAdapterConformance(t.Context(), st, observed, runErr, time.Now()); err != nil {
+			if err := daemoncompose.RecordObservedAdapterConformance(t.Context(), st, daemoncompose.WardAdapterProof, observed, runErr, time.Now()); err != nil {
 				t.Fatal(err)
 			}
-			_, err = selection.CheckRole(t.Context(), st, domain.RoleImplementer, agent.Line.PromptDigest, time.Now())
+			_, err = selection.CheckRole(t.Context(), st, domain.RoleImplementer, domain.BackendFreshVMReadOnlyVolumeHandoff, agent.Line.PromptDigest, time.Now())
 			var refusal *engine.AgentAdmissionRefusal
 			if !errors.As(err, &refusal) || refusal.Refusal.Check != domain.AdmissionCheckAgentLaunchCoverage {
 				t.Fatalf("admission refusal = %v", err)
@@ -140,7 +140,7 @@ func latestAdapterRecord(t *testing.T, st *store.Store) (domain.AdapterConforman
 	var found bool
 	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
 		var err error
-		record, found, err = tx.LatestAdapterConformance(t.Context(), adapter.Digest)
+		record, found, err = tx.LatestAdapterConformance(t.Context(), adapter.Digest, domain.BackendFreshVMReadOnlyVolumeHandoff, nil)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -183,7 +183,7 @@ func TestMarkedImplementerLeavesTheAdapterRecord(t *testing.T) {
 		markStartupGeneration(t, st, source.Enrollment.ID)
 
 		launchNothing, launched := scriptedProof(t, nil)
-		if err := daemoncompose.ProveSelectedClaudeAdapter(ctx, st, env.selection, launchNothing); err != nil {
+		if err := daemoncompose.ProveSelectedClaudeAdapter(ctx, st, daemoncompose.WardAdapterProof, env.selection, launchNothing); err != nil {
 			t.Fatalf("marked implementer pass = %v, want nil so the follower counts no failure", err)
 		}
 		if got, _ := latestAdapterRecord(t, st); len(*launched) != 0 || !reflect.DeepEqual(got, passed) {
@@ -200,7 +200,7 @@ func TestMarkedImplementerLeavesTheAdapterRecord(t *testing.T) {
 		observe, launched := scriptedProof(t, map[domain.ClientEnrollmentID]proofResult{
 			second.ID: {observed: testObservedClaudeCapabilities()},
 		})
-		if err := daemoncompose.ProveSelectedClaudeAdapter(ctx, st, selection, observe); err != nil {
+		if err := daemoncompose.ProveSelectedClaudeAdapter(ctx, st, daemoncompose.WardAdapterProof, selection, observe); err != nil {
 			t.Fatal(err)
 		}
 		reproved, _ := latestAdapterRecord(t, st)
@@ -208,21 +208,21 @@ func TestMarkedImplementerLeavesTheAdapterRecord(t *testing.T) {
 			reproved.Outcome != domain.ConformancePassed || reproved.Generation <= passed.Generation {
 			t.Fatalf("marked implementer with a substitute launched %v and recorded %+v, want a pass on %s", *launched, reproved, second.ID)
 		}
-		if _, err := selection.CheckRole(ctx, st, domain.RoleSpecifier, env.prompts[domain.RoleSpecifier], at); err != nil {
+		if _, err := selection.CheckRole(ctx, st, domain.RoleSpecifier, domain.BackendFreshVMReadOnlyVolumeHandoff, env.prompts[domain.RoleSpecifier], at); err != nil {
 			t.Fatalf("writer on the healthy second subscription: %v", err)
 		}
-		if _, err := selection.CheckRole(ctx, st, domain.RoleImplementer, env.prompts[domain.RoleImplementer], at); !errors.Is(err, domain.ErrGenerationIntegrityMarked) {
+		if _, err := selection.CheckRole(ctx, st, domain.RoleImplementer, domain.BackendFreshVMReadOnlyVolumeHandoff, env.prompts[domain.RoleImplementer], at); !errors.Is(err, domain.ErrGenerationIntegrityMarked) {
 			t.Fatalf("marked implementer = %v", err)
 		}
 
 		reenrollStartupRole(t, st, source.Enrollment)
-		if _, err := selection.CheckRole(ctx, st, domain.RoleImplementer, env.prompts[domain.RoleImplementer], at); err != nil {
+		if _, err := selection.CheckRole(ctx, st, domain.RoleImplementer, domain.BackendFreshVMReadOnlyVolumeHandoff, env.prompts[domain.RoleImplementer], at); err != nil {
 			t.Fatalf("same selection after re-enrollment: %v", err)
 		}
 		observe, launched = scriptedProof(t, map[domain.ClientEnrollmentID]proofResult{
 			source.Enrollment.ID: {observed: testObservedClaudeCapabilities()},
 		})
-		if err := daemoncompose.ProveSelectedClaudeAdapter(ctx, st, selection, observe); err != nil {
+		if err := daemoncompose.ProveSelectedClaudeAdapter(ctx, st, daemoncompose.WardAdapterProof, selection, observe); err != nil {
 			t.Fatal(err)
 		}
 		if got, _ := latestAdapterRecord(t, st); !slices.Equal(*launched, []domain.ClientEnrollmentID{source.Enrollment.ID}) ||
@@ -237,7 +237,7 @@ func TestMarkedImplementerLeavesTheAdapterRecord(t *testing.T) {
 			}
 		}
 		launchNothing, launched = scriptedProof(t, nil)
-		if err := daemoncompose.ProveSelectedClaudeAdapter(ctx, st, adapterProofSelection(t, tree), launchNothing); err != nil {
+		if err := daemoncompose.ProveSelectedClaudeAdapter(ctx, st, daemoncompose.WardAdapterProof, adapterProofSelection(t, tree), launchNothing); err != nil {
 			t.Fatal(err)
 		}
 		if got, _ := latestAdapterRecord(t, st); len(*launched) != 0 || got.Outcome != domain.ConformanceFailed || got.ProvedCapabilities != nil {
@@ -268,7 +268,7 @@ func TestAdapterProofTriesAnotherSubscription(t *testing.T) {
 					env.implementer.Enrollment.ID: implementerResult,
 					second.ID:                     {observed: testObservedClaudeCapabilities()},
 				})
-				if err := daemoncompose.ProveSelectedClaudeAdapter(ctx, st, selection, observe); err != nil {
+				if err := daemoncompose.ProveSelectedClaudeAdapter(ctx, st, daemoncompose.WardAdapterProof, selection, observe); err != nil {
 					t.Fatal(err)
 				}
 				got, _ := latestAdapterRecord(t, st)
@@ -278,7 +278,7 @@ func TestAdapterProofTriesAnotherSubscription(t *testing.T) {
 				if got.Outcome != domain.ConformancePassed || !slices.Equal(got.ProvedCapabilities, testObservedClaudeCapabilities()) {
 					t.Fatalf("record = %+v, want the second subscription's full pass", got)
 				}
-				if _, err := selection.CheckRole(ctx, st, domain.RoleSpecifier, env.prompts[domain.RoleSpecifier], at); err != nil {
+				if _, err := selection.CheckRole(ctx, st, domain.RoleSpecifier, domain.BackendFreshVMReadOnlyVolumeHandoff, env.prompts[domain.RoleSpecifier], at); err != nil {
 					t.Fatalf("writer on the second subscription: %v", err)
 				}
 			})
@@ -313,7 +313,7 @@ func TestAdapterFailureOnEverySubscriptionRecordsFailed(t *testing.T) {
 				observe, launched := scriptedProof(t, map[domain.ClientEnrollmentID]proofResult{
 					env.implementer.Enrollment.ID: tc.first, second.ID: tc.second,
 				})
-				if err := daemoncompose.ProveSelectedClaudeAdapter(ctx, st, env.selection, observe); err != nil {
+				if err := daemoncompose.ProveSelectedClaudeAdapter(ctx, st, daemoncompose.WardAdapterProof, env.selection, observe); err != nil {
 					t.Fatal(err)
 				}
 				if want := []domain.ClientEnrollmentID{env.implementer.Enrollment.ID, second.ID}; !slices.Equal(*launched, want) {
@@ -323,7 +323,7 @@ func TestAdapterFailureOnEverySubscriptionRecordsFailed(t *testing.T) {
 				if got.Outcome != tc.outcome || !slices.Equal(got.ProvedCapabilities, tc.proved) {
 					t.Fatalf("record = %+v, want %s with %v", got, tc.outcome, tc.proved)
 				}
-				if _, err := env.selection.CheckRole(ctx, st, domain.RoleImplementer, env.prompts[domain.RoleImplementer], at); !errors.Is(err, engine.ErrAgentNotAdmissible) {
+				if _, err := env.selection.CheckRole(ctx, st, domain.RoleImplementer, domain.BackendFreshVMReadOnlyVolumeHandoff, env.prompts[domain.RoleImplementer], at); !errors.Is(err, engine.ErrAgentNotAdmissible) {
 					t.Fatalf("writer after a failed adapter = %v, want refused", err)
 				}
 			})
@@ -345,7 +345,7 @@ func TestSubstituteMarkedDuringAnEarlierProofIsNotLaunched(t *testing.T) {
 			}
 			return testObservedClaudeCapabilities(), nil
 		}
-		if err := daemoncompose.ProveSelectedClaudeAdapter(ctx, st, env.selection, observe); err != nil {
+		if err := daemoncompose.ProveSelectedClaudeAdapter(ctx, st, daemoncompose.WardAdapterProof, env.selection, observe); err != nil {
 			t.Fatal(err)
 		}
 		if !slices.Equal(launched, []domain.ClientEnrollmentID{env.implementer.Enrollment.ID}) {
@@ -361,7 +361,7 @@ func TestMarkedImplementerProvesOnAnotherSubscription(t *testing.T) {
 	t.Parallel()
 	for name, prior := range map[string]func(context.Context, *store.Store) error{
 		"interrupted proof": func(ctx context.Context, st *store.Store) error {
-			return daemoncompose.RecordObservedAdapterConformance(ctx, st, nil, errors.New("interrupted adapter proof"), time.Now().UTC())
+			return daemoncompose.RecordObservedAdapterConformance(ctx, st, daemoncompose.WardAdapterProof, nil, errors.New("interrupted adapter proof"), time.Now().UTC())
 		},
 		"new adapter digest": nil,
 	} {
@@ -393,7 +393,7 @@ func TestMarkedImplementerProvesOnAnotherSubscription(t *testing.T) {
 					}
 					return scripted(agent)
 				}
-				if err := daemoncompose.ProveSelectedClaudeAdapter(ctx, st, env.selection, observe); err != nil {
+				if err := daemoncompose.ProveSelectedClaudeAdapter(ctx, st, daemoncompose.WardAdapterProof, env.selection, observe); err != nil {
 					t.Fatal(err)
 				}
 				got, found := latestAdapterRecord(t, st)

@@ -318,7 +318,7 @@ func TestCrossRoleSpecifierLineIsAdmitted(t *testing.T) {
 	agents.addSecondAgent(t)
 	agents.submitLine(t, domain.RoleSpecifier, agentTestSecondAgent)
 	admission, err := resolveAgentAdmission(
-		t.Context(), agents.store, agents.selection, agents.run.ID, domain.RoleSpecifier,
+		t.Context(), agents.store, agents.selection, agents.run.ID, domain.RoleSpecifier, domain.BackendFreshVMReadOnlyVolumeHandoff,
 		agentTestPrompts[domain.RoleSpecifier].Digest, agentTestAt,
 	)
 	if err != nil {
@@ -339,7 +339,7 @@ func TestAgentRefusalNamesTheAgent(t *testing.T) {
 	}
 	agent := *lineupText(lineup)
 	_, refusal := resolveAgentAdmission(
-		t.Context(), agents.store, agents.selection, agents.run.ID, domain.RoleSpecifier,
+		t.Context(), agents.store, agents.selection, agents.run.ID, domain.RoleSpecifier, domain.BackendFreshVMReadOnlyVolumeHandoff,
 		agentTestDigest("9"), agentTestAt,
 	)
 	launch := agentTestLaunch(t, agents, domain.RoleSpecifier)

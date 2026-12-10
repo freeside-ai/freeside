@@ -79,7 +79,7 @@ func bindProductionWriters(t *testing.T, p *productionPublicationHarness) {
 			return err
 		}
 		record, err := domain.NewAdapterConformance(domain.AdapterConformanceInput{
-			AdapterDigest: adapter.Digest, Outcome: domain.ConformancePassed,
+			AdapterDigest: adapter.Digest, RunnerClass: domain.BackendFreshVMReadOnlyVolumeHandoff, Outcome: domain.ConformancePassed,
 			ProvedCapabilities: domain.NewLaunchCapabilitySet(domain.LaunchCapReadTools, domain.LaunchCapMutationTools,
 				domain.LaunchCapInstructionDelivery, domain.LaunchCapStructuredOutput, domain.LaunchCapContextSeverance, domain.LaunchCapRouteStoreContract),
 			ProvedAt: fakePublicationTime.Add(-time.Minute),

@@ -194,6 +194,15 @@ func TestStoredDecodeCompatibility(t *testing.T) {
 		run     func(*testing.T, string)
 	}{
 		{
+			fixture: "adapter_conformance.golden",
+			run: checkCompat(func(t *testing.T, name string, v domain.AdapterConformance) {
+				if v.RunnerClass != domain.BackendCordonedHostProcess || v.Launch == nil {
+					t.Fatalf("record = %+v, want a cordoned record that names its launch", v)
+				}
+				checkMarshalRoundTrip(t, name, v)
+			}),
+		},
+		{
 			fixture: "admitted_agent_base.golden",
 			run: checkCompat(func(t *testing.T, _ string, v domain.AdmittedAgentBase) {
 				got, err := v.ComputeID()

@@ -121,7 +121,8 @@
 //   - conformance.go runner backend isolation classes and the persisted
 //     backend conformance record, a ceiling and never a grant
 //   - agent_conformance.go what one adapter build's stage contract suite
-//     proved
+//     proved, under which runner class, and for a cordoned proof which
+//     stage's launch
 //   - execution.go the durable admission and export records (§5.3, §5.7)
 //   - agent.go, agent_fragment.go, harness_effort.go admitted agents,
 //     credential route fragments, and effort translation (§5.4)

@@ -661,7 +661,7 @@ func TestProposalTaskLineAdmitsChosenSpecifier(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	admission, err := resolveAgentAdmission(t.Context(), f.store, f.selection, runID, domain.RoleSpecifier,
+	admission, err := resolveAgentAdmission(t.Context(), f.store, f.selection, runID, domain.RoleSpecifier, domain.BackendFreshVMReadOnlyVolumeHandoff,
 		agentTestPrompts[domain.RoleSpecifier].Digest, agentTestAt)
 	if err != nil {
 		t.Fatal(err)
@@ -740,7 +740,7 @@ func TestProposalTaskLineAnchorRefusals(t *testing.T) {
 			if tc.name == "different task" {
 				runID = f.run.ID
 			}
-			admission, err := resolveAgentAdmission(t.Context(), f.store, f.selection, runID, domain.RoleImplementer,
+			admission, err := resolveAgentAdmission(t.Context(), f.store, f.selection, runID, domain.RoleImplementer, domain.BackendFreshVMReadOnlyVolumeHandoff,
 				agentTestPrompts[domain.RoleImplementer].Digest, agentTestAt)
 			if !errors.Is(err, ErrAgentNotAdmissible) || !strings.Contains(err.Error(), tc.want) || admission.binding.AgentDigest != "" {
 				t.Fatalf("admission = %+v, %v; want refusal naming %q", admission.binding, err, tc.want)
@@ -862,7 +862,7 @@ func TestTaskLinesLeaveLineupOnlyRolesAlone(t *testing.T) {
 		t.Fatalf("AdmitWardlessRole = %+v, %v; want the lineup's selection %s", wardless, err, namer.Selection.Digest)
 	}
 
-	binding, err := f.selection.CheckRole(ctx, f.store, domain.RoleImplementer,
+	binding, err := f.selection.CheckRole(ctx, f.store, domain.RoleImplementer, domain.BackendFreshVMReadOnlyVolumeHandoff,
 		agentTestPrompts[domain.RoleImplementer].Digest, agentTestAt)
 	if err != nil || binding.SelectionSource != domain.AgentSelectionSourceLineup ||
 		binding.SelectionRecordID != "" || binding.EnrollmentID != f.enrollment.ID {
@@ -877,7 +877,7 @@ func TestLinelessAdmissionSelectsFromTheLineup(t *testing.T) {
 	if err != nil || !admitted || admission.AgentBinding == nil {
 		t.Fatalf("admitAttempt = %t, %v", admitted, err)
 	}
-	lineupOnly, err := f.selection.CheckRole(context.Background(), f.store, domain.RoleImplementer,
+	lineupOnly, err := f.selection.CheckRole(context.Background(), f.store, domain.RoleImplementer, domain.BackendFreshVMReadOnlyVolumeHandoff,
 		admission.StageInputs.PromptPackageDigest, agentTestAt)
 	if err != nil {
 		t.Fatal(err)
@@ -973,7 +973,7 @@ func (f *agentAdmissionFixture) recordTriage(t *testing.T, record domain.TaskTri
 
 func (f *agentAdmissionFixture) admitRole(t *testing.T, role domain.RoleName) (agentAdmission, error) {
 	t.Helper()
-	return resolveAgentAdmission(t.Context(), f.store, f.selection, f.run.ID, role,
+	return resolveAgentAdmission(t.Context(), f.store, f.selection, f.run.ID, role, domain.BackendFreshVMReadOnlyVolumeHandoff,
 		agentTestPrompts[role].Digest, agentTestAt)
 }
 

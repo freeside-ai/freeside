@@ -936,7 +936,7 @@ func TestConformanceFollowerRetriesAnOverranAdapterProof(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			r := &retries{}
 			follower := compose(t, newFakeWard(image), refuseProof(t), r)
-			follower.retryAdapterProof(image)
+			follower.retryAdapterProof(image, true)
 			time.Sleep(24 * time.Hour)
 			check(t, r, []time.Duration{5 * time.Minute, 15 * time.Minute, 35 * time.Minute}, 0)
 		})
@@ -946,7 +946,7 @@ func TestConformanceFollowerRetriesAnOverranAdapterProof(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			r := &retries{results: []error{testAdapterProofOverran(), nil}}
 			follower := compose(t, newFakeWard(image), refuseProof(t), r)
-			follower.retryAdapterProof(image)
+			follower.retryAdapterProof(image, true)
 			time.Sleep(24 * time.Hour)
 			check(t, r, []time.Duration{5 * time.Minute, 15 * time.Minute}, 1)
 		})
@@ -956,7 +956,7 @@ func TestConformanceFollowerRetriesAnOverranAdapterProof(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			r := &retries{}
 			follower := compose(t, newFakeWard(), refuseProof(t), r)
-			follower.retryAdapterProof(image)
+			follower.retryAdapterProof(image, true)
 			time.Sleep(24 * time.Hour)
 			check(t, r, nil, 0)
 		})
@@ -970,7 +970,7 @@ func TestConformanceFollowerRetriesAnOverranAdapterProof(t *testing.T) {
 				ward.publish(proved, true)
 				return nil
 			}, r)
-			follower.retryAdapterProof(image)
+			follower.retryAdapterProof(image, true)
 			follower.request(other)
 			time.Sleep(24 * time.Hour)
 			check(t, r, nil, 1)
@@ -985,7 +985,7 @@ func TestConformanceFollowerRetriesAnOverranAdapterProof(t *testing.T) {
 				ward.publish(proved, true)
 				return testAdapterProofOverran()
 			}, r)
-			follower.retryAdapterProof(image)
+			follower.retryAdapterProof(image, true)
 			time.Sleep(time.Hour)
 			r.mu.Lock()
 			r.want = other
@@ -1057,7 +1057,7 @@ func TestConformanceFollowerRetriesAnOverranAdapterProof(t *testing.T) {
 				}
 				err := results[0]
 				results = results[1:]
-				ward.publish(proved, adapterProofOverran(err))
+				ward.publish(proved, adapterProofRetryable(err))
 				return err
 			}, r)
 			if err := follower.runScheduled(t.Context()); err != nil {
@@ -1079,7 +1079,7 @@ func TestConformanceFollowerRetriesAnOverranAdapterProof(t *testing.T) {
 				ward.publish(proved, true)
 				return nil
 			}, r)
-			follower.retryAdapterProof(image)
+			follower.retryAdapterProof(image, true)
 			if err := follower.runScheduled(t.Context()); err != nil {
 				t.Fatalf("scheduled round = %v, want it to pass", err)
 			}
@@ -1094,7 +1094,7 @@ func TestConformanceFollowerRetriesAnOverranAdapterProof(t *testing.T) {
 			follower := compose(t, newFakeWard(image), func(context.Context, domain.ImageRef) error {
 				return fmt.Errorf("reserve proof pass: %w", domain.ErrLaunchNeverFits)
 			}, r)
-			follower.retryAdapterProof(image)
+			follower.retryAdapterProof(image, true)
 			if err := follower.runScheduled(t.Context()); err != nil {
 				t.Fatalf("scheduled round = %v, want a pass refused for good skipped", err)
 			}
@@ -1110,11 +1110,11 @@ func TestConformanceFollowerRetriesAnOverranAdapterProof(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			r := &retries{}
 			follower := compose(t, newFakeWard(image), refuseProof(t), r)
-			follower.retryAdapterProof(image)
+			follower.retryAdapterProof(image, true)
 			if err := follower.Close(t.Context()); err != nil {
 				t.Fatalf("Close = %v, want the waiting retry stopped", err)
 			}
-			follower.retryAdapterProof(image)
+			follower.retryAdapterProof(image, true)
 			time.Sleep(24 * time.Hour)
 			check(t, r, nil, 0)
 		})

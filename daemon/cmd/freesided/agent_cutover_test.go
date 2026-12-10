@@ -899,7 +899,7 @@ func TestMarkedWriterRoleDoesNotHoldTheLineup(t *testing.T) {
 			EffectiveEgress: []string{"api.anthropic.com:443"}, AttemptBudget: time.Hour,
 		}
 		markStartupGeneration(t, st, source.Enrollment.ID)
-		_, markedErr := selection.CheckRole(ctx, st, domain.RoleSpecifier, prompts[domain.RoleSpecifier], at)
+		_, markedErr := selection.CheckRole(ctx, st, domain.RoleSpecifier, domain.BackendFreshVMReadOnlyVolumeHandoff, prompts[domain.RoleSpecifier], at)
 		if !errors.Is(markedErr, domain.ErrGenerationIntegrityMarked) {
 			t.Fatalf("marked role = %v", markedErr)
 		}
@@ -917,7 +917,7 @@ func TestMarkedWriterRoleDoesNotHoldTheLineup(t *testing.T) {
 		if err := selection.Gate(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := selection.CheckRole(ctx, st, domain.RoleImplementer, prompts[domain.RoleImplementer], at); err != nil {
+		if _, err := selection.CheckRole(ctx, st, domain.RoleImplementer, domain.BackendFreshVMReadOnlyVolumeHandoff, prompts[domain.RoleImplementer], at); err != nil {
 			t.Fatalf("healthy second subscription: %v", err)
 		}
 		if err := daemoncompose.ActivateAgentSelection(ctx, st, failure, at); err != nil {
@@ -931,7 +931,7 @@ func TestMarkedWriterRoleDoesNotHoldTheLineup(t *testing.T) {
 			t.Fatalf("another role's real failure = %v", failure)
 		}
 		reenrollStartupRole(t, st, source.Enrollment)
-		if _, err := selection.CheckRole(ctx, st, domain.RoleSpecifier, prompts[domain.RoleSpecifier], at); err != nil {
+		if _, err := selection.CheckRole(ctx, st, domain.RoleSpecifier, domain.BackendFreshVMReadOnlyVolumeHandoff, prompts[domain.RoleSpecifier], at); err != nil {
 			t.Fatalf("same selection after re-enrollment: %v", err)
 		}
 	})

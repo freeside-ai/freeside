@@ -71,11 +71,12 @@
 //
 // A host holds no forge credential, so the launcher's backend has no forge
 // seeder (NoForgeSeeder refuses). The client seeds each launch's base on the
-// daemon's host with the daemon's seeder (.git included) and streams a tar of
-// directories, regular files, and symlinks bounded at 1 GiB and 1<<20 entries.
-// The launcher stages it under its seed root via os.Root and seeds the run
-// with the launch's Seeder. Sparse entries, which extract bytes the stream
-// never carried, are refused in any tree.
+// daemon's host with the daemon's seeder, or with the seeder a launch or a
+// check brings (.git included), and streams a tar of directories, regular
+// files, and symlinks bounded at 1 GiB and 1<<20 entries. The launcher stages
+// it under its seed root via os.Root and seeds the run with the launch's
+// Seeder. Sparse entries, which extract bytes the stream never carried, are
+// refused in any tree.
 //
 // # Input Files
 //

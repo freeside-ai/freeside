@@ -16,11 +16,12 @@ var ErrAdapterGenerationSupplied = errors.New(
 const (
 	recordAdapterConformanceSQL = `
 INSERT INTO adapter_conformance_records
-    (adapter_digest, outcome, proved_capabilities, proved_at)
-VALUES (?, ?, ?, ?)`
+    (adapter_digest, runner_class, launch_stage, outcome, proved_capabilities, proved_at)
+VALUES (?, ?, ?, ?, ?, ?)`
 	latestAdapterConformanceSQL = `
 SELECT id, outcome, proved_capabilities, proved_at
-FROM adapter_conformance_records WHERE adapter_digest = ? ORDER BY id DESC LIMIT 1`
+FROM adapter_conformance_records
+WHERE adapter_digest = ? AND runner_class = ? AND launch_stage = ? ORDER BY id DESC LIMIT 1`
 )
 
 func (tx *InternalTx) RecordAdapterConformance(
@@ -38,8 +39,8 @@ func (tx *InternalTx) RecordAdapterConformance(
 		return 0, fmt.Errorf("record adapter conformance for %q: %w", record.AdapterDigest, err)
 	}
 	result, err := tx.tx.ExecContext(ctx, recordAdapterConformanceSQL,
-		string(record.AdapterDigest), string(record.Outcome),
-		string(capabilities), formatTime(record.ProvedAt))
+		string(record.AdapterDigest), string(record.RunnerClass), adapterLaunchColumn(record.Launch),
+		string(record.Outcome), string(capabilities), formatTime(record.ProvedAt))
 	if err != nil {
 		return 0, fmt.Errorf("record adapter conformance for %q: %w", record.AdapterDigest, err)
 	}
@@ -54,10 +55,18 @@ func (tx *InternalTx) RecordAdapterConformance(
 	return uint64(generation), nil
 }
 
+func adapterLaunchColumn(launch *domain.StageName) string {
+	if launch == nil {
+		return ""
+	}
+	return string(*launch)
+}
+
 func (tx *ReadTx) LatestAdapterConformance(
-	ctx context.Context, adapterDigest domain.Digest,
+	ctx context.Context, adapterDigest domain.Digest, class domain.RunnerBackendClass, launch *domain.StageName,
 ) (domain.AdapterConformance, bool, error) {
-	row := tx.tx.QueryRowContext(ctx, latestAdapterConformanceSQL, string(adapterDigest))
+	row := tx.tx.QueryRowContext(ctx, latestAdapterConformanceSQL,
+		string(adapterDigest), string(class), adapterLaunchColumn(launch))
 	var (
 		id           int64
 		outcome      string
@@ -89,6 +98,8 @@ func (tx *ReadTx) LatestAdapterConformance(
 	}
 	record := domain.AdapterConformance{
 		AdapterDigest:      adapterDigest,
+		RunnerClass:        class,
+		Launch:             launch,
 		Outcome:            domain.ConformanceOutcome(outcome),
 		ProvedCapabilities: proved,
 		Generation:         uint64(id),

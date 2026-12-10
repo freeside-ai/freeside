@@ -75,7 +75,49 @@ const agentTestWriterLine = agentTestEnrollment + "/claude-implementer-test/high
 
 const agentTestEnrollment = "claude-main/claude_code"
 
+func agentTestProof(
+	t *testing.T, class domain.RunnerBackendClass, launch *domain.StageName, outcome domain.ConformanceOutcome,
+) domain.AdapterConformance {
+	t.Helper()
+	adapter, err := agentbaseline.ClaudeWardAdapter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := domain.AdapterConformanceInput{
+		AdapterDigest: adapter.Digest, RunnerClass: class, Launch: launch,
+		Outcome: outcome, ProvedAt: agentTestAt.Add(-time.Minute),
+	}
+	if outcome == domain.ConformancePassed {
+		input.ProvedCapabilities = domain.LaunchCapabilitiesProvableUnder(class, domain.NewLaunchCapabilitySet(
+			domain.LaunchCapReadTools, domain.LaunchCapMutationTools, domain.LaunchCapInstructionDelivery,
+			domain.LaunchCapStructuredOutput, domain.LaunchCapContextSeverance, domain.LaunchCapRouteStoreContract))
+	}
+	record, err := domain.NewAdapterConformance(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return record
+}
+
+func (f *agentAdmissionFixture) recordProof(t *testing.T, record domain.AdapterConformance) {
+	t.Helper()
+	if err := f.store.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
+		_, err := tx.RecordAdapterConformance(t.Context(), record)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func newAgentAdmissionFixture(t *testing.T) *agentAdmissionFixture {
+	t.Helper()
+	implementation := domain.StageNameImplementation
+	return newAgentAdmissionFixtureProving(t,
+		agentTestProof(t, domain.BackendFreshVMReadOnlyVolumeHandoff, nil, domain.ConformancePassed),
+		agentTestProof(t, domain.BackendCordonedHostProcess, &implementation, domain.ConformancePassed))
+}
+
+func newAgentAdmissionFixtureProving(t *testing.T, proofs ...domain.AdapterConformance) *agentAdmissionFixture {
 	t.Helper()
 	ctx := context.Background()
 	storePath := filepath.Join(t.TempDir(), "store.db")
@@ -131,21 +173,12 @@ func newAgentAdmissionFixture(t *testing.T) *agentAdmissionFixture {
 		if err != nil {
 			return err
 		}
-		adapter, err := agentbaseline.ClaudeWardAdapter()
-		if err != nil {
-			return err
+		for _, proof := range proofs {
+			if _, err := tx.RecordAdapterConformance(ctx, proof); err != nil {
+				return err
+			}
 		}
-		record, err := domain.NewAdapterConformance(domain.AdapterConformanceInput{
-			AdapterDigest: adapter.Digest, Outcome: domain.ConformancePassed,
-			ProvedCapabilities: domain.NewLaunchCapabilitySet(domain.LaunchCapReadTools, domain.LaunchCapMutationTools,
-				domain.LaunchCapInstructionDelivery, domain.LaunchCapStructuredOutput, domain.LaunchCapContextSeverance, domain.LaunchCapRouteStoreContract),
-			ProvedAt: agentTestAt.Add(-time.Minute),
-		})
-		if err != nil {
-			return err
-		}
-		_, err = tx.RecordAdapterConformance(ctx, record)
-		return err
+		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -513,7 +546,7 @@ func TestLineupAdmissionRefusals(t *testing.T) {
 			if tc.mutate != nil {
 				tc.mutate(t, f, &selection)
 			}
-			_, err := resolveAgentAdmission(ctx, f.store, selection, f.run.ID, domain.RoleImplementer, prompt, at)
+			_, err := resolveAgentAdmission(ctx, f.store, selection, f.run.ID, domain.RoleImplementer, domain.BackendFreshVMReadOnlyVolumeHandoff, prompt, at)
 			if !errors.Is(err, ErrAgentNotAdmissible) || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("resolve = %v, want a refusal naming %q", err, tc.want)
 			}
@@ -585,7 +618,7 @@ func TestLineupAdmissionRequiresAdapterConformance(t *testing.T) {
 	if err := f.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		for _, adapter := range adapters {
 			record, err := domain.NewAdapterConformance(domain.AdapterConformanceInput{
-				AdapterDigest: adapter.Digest, Outcome: domain.ConformanceFailed, ProvedAt: failedAt,
+				AdapterDigest: adapter.Digest, RunnerClass: domain.BackendFreshVMReadOnlyVolumeHandoff, Outcome: domain.ConformanceFailed, ProvedAt: failedAt,
 			})
 			if err != nil {
 				return err
@@ -600,13 +633,119 @@ func TestLineupAdmissionRequiresAdapterConformance(t *testing.T) {
 	}
 	f.recordCatalog(t, f.enrollment.ID, "claude-other-test", "high")
 	_, err = resolveAgentAdmission(
-		ctx, f.store, f.selection, f.run.ID, domain.RoleImplementer, agentTestPrompts[domain.RoleImplementer].Digest, agentTestAt,
+		ctx, f.store, f.selection, f.run.ID, domain.RoleImplementer, domain.BackendFreshVMReadOnlyVolumeHandoff, agentTestPrompts[domain.RoleImplementer].Digest, agentTestAt,
 	)
 	if !errors.Is(err, ErrAgentNotAdmissible) {
 		t.Fatalf("resolve after a failed conformance pass = %v", err)
 	}
 	assertAdmissionDetail(t, err, domain.AdmissionCheckAgentLaunchCoverage,
 		agentTestWriterLine, agentTestLaunch(t, f, domain.RoleImplementer))
+}
+
+func TestLineupAdmissionReChecksTheAdapterProofForTheRunnerClass(t *testing.T) {
+	t.Parallel()
+	ward, cordoned := domain.BackendFreshVMReadOnlyVolumeHandoff, domain.BackendCordonedHostProcess
+	implementation, specification := domain.StageNameImplementation, domain.StageNameSpecification
+	passed, failed := domain.ConformancePassed, domain.ConformanceFailed
+	type proof struct {
+		class   domain.RunnerBackendClass
+		launch  *domain.StageName
+		outcome domain.ConformanceOutcome
+	}
+	wardPass := proof{ward, nil, passed}
+	writerPass := proof{cordoned, &implementation, passed}
+	for _, tc := range []struct {
+		name    string
+		proofs  []proof
+		class   domain.RunnerBackendClass
+		refused bool
+	}{
+		{name: "cordoned writer on warded coverage alone", proofs: []proof{wardPass}, class: cordoned, refused: true},
+		{
+			name: "uncordoned writer on warded coverage alone", proofs: []proof{wardPass},
+			class: domain.BackendUncordonedSimulatorHostProcess, refused: true,
+		},
+		{
+			name:   "cordoned writer on a cordoned row naming another launch",
+			proofs: []proof{wardPass, {cordoned, &specification, passed}}, class: cordoned, refused: true,
+		},
+		{name: "cordoned writer on a build with no record", class: cordoned, refused: true},
+		{name: "warded writer on a build with no record", class: ward, refused: true},
+		{
+			name:   "cordoned writer after its proof failed",
+			proofs: []proof{wardPass, writerPass, {cordoned, &implementation, failed}}, class: cordoned, refused: true,
+		},
+		{
+			name:   "uncordoned writer after the cordoned proof failed",
+			proofs: []proof{wardPass, writerPass, {cordoned, &implementation, failed}},
+			class:  domain.BackendUncordonedDesktopHostProcess, refused: true,
+		},
+		{
+			name:   "warded writer after the cordoned proof failed",
+			proofs: []proof{wardPass, writerPass, {cordoned, &implementation, failed}}, class: ward,
+		},
+		{name: "cordoned writer on its proved launch", proofs: []proof{wardPass, writerPass}, class: cordoned},
+		{
+			name: "uncordoned writer on the cordoned writer launch", proofs: []proof{wardPass, writerPass},
+			class: domain.BackendUncordonedSimulatorDesktopHostProcess,
+		},
+		{
+			name:   "cordoned writer after a newer warded failure",
+			proofs: []proof{writerPass, {ward, nil, failed}}, class: cordoned,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var records []domain.AdapterConformance
+			for _, p := range tc.proofs {
+				records = append(records, agentTestProof(t, p.class, p.launch, p.outcome))
+			}
+			f := newAgentAdmissionFixtureProving(t, records...)
+			admitted, err := resolveAgentAdmission(t.Context(), f.store, f.selection, f.run.ID, domain.RoleImplementer,
+				tc.class, agentTestPrompts[domain.RoleImplementer].Digest, agentTestAt)
+			if !tc.refused {
+				if err != nil || admitted.binding.AgentDigest == "" {
+					t.Fatalf("resolve under %s = %+v, %v; want the writer admitted", tc.class, admitted.binding, err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrAgentNotAdmissible) || admitted.binding.AgentDigest != "" {
+				t.Fatalf("resolve under %s = %+v, %v; want a refusal", tc.class, admitted.binding, err)
+			}
+			assertAdmissionDetail(t, err, domain.AdmissionCheckAgentLaunchCoverage,
+				agentTestWriterLine, agentTestLaunch(t, f, domain.RoleImplementer))
+		})
+	}
+}
+
+func TestCordonedWriterAdmissionReChecksTheAdapterProofUntilItPasses(t *testing.T) {
+	t.Parallel()
+	implementation := domain.StageNameImplementation
+	base := newAgentAdmissionFixtureProving(t,
+		agentTestProof(t, domain.BackendFreshVMReadOnlyVolumeHandoff, nil, domain.ConformancePassed))
+	f := inputFilesFixture{agentAdmissionFixture: base, taskID: base.binding.run.TaskID}
+	f.composeCordon()
+	f.setProjectExecutionMode(new(domain.ExecutionModeCordoned))
+	_, admitted, err := f.admitAs(t, domain.RoleImplementer)
+	if admitted || !errors.Is(err, ErrAgentNotAdmissible) {
+		t.Fatalf("cordoned writer on warded coverage alone = %t, %v; want a refusal", admitted, err)
+	}
+	if detail := admissionRefusalDetail(err); detail == nil || detail.Check != domain.AdmissionCheckAgentLaunchCoverage {
+		t.Fatalf("refusal detail = %s, want %s", renderDetail(detail), domain.AdmissionCheckAgentLaunchCoverage)
+	}
+	f.setProjectExecutionMode(new(domain.ExecutionModeWard))
+	if admission, admitted, err := f.admitAs(t, domain.RoleImplementer); err != nil || !admitted ||
+		admission.Backend == string(domain.BackendCordonedHostProcess) {
+		t.Fatalf("warded writer without a cordoned proof = %s, %t, %v; want it admitted to the ward",
+			admission.Backend, admitted, err)
+	}
+	f.setProjectExecutionMode(new(domain.ExecutionModeCordoned))
+	f.recordProof(t, agentTestProof(t, domain.BackendCordonedHostProcess, &implementation, domain.ConformancePassed))
+	admission, admitted, err := f.admitAs(t, domain.RoleImplementer)
+	if err != nil || !admitted || admission.Backend != string(domain.BackendCordonedHostProcess) {
+		t.Fatalf("cordoned writer after its proof passed = %s, %t, %v; want it admitted to the cordon",
+			admission.Backend, admitted, err)
+	}
 }
 
 func TestWithAdmissionRefusesAgentSelectionBesideAnIdentity(t *testing.T) {
@@ -638,7 +777,7 @@ func TestLineupAdmissionGateHoldsEveryAttempt(t *testing.T) {
 	}
 	assertAdmissionDetail(t, err, domain.AdmissionCheckAgentGate, "", nil)
 	if _, err := f.engine.admission.environment.Agents.CheckRole(
-		context.Background(), f.store, domain.RoleImplementer,
+		context.Background(), f.store, domain.RoleImplementer, domain.BackendFreshVMReadOnlyVolumeHandoff,
 		agentTestPrompts[domain.RoleImplementer].Digest, agentTestAt,
 	); err != nil {
 		t.Fatalf("CheckRole behind a closed gate = %v", err)
@@ -757,7 +896,7 @@ func TestLineupAdmissionRefusesAMarkedGeneration(t *testing.T) {
 			}
 			_, err := ResolveRole(ctx, f.store, f.selection.Tree, domain.RoleImplementer)
 			assertRefusal("ResolveRole", err)
-			_, err = f.selection.CheckRole(ctx, f.store, domain.RoleImplementer,
+			_, err = f.selection.CheckRole(ctx, f.store, domain.RoleImplementer, domain.BackendFreshVMReadOnlyVolumeHandoff,
 				agentTestPrompts[domain.RoleImplementer].Digest, agentTestAt)
 			assertRefusal("CheckRole", err)
 			_, _, admitted, err := f.engine.admitAttempt(ctx, f.binding, f.stage, f.binding.invocation.ID)

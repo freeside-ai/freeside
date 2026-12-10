@@ -545,6 +545,8 @@ var (
 		"conformance record claims capabilities beyond the backend class's provable ceiling")
 	ErrConformanceCapabilitiesWithoutPass = errors.New(
 		"only a passed conformance record can carry a proven capability set")
+	ErrAdapterConformanceLaunch = errors.New(
+		"adapter conformance record's launch or capabilities don't fit the runner class it was proved under")
 	ErrConformanceConfigurationUnbound = errors.New(
 		"conformance record is not bound to a backend configuration")
 	ErrAdmissionExceedsConformance = errors.New(

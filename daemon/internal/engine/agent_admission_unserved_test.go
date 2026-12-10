@@ -133,7 +133,7 @@ func TestOtherResolutionRefusalsNameNoPart(t *testing.T) {
 		}
 		routes[i].Models = &domain.RouteModelList{Mode: domain.ModelListDeny, Models: []string{"claude-implementer-test"}}
 		f.selection.Tree.Routes = routes
-		_, err := resolveAgentAdmission(t.Context(), f.store, f.selection, f.run.ID, domain.RoleImplementer,
+		_, err := resolveAgentAdmission(t.Context(), f.store, f.selection, f.run.ID, domain.RoleImplementer, domain.BackendFreshVMReadOnlyVolumeHandoff,
 			agentTestPrompts[domain.RoleImplementer].Digest, agentTestAt)
 		assertNoPart(t, err)
 	})

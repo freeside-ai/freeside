@@ -14,12 +14,33 @@ func adapterConformanceRecord(t *testing.T) domain.AdapterConformance {
 	adapter := adapterFragment(t)
 	record, err := domain.NewAdapterConformance(domain.AdapterConformanceInput{
 		AdapterDigest: adapter.Digest,
+		RunnerClass:   domain.BackendFreshVMReadOnlyVolumeHandoff,
 		Outcome:       domain.ConformancePassed,
 		ProvedCapabilities: domain.NewLaunchCapabilitySet(
 			domain.LaunchCapReadTools, domain.LaunchCapMutationTools,
 			domain.LaunchCapInstructionDelivery, domain.LaunchCapStructuredOutput,
 			domain.LaunchCapContextSeverance, domain.LaunchCapRouteStoreContract,
 			domain.LaunchCapAuxiliaryInferenceControl,
+		),
+		ProvedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return record
+}
+
+func cordonedAdapterConformanceRecord(t *testing.T, launch domain.StageName) domain.AdapterConformance {
+	t.Helper()
+	record, err := domain.NewAdapterConformance(domain.AdapterConformanceInput{
+		AdapterDigest: adapterFragment(t).Digest,
+		RunnerClass:   domain.BackendCordonedHostProcess,
+		Launch:        &launch,
+		Outcome:       domain.ConformancePassed,
+		ProvedCapabilities: domain.NewLaunchCapabilitySet(
+			domain.LaunchCapReadTools, domain.LaunchCapMutationTools,
+			domain.LaunchCapInstructionDelivery, domain.LaunchCapStructuredOutput,
+			domain.LaunchCapContextSeverance, domain.LaunchCapAuxiliaryInferenceControl,
 		),
 		ProvedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
 	})
@@ -47,6 +68,31 @@ func TestAdapterConformanceValidate(t *testing.T) {
 			domain.ErrConformanceCapabilitiesWithoutPass,
 		},
 		{"no proved_at", func(c *domain.AdapterConformance) { c.ProvedAt = time.Time{} }, domain.ErrMissingTimestamp},
+		{"no runner class", func(c *domain.AdapterConformance) { c.RunnerClass = "" }, domain.ErrInvalidRunnerBackendClass},
+		{"a class that is not a proof class", func(c *domain.AdapterConformance) {
+			c.RunnerClass = domain.BackendUncordonedSimulatorHostProcess
+		}, domain.ErrInvalidRunnerBackendClass},
+		{"a warded record that names a launch", func(c *domain.AdapterConformance) {
+			launch := domain.StageNameImplementation
+			c.Launch = &launch
+		}, domain.ErrAdapterConformanceLaunch},
+		{"a cordoned record", func(c *domain.AdapterConformance) {
+			*c = cordonedAdapterConformanceRecord(t, domain.StageNameImplementation)
+		}, nil},
+		{"a cordoned record that names no launch", func(c *domain.AdapterConformance) {
+			*c = cordonedAdapterConformanceRecord(t, domain.StageNameImplementation)
+			c.Launch = nil
+		}, domain.ErrAdapterConformanceLaunch},
+		{"a cordoned record for a stage with no launch", func(c *domain.AdapterConformance) {
+			*c = cordonedAdapterConformanceRecord(t, domain.StageNameImplementation)
+			launch := domain.StageNameVerification
+			c.Launch = &launch
+		}, domain.ErrAdapterConformanceLaunch},
+		{"a cordoned record that claims the store contract", func(c *domain.AdapterConformance) {
+			*c = cordonedAdapterConformanceRecord(t, domain.StageNameImplementation)
+			c.ProvedCapabilities = domain.NewLaunchCapabilitySet(
+				append(c.ProvedCapabilities, domain.LaunchCapRouteStoreContract)...)
+		}, domain.ErrAdapterConformanceLaunch},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -60,43 +106,61 @@ func TestAdapterConformanceValidate(t *testing.T) {
 }
 
 func TestValidateAdapterLaunchCoverage(t *testing.T) {
-	record := adapterConformanceRecord(t)
+	const (
+		ward      = domain.BackendFreshVMReadOnlyVolumeHandoff
+		cordoned  = domain.BackendCordonedHostProcess
+		simulator = domain.BackendUncordonedSimulatorHostProcess
+	)
+	warded := adapterConformanceRecord(t)
 	adapter := adapterFragment(t)
 	launch := launchSpec(t)
-	if err := domain.ValidateAdapterLaunchCoverage(record, adapter.Digest, launch); err != nil {
-		t.Fatalf("covered launch = %v", err)
+	otherBuild := adapterFragment(t)
+	otherBuild.HarnessBuild = "codex-cli 0.30.0"
+	otherDigest, err := otherBuild.ComputeDigest()
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Run("capabilities beyond the proved set", func(t *testing.T) {
-		narrow := record
-		narrow.ProvedCapabilities = domain.NewLaunchCapabilitySet(
-			domain.LaunchCapReadTools, domain.LaunchCapInstructionDelivery,
-		)
-		err := domain.ValidateAdapterLaunchCoverage(narrow, adapter.Digest, launch)
-		if !errors.Is(err, domain.ErrLaunchCapabilityUnproved) {
-			t.Fatalf("uncovered launch = %v, want %v", err, domain.ErrLaunchCapabilityUnproved)
-		}
-	})
-	t.Run("record for another build", func(t *testing.T) {
-		other := adapterFragment(t)
-		other.HarnessBuild = "codex-cli 0.30.0"
-		digest, err := other.ComputeDigest()
-		if err != nil {
-			t.Fatal(err)
-		}
-		err = domain.ValidateAdapterLaunchCoverage(record, digest, launch)
-		if !errors.Is(err, domain.ErrLaunchCapabilityUnproved) {
-			t.Fatalf("foreign build = %v, want %v", err, domain.ErrLaunchCapabilityUnproved)
-		}
-	})
-	t.Run("superseded record", func(t *testing.T) {
-		superseded := record
-		superseded.Outcome = domain.ConformanceSuperseded
-		superseded.ProvedCapabilities = nil
-		err := domain.ValidateAdapterLaunchCoverage(superseded, adapter.Digest, launch)
-		if !errors.Is(err, domain.ErrLaunchCapabilityUnproved) {
-			t.Fatalf("superseded record = %v, want %v", err, domain.ErrLaunchCapabilityUnproved)
-		}
-	})
+	narrow := warded
+	narrow.ProvedCapabilities = domain.NewLaunchCapabilitySet(
+		domain.LaunchCapReadTools, domain.LaunchCapInstructionDelivery,
+	)
+	superseded := warded
+	superseded.Outcome = domain.ConformanceSuperseded
+	superseded.ProvedCapabilities = nil
+	review := cordonedAdapterConformanceRecord(t, domain.StageNameReview)
+	cases := []struct {
+		name    string
+		record  domain.AdapterConformance
+		digest  domain.Digest
+		class   domain.RunnerBackendClass
+		covered bool
+	}{
+		{"a warded launch on a warded record", warded, adapter.Digest, ward, true},
+		{"capabilities beyond the proved set", narrow, adapter.Digest, ward, false},
+		{"record for another build", warded, otherDigest, ward, false},
+		{"superseded record", superseded, adapter.Digest, ward, false},
+		{"a cordoned launch on a warded record", warded, adapter.Digest, cordoned, false},
+		{"an uncordoned launch on a warded record", warded, adapter.Digest, simulator, false},
+		{"a cordoned launch on its cordoned record", review, adapter.Digest, cordoned, true},
+		{"an uncordoned launch on the cordoned record", review, adapter.Digest, simulator, true},
+		{
+			"a cordoned record that names another launch",
+			cordonedAdapterConformanceRecord(t, domain.StageNameImplementation), adapter.Digest, cordoned, false,
+		},
+		{"a warded launch on a cordoned record", review, adapter.Digest, ward, false},
+		{"a class with no agent launch", warded, adapter.Digest, domain.BackendCredentialFreeHostVerification, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := domain.ValidateAdapterLaunchCoverage(tc.record, tc.digest, tc.class, launch)
+			if tc.covered && err != nil {
+				t.Fatalf("covered launch = %v", err)
+			}
+			if !tc.covered && !errors.Is(err, domain.ErrLaunchCapabilityUnproved) {
+				t.Fatalf("uncovered launch = %v, want %v", err, domain.ErrLaunchCapabilityUnproved)
+			}
+		})
+	}
 }
 
 func agentBinding() domain.AdmissionAgentBinding {

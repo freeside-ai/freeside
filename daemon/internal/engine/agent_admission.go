@@ -937,13 +937,13 @@ func (s AgentSelection) validate() error {
 }
 
 func (s AgentSelection) CheckRole(
-	ctx context.Context, st *store.Store, role domain.RoleName,
+	ctx context.Context, st *store.Store, role domain.RoleName, class domain.RunnerBackendClass,
 	promptDigest domain.Digest, at time.Time,
 ) (domain.AdmissionAgentBinding, error) {
 	if err := s.validate(); err != nil {
 		return domain.AdmissionAgentBinding{}, err
 	}
-	resolved, err := resolveAgentAdmission(ctx, st, s, "", role, promptDigest, at)
+	resolved, err := resolveAgentAdmission(ctx, st, s, "", role, class, promptDigest, at)
 	return resolved.binding, err
 }
 
@@ -977,7 +977,7 @@ func wardRole(
 
 func resolveAgentAdmission(
 	ctx context.Context, st *store.Store, selection AgentSelection, runID domain.RunID, role domain.RoleName,
-	promptDigest domain.Digest, admittedAt time.Time,
+	class domain.RunnerBackendClass, promptDigest domain.Digest, admittedAt time.Time,
 ) (agentAdmission, error) {
 	var refused domain.AdmissionRefusal
 	refuse := func(check domain.AdmissionCheck, format string, args ...any) (agentAdmission, error) {
@@ -994,11 +994,20 @@ func resolveAgentAdmission(
 		return refuse(domain.AdmissionCheckAgentLaunch, "launch: %v", err)
 	}
 	refused.LaunchStage, refused.LaunchDigest = &launch.Stage, &launch.Digest
+	proofClass, ok := class.AdapterProofClass()
+	if !ok {
+		return refuse(domain.AdmissionCheckAgentLaunchCoverage, "runner class %q runs no agent launch", class)
+	}
+	var provedLaunch *domain.StageName
+	if proofClass == domain.BackendCordonedHostProcess {
+		provedLaunch = &launch.Stage
+	}
 
 	var (
 		agent       RoleAgent
 		adapter     domain.AdapterFragment
 		conformance domain.AdapterConformance
+		proved      bool
 	)
 	err = st.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
@@ -1015,13 +1024,8 @@ func resolveAgentAdmission(
 		); err != nil {
 			return hideCause(agent.label, "no one adapter launches its selection", err)
 		}
-		var found bool
-		if conformance, found, err = tx.LatestAdapterConformance(ctx, adapter.Digest); err != nil {
-			return err
-		} else if !found {
-			return fmt.Errorf("adapter %s has no conformance record", adapter.Digest)
-		}
-		return nil
+		conformance, proved, err = tx.LatestAdapterConformance(ctx, adapter.Digest, proofClass, provedLaunch)
+		return err
 	})
 	if err != nil {
 		refused.Check = domain.AdmissionCheckAgentResolution
@@ -1040,7 +1044,11 @@ func resolveAgentAdmission(
 	if agent.Line.PromptDigest != promptDigest {
 		return refuse(domain.AdmissionCheckAgentPrompt, "the lineup selects prompt %s, the attempt runs %s", agent.Line.PromptDigest, promptDigest)
 	}
-	if err := domain.ValidateAdapterLaunchCoverage(conformance, adapter.Digest, launch); err != nil {
+	if !proved {
+		return refuse(domain.AdmissionCheckAgentLaunchCoverage,
+			"adapter %s has no conformance record for the %s launch under %s", adapter.Digest, launch.Stage, proofClass)
+	}
+	if err := domain.ValidateAdapterLaunchCoverage(conformance, adapter.Digest, class, launch); err != nil {
 		return refuse(domain.AdmissionCheckAgentLaunchCoverage, "%v", err)
 	}
 	selected, err := agent.Select(adapter)

@@ -397,8 +397,10 @@ func TestAdapterConformanceStore(t *testing.T) {
 	ctx := context.Background()
 	s := openEnrollmentStore(t)
 	adapterDigest := domain.Digest("sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee")
+	ward := domain.BackendFreshVMReadOnlyVolumeHandoff
 	record, err := domain.NewAdapterConformance(domain.AdapterConformanceInput{
 		AdapterDigest: adapterDigest,
+		RunnerClass:   ward,
 		Outcome:       domain.ConformancePassed,
 		ProvedCapabilities: domain.NewLaunchCapabilitySet(
 			domain.LaunchCapReadTools, domain.LaunchCapInstructionDelivery,
@@ -433,6 +435,7 @@ func TestAdapterConformanceStore(t *testing.T) {
 
 	superseding, err := domain.NewAdapterConformance(domain.AdapterConformanceInput{
 		AdapterDigest: adapterDigest,
+		RunnerClass:   ward,
 		Outcome:       domain.ConformanceSuperseded,
 		ProvedAt:      time.Date(2026, 1, 2, 4, 0, 0, 0, time.UTC),
 	})
@@ -449,7 +452,7 @@ func TestAdapterConformanceStore(t *testing.T) {
 	var found bool
 	if err := s.Read(ctx, func(tx *ReadTx) error {
 		var err error
-		latest, found, err = tx.LatestAdapterConformance(ctx, adapterDigest)
+		latest, found, err = tx.LatestAdapterConformance(ctx, adapterDigest, ward, nil)
 		return err
 	}); err != nil {
 		t.Fatalf("latest adapter conformance: %v", err)
@@ -458,8 +461,53 @@ func TestAdapterConformanceStore(t *testing.T) {
 		t.Fatalf("latest = %+v, found %v", latest, found)
 	}
 
+	implementation, specification := domain.StageNameImplementation, domain.StageNameSpecification
+	cordoned, err := domain.NewAdapterConformance(domain.AdapterConformanceInput{
+		AdapterDigest:      adapterDigest,
+		RunnerClass:        domain.BackendCordonedHostProcess,
+		Launch:             &implementation,
+		Outcome:            domain.ConformancePassed,
+		ProvedCapabilities: domain.NewLaunchCapabilitySet(domain.LaunchCapReadTools),
+		ProvedAt:           time.Date(2026, 1, 2, 5, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteInternal(ctx, func(tx *InternalTx) error {
+		_, err := tx.RecordAdapterConformance(ctx, cordoned)
+		return err
+	}); err != nil {
+		t.Fatalf("record cordoned proof: %v", err)
+	}
 	if err := s.Read(ctx, func(tx *ReadTx) error {
-		_, found, err := tx.LatestAdapterConformance(ctx, "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff")
+		warded, found, err := tx.LatestAdapterConformance(ctx, adapterDigest, ward, nil)
+		if err != nil {
+			return err
+		}
+		if !found || warded.Generation != 2 || warded.RunnerClass != ward || warded.Launch != nil {
+			t.Fatalf("warded read after a cordoned row = %+v, found %v", warded, found)
+		}
+		proved, found, err := tx.LatestAdapterConformance(ctx, adapterDigest, domain.BackendCordonedHostProcess, &implementation)
+		if err != nil {
+			return err
+		}
+		if !found || proved.Generation != 3 || proved.Launch == nil || *proved.Launch != implementation {
+			t.Fatalf("cordoned read = %+v, found %v", proved, found)
+		}
+		_, found, err = tx.LatestAdapterConformance(ctx, adapterDigest, domain.BackendCordonedHostProcess, &specification)
+		if err != nil {
+			return err
+		}
+		if found {
+			t.Fatal("a cordoned implementation row read as a specification proof")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.Read(ctx, func(tx *ReadTx) error {
+		_, found, err := tx.LatestAdapterConformance(ctx, "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", ward, nil)
 		if err != nil {
 			return err
 		}
@@ -476,7 +524,7 @@ func TestAdapterConformanceStore(t *testing.T) {
 		t.Fatalf("tamper: %v", err)
 	}
 	err = s.Read(ctx, func(tx *ReadTx) error {
-		_, _, err := tx.LatestAdapterConformance(ctx, adapterDigest)
+		_, _, err := tx.LatestAdapterConformance(ctx, adapterDigest, ward, nil)
 		return err
 	})
 	if err != nil {
@@ -487,7 +535,7 @@ func TestAdapterConformanceStore(t *testing.T) {
 		t.Fatalf("tamper: %v", err)
 	}
 	err = s.Read(ctx, func(tx *ReadTx) error {
-		_, _, err := tx.LatestAdapterConformance(ctx, adapterDigest)
+		_, _, err := tx.LatestAdapterConformance(ctx, adapterDigest, ward, nil)
 		return err
 	})
 	if !errors.Is(err, domain.ErrInvalidLaunchCapability) {
