@@ -107,8 +107,10 @@ jobs:
   # up-to-date rule, and this build warms no cache a PR restores.
   apps:
     name: apps (macOS + iOS)
-    runs-on: macos-26
+    runs-on: xcode-27
     if: github.event_name != 'push'
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app
     steps:
       - uses: actions/checkout@v4
       - name: Restore the SwiftPM mirror

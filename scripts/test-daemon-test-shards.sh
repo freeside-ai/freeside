@@ -336,11 +336,11 @@ class Coverage(unittest.TestCase):
         self.assertNotIn('${{ matrix.kind }}-${{ hashFiles', macos_tests)
         self.assertIn("    if: github.event_name != 'push'\n", macos_tests)
         self.assertIn('bash scripts/check.sh daemon build', macos_tests)
-        self.assertIn('runs-on: macos-26', macos_tests)
+        self.assertIn('    runs-on: xcode-27\n', macos_tests)
         self.assertNotIn('actions/cache/save', macos_tests)
         main = jobs['macos-main']
         self.assertIn("    if: github.event_name == 'push'\n", main)
-        self.assertIn('runs-on: macos-26', main)
+        self.assertIn('    runs-on: xcode-27\n', main)
         self.assertIn('fetch-depth: 2', main)
         self.assertLess(main.index("go test -trimpath -count=1 -run '^$' ./..."), main.index('bash scripts/check.sh daemon test'))
         # The cache this job saves is the one the PR darwin shard and the
@@ -532,10 +532,10 @@ class Coverage(unittest.TestCase):
                                job, re.M | re.S).group(0) for job in (convergence, writer)]
         self.assertEqual(key_steps[0], key_steps[1])
         self.assertIn('        id: swift-key\n', key_steps[0])
-        # The key names the image and the Xcode, so a writer on another
-        # one saves entries the reader never asks for.
-        for pin in (r'^    runs-on: (.+)$', r'^      DEVELOPER_DIR: (.+)$'):
-            self.assertEqual(*[re.search(pin, job, re.M).group(1) for job in (convergence, writer)])
+        for pin, expected in ((r'^    runs-on: (.+)$', 'xcode-27'),
+                              (r'^      DEVELOPER_DIR: (.+)$', '/Applications/Xcode_27.2.app')):
+            values = [re.search(pin, job, re.M).group(1) for job in (convergence, writer, app_jobs['apps'])]
+            self.assertEqual(values, [expected, expected, expected])
         # The writer's build is the bundle run-convergence.sh runs with
         # --skip-build, so the script's `swift test` arguments stay pinned:
         # a build flag added there needs the same flag in the writer's
@@ -568,8 +568,20 @@ class Coverage(unittest.TestCase):
                          ['', '--disable-sandbox'])
         self.assertIn('if [[ -n "${APP_MACVERIFY:-}" ]]; then\n'
                       '  sandbox_args=(--disable-sandbox)\nfi\n', runner)
+        scripts_ci = (root / '.github/workflows/scripts-ci.yml').read_text()
+        scripts_jobs = dict(re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)', scripts_ci, re.M | re.S))
+        self.assertIn('    runs-on: xcode-27\n', scripts_jobs['mac-installer'])
         for workflow in sorted((root / '.github/workflows').glob('*.y*ml')):
-            self.assertNotIn('APP_MACVERIFY', workflow.read_text(), workflow.name)
+            workflow_text = workflow.read_text()
+            self.assertNotIn('APP_MACVERIFY', workflow_text, workflow.name)
+            self.assertIsNone(
+                re.search(
+                    r'(?im)^[ \t]*runs-on:[ \t]*(?:[^\n#]*(?<![\w-])macos-26(?![\w-])|'
+                    r'(?:(?:#[^\n]*)?\n(?:[ \t]+-[ \t]+[^\n]*\n)*?[ \t]+-[ \t]+["\']?macos-26(?![\w-])))',
+                    workflow_text,
+                ),
+                workflow.name,
+            )
         self.assertEqual(re.findall(r'^ *swift_args\+=\((.*)\)$', runner, re.M),
                          ['--filter FreesideConvergenceTests', '--skip-build'])
         build_line = '        ${build_env[@]+"${build_env[@]}"} swift build "$@"\n'
