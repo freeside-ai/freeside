@@ -5906,6 +5906,19 @@ reasons are in `devlog/2026-10-27-1345-go-image-script-tools.md`.
 | `GOWORK` | `off`: ignore any `go.work`. |
 | `GOMODCACHE` | `/opt/freeside/go-mod-cache` |
 | `GOCACHE` | The caller's, else `$HOME/.cache/go-build`, else `/tmp/.cache/go-build`. |
+| `GOMEMLIMIT` | The caller's, else `<budget / p>MiB` from the room's memory limit. |
+| `GOFLAGS` | The caller's, else `-p=<p>` from the room's memory and CPU limits. |
+
+The two defaults fit a writer's own `go build` and `go test` to its room,
+so they slow down instead of being killed. The launcher reads the room's
+`/sys/fs/cgroup/memory.max` as `limit` MiB, reserves
+`max(512 MiB, limit / 4)` for the agent CLI and file cache, and splits the
+rest, `budget`, into `p = budget / 768 MiB` slices (at least 1, and at most
+`ceil(quota / period)` from `/sys/fs/cgroup/cpu.max` when it has a numeric
+quota). A 2 GiB, 4-CPU room gets `-p=2` and `768MiB`, the recipe's own pins.
+With no numeric `memory.max`, or one no larger than 512 MiB, it sets
+neither. A caller's non-empty value wins, each on its own, and nested Go
+commands inherit the exported values as the caller's.
 
 An npm image's `node`, `npm`, and `npx` launcher likewise sets
 `NPM_CONFIG_GLOBALCONFIG=/usr/local/etc/npmrc` (the baked cache, with
@@ -5918,7 +5931,7 @@ as UID 1001; it stays root-owned and unwritable to the writer. The cache holds
 only the baked manifests' packages: after a change to `package.json` or
 `package-lock.json`, an install still needs the registry and fails.
 
-`GOFLAGS` is left to the recipe. The build refuses, and admission and the
+The build refuses, and admission and the
 rebuild gate report, the Go inputs no image serves:
 
 - A `vendor` directory in the module.

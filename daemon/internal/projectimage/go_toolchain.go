@@ -67,6 +67,56 @@ var goLauncherPaths = []string{
 	vacuumLauncherPath, shellcheckLauncherPath, pythonLauncherPath, psLauncherPath,
 }
 
+const (
+	goMemoryDefaultsCall = "freeside_go_memory_defaults /sys/fs/cgroup/memory.max /sys/fs/cgroup/cpu.max"
+	goMemoryDefaults     = `freeside_go_count() {
+	case "$1" in
+	'' | *[!0-9]*) return 1 ;;
+	esac
+}
+freeside_go_memory_defaults() {
+	go_memory_limit=
+	go_cpu_quota=
+	go_cpu_period=
+	if [ -r "$1" ]; then
+		read -r go_memory_limit <"$1" || :
+	fi
+	if ! freeside_go_count "$go_memory_limit"; then
+		return 0
+	fi
+	go_memory_limit=$((go_memory_limit / 1048576))
+	if [ "$go_memory_limit" -le 512 ]; then
+		return 0
+	fi
+	go_memory_reserve=$((go_memory_limit / 4))
+	if [ "$go_memory_reserve" -lt 512 ]; then
+		go_memory_reserve=512
+	fi
+	go_memory_budget=$((go_memory_limit - go_memory_reserve))
+	go_parallelism=$((go_memory_budget / 768))
+	if [ "$go_parallelism" -lt 1 ]; then
+		go_parallelism=1
+	fi
+	if [ -r "$2" ]; then
+		read -r go_cpu_quota go_cpu_period <"$2" || :
+	fi
+	if freeside_go_count "$go_cpu_quota" && freeside_go_count "$go_cpu_period" &&
+		[ "$go_cpu_period" -gt 0 ]; then
+		go_cpu_limit=$(((go_cpu_quota + go_cpu_period - 1) / go_cpu_period))
+		if [ "$go_cpu_limit" -ge 1 ] && [ "$go_parallelism" -gt "$go_cpu_limit" ]; then
+			go_parallelism=$go_cpu_limit
+		fi
+	fi
+	if [ -z "${GOMEMLIMIT:-}" ]; then
+		export GOMEMLIMIT="$((go_memory_budget / go_parallelism))MiB"
+	fi
+	if [ -z "${GOFLAGS:-}" ]; then
+		export GOFLAGS="-p=$go_parallelism"
+	fi
+}
+`
+)
+
 const goToolchainLauncher = `#!/usr/bin/busybox sh
 set -eu
 case "${0##*/}" in
@@ -80,7 +130,7 @@ ps) family=procps ;;
 	exit 127
 	;;
 esac
-toolchain=/tmp/freeside-project-$family
+` + goMemoryDefaults + `toolchain=/tmp/freeside-project-$family
 complete() {
 	case "$family" in
 	go) [ -x "$toolchain/go/bin/go" ] && [ -x "$toolchain/go/bin/gofmt" ] && [ -x "$toolchain/golangci-lint/golangci-lint" ] ;;
@@ -130,6 +180,7 @@ case "$family" in
 go)
 	export GOTOOLCHAIN=local GOPROXY=off GOWORK=off GOMODCACHE=/opt/freeside/go-mod-cache
 	export GOCACHE="${GOCACHE:-${HOME:-/tmp}/.cache/go-build}"
+	` + goMemoryDefaultsCall + `
 	case "${0##*/}" in
 	go) exec "$toolchain/go/bin/go" "$@" ;;
 	gofmt) exec "$toolchain/go/bin/gofmt" "$@" ;;

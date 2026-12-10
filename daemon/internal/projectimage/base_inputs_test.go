@@ -19,7 +19,7 @@ import (
 
 func TestPreparationDigestPinsTheBuilderSources(t *testing.T) {
 	t.Parallel()
-	const want = "sha256:cf29c681d8332ffb80fb09225084c1db60bbf2792350deeb55ff425dc7502710"
+	const want = "sha256:5c85a8bd4eab8fb063da1f593be8be28903111e16de2795b150ce32b4eed14b8"
 	got := PreparationDigest()
 	if !contentaddr.Valid(string(got)) {
 		t.Fatalf("PreparationDigest() = %q, want a content address", got)

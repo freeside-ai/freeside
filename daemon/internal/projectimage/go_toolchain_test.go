@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -687,5 +688,59 @@ func TestEvaluateRebuildReadsAGoModuleAbsentAtTheBaseAsNoRequirements(t *testing
 	}
 	if !decision.Needed || decision.Refusal != "" || decision.Delta.Changed != 1 || decision.Delta.Removed != 0 {
 		t.Fatalf("decision = %+v; want the head's one requirement as added over an empty base", decision)
+	}
+}
+
+func TestGoLauncherFitsGoToTheRoomsMemory(t *testing.T) {
+	t.Parallel()
+	if !strings.Contains(goToolchainLauncher, goMemoryDefaults) ||
+		!strings.Contains(goToolchainLauncher, "\t"+goMemoryDefaultsCall+"\n") {
+		t.Fatal("the Go launcher doesn't ship the tested memory defaults")
+	}
+	const (
+		gib     = "1073741824"
+		fourCPU = "400000 100000"
+	)
+	for _, tc := range []struct {
+		name, memoryMax, cpuMax string
+		caller                  []string
+		want                    string
+	}{
+		{name: "1GiB", memoryMax: gib, cpuMax: fourCPU, want: "512MiB|-p=1"},
+		{name: "2GiB", memoryMax: "2147483648", cpuMax: fourCPU, want: "768MiB|-p=2"},
+		{name: "4GiB", memoryMax: "4294967296", cpuMax: fourCPU, want: "768MiB|-p=4"},
+		{name: "8GiB capped at 4 CPUs", memoryMax: "8589934592", cpuMax: fourCPU, want: "1536MiB|-p=4"},
+		{name: "8GiB on 8 CPUs", memoryMax: "8589934592", cpuMax: "800000 100000", want: "768MiB|-p=8"},
+		{name: "8GiB with no CPU quota", memoryMax: "8589934592", cpuMax: "max 100000", want: "768MiB|-p=8"},
+		{name: "no memory limit", memoryMax: "max", cpuMax: fourCPU, want: "|"},
+		{name: "missing memory limit", cpuMax: fourCPU, want: "|"},
+		{name: "garbage memory limit", memoryMax: "garbage", cpuMax: fourCPU, want: "|"},
+		{name: "512MiB", memoryMax: "536870912", cpuMax: fourCPU, want: "|"},
+		{name: "caller GOMEMLIMIT", memoryMax: "2147483648", cpuMax: fourCPU, caller: []string{"GOMEMLIMIT=1GiB"}, want: "1GiB|-p=2"},
+		{name: "caller GOFLAGS", memoryMax: "2147483648", cpuMax: fourCPU, caller: []string{"GOFLAGS=-mod=mod"}, want: "768MiB|-mod=mod"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			directory := t.TempDir()
+			if tc.memoryMax != "" {
+				if err := os.WriteFile(filepath.Join(directory, "memory.max"), []byte(tc.memoryMax+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(directory, "cpu.max"), []byte(tc.cpuMax+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			command := exec.Command("sh", "-c", "set -eu\n"+goMemoryDefaults+
+				"freeside_go_memory_defaults memory.max cpu.max\nprintf '%s|%s\\n' \"${GOMEMLIMIT-}\" \"${GOFLAGS-}\"")
+			command.Dir = directory
+			command.Env = append([]string{"PATH=" + os.Getenv("PATH")}, tc.caller...)
+			output, err := command.CombinedOutput()
+			if err != nil {
+				t.Fatalf("run memory defaults: %v\n%s", err, output)
+			}
+			if got := strings.TrimSpace(string(output)); got != tc.want {
+				t.Fatalf("GOMEMLIMIT|GOFLAGS = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
