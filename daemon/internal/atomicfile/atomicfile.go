@@ -33,19 +33,24 @@ func (w *Writer) Write(p []byte) (int, error) {
 }
 
 func (w *Writer) Commit(target string) error {
-	return w.commit(target, os.Rename, SyncDir)
+	return w.commit(target, os.Rename, true, SyncDir)
 }
 
 func (w *Writer) CommitWithSync(target string, syncDir func(string) error) error {
 	if syncDir == nil {
 		return errors.New("atomic file directory sync is nil")
 	}
-	return w.commit(target, os.Rename, syncDir)
+	return w.commit(target, os.Rename, true, syncDir)
+}
+
+func (w *Writer) CommitWithoutSync(target string) error {
+	return w.commit(target, os.Rename, false, skipDirSync)
 }
 
 func (w *Writer) commit(
 	target string,
 	rename func(string, string) error,
+	syncFile bool,
 	syncDir func(string) error,
 ) error {
 	if w == nil || w.file == nil {
@@ -55,7 +60,10 @@ func (w *Writer) commit(
 		return errors.New("atomic file target is outside the staging directory")
 	}
 
-	syncErr := w.file.Sync()
+	var syncErr error
+	if syncFile {
+		syncErr = w.file.Sync()
+	}
 	closeErr := w.file.Close()
 	w.file = nil
 	if err := errors.Join(syncErr, closeErr); err != nil {
@@ -95,6 +103,10 @@ func SyncDir(dir string) error {
 	return errors.Join(file.Sync(), file.Close())
 }
 
+func skipDirSync(string) error {
+	return nil
+}
+
 func WriteFile(path string, data []byte, perm fs.FileMode) error {
 	return writeFile(path, data, perm, os.Rename)
 }
@@ -123,7 +135,7 @@ func writeFile(
 	if _, err := w.Write(data); err != nil {
 		return err
 	}
-	return w.commit(path, rename, SyncDir)
+	return w.commit(path, rename, true, SyncDir)
 }
 
 func withCleanup(operationErr, cleanupErr error) error {

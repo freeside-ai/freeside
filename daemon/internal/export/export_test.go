@@ -148,6 +148,33 @@ func TestExportDeterministic(t *testing.T) {
 	}
 }
 
+func TestExportSkipBlobSyncWritesIdenticalOutput(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name  string
+		build func(*testing.T) string
+	}{
+		{"plain workspace", buildWorkspace},
+		{"evidence workspace", buildEvidenceWorkspace},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			workspace := tc.build(t)
+			outSync, outNoSync := t.TempDir(), t.TempDir()
+			if _, err := export.Export(os.DirFS(workspace), outSync, export.Options{MaxBlobBytes: testCap}); err != nil {
+				t.Fatalf("sync Export: %v", err)
+			}
+			if _, err := export.Export(os.DirFS(workspace), outNoSync, export.Options{MaxBlobBytes: testCap, SkipBlobSync: true}); err != nil {
+				t.Fatalf("SkipBlobSync Export: %v", err)
+			}
+			if !equalFileContents(t, outSync, outNoSync) {
+				t.Error("export output differs when SkipBlobSync is set")
+			}
+		})
+	}
+}
+
 func equalFileContents(t *testing.T, dirA, dirB string) bool {
 	t.Helper()
 	listA, listB := listFiles(t, dirA), listFiles(t, dirB)

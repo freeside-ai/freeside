@@ -96,7 +96,9 @@ func runInDirWithExportFS(
 		srcFS = wrapExportFS(srcFS)
 	}
 	handoffDir := filepath.Join(tmpDir, "handoff")
-	if _, err := export.Export(contextFS{ctx: ctx, base: srcFS}, handoffDir, export.DefaultOptions()); err != nil {
+	opts := export.DefaultOptions()
+	opts.SkipBlobSync = true
+	if _, err := export.Export(contextFS{ctx: ctx, base: srcFS}, handoffDir, opts); err != nil {
 		return failEnv("export workspace: %v", err)
 	}
 

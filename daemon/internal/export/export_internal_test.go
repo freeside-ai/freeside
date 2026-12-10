@@ -56,7 +56,7 @@ func TestBlobAllowedOverflow(t *testing.T) {
 
 func TestBlobWriterNeverTrustsAPreexistingDigestFile(t *testing.T) {
 	out := t.TempDir()
-	bw, err := newBlobWriter(out, "blobs")
+	bw, err := newBlobWriter(out, "blobs", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,6 +72,31 @@ func TestBlobWriterNeverTrustsAPreexistingDigestFile(t *testing.T) {
 	}
 	if res.stored {
 		t.Fatal("a digest-named file this writer did not write counted as stored")
+	}
+}
+
+func TestBlobWriterSyncsUnlessTheExportSkipsIt(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		opts Options
+		want bool
+	}{
+		{"default options", DefaultOptions(), true},
+		{"zero options", Options{}, true},
+		{"skip blob sync", Options{SkipBlobSync: true}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			bw, err := newBlobWriter(t.TempDir(), "blobs", tc.opts.syncBlobs())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bw.syncBlobs != tc.want {
+				t.Fatalf("newBlobWriter(..., %+v).syncBlobs = %v, want %v", tc.opts, bw.syncBlobs, tc.want)
+			}
+		})
 	}
 }
 
