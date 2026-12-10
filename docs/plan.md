@@ -6164,7 +6164,7 @@ can never enroll an authorized device on its own. A hosted account identity may
 prove that a caller is eligible to reach a pairing endpoint; it never confers
 application authority. The daemon alone turns a pairing ceremony into a device.
 
-**Device scope** (revision 154; not built yet, #4496; tracker #4499).
+**Device scope** (revision 154; built by #4496; tracker #4499).
 Every device has a scope that bounds what its credential may do.
 `operator` is the authority every paired device has had. `submit_only`
 lets an agent in an external harness, on any machine the owner pairs,
@@ -9345,7 +9345,7 @@ lists the units and the exit checks, and its units start by fiat.
 - **A `submit_only` device.** Signet gains the device scope in Section
   [5.14](#514-client-synchronization-and-conversations) (Devices, Commands,
   and Caches): a credential that reads the revision and submits tasks, and
-  nothing else. #4496 builds it.
+  nothing else. #4496 built it.
 - **Opt-in duplicate refusal.** A submission may ask to be refused when an
   unfinished task in the project already holds its source (Section
   [5.12](#512-workflow-definition-initiators-and-artifacts)). #4497 builds
