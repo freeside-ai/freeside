@@ -40,6 +40,7 @@ jobs:
       scripts: ${{ steps.select.outputs.scripts }}
       convergence: ${{ steps.select.outputs.convergence }}
       vocabulary: ${{ steps.select.outputs.vocabulary }}
+      scripts_mac_installer: ${{ steps.select.outputs.scripts_mac_installer }}
     steps:
       - name: Select components from changed files
         id: select
@@ -71,7 +72,7 @@ jobs:
                 [[ $pattern == "!$file" ]] && excluded=true
               done
               [[ $excluded == true ]] && continue
-              for pattern in .github/workflows/ "$@"; do
+              for pattern in .github/workflows/pull-request.yml "$@"; do
                 [[ $pattern == '!'* ]] && continue
                 if [[ $pattern == */ && $file == "$pattern"* ]] || [[ $file == "$pattern" ]]; then
                   return 0
@@ -94,27 +95,38 @@ jobs:
             scripts/daemon-test-shards.py scripts/daemon-test-shards.json \
             images/agent-claude/ images/agent-codex/ api/openapi.yaml prompts/ \
             scripts/check-agent-image.sh scripts/check-commit-messages.sh \
-            scripts/check-migration-history.sh '!daemon/README.md'
+            scripts/check-migration-history.sh '!daemon/README.md' \
+            .github/workflows/daemon-ci.yml
           select_component app app/ api/openapi.yaml scripts/check.sh \
             daemon/internal/signet/testdata/action-outcomes.golden \
             scripts/swift-build-warm.sh scripts/swift-build-times.py \
             scripts/swift-fixed-env.sh '!app/README.md' '!app/Sources/README.md' \
-            '!app/Tests/README.md' '!app/CommentTools/README.md'
+            '!app/Tests/README.md' '!app/CommentTools/README.md' \
+            .github/workflows/app-ci.yml
           select_component api api/ scripts/check.sh scripts/api-contract-digest.sh \
-            scripts/api-compatibility-check.sh
+            scripts/api-compatibility-check.sh .github/workflows/api-ci.yml
           select_component docs docs/plan.md docs/history/decisions.md \
-            scripts/link-plan-section-refs.sh scripts/check.sh
+            scripts/link-plan-section-refs.sh scripts/check.sh \
+            .github/workflows/docs-ci.yml
           select_component scripts scripts/ app/scripts/ .githooks/ \
             app/Apps/iOS/Info.plist app/Freeside.xcodeproj/project.pbxproj \
-            .claude/skills/ .agents/skills/
+            .claude/skills/ .agents/skills/ .github/workflows/
           select_component convergence app/ daemon/ api/openapi.yaml \
             scripts/run-convergence.sh scripts/check.sh \
             images/agent-claude/ images/agent-codex/ \
             scripts/swift-build-warm.sh scripts/swift-build-times.py \
             scripts/swift-fixed-env.sh '!daemon/README.md' '!app/README.md' \
             '!app/Sources/README.md' '!app/Tests/README.md' \
-            '!app/CommentTools/README.md'
-          select_component vocabulary daemon/ api/ app/ prompts/ scripts/
+            '!app/CommentTools/README.md' .github/workflows/convergence-ci.yml
+          select_component vocabulary daemon/ api/ app/ prompts/ scripts/ \
+            .github/workflows/vocabulary-ci.yml
+          scripts_mac_installer=false
+          if [[ $select_all == true ]] || changed_under scripts/ app/scripts/ \
+            .githooks/ app/Apps/iOS/Info.plist app/Freeside.xcodeproj/project.pbxproj \
+            .claude/skills/ .agents/skills/ .github/workflows/scripts-ci.yml; then
+            scripts_mac_installer=true
+          fi
+          echo "scripts_mac_installer=$scripts_mac_installer" | tee -a "$GITHUB_OUTPUT"
 
   daemon:
     needs: select
@@ -140,6 +152,8 @@ jobs:
     needs: select
     if: needs.select.outputs.scripts == 'true'
     uses: ./.github/workflows/scripts-ci.yml
+    with:
+      mac_installer: ${{ needs.select.outputs.scripts_mac_installer == 'true' }}
 
   convergence:
     needs: select

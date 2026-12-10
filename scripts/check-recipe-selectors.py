@@ -24,13 +24,13 @@ Rules:
   selection. An exclusion that names a directory, a glob, or any file whose
   basename isn't README.md is refused.
 - A command mapped to a selector carries "paths" equal, as a set, to that
-  selector's entries without its exclusions. The daemon's recipe format
-  refuses globs and has no exclusion, so verification still runs on a
-  README-only change: broader than CI, which is the safe direction.
+  selector's entries without its exclusions or `.github/workflows/` entries.
+  The daemon's recipe format refuses globs and has no exclusion, so
+  verification still runs on a README-only change, and `run_all_on` already
+  requires `.github/workflows/`: broader than CI, which is the safe direction.
 - A command mapped to no selector, or that names no check.sh component at
   all, carries no "paths": it always runs.
-- "run_all_on" holds .github/workflows/, which every selector matches
-  (changed_under), and scripts/check.sh.
+- "run_all_on" holds .github/workflows/ and scripts/check.sh.
 - Every key is spelled exactly as the daemon's recipe format names it. The
   daemon matches keys ignoring case, so a "Paths" this script didn't read
   would still skip its command.
@@ -54,6 +54,7 @@ COMPONENT_SELECTORS = {
 }
 ALWAYS_RUN_SCRIPTS_STEPS = {"tier-a-paths", "credential-literals", "recipe-selectors", "test-guards"}
 REQUIRED_RUN_ALL_ON = (".github/workflows/", "scripts/check.sh")
+WORKFLOW_PREFIX = ".github/workflows/"
 EXCLUSION_PREFIX = "!"
 EXCLUDABLE_BASENAME = "README.md"
 GLOB_CHARACTERS = set("*?[]{}")
@@ -109,8 +110,12 @@ def is_exclusion(entry):
     return entry.startswith(EXCLUSION_PREFIX)
 
 
+def is_workflow_entry(entry):
+    return entry.startswith(WORKFLOW_PREFIX)
+
+
 def included(entries):
-    return {entry for entry in entries if not is_exclusion(entry)}
+    return {entry for entry in entries if not is_exclusion(entry) and not is_workflow_entry(entry)}
 
 
 def exclusion_problems(found):
@@ -130,6 +135,17 @@ def exclusion_problems(found):
     return problems
 
 
+def workflow_entry_problems(found):
+    problems = []
+    for name, entries in found.items():
+        for entry in entries:
+            if not is_workflow_entry(entry):
+                continue
+            if GLOB_CHARACTERS & set(entry):
+                problems.append(f"selector {name!r} workflow entry {entry!r} contains glob characters")
+    return problems
+
+
 def command_argv(command):
     return command if isinstance(command, list) else command.get("argv", [])
 
@@ -137,6 +153,7 @@ def command_argv(command):
 def disagreements(recipe, found):
     problems = [f"recipe carries key {key!r}" for key in sorted(set(recipe) - RECIPE_KEYS)]
     problems.extend(exclusion_problems(found))
+    problems.extend(workflow_entry_problems(found))
     for index, command in enumerate(recipe.get("commands", [])):
         argv = command_argv(command)
         label = f"command {index} ({' '.join(argv)})"
