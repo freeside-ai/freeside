@@ -623,6 +623,7 @@ type ClaudeComposition struct {
 	HandBackLabels                  *publish.HandBackLabelRemover
 	CheckReruns                     *publish.CheckRerunner
 	reviewSource                    exec.ReviewSource
+	reviewLive                      *reviewLiveTranscripts
 	shadowReviewSource              exec.ReviewSource
 	reviewAdmission                 engine.ReviewAdmitter
 	reviewRecovery                  func(context.Context) error
@@ -1204,6 +1205,7 @@ func composeClaudeDriver(
 		},
 		publicationTransport: publicationTransport,
 		publisher:            publisher, reviewSource: reviewSource, shadowReviewSource: shadowReviewSource,
+		reviewLive:      newReviewLiveTranscripts(logger),
 		reviewAdmission: ReviewAdmitter(st, *agents, reviewRoles),
 		reviewRecovery: func(recoveryCtx context.Context) error {
 			err := reviewRecovery.Reconcile(recoveryCtx)

@@ -678,10 +678,10 @@ func newAttentionService(
 			return late.ClaudeWiring.driver
 		}),
 		signet.WithLiveTranscripts(func() signet.LiveTranscriptReader {
-			if late.ClaudeWiring == nil || late.ClaudeWiring.driver == nil {
+			if late.ClaudeWiring == nil || (late.ClaudeWiring.driver == nil && late.ClaudeWiring.reviewLive == nil) {
 				return nil
 			}
-			return liveTranscriptReader{driver: late.ClaudeWiring.driver}
+			return liveTranscriptReader{driver: late.ClaudeWiring.driver, reviews: late.ClaudeWiring.reviewLive}
 		}),
 		signet.WithWriterMessages(func() signet.WriterMessageSender {
 			if late.ClaudeWiring == nil || late.ClaudeWiring.driver == nil {
