@@ -5179,3 +5179,102 @@ Nothing in this revision is built yet: #4496, #4497, and #4498 build it.
 (Owner decisions of 2026-12-10;
 the owner accepts the revision by merging its pull request; #4495;
 [decision note](../../devlog/2026-12-10-1149-external-harness-submission.md).)
+
+## Revision 155 ("Every Role and Judgment Call on Any Eligible Host"):
+
+1. **Every role's cordoned launch goes to any eligible host** (Sections
+   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned Runs and Execution Hosts; [10](../plan.md#10-operations-and-onboarding); and [11](../plan.md#11-roadmap-build-order-and-coordination)).
+   The specifier, the researcher, the reviewer, and the shadow reviewer
+   join the implementer, the remediator, and cordoned checks, with no
+   preference for the daemon's host. This supersedes decision 14 of
+   revision 94's [note](../../devlog/2026-10-22-1042-execution-hosts.md), which kept
+   review launches on the daemon's host in the first increment, and
+   revisits decision 6 of revision 150's
+   [note](../../devlog/2026-12-09-0934-cordon-every-role.md), which kept the newly
+   cordoned roles there until fleet placement was scheduled. Warded
+   launches stay on the daemon's host.
+2. **Import, publication, credential probes, every forge credential, and
+   every durable record stay the daemon's** (Section [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Execution
+   Hosts). None of them moves to a host, and none is ever placed. Item 7
+   forces one exception, named below.
+3. **A judgment call may run on any eligible host** (Sections [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency), Roles
+   and Launch Shapes, and [5.13](../plan.md#513-deterministic-components-judgment-calls-and-the-effect-registry)).
+   Its answer is validated on the daemon's host, as every answer is.
+4. **What a host returns is untrusted input, validated on the daemon's
+   host** (Sections [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes) and [7](../plan.md#7-review-policy)): a specification, a research report,
+   review findings, and a judgment answer, each by the gate that checks it
+   today. Validation can't tell an honest output from a well-formed
+   dishonest one, so a host's output is trusted as far as the host is.
+5. **No placement rule separates a review from its candidate's writers**
+   (Sections [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), [7](../plan.md#7-review-policy), and [14](../plan.md#14-risks)). A reviewer may run on the host that
+   wrote its candidate. Section [14](../plan.md#14-risks) names this the shared-host review
+   residual. The project's CI and the owner's review stay the independent
+   checks. The decision weighed a poisoned shared cache. Review of this
+   revision found two more things a rule would block, which Section [14](../plan.md#14-risks)
+   now states and the owner has yet to weigh: one compromised host
+   supplying both a candidate's checks and its review, and an uncordoned
+   writer planting what its own candidate's review later runs on that
+   host. An uncordoned run can also reach another candidate's review that
+   runs beside it.
+6. **Providers are swappable wherever a role runs** (Sections [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency) and
+   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes)). Placement names no provider. A Claude token and a Codex launch's
+   access-only file travel with each launch, so Freeside stores no provider
+   credential on an extra host. Each harness still runs cordoned only on
+   its own conformance record.
+7. **The owner signs the one Antigravity account in on each host**
+   (Sections [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds, and [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Host
+   states), at its console, into a home Freeside owns there. The daemon
+   still never reads, refreshes, copies, stages, or substitutes it. A
+   missing or lapsed sign-in closes a host to Antigravity launches only.
+   The account stays one identity, with no pool and no routing across
+   accounts. Held: Antigravity stays in a ward on the daemon's host until
+   #4394 reports and a cordoned launch passes conformance.
+8. **The risks are restated for any host** (Section [14](../plan.md#14-risks)): execution host
+   trust, the specifier, researcher, and reviewer residuals, wardless
+   roles, and Antigravity's sign-in.
+
+Planning defaults, which the owner didn't decide and may change at review:
+the four newly placed roles go to the least loaded eligible host, while
+starting at the host that holds the task's worktree stays a rule for
+writers and checks; the daemon's host stays able to run every call, and
+placement falls back to it, so no call waits for the fleet; nothing moves
+a running call, and a call lost with its host fails like any failed call
+and returns its site's fail-safe; a call on an extra host runs under the
+cordon, with the same launch shape and per-build proof, and takes no place
+in that host's cordoned count; an extra host takes a harness's call
+launches only while its current proof shows that harness's administrator
+policy file absent, and the daemon's host keeps its residual until #1424
+settles it; and the Codex rule is stated although whether a run's commands
+can read the access-only file is unmeasured until #4394 reports, and
+returns to the owner if the spike finds no rule that keeps it from them.
+
+Consequences chosen while writing, also the owner's to confirm: the check
+that a host's Antigravity sign-in is current can run only on that host, so
+it is the one credential check that leaves the daemon's host; a missing or
+lapsed sign-in, and an administrator policy file, each close a host to one
+kind of launch and leave it open to the rest; a lost host's specification,
+research, and review launches are recovered as a writer's are; and how an
+enrollment's generations, standing approval, and lease record a sign-in
+per host is left open for its unit, since today's rules read as one
+sign-in superseding every host's runs. Nothing but the owner's statement
+at each sign-in shows that every host holds the same Antigravity account.
+
+Rejected: a rule that keeps each review off the hosts that wrote and
+checked its candidate, which blocks the three things item 5 names but not a
+candidate steering its own reviewer, and which the owner may still choose
+at review. A narrower rule, no review on a host that honors the Simulator
+or desktop-control setting, would block what an uncordoned run can reach,
+but on a fleet where every extra host holds an uncordoned proof it sends
+every review back to the daemon's host. Also rejected: keeping judgment calls on the daemon's host, for which the owner
+saw no reason; carrying an Antigravity sign-in from the daemon's host to
+each extra host, which would have the daemon copy a credential it never
+touches; and a Codex store on each host, which would put a refresh token
+there when an access-only file can travel with the launch.
+
+Nothing in this revision is built yet. Its units are still to be filed,
+and they follow #4419, #4420, and #4422, which cordon these roles on the
+daemon's host.
+
+(Owner decisions of 2026-12-09; planned in #4395;
+the owner accepts the revision by merging its pull request;
+[decision note](../../devlog/2026-12-10-1220-place-every-role-on-any-host.md).)
