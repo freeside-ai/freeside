@@ -683,6 +683,23 @@ lists only the names resolved against it. All under `daemon/`:
   end to its step's result and releases a check's place only on a proven
   end), `internal/store/cordoned_check.go` (re-checks the host's durable
   proof before an unattended check is admitted),
+  `internal/domain/review_admission.go` and
+  `internal/store/review_admissions.go` (the review admission record and
+  the runner class and host it binds a review to),
+  `internal/engine/review_admission.go` (admits a reviewer's agent under
+  the class its task resolves to, and refuses a cordoned review whose
+  adapter has no covering row for the review launch),
+  `internal/engine/cordoned_review_admission.go` (resolves a review's class
+  from the project and the task, and checks the daemon host's cordon
+  against the class's floor before a cordoned review is admitted),
+  `internal/store/cordoned_review.go` (re-checks the host's durable proof
+  and the cordoned place count before a cordoned review is admitted),
+  `internal/daemoncompose/cordon_review.go` (sends each review to the
+  source its admitted class names, hands a cordoned review the setup token
+  of its admission's generation on the daemon host's cordon, and reads its
+  transcript and outcome),
+  `internal/exec/claude/review_conformance.go` (judges, from a proof run's
+  transcript, which capabilities the cordoned review launch proved),
   `internal/daemoncompose/cordon_desktop.go` (decides whether a conformance
   pass may capture and type on a host's desktop, or a desktop-control run
   may be using it),
@@ -729,11 +746,12 @@ lists only the names resolved against it. All under `daemon/`:
   `internal/store/agent_conformance.go` (reads the newest row for a
   launch's class, so one class's proof never answers for another's),
   `internal/daemoncompose/cordon_adapter_proof.go` (proves each cordoned
-  launch, the writer's and the specifier's, with a setup token on a
-  host's cordon, and ends, releases, and deletes what an interrupted
-  proof left),
+  launch, the writer's, the specifier's, and the reviewer's, with a setup
+  token on a host's cordon, and ends, releases, and deletes what an
+  interrupted proof left),
   `internal/daemoncompose/agent_cutover.go` (`reviewCredential` reads the
-  setup token a review admission runs with),
+  setup token a review admission runs with, and `ReviewAdmission`
+  re-checks a cordoned admission's launch coverage before it starts),
   `internal/daemoncompose/auth_adopt.go` (`ValidReviewLaunchModel`, the
   model shape a review admission accepts),
   `internal/daemoncompose/model_discovery.go` (reads setup tokens and
