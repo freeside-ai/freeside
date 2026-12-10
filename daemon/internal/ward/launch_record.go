@@ -97,8 +97,9 @@ func launchEndFor(err error) LaunchEnd {
 }
 
 type launchObservation struct {
-	memoryLimitKill bool
-	bootLogErr      error
+	memoryLimitKill          bool
+	thrashReadBytesPerMinute uint64
+	bootLogErr               error
 }
 
 func (o launchObservation) nameFailure(class LaunchClass, size ContainerSize, err error) error {
@@ -120,6 +121,9 @@ func recordLaunch(
 		"cpus", size.CPUs, "memory_mib", size.MemoryMiB,
 		"ended", string(launchEndFor(err)),
 		"memory_limit_kill", observed.memoryLimitKill,
+	}
+	if observed.thrashReadBytesPerMinute > 0 {
+		attrs = append(attrs, "thrash_read_bytes_per_minute", observed.thrashReadBytesPerMinute)
 	}
 	if observed.bootLogErr != nil {
 		attrs = append(attrs, "boot_log_error", observed.bootLogErr.Error())

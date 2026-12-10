@@ -56,7 +56,7 @@ type Config struct {
 	Artifacts     stage.Artifacts
 	Volumes       AuthStoreVolumes
 	PreJob        func(context.Context, domain.InvocationID, domain.ImageRef) error
-	Stall         func(context.Context, domain.InvocationID, bool) error
+	Stall         func(context.Context, domain.InvocationID, ward.StallReport) error
 	RecoveryStall func(context.Context, stage.RecoveryStall) error
 	Import        importer.Options
 	Preparation   []string

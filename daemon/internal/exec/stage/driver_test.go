@@ -2180,7 +2180,7 @@ func TestHandoffStallHookNamesRunningInvocation(t *testing.T) {
 			handoffFn: func(hs ward.HandoffSpec) (*ward.HandoffResult, error) {
 				hooked <- hs.Stall != nil
 				if hs.Stall != nil {
-					if err := hs.Stall(ctx, true); err != nil {
+					if err := hs.Stall(ctx, ward.StallReport{Stalled: true}); err != nil {
 						return nil, err
 					}
 				}
@@ -2190,8 +2190,8 @@ func TestHandoffStallHookNamesRunningInvocation(t *testing.T) {
 		d := newTestDriver(t, gate, newStubExports())
 		var reported []domain.InvocationID
 		if configured {
-			d.stall = func(_ context.Context, id domain.InvocationID, stalled bool) error {
-				if !stalled {
+			d.stall = func(_ context.Context, id domain.InvocationID, report ward.StallReport) error {
+				if !report.Stalled {
 					return errors.New("unexpected conclusion")
 				}
 				reported = append(reported, id)

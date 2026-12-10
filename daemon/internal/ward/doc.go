@@ -338,6 +338,10 @@
 //   - A writer that rereads its file cache at its memory limit keeps running
 //     and logs no kill line to the boot log, so only those stats show it
 //     (docs/spikes/ward-density.md, Memory Thrash).
+//   - Linux `kill -1` from an unprivileged sender succeeds whenever any
+//     process but PID 1 and the sender exists, even one it may not signal,
+//     so ending a writer signals each agent-UID process by PID and succeeds
+//     only when one of those signals landed.
 //   - Export asks the already-running XPC service to write a private temp
 //     archive, so a resource limit on the CLI child does not bound that
 //     writer, and ward never claims it does.
@@ -425,6 +429,10 @@
 //   - instruction.go the Claude instruction bundle composed from the
 //     exact-base snapshot, its seeding, and its observation from another VM
 //   - stall.go stallWatch, the running writer's stall heartbeat (§5.12)
+//   - memory_pressure.go thrashWatch, which samples a running writer's
+//     stats and, when it rereads from disk at its memory limit for
+//     MemoryPressureEndWindow, ends the agent's processes so the writer
+//     fails as a memory-limit kill
 //   - writer_outcome.go the writer's exit-status marker proof and
 //     ErrWriterFailed
 //   - failure_evidence.go bounded diagnostic output from a failed launch

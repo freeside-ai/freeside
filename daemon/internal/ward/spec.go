@@ -403,11 +403,11 @@ type HandoffSpec struct {
 	Seed            WorkspaceSeed
 	Agent           AgentSpec
 	AuthStoreLease  *AuthStoreLeaseClaim
-	Class           LaunchClass                                   `json:",omitzero"`
-	Size            ContainerSize                                 `json:",omitzero"`
-	RegistryHosts   []string                                      `json:",omitempty"`
-	Stall           func(ctx context.Context, stalled bool) error `json:"-"`
-	BuildCache      BuildCacheSource                              `json:"-"`
+	Class           LaunchClass                                         `json:",omitzero"`
+	Size            ContainerSize                                       `json:",omitzero"`
+	RegistryHosts   []string                                            `json:",omitempty"`
+	Stall           func(ctx context.Context, report StallReport) error `json:"-"`
+	BuildCache      BuildCacheSource                                    `json:"-"`
 }
 
 func (s HandoffSpec) validate() error {

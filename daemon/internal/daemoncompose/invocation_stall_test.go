@@ -43,11 +43,28 @@ func TestInvocationStallNoticeLifecycle(t *testing.T) {
 		}
 		return ids
 	}
+	stepReport := func(id domain.InvocationID, r ward.StallReport) {
+		t.Helper()
+		if err := report(ctx, id, r); err != nil {
+			t.Fatalf("report(%s, %+v): %v", id, r, err)
+		}
+	}
 	step := func(id domain.InvocationID, stalled bool) {
 		t.Helper()
-		if err := report(ctx, id, stalled); err != nil {
-			t.Fatalf("report(%s, %v): %v", id, stalled, err)
+		stepReport(id, ward.StallReport{Stalled: stalled})
+	}
+	onlyOpen := func(id domain.InvocationID) domain.AttentionItem {
+		t.Helper()
+		var mine []domain.AttentionItem
+		for _, item := range open() {
+			if IsInvocationStallNotice(string(item.ID), id) {
+				mine = append(mine, item)
+			}
 		}
+		if len(mine) != 1 {
+			t.Fatalf("open notices for %s = %v, want one", id, openIDs())
+		}
+		return mine[0]
 	}
 
 	step(inv, true)
@@ -65,6 +82,28 @@ func TestInvocationStallNoticeLifecycle(t *testing.T) {
 		!slices.Equal(first.RequestedDecision, []domain.Action{domain.ActionAcknowledge}) ||
 		!strings.Contains(first.Reason, string(inv)) || !strings.Contains(first.Reason, "5m0s") {
 		t.Fatalf("stall notice = %+v", first)
+	}
+
+	pressured := ward.StallReport{Stalled: true, MemoryPressure: &ward.MemoryPressure{
+		Size:               ward.ContainerSize{CPUs: 4, MemoryMiB: 2048},
+		ReadBytesPerMinute: 190 << 30,
+		Held:               5*time.Minute + 30*time.Second,
+	}}
+	stepReport(inv, pressured)
+	stepReport(inv, pressured)
+	pressure := onlyOpen(inv)
+	if pressure.ID == first.ID || pressure.HealthDiagnostic == nil ||
+		pressure.HealthDiagnostic.Code != "invocation_stalled" ||
+		!strings.Contains(pressure.Reason, "2048 MiB memory limit") ||
+		!strings.Contains(pressure.Reason, "190.0 GiB a minute") ||
+		!strings.Contains(pressure.Reason, "for 5 minutes") ||
+		!strings.Contains(pressure.Reason, "hard budget is unchanged") ||
+		!strings.Contains(pressure.Reason, "memory-limit failure") {
+		t.Fatalf("memory pressure notice = %+v", pressure)
+	}
+	step(inv, true)
+	if plain := onlyOpen(inv); plain.ID == pressure.ID || plain.Reason != first.Reason {
+		t.Fatalf("notice after pressure cleared = %+v, want the plain stall text", plain)
 	}
 
 	step(other, true)

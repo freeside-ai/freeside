@@ -528,8 +528,10 @@ func (b *Backend) Handoff(ctx context.Context, hs HandoffSpec) (result *HandoffR
 	defer unregisterLive()
 
 	st.stall = newStallWatch(ctx, b.cfg, hs, st.proxy.LastProviderByte)
+	thrash := newThrashWatch(b.rt, b.cfg, hs, names.Agent)
 	err = b.runtimeOps.waitStoppedObserving(
-		ctx, names.Agent, st.agent, st.ownershipLabel, b.cfg.WriterStopTimeout, st.stall.poll,
+		ctx, names.Agent, st.agent, st.ownershipLabel, b.cfg.WriterStopTimeout,
+		func(ctx context.Context) { st.stall.poll(thrash.poll(ctx)) },
 	)
 	unregisterLive()
 	if err != nil {
@@ -538,6 +540,10 @@ func (b *Backend) Handoff(ctx context.Context, hs HandoffSpec) (result *HandoffR
 	st.stall.finish()
 	st.stall = nil
 	st.agentLaunch = b.runtimeOps.memoryLimitKilled(ctx, names.Agent)
+	if ended, rate := thrash.endedWriter(); ended {
+		st.agentLaunch.memoryLimitKill = true
+		st.agentLaunch.thrashReadBytesPerMinute = rate
+	}
 	if st.agentLaunch.memoryLimitKill && st.journalOpen {
 		if err := b.cfg.Journal.MarkWriterMemoryLimitKill(ctx, hs.RunID); err != nil {
 			return nil, fmt.Errorf("journal writer memory-limit kill: %w", err)
@@ -1072,7 +1078,7 @@ func (b runtimeOps) waitStopped(ctx context.Context, id string, claim objectClai
 
 func (b runtimeOps) waitStoppedObserving(
 	ctx context.Context, id string, claim objectClaim, ownershipLabel Label, timeout time.Duration,
-	running func(),
+	running func(context.Context),
 ) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -1101,7 +1107,7 @@ func (b runtimeOps) waitStoppedObserving(
 		}
 		last = rep.State
 		if running != nil {
-			running()
+			running(ctx)
 		}
 		if i+1 < attempts {
 			if err := b.cfg.Sleep(ctx, b.cfg.PollInterval); err != nil {
