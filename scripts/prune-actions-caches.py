@@ -94,6 +94,15 @@ PRUNE_RULES: tuple[PruneRule, ...] = (
         tier="deps",
     ),
     PruneRule(
+        name="app-generate-v1",
+        prefix="app-generate-v1-",
+        pattern=re.compile(
+            r"app-generate-v1-(?P<os>[^-]+)-(?P<arch>[^-]+)-.+-[0-9a-f]{64}"
+        ),
+        group_format="app-generate-v1:{os}:{arch}",
+        tier="deps",
+    ),
+    PruneRule(
         name="swiftpm",
         prefix="swiftpm-",
         pattern=re.compile(r"swiftpm-(?!mirror-)(?P<os>[^-]+)-(?P<job>.+)-[0-9a-f]{64}"),
