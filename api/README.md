@@ -108,6 +108,17 @@ daemon and the app beside the digest, and `GET /health` reports them as
   The check doesn't catch it, so the author and reviewer raise the level
   by hand for one.
 
+## Task Submission Duplicate Refusal
+
+`submit_task` creates a new task for every new `command_id` unless it sets
+`refuse_unfinished_duplicate`. With the flag, the daemon answers 409
+`UnfinishedDuplicateRejection` (`reason: unfinished_duplicate` and the
+existing `task_id`) and writes nothing when an unfinished task in the same
+project already holds byte-identical source text. An exact replay of an
+accepted `command_id` still returns its original result first, and the flag
+is part of the replay fingerprint. The new arm raised the level to 3 and
+left the floor at 0, because only a command that sets the flag can get it.
+
 ## Task Cancellation Contract
 
 `stop_task` on `/commands` accepts a paired device's task ID, project ID,
