@@ -683,13 +683,25 @@ func newAttentionService(
 			return late.ClaudeWiring.driver
 		}),
 		signet.WithLiveTranscripts(func() signet.LiveTranscriptReader {
-			if late.ClaudeWiring == nil || (late.ClaudeWiring.driver == nil && late.ClaudeWiring.reviewLive == nil) {
+			if late.ClaudeWiring == nil {
+				if late.ScenarioWiring != nil {
+					return late.ScenarioWiring.LiveTranscripts
+				}
+				return nil
+			}
+			if late.ClaudeWiring.driver == nil && late.ClaudeWiring.reviewLive == nil {
 				return nil
 			}
 			return liveTranscriptReader{driver: late.ClaudeWiring.driver, reviews: late.ClaudeWiring.reviewLive}
 		}),
 		signet.WithWriterMessages(func() signet.WriterMessageSender {
-			if late.ClaudeWiring == nil || late.ClaudeWiring.driver == nil {
+			if late.ClaudeWiring == nil {
+				if late.ScenarioWiring != nil {
+					return late.ScenarioWiring.WriterMessages
+				}
+				return nil
+			}
+			if late.ClaudeWiring.driver == nil {
 				return nil
 			}
 			return writerMessageSender{driver: late.ClaudeWiring.driver, noRun: domain.OperatorMessageRefusalRunEnded}

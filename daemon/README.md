@@ -1727,6 +1727,21 @@ scenario's name and description:
   dev instance submits both and prints one `task=` line per project, the
   scenario's own project first; the second project's inputs are in
   `scenario/projects/<project ID>/`.
+- **`live-writer`:** `clean`, except the project's execution mode is
+  `cordoned`, so the implementer is admitted as a cordoned writer
+  (`cordoned_host_process` on the daemon host) while the specifier stays on
+  the fake ward backend (#4526). The implementer streams four scripted
+  Claude stream-json records and then waits: the app's running transcript,
+  or the transcript route with availability `live`, shows them. Steer it
+  from the app or with `freesided message` ([Message A Running
+  Writer](#message-a-running-writer)); the message settles `delivered`, and
+  a fixed acknowledgment record (not the operator's text) follows in the
+  live transcript. The implementer delivers once the transcript has served
+  that record, or 10 seconds after the message if nothing reads it, and the
+  run verifies through a cordoned check and publishes pull request #101 as
+  `clean` does. A message sent after the implementer ends settles `refused`
+  with `run_ended`. A restart while the implementer waits loses the
+  attempt.
 
 The dev instance is the quickest way in:
 
@@ -1757,7 +1772,8 @@ publishes. Fakes stand in for everything that would leave the machine:
 - **Reviewer:** the fake review source, which completes with no findings
   for the head it was asked about.
 - **Verification:** the project image's recipe, `/usr/bin/true`, run as a
-  host process.
+  host process: in a verification room, or for `live-writer` through a
+  cordoned check port.
 - **GitHub:** the loopback forge and local-git transport in
   `internal/exec/fake/forge`, which the integration tests also use. The
   forge listens on `127.0.0.1:0` and the scenario's repository lives under
@@ -1787,7 +1803,9 @@ publishes; one in between loses the forge's state.
 > **Caveat: the conformance claims are scripted.** The scenario records the
 > fake backend as conforming to the fresh-VM backend's full capability
 > ceiling, a containment nothing in the process provides, and the Claude
-> ward adapter as having passed conformance, which no launch proved. Only
+> ward adapter as having passed conformance, which no launch proved.
+> `live-writer` adds the same scripted claims for a fake cordoned backend
+> and the adapter's cordoned implementation launch. Only
 > the ephemeral guard keeps those claims out of a `dev` or `prod` store:
 > `-driver scenario` refuses every `-environment` but `ephemeral` before it
 > opens the database. Nothing else protects those stores from it.

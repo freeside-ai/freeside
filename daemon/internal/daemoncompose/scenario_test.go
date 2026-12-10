@@ -17,7 +17,8 @@ func TestListScenarios(t *testing.T) {
 		"quota-park\t" + QuotaParkScenario().Description + "\n" +
 		"quota-move\t" + QuotaMoveScenario().Description + "\n" +
 		"quota-no-reset\t" + QuotaNoResetScenario().Description + "\n" +
-		"two-projects\t" + TwoProjectsScenario().Description + "\n"
+		"two-projects\t" + TwoProjectsScenario().Description + "\n" +
+		"live-writer\t" + LiveWriterScenario().Description + "\n"
 	if got := out.String(); got != want {
 		t.Fatalf("ListScenarios = %q, want %q", got, want)
 	}

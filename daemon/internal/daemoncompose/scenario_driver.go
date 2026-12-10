@@ -3,6 +3,7 @@ package daemoncompose
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -31,6 +32,7 @@ type scenarioStageDriver struct {
 	exports  ScenarioExportLookup
 	world    scenarioWorld
 	workDir  string
+	live     *scenarioLiveWriter
 }
 
 type ScenarioImportAuthority interface {
@@ -49,15 +51,7 @@ func (d scenarioStageDriver) Start(ctx context.Context, id domain.InvocationID, 
 	if _, started := d.StartSpec(id); started {
 		return d.StageDriver.Start(ctx, id, spec)
 	}
-	var run domain.Run
-	if err := d.store.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
-		run, err = tx.GetRun(ctx, spec.RunID)
-		return err
-	}); err != nil {
-		return fmt.Errorf("scenario %s: read run %s: %w", d.scenario.Name, spec.RunID, err)
-	}
-	project, err := d.world.project(run.ProjectID)
+	run, project, err := d.runProject(ctx, spec.RunID)
 	if err != nil {
 		return err
 	}
@@ -76,6 +70,17 @@ func (d scenarioStageDriver) Start(ctx context.Context, id domain.InvocationID, 
 	if refused, err := d.refuseOnQuota(ctx, id, spec, run); err != nil || refused {
 		return err
 	}
+	if d.live != nil {
+		d.Script(id, fake.StageScript{
+			Outcome: fake.OutcomeComplete,
+			Result:  exec.StageResult{Summary: "The scenario implementer delivered its files after the operator's message."},
+		})
+		if err := d.StageDriver.Start(ctx, id, spec); err != nil {
+			return err
+		}
+		d.live.begin(id)
+		return nil
+	}
 	if outbound := d.scenario.Outbound; outbound != nil {
 		outbound.Delivering(project.ID)
 	}
@@ -87,6 +92,55 @@ func (d scenarioStageDriver) Start(ctx context.Context, id domain.InvocationID, 
 		Result: exec.StageResult{Summary: "The scenario implementer delivered its files."},
 	})
 	return d.StageDriver.Start(ctx, id, spec)
+}
+
+func (d scenarioStageDriver) runProject(
+	ctx context.Context, id domain.RunID,
+) (domain.Run, scenarioProjectWorld, error) {
+	var run domain.Run
+	if err := d.store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		run, err = tx.GetRun(ctx, id)
+		return err
+	}); err != nil {
+		return domain.Run{}, scenarioProjectWorld{}, fmt.Errorf("scenario %s: read run %s: %w", d.scenario.Name, id, err)
+	}
+	project, err := d.world.project(run.ProjectID)
+	return run, project, err
+}
+
+func (d scenarioStageDriver) Inspect(ctx context.Context, id domain.InvocationID) (exec.Inspection, error) {
+	if d.live == nil || !d.live.began(id) {
+		return d.StageDriver.Inspect(ctx, id)
+	}
+	if d.live.waiting(id) {
+		return exec.Inspection{Status: exec.StatusRunning, Live: true}, nil
+	}
+	if err := d.deliverSteered(ctx, id); err != nil {
+		return exec.Inspection{}, err
+	}
+	inspection, err := d.StageDriver.Inspect(ctx, id)
+	if err == nil && (inspection.Status.Terminal() || inspection.Status == exec.StatusGone) {
+		d.live.end(id)
+	}
+	return inspection, err
+}
+
+func (d scenarioStageDriver) deliverSteered(ctx context.Context, id domain.InvocationID) error {
+	d.live.delivery.Lock()
+	defer d.live.delivery.Unlock()
+	if _, err := d.Collect(ctx, id); !errors.Is(err, exec.ErrResultNotReady) {
+		return nil
+	}
+	spec, _ := d.StartSpec(id)
+	_, project, err := d.runProject(ctx, spec.RunID)
+	if err != nil {
+		return err
+	}
+	if err := d.deliver(ctx, id, spec, project); err != nil {
+		return fmt.Errorf("scenario %s: deliver %s: %w", d.scenario.Name, id, err)
+	}
+	return nil
 }
 
 func (d scenarioStageDriver) refuseOnQuota(

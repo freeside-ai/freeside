@@ -31,6 +31,7 @@ type Scenario struct {
 	BeforeVerificationCommand func(ctx context.Context, repository string) error
 	Outbound                  *ScenarioOutbound
 	Judgments                 *ScenarioJudgments
+	LiveWriter                bool
 }
 
 type ScenarioOutbound struct {
@@ -107,7 +108,10 @@ type ScenarioQuotaRefusal struct {
 	ResetAfter time.Duration
 }
 
-var scenarios = []Scenario{CleanScenario(), QuotaParkScenario(), QuotaMoveScenario(), QuotaNoResetScenario(), TwoProjectsScenario()}
+var scenarios = []Scenario{
+	CleanScenario(), QuotaParkScenario(), QuotaMoveScenario(), QuotaNoResetScenario(), TwoProjectsScenario(),
+	LiveWriterScenario(),
+}
 
 func CleanScenario() Scenario {
 	title := "Describe the scenario repository"
@@ -183,6 +187,15 @@ func TwoProjectsScenario() Scenario {
 		},
 		Delivery: map[string]string{"gadgets.txt": "sprocket\nwidget\n"},
 	}}
+	return s
+}
+
+func LiveWriterScenario() Scenario {
+	s := CleanScenario()
+	s.Name = "live-writer"
+	s.Description = "the implementer runs as a cordoned writer that streams a live transcript and waits for " +
+		"one operator message, then publishes as clean does"
+	s.LiveWriter = true
 	return s
 }
 
