@@ -352,6 +352,8 @@ def render_cache_key_template(template: str) -> str:
             return "1.27.4"
         if re.fullmatch(r"steps\.[A-Za-z0-9_-]+\.outputs\.image", expr):
             return "macos27"
+        if re.fullmatch(r"steps\.[A-Za-z0-9_-]+\.outputs\.platform", expr):
+            return "ubuntu24.04"
         if re.fullmatch(r"steps\.[A-Za-z0-9_-]+\.outputs\.xcode", expr):
             return "27B52"
         if re.fullmatch(r"steps\.[A-Za-z0-9_-]+\.outputs\.toolchain", expr):
@@ -464,6 +466,22 @@ class TestClassificationAndPlanning(unittest.TestCase):
                 ("swift-build-v3:macOS:ARM64", "sha"),
             ),
             (
+                f"swift-linux-build-v1-Linux-X64-ubuntu24.04-swift-6.3-RELEASE-{HEX40}",
+                ("swift-linux-build-v1:Linux:X64", "sha"),
+            ),
+            (
+                f"swift-linux-build-v1-Linux-X64-ubuntu26.04-swift-6.4-RELEASE-{HEX40_2}",
+                ("swift-linux-build-v1:Linux:X64", "sha"),
+            ),
+            (
+                f"swift-comment-tools-build-v1-Linux-X64-ubuntu24.04-swift-6.3-RELEASE-{HEX40}",
+                ("swift-comment-tools-build-v1:Linux:X64", "sha"),
+            ),
+            (
+                f"swift-comment-tools-build-v1-Linux-X64-ubuntu26.04-swift-6.4-RELEASE-{HEX40_2}",
+                ("swift-comment-tools-build-v1:Linux:X64", "sha"),
+            ),
+            (
                 f"convergence-harness-v1-macOS-ARM64-{HEX40}",
                 ("convergence-harness-v1:macOS:ARM64", "sha"),
             ),
@@ -505,6 +523,8 @@ class TestClassificationAndPlanning(unittest.TestCase):
             f"daemon-build-v2-Linux-X64-1.27.4-static-{HEX64}-{HEX40}\n",
             f"daemon-lint-v1-Linux-X64-1.27.4-v2.15.0--trimpath-{HEX64}-{HEX40}\n",
             f"swift-build-v3-macOS-ARM64-macos27-{HEX40}\n",
+            f"swift-linux-build-v1-Linux-X64-ubuntu24.04-swift-6.3-RELEASE-{HEX40}\n",
+            f"swift-comment-tools-build-v1-Linux-X64-ubuntu24.04-swift-6.3-RELEASE-{HEX40}\n",
             f"convergence-harness-v1-macOS-ARM64-{HEX40}\n",
             f"go-mod-Linux-{HEX64}\n",
             f"swiftpm-mirror-v1-{HEX64}\n",

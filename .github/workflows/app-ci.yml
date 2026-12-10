@@ -16,11 +16,6 @@ on:
       - "!app/Sources/README.md"
       - "!app/Tests/README.md"
       - "!app/CommentTools/README.md"
-  # Pull requests run this through pull-request.yml, which selects it
-  # from the changed paths and reports the required check. The macOS
-  # Swift tests and the swift-format gate run in convergence-ci.yml's one
-  # macOS job, which the caller gives `app_tests` whenever it selects this
-  # component (#2248).
   workflow_call:
     inputs:
       macos_runner:
@@ -114,34 +109,171 @@ jobs:
             ~/.cache/org.swift.swiftpm/manifests
           key: app-generate-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.generator-key.outputs.image }}-${{ steps.generator-key.outputs.toolchain }}-${{ hashFiles('app/Package.resolved') }}
 
-  # The Linux-clean targets (FreesideAPI, FreesideModel, and their tests)
-  # in the official Swift image, which pins the toolchain instead of
-  # taking whichever Swift the runner image preinstalls.
   linux:
     name: linux (FreesideModel)
     runs-on: ubuntu-latest
     container: swift:6.3
     steps:
       - uses: actions/checkout@v4
-      - name: Cache SwiftPM dependencies
-        uses: actions/cache@v4
+      - name: Resolve the Linux Swift build key
+        id: swift-key
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          platform="$(. /etc/os-release && printf '%s%s' "$ID" "$VERSION_ID")"
+          toolchain="$(swift --version 2>&1 | sed -n '1s/.*(\([^)]*\)).*/\1/p')"
+          tree="$(git rev-parse HEAD:app)"
+          if [ -z "${platform}" ] || [ -z "${toolchain}" ] || [ -z "${tree}" ]; then
+            echo "swift-key: empty part (platform=${platform} toolchain=${toolchain} tree=${tree})" >&2
+            exit 1
+          fi
+          echo "platform=${platform}" >>"$GITHUB_OUTPUT"
+          echo "toolchain=${toolchain}" >>"$GITHUB_OUTPUT"
+          echo "tree=${tree}" >>"$GITHUB_OUTPUT"
+      - name: Restore SwiftPM dependencies
+        id: swiftpm
+        uses: actions/cache/restore@v4
         with:
-          # SwiftPM's shared dependency cache: the bare mirrors it clones
-          # the pinned checkouts from, re-fetched from github.com on
-          # every run without this. Linux location here (the container's
-          # home); macOS jobs use ~/Library/Caches/org.swift.swiftpm. Not
-          # app/.build: a build cache keyed on less than the whole tree
-          # could let a stale artifact register as a pass, while a mirror
-          # cannot (Package.resolved still decides what is checked out and
-          # everything is still compiled here). The convergence job's
-          # Swift build cache avoids that by keying on app/'s git tree.
           path: ~/.cache/org.swift.swiftpm
-          key: swiftpm-${{ runner.os }}-${{ github.job }}-${{ hashFiles('app/Package.resolved', 'app/CommentTools/Package.resolved') }}
+          key: swiftpm-${{ runner.os }}-${{ github.job }}-${{ hashFiles('app/Package.resolved') }}
           restore-keys: swiftpm-${{ runner.os }}-${{ github.job }}-
+      - name: Restore the Linux Swift build
+        id: swift-build-pr
+        if: github.event_name != 'push'
+        uses: actions/cache/restore@v4
+        with:
+          path: app/.build
+          key: swift-linux-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-key.outputs.platform }}-${{ steps.swift-key.outputs.toolchain }}-${{ steps.swift-key.outputs.tree }}
+          restore-keys: swift-linux-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-key.outputs.platform }}-${{ steps.swift-key.outputs.toolchain }}-
+      - name: Prepare the restored Linux Swift build
+        if: github.event_name != 'push' && steps.swift-build-pr.outputs.cache-matched-key != ''
+        run: |
+          if ! command -v python3 >/dev/null 2>&1; then
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends python3-minimal
+          fi
+          status=0
+          bash scripts/swift-build-warm.sh restore app || status=$?
+          if [ "$status" -eq 3 ]; then rm -rf app/.build; elif [ "$status" -ne 0 ]; then exit "$status"; fi
+      - name: Look up the Linux Swift build
+        id: swift-build-main
+        if: github.event_name == 'push'
+        uses: actions/cache/restore@v4
+        with:
+          path: app/.build
+          key: swift-linux-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-key.outputs.platform }}-${{ steps.swift-key.outputs.toolchain }}-${{ steps.swift-key.outputs.tree }}
+          lookup-only: true
       - name: Build and test the Linux targets (scripts/check.sh)
         run: bash scripts/check.sh app linux
+      - name: Save SwiftPM dependencies
+        if: github.event_name == 'push' && steps.swiftpm.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/org.swift.swiftpm
+          key: ${{ steps.swiftpm.outputs.cache-primary-key }}
+      - name: Record the Linux source file times
+        if: github.event_name == 'push' && steps.swift-build-main.outputs.cache-hit != 'true'
+        run: |
+          if ! command -v python3 >/dev/null 2>&1; then
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends python3-minimal
+          fi
+          bash scripts/swift-build-warm.sh save app
+      - name: Save the Linux Swift build
+        if: github.event_name == 'push' && steps.swift-build-main.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: app/.build
+          key: ${{ steps.swift-build-main.outputs.cache-primary-key }}
+      - name: Record the Linux Swift build cache result
+        if: always()
+        run: |
+          echo "pr-cache-hit=${{ steps.swift-build-pr.outputs.cache-hit }}"
+          echo "pr-cache-matched-key=${{ steps.swift-build-pr.outputs.cache-matched-key }}"
+          echo "main-cache-hit=${{ steps.swift-build-main.outputs.cache-hit }}"
+          du -sh app/.build 2>/dev/null || echo "app/.build: absent"
+
+  comment-tools:
+    name: linux (comment-tools)
+    runs-on: ubuntu-latest
+    container: swift:6.3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve the Linux Swift build key
+        id: swift-key
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          platform="$(. /etc/os-release && printf '%s%s' "$ID" "$VERSION_ID")"
+          toolchain="$(swift --version 2>&1 | sed -n '1s/.*(\([^)]*\)).*/\1/p')"
+          tree="$(git rev-parse HEAD:app/CommentTools)"
+          if [ -z "${platform}" ] || [ -z "${toolchain}" ] || [ -z "${tree}" ]; then
+            echo "swift-key: empty part (platform=${platform} toolchain=${toolchain} tree=${tree})" >&2
+            exit 1
+          fi
+          echo "platform=${platform}" >>"$GITHUB_OUTPUT"
+          echo "toolchain=${toolchain}" >>"$GITHUB_OUTPUT"
+          echo "tree=${tree}" >>"$GITHUB_OUTPUT"
+      - name: Restore SwiftPM dependencies
+        id: swiftpm
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/org.swift.swiftpm
+          key: swiftpm-${{ runner.os }}-${{ github.job }}-${{ hashFiles('app/CommentTools/Package.resolved') }}
+          restore-keys: swiftpm-${{ runner.os }}-${{ github.job }}-
+      - name: Restore the Linux Swift build
+        id: swift-build-pr
+        if: github.event_name != 'push'
+        uses: actions/cache/restore@v4
+        with:
+          path: app/CommentTools/.build
+          key: swift-comment-tools-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-key.outputs.platform }}-${{ steps.swift-key.outputs.toolchain }}-${{ steps.swift-key.outputs.tree }}
+          restore-keys: swift-comment-tools-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-key.outputs.platform }}-${{ steps.swift-key.outputs.toolchain }}-
+      - name: Prepare the restored Linux Swift build
+        if: github.event_name != 'push' && steps.swift-build-pr.outputs.cache-matched-key != ''
+        run: |
+          if ! command -v python3 >/dev/null 2>&1; then
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends python3-minimal
+          fi
+          status=0
+          bash scripts/swift-build-warm.sh restore app/CommentTools || status=$?
+          if [ "$status" -eq 3 ]; then rm -rf app/CommentTools/.build; elif [ "$status" -ne 0 ]; then exit "$status"; fi
+      - name: Look up the Linux Swift build
+        id: swift-build-main
+        if: github.event_name == 'push'
+        uses: actions/cache/restore@v4
+        with:
+          path: app/CommentTools/.build
+          key: swift-comment-tools-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-key.outputs.platform }}-${{ steps.swift-key.outputs.toolchain }}-${{ steps.swift-key.outputs.tree }}
+          lookup-only: true
       - name: Test the Swift comment tools (scripts/check.sh)
         run: bash scripts/check.sh app comment-tools
+      - name: Save SwiftPM dependencies
+        if: github.event_name == 'push' && steps.swiftpm.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/org.swift.swiftpm
+          key: ${{ steps.swiftpm.outputs.cache-primary-key }}
+      - name: Record the Linux source file times
+        if: github.event_name == 'push' && steps.swift-build-main.outputs.cache-hit != 'true'
+        run: |
+          if ! command -v python3 >/dev/null 2>&1; then
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends python3-minimal
+          fi
+          bash scripts/swift-build-warm.sh save app/CommentTools
+      - name: Save the Linux Swift build
+        if: github.event_name == 'push' && steps.swift-build-main.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: app/CommentTools/.build
+          key: ${{ steps.swift-build-main.outputs.cache-primary-key }}
+      - name: Record the Linux Swift build cache result
+        if: always()
+        run: |
+          echo "pr-cache-hit=${{ steps.swift-build-pr.outputs.cache-hit }}"
+          echo "pr-cache-matched-key=${{ steps.swift-build-pr.outputs.cache-matched-key }}"
+          echo "main-cache-hit=${{ steps.swift-build-main.outputs.cache-hit }}"
+          du -sh app/CommentTools/.build 2>/dev/null || echo "app/CommentTools/.build: absent"
 
   # PR-only: a push to main carries a tree its PR built under the
   # up-to-date rule, and this build warms no cache a PR restores.
@@ -167,7 +299,7 @@ jobs:
           # targets consume, through the same shared cache the swift
           # command line uses; its checkouts land in DerivedData,
           # which stays uncached, since only a key over the whole tree
-          # makes compiled output safe to reuse (see the linux job).
+          # makes compiled output safe to reuse.
           path: .swiftpm-mirror
           key: swiftpm-mirror-v1-${{ hashFiles('app/Package.resolved') }}
           restore-keys: swiftpm-mirror-v1-

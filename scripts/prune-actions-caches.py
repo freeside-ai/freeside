@@ -71,6 +71,24 @@ PRUNE_RULES: tuple[PruneRule, ...] = (
         tier="sha",
     ),
     PruneRule(
+        name="swift-linux-build-v1",
+        prefix="swift-linux-build-v1-",
+        pattern=re.compile(
+            r"swift-linux-build-v1-(?P<os>[^-]+)-(?P<arch>[^-]+)-.+-[0-9a-f]{40}"
+        ),
+        group_format="swift-linux-build-v1:{os}:{arch}",
+        tier="sha",
+    ),
+    PruneRule(
+        name="swift-comment-tools-build-v1",
+        prefix="swift-comment-tools-build-v1-",
+        pattern=re.compile(
+            r"swift-comment-tools-build-v1-(?P<os>[^-]+)-(?P<arch>[^-]+)-.+-[0-9a-f]{40}"
+        ),
+        group_format="swift-comment-tools-build-v1:{os}:{arch}",
+        tier="sha",
+    ),
+    PruneRule(
         name="convergence-harness-v1",
         prefix="convergence-harness-v1-",
         pattern=re.compile(
