@@ -57,7 +57,7 @@ case "${1:-}" in
         printf '%s\n' "${STUB_BUNDLE_ID:-${built_id:-ai.freeside.app.macos}}"
         ;;
     CFBundleDisplayName | CFBundleName | CFBundleIconName | FreesideEnvironment | \
-        FreesideBuildCommit | FreesideDaemonDigest | \
+        FreesideBuildCommit | FreesideDaemonDigest | FreesideDaemonBuild | \
         'com\.apple\.application-identifier' | \
         'com\.apple\.developer\.team-identifier' | keychain-access-groups.* | \
         TeamIdentifier.0 | ApplicationIdentifierPrefix.0 | DeveloperCertificates.* | \
@@ -210,7 +210,7 @@ case "${1:-}" in
         exit 0
         ;;
     CFBundleDisplayName | CFBundleName | FreesideEnvironment | FreesideBuildCommit | \
-        FreesideDaemonDigest)
+        FreesideDaemonDigest | FreesideDaemonBuild)
         # The synthetic Info.plist is key=value lines; -replace inserts or
         # overwrites, as real plutil does.
         [[ "$3" == -string ]] || exit 1
@@ -382,12 +382,15 @@ done
 exit 1
 STUB
 
-# The checkout's commit and status, fixed per case.
 cat >"$STUB_BIN/git" <<'STUB'
 #!/usr/bin/env bash
 case " $* " in
 *" rev-parse HEAD ") printf '%s\n' "${STUB_GIT_HEAD:-1111111111111111111111111111111111111111}" ;;
 *" status --porcelain ") printf '%s' "${STUB_GIT_STATUS:-}" ;;
+*" log -1 --no-show-signature --format=%H HEAD -- daemon ")
+    printf '%s\n' "${STUB_GIT_DAEMON_COMMIT:-4444444444444444444444444444444444444444}"
+    ;;
+*" status --porcelain --untracked-files=all -- daemon ") printf '%s\n' "${STUB_GIT_STATUS:-}" | grep '^.. daemon/' || true ;;
 *) exit 1 ;;
 esac
 STUB
@@ -829,6 +832,7 @@ begin_case() {
     unset STUB_GO_FAILS
     unset STUB_GIT_HEAD
     unset STUB_GIT_STATUS
+    unset STUB_GIT_DAEMON_COMMIT
     unset STUB_DRAIN
     unset STUB_MARKER_SET
     unset STUB_TERM_ON_SLEEP
@@ -1420,13 +1424,11 @@ assert_absent "$CASE_DIR/xcodebuild-called"
 assert_inode "$destination" "$entry_inode" \
     "foreign bundle destination changed"
 
-# With no --daemon-path, the installer builds freesided from its own
-# checkout with flags that make the bytes depend on the sources alone, and
-# records the commit and the unsigned binary's digest in the bundle (#3106).
 begin_case "without a daemon path the installer builds freesided reproducibly" 26
 destination=$CASE_DIR/Applications/Freeside.app
 export STUB_BUILD_SUCCEEDS=true
 export STUB_GIT_HEAD=2222222222222222222222222222222222222222
+export STUB_GIT_DAEMON_COMMIT=4444444444444444444444444444444444444444
 export GOFLAGS=-mod=mod
 run_built_installer
 unset GOFLAGS
@@ -1434,6 +1436,7 @@ assert_rc 0
 checkout_root=$(cd "$(dirname "$INSTALLER")/../.." && pwd)
 if [[ "$(cat "$CASE_DIR/go-args" 2>/dev/null)" == "$(printf '%s\n' \
     build -C "$checkout_root/daemon" -trimpath -buildvcs=false \
+    -ldflags "-X main.version=4444444444444444444444444444444444444444" \
     -o "$CASE_DIR/Build/freesided" ./cmd/freesided)" ]]; then
     pass=$((pass + 1))
 else
@@ -1446,6 +1449,8 @@ else
 fi
 assert_file_contains "$destination/Contents/Info.plist" \
     "FreesideBuildCommit=2222222222222222222222222222222222222222"
+assert_file_contains "$destination/Contents/Info.plist" \
+    "FreesideDaemonBuild=4444444444444444444444444444444444444444"
 assert_file_omits "$destination/Contents/Info.plist" "-dirty"
 assert_file_contains "$destination/Contents/Info.plist" \
     "FreesideDaemonDigest=$(sha256_of "$CASE_DIR/freesided")"
@@ -1455,16 +1460,37 @@ else
     report_failure "the bundled freesided is not the built one"
 fi
 assert_contains "building commit 2222222222222222222222222222222222222222"
+assert_contains "daemon build 4444444444444444444444444444444444444444"
 
 begin_case "uncommitted changes mark the recorded commit dirty" build-dirty
 destination=$CASE_DIR/Applications/Freeside.app
 export STUB_BUILD_SUCCEEDS=true
 export STUB_GIT_HEAD=3333333333333333333333333333333333333333
 export STUB_GIT_STATUS=' M daemon/main.go'
+export STUB_GIT_DAEMON_COMMIT=5555555555555555555555555555555555555555
 run_built_installer
 assert_rc 0
 assert_file_contains "$destination/Contents/Info.plist" \
     "FreesideBuildCommit=3333333333333333333333333333333333333333-dirty"
+assert_file_contains "$destination/Contents/Info.plist" \
+    "FreesideDaemonBuild=5555555555555555555555555555555555555555-dirty"
+assert_file_contains "$CASE_DIR/go-args" \
+    "-X main.version=5555555555555555555555555555555555555555-dirty"
+
+begin_case "uncommitted changes outside daemon/ leave the build name clean" build-dirty-app
+destination=$CASE_DIR/Applications/Freeside.app
+export STUB_BUILD_SUCCEEDS=true
+export STUB_GIT_HEAD=3333333333333333333333333333333333333333
+export STUB_GIT_STATUS=$' M app/README.md\n?? daemonless.txt'
+export STUB_GIT_DAEMON_COMMIT=5555555555555555555555555555555555555555
+run_built_installer
+assert_rc 0
+assert_file_contains "$destination/Contents/Info.plist" \
+    "FreesideBuildCommit=3333333333333333333333333333333333333333-dirty"
+assert_file_contains "$destination/Contents/Info.plist" \
+    "FreesideDaemonBuild=5555555555555555555555555555555555555555"
+assert_file_omits "$destination/Contents/Info.plist" \
+    "FreesideDaemonBuild=5555555555555555555555555555555555555555-dirty"
 
 begin_case "a failed daemon build stops before the app build" build-fails
 destination=$CASE_DIR/Applications/Freeside.app
@@ -1656,8 +1682,8 @@ assert_file_omits "$destination/Contents/Info.plist" "CFBundleIconName=AppIconDe
 assert_file_contains "$CASE_DIR/xcodebuild-args" "FREESIDE_MAC_BUNDLE_ID=ai.freeside.app.macos"
 assert_file_contains "$CASE_DIR/xcodebuild-args" "FREESIDE_MAC_APP_ICON_NAME=AppIcon"
 assert_file_contains "$destination/Contents/Resources/freesided" "#!/usr/bin/env bash"
-# A supplied daemon is not built, and its digest is recorded the same way.
 assert_absent "$CASE_DIR/go-args"
+assert_file_omits "$destination/Contents/Info.plist" "FreesideDaemonBuild"
 assert_file_contains "$destination/Contents/Info.plist" \
     "FreesideDaemonDigest=$(sha256_of "$CASE_DIR/freesided")"
 assert_exists "$CASE_DIR/codesign-sign-called"
