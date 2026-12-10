@@ -335,11 +335,12 @@ func (s *Server) handle(c *connection, req frame) (*replyBody, string) {
 	starts := req.Kind == kindLaunch || req.Kind == kindCheck
 	var staged, runID string
 	var token ward.SetupToken
+	var inputs []ward.InputFile
 	var refusal *replyBody
 	switch req.Kind {
 	case kindLaunch:
 		runID = req.Launch.RunID
-		staged, token, refusal = s.receiveLaunch(c.conn, req.Launch)
+		staged, token, inputs, refusal = s.receiveLaunch(c.conn, req.Launch)
 	case kindCheck:
 		runID = req.Check.RunID
 		staged, refusal = s.receiveCheck(c.conn, req.Check)
@@ -360,7 +361,7 @@ func (s *Server) handle(c *connection, req frame) (*replyBody, string) {
 	go s.read(c, cancel, starts)
 	switch req.Kind {
 	case kindLaunch:
-		return s.launch(ctx, req.Launch, staged, token), ""
+		return s.launch(ctx, req.Launch, staged, token, inputs), ""
 	case kindCheck:
 		return s.check(ctx, req.Check, staged), ""
 	case kindRecover:
@@ -531,17 +532,30 @@ func (s *Server) leftovers(ctx context.Context) *replyBody {
 	return &replyBody{Leftovers: &leftoversBody{Complete: left.Complete, Runs: left.Runs, Marked: left.Marked, Running: left.Running}}
 }
 
-func (s *Server) receiveLaunch(r io.Reader, req *launchBody) (string, ward.SetupToken, *replyBody) {
+func (s *Server) receiveLaunch(r io.Reader, req *launchBody) (string, ward.SetupToken, []ward.InputFile, *replyBody) {
 	token, err := ward.NewSetupToken(req.Token)
 	clear(req.Token)
 	if err != nil {
-		return "", ward.SetupToken{}, refuse(fmt.Errorf("cordonhost: the launch's token: %w", err))
+		return "", ward.SetupToken{}, nil, refuse(fmt.Errorf("cordonhost: the launch's token: %w", err))
+	}
+	inputs := make([]ward.InputFile, len(req.Inputs))
+	for i, f := range req.Inputs {
+		inputs[i] = ward.InputFile{Name: f.Name, Digest: f.Digest, SizeBytes: f.SizeBytes}
+	}
+	if err := cordon.ValidateInputs(inputs); err != nil {
+		return "", ward.SetupToken{}, nil, refuse(fmt.Errorf("%w: %w", ErrProtocol, err))
 	}
 	staged, refusal := s.stageSeed(r, req.RunID)
 	if refusal != nil {
-		return "", ward.SetupToken{}, refusal
+		return "", ward.SetupToken{}, nil, refusal
 	}
-	return staged, token, nil
+	if err := readTree(r, filepath.Join(staged, stagedInputsDir), inputRules(inputs)); err != nil {
+		if rmErr := os.RemoveAll(staged); rmErr != nil {
+			s.logger.Warn("cordon host: remove a staged seed", "run", req.RunID, "error", rmErr)
+		}
+		return "", ward.SetupToken{}, nil, refuse(fmt.Errorf("cordonhost: receive %s's input files: %w", req.RunID, err))
+	}
+	return staged, token, inputs, nil
 }
 
 func (s *Server) receiveCheck(r io.Reader, req *checkBody) (string, *replyBody) {
@@ -571,7 +585,7 @@ func (s *Server) stageSeed(r io.Reader, runID string) (string, *replyBody) {
 	return staged, nil
 }
 
-func (s *Server) launch(ctx context.Context, req *launchBody, staged string, token ward.SetupToken) *replyBody {
+func (s *Server) launch(ctx context.Context, req *launchBody, staged string, token ward.SetupToken, inputs []ward.InputFile) *replyBody {
 	release := s.awake.hold()
 	defer release()
 	class := requestClass(req.RunnerClass)
@@ -592,6 +606,7 @@ func (s *Server) launch(ctx context.Context, req *launchBody, staged string, tok
 		Seeder: &stagedSeed{
 			tree: filepath.Join(staged, "tree"), repository: req.Repository, baseRef: req.BaseRef, baseSHA: req.BaseSHA,
 		},
+		Inputs: inputs, InputBlobs: stagedInputsOf(filepath.Join(staged, stagedInputsDir), inputs),
 	})
 	if err != nil {
 		s.logger.Warn("cordon host: launch refused or blocked", "run", req.RunID, "error", err)
@@ -771,6 +786,32 @@ func refuse(err error) *replyBody {
 		return &replyBody{}
 	}
 	return &replyBody{Error: encodeError(err)}
+}
+
+const stagedInputsDir = "inputs"
+
+type stagedInputs struct {
+	dir   string
+	names map[domain.Digest]string
+}
+
+func stagedInputsOf(dir string, files []ward.InputFile) ward.InputBlobSource {
+	if len(files) == 0 {
+		return nil
+	}
+	names := make(map[domain.Digest]string, len(files))
+	for _, f := range files {
+		names[f.Digest] = filepath.FromSlash(string(f.Name))
+	}
+	return stagedInputs{dir: dir, names: names}
+}
+
+func (s stagedInputs) OpenContext(_ context.Context, digest domain.Digest) (io.ReadCloser, error) {
+	name, ok := s.names[digest]
+	if !ok {
+		return nil, fmt.Errorf("cordonhost: the launch listed no input file with digest %s", digest)
+	}
+	return os.OpenInRoot(s.dir, name)
 }
 
 type stagedSeed struct {

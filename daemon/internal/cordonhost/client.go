@@ -293,13 +293,24 @@ func (c *Client) Launch(ctx context.Context, req cordon.LaunchRequest) (cordon.L
 	if !req.Class.RunsUnderCordon() {
 		return cordon.LaunchResult{}, fmt.Errorf("cordonhost: runner class %q doesn't run under the cordon", req.Class)
 	}
+	c.starting.Add(1)
+	defer c.starting.Add(-1)
+	inputs, err := c.stageInputs(ctx, req)
+	if err != nil {
+		return cordon.LaunchResult{}, err
+	}
+	defer func() { _ = os.RemoveAll(inputs) }()
+	listed := make([]inputBody, len(req.Inputs))
+	for i, f := range req.Inputs {
+		listed[i] = inputBody{Name: f.Name, Digest: f.Digest, SizeBytes: f.SizeBytes}
+	}
 	reply, err := c.start(ctx, req.Class, nil, req.RunID, req.Repository, req.BaseRef, req.BaseSHA, func(cc *clientConn, seed string) error {
 		token := req.Token.Reveal()
 		defer clear(token)
 		return cc.send(frame{Kind: kindLaunch, Launch: &launchBody{
 			RunnerClass: wireClass(req.Class), RunID: req.RunID, Repository: req.Repository, BaseRef: req.BaseRef, BaseSHA: req.BaseSHA,
-			Prompt: req.Prompt, Instructions: req.HostInstructions, Args: req.Args, Token: token, RequireProof: req.RequireProof,
-		}}, seed)
+			Prompt: req.Prompt, Instructions: req.HostInstructions, Args: req.Args, Token: token, RequireProof: req.RequireProof, Inputs: listed,
+		}}, seed, inputs)
 	})
 	if err != nil {
 		return cordon.LaunchResult{}, err
@@ -381,13 +392,18 @@ func (c *Client) start(
 	return reply, nil
 }
 
-func (cc *clientConn) send(f frame, seed string) error {
+func (cc *clientConn) send(f frame, trees ...string) error {
 	cc.writeMu.Lock()
 	defer cc.writeMu.Unlock()
 	if err := writeFrame(cc.conn, f); err != nil {
 		return err
 	}
-	return writeTree(cc.conn, seed)
+	for _, tree := range trees {
+		if err := writeTree(cc.conn, tree); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (cc *clientConn) closeWrite() {
@@ -416,6 +432,28 @@ func (c *Client) seed(ctx context.Context, seeder cordon.Seeder, runID, reposito
 	if err := seeder.FetchBaseWorktree(ctx, repository, baseRef, baseSHA, dir); err != nil {
 		_ = os.RemoveAll(dir)
 		return "", fmt.Errorf("cordonhost: seed %s: %w", runID, err)
+	}
+	return dir, nil
+}
+
+func (c *Client) stagedInputs(runID string) string {
+	return filepath.Join(c.cfg.ScratchRoot, "inputs", runID)
+}
+
+func (c *Client) stageInputs(ctx context.Context, req cordon.LaunchRequest) (string, error) {
+	dir := c.stagedInputs(req.RunID)
+	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+		return "", fmt.Errorf("cordonhost: input directory: %w", err)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return "", fmt.Errorf("cordonhost: remove earlier input files: %w", err)
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return "", fmt.Errorf("cordonhost: input directory: %w", err)
+	}
+	if err := cordon.StageInputs(ctx, dir, req.Inputs, req.InputBlobs); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", fmt.Errorf("cordonhost: stage %s's input files: %w", req.RunID, err)
 	}
 	return dir, nil
 }
@@ -734,7 +772,8 @@ func (c *Client) ReleaseFinished(ctx context.Context, runIDs []string) error {
 	}
 	var errs []error
 	for _, id := range runIDs {
-		errs = append(errs, os.RemoveAll(filepath.Join(c.cfg.ScratchRoot, "runs", id)), c.receipt(id).release())
+		errs = append(errs,
+			os.RemoveAll(filepath.Join(c.cfg.ScratchRoot, "runs", id)), os.RemoveAll(c.stagedInputs(id)), c.receipt(id).release())
 	}
 	return errors.Join(errs...)
 }
