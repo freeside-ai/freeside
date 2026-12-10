@@ -705,6 +705,14 @@ class Coverage(unittest.TestCase):
                       "        uses: actions/cache/save@v4\n        with:\n          path: .swiftpm-mirror\n"
                       "          key: ${{ steps.swiftpm-mirror.outputs.cache-primary-key }}\n", generate)
         self.assertNotIn('actions/cache/save', app_jobs['linux'])
+        scripts_ci = (root / '.github/workflows/scripts-ci.yml').read_text()
+        self.assertIn('  workflow_call:\n', scripts_ci)
+        scripts_jobs = dict(re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)',
+                                       scripts_ci.split('\njobs:\n', 1)[1], re.M | re.S))
+        self.assertEqual({name for name, body in scripts_jobs.items() if re.search(r'runs-on: (?:macos|xcode)', body)},
+                         {'mac-installer'})
+        self.assertIn("    if: github.event_name != 'push' && inputs.mac_installer\n", scripts_jobs['mac-installer'])
+        self.assertNotIn('actions/cache/save', scripts_jobs['mac-installer'])
 
     def test_required_gate_rejects_selected_skips_and_missing_children(self):
         caller = (root / '.github/workflows/pull-request.yml').read_text()
