@@ -67,7 +67,11 @@ func SeededReviewAdmission(
 
 func AdmitReview(
 	_ context.Context, role domain.RoleName, runID domain.RunID,
-	id domain.InvocationID, _ time.Time,
+	id domain.InvocationID, class domain.RunnerBackendClass, _ time.Time,
 ) (domain.ReviewAdmission, error) {
-	return ReviewAdmission(role, runID, id), nil
+	admission := ReviewAdmission(role, runID, id)
+	if class == domain.BackendCordonedHostProcess {
+		admission.RunnerClass, admission.ExecutionHostID = class, domain.DaemonHostID
+	}
+	return admission, nil
 }

@@ -50,6 +50,7 @@ type probeSpec struct {
 	Program         *probeProgram       `json:"program,omitempty"`
 	Reach           *probeReach         `json:"reach,omitempty"`
 	Inputs          *probeInputs        `json:"inputs,omitempty"`
+	Checkout        *probeInputs        `json:"checkout,omitempty"`
 	Detach          bool                `json:"detach,omitempty"`
 }
 
@@ -196,11 +197,21 @@ func (s probeSpec) checks() []string {
 	if s.Reach != nil {
 		checks = append(checks, checkReach)
 	}
-	if in := s.Inputs; in != nil {
+	for _, in := range s.givenFiles() {
 		checks = append(checks, checkReadInput(in.File), checkWrite(in.File), checkMode(in.File), checkCreate(in.Beside),
 			checkLink(in.File), checkRename(in.File), checkRename(in.Root), checkRemove(in.File))
 	}
 	return checks
+}
+
+func (s probeSpec) givenFiles() []probeInputs {
+	var given []probeInputs
+	for _, in := range []*probeInputs{s.Inputs, s.Checkout} {
+		if in != nil {
+			given = append(given, *in)
+		}
+	}
+	return given
 }
 
 func (s probeSpec) validate() error {
@@ -222,7 +233,7 @@ func (s probeSpec) validate() error {
 	if s.Reach != nil {
 		paths = append(paths, s.Reach.Dir)
 	}
-	if in := s.Inputs; in != nil {
+	for _, in := range s.givenFiles() {
 		paths = append(paths, in.Root, in.File, in.Beside, in.Link, in.Rename)
 	}
 	for _, q := range s.Programs {
@@ -384,8 +395,8 @@ func (p *probe) run(s probeSpec) {
 	if s.Reach != nil {
 		p.check(checkReach, p.tryRoutes(*s.Reach))
 	}
-	if in := s.Inputs; in != nil {
-		p.check(checkReadInput(in.File), readsInput(*in))
+	for _, in := range s.givenFiles() {
+		p.check(checkReadInput(in.File), readsInput(in))
 		p.check(checkWrite(in.File), p.sandboxRefused(openToAppend(in.File)))
 		p.check(checkMode(in.File), p.sandboxRefused(os.Chmod(in.File, 0o600)))
 		p.check(checkCreate(in.Beside), p.createDenied(probeCreate{Path: in.Beside}))

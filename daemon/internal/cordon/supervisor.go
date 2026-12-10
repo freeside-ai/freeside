@@ -101,18 +101,18 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 	if err := req.check(s.runID); err != nil {
 		return supervisorFailed, err
 	}
-	var writer, oneStream bool
+	var takesInput, oneStream bool
 	switch req.Kind {
-	case kindWriter:
-		writer = true
+	case kindWriter, kindReview:
+		takesInput = true
 	case kindCheck:
 		oneStream = true
 	case kindProbe:
 	}
 	switch {
-	case writer && s.secret == nil:
+	case takesInput && s.secret == nil:
 		return supervisorFailed, fmt.Errorf("cordon: a %s launch needs the token's pipe, and the supervisor holds none", req.Kind)
-	case !writer && s.secret != nil:
+	case !takesInput && s.secret != nil:
 		return supervisorFailed, fmt.Errorf("cordon: a %s launch takes no token, but the supervisor holds a pipe on descriptor %d", req.Kind, tokenFD)
 	}
 	won, err := claimRun(s.l, s.runID, &claimedProcess{PID: s.self.pid, Start: s.self.start})
@@ -164,7 +164,7 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 	}
 	spec := processSpec{argv: req.Program.Argv, dir: req.Program.Dir, env: req.Program.Env, secret: s.secret}
 	var input *inputFeed
-	if writer {
+	if takesInput {
 		prompt, err := os.ReadFile(s.l.prompt)
 		if err == nil && !utf8.Valid(prompt) {
 			err = errors.New("it is not UTF-8")
@@ -386,7 +386,7 @@ func (b *Backend) supervise(ctx context.Context, l layout, req supervisorRequest
 		return LaunchResult{}, err
 	}
 	read := readEndRecord
-	if req.Kind != kindWriter {
+	if !req.Kind.takesAgentInput() {
 		read = readRecordedEnd
 	}
 	end, err := read(l, req.RunID)

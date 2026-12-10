@@ -76,6 +76,15 @@ func TestReviewAdmissionValidate(t *testing.T) {
 			a.AgentBinding.SelectionSource = domain.AgentSelectionSourceTaskLine
 		}, domain.ErrInvalidDigest},
 		{"no selection source", func(a *domain.ReviewAdmission) { a.AgentBinding.SelectionSource = "" }, domain.ErrReviewAdmissionInvalid},
+		{"cordoned on a named host", func(a *domain.ReviewAdmission) {
+			a.RunnerClass, a.ExecutionHostID = domain.BackendCordonedHostProcess, "studio"
+		}, domain.ErrReviewAdmissionInvalid},
+		{"cordoned with no host", func(a *domain.ReviewAdmission) {
+			a.RunnerClass = domain.BackendCordonedHostProcess
+		}, domain.ErrReviewAdmissionInvalid},
+		{"an uncordoned class", func(a *domain.ReviewAdmission) {
+			a.RunnerClass, a.ExecutionHostID = domain.BackendUncordonedDesktopHostProcess, domain.DaemonHostID
+		}, domain.ErrReviewAdmissionInvalid},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -107,6 +116,24 @@ func TestNewReviewAdmissionCanonicalizes(t *testing.T) {
 	}
 	if len(in.AgentBinding.EffectiveEgress) != 3 {
 		t.Fatal("NewReviewAdmission rewrote the caller's egress list")
+	}
+	in.RunnerClass, in.ExecutionHostID = domain.BackendFreshVMReadOnlyVolumeHandoff, domain.DaemonHostID
+	warded, err := domain.NewReviewAdmission(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if warded.RunnerClass != "" || warded.ExecutionHostID != "" ||
+		warded.Class() != domain.BackendFreshVMReadOnlyVolumeHandoff || warded.Host() != domain.DaemonHostID {
+		t.Fatalf("warded placement = %q on %q, want both empty, read as the ward on the daemon's host",
+			warded.RunnerClass, warded.ExecutionHostID)
+	}
+	in.RunnerClass = domain.BackendCordonedHostProcess
+	cordoned, err := domain.NewReviewAdmission(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cordoned.Cordoned() || cordoned.Host() != domain.DaemonHostID {
+		t.Fatalf("cordoned placement = %q on %q", cordoned.Class(), cordoned.Host())
 	}
 }
 

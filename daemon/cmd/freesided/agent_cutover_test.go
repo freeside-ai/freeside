@@ -489,7 +489,7 @@ func TestReviewAdmissionHoldsTheReviewerTaskLine(t *testing.T) {
 				domain.RoleShadowReviewer: {shadow, admitShadow, "anthropic"},
 			} {
 				id := domain.InvocationID("review-admitted-" + string(role))
-				admitted, err := admitter(ctx, role, run.ID, id, now)
+				admitted, err := admitter(ctx, role, run.ID, id, domain.BackendFreshVMReadOnlyVolumeHandoff, now)
 				if err != nil {
 					t.Fatalf("admit the %s invocation: %v", role, err)
 				}
@@ -512,11 +512,13 @@ func TestReviewAdmissionHoldsTheReviewerTaskLine(t *testing.T) {
 			}
 			submitReviewedRunLine(t, st, run, domain.RoleReviewer, lineupSelection(t, tree, domain.RoleShadowReviewer))
 			var failure *daemoncompose.RoleAdmissionError
-			if _, err := admitter(ctx, domain.RoleReviewer, run.ID, "review-admitted-refused", now); !errors.As(err, &failure) ||
+			if _, err := admitter(ctx, domain.RoleReviewer, run.ID, "review-admitted-refused",
+				domain.BackendFreshVMReadOnlyVolumeHandoff, now); !errors.As(err, &failure) ||
 				failure.Role != domain.RoleReviewer || !errors.Is(err, engine.ErrAgentNotAdmissible) {
 				t.Fatalf("admit a reviewer invocation whose task line names an agent on another harness = %v", err)
 			}
-			if _, err := admitter(ctx, domain.RoleShadowReviewer, run.ID, "review-admitted-shadow-2", now); err != nil {
+			if _, err := admitter(ctx, domain.RoleShadowReviewer, run.ID, "review-admitted-shadow-2",
+				domain.BackendFreshVMReadOnlyVolumeHandoff, now); err != nil {
 				t.Fatalf("admit a shadow invocation beside a refused reviewer line: %v", err)
 			}
 		})
@@ -539,7 +541,7 @@ func TestReviewAdmissionHoldsTheReviewerTaskLine(t *testing.T) {
 			admission, err := engine.AgentSelection{
 				Tree: tree, LineupRevision: revision, Launch: agentbaseline.RoleLaunch,
 			}.AdmitReview(ctx, st, testReviewRole(domain.RoleReviewer, []string{"chatgpt.com:443"}),
-				run.ID, "review-second-agent", time.Now().UTC())
+				run.ID, "review-second-agent", domain.BackendFreshVMReadOnlyVolumeHandoff, time.Now().UTC())
 			if err != nil {
 				t.Fatalf("admit a review whose line selects another agent: %v", err)
 			}
@@ -681,7 +683,8 @@ func TestReviewInvocationIsRefusedBeforeItIsAdmitted(t *testing.T) {
 					admit := func(id domain.InvocationID) (domain.ReviewAdmission, error) {
 						return daemoncompose.ReviewAdmitter(st, engine.AgentSelection{
 							Tree: f.tree, LineupRevision: revision, Launch: agentbaseline.RoleLaunch,
-						}, testReviewRoles(map[domain.RoleName][]string{role: {"review.example:443"}}))(ctx, role, f.run.ID, id, f.at)
+						}, testReviewRoles(map[domain.RoleName][]string{role: {"review.example:443"}}))(ctx, role, f.run.ID, id,
+							domain.BackendFreshVMReadOnlyVolumeHandoff, f.at)
 					}
 					if _, err := admit("review-before"); err != nil {
 						t.Fatalf("admit the %s invocation on the adopted tree: %v", role, err)
@@ -977,7 +980,8 @@ func TestReviewSelectionOnAMarkedGeneration(t *testing.T) {
 				}
 				selection := engine.AgentSelection{Tree: tree, LineupRevision: req.Admission.AgentBinding.LineupRevision, Launch: agentbaseline.RoleLaunch}
 				spec := testReviewRole(role, []string{"review.example:443"})
-				refused, err := selection.AdmitReview(ctx, st, spec, run.ID, "review-marked", at)
+				refused, err := selection.AdmitReview(ctx, st, spec, run.ID, "review-marked",
+					domain.BackendFreshVMReadOnlyVolumeHandoff, at)
 				if !errors.Is(err, domain.ErrGenerationIntegrityMarked) || !reflect.DeepEqual(refused, domain.ReviewAdmission{}) {
 					t.Fatalf("marked review admission = %+v, %v", refused, err)
 				}
@@ -1000,7 +1004,8 @@ func TestReviewSelectionOnAMarkedGeneration(t *testing.T) {
 				if err := admit(ctx, req); err != nil {
 					t.Fatalf("same review source after re-enrollment: %v", err)
 				}
-				admission, err := selection.AdmitReview(ctx, st, spec, run.ID, "review-reenrolled", at)
+				admission, err := selection.AdmitReview(ctx, st, spec, run.ID, "review-reenrolled",
+					domain.BackendFreshVMReadOnlyVolumeHandoff, at)
 				if err != nil || admission.AgentBinding.EnrollmentGeneration != mark.Ordinal+1 {
 					t.Fatalf("review admission after re-enrollment = %+v, %v", admission, err)
 				}
@@ -1283,4 +1288,60 @@ func TestDisabledIdentityThatHoldsAnEnrollmentOwnsNoRetiredWork(t *testing.T) {
 	if err := daemoncompose.AgentSelectionGate(st, nil)(ctx); err != nil {
 		t.Fatalf("gate with a disabled identity that still holds an enrollment = %v, want open", err)
 	}
+}
+
+func TestReviewAdmissionRechecksACordonedAdmissionsLaunchCoverage(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newAuthAdoptFixture(t)
+	f.recordClaudeReviewIdentity(t)
+	f.enrollClaudeReviewIdentity(t)
+	_, patch, err := f.run(t, f.claudeReviewArgs())
+	if err != nil {
+		t.Fatalf("adopt the Claude reviewer: %v", err)
+	}
+	tree := loadAdoptedPatch(t, patch)
+	spec := daemoncompose.ReviewRole(domain.RoleReviewer, mustRoutedReviewProvider(domain.HarnessClientClaudeCode), nil)
+	f.withStore(t, func(st *store.Store) {
+		req := admittedReviewRequest(t, st, tree, domain.RoleReviewer, seedReviewedRun(t, st, "run-cordoned").ID)
+		req.Admission.RunnerClass = domain.BackendCordonedHostProcess
+		req.Admission.ExecutionHostID = domain.DaemonHostID
+		admit := daemoncompose.ReviewAdmission(st, tree, spec, time.Now)
+
+		err := admit(ctx, req)
+		var refusal *engine.AgentAdmissionRefusal
+		if !errors.As(err, &refusal) || refusal.Refusal.Check != domain.AdmissionCheckAgentLaunchCoverage {
+			t.Fatalf("cordoned admission with no covering row = %v, want a launch-coverage refusal", err)
+		}
+		warded := req
+		warded.Admission.RunnerClass, warded.Admission.ExecutionHostID = "", ""
+		if err := admit(ctx, warded); err != nil {
+			t.Fatalf("warded admission of the same reviewer: %v", err)
+		}
+
+		agent, err := daemoncompose.ReviewRoleAgent(ctx, st, tree, domain.RoleReviewer, time.Now().UTC())
+		if err != nil {
+			t.Fatal(err)
+		}
+		stage := domain.StageNameReview
+		record, err := domain.NewAdapterConformance(domain.AdapterConformanceInput{
+			AdapterDigest: agent.Adapter.Digest, RunnerClass: domain.BackendCordonedHostProcess, Launch: &stage,
+			Outcome: domain.ConformancePassed, ProvedAt: time.Now().UTC(),
+			ProvedCapabilities: domain.LaunchCapabilitiesProvableUnder(domain.BackendCordonedHostProcess,
+				domain.NewLaunchCapabilitySet(domain.LaunchCapReadTools, domain.LaunchCapInstructionDelivery,
+					domain.LaunchCapStructuredOutput, domain.LaunchCapContextSeverance)),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+			_, err := tx.RecordAdapterConformance(ctx, record)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := admit(ctx, req); err != nil {
+			t.Fatalf("cordoned admission with a covering row: %v", err)
+		}
+	})
 }

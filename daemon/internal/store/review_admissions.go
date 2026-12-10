@@ -22,11 +22,13 @@ func (tx *WriteTx) PutReviewAdmission(ctx context.Context, a domain.ReviewAdmiss
 		return err
 	}
 	return tx.putImmutable(ctx, `INSERT INTO review_admissions
-		(invocation_id, run_id, role, agent_digest, admitted_at, body_digest, body)
-		VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (invocation_id) DO NOTHING`,
+		(invocation_id, run_id, role, agent_digest, admitted_at, body_digest, body,
+		 runner_class, execution_host_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (invocation_id) DO NOTHING`,
 		[]any{
 			a.InvocationID, a.RunID, a.Role, a.AgentBinding.AgentDigest,
 			formatTime(a.AdmittedAt), reviewBodyDigest(body), body,
+			a.Class(), a.Host(),
 		},
 		`SELECT body_digest || body FROM review_admissions WHERE invocation_id = ?`,
 		[]any{a.InvocationID}, reviewBodyAuthority(body))

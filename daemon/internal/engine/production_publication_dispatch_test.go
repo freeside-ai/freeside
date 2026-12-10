@@ -538,9 +538,10 @@ func TestEnsureReviewAdmissionRefusesAResolverAnswerForAnotherInvocation(t *test
 	w := &productionPublicationWorkflow{
 		store: st,
 		reviewAdmitter: func(
-			ctx context.Context, role domain.RoleName, runID domain.RunID, _ domain.InvocationID, at time.Time,
+			ctx context.Context, role domain.RoleName, runID domain.RunID, _ domain.InvocationID,
+			class domain.RunnerBackendClass, at time.Time,
 		) (domain.ReviewAdmission, error) {
-			return execfake.AdmitReview(ctx, role, runID, other, at)
+			return execfake.AdmitReview(ctx, role, runID, other, class, at)
 		},
 		now: func() time.Time { return time.Date(2026, 11, 3, 10, 0, 0, 0, time.UTC) },
 	}

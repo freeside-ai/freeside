@@ -9019,10 +9019,12 @@ components:
         legacy execution admission has no agent binding; a binding admitted
         before harness, lineage group, and cost owner were recorded lacks
         those; a review admission never records credential mode, egress
-        profile, operating mode, isolation class, or execution host. Clients
-        render null as unavailable. One exception: an execution admission
-        recorded before hosts existed names the daemon's own host, `daemon`,
-        because every launch then ran there.
+        profile, or operating mode. Clients render null as unavailable. Two
+        exceptions: an execution admission recorded before hosts existed
+        names the daemon's own host, `daemon`, because every launch then ran
+        there; and a review admission recorded before reviews had a class
+        names the warded class on the daemon's host, because every review
+        then ran there.
       required:
         - invocation_id
         - kind
@@ -9135,15 +9137,15 @@ components:
             writer that needs the iOS Simulator, desktop control, or both
             names uncordoned_simulator_host_process,
             uncordoned_desktop_host_process, or
-            uncordoned_simulator_desktop_host_process.
+            uncordoned_simulator_desktop_host_process. A review names
+            fresh_vm_read_only_volume_handoff or cordoned_host_process.
         execution_host_id:
           type: string
           nullable: true
           minLength: 1
           description: >
             The execution host the launch ran on, an ExecutionHost id. Null on
-            a review admission's facts and on facts a card recorded before
-            hosts existed.
+            facts a card recorded before hosts existed.
         independence:
           type: array
           nullable: true

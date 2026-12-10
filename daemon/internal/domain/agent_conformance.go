@@ -129,6 +129,7 @@ func (c AdapterConformance) Validate() error {
 
 func ValidateAdapterLaunchCoverage(
 	record AdapterConformance, adapterDigest Digest, class RunnerBackendClass, launch LaunchSpec,
+	waived ...LaunchCapability,
 ) error {
 	if err := record.Validate(); err != nil {
 		return err
@@ -156,7 +157,10 @@ func ValidateAdapterLaunchCoverage(
 		return fmt.Errorf("adapter conformance for %q proves the %q launch, the agent runs %q: %w",
 			record.AdapterDigest, *record.Launch, launch.Stage, ErrLaunchCapabilityUnproved)
 	}
-	if missing := MissingLaunchCapabilities(record.ProvedCapabilities, launch.RequiredCapabilitiesUnder(proofClass)); len(missing) > 0 {
+	required := slices.DeleteFunc(launch.RequiredCapabilitiesUnder(proofClass), func(capability LaunchCapability) bool {
+		return slices.Contains(waived, capability)
+	})
+	if missing := MissingLaunchCapabilities(record.ProvedCapabilities, required); len(missing) > 0 {
 		return fmt.Errorf("launch for stage %q requires %v beyond the proved set: %w",
 			launch.Stage, missing, ErrLaunchCapabilityUnproved)
 	}

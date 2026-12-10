@@ -3995,6 +3995,49 @@ func TestCodexReviewRecoveryRefusesAFenceOnlyOutcomeCarryingAResult(t *testing.T
 	}
 }
 
+func TestCodexReviewRecoveryLeavesACordonedReviewsOutcomeToItsSource(t *testing.T) {
+	t.Parallel()
+	fx := newHandoffFixture(t)
+	backend := fx.codexReviewLifecycle(t)
+	cfg, _ := testCodexReview(t)
+	leaser, err := NewRuntimeCodexReviewVolumeLeaser(fx.rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const runID = "review-cordoned"
+	admission := testReviewAdmission("run-cordoned")
+	admission.RunnerClass, admission.ExecutionHostID = domain.BackendCordonedHostProcess, domain.DaemonHostID
+	result := exec.ReviewResult{
+		InvocationID: runID, BaseSHA: strings.Repeat("a", 40), HeadSHA: strings.Repeat("b", 40),
+		Admission:           admission,
+		ConfigurationDigest: domain.Digest("sha256:" + strings.Repeat("c", 64)),
+		InstructionDigest:   domain.Digest("sha256:" + strings.Repeat("d", 64)),
+		CompletedAt:         codexReviewEpoch,
+	}
+	retained := CodexReviewRetainedCollection{Result: []byte(`{"findings":[]}`), Events: []byte("ev\n")}
+	evidence := collectionEvidence(claudeReviewProvider{}, retained)
+	if result.CompletionEvidence, err = reviewResultEvidence(claudeReviewProvider{}, result, evidence); err != nil {
+		t.Fatal(err)
+	}
+	outcome := CodexReviewSourceOutcome{
+		InvocationID: runID, Result: &result, CollectionEvidence: evidence, Collection: &retained,
+	}
+	journal := &fakeCodexReviewJournal{
+		requests: map[string]exec.ReviewRequest{runID: {Admission: admission}},
+		outcomes: map[string]CodexReviewSourceOutcome{runID: outcome},
+	}
+	recovery, err := NewCodexReviewRecovery(backend, journal, leaser, cfg.InputRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := recovery.Reconcile(t.Context()); err != nil {
+		t.Fatalf("Reconcile = %v, want the cordoned review's outcome left to its source", err)
+	}
+	if journal.ready[runID] || journal.readyMarkCalls[runID] != 0 {
+		t.Fatal("recovery marked a cordoned review's outcome ready")
+	}
+}
+
 func TestClosedReviewReleaseCoversEveryProvidersNames(t *testing.T) {
 	t.Parallel()
 	const runID = "review-1"

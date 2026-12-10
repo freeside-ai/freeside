@@ -6356,6 +6356,20 @@ and the lineup's reviewer never runs in its place. The shadow reviewer reads
 no line. The review configuration digest stays the composed source's: the
 snapshot records what the line selected.
 
+A task in a project moved to cordoned execution, whose mode resolves to
+`cordoned`, has its routed and shadow reviews admitted under the cordoned
+class on the daemon's host, and the admission records that class and host;
+every other task's reviews run in the ward. A cordoned review needs a
+passing conformance row for the reviewer's adapter and the `review` launch
+under the cordon, which only the Claude adapter's start-time proof writes,
+and the daemon host's proof of the class; it takes one of the host's
+cordoned places and reserves no ward memory. A routed review refused on any
+of these holds the run (`admission_policy_refused`, `backend_not_conformant`,
+or `cordoned_launch_cap`) until an admission succeeds. A shadow review
+refused for a missing row or proof is abandoned with an advisory
+`shadow_review_refused` item, so the routed review goes on; one refused
+for a full count waits as a capacity refusal does.
+
 Every line records its `source`: `submit_task`, `cli_submit`,
 `proposal_start`, or `cli_line_change` for an operator's choice, or `router`
 for the routing policy's choice at a task's first admission (Route A Task To
@@ -10196,8 +10210,9 @@ at all.
   (`GET /runs/{run_id}/timeline`, `admissions`; issue #979): one
   `domain.InvocationAdmissionFacts` per execution or review admission of the
   run, ordered by admission time, with the harness, model, effort, cost
-  owner, lineage group, credential mode, egress profile, operating mode, and
-  isolation class (the admitting backend) the admission recorded. A fact the
+  owner, lineage group, credential mode, egress profile, operating mode,
+  isolation class (the admitting backend, or a review's runner class), and
+  execution host the admission recorded. A fact the
   record does not carry is null, never read from the current tree, identity,
   or configuration: a legacy admission has no binding, and a binding admitted
   before #979 has no harness, lineage group, or cost owner. A review's facts

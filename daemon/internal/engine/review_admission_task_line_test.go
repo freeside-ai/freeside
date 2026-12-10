@@ -63,8 +63,15 @@ func (f *agentAdmissionFixture) reviewTree(t *testing.T) (routed, shadow ReviewR
 
 func (f *agentAdmissionFixture) admitReview(t *testing.T, spec ReviewRole) (domain.ReviewAdmission, error) {
 	t.Helper()
+	return f.admitReviewUnder(t, spec, domain.BackendFreshVMReadOnlyVolumeHandoff)
+}
+
+func (f *agentAdmissionFixture) admitReviewUnder(
+	t *testing.T, spec ReviewRole, class domain.RunnerBackendClass,
+) (domain.ReviewAdmission, error) {
+	t.Helper()
 	f.selection.Launch = agentbaseline.RoleLaunch
-	return f.selection.AdmitReview(context.Background(), f.store, spec, f.run.ID, "review-1", agentTestAt)
+	return f.selection.AdmitReview(context.Background(), f.store, spec, f.run.ID, "review-1", class, agentTestAt)
 }
 
 func TestReviewerLineSelectsTheReviewAgent(t *testing.T) {

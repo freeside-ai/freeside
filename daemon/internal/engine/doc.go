@@ -52,6 +52,9 @@
 //     to cordoned mode, the task's mode
 //   - cordoned_check_room.go room running each command as a check and
 //     releasing its slot only on a proven end
+//   - cordoned_review_admission.go a review's class from the project and
+//     the task, and the daemon host's cordon checked against the class's
+//     floor before a cordoned review is admitted
 //   - router.go, routing_policy.go, task_line_change.go
 //     agent routing, routing policy revisions, and operator task-line changes
 //     (§5.4)

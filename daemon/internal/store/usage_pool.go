@@ -366,7 +366,11 @@ func (tx *ReadTx) reviewLaunchState(ctx context.Context, id domain.InvocationID)
 	case !errors.Is(err, ErrNotFound):
 		return false, false, err
 	}
-	return false, opened, nil
+	if opened {
+		return false, true, nil
+	}
+	requested, err := tx.cordonedReviewRequested(ctx, id)
+	return false, requested, err
 }
 
 func verifyReviewIntent(record CodexReviewOpaqueRecord) error {

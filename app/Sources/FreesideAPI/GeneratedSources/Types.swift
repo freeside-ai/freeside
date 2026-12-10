@@ -14426,7 +14426,7 @@ public enum Components {
                 case item_id
             }
         }
-        /// What ran one invocation, as its admission recorded it (plan §5.4, §7). Every value is read from the admission record. A field the record does not carry is null and never filled from current configuration: a legacy execution admission has no agent binding; a binding admitted before harness, lineage group, and cost owner were recorded lacks those; a review admission never records credential mode, egress profile, operating mode, isolation class, or execution host. Clients render null as unavailable. One exception: an execution admission recorded before hosts existed names the daemon's own host, `daemon`, because every launch then ran there.
+        /// What ran one invocation, as its admission recorded it (plan §5.4, §7). Every value is read from the admission record. A field the record does not carry is null and never filled from current configuration: a legacy execution admission has no agent binding; a binding admitted before harness, lineage group, and cost owner were recorded lacks those; a review admission never records credential mode, egress profile, or operating mode. Clients render null as unavailable. Two exceptions: an execution admission recorded before hosts existed names the daemon's own host, `daemon`, because every launch then ran there; and a review admission recorded before reviews had a class names the warded class on the daemon's host, because every review then ran there.
         ///
         ///
         /// - Remark: Generated from `#/components/schemas/InvocationAdmissionFacts`.
@@ -14642,12 +14642,12 @@ public enum Components {
             }
             /// - Remark: Generated from `#/components/schemas/InvocationAdmissionFacts/operating_mode`.
             public var operating_mode: Components.Schemas.InvocationAdmissionFacts.operating_modePayload?
-            /// The admitting backend, the class `freesided doctor` reports. A writer that needs the iOS Simulator, desktop control, or both names uncordoned_simulator_host_process, uncordoned_desktop_host_process, or uncordoned_simulator_desktop_host_process.
+            /// The admitting backend, the class `freesided doctor` reports. A writer that needs the iOS Simulator, desktop control, or both names uncordoned_simulator_host_process, uncordoned_desktop_host_process, or uncordoned_simulator_desktop_host_process. A review names fresh_vm_read_only_volume_handoff or cordoned_host_process.
             ///
             ///
             /// - Remark: Generated from `#/components/schemas/InvocationAdmissionFacts/isolation_class`.
             public var isolation_class: Swift.String?
-            /// The execution host the launch ran on, an ExecutionHost id. Null on a review admission's facts and on facts a card recorded before hosts existed.
+            /// The execution host the launch ran on, an ExecutionHost id. Null on facts a card recorded before hosts existed.
             ///
             ///
             /// - Remark: Generated from `#/components/schemas/InvocationAdmissionFacts/execution_host_id`.
@@ -14679,8 +14679,8 @@ public enum Components {
             ///   - credential_mode:
             ///   - egress_profile:
             ///   - operating_mode:
-            ///   - isolation_class: The admitting backend, the class `freesided doctor` reports. A writer that needs the iOS Simulator, desktop control, or both names uncordoned_simulator_host_process, uncordoned_desktop_host_process, or uncordoned_simulator_desktop_host_process.
-            ///   - execution_host_id: The execution host the launch ran on, an ExecutionHost id. Null on a review admission's facts and on facts a card recorded before hosts existed.
+            ///   - isolation_class: The admitting backend, the class `freesided doctor` reports. A writer that needs the iOS Simulator, desktop control, or both names uncordoned_simulator_host_process, uncordoned_desktop_host_process, or uncordoned_simulator_desktop_host_process. A review names fresh_vm_read_only_volume_handoff or cordoned_host_process.
+            ///   - execution_host_id: The execution host the launch ran on, an ExecutionHost id. Null on facts a card recorded before hosts existed.
             ///   - independence: Present exactly on a review admission's facts: the reviewer's lineage relation to each writing role, compared against the latest writer admitted at or before the review. A recorded fact, never a gate.
             public init(
                 invocation_id: Swift.String,

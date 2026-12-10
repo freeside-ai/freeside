@@ -26,7 +26,8 @@ func TestProductionReviewInvocationKeepsItsFirstAdmission(t *testing.T) {
 	}}
 	calls := 0
 	p.reviewAdmission = func(
-		_ context.Context, role domain.RoleName, runID domain.RunID, invocation domain.InvocationID, at time.Time,
+		_ context.Context, role domain.RoleName, runID domain.RunID, invocation domain.InvocationID,
+		_ domain.RunnerBackendClass, at time.Time,
 	) (domain.ReviewAdmission, error) {
 		calls++
 		admission := fake.ReviewAdmission(role, runID, invocation)
@@ -114,7 +115,7 @@ func TestProductionReviewRefusedAdmissionAsksTheSourceNothing(t *testing.T) {
 	id := engine.ProductionReviewInvocationID(p.runID, 1)
 	refusal := fmt.Errorf("the reviewer line no longer resolves: %w", engine.ErrAgentNotAdmissible)
 	p.reviewAdmission = func(
-		context.Context, domain.RoleName, domain.RunID, domain.InvocationID, time.Time,
+		context.Context, domain.RoleName, domain.RunID, domain.InvocationID, domain.RunnerBackendClass, time.Time,
 	) (domain.ReviewAdmission, error) {
 		return domain.ReviewAdmission{}, refusal
 	}
