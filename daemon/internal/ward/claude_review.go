@@ -23,6 +23,10 @@ const (
 
 	claudeReviewSnapshotTokenSource = codexReviewSnapshotTarget + "/" + claudeReviewSnapshotTokenName
 	claudeReviewSnapshotInstrSource = codexReviewSnapshotTarget + "/" + claudeReviewSnapshotInstrName
+
+	claudeReviewStderrPath = codexReviewOutputDir + "/stderr.log"
+
+	claudeReviewSingleTerminalAnswer = `[inputs | select(.type == "result")] | if length == 1 then .[0].structured_output else empty end`
 )
 
 type claudeReviewProvider struct{}
@@ -190,7 +194,7 @@ func claudeReviewCommand(workspaceTarget, model, reasoningEffort, prompt string)
 		"cd " + shellQuote(workspaceTarget) + "; " +
 		"set +e; token=\"$(cat " + shellQuote(claudeReviewSnapshotTokenSource) + ")\"; " +
 		"CLAUDE_CODE_OAUTH_TOKEN=\"$token\" claude -p \"$1\"" +
-		" --output-format json" +
+		" --output-format stream-json --verbose" +
 		" --json-schema " + shellQuote(reviewFindingsJSONSchema) +
 		" --model " + shellQuote(model) +
 		" --effort " + shellQuote(reasoningEffort) +
@@ -199,10 +203,12 @@ func claudeReviewCommand(workspaceTarget, model, reasoningEffort, prompt string)
 		" --safe-mode" +
 		" --dangerously-skip-permissions" +
 		" --allowedTools Read Grep Glob" +
-		" > " + shellQuote(codexReviewEventsPath) + " 2>&1; " +
+		" > " + shellQuote(codexReviewEventsPath) + " 2> " + shellQuote(claudeReviewStderrPath) + "; " +
 		"review_status=$?; unset token; " +
-		"jq -e .structured_output " + shellQuote(codexReviewEventsPath) +
+		"jq -n -e " + shellQuote(claudeReviewSingleTerminalAnswer) + " " + shellQuote(codexReviewEventsPath) +
 		" > " + shellQuote(codexReviewResultPath) + " 2>/dev/null; " +
+		"cat " + shellQuote(claudeReviewStderrPath) + " >> " + shellQuote(codexReviewEventsPath) + "; " +
+		"rm -f " + shellQuote(claudeReviewStderrPath) + "; " +
 		"printf '%s\\n' \"$review_status\" > " + shellQuote(codexReviewStatusPath) +
 		"; exit \"$review_status\""
 	return []string{"sh", "-c", command, "freeside-claude-review", prompt}
