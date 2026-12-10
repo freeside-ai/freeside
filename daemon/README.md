@@ -7262,8 +7262,12 @@ freesided probe-lineup -root <state-root> -review-credential-only
 ```
 
 **What it runs.** It reads `<state-root>/daemon/settings.json` and makes one
-minimal call per distinct launch: one turn on a fixed one-line prompt that
-asks for a one-word answer, with Claude's tools off and Codex read-only:
+minimal call per distinct launch: one turn on a fixed one-line prompt, with
+Claude's tools off and Codex read-only. Each call asks for a small answer in
+the shape its stage asks for, and a call passes only when the CLI answered
+(with the probed model, for a Claude Code call) and its stage's own decoder
+accepts that answer, so a change to a CLI's output envelope fails here
+instead of mid-run (#4505):
 
 - **Writers** (specifier, implementer, remediator, and the escalated
   specifier when `writers.specifier_escalated` is set) run Claude Code on
@@ -7271,13 +7275,27 @@ asks for a one-word answer, with Claude's tools off and Codex read-only:
   `agent_tree.auth_volume` through `images.exporter`. The escalated
   specifier's call records the role `specifier`, like the plain
   specifier's; its model and effort tell the two apart, so check them
-  before editing `writers.specifier` for a failed call.
+  before editing `writers.specifier` for a failed call. The call asks, as
+  the specifier does, for `stream-json` output under `--json-schema`, here
+  a one-field `answer` object, and its transcript must pass the
+  specifier's transcript decode with that object as the result's payload.
 - **The reviewer** runs its harness on `images.review`, with the credential
   derived from `review.auth_snapshot` as review launch derives it. A Codex
   access token that expires within ten minutes is refused rather than
-  refreshed; run `freesided renew-codex` first.
+  refreshed; run `freesided renew-codex` first. The call asks for an empty
+  findings list under the real review findings schema and builds its
+  result file as the review command does (`stream-json` output and the
+  `structured_output` of its single result record, taken with `jq`, for
+  Claude Code; `--output-schema` with `--output-last-message` for Codex);
+  that file must pass the review source's document checks. Antigravity has
+  no lineup probe yet (#4042), so an Antigravity reviewer's call ends
+  `error`.
 - **Judgment roles**, when `judgment` is set, run the pinned host binary
-  `judgment.claude_bin` with the same token.
+  `judgment.claude_bin` with the same token and the arguments real
+  judgment calls use. The call asks for the one-field `answer` object, and
+  its output must pass the judgment driver's completion decode: one turn,
+  the probed model alone in its usage, no tool use, and an answer object
+  it can select.
 
 Roles that launch the same surface, model, and effort share one call.
 Each image call runs in its own labelled container on its own egress
@@ -7293,17 +7311,20 @@ and on a failure. It records the settings digest, the daemon build, and,
 per call, the roles, surface, image, model, requested and native effort,
 the pinned and observed CLI builds, the verdict (`pass`, `refused`, or
 `error` for a call that could not run), the CLI's refusal, and the usage
-the CLI reported. The same JSON goes to stdout. A mismatch between the
+the CLI reported. A call whose CLI answered but whose answer its stage's
+decoder refuses records `refused` with a refusal that starts
+`structured output:` and names the failed check. The same JSON goes to stdout. A mismatch between the
 pinned and observed build is recorded but does not fail the probe. Nothing
 the composition manifest reads changes.
 
 **Exit status.** 0 when every call passed. Otherwise 1, with one stderr
 line per failed call naming its roles, model, effort, and CLI build, and
-the CLI's own words.
+the CLI's own words or the `structured output:` check that failed.
 
 **Cost.** Each call is one turn on its role's account: a fixed prompt of a
-few tokens plus whatever context the CLI adds, and a one-word answer plus
-any thinking at the probed effort. Per-call input and output tokens, and Claude's reported
+few tokens plus whatever context the CLI adds, and a short answer object
+plus any thinking at the probed effort. The reviewer's call also carries
+the review findings schema, a few hundred tokens more. Per-call input and output tokens, and Claude's reported
 cost, are in each call's `usage`. The per-role cost has not been measured
 on a real lineup yet; `TestLiveProbeLineup` (opt-in, below) logs it.
 
@@ -7326,7 +7347,9 @@ full probe's ten-minute floor still applies afterwards, to a token that
 aged in between.
 
 **Live test.** `FREESIDE_WARD_LIVE_TEST=1 go test ./cmd/freesided -run
-TestLiveProbeLineup -v` runs one probe per shape and logs its usage. It
+TestLiveProbeLineup -v` runs one probe per shape, including a Claude Code
+reviewer on `FREESIDE_WARD_CLAUDE_AGENT_IMAGE`, checks each answer through
+its stage's decoder, and logs its usage. It
 needs Apple container running, `CLAUDE_CODE_OAUTH_TOKEN`,
 `FREESIDE_PROBE_LINEUP_CLAUDE_MODEL`, `FREESIDE_WARD_CLAUDE_AGENT_IMAGE`,
 `FREESIDE_WARD_CODEX_AGENT_IMAGE`, `FREESIDE_WARD_CODEX_REVIEW_MODEL`,

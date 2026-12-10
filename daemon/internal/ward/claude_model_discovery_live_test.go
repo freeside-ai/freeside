@@ -38,7 +38,7 @@ func TestLiveClaudeModelDiscovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err := ProbeLineupImage(t.Context(), NewCLIRuntime(bin), LineupProbe{
-		Harness: domain.HarnessClientClaudeCode, Image: image, Initialize: true,
+		Harness: domain.HarnessClientClaudeCode, Image: image, Initialize: true, Shape: LineupProbeWord,
 		Credential: SetupTokenProbeCredential(token),
 	}, nil)
 	if err != nil {

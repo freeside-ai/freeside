@@ -36,8 +36,25 @@ func probeClaudePass(model string) string {
 		`"usage":{"input_tokens":9,"output_tokens":4},"modelUsage":{"` + model + `":{"outputTokens":4}}}`
 }
 
-const probeCodexPass = `{"type":"turn.started"}` + "\n" +
-	`{"type":"turn.completed","usage":{"input_tokens":3100,"output_tokens":5}}` + "\n"
+func probeClaudeWriterPass(model string) string {
+	return `{"type":"system","subtype":"init","model":"` + model + `"}` + "\n" +
+		`{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"",` +
+		`"structured_output":{"answer":"OK"},"total_cost_usd":0.0213,` +
+		`"usage":{"input_tokens":9,"output_tokens":4},"modelUsage":{"` + model + `":{"outputTokens":4}}}` + "\n"
+}
+
+func probeClaudeJudgmentPass(model string, turns string) string {
+	return `{"type":"result","subtype":"success","is_error":false,"num_turns":` + turns + `,"stop_reason":"end_turn",` +
+		`"result":"{\"answer\":\"OK\"}","permission_denials":[],"total_cost_usd":0.0213,` +
+		`"usage":{"input_tokens":9,"output_tokens":4,"server_tool_use":{"web_search_requests":0}},` +
+		`"modelUsage":{"` + model + `":{"outputTokens":4,"webSearchRequests":0}}}`
+}
+
+const (
+	probeCodexPass = `{"type":"turn.started"}` + "\n" +
+		`{"type":"turn.completed","usage":{"input_tokens":3100,"output_tokens":5}}` + "\n"
+	probeCodexFindings = `{"findings":[]}`
+)
 
 type fakeLineupProber struct {
 	outputs map[string]ward.LineupProbeOutput
@@ -90,16 +107,16 @@ func passingLineupProber() *fakeLineupProber {
 	claudeVersion := []byte("2.1.319 (Claude Code)\n")
 	return &fakeLineupProber{outputs: map[string]ward.LineupProbeOutput{
 		fakeProbeKey(lineupSurfaceAgentImage, "claude-fable-5-1"): {
-			Version: claudeVersion, Stdout: []byte(probeClaudePass("claude-fable-5-1[1m]")),
+			Version: claudeVersion, Stdout: []byte(probeClaudeWriterPass("claude-fable-5-1[1m]")),
 		},
 		fakeProbeKey(lineupSurfaceAgentImage, "claude-opus-5-5"): {
-			Version: claudeVersion, Stdout: []byte(probeClaudePass("claude-opus-5-5")),
+			Version: claudeVersion, Stdout: []byte(probeClaudeWriterPass("claude-opus-5-5")),
 		},
 		fakeProbeKey(lineupSurfaceReviewImage, "gpt-6.1-sol"): {
-			Version: []byte("codex-cli 0.162.1\n"), Stdout: []byte(probeCodexPass),
+			Version: []byte("codex-cli 0.162.1\n"), Stdout: []byte(probeCodexPass), Result: []byte(probeCodexFindings),
 		},
 		fakeProbeKey(lineupSurfaceJudgmentBinary, "claude-sonnet-5-5"): {
-			Version: []byte("2.1.267 (Claude Code)\n"), Stdout: []byte(probeClaudePass("claude-sonnet-5-5")),
+			Version: []byte("2.1.267 (Claude Code)\n"), Stdout: []byte(probeClaudeJudgmentPass("claude-sonnet-5-5", "1")),
 		},
 	}}
 }
@@ -164,6 +181,41 @@ func TestProbeLineupFailsAndNamesEachRefusal(t *testing.T) {
 			wantVerdict: lineupVerdictRefused,
 			wantFailLine: `refused [implementer remediator]: model "claude-opus-5-5" at effort "max" (sent "max") ` +
 				"on 2.1.319 (Claude Code): API Error: 400 effort 'max' is not supported by this model",
+		},
+		{
+			name: "flat writer answer", key: fakeProbeKey(lineupSurfaceAgentImage, "claude-fable-5-1"),
+			out: ward.LineupProbeOutput{
+				Version: []byte("2.1.319 (Claude Code)\n"), Stdout: []byte(probeClaudePass("claude-fable-5-1[1m]")),
+			},
+			wantVerdict: lineupVerdictRefused,
+			wantFailLine: `refused [specifier]: model "claude-fable-5-1" at effort "high" (sent "high") ` +
+				"on 2.1.319 (Claude Code): structured output: decode specifier transcript: unsuccessful result record",
+		},
+		{
+			name: "writer answer after a prose preamble", key: fakeProbeKey(lineupSurfaceAgentImage, "claude-fable-5-1"),
+			out: ward.LineupProbeOutput{
+				Version: []byte("2.1.319 (Claude Code)\n"),
+				Stdout:  []byte("Here is the answer.\n" + probeClaudeWriterPass("claude-fable-5-1[1m]")),
+			},
+			wantVerdict:  lineupVerdictRefused,
+			wantFailLine: "on 2.1.319 (Claude Code): structured output: decode specifier transcript line 1",
+		},
+		{
+			name: "codex reviewer with no last message", key: fakeProbeKey(lineupSurfaceReviewImage, "gpt-6.1-sol"),
+			out: ward.LineupProbeOutput{
+				Version: []byte("codex-cli 0.162.1\n"), Stdout: []byte(probeCodexPass),
+			},
+			wantVerdict: lineupVerdictRefused,
+			wantFailLine: `refused [reviewer]: model "gpt-6.1-sol" at effort "max" (sent "xhigh") on codex-cli 0.162.1: ` +
+				"structured output: Codex review returned malformed structured output",
+		},
+		{
+			name: "judgment answer over two turns", key: fakeProbeKey(lineupSurfaceJudgmentBinary, "claude-sonnet-5-5"),
+			out: ward.LineupProbeOutput{
+				Version: []byte("2.1.267 (Claude Code)\n"), Stdout: []byte(probeClaudeJudgmentPass("claude-sonnet-5-5", "2")),
+			},
+			wantVerdict:  lineupVerdictRefused,
+			wantFailLine: "on 2.1.267 (Claude Code): structured output: the judgment completion failed its decode: completion_turns",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

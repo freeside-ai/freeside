@@ -32,7 +32,7 @@ func TestLiveClaudeAuthProbe(t *testing.T) {
 			t.Fatal(err)
 		}
 		out, err := ProbeLineupImage(t.Context(), rt, LineupProbe{
-			Harness: domain.HarnessClientClaudeCode, Image: image,
+			Harness: domain.HarnessClientClaudeCode, Image: image, Shape: LineupProbeWord,
 			Credential: SetupTokenProbeCredential(token),
 		}, nil)
 		if err != nil {

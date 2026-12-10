@@ -16,7 +16,8 @@ func DiscoverCodexModels(
 	ctx context.Context, rt Runtime, image string, credential LineupProbeCredential, authorize RuntimeResourceAuthorizer,
 ) (ModelReport, error) {
 	out, err := ProbeLineupImage(ctx, rt, LineupProbe{
-		Harness: domain.HarnessClientCodexCLI, Image: image, Initialize: true, Credential: credential,
+		Harness: domain.HarnessClientCodexCLI, Image: image, Initialize: true, Shape: LineupProbeWord,
+		Credential: credential,
 	}, authorize)
 	if err != nil {
 		return ModelReport{}, err

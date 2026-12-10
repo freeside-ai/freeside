@@ -249,7 +249,7 @@ func probeEnrolledToken(ctx context.Context, cfg ClaudeAuthEnrollmentConfig, dig
 		return errors.New("the authored credential volume holds a different token than the one entered")
 	}
 	out, err := cfg.probe(ctx, cfg.Runtime, LineupProbe{
-		Harness: domain.HarnessClientClaudeCode, Image: cfg.AgentImage,
+		Harness: domain.HarnessClientClaudeCode, Image: cfg.AgentImage, Shape: LineupProbeWord,
 		Credential: SetupTokenProbeCredential(read.Token),
 	}, cfg.Authorize)
 	if err != nil {

@@ -109,3 +109,31 @@ func TestProbeRefusesABusyDriver(t *testing.T) {
 		t.Fatalf("probe on a busy driver: err = %v", err)
 	}
 }
+
+func TestDecodeProbeRunsTheJudgmentCompletionDecoder(t *testing.T) {
+	t.Parallel()
+	completion := func(turns, model string) []byte {
+		return []byte(`{"type":"result","subtype":"success","is_error":false,"num_turns":` + turns +
+			`,"stop_reason":"end_turn","result":"Sure: {\"answer\":\"OK\"}","permission_denials":[],` +
+			`"usage":{"output_tokens":7,"server_tool_use":{"web_search_requests":0}},` +
+			`"modelUsage":{"` + model + `":{"outputTokens":7,"webSearchRequests":0}}}`)
+	}
+	if err := DecodeProbe(completion("1", "probe-model"), "probe-model"); err != nil {
+		t.Fatalf("a well-formed completion failed: %v", err)
+	}
+	for name, tc := range map[string]struct {
+		stdout []byte
+		cause  inference.DriverFailureCause
+	}{
+		"two turns":     {completion("2", "probe-model"), inference.DriverCauseCompletionTurns},
+		"another model": {completion("1", "other-model"), inference.DriverCauseCompletionModelMismatch},
+		"word answer": {
+			[]byte(strings.Replace(string(completion("1", "probe-model")), `Sure: {\"answer\":\"OK\"}`, "OK", 1)),
+			inference.DriverCauseAnswerNotFound,
+		},
+	} {
+		if err := DecodeProbe(tc.stdout, "probe-model"); err == nil || !strings.Contains(err.Error(), string(tc.cause)) {
+			t.Errorf("%s: err = %v; want cause %s", name, err, tc.cause)
+		}
+	}
+}

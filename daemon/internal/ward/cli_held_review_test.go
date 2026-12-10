@@ -526,7 +526,9 @@ func newCLIHeldProbe(
 	if err != nil {
 		t.Fatal(err)
 	}
-	return rt, LineupProbe{Harness: domain.HarnessClientClaudeCode, Image: agyTestImage, Credential: credential}, gate, release
+	return rt, LineupProbe{
+		Harness: domain.HarnessClientClaudeCode, Image: agyTestImage, Shape: LineupProbeWord, Credential: credential,
+	}, gate, release
 }
 
 func TestProbeLineupHomeMountsTheHomeReadOnlyAndCopiesNothing(t *testing.T) {

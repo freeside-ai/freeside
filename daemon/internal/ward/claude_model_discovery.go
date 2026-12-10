@@ -43,7 +43,7 @@ func DiscoverClaudeModels(
 	ctx context.Context, rt Runtime, image string, token SetupToken, authorize RuntimeResourceAuthorizer,
 ) (ModelReport, error) {
 	out, err := ProbeLineupImage(ctx, rt, LineupProbe{
-		Harness: domain.HarnessClientClaudeCode, Image: image, Initialize: true,
+		Harness: domain.HarnessClientClaudeCode, Image: image, Initialize: true, Shape: LineupProbeWord,
 		Credential: SetupTokenProbeCredential(token),
 	}, authorize)
 	if err != nil {

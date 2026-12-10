@@ -43,7 +43,8 @@ func TestLiveCodexModelDiscovery(t *testing.T) {
 		t.Fatalf("derive the probe credential: %v", err)
 	}
 	out, err := ProbeLineupImage(t.Context(), NewCLIRuntime(bin), LineupProbe{
-		Harness: domain.HarnessClientCodexCLI, Image: image, Initialize: true, Credential: credential,
+		Harness: domain.HarnessClientCodexCLI, Image: image, Initialize: true, Shape: LineupProbeWord,
+		Credential: credential,
 	}, nil)
 	if err != nil {
 		t.Fatalf("model/list probe could not run: %v", err)
