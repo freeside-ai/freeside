@@ -324,11 +324,23 @@ class Coverage(unittest.TestCase):
         self.assertIn('golangci/golangci-lint-action@v8', lint)
         self.assertRegex(lint, r'key: daemon-lint-v1-.*-\$\{\{ github.sha \}\}\n')
         self.assertEqual(lint.count('-${{ env.GOFLAGS }}-'), 2)
+        self.assertIn('      GOFLAGS: -trimpath\n', lint)
         self.assertIn("      - name: Save golangci-lint cache\n        if: github.event_name == 'push'\n", lint)
         self.assertEqual(lint.count('actions/cache/save'), 1)
         self.assertNotIn('golangci-lint', build)
         self.assertNotIn('GOLANGCI_LINT_VERSION', build)
         self.assertIn('run: bash scripts/check.sh daemon build vet\n', build)
+        build_step_list = re.findall(r'^      - name: (.*?)\n(.*?)(?=^      - |\Z)', build, re.M | re.S)
+        build_titles = [title for title, _ in build_step_list]
+        build_steps = dict(build_step_list)
+        warm_lint = 'Warm test-package export data for lint'
+        self.assertEqual(build_titles.count(warm_lint), 1)
+        self.assertEqual(build_steps[warm_lint],
+                         "        if: github.event_name == 'push'\n"
+                         '        working-directory: daemon\n'
+                         '        run: go list -trimpath -pgo=off -buildvcs=false -export -compiled -test -deps ./... >/dev/null\n')
+        self.assertLess(build_titles.index('build, vet (scripts/check.sh)'), build_titles.index(warm_lint))
+        self.assertLess(build_titles.index(warm_lint), build_titles.index('Record static-job cache size'))
         self.assertIn('daemon-test-shards.py verify evidence/*/execution.json', jobs['linux'])
         self.assertNotIn("github.event_name != 'push'", linux)
         namespace = "${{ matrix.kind == 'integration' && 'integration' || 'rest' }}-${{ hashFiles('daemon/go.sum') }}-"

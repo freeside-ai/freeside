@@ -85,6 +85,10 @@ jobs:
           du -sk "$(cd daemon && go env GOCACHE)" "$(cd daemon && go env GOMODCACHE)" >evidence/cache-before.txt
       - name: build, vet (scripts/check.sh)
         run: bash scripts/check.sh daemon build vet
+      - name: Warm test-package export data for lint
+        if: github.event_name == 'push'
+        working-directory: daemon
+        run: go list -trimpath -pgo=off -buildvcs=false -export -compiled -test -deps ./... >/dev/null
       - name: Record static-job cache size
         if: always()
         run: |
