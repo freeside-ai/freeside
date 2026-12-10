@@ -181,10 +181,10 @@
 # api/openapi.yaml or prompts/ can replay a pass recorded before that file
 # changed.
 # CI shard runs require all of DAEMON_TEST_SHARD_KIND (rest, freesided,
-# store, integration, or darwin), DAEMON_TEST_SHARD_INDEX,
+# store, engine, publish, integration, or darwin), DAEMON_TEST_SHARD_INDEX,
 # DAEMON_TEST_SHARD_COUNT, DAEMON_TEST_INTEGRATION_SHARDS, and
 # DAEMON_TEST_EVIDENCE_DIR. Indices are one-based; the rest, freesided,
-# store, and darwin shards use 1/1.
+# store, engine, publish, and darwin shards use 1/1.
 # Shards disable test-result caching and retain full execution evidence.
 # Arguments after `daemon test --` replace ./... as the go test arguments,
 # run from daemon/, under the same slot, git shim, and decoy as a full run;
@@ -417,7 +417,7 @@ daemon_test_run() {
   fi
   local kind=${DAEMON_TEST_SHARD_KIND:-} index=${DAEMON_TEST_SHARD_INDEX:-}
   local count=${DAEMON_TEST_SHARD_COUNT:-} integration=${DAEMON_TEST_INTEGRATION_SHARDS:-}
-  if [[ ! $kind =~ ^(rest|freesided|store|integration|darwin)$ || ! $index =~ ^[1-9][0-9]*$ ||
+  if [[ ! $kind =~ ^(rest|freesided|store|engine|publish|integration|darwin)$ || ! $index =~ ^[1-9][0-9]*$ ||
         ! $count =~ ^[1-9][0-9]*$ || ! $integration =~ ^[1-9][0-9]*$ ||
         -z ${DAEMON_TEST_EVIDENCE_DIR:-} ]]; then
     echo 'daemon test: require shard kind, index, count, integration count, and evidence directory together' >&2

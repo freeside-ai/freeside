@@ -6,17 +6,19 @@ Daemon CI builds and tests on **Linux as well as macOS from day one**: the daemo
 
 ## CI Shards And Coverage Evidence
 
-CI runs three integration shards, one rest shard, one `freesided` shard, and
-one `store` shard on Linux for every event. The `freesided` and `store` shards
-run `cmd/freesided` and `internal/store`, the two slowest packages, each on
-its own so the rest shard no longer waits on them (#2251, #4389).
+CI runs three integration shards, one rest shard, one `freesided` shard, one
+`store` shard, one `engine` shard, and one `publish` shard on Linux for every
+event. The `freesided`, `store`, `engine`, and `publish` shards run
+`cmd/freesided`, `internal/store`, `internal/engine`, and `internal/publish`,
+the four slowest packages, each on its own so the rest shard no longer waits on
+them (#2251, #4389, #4449).
 Linux build, vet, and exporter cross-compilation run in one job, and lint
 runs beside it in its own job, which reads that job's build cache and never
 writes it. On macOS the layout follows the event, because the org's plan
 runs at most five macOS jobs at once across every workflow (#2248): a pull
 request builds the daemon and runs only the darwin shard (#2274), and a push
-to main runs the full rest shard, the `freesided` shard, the `store` shard,
-and then the three integration shards, in sequence in one job. Both platform gate names remain
+to main runs the full rest shard, the `freesided`, `store`, `engine`, and
+`publish` shards, and then the three integration shards, in sequence in one job. Both platform gate names remain
 stable. A gate requires this event's children to succeed and the other
 event's macOS job to be skipped, then verifies the test evidence against the
 shard set declared for the event (`verify --shards darwin` on a PR; on a
@@ -63,12 +65,15 @@ DAEMON_TEST_EVIDENCE_DIR=/tmp/daemon-shard-1 \
 
 The rest shard uses `kind=rest`, index/count `1`, and integration count `3`;
 the `freesided` shard uses `kind=freesided`, the `store` shard `kind=store`,
+the `engine` shard `kind=engine`, the `publish` shard `kind=publish`,
 and the darwin shard `kind=darwin`, each with the same settings. Each
 integration runner discovers its compiled Test, Example, and Fuzz families,
-the `freesided` runner those of `cmd/freesided` alone, the `store` runner
-those of `internal/store` alone, and the darwin runner those of only the
+the `freesided`, `store`, `engine`, and `publish` runners those of
+`cmd/freesided`, `internal/store`, `internal/engine`, and `internal/publish`
+alone, and the darwin runner those of only the
 packages its selection names. The rest runner runs every package except
-`cmd/freesided`, `internal/store`, and the integration package in one
+`cmd/freesided`, `internal/store`, `internal/engine`, `internal/publish`, and
+the integration package in one
 unfiltered command with no compiled discovery: it takes its families from
 that run's top-level `run` events and checks them against the `go list`
 package set, so its test binaries link once
@@ -88,9 +93,10 @@ re-derives the rest inventory from them, checks every assigned family and
 package, and rejects missing, duplicate, stale, or failed execution. On Linux,
 integration shards share a build-cache restore group keyed by OS,
 architecture, Go version, and dependencies, and shard 1 alone writes that
-group's cache on a successful main push. The `freesided` and `store` shards
-restore the rest group and write nothing; on a main push the rest shard also
-compiles the `cmd/freesided` and `internal/store` test binaries, so the cache
+group's cache on a successful main push. The `freesided`, `store`, `engine`,
+and `publish` shards restore the rest group and write nothing; on a main push
+the rest shard also compiles the `cmd/freesided`, `internal/store`,
+`internal/engine`, and `internal/publish` test binaries, so the cache
 it writes keeps them.
 On macOS the push job runs the PR darwin shard's build and compiles every
 test binary first, then writes the rest group's cache, which the PR darwin
@@ -107,7 +113,7 @@ For an independent unsharded coverage baseline, retain `go list ./...` as
 `go test -json -count=1 ./...` as `tests.jsonl`, all from the same daemon
 checkout on the same platform. Retain `metadata.json` in the same directory,
 using the helper's `metadata` command from that checkout. Compare it with the
-six downloaded shard directories:
+eight downloaded shard directories:
 
 ```sh
 python3 scripts/daemon-test-shards.py compare \
