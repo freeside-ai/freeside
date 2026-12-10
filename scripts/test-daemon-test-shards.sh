@@ -279,7 +279,11 @@ class Coverage(unittest.TestCase):
             needs = re.search(r'^    needs: \[(.*?)\]', gate, re.M).group(1).split(', ')
             self.assertEqual(set(needs), ({'linux-build', 'linux-lint', 'linux-tests'} if platform == 'linux'
                                          else {'macos-tests', 'macos-main'}))
-            self.assertIn('    if: always()', gate)
+            if platform == 'linux':
+                self.assertIn('    if: always()\n', gate)
+            else:
+                self.assertIn("    if: always() && (github.event_name == 'push' || !inputs.darwin_in_convergence)\n",
+                              gate)
             self.assertIn('toJSON(needs)', gate)
             self.assertIn('daemon-test-shards.py gate', gate)
             self.assertIn('runs-on: ubuntu-latest', gate)
@@ -342,10 +346,15 @@ class Coverage(unittest.TestCase):
         self.assertEqual(re.findall(rows, macos_tests), [('darwin', '1', '1')])
         self.assertRegex(macos_tests, r'key: daemon-build-v2-.*-rest-.*\$\{\{ github.sha \}\}\n')
         self.assertNotIn('${{ matrix.kind }}-${{ hashFiles', macos_tests)
-        self.assertIn("    if: github.event_name != 'push'\n", macos_tests)
+        self.assertIn("    if: github.event_name != 'push' && !inputs.darwin_in_convergence\n", macos_tests)
         self.assertIn('bash scripts/check.sh daemon build', macos_tests)
         self.assertIn('    runs-on: xcode-27\n', macos_tests)
         self.assertNotIn('actions/cache/save', macos_tests)
+        daemon_call = re.search(r'^  workflow_call:\n(.*?)(?=^\S|\Z)', workflow, re.M | re.S).group(1)
+        daemon_darwin_input = re.search(r'^      darwin_in_convergence:\n(.*?)(?=^      \S|\Z)',
+                                        daemon_call, re.M | re.S).group(1)
+        self.assertIn('        type: boolean\n', daemon_darwin_input)
+        self.assertIn('        default: false\n', daemon_darwin_input)
         wait = jobs['macos-main-wait']
         self.assertIn('    name: macos-main queue wait\n', wait)
         wait_name = re.search(r'^    name: (.+)$', wait, re.M).group(1)
@@ -470,7 +479,12 @@ class Coverage(unittest.TestCase):
         # The PR's macOS Swift tests run in the convergence job when app is
         # selected; app-ci.yml itself requests no macOS job on push and no
         # macOS test job at all, so a PR asks for three macOS jobs, not five.
-        self.assertIn("    with:\n      app_tests: ${{ needs.select.outputs.app == 'true' }}\n", caller)
+        self.assertIn("    with:\n      app_tests: ${{ needs.select.outputs.app == 'true' }}\n"
+                      "      daemon_darwin: ${{ needs.select.outputs.darwin_in_convergence == 'true' }}\n", caller)
+        self.assertIn("    uses: ./.github/workflows/daemon-ci.yml\n"
+                      "    with:\n      darwin_in_convergence: ${{ needs.select.outputs.darwin_in_convergence == 'true' }}\n",
+                      caller)
+        self.assertIn("      darwin_in_convergence: ${{ steps.select.outputs.darwin_in_convergence }}\n", caller)
         convergence = (root / '.github/workflows/convergence-ci.yml').read_text()
         no_debug_info = '-debug-info-format none'
         swift_build_cache = ("          path: app/.build\n"
@@ -479,6 +493,11 @@ class Coverage(unittest.TestCase):
                              "${{ steps.swift-key.outputs.toolchain }}-"
                              "${{ steps.swift-key.outputs.tree }}\n")
         self.assertIn('    inputs:\n      app_tests:\n', convergence)
+        conv_call = re.search(r'^  workflow_call:\n(.*?)(?=^\S|\Z)', convergence, re.M | re.S).group(1)
+        conv_darwin_input = re.search(r'^      daemon_darwin:\n(.*?)(?=^      \S|\Z)',
+                                      conv_call, re.M | re.S).group(1)
+        self.assertIn('        type: boolean\n', conv_darwin_input)
+        self.assertIn('        default: false\n', conv_darwin_input)
         self.assertNotIn('\n  push:', convergence)
         self.assertNotIn('actions/cache/save', convergence)
         self.assertNotIn(trim, convergence)
@@ -655,16 +674,52 @@ class Coverage(unittest.TestCase):
         self.assertIn(harness_cache, restore)
         self.assertNotIn('restore-keys', restore)
         self.assertNotIn('lookup-only', restore)
-        # Go builds only the harness, so a hit skips the toolchain and both
-        # Go caches, and only a hit names the restored binary.
         reader_steps = re.findall(r'^      - (.*?)\n(.*?)(?=^      (?:- |#)|\Z)', convergence, re.M | re.S)
         reader = {title.removeprefix('name: '): body for title, body in reader_steps}
+        go_needed = "        if: steps.harness.outputs.cache-hit != 'true' || inputs.daemon_darwin\n"
         for title in ('uses: actions/setup-go@v5', 'Resolve Go cache paths', 'Cache Go modules',
                       'Restore Go build output'):
-            self.assertIn(harness_miss, reader[title], title)
+            self.assertIn(go_needed, reader[title], title)
+        self.assertIn('        id: go-build-cache\n', reader['Restore Go build output'])
+        self.assertIn('          fetch-depth: 2\n', reader['uses: actions/checkout@v4'])
         reader_titles = [title.removeprefix('name: ') for title, _ in reader_steps]
         self.assertLess(reader_titles.index('Restore the convergence harness'),
                         reader_titles.index('uses: actions/setup-go@v5'))
+        self.assertIn('        if: inputs.daemon_darwin\n',
+                      reader['Record daemon darwin test identity and cache conditions'])
+        self.assertIn('python3 scripts/daemon-test-shards.py metadata --evidence-dir evidence\n',
+                      reader['Record daemon darwin test identity and cache conditions'])
+        self.assertIn('        id: daemon-build\n        if: inputs.daemon_darwin\n'
+                      '        run: bash scripts/check.sh daemon build\n',
+                      reader['Build daemon (scripts/check.sh)'])
+        self.assertLess(reader_titles.index('Build daemon (scripts/check.sh)'),
+                        reader_titles.index('Run the convergence pass (scripts/check.sh)'))
+        darwin_test = reader['Test daemon darwin 1/1 (scripts/check.sh)']
+        self.assertIn("        id: daemon-darwin-test\n"
+                      "        if: ${{ !cancelled() && inputs.daemon_darwin && steps.daemon-build.outcome == 'success' }}\n",
+                      darwin_test)
+        for line in ('          DAEMON_TEST_SHARD_KIND: darwin\n',
+                     '          DAEMON_TEST_SHARD_INDEX: 1\n',
+                     '          DAEMON_TEST_SHARD_COUNT: 1\n',
+                     '          DAEMON_TEST_INTEGRATION_SHARDS: 3\n',
+                     '          DAEMON_TEST_EVIDENCE_DIR: ${{ github.workspace }}/evidence\n',
+                     '        run: bash scripts/check.sh daemon test\n'):
+            self.assertIn(line, darwin_test)
+        self.assertLess(reader_titles.index('Run the convergence pass (scripts/check.sh)'),
+                        reader_titles.index('Test daemon darwin 1/1 (scripts/check.sh)'))
+        darwin_verify = reader['Verify daemon darwin shard coverage']
+        self.assertEqual(darwin_verify,
+                         '        if: ${{ !cancelled() && inputs.daemon_darwin }}\n'
+                         '        run: python3 scripts/daemon-test-shards.py verify --shards darwin evidence/execution.json\n')
+        self.assertEqual(reader_titles.index('Verify daemon darwin shard coverage'),
+                         reader_titles.index('Test daemon darwin 1/1 (scripts/check.sh)') + 1)
+        self.assertIn('        if: always() && inputs.daemon_darwin\n',
+                      reader['Record daemon cache size after tests'])
+        darwin_upload = reader['Upload daemon darwin test evidence']
+        self.assertIn('        if: always() && inputs.daemon_darwin\n', darwin_upload)
+        self.assertIn('          name: convergence-daemon-darwin-1-${{ github.run_id }}-${{ github.run_attempt }}\n',
+                      darwin_upload)
+        self.assertIn('          if-no-files-found: error\n', darwin_upload)
         self.assertIn("          CONVERGENCE_HARNESS: ${{ steps.harness.outputs.cache-hit == 'true' && "
                       "format('{0}/.convergence-harness/freeside-signet-dev', github.workspace) || '' }}\n",
                       reader['Run the convergence pass (scripts/check.sh)'])
