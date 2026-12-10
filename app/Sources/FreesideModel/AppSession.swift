@@ -524,7 +524,7 @@ public final class AppSession {
                 (try? credentials.load())?.token
             },
             credentials: credentials,
-            cache: directory.map { DiskCacheStore(directory: $0) } ?? InMemoryCacheStore(),
+            cache: directory.map { CoalescingCacheStore.disk(directory: $0) } ?? InMemoryCacheStore(),
             submissionAttachments: directory.map { DiskSubmissionAttachmentStore(directory: $0) }
                 ?? InMemorySubmissionAttachmentStore(),
             pairingCode: pairingCode,

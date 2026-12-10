@@ -65,7 +65,7 @@ public final class SyncCoordinator {
     public internal(set) var daemonFeatures: Set<Components.Schemas.DaemonFeature> = []
     var appCompatibilityLevel = APIContract.compatibilityLevel
 
-    private let cache: CacheStore
+    let cache: CacheStore
     private let submissionAttachments: any SubmissionAttachmentStore
     private var syncGeneration = 0
     package private(set) var cacheGeneration = 0
@@ -284,7 +284,7 @@ public final class SyncCoordinator {
                     body: .json(.init(actions: actions))
                 ).ok
                 store.registeredCapabilityFingerprint = fingerprint
-                persist()
+                persistSnapshot()
             } catch {
             }
         }
@@ -544,13 +544,13 @@ public final class SyncCoordinator {
 
     public func observe(revision: Int64) {
         guard advanceObservedRevision(to: revision) else { return }
-        persist()
+        persistSnapshot()
     }
 
     private func observe(snapshotRevision revision: Int64) {
         guard cursors != nil else { return }
         _ = advanceObservedRevision(to: revision)
-        persist()
+        persistSnapshot()
     }
 
     @discardableResult
@@ -584,7 +584,7 @@ public final class SyncCoordinator {
                 } else {
                     await performHeartbeat()
                 }
-                persist()
+                persistSnapshot()
             case .undocumented(let statusCode, _):
                 let diagnosed = failureFreshness(status: statusCode)
                 guard requestGeneration == runListGeneration,
@@ -800,7 +800,7 @@ public final class SyncCoordinator {
                 self[keyPath: loadStates][id] = .loaded
                 self[keyPath: answered].insert(id)
                 observe(revision: timeline[keyPath: revision])
-                persist()
+                persistSnapshot()
             case .notFound:
                 fail()
             case .undocumented(let statusCode):
@@ -881,7 +881,7 @@ public final class SyncCoordinator {
         settleUsageCommand()
         settleParkedTaskMove()
         settleTaskLineChange()
-        persist()
+        persistSnapshot()
         return true
     }
 
@@ -942,8 +942,7 @@ public final class SyncCoordinator {
         return cached
     }
 
-    @discardableResult
-    private func persist() -> Bool {
+    private func cachedState() -> CachedState? {
         let pending = store.pendingCommandsByItemID
         let comprehensionQueue = store.comprehensionQueue
         let fingerprint = store.registeredCapabilityFingerprint
@@ -955,55 +954,70 @@ public final class SyncCoordinator {
                 || !comprehensionQueue.isEmpty
                 || fingerprint != nil
         else {
+            return nil
+        }
+        return CachedState(
+            cursors: cursors,
+            attentionItems: cursors == nil ? [] : store.orderedSnapshots,
+            conversations: cursors == nil ? [] : store.orderedConversations,
+            runs: cursors == nil ? [] : runs,
+            schedules: cursors == nil ? [] : schedules,
+            unattendedOperation: cursors == nil ? nil : unattendedOperation,
+            agentCatalog: cursors == nil ? nil : agentCatalog,
+            configuredProjects: cursors == nil ? nil : configuredProjects,
+            routingPolicy: cursors == nil ? nil : routingPolicy,
+            workflowPolicy: cursors == nil ? nil : workflowPolicy,
+            usagePools: cursors == nil ? [] : usagePools,
+            runTimelines: cursors == nil
+                ? []
+                : timelinesByRunID.keys.sorted().compactMap { timelinesByRunID[$0] }
+                    .map(Self.withoutLiveState),
+            tasks: cursors == nil ? [] : tasks,
+            taskTimelines: cursors == nil
+                ? [] : taskTimelinesByTaskID.keys.sorted().compactMap { taskTimelinesByTaskID[$0] },
+            pendingCommands: pending,
+            pendingTaskSubmissions: pendingTaskSubmissions,
+            submissionDaemonID: submissionDaemonID,
+            pendingTaskStops: pendingTaskStops,
+            stopDaemonID: submissionDaemonID,
+            pendingRoutingPolicyChange: pendingRoutingPolicyChange,
+            routingDaemonID: submissionDaemonID,
+            pendingWorkflowPolicyChange: pendingWorkflowPolicyChange,
+            workflowDaemonID: submissionDaemonID,
+            pendingUsageCommand: pendingUsageCommand,
+            usageDaemonID: submissionDaemonID,
+            pendingParkedTaskMove: pendingParkedTaskMove,
+            moveDaemonID: submissionDaemonID,
+            pendingTaskLineChange: pendingTaskLineChange,
+            lineChangeDaemonID: submissionDaemonID,
+            comprehensionQueue: comprehensionQueue,
+            comprehensionSequence: store.comprehensionSequence,
+            registeredCapabilityFingerprint: fingerprint,
+            comprehensionDeviceID: comprehensionQueue.isEmpty && fingerprint == nil
+                ? nil : store.device.deviceID
+        )
+    }
+
+    @discardableResult
+    private func persist() -> Bool {
+        guard let state = cachedState() else {
             cache.discard()
             return true
         }
         do {
-            try cache.save(
-                CachedState(
-                    cursors: cursors,
-                    attentionItems: cursors == nil ? [] : store.orderedSnapshots,
-                    conversations: cursors == nil ? [] : store.orderedConversations,
-                    runs: cursors == nil ? [] : runs,
-                    schedules: cursors == nil ? [] : schedules,
-                    unattendedOperation: cursors == nil ? nil : unattendedOperation,
-                    agentCatalog: cursors == nil ? nil : agentCatalog,
-                    configuredProjects: cursors == nil ? nil : configuredProjects,
-                    routingPolicy: cursors == nil ? nil : routingPolicy,
-                    workflowPolicy: cursors == nil ? nil : workflowPolicy,
-                    usagePools: cursors == nil ? [] : usagePools,
-                    runTimelines: cursors == nil
-                        ? []
-                        : timelinesByRunID.keys.sorted().compactMap { timelinesByRunID[$0] }
-                            .map(Self.withoutLiveState),
-                    tasks: cursors == nil ? [] : tasks,
-                    taskTimelines: cursors == nil
-                        ? [] : taskTimelinesByTaskID.keys.sorted().compactMap { taskTimelinesByTaskID[$0] },
-                    pendingCommands: pending,
-                    pendingTaskSubmissions: pendingTaskSubmissions,
-                    submissionDaemonID: submissionDaemonID,
-                    pendingTaskStops: pendingTaskStops,
-                    stopDaemonID: submissionDaemonID,
-                    pendingRoutingPolicyChange: pendingRoutingPolicyChange,
-                    routingDaemonID: submissionDaemonID,
-                    pendingWorkflowPolicyChange: pendingWorkflowPolicyChange,
-                    workflowDaemonID: submissionDaemonID,
-                    pendingUsageCommand: pendingUsageCommand,
-                    usageDaemonID: submissionDaemonID,
-                    pendingParkedTaskMove: pendingParkedTaskMove,
-                    moveDaemonID: submissionDaemonID,
-                    pendingTaskLineChange: pendingTaskLineChange,
-                    lineChangeDaemonID: submissionDaemonID,
-                    comprehensionQueue: comprehensionQueue,
-                    comprehensionSequence: store.comprehensionSequence,
-                    registeredCapabilityFingerprint: fingerprint,
-                    comprehensionDeviceID: comprehensionQueue.isEmpty && fingerprint == nil
-                        ? nil : store.device.deviceID
-                ))
+            try cache.save(state)
             return true
         } catch {
             return false
         }
+    }
+
+    private func persistSnapshot() {
+        guard let state = cachedState() else {
+            cache.discard()
+            return
+        }
+        cache.saveSnapshot(state)
     }
 
     func retainTaskSubmission(

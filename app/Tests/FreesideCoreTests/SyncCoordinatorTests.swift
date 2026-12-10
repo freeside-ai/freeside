@@ -2093,6 +2093,26 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         #expect(coordinator.store.loadState == .loaded)
         #expect(coordinator.store.freshness == .fresh)
     }
+
+    @Test func coalescingDiskCachePersistsBootstrapSnapshotAndDurableStop() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("freeside-sync-coalesce-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = CoalescingCacheStore.disk(directory: directory)
+        let coordinator = makeCoordinator(server: MockServer(), cache: cache)
+
+        await coordinator.bootstrap()
+        let task = try #require(coordinator.tasks.first { $0.task.cancellation == nil })
+        let prepared = try #require(coordinator.taskStop.prepare(taskID: task.task.id))
+        #expect(coordinator.retainTaskStop(prepared.entry))
+        await cache.waitForPendingWrites()
+
+        let reloaded = try #require(DiskCacheStore(directory: directory).load())
+        #expect(reloaded.cursors == coordinator.cursors)
+        #expect(reloaded.tasks == coordinator.tasks)
+        #expect(reloaded.attentionItems == coordinator.store.orderedSnapshots)
+        #expect(reloaded.pendingTaskStops?[prepared.id] == prepared.entry)
+    }
 }
 
 private struct MockOutage: Error {}

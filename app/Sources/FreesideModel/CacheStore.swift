@@ -193,7 +193,14 @@ public struct CachedState: Codable, Equatable, Sendable {
 public protocol CacheStore: Sendable {
     func load() -> CachedState?
     func save(_ state: CachedState) throws
+    func saveSnapshot(_ state: CachedState)
     func discard()
+}
+
+extension CacheStore {
+    public func saveSnapshot(_ state: CachedState) {
+        try? save(state)
+    }
 }
 
 public struct DiskCacheStore: CacheStore {
