@@ -1147,6 +1147,38 @@ func TestBothPassesProbeTheLaunchsInputFiles(t *testing.T) {
 	}
 }
 
+func TestFullProbesAReviewCheckoutUnderTheGivenRoot(t *testing.T) {
+	t.Parallel()
+	var checkouts []probeInputs
+	l := &fakeLauncher{host: newFakeHost(), script: func(spec processSpec, p *fakeProcess) {
+		if probe := reportPassing(spec); probe.Checkout != nil {
+			checkouts = append(checkouts, *probe.Checkout)
+		}
+		p.exit(0)
+	}}
+	b, s, _, _ := fakedFull(t, l)
+	if err := s.Full(t.Context()); err != nil {
+		t.Fatalf("Full = %v", err)
+	}
+	if len(checkouts) != 1 {
+		t.Fatalf("%d full passes probed a review checkout, want 1", len(checkouts))
+	}
+	c := checkouts[0]
+	launch := filepath.Base(filepath.Dir(filepath.Dir(c.Root)))
+	if !strings.HasPrefix(launch, probeRunPrefix) || c.Root != layoutFor(b.cfg.RunsRoot, launch).checkout {
+		t.Fatalf("the pass probes the checkout %s, not its own launch's", c.Root)
+	}
+	checks := probeSpec{Checkout: &c}.checks()
+	for _, want := range []string{
+		checkReadInput(c.File), checkWrite(c.File), checkCreate(c.Beside), checkLink(c.File),
+		checkRename(c.File), checkRename(c.Root), checkRemove(c.File),
+	} {
+		if !slices.Contains(checks, want) {
+			t.Errorf("the pass's checks %q leave out %q", checks, want)
+		}
+	}
+}
+
 func TestAliveNeedsTheRecordedStartTime(t *testing.T) {
 	t.Parallel()
 	start, err := processStart(os.Getpid())

@@ -21,13 +21,23 @@
 // still ends the run. Rationale:
 // devlog/2026-11-26-1700-steer-cordoned-writer.md.
 //
-// A launch is one of three kinds, which its supervisor request records: a
+// A launch is one of four kinds, which its supervisor request records: a
 // writer (the agent CLI), a check (check.go: one recipe command in a fresh
 // worktree with no token, stdin on /dev/null, and stdout and stderr combined
-// in the transcript), or a probe (the conformance suite's). All three share
-// the rule file and run-end proof; only writers get streamed input, the token
-// pipe, and export. Rationale:
-// devlog/2026-11-26-0355-cordoned-check-launch.md.
+// in the transcript), a review (review.go), or a probe (the conformance
+// suite's). All four share the rule file and run-end proof; only writers and
+// reviews get streamed input and the token pipe, and only writers export.
+// Rationale: devlog/2026-11-26-0355-cordoned-check-launch.md.
+//
+// A review runs the agent CLI over a copy of the candidate the daemon places
+// at given/checkout, which is its working directory, so the rules' read-only
+// reopen of GIVEN_ROOT refuses every write, create, rename, link, and removal
+// in it; it seeds no run/worktree. Its instructions are the request's bytes,
+// written to given/CLAUDE.md and never composed from the checkout. Its input
+// files are staged as a writer's are. A cancellation outranks its clean exit,
+// as a writer's does, and RecoverReview waits for the end after a restart.
+// The full suite pass probes a stand-in checkout (checkoutTarget). Rationale:
+// devlog/2026-12-10-1900-cordoned-claude-review.md.
 //
 // Each launch directory, <RunsRoot>/<RunID>, has four parts:
 //
@@ -37,9 +47,9 @@
 //	  tmp/       TMPDIR
 //	  mise-state/ MISE_STATE_DIR, so mise's trust in the worktree's config
 //	             ends with the run
-//	given/     GIVEN_ROOT, what the daemon hands a writer to read:
-//	           CLAUDE.md, its instruction bundle, and inputs/, the
-//	           launch's input files
+//	given/     GIVEN_ROOT, what the daemon hands a launch to read:
+//	           CLAUDE.md, its instruction bundle, inputs/, the
+//	           launch's input files, and a review's checkout/
 //	ctl/       rule file, proof tag and control, transcript (agent stdout
 //	           or a check's combined streams), stderr, prompt, inbox and
 //	           input-closed marker, supervisor stderr, and records

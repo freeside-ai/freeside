@@ -100,7 +100,7 @@ type layout struct {
 	ended, exportRecord, request, claim, cancel         string
 	prompt, supervisorStderr                            string
 	messages, inputClosed                               string
-	dir, export, given, instructions, inputs            string
+	dir, export, given, instructions, inputs, checkout  string
 	simulator, baseline, simulatorEnd, held, deviceHold string
 }
 
@@ -121,7 +121,7 @@ func layoutFor(runsRoot, runID string) layout {
 		messages: filepath.Join(ctl, "messages"), inputClosed: filepath.Join(ctl, "input-closed.json"),
 		dir: dir, export: filepath.Join(dir, "export"),
 		given: filepath.Join(dir, "given"), instructions: filepath.Join(dir, "given", instructionsFile),
-		inputs:    filepath.Join(dir, "given", "inputs"),
+		inputs: filepath.Join(dir, "given", "inputs"), checkout: filepath.Join(dir, "given", "checkout"),
 		simulator: simulator, baseline: filepath.Join(simulator, "baseline.json"),
 		simulatorEnd: filepath.Join(simulator, "ended.json"),
 		held:         filepath.Join(ctl, "held.json"), deviceHold: filepath.Join(ctl, "device-hold.json"),
@@ -254,15 +254,8 @@ func (r LaunchRequest) validate() error {
 	if r.Repository == "" || r.BaseRef == "" || r.BaseSHA == "" {
 		return errors.New("cordon: a launch needs its repository, base ref, and base commit")
 	}
-	for _, arg := range r.Args {
-		for _, fixed := range []string{cliSettings[0], cliInput[0]} {
-			if arg == fixed || strings.HasPrefix(arg, fixed+"=") {
-				return fmt.Errorf("cordon: a launch fixes the agent CLI's %s itself", fixed)
-			}
-		}
-		if setsSystemPrompt(arg) {
-			return errors.New("cordon: a launch gives the agent CLI its instructions itself, and its arguments set a system prompt")
-		}
+	if err := validateAgentArgs(r.Args); err != nil {
+		return err
 	}
 	if err := ward.ValidateClaudeHostInstructions(r.HostInstructions); err != nil {
 		return fmt.Errorf("cordon: a launch's host instructions: %w", err)
@@ -276,6 +269,20 @@ func (r LaunchRequest) validate() error {
 		return errors.New("cordon: a launch needs the identity's setup token")
 	}
 	return validateInputs(r.Inputs, r.InputBlobs)
+}
+
+func validateAgentArgs(args []string) error {
+	for _, arg := range args {
+		for _, fixed := range []string{cliSettings[0], cliInput[0]} {
+			if arg == fixed || strings.HasPrefix(arg, fixed+"=") {
+				return fmt.Errorf("cordon: a launch fixes the agent CLI's %s itself", fixed)
+			}
+		}
+		if setsSystemPrompt(arg) {
+			return errors.New("cordon: a launch gives the agent CLI its instructions itself, and its arguments set a system prompt")
+		}
+	}
+	return nil
 }
 
 func (b *Backend) probeBeforeJob(ctx context.Context) error {

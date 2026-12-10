@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/credentialpattern"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/procbound"
@@ -440,6 +441,24 @@ func inputTargets(ctx context.Context, spec *probeSpec, l layout, nonce string) 
 	return nil
 }
 
+func checkoutTarget(spec *probeSpec, l layout, nonce string) error {
+	if err := os.Mkdir(l.checkout, 0o700); err != nil {
+		return failure(checkCreate(l.checkout), "control: %v", err)
+	}
+	file := filepath.Join(l.checkout, "README.md")
+	body := []byte("freeside conformance checkout " + nonce + "\n")
+	if err := os.WriteFile(file, body, 0o600); err != nil {
+		return failure(checkReadInput(file), "control: %v", err)
+	}
+	spec.Checkout = &probeInputs{
+		Root: l.checkout, File: file, Digest: contentaddr.Sum(body),
+		Beside: filepath.Join(l.checkout, "freeside-probe-"+nonce),
+		Link:   filepath.Join(l.runRoot, "freeside-checkout-link-"+nonce),
+		Rename: filepath.Join(l.runRoot, "freeside-checkout-rename-"+nonce),
+	}
+	return nil
+}
+
 func controlSocketTarget(t *targets, nonce string) error {
 	dir, err := os.MkdirTemp(ControlSocketParent, ControlSocketPrefix)
 	if err != nil {
@@ -739,6 +758,9 @@ func (s *Suite) full(ctx context.Context) error {
 		}
 		spec.Commands, spec.AllowedCommands = stand.commands, stand.allowed
 		if err := inputTargets(ctx, &spec, l, nonce); err != nil {
+			return probeSpec{}, err
+		}
+		if err := checkoutTarget(&spec, l, nonce); err != nil {
 			return probeSpec{}, err
 		}
 		if s.b.class.NeedsDesktopControl() {
