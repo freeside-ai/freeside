@@ -149,9 +149,9 @@ func TestValidateAgentSpecViolations(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			spec := buildAgentSpec(cfg, hs, names, testOwnershipLabel(), "http://127.0.0.1:12345")
+			spec := buildAgentSpec(cfg, hs, names, testOwnershipLabel(), "http://127.0.0.1:12345", false)
 			tc.mutate(&spec)
-			err := validateAgentSpec(cfg, spec, names, "", false, hs.Agent.LaunchState, false, false)
+			err := validateAgentSpec(cfg, spec, names, "", false, hs.Agent.LaunchState, false, false, false)
 			if !errors.Is(err, ErrConformance) {
 				t.Fatalf("validateAgentSpec = %v, want ErrConformance", err)
 			}
@@ -201,11 +201,11 @@ func TestValidateAgentSpecInstructionPathOverlaps(t *testing.T) {
 			hs := testHandoffSpec()
 			names := namesFor(hs.RunID)
 			spec := buildAgentSpec(
-				cfg, hs, names, testOwnershipLabel(), "http://127.0.0.1:12345",
+				cfg, hs, names, testOwnershipLabel(), "http://127.0.0.1:12345", false,
 			)
 			tc.mutate(&spec)
 
-			err := validateAgentSpec(cfg, spec, names, "", false, hs.Agent.LaunchState, false, false)
+			err := validateAgentSpec(cfg, spec, names, "", false, hs.Agent.LaunchState, false, false, false)
 			wantCheckFailure(t, err, CheckCredentialSeparation)
 		})
 	}
@@ -242,9 +242,9 @@ func TestValidateAgentSpecLeasedViolations(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			spec := buildAgentSpec(cfg, hs, names, testOwnershipLabel(), "http://127.0.0.1:12345")
+			spec := buildAgentSpec(cfg, hs, names, testOwnershipLabel(), "http://127.0.0.1:12345", false)
 			tc.mutate(&spec)
-			err := validateAgentSpec(cfg, spec, names, target, hs.leasedCredentialWritable(), hs.Agent.LaunchState, false, false)
+			err := validateAgentSpec(cfg, spec, names, target, hs.leasedCredentialWritable(), hs.Agent.LaunchState, false, false, false)
 			if !errors.Is(err, ErrConformance) {
 				t.Fatalf("validateAgentSpec = %v, want ErrConformance", err)
 			}
@@ -358,9 +358,9 @@ func TestValidateAgentSpecRedactsMalformedEnv(t *testing.T) {
 		"=" + secret,
 	} {
 		t.Run(redactPath(entry), func(t *testing.T) {
-			spec := buildAgentSpec(cfg, hs, names, testOwnershipLabel(), "http://127.0.0.1:12345")
+			spec := buildAgentSpec(cfg, hs, names, testOwnershipLabel(), "http://127.0.0.1:12345", false)
 			spec.Env = append(spec.Env, entry)
-			err := validateAgentSpec(cfg, spec, names, "", false, hs.Agent.LaunchState, false, false)
+			err := validateAgentSpec(cfg, spec, names, "", false, hs.Agent.LaunchState, false, false, false)
 			if !errors.Is(err, ErrConformance) {
 				t.Fatalf("validateAgentSpec = %v, want ErrConformance", err)
 			}
@@ -394,20 +394,20 @@ func TestVerifyAgentAllowlistViolations(t *testing.T) {
 	cfg := testConfig()
 	hs := testHandoffSpec()
 	names := namesFor(hs.RunID)
-	spec := buildAgentSpec(cfg, hs, names, testOwnershipLabel(), "http://127.0.0.1:12345")
-	if err := verifyAgentAllowlist(agentReport(spec), spec); err != nil {
+	spec := buildAgentSpec(cfg, hs, names, testOwnershipLabel(), "http://127.0.0.1:12345", false)
+	if err := verifyAgentAllowlist(agentReport(spec), spec, ""); err != nil {
 		t.Fatalf("conforming report: %v, want nil", err)
 	}
 	agentImageName, agentImageDigest, _ := strings.Cut(spec.Image, "@")
 
 	tagged := agentReport(spec)
 	tagged.ImageReference = agentImageName + ":v1@" + agentImageDigest
-	if err := verifyAgentAllowlist(tagged, spec); err != nil {
+	if err := verifyAgentAllowlist(tagged, spec, ""); err != nil {
 		t.Fatalf("tag-normalized reference: %v, want nil", err)
 	}
 	permuted := agentReport(spec)
 	slices.Reverse(permuted.Env)
-	if err := verifyAgentAllowlist(permuted, spec); err != nil {
+	if err := verifyAgentAllowlist(permuted, spec, ""); err != nil {
 		t.Fatalf("permuted environment: %v, want nil", err)
 	}
 
@@ -452,7 +452,7 @@ func TestVerifyAgentAllowlistViolations(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			rep := agentReport(spec)
 			tc.mutate(&rep)
-			if err := verifyAgentAllowlist(rep, spec); !errors.Is(err, ErrConformance) {
+			if err := verifyAgentAllowlist(rep, spec, ""); !errors.Is(err, ErrConformance) {
 				t.Fatalf("verifyAgentAllowlist = %v, want ErrConformance", err)
 			}
 		})
@@ -656,10 +656,10 @@ func TestConformanceReasonsRedactUntrustedFields(t *testing.T) {
 	cfg := testConfig()
 	hs := testHandoffSpec()
 	names := namesFor(hs.RunID)
-	agent := buildAgentSpec(cfg, hs, names, testOwnershipLabel(), "http://127.0.0.1:12345")
+	agent := buildAgentSpec(cfg, hs, names, testOwnershipLabel(), "http://127.0.0.1:12345", false)
 	agent.Mounts[1].Target = secret
 	if err := validateAgentSpec(
-		cfg, agent, names, "", false, hs.Agent.LaunchState, false, false,
+		cfg, agent, names, "", false, hs.Agent.LaunchState, false, false, false,
 	); err == nil || strings.Contains(err.Error(), secret) {
 		t.Errorf("agent conformance failure leaked or accepted an untrusted field: %v", err)
 	}
@@ -737,15 +737,97 @@ func TestValidateAgentSpecNoCredentials(t *testing.T) {
 	names := namesFor(hs.RunID)
 	if err := validateAgentSpec(
 		cfg,
-		buildAgentSpec(cfg, hs, names, testOwnershipLabel(), "http://127.0.0.1:12345"),
+		buildAgentSpec(cfg, hs, names, testOwnershipLabel(), "http://127.0.0.1:12345", false),
 		names,
 		"",
 		false,
 		hs.Agent.LaunchState,
 		false,
 		false,
+		false,
 	); err != nil {
 		t.Errorf("credential-free agent spec: %v, want nil", err)
+	}
+}
+
+func TestBuildCacheAgentAllowlistEnforcesSeededAndColdTopologies(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig()
+	hs := testHandoffSpec()
+	names := namesFor(hs.RunID)
+
+	seeded := buildAgentSpec(cfg, hs, names, testOwnershipLabel(), "http://127.0.0.1:12345", true)
+	if err := validateAgentSpec(cfg, seeded, names, "", false, hs.Agent.LaunchState, false, false, true); err != nil {
+		t.Fatalf("valid seeded spec refused: %v", err)
+	}
+	if err := verifyAgentAllowlist(agentReport(seeded), seeded, names.BuildCache); err != nil {
+		t.Fatalf("valid seeded report refused: %v", err)
+	}
+
+	if err := validateAgentSpec(cfg, seeded, names, "", false, hs.Agent.LaunchState, false, false, false); err == nil {
+		t.Fatal("cold validateAgentSpec accepted a seeded build-cache mount and env")
+	}
+	if err := verifyAgentAllowlist(agentReport(seeded), seeded, ""); err == nil {
+		t.Fatal("cold verifyAgentAllowlist accepted a seeded build-cache mount and env")
+	}
+
+	cold := buildAgentSpec(cfg, hs, names, testOwnershipLabel(), "http://127.0.0.1:12345", false)
+	if err := validateAgentSpec(cfg, cold, names, "", false, hs.Agent.LaunchState, false, false, true); err == nil {
+		t.Fatal("seeded validateAgentSpec accepted a cold spec")
+	}
+	if err := verifyAgentAllowlist(agentReport(cold), cold, names.BuildCache); err == nil {
+		t.Fatal("seeded verifyAgentAllowlist accepted a cold report")
+	}
+
+	for name, mutate := range map[string]func(*ContainerSpec){
+		"read-only cache mount": func(s *ContainerSpec) {
+			for i := range s.Mounts {
+				if s.Mounts[i].Target == WriterBuildCacheTarget {
+					s.Mounts[i].ReadOnly = true
+				}
+			}
+		},
+		"wrong cache volume": func(s *ContainerSpec) {
+			for i := range s.Mounts {
+				if s.Mounts[i].Target == WriterBuildCacheTarget {
+					s.Mounts[i].Source = "stale-gocache"
+				}
+			}
+		},
+		"host bind at cache target": func(s *ContainerSpec) {
+			for i := range s.Mounts {
+				if s.Mounts[i].Target == WriterBuildCacheTarget {
+					s.Mounts[i].Type = MountBind
+				}
+			}
+		},
+		"altered GOCACHE env": func(s *ContainerSpec) {
+			for i := range s.Env {
+				if strings.HasPrefix(s.Env[i], "GOCACHE=") {
+					s.Env[i] = "GOCACHE=/tmp/elsewhere"
+				}
+			}
+		},
+		"altered GOLANGCI_LINT_CACHE env": func(s *ContainerSpec) {
+			for i := range s.Env {
+				if strings.HasPrefix(s.Env[i], "GOLANGCI_LINT_CACHE=") {
+					s.Env[i] = "GOLANGCI_LINT_CACHE=/tmp/elsewhere"
+				}
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			spec := buildAgentSpec(cfg, hs, names, testOwnershipLabel(), "http://127.0.0.1:12345", true)
+			mutate(&spec)
+			wantCheckFailure(t,
+				validateAgentSpec(cfg, spec, names, "", false, hs.Agent.LaunchState, false, false, true),
+				CheckControlPlaneIsolation,
+			)
+			wantCheckFailure(t,
+				verifyAgentAllowlist(agentReport(spec), spec, names.BuildCache),
+				CheckControlPlaneIsolation,
+			)
+		})
 	}
 }
 

@@ -16,23 +16,24 @@ const (
 )
 
 const (
-	Seeder        = "seeder"
-	Observer      = "observer"
-	InsSeed       = "ins-seed"
-	InsCheck      = "ins-check"
-	PromptSeed    = "prompt-seed"
-	PromptCheck   = "prompt-check"
-	InputsSeed    = "inputs-seed"
-	InputsCheck   = "inputs-check"
-	CfgSeed       = "cfg-seed"
-	CfgCheck      = "cfg-check"
-	ProjectsCheck = "projects-check"
-	SessCheck     = "sess-check"
-	WriterCheck   = "writer-check"
-	CredPre       = "cred-pre"
-	CredPost      = "cred-post"
-	Agent         = "agent"
-	Exporter      = "exporter"
+	Seeder         = "seeder"
+	Observer       = "observer"
+	InsSeed        = "ins-seed"
+	InsCheck       = "ins-check"
+	PromptSeed     = "prompt-seed"
+	PromptCheck    = "prompt-check"
+	InputsSeed     = "inputs-seed"
+	InputsCheck    = "inputs-check"
+	CfgSeed        = "cfg-seed"
+	CfgCheck       = "cfg-check"
+	ProjectsCheck  = "projects-check"
+	SessCheck      = "sess-check"
+	WriterCheck    = "writer-check"
+	CredPre        = "cred-pre"
+	CredPost       = "cred-post"
+	Agent          = "agent"
+	Exporter       = "exporter"
+	BuildCacheSeed = "gocache-seed"
 
 	Workspace  = "ws"
 	Ins        = "ins"
@@ -41,6 +42,7 @@ const (
 	Cfg        = "cfg"
 	Projects   = "projects"
 	SessionEnv = "session-env"
+	BuildCache = "gocache"
 
 	Egress = "egress"
 )
@@ -141,8 +143,9 @@ func RigShapes() []Shape {
 				Seeder, Observer, InsSeed, InsCheck, PromptSeed, PromptCheck,
 				InputsSeed, InputsCheck, CfgSeed, CfgCheck, ProjectsCheck,
 				SessCheck, WriterCheck, CredPre, CredPost, Agent, Exporter,
+				BuildCacheSeed,
 			},
-			Volumes:  []string{Workspace, Ins, Prompt, Inputs, Cfg, Projects, SessionEnv},
+			Volumes:  []string{Workspace, Ins, Prompt, Inputs, Cfg, Projects, SessionEnv, BuildCache},
 			Networks: []string{Egress},
 		},
 		{

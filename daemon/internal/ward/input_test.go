@@ -420,13 +420,13 @@ func TestInputMountCannotBeRedirectedOrMadeWritable(t *testing.T) {
 	hs.Agent.PromptFile = NewPromptFile([]byte("prompt"))
 	hs.Agent.Inputs = files
 	names := namesFor(hs.RunID)
-	if err := validateAgentSpec(testConfig(), buildAgentSpec(testConfig(), hs, names, Label{}, "http://proxy:8080"),
-		names, "", false, hs.Agent.LaunchState, true, true); err != nil {
+	if err := validateAgentSpec(testConfig(), buildAgentSpec(testConfig(), hs, names, Label{}, "http://proxy:8080", false),
+		names, "", false, hs.Agent.LaunchState, true, true, false); err != nil {
 		t.Fatalf("built input mount refused: %v", err)
 	}
 	for _, mutation := range []string{"writable", "wrong_volume", "wrong_target", "in_workspace", "duplicate", "missing", "unexpected"} {
 		t.Run(mutation, func(t *testing.T) {
-			spec := buildAgentSpec(testConfig(), hs, names, Label{}, "http://proxy:8080")
+			spec := buildAgentSpec(testConfig(), hs, names, Label{}, "http://proxy:8080", false)
 			hasInputs := true
 			for index := range spec.Mounts {
 				if spec.Mounts[index].Target != InputFilesTarget {
@@ -450,7 +450,7 @@ func TestInputMountCannotBeRedirectedOrMadeWritable(t *testing.T) {
 				}
 				break
 			}
-			if validateAgentSpec(testConfig(), spec, names, "", false, hs.Agent.LaunchState, true, hasInputs) == nil {
+			if validateAgentSpec(testConfig(), spec, names, "", false, hs.Agent.LaunchState, true, hasInputs, false) == nil {
 				t.Fatal("invalid input mount accepted")
 			}
 		})

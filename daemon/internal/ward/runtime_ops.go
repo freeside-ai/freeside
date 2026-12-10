@@ -175,6 +175,12 @@ func (b *Backend) seedWorkspace(
 	})
 }
 
+func (b *Backend) seedBuildCache(
+	ctx context.Context, hs HandoffSpec, names handoffNames, st *runState,
+) error {
+	return b.runtimeOps.seedBuildCache(ctx, hs, names, st)
+}
+
 func (b *Backend) observeSeededBase(
 	ctx context.Context, hs HandoffSpec, names handoffNames, st *runState,
 ) (string, error) {

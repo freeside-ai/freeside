@@ -34,15 +34,18 @@ const (
 	featureClaudeClean    handoffFeature = "claude_clean_launch_state"
 	featurePromptFile     handoffFeature = "prompt_file"
 	featureOperatorInputs handoffFeature = "operator_inputs"
+	featureBuildCache     handoffFeature = "build_cache"
 )
 
 var AllHandoffFeatures = []handoffFeature{
 	featureAlways, featureAuthStoreLease, featureClaudeClean, featurePromptFile, featureOperatorInputs,
+	featureBuildCache,
 }
 
 func (f handoffFeature) valid() bool {
 	switch f {
-	case featureAlways, featureAuthStoreLease, featureClaudeClean, featurePromptFile, featureOperatorInputs:
+	case featureAlways, featureAuthStoreLease, featureClaudeClean, featurePromptFile, featureOperatorInputs,
+		featureBuildCache:
 		return true
 	default:
 		return false
@@ -61,6 +64,8 @@ func (f handoffFeature) enabledBy(hs HandoffSpec) bool {
 		return hs.Agent.PromptFile != nil
 	case featureOperatorInputs:
 		return len(hs.Agent.Inputs) > 0
+	case featureBuildCache:
+		return hs.BuildCache != nil
 	}
 	return false
 }
@@ -161,6 +166,11 @@ var handoffRoles = []handoffRole{
 		claim: func(s *runState) *objectClaim { return &s.exporter },
 	},
 	{
+		role: wardname.BuildCacheSeed, kind: handoffContainer, feature: featureBuildCache, recoveryReap: 17,
+		name:  func(n *handoffNames) *string { return &n.BuildCacheSeeder },
+		claim: func(s *runState) *objectClaim { return &s.buildCacheSeeder },
+	},
+	{
 		role: wardname.Prompt, kind: handoffVolume, feature: featurePromptFile,
 		name:  func(n *handoffNames) *string { return &n.Prompt },
 		claim: func(s *runState) *objectClaim { return &s.prompt },
@@ -194,6 +204,11 @@ var handoffRoles = []handoffRole{
 		role: wardname.SessionEnv, kind: handoffVolume, feature: featureClaudeClean,
 		name:  func(n *handoffNames) *string { return &n.SessionScratch },
 		claim: func(s *runState) *objectClaim { return &s.sessionScratch },
+	},
+	{
+		role: wardname.BuildCache, kind: handoffVolume, feature: featureBuildCache,
+		name:  func(n *handoffNames) *string { return &n.BuildCache },
+		claim: func(s *runState) *objectClaim { return &s.buildCache },
 	},
 	{
 		role: wardname.Egress, kind: handoffNetwork, feature: featureAlways,

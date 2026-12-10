@@ -524,7 +524,7 @@ func TestCreateContainerArgs(t *testing.T) {
 		t.Errorf("args = %q, want %q", args, want)
 	}
 
-	agent := buildAgentSpec(cfg, hs, names, testOwnershipLabel(), "http://127.0.0.1:12345")
+	agent := buildAgentSpec(cfg, hs, names, testOwnershipLabel(), "http://127.0.0.1:12345", false)
 	agentArgs, err := createContainerArgs(agent)
 	if err != nil {
 		t.Fatal(err)

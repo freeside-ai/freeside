@@ -558,7 +558,7 @@ func (b *CodexReviewLifecycle) codexReview(
 	if err != nil {
 		return nil, failw(CheckControlPlaneIsolation, err, "authenticate Codex review container: %v", err)
 	}
-	if err := verifyAgentAllowlist(containerReport, spec); err != nil {
+	if err := verifyAgentAllowlist(containerReport, spec, ""); err != nil {
 		return nil, err
 	}
 	if err := cfg.Journal.MarkCodexReviewIntentResource(ctx, launch.RunID,
@@ -2176,7 +2176,7 @@ func (b *CodexReviewLifecycle) reconstructCodexReview(
 	if err := validateReviewAgentSpec(b.reviewProvider(), cfg, req, spec, prepared); err != nil {
 		return err
 	}
-	return verifyAgentAllowlist(report, spec)
+	return verifyAgentAllowlist(report, spec, "")
 }
 
 func sameCodexReviewBinding(a, b CodexReviewJournalBinding) bool {

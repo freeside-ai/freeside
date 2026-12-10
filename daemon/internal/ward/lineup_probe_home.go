@@ -116,7 +116,7 @@ func (r *lineupProbeRun) probeHome(
 	if err := r.ops.runHelperRole(ctx, helperRole{
 		spec: spec, label: "lineup probe container", claim: &r.container, owner: r.owner,
 		check: CheckTeardown, class: LaunchReview, timeout: antigravityStoppedWait,
-		verify:  func(rep InspectReport) error { return verifyAgentAllowlist(rep, spec) },
+		verify:  func(rep InspectReport) error { return verifyAgentAllowlist(rep, spec, "") },
 		journal: func(string) error { return p.Credential.hold.verifyStillAdmissible(ctx) },
 		startAttached: func(ctx context.Context) error {
 			startCtx, cancel := context.WithTimeout(ctx, lineupProbeTimeout)

@@ -245,7 +245,7 @@ func TestPromptMountCannotBeRedirectedOrMadeWritable(t *testing.T) {
 	names := namesFor(hs.RunID)
 	for _, mutation := range []string{"writable", "wrong_volume", "wrong_target", "duplicate", "missing"} {
 		t.Run(mutation, func(t *testing.T) {
-			spec := buildAgentSpec(testConfig(), hs, names, Label{}, "http://proxy:8080")
+			spec := buildAgentSpec(testConfig(), hs, names, Label{}, "http://proxy:8080", false)
 			for index := range spec.Mounts {
 				if spec.Mounts[index].Target != PromptFileTarget {
 					continue
@@ -264,7 +264,7 @@ func TestPromptMountCannotBeRedirectedOrMadeWritable(t *testing.T) {
 				}
 				break
 			}
-			if validateAgentSpec(testConfig(), spec, names, "", false, hs.Agent.LaunchState, true, false) == nil {
+			if validateAgentSpec(testConfig(), spec, names, "", false, hs.Agent.LaunchState, true, false, false) == nil {
 				t.Fatal("invalid prompt mount accepted")
 			}
 		})

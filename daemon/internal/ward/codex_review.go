@@ -2165,7 +2165,7 @@ func verifyCodexReviewAllowlistShape(
 	if err := validateReviewAgentSpec(provider, cfg, req, spec, binding); err != nil {
 		return CodexReviewJournalBinding{}, err
 	}
-	if err := verifyAgentAllowlist(rep, spec); err != nil {
+	if err := verifyAgentAllowlist(rep, spec, ""); err != nil {
 		return CodexReviewJournalBinding{}, err
 	}
 	binding.AgentsShadowPreStartObserverFingerprint = freshShadow.observerFingerprint

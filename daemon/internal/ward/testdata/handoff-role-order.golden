@@ -17,6 +17,7 @@
     "delete-container cred-post",
     "delete-container agent",
     "delete-container exporter",
+    "delete-container gocache-seed",
     "delete-volume prompt",
     "delete-volume inputs",
     "delete-volume ws",
@@ -24,6 +25,7 @@
     "delete-volume cfg",
     "delete-volume projects",
     "delete-volume session-env",
+    "delete-volume gocache",
     "delete-network egress"
   ],
   "recovery_adoption_reap": [
@@ -42,7 +44,8 @@
     "delete-container prompt-check",
     "delete-container inputs-seed",
     "delete-container inputs-check",
-    "delete-container cred-pre"
+    "delete-container cred-pre",
+    "delete-container gocache-seed"
   ],
   "recovery_attempted": [
     {
@@ -57,8 +60,10 @@
         "delete-container cred-post",
         "delete-container agent",
         "delete-container exporter",
+        "delete-container gocache-seed",
         "delete-volume ws",
         "delete-volume ins",
+        "delete-volume gocache",
         "delete-network egress"
       ]
     },
@@ -78,11 +83,13 @@
         "delete-container cred-post",
         "delete-container agent",
         "delete-container exporter",
+        "delete-container gocache-seed",
         "delete-volume ws",
         "delete-volume ins",
         "delete-volume cfg",
         "delete-volume projects",
         "delete-volume session-env",
+        "delete-volume gocache",
         "delete-network egress"
       ]
     },
@@ -104,12 +111,14 @@
         "delete-container cred-post",
         "delete-container agent",
         "delete-container exporter",
+        "delete-container gocache-seed",
         "delete-volume prompt",
         "delete-volume ws",
         "delete-volume ins",
         "delete-volume cfg",
         "delete-volume projects",
         "delete-volume session-env",
+        "delete-volume gocache",
         "delete-network egress"
       ]
     },
@@ -133,6 +142,7 @@
         "delete-container cred-post",
         "delete-container agent",
         "delete-container exporter",
+        "delete-container gocache-seed",
         "delete-volume prompt",
         "delete-volume inputs",
         "delete-volume ws",
@@ -140,6 +150,7 @@
         "delete-volume cfg",
         "delete-volume projects",
         "delete-volume session-env",
+        "delete-volume gocache",
         "delete-network egress"
       ]
     }
@@ -152,6 +163,7 @@
       "freeside-handoff-golden-run-cred-post",
       "freeside-handoff-golden-run-cred-pre",
       "freeside-handoff-golden-run-exporter",
+      "freeside-handoff-golden-run-gocache-seed",
       "freeside-handoff-golden-run-inputs-check",
       "freeside-handoff-golden-run-inputs-seed",
       "freeside-handoff-golden-run-ins-check",
@@ -166,6 +178,7 @@
     ],
     "Volumes": [
       "freeside-handoff-golden-run-cfg",
+      "freeside-handoff-golden-run-gocache",
       "freeside-handoff-golden-run-inputs",
       "freeside-handoff-golden-run-ins",
       "freeside-handoff-golden-run-projects",
