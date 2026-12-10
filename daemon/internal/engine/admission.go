@@ -297,22 +297,29 @@ type taskModeAnswer struct {
 }
 
 func (e *Engine) taskMode(ctx context.Context, run domain.Run, project ProjectAuthority) (taskModeAnswer, error) {
+	var answer taskModeAnswer
+	err := e.store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		answer, err = readTaskMode(ctx, tx, run, project)
+		return err
+	})
+	return answer, err
+}
+
+func readTaskMode(
+	ctx context.Context, tx *store.ReadTx, run domain.Run, project ProjectAuthority,
+) (taskModeAnswer, error) {
 	var (
 		setting    *domain.TaskExecutionMode
 		admissions []domain.ExecutionAdmission
+		err        error
 	)
-	if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
-		if run.TaskID == "" {
-			admissions, err = tx.ListRunExecutionAdmissionRecords(ctx, run.ID)
-			return err
-		}
-		if setting, err = tx.TaskExecutionMode(ctx, run.TaskID); err != nil {
-			return err
-		}
+	if run.TaskID == "" {
+		admissions, err = tx.ListRunExecutionAdmissionRecords(ctx, run.ID)
+	} else if setting, err = tx.TaskExecutionMode(ctx, run.TaskID); err == nil {
 		admissions, err = tx.ListTaskExecutionAdmissionRecords(ctx, run.TaskID)
-		return err
-	}); err != nil {
+	}
+	if err != nil {
 		return taskModeAnswer{}, fmt.Errorf("read run %s execution mode: %w", run.ID, err)
 	}
 	hasImage := project.RecipeBinding == nil
