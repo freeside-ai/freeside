@@ -61,6 +61,9 @@ func TestReviewAdmissionIsWrittenOnce(t *testing.T) {
 		"a later lineup":   func(a *domain.ReviewAdmission) { a.AgentBinding.LineupRevision = a.AgentBinding.LaunchDigest },
 		"a later instant":  func(a *domain.ReviewAdmission) { a.AdmittedAt = a.AdmittedAt.Add(time.Second) },
 		"the other arm":    func(a *domain.ReviewAdmission) { a.Role = domain.RoleShadowReviewer },
+		"the cordon": func(a *domain.ReviewAdmission) {
+			a.RunnerClass, a.ExecutionHostID = domain.BackendCordonedHostProcess, domain.DaemonHostID
+		},
 	} {
 		second := first
 		mutate(&second)

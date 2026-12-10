@@ -15,15 +15,49 @@ type ReviewAdmission struct {
 	LineageGroup   string                `json:"lineage_group"`
 	AgentBinding   AdmissionAgentBinding `json:"agent_binding"`
 	AdmittedAt     time.Time             `json:"admitted_at"`
+
+	RunnerClass     RunnerBackendClass `json:"runner_class,omitempty"`
+	ExecutionHostID ExecutionHostID    `json:"execution_host_id,omitempty"`
 }
 
 func NewReviewAdmission(admission ReviewAdmission) (ReviewAdmission, error) {
 	admission.AdmittedAt = admission.AdmittedAt.UTC()
 	admission.AgentBinding = *canonicalAgentBinding(&admission.AgentBinding)
+	if admission.Class() == BackendFreshVMReadOnlyVolumeHandoff && admission.Host() == DaemonHostID {
+		admission.RunnerClass, admission.ExecutionHostID = "", ""
+	}
 	if err := admission.Validate(); err != nil {
 		return ReviewAdmission{}, err
 	}
 	return admission, nil
+}
+
+func (a ReviewAdmission) Class() RunnerBackendClass {
+	if a.RunnerClass == "" {
+		return BackendFreshVMReadOnlyVolumeHandoff
+	}
+	return a.RunnerClass
+}
+
+func (a ReviewAdmission) Host() ExecutionHostID {
+	if a.ExecutionHostID == "" {
+		return DaemonHostID
+	}
+	return a.ExecutionHostID
+}
+
+func (a ReviewAdmission) Cordoned() bool { return a.Class() == BackendCordonedHostProcess }
+
+func (a ReviewAdmission) validatePlacement() error {
+	switch {
+	case a.RunnerClass == "" && a.ExecutionHostID == "":
+	case a.RunnerClass == BackendCordonedHostProcess && a.ExecutionHostID == DaemonHostID:
+	default:
+		return fmt.Errorf("review admission %s runs class %q on host %q, and a review runs warded "+
+			"or cordoned on the daemon's host: %w",
+			a.InvocationID, a.RunnerClass, a.ExecutionHostID, ErrReviewAdmissionInvalid)
+	}
+	return nil
 }
 
 func (a ReviewAdmission) Validate() error {
@@ -40,6 +74,9 @@ func (a ReviewAdmission) Validate() error {
 		return fmt.Errorf("review admission admitted_at: %w", ErrMissingTimestamp)
 	case a.AdmittedAt.Location() != time.UTC:
 		return fmt.Errorf("review admission admitted_at: %w", ErrTimestampNotUTC)
+	}
+	if err := a.validatePlacement(); err != nil {
+		return err
 	}
 	if err := a.AgentBinding.Validate(); err != nil {
 		return fmt.Errorf("review admission %s: %w", a.InvocationID, err)
