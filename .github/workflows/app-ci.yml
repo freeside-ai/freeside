@@ -17,21 +17,26 @@ jobs:
     container: swift:6.3
     steps:
       - uses: actions/checkout@v4
-      - name: Probe container prerequisites
+      - name: Probe container prerequisites and install python3
         run: |
-          id
-          ls -ld "$GITHUB_WORKSPACE"
-          which python3 python3.12 python3.11 || true
-          python3 --version || true
-          python3.12 --version || true
-          swift --version
-          echo "--- git before safe.directory ---"
-          git rev-parse HEAD:app || echo "git rev-parse FAILED (exit $?)"
-          git -C app ls-files | head -n 5 || echo "git ls-files FAILED (exit $?)"
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          echo "--- git after safe.directory ---"
-          git rev-parse HEAD:app
-          git -C app ls-files | head -n 5
+          dpkg -l '*python*' 2>&1 || true
+          find /usr -maxdepth 3 -name 'python*' 2>/dev/null || true
+          which perl 2>/dev/null || true
+          t0="$(date +%s)"
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends python3-minimal
+          t1="$(date +%s)"
+          echo "python3-minimal install took $((t1 - t0))s"
+          if python3 -c 'import argparse, hashlib, os, re, stat, subprocess, sys, tempfile; print("python3-minimal stdlib ok")'; then
+            echo "python3-minimal sufficient"
+          else
+            echo "python3-minimal missing stdlib; installing python3"
+            t2="$(date +%s)"
+            apt-get install -y -qq --no-install-recommends python3
+            t3="$(date +%s)"
+            echo "python3 install took $((t3 - t2))s (total $((t3 - t0))s)"
+            python3 -c 'import argparse, hashlib, os, re, stat, subprocess, sys, tempfile; print("python3 stdlib ok")'
+          fi
       - name: Resolve the Linux Swift build key
         id: swift-key
         run: |
@@ -100,6 +105,11 @@ jobs:
     container: swift:6.3
     steps:
       - uses: actions/checkout@v4
+      - name: Install python3 for probe
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends python3-minimal
+          python3 -c 'import argparse, hashlib, tempfile' || apt-get install -y -qq --no-install-recommends python3
       - name: Resolve the Linux Swift build key
         id: swift-key
         run: |
