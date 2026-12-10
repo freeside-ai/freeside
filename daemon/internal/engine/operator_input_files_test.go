@@ -81,6 +81,13 @@ func taskAttachment(name string, media domain.TaskAttachmentMediaType, body []by
 
 func (f inputFilesFixture) admitAs(t *testing.T, role domain.RoleName) (domain.ExecutionAdmission, bool, error) {
 	t.Helper()
+	binding, stage := f.bindingAs(t, role)
+	admission, _, admitted, err := f.engine.admitAttempt(context.Background(), binding, stage, binding.invocation.ID)
+	return admission, admitted, err
+}
+
+func (f inputFilesFixture) bindingAs(t *testing.T, role domain.RoleName) (invocationBinding, domain.Stage) {
+	t.Helper()
 	binding := f.binding
 	runID := binding.run.ID
 	var stage domain.Stage
@@ -101,8 +108,7 @@ func (f inputFilesFixture) admitAs(t *testing.T, role domain.RoleName) (domain.E
 	default:
 		t.Fatalf("role %s is not a writer", role)
 	}
-	admission, _, admitted, err := f.engine.admitAttempt(context.Background(), binding, stage, binding.invocation.ID)
-	return admission, admitted, err
+	return binding, stage
 }
 
 func TestWardWritersReceiveOperatorInputFiles(t *testing.T) {

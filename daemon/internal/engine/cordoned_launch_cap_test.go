@@ -45,9 +45,21 @@ func newCordonedImplementer(t *testing.T) cordonedImplementer {
 	if result, err := engine.Reconcile(ctx); err != nil || result.ResultsAccepted != 1 {
 		t.Fatalf("specification reconcile = %+v, %v", result, err)
 	}
+	cordon := composeProvenDaemonCordon(t, f.store, engine)
+	runID := domain.RunID("implementation-run")
+	id := productionInvocationID(runID)
+	driver.Script(id, execfake.StageScript{RunningInspects: 10, Outcome: execfake.OutcomeFail})
+	return cordonedImplementer{
+		specificationFixture: f, driver: driver, engine: engine, cordon: cordon, runID: runID, id: id,
+	}
+}
+
+func composeProvenDaemonCordon(t *testing.T, st *store.Store, engine *Engine) execfake.RunnerBackend {
+	t.Helper()
+	ctx := t.Context()
 	engine.admission.environment.OperatingMode = domain.ModeUnattended
 	engine.admission.environment.ReviewConfigurationDigest = "sha256:review-config"
-	seedUnattendedAdmissionTrust(t, f.store, engine.admission.environment.Base)
+	seedUnattendedAdmissionTrust(t, st, engine.admission.environment.Base)
 	cordon := execfake.RunnerBackend{
 		BackendName: string(domain.BackendCordonedHostProcess),
 		Caps:        exec.NewCapabilitySet(domain.CordonedCapabilities()...),
@@ -61,18 +73,13 @@ func newCordonedImplementer(t *testing.T) cordonedImplementer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+	if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		_, err := tx.RecordBackendConformance(ctx, domain.DaemonHostID, proof)
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	runID := domain.RunID("implementation-run")
-	id := productionInvocationID(runID)
-	driver.Script(id, execfake.StageScript{RunningInspects: 10, Outcome: execfake.OutcomeFail})
-	return cordonedImplementer{
-		specificationFixture: f, driver: driver, engine: engine, cordon: cordon, runID: runID, id: id,
-	}
+	return cordon
 }
 
 func TestCordonedDispatchWaitsForAPlaceAndReservesNoMemory(t *testing.T) {
@@ -183,5 +190,85 @@ func TestLaunchOrderWaitsOnTheRefusingResource(t *testing.T) {
 	}
 	if got := waitsOn(); got != store.LaunchWaitMemory {
 		t.Fatalf("after a memory refusal inside the refresh the launch waits on %q", got)
+	}
+}
+
+func TestACordonedSpecifierWaitsForTheDaemonsHost(t *testing.T) {
+	t.Parallel()
+	for daemon, hold := range map[string]domain.RunHoldReason{
+		"full":         domain.HoldCordonedLaunchCap,
+		"not composed": domain.HoldBackendNotConformant,
+	} {
+		t.Run(daemon, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			f := newSpecificationFixture(t, false, 4)
+			f.launchBound = ward.LaunchBound{BudgetMiB: 3072, RuntimeVersion: ward.RuntimeNone}
+			driver := f.newDriver(t)
+			id := specificationInvocationID("specification-run", 1)
+			scriptSpecification(t, driver, id, 0)
+			f.submit(t)
+			engine := f.newEngine(t, driver)
+			moveProject(engine, nil)
+			cordon := composeProvenDaemonCordon(t, f.store, engine)
+			digest := agentTestDigest("5")
+			addRunnerHost(t, f.store, "studio")
+			proveHost(t, f.store, "studio", domain.BackendCordonedHostProcess, digest, domain.CordonedCapabilities())
+			engine.admission.namedHosts = []domain.ExecutionHostID{"studio"}
+			engine.admission.hostConfiguration = func(domain.ExecutionHostID, domain.RunnerBackendClass) domain.Digest {
+				return digest
+			}
+			setCount := func(count int) {
+				if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
+					_, err := tx.SetExecutionHostCordonedCountOverride(ctx, domain.DaemonHostID, &count)
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			switch daemon {
+			case "full":
+				setCount(1)
+				if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
+					_, err := tx.AdmitCordonedCheck(ctx, domain.CordonedCheckAdmission{
+						InvocationID: "verify-other", RunID: "specification-run",
+						IsolationClass:  domain.BackendCordonedHostProcess,
+						ExecutionHostID: domain.DaemonHostID, BackendConfigurationDigest: cordon.ConfigurationDigest(),
+						OperatingMode: domain.ModeUnattended, Commands: 1, AdmittedAt: *f.now,
+					}, domain.CordonedCapabilities())
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+			case "not composed":
+				engine.admission.cordons = nil
+			}
+			for range 2 {
+				if _, err := engine.Reconcile(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if got := storedRunHold(t, f.store, "specification-run"); got == nil || got.Reason != hold {
+					t.Fatalf("hold = %+v, want %s", got, hold)
+				}
+				if spec, started := driver.StartSpec(id); started {
+					t.Fatalf("the specifier started as %q on %q with the daemon's host %s", spec.RunnerClass, spec.ExecutionHostID, daemon)
+				}
+			}
+			switch daemon {
+			case "full":
+				setCount(2)
+			case "not composed":
+				engine.admission.cordons = daemonCordon(cordon)
+			}
+			if _, err := engine.Reconcile(ctx); err != nil {
+				t.Fatal(err)
+			}
+			spec, started := driver.StartSpec(id)
+			if !started || spec.RunnerClass != domain.BackendCordonedHostProcess || spec.ExecutionHostID != domain.DaemonHostID ||
+				spec.EgressProfile != domain.EgressHostOpen {
+				t.Fatalf("started %t as %q on %q with %s, want the cordon on the daemon's host with host_open",
+					started, spec.RunnerClass, spec.ExecutionHostID, spec.EgressProfile)
+			}
+		})
 	}
 }

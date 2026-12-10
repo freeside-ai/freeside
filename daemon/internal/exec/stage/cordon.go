@@ -232,22 +232,30 @@ func (d *Driver) cordonLaunchFailed(ctx context.Context, port CordonGate, in int
 	return d.cordonRefusedResult(in.InvocationID), nil
 }
 
+func cordonedRoleName(in intent) string {
+	if in.Spec.StageID == domain.SpecificationStageID(in.Spec.RunID) {
+		return "specifier"
+	}
+	return "writer"
+}
+
 func (d *Driver) cordonFailedResult(ctx context.Context, in intent, end CordonEnd) (exec.StageResult, error) {
+	role := cordonedRoleName(in)
 	var summary string
 	switch end.EndedBy {
 	case CordonEndedByExited:
 		switch {
 		case end.ExitCode == -1:
-			summary = d.displayName + " writer was ended by a signal."
+			summary = fmt.Sprintf("%s %s was ended by a signal.", d.displayName, role)
 		case end.ExitCode >= 1 && end.ExitCode <= 255:
-			summary = fmt.Sprintf("%s writer exited with status %d.", d.displayName, end.ExitCode)
+			summary = fmt.Sprintf("%s %s exited with status %d.", d.displayName, role, end.ExitCode)
 		default:
 			return exec.StageResult{}, fmt.Errorf("%w: invalid cordoned exit code %d", ErrRecoveryRetryable, end.ExitCode)
 		}
 	case CordonEndedByStalled:
-		summary = d.displayName + " writer stalled: it wrote nothing for the cordon's stall limit."
+		summary = fmt.Sprintf("%s %s stalled: it wrote nothing for the cordon's stall limit.", d.displayName, role)
 	case CordonEndedByCanceled, CordonEndedByLost:
-		return exec.StageResult{}, fmt.Errorf("%w: a %s cordoned run is not a failed writer", ErrRecoveryRetryable, end.EndedBy)
+		return exec.StageResult{}, fmt.Errorf("%w: a %s cordoned run is not a failed %s", ErrRecoveryRetryable, end.EndedBy, role)
 	}
 	if summary == "" {
 		return exec.StageResult{}, fmt.Errorf("%w: invalid cordoned end %q", ErrRecoveryRetryable, end.EndedBy)
@@ -269,7 +277,7 @@ func (d *Driver) cordonExportRefusedResult(in intent, refusal *CordonExportRefus
 		"invocation", string(in.InvocationID), "run", in.RunID, "error", refusal.Err)
 	return exec.StageResult{
 		InvocationID: in.InvocationID, Status: exec.StatusFailed,
-		Summary: truncateFailureSummary(d.displayName + " writer's export was refused: " + refusal.Reason),
+		Summary: truncateFailureSummary(d.displayName + " " + cordonedRoleName(in) + "'s export was refused: " + refusal.Reason),
 	}
 }
 

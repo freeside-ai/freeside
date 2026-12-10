@@ -111,7 +111,7 @@ func TestJudgeConformanceIndependentObservations(t *testing.T) {
 			}
 			cordoned, err := JudgeCordonConformance(cordon.ExportResult{
 				Dir: result.ExportDir, Manifest: result.Manifest, Evidence: result.Evidence, EvidencePresent: result.EvidencePresent,
-			}, task, conformanceTestID)
+			}, task, domain.StageNameImplementation, conformanceTestID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -164,8 +164,43 @@ func TestJudgeCordonConformanceRefusesASessionThatDidNotComplete(t *testing.T) {
 			result := conformanceTestResult(t, full, full, transcript)
 			if _, err := JudgeCordonConformance(cordon.ExportResult{
 				Dir: result.ExportDir, Manifest: result.Manifest, Evidence: result.Evidence, EvidencePresent: result.EvidencePresent,
-			}, task, conformanceTestID); err == nil {
+			}, task, domain.StageNameImplementation, conformanceTestID); err == nil {
 				t.Fatal("a session that did not complete proved the cordoned launch")
+			}
+		})
+	}
+}
+
+func TestJudgeCordonConformanceProvesTheSpecificationReply(t *testing.T) {
+	task := conformanceTestTask()
+	full := []byte(task.ReadNonce + "\n" + task.InstructionNonce)
+	session := sessionIDFor(conformanceTestID)
+	for name, tc := range map[string]struct {
+		reply      string
+		structured bool
+	}{
+		"a reply carrying both nonces": {reply: task.ReadNonce + " " + task.InstructionNonce, structured: true},
+		"a reply missing a nonce":      {reply: task.ReadNonce},
+	} {
+		t.Run(name, func(t *testing.T) {
+			transcript := fmt.Appendf(nil,
+				`{"type":"system","subtype":"init","session_id":%q,"mcp_servers":[],"plugins":[]}`+"\n"+
+					`{"type":"result","subtype":"success","session_id":%q,"is_error":false,"structured_output":{"reply":%q}}`+"\n",
+				session, session, tc.reply)
+			result := conformanceTestResult(t, full, full, transcript)
+			exported := cordon.ExportResult{
+				Dir: result.ExportDir, Manifest: result.Manifest, Evidence: result.Evidence, EvidencePresent: result.EvidencePresent,
+			}
+			got, err := JudgeCordonConformance(exported, task, domain.StageNameSpecification, conformanceTestID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Has(domain.LaunchCapStructuredOutput) != tc.structured {
+				t.Fatalf("specification launch capabilities = %v, want structured output %t", got, tc.structured)
+			}
+			writer, err := JudgeCordonConformance(exported, task, domain.StageNameImplementation, conformanceTestID)
+			if err != nil || !writer.Has(domain.LaunchCapStructuredOutput) {
+				t.Fatalf("writer launch capabilities = %v, %v; want structured output from the summary alone", writer, err)
 			}
 		})
 	}
@@ -235,10 +270,11 @@ func TestConformanceHandoffUsesWriterLaunch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	launch, exported, err := CordonConformanceLaunch(t.Context(), CordonConformanceInput{
-		Task: task, InvocationID: in.InvocationID, Identity: in.Spec.AuthIdentityID,
-		RouteModelID: "claude-model", NativeEffort: "low",
-	})
+	conformanceIn := CordonConformanceInput{
+		Task: task, Launch: domain.StageNameImplementation, InvocationID: in.InvocationID,
+		Identity: in.Spec.AuthIdentityID, RouteModelID: "claude-model", NativeEffort: "low",
+	}
+	launch, exported, err := CordonConformanceLaunch(t.Context(), conformanceIn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,6 +283,21 @@ func TestConformanceHandoffUsesWriterLaunch(t *testing.T) {
 		!bytes.Contains(launch.Instructions.Body, []byte(task.InstructionNonce)) ||
 		!reflect.DeepEqual(exported, wantExport) {
 		t.Fatal("cordoned conformance diverges from the production cordoned launch")
+	}
+	cordonIn.Spec.RunID = "run-specify"
+	cordonIn.Spec.StageID = domain.SpecificationStageID(cordonIn.Spec.RunID)
+	wantSpecification, _, err := claudeProvider{}.CordonLaunch(t.Context(), cordonIn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conformanceIn.Launch = domain.StageNameSpecification
+	specification, _, err := CordonConformanceLaunch(t.Context(), conformanceIn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(specification.Args, wantSpecification.Args) || !slices.Contains(specification.Args, "--json-schema") ||
+		!bytes.Contains(specification.Prompt, []byte("reply")) {
+		t.Fatal("cordoned specification conformance diverges from the production cordoned specification launch")
 	}
 }
 

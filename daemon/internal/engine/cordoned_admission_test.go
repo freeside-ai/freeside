@@ -837,3 +837,88 @@ func TestWithNamedHostsRefusesAHostThatIsNotNamed(t *testing.T) {
 		}
 	}
 }
+
+func moveProject(e *Engine, mode *domain.ExecutionMode) {
+	base := e.admission.environment.Base
+	e.projectAuthoritySource = FixedProjectAuthority(ProjectAuthority{
+		Repo: base.Repo, RepositoryID: base.RepositoryID, BaseRef: base.BaseRef,
+		ExecutionMode: mode, MovedToCordoned: true,
+	})
+}
+
+func TestAMovedProjectsSpecifierRunsUnderTheCordonOnTheDaemonsHostOnly(t *testing.T) {
+	t.Parallel()
+	specification := domain.StageNameSpecification
+	for _, tc := range []struct {
+		name     string
+		mode     *domain.ExecutionMode
+		moved    bool
+		cordoned bool
+	}{
+		{name: "cordoned mode, moved", moved: true, cordoned: true},
+		{name: "cordoned mode, not moved"},
+		{name: "ward mode, moved", mode: new(domain.ExecutionModeWard), moved: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newInputFilesFixture(t)
+			f.recordProof(t, agentTestProof(t, domain.BackendCordonedHostProcess, &specification, domain.ConformancePassed))
+			f.composeCordon()
+			addRunnerHost(t, f.store, "studio")
+			f.engine.admission.namedHosts = []domain.ExecutionHostID{"studio"}
+			f.engine.admission.hostConfiguration = func(domain.ExecutionHostID, domain.RunnerBackendClass) domain.Digest {
+				return agentTestDigest("5")
+			}
+			if tc.moved {
+				moveProject(f.engine, tc.mode)
+			} else {
+				f.setProjectExecutionMode(tc.mode)
+			}
+			f.bindConversation(t, 1, inputMessage(t, 1, domain.AuthorUser))
+			binding, stage := f.bindingAs(t, domain.RoleSpecifier)
+			offers, _, admitted, err := f.engine.admitAttemptOffers(t.Context(), binding, stage, binding.invocation.ID)
+			if err != nil || !admitted || len(offers.Admissions) != 1 || len(offers.Closed) != 0 {
+				t.Fatalf("admit = %+v, %t, %v; want one offer", offers, admitted, err)
+			}
+			offer := offers.Admissions[0]
+			want := struct {
+				backend string
+				host    domain.ExecutionHostID
+				egress  domain.EgressProfile
+			}{(stageInputBackend{}).Name(), domain.DaemonHostID, domain.EgressProviderOnly}
+			if tc.cordoned {
+				want.backend, want.egress = string(domain.BackendCordonedHostProcess), domain.EgressHostOpen
+			}
+			if offer.Backend != want.backend || offer.Host() != want.host || offer.EgressProfile != want.egress {
+				t.Fatalf("specifier offered on %s on %s with %s, want %+v", offer.Backend, offer.Host(), offer.EgressProfile, want)
+			}
+		})
+	}
+}
+
+func TestCordonedSpecifierAdmissionReChecksTheSpecificationProof(t *testing.T) {
+	t.Parallel()
+	specification := domain.StageNameSpecification
+	f := newInputFilesFixture(t)
+	f.composeCordon()
+	moveProject(f.engine, nil)
+	f.bindConversation(t, 1, inputMessage(t, 1, domain.AuthorUser))
+	_, admitted, err := f.admitAs(t, domain.RoleSpecifier)
+	if admitted || !errors.Is(err, ErrAgentNotAdmissible) {
+		t.Fatalf("cordoned specifier on the writer's proof alone = %t, %v; want a refusal", admitted, err)
+	}
+	if detail := admissionRefusalDetail(err); detail == nil || detail.Check != domain.AdmissionCheckAgentLaunchCoverage {
+		t.Fatalf("refusal detail = %s, want %s", renderDetail(detail), domain.AdmissionCheckAgentLaunchCoverage)
+	}
+	if admission, admitted, err := f.admitAs(t, domain.RoleImplementer); err != nil || !admitted ||
+		admission.Backend != string(domain.BackendCordonedHostProcess) {
+		t.Fatalf("cordoned writer without a specification proof = %s, %t, %v; want it admitted to the cordon",
+			admission.Backend, admitted, err)
+	}
+	f.recordProof(t, agentTestProof(t, domain.BackendCordonedHostProcess, &specification, domain.ConformancePassed))
+	admission, admitted, err := f.admitAs(t, domain.RoleSpecifier)
+	if err != nil || !admitted || admission.Backend != string(domain.BackendCordonedHostProcess) {
+		t.Fatalf("cordoned specifier after its proof passed = %s, %t, %v; want it admitted to the cordon",
+			admission.Backend, admitted, err)
+	}
+}

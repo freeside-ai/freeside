@@ -33,7 +33,33 @@ const (
 	cordonAdapterReleaseBudget = 3 * time.Minute
 )
 
-var cordonedWriterProof = CordonedAdapterProof(domain.StageNameImplementation)
+var (
+	cordonedWriterProof        = CordonedAdapterProof(domain.StageNameImplementation)
+	cordonedSpecificationProof = CordonedAdapterProof(domain.StageNameSpecification)
+)
+
+type cordonedLaunchProof struct {
+	proof AdapterProof
+	role  domain.RoleName
+}
+
+func (l cordonedLaunchProof) launch() domain.StageName { return *l.proof.Launch }
+
+var cordonedLaunchProofs = []cordonedLaunchProof{
+	{proof: cordonedWriterProof, role: domain.RoleImplementer},
+	{proof: cordonedSpecificationProof, role: domain.RoleSpecifier},
+}
+
+func cordonedLaunchProofFor(launch domain.StageName) (cordonedLaunchProof, bool) {
+	if launch == "" {
+		launch = domain.StageNameImplementation
+	}
+	at := slices.IndexFunc(cordonedLaunchProofs, func(proof cordonedLaunchProof) bool { return proof.launch() == launch })
+	if at < 0 {
+		return cordonedLaunchProof{}, false
+	}
+	return cordonedLaunchProofs[at], true
+}
 
 type CordonProofLauncher interface {
 	Launch(context.Context, cordon.LaunchRequest) (cordon.LaunchResult, error)
@@ -74,7 +100,7 @@ type CordonAdapterProof struct {
 	RequireProof bool
 	Logger       *slog.Logger
 
-	unfinished bool
+	unfinished map[domain.StageName]bool
 	unreleased map[domain.ExecutionHostID]bool
 }
 
@@ -93,6 +119,7 @@ var errCordonProofRunUnreleased = errors.New("an earlier proof's run there isn't
 type cordonAdapterProofIntent struct {
 	Version      int
 	InvocationID domain.InvocationID
+	Launch       domain.StageName `json:",omitempty"`
 	Host         domain.ExecutionHostID
 	Seed         string
 	Export       cordon.ExportRequest
@@ -120,14 +147,20 @@ func adapterProofStands(ctx context.Context, st *store.Store, proof AdapterProof
 }
 
 func (p *CordonAdapterProof) ProveHeld(ctx context.Context) (ran bool, err error) {
-	stands, err := adapterProofStands(ctx, p.Store, cordonedWriterProof)
-	if err != nil {
-		return false, err
+	var held []cordonedLaunchProof
+	for _, launch := range cordonedLaunchProofs {
+		stands, err := adapterProofStands(ctx, p.Store, launch.proof)
+		if err != nil {
+			return false, err
+		}
+		if !stands || p.unfinished[launch.launch()] {
+			held = append(held, launch)
+		}
 	}
-	if stands && !p.unfinished {
+	if len(held) == 0 {
 		return false, p.recover(ctx)
 	}
-	return true, p.Prove(ctx)
+	return true, p.prove(ctx, held)
 }
 
 func (p *CordonAdapterProof) Recover(ctx context.Context) error { return p.recover(ctx) }
@@ -138,29 +171,47 @@ func (p *CordonAdapterProof) ProveAtStart(ctx context.Context) (retry bool, err 
 		return false, errors.Join(ctx.Err(), err)
 	}
 	if adapterProofRetryable(err) {
-		p.Logger.Warn("the start's cordoned adapter proof didn't finish; cordoned writers hold while the daemon retries it "+
-			"after a backoff", "error", err)
+		p.Logger.Warn("the start's cordoned adapter proof didn't finish; the cordoned launches it covers hold while the "+
+			"daemon retries it after a backoff", "error", err)
 		return true, nil
 	}
 	return false, err
 }
 
 func (p *CordonAdapterProof) Prove(ctx context.Context) error {
-	err := p.prove(ctx)
-	p.unfinished = adapterProofRetryable(err)
-	return err
+	return p.prove(ctx, cordonedLaunchProofs)
 }
 
-func (p *CordonAdapterProof) prove(ctx context.Context) error {
+func (p *CordonAdapterProof) prove(ctx context.Context, launches []cordonedLaunchProof) error {
+	if p.unfinished == nil {
+		p.unfinished = make(map[domain.StageName]bool, len(cordonedLaunchProofs))
+	}
 	if err := p.recover(ctx); err != nil {
+		for _, launch := range launches {
+			p.unfinished[launch.launch()] = adapterProofRetryable(err)
+		}
 		return err
 	}
-	selection, err := p.Selection(ctx)
-	if err != nil {
-		return RecordObservedAdapterConformance(ctx, p.Store, cordonedWriterProof, nil, err, time.Now().UTC())
+	selection, selectionErr := p.Selection(ctx)
+	var errs []error
+	for _, launch := range launches {
+		err := p.proveLaunch(ctx, launch, selection, selectionErr)
+		p.unfinished[launch.launch()] = adapterProofRetryable(err)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("the %s launch's proof: %w", launch.launch(), err))
+		}
 	}
-	err = ProveSelectedClaudeAdapter(ctx, p.Store, cordonedWriterProof, *selection,
-		func(agent engine.RoleAgent) (domain.LaunchCapabilitySet, error) { return p.observe(ctx, agent) })
+	return errors.Join(errs...)
+}
+
+func (p *CordonAdapterProof) proveLaunch(
+	ctx context.Context, launch cordonedLaunchProof, selection *engine.AgentSelection, selectionErr error,
+) error {
+	if selectionErr != nil {
+		return RecordObservedAdapterConformance(ctx, p.Store, launch.proof, nil, selectionErr, time.Now().UTC())
+	}
+	err := ProveSelectedClaudeAdapter(ctx, p.Store, launch.proof, launch.role, *selection,
+		func(agent engine.RoleAgent) (domain.LaunchCapabilitySet, error) { return p.observe(ctx, launch, agent) })
 	var pending *adapterRecoveryPending
 	if errors.As(err, &pending) {
 		return &cordonProofRetryError{err}
@@ -168,7 +219,9 @@ func (p *CordonAdapterProof) prove(ctx context.Context) error {
 	return err
 }
 
-func (p *CordonAdapterProof) observe(ctx context.Context, agent engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
+func (p *CordonAdapterProof) observe(
+	ctx context.Context, launch cordonedLaunchProof, agent engine.RoleAgent,
+) (domain.LaunchCapabilitySet, error) {
 	started := time.Now()
 	runCtx, cancel := context.WithTimeoutCause(ctx, adapterProofBudget, errAdapterProofBudget)
 	defer cancel()
@@ -182,7 +235,7 @@ func (p *CordonAdapterProof) observe(ctx context.Context, agent engine.RoleAgent
 		if runCtx.Err() != nil {
 			break
 		}
-		observed, ran, err := p.observeOn(ctx, runCtx, host, agent, token)
+		observed, ran, err := p.observeOn(ctx, runCtx, host, launch, agent, token)
 		if ran {
 			if err != nil {
 				err = adapterProofBudgetError(runCtx, started, err)
@@ -198,13 +251,15 @@ func (p *CordonAdapterProof) observe(ctx context.Context, agent engine.RoleAgent
 }
 
 type cordonProofRun struct {
+	launch  domain.StageName
 	intent  cordonAdapterProofIntent
 	request cordon.LaunchRequest
 	task    claude.ConformanceTask
 }
 
 func (p *CordonAdapterProof) prepare(
-	ctx context.Context, host domain.ExecutionHostID, agent engine.RoleAgent, token ward.SetupToken,
+	ctx context.Context, host domain.ExecutionHostID, proof cordonedLaunchProof, agent engine.RoleAgent,
+	token ward.SetupToken,
 ) (_ cordonProofRun, err error) {
 	model, nativeEffort := agent.Selection.LaunchValues(agent.Adapter.ClientKind)
 	var nonce [16]byte
@@ -229,15 +284,20 @@ func (p *CordonAdapterProof) prepare(
 		return cordonProofRun{}, err
 	}
 	launch, export, err := claude.CordonConformanceLaunch(ctx, claude.CordonConformanceInput{
-		Task: task, InvocationID: id, Identity: agent.Identity.ID, RouteModelID: model, NativeEffort: nativeEffort,
+		Task: task, Launch: proof.launch(), InvocationID: id, Identity: agent.Identity.ID,
+		RouteModelID: model, NativeEffort: nativeEffort,
 	})
 	if err != nil {
 		return cordonProofRun{}, err
 	}
 	return cordonProofRun{
-		intent: cordonAdapterProofIntent{Version: 1, InvocationID: id, Host: host, Seed: seed, Export: cordonExportRequest(export)},
+		launch: proof.launch(),
+		intent: cordonAdapterProofIntent{
+			Version: 1, InvocationID: id, Launch: proof.launch(), Host: host, Seed: seed,
+			Export: cordonExportRequest(export),
+		},
 		request: cordon.LaunchRequest{
-			Class: cordonedWriterProof.Class, RunID: launch.RunID,
+			Class: proof.proof.Class, RunID: launch.RunID,
 			Repository: launch.Base.Repo, BaseRef: launch.Base.BaseRef, BaseSHA: launch.Base.BaseSHA,
 			Prompt: launch.Prompt, HostInstructions: launch.Instructions, Args: launch.Args,
 			Token: token, RequireProof: p.RequireProof,
@@ -248,7 +308,8 @@ func (p *CordonAdapterProof) prepare(
 }
 
 func (p *CordonAdapterProof) observeOn(
-	ctx, runCtx context.Context, host CordonProofHost, agent engine.RoleAgent, token ward.SetupToken,
+	ctx, runCtx context.Context, host CordonProofHost, proof cordonedLaunchProof, agent engine.RoleAgent,
+	token ward.SetupToken,
 ) (observed domain.LaunchCapabilitySet, ran bool, err error) {
 	if p.unreleased[host.ID] {
 		return nil, false, errCordonProofRunUnreleased
@@ -258,7 +319,7 @@ func (p *CordonAdapterProof) observeOn(
 			return nil, false, err
 		}
 	}
-	run, err := p.prepare(runCtx, host.ID, agent, token)
+	run, err := p.prepare(runCtx, host.ID, proof, agent, token)
 	if err != nil {
 		return nil, true, err
 	}
@@ -289,6 +350,7 @@ func (p *CordonAdapterProof) observeOn(
 		observed, runErr = judgeCordonProof(runCtx, host.Launcher, result, run)
 	}
 	if err := p.retire(ctx, host, run.intent); err != nil {
+		p.unreleased[host.ID] = true
 		return nil, true, &adapterRecoveryPending{errors.Join(runErr, err)}
 	}
 	return observed, true, runErr
@@ -304,7 +366,7 @@ func judgeCordonProof(
 	if err != nil {
 		return nil, fmt.Errorf("export the cordoned adapter proof's run: %w", err)
 	}
-	return claude.JudgeCordonConformance(exported, run.task, run.intent.InvocationID)
+	return claude.JudgeCordonConformance(exported, run.task, run.launch, run.intent.InvocationID)
 }
 
 func (p *CordonAdapterProof) intentPath(id domain.InvocationID) string {
@@ -385,11 +447,12 @@ func (p *CordonAdapterProof) recover(ctx context.Context) error {
 		if err := json.Unmarshal(body, &intent); err != nil {
 			return fmt.Errorf("decode cordoned adapter proof recovery record %s: %w", path, err)
 		}
-		if !p.ownIntent(intent, entry.Name()) {
+		launch, known := cordonedLaunchProofFor(intent.Launch)
+		if !known || !p.ownIntent(intent, entry.Name()) {
 			return fmt.Errorf("invalid cordoned adapter proof recovery record %s", path)
 		}
 		if !intent.Recorded {
-			if err := RecordObservedAdapterConformance(ctx, p.Store, cordonedWriterProof, nil,
+			if err := RecordObservedAdapterConformance(ctx, p.Store, launch.proof, nil,
 				errors.New("interrupted cordoned adapter proof"), time.Now().UTC()); err != nil {
 				return err
 			}

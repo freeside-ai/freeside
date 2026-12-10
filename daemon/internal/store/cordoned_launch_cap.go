@@ -60,7 +60,19 @@ func (o AdmissionOffers) validate() error {
 	if len(hosts) > 1 && !domain.RunnerBackendClass(first.Backend).RunsUnderCordon() {
 		return fmt.Errorf("class %q offered on %d hosts: %w", first.Backend, len(hosts), ErrInvalidAdmissionOffers)
 	}
+	if specificationLaunch(first) {
+		for host := range hosts {
+			if host != domain.DaemonHostID {
+				return fmt.Errorf("specification launch %q offered on host %q, not the daemon's: %w",
+					first.InvocationID, host, ErrInvalidAdmissionOffers)
+			}
+		}
+	}
 	return nil
+}
+
+func specificationLaunch(admission domain.ExecutionAdmission) bool {
+	return admission.StageID == domain.SpecificationStageID(admission.RunID)
 }
 
 func (o AdmissionOffers) offerOn(host domain.ExecutionHostID) (domain.ExecutionAdmission, bool) {
@@ -90,7 +102,7 @@ func (tx *WriteTx) placeAdmission(ctx context.Context, offers AdmissionOffers) (
 	}
 	choice, err := tx.chooseLaunchHost(ctx, hostCandidates{
 		invocation: first.InvocationID, run: first.RunID, class: class, admittedAt: first.AdmittedAt,
-		hosts: hosts, closed: offers.Closed,
+		hosts: hosts, closed: offers.Closed, daemonHostOnly: specificationLaunch(first),
 		proof: func(host domain.ExecutionHostID) error {
 			offer, _ := offers.offerOn(host)
 			return tx.requireBackendConformant(ctx, offer, backendConformanceMint)
@@ -114,6 +126,8 @@ type hostCandidates struct {
 	hosts      []domain.ExecutionHostID
 	closed     map[domain.ExecutionHostID][]domain.ExecutionHostCondition
 	proof      func(domain.ExecutionHostID) error
+
+	daemonHostOnly bool
 }
 
 type hostChoice struct {
@@ -140,6 +154,9 @@ func (tx *WriteTx) chooseLaunchHost(ctx context.Context, launch hostCandidates) 
 	hosts, err := tx.ListExecutionHosts(ctx)
 	if err != nil {
 		return hostChoice{}, err
+	}
+	if launch.daemonHostOnly {
+		hosts = slices.DeleteFunc(hosts, func(host domain.ExecutionHost) bool { return host.ID != domain.DaemonHostID })
 	}
 	for _, offered := range launch.hosts {
 		if !slices.ContainsFunc(hosts, func(host domain.ExecutionHost) bool { return host.ID == offered }) {
@@ -358,7 +375,7 @@ func (tx *ReadTx) taskWorktreeHost(ctx context.Context, runID domain.RunID) (dom
 	}
 	var latest *domain.ExecutionAdmission
 	for _, admission := range admissions {
-		if !domain.RunnerBackendClass(admission.Backend).RunsUnderCordon() {
+		if !domain.RunnerBackendClass(admission.Backend).RunsUnderCordon() || specificationLaunch(admission) {
 			continue
 		}
 		if latest == nil || !admission.AdmittedAt.Before(latest.AdmittedAt) {

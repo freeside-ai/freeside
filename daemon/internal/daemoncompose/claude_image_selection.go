@@ -403,7 +403,7 @@ func (f *conformanceFollower) proveHeld(ctx context.Context) (pending, settled b
 	case adapterProofRetryable(err):
 		return true, false
 	case err != nil:
-		f.cfg.Logger.Warn("the cordoned adapter proof failed; the writers it covers stay held until the next scheduled "+
+		f.cfg.Logger.Warn("the cordoned adapter proof failed; the cordoned launches it covers stay held until the next scheduled "+
 			"conformance pass or a restart", "error", err)
 	}
 	return false, ran

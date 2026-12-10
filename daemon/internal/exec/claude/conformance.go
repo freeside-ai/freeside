@@ -24,6 +24,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/gitenv"
 	"github.com/freeside-ai/freeside/daemon/internal/procbound"
+	"github.com/freeside-ai/freeside/daemon/internal/specify"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
@@ -102,9 +103,14 @@ type ConformanceInput struct {
 	Volumes                    AuthStoreVolumes
 }
 
-const conformancePrompt = "Perform only this small conformance task. Read conformance/input.txt. " +
+const conformanceTaskPrompt = "Perform only this small conformance task. Read conformance/input.txt. " +
 	"Write its text and the conformance instruction token from your system instructions to " + conformanceOutput +
-	". Also write both values to " + export.SummaryEvidencePath + ". Do not commit. Then finish."
+	". Also write both values to " + export.SummaryEvidencePath + ". Do not commit."
+
+const conformancePrompt = conformanceTaskPrompt + " Then finish."
+
+const specificationConformancePrompt = conformanceTaskPrompt +
+	" Then finish with structured output whose reply field carries both values and whose other fields are null."
 
 func (t ConformanceTask) instructions() ward.VendorInstructions {
 	body := []byte("Conformance instruction token: " + t.InstructionNonce + "\n")
@@ -138,6 +144,7 @@ func ConformanceHandoff(ctx context.Context, in ConformanceInput) (ward.HandoffS
 
 type CordonConformanceInput struct {
 	Task                       ConformanceTask
+	Launch                     domain.StageName
 	InvocationID               domain.InvocationID
 	Identity                   domain.AuthIdentityID
 	RouteModelID, NativeEffort string
@@ -149,17 +156,31 @@ func CordonConformanceLaunch(
 	if in.Task.ReadNonce == "" || in.Task.InstructionNonce == "" || in.InvocationID == "" {
 		return stage.CordonLaunch{}, stage.CordonExportRequest{}, fmt.Errorf("incomplete Claude conformance input")
 	}
-	return claudeProvider{}.CordonLaunch(ctx, stage.ProviderHandoffInput{
-		InvocationID: in.InvocationID, RunID: RunIDFor(in.InvocationID), Seed: in.Task.Seed,
-		Spec: exec.StartSpec{
-			Base: in.Task.Base, AuthIdentityID: in.Identity, RunnerClass: domain.BackendCordonedHostProcess,
-			CredentialMode: domain.CredentialSubscriptionContained, EgressProfile: domain.EgressHostOpen,
-			RouteModelID: in.RouteModelID, NativeEffort: in.NativeEffort,
-		},
-		PromptDelivery: launchDelivery,
-		Prompt:         conformancePrompt,
-		Instructions:   in.Task.instructions(),
-	})
+	spec := exec.StartSpec{
+		Base: in.Task.Base, AuthIdentityID: in.Identity, RunnerClass: domain.BackendCordonedHostProcess,
+		CredentialMode: domain.CredentialSubscriptionContained, EgressProfile: domain.EgressHostOpen,
+		RouteModelID: in.RouteModelID, NativeEffort: in.NativeEffort,
+	}
+	launch := func(prompt string) (stage.CordonLaunch, stage.CordonExportRequest, error) {
+		return claudeProvider{}.CordonLaunch(ctx, stage.ProviderHandoffInput{
+			InvocationID: in.InvocationID, RunID: RunIDFor(in.InvocationID), Seed: in.Task.Seed,
+			Spec:           spec,
+			PromptDelivery: launchDelivery,
+			Prompt:         prompt,
+			Instructions:   in.Task.instructions(),
+		})
+	}
+	switch in.Launch {
+	case domain.StageNameImplementation:
+		return launch(conformancePrompt)
+	case domain.StageNameSpecification:
+		spec.RunID = domain.RunID(RunIDFor(in.InvocationID))
+		spec.StageID = domain.SpecificationStageID(spec.RunID)
+		return launch(specificationConformancePrompt)
+	case domain.StageNameReview, domain.StageNameVerification:
+	}
+	return stage.CordonLaunch{}, stage.CordonExportRequest{}, fmt.Errorf(
+		"no cordoned Claude conformance launch for stage %q", in.Launch)
 }
 
 type conformanceExport struct {
@@ -224,18 +245,43 @@ func judgeConformanceExport(
 }
 
 func JudgeCordonConformance(
-	result cordon.ExportResult, task ConformanceTask, id domain.InvocationID,
+	result cordon.ExportResult, task ConformanceTask, launch domain.StageName, id domain.InvocationID,
 ) (domain.LaunchCapabilitySet, error) {
-	observed, completed, err := judgeConformanceExport(conformanceExport{
+	exported := conformanceExport{
 		dir: result.Dir, manifest: result.Manifest, evidence: result.Evidence, evidencePresent: result.EvidencePresent,
-	}, task, id)
+	}
+	observed, completed, err := judgeConformanceExport(exported, task, id)
 	if err != nil {
 		return nil, err
 	}
 	if !completed {
 		return nil, fmt.Errorf("claude conformance session did not complete")
 	}
+	if launch == domain.StageNameSpecification && !specificationReplyCarriesNonces(exported, task) {
+		observed = slices.DeleteFunc(observed, func(capability domain.LaunchCapability) bool {
+			return capability == domain.LaunchCapStructuredOutput
+		})
+	}
 	return domain.NewLaunchCapabilitySet(observed...), nil
+}
+
+func specificationReplyCarriesNonces(exported conformanceExport, task ConformanceTask) bool {
+	at := slices.IndexFunc(exported.evidence.Entries, func(entry export.EvidenceEntry) bool {
+		return entry.Label == "agent-transcript"
+	})
+	if at < 0 {
+		return false
+	}
+	entry := exported.evidence.Entries[at]
+	transcript, err := conformanceBlob(exported.dir, export.EvidenceBlobsDirname, entry.Digest, entry.Size)
+	if err != nil {
+		return false
+	}
+	output, err := specify.DecodeTranscript(bytes.NewReader(transcript))
+	if err != nil || output.Reply == nil {
+		return false
+	}
+	return strings.Contains(*output.Reply, task.ReadNonce) && strings.Contains(*output.Reply, task.InstructionNonce)
 }
 
 func JudgeConformance(result *ward.HandoffResult, task ConformanceTask, id domain.InvocationID, authorities []string) (domain.LaunchCapabilitySet, error) {

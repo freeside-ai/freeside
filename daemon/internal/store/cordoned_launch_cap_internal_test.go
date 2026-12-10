@@ -50,12 +50,13 @@ func addCordonedCapLaunch(t *testing.T, st *Store, issue int, name string) {
 		if err != nil {
 			return err
 		}
-		run, stage := capacityRun(name), domain.StageID("stage-"+name)
+		run := capacityRun(name)
+		stage, stageName := capacityStage(name)
 		if err := tx.PutRun(ctx, domain.Run{
 			ID: run, ProjectID: "proj-1", TaskID: task.ID,
 			SpecDigest: "sha256:spec", PolicyDigest: "sha256:policy",
 			Stages: []domain.Stage{{
-				ID: stage, RunID: run, Name: "implementation",
+				ID: stage, RunID: run, Name: string(stageName),
 				Attempts: []domain.Attempt{{
 					ID: domain.AttemptID("attempt-" + name), StageID: stage, Number: 1,
 					InvocationID: domain.InvocationID("inv-" + name),
@@ -77,6 +78,13 @@ func addCordonedCapLaunch(t *testing.T, st *Store, issue int, name string) {
 	}
 }
 
+func capacityStage(name string) (domain.StageID, domain.StageName) {
+	if strings.HasSuffix(name, "-specify") {
+		return domain.SpecificationStageID(capacityRun(name)), domain.StageNameSpecification
+	}
+	return domain.StageID("stage-" + name), domain.StageNameImplementation
+}
+
 func cordonedCapAdmission(
 	t *testing.T, name string, class domain.RunnerBackendClass, host ...domain.ExecutionHostID,
 ) domain.ExecutionAdmission {
@@ -93,9 +101,10 @@ func cordonedCapAdmission(
 	if len(host) > 0 {
 		hostID = host[0]
 	}
+	stage, _ := capacityStage(name)
 	admission, err := domain.NewExecutionAdmission(domain.ExecutionAdmissionInput{
 		InvocationID: domain.InvocationID("inv-" + name), RunID: capacityRun(name),
-		StageID: domain.StageID("stage-" + name), AttemptID: domain.AttemptID("attempt-" + name),
+		StageID: stage, AttemptID: domain.AttemptID("attempt-" + name),
 		Backend: string(class), Capabilities: capabilities,
 		OperatingMode: domain.ModeAttendedDev, CredentialMode: domain.CredentialSubscriptionContained,
 		EgressProfile: egress,
@@ -342,6 +351,25 @@ func TestCordonedPlacementPrefersTheWorktreeHost(t *testing.T) {
 	setCapHostCondition(t, st, "a-studio", domain.ExecutionHostLost)
 	addCordonedCapLaunch(t, st, 1, "1-third")
 	wantPlaced(t, st, cordonedOffers(t, "1-third", both), domain.DaemonHostID)
+}
+
+func TestASpecificationLaunchStaysOnTheDaemonsHostAndPullsNoWriterThere(t *testing.T) {
+	t.Parallel()
+	st := cordonedCapStore(t, "1-specify", "2-specify")
+	addCordonedCapLaunch(t, st, 1, "1-writer")
+	addCapHost(t, st, "a-studio")
+	both := []domain.ExecutionHostID{"a-studio", domain.DaemonHostID}
+	if _, err := placeCordoned(t, st, cordonedOffers(t, "1-specify", both)); !errors.Is(err, ErrInvalidAdmissionOffers) {
+		t.Fatalf("a specification launch offered on a named host: %v, want ErrInvalidAdmissionOffers", err)
+	}
+	daemon := []domain.ExecutionHostID{domain.DaemonHostID}
+	wantPlaced(t, st, cordonedOffers(t, "1-specify", daemon), domain.DaemonHostID)
+	wantPlaced(t, st, cordonedOffers(t, "1-writer", both), "a-studio")
+	setCapHostCount(t, st, domain.DaemonHostID, 1)
+	_, err := placeCordoned(t, st, cordonedOffers(t, "2-specify", daemon))
+	wantCordonedCapRefusal(t, err, "the daemon's host full", domain.CordonedLaunchHold{
+		Hosts: []domain.CordonedLaunchHost{fullHost(domain.DaemonHostID, 1, 1)},
+	})
 }
 
 func TestCordonedPlacementSkipsIneligibleHosts(t *testing.T) {

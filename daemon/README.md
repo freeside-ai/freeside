@@ -3654,7 +3654,7 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   (`images/agent-claude/`) that a project with no project image runs its
   warded specifier on (#3705). Every admission of a no-image composition
   names it as its image, and the ward's conformance pass proves it; a
-  cordoned writer's run starts no image. A composition with a recipe
+  cordoned writer's or specifier's run starts no image. A composition with a recipe
   binding and no `images.agent_base` fails at startup and names the
   setting, and the `agent_base_image` host check fails when the local
   image store lacks it. It is not the instance's `agent_base` section,
@@ -7536,9 +7536,10 @@ out its budget is not a failed re-proof and never runs again in the pass,
 even when the budget's kill exited a command: the adapter proof alone is
 retried after 5, 10, and 20 minutes, from the round's last adapter proof.
 A retry runs the warded adapter proof again only when that proof didn't
-finish, and the cordoned writer proof while its newest row isn't a full
-pass (Cordoned Launches). Each proof settles on its own: one that passes
-rechecks the writer roles while the other is still retried.
+finish, and each cordoned launch's proof, the writer's and the
+specifier's, while its newest row isn't a full pass (Cordoned Launches).
+Each proof settles on its own: one that passes rechecks the writer roles
+while another is still retried.
 The scheduled pass retires every other proof: it
 records a supersession marker for the image's configuration, so the
 store stops admitting under it and a restart does not restore it, and
@@ -8960,7 +8961,9 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   then the project's `execution_mode` setting, then cordoned mode
   (`domain.ResolveExecutionMode`), and records it as the admission's
   `execution_mode`. An implementer or remediator attempt takes its class
-  from that mode; the specifier and clean verification stay on the ward. A cordoned admission records
+  from that mode. The specifier takes the cordon only in a moved project's
+  cordoned mode, and only on the daemon's host (#4419, below); otherwise
+  it and clean verification stay on the ward. A cordoned admission records
   `cordoned_host_process`, `host_open` whatever egress the run's policy
   asks for, and the image selection picked, which verification and rebuild
   compare against. Under `unattended` its floor is the cordon's four
@@ -9052,6 +9055,27 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   the proof doesn't launch on that host again, so a host that stays
   unreachable keeps one recovery record, not one per attempt. Decision
   record: `devlog/2026-12-09-2151-cordoned-launch-conformance.md`.
+- **A moved project's specifier runs on the cordon** (#4419). In a project
+  moved to cordoned mode (#4423), a task in cordoned mode admits its
+  specifier as `cordoned_host_process` with `host_open`, offered only on
+  the daemon's own host; an unmoved project's specifier and a ward-mode
+  task's stay on the ward under `provider_only`. The store refuses a
+  specification launch offered on any other host and holds it, under
+  `cordoned_launch_cap` or `backend_not_conformant`, while the daemon's
+  host can't take it; it is never moved to a ward or to another host. It
+  counts against the daemon's host's cordoned count, and it never sets
+  the task's worktree host, so the task's writers are still placed by
+  the rule above. It runs the writer's launch kind with its schema-bound
+  output and a writable checkout, and its run's failure summaries name
+  the specifier. Its launch has its own cordoned row, the
+  `specification` launch, which the start proof runs beside the writer
+  launch, with the specifier's subscription, asking for the two nonces in
+  the structured output's `reply`; the row passes `structured_output`
+  only when that reply carries both. Each launch's proof, its recovery
+  record, and its retry are its own: a failed or unfinished specification
+  proof holds only cordoned specifier admissions under
+  `agent_launch_coverage`, never a writer. Decision record:
+  `devlog/2026-12-10-1215-cordoned-specifier.md`.
 - **A cordoned writer gets its input files.** A writer on the cordon or an
   uncordoned class is admitted with its task's attachments and its feedback
   turn's message files, as a warded one is. The launch stages them under
