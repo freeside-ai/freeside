@@ -515,7 +515,9 @@ func TestProductionReviewWaitsOnARoutedReviewersMarkedWindow(t *testing.T) {
 			InvocationID: new(domain.InvocationID("inv-refused")), ResetsAt: &reset, SetAt: now.Add(-time.Minute),
 		},
 	}}
-	admitter := func(context.Context, domain.RoleName, domain.RunID, domain.InvocationID, time.Time) (domain.ReviewAdmission, error) {
+	admitter := func(
+		context.Context, domain.RoleName, domain.RunID, domain.InvocationID, domain.RunnerBackendClass, time.Time,
+	) (domain.ReviewAdmission, error) {
 		return domain.ReviewAdmission{}, fmt.Errorf("admission snapshot: task line line-reviewer: %w", marked)
 	}
 	source := &transientCleanupReviewSource{cause: errors.New("unexpected inspection")}

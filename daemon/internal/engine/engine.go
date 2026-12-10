@@ -228,6 +228,7 @@ func New(st *store.Store, attention *signet.Service, driver exec.StageDriver, op
 		e.productionPublication.hostVerificationRoom = e.admitHostVerificationRoom
 		e.productionPublication.cordonedChecks = e.cordonedChecks
 		e.productionPublication.admitCordonedCheck = e.admitCordonedCheck
+		e.productionPublication.proveCordonedReview = e.cordonedReviewProof
 		e.productionPublication.admitUncordonedCheck = e.admitUncordonedCheck
 		e.productionPublication.readinessGate = e.readinessGate
 		e.productionPublication.projectAuthority = e.projectAuthoritySource

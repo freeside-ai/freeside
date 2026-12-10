@@ -202,6 +202,11 @@ func ReviewAdmission(
 				"the invocation was admitted as %s under identity %s, the line now selects %s for %s under %s: %w",
 				admitted.Role, admitted.AuthIdentityID, chose, role, agent.Identity.ID, engine.ErrAgentNotAdmissible)}
 		}
+		if admitted.Cordoned() {
+			if err := engine.CheckCordonedReviewCoverage(ctx, st, agent); err != nil {
+				return &RoleAdmissionError{Role: role, Err: err}
+			}
+		}
 		return nil
 	}
 }
@@ -238,7 +243,7 @@ func ReviewAdmitter(
 ) engine.ReviewAdmitter {
 	return func(
 		ctx context.Context, role domain.RoleName, runID domain.RunID,
-		invocationID domain.InvocationID, admittedAt time.Time,
+		invocationID domain.InvocationID, class domain.RunnerBackendClass, admittedAt time.Time,
 	) (domain.ReviewAdmission, error) {
 		spec, ok := roles[role]
 		if !ok {
@@ -246,7 +251,7 @@ func ReviewAdmitter(
 				"no review source is composed for the role: %w", engine.ErrAgentNotAdmissible)}
 		}
 		admission, err := agents.AdmitReview(
-			ctx, st, spec, runID, invocationID, admittedAt)
+			ctx, st, spec, runID, invocationID, class, admittedAt)
 		if err != nil {
 			return domain.ReviewAdmission{}, &RoleAdmissionError{Role: role, Err: err}
 		}

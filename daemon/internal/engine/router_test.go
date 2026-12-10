@@ -585,7 +585,8 @@ func TestRoutedLaterRoleHoldsOnItsPool(t *testing.T) {
 
 	t.Run("writer", func(t *testing.T) {
 		f, routed := setup(t)
-		if _, err := f.selection.AdmitReview(context.Background(), f.store, routed, f.run.ID, "review-1", agentTestAt); err != nil {
+		if _, err := f.selection.AdmitReview(context.Background(), f.store, routed, f.run.ID, "review-1",
+			domain.BackendFreshVMReadOnlyVolumeHandoff, agentTestAt); err != nil {
 			t.Fatal(err)
 		}
 		lines := wantRouterLines(t, f, f.run.ID, policyOrder(1, routerMainPool), agentTestAt, map[domain.RoleName]string{
@@ -619,14 +620,14 @@ func TestRoutedLaterRoleHoldsOnItsPool(t *testing.T) {
 		mark := f.markPool(t, routerMainPool, f.routeModel(t, agentTestReviewerAgent), &reset,
 			agentTestAt.Add(time.Minute))
 		_, err := f.selection.AdmitReview(context.Background(), f.store, routed, f.run.ID, "review-1",
-			agentTestAt.Add(2*time.Minute))
+			domain.BackendFreshVMReadOnlyVolumeHandoff, agentTestAt.Add(2*time.Minute))
 		wantHeld(t, err, mark)
 		if errors.Is(err, ErrAgentNotAdmissible) {
 			t.Fatalf("a hold reads as a refusal: %v", err)
 		}
 
 		admission, err := f.selection.AdmitReview(context.Background(), f.store, routed, f.run.ID, "review-1",
-			reset.Add(time.Second))
+			domain.BackendFreshVMReadOnlyVolumeHandoff, reset.Add(time.Second))
 		if err != nil {
 			t.Fatal(err)
 		}

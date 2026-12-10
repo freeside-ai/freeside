@@ -303,8 +303,11 @@ func (w *productionPublicationWorkflow) refuseShadowReviewAdmission(
 	if errors.As(err, &refusal) {
 		return w.abandonShadowReview(ctx, task, routed.Round, id, err)
 	}
-	if reviewCapacityRefusal(err) {
+	if reviewCapacityRefusal(err) || errors.Is(err, domain.ErrCordonedLaunchCap) {
 		return w.waitForShadowReviewSlot(ctx, task, routed, id, err)
+	}
+	if cordonedReviewRefusal(err) {
+		return w.refuseCordonedShadowReview(ctx, task, routed.Round, id, err)
 	}
 	if launchMemoryRefusal(err) {
 		return w.abandonWaitingShadowReview(ctx, task, routed.Round, id, &exec.ReviewSourceFailure{
@@ -333,7 +336,7 @@ func (w *productionPublicationWorkflow) abandonWaitingShadowReview(
 		if err != nil {
 			return err
 		}
-		held = present && reviewCapacityWait(hold.Reason)
+		held = present && reviewHoldWait(hold.Reason)
 		waiting, err = tx.LaunchWaiting(ctx, id)
 		return err
 	}); err != nil {
@@ -346,7 +349,7 @@ func (w *productionPublicationWorkflow) abandonWaitingShadowReview(
 			}
 			for _, cause := range []domain.RunHoldReason{
 				domain.HoldUsagePoolExhausted, domain.HoldMachineCapacity, domain.HoldUpdateDrain,
-				domain.HoldBlockingSystemHealth,
+				domain.HoldBlockingSystemHealth, domain.HoldCordonedLaunchCap,
 			} {
 				if err := tx.ClearRunHoldCause(ctx, task.RunID, cause); err != nil {
 					return err

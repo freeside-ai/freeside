@@ -688,7 +688,7 @@ func (w *productionPublicationWorkflow) requestReviewRound(
 				binding.admission.Base.BaseSHA, task.HeadSHA, err)
 			return reviewRoundInvocation{}, state, true, err
 		}
-		if reviewCapacityRefusal(err) {
+		if reviewCapacityRefusal(err) || cordonedReviewRefusal(err) {
 			return reviewRoundInvocation{}, productionReviewPending, true,
 				w.holdReviewForCapacity(ctx, task.RunID, id, err)
 		}
@@ -1919,8 +1919,16 @@ func (w *productionPublicationWorkflow) ensureReviewAdmission(
 	if w.reviewAdmitter == nil {
 		return domain.ReviewAdmission{}, errors.New("review admission is not configured")
 	}
-	admission, err := w.reviewAdmitter(ctx, role, runID, id, w.now().UTC())
-	if errors.Is(err, ErrQuotaWindowExhausted) {
+	class, err := w.reviewClass(ctx, runID)
+	if err != nil {
+		return domain.ReviewAdmission{}, err
+	}
+	proof, err := w.cordonedReviewProof(ctx, class)
+	if err != nil {
+		return domain.ReviewAdmission{}, err
+	}
+	admission, err := w.reviewAdmitter(ctx, role, runID, id, class, w.now().UTC())
+	if errors.Is(err, ErrQuotaWindowExhausted) || cordonedReviewCoverageRefusal(err) {
 		return domain.ReviewAdmission{}, err
 	}
 	if err != nil {
@@ -1931,10 +1939,12 @@ func (w *productionPublicationWorkflow) ensureReviewAdmission(
 	if admission, err = domain.NewReviewAdmission(admission); err != nil {
 		return domain.ReviewAdmission{}, err
 	}
-	if admission.InvocationID != id || admission.RunID != runID || admission.Role != role {
+	if admission.InvocationID != id || admission.RunID != runID || admission.Role != role ||
+		admission.Class() != class {
 		return domain.ReviewAdmission{}, fmt.Errorf(
-			"review admission for %q resolved %q of run %q as %s: %w",
-			id, admission.InvocationID, admission.RunID, admission.Role, domain.ErrParentKeyMismatch)
+			"review admission for %q under %s resolved %q of run %q as %s under %s: %w",
+			id, class, admission.InvocationID, admission.RunID, admission.Role, admission.Class(),
+			domain.ErrParentKeyMismatch)
 	}
 	var waited bool
 	if err := w.store.Write(ctx, func(tx *store.WriteTx) error {
@@ -1947,13 +1957,16 @@ func (w *productionPublicationWorkflow) ensureReviewAdmission(
 		if err := tx.RequireReviewUsagePoolCapacity(ctx, admission); err != nil {
 			return err
 		}
+		if err := tx.RequireCordonedReviewPlace(ctx, admission, proof); err != nil {
+			return err
+		}
 		bound, err := launchBoundAt(ctx, &tx.ReadTx, w.launchBound)
 		if err != nil {
 			return err
 		}
 		if reservation, reserve, err := reviewReservation(bound, runID, id); err != nil {
 			return err
-		} else if reserve {
+		} else if reserve && !admission.Cordoned() {
 			if err := tx.RequireMachineCapacity(ctx, bound.BudgetMiB, reservation, w.now().UTC()); err != nil {
 				return err
 			}
@@ -1965,11 +1978,8 @@ func (w *productionPublicationWorkflow) ensureReviewAdmission(
 		if err != nil {
 			return err
 		}
-		waited = present && reviewCapacityWait(hold.Reason)
-		for _, cause := range []domain.RunHoldReason{
-			domain.HoldUsagePoolExhausted, domain.HoldMachineCapacity, domain.HoldQuotaWindowExhausted,
-			domain.HoldUpdateDrain, domain.HoldBlockingSystemHealth,
-		} {
+		waited = present && reviewHoldWait(hold.Reason)
+		for _, cause := range reviewHoldCauses {
 			if err := tx.ClearRunHoldCause(ctx, runID, cause); err != nil {
 				return err
 			}
@@ -1999,7 +2009,7 @@ func (w *productionPublicationWorkflow) holdReviewForCapacity(
 	ctx context.Context, runID domain.RunID, id domain.InvocationID, cause error,
 ) error {
 	reason, ok := dispatchHoldReason(cause)
-	if !ok || !reviewCapacityWait(reason) {
+	if !ok || !reviewHoldWait(reason) {
 		return fmt.Errorf("review %q capacity hold: %w", id, cause)
 	}
 	detail := holdDetailFor(cause)

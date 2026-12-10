@@ -30,7 +30,7 @@ type ReviewRoleAgent struct {
 
 type ReviewAdmitter func(
 	ctx context.Context, role domain.RoleName, runID domain.RunID,
-	invocationID domain.InvocationID, admittedAt time.Time,
+	invocationID domain.InvocationID, class domain.RunnerBackendClass, admittedAt time.Time,
 ) (domain.ReviewAdmission, error)
 
 func CheckReviewRole(
@@ -132,7 +132,7 @@ func CheckReviewRole(
 
 func (s AgentSelection) AdmitReview(
 	ctx context.Context, st *store.Store, spec ReviewRole, runID domain.RunID,
-	invocationID domain.InvocationID, admittedAt time.Time,
+	invocationID domain.InvocationID, class domain.RunnerBackendClass, admittedAt time.Time,
 ) (domain.ReviewAdmission, error) {
 	refuse := func(err error) (domain.ReviewAdmission, error) {
 		return domain.ReviewAdmission{}, fmt.Errorf("admission snapshot: %w: %w", err, ErrAgentNotAdmissible)
@@ -147,6 +147,19 @@ func (s AgentSelection) AdmitReview(
 	if err != nil {
 		return domain.ReviewAdmission{}, err
 	}
+	var host domain.ExecutionHostID
+	switch class {
+	case domain.BackendFreshVMReadOnlyVolumeHandoff:
+		class = ""
+	case domain.BackendCordonedHostProcess:
+		if err := CheckCordonedReviewCoverage(ctx, st, agent); err != nil {
+			return domain.ReviewAdmission{}, err
+		}
+		host = domain.DaemonHostID
+	default:
+		return refuse(fmt.Errorf("a review runs under %s or %s, not %q",
+			domain.BackendFreshVMReadOnlyVolumeHandoff, domain.BackendCordonedHostProcess, class))
+	}
 	binding, err := selectionBinding(agent.RoleAgent, agent.launch, s.LineupRevision, spec.EffectiveEgress)
 	if err != nil {
 		return refuse(err)
@@ -155,6 +168,7 @@ func (s AgentSelection) AdmitReview(
 		InvocationID: invocationID, RunID: runID, Role: spec.Role,
 		AuthIdentityID: agent.Identity.ID, LineageGroup: binding.LineageGroup,
 		AgentBinding: binding, AdmittedAt: admittedAt,
+		RunnerClass: class, ExecutionHostID: host,
 	})
 	if err != nil {
 		return refuse(err)
@@ -166,4 +180,39 @@ func (s AgentSelection) AdmitReview(
 		return refuse(err)
 	}
 	return admission, nil
+}
+
+func CheckCordonedReviewCoverage(ctx context.Context, st *store.Store, agent ReviewRoleAgent) error {
+	stage := agent.launch.Stage
+	refused := domain.AdmissionRefusal{
+		Check: domain.AdmissionCheckAgentLaunchCoverage, Agent: agent.refusalAgent(),
+		LaunchStage: &stage, LaunchDigest: &agent.launch.Digest,
+	}
+	refuse := func(format string, args ...any) error {
+		return &AgentAdmissionRefusal{Refusal: refused, err: fmt.Errorf(
+			"%s: %s: %w", agent.describe(), fmt.Sprintf(format, args...), ErrAgentNotAdmissible)}
+	}
+	var (
+		conformance domain.AdapterConformance
+		proved      bool
+	)
+	if err := st.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		conformance, proved, err = tx.LatestAdapterConformance(
+			ctx, agent.Adapter.Digest, domain.BackendCordonedHostProcess, &stage)
+		return err
+	}); err != nil {
+		return fmt.Errorf("read adapter %s conformance: %w", agent.Adapter.Digest, err)
+	}
+	if !proved {
+		return refuse("adapter %s has no conformance record for the %s launch under %s",
+			agent.Adapter.Digest, stage, domain.BackendCordonedHostProcess)
+	}
+	if err := domain.ValidateAdapterLaunchCoverage(
+		conformance, agent.Adapter.Digest, domain.BackendCordonedHostProcess, agent.launch,
+		domain.LaunchCapAuxiliaryInferenceControl,
+	); err != nil {
+		return refuse("%v", err)
+	}
+	return nil
 }
