@@ -100,6 +100,8 @@ REST_PACKAGE_ORDER = [
 
 OWN_PACKAGES = {"integration": "/internal/integration", "freesided": "/cmd/freesided",
                 "store": "/internal/store"}
+BUILD_OUTPUT_ACTION = "build-output"
+BUILD_FAIL_ACTION = "build-fail"
 
 
 def require(condition, message):
@@ -119,6 +121,9 @@ def discovery_events(events, packages):
     completed = set()
     for event in events:
         require(isinstance(event, dict), "discovery event is not an object")
+        require(event.get("Action") != BUILD_FAIL_ACTION, "compiled discovery failed")
+        if event.get("Action") == BUILD_OUTPUT_ACTION:
+            continue
         package = event.get("Package")
         require(package in inventory, "discovery returned an unknown package")
         require(event.get("Action") != "fail", "compiled discovery failed")
@@ -337,6 +342,9 @@ def account(events, inventory):
     packages = {}
     for event in events:
         require(isinstance(event, dict), "execution event is not an object")
+        require(event.get("Action") != BUILD_FAIL_ACTION, "test build failed")
+        if event.get("Action") == BUILD_OUTPUT_ACTION:
+            continue
         package = event.get("Package")
         require(package in inventory, "execution returned an unselected package")
         name = event.get("Test")
