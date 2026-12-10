@@ -80,6 +80,7 @@ type scenarioWorld struct {
 	Dir      string
 	Projects []scenarioProjectWorld
 	Backend  fake.RunnerBackend
+	Cordon   *fake.RunnerBackend
 }
 
 type scenarioProjectWorld struct {
@@ -135,10 +136,14 @@ func (w scenarioWorld) authority(
 	if err != nil {
 		return engine.ProjectAuthority{}, errors.Join(engine.ErrProjectSettingsRefused, err)
 	}
+	mode := domain.ExecutionModeWard
+	if w.Cordon != nil {
+		mode = domain.ExecutionModeCordoned
+	}
 	return engine.ProjectAuthority{
 		ProjectID: project.ID, Repo: project.Repo, RepositoryID: project.RepositoryID, BaseRef: scenarioBaseRef,
 		ApprovedRecipe: verify.RecipeDigest(project.Recipe),
-		ExecutionMode:  new(domain.ExecutionModeWard),
+		ExecutionMode:  &mode,
 	}, nil
 }
 
@@ -153,6 +158,12 @@ func seedScenario(
 	world.Backend = fake.RunnerBackend{
 		BackendName: string(domain.BackendFreshVMReadOnlyVolumeHandoff),
 		Caps:        exec.NewCapabilitySet(ceiling...),
+	}
+	if sc.LiveWriter {
+		world.Cordon = &fake.RunnerBackend{
+			BackendName: string(domain.BackendCordonedHostProcess),
+			Caps:        exec.NewCapabilitySet(domain.CordonedCapabilities()...),
+		}
 	}
 	for i, project := range sc.Projects() {
 		seeded, err := seedScenarioProject(project, world.Dir, i, now)
@@ -226,12 +237,13 @@ func seedScenarioRecords(
 	if err != nil {
 		return fmt.Errorf("seed scenario adapter conformance: %w", err)
 	}
+	launchCapabilities := domain.NewLaunchCapabilitySet(domain.LaunchCapReadTools, domain.LaunchCapMutationTools,
+		domain.LaunchCapInstructionDelivery, domain.LaunchCapStructuredOutput, domain.LaunchCapContextSeverance,
+		domain.LaunchCapRouteStoreContract)
 	adapterConformance, err := domain.NewAdapterConformance(domain.AdapterConformanceInput{
 		AdapterDigest: adapter.Digest, RunnerClass: domain.BackendFreshVMReadOnlyVolumeHandoff, Outcome: domain.ConformancePassed,
-		ProvedCapabilities: domain.NewLaunchCapabilitySet(domain.LaunchCapReadTools, domain.LaunchCapMutationTools,
-			domain.LaunchCapInstructionDelivery, domain.LaunchCapStructuredOutput, domain.LaunchCapContextSeverance,
-			domain.LaunchCapRouteStoreContract),
-		ProvedAt: now,
+		ProvedCapabilities: launchCapabilities,
+		ProvedAt:           now,
 	})
 	if err != nil {
 		return fmt.Errorf("seed scenario adapter conformance: %w", err)
@@ -242,6 +254,10 @@ func seedScenarioRecords(
 	})
 	if err != nil {
 		return fmt.Errorf("seed scenario conformance: %w", err)
+	}
+	cordoned, err := scenarioCordonedProofs(world, adapter.Digest, launchCapabilities, now)
+	if err != nil {
+		return fmt.Errorf("seed scenario cordoned proofs: %w", err)
 	}
 	err = st.Write(ctx, func(tx *store.WriteTx) error {
 		if _, err := tx.LatestTrustProfile(ctx, scenarioRepo); err == nil ||
@@ -300,6 +316,14 @@ func seedScenarioRecords(
 		if _, err := tx.RecordAdapterConformance(ctx, adapterConformance); err != nil {
 			return err
 		}
+		if cordoned != nil {
+			if _, err := tx.RecordBackendConformance(ctx, domain.DaemonHostID, cordoned.backend); err != nil {
+				return err
+			}
+			if _, err := tx.RecordAdapterConformance(ctx, cordoned.adapter); err != nil {
+				return err
+			}
+		}
 		for _, project := range world.Projects {
 			if err := tx.RecordTrustProfile(ctx, project.Profile, now); err != nil {
 				return err
@@ -311,6 +335,42 @@ func seedScenarioRecords(
 		return fmt.Errorf("seed scenario records: %w", err)
 	}
 	return nil
+}
+
+type scenarioCordonedProof struct {
+	backend domain.BackendConformance
+	adapter domain.AdapterConformance
+}
+
+func scenarioCordonedProofs(
+	world scenarioWorld, adapter domain.Digest, launchCapabilities domain.LaunchCapabilitySet, now time.Time,
+) (*scenarioCordonedProof, error) {
+	if world.Cordon == nil {
+		return nil, nil
+	}
+	backend, err := domain.NewBackendConformance(domain.BackendConformanceInput{
+		Backend: domain.BackendCordonedHostProcess, Outcome: domain.ConformancePassed,
+		ConfigurationDigest: world.Cordon.ConfigurationDigest(), Capabilities: domain.CordonedCapabilities(),
+		ProvedAt: now,
+	})
+	if err != nil {
+		return nil, err
+	}
+	implementation, err := agentbaseline.RoleLaunch(domain.RoleImplementer)
+	if err != nil {
+		return nil, err
+	}
+	proof, err := domain.NewAdapterConformance(domain.AdapterConformanceInput{
+		AdapterDigest: adapter, RunnerClass: domain.BackendCordonedHostProcess, Outcome: domain.ConformancePassed,
+		Launch: &implementation.Stage,
+		ProvedCapabilities: domain.LaunchCapabilitiesProvableUnder(
+			domain.BackendCordonedHostProcess, launchCapabilities),
+		ProvedAt: now,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &scenarioCordonedProof{backend: backend, adapter: proof}, nil
 }
 
 func seedScenarioSubscription(

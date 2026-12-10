@@ -122,6 +122,126 @@ func TestScenarioCleanRunPublishes(t *testing.T) {
 	}
 }
 
+func TestScenarioLiveWriterStreamsAndTakesSteering(t *testing.T) {
+	t.Parallel()
+	live := daemoncompose.LiveWriterScenario()
+	cfg := scenarioConfig(t, &live)
+	h := startDaemon(t, cfg)
+	submitted := submitAndApproveScenario(t, h, cfg)
+
+	implementer := waitForScenarioImplementer(t, h.Store, submitted.RunID)
+	if implementer.Backend != string(domain.BackendCordonedHostProcess) || implementer.Host() != domain.DaemonHostID {
+		t.Fatalf("implementer admitted on %q at host %q, want %q at %q",
+			implementer.Backend, implementer.Host(), domain.BackendCordonedHostProcess, domain.DaemonHostID)
+	}
+	var admissions []domain.ExecutionAdmission
+	if err := h.Store.Read(t.Context(), func(tx *store.ReadTx) error {
+		var err error
+		admissions, err = tx.ListTaskExecutionAdmissionRecords(t.Context(), submitted.TaskID)
+		return err
+	}); err != nil {
+		t.Fatalf("read task admissions: %v", err)
+	}
+	for _, admission := range admissions {
+		if admission.InvocationID != implementer.InvocationID &&
+			admission.Backend != string(domain.BackendFreshVMReadOnlyVolumeHandoff) {
+			t.Fatalf("specifier %s admitted on %q, want %q",
+				admission.InvocationID, admission.Backend, domain.BackendFreshVMReadOnlyVolumeHandoff)
+		}
+	}
+	if len(admissions) != 2 {
+		t.Fatalf("task admitted %d invocations, want the specifier and the implementer", len(admissions))
+	}
+	invocation := implementer.InvocationID
+
+	streamed := waitForLiveRecords(t, h.Attention, submitted.RunID, invocation, 0)
+	if string(streamed.Records) != daemoncompose.ScenarioLiveWriterScript {
+		t.Fatalf("live records = %q, want the scenario's script", streamed.Records)
+	}
+	steer := func(command string) domain.OperatorMessage {
+		t.Helper()
+		m, err := h.Attention.SendOperatorMessage(t.Context(), domain.OperatorMessageRequest{
+			CommandID: command, Sender: "cli:scenario", RunID: submitted.RunID, InvocationID: invocation,
+			Text: "Mention that the repository holds nothing else.",
+		})
+		if err != nil {
+			t.Fatalf("send %s: %v", command, err)
+		}
+		return m
+	}
+	if m := steer("steer-live-writer"); m.State != domain.OperatorMessageDelivered || m.Refusal != nil {
+		t.Fatalf("steering settled %q with refusal %v, want delivered with none", m.State, m.Refusal)
+	}
+	acknowledged := waitForLiveRecords(t, h.Attention, submitted.RunID, invocation, streamed.End)
+	if string(acknowledged.Records) != daemoncompose.ScenarioLiveWriterAcknowledgment {
+		t.Fatalf("records after %d = %q, want only the acknowledgment", streamed.End, acknowledged.Records)
+	}
+
+	ready := waitForScenarioItem(t, h.Attention, domain.ItemID("production-ready-"+string(submitted.RunID)))
+	if ready.Item.Type != domain.AttentionReadyForFinalReview {
+		t.Fatalf("publication item type = %q, want %q", ready.Item.Type, domain.AttentionReadyForFinalReview)
+	}
+	assertScenarioPublished(t, h.Attention, submitted.TaskID, submitted.RunID)
+	late := steer("steer-ended-writer")
+	if late.Refusal == nil || *late.Refusal != domain.OperatorMessageRefusalRunEnded {
+		t.Fatalf("message after the writer ended settled %q with refusal %v, want %q", late.State,
+			late.Refusal, domain.OperatorMessageRefusalRunEnded)
+	}
+	if err := h.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+}
+
+func waitForScenarioImplementer(t *testing.T, st *store.Store, id domain.RunID) domain.ExecutionAdmission {
+	t.Helper()
+	deadline := time.Now().Add(scenarioWaitBound)
+	for {
+		for _, stage := range waitForScenarioRun(t, st, id).Stages {
+			if role, err := domain.CanonicalStageRole(stage.Name); err != nil || role != domain.StageNameImplementation ||
+				len(stage.Attempts) == 0 {
+				continue
+			}
+			var admission domain.ExecutionAdmission
+			err := st.Read(t.Context(), func(tx *store.ReadTx) error {
+				var err error
+				admission, err = tx.GetExecutionAdmissionRecord(t.Context(), stage.Attempts[0].InvocationID)
+				return err
+			})
+			if err == nil {
+				return admission
+			}
+			if !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("read implementer admission: %v", err)
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("run %s admitted no implementer within %s", id, scenarioWaitBound)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func waitForLiveRecords(
+	t *testing.T, attention *signet.Service, run domain.RunID, invocation domain.InvocationID, after int64,
+) signet.LiveTranscript {
+	t.Helper()
+	deadline := time.Now().Add(scenarioWaitBound)
+	for {
+		transcript, err := attention.GetInvocationTranscript(t.Context(), run, invocation, after)
+		if err != nil {
+			t.Fatalf("read transcript of %s after %d: %v", invocation, after, err)
+		}
+		if transcript.Availability == signet.InvocationTranscriptLive && len(transcript.Live.Records) > 0 {
+			return *transcript.Live
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("invocation %s served no live records after %d within %s; last %+v",
+				invocation, after, scenarioWaitBound, transcript)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
 func TestScenarioTwoProjectsVerifyAtOnce(t *testing.T) {
 	t.Parallel()
 	two := daemoncompose.TwoProjectsScenario()

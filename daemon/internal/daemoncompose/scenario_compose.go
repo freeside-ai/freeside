@@ -40,6 +40,9 @@ type ScenarioComposition struct {
 	Agents     *engine.AgentSelection
 	Catalog    signet.AgentCatalog
 	baseInputs *baseInputsMemo
+
+	LiveTranscripts signet.LiveTranscriptReader
+	WriterMessages  signet.WriterMessageSender
 }
 
 func (c *ScenarioComposition) Close(ctx context.Context) error {
@@ -324,7 +327,23 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 		Logger:         parts.Logger,
 		UsageSink:      nil,
 	}
-	workflow, err := engine.New(st, parts.Attention, driver, production.Options()...)
+	options := production.Options()
+	if world.Cordon != nil {
+		checkHome, err := os.MkdirTemp(world.Dir, "check-home-")
+		if err != nil {
+			return nil, err
+		}
+		driver.live = newScenarioLiveWriter(parts.Logger)
+		options = append(options,
+			engine.WithCordonedWriters(map[domain.ExecutionHostID]exec.ConfigurationBoundBackend{
+				domain.DaemonHostID: *world.Cordon,
+			}),
+			engine.WithCordonedChecks(engine.CordonedCheckPorts{
+				domain.DaemonHostID: scenarioCheckPort{home: checkHome},
+			}),
+		)
+	}
+	workflow, err := engine.New(st, parts.Attention, driver, options...)
 	if err != nil {
 		return nil, err
 	}
@@ -333,11 +352,18 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 		return nil, err
 	}
 	sched.SetLogger(parts.Logger)
-	return &ScenarioComposition{
+	composition := &ScenarioComposition{
 		Workflow: workflow, Scheduler: sched, Listener: listener,
 		forge:  &http.Server{Handler: forges, ReadHeaderTimeout: 5 * time.Second},
 		Agents: &agents, Catalog: catalog, baseInputs: baseInputs,
-	}, nil
+	}
+	if driver.live != nil {
+		composition.LiveTranscripts = liveTranscriptReader{reviews: driver.live.tails}
+		composition.WriterMessages = writerMessageSender{
+			driver: driver.live, noRun: domain.OperatorMessageRefusalRunEnded,
+		}
+	}
+	return composition, nil
 }
 
 func (w scenarioWorld) fetchBaseInputs(transport engine.PublicationTransport) observeBaseInputs {
