@@ -14,7 +14,7 @@
 #
 # Components and steps (`--list` prints the same table):
 #   daemon       build test vet lint
-#   app          generate format test linux build-mac build-ios comment-tools
+#   app          generate format test linux build-mac build-ios comment-tools ephemeral
 #   api          lint digest policy compat
 #   scripts      syntax shellcheck suites vocabulary tier-a-paths skill-mirrors credential-literals recipe-selectors test-guards trackercollect
 #   convergence  run
@@ -288,7 +288,7 @@ COMPONENTS='daemon app api scripts convergence docs'
 steps_for() { # <component>; prints the component's steps in default order
   case $1 in
     daemon) echo 'build test vet lint' ;;
-    app) echo 'generate format test linux build-mac build-ios comment-tools' ;;
+    app) echo 'generate format test linux build-mac build-ios comment-tools ephemeral' ;;
     api) echo 'lint digest policy compat' ;;
     scripts) echo 'syntax shellcheck suites vocabulary tier-a-paths skill-mirrors credential-literals recipe-selectors test-guards trackercollect' ;;
     convergence) echo 'run' ;;
@@ -927,6 +927,7 @@ app_linux() {
 app_comment_tools() {
   in_dir "$ROOT/app/CommentTools" swift test --only-use-versions-from-resolved-file
 }
+app_ephemeral() { in_dir "$ROOT" bash scripts/run-ephemeral-client.sh; }
 xcodebuild_scheme() { # <scheme> <destination> [build-setting...]
   local scheme=$1 destination=$2
   shift 2
