@@ -18,6 +18,11 @@ on:
       - ".github/workflows/daemon-ci.yml"
       - "!daemon/README.md"
   workflow_call:
+    inputs:
+      darwin_in_convergence:
+        description: Skip macos-tests and the macos gate because convergence runs the darwin shard
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -275,17 +280,10 @@ jobs:
           path: ${{ steps.go-cache.outputs.build }}
           key: ${{ steps.go-build-cache.outputs.cache-primary-key }}
 
-  # The org's plan runs at most five macOS jobs at once, across every
-  # workflow, so each macOS job a PR requests is wait time for every other
-  # run (#2248). A PR runs only the darwin selection declared in
-  # scripts/daemon-test-shards.py: the tests whose behaviour differs on
-  # macOS. The rest of the default tests repeat Linux there, so the full
-  # rest shard and the integration shards run in `macos-main` after the
-  # merge (#2274).
   macos-tests:
     name: macos (test, ${{ matrix.kind }} ${{ matrix.index }}/${{ matrix.count }})
     runs-on: xcode-27
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && !inputs.darwin_in_convergence
     strategy:
       fail-fast: false
       matrix:
@@ -634,12 +632,10 @@ jobs:
       - name: Verify full default coverage
         run: python3 scripts/daemon-test-shards.py verify evidence/*/execution.json
 
-  # Same gate name on both events; which child must run, which must be
-  # skipped, and which shard set the evidence must cover follow the event.
   macos:
     name: macos (build, test)
     runs-on: ubuntu-latest
-    if: always()
+    if: always() && (github.event_name == 'push' || !inputs.darwin_in_convergence)
     needs: [macos-tests, macos-main]
     steps:
       - uses: actions/checkout@v4

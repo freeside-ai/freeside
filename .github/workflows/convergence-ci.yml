@@ -29,6 +29,10 @@ on:
         description: Run every Swift test suite and the swift-format gate, not only the convergence suite
         type: boolean
         default: false
+      daemon_darwin:
+        description: Run daemon build, the darwin test shard, and shard coverage verification
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -58,6 +62,8 @@ jobs:
       SWIFT_FORMAT_VERSION: 6.4.4
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - name: Turn Spotlight off
         run: sudo mdutil -a -i off
       - name: Start the xcrun lookups
@@ -169,11 +175,9 @@ jobs:
           # scoped to this PR.
           path: .convergence-harness
           key: convergence-harness-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.harness-key.outputs.tree }}
-      # Go is needed only to build the harness, so a hit skips the toolchain
-      # and both Go caches.
       - uses: actions/setup-go@v5
         id: go
-        if: steps.harness.outputs.cache-hit != 'true'
+        if: steps.harness.outputs.cache-hit != 'true' || inputs.daemon_darwin
         with:
           go-version-file: daemon/go.mod
           cache: false
@@ -185,21 +189,22 @@ jobs:
       # Restore-only: this job never runs on push.
       - name: Resolve Go cache paths
         id: go-cache
-        if: steps.harness.outputs.cache-hit != 'true'
+        if: steps.harness.outputs.cache-hit != 'true' || inputs.daemon_darwin
         working-directory: daemon
         run: |
           echo "build=$(go env GOCACHE)" >>"$GITHUB_OUTPUT"
           echo "mod=$(go env GOMODCACHE)" >>"$GITHUB_OUTPUT"
           mkdir -p "$(go env GOCACHE)" "$(go env GOMODCACHE)"
       - name: Cache Go modules
-        if: steps.harness.outputs.cache-hit != 'true'
+        if: steps.harness.outputs.cache-hit != 'true' || inputs.daemon_darwin
         uses: actions/cache@v4
         with:
           path: ${{ steps.go-cache.outputs.mod }}
           key: go-mod-${{ runner.os }}-${{ hashFiles('daemon/go.sum') }}
           restore-keys: go-mod-${{ runner.os }}-
       - name: Restore Go build output
-        if: steps.harness.outputs.cache-hit != 'true'
+        id: go-build-cache
+        if: steps.harness.outputs.cache-hit != 'true' || inputs.daemon_darwin
         uses: actions/cache/restore@v4
         with:
           path: ${{ steps.go-cache.outputs.build }}
@@ -207,6 +212,20 @@ jobs:
           restore-keys: |
             daemon-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-rest-${{ hashFiles('daemon/go.sum') }}-
             go-build-${{ runner.os }}-${{ github.job }}-${{ hashFiles('daemon/go.sum') }}-
+      - name: Record daemon darwin test identity and cache conditions
+        if: inputs.daemon_darwin
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          CACHE_HIT: ${{ steps.go-build-cache.outputs.cache-hit }}
+          CACHE_KEY: ${{ steps.go-build-cache.outputs.cache-matched-key }}
+        run: |
+          python3 scripts/daemon-test-shards.py metadata --evidence-dir evidence
+          du -sk "$(cd daemon && go env GOCACHE)" "$(cd daemon && go env GOMODCACHE)" >evidence/cache-before.txt
+      - name: Build daemon (scripts/check.sh)
+        id: daemon-build
+        if: inputs.daemon_darwin
+        run: bash scripts/check.sh daemon build
       - name: Restore the SwiftPM mirror
         uses: actions/cache/restore@v4
         with:
@@ -254,6 +273,31 @@ jobs:
           CONVERGENCE_NO_DEBUG_INFO: '1'
           CONVERGENCE_FIXED_SWIFT_ENV: '1'
         run: bash scripts/check.sh convergence
+      - name: Test daemon darwin 1/1 (scripts/check.sh)
+        id: daemon-darwin-test
+        if: ${{ !cancelled() && inputs.daemon_darwin && steps.daemon-build.outcome == 'success' }}
+        env:
+          DAEMON_TEST_SHARD_KIND: darwin
+          DAEMON_TEST_SHARD_INDEX: 1
+          DAEMON_TEST_SHARD_COUNT: 1
+          DAEMON_TEST_INTEGRATION_SHARDS: 3
+          DAEMON_TEST_EVIDENCE_DIR: ${{ github.workspace }}/evidence
+        run: bash scripts/check.sh daemon test
+      - name: Verify daemon darwin shard coverage
+        if: ${{ !cancelled() && inputs.daemon_darwin }}
+        run: python3 scripts/daemon-test-shards.py verify --shards darwin evidence/execution.json
+      - name: Record daemon cache size after tests
+        if: always() && inputs.daemon_darwin
+        run: |
+          mkdir -p evidence
+          du -sk "$(cd daemon && go env GOCACHE)" "$(cd daemon && go env GOMODCACHE)" >evidence/cache-after.txt
+      - name: Upload daemon darwin test evidence
+        if: always() && inputs.daemon_darwin
+        uses: actions/upload-artifact@v4
+        with:
+          name: convergence-daemon-darwin-1-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evidence/
+          if-no-files-found: error
       # Runs whenever the gate started and the job wasn't cancelled, so a
       # format finding shows even when the convergence pass failed. The
       # gate takes about 25 s and the pass several minutes, so the bound

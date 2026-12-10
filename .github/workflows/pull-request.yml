@@ -41,6 +41,7 @@ jobs:
       convergence: ${{ steps.select.outputs.convergence }}
       vocabulary: ${{ steps.select.outputs.vocabulary }}
       scripts_mac_installer: ${{ steps.select.outputs.scripts_mac_installer }}
+      darwin_in_convergence: ${{ steps.select.outputs.darwin_in_convergence }}
     steps:
       - name: Select components from changed files
         id: select
@@ -82,12 +83,20 @@ jobs:
             return 1
           }
 
+          selected_daemon=false
+          selected_app=false
+          selected_convergence=false
           select_component() {
             local component=$1 selected=false
             shift
             if [[ $select_all == true ]] || changed_under "$@"; then
               selected=true
             fi
+            case $component in
+              daemon) selected_daemon=$selected ;;
+              app) selected_app=$selected ;;
+              convergence) selected_convergence=$selected ;;
+            esac
             echo "$component=$selected" | tee -a "$GITHUB_OUTPUT"
           }
 
@@ -127,6 +136,11 @@ jobs:
             scripts_mac_installer=true
           fi
           echo "scripts_mac_installer=$scripts_mac_installer" | tee -a "$GITHUB_OUTPUT"
+          darwin_in_convergence=false
+          if [[ $selected_daemon == true && $selected_app == false && $selected_convergence == true ]]; then
+            darwin_in_convergence=true
+          fi
+          echo "darwin_in_convergence=$darwin_in_convergence" | tee -a "$GITHUB_OUTPUT"
 
   daemon:
     needs: select
@@ -135,6 +149,8 @@ jobs:
       contents: read
       actions: read
     uses: ./.github/workflows/daemon-ci.yml
+    with:
+      darwin_in_convergence: ${{ needs.select.outputs.darwin_in_convergence == 'true' }}
 
   app:
     needs: select
@@ -164,6 +180,7 @@ jobs:
     uses: ./.github/workflows/convergence-ci.yml
     with:
       app_tests: ${{ needs.select.outputs.app == 'true' }}
+      daemon_darwin: ${{ needs.select.outputs.darwin_in_convergence == 'true' }}
 
   vocabulary:
     needs: select

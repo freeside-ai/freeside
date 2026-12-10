@@ -414,23 +414,29 @@ fi
 components = ('daemon', 'app', 'api', 'docs', 'scripts', 'convergence', 'vocabulary')
 all_components = set(components)
 cases = [
-    (['.github/workflows/daemon-ci.yml'], None, {'daemon', 'scripts'}, False),
-    (['.github/workflows/app-ci.yml'], None, {'app', 'scripts'}, False),
-    (['.github/workflows/api-ci.yml'], None, {'api', 'scripts'}, False),
-    (['.github/workflows/docs-ci.yml'], None, {'docs', 'scripts'}, False),
-    (['.github/workflows/convergence-ci.yml'], None, {'convergence', 'scripts'}, False),
-    (['.github/workflows/vocabulary-ci.yml'], None, {'vocabulary', 'scripts'}, False),
-    (['.github/workflows/scripts-ci.yml'], None, {'scripts'}, True),
-    (['.github/workflows/pull-request.yml'], None, all_components, True),
-    (['.github/workflows/tier-a-paths.yml'], None, {'scripts'}, False),
-    (['.github/workflows/daemon-vuln.yml'], None, {'scripts'}, False),
-    (['.github/workflows/new-check.yml'], None, {'scripts'}, False),
-    (['scripts/check.sh'], None, all_components, True),
-    (['app/scripts/install-mac-app.sh'], None, {'app', 'scripts', 'convergence', 'vocabulary'}, True),
-    (['.githooks/commit-msg'], None, {'scripts'}, True),
+    (['.github/workflows/daemon-ci.yml'], None, {'daemon', 'scripts'}, False, False),
+    (['.github/workflows/app-ci.yml'], None, {'app', 'scripts'}, False, False),
+    (['.github/workflows/api-ci.yml'], None, {'api', 'scripts'}, False, False),
+    (['.github/workflows/docs-ci.yml'], None, {'docs', 'scripts'}, False, False),
+    (['.github/workflows/convergence-ci.yml'], None, {'convergence', 'scripts'}, False, False),
+    (['.github/workflows/vocabulary-ci.yml'], None, {'vocabulary', 'scripts'}, False, False),
+    (['.github/workflows/scripts-ci.yml'], None, {'scripts'}, True, False),
+    (['.github/workflows/pull-request.yml'], None, all_components, True, False),
+    (['.github/workflows/tier-a-paths.yml'], None, {'scripts'}, False, False),
+    (['.github/workflows/daemon-vuln.yml'], None, {'scripts'}, False, False),
+    (['.github/workflows/new-check.yml'], None, {'scripts'}, False, False),
+    (['scripts/check.sh'], None, all_components, True, False),
+    (['app/scripts/install-mac-app.sh'], None, {'app', 'scripts', 'convergence', 'vocabulary'}, True, False),
+    (['.githooks/commit-msg'], None, {'scripts'}, True, False),
     (['.github/workflows/daemon-ci.yml', 'app/scripts/install-mac-app.sh'], None,
-     {'daemon', 'app', 'scripts', 'convergence', 'vocabulary'}, True),
-    (['README.md'], 3000, all_components, True),
+     {'daemon', 'app', 'scripts', 'convergence', 'vocabulary'}, True, False),
+    (['daemon/cmd/freesided/main.go'], None, {'daemon', 'convergence', 'vocabulary'}, False, True),
+    (['daemon/cmd/freesided/main.go', 'app/Sources/FreesideCore/X.swift'], None,
+     {'daemon', 'app', 'convergence', 'vocabulary'}, False, False),
+    (['app/Sources/FreesideCore/X.swift'], None, {'app', 'convergence', 'vocabulary'}, False, False),
+    (['scripts/daemon-test-shards.py'], None, {'daemon', 'scripts', 'vocabulary'}, True, False),
+    (['prompts/example.md'], None, {'daemon', 'vocabulary'}, False, False),
+    (['README.md'], 3000, all_components, True, False),
 ]
 failures = []
 with tempfile.TemporaryDirectory() as temporary:
@@ -439,7 +445,7 @@ with tempfile.TemporaryDirectory() as temporary:
     fake.write_text('#!/bin/sh\nprintf "%s\\n" "$CHANGED_PATHS"\n')
     fake.chmod(0o755)
     output = directory / 'outputs'
-    for paths, changed_count, wanted, mac_installer in cases:
+    for paths, changed_count, wanted, mac_installer, darwin_in_convergence in cases:
         output.write_text('')
         count = len(paths) if changed_count is None else changed_count
         env = dict(os.environ, PATH=str(directory) + os.pathsep + os.environ['PATH'],
@@ -452,6 +458,7 @@ with tempfile.TemporaryDirectory() as temporary:
         selected = dict(line.split('=', 1) for line in output.read_text().splitlines())
         expected = {c: str(c in wanted).lower() for c in components}
         expected['scripts_mac_installer'] = str(mac_installer).lower()
+        expected['darwin_in_convergence'] = str(darwin_in_convergence).lower()
         for key, want in expected.items():
             if selected.get(key) != want:
                 failures.append(f'{paths}: {key}={selected.get(key)}, want {want}')
