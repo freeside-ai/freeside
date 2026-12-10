@@ -1,7 +1,7 @@
 # Ward Density on Apple Container
 
 - Status: complete
-- Tested: 2026-10-22; concurrent steps 2026-11-09
+- Tested: 2026-10-22; concurrent steps 2026-11-09; memory thrash 2026-12-10
 - Runtime: Apple container 1.1.0 (`5973b9c`), guest kernel `vmlinux-6.18.15-186`
 - Host: Mac Studio, Apple M1 Max, 10 cores (8 performance, 2 efficiency),
   32 GiB, macOS 26.7.1; macOS 27.2 for the concurrent steps
@@ -196,6 +196,82 @@ workstation, not a clean-host benchmark.
   (#2169) carries the same rule to each execution host. Adding the overhead
   changes what #1598 implements, so it is a material plan edit. It is filed
   as #2188 and is not made in this change.
+
+## Memory Thrash
+
+Measured 2026-12-10 for #3412 on the same Mac Studio (macOS 27.2.1), Apple
+container 1.1.0 (`5973b9c`), with other containers running (two registries,
+buildkit, and one idle anchor). **A writer that thrashes at its memory limit
+rereads its file cache from disk at 34 to 127 times its declared memory per
+minute while it sits at 98 to 99% of its limit; the same workload at 6 GiB
+peaks at 0.07 times its declared memory per minute and never reaches half its
+limit.** The ward's thrash watch (`daemon/internal/ward/memory_pressure.go`)
+counts a 30-second sample as pressure when usage is at least 90% of the
+limit and reads run at or above 4 times the declared memory per minute. Four
+sits between the two runs: at least twice the healthy run's peak (0.15) and
+at most half the thrashing run's slowest interval at its limit (16.9). It
+also catches #2382's slower production cases, which averaged 15 and 24
+times their declared memory per minute over whole attempts.
+
+| Measure | 2048 MiB | 6144 MiB |
+| --- | --- | --- |
+| `daemon lint` result | `golangci-lint` killed after 661 s, exit 137 | `0 issues.` in 121 s |
+| Usage against limit, from the second minute | 97.7 to 99.7% | 41 to 48% |
+| Block reads per minute, peak | 253.6 GiB (127x declared) | 0.44 GiB (0.07x) |
+| Block reads per minute at the limit, slowest / median | 67.7 / 157.0 GiB (34x / 78x) | never at the limit |
+| Block reads in total | 1603.5 GiB | 0.5 GiB |
+
+The 2 GiB run thrashed for about nine minutes before the kernel killed
+`golangci-lint` itself; a build that stays under the kill line would thrash
+until its stop limit, which is the case #3412 ends.
+
+**The end command.** A third 2 GiB run thrashed at 121 to 198 GiB a minute,
+then the host ran the ward's end command at 162 s:
+
+```sh
+container exec --user 0:0 <id> setpriv --reuid=1001 --regid=1001 --clear-groups /bin/sh -c 'kill -KILL -1'
+```
+
+It exited 0 after 12.5 s on the thrashing guest. Every process of UID 1001
+died, the root launcher shell survived, and it wrote the outcome marker with
+the agent's status, `proof-nonce 137`; the container stopped before the next
+30-second poll. So the ward ends a thrashing writer through the existing
+outcome-marker path, and the failure is named a memory-limit kill, not a loss.
+
+**Proving the end landed.** That command's exit status proves nothing: Linux
+`kill -1` from an unprivileged sender succeeds whenever any process but PID 1
+and the sender exists, and the root launcher always does. In a 512 MiB
+container of the same image running only root processes, it exited 0. The
+ward's end command therefore signals each process whose real UID is 1001 by
+PID, sweeps with `kill -KILL -1`, and exits 0 only when a per-PID signal
+landed. In the same container it exited 1 with only root processes; with a
+root launcher waiting on two UID-1001 processes it exited 0, both died, the
+launcher recorded `agent status 137`, and the root processes survived.
+
+**Method.** Each run seeded a 4 GiB volume with `git archive` of this
+repository at `b8ee2f22` and ran the project image
+`freeside-project-freeside@sha256:344d1bd6…` (Go 1.27.4, golangci-lint
+2.15.0) at 4 CPUs, `--network none`, with a launcher shaped like the
+writer's: as root, `chown` the workspace to 1001, then
+
+```sh
+HOME=/tmp/agent-home setpriv --reuid=1001 --regid=1001 --clear-groups \
+  --inh-caps=-all --ambient-caps=-all --bounding-set=-all --no-new-privs \
+  sh -c 'bash scripts/check.sh daemon lint'
+status=$?; printf '%s %s\n' proof-nonce "$status" > /workspace/.control/writer-outcome
+```
+
+The host sampled every 30 s with
+`container stats --format json --no-stream <id>`, which printed one entry
+per sample, for example:
+
+```json
+[{"blockReadBytes":20988064768,"blockWriteBytes":1897431040,"cpuUsageUsec":194346649,"id":"freeside-thrash-proof-2048m","memoryLimitBytes":2147483648,"memoryUsageBytes":2033283072,"networkRxBytes":0,"networkTxBytes":0,"numProcesses":46}]
+```
+
+`memoryLimitBytes` equals the declared size, `blockReadBytes` is a running
+total, and a stopped container prints `[]`. The rate is the change in
+`blockReadBytes` between samples over the time between them.
 
 ## Release Assessment: 1.2.0 Through 1.6.0
 
