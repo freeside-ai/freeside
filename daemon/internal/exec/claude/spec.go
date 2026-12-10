@@ -13,7 +13,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
@@ -542,18 +541,6 @@ func (p claudeProvider) HandoffSpec(
 	return ward.HandoffSpec{}, fmt.Errorf("%w: unknown prompt delivery %q", ErrUnsupportedStart, in.PromptDelivery)
 }
 
-const cordonInstructionArgBytes = 256 << 10
-
-const simulatorInstructions = `# iOS Simulator
-
-You can use the iOS Simulator on this Mac with ` + "`xcrun simctl` and `xcodebuild`" + `. It is shared with the Mac's owner, so:
-
-- Create your own device. Don't use, change, shut down, or delete a device that was there before you started.
-- Start the name of every device you create with the value of $` + cordon.SimulatorPrefixVariable + `, for example: xcrun simctl create "${` + cordon.SimulatorPrefixVariable + `}phone" <device type> <runtime>
-- Choose a device by its identifier, never by its name. With xcodebuild, pass -destination 'platform=iOS Simulator,id=<identifier>' and -parallel-testing-enabled NO, which keeps it from cloning devices.
-- Devices whose names start with the prefix are deleted when you finish. Shut down any other device you booted before then, because your work is held for as long as one is running.
-`
-
 var _ stage.CordonLaunchProvider = claudeProvider{}
 
 func (claudeProvider) CordonLaunch(
@@ -577,35 +564,12 @@ func (claudeProvider) CordonLaunch(
 		return refuse("native effort %q carries a CLI delimiter", spec.NativeEffort)
 	case in.PromptDelivery != stage.PromptFileV8:
 		return refuse("unknown prompt delivery %q", in.PromptDelivery)
+	case in.Instructions.Vendor != domain.AgentVendorClaude:
+		return refuse("vendor instructions are for %q", in.Instructions.Vendor)
 	}
 	args := []string{
 		"-p", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions",
 		"--safe-mode", "--session-id", sessionIDFor(id),
-	}
-	var appended []byte
-	if in.Instructions.Present {
-		body := in.Instructions.Body
-		switch {
-		case in.Instructions.Vendor != domain.AgentVendorClaude:
-			return refuse("vendor instructions are for %q", in.Instructions.Vendor)
-		case bytes.IndexByte(body, 0) >= 0:
-			return refuse("vendor instructions carry a NUL byte, which argv can't")
-		}
-		appended = body
-	}
-	if spec.RunnerClass.NeedsSimulator() {
-		parts := [][]byte{[]byte(simulatorInstructions)}
-		if len(appended) > 0 {
-			parts = [][]byte{bytes.TrimRight(appended, "\n"), parts[0]}
-		}
-		appended = bytes.Join(parts, []byte("\n\n"))
-	}
-	if len(appended) > cordonInstructionArgBytes {
-		return refuse("instructions are %d bytes, over the cordon's %d-byte argument limit",
-			len(appended), cordonInstructionArgBytes)
-	}
-	if appended != nil {
-		args = append(args, "--append-system-prompt", string(appended))
 	}
 	if spec.StageID == domain.SpecificationStageID(spec.RunID) {
 		args = append(args, "--json-schema", specify.OutputJSONSchema)
@@ -623,7 +587,7 @@ func (claudeProvider) CordonLaunch(
 	}
 	launch := stage.CordonLaunch{
 		InvocationID: id, RunID: in.RunID, Base: spec.Base,
-		Prompt: []byte(in.Prompt), Args: args,
+		Prompt: []byte(in.Prompt), Instructions: in.Instructions, Args: args,
 	}
 	return launch, stage.CordonExportRequest{RunID: in.RunID, Transcript: transcript, Sources: sources}, nil
 }

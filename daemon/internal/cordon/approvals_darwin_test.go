@@ -257,7 +257,7 @@ func TestRulesKeepARunFromTheLauncher(t *testing.T) {
 		if err := os.WriteFile(script, []byte("#!"+b.launcher+" cordon probe\n"), 0o700); err != nil { //nolint:gosec // G306: the kernel runs it
 			t.Fatal(err)
 		}
-		args := append([]string{"-f", ruleFile}, sandboxParams(cfg, run, filepath.Join(dir, "tag"))...)
+		args := append([]string{"-f", ruleFile}, sandboxParams(cfg, run, filepath.Join(dir, "given"), filepath.Join(dir, "tag"))...)
 		out, err := exec.Command(sandboxExec, append(args, argv...)...).CombinedOutput() //nolint:gosec // G204: this test's own commands
 		if strings.Contains(string(out), "usage: freesided cordon") {
 			return nil

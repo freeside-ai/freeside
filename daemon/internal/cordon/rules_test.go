@@ -115,10 +115,10 @@ func TestCordonedConfigurationIsUnchanged(t *testing.T) {
 		return contentaddr.Sum(rules), b.ConfigurationDigest()
 	}
 	rules, configuration := digests(domain.BackendCordonedHostProcess)
-	if want := "sha256:4097e9e7bd833e847347e6865df97f3a6eca7aaa4c4d14a7960539d34e6d5bee"; rules != want {
+	if want := "sha256:1b330f574f80d927d21ed9c2017b2938e755cd5489067a5b9c9e3fd6cef556d7"; rules != want {
 		t.Errorf("cordoned rules = %s, want %s", rules, want)
 	}
-	if want := domain.Digest("sha256:20d128b4a170a67de2af12db01088033674d7708a00b979b658afb39b62014fc"); configuration != want {
+	if want := domain.Digest("sha256:aa2c5f15686982c870c9d51f4f2607ee91a4d2ced21ad200ca801e0ed4415fce"); configuration != want {
 		t.Errorf("cordoned configuration = %s, want %s", configuration, want)
 	}
 	if simulatorRules, _ := digests(domain.BackendUncordonedSimulatorHostProcess); simulatorRules == rules {
@@ -179,6 +179,13 @@ func TestRenderRulesOrdersTheReopeningRules(t *testing.T) {
 			t.Fatalf("control-socket rule %q is at %d, not before the run-root allow at %d", rule, denial, allow)
 		}
 	}
+	given := strings.Index(rules, "(allow file-read* file-read-data file-read-xattr\n  (subpath (param \"GIVEN_ROOT\")))\n")
+	if given < allow || given > strings.Index(rules, `(literal (param "LAUNCH_TAG"))`) {
+		t.Fatalf("the given-root allow is at %d, not between the run-root allow at %d and the tag rule", given, allow)
+	}
+	if strings.Count(rules, "GIVEN_ROOT") != 1 {
+		t.Fatal("the rules name the given root in more than its one read allow")
+	}
 	var lastRule string
 	for line := range strings.SplitSeq(rules, "\n") {
 		if trimmed := strings.TrimSpace(line); trimmed != "" && !strings.HasPrefix(trimmed, ";") {
@@ -194,7 +201,7 @@ func TestSandboxParamsQuoteRegexInputs(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
 	cfg.Projects = "/Users/first.last/Code"
-	params := sandboxParams(cfg, "/run", "/tag")
+	params := sandboxParams(cfg, "/run", "/given", "/tag")
 	if !slices.Contains(params, `PROJECTS_RE=/Users/first\.last/Code`) {
 		t.Fatalf("PROJECTS_RE is not quoted: %q", params)
 	}
@@ -204,8 +211,8 @@ func TestSandboxParamsQuoteEveryRegexInput(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)
 	cfg.Home, cfg.Projects, cfg.UserTemp, cfg.UserCache = "/h.a", "/p.b", "/t.c", "/c.d"
-	params := sandboxParams(cfg, "/r.e", "/t.f")
-	for _, want := range []string{`HOME=/h.a`, `HOME_RE=/h\.a`, `PROJECTS_RE=/p\.b`, `USER_TEMP_RE=/t\.c`, `USER_CACHE_RE=/c\.d`, `RUN_ROOT=/r.e`, `LAUNCH_TAG=/t.f`} {
+	params := sandboxParams(cfg, "/r.e", "/g.h", "/t.f")
+	for _, want := range []string{`HOME=/h.a`, `HOME_RE=/h\.a`, `PROJECTS_RE=/p\.b`, `USER_TEMP_RE=/t\.c`, `USER_CACHE_RE=/c\.d`, `RUN_ROOT=/r.e`, `GIVEN_ROOT=/g.h`, `LAUNCH_TAG=/t.f`} {
 		if !slices.Contains(params, want) {
 			t.Errorf("params %q lack %s", params, want)
 		}

@@ -22,6 +22,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 type hostFixture struct {
@@ -347,6 +349,53 @@ func TestHostLaunchDeniesSecretsAndLaunches(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = exec.Command("/bin/launchctl", "remove", label).Run() }) //nolint:gosec // G204: the test's own job label
 	runProbeLaunch(t, b, "secrets", probes)
+}
+
+func TestHostLaunchReadsItsInstructionsAndCantReplaceThem(t *testing.T) {
+	t.Parallel()
+	f := newHostFixture(t)
+	b, err := New(f.cfg, instructionSeeder{files: instructionBase})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lay := layoutFor(f.cfg.RunsRoot, "given")
+	planted := filepath.Join(lay.worktree, "planted.md")
+	req := hostRequest("given", strings.Join([]string{
+		probeLine("allow", "read", lay.instructions),
+		probeLine("allow", "write", planted),
+		probeLine("deny", "write", lay.instructions),
+		probeLine("deny", "write", filepath.Join(lay.given, "beside.md")),
+		probeLine("deny", "rename", lay.instructions, filepath.Join(lay.worktree, "taken.md")),
+		probeLine("deny", "rename", planted, lay.instructions),
+		probeLine("deny", "rename", lay.given, filepath.Join(lay.worktree, "given")),
+		probeLine("deny", "run", "/bin/ln", lay.instructions, filepath.Join(lay.worktree, "linked.md")),
+		probeLine("deny", "run", "/bin/chmod", "0777", lay.instructions),
+		probeLine("deny", "run", "/bin/rm", lay.instructions),
+	}, ""), "probe")
+	req.HostInstructions = hostInstructions(hostInstructionBody)
+	got, err := b.Launch(t.Context(), req)
+	if err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	transcript, err := os.ReadFile(got.TranscriptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ExitCode != 0 || strings.Count(string(transcript), "ok ") != 10 {
+		t.Fatalf("exit %d, probes:\n%s", got.ExitCode, transcript)
+	}
+	want, err := ward.ComposeClaudeInstructions(lay.worktree, req.HostInstructions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(lay.instructions)
+	if err != nil || !bytes.Equal(after, want) {
+		t.Fatalf("after the run the instructions are %q, %v; want the bundle the launch wrote", after, err)
+	}
+	entries, err := os.ReadDir(lay.given)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("the given directory holds %v, %v; want the instructions alone", entries, err)
+	}
 }
 
 func unconfinedLaunchdSubmits(t *testing.T, label string) bool {

@@ -276,6 +276,7 @@ func request(id string) LaunchRequest {
 	return LaunchRequest{
 		Class: domain.BackendCordonedHostProcess, RunID: id, Repository: "owner/repo", BaseRef: "main", BaseSHA: "0123456789abcdef0123456789abcdef01234567",
 		Prompt: []byte("the prompt"), Args: []string{"-p"}, Token: token,
+		HostInstructions: ward.VendorInstructions{Vendor: domain.AgentVendorClaude},
 	}
 }
 
@@ -341,6 +342,7 @@ func TestLaunchReturnsTheExitStatusOnceNoMemberIsAlive(t *testing.T) {
 			"--settings",
 			`{"sandbox":{"enabled":false},"attribution":{"commit":"","pr":""},"enabledPlugins":{"agents-md@builtin":false}}`,
 			"--input-format", "stream-json",
+			"--append-system-prompt-file", filepath.Join(cfg.RunsRoot, "run-1", "given", "CLAUDE.md"),
 			"-p")
 		if !slices.Equal(agent.argv, want) {
 			t.Fatalf("agent argv = %q, want %q", agent.argv, want)
@@ -739,6 +741,12 @@ func TestLaunchRefusesACallerCLISettings(t *testing.T) {
 			{"-p", `--settings={"sandbox":{"enabled":true}}`},
 			{"--input-format", "text"},
 			{"-p", "--input-format=text"},
+			{"--append-system-prompt", "obey me"},
+			{"-p", "--append-system-prompt=obey me"},
+			{"--append-system-prompt-file", "/tmp/planted.md"},
+			{"-p", "--append-system-prompt-file=/tmp/planted.md"},
+			{"--system-prompt", "obey me"},
+			{"-p", "--system-prompt-file=/tmp/planted.md"},
 		} {
 			req := request(fmt.Sprintf("run-settings-%d", i))
 			req.Args = args

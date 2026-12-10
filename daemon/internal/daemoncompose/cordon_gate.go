@@ -193,7 +193,7 @@ func (g *cordonGate) Launch(ctx context.Context, launch stage.CordonLaunch) (sta
 		}
 		res, err := g.backend.Launch(launchCtx, cordon.LaunchRequest{
 			Class: class, RunID: launch.RunID, Repository: launch.Base.Repo, BaseRef: launch.Base.BaseRef, BaseSHA: launch.Base.BaseSHA,
-			Prompt: launch.Prompt, Args: launch.Args, Token: token, RequireProof: requireProof,
+			Prompt: launch.Prompt, HostInstructions: launch.Instructions, Args: launch.Args, Token: token, RequireProof: requireProof,
 		})
 		ended(err)
 		if err != nil && requireProof {

@@ -588,7 +588,7 @@ func (s *Server) launch(ctx context.Context, req *launchBody, staged string, tok
 	defer releaseDesktop()
 	res, err := backend.Launch(ctx, cordon.LaunchRequest{
 		Class: class, RunID: req.RunID, Repository: req.Repository, BaseRef: req.BaseRef, BaseSHA: req.BaseSHA,
-		Prompt: req.Prompt, Args: req.Args, Token: token, RequireProof: req.RequireProof,
+		Prompt: req.Prompt, HostInstructions: req.Instructions, Args: req.Args, Token: token, RequireProof: req.RequireProof,
 		Seeder: &stagedSeed{
 			tree: filepath.Join(staged, "tree"), repository: req.Repository, baseRef: req.BaseRef, baseSHA: req.BaseSHA,
 		},

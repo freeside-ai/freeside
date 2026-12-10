@@ -123,7 +123,7 @@ func sbString(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
 }
 
-func sandboxParams(cfg Config, runRoot, tag string) []string {
+func sandboxParams(cfg Config, runRoot, given, tag string) []string {
 	params := []struct{ name, value string }{
 		{"HOME", cfg.Home},
 		{"HOME_RE", regexp.QuoteMeta(cfg.Home)},
@@ -132,6 +132,7 @@ func sandboxParams(cfg Config, runRoot, tag string) []string {
 		{"USER_TEMP_RE", regexp.QuoteMeta(cfg.UserTemp)},
 		{"USER_CACHE_RE", regexp.QuoteMeta(cfg.UserCache)},
 		{"RUN_ROOT", runRoot},
+		{"GIVEN_ROOT", given},
 		{"LAUNCH_TAG", tag},
 	}
 	args := make([]string, 0, 2*len(params))

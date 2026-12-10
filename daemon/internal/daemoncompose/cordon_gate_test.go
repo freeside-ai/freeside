@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -167,6 +168,8 @@ func newTestCordonGate(t *testing.T, backend *fakeCordonLauncher, unattended boo
 	return gate, &reads
 }
 
+const testGateInstruction = "the operator's host instruction\n"
+
 func testGateLaunch() stage.CordonLaunch {
 	return stage.CordonLaunch{
 		InvocationID: testCordonInvocation, RunID: "run-cordon-gate",
@@ -174,6 +177,10 @@ func testGateLaunch() stage.CordonLaunch {
 			Repo: "freeside-ai/candidate", BaseRef: "refs/heads/main", BaseSHA: strings.Repeat("a", 40),
 		},
 		Prompt: []byte("do the work"), Args: []string{"-p"},
+		Instructions: ward.VendorInstructions{
+			Vendor: domain.AgentVendorClaude, Delivery: domain.VendorInstructionDeliveryAppendFile,
+			Present: true, Digest: domain.Digest(contentaddr.Sum([]byte(testGateInstruction))), Body: []byte(testGateInstruction),
+		},
 	}
 }
 
@@ -213,8 +220,10 @@ func TestCordonGateLaunchUsesTheAdmittedGeneration(t *testing.T) {
 			req := requests[0]
 			if req.RunID != launch.RunID || req.Repository != launch.Base.Repo || req.BaseRef != launch.Base.BaseRef ||
 				req.BaseSHA != launch.Base.BaseSHA || string(req.Prompt) != string(launch.Prompt) ||
-				req.RequireProof != tc.requireProof || req.Class != domain.BackendCordonedHostProcess {
-				t.Fatalf("launch request = %+v, want the launch's run, base, prompt, and class, proof %v", req, tc.requireProof)
+				req.RequireProof != tc.requireProof || req.Class != domain.BackendCordonedHostProcess ||
+				!reflect.DeepEqual(req.HostInstructions, launch.Instructions) {
+				t.Fatalf("launch request = %+v, want the launch's run, base, prompt, instructions, and class, proof %v",
+					req, tc.requireProof)
 			}
 			if err := gate.PreJob(context.Background(), testCordonInvocation); (err != nil) != tc.requireProof {
 				t.Fatalf("PreJob = %v; it probes exactly when the launch requires the proof", err)

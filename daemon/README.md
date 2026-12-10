@@ -9137,10 +9137,22 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   passes over a host another run holds, and the admitting write refuses one
   there (`store.WriteTx.RequireSimulatorFree`). The wait is the hold above,
   with the host closed under `cordoned_count_full`, 1 of 1 running.
-- **Only the operator's host instructions reach a cordoned writer.** The
-  Claude provider passes them with `--append-system-prompt`, refused over
-  256 KiB; the repository's `CLAUDE.md` files the ward composes from the
-  trusted base aren't delivered yet. A cordoned run has no usage reading.
+- **A cordoned writer gets the instruction bundle a warded one gets.**
+  After seeding and before any process starts, the cordon composes it on
+  the launching host with the ward's composer
+  (`ward.ComposeClaudeInstructions`), from the `CLAUDE.md` files in the
+  worktree it just seeded and the operator's host instruction, so the same
+  base and host instruction give the same bytes in either room. A
+  Simulator run's bundle ends with the cordon's Simulator section. The
+  cordon writes it to `given/CLAUDE.md` in the launch's directory, beside
+  `run/` and outside the worktree, and starts the CLI with
+  `--append-system-prompt-file` naming it. The rules let the launch read
+  `given/` and write nothing there. No argument carries instruction text,
+  and the cordon refuses a launch whose arguments set a system prompt. A
+  launch on a named host carries the host instruction in its launch frame,
+  and that host's launcher composes the file. A base the composer refuses,
+  such as one with a symlinked `CLAUDE.md`, ends the run lost before
+  anything starts. A cordoned run has no usage reading.
 - **A running cordoned writer has a live view.** The stage driver's tailer
   reads the run's `ctl/transcript`, the agent's stdout its supervisor
   writes, from just before the launch to just after it returns, through
