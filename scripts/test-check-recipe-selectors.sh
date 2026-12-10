@@ -496,6 +496,7 @@ assert scripts_job == [
     'uses: ./.github/workflows/scripts-ci.yml',
     'with:',
     "mac_installer: ${{ needs.select.outputs.scripts_mac_installer == 'true' }}",
+    "macos_runner: ${{ needs.select.outputs.macos_runner }}",
 ], scripts_job
 
 workflow_call = re.search(r'^  workflow_call:\n(.*?)(?=^\S|\Z)', scripts_ci, re.M | re.S)

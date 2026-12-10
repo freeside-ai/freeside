@@ -201,7 +201,10 @@
 // (BOOTSTRAP_UNKNOWN_SERVICE, unregistered). cfprefsd writes global
 // preferences into the account's home regardless of HOME and outside the
 // calling process; obtaining an authorization right from authd can put a
-// prompt on the owner's screen. Neither has a safe live target.
+// prompt on the owner's screen. Neither has a safe live target. Apple's
+// /usr/bin/nohup calls _vprocmgr_detach_from_console(0) before execvp and exits
+// 127 ("can't detach from console") inside a headless LaunchDaemon with no Aqua
+// console session.
 //
 // # System Events, AppleScript, and Input
 //

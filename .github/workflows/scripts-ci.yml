@@ -40,6 +40,10 @@ on:
         description: Run the macOS real-Swift installer matrix
         type: boolean
         default: true
+      macos_runner:
+        description: macOS runner label for PR jobs
+        type: string
+        default: xcode-27
 
 permissions:
   contents: read
@@ -109,7 +113,7 @@ jobs:
   mac-installer:
     name: Mac installer real-Swift matrix
     if: github.event_name != 'push' && inputs.mac_installer
-    runs-on: xcode-27
+    runs-on: ${{ inputs.macos_runner || 'xcode-27' }}
     steps:
       - uses: actions/checkout@v4
       - name: bash syntax check
