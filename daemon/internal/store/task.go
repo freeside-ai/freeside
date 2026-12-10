@@ -89,6 +89,74 @@ func (tx *ReadTx) GetTaskByIntakeKey(ctx context.Context, projectID domain.Proje
 }
 
 func (tx *ReadTx) GetTaskSnapshot(ctx context.Context, id domain.TaskID) (Snapshotted[domain.Task], error) {
+	if tx.taskReads != nil {
+		if cached, found := tx.taskReads[id]; found {
+			if err := ctx.Err(); err != nil {
+				return Snapshotted[domain.Task]{}, err
+			}
+			cached.Value = cloneTask(cached.Value)
+			return cached, nil
+		}
+	}
+	snapshot, err := tx.readTaskSnapshot(ctx, id)
+	if err == nil && tx.taskReads != nil {
+		cached := snapshot
+		cached.Value = cloneTask(snapshot.Value)
+		tx.taskReads[id] = cached
+	}
+	return snapshot, err
+}
+
+func cloneTask(task domain.Task) domain.Task {
+	if task.Source != nil {
+		source := *task.Source
+		if source.IssueSubject != nil {
+			issue := *source.IssueSubject
+			source.IssueSubject = &issue
+		}
+		task.Source = &source
+	}
+	if task.SubmittedIssue != nil {
+		issue := *task.SubmittedIssue
+		task.SubmittedIssue = &issue
+	}
+	task.CampaignIDs = slices.Clone(task.CampaignIDs)
+	if task.LifecycleFacts != nil {
+		facts := slices.Clone(task.LifecycleFacts)
+		for i := range facts {
+			if facts[i].CampaignID != nil {
+				campaign := *facts[i].CampaignID
+				facts[i].CampaignID = &campaign
+			}
+			if facts[i].BindingUnitID != nil {
+				unit := *facts[i].BindingUnitID
+				facts[i].BindingUnitID = &unit
+			}
+		}
+		task.LifecycleFacts = facts
+	}
+	if task.Cancellation != nil {
+		cancellation := *task.Cancellation
+		if cancellation.Target.Runs != nil {
+			runs := slices.Clone(cancellation.Target.Runs)
+			for i := range runs {
+				if runs[i].CampaignID != nil {
+					campaign := *runs[i].CampaignID
+					runs[i].CampaignID = &campaign
+				}
+			}
+			cancellation.Target.Runs = runs
+		}
+		if cancellation.Acknowledgement != nil {
+			ack := *cancellation.Acknowledgement
+			cancellation.Acknowledgement = &ack
+		}
+		task.Cancellation = &cancellation
+	}
+	return task
+}
+
+func (tx *ReadTx) readTaskSnapshot(ctx context.Context, id domain.TaskID) (Snapshotted[domain.Task], error) {
 	var projectID domain.ProjectID
 	var body []byte
 	var snapshot Snapshot
