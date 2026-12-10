@@ -371,6 +371,8 @@ struct CurrentRunReview: View {
     let coordinator: SyncCoordinator
     let runID: String
     let facts: Components.Schemas.RunReviewFacts?
+    var liveReviewer: TaskTimelinePresentation.LiveTranscript?
+    var openTranscript: ((TaskTimelinePresentation.LiveTranscript) -> Void)?
     @Environment(\.pinnedNow) private var pinnedNow
     @State private var selection: Selection?
 
@@ -434,9 +436,15 @@ struct CurrentRunReview: View {
                     }
                     .buttonStyle(.plain)
                 }
+                if let transcript = liveReviewer, transcript.invocationID == line.round.invocation_id {
+                    CurrentRunTranscriptChip(
+                        transcript: transcript, open: openTranscript.map { open in { open(transcript) } })
+                }
             }
         )
-        .accessibilityElement(children: line.linksReviewerOutput ? .contain : .combine)
+        .accessibilityElement(
+            children: line.linksReviewerOutput || liveReviewer?.invocationID == line.round.invocation_id
+                ? .contain : .combine)
     }
 }
 
