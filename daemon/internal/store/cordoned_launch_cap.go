@@ -406,7 +406,11 @@ func (tx *ReadTx) runningCordonedLaunches(ctx context.Context) ([]runningCordone
 	if err != nil {
 		return nil, err
 	}
-	return append(running, writers...), nil
+	reviews, err := tx.runningCordonedReviews(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return append(append(running, writers...), reviews...), nil
 }
 
 func (tx *ReadTx) runningCordonedWriters(ctx context.Context) ([]runningCordonedLaunch, error) {
