@@ -47,8 +47,12 @@
 #   APP_MACVERIFY  non-empty runs `app test`, `app build-mac`, and
 #                  `app build-ios` the way a slot of the macOS verification
 #                  executor needs (daemon/README.md, Install the macOS
-#                  Verification Executor): `swift test` gains
-#                  --disable-sandbox, and xcodebuild reads the job's seeded
+#                  Verification Executor), and `app generate` and
+#                  `app linux` the way a cordoned check needs: SwiftPM's
+#                  `swift test` and `swift package` gain --disable-sandbox,
+#                  since SwiftPM's sandbox-exec can't nest inside the room's
+#                  or the cordon's sandbox (generate-api-client.sh reads the
+#                  switch itself), and xcodebuild reads the job's seeded
 #                  ../source-packages through git, writes ../derived-data,
 #                  and runs with SwiftPM's and Xcode's sandboxes off, since
 #                  neither nests inside the room's. Unset or empty, the
@@ -915,7 +919,9 @@ app_test() {
   in_dir "$ROOT/app" swift test "${flags[@]}"
 }
 app_linux() {
-  in_dir "$ROOT/app" swift test --only-use-versions-from-resolved-file \
+  local flags=(--only-use-versions-from-resolved-file)
+  [[ -z $APP_MACVERIFY ]] || flags+=(--disable-sandbox)
+  in_dir "$ROOT/app" swift test "${flags[@]}" \
     --filter 'FreesideAPITests|FreesideModelTests'
 }
 app_comment_tools() {

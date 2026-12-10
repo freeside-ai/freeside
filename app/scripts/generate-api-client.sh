@@ -16,6 +16,11 @@ set -euo pipefail
 # there. It differs in one way: it can't see an edit to an output that
 # regeneration leaves alone. --against-index needs an index, so it refuses to
 # run without git.
+#
+# A non-empty APP_MACVERIFY passes --disable-sandbox to `swift package`, for a
+# run inside another sandbox such as a cordoned check, where SwiftPM's own
+# sandbox-exec can't nest (scripts/check.sh documents the switch). Unset or
+# empty, the call is the one CI makes.
 mode=default
 case "${1-}" in
     "") ;;
@@ -85,9 +90,14 @@ cp "$repo_dir/api/openapi.yaml" "$schema_mirror"
 # copy from the same spec, so a spec change that forgets them is drift here
 # (and in the pre-commit hook).
 bash "$repo_dir/scripts/api-contract-digest.sh" --write
+sandbox_args=()
+if [[ -n "${APP_MACVERIFY:-}" ]]; then
+    sandbox_args=(--disable-sandbox)
+fi
 swift package \
     --package-path "$app_dir" \
     --only-use-versions-from-resolved-file \
+    ${sandbox_args[@]+"${sandbox_args[@]}"} \
     plugin --allow-writing-to-package-directory \
     generate-code-from-openapi --target FreesideAPI
 # Make every generated enum that lists unknown decode an undeclared value as
