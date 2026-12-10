@@ -75,6 +75,12 @@ func TestScenarioStalledProjectHoldsUpNoOther(t *testing.T) {
 			stopsAt:    outboundCall{provider, inference.TaskNamerSiteID},
 			answeredAt: inference.PublicationAuthorExplainSiteID,
 		},
+		{
+			name: "provider at task naming", held: []string{provider},
+			armOn: outboundCall{provider, inference.TaskNamerSiteID}, judgments: true,
+			stopsAt:    outboundCall{provider, inference.TaskNamerSiteID},
+			answeredAt: inference.TaskNamerSiteID,
+		},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()

@@ -272,7 +272,9 @@
 // attended or unconfigured replays follow their stored record, and attended
 // production intents stay pending until an unattended composition runs them.
 // Task naming queues after every start in a pass so a later hold or error
-// never skips naming a durable dispatch.
+// never skips naming a durable dispatch. Each project's tasks are named one
+// at a time on that project's own lane, so a stalled naming call delays only
+// its own project's names.
 //
 // Unknown-invocation handling depends on intent and Stop state: an unknown
 // invocation is ambiguous while its intent is pending (the pass waits), lost
