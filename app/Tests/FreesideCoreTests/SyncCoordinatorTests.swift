@@ -1667,7 +1667,7 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
 
         #expect(await heartbeatCalls.count == 1)
         #expect(await bootstrapCalls.count == 1)
-        #expect(await runCalls.count == 1)
+        #expect(await runCalls.count == 0)
         #expect(coordinator.lastUpdatedAt != nil)
     }
 
@@ -1703,7 +1703,7 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
 
         #expect(await heartbeatCalls.count == 1)
         #expect(await bootstrapCalls.count == 1)
-        #expect(await runCalls.count == 1)
+        #expect(await runCalls.count == 0)
     }
 
     @Test func heartbeatLoopLongPollsFromTheHighestObservedRevision() async throws {
@@ -1884,6 +1884,7 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
             }
         }
 
+        await coordinator.bootstrap()
         let preCommitRound = Task { await coordinator.refresh() }
         await reached.wait()
 
@@ -1922,8 +1923,39 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
 
         #expect(await heartbeatCalls.count == 1)
         #expect(await bootstrapCalls.count == 1)
-        #expect(await runCalls.count == 1)
+        #expect(await runCalls.count == 0)
         #expect(coordinator.lastUpdatedAt != nil)
+    }
+
+    @Test func aRoundSkipsTheRunListOnlyAfterAdoptingABootstrap() async {
+        let server = MockServer()
+        let coordinator = makeCoordinator(server: server)
+        let bootstrapCalls = Counter()
+        let runCalls = Counter()
+        await server.setBeforeRespond { operationID in
+            switch operationID {
+            case "getSyncBootstrap":
+                await bootstrapCalls.increment()
+            case "listRuns":
+                await runCalls.increment()
+            default:
+                break
+            }
+        }
+
+        await coordinator.refresh()
+
+        #expect(await bootstrapCalls.count == 1)
+        #expect(await runCalls.count == 0)
+        #expect(!coordinator.runs.isEmpty)
+        #expect(coordinator.runs.map(\.run.id) == RunFixtures.defaultRuns().map(\.run.id).sorted())
+        #expect(coordinator.store.freshness == .fresh)
+
+        await coordinator.refresh()
+
+        #expect(await bootstrapCalls.count == 1)
+        #expect(await runCalls.count == 1)
+        #expect(coordinator.store.freshness == .fresh)
     }
 
     @Test func manualRefreshJoinsTheRoundRefreshAfterCommitStarted() async {
@@ -2015,12 +2047,13 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
 
         #expect(await heartbeatCalls.count == 1)
         #expect(await bootstrapCalls.count == 1)
-        #expect(await runCalls.count == 1)
+        #expect(await runCalls.count == 0)
     }
 
     @Test func recentFailedRefreshDoesNotSuppressReachabilityRecovery() async throws {
         let server = MockServer()
         let coordinator = makeCoordinator(server: server)
+        await coordinator.bootstrap()
         await server.setBeforeRespond { operationID in
             if operationID == "listRuns" { throw MockOutage() }
         }
