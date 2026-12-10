@@ -73,6 +73,7 @@ func AdmittedFactsOfReview(a ReviewAdmission, writerLineage map[RoleName]string)
 	facts := InvocationAdmissionFacts{
 		InvocationID: a.InvocationID, Kind: AdmissionKindReview,
 		Role: recorded(a.Role), AdmittedAt: a.AdmittedAt,
+		IsolationClass: new(string(a.Class())), ExecutionHostID: new(a.Host()),
 	}
 	facts.withBinding(a.AgentBinding)
 	facts.LineageGroup = recorded(a.LineageGroup)
@@ -167,7 +168,7 @@ func (f InvocationAdmissionFacts) Validate() error {
 		return fail("egress_profile", *f.EgressProfile)
 	case f.OperatingMode != nil && !f.OperatingMode.valid():
 		return fail("operating_mode", *f.OperatingMode)
-	case f.ExecutionHostID != nil && (f.Kind != AdmissionKindExecution || *f.ExecutionHostID == ""):
+	case f.ExecutionHostID != nil && *f.ExecutionHostID == "":
 		return fail("execution_host_id", *f.ExecutionHostID)
 	case (f.Kind == AdmissionKindReview) != (f.Independence != nil):
 		return fail("independence", f.Independence)

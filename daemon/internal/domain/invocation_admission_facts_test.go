@@ -106,14 +106,6 @@ func TestInvocationAdmissionFactsValidate(t *testing.T) {
 			}
 		})
 	}
-	t.Run("host on a review", func(t *testing.T) {
-		t.Parallel()
-		facts := domain.AdmittedFactsOfReview(review, nil)
-		facts.ExecutionHostID = new(domain.DaemonHostID)
-		if err := facts.Validate(); !errors.Is(err, domain.ErrAdmissionFactsInconsistent) {
-			t.Fatalf("Validate = %v, want %v", err, domain.ErrAdmissionFactsInconsistent)
-		}
-	})
 	t.Run("review without independence", func(t *testing.T) {
 		t.Parallel()
 		facts := domain.AdmittedFactsOfReview(review, nil)
@@ -141,8 +133,21 @@ func TestAdmittedFactsHost(t *testing.T) {
 		*facts.ExecutionHostID != "mac-studio" {
 		t.Fatalf("hosted admission facts host = %v, want mac-studio", facts.ExecutionHostID)
 	}
-	if facts := domain.AdmittedFactsOfReview(review, nil); facts.ExecutionHostID != nil {
-		t.Fatalf("review facts host = %q, want null", *facts.ExecutionHostID)
+	warded := domain.AdmittedFactsOfReview(review, nil)
+	if warded.ExecutionHostID == nil || *warded.ExecutionHostID != domain.DaemonHostID ||
+		warded.IsolationClass == nil || *warded.IsolationClass != string(domain.BackendFreshVMReadOnlyVolumeHandoff) {
+		t.Fatalf("warded review facts = host %v class %v, want the ward on the daemon's host",
+			warded.ExecutionHostID, warded.IsolationClass)
+	}
+	cordonedReview := review
+	cordonedReview.RunnerClass = domain.BackendCordonedHostProcess
+	cordonedReview.ExecutionHostID = domain.DaemonHostID
+	cordoned := domain.AdmittedFactsOfReview(cordonedReview, nil)
+	if err := cordoned.Validate(); err != nil {
+		t.Fatalf("cordoned review facts: Validate = %v", err)
+	}
+	if cordoned.IsolationClass == nil || *cordoned.IsolationClass != string(domain.BackendCordonedHostProcess) {
+		t.Fatalf("cordoned review facts class = %v, want %s", cordoned.IsolationClass, domain.BackendCordonedHostProcess)
 	}
 	snapshot := stored
 	snapshot.ExecutionHostID = nil
@@ -202,7 +207,7 @@ func TestAdmittedFactsLeaveUnrecordedFieldsNull(t *testing.T) {
 			facts.Harness, facts.LineageGroup, facts.CostOwner)
 	}
 	facts = domain.AdmittedFactsOfReview(review, nil)
-	if facts.CredentialMode != nil || facts.EgressProfile != nil || facts.OperatingMode != nil || facts.IsolationClass != nil {
+	if facts.CredentialMode != nil || facts.EgressProfile != nil || facts.OperatingMode != nil {
 		t.Errorf("review facts carry execution-only fields: %+v", facts)
 	}
 }
