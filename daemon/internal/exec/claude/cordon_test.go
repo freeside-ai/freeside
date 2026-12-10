@@ -158,3 +158,26 @@ func TestCordonLaunchRefusals(t *testing.T) {
 func instructions(vendor domain.AgentVendor, body []byte) ward.VendorInstructions {
 	return ward.VendorInstructions{Vendor: vendor, Present: true, Body: body}
 }
+
+func TestCordonReviewArgsKeepTheWardedReviewFlags(t *testing.T) {
+	t.Parallel()
+	args, err := CordonReviewArgs("claude-opus-4-7", "high")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"-p", "--output-format", "stream-json", "--verbose",
+		"--json-schema", ward.ReviewFindingsJSONSchema,
+		"--model", "claude-opus-4-7", "--effort", "high",
+		"--no-session-persistence", "--safe-mode", "--dangerously-skip-permissions",
+		"--allowedTools", "Read", "Grep", "Glob",
+	}
+	if !slices.Equal(args, want) {
+		t.Fatalf("CordonReviewArgs = %q, want %q", args, want)
+	}
+	for _, tc := range [][2]string{{"", "high"}, {"claude-opus-4-7", ""}, {"a,b", "high"}, {"claude-opus-4-7", "high\n"}} {
+		if _, err := CordonReviewArgs(tc[0], tc[1]); !errors.Is(err, ErrUnsupportedStart) {
+			t.Errorf("CordonReviewArgs(%q, %q) = %v, want %v", tc[0], tc[1], err, ErrUnsupportedStart)
+		}
+	}
+}

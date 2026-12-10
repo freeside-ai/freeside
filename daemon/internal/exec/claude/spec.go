@@ -603,6 +603,22 @@ func (claudeProvider) CordonLaunch(
 	return launch, stage.CordonExportRequest{RunID: in.RunID, Transcript: transcript, Sources: sources}, nil
 }
 
+func CordonReviewArgs(model, effort string) ([]string, error) {
+	switch {
+	case model == "" || !launchFlagValueSafe(model):
+		return nil, fmt.Errorf("%w: review model %q is empty or carries a CLI delimiter", ErrUnsupportedStart, model)
+	case effort == "" || !launchFlagValueSafe(effort):
+		return nil, fmt.Errorf("%w: review effort %q is empty or carries a CLI delimiter", ErrUnsupportedStart, effort)
+	}
+	return []string{
+		"-p", "--output-format", "stream-json", "--verbose",
+		"--json-schema", ward.ReviewFindingsJSONSchema,
+		"--model", model, "--effort", effort,
+		"--no-session-persistence", "--safe-mode", "--dangerously-skip-permissions",
+		"--allowedTools", "Read", "Grep", "Glob",
+	}, nil
+}
+
 const (
 	transcriptEvidencePath   = export.EvidenceWorkspaceDir + "/agent-transcript.jsonl"
 	transcriptPath           = workspaceDir + "/" + transcriptEvidencePath
