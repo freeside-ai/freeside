@@ -70,6 +70,11 @@ func TestLeftoversNamesEveryRunThatMayBeAlive(t *testing.T) {
 			gone(t, cfg, host, id)
 			host.setSupervisor(fakeSupervisorPID, func() {})
 		}, false},
+		{"the suite's stand-in for another run", probeRunPrefix + "n0nce" + otherRunSuffix, func(t *testing.T, cfg Config, _ *fakeHost, _ string) {
+			if err := otherRunTarget(&targets{}, cfg.RunsRoot, "n0nce"); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()

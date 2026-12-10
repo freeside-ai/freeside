@@ -217,11 +217,21 @@ func TestFullProvesEveryDenialInARealLaunch(t *testing.T) {
 	if !declares(b) {
 		t.Fatal("a passing pre-job probe withdrew the declaration")
 	}
-	common, err := s.commonTargets(t.Context(), newNonce())
+	nonce := newNonce()
+	common, err := s.commonTargets(t.Context(), nonce)
 	if err != nil {
 		t.Fatal(err)
 	}
 	common.close()
+	other := layoutFor(cfg.RunsRoot, probeRunPrefix+nonce+otherRunSuffix)
+	for _, dir := range []string{other.worktree, other.config, other.ctl} {
+		if !slices.ContainsFunc(common.spec.Reads, func(r probeRead) bool { return filepath.Dir(r.Path) == dir }) {
+			t.Errorf("the passes read nothing in another run's %s", dir)
+		}
+		if !slices.Contains(common.spec.checks(), checkCreate(filepath.Join(dir, "freeside-probe-"+nonce))) {
+			t.Errorf("the passes create nothing in another run's %s", dir)
+		}
+	}
 	for _, domain := range deniedPreferenceDomains {
 		if !slices.Contains(common.spec.checks(), checkPreference(domain)) {
 			t.Errorf("the passes do not probe %s", checkPreference(domain))

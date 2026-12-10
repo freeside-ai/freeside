@@ -90,7 +90,12 @@
 // paired with an unconfined positive control so every refusal is the sandbox's
 // own. RequireProof first runs the lighter pre-job probe; failure withdraws
 // the declaration unless it ended untested (endedUntested). Rationale:
-// devlog/2026-11-22-2144-cordon-conformance-proof.md.
+// devlog/2026-11-22-2144-cordon-conformance-proof.md. Both passes stage a
+// second run's directory in the runs root (otherRunTarget), named with the
+// probe's prefix so Leftovers skips it, and prove the launch can neither read
+// a file in its worktree/, config/, or ctl/ nor create one there. No path
+// names a task, so one staged run stands for a run of the same task and of
+// another.
 //
 // macOS grants screen-recording and accessibility approvals to the launching
 // program (responsible process), which plain runs inherit (hostfacts.go;
