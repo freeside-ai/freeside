@@ -136,7 +136,11 @@
 # *.noindex. The throwaway HOME means a test that removes os.UserHomeDir()
 # removes only that. So that Go keeps its caches, settings, and downloads,
 # the child also gets GOCACHE, GOMODCACHE, GOPATH, and GOENV as `go env`
-# reports them under the caller's HOME; a failed `go env` fails the step. A
+# reports them under the caller's HOME; a failed `go env` fails the step. So
+# that a mise shim on PATH still finds its installs and global tool versions,
+# it also gets MISE_DATA_DIR and MISE_CONFIG_DIR: the caller's own values, or
+# else ${XDG_DATA_HOME:-$HOME/.local/share}/mise and
+# ${XDG_CONFIG_HOME:-$HOME/.config}/mise under the caller's HOME. A
 # run whose environment sets an opt-in live-suite variable (a name that
 # starts with FREESIDE_ and contains _LIVE) keeps the inherited HOME and
 # says so, since live suites drive tools against the real home. Under a
@@ -636,11 +640,15 @@ daemon_test_read_go_env() {
   daemon_test_gopath=${lines[2]} daemon_test_goenv=${lines[3]}
 }
 
-# daemon_test_export_home <home>: exports the slot HOME, with the Go values
-# daemon_test_read_go_env read under the caller's, to the test child.
+daemon_test_read_mise_dirs() {
+  daemon_test_mise_data=${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}
+  daemon_test_mise_config=${MISE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/mise}
+}
+
 daemon_test_export_home() {
   export HOME=$1 GOCACHE=$daemon_test_gocache GOMODCACHE=$daemon_test_gomodcache \
-    GOPATH=$daemon_test_gopath GOENV=$daemon_test_goenv
+    GOPATH=$daemon_test_gopath GOENV=$daemon_test_goenv \
+    MISE_DATA_DIR=$daemon_test_mise_data MISE_CONFIG_DIR=$daemon_test_mise_config
 }
 
 # daemon_test_read_sandbox: checks DAEMON_TEST_SANDBOX, unset, 0, or 1.
@@ -789,7 +797,7 @@ daemon_test() (
   [[ $decoy == /* ]] || decoy=$PWD/$decoy
   [[ -z $tmp || $tmp == /* ]] || tmp=$PWD/$tmp
   [[ -z $home || $home == /* ]] || home=$PWD/$home
-  if [[ -n $home ]]; then daemon_test_read_go_env || return 1; fi
+  if [[ -n $home ]]; then daemon_test_read_go_env || return 1; daemon_test_read_mise_dirs; fi
   trap 'rm -rf "$decoy"; [[ -z $tmp ]] || daemon_test_remove_tmp "$tmp"
     [[ -z $home ]] || daemon_test_remove_tmp "$home"' EXIT
   if ! daemon_test_decoy "$decoy"; then

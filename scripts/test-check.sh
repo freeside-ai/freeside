@@ -23,6 +23,7 @@ for name in $(compgen -e); do
 done
 unset DAEMON_TEST_SANDBOX SCRIPTS_SUITE_SHARD
 unset GOCACHE GOMODCACHE GOPATH GOENV
+unset MISE_DATA_DIR MISE_CONFIG_DIR XDG_DATA_HOME XDG_CONFIG_HOME
 # The cgo flag cases state what each step inherits; a developer's own value
 # would change every expectation.
 unset CGO_CPPFLAGS
@@ -833,10 +834,6 @@ wait_for "$TMP/orphan-second.log" 'PASS: daemon test'
 kill "$(cat "$TMP/orphan.child")"
 wait "$waiter"
 
-# The stand-in go records its arguments and the GIT_DIR, GOMAXPROCS, TMPDIR,
-# HOME, and Go variables it inherits and, on request, writes through GIT_DIR
-# the way an unscrubbed fixture helper would. The stand-in getconf reports 10
-# cores.
 mkdir "$TMP/decoy-tests"
 printf '#!/bin/bash\necho Linux\n' >"$TMP/decoy-tests/uname"
 printf '#!/bin/bash\necho 10\n' >"$TMP/decoy-tests/getconf"
@@ -848,6 +845,7 @@ printf '%s\n' "${GOMAXPROCS-unset}" >"$RUN.gomaxprocs"
 printf '%s\n' "${TMPDIR-unset}" >"$RUN.tmpdir"
 printf '%s\n' "${HOME-unset}" >"$RUN.home"
 printf '%s\n' "${GOCACHE-unset}" "${GOMODCACHE-unset}" "${GOPATH-unset}" "${GOENV-unset}" >"$RUN.go-env"
+printf '%s\n' "${MISE_DATA_DIR-unset}" "${MISE_CONFIG_DIR-unset}" >"$RUN.mise"
 for scratch in "${TMPDIR-}" "${HOME-}"; do
   [[ $scratch == *.tmp.noindex || $scratch == *.home.noindex ]] || continue
   [[ -d $scratch && -z $(ls -A "$scratch") ]] || exit 5
@@ -1006,7 +1004,15 @@ elif [[ $(cat "$TMP/home.home") == "$account_home" ]]; then
 fi
 [[ $(cat "$TMP/home.go-env") == "$(printf '%s\n' "$FAKE_GO_ENV/cache" "$FAKE_GO_ENV/modcache" "$FAKE_GO_ENV/path" "$FAKE_GO_ENV/env")" ]] ||
   report_failure "the tests got Go variables $(cat "$TMP/home.go-env")"
+[[ $(cat "$TMP/home.mise") == "$(printf '%s\n' "$TMP/caller-home/.local/share/mise" "$TMP/caller-home/.config/mise")" ]] ||
+  report_failure "the tests got mise directories $(cat "$TMP/home.mise")"
 [[ ! -e $TMP/home-state/slots/1.home.noindex ]] || report_failure 'the HOME was left behind'
+RUN=$TMP/home PATH=$decoy_path HOME=$TMP/caller-home DAEMON_TEST_MAX_RUNS=1 \
+  XDG_DATA_HOME=$TMP/xdg-data MISE_CONFIG_DIR=$TMP/own-mise-config \
+  DAEMON_TEST_STATE_DIR=$TMP/home-state run_check daemon test
+assert_rc 0
+[[ $(cat "$TMP/home.mise") == "$(printf '%s\n' "$TMP/xdg-data/mise" "$TMP/own-mise-config")" ]] ||
+  report_failure "the caller's own mise settings gave $(cat "$TMP/home.mise")"
 mkdir -p "$TMP/home-state/slots/1.home.noindex/stale/ro"
 touch "$TMP/home-state/slots/1.home.noindex/stale/ro/f"
 chmod 500 "$TMP/home-state/slots/1.home.noindex/stale/ro"
@@ -1033,6 +1039,8 @@ assert_rc 0
   report_failure "HOME without a slot was $(cat "$TMP/home.home")"
 [[ $(cat "$TMP/home.go-env") == $'unset\nunset\nunset\nunset' ]] ||
   report_failure "a run without a slot got Go variables $(cat "$TMP/home.go-env")"
+[[ $(cat "$TMP/home.mise") == $'unset\nunset' ]] ||
+  report_failure "a run without a slot got mise directories $(cat "$TMP/home.mise")"
 RUN=$TMP/home PATH=$decoy_path HOME=$TMP/caller-home DAEMON_TEST_MAX_RUNS=1 \
   FREESIDE_WARD_LIVE_TEST=1 DAEMON_TEST_STATE_DIR=$TMP/home-live run_check daemon test
 assert_rc 0
@@ -1040,6 +1048,8 @@ assert_rc 0
   report_failure "HOME under a live variable was $(cat "$TMP/home.home")"
 [[ $(cat "$TMP/home.tmpdir") == "$TMP/home-live/slots/1.tmp.noindex" ]] ||
   report_failure "a live run lost the slot TMPDIR: $(cat "$TMP/home.tmpdir")"
+[[ $(cat "$TMP/home.mise") == $'unset\nunset' ]] ||
+  report_failure "a live run got mise directories $(cat "$TMP/home.mise")"
 RUN=$TMP/home PATH=$decoy_path HOME=$TMP/caller-home DAEMON_TEST_MAX_RUNS=1 \
   FREESIDE_WARD_LIVE_TEST='' DAEMON_TEST_STATE_DIR=$TMP/home-live run_check daemon test
 assert_rc 0

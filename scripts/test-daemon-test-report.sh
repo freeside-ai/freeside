@@ -166,7 +166,8 @@ elif arguments[0] == 'test':
         json.dump(dict(TMPDIR=tmpdir, GOMAXPROCS=os.environ.get('GOMAXPROCS'),
                        tmpdir_empty=bool(tmpdir) and os.path.isdir(tmpdir) and not os.listdir(tmpdir),
                        HOME=home, home_empty=bool(home) and os.path.isdir(home) and not os.listdir(home),
-                       go=[os.environ.get(name) for name in ('GOCACHE', 'GOMODCACHE', 'GOPATH', 'GOENV')]), out)
+                       go=[os.environ.get(name) for name in ('GOCACHE', 'GOMODCACHE', 'GOPATH', 'GOENV')],
+                       mise=[os.environ.get(name) for name in ('MISE_DATA_DIR', 'MISE_CONFIG_DIR')]), out)
     for scratch in (tmpdir, home):
         if scratch and scratch.endswith('.noindex') and os.environ.get('LEAVE_READ_ONLY'):
             # A test its timeout killed leaves read-only directories behind.
@@ -221,7 +222,8 @@ else:
                REPORT_SCENARIO="pass", REPORT_SHARED="no", REPORT_GO_ENV=str(go_env),
                HOME=str(caller_home), DAEMON_TEST_STATE_DIR=str(state), DAEMON_TEST_MAX_RUNS="1")
     for name in list(env):
-        if name in ("GOMAXPROCS", "DAEMON_TEST_SANDBOX", "GOCACHE", "GOMODCACHE", "GOPATH", "GOENV") or (
+        if name in ("GOMAXPROCS", "DAEMON_TEST_SANDBOX", "GOCACHE", "GOMODCACHE", "GOPATH", "GOENV",
+                    "MISE_DATA_DIR", "MISE_CONFIG_DIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME") or (
                 name.startswith("FREESIDE_") and "_LIVE" in name[len("FREESIDE"):]):
             del env[name]
     go_values = [str(go_env / name) for name in ("cache", "modcache", "path", "env")]
@@ -251,7 +253,9 @@ else:
     slot_tmp = str(state / "slots/1.tmp.noindex")
     slot_home = str(state / "slots/1.home.noindex")
     assert json.loads(test_env.read_text()) == dict(TMPDIR=slot_tmp, GOMAXPROCS=None, tmpdir_empty=True,
-                                                    HOME=slot_home, home_empty=True, go=go_values)
+                                                    HOME=slot_home, home_empty=True, go=go_values,
+                                                    mise=[str(caller_home / ".local/share/mise"),
+                                                          str(caller_home / ".config/mise")])
     assert not Path(slot_tmp).exists() and not Path(slot_home).exists()
     # On macOS the test child starts under the profile, after one probe.
     if platform.system() == "Darwin":
@@ -280,6 +284,9 @@ else:
     seen = json.loads(test_env.read_text())
     assert seen["tmpdir_empty"] and seen["home_empty"]
     assert not Path(slot_tmp).exists() and not Path(slot_home).exists()
+    result, _ = run(extra=dict(XDG_DATA_HOME=str(root / "xdg-data"), MISE_CONFIG_DIR=str(root / "own-mise-config")))
+    assert result.returncode == 0, result.stderr
+    assert json.loads(test_env.read_text())["mise"] == [str(root / "xdg-data/mise"), str(root / "own-mise-config")]
     # A live-suite variable keeps the caller's HOME and skips the sandbox.
     if sandbox_calls.exists():
         sandbox_calls.unlink()
@@ -287,6 +294,7 @@ else:
     assert result.returncode == 0 and "FREESIDE_WARD_LIVE_TEST is set" in result.stderr, result.stderr
     seen = json.loads(test_env.read_text())
     assert seen["HOME"] == str(caller_home) and seen["TMPDIR"] == slot_tmp and seen["go"] == [None] * 4
+    assert seen["mise"] == [None, None]
     assert not sandbox_calls.exists()
     for value in ("2", ""):
         refused = subprocess.run([sys.executable, str(script), "--go", str(fake_go), "--git", str(fake_git),
