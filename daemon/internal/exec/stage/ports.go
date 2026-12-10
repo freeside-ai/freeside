@@ -73,6 +73,7 @@ type CredentialMountPolicy struct {
 
 type ProviderPromptInputs struct {
 	Delivery       PromptDelivery
+	RunnerClass    domain.RunnerBackendClass
 	Specification  []byte
 	PromptPackage  []byte
 	Policy         []byte
@@ -144,6 +145,7 @@ type CordonLaunch struct {
 	Prompt       []byte
 	Instructions ward.VendorInstructions
 	Args         []string
+	Inputs       []ward.InputFile
 }
 
 type CordonExportRequest struct {

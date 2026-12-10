@@ -32,7 +32,7 @@ func (p cordonProvider) CordonLaunch(
 ) (CordonLaunch, CordonExportRequest, error) {
 	launch := CordonLaunch{
 		InvocationID: in.InvocationID, RunID: in.RunID, Base: in.Spec.Base,
-		Prompt: []byte(in.Prompt), Args: []string{"-p"}, Instructions: in.Instructions,
+		Prompt: []byte(in.Prompt), Args: []string{"-p"}, Instructions: in.Instructions, Inputs: InputFilesFor(in.Spec),
 	}
 	req := CordonExportRequest{RunID: in.RunID, Transcript: export.EvidenceSource{
 		Label: "agent-transcript", MediaType: "application/jsonl",
@@ -824,14 +824,81 @@ func TestCordonedStartRefusals(t *testing.T) {
 	}
 }
 
-func TestCordonedLaunchRefusesAttachments(t *testing.T) {
+func TestCordonedProviderCannotChangeAdmittedInputFiles(t *testing.T) {
 	t.Parallel()
-	d, base := newCordonDriver(t, &fakeCordon{}, &stubGate{}, newStubExports())
+	for _, change := range []string{"none", "missing", "extra", "reordered", "renamed", "resized", "redigested", "without_attachments"} {
+		t.Run(change, func(t *testing.T) {
+			t.Parallel()
+			d, base := newCordonDriver(t, &fakeCordon{}, &stubGate{}, newStubExports())
+			spec := cordonSpec(base)
+			spec.StageInputs = &domain.StageInputSnapshot{Attachments: testAttachments()}
+			if change == "without_attachments" {
+				spec.StageInputs = &domain.StageInputSnapshot{}
+			}
+			in := intent{RunID: testRunIDFor(testInvoke), Spec: spec}
+			admitted := InputFilesFor(in.Spec)
+			d.provider = cordonProvider{mutate: func(launch *CordonLaunch, _ *CordonExportRequest) {
+				files := slices.Clone(admitted)
+				switch change {
+				case "missing":
+					files = files[:1]
+				case "extra":
+					files = append(files, ward.InputFile{Name: "task/extra", Digest: files[0].Digest, SizeBytes: 3})
+				case "reordered":
+					files[0], files[1] = files[1], files[0]
+				case "renamed":
+					files[0].Name = "task/Shot.png"
+				case "resized":
+					files[0].SizeBytes++
+				case "redigested":
+					files[0].Digest = files[1].Digest
+				case "without_attachments":
+					files = []ward.InputFile{{Name: "task/smuggled", Digest: digestOf([]byte("x")), SizeBytes: 1}}
+				}
+				launch.Inputs = files
+			}}
+			launch, _, err := d.cordonLaunch(context.Background(), in)
+			if change == "none" {
+				if err != nil || len(admitted) != 2 || !slices.Equal(launch.Inputs, admitted) {
+					t.Fatalf("admitted input files refused or changed: %+v, %v", launch.Inputs, err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrUnsupportedStart) {
+				t.Fatalf("provider input change accepted: %v", err)
+			}
+		})
+	}
+}
+
+func TestCordonedStartLaunchesWithItsInputFiles(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cordon := &fakeCordon{}
+	d, base := newCordonDriver(t, cordon, &stubGate{}, newStubExports())
+	runID := testRunIDFor(testInvoke)
+	cordon.exportFn = func(CordonExportRequest) (CordonExport, error) {
+		return cordonExport(t, cordon.runsRoot, runID, base), nil
+	}
 	spec := cordonSpec(base)
-	spec.StageInputs = &domain.StageInputSnapshot{Attachments: testAttachments()}
-	in := intent{RunID: testRunIDFor(testInvoke), Spec: spec}
-	if _, _, err := d.cordonLaunch(context.Background(), in); !errors.Is(err, ErrUnsupportedStart) {
-		t.Fatalf("cordonLaunch = %v, want an unsupported start", err)
+	inputs := stageInputsWithAttachments(
+		t, &spec, []byte("# Work item\n"), []byte("prompt"), []byte(`[{"key":"paths","value":"daemon/**"}]`),
+		[]byte("png"), []byte("notes"),
+	)
+	err := d.StartWithInputs(ctx, testInvoke, spec, func(context.Context) (exec.StageInputs, error) { return inputs, nil })
+	if err != nil {
+		t.Fatalf("a cordoned start with a task attachment and a feedback turn's message file: %v", err)
+	}
+	awaitPipeline(t, d)
+	if result, err := d.Collect(ctx, testInvoke); err != nil || result.Status != exec.StatusCompleted {
+		t.Fatalf("Collect = %+v, %v; want completed", result, err)
+	}
+	want := []ward.InputFile{
+		{Name: "task/shot.png", Digest: digestOf([]byte("png")), SizeBytes: 3},
+		{Name: "discussion/2/1.bin", Digest: digestOf([]byte("notes")), SizeBytes: 5},
+	}
+	if launches, _, _, _ := cordon.snapshot(); len(launches) != 1 || !slices.Equal(launches[0].Inputs, want) {
+		t.Fatalf("launches = %+v, want one carrying %+v", launches, want)
 	}
 }
 
