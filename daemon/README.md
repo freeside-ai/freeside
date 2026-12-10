@@ -8660,8 +8660,9 @@ for the export, `devlog/2026-11-22-2046-cordoned-export.md`, for the
 token, `devlog/2026-11-22-2039-cordoned-writer-token.md`, for
 conformance, `devlog/2026-11-22-2144-cordon-conformance-proof.md`, for
 recovery, `devlog/2026-11-23-0752-cordon-restart-recovery.md`, for
-the stage driver port, `devlog/2026-11-24-1005-cordon-stage-port.md`, and,
-for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
+the stage driver port, `devlog/2026-11-24-1005-cordon-stage-port.md`,
+for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`, and,
+for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
 
 - **macOS with cgo only.** The run-end proof calls `sandbox_check` through
   cgo. Any other build refuses every launch before it starts anything, with
@@ -8905,11 +8906,13 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   `exec.StartSpec.RunnerClass` is `cordoned_host_process` runs through
   `stage.CordonGate` instead of a ward handoff; an empty class is the
   ward's, and any other value is refused before the intent is saved, as
-  are a cordoned start with no composed cordon, one with attachments, and
+  are a cordoned start with no composed cordon and
   an egress profile that doesn't fit the class (`host_open` for the
   cordon, a ward profile for the ward). The provider builds the CLI
-  arguments and the export request (`stage.CordonLaunchProvider`; Claude's
-  is in `internal/exec/claude/spec.go`). After the export the run shares
+  arguments, the export request, and the launch's input files
+  (`stage.CordonLaunchProvider`; Claude's is in
+  `internal/exec/claude/spec.go`), and the driver refuses a launch whose
+  input files differ from the ones its intent's stage inputs name. After the export the run shares
   the ward's path: `AuthenticateReleasedExport`, the importer, the export
   record, and the outcome. A writer that exits nonzero or stalls records
   a failed outcome, and a canceled one a canceled outcome. After a
@@ -8984,13 +8987,25 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   file's `cordon` key (Store Instance And Project Settings).
   `scripts/prod-onboard.sh` sets either the section or ward mode on
   `prod`.
-- **Attachments refuse a cordoned writer.** The cordoned driver can't
-  deliver attached files yet (#3593), so an attempt whose stage inputs
-  carry any stops before it starts, as any undeliverable writer input does, with a
-  failure card whose reason names ward mode, rather than run
-  without them. Put a task in ward mode when it carries files: the setting
-  applies from the task's next admission, so a run already writing on the
-  cordon takes files from its next writer on.
+- **A cordoned writer gets its input files.** A writer on the cordon or an
+  uncordoned class is admitted with its task's attachments and its feedback
+  turn's message files, as a warded one is. The launch stages them under
+  its own `given/inputs/` directory, outside the checkout, at the names a
+  warded writer sees (`task/<name>`, `discussion/<sequence>/<n>.<ext>`), and
+  `FREESIDE_INPUT_FILES` holds that directory's path; the prompt names each
+  file under it. A cordoned run reads them and can't write, replace,
+  remove, or rename them, and can't read another launch's; the suite proves
+  both on each host. An uncordoned run's own processes are under the same
+  rule; what it starts through the Simulator or the desktop isn't. A file
+  whose bytes differ from its admitted size or digest refuses the launch
+  before any process of the run starts; when the cordon finds that after
+  claiming the launch directory, the attempt ends lost, as one whose seed
+  failed does. For a named host the daemon checks the bytes on its
+  own host, sends them after the seed, and the host stages them the same
+  way and checks them again. The export carries none of them, and removing
+  a finished launch's directory removes them. Only writers receive them
+  (#4419 and #4420 cover the other roles). Decision record:
+  `devlog/2026-12-09-1959-cordoned-input-files.md`.
 - **Uncordoned Classes.** A project with the `simulator` or
   `desktop_control` setting on (Store Instance And Project Settings) admits
   a writer that resolves to the cordon on its uncordoned class instead:

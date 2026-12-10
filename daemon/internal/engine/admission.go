@@ -914,15 +914,6 @@ func (e *Engine) admitAttemptIn(
 			"admit invocation %q stage inputs: %w", invocationID,
 			undeliverableWriterInputs(binding.run, stage, invocationID, err))
 	}
-	if cordoned && len(stageInputs.Attachments) > 0 {
-		refusal := fmt.Errorf("%w: a %s writer can't receive the %d attached files; "+
-			"set the task or project execution mode to %s to deliver them",
-			errOperatorInputsUndeliverable, class, len(stageInputs.Attachments),
-			domain.ExecutionModeWard)
-		return store.AdmissionOffers{}, false, fmt.Errorf(
-			"admit invocation %q stage inputs: %w", invocationID,
-			undeliverableWriterInputs(binding.run, stage, invocationID, refusal))
-	}
 	var profileDigest *domain.Digest
 	if env.OperatingMode == domain.ModeUnattended || env.BackupEncryptionWaiver != nil {
 		var profile domain.AutomationTrustProfile
