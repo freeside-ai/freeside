@@ -686,7 +686,7 @@ func TestListInspectExportWithholdStderr(t *testing.T) {
 		"list volumes":    func() error { _, err := rt.ListVolumes(ctx); return err },
 		"export":          func() error { return rt.ExportRootFS(ctx, "gate-name", &bytes.Buffer{}, 0) },
 		"exec read": func() error {
-			_, err := rt.ExecRead(ctx, "gate-name", liveTranscriptReadArgv(0, 64), 64)
+			_, err := rt.ExecRead(ctx, "gate-name", liveTranscriptReadArgv(WriterTranscriptPath, 0, 64), 64)
 			return err
 		},
 	}
@@ -903,7 +903,7 @@ func TestExecReadArgv(t *testing.T) {
 	t.Parallel()
 	bin := filepath.Join(t.TempDir(), "container-fixture")
 	execfixture.Write(t, bin, []byte("#!/bin/sh\nfor a in \"$@\"; do printf '%s\\0' \"$a\"; done\n"), 0o700)
-	argv := liveTranscriptReadArgv(9, 1<<20)
+	argv := liveTranscriptReadArgv(WriterTranscriptPath, 9, 1<<20)
 	out, err := NewCLIRuntime(bin).ExecRead(context.Background(), "writer-name", argv, 1<<20)
 	if err != nil {
 		t.Fatalf("ExecRead = %v", err)

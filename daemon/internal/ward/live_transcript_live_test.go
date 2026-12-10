@@ -63,7 +63,7 @@ func TestLiveTranscriptReadExec(t *testing.T) {
 	writer := fmt.Sprintf("%sliveread-%d-writer", conformanceObjectPrefix, stamp)
 	liveReadContainer(t, rt, writer, liveTranscriptWriterCommand())
 	time.Sleep(2 * time.Second)
-	first, err := rt.ExecRead(ctx, writer, liveTranscriptReadArgv(0, 1<<20), 1<<20)
+	first, err := rt.ExecRead(ctx, writer, liveTranscriptReadArgv(WriterTranscriptPath, 0, 1<<20), 1<<20)
 	if err != nil {
 		t.Fatalf("first read: %v", err)
 	}
@@ -71,14 +71,14 @@ func TestLiveTranscriptReadExec(t *testing.T) {
 		t.Fatalf("first read starts %q, want the first record", first[:min(len(first), 32)])
 	}
 	time.Sleep(time.Second)
-	second, err := rt.ExecRead(ctx, writer, liveTranscriptReadArgv(int64(len(first)), 1<<20), 1<<20)
+	second, err := rt.ExecRead(ctx, writer, liveTranscriptReadArgv(WriterTranscriptPath, int64(len(first)), 1<<20), 1<<20)
 	if err != nil {
 		t.Fatalf("second read: %v", err)
 	}
 	if len(second) == 0 || !bytes.HasPrefix(second, []byte("{\"n\":")) {
 		t.Fatalf("second read = %q, want records appended after the first read", second)
 	}
-	capped, err := rt.ExecRead(ctx, writer, liveTranscriptReadArgv(0, 4), 4)
+	capped, err := rt.ExecRead(ctx, writer, liveTranscriptReadArgv(WriterTranscriptPath, 0, 4), 4)
 	if err != nil || string(capped) != "{\"n\"" {
 		t.Fatalf("capped read = %q, %v; want the first 4 bytes", capped, err)
 	}
@@ -87,14 +87,14 @@ func TestLiveTranscriptReadExec(t *testing.T) {
 	liveReadContainer(t, rt, linked, "mkdir -p /var/lib/freeside-launch; ln -s /etc/hostname "+
 		WriterTranscriptPath+"; sleep 600")
 	time.Sleep(2 * time.Second)
-	if out, err := rt.ExecRead(ctx, linked, liveTranscriptReadArgv(0, 1<<20), 1<<20); err == nil {
+	if out, err := rt.ExecRead(ctx, linked, liveTranscriptReadArgv(WriterTranscriptPath, 0, 1<<20), 1<<20); err == nil {
 		t.Fatalf("read through a symbolic link returned %q, want refusal", out)
 	}
 
 	empty := fmt.Sprintf("%sliveread-%d-empty", conformanceObjectPrefix, stamp)
 	liveReadContainer(t, rt, empty, "sleep 600")
 	time.Sleep(2 * time.Second)
-	if out, err := rt.ExecRead(ctx, empty, liveTranscriptReadArgv(0, 1<<20), 1<<20); err != nil || len(out) != 0 {
+	if out, err := rt.ExecRead(ctx, empty, liveTranscriptReadArgv(WriterTranscriptPath, 0, 1<<20), 1<<20); err != nil || len(out) != 0 {
 		t.Fatalf("read before the transcript exists = %q, %v; want empty", out, err)
 	}
 }
