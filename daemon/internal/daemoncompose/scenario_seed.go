@@ -438,6 +438,9 @@ func writeScenarioSubmission(dir string, sc Scenario, project ScenarioProject) e
 		Body:         "## Why\n\nThe " + sc.Name + " scenario's scripted change.\n",
 		CommitAuthor: scenarioCommitAuthor,
 	}
+	if sc.Judgments != nil {
+		publication = engine.ProductionPublication{CommitAuthor: scenarioCommitAuthor, Recipe: scenarioAuthoredPublicationRecipe}
+	}
 	inputs := map[string]any{
 		"policy.json":      policy,
 		"publication.json": publication,

@@ -22,6 +22,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	fakeforge "github.com/freeside-ai/freeside/daemon/internal/exec/fake/forge"
+	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/scheduler"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
@@ -211,6 +212,12 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 		}
 		startAuthority = scenarioStartAuthority(st, world, github, forgeURL)
 	}
+	var judgments *inference.Client
+	if sc.Judgments != nil {
+		if judgments, err = composeScenarioJudgments(world.Dir, parts.Logger, sc); err != nil {
+			return nil, err
+		}
+	}
 
 	production := ProductionEngine{
 		Lock: parts.Lock, Bound: parts.Bound, Running: parts.Running,
@@ -312,7 +319,7 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 			return selectImage(base)
 		},
 		StartAuthority: startAuthority,
-		Inference:      nil,
+		Inference:      judgments,
 		HealthRefresh:  nil,
 		Logger:         parts.Logger,
 		UsageSink:      nil,

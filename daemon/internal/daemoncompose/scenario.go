@@ -30,6 +30,7 @@ type Scenario struct {
 	PublicationTransitionHook engine.DurableTransitionHook
 	BeforeVerificationCommand func(ctx context.Context, repository string) error
 	Outbound                  *ScenarioOutbound
+	Judgments                 *ScenarioJudgments
 }
 
 type ScenarioOutbound struct {
@@ -42,6 +43,7 @@ const (
 	OutboundGitHub   = "github"
 	OutboundGit      = "git"
 	OutboundResearch = "research"
+	OutboundProvider = "provider"
 )
 
 func (o *ScenarioOutbound) before(project domain.ProjectID, transport string) func(call string) {
