@@ -23,6 +23,14 @@ type transcriptRecord struct {
 }
 
 func DecodeTranscript(reader io.Reader) (Output, error) {
+	payload, err := TranscriptPayload(reader)
+	if err != nil {
+		return Output{}, err
+	}
+	return DecodeOutput(payload)
+}
+
+func TranscriptPayload(reader io.Reader) ([]byte, error) {
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 64<<10), int(MaxTranscriptRecordBytes))
 	var payload []byte
@@ -32,16 +40,16 @@ func DecodeTranscript(reader io.Reader) (Output, error) {
 		if err := strictjson.DecodeAllowingUnknownFields(
 			scanner.Bytes(), &record, strictjson.RejectInvalidUTF8, MaxTranscriptRecordBytes,
 		); err != nil {
-			return Output{}, fmt.Errorf("decode specifier transcript line %d: %w", line, err)
+			return nil, fmt.Errorf("decode specifier transcript line %d: %w", line, err)
 		}
 		if record.Type != "result" {
 			continue
 		}
 		if found {
-			return Output{}, fmt.Errorf("decode specifier transcript: multiple result records: %w", ErrInvalidOutput)
+			return nil, fmt.Errorf("decode specifier transcript: multiple result records: %w", ErrInvalidOutput)
 		}
 		if record.Subtype != "success" || record.IsError == nil || *record.IsError {
-			return Output{}, fmt.Errorf("decode specifier transcript: unsuccessful result record: %w", ErrInvalidOutput)
+			return nil, fmt.Errorf("decode specifier transcript: unsuccessful result record: %w", ErrInvalidOutput)
 		}
 		switch {
 		case len(record.StructuredOutput) > 0 && string(record.StructuredOutput) != "null":
@@ -49,17 +57,17 @@ func DecodeTranscript(reader io.Reader) (Output, error) {
 		case record.Result != nil:
 			payload = []byte(*record.Result)
 		default:
-			return Output{}, fmt.Errorf("decode specifier transcript: unsuccessful result record: %w", ErrInvalidOutput)
+			return nil, fmt.Errorf("decode specifier transcript: unsuccessful result record: %w", ErrInvalidOutput)
 		}
 		found = true
 	}
 	if err := scanner.Err(); err != nil {
-		return Output{}, fmt.Errorf("decode specifier transcript: %w", err)
+		return nil, fmt.Errorf("decode specifier transcript: %w", err)
 	}
 	if !found {
-		return Output{}, ErrTranscriptResultMissing
+		return nil, ErrTranscriptResultMissing
 	}
-	return DecodeOutput(payload)
+	return payload, nil
 }
 
 func EncodeTranscript(out Output) ([]byte, error) {

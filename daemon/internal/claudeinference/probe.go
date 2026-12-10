@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,13 +12,14 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	"github.com/freeside-ai/freeside/daemon/internal/procbound"
+	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
 const probeSiteID = "lineup_probe"
 
 const (
-	ProbePrompt          = "You are checking that this model answers. Reply with the single word OK."
-	ProbeInput           = "Reply with the single word OK."
+	ProbePrompt          = "You are checking that this model answers. Reply with only a JSON object whose one field, answer, holds the word OK."
+	ProbeInput           = "Reply with a JSON object whose one field, answer, holds the word OK."
 	probeTimeout         = 2 * time.Minute
 	probeVersionTimeout  = 30 * time.Second
 	probeMaxOutputTokens = 4096
@@ -93,4 +95,33 @@ func (d *Driver) Probe(ctx context.Context, model, nativeEffort string, credenti
 		Version: version.Bytes(), Stdout: stdout.Bytes(), Stderr: stderr.Bytes(),
 		ExitStatus: cmd.ProcessState.ExitCode(),
 	}, nil
+}
+
+func DecodeProbe(stdout []byte, model string) error {
+	req := inference.Request{
+		SiteID: probeSiteID, MaxOutput: probeOutputLimit, MaxComputeUnits: probeMaxOutputTokens, Model: model,
+	}
+	site := inference.Site{
+		ID: probeSiteID, Timeout: probeTimeout, MaxOutputBytes: probeOutputLimit,
+		MaxComputeUnits: probeMaxOutputTokens, ValidateOutput: validateProbeAnswer,
+	}
+	_, err := decodeCompletion(stdout, req, site)
+	var failure *inference.DriverFailure
+	if errors.As(err, &failure) {
+		return fmt.Errorf("the judgment completion failed its decode: %s", failure.Cause)
+	}
+	return err
+}
+
+func validateProbeAnswer(output []byte) error {
+	var answer struct {
+		Answer *string `json:"answer"`
+	}
+	if err := strictjson.Decode(output, &answer, strictjson.RejectInvalidUTF8, probeOutputLimit); err != nil {
+		return err
+	}
+	if answer.Answer == nil {
+		return errors.New("the probe answer has no answer field")
+	}
+	return nil
 }

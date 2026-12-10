@@ -45,27 +45,48 @@ func TestLiveProbeLineup(t *testing.T) {
 	prober := &productionLineupProber{
 		settings: &settings, runtime: ward.NewCLIRuntime(bin), now: time.Now, token: &token,
 	}
-	for _, call := range []lineupCall{
-		{
+	claudeReview := settings
+	claudeReview.Review.InputRoot = t.TempDir()
+	claudeReview.Review.AuthSnapshot = filepath.Join(claudeReview.Review.InputRoot, "setup-token")
+	claudeReview.Review.AuthMode = ward.CodexAuthSetupToken
+	if err := os.WriteFile(claudeReview.Review.AuthSnapshot, []byte(token.Reveal()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	claudeReviewProber := &productionLineupProber{
+		settings: &claudeReview, runtime: ward.NewCLIRuntime(bin), now: time.Now, token: &token,
+	}
+	claudeImage := required("FREESIDE_WARD_CLAUDE_AGENT_IMAGE")
+	for name, probe := range map[string]struct {
+		call   lineupCall
+		prober *productionLineupProber
+	}{
+		"claude_writer": {lineupCall{
 			Roles: []domain.RoleName{domain.RoleImplementer}, Surface: lineupSurfaceAgentImage,
-			Harness: domain.HarnessClientClaudeCode, Image: required("FREESIDE_WARD_CLAUDE_AGENT_IMAGE"),
+			Harness: domain.HarnessClientClaudeCode, Image: claudeImage,
 			Model: claudeModel, RequestedEffort: domain.EffortHigh, NativeEffort: "high",
 			PinnedBuild: agentbaseline.ClaudeCodeHarnessBuild,
-		},
-		{
+		}, prober},
+		"codex_reviewer": {lineupCall{
 			Roles: []domain.RoleName{domain.RoleReviewer}, Surface: lineupSurfaceReviewImage,
 			Harness: domain.HarnessClientCodexCLI, Image: required("FREESIDE_WARD_CODEX_AGENT_IMAGE"),
 			Model: codexModel, RequestedEffort: domain.EffortHigh, NativeEffort: "high",
 			PinnedBuild: agentbaseline.CodexHarnessBuild,
-		},
-		{
+		}, prober},
+		"claude_reviewer": {lineupCall{
+			Roles: []domain.RoleName{domain.RoleReviewer}, Surface: lineupSurfaceReviewImage,
+			Harness: domain.HarnessClientClaudeCode, Image: claudeImage,
+			Model: claudeModel, RequestedEffort: domain.EffortHigh, NativeEffort: "high",
+			PinnedBuild: agentbaseline.ClaudeCodeHarnessBuild,
+		}, claudeReviewProber},
+		"judgment": {lineupCall{
 			Roles: judgmentProbeRoles(), Surface: lineupSurfaceJudgmentBinary,
 			Harness: domain.HarnessClientClaudeCode, Model: claudeModel,
 			RequestedEffort: domain.EffortHigh, NativeEffort: "high",
 			PinnedBuild: agentbaseline.ClaudeCallHarnessBuild,
-		},
+		}, prober},
 	} {
-		t.Run(string(call.Surface), func(t *testing.T) {
+		call, prober := probe.call, probe.prober
+		t.Run(name, func(t *testing.T) {
 			record := probeLineup(t.Context(), []lineupCall{call}, prober, "", "live", time.Now().UTC())
 			entry := record.Calls[0]
 			t.Logf("%s: verdict %s, build %v, usage %s", call.Surface, entry.Verdict,

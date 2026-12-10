@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
+	"github.com/freeside-ai/freeside/daemon/internal/specify"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
@@ -385,12 +387,31 @@ func probeLineup(
 			entry.Verdict = lineupVerdictPass
 			if !verdict.Passed {
 				entry.Verdict, entry.Refusal = lineupVerdictRefused, &verdict.Refusal
+			} else if err := decodeLineupAnswer(call, out); err != nil {
+				refusal := ward.TruncateLineupProbeRefusal("structured output: " + err.Error())
+				entry.Verdict, entry.Refusal = lineupVerdictRefused, &refusal
 			}
 		}
 		record.Passed = record.Passed && entry.Verdict == lineupVerdictPass
 		record.Calls = append(record.Calls, entry)
 	}
 	return record
+}
+
+func decodeLineupAnswer(call lineupCall, out ward.LineupProbeOutput) error {
+	switch call.Surface {
+	case lineupSurfaceAgentImage:
+		payload, err := specify.TranscriptPayload(bytes.NewReader(out.Stdout))
+		if err != nil {
+			return err
+		}
+		return ward.DecodeLineupProbeAnswer(payload)
+	case lineupSurfaceReviewImage:
+		return ward.DecodeLineupProbeReview(call.Harness, out)
+	case lineupSurfaceJudgmentBinary:
+		return claudeinference.DecodeProbe(out.Stdout, call.Model)
+	}
+	return fmt.Errorf("no structured decode for surface %q", call.Surface)
 }
 
 type productionLineupProber struct {
@@ -438,7 +459,7 @@ func (p *productionLineupProber) probe(ctx context.Context, call lineupCall) (wa
 		}
 		return ward.ProbeLineupImage(ctx, p.runtime, ward.LineupProbe{
 			Harness: call.Harness, Image: call.Image, Model: call.Model, NativeEffort: call.NativeEffort,
-			Credential: ward.SetupTokenProbeCredential(token),
+			Shape: ward.LineupProbeWriterAnswer, Credential: ward.SetupTokenProbeCredential(token),
 		}, p.authorize)
 	case lineupSurfaceReviewImage:
 		review := p.settings.Review
@@ -449,7 +470,7 @@ func (p *productionLineupProber) probe(ctx context.Context, call lineupCall) (wa
 		}
 		return ward.ProbeLineupImage(ctx, p.runtime, ward.LineupProbe{
 			Harness: call.Harness, Image: call.Image, Model: call.Model, NativeEffort: call.NativeEffort,
-			Credential: credential,
+			Shape: ward.LineupProbeReviewFindings, Credential: credential,
 		}, p.authorize)
 	case lineupSurfaceJudgmentBinary:
 		token, err := p.setupToken(ctx)

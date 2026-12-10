@@ -1067,38 +1067,16 @@ func (s *CodexReviewSource) normalizeCollection(
 		}
 		return failure(class, message)
 	}
-	var raw struct {
-		Findings *[]struct {
-			Severity string `json:"severity"`
-			Location *struct {
-				Path      string          `json:"path"`
-				StartLine int             `json:"start_line"`
-				EndLine   int             `json:"end_line"`
-				WholeFile json.RawMessage `json:"whole_file"`
-			} `json:"location"`
-			Explanation string `json:"explanation"`
-		} `json:"findings"`
-	}
 	document, documentFailure := provider.reviewFindingsDocument(collection.Result, collection.Events)
 	if documentFailure != nil {
 		return failure(documentFailure.class, documentFailure.message)
 	}
-	if err := RejectDuplicateJSONKeys(document); err != nil {
-		return contradiction("Codex review returned malformed structured output")
+	rawFindings, malformed := decodeReviewFindingsDocument(document)
+	if malformed != "" {
+		return contradiction(malformed)
 	}
-	if err := strictjson.Decode(
-		document, &raw, strictjson.TolerateInvalidUTF8, strictjson.NoLimit,
-	); err != nil {
-		if errors.Is(err, strictjson.ErrTrailingData) {
-			return contradiction("Codex review returned trailing structured output")
-		}
-		return contradiction("Codex review returned malformed structured output")
-	}
-	if raw.Findings == nil {
-		return contradiction("Codex review omitted the required findings array")
-	}
-	findings := make([]domain.Finding, len(*raw.Findings))
-	for i, item := range *raw.Findings {
+	findings := make([]domain.Finding, len(rawFindings))
+	for i, item := range rawFindings {
 		severity := domain.FindingSeverity(item.Severity)
 		if !slices.Contains(domain.AllFindingSeverities, severity) {
 			return contradiction("Codex review returned an out-of-domain finding severity")
@@ -1146,6 +1124,38 @@ func (s *CodexReviewSource) normalizeCollection(
 	return CodexReviewSourceOutcome{
 		InvocationID: id, Result: &result, CollectionEvidence: collEvidence, Collection: &retained,
 	}
+}
+
+type rawReviewFinding struct {
+	Severity string `json:"severity"`
+	Location *struct {
+		Path      string          `json:"path"`
+		StartLine int             `json:"start_line"`
+		EndLine   int             `json:"end_line"`
+		WholeFile json.RawMessage `json:"whole_file"`
+	} `json:"location"`
+	Explanation string `json:"explanation"`
+}
+
+func decodeReviewFindingsDocument(document []byte) ([]rawReviewFinding, string) {
+	var raw struct {
+		Findings *[]rawReviewFinding `json:"findings"`
+	}
+	if err := RejectDuplicateJSONKeys(document); err != nil {
+		return nil, "Codex review returned malformed structured output"
+	}
+	if err := strictjson.Decode(
+		document, &raw, strictjson.TolerateInvalidUTF8, strictjson.NoLimit,
+	); err != nil {
+		if errors.Is(err, strictjson.ErrTrailingData) {
+			return nil, "Codex review returned trailing structured output"
+		}
+		return nil, "Codex review returned malformed structured output"
+	}
+	if raw.Findings == nil {
+		return nil, "Codex review omitted the required findings array"
+	}
+	return *raw.Findings, ""
 }
 
 func (s *CodexReviewSource) reviewUsageMeasurements(

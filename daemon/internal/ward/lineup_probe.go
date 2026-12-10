@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 	"github.com/freeside-ai/freeside/daemon/internal/wardname"
 )
 
@@ -34,6 +35,8 @@ const (
 	lineupProbeStdout              = lineupProbeOutDir + "/stdout"
 	lineupProbeStderr              = lineupProbeOutDir + "/stderr"
 	lineupProbeStatus              = lineupProbeOutDir + "/status"
+	lineupProbeResult              = lineupProbeOutDir + "/result"
+	lineupProbeSchema              = lineupProbeOutDir + "/schema.json"
 	lineupProbeOutputCap           = 64 << 10
 	lineupProbeInitializeOutputCap = 1 << 20
 	lineupProbeReadyTicks          = 60
@@ -58,6 +61,13 @@ const (
 	lineupProbeCodexMaxPages    = 8
 	lineupProbeCodexAnswerTicks = 120
 	lineupProbeCodexExitTicks   = 10
+)
+
+const (
+	lineupProbeAnswerPrompt = "Reply with a JSON object whose one field, answer, holds the word OK."
+	lineupProbeReviewPrompt = "There is nothing to review. Reply with an empty findings list."
+	lineupProbeAnswerSchema = `{"type":"object","properties":{"answer":{"type":"string"}},` +
+		`"required":["answer"],"additionalProperties":false}`
 )
 
 type LineupProbeCredential struct {
@@ -100,12 +110,32 @@ func ReviewSnapshotProbeCredential(
 	return LineupProbeCredential{mode: mode, body: derived}, nil
 }
 
+type LineupProbeShape string
+
+const (
+	LineupProbeWord           LineupProbeShape = "word"
+	LineupProbeWriterAnswer   LineupProbeShape = "writer_answer"
+	LineupProbeReviewFindings LineupProbeShape = "review_findings"
+)
+
+var AllLineupProbeShapes = []LineupProbeShape{LineupProbeWord, LineupProbeWriterAnswer, LineupProbeReviewFindings}
+
+func (s LineupProbeShape) valid() bool {
+	switch s {
+	case LineupProbeWord, LineupProbeWriterAnswer, LineupProbeReviewFindings:
+		return true
+	default:
+		return false
+	}
+}
+
 type LineupProbe struct {
 	Harness      domain.HarnessClientKind
 	Image        string
 	Model        string
 	NativeEffort string
 	Initialize   bool
+	Shape        LineupProbeShape
 	Credential   LineupProbeCredential
 }
 
@@ -113,6 +143,7 @@ type LineupProbeOutput struct {
 	Version         []byte
 	Stdout          []byte
 	Stderr          []byte
+	Result          []byte
 	ExitStatus      int
 	ProviderReached bool
 }
@@ -125,6 +156,12 @@ func (p LineupProbe) validate() error {
 	switch {
 	case !digestPinnedImagePattern.MatchString(p.Image):
 		return errors.New("lineup probe image is not digest-pinned")
+	case !p.Shape.valid():
+		return fmt.Errorf("lineup probe shape %q is not one this probe runs", p.Shape)
+	case p.Initialize && p.Shape != LineupProbeWord:
+		return errors.New("an initialize probe asks for no structured answer")
+	case p.Shape == LineupProbeWriterAnswer && p.Harness != domain.HarnessClientClaudeCode:
+		return fmt.Errorf("no writer lineup probe for harness %q", p.Harness)
 	case p.Harness == domain.HarnessClientCodexCLI && !p.Initialize && p.Model == "":
 		return errors.New("a Codex lineup probe needs a model")
 	case p.Initialize && (p.Model != "" || p.NativeEffort != ""):
@@ -172,7 +209,15 @@ func lineupProbeCommand(p LineupProbe, homeTarget, configTarget string) []string
 	var call string
 	switch p.Harness {
 	case domain.HarnessClientClaudeCode:
-		invocation := "CLAUDE_CODE_OAUTH_TOKEN=\"$token\" claude -p \"$1\" --output-format json" +
+		format := " --output-format json"
+		switch p.Shape {
+		case LineupProbeWriterAnswer:
+			format = " --output-format stream-json --verbose --json-schema " + shellQuote(lineupProbeAnswerSchema)
+		case LineupProbeReviewFindings:
+			format = " --output-format stream-json --verbose --json-schema " + shellQuote(reviewFindingsJSONSchema)
+		case LineupProbeWord:
+		}
+		invocation := "CLAUDE_CODE_OAUTH_TOKEN=\"$token\" claude -p \"$1\"" + format +
 			lineupProbeOption("--model", p.Model) + lineupProbeOption("--effort", p.NativeEffort)
 		stdio := outputs
 		if p.Initialize {
@@ -180,21 +225,32 @@ func lineupProbeCommand(p LineupProbe, homeTarget, configTarget string) []string
 				"CLAUDE_CODE_OAUTH_TOKEN=\"$token\" claude -p --input-format stream-json --output-format stream-json --verbose"
 			stdio = strings.TrimPrefix(outputs, " < /dev/null")
 		}
+		extract := ""
+		if p.Shape == LineupProbeReviewFindings {
+			extract = "jq -n -e " + shellQuote(claudeReviewSingleTerminalAnswer) + " " + shellQuote(lineupProbeStdout) +
+				" > " + shellQuote(lineupProbeResult) + " 2>/dev/null; "
+		}
 		call = "token=\"$(cat " + stagedCredential + ")\"; rm -rf " + shellQuote(lineupProbeStageDir) + "; set +e; " +
 			"claude --version > " + shellQuote(lineupProbeVersion) + " 2>&1; " + invocation +
 			" --safe-mode --tools '' --strict-mcp-config --mcp-config " + shellQuote(`{"mcpServers":{}}`) +
 			" --no-session-persistence --max-turns 1" + stdio +
-			"status=$?; unset token; "
+			"status=$?; unset token; " + extract
 	case domain.HarnessClientCodexCLI:
 		auth := shellQuote(CodexAuthFileTarget)
 		effort := ""
 		if p.NativeEffort != "" {
 			effort = " -c " + shellQuote("model_reasoning_effort=\""+p.NativeEffort+"\"")
 		}
-		invocation := "codex exec --json --ephemeral --skip-git-repo-check -s read-only -C " + shellQuote(homeTarget) +
+		schema, structured := "", ""
+		if p.Shape == LineupProbeReviewFindings {
+			schema = "printf '%s' " + shellQuote(reviewFindingsJSONSchema) + " > " + shellQuote(lineupProbeSchema) + "; "
+			structured = " --output-schema " + shellQuote(lineupProbeSchema) +
+				" --output-last-message " + shellQuote(lineupProbeResult)
+		}
+		invocation := schema + "codex exec --json --ephemeral --skip-git-repo-check -s read-only -C " + shellQuote(homeTarget) +
 			" -m " + shellQuote(p.Model) + effort +
 			" -c project_doc_max_bytes=0 --ignore-user-config --ignore-rules" +
-			" --disable apps -c " + shellQuote("web_search=\"disabled\"") + " -- \"$1\"" + outputs +
+			" --disable apps -c " + shellQuote("web_search=\"disabled\"") + structured + " -- \"$1\"" + outputs +
 			"status=$?; "
 		if p.Initialize {
 			invocation = codexModelListSession()
@@ -208,8 +264,19 @@ func lineupProbeCommand(p LineupProbe, homeTarget, configTarget string) []string
 	return []string{
 		"sh", "-c", prologue + call +
 			"printf '%s\\n' \"$status\" > " + shellQuote(lineupProbeStatus) + "; sync; exit 0",
-		"freeside-lineup-probe", LineupProbePrompt,
+		"freeside-lineup-probe", p.Shape.prompt(),
 	}
+}
+
+func (s LineupProbeShape) prompt() string {
+	switch s {
+	case LineupProbeWriterAnswer:
+		return lineupProbeAnswerPrompt
+	case LineupProbeReviewFindings:
+		return lineupProbeReviewPrompt
+	case LineupProbeWord:
+	}
+	return LineupProbePrompt
 }
 
 func codexModelListSession() string {
@@ -434,7 +501,7 @@ func readLineupProbeArchive(r io.Reader, outputCap int64) (LineupProbeOutput, er
 	var status []byte
 	for p, dst := range map[string]*[]byte{
 		lineupProbeVersion: &out.Version, lineupProbeStdout: &out.Stdout,
-		lineupProbeStderr: &out.Stderr, lineupProbeStatus: &status,
+		lineupProbeStderr: &out.Stderr, lineupProbeStatus: &status, lineupProbeResult: &out.Result,
 	} {
 		want[strings.TrimPrefix(p, "/")] = dst
 	}
@@ -618,6 +685,10 @@ type LineupProbeVerdict struct {
 
 const lineupProbeRefusalCap = 1024
 
+func TruncateLineupProbeRefusal(refusal string) string {
+	return truncateText(refusal, lineupProbeRefusalCap)
+}
+
 func JudgeLineupProbe(harness domain.HarnessClientKind, model string, out LineupProbeOutput) LineupProbeVerdict {
 	verdict := LineupProbeVerdict{CLIBuild: firstLine(out.Version)}
 	var passed bool
@@ -645,6 +716,34 @@ func JudgeLineupProbe(harness domain.HarnessClientKind, model string, out Lineup
 	}
 	verdict.Refusal = truncateText(refusal, lineupProbeRefusalCap)
 	return verdict
+}
+
+func DecodeLineupProbeAnswer(payload []byte) error {
+	var answer struct {
+		Answer *string `json:"answer"`
+	}
+	if err := strictjson.Decode(payload, &answer, strictjson.RejectInvalidUTF8, lineupProbeOutputCap); err != nil {
+		return fmt.Errorf("the answer is not the probe's answer object: %w", err)
+	}
+	if answer.Answer == nil {
+		return errors.New("the answer object has no answer field")
+	}
+	return nil
+}
+
+func DecodeLineupProbeReview(harness domain.HarnessClientKind, out LineupProbeOutput) error {
+	provider, err := lineupProbeProvider(harness)
+	if err != nil {
+		return err
+	}
+	document, failure := provider.reviewFindingsDocument(out.Result, out.Stdout)
+	if failure != nil {
+		return errors.New(failure.message)
+	}
+	if _, malformed := decodeReviewFindingsDocument(document); malformed != "" {
+		return errors.New(malformed)
+	}
+	return nil
 }
 
 type claudeProbeEnvelope struct {

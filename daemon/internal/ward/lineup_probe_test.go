@@ -48,7 +48,7 @@ func claudeWriterProbe(t *testing.T) LineupProbe {
 	t.Helper()
 	return LineupProbe{
 		Harness: domain.HarnessClientClaudeCode, Image: lineupProbeTestAgentImage,
-		Model: "claude-fable-5-1", NativeEffort: "high",
+		Model: "claude-fable-5-1", NativeEffort: "high", Shape: LineupProbeWord,
 		Credential: SetupTokenProbeCredential(lineupProbeTestToken(t)),
 	}
 }
@@ -57,14 +57,14 @@ func claudeInitializeProbe(t *testing.T) LineupProbe {
 	t.Helper()
 	return LineupProbe{
 		Harness: domain.HarnessClientClaudeCode, Image: lineupProbeTestAgentImage, Initialize: true,
-		Credential: SetupTokenProbeCredential(lineupProbeTestToken(t)),
+		Shape: LineupProbeWord, Credential: SetupTokenProbeCredential(lineupProbeTestToken(t)),
 	}
 }
 
 func codexReviewerProbe() LineupProbe {
 	return LineupProbe{
 		Harness: domain.HarnessClientCodexCLI, Image: lineupProbeTestReviewImage,
-		Model: "gpt-6.1-sol", NativeEffort: "xhigh",
+		Model: "gpt-6.1-sol", NativeEffort: "xhigh", Shape: LineupProbeWord,
 		Credential: LineupProbeCredential{mode: CodexAuthSubscription, body: []byte(`{"tokens":{}}`)},
 	}
 }
@@ -86,6 +86,21 @@ func TestLineupProbeCommandGolden(t *testing.T) {
 		"codex_cli": lineupProbeCommand(codex, codexReviewProvider{}.homeTarget(), codexReviewProvider{}.configHomeTarget()),
 		"codex_cli_model_list": lineupProbeCommand(codexModelListProbe(),
 			codexReviewProvider{}.homeTarget(), codexReviewProvider{}.configHomeTarget()),
+	}
+	for name, shaped := range map[string]struct {
+		probe LineupProbe
+		shape LineupProbeShape
+	}{
+		"claude_code_writer": {claude, LineupProbeWriterAnswer}, "claude_code_reviewer": {claude, LineupProbeReviewFindings},
+		"codex_cli_reviewer": {codex, LineupProbeReviewFindings},
+	} {
+		p := shaped.probe
+		p.Shape = shaped.shape
+		provider, err := lineupProbeProvider(p.Harness)
+		if err != nil {
+			t.Fatal(err)
+		}
+		commands[name] = lineupProbeCommand(p, provider.homeTarget(), provider.configHomeTarget())
 	}
 	var body bytes.Buffer
 	enc := json.NewEncoder(&body)
@@ -931,12 +946,94 @@ func TestLineupProbeArchiveRefusesWhatTheProbeCannotHaveWritten(t *testing.T) {
 		},
 		"status above 255":   {lineupProbeClaimsFile(lineupProbeStatus, "256\n")},
 		"status not numeric": {lineupProbeClaimsFile(lineupProbeStatus, "ok\n")},
+		"duplicate result": {
+			lineupProbeClaimsFile(lineupProbeResult, "{}"), lineupProbeClaimsFile(lineupProbeResult, "{}"), status,
+		},
+		"result over the cap": {
+			lineupProbeClaimsFile(lineupProbeResult, strings.Repeat("x", lineupProbeOutputCap+1)), status,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := readLineupProbeArchive(lineupProbeClaimsArchive(t, entries...), lineupProbeOutputCap); err == nil {
 				t.Fatal("the archive was read")
 			}
 		})
+	}
+	out, err := readLineupProbeArchive(lineupProbeClaimsArchive(t,
+		lineupProbeClaimsFile(lineupProbeResult, `{"findings":[]}`), status), lineupProbeOutputCap)
+	if err != nil || string(out.Result) != `{"findings":[]}` {
+		t.Fatalf("result = %q, err = %v", out.Result, err)
+	}
+}
+
+func TestDecodeLineupProbeReview(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		harness domain.HarnessClientKind
+		result  string
+		want    string
+	}{
+		{name: "claude empty findings", harness: domain.HarnessClientClaudeCode, result: "{\"findings\":[]}\n"},
+		{name: "codex empty findings", harness: domain.HarnessClientCodexCLI, result: `{"findings":[]}`},
+		{
+			name: "claude result with no structured output", harness: domain.HarnessClientClaudeCode, result: "null\n",
+			want: "Codex review omitted the required findings array",
+		},
+		{
+			name: "codex with no last message", harness: domain.HarnessClientCodexCLI,
+			want: "Codex review returned malformed structured output",
+		},
+		{
+			name: "codex prose last message", harness: domain.HarnessClientCodexCLI, result: "No findings.",
+			want: "Codex review returned malformed structured output",
+		},
+		{
+			name: "duplicate findings key", harness: domain.HarnessClientCodexCLI, result: `{"findings":[],"findings":[]}`,
+			want: "Codex review returned malformed structured output",
+		},
+		{
+			name: "trailing data", harness: domain.HarnessClientCodexCLI, result: `{"findings":[]} {}`,
+			want: "Codex review returned malformed structured output",
+		},
+		{
+			name: "antigravity has no lineup probe", harness: domain.HarnessClientAntigravityCLI, result: `{"findings":[]}`,
+			want: "no lineup probe for harness",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			out := LineupProbeOutput{Stdout: []byte(`{"type":"result"}`)}
+			if tc.result != "" {
+				out.Result = []byte(tc.result)
+			}
+			err := DecodeLineupProbeReview(tc.harness, out)
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("err = %v; want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestLineupProbeRefusesAShapeItCannotRun(t *testing.T) {
+	t.Parallel()
+	for _, shape := range AllLineupProbeShapes {
+		if !shape.valid() {
+			t.Errorf("shape %q is registered but invalid", shape)
+		}
+	}
+	unshaped := claudeWriterProbe(t)
+	unshaped.Shape = ""
+	structuredInitialize := claudeInitializeProbe(t)
+	structuredInitialize.Shape = LineupProbeWriterAnswer
+	codexWriter := codexReviewerProbe()
+	codexWriter.Shape = LineupProbeWriterAnswer
+	for name, p := range map[string]LineupProbe{
+		"no shape": unshaped, "structured initialize": structuredInitialize, "codex writer": codexWriter,
+	} {
+		if err := p.validate(); err == nil {
+			t.Errorf("%s: the probe was accepted", name)
+		}
 	}
 }
 
