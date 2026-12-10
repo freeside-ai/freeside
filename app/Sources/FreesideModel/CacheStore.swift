@@ -217,9 +217,10 @@ public struct DiskCacheStore: CacheStore {
     }
 
     public func load() -> CachedState? {
-        guard let raw = try? Data(contentsOf: fileURL) else { return nil }
-        let data = Self.migratingLegacyEncodings(raw)
-        guard let header = try? Self.decoder.decode(CacheHeader.self, from: data) else { return nil }
+        guard let raw = try? Data(contentsOf: fileURL),
+            let header = try? Self.decoder.decode(CacheHeader.self, from: raw)
+        else { return nil }
+        let data = header.format < Self.format ? Self.migratingLegacyEncodings(raw) : raw
         let current = header.format == Self.format && header.contract == APIContract.digest
         guard let file = try? (current ? Self.decoder : Self.ledgerDecoder).decode(CacheFile.self, from: data)
         else { return nil }
@@ -289,102 +290,6 @@ public struct DiskCacheStore: CacheStore {
             }
         }
 
-        if var snapshots = state["attentionItems"] as? [[String: Any]] {
-            var snapshotsChanged = false
-            for index in snapshots.indices {
-                guard var item = snapshots[index]["item"] as? [String: Any],
-                    item["type"] as? String == "run_proposal"
-                else { continue }
-                item["type"] = "task_proposal"
-                snapshots[index]["item"] = item
-                snapshotsChanged = true
-            }
-            if snapshotsChanged {
-                state["attentionItems"] = snapshots
-                changed = true
-            }
-        }
-
-        if var timelines = state["runTimelines"] as? [[String: Any]] {
-            var timelinesChanged = false
-            let current = timelines.filter { $0["admissions"] != nil }
-            if current.count != timelines.count {
-                timelines = current
-                timelinesChanged = true
-            }
-            for index in timelines.indices {
-                guard var hold = timelines[index]["hold"] as? [String: Any],
-                    droppingRetiredHoldDetail(&hold)
-                else { continue }
-                timelines[index]["hold"] = hold
-                timelinesChanged = true
-            }
-            if timelinesChanged {
-                state["runTimelines"] = timelines
-                changed = true
-            }
-        }
-
-        if var timelines = state["taskTimelines"] as? [[String: Any]] {
-            var timelinesChanged = false
-            for timelineIndex in timelines.indices {
-                guard var sections = timelines[timelineIndex]["sections"] as? [[String: Any]]
-                else { continue }
-                var sectionsChanged = false
-                for sectionIndex in sections.indices {
-                    guard var runs = sections[sectionIndex]["runs"] as? [[String: Any]] else { continue }
-                    var runsChanged = false
-                    for runIndex in runs.indices {
-                        guard var hold = runs[runIndex]["hold"] as? [String: Any],
-                            droppingRetiredHoldDetail(&hold)
-                        else { continue }
-                        runs[runIndex]["hold"] = hold
-                        runsChanged = true
-                    }
-                    guard runsChanged else { continue }
-                    sections[sectionIndex]["runs"] = runs
-                    sectionsChanged = true
-                }
-                guard sectionsChanged else { continue }
-                timelines[timelineIndex]["sections"] = sections
-                timelinesChanged = true
-            }
-            if timelinesChanged {
-                state["taskTimelines"] = timelines
-                changed = true
-            }
-        }
-
-        if let tasks = state["tasks"] as? [[String: Any]] {
-            let current = tasks.filter { snapshot in
-                guard let task = snapshot["task"] as? [String: Any],
-                    let source = task["source"] as? [String: Any],
-                    source["kind"] as? String == "work_item_artifact"
-                else { return true }
-                return source["work_item_artifact_digest"] != nil
-            }
-            if current.count != tasks.count {
-                state["tasks"] = current
-                changed = true
-            }
-        }
-
-        if let schedules = state["schedules"] as? [[String: Any]] {
-            let current = schedules.filter { snapshot in
-                (snapshot["schedule"] as? [String: Any])?["kind"] as? String != "base_advance_watch"
-            }
-            if current.count != schedules.count {
-                state["schedules"] = current
-                changed = true
-            }
-        }
-
-        if let catalog = state["agentCatalog"] as? [String: Any],
-            catalog["enrollments"] == nil || catalog["agents"] != nil
-        {
-            state.removeValue(forKey: "agentCatalog")
-            changed = true
-        }
         for section in ["pendingCommands", "pendingTaskSubmissions"] {
             guard let entries = state[section] as? [String: Any] else { continue }
             let current = entries.filter { !namesAnAgentLine($0.value) && !namesAnAlternateAgent($0.value) }
@@ -395,11 +300,6 @@ public struct DiskCacheStore: CacheStore {
         }
         if let move = state["pendingParkedTaskMove"], namesAnAlternateAgent(move) {
             state.removeValue(forKey: "pendingParkedTaskMove")
-            changed = true
-        }
-        for section in ["attentionItems", "runs", "runTimelines", "tasks", "taskTimelines"] {
-            guard var snapshots = state[section], nullingAgentOffers(&snapshots) else { continue }
-            state[section] = snapshots
             changed = true
         }
 
@@ -425,41 +325,6 @@ public struct DiskCacheStore: CacheStore {
         guard let payload = command["payload"] as? [String: Any] else { return false }
         return payload["alternate_agent"] != nil
             || payload["kind"] as? String == "move_parked_task" && payload["agent"] != nil
-    }
-
-    private static func nullingAgentOffers(_ value: inout Any) -> Bool {
-        var changed = false
-        if var object = value as? [String: Any] {
-            for (key, child) in object {
-                if key == "alternate_agents", let offers = child as? [[String: Any]],
-                    offers.contains(where: { $0["agent"] != nil })
-                {
-                    object[key] = NSNull()
-                    changed = true
-                    continue
-                }
-                var child = child
-                if nullingAgentOffers(&child) {
-                    object[key] = child
-                    changed = true
-                }
-            }
-            if changed { value = object }
-        } else if var array = value as? [Any] {
-            for index in array.indices {
-                if nullingAgentOffers(&array[index]) { changed = true }
-            }
-            if changed { value = array }
-        }
-        return changed
-    }
-
-    private static func droppingRetiredHoldDetail(_ hold: inout [String: Any]) -> Bool {
-        guard let detail = hold["detail"] as? [String: Any],
-            detail["check"] as? String == "agent_attended_mark"
-        else { return false }
-        hold.removeValue(forKey: "detail")
-        return true
     }
 
     public func save(_ state: CachedState) throws {

@@ -127,7 +127,7 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
         #expect(loaded.attentionItems == state.attentionItems)
     }
 
-    @Test func aCatalogStillCarryingAgentsIsDroppedAndTheRestLoads() throws {
+    @Test func aCurrentCacheLoadsWithoutTheLegacyMigration() throws {
         let (store, directory) = temporaryStore()
         defer { try? FileManager.default.removeItem(at: directory) }
         var state = sampleState()
@@ -140,18 +140,18 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
         let file = directory.appendingPathComponent("cache.json")
         var object = try #require(
             try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
-        var legacyState = try #require(object["state"] as? [String: Any])
-        var catalog = try #require(legacyState["agentCatalog"] as? [String: Any])
+        var cachedState = try #require(object["state"] as? [String: Any])
+        var catalog = try #require(cachedState["agentCatalog"] as? [String: Any])
         catalog["agents"] = [["name": "claude-primary", "enrollment": "enrollment-claude-a-mac"]]
-        legacyState["agentCatalog"] = catalog
-        object["state"] = legacyState
+        cachedState["agentCatalog"] = catalog
+        object["state"] = cachedState
         try JSONSerialization.data(withJSONObject: object).write(to: file)
 
-        let migrated = try #require(store.load())
-        #expect(migrated.agentCatalog == nil)
-        #expect(migrated.cursors == state.cursors)
-        #expect(migrated.attentionItems == state.attentionItems)
-        #expect(migrated.pendingCommands == state.pendingCommands)
+        let loaded = try #require(store.load())
+        #expect(loaded.agentCatalog == state.agentCatalog)
+        #expect(loaded.cursors == state.cursors)
+        #expect(loaded.attentionItems == state.attentionItems)
+        #expect(loaded.pendingCommands == state.pendingCommands)
     }
 
     @Test func aPendingLineChangeRoundTripsAndAnOlderCacheLoadsWithoutOne() throws {
@@ -338,6 +338,7 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
         entry["command"] = command
         pending["item-a"] = entry
         persistedState["pendingCommands"] = pending
+        object["format"] = 12
         object["state"] = persistedState
         try JSONSerialization.data(withJSONObject: object).write(to: file)
 
@@ -350,34 +351,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
         }
         #expect(decoded.kind == .decision)
         #expect(decoded.item_id == "item-a")
-    }
-
-    @Test func aLegacyRunProposalSnapshotDecodesAsTaskProposal() throws {
-        let (store, directory) = temporaryStore()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        var state = sampleState()
-        state.attentionItems = [AttentionFixtures.fixture(type: .task_proposal)]
-        state.pendingCommands = [
-            "item-a": .init(command: makeCommand(itemID: "item-a"), state: .unresolved)
-        ]
-        try store.save(state)
-
-        let file = directory.appendingPathComponent("cache.json")
-        var object = try #require(
-            try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
-        var persistedState = try #require(object["state"] as? [String: Any])
-        var snapshots = try #require(persistedState["attentionItems"] as? [[String: Any]])
-        var item = try #require(snapshots[0]["item"] as? [String: Any])
-        item["type"] = "run_proposal"
-        snapshots[0]["item"] = item
-        persistedState["attentionItems"] = snapshots
-        object["state"] = persistedState
-        try JSONSerialization.data(withJSONObject: object).write(to: file)
-
-        let migrated = try #require(store.load())
-        #expect(migrated.attentionItems.count == 1)
-        #expect(migrated.attentionItems[0].item._type == .task_proposal)
-        #expect(migrated.pendingCommands == state.pendingCommands)
     }
 
     @Test func aLegacyRunProposalRevisionKeyReloadsAsTaskProposalRevision() throws {
@@ -409,6 +382,7 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
         entry["command"] = commandJSON
         pending["item-a"] = entry
         persistedState["pendingCommands"] = pending
+        object["format"] = 12
         object["state"] = persistedState
         try JSONSerialization.data(withJSONObject: object).write(to: file)
 
@@ -421,71 +395,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
         }
         #expect(decoded.action == .start_with_changes)
         #expect(decoded.task_proposal_revision?.value1.expected_cost_units == 25)
-    }
-
-    @Test func aCachedHoldUnderTheRetiredAttendedCheckLoadsWithoutItsDetail() throws {
-        let (store, directory) = temporaryStore()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        var state = sampleState()
-        state.runTimelines = RunFixtures.defaultTimelines()
-        state.pendingCommands = [
-            "item-a": .init(command: makeCommand(itemID: "item-a"), state: .unresolved)
-        ]
-        try store.save(state)
-
-        let retired: [String: Any] = [
-            "check": "agent_attended_mark", "agent": "claude-code-specifier",
-            "launch_stage": NSNull(), "launch_digest": NSNull(),
-        ]
-        func retire(_ hold: inout [String: Any]) {
-            hold["reason"] = "admission_policy_refused"
-            hold["detail"] = retired
-        }
-        let file = directory.appendingPathComponent("cache.json")
-        var object = try #require(
-            try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
-        var persistedState = try #require(object["state"] as? [String: Any])
-        var runTimelines = try #require(persistedState["runTimelines"] as? [[String: Any]])
-        var retiredRunHolds = 0
-        for index in runTimelines.indices {
-            guard var hold = runTimelines[index]["hold"] as? [String: Any] else { continue }
-            retire(&hold)
-            runTimelines[index]["hold"] = hold
-            retiredRunHolds += 1
-        }
-        persistedState["runTimelines"] = runTimelines
-        var taskTimelines = try #require(persistedState["taskTimelines"] as? [[String: Any]])
-        var retiredTaskHolds = 0
-        for timelineIndex in taskTimelines.indices {
-            guard var sections = taskTimelines[timelineIndex]["sections"] as? [[String: Any]] else { continue }
-            for sectionIndex in sections.indices {
-                guard var runs = sections[sectionIndex]["runs"] as? [[String: Any]] else { continue }
-                for runIndex in runs.indices {
-                    guard var hold = runs[runIndex]["hold"] as? [String: Any] else { continue }
-                    retire(&hold)
-                    runs[runIndex]["hold"] = hold
-                    retiredTaskHolds += 1
-                }
-                sections[sectionIndex]["runs"] = runs
-            }
-            taskTimelines[timelineIndex]["sections"] = sections
-        }
-        persistedState["taskTimelines"] = taskTimelines
-        #expect(retiredRunHolds > 0)
-        #expect(retiredTaskHolds > 0)
-        object["state"] = persistedState
-        try JSONSerialization.data(withJSONObject: object).write(to: file)
-
-        let migrated = try #require(store.load())
-        #expect(migrated.pendingCommands == state.pendingCommands)
-        let runHolds = migrated.runTimelines.compactMap { $0.hold?.value1 }
-        #expect(runHolds.count == retiredRunHolds)
-        #expect(runHolds.allSatisfy { $0.reason == .admission_policy_refused && $0.detail == nil })
-        let taskHolds = migrated.taskTimelines.flatMap { timeline in
-            timeline.sections.flatMap { section in section.runs.compactMap { $0.hold?.value1 } }
-        }
-        #expect(taskHolds.count == retiredTaskHolds)
-        #expect(taskHolds.allSatisfy { $0.reason == .admission_policy_refused && $0.detail == nil })
     }
 
     @Test func aCachedAdmissionHoldWithoutAnUnservedPartLoads() throws {
@@ -751,68 +660,6 @@ private func sampleState(revision: Int64 = 5) -> CachedState {
         #expect(migrated.pendingCommands?.keys.sorted() == ["item-a"])
         #expect(migrated.pendingCommands?["item-a"] == state.pendingCommands?["item-a"])
         #expect(migrated.pendingParkedTaskMove == nil)
-    }
-
-    @Test func aCachedBaseAdvanceWatchIsDroppedAndTheLedgerKept() throws {
-        let (store, directory) = temporaryStore()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        var state = sampleState()
-        state.schedules = RunFixtures.defaultSchedules()
-        state.pendingCommands = [
-            "item-a": .init(command: makeCommand(itemID: "item-a"), state: .unresolved)
-        ]
-        try store.save(state)
-
-        let file = directory.appendingPathComponent("cache.json")
-        var object = try #require(
-            try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
-        var persistedState = try #require(object["state"] as? [String: Any])
-        var schedules = try #require(persistedState["schedules"] as? [[String: Any]])
-        var retired = schedules[0]
-        var schedule = try #require(retired["schedule"] as? [String: Any])
-        schedule["id"] = "schedule-base-654"
-        schedule["kind"] = "base_advance_watch"
-        schedule["base_watch"] = [
-            "repo": "freeside-ai/freeside", "base_ref": "main",
-            "admitted_base_sha": String(repeating: "a", count: 40),
-        ]
-        retired["schedule"] = schedule
-        schedules.append(retired)
-        persistedState["schedules"] = schedules
-        object["state"] = persistedState
-        try JSONSerialization.data(withJSONObject: object).write(to: file)
-
-        let migrated = try #require(store.load())
-        #expect(migrated.schedules == state.schedules)
-        #expect(migrated.cursors == state.cursors)
-        #expect(migrated.pendingCommands == state.pendingCommands)
-    }
-
-    @Test func aCachedRunTimelineWithoutAdmissionsIsDroppedAndTheLedgerKept() throws {
-        let (store, directory) = temporaryStore()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        var state = sampleState()
-        state.runTimelines = RunFixtures.defaultTimelines()
-        state.pendingCommands = [
-            "item-a": .init(command: makeCommand(itemID: "item-a"), state: .unresolved)
-        ]
-        try store.save(state)
-
-        let file = directory.appendingPathComponent("cache.json")
-        var object = try #require(
-            try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
-        var persistedState = try #require(object["state"] as? [String: Any])
-        var runTimelines = try #require(persistedState["runTimelines"] as? [[String: Any]])
-        #expect(runTimelines.count > 1)
-        let legacyRunID = try #require(runTimelines[0]["run_id"] as? String)
-        runTimelines[0].removeValue(forKey: "admissions")
-        persistedState["runTimelines"] = runTimelines
-        object["state"] = persistedState
-        try JSONSerialization.data(withJSONObject: object).write(to: file)
-
-        let migrated = try #require(store.load())
-        #expect(migrated.pendingCommands == state.pendingCommands)
-        #expect(migrated.runTimelines == state.runTimelines.filter { $0.run_id != legacyRunID })
     }
 
     @Test func aPreTasksFormatFourCacheKeepsTheLedgerAndTelemetrySections() throws {
