@@ -287,9 +287,6 @@ func (c *Client) Launch(ctx context.Context, req cordon.LaunchRequest) (cordon.L
 	if !cordon.ValidRunID(req.RunID) {
 		return cordon.LaunchResult{}, fmt.Errorf("cordonhost: run id %q is not one plain path component", req.RunID)
 	}
-	if req.Seeder != nil {
-		return cordon.LaunchResult{}, errors.New("cordonhost: a launch on a host seeds from the client's seeder")
-	}
 	if !req.Class.RunsUnderCordon() {
 		return cordon.LaunchResult{}, fmt.Errorf("cordonhost: runner class %q doesn't run under the cordon", req.Class)
 	}
@@ -304,7 +301,7 @@ func (c *Client) Launch(ctx context.Context, req cordon.LaunchRequest) (cordon.L
 	for i, f := range req.Inputs {
 		listed[i] = inputBody{Name: f.Name, Digest: f.Digest, SizeBytes: f.SizeBytes}
 	}
-	reply, err := c.start(ctx, req.Class, nil, req.RunID, req.Repository, req.BaseRef, req.BaseSHA, func(cc *clientConn, seed string) error {
+	reply, err := c.start(ctx, req.Class, req.Seeder, req.RunID, req.Repository, req.BaseRef, req.BaseSHA, func(cc *clientConn, seed string) error {
 		token := req.Token.Reveal()
 		defer clear(token)
 		return cc.send(frame{Kind: kindLaunch, Launch: &launchBody{

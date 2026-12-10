@@ -473,13 +473,19 @@ func TestServedLaunchSeedsFromTheConnection(t *testing.T) {
 		}, nil
 	}
 	s := serve(t, "build", backend)
-	c := newTestClient(t, s.socket, "build", &countingSeeder{}, &collectingRecorder{})
+	own := &countingSeeder{}
+	c := newTestClient(t, s.socket, "build", own, &collectingRecorder{})
 	res, err := c.Launch(t.Context(), launchRequest(t, "run-1"))
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
 	if res.EndedBy != cordon.EndedByExited || res.ExitCode != 3 {
 		t.Fatalf("result %+v", res)
+	}
+	seeded := launchRequest(t, "run-2")
+	seeded.Seeder = treeSeeder{body: "the base\n"}
+	if _, err := c.Launch(t.Context(), seeded); err != nil || own.calls != 1 {
+		t.Fatalf("Launch with its own seeder = %v with %d calls to the client's seeder, want the request's tree and one", err, own.calls)
 	}
 	if got, err := os.ReadFile(res.TranscriptPath); err != nil || string(got) != "it failed\n" {
 		t.Fatalf("transcript %q, %v", got, err)
