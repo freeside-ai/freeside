@@ -6957,7 +6957,10 @@ an 8 GiB review workspace. The supervision deadline stays a `submit` flag.
    subscription still starts, and the daemon retries that proof alone,
    under its own memory reservation, after 5, 10, and 20 minutes; after
    that the hold stays until the next scheduled conformance pass or a
-   restart. `scripts/exit-root.sh` starts the deputy once when these cards
+   restart. A daemon with a cordon also proves the adapter's cordoned
+   writer launch at this start (Cordoned Launches). That proof's hold
+   covers cordoned and uncordoned writers only, raises no card, and is
+   retried on the same schedule. `scripts/exit-root.sh` starts the deputy once when these cards
    are all that fails prelaunch.
 
 The readiness line goes to stdout once the daemon serves; progress lines go
@@ -7527,6 +7530,10 @@ it on the first. A re-proof whose suite passed but whose adapter proof ran
 out its budget is not a failed re-proof and never runs again in the pass,
 even when the budget's kill exited a command: the adapter proof alone is
 retried after 5, 10, and 20 minutes, from the round's last adapter proof.
+A retry runs the warded adapter proof again only when that proof didn't
+finish, and the cordoned writer proof while its newest row isn't a full
+pass (Cordoned Launches). Each proof settles on its own: one that passes
+rechecks the writer roles while the other is still retried.
 The scheduled pass retires every other proof: it
 records a supersession marker for the image's configuration, so the
 store stops admitting under it and a restart does not restore it, and
@@ -8987,6 +8994,47 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   file's `cordon` key (Store Instance And Project Settings).
   `scripts/prod-onboard.sh` sets either the section or ward mode on
   `prod`.
+- **The adapter build proves its cordoned writer launch** (#4417). An
+  adapter conformance row names the runner class it was proved under and,
+  for a cordoned row, the one launch it proves. A row stored before rows
+  carried a class reads as a warded row that names no launch. Admission
+  reads the newest row for the launch's class and launch: a warded launch
+  reads the warded rows, and a cordoned or uncordoned writer launch reads
+  the cordoned `implementation` row, the launch implementer and remediator
+  both run. A launch with no row, a failed row, or a row short of its
+  capabilities holds under `agent_launch_coverage`, and a newer row of one
+  class never changes what the other class's launches read. A cordoned
+  launch doesn't need `route_store_contract`, which only the ward's store
+  volumes prove. A daemon that composes a cordon proves the launch at
+  every start with `-run-conformance`, before it admits work, on one
+  subscription its writer selection uses and on one host: its own when that cordon can launch,
+  otherwise the first named host, in id order, that can. The proof takes
+  no ward backend and no project image, reads the setup token as a
+  cordoned launch does, and holds no place on the host. A failed proof,
+  one whose session didn't complete among them, records a failed row,
+  which holds cordoned and uncordoned writers and leaves warded work
+  running. A proof no host could launch records nothing. That proof, one
+  that ran out its 3-minute budget, and one whose run couldn't be released
+  yet are retried on the adapter proof's schedule (after 5, 10, and 20
+  minutes), even while an earlier start's pass still stands, and a
+  conformance pass that proves an image, under either setting of
+  `-run-conformance`, proves the launch again while its newest row isn't
+  a full pass. A subscription's failed proof is recorded even when the
+  next subscription's proof couldn't launch. A named host whose tunnel isn't up yet
+  can't launch, so a daemon with only named hosts may prove at its first
+  retry. The cordoned proof's
+  result never fails an image's pass or delays the recheck that follows a
+  warded proof. Before each launch the daemon writes a recovery record
+  under `<state-dir>/cordon-adapter-conformance/`. The next start, with
+  or without `-run-conformance`, records a failure for a run a stopped
+  daemon left, then ends and releases that run; a record whose seed isn't
+  directly under the daemon's absolute seed root stops the start instead.
+  A host that stops answering mid-launch gets no row: the proof moves
+  to the next host, and the run is ended at the next pass or retry after
+  its host answers, whether or not the launch is still held. Until then
+  the proof doesn't launch on that host again, so a host that stays
+  unreachable keeps one recovery record, not one per attempt. Decision
+  record: `devlog/2026-12-09-2151-cordoned-launch-conformance.md`.
 - **A cordoned writer gets its input files.** A writer on the cordon or an
   uncordoned class is admitted with its task's attachments and its feedback
   turn's message files, as a warded one is. The launch stages them under

@@ -724,6 +724,13 @@ lists only the names resolved against it. All under `daemon/`:
   `internal/daemoncompose/agent_selection.go` (writes the adapter
   conformance record that admission's launch-coverage step reads, and
   binds the proof's launch to a generation's credential volume),
+  `internal/domain/agent_conformance.go` (the rule for which runner class
+  and launch a conformance row covers, which that step enforces),
+  `internal/store/agent_conformance.go` (reads the newest row for a
+  launch's class, so one class's proof never answers for another's),
+  `internal/daemoncompose/cordon_adapter_proof.go` (proves the cordoned
+  writer launch with a setup token on a host's cordon, and ends, releases,
+  and deletes what an interrupted proof left),
   `internal/daemoncompose/agent_cutover.go` (`reviewCredential` reads the
   setup token a review admission runs with),
   `internal/daemoncompose/auth_adopt.go` (`ValidReviewLaunchModel`, the
