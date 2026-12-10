@@ -694,9 +694,18 @@ class Coverage(unittest.TestCase):
         reader_steps = re.findall(r'^      - (.*?)\n(.*?)(?=^      (?:- |#)|\Z)', convergence, re.M | re.S)
         reader = {title.removeprefix('name: '): body for title, body in reader_steps}
         go_needed = "        if: steps.harness.outputs.cache-hit != 'true' || inputs.daemon_darwin\n"
-        for title in ('uses: actions/setup-go@v5', 'Resolve Go cache paths', 'Cache Go modules',
+        for title in ('uses: actions/setup-go@v5', 'Resolve Go cache paths',
                       'Restore Go build output'):
             self.assertIn(go_needed, reader[title], title)
+        self.assertIn(
+            "        if: runner.environment != 'self-hosted' && "
+            "(steps.harness.outputs.cache-hit != 'true' || inputs.daemon_darwin)\n",
+            reader['Cache Go modules'],
+        )
+        for job in (macos_tests, main):
+            mod_cache = re.search(r'^      - name: Cache Go modules\n(.*?)(?=^      (?:- |#)|\Z)',
+                                  job, re.M | re.S).group(1)
+            self.assertIn("        if: runner.environment != 'self-hosted'\n", mod_cache)
         self.assertIn('        id: go-build-cache\n', reader['Restore Go build output'])
         self.assertIn('          fetch-depth: 2\n', reader['uses: actions/checkout@v4'])
         reader_titles = [title.removeprefix('name: ') for title, _ in reader_steps]

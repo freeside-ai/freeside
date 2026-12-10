@@ -207,7 +207,7 @@ jobs:
           echo "mod=$(go env GOMODCACHE)" >>"$GITHUB_OUTPUT"
           mkdir -p "$(go env GOCACHE)" "$(go env GOMODCACHE)"
       - name: Cache Go modules
-        if: steps.harness.outputs.cache-hit != 'true' || inputs.daemon_darwin
+        if: runner.environment != 'self-hosted' && (steps.harness.outputs.cache-hit != 'true' || inputs.daemon_darwin)
         uses: actions/cache@v4
         with:
           path: ${{ steps.go-cache.outputs.mod }}

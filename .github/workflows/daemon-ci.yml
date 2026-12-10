@@ -310,6 +310,7 @@ jobs:
           echo "mod=$(go env GOMODCACHE)" >>"$GITHUB_OUTPUT"
           mkdir -p "$(go env GOCACHE)" "$(go env GOMODCACHE)"
       - name: Cache Go modules
+        if: runner.environment != 'self-hosted'
         uses: actions/cache@v4
         with:
           path: ${{ steps.go-cache.outputs.mod }}
@@ -455,6 +456,7 @@ jobs:
           echo "start=$(date +%s)" >>"$GITHUB_OUTPUT"
           mkdir -p "$(go env GOCACHE)" "$(go env GOMODCACHE)"
       - name: Cache Go modules
+        if: runner.environment != 'self-hosted'
         uses: actions/cache@v4
         with:
           path: ${{ steps.go-cache.outputs.mod }}
