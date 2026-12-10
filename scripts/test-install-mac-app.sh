@@ -947,6 +947,16 @@ assert_absent() {
     fi
 }
 
+assert_steps() {
+    local expected
+    expected=$(printf '%s\n' "$@")
+    if [[ "$(cat "$CASE_DIR/install-steps" 2>/dev/null)" == "$expected" ]]; then
+        pass=$((pass + 1))
+    else
+        report_failure "install steps:"$'\n'"$(cat "$CASE_DIR/install-steps" 2>/dev/null)"$'\n'"want:"$'\n'"$expected"
+    fi
+}
+
 # Extract the ProgramArguments string vector, one element per line, from a
 # templated LaunchAgent plist. Works uniformly on the stubbed and (were the
 # harness ever run against it) real plutil output, since both emit standard
@@ -1763,9 +1773,6 @@ assert_marker_not_deleted() {
     fi
 }
 
-# An update that leaves the daemon's digest, LaunchAgent, and signing
-# requirement as they were keeps the running daemon: the marker stays, and
-# the new bundle ships the installed helper's exact signed bytes (#3106).
 begin_case "an unchanged daemon keeps its registration and signed bytes" daemon-unchanged
 destination=$CASE_DIR/Applications/Freeside.app
 export STUB_BUILD_SUCCEEDS=true
@@ -1777,7 +1784,7 @@ assert_contains "freesided is unchanged; leaving the daemon and its registration
 assert_contains "no update checkpoint: the daemon is unchanged and keeps running"
 assert_marker_not_deleted
 assert_absent "$CASE_DIR/drain-calls"
-assert_file_omits "$CASE_DIR/install-steps" "new app daemon start"
+assert_steps 'go build' 'defaults read' pgrep
 assert_absent "$CASE_DIR/new-daemon-started"
 if cmp -s "$CASE_DIR/installed-freesided" "$destination/Contents/Resources/freesided"; then
     pass=$((pass + 1))
@@ -1865,16 +1872,6 @@ LIFTED='{"ready":true,"drain":null,"blockers":[],"as_of":"2026-11-12T00:01:00Z"}
 
 drain_statuses() {
     printf '%s\n' "$@" >"$CASE_DIR/drain-statuses"
-}
-
-assert_steps() {
-    local expected
-    expected=$(printf '%s\n' "$@")
-    if [[ "$(cat "$CASE_DIR/install-steps" 2>/dev/null)" == "$expected" ]]; then
-        pass=$((pass + 1))
-    else
-        report_failure "install steps:"$'\n'"$(cat "$CASE_DIR/install-steps" 2>/dev/null)"$'\n'"want:"$'\n'"$expected"
-    fi
 }
 
 assert_first_drain_call() {
