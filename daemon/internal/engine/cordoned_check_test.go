@@ -131,7 +131,7 @@ func TestSelectVerificationRoute(t *testing.T) {
 		},
 		{
 			name: "warded and uncordoned writers", admissions: []domain.ExecutionAdmission{warded, desktop},
-			want: routeUncordonedCheck, class: domain.BackendUncordonedDesktopHostProcess,
+			want: routeSlotExecutor,
 		},
 		{
 			name: "uncordoned writer, hand-back", admissions: []domain.ExecutionAdmission{simulator}, chain: handBack,
