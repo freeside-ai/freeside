@@ -875,15 +875,20 @@ lists only the names resolved against it. All under `daemon/`:
   from being placed again), and
   `internal/daemoncompose/task_stop.go` (decides by runner class whether a
   never-launched proof may confirm a task Stop).
-- **Live writer transcript:** the display-only read of a running
-  writer's transcript (#1926). `internal/ward/` reads it from the running
-  container, `internal/cordon/` from a cordoned run's control directory
-  (#3709), and `internal/cordonhost/` carries that read from a named
-  host; `internal/exec/stage/live_transcript.go` scans it as it grows
-  and withholds it on a match, `internal/daemoncompose/live_transcript.go`
+- **Live writer and reviewer transcript:** the display-only read of a
+  running writer's transcript (#1926) or a running routed reviewer's
+  events file (#4398). `internal/ward/` reads a writer's from the running
+  container and a reviewer's from its review container, at the path the
+  review's result is read from, `internal/cordon/` reads a writer's from a
+  cordoned run's control directory (#3709), and `internal/cordonhost/`
+  carries that read from a named host; `internal/exec/stage/live_transcript.go`
+  scans it as it grows and withholds it on a match,
+  `internal/engine/production_review_gate.go` opens and ends a reviewer's
+  tail from its observations, `internal/daemoncompose/live_transcript.go`
   carries what that scan passed to the API, and
   `internal/signet/invocation_transcript.go` decides which invocations it
-  serves live and that a kept claim wins.
+  serves live (a writer, or a reviewer admitted for the run) and that a
+  kept claim wins.
 - **Batch object reads:** `internal/gitrun/objects.go` (carries untrusted
   object bytes into agent-tree admission and the import and verification
   gates).
