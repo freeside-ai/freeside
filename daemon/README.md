@@ -697,8 +697,10 @@ once for each item opened since the switch went on, lives in `internal/signet`
 (`RunDeliveries`), with up to six attempts per item and device on waits of 1,
 2, 4, 8, and 16 minutes. A device with no stored switch is off, and turning a
 device off stops its retries too. The `freesided` command starts it and looks
-for owed notifications every `-attention-delivery-interval` (default 5s; `0`
-turns the sender off). A delivery or an opened receipt changes its item's
+for owed notifications after store changes, at most once a second (or once per
+interval when the interval is shorter), and at least every
+`-attention-delivery-interval` as a fallback (default 5s; `0` turns the sender
+off). A delivery or an opened receipt changes its item's
 `timing` and raises the row's `entity_version`, and leaves `item_version`
 alone, so engine work bound to an item's exact version is unaffected by it. A
 command that names the `entity_version` its client read before a delivery gets

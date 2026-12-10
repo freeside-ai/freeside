@@ -13,6 +13,7 @@ import (
 const (
 	maxDeliveryAttempts    = 6
 	firstDeliveryRetryWait = time.Minute
+	deliveryPassMinGap     = time.Second
 )
 
 type owedDelivery struct {
@@ -194,6 +195,26 @@ func (s *Service) DeliverOwed(ctx context.Context, report func(error)) error {
 	return nil
 }
 
+func runDeliveryPasses(ctx context.Context, interval, gap time.Duration, changed func() <-chan struct{}, pass func()) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		wake := changed()
+		pass()
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(gap):
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-wake:
+		case <-ticker.C:
+		}
+	}
+}
+
 func (s *Service) RunDeliveries(ctx context.Context, interval time.Duration, report func(error)) error {
 	if interval <= 0 {
 		return errors.New("attention deliveries: interval must be positive")
@@ -204,16 +225,10 @@ func (s *Service) RunDeliveries(ctx context.Context, interval time.Duration, rep
 	if err := s.ntfy.validate(); err != nil {
 		return fmt.Errorf("attention deliveries: %w: %w", err, ErrNotifierUnavailable)
 	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
+	runDeliveryPasses(ctx, interval, min(deliveryPassMinGap, interval), s.store.RevisionChanged, func() {
 		if err := s.DeliverOwed(ctx, report); err != nil && ctx.Err() == nil && report != nil {
 			report(err)
 		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-ticker.C:
-		}
-	}
+	})
+	return nil
 }

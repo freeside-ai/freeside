@@ -5,12 +5,15 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
+	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
 func (f fixture) deliveries(t *testing.T) []domain.AttentionDelivery {
@@ -173,4 +176,67 @@ func TestDeliverOwedPublishesTheGenericHint(t *testing.T) {
 	if want := "freeside://attention/items/item-1?channel=ntfy&attempt=1"; got.click != want {
 		t.Errorf("tap link = %q, want %q", got.click, want)
 	}
+}
+
+type recordingRoundTripper func(*http.Request) (*http.Response, error)
+
+func (fn recordingRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
+	return fn(r)
+}
+
+func TestRunDeliveriesSendsANewItemWithoutWaitingForTheInterval(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newServiceFixture(t, false, true)
+		var published atomic.Int64
+		service := signet.NewService(f.store,
+			signet.WithClock(func() time.Time { return *f.now }),
+			signet.WithNtfy(signet.NtfyConfig{
+				BaseURL: "http://127.0.0.1",
+				Client: &http.Client{Transport: recordingRoundTripper(func(r *http.Request) (*http.Response, error) {
+					published.Add(1)
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Body:       http.NoBody,
+						Header:     make(http.Header),
+						Request:    r,
+					}, nil
+				})},
+				TopicKey: testTopicKey,
+			}),
+		)
+		f.setNotifications(t, f.device.ID, true, f.device.PairedAt)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() {
+			done <- service.RunDeliveries(ctx, time.Hour, nil)
+		}()
+
+		synctest.Wait()
+		if got := published.Load(); got != 0 {
+			t.Fatalf("published %d notifications before any item existed, want 0", got)
+		}
+
+		item := f.item
+		if err := f.store.Write(context.Background(), func(tx *store.WriteTx) error {
+			return storetest.BindSubject(context.Background(), tx, &item)
+		}); err != nil {
+			t.Fatalf("BindSubject: %v", err)
+		}
+		if err := service.PutItem(context.Background(), item); err != nil {
+			t.Fatalf("PutItem: %v", err)
+		}
+
+		synctest.Sleep(time.Second)
+		if got := published.Load(); got != 1 {
+			t.Fatalf("published %d notifications within the one-second gap, want 1", got)
+		}
+
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatalf("RunDeliveries returned %v, want nil", err)
+		}
+	})
 }
