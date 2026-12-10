@@ -2861,7 +2861,12 @@ installed daemon that starts without a driver (settings declined, execution
 paused, or composition failed) loads no client-task policy file and lists no
 projects.
 
-A client supplies only project, source, and optional name. This configuration
+A client supplies only project, source, and optional name. It may also set
+`refuse_unfinished_duplicate`: the daemon then
+answers 409 `unfinished_duplicate` with the existing task's id, and writes
+nothing, when an unfinished task in the same project already holds
+byte-identical source text, however that task was submitted. Without the
+flag, every new `command_id` creates a new task. This configuration
 is independent of label intake: neither configuration falls back to the other.
 Attribution syntax and provenance claims do not grant publication authority.
 Production still authenticates the author against the selected GitHub App and

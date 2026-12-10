@@ -332,8 +332,11 @@ public protocol APIProtocol: Sendable {
     /// stale `expected_entity_version` (or stale bindings) is rejected with
     /// the replacement state and no side effect (sync test 2). A `submit_task`
     /// command carries no such envelope. Each new command_id creates separate
-    /// work. Only explicit manual Retry reuses a saved command; clients never
-    /// resend automatically.
+    /// work, unless the command sets refuse_unfinished_duplicate and an
+    /// unfinished task in the project already holds the same source; then it
+    /// is rejected with 409 naming that task and writes nothing. Only
+    /// explicit manual Retry reuses a saved command; clients never resend
+    /// automatically.
     /// A stop_task command durably requests cancellation without an attention
     /// item. It binds the observed sync epoch and task version: the epoch must
     /// match, and expected_entity_version is accepted when it is between 1 and
@@ -1011,8 +1014,11 @@ extension APIProtocol {
     /// stale `expected_entity_version` (or stale bindings) is rejected with
     /// the replacement state and no side effect (sync test 2). A `submit_task`
     /// command carries no such envelope. Each new command_id creates separate
-    /// work. Only explicit manual Retry reuses a saved command; clients never
-    /// resend automatically.
+    /// work, unless the command sets refuse_unfinished_duplicate and an
+    /// unfinished task in the project already holds the same source; then it
+    /// is rejected with 409 naming that task and writes nothing. Only
+    /// explicit manual Retry reuses a saved command; clients never resend
+    /// automatically.
     /// A stop_task command durably requests cancellation without an attention
     /// item. It binds the observed sync epoch and task version: the epoch must
     /// match, and expected_entity_version is accepted when it is between 1 and
@@ -11290,7 +11296,7 @@ public enum Components {
                 case effort
             }
         }
-        /// A command conflict with the replacement state it was refused against. The arms carry no discriminator, so a client tries them in the order listed and takes the first that decodes. Responses tolerate added fields, so an arm whose required fields are a subset of another's matches that other's bodies too: TaskLineChangeRejection precedes StaleTaskRejection for that reason, and a new arm goes before any arm whose required fields its own include. A required field that is nullable counts as absent here, because a generated client decodes a missing one as null: RoutingPolicyRejection matches on message alone, so WorkflowPolicyRejection precedes it.
+        /// A command conflict with the replacement state it was refused against. The arms carry no discriminator, so a client tries them in the order listed and takes the first that decodes. Responses tolerate added fields, so an arm whose required fields are a subset of another's matches that other's bodies too: TaskLineChangeRejection precedes StaleTaskRejection for that reason, and a new arm goes before any arm whose required fields its own include. A required field that is nullable counts as absent here, because a generated client decodes a missing one as null: RoutingPolicyRejection matches on message alone, so WorkflowPolicyRejection and UnfinishedDuplicateRejection precede it.
         ///
         ///
         /// - Remark: Generated from `#/components/schemas/CommandRejection`.
@@ -11304,6 +11310,8 @@ public enum Components {
             /// - Remark: Generated from `#/components/schemas/CommandRejection/case4`.
             case WorkflowPolicyRejection(Components.Schemas.WorkflowPolicyRejection)
             /// - Remark: Generated from `#/components/schemas/CommandRejection/case5`.
+            case UnfinishedDuplicateRejection(Components.Schemas.UnfinishedDuplicateRejection)
+            /// - Remark: Generated from `#/components/schemas/CommandRejection/case6`.
             case RoutingPolicyRejection(Components.Schemas.RoutingPolicyRejection)
             public init(from decoder: any Swift.Decoder) throws {
                 var errors: [any Swift.Error] = []
@@ -11332,6 +11340,12 @@ public enum Components {
                     errors.append(error)
                 }
                 do {
+                    self = .UnfinishedDuplicateRejection(try .init(from: decoder))
+                    return
+                } catch {
+                    errors.append(error)
+                }
+                do {
                     self = .RoutingPolicyRejection(try .init(from: decoder))
                     return
                 } catch {
@@ -11353,9 +11367,47 @@ public enum Components {
                     try value.encode(to: encoder)
                 case let .WorkflowPolicyRejection(value):
                     try value.encode(to: encoder)
+                case let .UnfinishedDuplicateRejection(value):
+                    try value.encode(to: encoder)
                 case let .RoutingPolicyRejection(value):
                     try value.encode(to: encoder)
                 }
+            }
+        }
+        /// A submit_task that set refuse_unfinished_duplicate, refused because an unfinished task in the same project already holds the same source. task_id names that task. The daemon created no task, run, campaign, or command record.
+        ///
+        ///
+        /// - Remark: Generated from `#/components/schemas/UnfinishedDuplicateRejection`.
+        public struct UnfinishedDuplicateRejection: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/UnfinishedDuplicateRejection/message`.
+            public var message: Swift.String
+            /// - Remark: Generated from `#/components/schemas/UnfinishedDuplicateRejection/reason`.
+            @frozen public enum reasonPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case unfinished_duplicate = "unfinished_duplicate"
+            }
+            /// - Remark: Generated from `#/components/schemas/UnfinishedDuplicateRejection/reason`.
+            public var reason: Components.Schemas.UnfinishedDuplicateRejection.reasonPayload
+            /// - Remark: Generated from `#/components/schemas/UnfinishedDuplicateRejection/task_id`.
+            public var task_id: Swift.String
+            /// Creates a new `UnfinishedDuplicateRejection`.
+            ///
+            /// - Parameters:
+            ///   - message:
+            ///   - reason:
+            ///   - task_id:
+            public init(
+                message: Swift.String,
+                reason: Components.Schemas.UnfinishedDuplicateRejection.reasonPayload,
+                task_id: Swift.String
+            ) {
+                self.message = message
+                self.reason = reason
+                self.task_id = task_id
+            }
+            public enum CodingKeys: String, CodingKey {
+                case message
+                case reason
+                case task_id
             }
         }
         /// A line change refused because an attempt of the role runs, with the current task projection and epoch.
@@ -11887,7 +11939,7 @@ public enum Components {
                 ])
             }
         }
-        /// The payload of a submit_task command (plan §5.11): the project to submit into, the source text of the task, and an optional operator name. It binds to no attention item and to no other entity, so it carries no expected_entity_version and no expected_bindings. The command_id identifies one deliberate submission. Distinct command IDs create distinct tasks, specification runs and campaigns even with identical inputs. Manual Retry reuses the saved exact command and returns its original result and revision. New records reject changed device, project, source, submitted optional name, task lines, or attachments under the same ID; equivalent JSON formatting and a different order of the same task lines are allowed, but attachment order is part of the submission, so a reordered list is rejected. Historical records preserve their original name-insensitive replay checks. Source content is provenance, never a duplicate-work key.
+        /// The payload of a submit_task command (plan §5.11): the project to submit into, the source text of the task, and an optional operator name. It binds to no attention item and to no other entity, so it carries no expected_entity_version and no expected_bindings. The command_id identifies one deliberate submission. Distinct command IDs create distinct tasks, specification runs and campaigns even with identical inputs. Manual Retry reuses the saved exact command and returns its original result and revision. New records reject changed device, project, source, submitted optional name, task lines, or attachments under the same ID; equivalent JSON formatting and a different order of the same task lines are allowed, but attachment order is part of the submission, so a reordered list is rejected. Historical records preserve their original name-insensitive replay checks. By default source content is provenance, never a duplicate-work key; refuse_unfinished_duplicate is the one exception.
         ///
         ///
         /// - Remark: Generated from `#/components/schemas/SubmitTaskPayload`.
@@ -11921,6 +11973,11 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/SubmitTaskPayload/attachments`.
             public var attachments: [Components.Schemas.TaskAttachmentInput]?
+            /// When true, the daemon refuses the command with 409 (UnfinishedDuplicateRejection) if an unfinished task in the same project already holds the same source: byte-for-byte the same text, whichever way that task was submitted. A task is unfinished until it is finished, stopped, or abandoned. A refusal creates no task, run, campaign, or command record and saves no command result, so the same command_id may be sent again later. A command_id the daemon already accepted returns its original result before this check runs. The flag is part of the command's identity: the same command_id with the flag changed is rejected with 400. Absent or false, the command behaves as if the field did not exist.
+            ///
+            ///
+            /// - Remark: Generated from `#/components/schemas/SubmitTaskPayload/refuse_unfinished_duplicate`.
+            public var refuse_unfinished_duplicate: Swift.Bool?
             /// Creates a new `SubmitTaskPayload`.
             ///
             /// - Parameters:
@@ -11930,13 +11987,15 @@ public enum Components {
             ///   - name: Optional operator-chosen task name, stored with source operator so the namer never runs for it. The daemon trims surrounding whitespace, then requires one line of 1 to 60 characters (Unicode code points), valid UTF-8, with no credential-shaped token. A name that fails after trimming is rejected with 400 and nothing is written; the daemon never truncates it or drops it. The name is applied only when the command creates the task and is ignored, but still validated, when the command fetches an existing task.
             ///   - task_lines: Optional per-role choices for the new task; at most one line per role. A role with no line takes its agent from the lineup. An empty list, a repeated role, or a malformed or unserved selection (TaskLineInput) is rejected with 400 and nothing is written. The lines are recorded when the command creates the task, and admission holds each role to its line.
             ///   - attachments: Optional files for the new task, in the order the operator gave them; upload each first through PUT /attachments/{digest}. The list is part of the command's identity: the same command_id with an entry changed, added, removed, or reordered is rejected with 400, and a historical record without a request digest rejects a retry that carries attachments. An absent field behaves as before the field existed. An empty list, a digest that is not stored, a name that breaks a rule or repeats, a malformed claim, or a breach of any size or count limit (TaskAttachment) is rejected with 400 and nothing is written. The daemon records each attachment with the media type it determines from the bytes and the stored size.
+            ///   - refuse_unfinished_duplicate: When true, the daemon refuses the command with 409 (UnfinishedDuplicateRejection) if an unfinished task in the same project already holds the same source: byte-for-byte the same text, whichever way that task was submitted. A task is unfinished until it is finished, stopped, or abandoned. A refusal creates no task, run, campaign, or command record and saves no command result, so the same command_id may be sent again later. A command_id the daemon already accepted returns its original result before this check runs. The flag is part of the command's identity: the same command_id with the flag changed is rejected with 400. Absent or false, the command behaves as if the field did not exist.
             public init(
                 kind: Components.Schemas.SubmitTaskPayload.kindPayload,
                 project_id: Swift.String,
                 source: Swift.String,
                 name: Swift.String? = nil,
                 task_lines: [Components.Schemas.TaskLineInput]? = nil,
-                attachments: [Components.Schemas.TaskAttachmentInput]? = nil
+                attachments: [Components.Schemas.TaskAttachmentInput]? = nil,
+                refuse_unfinished_duplicate: Swift.Bool? = nil
             ) {
                 self.kind = kind
                 self.project_id = project_id
@@ -11944,6 +12003,7 @@ public enum Components {
                 self.name = name
                 self.task_lines = task_lines
                 self.attachments = attachments
+                self.refuse_unfinished_duplicate = refuse_unfinished_duplicate
             }
             public enum CodingKeys: String, CodingKey {
                 case kind
@@ -11952,6 +12012,7 @@ public enum Components {
                 case name
                 case task_lines
                 case attachments
+                case refuse_unfinished_duplicate
             }
             public init(from decoder: any Swift.Decoder) throws {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -11979,13 +12040,18 @@ public enum Components {
                     [Components.Schemas.TaskAttachmentInput].self,
                     forKey: .attachments
                 )
+                self.refuse_unfinished_duplicate = try container.decodeIfPresent(
+                    Swift.Bool.self,
+                    forKey: .refuse_unfinished_duplicate
+                )
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                     "kind",
                     "project_id",
                     "source",
                     "name",
                     "task_lines",
-                    "attachments"
+                    "attachments",
+                    "refuse_unfinished_duplicate"
                 ])
             }
         }
@@ -23746,8 +23812,11 @@ public enum Operations {
     /// stale `expected_entity_version` (or stale bindings) is rejected with
     /// the replacement state and no side effect (sync test 2). A `submit_task`
     /// command carries no such envelope. Each new command_id creates separate
-    /// work. Only explicit manual Retry reuses a saved command; clients never
-    /// resend automatically.
+    /// work, unless the command sets refuse_unfinished_duplicate and an
+    /// unfinished task in the project already holds the same source; then it
+    /// is rejected with 409 naming that task and writes nothing. Only
+    /// explicit manual Retry reuses a saved command; clients never resend
+    /// automatically.
     /// A stop_task command durably requests cancellation without an attention
     /// item. It binds the observed sync epoch and task version: the epoch must
     /// match, and expected_entity_version is accepted when it is between 1 and
@@ -24133,7 +24202,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// Optimistic-concurrency rejection: the command's expected_entity_version or expected_bindings no longer match canonical state. Carries the replacement item snapshot so the client can re-render without a refetch (sync test 2). A Stop carries the current task instead, a line change refused for a running role carries the current task, a stale routing policy change carries the current policy, and a stale workflow policy change carries the current workflow policy. No side effect was applied.
+            /// Optimistic-concurrency rejection: the command's expected_entity_version or expected_bindings no longer match canonical state. Carries the replacement item snapshot so the client can re-render without a refetch (sync test 2). A Stop carries the current task instead, a line change refused for a running role carries the current task, a stale routing policy change carries the current policy, and a stale workflow policy change carries the current workflow policy. A submit_task that set refuse_unfinished_duplicate, refused because an unfinished task in the project already holds its source, carries that task's id (UnfinishedDuplicateRejection). No side effect was applied.
             ///
             ///
             /// - Remark: Generated from `#/paths//commands/post(submitCommand)/responses/409`.

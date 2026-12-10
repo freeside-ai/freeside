@@ -6,7 +6,7 @@ public enum APIContract {
     /// apps built before them. A daemon whose reported floor is above it
     /// is too new for this app; a daemon whose reported level is below it
     /// is too old.
-    public static let compatibilityLevel = 2
+    public static let compatibilityLevel = 3
 
     /// The spec's x-compatibility-floor: the lowest app level a daemon
     /// built from this spec serves.

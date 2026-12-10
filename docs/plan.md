@@ -5494,11 +5494,12 @@ Additional rules:
   means new work, even with identical project, source, and name. Content is
   provenance, never evidence that the operator intended a retry. That is the
   default. A `submit_task` may instead ask for duplicate refusal (revision
-  154; not built yet, #4497): when an unfinished task in the project already
-  holds the same source, the daemon refuses the command with HTTP 409, names
-  that task (`unfinished_duplicate`, with its `task_id`), and creates
-  nothing. Replaying a command the daemon already accepted still returns
-  its original result. #4497 settles when two sources are the same.
+  154): when an unfinished task in the project already holds the same
+  source, the daemon refuses the command with HTTP 409, names that task
+  (`unfinished_duplicate`, with its `task_id`), and creates nothing.
+  Replaying a command the daemon already accepted still returns its original
+  result. Two sources are the same when their text is byte-for-byte
+  identical.
   `freesided submit` already refuses an unfinished duplicate by default.
   The client supplies none of the other immutable run inputs. The daemon
   resolves the project's configured policy and publication metadata for new

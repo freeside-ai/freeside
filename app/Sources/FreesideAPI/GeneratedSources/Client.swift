@@ -2094,8 +2094,11 @@ public struct Client: APIProtocol {
     /// stale `expected_entity_version` (or stale bindings) is rejected with
     /// the replacement state and no side effect (sync test 2). A `submit_task`
     /// command carries no such envelope. Each new command_id creates separate
-    /// work. Only explicit manual Retry reuses a saved command; clients never
-    /// resend automatically.
+    /// work, unless the command sets refuse_unfinished_duplicate and an
+    /// unfinished task in the project already holds the same source; then it
+    /// is rejected with 409 naming that task and writes nothing. Only
+    /// explicit manual Retry reuses a saved command; clients never resend
+    /// automatically.
     /// A stop_task command durably requests cancellation without an attention
     /// item. It binds the observed sync epoch and task version: the epoch must
     /// match, and expected_entity_version is accepted when it is between 1 and

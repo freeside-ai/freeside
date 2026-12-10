@@ -26,6 +26,16 @@ type TaskSubmissionInput struct {
 	OperatorName  string
 	TaskLines     []domain.TaskLineChoice
 	Attachments   []domain.TaskAttachment
+
+	RefuseUnfinishedDuplicate bool
+}
+
+type UnfinishedDuplicateError struct {
+	TaskID domain.TaskID
+}
+
+func (e *UnfinishedDuplicateError) Error() string {
+	return fmt.Sprintf("unfinished task %s in this project already holds the same source", e.TaskID)
 }
 
 type TaskSubmissionResult struct {
@@ -81,7 +91,7 @@ func (s *Service) submitTask(ctx context.Context, in ClientCommand) (CommandResu
 			if recorded.Origin != domain.TaskSubmissionOriginDevice || recorded.DeviceID == nil ||
 				*recorded.DeviceID != in.DeviceID || recorded.ProjectID != p.ProjectID ||
 				recorded.SourceDigest != digest || (original != "" && original != requestDigest) ||
-				(original == "" && (len(p.TaskLines) != 0 || len(p.Attachments) != 0)) {
+				(original == "" && (len(p.TaskLines) != 0 || len(p.Attachments) != 0 || p.RefuseUnfinishedDuplicate)) {
 				return fmt.Errorf("submit command %q: %w", in.CommandID, store.ErrImmutableConflict)
 			}
 			record := recorded
@@ -100,6 +110,7 @@ func (s *Service) submitTask(ctx context.Context, in ClientCommand) (CommandResu
 			CommandID: in.CommandID, Origin: domain.TaskSubmissionOriginDevice, RequestDigest: requestDigest,
 			ProjectID: p.ProjectID, Source: source, SourceDigest: digest, OperatorName: p.Name,
 			TaskLines: p.TaskLines, Attachments: attachments,
+			RefuseUnfinishedDuplicate: p.RefuseUnfinishedDuplicate,
 		})
 		if err != nil {
 			return err

@@ -217,6 +217,13 @@ func TestSubmitTaskCommandRejectsReusedCommandID(t *testing.T) {
 			CommandID: "cmd-1", DeviceID: "device-2", Kind: domain.CommandKindSubmitTask,
 			SubmitTask: signet.SubmitTaskPayload{ProjectID: "project-1", Source: "Add a health endpoint.", Name: "Health endpoint"},
 		}},
+		{"duplicate refusal requested", signet.ClientCommand{
+			CommandID: "cmd-1", DeviceID: "device-1", Kind: domain.CommandKindSubmitTask,
+			SubmitTask: signet.SubmitTaskPayload{
+				ProjectID: "project-1", Source: "Add a health endpoint.", Name: "Health endpoint",
+				RefuseUnfinishedDuplicate: true,
+			},
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := service.Submit(ctx, tc.cmd); !errors.Is(err, store.ErrImmutableConflict) {
@@ -331,6 +338,29 @@ func TestSubmitTaskCommandHTTPRoundTripAndEnvelopeRejection(t *testing.T) {
 	bad := post(`{"command_id":"cmd-2","device_id":"device-1","expected_entity_version":1,"payload":{"kind":"submit_task","project_id":"project-1","source":"work"}}`)
 	if bad.Code != http.StatusBadRequest {
 		t.Fatalf("envelope-carrying submit_task status = %d, want 400", bad.Code)
+	}
+}
+
+func TestSubmitTaskCommandHTTPReportsUnfinishedDuplicate(t *testing.T) {
+	t.Parallel()
+	submitter := &fakeTaskSubmitter{err: &signet.UnfinishedDuplicateError{TaskID: "task-existing"}}
+	service, _ := newSubmitTaskService(t, submitter, domain.DeviceActive)
+	response := authenticatedRequest(t, signet.NewHTTPHandler(service, testAuthorizer), http.MethodPost, "/commands",
+		bytes.NewReader([]byte(`{"command_id":"cmd-1","device_id":"device-1","payload":{"kind":"submit_task","project_id":"project-1","source":"Add a health endpoint.","refuse_unfinished_duplicate":true}}`)))
+	if !submitter.last.RefuseUnfinishedDuplicate {
+		t.Fatalf("submitter input = %+v, want the flag set", submitter.last)
+	}
+	var rejection struct {
+		Message string        `json:"message"`
+		Reason  string        `json:"reason"`
+		TaskID  domain.TaskID `json:"task_id"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &rejection); err != nil {
+		t.Fatal(err)
+	}
+	if response.Code != http.StatusConflict || rejection.Message == "" ||
+		rejection.Reason != "unfinished_duplicate" || rejection.TaskID != "task-existing" {
+		t.Fatalf("duplicate refusal: %d %s", response.Code, response.Body.String())
 	}
 }
 
