@@ -625,6 +625,8 @@ var (
 )
 
 var (
+	ErrInvalidExecutionMode                = errors.New("not an execution mode")
+	ErrWardModeUnderCordon                 = errors.New("an admission in ward mode can't run on a class under the cordon")
 	ErrInvalidWriterClass                  = errors.New("not a class a writer may run on")
 	ErrTaskWriterClassNotWarded            = errors.New("a task can only require the warded writer class")
 	ErrWardedWithoutProjectImage           = errors.New("the warded writer class needs a project image, and the project has none")
