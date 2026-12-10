@@ -133,19 +133,31 @@ package struct AgentTranscriptPresentation: Sendable, Equatable {
         return "The agent's final record reports an error."
     }
 
+    package enum Format: Sendable, Equatable {
+        case claude, codex, antigravity
+
+        package init(reviewProvider: String?) {
+            switch reviewProvider {
+            case "openai": self = .codex
+            case "google": self = .antigravity
+            default: self = .claude
+            }
+        }
+    }
+
     static let workspacePrefix = "/workspace"
 
     private static let bookkeepingTypes: Set<String> = [
         "system", "control_request", "control_response", "rate_limit_event",
     ]
 
-    package init(bytes: [UInt8], streamEnded: Bool) {
+    package init(bytes: [UInt8], streamEnded: Bool, format: Format = .claude) {
         byteCount = bytes.count
         var segments = bytes.split(separator: 10, omittingEmptySubsequences: false)
         if bytes.last == 10 { segments.removeLast() }
         lines = segments.map { String(decoding: $0, as: UTF8.self) }
 
-        var builder = Builder()
+        var builder = Builder(format: format)
         var unreadable: [Line] = []
         var partial = false
         for (index, segment) in segments.enumerated() {
@@ -180,15 +192,27 @@ package struct AgentTranscriptPresentation: Sendable, Equatable {
             case call(index: Int)
         }
 
+        let format: Format
         var items: [Item] = []
         var calls: [Call] = []
         var callIndexByToolUseID: [String: Int] = [:]
+        var itemPositionByEventKey: [String: Int] = [:]
         var answered: Set<Int> = []
         var structuredInputs: [Int: String] = [:]
         var result: Result?
         var nextID = 0
 
+        init(format: Format) { self.format = format }
+
         mutating func apply(_ object: [String: Any]) -> Bool {
+            switch format {
+            case .claude: applyClaude(object)
+            case .codex: applyCodex(object)
+            case .antigravity: applyAntigravity(object)
+            }
+        }
+
+        private mutating func applyClaude(_ object: [String: Any]) -> Bool {
             guard let type = object["type"] as? String else { return false }
             if AgentTranscriptPresentation.bookkeepingTypes.contains(type) { return true }
             if object["parent_tool_use_id"] is String { return true }
@@ -198,19 +222,167 @@ package struct AgentTranscriptPresentation: Sendable, Equatable {
             case "result":
                 guard let isError = object["is_error"] as? Bool else { return false }
                 let answer = Self.formattedJSON(object["structured_output"])
-                var message = object["result"] as? String
-                if let answer, let text = message,
-                    Self.formattedJSON(
-                        try? JSONSerialization.jsonObject(with: Data(text.utf8), options: .fragmentsAllowed))
-                        == answer
-                {
-                    message = nil
-                }
                 result = Result(
-                    message: message, answer: answer, isError: isError, subtype: object["subtype"] as? String)
+                    message: Self.message(object["result"] as? String, besideAnswer: answer), answer: answer,
+                    isError: isError, subtype: object["subtype"] as? String)
                 return true
             default: return false
             }
+        }
+
+        private mutating func applyCodex(_ object: [String: Any]) -> Bool {
+            switch object["type"] as? String {
+            case "thread.started", "turn.started", "turn.completed":
+                return true
+            case "turn.failed":
+                let reason = (object["error"] as? [String: Any])?["message"] as? String
+                items.append(.message(id: newID(), text: "Turn failed" + (reason.map { ": \($0)" } ?? "")))
+                return true
+            case "item.started", "item.updated", "item.completed":
+                guard let item = object["item"] as? [String: Any], let key = item["id"] as? String else { return false }
+                switch item["type"] as? String {
+                case "agent_message":
+                    guard let text = item["text"] as? String else { return false }
+                    if !Self.isBlank(text) {
+                        showMessage(ReviewEvidencePresentation.messageReading(text).text, key: key)
+                    }
+                case "reasoning":
+                    guard let text = item["text"] as? String else { return false }
+                    if !Self.isBlank(text) { showReasoning(text, key: key) }
+                case "command_execution":
+                    guard let command = item["command"] as? String else { return false }
+                    let status = item["status"] as? String
+                    let exitCode = item["exit_code"] as? Int
+                    var call = Call(id: existingID(key) ?? newID(), kind: .run, verb: "Ran", identifier: command)
+                    let finished = exitCode != nil || (status != nil && status != "in_progress")
+                    if finished {
+                        call.output = Self.output(item["aggregated_output"] as? String)
+                        call.exitCode = exitCode
+                        call.failed = status == "failed" || exitCode.map { $0 != 0 } ?? false
+                    }
+                    showCall(call, answered: finished, key: key)
+                case "error":
+                    guard let message = item["message"] as? String else { return false }
+                    showMessage(message, key: key)
+                default:
+                    return false
+                }
+                return true
+            default:
+                return false
+            }
+        }
+
+        private mutating func applyAntigravity(_ object: [String: Any]) -> Bool {
+            switch object["event"] as? String {
+            case "init":
+                return true
+            case "step_update":
+                guard let step = object["step_update"] as? [String: Any], let index = step["step_index"] as? Int,
+                    let state = step["state"] as? String
+                else { return false }
+                let key = String(index)
+                switch step["step_type"] as? String {
+                case "user_input":
+                    return true
+                case "tool":
+                    let info = step["tool_info"] as? [String: Any]
+                    let id = existingID(key) ?? newID()
+                    var call =
+                        if let command = (info?["parameters"] as? [String: Any])?["CommandLine"] as? String {
+                            Call(id: id, kind: .run, verb: "Ran", identifier: command)
+                        } else {
+                            Call(id: id, kind: .other, verb: step["tool_name"] as? String ?? "Tool", identifier: nil)
+                        }
+                    let finished = state != "ACTIVE"
+                    if finished {
+                        call.output = Self.output(info?["output"] as? String)
+                        call.failed = state != "DONE"
+                    }
+                    showCall(call, answered: finished, key: key)
+                    return true
+                case "agent_response":
+                    if let text = step["text_delta"] as? String, !Self.isBlank(text) {
+                        showMessage(ReviewEvidencePresentation.messageReading(text).text, key: key)
+                    }
+                    return true
+                case "finish":
+                    if state != "DONE" { showMessage("Turn ended: \(state)", key: key) }
+                    return true
+                default:
+                    return false
+                }
+            case "result":
+                guard let payload = object["result"] as? [String: Any] else { return false }
+                let answer = Self.formattedJSON(payload["structured_output"])
+                result = Result(
+                    message: Self.message(payload["response"] as? String, besideAnswer: answer), answer: answer,
+                    isError: payload["status"] as? String != "SUCCESS", subtype: nil)
+                return true
+            default:
+                return false
+            }
+        }
+
+        private mutating func newID() -> Int {
+            defer { nextID += 1 }
+            return nextID
+        }
+
+        private func existingID(_ key: String) -> Int? {
+            guard let position = itemPositionByEventKey[key] else { return nil }
+            switch items[position] {
+            case .message(let id, _): return id
+            case .reasoning(let reasoning): return reasoning.id
+            case .call(let index): return calls[index].id
+            }
+        }
+
+        private mutating func place(_ item: Item, key: String) {
+            if let position = itemPositionByEventKey[key] {
+                items[position] = item
+            } else {
+                itemPositionByEventKey[key] = items.count
+                items.append(item)
+            }
+        }
+
+        private mutating func showMessage(_ text: String, key: String) {
+            place(.message(id: existingID(key) ?? newID(), text: text), key: key)
+        }
+
+        private mutating func showReasoning(_ text: String, key: String) {
+            place(.reasoning(Reasoning(id: existingID(key) ?? newID(), text: text)), key: key)
+        }
+
+        private mutating func showCall(_ call: Call, answered isAnswered: Bool, key: String) {
+            let index: Int
+            if let position = itemPositionByEventKey[key], case .call(let existing) = items[position] {
+                index = existing
+                calls[index] = call
+            } else {
+                index = calls.count
+                calls.append(call)
+            }
+            if isAnswered { answered.insert(index) } else { answered.remove(index) }
+            place(.call(index: index), key: key)
+        }
+
+        private static func isBlank(_ text: String) -> Bool {
+            text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+
+        private static func output(_ text: String?) -> Output? {
+            guard let text, !text.isEmpty else { return nil }
+            return Output(text)
+        }
+
+        private static func message(_ text: String?, besideAnswer answer: String?) -> String? {
+            guard let answer, let text,
+                formattedJSON(try? JSONSerialization.jsonObject(with: Data(text.utf8), options: .fragmentsAllowed))
+                    == answer
+            else { return text }
+            return nil
         }
 
         private mutating func applyAssistant(_ object: [String: Any]) -> Bool {

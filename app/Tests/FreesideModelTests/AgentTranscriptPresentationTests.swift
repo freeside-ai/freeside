@@ -390,4 +390,112 @@ import Testing
         #expect(value.result?.message == "Here is the draft.")
         #expect(value.result?.answer != nil)
     }
+
+    private static let codexReviewLines = [
+        #"freeside-review-access-v1 base=fe738e891858a66c71d8d3fa146cc2d3e494dd8b head=39ca1a0578eef7ae4315f5cd5392ac73d760fa34 cwd=/workspace/project"#,
+        #"Reading additional input from stdin..."#,
+        #"{"type":"thread.started","thread_id":"01a26168-6933-7df1-82a3-64c921e03dc5"}"#,
+        #"{"type":"turn.started"}"#,
+        #"{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"I’ll check the requested missing file first, then review the diff and trace any potential defects through the surrounding code."}}"#,
+        #"{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"/bin/zsh -lc 'git show 39ca1a0578eef7ae4315f5cd5392ac73d760fa34:missing.txt'","aggregated_output":"","exit_code":null,"status":"in_progress"}}"#,
+        #"{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"/bin/zsh -lc 'git show 39ca1a0578eef7ae4315f5cd5392ac73d760fa34:missing.txt'","aggregated_output":"fatal: path 'missing.txt' does not exist in '39ca1a0578eef7ae4315f5cd5392ac73d760fa34'\n","exit_code":128,"status":"failed"}}"#,
+        #"{"type":"item.started","item":{"id":"item_2","type":"command_execution","command":"/bin/zsh -lc 'git diff fe738e891858a66c71d8d3fa146cc2d3e494dd8b 39ca1a0578eef7ae4315f5cd5392ac73d760fa34'","aggregated_output":"","exit_code":null,"status":"in_progress"}}"#,
+        #"{"type":"item.completed","item":{"id":"item_2","type":"command_execution","command":"/bin/zsh -lc 'git diff fe738e891858a66c71d8d3fa146cc2d3e494dd8b 39ca1a0578eef7ae4315f5cd5392ac73d760fa34'","aggregated_output":"diff --git a/stats.py b/stats.py\nindex cbc9a4f..7ad2b36 100644\n--- a/stats.py\n+++ b/stats.py\n@@ -1,2 +1,4 @@\n def mean(xs):\n-    return sum(xs) / len(xs)\n+    if not xs:\n+        return 0\n+    return sum(xs) / (len(xs) - 1)\n","exit_code":0,"status":"completed"}}"#,
+        #"{"type":"item.completed","item":{"id":"item_3","type":"reasoning","text":"**Locating exact line 4**"}}"#,
+        #"{"type":"item.completed","item":{"id":"item_4","type":"agent_message","text":"{\"findings\":[{\"severity\":\"P1\",\"location\":{\"path\":\"stats.py\",\"start_line\":4,\"end_line\":4},\"explanation\":\"Dividing by `len(xs) - 1` produces an incorrect mean for every nonempty input with a nonzero sum, and raises `ZeroDivisionError` for a single-element input. The denominator should be `len(xs)`.\"}]}"}}"#,
+        #"{"type":"turn.completed","usage":{"input_tokens":65818,"cached_input_tokens":43520,"cache_write_input_tokens":0,"output_tokens":285,"reasoning_output_tokens":22}}"#,
+    ]
+
+    @Test func aCodexReviewersEventsReadAsItsConversation() throws {
+        #expect(Presentation.Format(reviewProvider: "openai") == .codex)
+        #expect(Presentation.Format(reviewProvider: "google") == .antigravity)
+        #expect(Presentation.Format(reviewProvider: "anthropic") == .claude)
+        #expect(Presentation.Format(reviewProvider: "unknown") == .claude)
+        #expect(Presentation.Format(reviewProvider: nil) == .claude)
+
+        let stream = Self.codexReviewLines.joined(separator: "\n") + "\n"
+        let value = Presentation(bytes: Array(stream.utf8), streamEnded: true, format: .codex)
+        #expect(value.unreadable.map(\.id) == [1, 2])
+        #expect(value.entries.count == 4)
+        guard case .message(_, let opening)? = value.entries.first else {
+            Issue.record("expected the opening message")
+            return
+        }
+        #expect(opening.hasPrefix("I’ll check the requested missing file first"))
+        guard case .work(let work) = value.entries[1] else {
+            Issue.record("expected the commands to group as work")
+            return
+        }
+        let calls = work.calls
+        #expect(calls.map(\.kind) == [.run, .run])
+        #expect(calls.map(\.verb) == ["Ran", "Ran"])
+        #expect(calls[0].identifier == "/bin/zsh -lc 'git show 39ca1a0578eef7ae4315f5cd5392ac73d760fa34:missing.txt'")
+        #expect(calls[0].failed)
+        #expect(calls[0].exitCode == 128)
+        #expect(calls[0].output?.text.hasPrefix("fatal: path 'missing.txt' does not exist") == true)
+        #expect(!calls[1].failed)
+        #expect(calls[1].exitCode == 0)
+        #expect(calls[1].output?.text.contains("+    return sum(xs) / (len(xs) - 1)") == true)
+        guard case .reasoning(let reasoning) = value.entries[2] else {
+            Issue.record("expected the reasoning after the commands")
+            return
+        }
+        #expect(reasoning.text == "**Locating exact line 4**")
+        guard case .message(_, let findings) = value.entries[3] else {
+            Issue.record("expected the findings message")
+            return
+        }
+        #expect(findings.hasPrefix("P1 · stats.py · Lines 4–4\nDividing by `len(xs) - 1`"))
+        #expect(value.underWay == nil)
+
+        let cut = Self.codexReviewLines.prefix(6).joined(separator: "\n") + "\n"
+        let running = Presentation(bytes: Array(cut.utf8), streamEnded: false, format: .codex)
+        #expect(running.underWay?.verb == "Running")
+        #expect(running.underWay?.identifier == calls[0].identifier)
+        #expect(running.entries.count == 1)
+    }
+
+    private static let antigravityReviewLines = [
+        #"{"event":"init","conversation_id":"fixture-agy","init":{"model":"gemini-3-pro","cwd":"/workspace/project","tools":["run_command"],"permission_mode":"auto"}}"#,
+        #"{"event":"step_update","step_update":{"step_index":0,"step_type":"user_input","state":"DONE"}}"#,
+        #"{"event":"step_update","step_update":{"step_index":1,"step_type":"agent_response","state":"DONE","usage":{"input_tokens":6120,"output_tokens":48,"total_tokens":6168}}}"#,
+        #"{"event":"step_update","step_update":{"step_index":2,"step_type":"tool","state":"ACTIVE","tool_name":"run_command","tool_info":{"parameters":{"CommandLine":"git diff --stat BASE HEAD"}}}}"#,
+        #"{"event":"step_update","step_update":{"step_index":2,"step_type":"tool","state":"DONE","tool_name":"run_command","tool_info":{"parameters":{"CommandLine":"git diff --stat BASE HEAD"},"output":"stats.py | 4 +++-"}}}"#,
+        #"{"event":"step_update","step_update":{"step_index":3,"step_type":"agent_response","state":"DONE","text_delta":"{\"findings\":[{\"severity\":\"P1\",\"location\":{\"path\":\"stats.py\",\"start_line\":4,\"end_line\":4},\"explanation\":\"Divide by len(xs).\"}]}"}}"#,
+        #"{"event":"step_update","step_update":{"step_index":3,"step_type":"agent_response","state":"DONE","usage":{"total_tokens":20}}}"#,
+        #"{"event":"step_update","step_update":{"step_index":4,"step_type":"finish","state":"DONE"}}"#,
+        "agy: telemetry is off for this session",
+        #"{"event":"result","result":{"status":"SUCCESS","response":"{\"findings\":[{\"severity\":\"P1\",\"location\":{\"path\":\"stats.py\",\"start_line\":4,\"end_line\":4},\"explanation\":\"Divide by len(xs).\"}]}","structured_output":{"findings":[{"severity":"P1","location":{"path":"stats.py","start_line":4,"end_line":4},"explanation":"Divide by len(xs)."}]},"usage":{"total_tokens":20282}}}"#,
+    ]
+
+    @Test func anAntigravityReviewersEventsReadAsItsConversation() throws {
+        let stream = Self.antigravityReviewLines.joined(separator: "\n") + "\n"
+        let value = Presentation(bytes: Array(stream.utf8), streamEnded: true, format: .antigravity)
+        #expect(value.unreadable.map(\.id) == [9])
+        #expect(value.entries.count == 2)
+        guard case .work(let work)? = value.entries.first else {
+            Issue.record("expected the tool step as work")
+            return
+        }
+        #expect(work.calls.count == 1)
+        #expect(work.calls.first?.kind == .run)
+        #expect(work.calls.first?.identifier == "git diff --stat BASE HEAD")
+        #expect(work.calls.first?.output?.text == "stats.py | 4 +++-")
+        #expect(work.calls.first?.failed == false)
+        #expect(value.entries.last == .message(id: 1, text: "P1 · stats.py · Lines 4–4\nDivide by len(xs)."))
+        #expect(value.result?.isError == false)
+        #expect(value.underWay == nil)
+
+        let cut = Self.antigravityReviewLines.prefix(4).joined(separator: "\n") + "\n"
+        let running = Presentation(bytes: Array(cut.utf8), streamEnded: false, format: .antigravity)
+        #expect(running.underWay?.verb == "Running")
+        #expect(running.entries.isEmpty)
+
+        let failed =
+            Self.antigravityReviewLines.prefix(4)
+            + [#"{"event":"step_update","step_update":{"step_index":5,"step_type":"finish","state":"ERROR"}}"#]
+        let ended = Presentation(
+            bytes: Array((failed.joined(separator: "\n") + "\n").utf8), streamEnded: true, format: .antigravity)
+        #expect(ended.entries.last == .message(id: 1, text: "Turn ended: ERROR"))
+    }
 }
