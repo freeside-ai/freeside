@@ -1042,6 +1042,7 @@ func (e *Engine) collectWorkflowTerminal(ctx context.Context, runID domain.RunID
 	status := inspection.Status
 	switch status {
 	case exec.StatusPending, exec.StatusRunning:
+		e.attemptsInFlight.Store(true)
 		return exec.StageResult{}, false, nil
 	case exec.StatusCompleted, exec.StatusFailed, exec.StatusCanceled, exec.StatusBlocked, exec.StatusGone:
 	default:

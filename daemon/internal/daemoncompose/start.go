@@ -52,6 +52,7 @@ type StartOptions struct {
 	FakeDriverDir             string
 	NtfyURL                   string
 	ReconcileInterval         time.Duration
+	ReconcileIdleInterval     time.Duration
 	DoctorInterval            time.Duration
 	SchedulerInterval         time.Duration
 	AttentionDeliveryInterval time.Duration
@@ -622,6 +623,10 @@ func (cfg StartOptions) claudeStartup(leftOut []LeftOutProject) ClaudeStartupCon
 	}
 }
 
+func (cfg StartOptions) reconcileCadence() engine.LoopCadence {
+	return engine.LoopCadence{Busy: cfg.ReconcileInterval, Idle: cfg.ReconcileIdleInterval}
+}
+
 func reportAttentionDelivery(logger *slog.Logger, err error) {
 	if logger == nil {
 		return
@@ -897,10 +902,10 @@ func (d *Daemon) startServing(
 	d.StartServers(parent, ctx)
 	if workflow != nil {
 		d.Go(func() {
-			d.ComponentExited(parent, ctx, daemonshell.ComponentWorkflow, workflow.RunTaskCancellations(ctx, cfg.ReconcileInterval))
+			d.ComponentExited(parent, ctx, daemonshell.ComponentWorkflow, workflow.RunTaskCancellations(ctx, cfg.reconcileCadence()))
 		})
 		d.Go(func() {
-			d.ComponentExited(parent, ctx, daemonshell.ComponentWorkflow, workflow.Run(ctx, cfg.ReconcileInterval))
+			d.ComponentExited(parent, ctx, daemonshell.ComponentWorkflow, workflow.Run(ctx, cfg.reconcileCadence()))
 		})
 	}
 	d.Go(func() {
@@ -978,7 +983,7 @@ func (d *Daemon) startClaudeLoops(
 
 	d.Go(func() {
 		d.ComponentExited(parent, ctx, daemonshell.ComponentProductionPublication,
-			workflow.RunProductionPublications(ctx, cfg.ReconcileInterval))
+			workflow.RunProductionPublications(ctx, cfg.reconcileCadence()))
 	})
 	d.Go(func() {
 		err := claudeSched.Run(ctx, cfg.SchedulerInterval)
@@ -1015,7 +1020,7 @@ func (d *Daemon) startScenarioLoops(
 	})
 	d.Go(func() {
 		d.ComponentExited(parent, ctx, daemonshell.ComponentProductionPublication,
-			workflow.RunProductionPublications(ctx, cfg.ReconcileInterval))
+			workflow.RunProductionPublications(ctx, cfg.reconcileCadence()))
 	})
 	d.Go(func() {
 		d.ComponentExited(parent, ctx, daemonshell.ComponentScheduler,

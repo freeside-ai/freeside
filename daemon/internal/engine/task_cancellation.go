@@ -230,6 +230,7 @@ func (e *Engine) ReconcileTaskCancellations(ctx context.Context) error {
 			e.cancellation.attempts[c.RequestID] = attempt
 			stopCtx, cancel := context.WithTimeout(ctx, runtime.Timeout)
 			go func() {
+				defer e.wake.notify()
 				defer close(attempt.done)
 				defer cancel()
 				var children sync.WaitGroup

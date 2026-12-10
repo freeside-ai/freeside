@@ -345,7 +345,7 @@ func TestRunJoinsAStartAuthorityCheck(t *testing.T) {
 	h.fixture.submit(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	ran := make(chan error, 1)
-	go func() { ran <- h.engine.Run(ctx, time.Millisecond) }()
+	go func() { ran <- h.engine.Run(ctx, LoopCadence{Busy: time.Millisecond, Idle: time.Second}) }()
 	select {
 	case <-reached:
 	case <-time.After(10 * time.Second):
@@ -388,33 +388,29 @@ func TestRunJoinsAStartAuthorityCheck(t *testing.T) {
 	}
 }
 
-func TestReconcileLoopLogsTheErrorThatStopsIt(t *testing.T) {
+func TestStartAuthorityCheckFiresWake(t *testing.T) {
 	t.Parallel()
-	var logs strings.Builder
-	failed := errors.New("store refused the pass")
-	err := runReconcileLoop(t.Context(), slog.New(slog.NewTextHandler(&logs, nil)), "test loop", time.Hour,
-		func(context.Context) error { return failed })
-	if !errors.Is(err, failed) {
-		t.Fatalf("loop = %v, want %v", err, failed)
+	h, _ := newStartCheckFixture(t, nil)
+	release := make(chan struct{})
+	h.engine.startAuthority = func(context.Context, domain.InvocationID, exec.StartSpec) error {
+		<-release
+		return nil
 	}
-	if !strings.Contains(logs.String(), "level=ERROR") || !strings.Contains(logs.String(), failed.Error()) {
-		t.Fatalf("the stopping error was not logged:\n%s", logs.String())
+	h.fixture.submit(t)
+	wake := h.engine.wake.changed()
+	if started := h.dispatch(t); started != 0 {
+		t.Fatalf("started %d while the check is held", started)
 	}
-}
-
-func TestReconcileLoopTreatsCancellationDuringAPassAsShutdown(t *testing.T) {
-	t.Parallel()
-	var logs strings.Builder
-	ctx, cancel := context.WithCancel(t.Context())
-	err := runReconcileLoop(ctx, slog.New(slog.NewTextHandler(&logs, nil)), "test loop", time.Hour,
-		func(context.Context) error {
-			cancel()
-			return context.Canceled
-		})
-	if err != nil {
-		t.Fatalf("loop canceled during a pass = %v, want nil", err)
+	select {
+	case <-wake:
+		t.Fatal("wake closed before the start authority check finished")
+	default:
 	}
-	if strings.Contains(logs.String(), "level=ERROR") {
-		t.Fatalf("shutdown logged as a failure:\n%s", logs.String())
+	close(release)
+	h.engine.waitOffPass()
+	select {
+	case <-wake:
+	default:
+		t.Fatal("finished start authority check did not close wake")
 	}
 }

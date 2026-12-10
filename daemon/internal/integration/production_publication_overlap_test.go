@@ -95,7 +95,9 @@ func TestIndependentTasksPublishAtOnce(t *testing.T) {
 	ctx, cancel := context.WithCancel(p.ctx)
 	defer cancel()
 	loop := make(chan error, 1)
-	go func() { loop <- p.workflow.RunProductionPublications(ctx, time.Millisecond) }()
+	go func() {
+		loop <- p.workflow.RunProductionPublications(ctx, engine.LoopCadence{Busy: time.Millisecond, Idle: time.Millisecond})
+	}()
 	select {
 	case <-entered:
 	case err := <-loop:
@@ -154,7 +156,9 @@ func TestOverlappingVerificationsSurviveARestart(t *testing.T) {
 	ctx, cancel := context.WithCancel(p.ctx)
 	defer cancel()
 	loop := make(chan error, 1)
-	go func() { loop <- p.workflow.RunProductionPublications(ctx, time.Millisecond) }()
+	go func() {
+		loop <- p.workflow.RunProductionPublications(ctx, engine.LoopCadence{Busy: time.Millisecond, Idle: time.Millisecond})
+	}()
 	select {
 	case <-both:
 	case err := <-loop:

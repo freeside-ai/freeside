@@ -44,7 +44,7 @@ func (e *Engine) triageSpecifier(
 		return err
 	}
 	counterpartSelection := counterpart.TaskLineSelection()
-	e.triages.Go(run.TaskID, func() {
+	e.wake.afterDone(&e.offPassWakes, e.triages.Go(run.TaskID, func() {
 		needed, err := e.specifierTriageNeeded(ctx, run.TaskID)
 		if err == nil && needed {
 			err = e.recordSpecifierTriage(ctx, run, lineup, counterpartSelection, now)
@@ -52,7 +52,7 @@ func (e *Engine) triageSpecifier(
 		if err != nil && ctx.Err() == nil {
 			e.triageOutcomes.record(false, fmt.Errorf("specifier triage for task %s: %w", run.TaskID, err))
 		}
-	})
+	}))
 	return errSpecifierTriagePending
 }
 

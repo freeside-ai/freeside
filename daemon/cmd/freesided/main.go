@@ -35,6 +35,8 @@ import (
 
 const defaultReconcileInterval = 100 * time.Millisecond
 
+const defaultReconcileIdleInterval = time.Second
+
 const defaultNtfyURL = "https://ntfy.sh"
 
 const defaultDoctorInterval = 24 * time.Hour
@@ -271,6 +273,7 @@ func main() {
 	logLevel := flags.String("log-level", defaultLogLevel,
 		"loop log severity: debug, info, warn, or error (debug adds a record per loop iteration)")
 	interval := flags.Duration("reconcile-interval", defaultReconcileInterval, "workflow reconciliation interval")
+	idleInterval := flags.Duration("reconcile-idle-interval", defaultReconcileIdleInterval, "workflow reconciliation idle fallback interval")
 	publicationStateDir := flags.String("publication-state-dir", "", "GitHub App authority state directory")
 	publicationCredentialsDir := flags.String("publication-credentials-dir", "", "GitHub App credential directory")
 	driverMode := flags.String("driver", "disabled",
@@ -462,7 +465,8 @@ func main() {
 		Environment:                env,
 		ManualSubmissionConfigPath: *manualSubmissionConfigPath,
 		DBPath:                     *dbPath, FakeDriverDir: *driverDir, StateDir: *stateDir,
-		ListenAddr: *listenAddr, NtfyURL: *ntfyURL, ReconcileInterval: *interval,
+		ListenAddr: *listenAddr, NtfyURL: *ntfyURL,
+		ReconcileInterval: *interval, ReconcileIdleInterval: *idleInterval,
 		DoctorInterval:                     *doctorInterval,
 		SchedulerInterval:                  *schedulerInterval,
 		AttentionDeliveryInterval:          *attentionDeliveryInterval,
@@ -611,6 +615,7 @@ type config struct {
 	ListenAddr                         string
 	NtfyURL                            string
 	ReconcileInterval                  time.Duration
+	ReconcileIdleInterval              time.Duration
 	DoctorInterval                     time.Duration
 	SchedulerInterval                  time.Duration
 	ApprovedRecipes                    map[domain.Digest]bool
@@ -773,6 +778,16 @@ func run(parent context.Context, stop func(), cfg config) (*daemon, error) {
 	if cfg.ReconcileInterval < 0 {
 		return nil, fmt.Errorf("negative reconcile interval %s", cfg.ReconcileInterval)
 	}
+	if cfg.ReconcileIdleInterval == 0 {
+		cfg.ReconcileIdleInterval = defaultReconcileIdleInterval
+	}
+	if cfg.ReconcileIdleInterval < 0 {
+		return nil, fmt.Errorf("negative reconcile idle interval %s", cfg.ReconcileIdleInterval)
+	}
+	if cfg.ReconcileIdleInterval < cfg.ReconcileInterval {
+		return nil, fmt.Errorf("reconcile idle interval %s is less than reconcile interval %s",
+			cfg.ReconcileIdleInterval, cfg.ReconcileInterval)
+	}
 	if cfg.DoctorInterval == 0 {
 		cfg.DoctorInterval = defaultDoctorInterval
 	}
@@ -806,7 +821,8 @@ func run(parent context.Context, stop func(), cfg config) (*daemon, error) {
 	started, err := daemoncompose.Start(parent, stop, daemoncompose.StartOptions{
 		DBPath: cfg.DBPath, StateDir: cfg.StateDir, ListenAddr: cfg.ListenAddr,
 		FakeDriverEnabled: cfg.FakeDriverEnabled, FakeDriverDir: cfg.FakeDriverDir, NtfyURL: cfg.NtfyURL,
-		ReconcileInterval: cfg.ReconcileInterval, DoctorInterval: cfg.DoctorInterval,
+		ReconcileInterval: cfg.ReconcileInterval, ReconcileIdleInterval: cfg.ReconcileIdleInterval,
+		DoctorInterval:    cfg.DoctorInterval,
 		SchedulerInterval: cfg.SchedulerInterval, AttentionDeliveryInterval: cfg.AttentionDeliveryInterval,
 		ApprovedRecipes: cfg.ApprovedRecipes, SeedWalkingSkeleton: cfg.SeedWalkingSkeleton, SeedFixture: fixture,
 		IntakeInitiators: cfg.IntakeInitiators, MemoryBudgetMiB: cfg.MemoryBudgetMiB, Logger: cfg.Logger,

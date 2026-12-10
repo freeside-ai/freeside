@@ -87,7 +87,7 @@ func (e *Engine) reconcileAttentionDiscussions(ctx context.Context) (int, error)
 		if held {
 			continue
 		}
-		e.discussions.Go(entry.IdempotencyKey, func() {
+		e.wake.afterDone(&e.offPassWakes, e.discussions.Go(entry.IdempotencyKey, func() {
 			asked, err := e.loadAttentionDiscussion(ctx, entry)
 			if err != nil || asked == nil || asked.reply != nil {
 				return
@@ -97,7 +97,7 @@ func (e *Engine) reconcileAttentionDiscussions(ctx context.Context) (int, error)
 				return
 			}
 			e.discussionOutcomes.record(answered, err)
-		})
+		}))
 	}
 	return accepted, nil
 }

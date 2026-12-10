@@ -7523,7 +7523,7 @@ func TestShutdownEndsAParkedProductionPublicationWithoutLosingItsTask(t *testing
 	ctx, cancel := context.WithCancel(p.ctx)
 	loop := make(chan error, 1)
 	go func() {
-		loop <- p.workflow.RunProductionPublications(ctx, time.Millisecond)
+		loop <- p.workflow.RunProductionPublications(ctx, engine.LoopCadence{Busy: time.Millisecond, Idle: time.Millisecond})
 	}()
 	select {
 	case <-entered:
