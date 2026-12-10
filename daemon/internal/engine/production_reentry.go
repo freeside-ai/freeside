@@ -641,7 +641,7 @@ func (w *productionPublicationWorkflow) bindReentryImage(
 	ctx context.Context, task productionPublicationTask, binding productionBinding,
 	checkoutDir, workspaceSHA string,
 ) (productionBinding, error) {
-	if binding.recipeBinding != nil {
+	if binding.checksOnly() {
 		return binding, nil
 	}
 	baseSHA := binding.admission.Base.BaseSHA
@@ -701,6 +701,9 @@ func (w *productionPublicationWorkflow) verifyReentry(
 	}
 	treeSHA, err := w.reentryTreeSHA(ctx, checkoutDir, workspaceSHA)
 	if err != nil {
+		return productionReentryCheckpoint{}, err
+	}
+	if binding, err = w.bindMovedMode(ctx, binding); err != nil {
 		return productionReentryCheckpoint{}, err
 	}
 	binding, err = w.bindReentryImage(ctx, task, binding, checkoutDir, workspaceSHA)

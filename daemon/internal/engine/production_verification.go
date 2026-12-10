@@ -104,28 +104,36 @@ func digestProductionBytes(body []byte) domain.Digest {
 func (w *productionPublicationWorkflow) verificationRoomAndRecipe(
 	ctx context.Context, task productionPublicationTask, binding productionBinding, checkoutDir string,
 ) (ProductionVerificationRoom, []byte, error) {
-	if binding.recipeBinding != nil {
-		recipe, err := w.recipeAtBinding(ctx, binding, checkoutDir)
+	if binding.checksOnly() {
+		recipe, err := w.recipeAtCommit(ctx, binding, checkoutDir)
 		return nil, recipe, err
 	}
 	return w.roomAndRecipe(ctx, task, binding, binding.verificationImage())
 }
 
-func (w *productionPublicationWorkflow) recipeAtBinding(
+func (b productionBinding) recipeCommit() string {
+	if b.recipeBinding != nil {
+		return b.recipeBinding.CommitSHA
+	}
+	return b.image.CommitSHA
+}
+
+func (w *productionPublicationWorkflow) recipeAtCommit(
 	ctx context.Context, binding productionBinding, checkoutDir string,
 ) ([]byte, error) {
+	commit := binding.recipeCommit()
 	readCtx, cancel := context.WithTimeout(ctx, w.recipeReadTimeout)
-	recipe, err := verify.ReadRecipeAtCommit(readCtx, "git", checkoutDir, binding.recipeBinding.CommitSHA)
+	recipe, err := verify.ReadRecipeAtCommit(readCtx, "git", checkoutDir, commit)
 	cancel()
 	if err != nil {
 		if ctx.Err() != nil || !errors.Is(err, verify.ErrRecipeUnreadable) {
 			err = productionPublicationRetryableError(err)
 		}
-		return nil, fmt.Errorf("load the recipe at recipe binding commit %s: %w", binding.recipeBinding.CommitSHA, err)
+		return nil, fmt.Errorf("load the recipe at its bound commit %s: %w", commit, err)
 	}
 	if got := verify.RecipeDigest(recipe); got != binding.boundRecipe() {
-		return nil, fmt.Errorf("recipe at recipe binding commit %s has digest %s, want %s: %w",
-			binding.recipeBinding.CommitSHA, got, binding.boundRecipe(), domain.ErrParentKeyMismatch)
+		return nil, fmt.Errorf("recipe at its bound commit %s has digest %s, want %s: %w",
+			commit, got, binding.boundRecipe(), domain.ErrParentKeyMismatch)
 	}
 	return recipe, nil
 }
@@ -139,24 +147,22 @@ func (w *productionPublicationWorkflow) verificationRooms(
 	ctx context.Context, task productionPublicationTask, binding productionBinding,
 	imageRoom verify.Room, recipe []byte, changes []importer.Change, workspaceSHA string,
 ) (verificationRoomSet, error) {
-	noImage := binding.recipeBinding != nil
+	checksOnly := binding.checksOnly()
 	set := verificationRoomSet{rooms: map[verify.ExecutionClass]verify.Room{}}
 	routed := verify.AllExecutionClasses
-	if !noImage {
+	if !checksOnly {
 		set.rooms[verify.ClassProjectImage] = placeRoom(imageRoom, wardPlacement)
 		routed = []verify.ExecutionClass{verify.ClassMacOSHost}
 	}
 	parsed, err := verify.ParseRecipe(recipe)
-	if err != nil && noImage {
-		return verificationRoomSet{}, fmt.Errorf("recipe at recipe binding commit %s: %w",
-			binding.recipeBinding.CommitSHA, err)
+	if err != nil && checksOnly {
+		return verificationRoomSet{}, fmt.Errorf("recipe at its bound commit %s: %w", binding.recipeCommit(), err)
 	}
-	if err != nil || !slices.ContainsFunc(routed, func(class verify.ExecutionClass) bool {
-		return parsed.RunsClass(class, changes)
-	}) {
+	runs := func(class verify.ExecutionClass) bool { return parsed.RunsClass(class, changes) }
+	if err != nil || !slices.ContainsFunc(routed, runs) {
 		return set, nil
 	}
-	route, class, err := w.candidateRoute(ctx, task, binding)
+	route, class, macOSOnSlots, err := w.candidateRoute(ctx, task, binding)
 	if err != nil {
 		return verificationRoomSet{}, verificationGateError(ctx, err)
 	}
@@ -172,32 +178,53 @@ func (w *productionPublicationWorkflow) verificationRooms(
 		set.rooms[verify.ClassMacOSHost] = room
 		return set, nil
 	case routeSelfCheck, routeUncordonedCheck:
-		if noImage {
+		checked := routed
+		if macOSOnSlots {
+			checked = []verify.ExecutionClass{verify.ClassProjectImage}
+		}
+		if checksOnly {
 			skips := parsed.Skips(changes)
 			for i, command := range parsed.Commands {
-				if command.History && skips[i] == nil {
-					return verificationRoomSet{}, &selfCheckHistoryRefused{argv0: command.Argv[0]}
+				if command.History && skips[i] == nil && slices.Contains(checked, command.Class) {
+					return verificationRoomSet{}, &selfCheckHistoryRefused{
+						argv0: command.Argv[0], projectImage: binding.recipeBinding == nil,
+					}
 				}
 			}
+		}
+		if !slices.ContainsFunc(checked, runs) {
+			class = ""
 		}
 		if err := w.settleOtherChecks(ctx, task, class); err != nil {
 			return verificationRoomSet{}, err
 		}
-		admission, err := w.admitChecks(ctx, task, class, len(parsed.Commands))
-		if err != nil {
-			return verificationRoomSet{}, err
-		}
-		room, err := newCordonedCheckRoom(w.cordonedChecks, admission, binding, workspaceSHA, parsed, changes, routed...)
-		if err != nil {
-			return verificationRoomSet{}, &verificationReservationRefused{
-				invocationID: admission.InvocationID,
-				err:          productionPublicationRetryableError(errors.Join(errCordonedCheckUnavailable, err)),
+		if class != "" {
+			admission, err := w.admitChecks(ctx, task, class, len(parsed.Commands))
+			if err != nil {
+				return verificationRoomSet{}, err
 			}
+			room, err := newCordonedCheckRoom(w.cordonedChecks, admission, binding, workspaceSHA, parsed, changes, checked...)
+			if err != nil {
+				return verificationRoomSet{}, &verificationReservationRefused{
+					invocationID: admission.InvocationID,
+					err:          productionPublicationRetryableError(errors.Join(errCordonedCheckUnavailable, err)),
+				}
+			}
+			for _, class := range checked {
+				set.rooms[class] = room
+			}
+			set.checks = &admission
 		}
-		for _, class := range routed {
-			set.rooms[class] = room
+		if macOSOnSlots && runs(verify.ClassMacOSHost) {
+			room, err := w.slotExecutorRoom(ctx, task)
+			if err != nil {
+				if releaseErr := w.releaseRoomChecks(ctx, set); releaseErr != nil {
+					return verificationRoomSet{}, errors.Join(err, releaseErr)
+				}
+				return verificationRoomSet{}, err
+			}
+			set.rooms[verify.ClassMacOSHost] = room
 		}
-		set.checks = &admission
 		return set, nil
 	case routeHold:
 		return verificationRoomSet{}, &verificationReservationRefused{
@@ -369,12 +396,25 @@ func (w *productionPublicationWorkflow) admitChecks(
 }
 
 type selfCheckHistoryRefused struct {
-	argv0 string
+	argv0        string
+	projectImage bool
 }
 
 func (e *selfCheckHistoryRefused) Error() string {
+	if e.projectImage {
+		return fmt.Sprintf("recipe command %q asks for git history, which a check launch can't give: "+
+			"in cordoned mode the command runs as one", e.argv0)
+	}
 	return fmt.Sprintf("recipe command %q asks for git history, which a project with no project image can't give: "+
 		"its commands run as check launches", e.argv0)
+}
+
+func (e *selfCheckHistoryRefused) remedy() string {
+	if e.projectImage {
+		return "Remove \"history\" from the command in .freeside/verify.json, " +
+			"or put the task in ward mode with freesided task-execution-mode"
+	}
+	return "Remove \"history\" from the command in .freeside/verify.json, or give the project a project image"
 }
 
 func selfCheckHistoryRefusedLine(refused *selfCheckHistoryRefused) string {
@@ -388,8 +428,8 @@ func selfCheckHistoryRefusedVerification(
 	content := fmt.Sprintf(
 		"%s\n\n"+
 			"Freeside did not verify candidate %s. No verification command ran.\n\n"+
-			"Remove \"history\" from the command in .freeside/verify.json, or give the project a project image, then rerun the work.\n",
-		selfCheckHistoryRefusedLine(refused), headSHA)
+			"%s, then rerun the work.\n",
+		selfCheckHistoryRefusedLine(refused), headSHA, refused.remedy())
 	recipe := binding.boundRecipe()
 	evidence, err := daemonVerificationEvidence(task.verificationInvocationID(), headSHA, recipe,
 		content, binding.export.RecordedAt, approvedRecipes)
@@ -461,8 +501,8 @@ func reentryHistoryRefusedReason(
 		return "", false
 	}
 	return fmt.Sprintf(
-		"Readiness re-entry stopped because pull request head %s could not be verified against base %s: %s No verification command ran. Remove \"history\" from the command in .freeside/verify.json, or give the project a project image, then rerun the work.",
-		task.HeadSHA, baseSHA, selfCheckHistoryRefusedLine(refused)), true
+		"Readiness re-entry stopped because pull request head %s could not be verified against base %s: %s No verification command ran. %s, then rerun the work.",
+		task.HeadSHA, baseSHA, selfCheckHistoryRefusedLine(refused), refused.remedy()), true
 }
 
 func (w *productionPublicationWorkflow) reserveVerification(
@@ -482,7 +522,7 @@ func (w *productionPublicationWorkflow) reserveVerification(
 			began()
 		}
 	}()
-	if binding.recipeBinding != nil {
+	if binding.checksOnly() {
 		return began, nil
 	}
 	bound, err := currentLaunchBound(ctx, w.store, w.launchBound)
@@ -662,7 +702,7 @@ func (w *productionPublicationWorkflow) bindFirstCycleImage(
 	ctx context.Context, task productionPublicationTask, binding productionBinding,
 	imported importer.Result, checkoutDir string,
 ) (productionBinding, *rebuildRefusal, error) {
-	if binding.recipeBinding != nil {
+	if binding.checksOnly() {
 		return binding, nil, nil
 	}
 	repair, err := w.repairVerification(ctx, binding, binding.admission.Base.BaseSHA)
@@ -702,6 +742,10 @@ func (w *productionPublicationWorkflow) verifyAndCheckpoint(
 	imported importer.Result,
 	checkoutDir string,
 ) (productionVerificationCheckpoint, error) {
+	binding, err := w.bindMovedMode(ctx, binding)
+	if err != nil {
+		return productionVerificationCheckpoint{}, err
+	}
 	binding, refusal, err := w.bindFirstCycleImage(ctx, task, binding, imported, checkoutDir)
 	if err != nil {
 		return productionVerificationCheckpoint{}, err

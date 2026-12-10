@@ -44,7 +44,8 @@
 //   - uncordoned_check_admission.go host admission for an uncordoned
 //     candidate's checks and the notice when its settings are off
 //   - candidate_writers.go room selection for verifying a candidate's
-//     commands, derived from the runs that wrote it
+//     commands, derived from the runs that wrote it and, in a project moved
+//     to cordoned mode, the task's mode
 //   - cordoned_check_room.go room running each command as a check and
 //     releasing its slot only on a proven end
 //   - router.go, routing_policy.go, task_line_change.go

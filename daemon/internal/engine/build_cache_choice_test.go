@@ -174,6 +174,10 @@ func TestVerificationBuildCacheNeedsAWardRoom(t *testing.T) {
 	if source := f.lane.verificationBuildCache(t.Context(), binding, f.repo.dir, f.base); source != nil {
 		t.Error("chose a cache for a project with no image")
 	}
+	binding = productionBinding{image: f.image, movedMode: domain.ExecutionModeCordoned}
+	if source := f.lane.verificationBuildCache(t.Context(), binding, f.repo.dir, f.base); source != nil {
+		t.Error("chose a cache for a cordoned-mode candidate in a moved project")
+	}
 	f.lane.buildCaches = nil
 	if source := f.choose(t); source != nil {
 		t.Error("chose a cache with no store")

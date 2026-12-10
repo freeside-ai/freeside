@@ -17,7 +17,7 @@ import (
 func (w *productionPublicationWorkflow) verificationBuildCache(
 	ctx context.Context, binding productionBinding, checkoutDir, baseSHA string,
 ) verify.BuildCacheSource {
-	if w.buildCaches == nil || binding.recipeBinding != nil {
+	if w.buildCaches == nil || binding.checksOnly() {
 		return nil
 	}
 	logger := w.logger

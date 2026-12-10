@@ -18,12 +18,41 @@ const (
 	routeHold            verificationRoute = "hold"
 )
 
+func (w *productionPublicationWorkflow) bindMovedMode(
+	ctx context.Context, binding productionBinding,
+) (productionBinding, error) {
+	binding.movedMode = ""
+	if binding.recipeBinding != nil || w.projectAuthority == nil {
+		return binding, nil
+	}
+	if err := w.store.Read(ctx, func(tx *store.ReadTx) error {
+		project, err := w.projectAuthority(ctx, tx, binding.run.ProjectID)
+		if err != nil {
+			return fmt.Errorf("project %q authority: %w", binding.run.ProjectID, err)
+		}
+		if !project.MovedToCordoned || project.RecipeBinding != nil {
+			return nil
+		}
+		answer, err := readTaskMode(ctx, tx, binding.run, project)
+		binding.movedMode = answer.mode
+		return err
+	}); err != nil {
+		return productionBinding{}, verificationGateError(ctx, err)
+	}
+	return binding, nil
+}
+
+func (b productionBinding) checksOnly() bool {
+	return b.recipeBinding != nil || b.movedMode == domain.ExecutionModeCordoned
+}
+
 func (w *productionPublicationWorkflow) candidateRoute(
 	ctx context.Context, task productionPublicationTask, binding productionBinding,
-) (verificationRoute, domain.RunnerBackendClass, error) {
+) (verificationRoute, domain.RunnerBackendClass, bool, error) {
 	var (
-		route verificationRoute
-		class domain.RunnerBackendClass
+		route        verificationRoute
+		class        domain.RunnerBackendClass
+		macOSOnSlots bool
 	)
 	if err := w.store.Read(ctx, func(tx *store.ReadTx) error {
 		admissions, err := tx.ListRunExecutionAdmissionRecords(ctx, task.RunID)
@@ -34,23 +63,26 @@ func (w *productionPublicationWorkflow) candidateRoute(
 		if err != nil {
 			return err
 		}
-		noImage := binding.recipeBinding != nil
-		route, class = selectVerificationRoute(task.RunID, noImage, admissions, chain)
-		if route != routeSelfCheck || noImage {
+		route, class = selectVerificationRoute(task.RunID, binding.checksOnly(),
+			binding.movedMode == domain.ExecutionModeWard, admissions, chain)
+		if route != routeSelfCheck || binding.recipeBinding != nil {
 			return nil
 		}
 		slots, err := w.slotVerificationSet(ctx, tx, task.RunID)
 		if err != nil {
 			return err
 		}
-		if slots {
+		switch {
+		case slots && binding.checksOnly():
+			macOSOnSlots = true
+		case slots:
 			route, class = routeSlotExecutor, ""
 		}
 		return nil
 	}); err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
-	return route, class, nil
+	return route, class, macOSOnSlots, nil
 }
 
 func (w *productionPublicationWorkflow) slotVerificationSet(
@@ -74,7 +106,7 @@ func (w *productionPublicationWorkflow) slotVerificationSet(
 }
 
 func selectVerificationRoute(
-	run domain.RunID, noImage bool,
+	run domain.RunID, checksOnly, wardMode bool,
 	admissions []domain.ExecutionAdmission, chain []domain.PublicationSuccessor,
 ) (verificationRoute, domain.RunnerBackendClass) {
 	var cordoned, warded, unnamed, simulator, desktop bool
@@ -109,7 +141,7 @@ func selectVerificationRoute(
 		return routeHold, ""
 	case anyUncordoned && !warded:
 		return routeUncordonedCheck, uncordoned
-	case noImage, cordoned && !warded && !handBack:
+	case checksOnly, cordoned && !warded && !handBack && !wardMode:
 		return routeSelfCheck, domain.BackendCordonedHostProcess
 	}
 	return routeSlotExecutor, ""

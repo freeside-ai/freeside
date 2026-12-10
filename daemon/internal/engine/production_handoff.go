@@ -324,8 +324,8 @@ func handoffStopAccount(
 		return fmt.Sprintf(
 			"%s\n\n"+
 				"Freeside did not verify %s. No verification command ran, and nothing was published.\n\n"+
-				"Remove \"history\" from the command in .freeside/verify.json, or give the project a project image, then rerun the work against the current base.\n",
-			selfCheckHistoryRefusedLine(history), subject), true
+				"%s, then rerun the work against the current base.\n",
+			selfCheckHistoryRefusedLine(history), subject, history.remedy()), true
 	}
 	if cause, ok := unverifiableTreeCause(err); ok {
 		return fmt.Sprintf(
