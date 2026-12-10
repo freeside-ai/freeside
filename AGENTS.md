@@ -728,9 +728,10 @@ lists only the names resolved against it. All under `daemon/`:
   and launch a conformance row covers, which that step enforces),
   `internal/store/agent_conformance.go` (reads the newest row for a
   launch's class, so one class's proof never answers for another's),
-  `internal/daemoncompose/cordon_adapter_proof.go` (proves the cordoned
-  writer launch with a setup token on a host's cordon, and ends, releases,
-  and deletes what an interrupted proof left),
+  `internal/daemoncompose/cordon_adapter_proof.go` (proves each cordoned
+  launch, the writer's and the specifier's, with a setup token on a
+  host's cordon, and ends, releases, and deletes what an interrupted
+  proof left),
   `internal/daemoncompose/agent_cutover.go` (`reviewCredential` reads the
   setup token a review admission runs with),
   `internal/daemoncompose/auth_adopt.go` (`ValidReviewLaunchModel`, the
@@ -739,7 +740,9 @@ lists only the names resolved against it. All under `daemon/`:
   Codex probe credentials and hands them to the probe containers that
   discover each enrollment's models),
   `internal/exec/claude/spec.go` (the credential mount and a cordoned
-  launch's arguments),
+  launch's arguments), `internal/exec/claude/conformance.go` (the proof
+  launch for each cordoned launch and the judge whose verdict decides
+  which capabilities its row proves),
   `internal/exec/claude/driver.go` (`AuthStoreVolumes`),
   `internal/claudeinference/driver.go` and
   `internal/claudeinference/probe.go` (hand the setup token to the host
