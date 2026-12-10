@@ -52,6 +52,35 @@ import Testing
         #expect(coordinator.taskStop.prepare(taskID: before.task.id) == nil)
     }
 
+    @Test(arguments: ["getSyncRevision", "getSyncBootstrap", "listRuns", "getTaskTimeline", "getRunTimeline"])
+    func oneDroppedReadAfterAnAcceptedStopLeavesTheDaemonReachable(operation: String) async throws {
+        let server = MockServer()
+        let coordinator = await coordinator(server)
+        let prepared = try preparation(coordinator)
+        let taskID = prepared.entry.taskID
+        let before = try #require(coordinator.tasks.first { $0.task.id == taskID })
+        await coordinator.refreshTaskTimeline(for: taskID)
+        await coordinator.refreshTaskReviews(for: taskID, revision: before.as_of_revision)
+        let log = OperationLog()
+        let dropped = InjectedFailures(times: 1)
+        await server.setBeforeRespond { current in
+            await log.record(current)
+            if current == operation, await log.operations.contains("submitCommand") {
+                try await dropped.consume()
+            }
+        }
+        await coordinator.taskStop.confirm(prepared)
+        let after = try #require(coordinator.tasks.first { $0.task.id == taskID })
+        await coordinator.refreshTaskTimeline(for: taskID)
+        await coordinator.refreshTaskReviews(for: taskID, revision: after.as_of_revision)
+        let operations = await log.operations
+        let sent = try #require(operations.firstIndex(of: "submitCommand"))
+        #expect(operations[(sent + 1)...].contains(operation))
+        #expect(coordinator.store.freshness == .fresh)
+        #expect(coordinator.tasks.first { $0.task.id == taskID }?.task.cancellation?.value1.state == .requested)
+        #expect(coordinator.taskStop.unavailableReason == nil)
+    }
+
     @Test func diskFailureSendsNothing() async throws {
         let server = MockServer()
         let coordinator = await coordinator(server, cache: RefusingStopCache())
