@@ -191,7 +191,7 @@ func TestHostLaunchThatDiedWhileTheDaemonWasDownEndsLost(t *testing.T) {
 	}
 	supervisor := claimedSupervisor(t, l, id)
 	for _, pid := range []int{supervisor, agent} {
-		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
 			t.Fatal(err)
 		}
 		awaitDead(t, pid)
