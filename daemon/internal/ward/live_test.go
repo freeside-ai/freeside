@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/buildcache"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/gitenv"
@@ -1334,4 +1335,146 @@ func liveEpoch(t *testing.T, b []byte) int64 {
 		t.Fatalf("parse writer timestamp %q: %v", b, err)
 	}
 	return n
+}
+
+//nolint:paralleltest // Serial: live suite on the shared Apple container runtime; not run in parallel
+func TestLiveWriterBuildCacheIsolation(t *testing.T) {
+	if os.Getenv("FREESIDE_WARD_LIVE_TEST") != "1" {
+		t.Skip("live writer build-cache test skipped: set FREESIDE_WARD_LIVE_TEST=1")
+	}
+	bin, err := osexec.LookPath("container")
+	if err != nil {
+		t.Fatalf("container CLI not on PATH: %v", err)
+	}
+	if out, err := osexec.Command(bin, "image", "pull", liveImage).CombinedOutput(); err != nil { //nolint:gosec // fixed args, resolved CLI path
+		t.Logf("image pull (continuing; may be cached): %v: %s", err, out)
+	}
+
+	ctx := context.Background()
+	rt := NewCLIRuntime(bin)
+	runID := fmt.Sprintf("live-cache-%d", time.Now().Unix())
+	names := namesFor(runID)
+	t.Cleanup(func() {
+		for _, c := range []string{names.Seeder, names.Observer, names.BuildCacheSeeder, names.Agent, names.Exporter} {
+			_ = rt.StopContainer(ctx, c)
+			_ = rt.DeleteContainer(ctx, c)
+		}
+		_ = rt.DeleteNetwork(ctx, names.Network)
+		_ = rt.DeleteVolume(ctx, names.Workspace)
+		_ = rt.DeleteVolume(ctx, names.BuildCache)
+		_ = rt.DeleteVolume(ctx, names.Instructions)
+	})
+
+	storeDir := filepath.Join(t.TempDir(), "build-caches")
+	caches, err := buildcache.Open(storeDir, nil)
+	if err != nil {
+		t.Fatalf("open build cache store: %v", err)
+	}
+	seedCacheWork := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(seedCacheWork, buildcache.GoBuildDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(seedCacheWork, buildcache.LintDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const seededContent = "trusted-cache-entry\n"
+	if err := os.WriteFile(filepath.Join(seedCacheWork, buildcache.GoBuildDir, "seeded.txt"), []byte(seededContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	record, err := caches.Put(ctx, seedCacheWork, buildcache.Binding{
+		RepositoryID:    42,
+		CommitSHA:       strings.Repeat("a", 40),
+		ImageID:         domain.Digest("sha256:" + strings.Repeat("1", 64)),
+		ToolchainDigest: domain.Digest("sha256:" + strings.Repeat("2", 64)),
+	}, time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("put build cache: %v", err)
+	}
+
+	root := t.TempDir()
+	checkout := initLiveSeedCheckout(t, root)
+	if err := os.WriteFile(filepath.Join(checkout, "README.md"), []byte("fixture\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	base := commitLiveSeedCheckout(t, checkout)
+
+	cfg := testConfig()
+	cfg.ExporterImage = liveExporterImage(t)
+	requireExporterGit(t, bin, cfg.ExporterImage)
+	cfg.SeedRoot = root
+	cfg.ExportRoot = t.TempDir()
+	cfg.PollInterval = 500 * time.Millisecond
+	cfg.SeedTimeout = 2 * time.Minute
+	cfg.WriterStopTimeout = 3 * time.Minute
+	cfg.ExporterTimeout = 3 * time.Minute
+	b, err := New(rt, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var unpackedDir string
+	source := buildCacheSourceFunc(func(ctx context.Context, dir string) (domain.Digest, error) {
+		unpackedDir = dir
+		if err := caches.Unpack(ctx, record, dir); err != nil {
+			return "", err
+		}
+		return record.Digest, nil
+	})
+	res, err := b.Handoff(ctx, HandoffSpec{
+		RunID:           runID,
+		Class:           LaunchWriter,
+		Size:            DefaultLaunchSize(LaunchWriter),
+		WorkspaceSizeMB: 64,
+		Seed:            WorkspaceSeed{Mode: SeedBaseCheckout, SourceDir: checkout, Base: base},
+		BuildCache:      source,
+		Agent: AgentSpec{
+			Image:              liveImage,
+			EgressProfile:      domain.EgressProviderOnly,
+			LaunchState:        LaunchStateNone,
+			VendorInstructions: VendorInstructions{Vendor: domain.AgentVendorClaude},
+			InstructionPolicy:  ClaudeInvocationInstructionPolicy(),
+			Command: []string{
+				"sh", "-c",
+				"set -eu; " +
+					"test \"$GOCACHE\" = " + shellQuote(WriterBuildCacheTarget+"/"+buildcache.GoBuildDir) + "; " +
+					"test \"$GOLANGCI_LINT_CACHE\" = " + shellQuote(WriterBuildCacheTarget+"/"+buildcache.LintDir) + "; " +
+					"cat \"$GOCACHE/seeded.txt\" > /workspace/cache-seen.txt; " +
+					"printf 'mutated-by-writer\\n' > \"$GOCACHE/seeded.txt\"; " +
+					"printf 'writer-only\\n' > \"$GOCACHE/writer-new.txt\"; " +
+					"sync",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Handoff = %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(res.ExportDir) })
+
+	if got := string(readManifestBlob(t, res, "cache-seen.txt")); got != seededContent {
+		t.Errorf("writer saw %q in seeded cache, want %q", got, seededContent)
+	}
+	if unpackedDir == "" {
+		t.Fatal("build cache unpack was not invoked")
+	}
+	if _, err := os.Stat(unpackedDir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("host copy %q still exists after handoff: %v", unpackedDir, err)
+	}
+	if _, err := os.Stat(filepath.Dir(unpackedDir)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("host copy parent %q still exists after handoff: %v", filepath.Dir(unpackedDir), err)
+	}
+
+	verifyDir := filepath.Join(t.TempDir(), "verify")
+	if err := caches.Unpack(ctx, record, verifyDir); err != nil {
+		t.Fatalf("stored cache unpack failed after writer wrote to its copy: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(verifyDir, buildcache.GoBuildDir, "seeded.txt")) //nolint:gosec // test-owned unpacked cache path
+	if err != nil {
+		t.Fatalf("read verified cache entry: %v", err)
+	}
+	if string(got) != seededContent {
+		t.Errorf("stored cache entry changed to %q, want %q", got, seededContent)
+	}
+	if _, err := os.Stat(filepath.Join(verifyDir, buildcache.GoBuildDir, "writer-new.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("writer file reached the stored cache: %v", err)
+	}
 }

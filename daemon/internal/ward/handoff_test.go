@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/buildcache"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
@@ -2854,4 +2855,212 @@ func TestHandoffCallerRewritingItsSpecAfterValidationCannotChangeTheWriter(t *te
 		t.Errorf("writer launched with command %q, want the validated %q: the caller's later rewrite reached the runtime", launched, validated)
 	}
 	fx.assertReaped(t)
+}
+
+func TestHandoffBuildCacheSeedingAndColdFallback(t *testing.T) {
+	t.Parallel()
+	t.Run("seeded", func(t *testing.T) {
+		t.Parallel()
+		fx := newHandoffFixture(t)
+		hs := fx.seed(t)
+		names := namesFor(hs.RunID)
+		storeRoot := t.TempDir()
+		storeFS, err := os.OpenRoot(storeRoot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = storeFS.Close() })
+		wantBody := []byte("warm\n")
+		if err := storeFS.WriteFile("archive-entry", wantBody, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		wantDigest := domain.Digest("sha256:" + strings.Repeat("a", 64))
+		hs.BuildCache = buildCacheSourceFunc(func(_ context.Context, dir string) (domain.Digest, error) {
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				return "", err
+			}
+			body, err := storeFS.ReadFile("archive-entry")
+			if err != nil {
+				return "", err
+			}
+			unpackFS, err := os.OpenRoot(dir)
+			if err != nil {
+				return "", err
+			}
+			defer func() { _ = unpackFS.Close() }()
+			if err := unpackFS.MkdirAll(buildcache.GoBuildDir, 0o700); err != nil {
+				return "", err
+			}
+			if err := unpackFS.WriteFile(filepath.Join(buildcache.GoBuildDir, "entry"), body, 0o600); err != nil {
+				return "", err
+			}
+			return wantDigest, nil
+		})
+
+		var agentSpec, exporterSpec, seederSpec ContainerSpec
+		fx.rt.onCreateContainer = func(spec ContainerSpec) error {
+			switch spec.Name {
+			case names.Agent:
+				agentSpec = cloneContainerSpec(spec)
+			case names.Exporter:
+				exporterSpec = cloneContainerSpec(spec)
+			case names.BuildCacheSeeder:
+				seederSpec = cloneContainerSpec(spec)
+			}
+			return nil
+		}
+		var copiedHostDirs []string
+		fx.rt.onCopyIntoContainer = func(id, hostDir, targetDir string) error {
+			if id == names.BuildCacheSeeder && targetDir == fx.cfg.SeedStageDir {
+				copiedHostDirs = append(copiedHostDirs, hostDir)
+				hostFS, err := os.OpenRoot(hostDir)
+				if err != nil {
+					t.Errorf("open seeder host copy: %v", err)
+					return nil
+				}
+				defer func() { _ = hostFS.Close() }()
+				got, err := hostFS.ReadFile(filepath.Join(buildcache.GoBuildDir, "entry"))
+				if err != nil {
+					t.Errorf("seeder host copy missing unpacked entry: %v", err)
+				} else if !bytes.Equal(got, wantBody) {
+					t.Errorf("seeder host copy entry = %q, want %q", got, wantBody)
+				}
+			}
+			return nil
+		}
+
+		res, err := fx.backend(t).Handoff(context.Background(), hs)
+		if res != nil {
+			t.Cleanup(func() { _ = os.RemoveAll(res.ExportDir) })
+		}
+		if err != nil {
+			t.Fatalf("Handoff = %v, want success", err)
+		}
+		fx.assertReaped(t)
+
+		wantMount := Mount{Type: MountVolume, Source: names.BuildCache, Target: WriterBuildCacheTarget}
+		if !slices.Contains(agentSpec.Mounts, wantMount) {
+			t.Errorf("agent mounts = %+v, want build-cache mount %+v", agentSpec.Mounts, wantMount)
+		}
+		for _, wantEnv := range writerBuildCacheEnv {
+			if !slices.Contains(agentSpec.Env, wantEnv) {
+				t.Errorf("agent env = %q, want %q", agentSpec.Env, wantEnv)
+			}
+		}
+		for _, m := range exporterSpec.Mounts {
+			if m.Source == names.BuildCache || m.Target == WriterBuildCacheTarget {
+				t.Errorf("exporter mounted build cache: %+v", exporterSpec.Mounts)
+			}
+		}
+		if seederSpec.Name != names.BuildCacheSeeder || !seederSpec.NetworkDisabled || len(seederSpec.Env) != 0 {
+			t.Errorf("seeder spec = %+v, want credential-free, network-free %q", seederSpec, names.BuildCacheSeeder)
+		}
+		if len(copiedHostDirs) != 1 {
+			t.Fatalf("seeder copied %d host dirs, want 1: %q", len(copiedHostDirs), copiedHostDirs)
+		}
+		if strings.HasPrefix(copiedHostDirs[0], storeRoot+string(filepath.Separator)) || copiedHostDirs[0] == storeRoot {
+			t.Errorf("seeder received store path %q directly", copiedHostDirs[0])
+		}
+		if _, err := os.Stat(copiedHostDirs[0]); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("host copy %q still exists after handoff: %v", copiedHostDirs[0], err)
+		}
+		if _, err := os.Stat(filepath.Dir(copiedHostDirs[0])); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("host copy parent %q still exists after handoff: %v", filepath.Dir(copiedHostDirs[0]), err)
+		}
+		gotStore, err := storeFS.ReadFile("archive-entry")
+		if err != nil {
+			t.Fatalf("store entry after handoff: %v", err)
+		}
+		if !bytes.Equal(gotStore, wantBody) {
+			t.Errorf("store entry after handoff = %q, want %q", gotStore, wantBody)
+		}
+	})
+
+	t.Run("unpack error goes cold", func(t *testing.T) {
+		t.Parallel()
+		fx := newHandoffFixture(t)
+		hs := fx.seed(t)
+		names := namesFor(hs.RunID)
+		var unpackedDir string
+		hs.BuildCache = buildCacheSourceFunc(func(_ context.Context, dir string) (domain.Digest, error) {
+			unpackedDir = dir
+			return "", buildcache.ErrCacheRefused
+		})
+
+		var agentSpec ContainerSpec
+		fx.rt.onCreateContainer = func(spec ContainerSpec) error {
+			if spec.Name == names.BuildCacheSeeder {
+				t.Error("build-cache seeder created after unpack refusal")
+			}
+			if spec.Name == names.Agent {
+				agentSpec = cloneContainerSpec(spec)
+			}
+			return nil
+		}
+		fx.rt.onCreateVolume = func(name string) error {
+			if name == names.BuildCache {
+				t.Error("build-cache volume created after unpack refusal")
+			}
+			return nil
+		}
+
+		res, err := fx.backend(t).Handoff(context.Background(), hs)
+		if res != nil {
+			t.Cleanup(func() { _ = os.RemoveAll(res.ExportDir) })
+		}
+		if err != nil {
+			t.Fatalf("Handoff = %v, want cold success", err)
+		}
+		fx.assertReaped(t)
+		if unpackedDir == "" {
+			t.Fatal("unpack was not called")
+		}
+		if _, err := os.Stat(filepath.Dir(unpackedDir)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("host copy parent %q survived unpack refusal: %v", filepath.Dir(unpackedDir), err)
+		}
+
+		for _, m := range agentSpec.Mounts {
+			if m.Source == names.BuildCache || m.Target == WriterBuildCacheTarget {
+				t.Errorf("cold agent mounted build cache: %+v", agentSpec.Mounts)
+			}
+		}
+		for _, e := range agentSpec.Env {
+			if strings.HasPrefix(e, "GOCACHE=") || strings.HasPrefix(e, "GOLANGCI_LINT_CACHE=") {
+				t.Errorf("cold agent carried build-cache env %q", e)
+			}
+		}
+	})
+
+	t.Run("seeder failure fails handoff and removes host copy", func(t *testing.T) {
+		t.Parallel()
+		fx := newHandoffFixture(t)
+		hs := fx.seed(t)
+		names := namesFor(hs.RunID)
+		var unpackedDir string
+		hs.BuildCache = buildCacheSourceFunc(func(_ context.Context, dir string) (domain.Digest, error) {
+			unpackedDir = dir
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				return "", err
+			}
+			if err := os.MkdirAll(filepath.Join(dir, buildcache.GoBuildDir), 0o700); err != nil {
+				return "", err
+			}
+			return domain.Digest("sha256:" + strings.Repeat("b", 64)), nil
+		})
+		fx.rt.onCreateContainer = func(spec ContainerSpec) error {
+			if spec.Name == names.BuildCacheSeeder {
+				return errors.New("scripted seeder create failure")
+			}
+			return nil
+		}
+		_, err := fx.backend(t).Handoff(context.Background(), hs)
+		wantCheckFailure(t, err, CheckWorkspaceSeeding)
+		fx.assertReaped(t)
+		if unpackedDir == "" {
+			t.Fatal("unpack was not called")
+		}
+		if _, err := os.Stat(filepath.Dir(unpackedDir)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("host copy parent %q survived seeder failure: %v", filepath.Dir(unpackedDir), err)
+		}
+	})
 }

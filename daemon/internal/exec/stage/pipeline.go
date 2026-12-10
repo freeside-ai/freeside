@@ -1984,7 +1984,7 @@ func (d *Driver) recoverRunning(ctx context.Context, in intent) error {
 	if cordoned {
 		return d.recoverCordoned(ctx, in)
 	}
-	hs, err := d.handoffSpec(ctx, in)
+	hs, err := d.handoffSpecWithoutBuildCache(ctx, in)
 	if err != nil {
 		return fmt.Errorf("%w: rebuild running handoff: %w", ErrRecoveryRetryable, err)
 	}

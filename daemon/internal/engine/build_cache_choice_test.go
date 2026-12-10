@@ -16,6 +16,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/gitrun"
+	"github.com/freeside-ai/freeside/daemon/internal/store"
+	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
@@ -338,5 +340,35 @@ func TestCommitsSinceReportsTheEndedPassRatherThanANo(t *testing.T) {
 	cancel()
 	if _, ok, err := commitsSince(ctx, runner, f.first, f.base); ok || !errors.Is(err, context.Canceled) {
 		t.Fatalf("an ended pass = ok %v, err %v; want the cancellation", ok, err)
+	}
+}
+
+func TestWriterBuildCacheSelectsByRecordedImageAndRepository(t *testing.T) {
+	t.Parallel()
+	f := newCacheChoiceFixture(t)
+	record := f.put(t, f.base, nil)
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "freesided.db"), store.Options{})
+	if err := st.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
+		return tx.RecordProjectImage(t.Context(), f.image)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	choose := WriterBuildCache(st, f.caches, t.TempDir(), slog.New(slog.NewTextHandler(f.log, nil)))
+	base := domain.BaseRevision{
+		Repo: f.image.Repository, RepositoryID: f.image.RepositoryID,
+		BaseRef: "refs/heads/main", BaseSHA: f.base,
+	}
+	if got := chosen(t, choose(t.Context(), base, f.image.ImageRef, f.repo.dir)); got != record.Digest {
+		t.Fatalf("writer build cache = %s, want %s", got, record.Digest)
+	}
+
+	otherRepo := base
+	otherRepo.RepositoryID++
+	if got := choose(t.Context(), otherRepo, f.image.ImageRef, f.repo.dir); got != nil {
+		t.Errorf("mismatched repository chose a build cache: %v", got)
+	}
+	unknownImage := domain.ImageRef("127.0.0.1:5000/unknown@sha256:" + strings.Repeat("e", 64))
+	if got := choose(t.Context(), base, unknownImage, f.repo.dir); got != nil {
+		t.Errorf("unknown image chose a build cache: %v", got)
 	}
 }

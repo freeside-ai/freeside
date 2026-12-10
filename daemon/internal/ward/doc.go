@@ -405,6 +405,8 @@
 //     lease lifecycle and credential-store observation, and teardown
 //   - handoff_roles.go handoffRoles, the one ordered table of handoff roles
 //     that names, binds, tears down, and recovers each run object
+//   - build_cache_seed.go unpacking a trusted build cache onto a per-run
+//     writer volume through a credential-free, network-free seeder
 //   - state.go per-launch state volumes (config root, continuity, scratch):
 //     creation, seeding, and the observed proof
 //   - prompt.go PromptFile, the bounded user prompt delivered as a file

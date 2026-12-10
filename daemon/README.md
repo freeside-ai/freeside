@@ -8049,6 +8049,18 @@ object, holding the `digest` of the cache the command started with or
 `"cold": true`. Reusing a verification of the same head accepts a report with
 any cache: the field is evidence, not part of the match.
 
+**Writer seeding.** Warded implementation and remediation writers (not
+specification invocations or cordoned host-process writers) choose a cache by
+the same nearest-ancestor rule for their base and recorded project image.
+Before any container starts, the ward unpacks a private host copy, copies it
+through a credential-free, network-free seeder (`gocache-seed`) onto a per-run
+volume (`gocache`), deletes the host copy, and mounts the volume read-write at
+`/var/lib/freeside/build-cache` with `GOCACHE` and `GOLANGCI_LINT_CACHE`
+pointing inside it. The exporter mounts only the workspace, the cache volume is
+deleted at teardown, and nothing the writer writes returns to the store. When
+no cache fits or unpacking refuses a cache, the writer starts cold with no
+cache volume, seeder, or cache environment entries.
+
 **How long one is kept.** After each build the daemon keeps the repository's
 four newest caches and removes the older ones, and it removes at start what a
 stopped daemon left half written or half removed. It removes only a cache

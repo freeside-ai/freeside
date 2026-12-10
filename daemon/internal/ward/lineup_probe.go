@@ -323,7 +323,7 @@ func (r *lineupProbeRun) probe(ctx context.Context, p LineupProbe) (LineupProbeO
 	if err := r.ops.runHelperRole(ctx, helperRole{
 		spec: spec, label: "lineup probe container", claim: &r.container, owner: r.owner,
 		check: CheckTeardown, class: LaunchReview, timeout: lineupProbeTimeout,
-		verify:     func(rep InspectReport) error { return verifyAgentAllowlist(rep, spec) },
+		verify:     func(rep InspectReport) error { return verifyAgentAllowlist(rep, spec, "") },
 		afterStart: func(ctx context.Context) error { return r.deliver(ctx, p.Credential) },
 		readProof: func(ctx context.Context) ([]byte, error) {
 			var err error

@@ -1,5 +1,6 @@
 // Package buildcache stores warm build caches that were built from merged
-// code, and unpacks a private copy of one for a verification command.
+// code, and unpacks a private copy of one for a verification command or a
+// ward writer.
 //
 // A cache is a Go build cache and a golangci-lint cache, taken from a ward
 // room that started cold and ran the approved recipe on a default-branch

@@ -247,7 +247,7 @@ func (b *Backend) Recover(ctx context.Context, runID string, hs HandoffSpec) (re
 	names := namesFor(rec.RunID)
 	st := &runState{ownershipLabel: Label{Key: ownershipLabelKey, Value: rec.OwnershipToken}}
 	for _, r := range handoffRoles {
-		if r.feature == featureAuthStoreLease || r.feature.enabledBy(hs) {
+		if r.feature == featureAuthStoreLease || r.feature == featureBuildCache || r.feature.enabledBy(hs) {
 			r.claim(st).attempted = true
 		}
 	}

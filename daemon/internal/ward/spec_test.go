@@ -27,6 +27,12 @@ type scannerFunc func(ctx context.Context, dir string) error
 
 func (f scannerFunc) Scan(ctx context.Context, dir string) error { return f(ctx, dir) }
 
+type buildCacheSourceFunc func(ctx context.Context, dir string) (domain.Digest, error)
+
+func (f buildCacheSourceFunc) Unpack(ctx context.Context, dir string) (domain.Digest, error) {
+	return f(ctx, dir)
+}
+
 func testConfig() Config {
 	return Config{
 		ProviderEndpoints: []string{"provider.example:443"},
@@ -85,6 +91,14 @@ func TestHandoffSpecValidate(t *testing.T) {
 		{"zero workspace size", func(s *HandoffSpec) { s.WorkspaceSizeMB = 0 }},
 		{"missing launch class", func(s *HandoffSpec) { s.Class = "" }},
 		{"review launch class", func(s *HandoffSpec) { s.Class = LaunchReview }},
+		{"build cache on blank seed", func(s *HandoffSpec) {
+			s.BuildCache = buildCacheSourceFunc(func(context.Context, string) (domain.Digest, error) { return "", nil })
+		}},
+		{"build cache on conformance launch", func(s *HandoffSpec) {
+			s.Class = LaunchConformance
+			s.Seed = WorkspaceSeed{Mode: SeedBaseCheckout, SourceDir: "/tmp/seed", Base: testBaseRevision()}
+			s.BuildCache = buildCacheSourceFunc(func(context.Context, string) (domain.Digest, error) { return "", nil })
+		}},
 		{"unsized launch", func(s *HandoffSpec) { s.Size = ContainerSize{} }},
 		{"launch without memory", func(s *HandoffSpec) { s.Size.MemoryMiB = 0 }},
 		{"missing agent image", func(s *HandoffSpec) { s.Agent.Image = "" }},
@@ -335,6 +349,8 @@ func TestNamesFor(t *testing.T) {
 		InputsSeeder:        "freeside-handoff-run-1-inputs-seed",
 		InputsObserver:      "freeside-handoff-run-1-inputs-check",
 		Workspace:           "freeside-handoff-run-1-ws",
+		BuildCache:          "freeside-handoff-run-1-gocache",
+		BuildCacheSeeder:    "freeside-handoff-run-1-gocache-seed",
 		Instructions:        "freeside-handoff-run-1-ins",
 		ConfigRoot:          "freeside-handoff-run-1-cfg",
 		Continuity:          "freeside-handoff-run-1-projects",
@@ -382,8 +398,10 @@ func TestNamesForFitsRuntimeIDLimit(t *testing.T) {
 	}
 	n := namesFor(longest)
 	for role, name := range map[string]string{
-		"workspace": n.Workspace, "instructions": n.Instructions,
-		"config-root": n.ConfigRoot, "continuity": n.Continuity,
+		"workspace": n.Workspace, "build-cache": n.BuildCache,
+		"build-cache-seeder": n.BuildCacheSeeder,
+		"instructions":       n.Instructions,
+		"config-root":        n.ConfigRoot, "continuity": n.Continuity,
 		"session-scratch": n.SessionScratch,
 		"seeder":          n.Seeder, "observer": n.Observer,
 		"instruction-seeder":   n.InstructionSeeder,
@@ -708,7 +726,7 @@ func TestBuildAgentSpec(t *testing.T) {
 	cfg := testConfig()
 	hs := testHandoffSpec()
 	names := namesFor(hs.RunID)
-	spec := buildAgentSpec(cfg, hs, names, testOwnershipLabel(), "http://127.0.0.1:12345")
+	spec := buildAgentSpec(cfg, hs, names, testOwnershipLabel(), "http://127.0.0.1:12345", false)
 
 	if spec.Name != names.Agent {
 		t.Errorf("Name = %q, want %q", spec.Name, names.Agent)
@@ -731,7 +749,7 @@ func TestBuildAgentSpec(t *testing.T) {
 		t.Errorf("instruction mount = %+v, want %q ro at %q",
 			instructions, names.Instructions, claudeInstructionMountTarget)
 	}
-	if err := validateAgentSpec(cfg, spec, names, "", false, hs.Agent.LaunchState, false, false); err != nil {
+	if err := validateAgentSpec(cfg, spec, names, "", false, hs.Agent.LaunchState, false, false, false); err != nil {
 		t.Errorf("validateAgentSpec(generated) = %v, want nil", err)
 	}
 }
@@ -759,7 +777,7 @@ func TestBuildAgentSpecLeasedWritableMount(t *testing.T) {
 		t.Fatalf("leased fixture: validate() = %v, want nil", err)
 	}
 	names := namesFor(hs.RunID)
-	spec := buildAgentSpec(cfg, hs, names, testOwnershipLabel(), "http://127.0.0.1:12345")
+	spec := buildAgentSpec(cfg, hs, names, testOwnershipLabel(), "http://127.0.0.1:12345", false)
 
 	if len(spec.Mounts) != 4 {
 		t.Fatalf("len(Mounts) = %d, want 4", len(spec.Mounts))
@@ -777,7 +795,7 @@ func TestBuildAgentSpecLeasedWritableMount(t *testing.T) {
 		t.Errorf("writableCredentialTarget() = %q, want %q", got, want)
 	}
 	if err := validateAgentSpec(
-		cfg, spec, names, hs.writableCredentialTarget(), true, hs.Agent.LaunchState, false, false,
+		cfg, spec, names, hs.writableCredentialTarget(), true, hs.Agent.LaunchState, false, false, false,
 	); err != nil {
 		t.Errorf("validateAgentSpec(generated leased) = %v, want nil", err)
 	}
@@ -963,7 +981,7 @@ func TestAgentSpecLeasedGolden(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig()
 	hs := testLeasedHandoffSpec()
-	spec := buildAgentSpec(cfg, hs, namesFor(hs.RunID), testOwnershipLabel(), "http://127.0.0.1:12345")
+	spec := buildAgentSpec(cfg, hs, namesFor(hs.RunID), testOwnershipLabel(), "http://127.0.0.1:12345", false)
 	got, err := json.MarshalIndent(spec, "", "  ")
 	if err != nil {
 		t.Fatalf("marshal leased agent spec: %v", err)
