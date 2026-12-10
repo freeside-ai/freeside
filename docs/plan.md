@@ -1,6 +1,6 @@
 ---
 title: Freeside Project Plan
-revision: 155
+revision: 156
 status: active
 updated: 2026-12-10
 ---
@@ -8402,7 +8402,7 @@ per-database lock refuses a second daemon on the same `-db` and nothing else.
   worktree or `mktemp -d` root, listening on `127.0.0.1:0` by default, with no
   launchd registration and no installed app bundle. Agents run this tier and
   no other, apart from the `prod` commands an owner's delegation covers
-  (Rules below; revisions 139 and 147). The operator's attended run of an
+  (Rules below; revisions 139, 147, and 156). The operator's attended run of an
   unreleased build (`freesided deputy`) is also `ephemeral`; it shares the
   `prod` App's publication authority under Rules below.
   A debug app build is `ephemeral`.
@@ -8608,15 +8608,17 @@ scopes are not the Workflow settings layers of Section
   restart is the fourth path.
 - **The owner may delegate `prod`'s lifecycle commands, and the `prod`
   commands that set up, submit, and watch a proof run, to a proof session
-  for one run** (revisions 139 and 147). The owner grants it in their own
-  words in that run's session. Nothing else grants it: not an issue, a
-  label, a tracker line, or an earlier run's grant. It ends when the run's
-  close-out is recorded or the session ends, whichever comes first. It
-  covers a closed list, each item acting on `prod` on the daemon's host:
+  for one run** (revisions 139, 147, and 156). The owner grants it in
+  their own words in that run's session. Nothing else grants it: not an
+  issue, a label, a tracker line, or an earlier run's grant. It ends when
+  the run's close-out is recorded or the session ends, whichever comes
+  first. It covers a closed list, each item acting on `prod` on the daemon's host:
   the installer, from a build of a default-branch commit; the installed
   app's `daemon start|stop|status`; killing the `prod` daemon process with
-  `TERM` for launchd to restart; `freesided execution pause`, `resume`, and
-  `status`; a backup of `prod`'s database; a restart of the Apple
+  `TERM` for launchd to restart, or with `KILL` for a crash step the
+  proof's contract names, each by a fixed pattern that matches only the
+  daemon launchd started and only when exactly one process matches;
+  `freesided execution pause`, `resume`, and `status`; a backup of `prod`'s database; a restart of the Apple
   `container` service; and, against `prod`'s database, `freesided settings
   set` and `settings set -clear` for the sections the proof's contract
   names, `execution-host-count set` and `clear`, `set-pool-limit`, `submit`
@@ -8628,16 +8630,17 @@ scopes are not the Workflow settings layers of Section
   recipe as onboarding does), merging real-work pull requests, exit
   dispositions, the go-ahead to change `prod` or to submit, or the choice
   of which issues to submit. Because the list is closed, it covers nothing
-  it doesn't name: no `kill -9`; no other command against `prod`'s
+  it doesn't name: no kill by process ID; no other command against `prod`'s
   database, including every `auth` command but `auth list`, `renew-codex`,
   `rig recover`, `execution-host add` and `remove`, `settings import`, and
   `submit` with `-replace`, `-retry-submission-id`, `-task-line`, or
   `-attach`; no `execution-host public-key`; no direct
   `launchctl`; no edit under `prod`'s state root; nothing on the `dev` tier
-  or a physical device. The installer's default-branch build, and that a
-  settings section or a submitted issue is one the contract or the owner
-  names, are the session's to check, since a permission rule matches a
-  command's text, not what it builds or means. Before its first command
+  or a physical device. The installer's default-branch build, that
+  exactly one process matches a kill's pattern, and that a settings
+  section, a submitted issue, or a crash step is one the contract or the
+  owner names, are the session's to check, since a permission rule
+  matches a command's text, not what it builds or means. Before its first command
   that changes `prod`, the session backs up `prod`'s database, never
   deletes the backup, and names its path only to the owner. Before its
   first change to a settings section, a host's count, or a pool's limits,
@@ -9580,104 +9583,40 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 155 ("Every Role and Judgment Call on Any Eligible Host"):
+Revision 156 ("A Delegated Proof Session Lands Its Crash Kill"):
 
-1. **Every role's cordoned launch goes to any eligible host** (Sections
-   [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned Runs and Execution Hosts; [10](#10-operations-and-onboarding); and [11](#11-roadmap-build-order-and-coordination)).
-   The specifier, the researcher, the reviewer, and the shadow reviewer
-   join the implementer, the remediator, and cordoned checks, with no
-   preference for the daemon's host. This supersedes decision 14 of
-   revision 94's [note](../devlog/2026-10-22-1042-execution-hosts.md), which kept
-   review launches on the daemon's host in the first increment, and
-   revisits decision 6 of revision 150's
-   [note](../devlog/2026-12-09-0934-cordon-every-role.md), which kept the newly
-   cordoned roles there until fleet placement was scheduled. Warded
-   launches stay on the daemon's host.
-2. **Import, publication, credential probes, every forge credential, and
-   every durable record stay the daemon's** (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Execution
-   Hosts). None of them moves to a host, and none is ever placed. Item 7
-   forces one exception, named below.
-3. **A judgment call may run on any eligible host** (Sections [5.4](#54-credential-modes-egress-profiles-and-concurrency), Roles
-   and Launch Shapes, and [5.13](#513-deterministic-components-judgment-calls-and-the-effect-registry)).
-   Its answer is validated on the daemon's host, as every answer is.
-4. **What a host returns is untrusted input, validated on the daemon's
-   host** (Sections [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes) and [7](#7-review-policy)): a specification, a research report,
-   review findings, and a judgment answer, each by the gate that checks it
-   today. Validation can't tell an honest output from a well-formed
-   dishonest one, so a host's output is trusted as far as the host is.
-5. **No placement rule separates a review from its candidate's writers**
-   (Sections [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), [7](#7-review-policy), and [14](#14-risks)). A reviewer may run on the host that
-   wrote its candidate. Section [14](#14-risks) names this the shared-host review
-   residual. The project's CI and the owner's review stay the independent
-   checks. The decision weighed a poisoned shared cache. Review of this
-   revision found two more things a rule would block, which Section [14](#14-risks)
-   now states and the owner has yet to weigh: one compromised host
-   supplying both a candidate's checks and its review, and an uncordoned
-   writer planting what its own candidate's review later runs on that
-   host. An uncordoned run can also reach another candidate's review that
-   runs beside it.
-6. **Providers are swappable wherever a role runs** (Sections [5.4](#54-credential-modes-egress-profiles-and-concurrency) and
-   [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes)). Placement names no provider. A Claude token and a Codex launch's
-   access-only file travel with each launch, so Freeside stores no provider
-   credential on an extra host. Each harness still runs cordoned only on
-   its own conformance record.
-7. **The owner signs the one Antigravity account in on each host**
-   (Sections [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds, and [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Host
-   states), at its console, into a home Freeside owns there. The daemon
-   still never reads, refreshes, copies, stages, or substitutes it. A
-   missing or lapsed sign-in closes a host to Antigravity launches only.
-   The account stays one identity, with no pool and no routing across
-   accounts. Held: Antigravity stays in a ward on the daemon's host until
-   #4394 reports and a cordoned launch passes conformance.
-8. **The risks are restated for any host** (Section [14](#14-risks)): execution host
-   trust, the specifier, researcher, and reviewer residuals, wardless
-   roles, and Antigravity's sign-in.
+1. **The one-run delegation also covers killing the `prod` daemon with
+   `KILL`** (Section [10](#10-operations-and-onboarding), Environments),
+   by the same fixed pattern as the `TERM` kill: only the daemon launchd
+   started, and only when exactly one process matches. The grant stays
+   one run long, in the owner's own words in that run's session, enforced
+   by the owner's harness permission rules, and closed. A kill by process
+   ID stays outside it.
+2. **The `KILL` is for a crash step only** (Section
+   [10](#10-operations-and-onboarding), Environments). The session uses it
+   only for a crash step the proof's contract names, which a permission
+   rule can't check, so the session checks it. Every other restart still
+   uses `TERM`. Under a grant, the crash kill stops being a timed ask to
+   the operator; it falls back to one when there is no grant, when the
+   harness refuses the line, or when the pattern doesn't match exactly one
+   process.
+3. **The grant's phrase changes** from `Delegate prod lifecycle and run
+   setup for this run` to `Delegate prod lifecycle, crash kill, and run
+   setup for this run`, so a phrase an owner learned under revision 147
+   doesn't silently grant the kill. Revision 139's and revision 147's
+   phrases grant nothing.
 
-Planning defaults, which the owner didn't decide and may change at review:
-the four newly placed roles go to the least loaded eligible host, while
-starting at the host that holds the task's worktree stays a rule for
-writers and checks; the daemon's host stays able to run every call, and
-placement falls back to it, so no call waits for the fleet; nothing moves
-a running call, and a call lost with its host fails like any failed call
-and returns its site's fail-safe; a call on an extra host runs under the
-cordon, with the same launch shape and per-build proof, and takes no place
-in that host's cordoned count; an extra host takes a harness's call
-launches only while its current proof shows that harness's administrator
-policy file absent, and the daemon's host keeps its residual until #1424
-settles it; and the Codex rule is stated although whether a run's commands
-can read the access-only file is unmeasured until #4394 reports, and
-returns to the owner if the spike finds no rule that keeps it from them.
+Rejected: delegating an arbitrary `kill -9 <pid>`, which a permission rule
+can't tell from a kill of any other process; `KILL` for every restart,
+which turns an orderly shutdown into a crash for steps that don't test
+one; keeping the timed cue to a person, which in the #3208 proof landed
+the kill 72 minutes into the attempt; and keeping revision 147's phrase,
+which would grant the kill to an owner who didn't ask for it.
 
-Consequences chosen while writing, also the owner's to confirm: the check
-that a host's Antigravity sign-in is current can run only on that host, so
-it is the one credential check that leaves the daemon's host; a missing or
-lapsed sign-in, and an administrator policy file, each close a host to one
-kind of launch and leave it open to the rest; a lost host's specification,
-research, and review launches are recovered as a writer's are; and how an
-enrollment's generations, standing approval, and lease record a sign-in
-per host is left open for its unit, since today's rules read as one
-sign-in superseding every host's runs. Nothing but the owner's statement
-at each sign-in shows that every host holds the same Antigravity account.
-
-Rejected: a rule that keeps each review off the hosts that wrote and
-checked its candidate, which blocks the three things item 5 names but not a
-candidate steering its own reviewer, and which the owner may still choose
-at review. A narrower rule, no review on a host that honors the Simulator
-or desktop-control setting, would block what an uncordoned run can reach,
-but on a fleet where every extra host holds an uncordoned proof it sends
-every review back to the daemon's host. Also rejected: keeping judgment calls on the daemon's host, for which the owner
-saw no reason; carrying an Antigravity sign-in from the daemon's host to
-each extra host, which would have the daemon copy a credential it never
-touches; and a Codex store on each host, which would put a refresh token
-there when an access-only file can travel with the launch.
-
-Nothing in this revision is built yet. Its units are still to be filed,
-and they follow #4419, #4420, and #4422, which cordon these roles on the
-daemon's host.
-
-(Owner decisions of 2026-12-09; planned in #4395;
-the owner accepts the revision by merging its pull request;
-[decision note](../devlog/2026-12-10-1220-place-every-role-on-any-host.md).)
+(Owner decision of 2026-12-10, filing tracker #4507 from the 2026-12-09
+exit-run automation review; #4504; the owner accepts the revision by
+merging its pull request;
+[decision note](../devlog/2026-12-10-1417-delegate-prod-crash-kill.md).)
 
 ## 14. Risks
 
