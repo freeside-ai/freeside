@@ -177,6 +177,9 @@ class Coverage(unittest.TestCase):
             with self.subTest(listing=listing), patch.object(shards.subprocess, 'check_output',
                     side_effect=[integration, '\n'.join(map(json.dumps, listing))]), self.assertRaises(ValueError):
                 shards.discover('go', root)
+        build_fail = {'ImportPath': integration + ' [' + integration + '.test]', 'Action': 'build-fail'}
+        with self.assertRaisesRegex(ValueError, 'compiled discovery failed'):
+            shards.discovery_events([good, build_fail, done], [integration])
         with patch.object(shards.subprocess, 'check_output', return_value=integration + '\n' + integration), \
                 self.assertRaises(ValueError):
             shards.discover('go', root)
@@ -189,7 +192,9 @@ class Coverage(unittest.TestCase):
         # benchmark is listed but not run by default.
         notests, empty, full = 'module/notests', 'module/empty', 'module/full'
         packages = [notests, empty, full]
-        listing = [{'Package': notests, 'Action': 'skip'}] + [
+        linker = {'ImportPath': full + '.test', 'Action': 'build-output',
+                  'Output': "ld: warning: object file (000000.o) was built for newer 'macOS' version (27.2) than being linked (27.0)\n"}
+        listing = [linker, {'Package': notests, 'Action': 'skip'}] + [
             {'Package': full, 'Action': 'output', 'Output': n + '\n'}
             for n in ['TestParallel', 'TestSkip', 'BenchmarkThing', 'FuzzThing', 'Example_hello',
                       'ok  \tmodule/full\t0.1s']] + [
@@ -197,7 +202,7 @@ class Coverage(unittest.TestCase):
         def step(action, name=None):
             return dict({'Package': full, 'Action': action}, **({'Test': name} if name else {}))
         run = [{'Package': p, 'Action': 'start'} for p in packages] + [
-            {'Package': notests, 'Action': 'skip'},
+            linker, {'Package': notests, 'Action': 'skip'},
             step('run', 'TestParallel'), step('pause', 'TestParallel'),
             step('run', 'TestSkip'), step('skip', 'TestSkip'), step('cont', 'TestParallel'),
             step('run', 'TestParallel/outer'), step('run', 'TestParallel/outer/inner'),
@@ -239,6 +244,8 @@ class Coverage(unittest.TestCase):
         for attempt in bad:
             with self.subTest(attempt=attempt), self.assertRaises(ValueError):
                 shards.account(attempt, inventory)
+        with self.assertRaisesRegex(ValueError, 'test build failed'):
+            shards.account([{'ImportPath': integration + '.test', 'Action': 'build-fail'}] + data, inventory)
 
     def test_gate_requires_every_named_dependency_success(self):
         expected = ['build', 'tests']
