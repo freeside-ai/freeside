@@ -32,7 +32,7 @@ func (h *replyHarness) acknowledgeAmbiguity() {
 			BaseURL: "https://ntfy.example.test", TopicKey: []byte(strings.Repeat("n", 32)),
 		}),
 	)
-	code, _, err := service.MintPairingCode(ctx)
+	code, _, err := service.MintPairingCode(ctx, domain.DeviceScopeOperator)
 	if err != nil {
 		h.t.Fatal(err)
 	}

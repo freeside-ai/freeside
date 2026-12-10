@@ -25,11 +25,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-func testAuthorizer(r *http.Request) (domain.DeviceID, bool) {
+func testAuthorizer(r *http.Request) (signet.AuthorizedDevice, bool) {
 	if r.Header.Get("Authorization") != "Bearer test-device-1" {
-		return "", false
+		return signet.AuthorizedDevice{}, false
 	}
-	return "device-1", true
+	return signet.AuthorizedDevice{ID: "device-1", Scope: domain.DeviceScopeOperator}, true
 }
 
 func TestHTTPAuthenticationFailsClosed(t *testing.T) {
@@ -459,7 +459,7 @@ func TestHTTPPairingFlowEndToEnd(t *testing.T) {
 	f := newFixture(t)
 	handler := signet.NewHTTPHandler(f.service, signet.NewRequestAuthorizer(f.store))
 
-	plaintext, _, err := f.service.MintPairingCode(ctx)
+	plaintext, _, err := f.service.MintPairingCode(ctx, domain.DeviceScopeOperator)
 	if err != nil {
 		t.Fatalf("MintPairingCode: %v", err)
 	}
@@ -523,12 +523,12 @@ func TestHTTPPairingRejectionsAreUndifferentiated(t *testing.T) {
 	f := newFixture(t)
 	handler := signet.NewHTTPHandler(f.service, signet.NewRequestAuthorizer(f.store))
 
-	expired, _, err := f.service.MintPairingCode(ctx)
+	expired, _, err := f.service.MintPairingCode(ctx, domain.DeviceScopeOperator)
 	if err != nil {
 		t.Fatalf("mint expired-case code: %v", err)
 	}
 	*f.now = f.now.Add(10 * time.Minute)
-	consumed, _, err := f.service.MintPairingCode(ctx)
+	consumed, _, err := f.service.MintPairingCode(ctx, domain.DeviceScopeOperator)
 	if err != nil {
 		t.Fatalf("mint consumed-case code: %v", err)
 	}
@@ -576,7 +576,7 @@ func TestHTTPPreviewPairingReportsFactsAndLeavesTheCodeRedeemable(t *testing.T) 
 	ctx := context.Background()
 	f := newFixture(t)
 	handler := signet.NewHTTPHandler(f.service, signet.NewRequestAuthorizer(f.store))
-	plaintext, code, err := f.service.MintPairingCode(ctx)
+	plaintext, code, err := f.service.MintPairingCode(ctx, domain.DeviceScopeOperator)
 	if err != nil {
 		t.Fatalf("MintPairingCode: %v", err)
 	}
@@ -627,12 +627,12 @@ func TestHTTPPreviewPairingRejectionsAreUndifferentiated(t *testing.T) {
 	f := newFixture(t)
 	handler := signet.NewHTTPHandler(f.service, signet.NewRequestAuthorizer(f.store))
 
-	expired, _, err := f.service.MintPairingCode(ctx)
+	expired, _, err := f.service.MintPairingCode(ctx, domain.DeviceScopeOperator)
 	if err != nil {
 		t.Fatalf("mint expired-case code: %v", err)
 	}
 	*f.now = f.now.Add(10 * time.Minute)
-	consumed, _, err := f.service.MintPairingCode(ctx)
+	consumed, _, err := f.service.MintPairingCode(ctx, domain.DeviceScopeOperator)
 	if err != nil {
 		t.Fatalf("mint consumed-case code: %v", err)
 	}
@@ -805,8 +805,8 @@ func TestHTTPReportDeliveryOpenedRevokedDevice(t *testing.T) {
 		t.Fatalf("revoked credential status = %d body=%s, want 401", response.Code, response.Body.String())
 	}
 
-	permissive := signet.NewHTTPHandler(f.service, func(*http.Request) (domain.DeviceID, bool) {
-		return deviceID, true
+	permissive := signet.NewHTTPHandler(f.service, func(*http.Request) (signet.AuthorizedDevice, bool) {
+		return signet.AuthorizedDevice{ID: deviceID, Scope: domain.DeviceScopeOperator}, true
 	})
 	raced := bearerRequest(t, permissive, http.MethodPut, target, "", nil)
 	if raced.Code != http.StatusForbidden {
@@ -830,14 +830,14 @@ func TestHTTPLateNotificationDeepLinksToCanonicalState(t *testing.T) {
 	ctx := context.Background()
 	f := newDeliveryFixture(t)
 	f.seedDevice(t, "device-2")
-	handler := signet.NewHTTPHandler(f.service, func(r *http.Request) (domain.DeviceID, bool) {
+	handler := signet.NewHTTPHandler(f.service, func(r *http.Request) (signet.AuthorizedDevice, bool) {
 		switch r.Header.Get("Authorization") {
 		case "Bearer test-device-1":
-			return "device-1", true
+			return signet.AuthorizedDevice{ID: "device-1", Scope: domain.DeviceScopeOperator}, true
 		case "Bearer test-device-2":
-			return "device-2", true
+			return signet.AuthorizedDevice{ID: "device-2", Scope: domain.DeviceScopeOperator}, true
 		}
-		return "", false
+		return signet.AuthorizedDevice{}, false
 	})
 
 	if _, err := f.service.SubmitDelivery(ctx, f.item.ID, "device-2"); err != nil {

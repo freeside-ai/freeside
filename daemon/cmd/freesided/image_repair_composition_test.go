@@ -47,6 +47,7 @@ func TestPendingImageRepairTaskFollowsTheTask(t *testing.T) {
 		if err := tx.PutDevice(ctx, domain.Device{
 			ID: "device-1", DisplayName: "Mac", Status: domain.DeviceActive,
 			PairedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+			Scope:    domain.DeviceScopeOperator,
 		}); err != nil {
 			return err
 		}

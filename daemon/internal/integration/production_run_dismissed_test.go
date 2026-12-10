@@ -179,6 +179,7 @@ func decideCurrentReady(t *testing.T, p *productionPublicationHarness, action do
 		return tx.PutDevice(p.ctx, domain.Device{
 			ID: deviceID, DisplayName: "Retained history device",
 			Status: domain.DeviceActive, PairedAt: p.now,
+			Scope: domain.DeviceScopeOperator,
 		})
 	}); err != nil {
 		t.Fatal(err)

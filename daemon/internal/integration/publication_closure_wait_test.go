@@ -284,7 +284,7 @@ func decideEffectItem(t *testing.T, p *productionPublicationHarness, instance do
 	}
 	const deviceID domain.DeviceID = "closure-device"
 	if err := p.store.Write(p.ctx, func(tx *store.WriteTx) error {
-		return tx.PutDevice(p.ctx, domain.Device{ID: deviceID, DisplayName: "Closure device", Status: domain.DeviceActive, PairedAt: p.now})
+		return tx.PutDevice(p.ctx, domain.Device{ID: deviceID, DisplayName: "Closure device", Status: domain.DeviceActive, PairedAt: p.now, Scope: domain.DeviceScopeOperator})
 	}); err != nil {
 		t.Fatal(err)
 	}

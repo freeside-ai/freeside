@@ -352,6 +352,9 @@ func ValidateDeviceTransition(old, updated Device) error {
 	if !updated.PairedAt.Equal(old.PairedAt) {
 		return fmt.Errorf("device %s: paired_at would change: %w", updated.ID, ErrImmutableTransition)
 	}
+	if updated.Scope != old.Scope {
+		return fmt.Errorf("device %s: scope would change from %q: %w", updated.ID, old.Scope, ErrImmutableTransition)
+	}
 	if updated.Status != old.Status && !slices.Contains(deviceStatusSuccessors(old.Status), updated.Status) {
 		return fmt.Errorf("device %s: status %q is terminal and cannot become %q: %w",
 			updated.ID, old.Status, updated.Status, ErrImmutableTransition)
@@ -369,6 +372,9 @@ func ValidatePairingCodeTransition(old, updated PairingCode) error {
 	}
 	if !updated.CreatedAt.Equal(old.CreatedAt) || !updated.ExpiresAt.Equal(old.ExpiresAt) {
 		return fmt.Errorf("pairing code %s: validity window would change: %w", updated.CodeHash, ErrImmutableTransition)
+	}
+	if updated.Scope != old.Scope {
+		return fmt.Errorf("pairing code %s: scope would change from %q: %w", updated.CodeHash, old.Scope, ErrImmutableTransition)
 	}
 	if old.ConsumedAt != nil {
 		sameDevice := old.DeviceID != nil && updated.DeviceID != nil && *updated.DeviceID == *old.DeviceID

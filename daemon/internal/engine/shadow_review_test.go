@@ -194,6 +194,7 @@ func TestShadowReviewRecordsClassifiesSamplesAndBlocksReady(t *testing.T) {
 		if err := tx.PutDevice(ctx, domain.Device{
 			ID: "device-shadow-review", DisplayName: "Operator",
 			Status: domain.DeviceActive, PairedAt: now,
+			Scope: domain.DeviceScopeOperator,
 		}); err != nil {
 			return err
 		}

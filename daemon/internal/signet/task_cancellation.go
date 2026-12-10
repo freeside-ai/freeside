@@ -32,7 +32,7 @@ func (s *Service) stopTask(ctx context.Context, in ClientCommand) (CommandResult
 	var result CommandResult
 	commit := func() error {
 		return s.store.Write(ctx, func(tx *store.WriteTx) error {
-			if err := gateActiveDevice(ctx, tx, in.DeviceID); err != nil {
+			if err := gateActiveCommandSender(ctx, tx, in.DeviceID, domain.CommandKindStopTask); err != nil {
 				return err
 			}
 			if old, snap, err := tx.GetStopTaskReceipt(ctx, in.CommandID); err == nil {

@@ -65,6 +65,7 @@ func newConversationFixture(t *testing.T) *convFixture {
 	device := domain.Device{
 		ID: "device-1", DisplayName: "Ben's iPhone",
 		Status: domain.DeviceActive, PairedAt: start,
+		Scope: domain.DeviceScopeOperator,
 	}
 	if err := f.store.Write(ctx, func(tx *store.WriteTx) error { return tx.PutDevice(ctx, device) }); err != nil {
 		t.Fatalf("seed device: %v", err)
@@ -193,6 +194,7 @@ func TestAgentResponseRetrievedByBothClients(t *testing.T) {
 		return tx.PutDevice(ctx, domain.Device{
 			ID: "device-2", DisplayName: "Ben's Mac",
 			Status: domain.DeviceActive, PairedAt: *f.now,
+			Scope: domain.DeviceScopeOperator,
 		})
 	}); err != nil {
 		t.Fatalf("seed device-2: %v", err)
@@ -228,12 +230,12 @@ func TestAgentResponseRetrievedByBothClients(t *testing.T) {
 	}
 }
 
-func headerDeviceAuthorizer(r *http.Request) (domain.DeviceID, bool) {
+func headerDeviceAuthorizer(r *http.Request) (signet.AuthorizedDevice, bool) {
 	device := r.Header.Get("X-Test-Device")
 	if device == "" {
-		return "", false
+		return signet.AuthorizedDevice{}, false
 	}
-	return domain.DeviceID(device), true
+	return signet.AuthorizedDevice{ID: domain.DeviceID(device), Scope: domain.DeviceScopeOperator}, true
 }
 
 func TestRetriedAttachmentAndMessageConverge(t *testing.T) {

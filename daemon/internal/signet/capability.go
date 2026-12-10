@@ -18,7 +18,7 @@ func (s *Service) RegisterClientCapability(
 	}
 	var out domain.ClientCapabilityContract
 	err = s.store.Write(ctx, func(tx *store.WriteTx) error {
-		if err := gateActiveDevice(ctx, tx, deviceID); err != nil {
+		if err := gateActiveOperator(ctx, tx, deviceID); err != nil {
 			return err
 		}
 		existing, err := tx.GetDeviceCapabilityContract(ctx, deviceID)
@@ -46,7 +46,7 @@ func (s *Service) DeriveActionSurface(
 ) (domain.DecisionActionSurface, error) {
 	var out domain.DecisionActionSurface
 	err := s.store.Write(ctx, func(tx *store.WriteTx) error {
-		if err := gateActiveDevice(ctx, tx, deviceID); err != nil {
+		if err := gateActiveOperator(ctx, tx, deviceID); err != nil {
 			return err
 		}
 		contract, err := tx.GetDeviceCapabilityContract(ctx, deviceID)

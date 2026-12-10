@@ -257,6 +257,7 @@ func TestHeldWorkNoticeReachesTheOperatorThroughSignet(t *testing.T) {
 		return tx.PutDevice(ctx, domain.Device{
 			ID: deviceA, DisplayName: string(deviceA), Status: domain.DeviceActive,
 			PairedAt: time.Date(2026, 7, 21, 12, 0, 0, 0, time.UTC),
+			Scope:    domain.DeviceScopeOperator,
 		})
 	}); err != nil {
 		t.Fatalf("seed device: %v", err)

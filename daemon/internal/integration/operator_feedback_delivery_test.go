@@ -54,7 +54,7 @@ func TestProductionReturnToAgentPreflightsCompletePrompt(t *testing.T) {
 			const commandID = "return-size-check"
 			const deviceID domain.DeviceID = "feedback-device"
 			if err := p.store.Write(p.ctx, func(tx *store.WriteTx) error {
-				return tx.PutDevice(p.ctx, domain.Device{ID: deviceID, DisplayName: "Feedback device", Status: domain.DeviceActive, PairedAt: p.now})
+				return tx.PutDevice(p.ctx, domain.Device{ID: deviceID, DisplayName: "Feedback device", Status: domain.DeviceActive, PairedAt: p.now, Scope: domain.DeviceScopeOperator})
 			}); err != nil {
 				t.Fatal(err)
 			}

@@ -1077,8 +1077,11 @@ lists only the names resolved against it. All under `daemon/`:
   implicitly in `standalone`, and only against a freshly observed remote
   head in `portable`).
 - **Client authority:** `internal/signet/device.go` (the paired-device
-  bearer check), `internal/signet/http.go` (where requests meet it),
-  `internal/signet/pairing.go`, `internal/signet/secret.go`,
+  bearer check and the scope gates each write calls),
+  `internal/signet/http.go` (where requests meet it, and which routes and
+  command kinds a `submit_only` device reaches),
+  `internal/signet/delivery_dispatch.go` (decides which devices are sent
+  card content), `internal/signet/pairing.go`, `internal/signet/secret.go`,
   `internal/store/pairing.go`, `internal/store/client_enrollment.go`,
   `internal/domain/device.go`, `internal/domain/pairing_code.go`,
   `internal/domain/client_enrollment.go`, `cmd/freesided/pairing_*.go`.

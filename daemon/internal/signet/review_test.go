@@ -327,7 +327,7 @@ func newReviewSubjectFixture(t *testing.T) reviewSubjectFixture {
 		if err := tx.PutRun(ctx, f.run); err != nil {
 			return err
 		}
-		return tx.PutDevice(ctx, domain.Device{ID: "device-1", DisplayName: "phone", Status: domain.DeviceActive, PairedAt: f.at})
+		return tx.PutDevice(ctx, domain.Device{ID: "device-1", DisplayName: "phone", Status: domain.DeviceActive, PairedAt: f.at, Scope: domain.DeviceScopeOperator})
 	})
 	f.mustWriteInternal(t, func(tx *store.InternalTx) error {
 		_, _, err := tx.EnqueueOutbox(ctx, string(impl), string(domain.ProductionInvocationRequestedKind),

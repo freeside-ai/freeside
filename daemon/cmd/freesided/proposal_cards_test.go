@@ -303,7 +303,7 @@ func (s proposalSeed) decide(t *testing.T, st *store.Store, card domain.Attentio
 		if _, err := tx.GetDevice(ctx, device); err == nil {
 			return nil
 		}
-		return tx.PutDevice(ctx, domain.Device{ID: device, DisplayName: "Phone", Status: domain.DeviceActive, PairedAt: proposalSeedAt})
+		return tx.PutDevice(ctx, domain.Device{ID: device, DisplayName: "Phone", Status: domain.DeviceActive, PairedAt: proposalSeedAt, Scope: domain.DeviceScopeOperator})
 	}); err != nil {
 		t.Fatal(err)
 	}

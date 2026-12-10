@@ -63,7 +63,7 @@ func owedDeliveries(
 			continue
 		}
 		for _, device := range devices {
-			if device.Status != domain.DeviceActive {
+			if device.Status != domain.DeviceActive || !device.Scope.ReceivesDeliveries() {
 				continue
 			}
 			pref, ok := preferences[device.ID]
@@ -87,7 +87,7 @@ func owedDeliveries(
 
 func (s *Service) warnUnseenItems(items []domain.AttentionItem, devices []domain.Device) {
 	for _, device := range devices {
-		if device.Status == domain.DeviceActive {
+		if device.Status == domain.DeviceActive && device.Scope.ReceivesDeliveries() {
 			return
 		}
 	}

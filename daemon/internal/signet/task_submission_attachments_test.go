@@ -36,6 +36,7 @@ func newAttachmentSubmitService(t *testing.T, submitter signet.TaskSubmitter) (*
 	device := domain.Device{
 		ID: "device-1", DisplayName: "Test Mac", Status: domain.DeviceActive,
 		PairedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+		Scope:    domain.DeviceScopeOperator,
 	}
 	if err := s.Write(ctx, func(tx *store.WriteTx) error { return tx.PutDevice(ctx, device) }); err != nil {
 		t.Fatalf("seed device: %v", err)

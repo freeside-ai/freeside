@@ -249,6 +249,7 @@ func newSpecificationFixtureAllowing(t *testing.T, specApproval bool, maxIterati
 	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
 		if err := tx.PutDevice(t.Context(), domain.Device{
 			ID: "device-1", DisplayName: "Operator", Status: domain.DeviceActive, PairedAt: now,
+			Scope: domain.DeviceScopeOperator,
 		}); err != nil {
 			return err
 		}

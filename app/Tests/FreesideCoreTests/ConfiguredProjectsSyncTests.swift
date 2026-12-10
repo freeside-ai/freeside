@@ -32,8 +32,12 @@ import Testing
         await coordinator.bootstrap()
 
         let expected: [Components.Schemas.ConfiguredProject] = [
-            .init(project_id: "empty-project", display_name: .init(text: "owner/empty-project", source: .name)),
-            .init(project_id: "freeside", display_name: .init(text: "freeside-ai/freeside", source: .name)),
+            .init(
+                project_id: "empty-project", display_name: .init(text: "owner/empty-project", source: .name),
+                repo: "owner/empty-project"),
+            .init(
+                project_id: "freeside", display_name: .init(text: "freeside-ai/freeside", source: .name),
+                repo: "freeside-ai/freeside"),
         ]
         #expect(coordinator.configuredProjects == expected)
         #expect(cache.load()?.configuredProjects == expected)
@@ -94,7 +98,9 @@ import Testing
         await server.setBeforeRespond(nil)
         await coordinator.heartbeat()
         let expected: [Components.Schemas.ConfiguredProject] = [
-            .init(project_id: "added-project", display_name: .init(text: "owner/added", source: .name)),
+            .init(
+                project_id: "added-project", display_name: .init(text: "owner/added", source: .name),
+                repo: "owner/added"),
             .init(project_id: "freeside", display_name: .init(text: "freeside", source: .identifier)),
         ]
         #expect(coordinator.configuredProjects == expected)
@@ -160,7 +166,7 @@ import Testing
         let relaunched = makeCoordinator(server: server, cache: diskCache)
         #expect(
             relaunched.configuredProjects == [
-                .init(project_id: "alpha", display_name: .init(text: "owner/alpha", source: .name))
+                .init(project_id: "alpha", display_name: .init(text: "owner/alpha", source: .name), repo: "owner/alpha")
             ])
         #expect(relaunched.store.freshness == .unvalidated)
 

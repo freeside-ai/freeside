@@ -642,7 +642,8 @@ public actor MockServer {
                     display_name: request.display_name,
                     status: .active,
                     paired_at: Self.pairedInstant,
-                    revoked_at: try .init(unvalidatedValue: nil)
+                    revoked_at: try .init(unvalidatedValue: nil),
+                    scope: ._operator
                 ))
         )
         devicesByID[deviceID] = snapshot
@@ -680,7 +681,8 @@ public actor MockServer {
                         display_name: active.display_name,
                         status: .revoked,
                         paired_at: active.paired_at,
-                        revoked_at: Self.revokedInstant
+                        revoked_at: Self.revokedInstant,
+                        scope: active.scope
                     ))
             )
             devicesByID[id] = snapshot
@@ -867,7 +869,7 @@ public actor MockServer {
                 } else {
                     .init(text: projectID, source: .identifier)
                 }
-            return .init(project_id: projectID, display_name: displayName)
+            return .init(project_id: projectID, display_name: displayName, repo: projectRepositories[projectID])
         }
     }
 

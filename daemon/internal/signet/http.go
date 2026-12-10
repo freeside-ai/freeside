@@ -17,7 +17,29 @@ const maxCommandBodyBytes = 1 << 20
 
 const maxAttachmentBodyBytes = 32 << 20
 
-type RequestAuthorizer func(*http.Request) (domain.DeviceID, bool)
+type AuthorizedDevice struct {
+	ID    domain.DeviceID
+	Scope domain.DeviceScope
+}
+
+type RequestAuthorizer func(*http.Request) (AuthorizedDevice, bool)
+
+type routeAccess int
+
+const (
+	operatorRoute routeAccess = iota
+	submitOnlyRoute
+)
+
+func (a routeAccess) admits(scope domain.DeviceScope) bool {
+	switch scope {
+	case domain.DeviceScopeOperator:
+		return true
+	case domain.DeviceScopeSubmitOnly:
+		return a == submitOnlyRoute
+	}
+	return false
+}
 
 func NewHTTPHandler(service *Service, authorize RequestAuthorizer, configuredHealth ...HealthResponse) http.Handler {
 	health := HealthResponse{Status: "ok", Version: "devel", StartedAt: time.Now().UTC()}
@@ -52,7 +74,7 @@ func (h httpHandler) routes() []httpRoute {
 		{"PUT /devices/{device_id}/notifications", h.authenticated(h.setDeviceNotifications)},
 		{"POST /devices/{device_id}/test-notification", h.authenticated(h.sendDeviceTestNotification)},
 		{"GET /sync/bootstrap", h.authenticated(h.getBootstrap)},
-		{"GET /sync/revision", h.authenticated(h.getRevision)},
+		{"GET /sync/revision", h.openToSubmitOnly(h.getRevision)},
 		{"GET /restart-readiness", h.authenticated(h.getRestartReadiness)},
 		{"GET /execution-hosts", h.authenticated(h.listExecutionHosts)},
 		{"GET /settings", h.authenticated(h.getSettings)},
@@ -71,7 +93,7 @@ func (h httpHandler) routes() []httpRoute {
 		{"GET /runs/{run_id}/review/{round}/evidence", h.authenticated(h.getReviewEvidence)},
 		{"GET /runs/{run_id}/invocations/{invocation_id}/transcript", h.authenticated(h.getInvocationTranscript)},
 		{"GET /conversations/{conversation_id}", h.authenticated(h.getConversation)},
-		{"POST /commands", h.authenticated(h.submitCommand)},
+		{"POST /commands", h.openToSubmitOnly(h.submitCommand)},
 		{"PUT /attachments/{digest}", h.authenticated(h.putAttachment)},
 		{"GET /attachments/{digest}", h.authenticated(h.getAttachment)},
 		{"PUT /devices/{device_id}/capability-contract", h.authenticated(h.registerCapabilityContract)},
@@ -102,22 +124,45 @@ func (h httpHandler) getHealth(w http.ResponseWriter, _ *http.Request) {
 
 type authenticatedHandler func(http.ResponseWriter, *http.Request, domain.DeviceID)
 
+type scopedHandler func(http.ResponseWriter, *http.Request, AuthorizedDevice)
+
 func (h httpHandler) authenticated(next authenticatedHandler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if h.authorize == nil {
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			writeJSON(w, http.StatusUnauthorized, errorResponse{Message: "unauthorized"})
-			return
-		}
-		deviceID, ok := h.authorize(r)
-		if !ok || deviceID == "" {
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			writeJSON(w, http.StatusUnauthorized, errorResponse{Message: "unauthorized"})
-			return
-		}
-		h.service.recordDeviceActivity(r.Context(), deviceID)
-		next(w, r, deviceID)
+	return h.gated(operatorRoute, func(w http.ResponseWriter, r *http.Request, device AuthorizedDevice) {
+		next(w, r, device.ID)
 	})
+}
+
+func (h httpHandler) openToSubmitOnly(next scopedHandler) http.Handler {
+	return h.gated(submitOnlyRoute, next)
+}
+
+func (h httpHandler) gated(access routeAccess, next scopedHandler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		device, ok := h.admit(w, r, access)
+		if !ok {
+			return
+		}
+		h.service.recordDeviceActivity(r.Context(), device.ID)
+		next(w, r, device)
+	})
+}
+
+func (h httpHandler) admit(w http.ResponseWriter, r *http.Request, access routeAccess) (AuthorizedDevice, bool) {
+	var device AuthorizedDevice
+	ok := false
+	if h.authorize != nil {
+		device, ok = h.authorize(r)
+	}
+	if !ok || device.ID == "" {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeJSON(w, http.StatusUnauthorized, errorResponse{Message: "unauthorized"})
+		return AuthorizedDevice{}, false
+	}
+	if !access.admits(device.Scope) {
+		writeJSON(w, http.StatusForbidden, errorResponse{Message: ErrDeviceScopeRefused.Error()})
+		return AuthorizedDevice{}, false
+	}
+	return device, true
 }
 
 func (h httpHandler) getBootstrap(w http.ResponseWriter, r *http.Request, _ domain.DeviceID) {
@@ -129,7 +174,7 @@ func (h httpHandler) getBootstrap(w http.ResponseWriter, r *http.Request, _ doma
 	writeJSON(w, http.StatusOK, snapshot)
 }
 
-func (h httpHandler) getRevision(w http.ResponseWriter, r *http.Request, _ domain.DeviceID) {
+func (h httpHandler) getRevision(w http.ResponseWriter, r *http.Request, _ AuthorizedDevice) {
 	raw, waits := r.URL.Query()["after"]
 	if !waits {
 		revision, err := h.service.Revision(r.Context())
@@ -153,9 +198,7 @@ func (h httpHandler) getRevision(w http.ResponseWriter, r *http.Request, _ domai
 		writeReadError(w, err)
 		return
 	}
-	if deviceID, ok := h.authorize(r); !ok || deviceID == "" {
-		w.Header().Set("WWW-Authenticate", "Bearer")
-		writeJSON(w, http.StatusUnauthorized, errorResponse{Message: "unauthorized"})
+	if _, ok := h.admit(w, r, submitOnlyRoute); !ok {
 		return
 	}
 	writeJSON(w, http.StatusOK, revision)
@@ -215,7 +258,7 @@ func (h httpHandler) reportDeliveryOpened(w http.ResponseWriter, r *http.Request
 	snapshot, err := h.service.ReportDeliveryOpened(r.Context(),
 		domain.ItemID(r.PathValue("item_id")), deviceID, r.PathValue("channel"), attempt)
 	if err != nil {
-		if errors.Is(err, ErrDeviceNotActive) {
+		if errors.Is(err, ErrDeviceNotActive) || errors.Is(err, ErrDeviceScopeRefused) {
 			writeJSON(w, http.StatusForbidden, errorResponse{Message: err.Error()})
 			return
 		}
@@ -404,7 +447,7 @@ type submitTaskPayloadRequest struct {
 	RefuseUnfinishedDuplicate bool `json:"refuse_unfinished_duplicate"`
 }
 
-func (h httpHandler) submitCommand(w http.ResponseWriter, r *http.Request, authenticatedDevice domain.DeviceID) {
+func (h httpHandler) submitCommand(w http.ResponseWriter, r *http.Request, authenticatedDevice AuthorizedDevice) {
 	var request clientCommandRequest
 	if err := decodeRequest(w, r, &request); err != nil {
 		var tooLarge *http.MaxBytesError
@@ -415,7 +458,7 @@ func (h httpHandler) submitCommand(w http.ResponseWriter, r *http.Request, authe
 		writeJSON(w, http.StatusBadRequest, errorResponse{Message: err.Error()})
 		return
 	}
-	if request.DeviceID != authenticatedDevice {
+	if request.DeviceID != authenticatedDevice.ID {
 		writeJSON(w, http.StatusForbidden, errorResponse{Message: "device_id does not match the authenticated device"})
 		return
 	}
@@ -430,12 +473,16 @@ func (h httpHandler) submitCommand(w http.ResponseWriter, r *http.Request, authe
 		writeJSON(w, http.StatusBadRequest, errorResponse{Message: "payload.kind is invalid"})
 		return
 	}
+	if !authenticatedDevice.Scope.MaySend(kindProbe.Kind) {
+		writeJSON(w, http.StatusForbidden, errorResponse{Message: ErrDeviceScopeRefused.Error()})
+		return
+	}
 	switch kindProbe.Kind {
 	case domain.CommandKindStopTask:
 		h.stopTaskCommand(w, r, request)
 		return
 	case domain.CommandKindSubmitTask:
-		h.submitTaskCommand(w, r, request)
+		h.submitTaskCommand(w, r, request, authenticatedDevice.Scope)
 		return
 	case domain.CommandKindRefreshUsage, domain.CommandKindReassignCollector,
 		domain.CommandKindChangeTaskLine, domain.CommandKindSetRoutingPolicy, domain.CommandKindMoveParkedTask,
@@ -576,7 +623,9 @@ func (h httpHandler) stopTaskCommand(w http.ResponseWriter, r *http.Request, req
 	writeJSON(w, http.StatusOK, result)
 }
 
-func (h httpHandler) submitTaskCommand(w http.ResponseWriter, r *http.Request, request clientCommandRequest) {
+func (h httpHandler) submitTaskCommand(
+	w http.ResponseWriter, r *http.Request, request clientCommandRequest, scope domain.DeviceScope,
+) {
 	if request.ExpectedEntityVersion != nil || request.ExpectedBindings != nil {
 		writeJSON(w, http.StatusBadRequest, errorResponse{
 			Message: "submit_task command must not carry expected_entity_version or expected_bindings",
@@ -586,6 +635,10 @@ func (h httpHandler) submitTaskCommand(w http.ResponseWriter, r *http.Request, r
 	var arm submitTaskPayloadRequest
 	if err := strictjson.Decode(request.Payload, &arm, strictjson.RejectInvalidUTF8, strictjson.Limit(maxCommandBodyBytes)); err != nil {
 		writeJSON(w, http.StatusBadRequest, errorResponse{Message: err.Error()})
+		return
+	}
+	if len(arm.Attachments) != 0 && !scope.MayNameAttachments() {
+		writeJSON(w, http.StatusForbidden, errorResponse{Message: ErrDeviceScopeRefused.Error()})
 		return
 	}
 	if arm.ProjectID == "" {
@@ -704,7 +757,7 @@ func (h httpHandler) registerCapabilityContract(w http.ResponseWriter, r *http.R
 	}
 	contract, err := h.service.RegisterClientCapability(r.Context(), deviceID, request.Actions)
 	if err != nil {
-		if errors.Is(err, ErrDeviceNotActive) {
+		if errors.Is(err, ErrDeviceNotActive) || errors.Is(err, ErrDeviceScopeRefused) {
 			writeJSON(w, http.StatusForbidden, errorResponse{Message: err.Error()})
 			return
 		}
@@ -722,7 +775,7 @@ func (h httpHandler) registerCapabilityContract(w http.ResponseWriter, r *http.R
 func (h httpHandler) getActionSurface(w http.ResponseWriter, r *http.Request, deviceID domain.DeviceID) {
 	surface, err := h.service.DeriveActionSurface(r.Context(), deviceID, domain.ItemID(r.PathValue("item_id")))
 	if err != nil {
-		if errors.Is(err, ErrDeviceNotActive) {
+		if errors.Is(err, ErrDeviceNotActive) || errors.Is(err, ErrDeviceScopeRefused) {
 			writeJSON(w, http.StatusForbidden, errorResponse{Message: err.Error()})
 			return
 		}
@@ -764,7 +817,7 @@ func (h httpHandler) recordComprehensionEvent(w http.ResponseWriter, r *http.Req
 		CommandID:                   request.CommandID, OccurredAt: request.OccurredAt, Sequence: request.Sequence,
 	})
 	if err != nil {
-		if errors.Is(err, ErrDeviceNotActive) {
+		if errors.Is(err, ErrDeviceNotActive) || errors.Is(err, ErrDeviceScopeRefused) {
 			writeJSON(w, http.StatusForbidden, errorResponse{Message: err.Error()})
 			return
 		}
@@ -871,7 +924,7 @@ func (h httpHandler) listDevices(w http.ResponseWriter, r *http.Request, _ domai
 func (h httpHandler) revokeDevice(w http.ResponseWriter, r *http.Request, authenticatedDevice domain.DeviceID) {
 	snapshot, err := h.service.Revoke(r.Context(), authenticatedDevice, domain.DeviceID(r.PathValue("device_id")))
 	if err != nil {
-		if errors.Is(err, ErrDeviceNotActive) {
+		if errors.Is(err, ErrDeviceNotActive) || errors.Is(err, ErrDeviceScopeRefused) {
 			writeJSON(w, http.StatusForbidden, errorResponse{Message: err.Error()})
 			return
 		}
@@ -969,7 +1022,7 @@ func writeCommandError(w http.ResponseWriter, service *Service, err error) {
 		})
 		return
 	}
-	if errors.Is(err, ErrDeviceNotActive) {
+	if errors.Is(err, ErrDeviceNotActive) || errors.Is(err, ErrDeviceScopeRefused) {
 		writeJSON(w, http.StatusForbidden, errorResponse{Message: err.Error()})
 		return
 	}

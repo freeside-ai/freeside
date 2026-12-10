@@ -518,7 +518,7 @@ func newDaemonOnboardFixture(t *testing.T, opts daemonOnboardOptions) *daemonOnb
 		t.Fatal(err)
 	}
 	pairing.onboardDeps = opts.onboardDeps
-	pairing.configure("http://127.0.0.1:0", func(context.Context) (string, domain.PairingCode, error) {
+	pairing.configure("http://127.0.0.1:0", func(context.Context, domain.DeviceScope) (string, domain.PairingCode, error) {
 		return "", domain.PairingCode{}, errors.New("unused")
 	})
 	socket := pairingControlSocket{
@@ -1282,6 +1282,7 @@ func TestOnboardInDaemonLetsOtherProjectsWorkAndHoldsNewProject(t *testing.T) {
 	if err := f.st.Write(t.Context(), func(tx *store.WriteTx) error {
 		return tx.PutDevice(t.Context(), domain.Device{
 			ID: "device-test", DisplayName: "Test device", Status: domain.DeviceActive, PairedAt: time.Now().UTC(),
+			Scope: domain.DeviceScopeOperator,
 		})
 	}); err != nil {
 		t.Fatal(err)

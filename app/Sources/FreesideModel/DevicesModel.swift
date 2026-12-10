@@ -120,6 +120,8 @@ package final class DevicesModel {
                 loadState = .loaded
                 revokeFailure = nil
                 notificationsFailure = nil
+            case .forbidden:
+                fail(status: 403)
             case .undocumented(let status, _):
                 fail(status: status)
             }
@@ -157,6 +159,8 @@ package final class DevicesModel {
                 await load()
             case .notFound:
                 await load()
+                revokeFailure = Self.revokeFailureMessage
+            case .forbidden:
                 revokeFailure = Self.revokeFailureMessage
             case .undocumented(let status, _):
                 if status == 401 {

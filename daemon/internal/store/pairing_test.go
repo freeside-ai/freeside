@@ -113,6 +113,7 @@ func TestConsumePairingCodeSingleWinner(t *testing.T) {
 	second := domain.Device{
 		ID: "device-2", DisplayName: "Ben's iPad",
 		Status: domain.DeviceActive, PairedAt: f.device.PairedAt,
+		Scope: domain.DeviceScopeOperator,
 	}
 	err := s.Write(ctx, func(tx *store.WriteTx) error {
 		if err := tx.PutDevice(ctx, second); err != nil {
@@ -193,6 +194,7 @@ func TestMintRejectsPreConsumedCode(t *testing.T) {
 	crafted := domain.PairingCode{
 		CodeHash:  "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		CreatedAt: f.pairingCode.CreatedAt, ExpiresAt: f.pairingCode.ExpiresAt,
+		Scope: domain.DeviceScopeOperator,
 	}
 	crafted.ConsumedAt = ptrTime(f.pairingCode.CreatedAt.Add(time.Minute))
 	deviceID := f.device.ID
@@ -215,6 +217,7 @@ func TestConsumeSecondCodeSameDevice(t *testing.T) {
 	second := domain.PairingCode{
 		CodeHash:  "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
 		CreatedAt: f.pairingCode.CreatedAt, ExpiresAt: f.pairingCode.ExpiresAt,
+		Scope: domain.DeviceScopeOperator,
 	}
 	err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		if err := tx.MintPairingCode(ctx, second); err != nil {

@@ -97,9 +97,9 @@ func TestSendTestNoticeFailuresNeverNameTheTopic(t *testing.T) {
 }
 
 func deviceAuthorizer(tokens map[string]domain.DeviceID) signet.RequestAuthorizer {
-	return func(r *http.Request) (domain.DeviceID, bool) {
+	return func(r *http.Request) (signet.AuthorizedDevice, bool) {
 		id, ok := tokens[r.Header.Get("Authorization")]
-		return id, ok
+		return signet.AuthorizedDevice{ID: id, Scope: domain.DeviceScopeOperator}, ok
 	}
 }
 

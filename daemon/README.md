@@ -647,6 +647,26 @@ as private pairing material. The code expires after ten minutes and can enroll
 one device; ordinary daemon logs do not contain it. Existing codes retain
 their original expiry and redemption state.
 
+`-scope` picks the scope the code grants: `operator` (the default, the
+authority every paired device has had) or `submit_only`, for an agent in an
+external harness that only submits tasks:
+
+```sh
+freesided pairing-code -state-dir /path/to/existing/daemon-state -scope submit_only
+```
+
+The scope is stored on the code and copied to the device it enrolls; the
+pairing request can't name one, and a device keeps its scope for life. A
+`submit_only` device may read `GET /sync/revision` (long poll included) and
+send a `submit_task` command that names no attachment. Every other route,
+command kind, and write answers `403`, and the device gets no notification
+deliveries. The JSON line the command prints is the same for either scope;
+the pairing preview reports the scope as `granted_scope`, and the Mac and
+iPhone app pairs only with an `operator` code. A control-socket request that
+names no scope mints an `operator` code, so an older CLI keeps working. An
+operator device sees each device's `scope` in `GET /devices` and can revoke
+a `submit_only` device.
+
 The CLI contacts the daemon through its private `pairing-control.json`
 advertisement and the same Unix socket. Both ends check kernel peer credentials on
 macOS and Linux. The socket lives in a short `0700` temporary directory because

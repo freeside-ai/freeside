@@ -71,7 +71,7 @@ public final class PairingModel {
 
     public var canSubmit: Bool {
         !Self.canonicalPairingCode(pairingCode).isEmpty && !displayName.isEmpty
-            && phase != .pairing && facts != nil
+            && phase != .pairing && facts?.granted_scope == ._operator
     }
 
     public func prefillPairingCode(_ code: String) {
@@ -169,6 +169,8 @@ public final class PairingModel {
     public static func scopeLabel(_ scope: Components.Schemas.DeviceScope) -> String {
         switch scope {
         case ._operator: "Full operator control, revocable from the host"
+        case .submit_only: "Submits tasks only; this app needs an operator code"
+        case .unknown: "A scope this app doesn't know; this app needs an operator code"
         }
     }
 

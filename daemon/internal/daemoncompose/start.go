@@ -80,7 +80,7 @@ type StartOptions struct {
 
 type ControlSocket interface {
 	daemonshell.PairingControl
-	Configure(apiURL string, mint func(context.Context) (string, domain.PairingCode, error))
+	Configure(apiURL string, mint func(context.Context, domain.DeviceScope) (string, domain.PairingCode, error))
 	RegisterRoutes(ControlRouteInputs)
 	Publish() error
 }
@@ -581,7 +581,7 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 	if scenarioWiring != nil {
 		d.startScenarioLoops(parent, ctx, cfg, scenarioWiring, workflow)
 	}
-	pairingCode, minted, err := attention.MintPairingCode(parent)
+	pairingCode, minted, err := attention.MintPairingCode(parent, domain.DeviceScopeOperator)
 	if err != nil {
 		return nil, fmt.Errorf("mint startup pairing code: %w", err)
 	}

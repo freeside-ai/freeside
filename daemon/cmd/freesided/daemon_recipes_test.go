@@ -97,7 +97,7 @@ func TestRunningDaemonApprovesAdoptedRecipes(t *testing.T) {
 		if card, err = signet.OpenImagePolicyAdoptionItem(ctx, tx, blobs, instance.ID, at); err != nil {
 			return err
 		}
-		return tx.PutDevice(ctx, domain.Device{ID: device, DisplayName: "Phone", Status: domain.DeviceActive, PairedAt: at})
+		return tx.PutDevice(ctx, domain.Device{ID: device, DisplayName: "Phone", Status: domain.DeviceActive, PairedAt: at, Scope: domain.DeviceScopeOperator})
 	}); err != nil {
 		t.Fatal(err)
 	}

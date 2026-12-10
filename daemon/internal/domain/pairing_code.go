@@ -6,11 +6,12 @@ import (
 )
 
 type PairingCode struct {
-	CodeHash   Digest     `json:"code_hash"`
-	CreatedAt  time.Time  `json:"created_at"`
-	ExpiresAt  time.Time  `json:"expires_at"`
-	ConsumedAt *time.Time `json:"consumed_at"`
-	DeviceID   *DeviceID  `json:"device_id"`
+	CodeHash   Digest      `json:"code_hash"`
+	CreatedAt  time.Time   `json:"created_at"`
+	ExpiresAt  time.Time   `json:"expires_at"`
+	ConsumedAt *time.Time  `json:"consumed_at"`
+	DeviceID   *DeviceID   `json:"device_id"`
+	Scope      DeviceScope `json:"scope"`
 }
 
 func (p PairingCode) Validate() error {
@@ -19,6 +20,9 @@ func (p PairingCode) Validate() error {
 	}
 	if !isSHA256Digest(string(p.CodeHash)) {
 		return fmt.Errorf("pairing code code_hash: %w", ErrPlaintextCredential)
+	}
+	if !p.Scope.valid() {
+		return fmt.Errorf("pairing code scope %q: %w", p.Scope, ErrInvalidDeviceScope)
 	}
 	if p.CreatedAt.IsZero() {
 		return fmt.Errorf("pairing code created_at: %w", ErrMissingTimestamp)

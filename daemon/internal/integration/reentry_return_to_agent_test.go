@@ -34,6 +34,7 @@ func TestReenteredReadyItemOffersNoReturnToAgent(t *testing.T) {
 	if err := p.store.Write(p.ctx, func(tx *store.WriteTx) error {
 		return tx.PutDevice(p.ctx, domain.Device{
 			ID: deviceID, DisplayName: "Re-entry device", Status: domain.DeviceActive, PairedAt: p.now,
+			Scope: domain.DeviceScopeOperator,
 		})
 	}); err != nil {
 		t.Fatal(err)

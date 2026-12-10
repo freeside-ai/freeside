@@ -13,6 +13,7 @@ type Device struct {
 	Status      DeviceStatus `json:"status"`
 	PairedAt    time.Time    `json:"paired_at"`
 	RevokedAt   *time.Time   `json:"revoked_at"`
+	Scope       DeviceScope  `json:"scope"`
 }
 
 func (d Device) Validate() error {
@@ -24,6 +25,9 @@ func (d Device) Validate() error {
 	}
 	if !d.Status.valid() {
 		return fmt.Errorf("device status %q: %w", d.Status, ErrInvalidDeviceStatus)
+	}
+	if !d.Scope.valid() {
+		return fmt.Errorf("device scope %q: %w", d.Scope, ErrInvalidDeviceScope)
 	}
 	if d.PairedAt.IsZero() {
 		return fmt.Errorf("device paired_at: %w", ErrMissingTimestamp)
@@ -47,6 +51,44 @@ func (d Device) Validate() error {
 		}
 	}
 	return nil
+}
+
+func ParseDeviceScope(value string) (DeviceScope, error) {
+	scope := DeviceScope(value)
+	if !scope.valid() {
+		return "", fmt.Errorf("device scope %q: %w", value, ErrInvalidDeviceScope)
+	}
+	return scope, nil
+}
+
+func (s DeviceScope) MaySend(kind CommandKind) bool {
+	switch s {
+	case DeviceScopeOperator:
+		return true
+	case DeviceScopeSubmitOnly:
+		return kind == CommandKindSubmitTask
+	}
+	return false
+}
+
+func (s DeviceScope) ReceivesDeliveries() bool {
+	switch s {
+	case DeviceScopeOperator:
+		return true
+	case DeviceScopeSubmitOnly:
+		return false
+	}
+	return false
+}
+
+func (s DeviceScope) MayNameAttachments() bool {
+	switch s {
+	case DeviceScopeOperator:
+		return true
+	case DeviceScopeSubmitOnly:
+		return false
+	}
+	return false
 }
 
 type DeviceCredential struct {

@@ -135,7 +135,7 @@ func assertNoCredentialMaterial(t *testing.T, f fixture, body string, tokens ...
 		if err := json.Unmarshal(entry["device"], &device); err != nil {
 			t.Fatalf("decode raw device: %v", err)
 		}
-		if got, want := slices.Sorted(maps.Keys(device)), []string{"display_name", "id", "paired_at", "revoked_at", "status"}; !slices.Equal(got, want) {
+		if got, want := slices.Sorted(maps.Keys(device)), []string{"display_name", "id", "paired_at", "revoked_at", "scope", "status"}; !slices.Equal(got, want) {
 			t.Errorf("device fields = %v, want %v", got, want)
 		}
 	}
@@ -174,8 +174,8 @@ func TestHTTPActivityRecordingFailureDoesNotDenyTheRequest(t *testing.T) {
 	var logs bytes.Buffer
 	service := signet.NewService(f.store,
 		signet.WithLogger(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))))
-	handler := signet.NewHTTPHandler(service, func(*http.Request) (domain.DeviceID, bool) {
-		return "device-without-a-row", true
+	handler := signet.NewHTTPHandler(service, func(*http.Request) (signet.AuthorizedDevice, bool) {
+		return signet.AuthorizedDevice{ID: "device-without-a-row", Scope: domain.DeviceScopeOperator}, true
 	})
 
 	response := bearerRequest(t, handler, http.MethodGet, "/devices", "Bearer unused", nil)
@@ -203,8 +203,8 @@ func TestHTTPCanceledRequestActivityLogsAtDebug(t *testing.T) {
 	var logs bytes.Buffer
 	service := signet.NewService(f.store,
 		signet.WithLogger(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))))
-	handler := signet.NewHTTPHandler(service, func(*http.Request) (domain.DeviceID, bool) {
-		return f.device.ID, true
+	handler := signet.NewHTTPHandler(service, func(*http.Request) (signet.AuthorizedDevice, bool) {
+		return signet.AuthorizedDevice{ID: f.device.ID, Scope: domain.DeviceScopeOperator}, true
 	})
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

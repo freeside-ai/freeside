@@ -2,11 +2,14 @@ package signet
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
 type changeBroadcaster struct {
@@ -106,4 +109,26 @@ func TestDeliveryPassesWakeForACommitDuringAPass(t *testing.T) {
 		cancel()
 		<-done
 	})
+}
+
+func TestOwedDeliveriesSkipADeviceThatReceivesNone(t *testing.T) {
+	t.Parallel()
+	pairedAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	created := pairedAt.Add(time.Hour)
+	item := domain.AttentionItem{ID: "item-1", Status: domain.StatusOpen, CreatedAt: &created}
+	devices := []domain.Device{
+		{ID: "device-operator", Status: domain.DeviceActive, PairedAt: pairedAt, Scope: domain.DeviceScopeOperator},
+		{ID: "device-submit-only", Status: domain.DeviceActive, PairedAt: pairedAt, Scope: domain.DeviceScopeSubmitOnly},
+	}
+	preferences := map[domain.DeviceID]domain.DeviceNotificationPreference{}
+	for _, device := range devices {
+		preferences[device.ID] = domain.DeviceNotificationPreference{DeviceID: device.ID, Enabled: true, UpdatedAt: pairedAt}
+	}
+
+	owed := owedDeliveries([]domain.AttentionItem{item}, devices, preferences, nil, created)
+
+	want := []owedDelivery{{itemID: "item-1", deviceID: "device-operator"}}
+	if !slices.Equal(owed, want) {
+		t.Fatalf("owed = %+v, want %+v", owed, want)
+	}
 }

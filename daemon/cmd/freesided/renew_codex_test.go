@@ -67,7 +67,7 @@ func TestRenewCodexRecoveryWithExecutionDisabled(t *testing.T) {
 		t.Fatal("recovery started execution")
 	}
 	if err := h.Store.Write(ctx, func(tx *store.WriteTx) error {
-		return tx.PutDevice(ctx, domain.Device{ID: "recovery-device", DisplayName: "Recovery", Status: domain.DeviceActive, PairedAt: time.Now().UTC()})
+		return tx.PutDevice(ctx, domain.Device{ID: "recovery-device", DisplayName: "Recovery", Status: domain.DeviceActive, PairedAt: time.Now().UTC(), Scope: domain.DeviceScopeOperator})
 	}); err != nil {
 		t.Fatal(err)
 	}

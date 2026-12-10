@@ -99,6 +99,7 @@ func newServiceFixture(t *testing.T, seedItem, datedItem bool) fixture {
 	device := domain.Device{
 		ID: "device-1", DisplayName: "Ben's iPhone",
 		Status: domain.DeviceActive, PairedAt: start,
+		Scope: domain.DeviceScopeOperator,
 	}
 	if err := s.Write(ctx, func(tx *store.WriteTx) error { return tx.PutDevice(ctx, device) }); err != nil {
 		t.Fatalf("seed device: %v", err)
@@ -214,6 +215,7 @@ func (f fixture) seedDevice(t *testing.T, id domain.DeviceID) {
 	device := domain.Device{
 		ID: id, DisplayName: "seeded " + string(id),
 		Status: domain.DeviceActive, PairedAt: f.device.PairedAt,
+		Scope: domain.DeviceScopeOperator,
 	}
 	if err := f.store.Write(context.Background(), func(tx *store.WriteTx) error {
 		return tx.PutDevice(context.Background(), device)

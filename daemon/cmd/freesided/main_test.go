@@ -538,6 +538,7 @@ func TestRunDrivesFakeWorkflow(t *testing.T) {
 		return tx.PutDevice(ctx, domain.Device{
 			ID: "device-1", DisplayName: "Device 1",
 			Status: domain.DeviceActive, PairedAt: pairedAt,
+			Scope: domain.DeviceScopeOperator,
 		})
 	}); err != nil {
 		t.Fatalf("put device: %v", err)

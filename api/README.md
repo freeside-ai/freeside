@@ -107,6 +107,14 @@ daemon and the app beside the digest, and `GET /health` reports them as
   real break oasdiff can't tell apart: a one-value response enum widened.
   The check doesn't catch it, so the author and reviewer raise the level
   by hand for one.
+- **Level 4 kept the floor at 0.** It widened `DeviceScope` from the
+  one value `operator` to `operator`, `submit_only`, and `unknown`. A
+  level 3 app reads `DeviceScope` only in a pairing preview's
+  `granted_scope`, so a `submit_only` code's preview fails to decode there
+  and the app can't pair with it. That is the refusal it should give. With
+  an `operator` code it pairs as before, never meets the `403` a
+  `submit_only` device gets, and ignores the added `scope` and `repo`
+  fields, so the daemon still serves it.
 
 ## Task Submission Duplicate Refusal
 

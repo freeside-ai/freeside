@@ -27,7 +27,7 @@ func TestMintPairingCodeDisplaysPlaintextPersistsDigest(t *testing.T) {
 	f := newFixture(t)
 	before := f.revision(t)
 
-	plaintext, code, err := f.service.MintPairingCode(ctx)
+	plaintext, code, err := f.service.MintPairingCode(ctx, domain.DeviceScopeOperator)
 	if err != nil {
 		t.Fatalf("MintPairingCode: %v", err)
 	}
@@ -65,7 +65,7 @@ func TestPairGrantsDeviceAndOneTimeToken(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := newFixture(t)
-	plaintext, _, err := f.service.MintPairingCode(ctx)
+	plaintext, _, err := f.service.MintPairingCode(ctx, domain.DeviceScopeOperator)
 	if err != nil {
 		t.Fatalf("MintPairingCode: %v", err)
 	}
@@ -125,7 +125,7 @@ func TestPairGrantTopicsArePrivatePerDevice(t *testing.T) {
 	f := newFixture(t)
 	grants := make([]signet.PairingGrant, 0, 2)
 	for _, name := range []string{"First", "Second"} {
-		code, _, err := f.service.MintPairingCode(ctx)
+		code, _, err := f.service.MintPairingCode(ctx, domain.DeviceScopeOperator)
 		if err != nil {
 			t.Fatalf("MintPairingCode: %v", err)
 		}
@@ -153,7 +153,7 @@ func TestPairRequiresUsableNtfyBeforeConsumingCode(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := newFixture(t)
-	code, _, err := f.service.MintPairingCode(ctx)
+	code, _, err := f.service.MintPairingCode(ctx, domain.DeviceScopeOperator)
 	if err != nil {
 		t.Fatalf("MintPairingCode: %v", err)
 	}
@@ -204,13 +204,13 @@ func TestPairRejectsExpiredConsumedUnknownCodes(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
 
-	expiredCode, _, err := f.service.MintPairingCode(ctx)
+	expiredCode, _, err := f.service.MintPairingCode(ctx, domain.DeviceScopeOperator)
 	if err != nil {
 		t.Fatalf("mint expired-case code: %v", err)
 	}
 	*f.now = f.now.Add(10 * time.Minute)
 
-	consumedCode, _, err := f.service.MintPairingCode(ctx)
+	consumedCode, _, err := f.service.MintPairingCode(ctx, domain.DeviceScopeOperator)
 	if err != nil {
 		t.Fatalf("mint consumed-case code: %v", err)
 	}
@@ -239,7 +239,7 @@ func TestPreviewPairingReturnsFactsWithoutConsuming(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := newFixture(t)
-	plaintext, code, err := f.service.MintPairingCode(ctx)
+	plaintext, code, err := f.service.MintPairingCode(ctx, domain.DeviceScopeOperator)
 	if err != nil {
 		t.Fatalf("MintPairingCode: %v", err)
 	}
@@ -279,13 +279,13 @@ func TestPreviewPairingRejectsExpiredConsumedUnknownCodes(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
 
-	expiredCode, _, err := f.service.MintPairingCode(ctx)
+	expiredCode, _, err := f.service.MintPairingCode(ctx, domain.DeviceScopeOperator)
 	if err != nil {
 		t.Fatalf("mint expired-case code: %v", err)
 	}
 	*f.now = f.now.Add(10 * time.Minute)
 
-	consumedCode, _, err := f.service.MintPairingCode(ctx)
+	consumedCode, _, err := f.service.MintPairingCode(ctx, domain.DeviceScopeOperator)
 	if err != nil {
 		t.Fatalf("mint consumed-case code: %v", err)
 	}
@@ -314,7 +314,7 @@ func TestPairingFailsClosedWithoutHostFacts(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := newFixture(t)
-	plaintext, _, err := f.service.MintPairingCode(ctx)
+	plaintext, _, err := f.service.MintPairingCode(ctx, domain.DeviceScopeOperator)
 	if err != nil {
 		t.Fatalf("MintPairingCode: %v", err)
 	}
@@ -340,7 +340,7 @@ func TestPairSingleDevicePerCode(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := newFixture(t)
-	plaintext, code, err := f.service.MintPairingCode(ctx)
+	plaintext, code, err := f.service.MintPairingCode(ctx, domain.DeviceScopeOperator)
 	if err != nil {
 		t.Fatalf("MintPairingCode: %v", err)
 	}
@@ -381,7 +381,7 @@ func TestPairNormalizesTypedCodes(t *testing.T) {
 		return typed[:4] + "-" + typed[4:]
 	}
 	for i := 0; ; i++ {
-		plaintext, _, err := f.service.MintPairingCode(ctx)
+		plaintext, _, err := f.service.MintPairingCode(ctx, domain.DeviceScopeOperator)
 		if err != nil {
 			t.Fatalf("MintPairingCode: %v", err)
 		}
@@ -402,7 +402,7 @@ func TestPairClampsBackwardsClock(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := newFixture(t)
-	plaintext, code, err := f.service.MintPairingCode(ctx)
+	plaintext, code, err := f.service.MintPairingCode(ctx, domain.DeviceScopeOperator)
 	if err != nil {
 		t.Fatalf("MintPairingCode: %v", err)
 	}
@@ -433,7 +433,7 @@ func TestPairRejectsEmptyDisplayNameBeforeConsuming(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := newFixture(t)
-	plaintext, _, err := f.service.MintPairingCode(ctx)
+	plaintext, _, err := f.service.MintPairingCode(ctx, domain.DeviceScopeOperator)
 	if err != nil {
 		t.Fatalf("MintPairingCode: %v", err)
 	}
@@ -457,6 +457,7 @@ func TestPairingWithoutAKeyRejectsAsAnUnknownCode(t *testing.T) {
 		return tx.MintPairingCode(ctx, domain.PairingCode{
 			CodeHash:  domain.Digest(contentaddr.Format(unkeyedHash.Sum(nil))),
 			CreatedAt: *f.now, ExpiresAt: f.now.Add(10 * time.Minute),
+			Scope: domain.DeviceScopeOperator,
 		})
 	}); err != nil {
 		t.Fatalf("seed a code under the empty key: %v", err)
@@ -466,7 +467,7 @@ func TestPairingWithoutAKeyRejectsAsAnUnknownCode(t *testing.T) {
 		signet.WithClock(func() time.Time { return *f.now }),
 		signet.WithNtfy(signet.NtfyConfig{BaseURL: "https://ntfy.example", TopicKey: testTopicKey}),
 	)
-	if _, _, err := keyless.MintPairingCode(ctx); err == nil {
+	if _, _, err := keyless.MintPairingCode(ctx, domain.DeviceScopeOperator); err == nil {
 		t.Error("MintPairingCode without a key succeeded")
 	}
 	if _, err := keyless.PreviewPairing(ctx, plaintext); !errors.Is(err, signet.ErrPairingRejected) {
@@ -481,7 +482,7 @@ func TestPairingCodeHashIsKeyedByThePairingKey(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := newFixture(t)
-	plaintext, code, err := f.service.MintPairingCode(ctx)
+	plaintext, code, err := f.service.MintPairingCode(ctx, domain.DeviceScopeOperator)
 	if err != nil {
 		t.Fatalf("MintPairingCode: %v", err)
 	}
@@ -507,7 +508,7 @@ func TestPairIssuesA256BitSecretAndStoresTheWholeTokenDigest(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := newFixture(t)
-	plaintext, _, err := f.service.MintPairingCode(ctx)
+	plaintext, _, err := f.service.MintPairingCode(ctx, domain.DeviceScopeOperator)
 	if err != nil {
 		t.Fatalf("MintPairingCode: %v", err)
 	}
@@ -547,7 +548,7 @@ func TestMintPairingCodeNeverLogsThePlaintext(t *testing.T) {
 		signet.WithClock(func() time.Time { return *f.now }),
 		signet.WithLogger(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))),
 	)
-	plaintext, _, err := service.MintPairingCode(context.Background())
+	plaintext, _, err := service.MintPairingCode(context.Background(), domain.DeviceScopeOperator)
 	if err != nil {
 		t.Fatal(err)
 	}

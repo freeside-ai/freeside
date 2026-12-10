@@ -245,7 +245,7 @@ func TestPrePublicationFeedbackExportRecordsExportOnly(t *testing.T) {
 	}
 	const deviceID domain.DeviceID = "pre-publication-device"
 	if err := p.store.Write(p.ctx, func(tx *store.WriteTx) error {
-		return tx.PutDevice(p.ctx, domain.Device{ID: deviceID, DisplayName: "Pre-publication device", Status: domain.DeviceActive, PairedAt: p.now})
+		return tx.PutDevice(p.ctx, domain.Device{ID: deviceID, DisplayName: "Pre-publication device", Status: domain.DeviceActive, PairedAt: p.now, Scope: domain.DeviceScopeOperator})
 	}); err != nil {
 		t.Fatal(err)
 	}

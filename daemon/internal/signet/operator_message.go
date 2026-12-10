@@ -37,7 +37,7 @@ func (s *Service) sendWriterMessage(ctx context.Context, in ClientCommand) (Comm
 		RunID: p.RunID, InvocationID: p.InvocationID, Text: p.Text,
 	}
 	m, revision, err := s.sendOperatorMessage(ctx, request, func(tx *store.WriteTx) error {
-		return gateActiveDevice(ctx, tx, in.DeviceID)
+		return gateActiveCommandSender(ctx, tx, in.DeviceID, domain.CommandKindSendWriterMessage)
 	})
 	if err != nil {
 		return CommandResult{}, fmt.Errorf("submit command %q: %w", in.CommandID, err)

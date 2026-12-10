@@ -219,6 +219,7 @@ func newFindingAdjudicationFixtureWithOptions(
 	if err := st.Write(ctx, func(tx *store.WriteTx) error {
 		if err := tx.PutDevice(ctx, domain.Device{
 			ID: "device-test", DisplayName: "Test operator", Status: domain.DeviceActive, PairedAt: createdAt,
+			Scope: domain.DeviceScopeOperator,
 		}); err != nil {
 			return err
 		}

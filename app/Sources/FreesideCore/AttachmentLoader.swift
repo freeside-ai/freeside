@@ -790,7 +790,7 @@ public final class AttachmentLoader {
                     bytes.append(contentsOf: chunk)
                 }
                 return .bytes(bytes)
-            case .notFound, .undocumented:
+            case .notFound, .forbidden, .undocumented:
                 return .unavailable
             }
         } catch {

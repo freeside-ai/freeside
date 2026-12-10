@@ -20,7 +20,7 @@ func (s *Service) SetDeviceNotifications(
 ) (DeviceListEntry, error) {
 	var out DeviceListEntry
 	err := s.store.Write(ctx, func(tx *store.WriteTx) error {
-		if err := gateActiveDevice(ctx, tx, caller); err != nil {
+		if err := gateActiveOperator(ctx, tx, caller); err != nil {
 			return fmt.Errorf("set notifications of device %q: caller %w", id, err)
 		}
 		device, snap, err := tx.GetDeviceSnapshot(ctx, id)
@@ -65,7 +65,8 @@ func deviceListEntry(
 ) DeviceListEntry {
 	entry := DeviceListEntry{
 		AsOfRevision: snap.AsOfRevision, EntityVersion: snap.EntityVersion,
-		Device: device, NotificationsEnabled: notificationsEnabled && device.Status == domain.DeviceActive,
+		Device: device, NotificationsEnabled: notificationsEnabled && device.Status == domain.DeviceActive &&
+			device.Scope.ReceivesDeliveries(),
 	}
 	if lastSeenAt, ok := activity[device.ID]; ok {
 		entry.LastSeenAt = &lastSeenAt
@@ -95,7 +96,7 @@ func (h httpHandler) setDeviceNotifications(w http.ResponseWriter, r *http.Reque
 	entry, err := h.service.SetDeviceNotifications(
 		r.Context(), caller, domain.DeviceID(r.PathValue("device_id")), *request.Enabled)
 	if err != nil {
-		if errors.Is(err, ErrDeviceNotActive) {
+		if errors.Is(err, ErrDeviceNotActive) || errors.Is(err, ErrDeviceScopeRefused) {
 			writeJSON(w, http.StatusForbidden, errorResponse{Message: err.Error()})
 			return
 		}

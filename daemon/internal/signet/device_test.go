@@ -176,7 +176,7 @@ func TestCommandRetryAfterRevocationNoNewEffect(t *testing.T) {
 func pairedDevice(t *testing.T, f fixture, label string) (string, domain.DeviceID) {
 	t.Helper()
 	ctx := context.Background()
-	plaintext, _, err := f.service.MintPairingCode(ctx)
+	plaintext, _, err := f.service.MintPairingCode(ctx, domain.DeviceScopeOperator)
 	if err != nil {
 		t.Fatalf("MintPairingCode: %v", err)
 	}
@@ -192,7 +192,8 @@ func authorize(f fixture, header string) (domain.DeviceID, bool) {
 	if header != "" {
 		request.Header.Set("Authorization", header)
 	}
-	return signet.NewRequestAuthorizer(f.store)(request)
+	device, ok := signet.NewRequestAuthorizer(f.store)(request)
+	return device.ID, ok
 }
 
 func TestRequestAuthorizerVerifiesCredential(t *testing.T) {

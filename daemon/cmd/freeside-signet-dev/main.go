@@ -321,7 +321,7 @@ func (c controlHandler) restore(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c controlHandler) mintPairingCode(w http.ResponseWriter, r *http.Request) {
-	plaintext, _, err := c.service.MintPairingCode(r.Context())
+	plaintext, _, err := c.service.MintPairingCode(r.Context(), domain.DeviceScopeOperator)
 	if err != nil {
 		controlError(w, err)
 		return

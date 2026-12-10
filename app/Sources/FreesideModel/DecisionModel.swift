@@ -1211,6 +1211,9 @@ public final class DecisionModel {
                 case .unprocessableContent:
                     notSent(command, "\(name) changed after it was saved, so the message wasn't sent")
                     return false
+                case .forbidden:
+                    store.publish(.unauthenticated)
+                    failure = "\(name) didn't upload (status 403)"
                 case .undocumented(let statusCode, _):
                     switch statusCode {
                     case 401, 403:

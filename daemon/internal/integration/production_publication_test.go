@@ -4169,6 +4169,7 @@ func TestProductionReviewRecoveryAdvancesAndPreservesFailure(t *testing.T) {
 		return tx.PutDevice(p.ctx, domain.Device{
 			ID: deviceID, DisplayName: "Review recovery device",
 			Status: domain.DeviceActive, PairedAt: p.now,
+			Scope: domain.DeviceScopeOperator,
 		})
 	}); err != nil {
 		t.Fatal(err)
@@ -4257,6 +4258,7 @@ func TestProductionReviewRecoveryAtHardLimitEscalatesUnderDistinctItem(t *testin
 		return tx.PutDevice(p.ctx, domain.Device{
 			ID: deviceID, DisplayName: "Hard-limit recovery device",
 			Status: domain.DeviceActive, PairedAt: p.now,
+			Scope: domain.DeviceScopeOperator,
 		})
 	}); err != nil {
 		t.Fatal(err)
@@ -5899,6 +5901,7 @@ func TestProductionPublicationReevaluationCanBlockAgainAndStop(t *testing.T) {
 		return tx.PutDevice(p.ctx, domain.Device{
 			ID: deviceID, DisplayName: "Stop reevaluated block device",
 			Status: domain.DeviceActive, PairedAt: p.now,
+			Scope: domain.DeviceScopeOperator,
 		})
 	}); err != nil {
 		t.Fatal(err)
@@ -5941,6 +5944,7 @@ func submitPublicationRerun(
 		return tx.PutDevice(p.ctx, domain.Device{
 			ID: deviceID, DisplayName: "Publication reevaluation device",
 			Status: domain.DeviceActive, PairedAt: p.now,
+			Scope: domain.DeviceScopeOperator,
 		})
 	}); err != nil {
 		t.Fatal(err)
@@ -6064,6 +6068,7 @@ func TestProductionPublicationReadyPrecedesHoldSupersession(t *testing.T) {
 					return tx.PutDevice(p.ctx, domain.Device{
 						ID: deviceID, DisplayName: "Ready recovery device",
 						Status: domain.DeviceActive, PairedAt: fakePublicationTime,
+						Scope: domain.DeviceScopeOperator,
 					})
 				}); err != nil {
 					t.Fatal(err)
@@ -6399,6 +6404,7 @@ func TestProductionVerificationAndHeadMismatchNeverReachExternalEffects(t *testi
 			return tx.PutDevice(p.ctx, domain.Device{
 				ID: deviceID, DisplayName: "Blocked recovery device",
 				Status: domain.DeviceActive, PairedAt: fakePublicationTime,
+				Scope: domain.DeviceScopeOperator,
 			})
 		}); err != nil {
 			t.Fatal(err)
@@ -7716,6 +7722,7 @@ func submitOnParkedConfigurationItem(
 		return tx.PutDevice(p.ctx, domain.Device{
 			ID: deviceID, DisplayName: "Configuration recovery device",
 			Status: domain.DeviceActive, PairedAt: p.now,
+			Scope: domain.DeviceScopeOperator,
 		})
 	}); err != nil {
 		t.Fatal(err)

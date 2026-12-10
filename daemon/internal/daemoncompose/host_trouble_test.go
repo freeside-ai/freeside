@@ -208,6 +208,7 @@ func TestHostTroubleLifecycle(t *testing.T) {
 	if err := st.Store.Write(t.Context(), func(tx *store.WriteTx) error {
 		return tx.PutDevice(t.Context(), domain.Device{
 			ID: "device-1", DisplayName: "Phone", Status: domain.DeviceActive, PairedAt: activeResourceTestTime,
+			Scope: domain.DeviceScopeOperator,
 		})
 	}); err != nil {
 		t.Fatal(err)
@@ -329,6 +330,7 @@ func TestHostTroubleOffersTheDeclaration(t *testing.T) {
 	if err := st.Store.Write(t.Context(), func(tx *store.WriteTx) error {
 		return tx.PutDevice(t.Context(), domain.Device{
 			ID: "device-1", DisplayName: "Phone", Status: domain.DeviceActive, PairedAt: activeResourceTestTime,
+			Scope: domain.DeviceScopeOperator,
 		})
 	}); err != nil {
 		t.Fatal(err)
@@ -460,6 +462,7 @@ func TestHostTroubleDeclaresThroughEitherNotice(t *testing.T) {
 			if err := st.Store.Write(t.Context(), func(tx *store.WriteTx) error {
 				return tx.PutDevice(t.Context(), domain.Device{
 					ID: "device-1", DisplayName: "Phone", Status: domain.DeviceActive, PairedAt: activeResourceTestTime,
+					Scope: domain.DeviceScopeOperator,
 				})
 			}); err != nil {
 				t.Fatal(err)

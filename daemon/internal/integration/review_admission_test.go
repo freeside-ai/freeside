@@ -306,6 +306,7 @@ func TestProductionRecoveredReviewContradictionFreesItsSlot(t *testing.T) {
 				return tx.PutDevice(p.ctx, domain.Device{
 					ID: deviceID, DisplayName: "Recovered slot device",
 					Status: domain.DeviceActive, PairedAt: p.now,
+					Scope: domain.DeviceScopeOperator,
 				})
 			}); err != nil {
 				t.Fatal(err)

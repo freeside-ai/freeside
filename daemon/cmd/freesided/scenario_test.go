@@ -396,6 +396,7 @@ func recordScenarioDevice(t *testing.T, h *daemon) {
 		return tx.PutDevice(t.Context(), domain.Device{
 			ID: "device-scenario", DisplayName: "Scenario approver",
 			Status: domain.DeviceActive, PairedAt: time.Now().UTC(),
+			Scope: domain.DeviceScopeOperator,
 		})
 	}); err != nil {
 		t.Fatalf("put device: %v", err)

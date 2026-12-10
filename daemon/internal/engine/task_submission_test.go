@@ -131,6 +131,7 @@ func TestSubmitTaskReplaysRecordedV1Command(t *testing.T) {
 		return tx.PutDevice(ctx, domain.Device{
 			ID: "device-1", DisplayName: "Mac", Status: domain.DeviceActive,
 			PairedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+			Scope:    domain.DeviceScopeOperator,
 		})
 	}); err != nil {
 		t.Fatal(err)
@@ -240,6 +241,7 @@ func newGatedSubmitTaskHarness(
 		return tx.PutDevice(ctx, domain.Device{
 			ID: "device-1", DisplayName: "Mac", Status: domain.DeviceActive,
 			PairedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+			Scope:    domain.DeviceScopeOperator,
 		})
 	}); err != nil {
 		t.Fatalf("seed device: %v", err)

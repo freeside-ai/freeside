@@ -677,14 +677,16 @@
       "display_name": {
         "text": "owner/repo",
         "source": "name"
-      }
+      },
+      "repo": "owner/repo"
     },
     {
       "project_id": "project-empty",
       "display_name": {
         "text": "project-empty",
         "source": "identifier"
-      }
+      },
+      "repo": null
     }
   ]
 }

@@ -29,6 +29,7 @@ type pairingControlAddress struct {
 
 type pairingCodeRequest struct {
 	StateDir string `json:"state_dir"`
+	Scope    string `json:"scope,omitempty"`
 }
 
 type pairingCodeResult struct {
@@ -107,7 +108,7 @@ func newPairingControl(dbPath, stateDir string) (_ *pairingControl, err error) {
 	return p, nil
 }
 
-func (p *pairingControl) configure(apiURL string, mint func(context.Context) (string, domain.PairingCode, error)) {
+func (p *pairingControl) configure(apiURL string, mint func(context.Context, domain.DeviceScope) (string, domain.PairingCode, error)) {
 	mux := http.NewServeMux()
 	if p.stateDir != "" {
 		mux.HandleFunc("POST /pairing-code", func(w http.ResponseWriter, r *http.Request) {
@@ -117,7 +118,12 @@ func (p *pairingControl) configure(apiURL string, mint func(context.Context) (st
 				http.Error(w, "pairing control state directory mismatch or invalid request", http.StatusBadRequest)
 				return
 			}
-			code, record, err := mint(r.Context())
+			scope, err := requestedPairingScope(request.Scope)
+			if err != nil {
+				http.Error(w, "unregistered pairing scope", http.StatusBadRequest)
+				return
+			}
+			code, record, err := mint(r.Context(), scope)
 			if err != nil {
 				http.Error(w, "could not mint pairing code", http.StatusInternalServerError)
 				return
@@ -131,6 +137,13 @@ func (p *pairingControl) configure(apiURL string, mint func(context.Context) (st
 	}
 	p.server.Handler = mux
 	p.mux = mux
+}
+
+func requestedPairingScope(value string) (domain.DeviceScope, error) {
+	if value == "" {
+		return domain.DeviceScopeOperator, nil
+	}
+	return domain.ParseDeviceScope(value)
 }
 
 func canonicalPairingStateDir(path string) (string, error) {

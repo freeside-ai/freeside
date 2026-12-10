@@ -2,6 +2,7 @@ package signet
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -12,6 +13,7 @@ import (
 type ConfiguredProject struct {
 	ProjectID   domain.ProjectID   `json:"project_id"`
 	DisplayName domain.DisplayName `json:"display_name"`
+	Repo        *string            `json:"repo"`
 }
 
 func WithServedProjects(projects []domain.ProjectID) Option {
@@ -30,10 +32,26 @@ func configuredProjects(
 		if err != nil {
 			return nil, fmt.Errorf("project %q display name: %w", projectID, err)
 		}
+		repo, err := boundRepository(ctx, tx, projectID)
+		if err != nil {
+			return nil, err
+		}
 		out = append(out, ConfiguredProject{
 			ProjectID:   projectID,
 			DisplayName: name,
+			Repo:        repo,
 		})
 	}
 	return out, nil
+}
+
+func boundRepository(ctx context.Context, tx *store.ReadTx, projectID domain.ProjectID) (*string, error) {
+	project, err := tx.GetProject(ctx, projectID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("project %q repository: %w", projectID, err)
+	}
+	return &project.Repo, nil
 }

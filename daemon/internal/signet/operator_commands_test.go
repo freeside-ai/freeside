@@ -97,6 +97,7 @@ func newOperatorServiceAt(
 	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
 		return tx.PutDevice(t.Context(), domain.Device{
 			ID: "device-1", DisplayName: "Test Mac", Status: domain.DeviceActive, PairedAt: operatorAt,
+			Scope: domain.DeviceScopeOperator,
 		})
 	}); err != nil {
 		t.Fatal(err)

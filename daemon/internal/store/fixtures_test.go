@@ -242,12 +242,14 @@ func newFixtures(t *testing.T) fixtures {
 		device: domain.Device{
 			ID: "device-1", DisplayName: "Ben's iPhone",
 			Status: domain.DeviceActive, PairedAt: ts,
+			Scope: domain.DeviceScopeOperator,
 		},
 		credential: domain.DeviceCredential{ //nolint:gosec // fixture digest of a fixture string, not a credential
 			DeviceID: "device-1", Kind: domain.CredentialHash, Credential: "sha256:4d1566a1d7df42a8517456d60ea06ed284e535cfe4c956aa6ee172dbcdf945f7",
 		},
 		pairingCode: domain.PairingCode{
 			CodeHash: "sha256:e5da4a1cdb3c241cc8b3f2a9d7ba70a679960729bd9d8700791d412b34feef97", CreatedAt: ts, ExpiresAt: ts.Add(10 * time.Minute),
+			Scope: domain.DeviceScopeOperator,
 		},
 	}
 }

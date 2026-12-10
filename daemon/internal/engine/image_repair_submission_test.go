@@ -327,6 +327,7 @@ func TestSubmitImageRepairTaskReopensAfterTheTaskCloses(t *testing.T) {
 			return st.Write(ctx, func(tx *store.WriteTx) error {
 				if err := tx.PutDevice(ctx, domain.Device{
 					ID: "device-1", DisplayName: "Mac", Status: domain.DeviceActive, PairedAt: at,
+					Scope: domain.DeviceScopeOperator,
 				}); err != nil {
 					return err
 				}

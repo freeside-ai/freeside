@@ -319,6 +319,7 @@ func TestAnsweredCardOfAnUnfinishedRerunNeedsItsRerun(t *testing.T) {
 				return tx.PutDevice(u.p.ctx, domain.Device{
 					ID: deviceID, DisplayName: "Stop unfinished rerun device",
 					Status: domain.DeviceActive, PairedAt: u.p.now,
+					Scope: domain.DeviceScopeOperator,
 				})
 			}); err != nil {
 				t.Fatal(err)

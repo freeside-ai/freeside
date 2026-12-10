@@ -234,8 +234,8 @@ func TestReviewDisputeRejectsAnotherCandidateHead(t *testing.T) {
 func TestReviewDisputeHTTPCommandExecutesHumanRoutes(t *testing.T) {
 	t.Parallel()
 	f, command := parkedReviewDispute(t, false)
-	handler := signet.NewHTTPHandler(f.signet, func(*http.Request) (domain.DeviceID, bool) {
-		return command.DeviceID, true
+	handler := signet.NewHTTPHandler(f.signet, func(*http.Request) (signet.AuthorizedDevice, bool) {
+		return signet.AuthorizedDevice{ID: command.DeviceID, Scope: domain.DeviceScopeOperator}, true
 	})
 	body, err := json.Marshal(map[string]any{
 		"command_id": command.CommandID, "device_id": command.DeviceID,

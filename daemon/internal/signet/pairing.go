@@ -63,7 +63,7 @@ func (s *Service) pairingFacts(code domain.PairingCode) PairingFacts {
 		HostDisplayName: s.hostFacts.DisplayName,
 		CodeExpiresAt:   code.ExpiresAt.UTC(),
 		ConnectionMode:  s.hostFacts.ConnectionMode,
-		GrantedScope:    domain.DeviceScopeOperator,
+		GrantedScope:    code.Scope,
 	}
 }
 
@@ -91,7 +91,7 @@ type DeviceListEntry struct {
 	NotificationsEnabled bool          `json:"notifications_enabled"`
 }
 
-func (s *Service) MintPairingCode(ctx context.Context) (string, domain.PairingCode, error) {
+func (s *Service) MintPairingCode(ctx context.Context, scope domain.DeviceScope) (string, domain.PairingCode, error) {
 	if len(s.pairingKey) == 0 {
 		return "", domain.PairingCode{}, errors.New("mint pairing code: no pairing key configured")
 	}
@@ -104,6 +104,7 @@ func (s *Service) MintPairingCode(ctx context.Context) (string, domain.PairingCo
 		CodeHash:  s.pairingCodeHash(plaintext),
 		CreatedAt: now,
 		ExpiresAt: now.Add(pairingCodeTTL),
+		Scope:     scope,
 	}
 	if err := code.Validate(); err != nil {
 		return "", domain.PairingCode{}, fmt.Errorf("mint pairing code: %w", err)
@@ -184,7 +185,7 @@ func (s *Service) Pair(ctx context.Context, plaintext, displayName string) (Pair
 		}
 		if err := tx.PutDevice(ctx, domain.Device{
 			ID: deviceID, DisplayName: displayName,
-			Status: domain.DeviceActive, PairedAt: now,
+			Status: domain.DeviceActive, PairedAt: now, Scope: code.Scope,
 		}); err != nil {
 			return err
 		}
