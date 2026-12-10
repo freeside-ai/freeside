@@ -38,17 +38,40 @@ type repositoryInstruction struct {
 	body         []byte
 }
 
+func ValidateClaudeHostInstructions(host VendorInstructions) error {
+	if host.Vendor != domain.AgentVendorClaude {
+		return fmt.Errorf("%w: vendor instructions are for %q, not %q",
+			ErrInvalidHandoffSpec, host.Vendor, domain.AgentVendorClaude)
+	}
+	return host.validate()
+}
+
+func ComposeClaudeInstructions(baseDir string, host VendorInstructions) ([]byte, error) {
+	if err := ValidateClaudeHostInstructions(host); err != nil {
+		return nil, err
+	}
+	body, _, err := composeClaudeBundle(baseDir, host)
+	return body, err
+}
+
 func composeClaudeInstructions(
 	hs HandoffSpec,
 	st *runState,
 ) ([]byte, HandoffJournalInstructions, error) {
-	if st.seedSnapshotDir == "" {
+	return composeClaudeBundle(st.seedSnapshotDir, hs.Agent.VendorInstructions)
+}
+
+func composeClaudeBundle(
+	baseDir string,
+	host VendorInstructions,
+) ([]byte, HandoffJournalInstructions, error) {
+	if baseDir == "" {
 		return nil, HandoffJournalInstructions{}, failf(
 			CheckControlPlaneIsolation,
 			"Claude instruction composition has no trusted-base snapshot",
 		)
 	}
-	snapshotRoot, err := os.OpenRoot(st.seedSnapshotDir)
+	snapshotRoot, err := os.OpenRoot(baseDir)
 	if err != nil {
 		return nil, HandoffJournalInstructions{}, failw(
 			CheckControlPlaneIsolation, err, "open trusted-base snapshot: %v", err,
@@ -125,12 +148,12 @@ func composeClaudeInstructions(
 	}
 	hostDigest := instructionSourceAbsent
 	bundle.WriteString("\n## Operator-Host Instructions\n\n")
-	if hs.Agent.VendorInstructions.Present {
-		hostDigest = contentaddr.Hex(string(hs.Agent.VendorInstructions.Digest))
+	if host.Present {
+		hostDigest = contentaddr.Hex(string(host.Digest))
 		bundle.WriteString("--- BEGIN OPERATOR-HOST INSTRUCTION sha256:")
 		bundle.WriteString(hostDigest)
 		bundle.WriteString(" ---\n")
-		writeClaudeInstructionLiteral(&bundle, hs.Agent.VendorInstructions.Body)
+		writeClaudeInstructionLiteral(&bundle, host.Body)
 		bundle.WriteString("--- END OPERATOR-HOST INSTRUCTION sha256:")
 		bundle.WriteString(hostDigest)
 		bundle.WriteString(" ---\n")
