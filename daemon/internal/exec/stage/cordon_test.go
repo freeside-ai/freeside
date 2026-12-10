@@ -969,10 +969,10 @@ func liveDuringLaunch(t *testing.T, read func(offset int64, maxBytes int) ([]byt
 	if _, found, _ := d.LiveTranscript(ctx, testInvoke, 0); found {
 		t.Error("the live view outlived the run")
 	}
-	d.liveMu.Lock()
-	defer d.liveMu.Unlock()
-	if len(d.live) != 0 {
-		t.Errorf("%d tailers held after the run", len(d.live))
+	d.live.mu.Lock()
+	defer d.live.mu.Unlock()
+	if len(d.live.tailers) != 0 {
+		t.Errorf("%d tailers held after the run", len(d.live.tailers))
 	}
 	return during
 }

@@ -104,8 +104,7 @@ type Driver struct {
 	currentChecks     map[domain.InvocationID]currentCheck
 	currentCheckHolds map[domain.InvocationID]currentCheckHold
 	recoveries        sync.WaitGroup
-	liveMu            sync.Mutex
-	live              map[domain.InvocationID]*liveTailer
+	live              *LiveTranscripts
 }
 
 type currentCheck struct {
@@ -485,7 +484,7 @@ func New(cfg Config) (*Driver, error) {
 	if recoveryNoticeAfter <= 0 {
 		recoveryNoticeAfter = defaultRecoveryNoticeAfter
 	}
-	return &Driver{
+	d := &Driver{
 		errorPrefix: cfg.ErrorPrefix, displayName: cfg.DisplayName,
 		dir: cfg.Dir, seedRoot: cfg.SeedRoot, exportRoot: cfg.ExportRoot,
 		gate: cfg.Gate, seeder: cfg.Seeder,
@@ -516,7 +515,9 @@ func New(cfg Config) (*Driver, error) {
 		currentChecks:       map[domain.InvocationID]currentCheck{},
 		currentCheckHolds:   map[domain.InvocationID]currentCheckHold{},
 		seedCleanupWarned:   map[domain.InvocationID]string{},
-	}, nil
+	}
+	d.live = NewLiveTranscripts(func() time.Time { return d.now() }, d.logger)
+	return d, nil
 }
 
 func pipelineLogger(logger *slog.Logger, subsystem string) *slog.Logger {
