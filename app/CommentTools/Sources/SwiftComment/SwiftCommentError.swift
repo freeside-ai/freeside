@@ -15,7 +15,8 @@ public enum SwiftCommentError: Error, Equatable, CustomStringConvertible {
         case .doesNotParse(nil):
             return "syntax error"
         case .stripChangedCode(let reason):
-            return "strip would change more than comments: \(reason)"
+            let prefix = "strip would change more than comments: "
+            return "\(prefix)\(reason)"
         }
     }
 }

@@ -17,26 +17,6 @@ jobs:
     container: swift:6.3
     steps:
       - uses: actions/checkout@v4
-      - name: Probe container prerequisites and install python3
-        run: |
-          dpkg -l '*python*' 2>&1 || true
-          find /usr -maxdepth 3 -name 'python*' 2>/dev/null || true
-          which perl 2>/dev/null || true
-          t0="$(date +%s)"
-          apt-get update -qq
-          apt-get install -y -qq --no-install-recommends python3-minimal
-          t1="$(date +%s)"
-          echo "python3-minimal install took $((t1 - t0))s"
-          if python3 -c 'import argparse, hashlib, os, re, stat, subprocess, sys, tempfile; print("python3-minimal stdlib ok")'; then
-            echo "python3-minimal sufficient"
-          else
-            echo "python3-minimal missing stdlib; installing python3"
-            t2="$(date +%s)"
-            apt-get install -y -qq --no-install-recommends python3
-            t3="$(date +%s)"
-            echo "python3 install took $((t3 - t2))s (total $((t3 - t0))s)"
-            python3 -c 'import argparse, hashlib, os, re, stat, subprocess, sys, tempfile; print("python3 stdlib ok")'
-          fi
       - name: Resolve the Linux Swift build key
         id: swift-key
         run: |
@@ -48,9 +28,9 @@ jobs:
             echo "swift-key: empty part (platform=${platform} toolchain=${toolchain} tree=${tree})" >&2
             exit 1
           fi
-          echo "platform=${platform}" | tee -a "$GITHUB_OUTPUT"
-          echo "toolchain=${toolchain}" | tee -a "$GITHUB_OUTPUT"
-          echo "tree=${tree}" | tee -a "$GITHUB_OUTPUT"
+          echo "platform=${platform}" >>"$GITHUB_OUTPUT"
+          echo "toolchain=${toolchain}" >>"$GITHUB_OUTPUT"
+          echo "tree=${tree}" >>"$GITHUB_OUTPUT"
       - name: Restore SwiftPM dependencies
         id: swiftpm
         uses: actions/cache/restore@v4
@@ -68,30 +48,13 @@ jobs:
       - name: Prepare the restored Linux Swift build
         if: steps.swift-build-pr.outputs.cache-matched-key != ''
         run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends python3-minimal
           status=0
           bash scripts/swift-build-warm.sh restore app || status=$?
           if [ "$status" -eq 3 ]; then rm -rf app/.build; elif [ "$status" -ne 0 ]; then exit "$status"; fi
       - name: Build and test the Linux targets (scripts/check.sh)
         run: bash scripts/check.sh app linux
-      - name: Record the Linux source file times
-        if: steps.swift-build-pr.outputs.cache-hit != 'true'
-        run: |
-          bash scripts/swift-build-warm.sh save app
-          du -sh app/.build
-          du -sh app/.build/* 2>/dev/null || true
-          ls -la ~/.cache/org.swift.swiftpm || true
-      - name: Save SwiftPM dependencies
-        if: steps.swiftpm.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ~/.cache/org.swift.swiftpm
-          key: ${{ steps.swiftpm.outputs.cache-primary-key }}
-      - name: Save the Linux Swift build
-        if: steps.swift-build-pr.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: app/.build
-          key: ${{ steps.swift-build-pr.outputs.cache-primary-key }}
       - name: Record the Linux Swift build cache result
         if: always()
         run: |
@@ -105,11 +68,6 @@ jobs:
     container: swift:6.3
     steps:
       - uses: actions/checkout@v4
-      - name: Install python3 for probe
-        run: |
-          apt-get update -qq
-          apt-get install -y -qq --no-install-recommends python3-minimal
-          python3 -c 'import argparse, hashlib, tempfile' || apt-get install -y -qq --no-install-recommends python3
       - name: Resolve the Linux Swift build key
         id: swift-key
         run: |
@@ -121,9 +79,9 @@ jobs:
             echo "swift-key: empty part (platform=${platform} toolchain=${toolchain} tree=${tree})" >&2
             exit 1
           fi
-          echo "platform=${platform}" | tee -a "$GITHUB_OUTPUT"
-          echo "toolchain=${toolchain}" | tee -a "$GITHUB_OUTPUT"
-          echo "tree=${tree}" | tee -a "$GITHUB_OUTPUT"
+          echo "platform=${platform}" >>"$GITHUB_OUTPUT"
+          echo "toolchain=${toolchain}" >>"$GITHUB_OUTPUT"
+          echo "tree=${tree}" >>"$GITHUB_OUTPUT"
       - name: Restore SwiftPM dependencies
         id: swiftpm
         uses: actions/cache/restore@v4
@@ -141,32 +99,224 @@ jobs:
       - name: Prepare the restored Linux Swift build
         if: steps.swift-build-pr.outputs.cache-matched-key != ''
         run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends python3-minimal
           status=0
           bash scripts/swift-build-warm.sh restore app/CommentTools || status=$?
           if [ "$status" -eq 3 ]; then rm -rf app/CommentTools/.build; elif [ "$status" -ne 0 ]; then exit "$status"; fi
       - name: Test the Swift comment tools (scripts/check.sh)
         run: bash scripts/check.sh app comment-tools
-      - name: Record the Linux source file times
-        if: steps.swift-build-pr.outputs.cache-hit != 'true'
-        run: |
-          bash scripts/swift-build-warm.sh save app/CommentTools
-          du -sh app/CommentTools/.build
-          du -sh app/CommentTools/.build/* 2>/dev/null || true
-      - name: Save SwiftPM dependencies
-        if: steps.swiftpm.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ~/.cache/org.swift.swiftpm
-          key: ${{ steps.swiftpm.outputs.cache-primary-key }}
-      - name: Save the Linux Swift build
-        if: steps.swift-build-pr.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: app/CommentTools/.build
-          key: ${{ steps.swift-build-pr.outputs.cache-primary-key }}
       - name: Record the Linux Swift build cache result
         if: always()
         run: |
           echo "pr-cache-hit=${{ steps.swift-build-pr.outputs.cache-hit }}"
           echo "pr-cache-matched-key=${{ steps.swift-build-pr.outputs.cache-matched-key }}"
           du -sh app/CommentTools/.build 2>/dev/null || echo "app/CommentTools/.build: absent"
+
+  comment-tools-cold:
+    name: probe comment-tools (cold baseline)
+    runs-on: ubuntu-latest
+    container: swift:6.3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore SwiftPM dependencies
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/org.swift.swiftpm
+          key: swiftpm-${{ runner.os }}-comment-tools-${{ hashFiles('app/CommentTools/Package.resolved') }}
+          restore-keys: swiftpm-${{ runner.os }}-comment-tools-
+      - name: Test the Swift comment tools (scripts/check.sh)
+        run: bash scripts/check.sh app comment-tools
+
+  stale-a-modified:
+    name: probe stale-object (a) modified file
+    runs-on: ubuntu-latest
+    container: swift:6.3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve key
+        id: swift-key
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          echo "platform=$(. /etc/os-release && printf '%s%s' "$ID" "$VERSION_ID")" >>"$GITHUB_OUTPUT"
+          echo "toolchain=$(swift --version 2>&1 | sed -n '1s/.*(\([^)]*\)).*/\1/p')" >>"$GITHUB_OUTPUT"
+          echo "tree=$(git rev-parse HEAD:app)" >>"$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/org.swift.swiftpm
+          key: swiftpm-${{ runner.os }}-linux-${{ hashFiles('app/Package.resolved') }}
+          restore-keys: swiftpm-${{ runner.os }}-linux-
+      - id: swift-build-pr
+        uses: actions/cache/restore@v4
+        with:
+          path: app/.build
+          key: swift-linux-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-key.outputs.platform }}-${{ steps.swift-key.outputs.toolchain }}-${{ steps.swift-key.outputs.tree }}
+          restore-keys: swift-linux-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-key.outputs.platform }}-${{ steps.swift-key.outputs.toolchain }}-
+      - name: Mutate, restore times, and confirm failure
+        run: |
+          test -n "${{ steps.swift-build-pr.outputs.cache-matched-key }}"
+          apt-get update -qq && apt-get install -y -qq --no-install-recommends python3-minimal
+          printf '\nlet brokenProbeValue: Int = "not-an-int"\n' >> app/Sources/FreesideModel/ShortIdentifier.swift
+          bash scripts/swift-build-warm.sh restore app
+          if bash scripts/check.sh app linux >probe.log 2>&1; then
+            echo "FAIL: modified broken file unexpectedly passed" >&2
+            tail -n 50 probe.log >&2
+            exit 1
+          fi
+          echo "PASS (a): modified file broke build as expected"
+          grep -E "brokenProbeValue|error:" probe.log | head -n 10
+
+  stale-b-added:
+    name: probe stale-object (b) newly added test
+    runs-on: ubuntu-latest
+    container: swift:6.3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve key
+        id: swift-key
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          echo "platform=$(. /etc/os-release && printf '%s%s' "$ID" "$VERSION_ID")" >>"$GITHUB_OUTPUT"
+          echo "toolchain=$(swift --version 2>&1 | sed -n '1s/.*(\([^)]*\)).*/\1/p')" >>"$GITHUB_OUTPUT"
+          echo "tree=$(git rev-parse HEAD:app)" >>"$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/org.swift.swiftpm
+          key: swiftpm-${{ runner.os }}-linux-${{ hashFiles('app/Package.resolved') }}
+          restore-keys: swiftpm-${{ runner.os }}-linux-
+      - id: swift-build-pr
+        uses: actions/cache/restore@v4
+        with:
+          path: app/.build
+          key: swift-linux-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-key.outputs.platform }}-${{ steps.swift-key.outputs.toolchain }}-${{ steps.swift-key.outputs.tree }}
+          restore-keys: swift-linux-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-key.outputs.platform }}-${{ steps.swift-key.outputs.toolchain }}-
+      - name: Add failing test, restore times, and confirm runtime failure
+        run: |
+          test -n "${{ steps.swift-build-pr.outputs.cache-matched-key }}"
+          apt-get update -qq && apt-get install -y -qq --no-install-recommends python3-minimal
+          cat > app/Tests/FreesideModelTests/ProbeFailingAddedTests.swift <<'EOF'
+          import Testing
+
+          @Test func probeAddedTestFailsAtRuntime() {
+              #expect(Bool(false))
+          }
+          EOF
+          git add app/Tests/FreesideModelTests/ProbeFailingAddedTests.swift
+          bash scripts/swift-build-warm.sh restore app
+          if bash scripts/check.sh app linux >probe.log 2>&1; then
+            echo "FAIL: newly added failing @Test unexpectedly passed" >&2
+            tail -n 50 probe.log >&2
+            exit 1
+          fi
+          grep -q "probeAddedTestFailsAtRuntime" probe.log
+          echo "PASS (b): newly added @Test discovered and failed at runtime"
+          grep -E "probeAddedTestFailsAtRuntime|failed" probe.log | head -n 10
+
+  stale-c-deleted:
+    name: probe stale-object (c) deleted source file
+    runs-on: ubuntu-latest
+    container: swift:6.3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve key
+        id: swift-key
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          echo "platform=$(. /etc/os-release && printf '%s%s' "$ID" "$VERSION_ID")" >>"$GITHUB_OUTPUT"
+          echo "toolchain=$(swift --version 2>&1 | sed -n '1s/.*(\([^)]*\)).*/\1/p')" >>"$GITHUB_OUTPUT"
+          echo "tree=$(git rev-parse HEAD:app)" >>"$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/org.swift.swiftpm
+          key: swiftpm-${{ runner.os }}-linux-${{ hashFiles('app/Package.resolved') }}
+          restore-keys: swiftpm-${{ runner.os }}-linux-
+      - id: swift-build-pr
+        uses: actions/cache/restore@v4
+        with:
+          path: app/.build
+          key: swift-linux-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-key.outputs.platform }}-${{ steps.swift-key.outputs.toolchain }}-${{ steps.swift-key.outputs.tree }}
+          restore-keys: swift-linux-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-key.outputs.platform }}-${{ steps.swift-key.outputs.toolchain }}-
+      - name: Delete referenced file, restore times, and confirm failure
+        run: |
+          test -n "${{ steps.swift-build-pr.outputs.cache-matched-key }}"
+          apt-get update -qq && apt-get install -y -qq --no-install-recommends python3-minimal
+          git rm app/Sources/FreesideModel/ShortIdentifier.swift
+          bash scripts/swift-build-warm.sh restore app
+          if bash scripts/check.sh app linux >probe.log 2>&1; then
+            echo "FAIL: deleted referenced source file unexpectedly passed" >&2
+            tail -n 50 probe.log >&2
+            exit 1
+          fi
+          echo "PASS (c): deleted source file failed build as expected"
+          grep -E "ShortIdentifier|error:" probe.log | head -n 10
+
+  stale-d-manifest:
+    name: probe stale-object (d) manifest change
+    runs-on: ubuntu-latest
+    container: swift:6.3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve key
+        id: swift-key
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          echo "platform=$(. /etc/os-release && printf '%s%s' "$ID" "$VERSION_ID")" >>"$GITHUB_OUTPUT"
+          echo "toolchain=$(swift --version 2>&1 | sed -n '1s/.*(\([^)]*\)).*/\1/p')" >>"$GITHUB_OUTPUT"
+          echo "tree=$(git rev-parse HEAD:app)" >>"$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/org.swift.swiftpm
+          key: swiftpm-${{ runner.os }}-linux-${{ hashFiles('app/Package.resolved') }}
+          restore-keys: swiftpm-${{ runner.os }}-linux-
+      - id: swift-build-pr
+        uses: actions/cache/restore@v4
+        with:
+          path: app/.build
+          key: swift-linux-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-key.outputs.platform }}-${{ steps.swift-key.outputs.toolchain }}-${{ steps.swift-key.outputs.tree }}
+          restore-keys: swift-linux-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-key.outputs.platform }}-${{ steps.swift-key.outputs.toolchain }}-
+      - name: Edit Package.swift, restore times, and confirm clean rebuild
+        run: |
+          test -n "${{ steps.swift-build-pr.outputs.cache-matched-key }}"
+          apt-get update -qq && apt-get install -y -qq --no-install-recommends python3-minimal
+          printf '\nlet _probeManifestChange = true\n' >> app/Package.swift
+          bash scripts/swift-build-warm.sh restore app
+          bash scripts/check.sh app linux
+          echo "PASS (d): manifest edit rebuilt and passed cleanly"
+
+  stale-e-corrupt:
+    name: probe stale-object (e) corrupted source-times.tsv
+    runs-on: ubuntu-latest
+    container: swift:6.3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve key
+        id: swift-key
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          echo "platform=$(. /etc/os-release && printf '%s%s' "$ID" "$VERSION_ID")" >>"$GITHUB_OUTPUT"
+          echo "toolchain=$(swift --version 2>&1 | sed -n '1s/.*(\([^)]*\)).*/\1/p')" >>"$GITHUB_OUTPUT"
+          echo "tree=$(git rev-parse HEAD:app)" >>"$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/org.swift.swiftpm
+          key: swiftpm-${{ runner.os }}-linux-${{ hashFiles('app/Package.resolved') }}
+          restore-keys: swiftpm-${{ runner.os }}-linux-
+      - id: swift-build-pr
+        uses: actions/cache/restore@v4
+        with:
+          path: app/.build
+          key: swift-linux-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-key.outputs.platform }}-${{ steps.swift-key.outputs.toolchain }}-${{ steps.swift-key.outputs.tree }}
+          restore-keys: swift-linux-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-key.outputs.platform }}-${{ steps.swift-key.outputs.toolchain }}-
+      - name: Corrupt source-times.tsv, verify exit 3 wipe, and rebuild cleanly
+        run: |
+          test -n "${{ steps.swift-build-pr.outputs.cache-matched-key }}"
+          apt-get update -qq && apt-get install -y -qq --no-install-recommends python3-minimal
+          printf 'corrupted-header\n' > app/.build/source-times.tsv
+          status=0
+          bash scripts/swift-build-warm.sh restore app || status=$?
+          echo "restore exit status=$status"
+          test "$status" -eq 3
+          rm -rf app/.build
+          test ! -d app/.build
+          bash scripts/check.sh app linux
+          echo "PASS (e): corrupted source-times.tsv exited 3, wiped .build, and passed clean build"
