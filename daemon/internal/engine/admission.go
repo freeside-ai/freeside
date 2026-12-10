@@ -294,25 +294,26 @@ func (e *Engine) writerClass(
 	ctx context.Context, run domain.Run, project ProjectAuthority,
 ) (domain.RunnerBackendClass, error) {
 	var (
-		requirement *domain.TaskWriterClass
-		admissions  []domain.ExecutionAdmission
+		setting    *domain.TaskExecutionMode
+		admissions []domain.ExecutionAdmission
 	)
 	if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
 		if run.TaskID != "" {
-			if requirement, err = tx.TaskWriterClass(ctx, run.TaskID); err != nil {
+			if setting, err = tx.TaskExecutionMode(ctx, run.TaskID); err != nil {
 				return err
 			}
 		}
 		admissions, err = tx.ListRunExecutionAdmissionRecords(ctx, run.ID)
 		return err
 	}); err != nil {
-		return "", fmt.Errorf("read run %s writer class: %w", run.ID, err)
+		return "", fmt.Errorf("read run %s execution mode: %w", run.ID, err)
 	}
-	resolved, err := domain.ResolveWriterClass(project.WriterClass, requirement, project.RecipeBinding == nil)
+	mode, err := domain.ResolveExecutionMode(project.ExecutionMode, setting, project.RecipeBinding == nil)
 	if err != nil {
 		return "", err
 	}
+	resolved := mode.WriterBackend()
 	if resolved == domain.BackendCordonedHostProcess {
 		if uncordoned, ok := domain.UncordonedClass(project.Simulator, project.DesktopControl); ok {
 			resolved = uncordoned
@@ -371,8 +372,8 @@ func (e *Engine) refuseCordonedManifest(ctx context.Context, run domain.Run) err
 func cordonedManifestReason(manifest domain.Digest) string {
 	return fmt.Sprintf("This run retries with capability manifest %s, which only a warded writer honors, "+
 		"but its task and project settings now resolve %s. Its writer attempt waits under backend_not_conformant. "+
-		"Set the writer class to %s to let it continue, or stop the task.",
-		manifest, domain.BackendCordonedHostProcess, domain.BackendFreshVMReadOnlyVolumeHandoff)
+		"Set the execution mode to %s to let it continue, or stop the task.",
+		manifest, domain.BackendCordonedHostProcess, domain.ExecutionModeWard)
 }
 
 func writerClassChangedReason(pinned, resolved domain.RunnerBackendClass) string {
@@ -391,10 +392,10 @@ func writerClassRemedy(class domain.RunnerBackendClass) string {
 		desktop = "on"
 	}
 	if class.RunsUnderCordon() {
-		return fmt.Sprintf("Leave the writer class unset or set it to %s, with the project's simulator setting %s "+
-			"and its desktop_control setting %s,", domain.BackendCordonedHostProcess, simulator, desktop)
+		return fmt.Sprintf("Leave the execution mode unset or set it to %s, with the project's simulator setting %s "+
+			"and its desktop_control setting %s,", domain.ExecutionModeCordoned, simulator, desktop)
 	}
-	return fmt.Sprintf("Set the writer class to %s", class)
+	return fmt.Sprintf("Set the execution mode to %s", domain.ExecutionModeWard)
 }
 
 func WithAdmission(backend exec.RunnerBackend, floor []exec.Capability, env AdmissionEnvironment, now func() time.Time) Option {
@@ -881,9 +882,9 @@ func (e *Engine) admitAttemptIn(
 	}
 	if cordoned && len(stageInputs.Attachments) > 0 {
 		refusal := fmt.Errorf("%w: a %s writer can't receive the %d attached files; "+
-			"set the task or project writer class to %s before the run's first writer to deliver them",
+			"set the task or project execution mode to %s before the run's first writer to deliver them",
 			errOperatorInputsUndeliverable, class, len(stageInputs.Attachments),
-			domain.BackendFreshVMReadOnlyVolumeHandoff)
+			domain.ExecutionModeWard)
 		return store.AdmissionOffers{}, false, fmt.Errorf(
 			"admit invocation %q stage inputs: %w", invocationID,
 			undeliverableWriterInputs(binding.run, stage, invocationID, refusal))

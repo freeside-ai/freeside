@@ -23,6 +23,14 @@ func rewindAdmittedAgentBases(t *testing.T, ctx context.Context, db *sql.DB) {
 func rewindAgentBaseBumpSchedule(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	execAll(t, ctx, db,
+		`DROP TABLE task_execution_modes`,
+		`CREATE TABLE task_writer_classes (
+		    task_id TEXT NOT NULL PRIMARY KEY REFERENCES tasks (id),
+		    class   TEXT NOT NULL CHECK (class <> ''),
+		    set_by  TEXT NOT NULL CHECK (set_by <> ''),
+		    set_at  TEXT NOT NULL CHECK (set_at <> '')
+		) STRICT`,
+		`DELETE FROM schema_migrations WHERE name = '0162_execution_mode.sql'`,
 		`DROP TABLE antigravity_call_approval_kinds`,
 		`DROP TABLE antigravity_call_approvals`,
 		`DELETE FROM schema_migrations WHERE name = '0161_antigravity_call_approvals.sql'`,

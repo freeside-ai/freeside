@@ -253,7 +253,7 @@ func (p *pairingControl) registerControlRoutes(
 	command(releaseVerificationMemoryRoute, runReleaseVerificationMemoryCommand)
 	command(releaseDaemonMemoryRoute, runReleaseDaemonMemoryCommand)
 	command("/tasks/lines", runTaskLineCommand)
-	command(taskWriterClassRoute, runTaskWriterClassCommand)
+	command(taskExecutionModeRoute, runTaskExecutionModeCommand)
 	command(taskSlotVerificationRoute, runTaskSlotVerificationCommand)
 	command(executionHostRoute, runExecutionHostCommand)
 	command(executionHostCountRoute, runExecutionHostCountCommand)

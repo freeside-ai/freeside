@@ -247,19 +247,19 @@ func TestLoadRunSettingsRefusesWhatCurrentPolicyRefuses(t *testing.T) {
 	}
 }
 
-func TestLoadRunSettingsRefusesAStoredWriterClassNoWriterRunsOn(t *testing.T) {
+func TestLoadRunSettingsRefusesAStoredExecutionModeThatIsNotOne(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "freeside.db")
 	project := storedProjectSections()
-	project[domain.ProjectSectionWriterClass] = `"fresh_vm_read_only_volume_handoff"`
+	project[domain.ProjectSectionExecutionMode] = `"ward"`
 	st := seedRunSettingsAt(t, path, storedInstanceSections(), project)
 	settings, err := daemoncompose.LoadRunSettings(ctx, st, runSettingsProject)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := settings.Project.WriterClass; got == nil || *got != domain.BackendFreshVMReadOnlyVolumeHandoff {
-		t.Fatalf("loaded writer_class %v, want the warded class", got)
+	if got := settings.Project.ExecutionMode; got == nil || *got != domain.ExecutionModeWard {
+		t.Fatalf("loaded execution_mode %v, want ward", got)
 	}
 	raw, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)")
 	if err != nil {
@@ -267,13 +267,13 @@ func TestLoadRunSettingsRefusesAStoredWriterClassNoWriterRunsOn(t *testing.T) {
 	}
 	defer func() { _ = raw.Close() }()
 	if _, err := raw.ExecContext(ctx, `UPDATE project_settings_revisions
-		SET body = json_set(body, '$.value', 'credential_free_host_verification')
-		WHERE project_id = ? AND section = 'writer_class'`, runSettingsProject); err != nil {
+		SET body = json_set(body, '$.value', 'fresh_vm_read_only_volume_handoff')
+		WHERE project_id = ? AND section = 'execution_mode'`, runSettingsProject); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := daemoncompose.LoadRunSettings(ctx, st, runSettingsProject); err == nil ||
-		!strings.Contains(err.Error(), "writer_class") {
-		t.Fatalf("error %v, want the stored writer_class refused", err)
+		!strings.Contains(err.Error(), "execution_mode") {
+		t.Fatalf("error %v, want the stored execution_mode refused", err)
 	}
 }
 
@@ -416,7 +416,7 @@ func TestSettingsGateRefusesAnAmbiguousOrWardedNoImageProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	warded := loaded.Project
-	warded.WriterClass = new(domain.BackendFreshVMReadOnlyVolumeHandoff)
+	warded.ExecutionMode = new(domain.ExecutionModeWard)
 	slots := loaded.Project
 	slots.SlotVerification = &domain.EnabledSettings{Enabled: true}
 	both := loaded.Project
@@ -427,7 +427,7 @@ func TestSettingsGateRefusesAnAmbiguousOrWardedNoImageProject(t *testing.T) {
 		settings domain.ProjectSettings
 		want     error
 	}{
-		"warded with no image":   {warded, domain.ErrWardedWithoutProjectImage},
+		"warded with no image":   {warded, domain.ErrWardModeWithoutProjectImage},
 		"slots with no image":    {slots, domain.ErrSlotVerificationWithoutProjectImage},
 		"an image and a binding": {both, domain.ErrProjectRecipeSourceAmbiguous},
 		"neither":                {neither, domain.ErrSettingsSectionMissing},

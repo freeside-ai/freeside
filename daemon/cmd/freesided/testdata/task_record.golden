@@ -1,5 +1,5 @@
 {
-  "version": "freeside-task-record-v24",
+  "version": "freeside-task-record-v25",
   "as_of_revision": 22,
   "as_of": "2026-10-01T09:00:00Z",
   "task_id": "task-GOLDEN",
@@ -1235,8 +1235,8 @@
     }
   ],
   "task_lines_error": null,
-  "writer_class": null,
-  "writer_class_error": null,
+  "execution_mode": null,
+  "execution_mode_error": null,
   "slot_verification": null,
   "slot_verification_error": null,
   "counts": {

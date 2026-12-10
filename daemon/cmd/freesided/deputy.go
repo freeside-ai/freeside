@@ -838,19 +838,19 @@ func checkDeputyDaemonSettings(
 }
 
 func checkDeputyWriterBackend(settings loadedDeputySettings) error {
-	var project *domain.RunnerBackendClass
-	if settings.Repository.WriterClass != "" {
-		project = &settings.Repository.WriterClass
+	var project *domain.ExecutionMode
+	if settings.Repository.ExecutionMode != "" {
+		project = &settings.Repository.ExecutionMode
 	}
-	class, err := domain.ResolveWriterClass(project, nil, true)
+	mode, err := domain.ResolveExecutionMode(project, nil, true)
 	if err != nil {
-		return fmt.Errorf("repository.writer_class: %w", err)
+		return fmt.Errorf("repository.execution_mode: %w", err)
 	}
-	if class == domain.BackendCordonedHostProcess && settings.Cordon == nil && settings.ExecutionHostLauncher == nil {
-		return fmt.Errorf("repository.writer_class resolves to %s, but no cordoned backend is configured: "+
-			"set repository.writer_class to %s, or configure cordon or execution_host_launcher "+
+	if mode == domain.ExecutionModeCordoned && settings.Cordon == nil && settings.ExecutionHostLauncher == nil {
+		return fmt.Errorf("repository.execution_mode resolves to %s, but no cordoned backend is configured: "+
+			"set repository.execution_mode to %s, or configure cordon or execution_host_launcher "+
 			"(a configured backend's conformance proof is still checked at start)",
-			domain.BackendCordonedHostProcess, domain.BackendFreshVMReadOnlyVolumeHandoff)
+			domain.ExecutionModeCordoned, domain.ExecutionModeWard)
 	}
 	return nil
 }

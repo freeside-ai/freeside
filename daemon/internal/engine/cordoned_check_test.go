@@ -486,7 +486,7 @@ type cordonedCandidate struct {
 func newCordonedCandidate(t *testing.T, hosts ...domain.ExecutionHostID) cordonedCandidate {
 	t.Helper()
 	f := newInputFilesFixture(t)
-	f.setProjectWriterClass(nil)
+	f.setProjectExecutionMode(nil)
 	if err := WithNamedHosts(hosts)(f.engine); err != nil {
 		t.Fatal(err)
 	}

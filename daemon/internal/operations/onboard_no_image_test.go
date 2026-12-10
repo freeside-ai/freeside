@@ -261,8 +261,8 @@ func TestOnboardNoImageRefusesBeforeReview(t *testing.T) {
 			}
 		}, store.ErrProjectRepositoryMismatch},
 		"warded writers": {func(t *testing.T, f *carryFixture) {
-			f.setSection(t, domain.ProjectSectionWriterClass, `"`+string(domain.BackendFreshVMReadOnlyVolumeHandoff)+`"`)
-		}, domain.ErrWardedWithoutProjectImage},
+			f.setSection(t, domain.ProjectSectionExecutionMode, `"`+string(domain.ExecutionModeWard)+`"`)
+		}, domain.ErrWardModeWithoutProjectImage},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newNoImageFixture(t)

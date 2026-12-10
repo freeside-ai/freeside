@@ -41,15 +41,15 @@ type deputySettings struct {
 	ApprovedRecipe  domain.Digest   `json:"approved_recipe"`
 	RetainedRecipes []domain.Digest `json:"retained_recipes,omitempty"`
 	Repository      struct {
-		Repo          string                    `json:"repo"`
-		RepositoryID  int64                     `json:"repository_id"`
-		BaseRef       string                    `json:"base_ref"`
-		BaseSHA       string                    `json:"base_sha"`
-		AllowedPaths  []string                  `json:"allowed_paths"`
-		Checkout      string                    `json:"checkout"`
-		Project       domain.ProjectID          `json:"project"`
-		HandBackLabel string                    `json:"hand_back_label,omitempty"`
-		WriterClass   domain.RunnerBackendClass `json:"writer_class,omitempty"`
+		Repo          string               `json:"repo"`
+		RepositoryID  int64                `json:"repository_id"`
+		BaseRef       string               `json:"base_ref"`
+		BaseSHA       string               `json:"base_sha"`
+		AllowedPaths  []string             `json:"allowed_paths"`
+		Checkout      string               `json:"checkout"`
+		Project       domain.ProjectID     `json:"project"`
+		HandBackLabel string               `json:"hand_back_label,omitempty"`
+		ExecutionMode domain.ExecutionMode `json:"execution_mode,omitempty"`
 	} `json:"repository"`
 	Prompts struct {
 		PromptPackage              string `json:"prompt_package"`
@@ -277,9 +277,9 @@ func (s *loadedDeputySettings) validate() error {
 	if s.Repository.HandBackLabel != "" && publish.ValidateLabelName(s.Repository.HandBackLabel) != nil {
 		return errors.New("repository.hand_back_label is not a label name")
 	}
-	if s.Repository.WriterClass != "" && domain.ValidateWriterClass(s.Repository.WriterClass) != nil {
-		return fmt.Errorf("repository.writer_class %q is not %s or %s", s.Repository.WriterClass,
-			domain.BackendCordonedHostProcess, domain.BackendFreshVMReadOnlyVolumeHandoff)
+	if s.Repository.ExecutionMode != "" && s.Repository.ExecutionMode.Validate() != nil {
+		return fmt.Errorf("repository.execution_mode %q is not %s or %s", s.Repository.ExecutionMode,
+			domain.ExecutionModeCordoned, domain.ExecutionModeWard)
 	}
 	if len(s.Repository.AllowedPaths) == 0 {
 		return errors.New("repository.allowed_paths is empty")
@@ -476,8 +476,8 @@ func (s *loadedDeputySettings) runSettings(containerBin string) daemoncompose.Ru
 	if s.Repository.HandBackLabel != "" {
 		project.HandBackLabel = new(s.Repository.HandBackLabel)
 	}
-	if s.Repository.WriterClass != "" {
-		project.WriterClass = new(s.Repository.WriterClass)
+	if s.Repository.ExecutionMode != "" {
+		project.ExecutionMode = new(s.Repository.ExecutionMode)
 	}
 	return daemoncompose.RunSettings{
 		Instance: instance, ProjectID: s.Repository.Project, Project: project,

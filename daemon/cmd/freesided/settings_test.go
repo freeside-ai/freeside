@@ -167,7 +167,7 @@ func TestProjectSectionTakesEffect(t *testing.T) {
 		domain.ProjectSectionAllowedPaths:   nextGateTakeEffect,
 		domain.ProjectSectionRepository:     repositoryTakeEffect,
 		domain.ProjectSectionApprovedRecipe: recipeTakeEffect,
-		domain.ProjectSectionWriterClass:    nextAdmissionTakeEffect,
+		domain.ProjectSectionExecutionMode:  nextAdmissionTakeEffect,
 		domain.ProjectSectionSimulator:      nextAdmissionTakeEffect,
 		domain.ProjectSectionAgentImage:     settingsTakeEffect,
 	} {

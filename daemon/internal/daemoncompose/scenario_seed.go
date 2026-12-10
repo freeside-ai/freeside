@@ -138,7 +138,7 @@ func (w scenarioWorld) authority(
 	return engine.ProjectAuthority{
 		ProjectID: project.ID, Repo: project.Repo, RepositoryID: project.RepositoryID, BaseRef: scenarioBaseRef,
 		ApprovedRecipe: verify.RecipeDigest(project.Recipe),
-		WriterClass:    new(domain.BackendFreshVMReadOnlyVolumeHandoff),
+		ExecutionMode:  new(domain.ExecutionModeWard),
 	}, nil
 }
 

@@ -149,9 +149,9 @@ func (b *agentBaseBump) handle(ctx context.Context, occurrence domain.ScheduleEv
 	}); err != nil {
 		return fmt.Errorf("read project %s's authority: %w", b.project, err)
 	}
-	if authority.WriterClass != nil && *authority.WriterClass != domain.BackendCordonedHostProcess {
-		b.logger.Warn("agent base bump: the project's writers do not run cordoned, so a bump writer could not reach the npm registry; opened no task",
-			"project", b.project, "writer_class", *authority.WriterClass)
+	if authority.ExecutionMode != nil && *authority.ExecutionMode != domain.ExecutionModeCordoned {
+		b.logger.Warn("agent base bump: the project is not in cordoned mode, so a bump writer could not reach the npm registry; opened no task",
+			"project", b.project, "execution_mode", *authority.ExecutionMode)
 		return nil
 	}
 	tip := b.tipPinned()

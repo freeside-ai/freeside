@@ -17,7 +17,7 @@ func TestSlotVerificationSetting(t *testing.T) {
 	ctx := t.Context()
 	f := newInputFilesFixture(t)
 	f.composeCordon()
-	f.setProjectWriterClass(nil)
+	f.setProjectExecutionMode(nil)
 	writer, _, err := f.admitAs(t, domain.RoleImplementer)
 	if err != nil || writer.Backend != string(domain.BackendCordonedHostProcess) {
 		t.Fatalf("writer admitted on %q, %v; want the cordon", writer.Backend, err)

@@ -32,7 +32,7 @@ func TestAnUnattendedAttemptOnAnUnprovedImageHoldsAsUnprovedNotAsACapabilityRefu
 func TestAnAttendedCordonedWriterBindsNoConfigurationDigest(t *testing.T) {
 	t.Parallel()
 	f := newInputFilesFixture(t)
-	f.setProjectWriterClass(nil)
+	f.setProjectExecutionMode(nil)
 	f.composeCordon(domain.CordonedCapabilities()...)
 	admission, admitted, err := f.admitAs(t, domain.RoleImplementer)
 	if err != nil || !admitted {

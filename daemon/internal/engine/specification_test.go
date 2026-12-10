@@ -487,7 +487,7 @@ func (f specificationFixture) newEngineWithTransitionHook(
 	if err != nil {
 		t.Fatal(err)
 	}
-	setWriterClass(engine, new(domain.BackendFreshVMReadOnlyVolumeHandoff))
+	setExecutionMode(engine, new(domain.ExecutionModeWard))
 	return engine
 }
 

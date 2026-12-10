@@ -19,7 +19,7 @@ type ProjectAuthority struct {
 	AllowedPaths     []string
 	ApprovedRecipe   domain.Digest
 	HandBackLabel    string
-	WriterClass      *domain.RunnerBackendClass
+	ExecutionMode    *domain.ExecutionMode
 	RecipeBinding    *domain.RecipeBinding
 	Simulator        bool
 	DesktopControl   bool
@@ -39,9 +39,9 @@ func FixedProjectAuthority(authority ProjectAuthority) ProjectAuthoritySource {
 
 func (a ProjectAuthority) clone() ProjectAuthority {
 	a.AllowedPaths = slices.Clone(a.AllowedPaths)
-	if a.WriterClass != nil {
-		class := *a.WriterClass
-		a.WriterClass = &class
+	if a.ExecutionMode != nil {
+		mode := *a.ExecutionMode
+		a.ExecutionMode = &mode
 	}
 	if a.RecipeBinding != nil {
 		binding := *a.RecipeBinding

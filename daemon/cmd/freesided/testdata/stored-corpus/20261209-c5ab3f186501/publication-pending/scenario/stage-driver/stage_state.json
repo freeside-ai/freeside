@@ -1,0 +1,117 @@
+{
+  "scripts": {
+    "inv-implement-run-b68dcf0e4050920ab7af4de01d6fb431467e4bb0a3858fb946df34e79b66e7e6": {
+      "pending_inspects": 1,
+      "running_inspects": 0,
+      "outcome": "complete",
+      "result": {
+        "invocation_id": "",
+        "status": "",
+        "head_sha": "",
+        "artifacts": null,
+        "summary": "The scenario implementer delivered its files.",
+        "usage": null
+      }
+    },
+    "inv-specify-run-specification-4f351f7be7e43d60f7eddb01dce880f48981c0032061260973fa20dbdbc22dcc-1": {
+      "pending_inspects": 0,
+      "running_inspects": 0,
+      "outcome": "complete",
+      "result": {
+        "invocation_id": "",
+        "status": "",
+        "head_sha": "",
+        "artifacts": [],
+        "summary": "Specifier returned structured output.",
+        "usage": null
+      },
+      "transcript": "eyJ0eXBlIjoicmVzdWx0Iiwic3VidHlwZSI6InN1Y2Nlc3MiLCJpc19lcnJvciI6ZmFsc2UsInJlc3VsdCI6IntcImZldGNoX3JlcXVlc3RzXCI6bnVsbCxcInNwZWNpZmljYXRpb25cIjp7XCJ0aXRsZVwiOlwiRGVzY3JpYmUgdGhlIHNjZW5hcmlvIHJlcG9zaXRvcnlcIixcInN1bW1hcnlcIjpcIlNheSBpbiB0aGUgUkVBRE1FIHdoYXQgdGhlIHNjZW5hcmlvIHJlcG9zaXRvcnkgaXMgZm9yLlwiLFwiYm9keVwiOlwiIyMgQ2hhbmdlXFxuXFxuQWRkIGEgcGFyYWdyYXBoIHRvIFJFQURNRS5tZCBzYXlpbmcgdGhlIHJlcG9zaXRvcnkgZXhpc3RzIGZvciBzY3JpcHRlZCBGcmVlc2lkZSBydW5zIGFuZCBob2xkcyBub3RoaW5nIGVsc2UuXFxuXFxuIyMgQWNjZXB0YW5jZVxcblxcbi0gUkVBRE1FLm1kIHN0YXRlcyB0aGUgcmVwb3NpdG9yeSdzIHB1cnBvc2UuXCIsXCJhZGRyZXNzYWxzXCI6W119LFwicmVwbHlcIjpudWxsLFwiZGVjaXNpb25zXCI6bnVsbH0iLCJzdHJ1Y3R1cmVkX291dHB1dCI6eyJmZXRjaF9yZXF1ZXN0cyI6bnVsbCwic3BlY2lmaWNhdGlvbiI6eyJ0aXRsZSI6IkRlc2NyaWJlIHRoZSBzY2VuYXJpbyByZXBvc2l0b3J5Iiwic3VtbWFyeSI6IlNheSBpbiB0aGUgUkVBRE1FIHdoYXQgdGhlIHNjZW5hcmlvIHJlcG9zaXRvcnkgaXMgZm9yLiIsImJvZHkiOiIjIyBDaGFuZ2VcblxuQWRkIGEgcGFyYWdyYXBoIHRvIFJFQURNRS5tZCBzYXlpbmcgdGhlIHJlcG9zaXRvcnkgZXhpc3RzIGZvciBzY3JpcHRlZCBGcmVlc2lkZSBydW5zIGFuZCBob2xkcyBub3RoaW5nIGVsc2UuXG5cbiMjIEFjY2VwdGFuY2VcblxuLSBSRUFETUUubWQgc3RhdGVzIHRoZSByZXBvc2l0b3J5J3MgcHVycG9zZS4iLCJhZGRyZXNzYWxzIjpbXX0sInJlcGx5IjpudWxsLCJkZWNpc2lvbnMiOm51bGx9fQo="
+    }
+  },
+  "committed": {
+    "inv-specify-run-specification-4f351f7be7e43d60f7eddb01dce880f48981c0032061260973fa20dbdbc22dcc-1": {
+      "invocation_id": "inv-specify-run-specification-4f351f7be7e43d60f7eddb01dce880f48981c0032061260973fa20dbdbc22dcc-1",
+      "status": "completed",
+      "head_sha": "",
+      "artifacts": [],
+      "summary": "Specifier returned structured output.",
+      "usage": null
+    }
+  },
+  "intents": {
+    "inv-implement-run-b68dcf0e4050920ab7af4de01d6fb431467e4bb0a3858fb946df34e79b66e7e6": {
+      "run_id": "run-b68dcf0e4050920ab7af4de01d6fb431467e4bb0a3858fb946df34e79b66e7e6",
+      "stage_id": "implement-run-b68dcf0e4050920ab7af4de01d6fb431467e4bb0a3858fb946df34e79b66e7e6",
+      "attempt_id": "attempt-inv-implement-run-b68dcf0e4050920ab7af4de01d6fb431467e4bb0a3858fb946df34e79b66e7e6",
+      "input_digest": "sha256:31525b8330caa58063233d0251083b40f4ab0a759ce227589ddfbc88c81c63d3",
+      "spec_digest": "sha256:5f561fb6a4ec3ee0ad753058eb3cd20d8a02e22abaa02d9adfdcc80100186107",
+      "policy_digest": "sha256:2db3cefb3622dcc7c20b09b1dd2fef09336b5a9c5990561ec3f40ffe933d776e",
+      "base": {
+        "repo": "freeside-scenario/scenario",
+        "repository_id": 1,
+        "base_ref": "main",
+        "base_sha": "9fbf70251c7fbe3172ff64a242a40d2b1a595d87"
+      },
+      "workspace": "scenario-workspace",
+      "image_ref": "ghcr.io/freeside-ai/scenario-project@sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "credential_mode": "subscription_contained",
+      "egress_profile": "provider_only",
+      "auth_identity_id": "auth-scenario",
+      "admission_id": "sha256:78b78d74d3c9cb1bfa0bb4e04339ff286a3fc35e0295e446c7d4139469b45682",
+      "stage_inputs": {
+        "id": "sha256:8f627f38efb31bfb9e35e694e32af02d250cca130ea89a2dd7047d70b63616d2",
+        "input_digest": "sha256:31525b8330caa58063233d0251083b40f4ab0a759ce227589ddfbc88c81c63d3",
+        "specification_digest": "sha256:5f561fb6a4ec3ee0ad753058eb3cd20d8a02e22abaa02d9adfdcc80100186107",
+        "prompt_package_digest": "sha256:b04509c780f00f93c6ddff4c05cbb5285ceaf1c9cad6f56a47ada854b607ee25",
+        "policy_digest": "sha256:2db3cefb3622dcc7c20b09b1dd2fef09336b5a9c5990561ec3f40ffe933d776e",
+        "vendor_instructions": {
+          "vendor": "claude",
+          "delivery": "append_file",
+          "digest": "sha256:444ae2a70f83888cd11230c72b5780b496443a72b25277f80b6cd536e37b11d0"
+        },
+        "prior_artifact_digests": [],
+        "image_input_digests": []
+      },
+      "route_model_id": "claude-scenario",
+      "native_effort": "high",
+      "execution_host_id": "daemon"
+    },
+    "inv-specify-run-specification-4f351f7be7e43d60f7eddb01dce880f48981c0032061260973fa20dbdbc22dcc-1": {
+      "run_id": "run-specification-4f351f7be7e43d60f7eddb01dce880f48981c0032061260973fa20dbdbc22dcc",
+      "stage_id": "specify-run-specification-4f351f7be7e43d60f7eddb01dce880f48981c0032061260973fa20dbdbc22dcc",
+      "attempt_id": "attempt-inv-specify-run-specification-4f351f7be7e43d60f7eddb01dce880f48981c0032061260973fa20dbdbc22dcc-1",
+      "input_digest": "sha256:e7fdd0474cf37bde24df78da528a021ddedf535f6bdfd54b27b8740949fa71ce",
+      "spec_digest": "sha256:7a7c40b6ed70a7ba0b420bff3fced924bd74861f5010351b9a95b42a6709d6fa",
+      "policy_digest": "sha256:2db3cefb3622dcc7c20b09b1dd2fef09336b5a9c5990561ec3f40ffe933d776e",
+      "base": {
+        "repo": "freeside-scenario/scenario",
+        "repository_id": 1,
+        "base_ref": "main",
+        "base_sha": "9fbf70251c7fbe3172ff64a242a40d2b1a595d87"
+      },
+      "workspace": "scenario-workspace",
+      "image_ref": "ghcr.io/freeside-ai/scenario-project@sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "credential_mode": "subscription_contained",
+      "egress_profile": "provider_only",
+      "auth_identity_id": "auth-scenario",
+      "admission_id": "sha256:846dc6f87b87c8e8b303a6ee64f947fe01b27f98be5322461a4d9204ae2449ac",
+      "stage_inputs": {
+        "id": "sha256:093a2ea21cd442c2548569824e8d3cbc19afec4ee4402d4136a76adf2b6f20e4",
+        "input_digest": "sha256:e7fdd0474cf37bde24df78da528a021ddedf535f6bdfd54b27b8740949fa71ce",
+        "specification_digest": "sha256:7a7c40b6ed70a7ba0b420bff3fced924bd74861f5010351b9a95b42a6709d6fa",
+        "prompt_package_digest": "sha256:253ceef57f8c24282c164967ae653dec68f3a9d5a4a2824f7cb5daa6f6e05e19",
+        "policy_digest": "sha256:2db3cefb3622dcc7c20b09b1dd2fef09336b5a9c5990561ec3f40ffe933d776e",
+        "vendor_instructions": {
+          "vendor": "claude",
+          "delivery": "append_file",
+          "digest": "sha256:3d16de6427cc5ebd55a4f0949c1bd3810f77c4b43569bdd73ee1dd1ef7cce562"
+        },
+        "prior_artifact_digests": [],
+        "image_input_digests": []
+      },
+      "route_model_id": "claude-scenario-specifier",
+      "native_effort": "high",
+      "execution_host_id": "daemon"
+    }
+  }
+}

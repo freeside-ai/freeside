@@ -1019,7 +1019,7 @@ still takes a rebuild. Decision record:
 
 **Store each fact once in a new table.** A table a migration creates gives
 each fact one plain column and keeps no JSON body beside them:
-`0149_cordoned_run_settings.sql` (`task_writer_classes`) is the worked
+`0162_execution_mode.sql` (`task_execution_modes`) is the worked
 example. A field kept in both a body and a column needs a decode check
 that the two match, and Tier B units already remove those checks
 (AGENTS.md, Assurance Tiers); `0142_settings_revisions.sql` and
@@ -1973,7 +1973,7 @@ stays true for a run Codex reviews, because Codex reports tokens only.
 | `runs` | For each run: `conclusion` (outcome, hold reason, terminal invocation status), the current `hold`, each invocation's last observed status, the governing digests of each recorded admission and its `backend`, the runner class it was placed on (`cordoned_host_process` or `fresh_vm_read_only_volume_handoff`), the resolved policy digest, `billable_cost` (`null` when none was recorded), `usage`: each admitted invocation's `invocation_id`, `coverage` (`complete` when its route reported the whole invocation, `partial` when it ended early and its tokens are a lower bound from the transcript it left, `missing` when nothing was recorded), `tokens` (the reported token totals by `metric`, only those observed; a partial Claude invocation has no `output_tokens`, because its transcript doesn't hold them), and `wall_seconds` (its working time in the timeline's clocks, rounded down; `null` while it is working, when it never started, or when the timeline didn't read), `publication` (`null` until the run publishes), `verifications`: each verification step with its `invocation_id`, `started_at` (`null` for a verdict recorded without running the verifier), and `finished_at` and `result` (`passed` or `failed`; both `null` while it runs), `closure_cards`: the closure cards of the run's work unit, open or closed, in the card shape `freesided inspect proposals` prints, and `closure`: the source-issue-closure answer of the cycle `publication` shows, with its `origin`, `provenance` (`verified` or `recommended`, `null` when no proposal was made), and `fallback_cause` (`null` until that cycle's closure step answers), `specification_retries`: each operator retry of a failed specification invocation, with the `invocation_id` it added, the `retried_invocation_id`, and the `reason`, and `review_admissions`: each routed and shadow review admission, with its `invocation_id`, `role`, `lineage_group`, `admitted_at`, and `agent`, and `outcomes`: the outcome list the run timeline serves, the follow-up filings and issue comments the run posted or tried to post with where each stands, and the findings it declined or deferred; an entry the read could not reconstruct reports under `outcome_entries` and leaves `complete` false. |
 | `items` | Every attention item of the task or one of its runs, open or closed, and the writer-stall and stalled-recovery notices for the task's invocations: type, status, `created_at`, `decided_at`, the `conclusion` (how it closed: the cause, when, the daemon's reason, the successor item, and for a decision the command, action, device and its name, and the applied routes), the typed cause (`health_diagnostic`, `execution_failure` with its outcome and failure `cause`, the `handoff_check` that refused it (`check`, screened `evidence`, and `content_evidence`), the first gauntlet findings of an `export_rejection` (`kind` and screened `path`, with the `total`), and its `retry_outlook` (`would_repeat` or `may_succeed`; absent on an item raised before it existed), `interpretation_failure` with the `cause` of a failure found after the invocation exported, `publish_block`, `blocked_on`), the item's `conversation_id` (`null` when it has none), the `alternate_agents` a card offers to retry its failed role on (`enrollment`, `pool`, `harness`, `model`, `qualification`, and a pre-#2735 offer's `agent`; empty when it offers none), the commands applied (command id, action, device id), and the deliveries. |
 | `task_lines` | Every line version of the task, ordered by role then version: `id`, `role`, `version`, `predecessor_id`, `agent` (a v1 line's agent name), `selection` (a v2 line's `enrollment_id`, `model_id`, and `effort`), `source`, `set_by`, `set_at`, `provenance` (a router or alternate-agent-move line's routing reading), and `cleared`. |
-| `writer_class` | The task's requirement that its writers run warded, from `freesided task-writer-class`: `class`, `set_by`, and `set_at`; `null` when it has none and its writers take the project's class. |
+| `execution_mode` | The task's setting that puts it in ward mode, from `freesided task-execution-mode`: `mode`, `set_by`, and `set_at`; `null` when it has none and the task follows the project's mode. |
 | `slot_verification` | The task's setting that the host executor's slots verify its cordoned candidates, from `freesided task-slot-verification`: `set_by` and `set_at`; `null` when it has none and its project's setting decides. |
 | `counts` | Items by type, with every type listed; health notices by code; refused item rows not placed in this task; runs held now; and failed stops. |
 
@@ -1983,8 +1983,8 @@ as `null`, with an error that says why. An empty list was read and holds
 nothing.
 
 - **`task_error`, `timeline_error`, `items_error`, `task_lines_error`,
-  `writer_class_error`, and `slot_verification_error`** sit beside `task`,
-  `timeline`, `items`, `task_lines`, `writer_class`, and
+  `execution_mode_error`, and `slot_verification_error`** sit beside `task`,
+  `timeline`, `items`, `task_lines`, `execution_mode`, and
   `slot_verification`. `items_error` means the item list itself could
   not be read. The item counts are `null` when the items are, and
   `failed_stops` when the task is.
@@ -3479,30 +3479,29 @@ either all of `-enrollment`, `-model`, and `-effort`, or `-clear`.
   its own path retries; a review refused at admission requested nothing, so
   its line can change straight away.
 
-### Require A Task's Writers Run Warded
+### Put A Task In Ward Mode
 
-`freesided task-writer-class` requires one task's writers to run warded,
-in a VM, or clears that requirement. A writer runs warded when its project's
-`writer_class` names warded or its task requires it; a task can't move
-itself onto the cordon when its project is warded, so the only class the
-command takes is `fresh_vm_read_only_volume_handoff`. It works with the
+`freesided task-execution-mode` puts one task in ward mode, where its
+writers run warded, in a VM, or clears that setting. A task is in ward mode
+when its project's `execution_mode` is `ward` or its own setting says so; a
+task can't move itself into cordoned mode when its project is in ward mode,
+so the only mode the command takes is `ward`. It works with the
 daemon running or stopped: on a running daemon it goes through that daemon,
-which holds the store. It prints the task, the requirement (`null` after a
+which holds the store. It prints the task, the setting (`null` after a
 clear), and whether a clear `removed` one.
 
 ```sh
-freesided task-writer-class -db "$DB" -task "$TASK" \
-  -class fresh_vm_read_only_volume_handoff
-freesided task-writer-class -db "$DB" -task "$TASK" -clear
+freesided task-execution-mode -db "$DB" -task "$TASK" -mode ward
+freesided task-execution-mode -db "$DB" -task "$TASK" -clear
 ```
 
-It refuses a task the store doesn't hold, any other class, and a task
+It refuses a task the store doesn't hold, any other mode, and a task
 whose project binds its recipe with no project image, since the warded
 writer runs in that image, and records nothing then. A binding set after
-the requirement is refused at admission, naming the missing image. The task's record shows the requirement as `writer_class`.
+the setting is refused at admission, naming the missing image. The task's record shows the setting as `execution_mode`.
 Admission reads it with the project's setting for every implementer and
 remediator attempt (Cordoned Launches, Admission). A run keeps the class of
-its first writer admission: set the requirement before the task's first
+its first writer admission: set the mode before the task's first
 run starts writing. Changing it afterwards holds that run's next writer
 attempt under `backend_not_conformant` with an `execution_failure` notice,
 until the setting is restored or the task is stopped.
@@ -3541,7 +3540,7 @@ is on or its task has this setting, so clearing the task's doesn't undo the
 project's. It moves only candidates that would be checked as cordoned
 launches (Verify A Cordoned Candidate), and applies at the task's next
 verification. It works with the daemon running or stopped, as
-`task-writer-class` does. It prints the task, the setting (`null` after a
+`task-execution-mode` does. It prints the task, the setting (`null` after a
 clear), and whether a clear `removed` one.
 
 ```sh
@@ -3592,7 +3591,7 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   `execution_host_launcher` (`socket`); a project holds `repository`
   (`repo`, `repository_id`, `base_ref`), `allowed_paths`,
   `approved_recipe`, `retained_recipes`, `agent_image`, `recipe_binding`,
-  `hand_back_label`, `writer_class`, `simulator`, `desktop_control`,
+  `hand_back_label`, `execution_mode`, `simulator`, `desktop_control`,
   `slot_verification`, and `enabled`. A value
   takes the fields its `settings.json` key
   has, less the launch-only ones `import` lists below; `agent_image` is
@@ -3603,7 +3602,7 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   `repository_id`, `commit_sha`, `recipe_digest`), the binding for a
   project with no project image: the recipe read from the repository at
   the reviewed commit and bound by its digest. A set that would leave both
-  set is refused, and so is a binding with a warded `writer_class`, since
+  set is refused, and so is a binding with `execution_mode` set to `ward`, since
   the warded writer runs in the project image, and one with
   `slot_verification` on, since a project with no image has no slot; to
   switch, clear one, then set the other. `freesided onboard -no-image` writes the binding the owner
@@ -3692,7 +3691,7 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
 - **A set checks the value first.** `set` decodes the value strictly into
   the section's shape and checks it against current policy: absolute,
   clean paths, digest-pinned images, a sha256 recipe, explicit allowed
-  paths (no `**`), a branch-name base ref, a label name, a writer class,
+  paths (no `**`), a branch-name base ref, a label name, an execution mode,
   a known review auth mode, and valid build inputs. A refusal names the field, exits
   non-zero, and records nothing. A `repository` whose `repository_id`
   differs from the project's `projects` row is refused.
@@ -3700,16 +3699,17 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   clears `judgment`, `manual_submission_config`, `macos_verification`,
   `cordoned_launches`, `image_builds`, `execution`, `cordon`,
   `execution_host_launcher`, or a project's `retained_recipes`,
-  `agent_image`, `recipe_binding`, `hand_back_label`, `writer_class`,
+  `agent_image`, `recipe_binding`, `hand_back_label`, `execution_mode`,
   `simulator`, `desktop_control`, `slot_verification`, or `enabled`;
   clearing any other section
   is refused. A cleared switch reads
   as off, and a project left with neither `agent_image` nor
   `recipe_binding` fails the loader, which names both.
-- **`writer_class` picks the class a project's writers run on.** It is
-  `cordoned_host_process` (the cordoned run, the default when unset) or
-  `fresh_vm_read_only_volume_handoff` (warded); any other class is refused.
-  A task can also require warded (Require A Task's Writers Run Warded).
+- **`execution_mode` picks the mode a project's tasks run in.** It is
+  `cordoned` (the default when unset), where writers run as
+  `cordoned_host_process`, or `ward`, where they run warded as
+  `fresh_vm_read_only_volume_handoff`; any other value is refused.
+  A task can also be put in ward mode (Put A Task In Ward Mode).
   Each writer admission resolves its class from both (#3472).
 - **`simulator` and `desktop_control` move a cordoned writer off the
   cordon's class.** Each takes `{"enabled": true}` or `{"enabled": false}`,
@@ -3718,7 +3718,7 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   `uncordoned_simulator_host_process` with `simulator` on,
   `uncordoned_desktop_host_process` with `desktop_control` on, or
   `uncordoned_simulator_desktop_host_process` with both; a warded writer
-  never moves (Cordoned Launches, Uncordoned Classes). `writer_class`
+  never moves (Cordoned Launches, Uncordoned Classes). `execution_mode`
   can't name an uncordoned class. The deputy's `settings.json` has no key
   for either, so `import` sets neither.
 - **`slot_verification` sends cordoned candidates to the slot executor.** It
@@ -3750,7 +3750,7 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   another recipe `writer_image` fails and the project's launches hold at
   dispatch. The tip watch still follows the repository the daemon started
   with, so until its next start a `repository` edit holds new admissions
-  with a repository mismatch. `writer_class`, `simulator`, and
+  with a repository mismatch. `execution_mode`, `simulator`, and
   `desktop_control` apply at the next admission, which reads them from the
   store; a run whose first writer already ran keeps its class (Cordoned
   Launches, Uncordoned Classes). `slot_verification` applies at the next
@@ -3854,9 +3854,9 @@ The config is `scripts/prod-onboard/config.example.json` filled in:
   refused. Editing it before the import is safe: settings that differ from
   the ones `auth prepare` read are prepared and reviewed again, since the
   approval binds their digest.
-- **`settings.repository.writer_class`** may be left out. It may be
-  `fresh_vm_read_only_volume_handoff` (warded), or `cordoned_host_process`
-  when `prod_onboard.instance_sections.cordon` is set; any other class is
+- **`settings.repository.execution_mode`** may be left out. It may be
+  `ward`, or `cordoned`
+  when `prod_onboard.instance_sections.cordon` is set; any other value is
   refused before the script changes anything.
 - **`prod_onboard.container_bin`**, optional, is the container CLI's
   absolute path when `container` isn't on `PATH`. `settings import` stores
@@ -3878,19 +3878,20 @@ The config is `scripts/prod-onboard/config.example.json` filled in:
   already imported and leaves its prepared fingerprint alone. The retired
   `cordoned_launches` is refused before the script changes anything.
 
-**Without a class in the config, the script sets the project's
-`writer_class` to warded**, once for each directory, after the import and
+**Without a mode in the config, the script sets the project's
+`execution_mode` to `ward`**, once for each directory, after the import and
 before the switches. The installed daemon composes a cordon only from the
-stored `cordon` section, and without one a writer of the default class,
-`cordoned_host_process`, would wait under `backend_not_conformant`
+stored `cordon` section, and without one a writer in the default mode,
+`cordoned`, would wait under `backend_not_conformant`
 (Cordoned Launches). A directory that finished before the script did this
-gets the class on its next run, with no new approval, import, or restart.
-A later `settings set` of yours stands. A warded project opens no
+gets the mode on its next run, with no new approval, import, or restart;
+one that set it while the section was named `writer_class` isn't set again.
+A later `settings set` of yours stands. A project in ward mode opens no
 agent-base bump tasks, whose writers must run cordoned (Keep Project
-Images Current). A class `settings.repository.writer_class` names is
+Images Current). A mode `settings.repository.execution_mode` names is
 imported, or, for a directory imported before the config named it, set
 once on the next run, so a later `settings set` of yours stands until the
-config names another class.
+config names another mode.
 
 The script commits the agent tree `auth prepare` emits (Enroll An Agent
 Credential) on branch `prod-onboard/<project>` of `agent_tree.checkout`
@@ -3918,18 +3919,18 @@ By hand, the same steps are:
    -settings <absolute settings.json>` once, from a deputy settings file, or
    `freesided settings set` for each section (Store Instance And Project
    Settings). Both work on the running daemon.
-3. **Set the writer class or the cordon, then turn the switches on** (Store
-   Instance And Project Settings). An import sets no class unless the
+3. **Set the execution mode or the cordon, then turn the switches on** (Store
+   Instance And Project Settings). An import sets no mode unless the
    settings file names one, and the installed daemon composes a cordon only
-   from the stored `cordon` section, so without it a writer of the default
-   class waits under `backend_not_conformant`. Set warded, as below, or set
+   from the stored `cordon` section, so without it a writer in the default
+   mode waits under `backend_not_conformant`. Set `ward`, as below, or set
    the `cordon` section to run cordoned writers. A project with no project
-   image refuses the warded set: its writers run only on the cordon, so set
+   image refuses the `ward` set: its writers run only on the cordon, so set
    `cordon` for it.
 
    ```sh
-   freesided settings set -db "$DB" -project <project> -section writer_class \
-     -value '"fresh_vm_read_only_volume_handoff"'
+   freesided settings set -db "$DB" -project <project> -section execution_mode \
+     -value '"ward"'
    freesided settings set -db "$DB" -section execution -value '{"enabled":true}'
    freesided settings set -db "$DB" -project <project> -section enabled -value '{"enabled":true}'
    ```
@@ -4043,7 +4044,7 @@ this one.
    `image_build` running-work count. Other served projects keep running, and
    `prod` holds any submission for the new project until a start serves it.
 2. **Store and enable the project's settings.** Set the new project's sections,
-   its `writer_class` to warded (none for a project with no project image),
+   its `execution_mode` to `ward` (none for a project with no project image),
    and its `enabled` switch (steps 2 and 3 of Run The Installed Daemon From Its
    Settings) while `prod` runs.
 3. **Pause and resume once.** Run `freesided execution pause -db "$DB"` to
@@ -4076,7 +4077,7 @@ five steps (nothing runs between steps 1 and 5):
    first project.
 4. **Start.** `FreesideMac daemon start --timeout 30`. The pause still
    holds, so `prod` serves without execution. For a new project, store its
-   settings now, as in step 2 above, its `writer_class` included.
+   settings now, as in step 2 above, its `execution_mode` included.
 5. **Resume.** `freesided execution resume -db "$DB"` clears the pause and
    restarts `prod`, which serves all configured projects. Confirm as in step 5
    of Run The Installed Daemon From Its Settings, and that no
@@ -5524,7 +5525,7 @@ admitted-image pointer.
   whose settings have an `agent_image`, since onboarding converts no image
   project; one whose `repository` section names another repository or base
   ref, or whose `projects` row names another repository; and one whose
-  `writer_class` is warded, since that writer runs in a project image.
+  `execution_mode` is `ward`, since that writer runs in a project image.
 - **The review.** It prints `recipe_binding` (the project, repository,
   commit, and recipe digest) where an image review prints `image_request`.
   Its approval digest has its own form, so an approval of one kind never
@@ -6771,7 +6772,7 @@ container volume, not a host path.
 | --- | --- |
 | top level | `listen`, `seed_root`, `approved_recipe`, the optional `retained_recipes`, `manual_submission_config`, `memory_budget_mib` (positive; Bound Container Memory) |
 | `images` | `agent`, `exporter`, `review`, and the optional `agent_base` (a no-image project's specifier image; Store Instance And Project Settings): digest-pinned references |
-| `repository` | `repo`, `repository_id`, `base_ref`, `base_sha`, `allowed_paths`, `checkout`, `project`, and the optional `hand_back_label` and `writer_class` |
+| `repository` | `repo`, `repository_id`, `base_ref`, `base_sha`, `allowed_paths`, `checkout`, `project`, and the optional `hand_back_label` and `execution_mode` |
 | `prompts` | `prompt_package`, `specification_prompt_package`, `remediation_prompt_package`, `vendor_instructions` |
 | `agent_tree` | `checkout` and `commit` (the policy tree adoption must reproduce), and the `auth adopt` inputs: `auth_identity`, `review_auth_identity`, `cost_owner`, `review_cost_owner`, `claude_account`, `terms_basis_date`, `pricing_revision`, `offer_not_after`, `auth_volume`, and the optional `review_harness` and `second_writer`. `pricing_revision` and `offer_not_after` are still required but ignored, because the tree carries no offers (#2599) |
 | `review` | `input_root`, `auth_mode` (`subscription` with a Codex reviewer, `setup_token` with a Claude one; API-key enrollment awaits #1677), `auth_snapshot`, `instructions`, `model`, `effort` |
@@ -6809,14 +6810,14 @@ to keep runs apart. The exit run's fixture pass is the one exception: it keeps
 the `fixture` its settings table fixes
 ([Rehearse Before The Real Run](../docs/production-walkthrough.md#rehearse-before-the-real-run)).
 
-`repository.writer_class` is the class the project's writers run on, as the
-stored `writer_class` section holds it (Store Instance And Project
-Settings): `cordoned_host_process`, the default when it is absent, or
-`fresh_vm_read_only_volume_handoff`. The deputy refuses any other value and
+`repository.execution_mode` is the mode the project's tasks run in, as the
+stored `execution_mode` section holds it (Store Instance And Project
+Settings): `cordoned`, the default when it is absent, or
+`ward`. The deputy refuses any other value and
 `settings import` stores it. A deputy composes a cordon only from the
 file's `cordon` key, so for a run with writers either set `cordon` or set
-the class to `fresh_vm_read_only_volume_handoff`; otherwise a writer of the
-default class waits under `backend_not_conformant`.
+the mode to `ward`; otherwise a writer in the
+default mode waits under `backend_not_conformant`.
 
 `cordon` and `execution_host_launcher` are optional and take the values
 the instance sections of the same names hold (Store Instance And Project
@@ -7948,7 +7949,7 @@ manual submissions, the daemon arms `schedule-agent-base-bump`, a weekly
 trusted-config job, in the project that repository's maintenance tasks go
 to (as the repair task does). Each fire reads the `agent_base` section and
 opens nothing unless it names this daemon's repository. It also opens
-nothing when the project's `writer_class` isn't cordoned: the task's writer
+nothing when the project's `execution_mode` isn't cordoned: the task's writer
 must reach the npm registry, which a warded writer can't, so the fire logs
 a warning. Otherwise it reads the release npm's `latest` tag names, and
 opens the fixed bump task, with a daemon origin, only when that is a plain
@@ -8916,8 +8917,8 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   context a shutdown cancels reaches a run.
 - **Admission places writers on the cordon by default.** An implementer or
   remediator attempt resolves its class from the task's
-  `task-writer-class` requirement, then the project's `writer_class`
-  setting, then the cordon (`domain.ResolveWriterClass`); the specifier and
+  `task-execution-mode` setting, then the project's `execution_mode`
+  setting, then cordoned mode (`domain.ResolveExecutionMode`); the specifier and
   clean verification stay on the ward. A cordoned admission records
   `cordoned_host_process`, `host_open` whatever egress the run's policy
   asks for, and the image selection picked, which verification and rebuild
@@ -8937,9 +8938,9 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   admits it. The same
   gate keeps a stale warded admission from being re-admitted on the
   cordon, so it never leaves a memory reservation behind. A run admitted
-  warded before this change, in a project with no `writer_class`, now
-  resolves the cordon and waits this way: set `writer_class` to
-  `fresh_vm_read_only_volume_handoff` to let it finish warded.
+  warded before this change, in a project with no `execution_mode`, now
+  resolves the cordon and waits this way: set `execution_mode` to
+  `ward` to let it finish warded.
   A capability retry, a new run whose attempt names a manifest, holds the
   same way when it resolves the cordon, because only the ward's proxy
   applies a manifest; a cordoned writer's failure card offers no
@@ -8953,17 +8954,17 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   attended one whose only host is so closed waits under
   `cordoned_launch_cap` until the proof passes, though attended needs no
   proof. So a daemon with no cordon holds every writer until its cordon
-  is configured or a project sets `writer_class` to warded. A daemon
+  is configured or a project sets `execution_mode` to `ward`. A daemon
   started by hand takes the cordon from `-cordon-agent-cli`, the installed
   daemon from its stored `cordon` section, and a deputy from its settings
   file's `cordon` key (Store Instance And Project Settings).
-  `scripts/prod-onboard.sh` sets either the section or the warded class on
+  `scripts/prod-onboard.sh` sets either the section or ward mode on
   `prod`.
 - **Attachments refuse a cordoned writer.** The cordoned driver can't
   deliver attached files yet (#3593), so an attempt whose stage inputs
   carry any stops before it starts, as any undeliverable writer input does, with a
-  failure card whose reason names the warded setting, rather than run
-  without them. Set a task warded before its first writer when it carries
+  failure card whose reason names ward mode, rather than run
+  without them. Put a task in ward mode before its first writer when it carries
   files; a run already writing on the cordon keeps its class, so its
   feedback turns can't take files.
 - **Uncordoned Classes.** A project with the `simulator` or
@@ -8974,7 +8975,7 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   #3629). Each runs under the cordon's rules where they share a path: the
   host's network, no memory reservation, a place in its host's count, and a run
   that pins its first writer's class, so a setting changed mid-run holds
-  the next writer as a `writer_class` change does. The Simulator classes
+  the next writer as an `execution_mode` change does. The Simulator classes
   declare `supports_cordoned_launch_denial_outside_simulator` in place of
   the cordon's full launch denial; the desktop class's ceiling is the
   cordon's four capabilities.

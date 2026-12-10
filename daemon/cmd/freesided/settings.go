@@ -66,7 +66,7 @@ func projectSectionTakesEffect(section domain.ProjectSettingsSection) string {
 		return recipeTakeEffect
 	case domain.ProjectSectionRetainedRecipes:
 		return retainedRecipesTakeEffect
-	case domain.ProjectSectionWriterClass, domain.ProjectSectionSimulator, domain.ProjectSectionDesktopControl:
+	case domain.ProjectSectionExecutionMode, domain.ProjectSectionSimulator, domain.ProjectSectionDesktopControl:
 		return nextAdmissionTakeEffect
 	case domain.ProjectSectionSlotVerification:
 		return nextVerificationTakeEffect

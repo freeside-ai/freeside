@@ -652,7 +652,7 @@ func TestAdmitAttemptResolvesInvocationArtifactsIntoStageRoles(t *testing.T) {
 		}, nil),
 		invocation: invocation, conversation: conversation,
 	}
-	setWriterClass(e, new(domain.BackendFreshVMReadOnlyVolumeHandoff))
+	setExecutionMode(e, new(domain.ExecutionModeWard))
 	admission, _, admitted, err := e.admitAttempt(
 		ctx, binding, domain.Stage{ID: "stage-1"}, invocation.ID,
 	)

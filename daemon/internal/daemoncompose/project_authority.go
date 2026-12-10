@@ -35,7 +35,7 @@ func StoredProjectAuthority(ctx context.Context, tx *store.ReadTx, project domai
 		BaseRef:          settings.Repository.BaseRef,
 		AllowedPaths:     slices.Clone(settings.AllowedPaths),
 		ApprovedRecipe:   settings.ApprovedRecipe,
-		WriterClass:      settings.WriterClass,
+		ExecutionMode:    settings.ExecutionMode,
 		RecipeBinding:    settings.RecipeBinding,
 	}
 	if settings.HandBackLabel != nil {
@@ -82,7 +82,7 @@ func fixedProjectAuthority(cfg ClaudeDriverConfig) engine.ProjectAuthority {
 		AllowedPaths:   slices.Clone(cfg.AllowedPaths),
 		ApprovedRecipe: cfg.ApprovedRecipe,
 		HandBackLabel:  cfg.HandBackLabel,
-		WriterClass:    cfg.WriterClass,
+		ExecutionMode:  cfg.ExecutionMode,
 		RecipeBinding:  binding,
 	}
 }

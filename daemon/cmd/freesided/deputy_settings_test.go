@@ -205,12 +205,12 @@ func TestLoadDeputySettingsRefusesNamingTheField(t *testing.T) {
 		"empty allowed paths": {func(s map[string]any) {
 			s["repository"].(map[string]any)["allowed_paths"] = []string{}
 		}, "repository.allowed_paths is empty"},
-		"writer class no writer runs on": {func(s map[string]any) {
-			s["repository"].(map[string]any)["writer_class"] = "credential_free_host_verification"
-		}, `repository.writer_class "credential_free_host_verification" is not`},
-		"unknown writer class": {func(s map[string]any) {
-			s["repository"].(map[string]any)["writer_class"] = "warded"
-		}, `repository.writer_class "warded" is not`},
+		"a runner class in place of a mode": {func(s map[string]any) {
+			s["repository"].(map[string]any)["execution_mode"] = "fresh_vm_read_only_volume_handoff"
+		}, `repository.execution_mode "fresh_vm_read_only_volume_handoff" is not`},
+		"unknown execution mode": {func(s map[string]any) {
+			s["repository"].(map[string]any)["execution_mode"] = "warded"
+		}, `repository.execution_mode "warded" is not`},
 		"match-everything paths": {func(s map[string]any) {
 			s["repository"].(map[string]any)["allowed_paths"] = []string{"**"}
 		}, "repository.allowed_paths must name explicit declared paths"},

@@ -168,7 +168,7 @@ func TestWriterClassRemedyNamesTheSettingsThatResolveThePinnedClass(t *testing.T
 		}
 	}
 	warded := writerClassRemedy(domain.BackendFreshVMReadOnlyVolumeHandoff)
-	if want := "Set the writer class to " + string(domain.BackendFreshVMReadOnlyVolumeHandoff); warded != want {
+	if want := "Set the execution mode to " + string(domain.ExecutionModeWard); warded != want {
 		t.Errorf("remedy for the ward = %q, want %q", warded, want)
 	}
 }

@@ -695,9 +695,9 @@ lists only the names resolved against it. All under `daemon/`:
   `internal/domain/wardless_admission.go`,
   `internal/domain/agent_selection.go` (the served-tuple rule admission
   enforces when it resolves a selection),
-  `internal/domain/writer_class.go` (the classes a writer may run on and
-  the resolver that picks a writer's class from the project's setting and
-  the task's requirement), `internal/domain/uncordoned.go` (the uncordoned
+  `internal/domain/execution_mode.go` (the execution modes, the writer
+  class each one runs on, and the resolver that picks a task's mode from
+  the project's setting and the task's), `internal/domain/uncordoned.go` (the uncordoned
   class the Simulator and desktop-control settings map a cordoned writer
   to, and each class's capability ceiling and unattended floor),
   `internal/engine/uncordoned_admission.go` (chooses the host an
@@ -707,9 +707,9 @@ lists only the names resolved against it. All under `daemon/`:
   Simulator run on a host another one holds),
   `internal/store/desktop_control.go` (refuses, in the admitting write, a
   desktop-control run on a host another one holds),
-  `internal/store/task_writer_class.go` (stores a
-  task's requirement and refuses a stored row naming any class but the
-  warded one), `cmd/freesided/task_writer_class.go` (the operator command
+  `internal/store/task_execution_mode.go` (stores a
+  task's setting and refuses a stored row naming any mode but
+  ward), `cmd/freesided/task_execution_mode.go` (the operator command
   that sets or clears it), `internal/domain/task_slot_verification.go` and
   `internal/store/task_slot_verification.go` (a task's setting that sends
   its cordoned candidates to the slot executor, validated on every read),
@@ -1010,7 +1010,7 @@ lists only the names resolved against it. All under `daemon/`:
   (the stored per-task project authority, which folds a task's project
   record and re-checks it against current policy and the project's
   binding before a gate trusts it), `internal/engine/project_authority.go`
-  (the authority type the path, repository, recipe, and writer-class
+  (the authority type the path, repository, recipe, and execution-mode
   gates read, the fixed authority a file composition serves, and the
   repository comparison), `cmd/freesided/settings.go` (the operator
   commands that write the records, each set through that gate),

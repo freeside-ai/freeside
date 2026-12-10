@@ -193,7 +193,7 @@ func TestNoImageHoldComesBeforeTheHistoryRefusal(t *testing.T) {
 	t.Parallel()
 	f := newInputFilesFixture(t)
 	f.composeCordon()
-	f.setProjectWriterClass(new(domain.BackendFreshVMReadOnlyVolumeHandoff))
+	f.setProjectExecutionMode(new(domain.ExecutionModeWard))
 	admission, _, err := f.admitAs(t, domain.RoleImplementer)
 	if err != nil {
 		t.Fatal(err)

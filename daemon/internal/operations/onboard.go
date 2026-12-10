@@ -532,7 +532,7 @@ func checkNoImageSettings(
 	for _, revision := range record.Sections {
 		if revision.Section != domain.ProjectSectionAgentImage &&
 			revision.Section != domain.ProjectSectionRepository &&
-			revision.Section != domain.ProjectSectionWriterClass {
+			revision.Section != domain.ProjectSectionExecutionMode {
 			continue
 		}
 		settings, _, err := domain.DecodeProjectSection(revision.Section, revision.Value)
@@ -550,9 +550,9 @@ func checkNoImageSettings(
 				record.ProjectID, settings.Repository.Repo, settings.Repository.RepositoryID, settings.Repository.BaseRef,
 				repository, repositoryID, baseRef, store.ErrProjectRepositoryMismatch)
 		}
-		if settings.WriterClass != nil && *settings.WriterClass == domain.BackendFreshVMReadOnlyVolumeHandoff {
-			return fmt.Errorf("project %q writer_class %q: %w",
-				record.ProjectID, *settings.WriterClass, domain.ErrWardedWithoutProjectImage)
+		if settings.ExecutionMode != nil && *settings.ExecutionMode == domain.ExecutionModeWard {
+			return fmt.Errorf("project %q execution_mode %q: %w",
+				record.ProjectID, *settings.ExecutionMode, domain.ErrWardModeWithoutProjectImage)
 		}
 	}
 	return nil

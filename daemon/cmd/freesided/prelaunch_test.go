@@ -699,7 +699,7 @@ func TestPrelaunchRefusesARootADaemonHolds(t *testing.T) {
 	}
 }
 
-func TestPrelaunchRefusesAnUnbackedWriterClass(t *testing.T) {
+func TestPrelaunchRefusesAnUnbackedExecutionMode(t *testing.T) {
 	t.Parallel()
 	f := newPrelaunchFixture(t)
 	f.host.preLease = func(settings loadedDeputySettings, paths deputyPaths) (deputyHomes, error) {
@@ -710,8 +710,8 @@ func TestPrelaunchRefusesAnUnbackedWriterClass(t *testing.T) {
 		t.Fatalf("err %v, want a failed prelaunch", err)
 	}
 	check := findPrelaunchCheck(record, prelaunchGroupSettings, "settings")
-	if check.Status != compositionFailed || !strings.Contains(check.Evidence, "repository.writer_class") {
-		t.Fatalf("settings = %+v, want a writer-class refusal\n%s", check, body)
+	if check.Status != compositionFailed || !strings.Contains(check.Evidence, "repository.execution_mode") {
+		t.Fatalf("settings = %+v, want an execution-mode refusal\n%s", check, body)
 	}
 }
 

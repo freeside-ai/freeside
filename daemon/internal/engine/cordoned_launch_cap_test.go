@@ -46,7 +46,7 @@ func newCordonedImplementer(t *testing.T) cordonedImplementer {
 	}
 	engine.admission.environment.OperatingMode = domain.ModeUnattended
 	engine.admission.environment.ReviewConfigurationDigest = "sha256:review-config"
-	setWriterClass(engine, nil)
+	setExecutionMode(engine, nil)
 	seedUnattendedAdmissionTrust(t, f.store, engine.admission.environment.Base)
 	cordon := execfake.RunnerBackend{
 		BackendName: string(domain.BackendCordonedHostProcess),

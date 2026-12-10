@@ -557,9 +557,9 @@ var storedRowKinds = []storedRowKind{
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {
 			return discard2(tx.getLaunchReservation(ctx, domain.InvocationID(k.s[0])))
 		})},
-	{"task writer class", []string{"task_writer_classes"}, eachKey(`SELECT task_id FROM task_writer_classes`, "s",
+	{"task execution mode", []string{"task_execution_modes"}, eachKey(`SELECT task_id FROM task_execution_modes`, "s",
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {
-			return discard(tx.TaskWriterClass(ctx, domain.TaskID(k.s[0])))
+			return discard(tx.TaskExecutionMode(ctx, domain.TaskID(k.s[0])))
 		})},
 	{"task slot verification", []string{"task_slot_verifications"}, eachKey(`SELECT task_id FROM task_slot_verifications`, "s",
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {

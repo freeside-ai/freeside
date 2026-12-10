@@ -187,8 +187,8 @@ func main() {
 		case "task-line":
 			runTaskLineMain(os.Args[2:])
 			return
-		case "task-writer-class":
-			runTaskWriterClassMain(os.Args[2:])
+		case "task-execution-mode":
+			runTaskExecutionModeMain(os.Args[2:])
 			return
 		case "task-slot-verification":
 			runTaskSlotVerificationMain(os.Args[2:])

@@ -30,7 +30,7 @@ func deputySettingsFixtureWithEveryOption(t *testing.T) map[string]any {
 	settings["execution_host_launcher"] = map[string]any{"socket": "/var/run/freeside/launcher.sock"}
 	settings["images"].(map[string]any)["agent_base"] = deputyAgentBaseFixture
 	settings["repository"].(map[string]any)["hand_back_label"] = "needs-rework"
-	settings["repository"].(map[string]any)["writer_class"] = "fresh_vm_read_only_volume_handoff"
+	settings["repository"].(map[string]any)["execution_mode"] = "ward"
 	return settings
 }
 
@@ -71,7 +71,7 @@ func TestDeputyClaudeDriverConfigForTheFixture(t *testing.T) {
 	everyOption.Rebuild = projectimage.BuildInputs{BaseBuildRef: "base:local", DNS: []string{"1.1.1.1"}}
 	everyOption.AgentBaseImage = deputyAgentBaseFixture
 	everyOption.HandBackLabel = "needs-rework"
-	everyOption.WriterClass = new(domain.BackendFreshVMReadOnlyVolumeHandoff)
+	everyOption.ExecutionMode = new(domain.ExecutionModeWard)
 	everyOption.HostVerification = daemoncompose.MacverifyExecutorConfig{
 		Root: "/Library/Freeside/macverify", Slots: []string{"fvslot2", "fvslot1"},
 		XcodeBuild: "17F42", Swift: "swiftlang-6.1.2.1.2", PortBase: macverify.DefaultPortBase, ListenPort: 7340,

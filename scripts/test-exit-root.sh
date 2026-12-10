@@ -632,8 +632,8 @@ judgment.claude_bin judgment.claude_sha256 judgment.effort judgment.model judgme
 listen manual_submission_config memory_budget_mib prod.app_credentials_dir prod.app_state_dir
 prod.installed_daemon prompts.prompt_package prompts.remediation_prompt_package
 prompts.specification_prompt_package prompts.vendor_instructions repository.allowed_paths repository.base_ref
-repository.base_sha repository.checkout repository.project repository.repo repository.repository_id
-repository.writer_class review.auth_mode review.auth_snapshot review.effort review.input_root review.instructions review.model
+repository.base_sha repository.checkout repository.execution_mode repository.project repository.repo
+repository.repository_id review.auth_mode review.auth_snapshot review.effort review.input_root review.instructions review.model
 seed_root timeouts.writer_stall timeouts.writer_stop version writers.implementer.effort
 writers.implementer.model writers.remediator.effort writers.remediator.model writers.specifier.effort
 writers.specifier.model'

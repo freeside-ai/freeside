@@ -86,7 +86,7 @@ func TestAdmissionRecordsTheComposedSettingsRevisions(t *testing.T) {
 			return env, engine.FixedProjectAuthority(engine.ProjectAuthority{
 				SettingsRevision: cfg.SettingsRevisions.Project,
 				Repo:             env.Base.Repo, RepositoryID: env.Base.RepositoryID, BaseRef: env.Base.BaseRef,
-				WriterClass: new(domain.BackendFreshVMReadOnlyVolumeHandoff),
+				ExecutionMode: new(domain.ExecutionModeWard),
 			})
 		})
 	want := domain.SettingsRevisions{Instance: 8, Project: 4}
