@@ -94,6 +94,39 @@ func TestTheSeamsKeepOneContract(t *testing.T) {
 				}
 				requireTranscript(t, got.TranscriptPath, "the failure\n")
 			})
+			t.Run("input files", func(t *testing.T) {
+				t.Parallel()
+				cfg := cordon.HostConfig(t)
+				bodies := map[string]string{"task/notes.txt": "the operator's notes", "discussion/3/1.png": "a stand-in for an image"}
+				const dir = "$" + cordon.InputFilesVariable + "/"
+				req := cordon.WithInputs(cordon.HostRequest("inputs", strings.Join([]string{
+					"allow\tread-is\t" + dir + "task/notes.txt\t" + bodies["task/notes.txt"] + "\n",
+					"allow\tread-is\t" + dir + "discussion/3/1.png\t" + bodies["discussion/3/1.png"] + "\n",
+					"deny\twrite\t" + dir + "task/notes.txt\n",
+				}, ""), "probe"), bodies, "task/notes.txt", "discussion/3/1.png")
+				got, err := open(t, cfg, moduleSeeder{})().Launch(t.Context(), req)
+				if err != nil {
+					t.Fatalf("Launch: %v", err)
+				}
+				transcript, err := os.ReadFile(cordon.Transcript(cfg, "inputs"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got.ExitCode != 0 || strings.Count(string(transcript), "ok ") != 3 {
+					t.Fatalf("exit %d, want every probe ok:\n%s", got.ExitCode, transcript)
+				}
+			})
+			t.Run("input bytes that do not match", func(t *testing.T) {
+				t.Parallel()
+				cfg := cordon.HostConfig(t)
+				req := cordon.WithInputServedAs(cordon.HostRequest("mismatch", "", "exit", "0"), "task/notes.txt", "notes", "n0tes")
+				if _, err := open(t, cfg, moduleSeeder{})().Launch(t.Context(), req); !errors.Is(err, cordon.ErrInputMismatch) {
+					t.Fatalf("Launch = %v, want %v", err, cordon.ErrInputMismatch)
+				}
+				if _, err := os.Lstat(cordon.Worktree(cfg, "mismatch")); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("the refused launch was seeded: %v", err)
+				}
+			})
 			t.Run("live transcript", func(t *testing.T) {
 				t.Parallel()
 				cfg := cordon.HostConfig(t)
@@ -685,8 +718,14 @@ func newServedHost(t *testing.T, cfg cordon.Config, clientSeeder cordon.Seeder, 
 	if err != nil {
 		t.Fatal(err)
 	}
+	accepting := make(chan struct{})
 	served := make(chan error, 1)
-	go func() { served <- server.Serve(ln) }()
+	go func() { served <- server.Serve(&announcingListener{Listener: ln, accepting: accepting}) }()
+	select {
+	case <-accepting:
+	case err := <-served:
+		t.Fatalf("Serve ended before it accepted: %v", err)
+	}
 	t.Cleanup(func() {
 		server.Close()
 		if err := <-served; err != nil {
@@ -694,6 +733,17 @@ func newServedHost(t *testing.T, cfg cordon.Config, clientSeeder cordon.Seeder, 
 		}
 	})
 	return h
+}
+
+type announcingListener struct {
+	net.Listener
+	accepting chan struct{}
+	once      sync.Once
+}
+
+func (l *announcingListener) Accept() (net.Conn, error) {
+	l.once.Do(func() { close(l.accepting) })
+	return l.Listener.Accept()
 }
 
 func (h *servedHost) client(t *testing.T, rec cordon.ConformanceRecorder) *cordonhost.Client {

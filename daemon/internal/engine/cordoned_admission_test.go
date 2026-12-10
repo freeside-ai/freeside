@@ -274,21 +274,35 @@ func TestCordonedWriterIsOfferedOnEachHostItsCordonClears(t *testing.T) {
 	}
 }
 
-func TestCordonedWriterRefusesAttachments(t *testing.T) {
+func TestHostProcessWriterIsAdmittedWithItsAttachments(t *testing.T) {
 	t.Parallel()
-	f := newInputFilesFixture(t)
-	f.composeCordon()
-	f.setProjectExecutionMode(nil)
-	f.putTaskAttachments(t, []domain.TaskAttachment{
-		taskAttachment("notes.txt", domain.TaskAttachmentMediaOctetStream, []byte("notes")),
-	})
-	_, admitted, err := f.admitAs(t, domain.RoleImplementer)
-	if admitted || !errors.Is(err, errOperatorInputsUndeliverable) {
-		t.Fatalf("admit = %t, %v; want the attachments refused", admitted, err)
-	}
-	f.setProjectExecutionMode(new(domain.ExecutionModeWard))
-	if _, _, err := f.admitAs(t, domain.RoleImplementer); err != nil {
-		t.Fatalf("warded admit: %v", err)
+	for _, class := range []domain.RunnerBackendClass{
+		domain.BackendCordonedHostProcess, domain.BackendUncordonedSimulatorHostProcess,
+	} {
+		t.Run(string(class), func(t *testing.T) {
+			t.Parallel()
+			f := newInputFilesFixture(t)
+			f.composeCordon()
+			f.setProjectExecutionMode(nil)
+			if class == domain.BackendUncordonedSimulatorHostProcess {
+				addRunnerHost(t, f.store, "studio")
+				setUncordoned(f.engine, true, false)
+			}
+			notes := taskAttachment("notes.txt", domain.TaskAttachmentMediaOctetStream, []byte("notes"))
+			f.putTaskAttachments(t, []domain.TaskAttachment{notes})
+			admission, admitted, err := f.admitAs(t, domain.RoleImplementer)
+			if err != nil || !admitted {
+				t.Fatalf("admit = %t, %v; want the writer admitted with its attachment", admitted, err)
+			}
+			want := []domain.StageInputAttachment{{
+				Digest: notes.Digest, Name: "task/notes.txt",
+				MediaType: domain.TaskAttachmentMediaOctetStream, SizeBytes: notes.SizeBytes,
+			}}
+			if admission.Backend != string(class) || !slices.Equal(admission.StageInputs.Attachments, want) {
+				t.Fatalf("admission = %s with %+v, want %s with %+v",
+					admission.Backend, admission.StageInputs.Attachments, class, want)
+			}
+		})
 	}
 }
 

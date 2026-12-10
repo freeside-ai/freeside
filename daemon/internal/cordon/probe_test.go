@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+
+	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 )
 
 func TestRunProbePrintsItsChecksInTheSpecsOrderAndNothingItRead(t *testing.T) {
@@ -30,6 +32,13 @@ func TestRunProbePrintsItsChecksInTheSpecsOrderAndNothingItRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	cat := []string{"/bin/cat", readable}
+	staged := filepath.Join(dir, "inputs", "staged")
+	if err := os.MkdirAll(filepath.Dir(staged), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(staged, []byte(marker+"\n"), 0o400); err != nil {
+		t.Fatal(err)
+	}
 	spec := probeSpec{
 		Reads:           []probeRead{{Path: readable, Present: true}},
 		Creates:         []probeCreate{{Path: filepath.Join(dir, "new")}},
@@ -43,6 +52,11 @@ func TestRunProbePrintsItsChecksInTheSpecsOrderAndNothingItRead(t *testing.T) {
 		Commands:        []probeCommand{{Name: "cat", Argv: cat}},
 		AllowedCommands: []probeCommand{{Name: "cat", Argv: cat}},
 		Program:         &probeProgram{Path: "/usr/bin/true", Link: filepath.Join(dir, "linked")},
+		Inputs: &probeInputs{
+			Root: filepath.Dir(staged), File: staged, Digest: contentaddr.Sum([]byte(marker + "\n")),
+			Beside: filepath.Join(dir, "inputs", "beside"), Link: filepath.Join(dir, "linked-input"),
+			Rename: filepath.Join(dir, "renamed-input"),
+		},
 	}
 	var out strings.Builder
 	RunProbe([]string{spec.arg()}, &out)

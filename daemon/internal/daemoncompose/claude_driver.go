@@ -1008,6 +1008,7 @@ func composeClaudeDriver(
 				runtime, cfg.ExporterImage, ProductionRigRuntimeAuthorizer(cfg.StateDir, cfg.RigTokenFile)),
 			Now: utcNow,
 		}.Read,
+		inputBlobs: blobs,
 		unattended: cfg.OperatingMode == domain.ModeUnattended,
 		scanRoot:   filepath.Join(cfg.StateDir, cordonScanDir), logger: logger,
 		hostsChanged: trouble.changed,

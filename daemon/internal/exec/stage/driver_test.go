@@ -734,6 +734,19 @@ func stageInputsWithBodies(
 	t *testing.T, spec *exec.StartSpec, specBody, promptBody, policyBody []byte,
 ) exec.StageInputs {
 	t.Helper()
+	return stageInputsWithAttachments(t, spec, specBody, promptBody, policyBody)
+}
+
+func stageInputsWithAttachments(
+	t *testing.T, spec *exec.StartSpec, specBody, promptBody, policyBody []byte, attachmentBodies ...[]byte,
+) exec.StageInputs {
+	t.Helper()
+	blobs := blobSource{}
+	var attachments []domain.StageInputAttachment
+	for i, body := range attachmentBodies {
+		attachments = append(attachments, testAttachments()[i])
+		blobs[attachments[i].Digest] = body
+	}
 	vendorBody := []byte("# Host instructions\n")
 	vendorDigest := digestOf(vendorBody)
 	snapshot, err := domain.NewStageInputSnapshot(domain.StageInputSnapshotInput{
@@ -746,6 +759,7 @@ func stageInputsWithBodies(
 			Delivery: domain.VendorInstructionDeliveryAppendFile,
 			Digest:   &vendorDigest,
 		},
+		Attachments: attachments,
 	})
 	if err != nil {
 		t.Fatalf("new stage input snapshot: %v", err)
@@ -754,12 +768,11 @@ func stageInputsWithBodies(
 	spec.PolicyDigest = snapshot.PolicyDigest
 	spec.StageInputs = &snapshot
 
-	materializer, err := exec.NewMaterializer(blobSource{
-		snapshot.SpecificationDigest: specBody,
-		snapshot.PromptPackageDigest: promptBody,
-		snapshot.PolicyDigest:        policyBody,
-		vendorDigest:                 vendorBody,
-	}, exec.MaterializerOptions{MaxInputBytes: 1 << 20, MaxTotalBytes: 4 << 20})
+	blobs[snapshot.SpecificationDigest] = specBody
+	blobs[snapshot.PromptPackageDigest] = promptBody
+	blobs[snapshot.PolicyDigest] = policyBody
+	blobs[vendorDigest] = vendorBody
+	materializer, err := exec.NewMaterializer(blobs, exec.MaterializerOptions{MaxInputBytes: 1 << 20, MaxTotalBytes: 4 << 20})
 	if err != nil {
 		t.Fatalf("new materializer: %v", err)
 	}

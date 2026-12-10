@@ -141,6 +141,13 @@ type launchBody struct {
 	Args         []string                  `json:"args"`
 	Token        []byte                    `json:"token"`
 	RequireProof bool                      `json:"require_proof"`
+	Inputs       []inputBody               `json:"inputs,omitempty"`
+}
+
+type inputBody struct {
+	Name      domain.TaskAttachmentName `json:"name"`
+	Digest    domain.Digest             `json:"digest"`
+	SizeBytes int64                     `json:"size_bytes"`
 }
 
 type checkBody struct {

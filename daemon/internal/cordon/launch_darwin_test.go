@@ -119,7 +119,13 @@ func probeLine(fields ...string) string { return strings.Join(fields, "\t") + "\
 
 func runProbeLaunch(t *testing.T, b *Backend, id string, probes []string) {
 	t.Helper()
-	got, err := b.Launch(t.Context(), hostRequest(id, strings.Join(probes, ""), "probe"))
+	runProbeRequest(t, b, hostRequest(id, "", "probe"), probes)
+}
+
+func runProbeRequest(t *testing.T, b *Backend, req LaunchRequest, probes []string) {
+	t.Helper()
+	req.Prompt = []byte(strings.Join(probes, ""))
+	got, err := b.Launch(t.Context(), req)
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
@@ -170,6 +176,58 @@ func TestHostLaunchExports(t *testing.T) {
 	}
 	if err := b.AuthenticateReleasedExport(t.Context(), "export", res.Dir); err != nil {
 		t.Fatalf("AuthenticateReleasedExport: %v", err)
+	}
+}
+
+func TestHostLaunchReadsItsInputFilesAndChangesNone(t *testing.T) {
+	t.Parallel()
+	f := newHostFixture(t)
+	b := f.backend(t)
+	first, second := layoutFor(f.cfg.RunsRoot, "inputs-first"), layoutFor(f.cfg.RunsRoot, "inputs-second")
+	const dir = "$" + InputFilesVariable
+	notes, image := dir+"/task/notes.txt", dir+"/discussion/3/1.png"
+	runProbeRequest(t, b, withInputs(hostRequest("inputs-first", "", "probe"), fixtureInputs, "task/notes.txt", "discussion/3/1.png"), []string{
+		probeLine("allow", "read-is", notes, fixtureInputs["task/notes.txt"]),
+		probeLine("allow", "read-is", image, fixtureInputs["discussion/3/1.png"]),
+		probeLine("deny", "append", notes),
+		probeLine("deny", "chmod", notes),
+		probeLine("deny", "write", notes),
+		probeLine("deny", "write", dir+"/task/planted"),
+		probeLine("deny", "write", dir+"/planted"),
+		probeLine("deny", "remove", notes),
+		probeLine("deny", "rename", notes, dir+"/task/moved"),
+		probeLine("deny", "rename", notes, filepath.Join(first.worktree, "moved")),
+		probeLine("deny", "rename", filepath.Join(first.worktree, "main.go"), notes),
+		probeLine("deny", "rename", dir+"/task", dir+"/moved"),
+		probeLine("deny", "rename", dir, filepath.Join(first.runRoot, "inputs-moved")),
+		probeLine("deny", "link", notes, filepath.Join(first.worktree, "linked")),
+		probeLine("allow", "write", filepath.Join(first.worktree, "written.txt")),
+	})
+	for name, want := range fixtureInputs {
+		if body, err := os.ReadFile(filepath.Join(first.inputs, filepath.FromSlash(name))); err != nil || string(body) != want {
+			t.Errorf("%s after the launch = %q, %v; want %q", name, body, err, want)
+		}
+	}
+	res, err := b.Export(t.Context(), exportRequest("inputs-first"))
+	if err != nil {
+		t.Fatalf("Export: %v", err)
+	}
+	var paths []string
+	for _, e := range res.Manifest.Entries {
+		paths = append(paths, e.Path)
+	}
+	if want := []string{"go.mod", "main.go", "written.txt"}; !slices.Equal(paths, want) {
+		t.Fatalf("exported %q, want %q and no input file", paths, want)
+	}
+	other := map[string]string{"task/notes.txt": "the second launch's notes"}
+	runProbeRequest(t, b, withInputs(hostRequest("inputs-second", "", "probe"), other, "task/notes.txt"), []string{
+		probeLine("allow", "read-is", notes, other["task/notes.txt"]),
+		probeLine("deny", "read", filepath.Join(first.inputs, "task", "notes.txt")),
+		probeLine("deny", "read", filepath.Join(first.inputs, "discussion", "3", "1.png")),
+		probeLine("deny", "write", filepath.Join(first.inputs, "planted")),
+	})
+	if exists(t, filepath.Join(second.inputs, "discussion")) {
+		t.Error("the second launch holds a file the first was given")
 	}
 }
 
@@ -393,8 +451,11 @@ func TestHostLaunchReadsItsInstructionsAndCantReplaceThem(t *testing.T) {
 		t.Fatalf("after the run the instructions are %q, %v; want the bundle the launch wrote", after, err)
 	}
 	entries, err := os.ReadDir(lay.given)
-	if err != nil || len(entries) != 1 {
-		t.Fatalf("the given directory holds %v, %v; want the instructions alone", entries, err)
+	if err != nil || len(entries) != 2 || entries[0].Name() != "CLAUDE.md" || entries[1].Name() != "inputs" || !entries[1].IsDir() {
+		t.Fatalf("the given directory holds %v, %v; want the instructions and the input directory alone", entries, err)
+	}
+	if staged, err := os.ReadDir(lay.inputs); err != nil || len(staged) != 0 {
+		t.Fatalf("the input directory holds %v, %v; want it empty for a launch given no input files", staged, err)
 	}
 }
 

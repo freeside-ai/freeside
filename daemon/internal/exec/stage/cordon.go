@@ -102,10 +102,6 @@ func (d *Driver) cordonLaunch(ctx context.Context, in intent) (CordonLaunch, Cor
 		return CordonLaunch{}, CordonExportRequest{}, fmt.Errorf(
 			"%w: the provider can't build a cordoned launch", ErrUnsupportedStart)
 	}
-	if len(InputFilesFor(in.Spec)) != 0 {
-		return CordonLaunch{}, CordonExportRequest{}, fmt.Errorf(
-			"%w: a cordoned start can't deliver stage-input attachments", ErrUnsupportedStart)
-	}
 	if len(in.Preparation) != 0 {
 		return CordonLaunch{}, CordonExportRequest{}, fmt.Errorf(
 			"%w: a cordoned start records no workspace preparation", ErrUnsupportedStart)
@@ -117,6 +113,7 @@ func (d *Driver) cordonLaunch(ctx context.Context, in intent) (CordonLaunch, Cor
 	launch.Prompt = slices.Clone(launch.Prompt)
 	launch.Instructions.Body = slices.Clone(launch.Instructions.Body)
 	launch.Args = slices.Clone(launch.Args)
+	launch.Inputs = slices.Clone(launch.Inputs)
 	req.Sources = slices.Clone(req.Sources)
 	switch {
 	case launch.InvocationID != in.InvocationID:
@@ -134,6 +131,9 @@ func (d *Driver) cordonLaunch(ctx context.Context, in intent) (CordonLaunch, Cor
 	case !vendorInstructionsEqual(launch.Instructions, in.Instructions):
 		return CordonLaunch{}, CordonExportRequest{}, fmt.Errorf(
 			"%w: cordoned launch instructions differ from the durable input", ErrUnsupportedStart)
+	case !slices.Equal(launch.Inputs, InputFilesFor(in.Spec)):
+		return CordonLaunch{}, CordonExportRequest{}, fmt.Errorf(
+			"%w: cordoned launch input files differ from admitted attachments", ErrUnsupportedStart)
 	case slices.ContainsFunc(launch.Args, settingsArg):
 		return CordonLaunch{}, CordonExportRequest{}, fmt.Errorf(
 			"%w: cordoned launch arguments set the CLI's settings", ErrUnsupportedStart)

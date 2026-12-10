@@ -38,7 +38,8 @@
 //	  mise-state/ MISE_STATE_DIR, so mise's trust in the worktree's config
 //	             ends with the run
 //	given/     GIVEN_ROOT, what the daemon hands a writer to read:
-//	           CLAUDE.md, its instruction bundle
+//	           CLAUDE.md, its instruction bundle, and inputs/, the
+//	           launch's input files
 //	ctl/       rule file, proof tag and control, transcript (agent stdout
 //	           or a check's combined streams), stderr, prompt, inbox and
 //	           input-closed marker, supervisor stderr, and records
@@ -64,6 +65,18 @@
 // whose arguments set a system prompt. A base the composer refuses fails the
 // launch after its directory is claimed, so the run ends lost, with nothing
 // started. Rationale: devlog/2026-12-09-2010-cordon-instructions-file.md.
+//
+// A launch's input files (LaunchRequest.Inputs: an operator's task
+// attachments and message files) are staged under given/inputs/ at the names
+// a warded writer sees, before the seed and before any process of the run
+// (inputs.go). Launch copies each from the request's source, and a file whose
+// bytes differ from its admitted size or digest ends the launch there. The
+// agent finds the directory through FREESIDE_INPUT_FILES. The rules' read-only
+// reopen of GIVEN_ROOT covers it, so the protected root's denial still refuses
+// a write, a new file, a removal, a rename, a hard link, and a mode change,
+// though the files belong to the account the launch runs as. Another launch's
+// given/ stays unreadable. Rationale:
+// devlog/2026-12-09-1959-cordoned-input-files.md.
 //
 // While a writer runs, the daemon (or a named host's launcher) reads byte
 // ranges of ctl/transcript for the live view (ReadLiveTranscript). The launch

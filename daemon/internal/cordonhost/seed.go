@@ -8,13 +8,17 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 const (
 	streamChunk          = 1 << 16
+	inputEntryOverhead   = 4 << 10
 	maxExportBytes       = 2 << 30
 	maxExportEntries     = 10_000
 	maxExportStreamBytes = 4 << 30
@@ -27,6 +31,7 @@ type treeRules struct {
 	maxBytes       int64
 	maxEntries     int
 	links          bool
+	only           map[string]byte
 }
 
 var (
@@ -38,6 +43,23 @@ var (
 		maxBytes: maxExportBytes, maxEntries: maxExportEntries,
 	}
 )
+
+func inputRules(files []ward.InputFile) treeRules {
+	only := make(map[string]byte, len(files))
+	var total int64
+	for _, f := range files {
+		name := string(f.Name)
+		only[name] = tar.TypeReg
+		for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
+			only[dir] = tar.TypeDir
+		}
+		total += f.SizeBytes
+	}
+	return treeRules{
+		what: "input files", refused: ErrProtocol, maxBytes: total, maxEntries: len(only), only: only,
+		maxStreamBytes: total + int64(len(only)+1)*inputEntryOverhead,
+	}
+}
 
 type chunkWriter struct{ w io.Writer }
 
@@ -220,13 +242,16 @@ func extractFailure(err error, rules treeRules) error {
 
 func extract(root *os.Root, tr *tar.Reader, hdr *tar.Header, rules treeRules) error {
 	name := filepath.FromSlash(strings.TrimSuffix(hdr.Name, "/"))
-	if !filepath.IsLocal(name) || strings.Contains(hdr.Name, `\`) {
+	if !filepath.IsLocal(name) || (rules.only == nil && strings.Contains(hdr.Name, `\`)) {
 		return fmt.Errorf("%w: the %s names an entry %q", rules.refused, rules.what, hdr.Name)
 	}
 	for key := range hdr.PAXRecords {
 		if strings.HasPrefix(key, "GNU.sparse.") {
 			return fmt.Errorf("%w: %s entry %q is sparse", rules.refused, rules.what, hdr.Name)
 		}
+	}
+	if kind, listed := rules.only[strings.TrimSuffix(hdr.Name, "/")]; rules.only != nil && (!listed || kind != hdr.Typeflag) {
+		return fmt.Errorf("%w: the %s hold an entry %q the launch didn't list", rules.refused, rules.what, hdr.Name)
 	}
 	switch hdr.Typeflag {
 	case tar.TypeDir:

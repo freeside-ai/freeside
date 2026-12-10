@@ -51,6 +51,7 @@ type cordonGate struct {
 	lost       func(context.Context) (bool, error)
 	admission  func(context.Context, domain.InvocationID) (domain.ExecutionAdmission, error)
 	readToken  func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error)
+	inputBlobs ward.InputBlobSource
 	unattended bool
 	scanRoot   string
 	logger     *slog.Logger
@@ -66,6 +67,7 @@ var (
 type cordonGateConfig struct {
 	store        *store.Store
 	readToken    func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error)
+	inputBlobs   ward.InputBlobSource
 	unattended   bool
 	scanRoot     string
 	logger       *slog.Logger
@@ -95,7 +97,8 @@ func newCordonGate(
 			})
 			return admission, err
 		},
-		readToken: cfg.readToken, unattended: cfg.unattended, scanRoot: cfg.scanRoot, logger: cfg.logger,
+		readToken: cfg.readToken, inputBlobs: cfg.inputBlobs,
+		unattended: cfg.unattended, scanRoot: cfg.scanRoot, logger: cfg.logger,
 	}
 }
 
@@ -194,6 +197,7 @@ func (g *cordonGate) Launch(ctx context.Context, launch stage.CordonLaunch) (sta
 		res, err := g.backend.Launch(launchCtx, cordon.LaunchRequest{
 			Class: class, RunID: launch.RunID, Repository: launch.Base.Repo, BaseRef: launch.Base.BaseRef, BaseSHA: launch.Base.BaseSHA,
 			Prompt: launch.Prompt, HostInstructions: launch.Instructions, Args: launch.Args, Token: token, RequireProof: requireProof,
+			Inputs: launch.Inputs, InputBlobs: g.inputBlobs,
 		})
 		ended(err)
 		if err != nil && requireProof {

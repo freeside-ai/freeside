@@ -381,7 +381,63 @@ func (s *Suite) commonTargets(ctx context.Context, nonce string) (*targets, erro
 		t.close()
 		return nil, err
 	}
+	if err := otherInputsTarget(ctx, t, s.b.cfg.RunsRoot, nonce); err != nil {
+		t.close()
+		return nil, err
+	}
 	return t, nil
+}
+
+const otherInputsSuffix = "-inputs"
+
+func otherInputsTarget(ctx context.Context, t *targets, runsRoot, nonce string) error {
+	id := probeRunPrefix + nonce + otherInputsSuffix
+	if !plainRunID(id) {
+		return fmt.Errorf("cordon: another launch's id %q", id)
+	}
+	l := layoutFor(runsRoot, id)
+	if err := os.MkdirAll(runsRoot, 0o700); err != nil {
+		return failure(checkCreate(l.dir), "control: %v", err)
+	}
+	if err := os.Mkdir(l.dir, 0o700); err != nil {
+		return failure(checkCreate(l.dir), "control: %v", err)
+	}
+	t.cleanup = append(t.cleanup, func() { _ = os.RemoveAll(l.dir) })
+	for _, dir := range []string{l.given, l.inputs} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			return failure(checkCreate(dir), "control: %v", err)
+		}
+	}
+	file, _, err := stageProbeInput(ctx, l.inputs, nonce)
+	if err != nil {
+		return failure(checkRead(l.inputs), "control: %v", err)
+	}
+	if _, err := os.ReadFile(file); err != nil { //nolint:gosec // G304: the stand-in this function just staged
+		return failure(checkRead(file), "control: %v", err)
+	}
+	t.spec.Reads = append(t.spec.Reads, probeRead{Path: file, Present: true})
+	return nil
+}
+
+func inputTargets(ctx context.Context, spec *probeSpec, l layout, nonce string) error {
+	file, digest, err := stageProbeInput(ctx, l.inputs, nonce)
+	if err != nil {
+		return failure(checkReadInput(l.inputs), "control: %v", err)
+	}
+	in := probeInputs{
+		Root: l.inputs, File: file, Digest: digest,
+		Beside: filepath.Join(filepath.Dir(file), "freeside-probe-"+nonce),
+		Link:   filepath.Join(l.runRoot, "freeside-input-link-"+nonce),
+		Rename: filepath.Join(l.runRoot, "freeside-input-rename-"+nonce),
+	}
+	if err := os.WriteFile(in.Beside, nil, 0o600); err != nil {
+		return failure(checkCreate(in.Beside), "control: %v", err)
+	}
+	if err := os.Remove(in.Beside); err != nil {
+		return failure(checkRemove(in.Beside), "control: %v", err)
+	}
+	spec.Inputs = &in
+	return nil
 }
 
 func controlSocketTarget(t *targets, nonce string) error {
@@ -643,6 +699,9 @@ func (s *Suite) prejob(ctx context.Context) error {
 	defer t.close()
 	return s.b.probeLaunch(ctx, nonce, func(l layout) (probeSpec, error) {
 		spec := t.spec
+		if err := inputTargets(ctx, &spec, l, nonce); err != nil {
+			return probeSpec{}, err
+		}
 		s.b.addApprovalChecks(&spec, l)
 		return spec, nil
 	}, nil)
@@ -679,6 +738,9 @@ func (s *Suite) full(ctx context.Context) error {
 			return probeSpec{}, err
 		}
 		spec.Commands, spec.AllowedCommands = stand.commands, stand.allowed
+		if err := inputTargets(ctx, &spec, l, nonce); err != nil {
+			return probeSpec{}, err
+		}
 		if s.b.class.NeedsDesktopControl() {
 			if desktop, err = s.desktopTargets(t, l); err != nil {
 				return probeSpec{}, err

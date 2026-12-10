@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -161,6 +163,7 @@ func newTestCordonGate(t *testing.T, backend *fakeCordonLauncher, unattended boo
 			reads = append(reads, tokenRead{id, generation})
 			return ward.NewSetupToken([]byte(authAddTestToken))
 		},
+		inputBlobs: testGateInputBlobs{},
 		unattended: unattended,
 		scanRoot:   filepath.Join(t.TempDir(), "scan"),
 		logger:     slog.New(slog.DiscardHandler),
@@ -169,6 +172,17 @@ func newTestCordonGate(t *testing.T, backend *fakeCordonLauncher, unattended boo
 }
 
 const testGateInstruction = "the operator's host instruction\n"
+
+type testGateInputBlobs struct{}
+
+func (testGateInputBlobs) OpenContext(_ context.Context, digest domain.Digest) (io.ReadCloser, error) {
+	for _, body := range []string{"png", "notes"} {
+		if digest == domain.Digest(contentaddr.Sum([]byte(body))) {
+			return io.NopCloser(strings.NewReader(body)), nil
+		}
+	}
+	return nil, errors.New("no such input file")
+}
 
 func testGateLaunch() stage.CordonLaunch {
 	return stage.CordonLaunch{
@@ -180,6 +194,10 @@ func testGateLaunch() stage.CordonLaunch {
 		Instructions: ward.VendorInstructions{
 			Vendor: domain.AgentVendorClaude, Delivery: domain.VendorInstructionDeliveryAppendFile,
 			Present: true, Digest: domain.Digest(contentaddr.Sum([]byte(testGateInstruction))), Body: []byte(testGateInstruction),
+		},
+		Inputs: []ward.InputFile{
+			{Name: "task/shot.png", Digest: domain.Digest(contentaddr.Sum([]byte("png"))), SizeBytes: 3},
+			{Name: "discussion/2/1.bin", Digest: domain.Digest(contentaddr.Sum([]byte("notes"))), SizeBytes: 5},
 		},
 	}
 }
@@ -224,6 +242,9 @@ func TestCordonGateLaunchUsesTheAdmittedGeneration(t *testing.T) {
 				!reflect.DeepEqual(req.HostInstructions, launch.Instructions) {
 				t.Fatalf("launch request = %+v, want the launch's run, base, prompt, instructions, and class, proof %v",
 					req, tc.requireProof)
+			}
+			if !slices.Equal(req.Inputs, launch.Inputs) || req.InputBlobs != (testGateInputBlobs{}) {
+				t.Fatalf("launch request carries input files %+v from %T, want the launch's from the gate's source", req.Inputs, req.InputBlobs)
 			}
 			if err := gate.PreJob(context.Background(), testCordonInvocation); (err != nil) != tc.requireProof {
 				t.Fatalf("PreJob = %v; it probes exactly when the launch requires the proof", err)

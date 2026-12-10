@@ -33,27 +33,37 @@ func TestCordonLaunchArgs(t *testing.T) {
 		"--safe-mode", "--session-id", session,
 	}
 	for _, tc := range []struct {
-		name string
-		edit func(*stage.ProviderHandoffInput)
-		want []string
+		name   string
+		edit   func(*stage.ProviderHandoffInput)
+		want   []string
+		inputs []ward.InputFile
 	}{
-		{"plain", func(*stage.ProviderHandoffInput) {}, cli},
-		{"instructions", func(in *stage.ProviderHandoffInput) {
+		{name: "plain", edit: func(*stage.ProviderHandoffInput) {}, want: cli},
+		{name: "input files", edit: func(in *stage.ProviderHandoffInput) {
+			in.Spec.StageInputs = &domain.StageInputSnapshot{Attachments: []domain.StageInputAttachment{
+				{Digest: testDigest([]byte("a")), Name: "task/shot.png", MediaType: domain.TaskAttachmentMediaPNG, SizeBytes: 1},
+				{Digest: testDigest([]byte("b")), Name: "discussion/4/1.bin", MediaType: domain.TaskAttachmentMediaOctetStream, SizeBytes: 1},
+			}}
+		}, want: cli, inputs: []ward.InputFile{
+			{Name: "task/shot.png", Digest: testDigest([]byte("a")), SizeBytes: 1},
+			{Name: "discussion/4/1.bin", Digest: testDigest([]byte("b")), SizeBytes: 1},
+		}},
+		{name: "instructions", edit: func(in *stage.ProviderHandoffInput) {
 			in.Instructions.Present, in.Instructions.Body = true, []byte("# Host\nBe terse.\n")
-		}, cli},
-		{"specification with model and effort", func(in *stage.ProviderHandoffInput) {
+		}, want: cli},
+		{name: "specification with model and effort", edit: func(in *stage.ProviderHandoffInput) {
 			in.Spec.RunID = "run-provider-spec"
 			in.Spec.StageID = domain.SpecificationStageID(in.Spec.RunID)
 			in.Spec.RouteModelID, in.Spec.NativeEffort = "claude-opus-5-5", "xhigh"
-		}, append(slices.Clone(cli),
+		}, want: append(slices.Clone(cli),
 			"--json-schema", specify.OutputJSONSchema, "--model", "claude-opus-5-5", "--effort", "xhigh")},
-		{"simulator", func(in *stage.ProviderHandoffInput) {
+		{name: "simulator", edit: func(in *stage.ProviderHandoffInput) {
 			in.Spec.RunnerClass = domain.BackendUncordonedSimulatorHostProcess
-		}, cli},
-		{"simulator with instructions", func(in *stage.ProviderHandoffInput) {
+		}, want: cli},
+		{name: "simulator with instructions", edit: func(in *stage.ProviderHandoffInput) {
 			in.Spec.RunnerClass = domain.BackendUncordonedSimulatorHostProcess
 			in.Instructions.Present, in.Instructions.Body = true, []byte("# Host\nBe terse.\n")
-		}, cli},
+		}, want: cli},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -67,8 +77,9 @@ func TestCordonLaunchArgs(t *testing.T) {
 				t.Fatalf("args = %q\nwant %q", launch.Args, tc.want)
 			}
 			if launch.InvocationID != in.InvocationID || launch.RunID != in.RunID || req.RunID != in.RunID ||
-				launch.Base != in.Spec.Base || !bytes.Equal(launch.Prompt, []byte(in.Prompt)) {
-				t.Fatalf("launch = %+v, req run %q; want the input's identity, base, and prompt", launch, req.RunID)
+				launch.Base != in.Spec.Base || !bytes.Equal(launch.Prompt, []byte(in.Prompt)) ||
+				!slices.Equal(launch.Inputs, tc.inputs) {
+				t.Fatalf("launch = %+v, req run %q; want the input's identity, base, prompt, and input files", launch, req.RunID)
 			}
 			if !reflect.DeepEqual(launch.Instructions, in.Instructions) {
 				t.Fatalf("launch instructions = %+v, want the input's %+v", launch.Instructions, in.Instructions)

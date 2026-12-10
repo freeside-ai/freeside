@@ -377,8 +377,8 @@ func TestLaunchEnvironmentIsTheFixedList(t *testing.T) {
 		if canary := l.specs[0]; !slices.Equal(canary.env, want) {
 			t.Fatalf("canary env = %q, want %q", canary.env, want)
 		}
-		if agent := l.specs[1]; !slices.Equal(agent.env, append(want, "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR=3")) {
-			t.Fatalf("agent env = %q, want the fixed list and the token's descriptor", agent.env)
+		if agent := l.specs[1]; !slices.Equal(agent.env, append(want, "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR=3", "FREESIDE_INPUT_FILES="+lay.inputs)) {
+			t.Fatalf("agent env = %q, want the fixed list, the token's descriptor, and the input directory", agent.env)
 		}
 		for i, program := range []string{"/bin/cat", cfg.AgentCLI} {
 			if got := confinedProgram(t, l.specs[i].argv); got != program {

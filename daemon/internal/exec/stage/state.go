@@ -80,6 +80,7 @@ func durableInputsFrom(inputs exec.StageInputs) durableInputs {
 
 func providerPromptInputsFrom(inputs durableInputs, spec exec.StartSpec) ProviderPromptInputs {
 	prompt := ProviderPromptInputs{
+		RunnerClass:    spec.RunnerClass,
 		Specification:  slices.Clone(inputs.Specification),
 		PromptPackage:  slices.Clone(inputs.PromptPackage),
 		Policy:         slices.Clone(inputs.Policy),

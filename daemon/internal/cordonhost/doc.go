@@ -10,8 +10,9 @@
 // Each frame is a 4-byte big-endian length followed by a strict-JSON body of
 // at most maxFrame bytes carrying only its kind's fields. Each operation uses
 // its own connection: client hello, launcher hello, request, then reply. A
-// launch or check seed follows its request, and a clean run's export follows
-// the reply reporting it (each a tree stream; see Seeds and Exports). Suite
+// launch or check seed follows its request, a launch's input files follow its
+// seed, and a clean run's export follows the reply reporting it (each a tree
+// stream; see Seeds, Input Files, and Exports). Suite
 // record frames, each answered by a recorded frame, may precede the reply.
 //
 //   - Build handshake: the version is the build. Both sides decode hello
@@ -75,6 +76,23 @@
 // The launcher stages it under its seed root via os.Root and seeds the run
 // with the launch's Seeder. Sparse entries, which extract bytes the stream
 // never carried, are refused in any tree.
+//
+// # Input Files
+//
+// A launch frame lists its input files by name, digest, and size. The client
+// stages them from the daemon's blob store under its scratch root with
+// cordon.StageInputs, which checks each file's size and digest, before it
+// dials, so bytes that don't match cross to no host. It then streams that
+// directory as a second tree after the seed. The launcher refuses a list
+// task-attachment validation refuses, and admits from the stream only the
+// listed files and their parent directories, each as the type the list
+// implies, within the listed total (inputRules). It stages them beside the
+// seed and hands the launch the list with those bytes as its source, so the
+// host's backend checks size and digest again as it stages them into the
+// launch's given/inputs/. A refusal crosses as the launcher's own; the staged
+// copy goes with the staged seed. The client removes its own copy when the
+// launch returns, and ReleaseFinished removes one a daemon restart left.
+// Rationale: devlog/2026-12-09-1959-cordoned-input-files.md.
 //
 // # Exports
 //
