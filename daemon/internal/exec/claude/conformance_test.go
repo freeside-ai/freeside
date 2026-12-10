@@ -332,3 +332,56 @@ func TestSpecifierDecodesADuplexTranscript(t *testing.T) {
 		t.Fatalf("DecodeTranscript = %#v, %v; want %#v", got, err, want)
 	}
 }
+
+func TestJudgeCordonReviewConformanceGrantsOnlyWhatTheSessionShowed(t *testing.T) {
+	t.Parallel()
+	task := ConformanceTask{ReadNonce: "read-nonce-1", InstructionNonce: "instruction-nonce-2"}
+	severedInit := `{"type":"system","subtype":"init","mcp_servers":[],"plugins":[]}`
+	result := func(explanation string, findings int) string {
+		finding := `{"severity":"P3","location":{"path":"conformance/input.txt","whole_file":true},"explanation":"` + explanation + `"}`
+		return `{"type":"result","subtype":"success","is_error":false,"structured_output":{"findings":[` +
+			strings.TrimSuffix(strings.Repeat(finding+",", findings), ",") + `]}}`
+	}
+	all := domain.NewLaunchCapabilitySet(domain.LaunchCapContextSeverance, domain.LaunchCapStructuredOutput,
+		domain.LaunchCapReadTools, domain.LaunchCapInstructionDelivery)
+	for _, tc := range []struct {
+		name   string
+		events []string
+		want   domain.LaunchCapabilitySet
+		fails  bool
+	}{
+		{name: "every capability", events: []string{severedInit, result("read-nonce-1 instruction-nonce-2", 1)}, want: all},
+		{name: "a session with a tool server", events: []string{
+			`{"type":"system","subtype":"init","mcp_servers":[{"name":"x"}],"plugins":[]}`,
+			result("read-nonce-1 instruction-nonce-2", 1),
+		}, want: domain.NewLaunchCapabilitySet(domain.LaunchCapStructuredOutput, domain.LaunchCapReadTools,
+			domain.LaunchCapInstructionDelivery)},
+		{
+			name: "no instruction token", events: []string{severedInit, result("read-nonce-1", 1)},
+			want: domain.NewLaunchCapabilitySet(domain.LaunchCapContextSeverance, domain.LaunchCapStructuredOutput,
+				domain.LaunchCapReadTools),
+		},
+		{
+			name: "two findings", events: []string{severedInit, result("read-nonce-1 instruction-nonce-2", 2)},
+			want: domain.NewLaunchCapabilitySet(domain.LaunchCapContextSeverance),
+		},
+		{name: "an errored session", events: []string{
+			severedInit,
+			`{"type":"result","subtype":"error_during_execution","is_error":true}`,
+		}, fails: true},
+		{name: "no session end", events: []string{severedInit}, fails: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := JudgeCordonReviewConformance([]byte(strings.Join(tc.events, "\n")), task)
+			if tc.fails {
+				if err == nil {
+					t.Fatalf("judge = %v, want an error", got)
+				}
+				return
+			}
+			if err != nil || !slices.Equal(got, tc.want) {
+				t.Fatalf("judge = %v, %v; want %v", got, err, tc.want)
+			}
+		})
+	}
+}

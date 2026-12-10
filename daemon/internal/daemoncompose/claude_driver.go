@@ -1104,6 +1104,9 @@ func composeClaudeDriver(
 		cordonProof.Base = domain.BaseRevision{
 			Repo: proofBase.Repo, RepositoryID: proofBase.RepositoryID, BaseRef: proofBase.BaseRef,
 		}
+		if cordonBackend != nil {
+			cordonProof.Reviewer = cordonBackend.Backend
+		}
 		proveHeldCordoned = cordonProof.ProveHeld
 		if cfg.RunConformance {
 			if cordonProofRetry, err = cordonProof.ProveAtStart(ctx); err != nil {
