@@ -140,7 +140,7 @@ func (h *reviewSourceContractHarness) Finish(t *testing.T, id domain.InvocationI
 		{name: strings.TrimPrefix(codexReviewResultPath, "/"), body: []byte(`{"findings":[]}`)},
 	}
 	if h.cliHeld {
-		entries[2].body = []byte(`{"type":"result","status":"SUCCESS","structured_output":{"findings":[]}}`)
+		entries[2].body = []byte(`{"event":"result","result":{"status":"SUCCESS","structured_output":{"findings":[]}}}`)
 	}
 	if h.scenario.Outcome == contract.OutcomeFail {
 		entries = []tarEntry{

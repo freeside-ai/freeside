@@ -4764,17 +4764,20 @@ launch. Decision record:
   effort flag. The instruction snapshot reaches the CLI as a root
   `GEMINI.md` in the added directory, never in the prompt. Its network
   admits the three Google hosts, never `play.googleapis.com`.
-- **The null rule.** The result is the last `"type":"result"` line agy
-  prints, taken from its output through a pipe, with its exit status; the
-  events file keeps every line for display and usage, but nothing a run
-  writes there decides the round. The result is the model's answer, so a
-  process the model starts that forges it gains only a failure class. No null answer records "no
-  findings": a status other than `SUCCESS` fails the round with the line's
-  `response` as the failure text, classified as a quota, configuration, or
-  transient failure, and a `SUCCESS` line whose `structured_output` is
-  missing or null fails it as a contradiction, whatever the exit code says
-  (a soft-denied command ends this way). The usage token counts in the
-  events file's last result line become the round's usage, best effort.
+- **The null rule.** The result is the last
+  `{"event":"result","result":{...}}` line agy prints, taken from its output
+  through a pipe, with its exit status; the events file keeps every line for
+  display and usage, but nothing a run writes there decides the round.
+  Freeside reads `status`, `response`, and `structured_output` from the
+  `result` object. The result is the model's answer, so a process the model
+  starts that forges it gains only a failure class. No null answer records
+  "no findings": a status other than `SUCCESS` fails the round with
+  `result.response` as the failure text, classified as a quota,
+  configuration, or transient failure, and a `SUCCESS` result whose
+  `structured_output` is missing or null fails it as a contradiction,
+  whatever the exit code says (a soft-denied command ends this way). The
+  usage token counts in `result.usage` from the events file's last result
+  envelope become the round's usage, best effort.
 - **What it can't stop.** Web search and subagents run on Google's side
   under these settings; no permission action names them.
 - **Live suite.** `antigravity_review_live_test.go` observes the six

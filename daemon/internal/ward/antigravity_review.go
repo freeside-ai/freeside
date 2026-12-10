@@ -67,20 +67,22 @@ func (antigravityReviewProvider) reviewPrompt(req exec.ReviewRequest) string {
 }
 
 type antigravityResultLine struct {
-	Type             string          `json:"type"`
 	Status           string          `json:"status"`
 	Response         string          `json:"response"`
 	StructuredOutput json.RawMessage `json:"structured_output"`
 }
 
 func decodeAntigravityResultLine(line []byte) (antigravityResultLine, bool) {
-	var result antigravityResultLine
+	var envelope struct {
+		Event  string                 `json:"event"`
+		Result *antigravityResultLine `json:"result"`
+	}
 	if RejectDuplicateJSONKeys(line) != nil || strictjson.DecodeAllowingUnknownFields(
-		line, &result, strictjson.TolerateInvalidUTF8, strictjson.NoLimit,
-	) != nil || result.Type != "result" {
+		line, &envelope, strictjson.TolerateInvalidUTF8, strictjson.NoLimit,
+	) != nil || envelope.Event != "result" || envelope.Result == nil {
 		return antigravityResultLine{}, false
 	}
-	return result, true
+	return *envelope.Result, true
 }
 
 func (antigravityReviewProvider) terminalFailureMessage(result, _ []byte) string {
@@ -129,12 +131,14 @@ func (antigravityReviewProvider) usageMeasurements(
 			continue
 		}
 		var envelope struct {
-			Usage map[string]json.RawMessage `json:"usage"`
+			Result struct {
+				Usage map[string]json.RawMessage `json:"usage"`
+			} `json:"result"`
 		}
 		if strictjson.DecodeAllowingUnknownFields(
 			line, &envelope, strictjson.RejectInvalidUTF8, strictjson.NoLimit,
 		) == nil {
-			usage = envelope.Usage
+			usage = envelope.Result.Usage
 		}
 	}
 	measurements := []exec.UsageMeasurement{}
@@ -213,7 +217,7 @@ func antigravityReviewCommand(workspaceTarget, model, prompt string) []string {
 		" --settings " + shellQuote(antigravityReviewSettingsPath) +
 		" --add-dir " + shellQuote(codexReviewSnapshotTarget) +
 		" 4>&- 2>> " + events + "; printf '" + antigravityExitTrailer + "%s\\n' \"$?\" >&4; } | tee -a " + events + "; } 4>&1" +
-		" | grep -E " + shellQuote("^"+antigravityExitTrailer+"[0-9]+$|\"type\": *\"result\"") + " ); " +
+		" | grep -E " + shellQuote("^"+antigravityExitTrailer+"[0-9]+$|\"event\": *\"result\"") + " ); " +
 		"review_status=$(printf '%s\\n' \"$captured\" | sed -n " +
 		shellQuote("s/^"+antigravityExitTrailer+"\\([0-9][0-9]*\\)$/\\1/p") + " | tail -n 1); " +
 		"[ -n \"$review_status\" ] || review_status=1; " +
