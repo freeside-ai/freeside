@@ -150,6 +150,15 @@ struct AgentTranscriptSheet: View {
         return .handled
     }
 
+    private func followOrRead(from old: TranscriptKeyScroll.Geometry, to new: TranscriptKeyScroll.Geometry) {
+        let resized = new.content != old.content || new.viewport != old.viewport
+        if isAtEnd, resized, new.offset >= old.offset {
+            scrollPosition.scrollTo(edge: .bottom)
+        } else {
+            isAtEnd = new.offset + new.viewport >= new.content - 24
+        }
+    }
+
     private var viewLink: some View {
         Button(showsRaw ? "Conversation" : "Raw") { showsRaw.toggle() }
             .buttonStyle(.plain)
@@ -208,23 +217,13 @@ struct AgentTranscriptSheet: View {
                 content
             }
             .scrollPosition($scrollPosition)
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 24
-            } action: { _, atEnd in
-                isAtEnd = atEnd
-            }
             .onScrollGeometryChange(for: TranscriptKeyScroll.Geometry.self) { geometry in
                 TranscriptKeyScroll.Geometry(
                     offset: geometry.contentOffset.y, viewport: geometry.containerSize.height,
                     content: geometry.contentSize.height)
-            } action: { _, geometry in
-                runningScroll.geometry = geometry
-            }
-            .onChange(of: presentation) {
-                if isAtEnd { scrollPosition.scrollTo(edge: .bottom) }
-            }
-            .onChange(of: operatorMessages) {
-                if isAtEnd { scrollPosition.scrollTo(edge: .bottom) }
+            } action: { old, new in
+                runningScroll.geometry = new
+                followOrRead(from: old, to: new)
             }
         } else if rendersScrollableContent {
             ScrollView {
