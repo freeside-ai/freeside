@@ -3,6 +3,7 @@ package ward
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	osexec "os/exec"
@@ -182,6 +183,23 @@ func TestLiveClaudeReviewLifecycleCrossesReconstructionStartBoundary(t *testing.
 	}
 	if len(bytes.TrimSpace(collection.Result)) == 0 {
 		t.Fatal("Claude review returned an empty structured-output result")
+	}
+	t.Logf("Claude review events: %d bytes", len(collection.Events))
+	records, terminals := 0, 0
+	for line := range bytes.SplitSeq(bytes.TrimSpace(collection.Events), []byte("\n")) {
+		records++
+		var record struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(line, &record) == nil && record.Type == "result" {
+			terminals++
+		}
+	}
+	if records < 2 || terminals != 1 {
+		t.Errorf("events hold %d records with %d terminal results, want a stream ending in one", records, terminals)
+	}
+	if bytes.Contains(collection.Events, []byte(setupToken)) || bytes.Contains(collection.Result, []byte(setupToken)) {
+		t.Error("the setup token reached the review's events or result")
 	}
 	outcome := testClaudeReviewSourceForCollection().normalizeCollection(
 		domain.InvocationID(runID),

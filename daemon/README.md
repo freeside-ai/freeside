@@ -5082,6 +5082,25 @@ run `freesided preflight` with the deployment's flags, take the manifest's
 `freesided onboard -review-config-digest` before the next unattended run.
 A Claude reviewer's digest is unchanged.
 
+**Upgrade past the Claude reviewer's stream output.** The build that
+streams the Claude reviewer's events (#4410) runs its review command with
+`--output-format stream-json --verbose` and reads the result from the
+stream's one terminal `result` record. The command is part of the review
+configuration digest and of the shadow review configuration digest, so
+both Claude digests change, and an unattended daemon with a Claude
+reviewer or Claude shadow reviewer composes no driver until the operator
+approves the new ones. Codex and Antigravity digests don't change, and
+neither do the agent tree, its adapters, or their conformance records. A
+review in flight when the daemon stops is refused at collection as a
+transient failure, as for the connector fix above, so stop between
+reviews. Then run `freesided preflight` with the deployment's flags. For
+a Claude reviewer, approve the manifest's `review_configuration_digest`
+with `freesided onboard -review-config-digest`. For a Claude shadow
+reviewer, pass the manifest's `shadow_review_configuration_digest` to
+`freesided approve-shadow-review <owner/name> -db <path> -source
+claude_local -configuration-digest <digest>`, then rerun it with
+`-approve` and the approval digest it proposes.
+
 **Upgrade a deployment adopted before the writer roles named a model and an
 effort.** A tree adopted earlier has its three writer lines on the model
 `claude-code-native-default` at `harness_default`, so each writer runs on
@@ -10274,10 +10293,9 @@ Security limitations, stated for the operator surface:
   reviewer's events file at the fixed path its result is read from, scans
   each record with the credential rules as it grows, withholds the view on
   a match, and stores nothing. The engine opens a reviewer's tail when it
-  observes the review running and ends it with the review; a Claude
-  reviewer writes nothing there until it exits. The writer's filesystem
-  and stderr stay unreadable while it lives, and transcript drill-down
-  after it ends stays on the validated evidence path.
+  observes the review running and ends it with the review. The writer's
+  filesystem and stderr stay unreadable while it lives, and transcript
+  drill-down after it ends stays on the validated evidence path.
 - **Observation is projection, never authority.** No recovery,
   publication, or teardown decision reads these rows; recovery re-observes
   runtime ownership and writer absence. Forging or deleting observation
