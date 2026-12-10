@@ -237,24 +237,6 @@ jobs:
         id: daemon-build
         if: inputs.daemon_darwin
         run: bash scripts/check.sh daemon build
-      - name: Restore the SwiftPM mirror
-        if: runner.environment != 'self-hosted'
-        uses: actions/cache/restore@v4
-        with:
-          # The bare git mirrors SwiftPM clones the pinned checkouts from,
-          # saved by app-ci.yml's `generate` job on a push to main, which
-          # carries the rationale for the shared path and key. Restore-only:
-          # a save here would be scoped to this PR. It serves every run the
-          # Swift build cache below misses, which includes every app PR.
-          path: .swiftpm-mirror
-          key: swiftpm-mirror-v1-${{ hashFiles('app/Package.resolved') }}
-          restore-keys: swiftpm-mirror-v1-
-      - name: Link the SwiftPM mirror into SwiftPM's cache
-        if: runner.environment != 'self-hosted'
-        run: |
-          mkdir -p .swiftpm-mirror ~/Library/Caches/org.swift.swiftpm
-          rm -rf ~/Library/Caches/org.swift.swiftpm/repositories
-          ln -s "$PWD/.swiftpm-mirror" ~/Library/Caches/org.swift.swiftpm/repositories
       - name: Restore the Swift build
         id: swift-build
         uses: actions/cache/restore@v4
@@ -264,6 +246,19 @@ jobs:
           path: app/.build
           key: swift-build-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-key.outputs.image }}-${{ steps.swift-key.outputs.xcode }}-${{ steps.swift-key.outputs.toolchain }}-${{ steps.swift-key.outputs.tree }}
           restore-keys: swift-build-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-key.outputs.image }}-${{ steps.swift-key.outputs.xcode }}-${{ steps.swift-key.outputs.toolchain }}-
+      - name: Restore the SwiftPM mirror
+        if: runner.environment != 'self-hosted' && (steps.swift-build.outputs.cache-hit != 'true' || inputs.app_tests)
+        uses: actions/cache/restore@v4
+        with:
+          path: .swiftpm-mirror
+          key: swiftpm-mirror-v1-${{ hashFiles('app/Package.resolved') }}
+          restore-keys: swiftpm-mirror-v1-
+      - name: Link the SwiftPM mirror into SwiftPM's cache
+        if: runner.environment != 'self-hosted' && (steps.swift-build.outputs.cache-hit != 'true' || inputs.app_tests)
+        run: |
+          mkdir -p .swiftpm-mirror ~/Library/Caches/org.swift.swiftpm
+          rm -rf ~/Library/Caches/org.swift.swiftpm/repositories
+          ln -s "$PWD/.swiftpm-mirror" ~/Library/Caches/org.swift.swiftpm/repositories
       - name: Prepare the restored Swift build
         if: steps.swift-build.outputs.cache-matched-key != '' && (steps.swift-build.outputs.cache-hit != 'true' || inputs.app_tests)
         run: |

@@ -598,10 +598,13 @@ class Coverage(unittest.TestCase):
             spotlight = re.search(r'^      - name: Turn Spotlight off\n(.*?)(?=^      (?:- |#))',
                                   job, re.M | re.S).group(1)
             self.assertIn("        if: runner.environment != 'self-hosted'\n", spotlight)
-        for job in (convergence, app_jobs['apps']):
+        convergence_mirror_if = ("runner.environment != 'self-hosted' && "
+                                 "(steps.swift-build.outputs.cache-hit != 'true' || inputs.app_tests)")
+        for job, mirror_if in ((convergence, convergence_mirror_if),
+                               (app_jobs['apps'], "runner.environment != 'self-hosted'")):
             link = re.search(r'^      - name: Link the SwiftPM mirror into SwiftPM\'s cache\n(.*?)(?=^      (?:- |#))',
                              job, re.M | re.S).group(1)
-            self.assertIn("        if: runner.environment != 'self-hosted'\n", link)
+            self.assertIn(f"        if: {mirror_if}\n", link)
         self.assertIn("          FREESIDE_SCREENSHOT_OUTPUT: ${{ runner.temp }}/freeside-screenshot-regressions\n",
                       step('Run the convergence pass (scripts/check.sh)'))
         self.assertIn("          path: ${{ runner.temp }}/freeside-screenshot-regressions\n",
@@ -809,6 +812,15 @@ class Coverage(unittest.TestCase):
             self.assertIn('        uses: actions/cache/restore@v4\n', restore)
             self.assertIn(mirror, restore)
         self.assertIn('ln -s "$PWD/.swiftpm-mirror" ~/Library/Caches/org.swift.swiftpm/repositories\n', convergence)
+        mirror_guard = f"        if: {convergence_mirror_if}\n"
+        self.assertLess(reader_titles.index('Restore the Swift build'),
+                        reader_titles.index('Restore the SwiftPM mirror'))
+        self.assertLess(reader_titles.index('Restore the SwiftPM mirror'),
+                        reader_titles.index("Link the SwiftPM mirror into SwiftPM's cache"))
+        self.assertLess(reader_titles.index("Link the SwiftPM mirror into SwiftPM's cache"),
+                        reader_titles.index('Run the convergence pass (scripts/check.sh)'))
+        for title in ('Restore the SwiftPM mirror', "Link the SwiftPM mirror into SwiftPM's cache"):
+            self.assertIn(mirror_guard, reader[title], title)
         self.assertIn('ln -s "$PWD/.swiftpm-mirror" ~/.cache/org.swift.swiftpm/repositories\n', generate)
         self.assertIn('ln -s "$PWD/.swiftpm-mirror" ~/Library/Caches/org.swift.swiftpm/repositories\n', app_jobs['apps'])
         self.assertNotIn('actions/cache@v4', app_jobs['apps'])
