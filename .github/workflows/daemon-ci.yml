@@ -74,6 +74,32 @@ jobs:
           restore-keys: |
             daemon-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-static-${{ hashFiles('daemon/go.sum') }}-
             go-build-${{ runner.os }}-linux-${{ hashFiles('daemon/go.sum') }}-
+      - name: Back-date restored build cache mtimes
+        if: github.event_name == 'push'
+        env:
+          GOCACHE_DIR: ${{ steps.go-cache.outputs.build }}
+          JOB_START: ${{ steps.go-cache.outputs.start }}
+        run: |
+          python3 -I - <<'PY'
+          import os
+
+          cache_dir = os.environ["GOCACHE_DIR"]
+          target = int(os.environ["JOB_START"]) - 7200
+          if os.path.isdir(cache_dir):
+              with os.scandir(cache_dir) as buckets:
+                  for bucket in buckets:
+                      if not bucket.is_dir(follow_symlinks=False):
+                          continue
+                      try:
+                          with os.scandir(bucket.path) as entries:
+                              for entry in entries:
+                                  try:
+                                      os.utime(entry.path, (target, target), follow_symlinks=False)
+                                  except FileNotFoundError:
+                                      pass
+                      except FileNotFoundError:
+                          pass
+          PY
       - name: Record static-job identity and cache conditions
         env:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
@@ -225,6 +251,32 @@ jobs:
           restore-keys: |
             daemon-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ matrix.kind == 'integration' && 'integration' || 'rest' }}-${{ hashFiles('daemon/go.sum') }}-
             go-build-${{ runner.os }}-linux-${{ hashFiles('daemon/go.sum') }}-
+      - name: Back-date restored build cache mtimes
+        if: github.event_name == 'push' && matrix.index == 1 && (matrix.kind == 'rest' || matrix.kind == 'integration')
+        env:
+          GOCACHE_DIR: ${{ steps.go-cache.outputs.build }}
+          JOB_START: ${{ steps.go-cache.outputs.start }}
+        run: |
+          python3 -I - <<'PY'
+          import os
+
+          cache_dir = os.environ["GOCACHE_DIR"]
+          target = int(os.environ["JOB_START"]) - 7200
+          if os.path.isdir(cache_dir):
+              with os.scandir(cache_dir) as buckets:
+                  for bucket in buckets:
+                      if not bucket.is_dir(follow_symlinks=False):
+                          continue
+                      try:
+                          with os.scandir(bucket.path) as entries:
+                              for entry in entries:
+                                  try:
+                                      os.utime(entry.path, (target, target), follow_symlinks=False)
+                                  except FileNotFoundError:
+                                      pass
+                      except FileNotFoundError:
+                          pass
+          PY
       - name: Record test identity and cache conditions
         env:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
@@ -482,6 +534,32 @@ jobs:
             daemon-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-rest-${{ hashFiles('daemon/go.sum') }}-
             daemon-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-integration-${{ hashFiles('daemon/go.sum') }}-
             go-build-${{ runner.os }}-macos-${{ hashFiles('daemon/go.sum') }}-
+      - name: Back-date restored build cache mtimes
+        if: github.event_name == 'push'
+        env:
+          GOCACHE_DIR: ${{ steps.go-cache.outputs.build }}
+          JOB_START: ${{ steps.go-cache.outputs.start }}
+        run: |
+          python3 -I - <<'PY'
+          import os
+
+          cache_dir = os.environ["GOCACHE_DIR"]
+          target = int(os.environ["JOB_START"]) - 7200
+          if os.path.isdir(cache_dir):
+              with os.scandir(cache_dir) as buckets:
+                  for bucket in buckets:
+                      if not bucket.is_dir(follow_symlinks=False):
+                          continue
+                      try:
+                          with os.scandir(bucket.path) as entries:
+                              for entry in entries:
+                                  try:
+                                      os.utime(entry.path, (target, target), follow_symlinks=False)
+                                  except FileNotFoundError:
+                                      pass
+                      except FileNotFoundError:
+                          pass
+          PY
       - name: Record test identity and cache conditions
         env:
           CACHE_HIT: ${{ steps.go-build-cache.outputs.cache-hit }}
