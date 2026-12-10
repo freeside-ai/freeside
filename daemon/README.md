@@ -5884,12 +5884,15 @@ Each archive is checksum-verified at build, labeled, and rehashed by the
 host-side provenance check. `python3` and `ps` sit in `/usr/bin`, where
 Debian puts them, because some scripts suites cut `PATH` to `/usr/bin:/bin`.
 `ps` runs against the base's `libsystemd0`. All seven launchers are one
-script. These four extract their archives once per room into
-`/tmp/freeside-project-<tool>` and exec the tool, so it keeps the launcher's
-PID. The reasons are in `devlog/2026-10-27-1345-go-image-script-tools.md`.
+script. Each extracts its archives once per room into
+`/tmp/freeside-project-<tool>` (`/tmp/freeside-project-go` for `go`,
+`gofmt`, and `golangci-lint`, which share one tree) and execs the tool, so it
+keeps the launcher's PID. Concurrent first calls each unpack into their own
+staging directory, and the first rename wins. A non-empty tree already at
+that path that lacks the tool's files makes the launcher exit 126. The
+reasons are in `devlog/2026-10-27-1345-go-image-script-tools.md`.
 
-`go`, `gofmt`, and `golangci-lint` extract the Go toolchain once per process
-tree and set:
+`go`, `gofmt`, and `golangci-lint` also set:
 
 | Variable | Value |
 | --- | --- |
