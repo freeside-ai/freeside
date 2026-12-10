@@ -451,11 +451,13 @@ func TestLiveAntigravityProviderSideToolsAreRecordedNotPromisedAway(t *testing.T
 	scanner.Buffer(make([]byte, 0, 64<<10), maxCodexReviewEventsBytes)
 	for scanner.Scan() {
 		var event struct {
-			Type  string   `json:"type"`
-			Tools []string `json:"tools"`
+			Event string `json:"event"`
+			Init  struct {
+				Tools []string `json:"tools"`
+			} `json:"init"`
 		}
-		if json.Unmarshal(scanner.Bytes(), &event) == nil && event.Type == "init" {
-			tools = event.Tools
+		if json.Unmarshal(scanner.Bytes(), &event) == nil && event.Event == "init" {
+			tools = event.Init.Tools
 		}
 	}
 	t.Logf("case 6: the init event offers %d tools: %q", len(tools), tools)
