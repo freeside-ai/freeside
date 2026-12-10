@@ -2,6 +2,7 @@ package main
 
 import (
 	"io"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/specify"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -20,6 +22,7 @@ func TestScenarioStalledProjectHoldsUpNoOther(t *testing.T) {
 	t.Parallel()
 	const (
 		github, git, research = daemoncompose.OutboundGitHub, daemoncompose.OutboundGit, daemoncompose.OutboundResearch
+		provider              = daemoncompose.OutboundProvider
 	)
 	projects := daemoncompose.TwoProjectsScenario().Projects()
 	a, b := projects[0], projects[1]
@@ -29,7 +32,9 @@ func TestScenarioStalledProjectHoldsUpNoOther(t *testing.T) {
 		calls        []string
 		armOn        outboundCall
 		fromDelivery bool
+		judgments    bool
 		stopsAt      outboundCall
+		answeredAt   string
 	}{
 		{
 			name: "git", held: []string{git},
@@ -59,6 +64,17 @@ func TestScenarioStalledProjectHoldsUpNoOther(t *testing.T) {
 			name: "github after push", held: []string{github}, armOn: outboundCall{git, "PushHead"}, fromDelivery: true,
 			stopsAt: outboundCall{github, "Token"},
 		},
+		{
+			name: "provider", held: []string{provider}, fromDelivery: true, judgments: true,
+			stopsAt:    outboundCall{provider, inference.PublicationAuthorExplainSiteID},
+			answeredAt: inference.PublicationAuthorExplainSiteID,
+		},
+		{
+			name: "everything with provider", held: []string{github, git, research, provider},
+			armOn: outboundCall{provider, inference.TaskNamerSiteID}, judgments: true,
+			stopsAt:    outboundCall{provider, inference.TaskNamerSiteID},
+			answeredAt: inference.PublicationAuthorExplainSiteID,
+		},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()
@@ -75,7 +91,15 @@ func TestScenarioStalledProjectHoldsUpNoOther(t *testing.T) {
 					}
 				},
 			}
+			var logs lockedBuffer
+			answers := &judgmentAnswers{}
+			if row.judgments {
+				two.Judgments = &daemoncompose.ScenarioJudgments{MaxCallsPerSite: 2, Answered: answers.record}
+			}
 			cfg := scenarioConfig(t, &two)
+			if row.judgments {
+				cfg.Logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			}
 			h := startDaemon(t, cfg)
 			t.Cleanup(func() {
 				hold.release()
@@ -92,6 +116,7 @@ func TestScenarioStalledProjectHoldsUpNoOther(t *testing.T) {
 			if got := hold.waitReached(t); got != row.stopsAt {
 				t.Fatalf("A stopped at %+v, want %+v", got, row.stopsAt)
 			}
+			reached := time.Now()
 
 			other := submitScenarioProject(t, cfg, b)
 			approveResearchedSpecification(t, h, other.RunID)
@@ -106,6 +131,18 @@ func TestScenarioStalledProjectHoldsUpNoOther(t *testing.T) {
 			}
 			if opened, found := findScenarioPullRequest(t, h.Attention, stalled.TaskID, stalled.RunID); found {
 				t.Errorf("A published %+v while its call was held", opened)
+			}
+			if row.judgments {
+				assertNoJudgmentFellBack(t, logs.String(), b.ID)
+				assertScenarioAuthored(t, h, other.RunID)
+				if !answers.answered(b.ID, row.answeredAt) {
+					t.Errorf("B's %s call went unanswered while A's %+v was held", row.answeredAt, row.stopsAt)
+				}
+			}
+			if row.stopsAt.transport == provider {
+				if took, timeout := time.Since(reached), judgmentSiteTimeout(t, row.stopsAt.call); took >= timeout {
+					t.Errorf("B published %s after A's held call, past its %s site timeout", took, timeout)
+				}
 			}
 			hold.release()
 			if err := h.Close(); err != nil {
@@ -154,6 +191,61 @@ func assertScenarioResearch(t *testing.T, h *daemon, cfg config, specifier domai
 }
 
 type outboundCall struct{ transport, call string }
+
+type judgmentAnswers struct {
+	mu    sync.Mutex
+	sites map[domain.ProjectID][]string
+}
+
+func (a *judgmentAnswers) record(project domain.ProjectID, site string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.sites == nil {
+		a.sites = map[domain.ProjectID][]string{}
+	}
+	a.sites[project] = append(a.sites[project], site)
+}
+
+func (a *judgmentAnswers) answered(project domain.ProjectID, site string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Contains(a.sites[project], site)
+}
+
+func assertNoJudgmentFellBack(t *testing.T, logs string, project domain.ProjectID) {
+	t.Helper()
+	for line := range strings.Lines(logs) {
+		if strings.Contains(line, `msg="judgment call fell back"`) && strings.Contains(line, " project="+string(project)+" ") {
+			t.Errorf("a judgment call of %s fell back: %s", project, strings.TrimSpace(line))
+		}
+	}
+}
+
+func assertScenarioAuthored(t *testing.T, h *daemon, run domain.RunID) {
+	t.Helper()
+	var authored []domain.PublicationAuthoring
+	if err := h.Store.Read(t.Context(), func(tx *store.ReadTx) error {
+		var err error
+		authored, err = tx.ListPublicationAuthoringsForRun(t.Context(), run)
+		return err
+	}); err != nil {
+		t.Fatalf("publication authorings: %v", err)
+	}
+	if len(authored) == 0 {
+		t.Errorf("run %s published without an authored pull request", run)
+	}
+}
+
+func judgmentSiteTimeout(t *testing.T, site string) time.Duration {
+	t.Helper()
+	for _, candidate := range daemoncompose.JudgmentSites(inference.Budget{}) {
+		if candidate.ID == site {
+			return candidate.Timeout
+		}
+	}
+	t.Fatalf("no judgment site %s", site)
+	return 0
+}
 
 type outboundHold struct {
 	project    domain.ProjectID
