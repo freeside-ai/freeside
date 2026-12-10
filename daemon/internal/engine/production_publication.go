@@ -892,6 +892,7 @@ type productionBinding struct {
 	profile        domain.AutomationTrustProfile
 	image          domain.ProjectImage
 	recipeBinding  *domain.RecipeBinding
+	movedMode      domain.ExecutionMode
 	rebuilt        *domain.ProjectImage
 	remediation    *authenticatedRemediationTransition
 	reentry        *reentryCycle

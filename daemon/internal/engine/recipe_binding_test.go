@@ -144,7 +144,7 @@ func TestReentryCheckpointLoaderBindsTheNoImageRecipe(t *testing.T) {
 	}
 }
 
-func TestRecipeAtBindingReadsTheReviewedCommit(t *testing.T) {
+func TestRecipeAtCommitReadsTheReviewedCommit(t *testing.T) {
 	t.Parallel()
 	recipe := []byte(`{"commands":[["/usr/bin/true"]],"capture":"none"}` + "\n")
 	repo := newUpkeepRepo(t)
@@ -174,16 +174,16 @@ func TestRecipeAtBindingReadsTheReviewedCommit(t *testing.T) {
 			t.Parallel()
 			binding := noImageBinding()
 			binding.recipeBinding.CommitSHA, binding.recipeBinding.RecipeDigest = tc.commit, tc.digest
-			got, err := w.recipeAtBinding(t.Context(), binding, repo.dir)
+			got, err := w.recipeAtCommit(t.Context(), binding, repo.dir)
 			if !tc.fails {
 				if err != nil || string(got) != string(recipe) {
-					t.Fatalf("recipeAtBinding = %q, %v; want the reviewed recipe", got, err)
+					t.Fatalf("recipeAtCommit = %q, %v; want the reviewed recipe", got, err)
 				}
 				return
 			}
 			if err == nil || (tc.want != nil && !errors.Is(err, tc.want)) ||
 				productionPublicationRetryableFailure(err) != tc.retried {
-				t.Fatalf("recipeAtBinding = %v, want %v (retried %t)", err, tc.want, tc.retried)
+				t.Fatalf("recipeAtCommit = %v, want %v (retried %t)", err, tc.want, tc.retried)
 			}
 		})
 	}

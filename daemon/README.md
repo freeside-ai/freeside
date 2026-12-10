@@ -9491,17 +9491,23 @@ Decision records: `devlog/2026-11-28-2153-cordoned-self-check.md`,
 
 - **Which room runs which command.** The engine picks from its own record
   of the runs that wrote the candidate, the run's execution admissions and
-  its sealed successor chain (`engine/candidate_writers.go`); the recipe
-  and the candidate never pick.
+  its sealed successor chain, and, in a project moved to cordoned mode
+  (#4423), the task's mode (`engine/candidate_writers.go`); the recipe and
+  the candidate never pick. The mode is read when the verification runs,
+  and since it only tightens, it is never looser than the mode the writers
+  were admitted in. A project not yet moved keeps the ward room for its
+  `project_image` commands in either mode.
 
   | Candidate (the first row that matches) | `project_image` commands | `macos_host` commands |
   | --- | --- | --- |
   | A writer of a class that isn't cordoned, warded, or uncordoned | held | held |
-  | An uncordoned writer helped and no warded writer did | ward, or check with no project image | uncordoned check |
+  | An uncordoned writer helped and no warded writer did | ward, or uncordoned check with no project image or in a moved project's cordoned mode | uncordoned check |
   | A project with no project image, an adopted head included | check | check |
-  | Only cordoned writers, no hand-back, the slot setting off | ward | check |
-  | Only cordoned writers, no hand-back, the slot setting on | ward | slot executor |
-  | A warded writer helped, a hand-back adopted the head, or no writer | ward | slot executor |
+  | A moved project, the task in cordoned mode, the slot setting off | check | check |
+  | A moved project, the task in cordoned mode, the slot setting on | check | slot executor |
+  | Only cordoned writers, no hand-back, the task not in a moved project's ward mode, the slot setting off | ward | check |
+  | Only cordoned writers, no hand-back, the task not in a moved project's ward mode, the slot setting on | ward | slot executor |
+  | A warded writer helped, a hand-back adopted the head, the task is in a moved project's ward mode, or no writer | ward | slot executor |
 
   A task that tightens to ward mode after an uncordoned writer ran gives a
   candidate both wrote, and the warded writer decides: it is verified as a
@@ -9593,13 +9599,18 @@ Decision records: `devlog/2026-11-28-2153-cordoned-self-check.md`,
   task has ended, each later pass of the daemon retries the proof. No
   command releases such a place yet; while a host can't prove an end, raise
   its count (Set A Host's Cordoned Count) so other launches still run.
-- **A project with no project image.** Its recipe is read from the
-  repository at the recipe binding's commit and must match the binding's
-  digest; a recipe missing there fails verification, and a commit the
-  checkout lacks is retried. Every command runs as a check and no image
-  room is built, reserved, or read. A command that asks for git history
-  can't run as a check: a first cycle records `History refused` as a
-  failed verification, and a re-entry or handoff check stops on it.
+- **A project with no project image, or a moved project in cordoned
+  mode.** Its recipe is read on the daemon's host from the repository at
+  the recipe binding's commit, or, in a moved project, at the commit its
+  bound project image was built from, and must match that binding's or image's
+  recipe digest; a recipe missing there fails verification, and a commit
+  the checkout lacks is retried. No image room is built, bound, rebuilt,
+  reserved, or read, and no build cache is chosen. Every command runs as a
+  check, except the `macos_host` commands the slot setting sends to the slot
+  executor. A command that runs as a check and asks for git history can't:
+  a first cycle records `History refused` as a failed verification, and a
+  re-entry or handoff check stops on it. In a moved project the remedy it
+  names is to drop `history` from the command or put the task in ward mode.
 - **The record.** Each command's room, class, and host are stored when the
   report is (`verification_commands`), and the run timeline shows them as
   `verifications`: one entry per verification, shown as its checks' class
