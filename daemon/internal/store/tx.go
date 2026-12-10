@@ -19,6 +19,7 @@ type ReadTx struct {
 	tx                                  *sql.Tx
 	initialAttemptAuthorities           map[initialAttemptAuthorityKey]bool
 	publicationSuccessorReads           map[string]domain.PublicationSuccessor
+	taskReads                           map[domain.TaskID]Snapshotted[domain.Task]
 	reviewValidation                    reviewValidationState
 	readyItemPRBindingReads             int
 	approvedRecipes                     map[domain.Digest]bool
@@ -120,6 +121,7 @@ func (s *Store) Read(ctx context.Context, fn func(*ReadTx) error) error {
 	readTx := s.newReadTx(tx)
 	readTx.initialAttemptAuthorities = make(map[initialAttemptAuthorityKey]bool)
 	readTx.publicationSuccessorReads = make(map[string]domain.PublicationSuccessor)
+	readTx.taskReads = make(map[domain.TaskID]Snapshotted[domain.Task])
 	readTx.reviewValidation.marks = newReviewValidationMarks()
 	if err := fn(&readTx); err != nil {
 		return err
