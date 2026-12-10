@@ -511,13 +511,18 @@ func TestComposeNamedHostPinsTheRecordedKey(t *testing.T) {
 		LauncherSocket: "/Users/agent/Library/Application Support/Freeside/launcher/launcher.sock", Build: "build",
 	}}
 	proofs := newCordonProofs(st, nil)
-	gates := cordonGateConfig{store: st, logger: slog.New(slog.DiscardHandler), scanRoot: filepath.Join(state, "scan")}
+	gates := cordonGateConfig{
+		store: st, logger: slog.New(slog.DiscardHandler), scanRoot: filepath.Join(state, "scan"), inputBlobs: testGateInputBlobs{},
+	}
 	h, err := composeNamedHost(cfg, host, proofs, refusingSeeder{}, gates, filepath.Join(state, "runs"), slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if h.gate == nil || h.forward == nil || h.observer == nil {
 		t.Fatalf("composed %+v, want a gate, a forward, and an observer", h)
+	}
+	if h.gate.inputBlobs != (testGateInputBlobs{}) {
+		t.Fatalf("the gate reads input files from %T, want the composed source", h.gate.inputBlobs)
 	}
 	facts := &cordon.HostFacts{ScreenRecording: true}
 	h.observer.newest.Store(&cordonhost.Hello{Facts: facts})
