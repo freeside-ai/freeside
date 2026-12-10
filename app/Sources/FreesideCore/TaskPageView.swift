@@ -723,9 +723,13 @@ struct TaskPageView: View {
                         }
                         if current.showsReview {
                             currentRunRow("Review") {
+                                let runID = current.run.run_id
                                 CurrentRunReview(
-                                    coordinator: coordinator, runID: current.run.run_id,
-                                    facts: coordinator.timelinesByRunID[current.run.run_id]?.review?.value1)
+                                    coordinator: coordinator, runID: runID,
+                                    facts: coordinator.timelinesByRunID[runID]?.review?.value1,
+                                    liveReviewer: current.liveReviewer,
+                                    openTranscript: screenshotTimeline == nil
+                                        ? { openedTranscript = .init(runID: runID, transcript: $0) } : nil)
                             }
                             .accessibilityElement(children: .contain)
                         }
@@ -1893,6 +1897,7 @@ enum TaskTimelinePresentation {
         let showsReview: Bool
         let externalRound: ExternalRound?
         var liveTranscript: LiveTranscript?
+        var liveReviewer: LiveTranscript?
         var specificationSteps: [TimelineRail.Row] = []
         var verifying = false
         var verificationStep: VerificationStep?
@@ -1995,6 +2000,7 @@ enum TaskTimelinePresentation {
             liveTranscript: runTimeline.flatMap { runTimeline in
                 runs.first { $0.run.id == run.run_id }.flatMap { liveTranscript(runTimeline, stages: $0.run.stages) }
             },
+            liveReviewer: reviews ? runTimeline.flatMap(liveReviewer) : nil,
             specificationSteps: run.role?.value1 == .specification
                 ? specificationSteps(runID: run.run_id, timeline: timeline) : [],
             verifying: runTimeline.map(RunDisplay.isVerifying) ?? false,
@@ -2034,6 +2040,18 @@ enum TaskTimelinePresentation {
                 invocationID: id, stages: stages, reviewRounds: timeline.review?.value1.rounds ?? []) ?? id,
             startedAt: RunTimeStrip.invocationStart(
                 id, milestones: timeline.milestones, clocks: timeline.clocks?.value1))
+    }
+
+    static func liveReviewer(_ timeline: Components.Schemas.RunTimeline) -> LiveTranscript? {
+        guard let reviewer = RunHistoryPresentation.liveReviewer(in: timeline) else { return nil }
+        let id = reviewer.invocation_id
+        let rounds = timeline.review?.value1.rounds ?? []
+        return LiveTranscript(
+            invocationID: id,
+            title: RunHistoryPresentation.attemptContext(invocationID: id, stages: [], reviewRounds: rounds) ?? id,
+            startedAt: RunTimeStrip.invocationStart(
+                id, milestones: timeline.milestones, clocks: timeline.clocks?.value1)
+                ?? rounds.first { $0.invocation_id == id }?.requested_at)
     }
 
     static func currentRunLine(

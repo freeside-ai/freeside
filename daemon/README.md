@@ -10112,12 +10112,17 @@ as interpretability context is tracked as #975).
 
 Security limitations, stated for the operator surface:
 
-- **No live writer output.** Monitoring consumes driver inspection
-  (status and liveness) and the daemon's own durable records only. The
-  writer's stdout, stderr, filesystem, and transcript are unreadable while
-  the writer lives (`claude.Driver.Stream` returns an empty reader by prior
-  decision); transcript drill-down remains on the post-teardown validated
-  evidence path.
+- **Live output is a scanned, display-only view.** Monitoring consumes
+  driver inspection (status and liveness) and the daemon's own durable
+  records. The one exception is the live view (`docs/plan.md` §5.7): the
+  stage tailer reads a running writer's transcript, or a running routed
+  reviewer's events file at the fixed path its result is read from, scans
+  each record with the credential rules as it grows, withholds the view on
+  a match, and stores nothing. The engine opens a reviewer's tail when it
+  observes the review running and ends it with the review; a Claude
+  reviewer writes nothing there until it exits. The writer's filesystem
+  and stderr stay unreadable while it lives, and transcript drill-down
+  after it ends stays on the validated evidence path.
 - **Observation is projection, never authority.** No recovery,
   publication, or teardown decision reads these rows; recovery re-observes
   runtime ownership and writer absence. Forging or deleting observation

@@ -635,6 +635,10 @@ enum RunHistoryPresentation {
         return Array(facts.rounds.reversed())
     }
 
+    private static let endedStatuses: Set<Components.Schemas.ObservedInvocationStatus> = [
+        .completed, .failed, .canceled, .blocked, .gone,
+    ]
+
     static func transcriptOpens(
         _ invocation: Components.Schemas.InvocationObservation,
         stages: [Components.Schemas.Stage],
@@ -646,18 +650,16 @@ enum RunHistoryPresentation {
                 Components.Schemas.StageName.specification.rawValue,
                 Components.Schemas.StageName.implementation.rawValue,
             ]
-            return invocation.status == .running
-                && stages.contains { stage in
+            guard invocation.status == .running else { return false }
+            return reviewRounds.contains { $0.invocation_id == id && $0.state == .running }
+                || stages.contains { stage in
                     liveStages.contains(RunDisplay.canonicalStageName(stage.name))
                         && stage.attempts.contains {
                             $0.invocation_id == id && $0.purpose?.value1 != .discussion_reply
                         }
                 }
         }
-        let ended: Set<Components.Schemas.ObservedInvocationStatus> = [
-            .completed, .failed, .canceled, .blocked, .gone,
-        ]
-        guard ended.contains(invocation.status) else { return false }
+        guard endedStatuses.contains(invocation.status) else { return false }
         return stages.contains { stage in stage.attempts.contains { $0.invocation_id == id } }
             || reviewRounds.contains { $0.remediation?.value1.invocation_id == id }
     }
@@ -675,8 +677,19 @@ enum RunHistoryPresentation {
             return (-1, -1)
         }
         return timeline.invocations
-            .filter { $0.live && transcriptOpens($0, stages: stages, reviewRounds: rounds) }
+            .filter { invocation in
+                invocation.live && !rounds.contains { $0.invocation_id == invocation.invocation_id }
+                    && transcriptOpens(invocation, stages: stages, reviewRounds: rounds)
+            }
             .max { position($0.invocation_id) < position($1.invocation_id) }
+    }
+
+    static func liveReviewer(in timeline: Components.Schemas.RunTimeline) -> Components.Schemas.InvocationObservation? {
+        let rounds = timeline.review?.value1.rounds ?? []
+        return timeline.invocations.first { invocation in
+            invocation.live && rounds.contains { $0.invocation_id == invocation.invocation_id }
+                && transcriptOpens(invocation, stages: [], reviewRounds: rounds)
+        }
     }
 
     static func transcriptOutcome(
@@ -690,9 +703,20 @@ enum RunHistoryPresentation {
         of invocationID: String, in timeline: Components.Schemas.RunTimeline,
         stages: [Components.Schemas.Stage]
     ) -> AgentTranscriptSheet.Outcome? {
-        guard let invocation = timeline.invocations.first(where: { $0.invocation_id == invocationID }),
-            transcriptOpens(invocation, stages: stages, reviewRounds: timeline.review?.value1.rounds ?? [])
-        else { return nil }
+        let rounds = timeline.review?.value1.rounds ?? []
+        guard let invocation = timeline.invocations.first(where: { $0.invocation_id == invocationID }) else {
+            return nil
+        }
+        if let round = rounds.first(where: { $0.invocation_id == invocationID }) {
+            switch round.state {
+            case .completed: return .finished
+            case .failed: return .failed
+            case .pending, .running, .unknown: break
+            }
+            guard !invocation.live, endedStatuses.contains(invocation.status) else { return nil }
+            return transcriptOutcome(invocation)
+        }
+        guard transcriptOpens(invocation, stages: stages, reviewRounds: rounds) else { return nil }
         let outcome = transcriptOutcome(invocation)
         return outcome == .running ? nil : outcome
     }

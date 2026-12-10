@@ -777,6 +777,18 @@ func codexReviewInputSection(inputs []domain.StageInputAttachment, budget int) s
 		len(inputs), total, InputFilesTarget)
 }
 
+func (s *CodexReviewSource) ReadLiveReviewTranscript(
+	ctx context.Context, id domain.InvocationID, offset int64, maxBytes int,
+) ([]byte, error) {
+	s.mu.Lock()
+	launch := s.launches[id]
+	s.mu.Unlock()
+	if launch == nil {
+		return nil, ErrNoLiveWriter
+	}
+	return s.cfg.Lifecycle.ReadLiveCodexReview(ctx, s.cfg.Review, string(id), offset, maxBytes)
+}
+
 func (s *CodexReviewSource) Inspect(
 	ctx context.Context, id domain.InvocationID,
 ) (exec.Status, error) {

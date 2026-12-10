@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
@@ -341,12 +342,28 @@ func TestInvocationTranscriptServesARunningWriter(t *testing.T) {
 	}
 }
 
-func TestInvocationTranscriptReadsOnlyARunningWriterLive(t *testing.T) {
+func TestInvocationTranscriptReadsOnlyARunningWriterOrThisRunsReviewerLive(t *testing.T) {
 	t.Parallel()
-	f := newTranscriptFixture(t)
-	live := &stubLive{availability: signet.InvocationTranscriptLive, live: &signet.LiveTranscript{Records: []byte("leak\n")}}
-	*f.live = live
+	reviews := newTranscriptFixture(t)
+	live := &stubLive{availability: signet.InvocationTranscriptLive, live: &signet.LiveTranscript{Records: []byte("review\n")}}
+	*reviews.live = live
 
+	reviews.seedReview(t, "run-review", "run-review", "review-mine")
+	if got := reviews.mustGet(t, "run-review", "review-mine"); got.Availability != signet.InvocationTranscriptLive ||
+		got.Live == nil || string(got.Live.Records) != "review\n" || got.Transcript != nil {
+		t.Fatalf("this run's reviewer = %#v", got)
+	}
+	reviews.seedReview(t, "run-review-other", "run-review", "review-other")
+	if code, body := reviews.get(t, "run-review-other", "review-other"); code != http.StatusNotFound {
+		t.Errorf("reviewer read through another run = %d %s, want 404", code, body)
+	}
+	if asks := live.asked(); !slices.Equal(asks, []string{"review-mine@0"}) {
+		t.Fatalf("reader asked %q, want only this run's reviewer", asks)
+	}
+
+	f := newTranscriptFixture(t)
+	never := &stubLive{availability: signet.InvocationTranscriptLive, live: &signet.LiveTranscript{Records: []byte("leak\n")}}
+	*f.live = never
 	digest := f.storeBytes(t, []byte("stream\n"))
 	f.seedWriter(t, "run-ended", "writer-ended",
 		transcriptClaimFixture("writer-ended", "agent-transcript-writer-ended", digest, domain.EvidenceMediaApplicationJSONL))
@@ -365,7 +382,7 @@ func TestInvocationTranscriptReadsOnlyARunningWriterLive(t *testing.T) {
 		invocation := domain.InvocationID(name + "-invocation")
 		f.seedStageInvocation(t, runID, name, invocation)
 		if got := f.mustGet(t, runID, invocation); got.Availability != signet.InvocationTranscriptUnavailable || got.Live != nil {
-			t.Errorf("%s invocation = %#v, want unavailable", name, got)
+			t.Errorf("%s stage invocation without a review admission = %#v, want unavailable", name, got)
 		}
 	}
 
@@ -384,9 +401,25 @@ func TestInvocationTranscriptReadsOnlyARunningWriterLive(t *testing.T) {
 	if code, body := f.get(t, "run-mine", "writer-other"); code != http.StatusNotFound {
 		t.Errorf("another run's invocation = %d %s, want 404", code, body)
 	}
-	if asks := live.asked(); len(asks) != 0 {
+	if asks := never.asked(); len(asks) != 0 {
 		t.Errorf("live reader asked %q, want never", asks)
 	}
+}
+
+func (f transcriptFixture) seedReview(t *testing.T, runID, admittedRun domain.RunID, invocation domain.InvocationID) {
+	t.Helper()
+	f.mustWrite(t, func(tx *store.WriteTx) error {
+		for _, id := range []domain.RunID{runID, admittedRun} {
+			if _, err := tx.GetRun(context.Background(), id); errors.Is(err, store.ErrNotFound) {
+				if err := tx.PutRun(context.Background(), corpusRun(id)); err != nil {
+					return err
+				}
+			} else if err != nil {
+				return err
+			}
+		}
+		return tx.PutReviewAdmission(context.Background(), *fake.SeededReviewAdmission(admittedRun, invocation))
+	})
 }
 
 func TestInvocationTranscriptRefusesABadOffset(t *testing.T) {

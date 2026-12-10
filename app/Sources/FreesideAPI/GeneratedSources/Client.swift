@@ -1692,9 +1692,9 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// Read a writer invocation's transcript, ended or running, and its prompt
+    /// Read a writer's or reviewer's transcript, ended or running, and its prompt
     ///
-    /// For an ended writer invocation of this run, returns the agent-transcript claim the daemon recorded and the prompt the writer received. The claim carries a digest; the client fetches its bytes from GET /attachments/{digest}. For a writer that is still running and has recorded no claim, returns its transcript's complete records after the `after` offset, each scanned against the daemon's credential rules before it leaves the daemon, or withheld once a rule matches. A live answer is display-only: never stored, never evidence, and inert. Everything here is the agent's own, unverified account. The invocation's recorded admission must name this run, else 404. A claim set that disagrees with the invocation fails the read with no partial content.
+    /// For an ended writer invocation of this run, returns the agent-transcript claim the daemon recorded and the prompt the writer received. The claim carries a digest; the client fetches its bytes from GET /attachments/{digest}. For a writer or reviewer that is still running and has recorded no claim, returns its transcript's complete records after the `after` offset, each scanned against the daemon's credential rules before it leaves the daemon, or withheld once a rule matches. A reviewer's transcript is the events file its CLI writes, read from the path the daemon reads its result from, so a reviewer whose CLI writes nothing there until it exits shows nothing while it runs. A live answer is display-only: never stored, never evidence, and inert. Everything here is the agent's own, unverified account. The invocation's recorded admission, or a reviewer's review admission, must name this run, else 404. A claim set that disagrees with the invocation fails the read with no partial content.
     ///
     ///
     /// - Remark: HTTP `GET /runs/{run_id}/invocations/{invocation_id}/transcript`.

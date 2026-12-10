@@ -78,7 +78,7 @@ func (h *liveHarness) read(t *testing.T, after int64) LiveTranscript {
 }
 
 func (h *liveHarness) caughtUp() bool {
-	tailer := h.d.live[liveTestInvocation]
+	tailer := h.d.live.tailers[liveTestInvocation]
 	tailer.mu.Lock()
 	offset := tailer.offset
 	tailer.mu.Unlock()
@@ -202,7 +202,7 @@ func TestLiveTranscriptStaysWithheldAfterAMatch(t *testing.T) {
 	if h.pulls != pulls {
 		t.Errorf("%d pulls after the match, want none", h.pulls-pulls)
 	}
-	tailer := h.d.live[liveTestInvocation]
+	tailer := h.d.live.tailers[liveTestInvocation]
 	tailer.mu.Lock()
 	defer tailer.mu.Unlock()
 	if tailer.records != nil || tailer.pending != nil || tailer.carry != nil {
@@ -407,10 +407,10 @@ func TestLiveTranscriptLastsOnlyAsLongAsTheHandoff(t *testing.T) {
 	if _, found, _ := d.LiveTranscript(ctx, testInvoke, 0); found {
 		t.Error("the live transcript outlived the handoff")
 	}
-	d.liveMu.Lock()
-	defer d.liveMu.Unlock()
-	if len(d.live) != 0 {
-		t.Errorf("%d tailers held after the handoff", len(d.live))
+	d.live.mu.Lock()
+	defer d.live.mu.Unlock()
+	if len(d.live.tailers) != 0 {
+		t.Errorf("%d tailers held after the handoff", len(d.live.tailers))
 	}
 }
 
@@ -437,7 +437,7 @@ func TestLiveTranscriptReopenReplacesTheRegisteredTailer(t *testing.T) {
 	if got := h.read(t, 0); got.State != LiveTranscriptWithheld {
 		t.Fatalf("first handoff = %+v, want withheld", got)
 	}
-	old := h.d.live[liveTestInvocation]
+	old := h.d.live.tailers[liveTestInvocation]
 	h.mu.Lock()
 	h.file = []byte(`{"a":1}` + "\n")
 	h.mu.Unlock()

@@ -715,26 +715,29 @@ paths:
     get:
       operationId: getInvocationTranscript
       tags: [runs]
-      summary: Read a writer invocation's transcript, ended or running, and its prompt
+      summary: Read a writer's or reviewer's transcript, ended or running, and its prompt
       description: >
         For an ended writer invocation of this run, returns the
         agent-transcript claim the daemon recorded and the prompt the writer
         received. The claim carries a digest; the client fetches its bytes
-        from GET /attachments/{digest}. For a writer that is still running
-        and has recorded no claim, returns its transcript's complete records
-        after the `after` offset, each scanned against the daemon's
-        credential rules before it leaves the daemon, or withheld once a rule
-        matches. A live answer is display-only: never stored, never
+        from GET /attachments/{digest}. For a writer or reviewer that is
+        still running and has recorded no claim, returns its transcript's
+        complete records after the `after` offset, each scanned against the
+        daemon's credential rules before it leaves the daemon, or withheld
+        once a rule matches. A reviewer's transcript is the events file its
+        CLI writes, read from the path the daemon reads its result from, so a
+        reviewer whose CLI writes nothing there until it exits shows nothing
+        while it runs. A live answer is display-only: never stored, never
         evidence, and inert. Everything here is the agent's own, unverified
-        account. The invocation's recorded admission must name this run, else
-        404. A claim set that disagrees with the invocation fails the read
-        with no partial content.
+        account. The invocation's recorded admission, or a reviewer's review
+        admission, must name this run, else 404. A claim set that disagrees
+        with the invocation fails the read with no partial content.
       parameters:
         - $ref: "#/components/parameters/RunID"
         - name: invocation_id
           in: path
           required: true
-          description: A writer invocation admitted for this run.
+          description: A writer or reviewer invocation admitted for this run.
           schema:
             type: string
             minLength: 1
@@ -742,7 +745,7 @@ paths:
           in: query
           required: false
           description: >
-            For a running writer, the transcript byte offset the client
+            For a running writer or reviewer, the transcript byte offset the client
             already holds: 0, or the `end` of an earlier live answer for this
             invocation. Absent means 0. Ignored when the answer isn't live.
           schema:
@@ -4587,13 +4590,13 @@ components:
     InvocationTranscript:
       type: "object"
       description: >
-        One writer invocation's transcript, prompt, and operator messages.
+        One writer or reviewer invocation's transcript, prompt, and operator messages.
         None of it is verified evidence. The transcript and prompt are agent
         context: the transcript is the agent CLI's stream, and the prompt is
         the text the daemon rendered for the writer. The operator messages
         are what operators sent the writer. For an ended writer, the client fetches the transcript's
-        bytes by digest from GET /attachments/{digest}. For a running writer,
-        `live` carries its records directly.
+        bytes by digest from GET /attachments/{digest}. For a running writer
+        or reviewer, `live` carries its records directly.
       required: ["run_id", "invocation_id", "availability", "transcript", "live", "prompt", "operator_messages"]
       properties:
         run_id:
@@ -4612,7 +4615,7 @@ components:
             - {"$ref":"#/components/schemas/AgentClaim"}
         live:
           description: >
-            A running writer's scanned records, served only when availability
+            A running writer's or reviewer's scanned records, served only when availability
             is live; null otherwise.
           nullable: true
           allOf:
@@ -4636,7 +4639,7 @@ components:
     LiveTranscript:
       type: "object"
       description: >
-        A running writer's complete transcript records in the byte range
+        A running writer's or reviewer's complete transcript records in the byte range
         [start, end) of its transcript, read while it runs. The daemon holds
         a bounded window in memory only and stores none of it. Unverified and
         inert: a client renders it as text, never follows a link or loads an

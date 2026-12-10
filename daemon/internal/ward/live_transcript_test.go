@@ -266,8 +266,7 @@ func TestHandoffRegistersTheWriterOnlyWhileItRuns(t *testing.T) {
 
 func liveTranscriptClaimsRun(t *testing.T, path string, offset int64, maxBytes int) (string, int) {
 	t.Helper()
-	argv := liveTranscriptReadArgv(offset, maxBytes)
-	argv[4] = path
+	argv := liveTranscriptReadArgv(path, offset, maxBytes)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // the fixed read script against a test-owned path

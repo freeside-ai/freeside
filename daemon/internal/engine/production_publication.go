@@ -103,6 +103,7 @@ type ProductionPublicationConfig struct {
 	ImageUpkeepPending                func(ctx context.Context, repositoryID int64) (*domain.ImageUpkeepHold, error)
 	OpenIssues                        *publish.OpenIssueLister
 	ReviewSource                      exec.ReviewSource
+	ReviewLiveTranscripts             ReviewLiveTranscripts
 	ReviewAdmission                   ReviewAdmitter
 	RemediationPromptPackageDigest    domain.Digest
 	ShadowReviewSource                exec.ReviewSource
@@ -215,6 +216,7 @@ type productionPublicationWorkflow struct {
 	beginTaskWork                     func(context.Context, domain.RunID) (context.Context, func(), error)
 	claimDispatch                     func(context.Context, domain.RunID) error
 	reviewSource                      exec.ReviewSource
+	reviewLive                        ReviewLiveTranscripts
 	reviewAdmitter                    ReviewAdmitter
 	remediationPromptPackage          domain.Digest
 	validateDelivery                  func(context.Context, exec.StartSpec) error
@@ -364,7 +366,7 @@ func newProductionPublicationWorkflow(
 		verifyScratchDir: verifyScratchDir, unremovedScratch: unremovedScratch,
 		transport: cfg.Transport, publisher: cfg.Publisher, artifacts: cfg.Artifacts,
 		operatorRecipes: mapsClone(cfg.ApprovedRecipes),
-		newRoom:         cfg.NewRoom, reviewSource: cfg.ReviewSource,
+		newRoom:         cfg.NewRoom, reviewSource: cfg.ReviewSource, reviewLive: cfg.ReviewLiveTranscripts,
 		reviewAdmitter:                    cfg.ReviewAdmission,
 		newBoundRoom:                      cfg.NewBoundRoom,
 		proveVerificationAbsent:           cfg.ProveVerificationAbsent,

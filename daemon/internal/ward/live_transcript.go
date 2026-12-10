@@ -87,7 +87,7 @@ func (b *Backend) ReadLiveTranscript(ctx context.Context, runID string, offset i
 	if rep.State != StateRunning {
 		return nil, ErrNoLiveWriter
 	}
-	out, err := b.rt.ExecRead(ctx, w.container, liveTranscriptReadArgv(offset, maxBytes), maxBytes)
+	out, err := b.rt.ExecRead(ctx, w.container, liveTranscriptReadArgv(WriterTranscriptPath, offset, maxBytes), maxBytes)
 	if err != nil {
 		return nil, ended(fmt.Errorf("live transcript read: %w", err))
 	}
@@ -100,9 +100,31 @@ if [ ! -e "$p" ]; then exit 0; fi
 if [ ! -f "$p" ]; then exit 4; fi
 tail -c +"$2" -- "$p" | head -c "$3"`
 
-func liveTranscriptReadArgv(offset int64, maxBytes int) []string {
+func liveTranscriptReadArgv(path string, offset int64, maxBytes int) []string {
 	return []string{
 		"sh", "-c", liveTranscriptReadScript, "sh",
-		WriterTranscriptPath, strconv.FormatInt(offset+1, 10), strconv.Itoa(maxBytes),
+		path, strconv.FormatInt(offset+1, 10), strconv.Itoa(maxBytes),
 	}
+}
+
+func (b *CodexReviewLifecycle) ReadLiveCodexReview(
+	ctx context.Context, cfg CodexReviewConfig, runID string, offset int64, maxBytes int,
+) ([]byte, error) {
+	if offset < 0 || maxBytes <= 0 {
+		return nil, fmt.Errorf("live review read: offset %d, cap %d", offset, maxBytes)
+	}
+	ctx, cancel := context.WithTimeout(ctx, liveReadTimeout)
+	defer cancel()
+	intent, binding, report, err := b.authenticateCodexReviewContainer(ctx, cfg, runID)
+	if err != nil {
+		return nil, fmt.Errorf("live review read: %w", err)
+	}
+	if intent.State != CodexReviewIntentStarted || binding.RunID != runID || report.State != StateRunning {
+		return nil, ErrNoLiveWriter
+	}
+	out, err := b.rt.ExecRead(ctx, report.ID, liveTranscriptReadArgv(codexReviewEventsPath, offset, maxBytes), maxBytes)
+	if err != nil {
+		return nil, fmt.Errorf("live review read: %w", err)
+	}
+	return out, nil
 }

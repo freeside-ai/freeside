@@ -410,6 +410,9 @@ func ComposeClaudeWorkflow(
 			return verificationOwnership.ProveInvocationContainersAbsent(ctx, run.TaskID, run.ID, invocation)
 		},
 	}
+	if claudeWiring.reviewLive != nil {
+		production.Publication.ReviewLiveTranscripts = claudeWiring.reviewLive
+	}
 	if cfg.Claude.OperatingMode == domain.ModeUnattended {
 		production.HealthRefresh = func(refreshCtx context.Context) error {
 			doctorConvergenceLock.Lock()

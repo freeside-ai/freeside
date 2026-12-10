@@ -52,7 +52,12 @@ import Testing
         #expect(offers(Self.running, timeline, implement))
 
         #expect(!offers(Self.ended, timeline, stages))
-        #expect(!offers("review-\(Self.runID)-1", timeline, stages))
+        var reviewing = timeline
+        reviewing.invocations.append(
+            .init(
+                invocation_id: "review-\(Self.runID)-1", run_id: Self.runID, status: .running, live: true,
+                observed_at: timeline.as_of))
+        #expect(!offers("review-\(Self.runID)-1", reviewing, stages))
         var unlisted = stages
         unlisted[0].attempts.removeAll { $0.invocation_id == Self.running }
         #expect(!offers(Self.running, timeline, unlisted))

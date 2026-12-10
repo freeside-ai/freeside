@@ -279,6 +279,43 @@ import Testing
         #expect(RunHistoryPresentation.transcriptOpens(ended, stages: run.stages, reviewRounds: []))
     }
 
+    @Test func reviewRowOffersTheTranscriptOnlyWhileTheReviewerRunsLive() throws {
+        let run = try #require(RunFixtures.defaultRuns().first { $0.run.id == RunFixtures.activeRunID }).run
+        let base = Date(timeIntervalSinceReferenceDate: 1_000)
+        let requested = Date(timeIntervalSinceReferenceDate: 900)
+        var round = RunFixtures.reviewRound(.running, round: 2, requestedAt: requested)
+        round.invocation_id = "review-\(run.id)-2"
+        func observed(
+            _ status: Components.Schemas.ObservedInvocationStatus, live: Bool
+        ) -> Components.Schemas.InvocationObservation {
+            .init(invocation_id: round.invocation_id, run_id: run.id, status: status, live: live, observed_at: base)
+        }
+        let running = timeline(run, invocations: [observed(.running, live: true)], rounds: [round])
+
+        let offered = try #require(TaskTimelinePresentation.liveReviewer(running))
+        #expect(offered == .init(invocationID: round.invocation_id, title: "Review · Round 2", startedAt: requested))
+        #expect(RunHistoryPresentation.endedTranscriptOutcome(of: round.invocation_id, in: running, stages: []) == nil)
+
+        let ended = timeline(run, invocations: [observed(.completed, live: false)], rounds: [round])
+        #expect(TaskTimelinePresentation.liveReviewer(ended) == nil)
+        #expect(
+            RunHistoryPresentation.endedTranscriptOutcome(of: round.invocation_id, in: ended, stages: []) == .finished)
+        #expect(
+            !RunHistoryPresentation.transcriptOpens(
+                observed(.completed, live: false), stages: [], reviewRounds: [round]))
+
+        var settled = round
+        settled.state = .failed
+        let stale = timeline(run, invocations: [observed(.running, live: true)], rounds: [settled])
+        #expect(TaskTimelinePresentation.liveReviewer(stale) == nil)
+        #expect(
+            RunHistoryPresentation.endedTranscriptOutcome(of: round.invocation_id, in: stale, stages: []) == .failed)
+
+        let notLive = timeline(run, invocations: [observed(.running, live: false)], rounds: [round])
+        #expect(TaskTimelinePresentation.liveReviewer(notLive) == nil)
+        #expect(TaskTimelinePresentation.liveReviewer(timeline(run, invocations: [], rounds: [round])) == nil)
+    }
+
     @Test func liveWriterSkipsAWriterNotObservedLiveAndAVerifier() throws {
         var run = try #require(RunFixtures.defaultRuns().first { $0.run.id == RunFixtures.activeRunID }).run
         let base = Date(timeIntervalSinceReferenceDate: 1_000)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"sort"
 	"sync"
 	"time"
@@ -57,22 +58,22 @@ type liveRecord struct {
 	line  []byte
 }
 
-type liveTranscriptRead func(ctx context.Context, offset int64, maxBytes int) ([]byte, error)
+type LiveTranscriptRead func(ctx context.Context, offset int64, maxBytes int) ([]byte, error)
 
-func (d *Driver) wardLiveTranscript(runID string) liveTranscriptRead {
+func (d *Driver) wardLiveTranscript(runID string) LiveTranscriptRead {
 	return func(ctx context.Context, offset int64, maxBytes int) ([]byte, error) {
 		return d.gate.ReadLiveTranscript(ctx, runID, offset, maxBytes)
 	}
 }
 
-func cordonLiveTranscript(port CordonGate, runID string) liveTranscriptRead {
+func cordonLiveTranscript(port CordonGate, runID string) LiveTranscriptRead {
 	return func(ctx context.Context, offset int64, maxBytes int) ([]byte, error) {
 		return port.ReadLiveTranscript(ctx, runID, offset, maxBytes)
 	}
 }
 
 type liveTailer struct {
-	read   liveTranscriptRead
+	read   LiveTranscriptRead
 	ended  context.Context
 	cancel context.CancelFunc
 
@@ -93,26 +94,45 @@ type liveTailer struct {
 	unreadable  int
 }
 
-func (d *Driver) openLiveTranscript(id domain.InvocationID, read liveTranscriptRead) func() {
+type LiveTranscripts struct {
+	now    func() time.Time
+	logger *slog.Logger
+
+	mu      sync.Mutex
+	tailers map[domain.InvocationID]*liveTailer
+}
+
+func NewLiveTranscripts(now func() time.Time, logger *slog.Logger) *LiveTranscripts {
+	return &LiveTranscripts{now: now, logger: logger, tailers: map[domain.InvocationID]*liveTailer{}}
+}
+
+func (r *LiveTranscripts) Open(id domain.InvocationID, read LiveTranscriptRead) func() {
 	ended, cancel := context.WithCancel(context.Background())
 	t := &liveTailer{read: read, ended: ended, cancel: cancel}
-	d.liveMu.Lock()
-	if d.live == nil {
-		d.live = map[domain.InvocationID]*liveTailer{}
-	}
-	if old := d.live[id]; old != nil {
+	r.mu.Lock()
+	if old := r.tailers[id]; old != nil {
 		old.close()
 	}
-	d.live[id] = t
-	d.liveMu.Unlock()
+	r.tailers[id] = t
+	r.mu.Unlock()
 	return func() {
 		t.close()
-		d.liveMu.Lock()
-		if d.live[id] == t {
-			delete(d.live, id)
+		r.mu.Lock()
+		if r.tailers[id] == t {
+			delete(r.tailers, id)
 		}
-		d.liveMu.Unlock()
+		r.mu.Unlock()
 	}
+}
+
+func (d *Driver) openLiveTranscript(id domain.InvocationID, read LiveTranscriptRead) func() {
+	return d.live.Open(id, read)
+}
+
+func (d *Driver) LiveTranscript(
+	ctx context.Context, id domain.InvocationID, after int64,
+) (LiveTranscript, bool, error) {
+	return d.live.Read(ctx, id, after)
 }
 
 func (t *liveTailer) close() {
@@ -128,15 +148,15 @@ func (t *liveTailer) drop() {
 	t.windowBytes = 0
 }
 
-func (d *Driver) LiveTranscript(
+func (r *LiveTranscripts) Read(
 	ctx context.Context, id domain.InvocationID, after int64,
 ) (out LiveTranscript, found bool, err error) {
 	if after < 0 {
 		return LiveTranscript{}, false, ErrLiveTranscriptOffset
 	}
-	d.liveMu.Lock()
-	t := d.live[id]
-	d.liveMu.Unlock()
+	r.mu.Lock()
+	t := r.tailers[id]
+	r.mu.Unlock()
 	if t == nil {
 		return LiveTranscript{}, false, nil
 	}
@@ -145,10 +165,10 @@ func (d *Driver) LiveTranscript(
 	if t.closed {
 		return LiveTranscript{}, false, nil
 	}
-	if !t.withheld && !t.pulling && (t.lastPull.IsZero() || d.now().Sub(t.lastPull) >= liveTranscriptPullInterval) {
-		t.pulling, t.lastPull = true, d.now()
+	if !t.withheld && !t.pulling && (t.lastPull.IsZero() || r.now().Sub(t.lastPull) >= liveTranscriptPullInterval) {
+		t.pulling, t.lastPull = true, r.now()
 		for range liveTranscriptCatchUpPulls {
-			if !d.pullLiveTranscript(ctx, id, t) {
+			if !r.pull(ctx, id, t) {
 				break
 			}
 		}
@@ -164,7 +184,7 @@ func (d *Driver) LiveTranscript(
 	return out, err == nil, err
 }
 
-func (d *Driver) pullLiveTranscript(ctx context.Context, id domain.InvocationID, t *liveTailer) bool {
+func (r *LiveTranscripts) pull(ctx context.Context, id domain.InvocationID, t *liveTailer) bool {
 	offset := t.offset
 	t.mu.Unlock()
 	readCtx, cancel := context.WithCancel(ctx)
@@ -184,7 +204,7 @@ func (d *Driver) pullLiveTranscript(ctx context.Context, id domain.InvocationID,
 		return false
 	default:
 		if !t.failing {
-			d.logger.Warn("live transcript pull failed", "invocation", string(id), "error", pullErr)
+			r.logger.Warn("live transcript pull failed", "invocation", string(id), "error", pullErr)
 		}
 		t.failing = true
 		return false
