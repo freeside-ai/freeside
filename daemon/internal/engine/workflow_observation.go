@@ -197,7 +197,11 @@ func (w *productionPublicationWorkflow) observeClosedReview(
 		return err
 	}
 	result, err := source.Poll(ctx, id)
-	if errors.Is(err, exec.ErrResultNotReady) || errors.Is(err, exec.ErrUnknownInvocation) {
+	if errors.Is(err, exec.ErrResultNotReady) {
+		return nil
+	}
+	w.endReviewTranscript(id)
+	if errors.Is(err, exec.ErrUnknownInvocation) {
 		return nil
 	}
 	var failure *exec.ReviewSourceFailure

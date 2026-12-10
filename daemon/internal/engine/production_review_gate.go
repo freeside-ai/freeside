@@ -1312,6 +1312,7 @@ func (w *productionPublicationWorkflow) recordReviewSourceFailure(
 	}); err != nil {
 		return productionReviewPending, err
 	}
+	w.endReviewTranscript(id)
 	if err := w.removeReviewWorkspace(id); err != nil {
 		return productionReviewPending, err
 	}
@@ -1373,6 +1374,7 @@ func (w *productionPublicationWorkflow) abortRecoveredReview(
 	}
 	err := adapter.AbortRecoveredReview(ctx, id)
 	if err == nil || errors.Is(err, exec.ErrUnknownInvocation) {
+		w.endReviewTranscript(id)
 		return nil
 	}
 	err = fmt.Errorf("abort recovered review %q: %w", id, err)
@@ -2066,19 +2068,49 @@ func (w *productionPublicationWorkflow) recordReviewRequest(ctx context.Context,
 	})
 }
 
+type LiveReviewTranscriptReader interface {
+	ReadLiveReviewTranscript(ctx context.Context, id domain.InvocationID, offset int64, maxBytes int) ([]byte, error)
+}
+
+type ReviewLiveTranscripts interface {
+	Track(domain.InvocationID, LiveReviewTranscriptReader)
+	End(domain.InvocationID)
+}
+
+func (w *productionPublicationWorkflow) trackReviewTranscript(id domain.InvocationID, status exec.Status) bool {
+	reader, reads := w.reviewSource.(LiveReviewTranscriptReader)
+	if status != exec.StatusRunning || !reads || w.reviewLive == nil {
+		w.endReviewTranscript(id)
+		return false
+	}
+	w.reviewLive.Track(id, reader)
+	return true
+}
+
+func (w *productionPublicationWorkflow) endReviewTranscript(id domain.InvocationID) {
+	if w.reviewLive != nil {
+		w.reviewLive.End(id)
+	}
+}
+
 func (w *productionPublicationWorkflow) observeReviewInvocation(ctx context.Context, runID domain.RunID, id domain.InvocationID, status exec.Status) error {
 	observed, ok := observedStatus(status)
 	if !ok {
 		return nil
 	}
+	live := w.trackReviewTranscript(id, status)
+	state := string(observed)
+	if live {
+		state += "+live"
+	}
 	now := w.now().UTC()
 	key := "review:" + string(id)
-	if !w.holdPace.due(key, string(observed), now) {
+	if !w.holdPace.due(key, state, now) {
 		return nil
 	}
 	if err := w.store.Write(ctx, func(tx *store.WriteTx) error {
 		return tx.RecordInvocationObservation(ctx, domain.InvocationObservation{
-			InvocationID: id, RunID: runID, Status: observed, Live: false, ObservedAt: now,
+			InvocationID: id, RunID: runID, Status: observed, Live: live, ObservedAt: now,
 		})
 	}); err != nil {
 		w.holdPace.forget(key)

@@ -42,7 +42,10 @@ func TestWorkflowClosureRetainsReviewHistoryAcrossConfigurationChange(t *testing
 			st := e.store
 			id := attempt.InvocationID
 			now := time.Date(2026, 10, 20, 15, 0, 0, 0, time.UTC)
-			w := &productionPublicationWorkflow{store: st, reviewConfigurationDigest: adjudicationDigest("e")}
+			tails := &recordedReviewTails{open: map[domain.InvocationID]bool{id: true}}
+			w := &productionPublicationWorkflow{
+				store: st, reviewConfigurationDigest: adjudicationDigest("e"), reviewLive: tails,
+			}
 			_, instructions, err := exec.ComposeCodexReviewInstructions(exec.ReviewHostInstructionInput{}, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -104,11 +107,17 @@ func TestWorkflowClosureRetainsReviewHistoryAcrossConfigurationChange(t *testing
 			}); !errors.Is(err, store.ErrNotFound) {
 				t.Fatalf("transient observation claimed the terminal key: %v", err)
 			}
+			if !tails.open[id] {
+				t.Fatal("a review with no outcome yet ended its live tail")
+			}
 			source.failure = terminalFailure
 			for range 2 {
 				if err := w.observeClosedReview(t.Context(), binding, id, source); err != nil {
 					t.Fatal(err)
 				}
+			}
+			if tails.open[id] {
+				t.Fatal("a closed workflow's ended review kept its live tail")
 			}
 			if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
 				if _, err := tx.GetInbox(t.Context(), "closed-workflow-review/"+string(id)); err != nil {
