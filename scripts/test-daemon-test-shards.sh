@@ -14,6 +14,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
+import time
 import unittest
 from unittest.mock import patch
 
@@ -433,6 +435,32 @@ class Coverage(unittest.TestCase):
         # its own run used before saving, so a saved entry holds the tree's
         # outputs rather than a rolling history. Jobs that save nothing trim
         # nothing: there it would only cost time.
+        backdate = 'Back-date restored build cache mtimes'
+        backdate_run = (
+            '        env:\n'
+            '          GOCACHE_DIR: ${{ steps.go-cache.outputs.build }}\n'
+            '          JOB_START: ${{ steps.go-cache.outputs.start }}\n'
+            '        run: |\n'
+            "          python3 -I - <<'PY'\n"
+            '          import os\n'
+            '\n'
+            '          cache_dir = os.environ["GOCACHE_DIR"]\n'
+            '          target = int(os.environ["JOB_START"]) - 7200\n'
+            '          if os.path.isdir(cache_dir):\n'
+            '              with os.scandir(cache_dir) as buckets:\n'
+            '                  for bucket in buckets:\n'
+            '                      if not bucket.is_dir(follow_symlinks=False):\n'
+            '                          continue\n'
+            '                      try:\n'
+            '                          with os.scandir(bucket.path) as entries:\n'
+            '                              for entry in entries:\n'
+            '                                  try:\n'
+            '                                      os.utime(entry.path, (target, target), follow_symlinks=False)\n'
+            '                                  except FileNotFoundError:\n'
+            '                                      pass\n'
+            '                      except FileNotFoundError:\n'
+            '                          pass\n'
+            '          PY\n')
         trim = "Trim the build cache to this job's outputs"
         trim_run = (
             '        env:\n'
@@ -446,23 +474,30 @@ class Coverage(unittest.TestCase):
             '          find "$GOCACHE_DIR" -mindepth 2 -maxdepth 2 -mmin +"$age" -exec rm -rf {} +\n'
             '          du -sk "$GOCACHE_DIR" >evidence/cache-trimmed.txt\n')
         push = "github.event_name == 'push'"
-        for name, record, upload, if_push in [
-                ('linux-build', 'Record static-job cache size', 'Upload static-job evidence', push),
-                ('linux-tests', 'Record cache size after tests', 'Upload test evidence',
+        for name, first_go, record, upload, if_push in [
+                ('linux-build', 'build, vet (scripts/check.sh)', 'Record static-job cache size',
+                 'Upload static-job evidence', push),
+                ('linux-tests', 'test (scripts/check.sh)', 'Record cache size after tests',
+                 'Upload test evidence',
                  push + " && matrix.index == 1 && (matrix.kind == 'rest' || matrix.kind == 'integration')"),
-                ('macos-main', 'Record cache size after tests', 'Upload test evidence', push)]:
+                ('macos-main', 'build (scripts/check.sh)', 'Record cache size after tests',
+                 'Upload test evidence', push)]:
             steps = re.findall(r'^      - (.*?)\n(.*?)(?=^      - |\Z)', jobs[name], re.M | re.S)
             titles = [title.removeprefix('name: ') for title, _ in steps]
             bodies = dict(zip(titles, (body for _, body in steps)))
+            self.assertEqual(titles.count(backdate), 1, name)
+            self.assertEqual(titles.index('Cache Go build output') + 1, titles.index(backdate), name)
+            self.assertLess(titles.index(backdate), titles.index(first_go), name)
+            self.assertEqual(bodies[backdate], '        if: ' + if_push + '\n' + backdate_run, name)
             self.assertEqual(titles.count(trim), 1, name)
             self.assertLess(titles.index(record), titles.index(trim), name)
             self.assertLess(titles.index(trim), titles.index(upload), name)
             self.assertLess(titles.index(upload), titles.index('Save Go build output'), name)
-            # The whole step is pinned: its slack, depth, and target are each
-            # the difference between trimming history and deleting used entries.
             self.assertEqual(bodies[trim], '        if: ' + if_push + '\n' + trim_run, name)
             self.assertIn('        if: ' + if_push + '\n', bodies['Save Go build output'], name)
             self.assertIn('echo "start=$(date +%s)" >>"$GITHUB_OUTPUT"', bodies['Resolve Go cache paths'], name)
+        self.assertNotIn(backdate, macos_tests)
+        self.assertNotIn(backdate, lint)
         self.assertNotIn(trim, macos_tests)
         gate = jobs['macos']
         self.assertIn("EXPECTED: ${{ github.event_name == 'push' && 'macos-main' || 'macos-tests' }}", gate)
@@ -993,6 +1028,117 @@ class Coverage(unittest.TestCase):
                          {'mac-installer'})
         self.assertIn("    if: github.event_name != 'push' && inputs.mac_installer\n", scripts_jobs['mac-installer'])
         self.assertNotIn('actions/cache/save', scripts_jobs['mac-installer'])
+
+    def test_gocache_backdate_and_trim_removes_unused_entries_and_keeps_warm_hits(self):
+        go = shutil.which('go')
+        if go is None:
+            self.skipTest('go not on PATH')
+        workflow = (root / '.github/workflows/daemon-ci.yml').read_text()
+        jobs = dict(re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)', workflow, re.M | re.S))
+        build_steps = {
+            title.removeprefix('name: '): body
+            for title, body in re.findall(r'^      - (.*?)\n(.*?)(?=^      - |\Z)', jobs['linux-build'], re.M | re.S)
+        }
+        def step_run(step_name):
+            self.assertIn(step_name, build_steps, f'missing step {step_name!r}')
+            match = re.search(r'^        run: \|\n(.*)', build_steps[step_name], re.M | re.S)
+            self.assertIsNotNone(match, step_name)
+            return textwrap.dedent(match.group(1))
+        def depth2_entries(cache_dir):
+            found = set()
+            for bucket in cache_dir.iterdir():
+                if bucket.is_dir():
+                    for item in bucket.iterdir():
+                        found.add(f'{bucket.name}/{item.name}')
+            return found
+
+        trim_script = step_run("Trim the build cache to this job's outputs")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            mod_dir = base / 'mod'
+            (mod_dir / 'pkgA').mkdir(parents=True)
+            (mod_dir / 'pkgB').mkdir(parents=True)
+            (mod_dir / 'go.mod').write_text('module example.com/cachetest\n\ngo 1.21\n')
+            (mod_dir / 'pkgA' / 'a.go').write_text('package pkgA\n\nfunc A() string { return "alpha" }\n')
+            (mod_dir / 'pkgB' / 'b.go').write_text('package pkgB\n\nfunc B() string { return "beta" }\n')
+
+            seed_cache = base / 'cache-seed'
+            seed_cache.mkdir()
+            go_env_base = dict(os.environ, GOTOOLCHAIN='local', GOWORK='off')
+
+            res = subprocess.run([go, 'build', './pkgA'], cwd=mod_dir,
+                                 env=dict(go_env_base, GOCACHE=str(seed_cache)),
+                                 capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            entries_a = depth2_entries(seed_cache)
+            self.assertTrue(any(p.endswith('-a') for p in entries_a), entries_a)
+            self.assertTrue(any(p.endswith('-d') for p in entries_a), entries_a)
+
+            res = subprocess.run([go, 'build', './pkgB'], cwd=mod_dir,
+                                 env=dict(go_env_base, GOCACHE=str(seed_cache)),
+                                 capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            entries_b_only = depth2_entries(seed_cache) - entries_a
+            self.assertTrue(any(p.endswith('-a') for p in entries_b_only), entries_b_only)
+            self.assertTrue(any(p.endswith('-d') for p in entries_b_only), entries_b_only)
+
+            cache_no_backdate = base / 'cache-no-backdate'
+            shutil.copytree(seed_cache, cache_no_backdate)
+            job_start_no_bd = int(time.time())
+            res = subprocess.run([go, 'build', './pkgA'], cwd=mod_dir,
+                                 env=dict(go_env_base, GOCACHE=str(cache_no_backdate)),
+                                 capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            ev_no_bd = base / 'work-no-bd'
+            (ev_no_bd / 'evidence').mkdir(parents=True)
+            res = subprocess.run(['bash', '-euo', 'pipefail', '-c', trim_script], cwd=ev_no_bd,
+                                 env=dict(os.environ, GOCACHE_DIR=str(cache_no_backdate),
+                                          JOB_START=str(job_start_no_bd)),
+                                 capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertTrue(entries_b_only.issubset(depth2_entries(cache_no_backdate)),
+                            'expected stale <61m entries to survive trim without back-dating')
+
+            backdate_script = step_run('Back-date restored build cache mtimes')
+            cache_with_backdate = base / 'cache-with-backdate'
+            shutil.copytree(seed_cache, cache_with_backdate)
+            job_start_bd = int(time.time())
+            res = subprocess.run(['bash', '-euo', 'pipefail', '-c', backdate_script], cwd=base,
+                                 env=dict(os.environ, GOCACHE_DIR=str(cache_with_backdate),
+                                          JOB_START=str(job_start_bd)),
+                                 capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            expected_mtime = job_start_bd - 7200
+            for rel in entries_a | entries_b_only:
+                self.assertEqual(int((cache_with_backdate / rel).stat().st_mtime), expected_mtime, rel)
+
+            res = subprocess.run([go, 'build', './pkgA'], cwd=mod_dir,
+                                 env=dict(go_env_base, GOCACHE=str(cache_with_backdate)),
+                                 capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            refreshed_a = {rel for rel in entries_a if (cache_with_backdate / rel).stat().st_mtime >= job_start_bd}
+            self.assertTrue(any(p.endswith('-a') for p in refreshed_a), refreshed_a)
+            self.assertTrue(any(p.endswith('-d') for p in refreshed_a), refreshed_a)
+
+            ev_bd = base / 'work-bd'
+            (ev_bd / 'evidence').mkdir(parents=True)
+            res = subprocess.run(['bash', '-euo', 'pipefail', '-c', trim_script], cwd=ev_bd,
+                                 env=dict(os.environ, GOCACHE_DIR=str(cache_with_backdate),
+                                          JOB_START=str(job_start_bd)),
+                                 capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            trimmed_txt = (ev_bd / 'evidence' / 'cache-trimmed.txt').read_text().strip()
+            self.assertTrue(trimmed_txt)
+            remaining = depth2_entries(cache_with_backdate)
+            self.assertEqual(entries_b_only & remaining, set())
+            self.assertTrue(refreshed_a.issubset(remaining))
+
+            res = subprocess.run([go, 'build', '-x', './pkgA'], cwd=mod_dir,
+                                 env=dict(go_env_base, GOCACHE=str(cache_with_backdate)),
+                                 capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertNotIn('/compile', res.stderr)
 
     def test_required_gate_rejects_selected_skips_and_missing_children(self):
         caller = (root / '.github/workflows/pull-request.yml').read_text()
