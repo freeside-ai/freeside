@@ -61,18 +61,18 @@ func (s *Service) GetInvocationTranscript(
 	ctx context.Context, runID domain.RunID, invocationID domain.InvocationID, after int64,
 ) (InvocationTranscript, error) {
 	var claim *domain.AgentClaim
-	var writer bool
+	var servedLive bool
 	var messages []domain.OperatorMessage
 	err := s.store.Read(ctx, func(tx *store.ReadTx) error {
 		run, err := tx.GetRun(ctx, runID)
 		if err != nil {
 			return err
 		}
-		admission, err := tx.GetExecutionAdmissionRecord(ctx, invocationID)
+		admittedRun, reviewer, err := admittedInvocationRun(ctx, tx, invocationID)
 		if err != nil {
 			return err
 		}
-		if admission.RunID != runID {
+		if admittedRun != runID {
 			return fmt.Errorf("invocation %s is admitted for another run: %w", invocationID, store.ErrNotFound)
 		}
 		claims, err := tx.GetAgentClaims(ctx, invocationID)
@@ -85,7 +85,7 @@ func (s *Service) GetInvocationTranscript(
 				return err
 			}
 		}
-		writer = recordedWriter(run, invocationID)
+		servedLive = reviewer || recordedWriter(run, invocationID)
 		messages, err = tx.OperatorMessages(ctx, invocationID)
 		return err
 	})
@@ -103,13 +103,33 @@ func (s *Service) GetInvocationTranscript(
 		claim.Metadata.Availability = domain.EvidenceAvailable
 		out.Availability, out.Transcript = InvocationTranscriptAvailable, claim
 	}
-	if claim == nil && writer {
+	if claim == nil && servedLive {
 		if out.Availability, out.Live, err = s.liveTranscript(ctx, invocationID, after); err != nil {
 			return InvocationTranscript{}, err
 		}
 	}
 	out.Prompt, err = s.invocationPrompt(ctx, invocationID)
 	return out, err
+}
+
+func admittedInvocationRun(
+	ctx context.Context, tx *store.ReadTx, id domain.InvocationID,
+) (runID domain.RunID, reviewer bool, err error) {
+	admission, err := tx.GetExecutionAdmissionRecord(ctx, id)
+	if err == nil {
+		return admission.RunID, false, nil
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		return "", false, err
+	}
+	review, reviewErr := tx.GetReviewAdmission(ctx, id)
+	if errors.Is(reviewErr, store.ErrNotFound) {
+		return "", false, err
+	}
+	if reviewErr != nil {
+		return "", false, reviewErr
+	}
+	return review.RunID, true, nil
 }
 
 func recordedWriter(run domain.Run, id domain.InvocationID) bool {
