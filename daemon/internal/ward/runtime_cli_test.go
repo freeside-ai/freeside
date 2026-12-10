@@ -1170,3 +1170,34 @@ func TestDecodeInspectKeepsAnUnknownStateVerbatimSoVerificationRejectsIt(t *test
 		t.Fatalf("State = %q, want the unknown state carried verbatim and invalid", rep.State)
 	}
 }
+
+func TestDecodeStatsReadsContainer110Output(t *testing.T) {
+	t.Parallel()
+	const id = "freeside-thrash-proof-2048m"
+	observed := `[{"blockReadBytes":20988064768,"blockWriteBytes":1897431040,"cpuUsageUsec":194346649,` +
+		`"id":"freeside-thrash-proof-2048m","memoryLimitBytes":2147483648,"memoryUsageBytes":2033283072,` +
+		`"networkRxBytes":0,"networkTxBytes":0,"numProcesses":46}]`
+	got, err := decodeStats([]byte(observed), id)
+	want := ContainerStats{
+		ID:               id,
+		MemoryUsageBytes: 2033283072, MemoryUsageObserved: true,
+		MemoryLimitBytes: 2147483648, MemoryLimitObserved: true,
+		BlockReadBytes: 20988064768, BlockReadObserved: true,
+	}
+	if err != nil || got != want {
+		t.Fatalf("decodeStats = %+v, %v; want %+v", got, err, want)
+	}
+	partial, err := decodeStats([]byte(`[{"id":"`+id+`","memoryLimitBytes":2147483648,"memoryUsageBytes":1}]`), id)
+	if err != nil || partial.BlockReadObserved || !partial.MemoryLimitObserved {
+		t.Fatalf("decodeStats without blockReadBytes = %+v, %v; want reads unobserved", partial, err)
+	}
+	for name, out := range map[string]string{
+		"stopped container": `[]`,
+		"another container": `[{"id":"other","memoryLimitBytes":1,"memoryUsageBytes":1,"blockReadBytes":1}]`,
+		"duplicate key":     `[{"id":"` + id + `","blockReadBytes":1,"blockReadBytes":2}]`,
+	} {
+		if _, err := decodeStats([]byte(out), id); err == nil {
+			t.Errorf("decodeStats(%s) accepted %s", name, out)
+		}
+	}
+}

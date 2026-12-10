@@ -24,8 +24,8 @@ func IsInvocationStallNotice(itemID string, id domain.InvocationID) bool {
 
 func InvocationStallNotice(
 	st *store.Store, interval time.Duration, now func() time.Time,
-) func(context.Context, domain.InvocationID, bool) error {
-	return func(ctx context.Context, id domain.InvocationID, stalled bool) error {
+) func(context.Context, domain.InvocationID, ward.StallReport) error {
+	return func(ctx context.Context, id domain.InvocationID, report ward.StallReport) error {
 		return st.Write(ctx, func(tx *store.WriteTx) error {
 			open, err := OpenInvocationStallNotices(ctx, tx, func(itemID string) bool {
 				return IsInvocationStallNotice(itemID, id)
@@ -33,14 +33,19 @@ func InvocationStallNotice(
 			if err != nil {
 				return err
 			}
-			if !stalled {
+			if !report.Stalled {
 				return ResolveInvocationStallNotices(ctx, tx, open, now().UTC(),
 					"Resolved when the writer recovered or its wait ended.")
 			}
-			if len(open) > 0 {
+			reason := invocationStallReason(id, interval, report.MemoryPressure)
+			if len(open) == 1 && open[0].Reason == reason {
 				return nil
 			}
-			item, err := InvocationStalledItem(ctx, tx, id, interval, now().UTC())
+			if err := ResolveInvocationStallNotices(ctx, tx, open, now().UTC(),
+				"Replaced by a notice for the writer's current condition."); err != nil {
+				return err
+			}
+			item, err := invocationStalledItem(ctx, tx, id, reason, now().UTC())
 			if err != nil {
 				return err
 			}
@@ -49,8 +54,31 @@ func InvocationStallNotice(
 	}
 }
 
+func invocationStallReason(id domain.InvocationID, interval time.Duration, pressure *ward.MemoryPressure) string {
+	if pressure == nil {
+		return fmt.Sprintf(
+			"Invocation %s has had no provider response for %s. The writer is still running, "+
+				"possibly a long tool command, and its hard budget is unchanged. "+
+				"This notice resolves itself when provider responses resume or the writer stops.",
+			id, interval)
+	}
+	return fmt.Sprintf(
+		"Invocation %s is at its %d MiB memory limit and has been rereading about %.1f GiB a minute "+
+			"from disk for %d minutes. The writer is still running, and its hard budget is unchanged. "+
+			"If this lasts %d minutes, the ward ends the writer as a memory-limit failure. "+
+			"This notice resolves itself when the pressure clears or the writer stops.",
+		id, pressure.Size.MemoryMiB, float64(pressure.ReadBytesPerMinute)/(1<<30),
+		int(pressure.Held/time.Minute), int(ward.MemoryPressureEndWindow/time.Minute))
+}
+
 func InvocationStalledItem(
 	ctx context.Context, tx *store.WriteTx, id domain.InvocationID, interval time.Duration, createdAt time.Time,
+) (domain.AttentionItem, error) {
+	return invocationStalledItem(ctx, tx, id, invocationStallReason(id, interval, nil), createdAt)
+}
+
+func invocationStalledItem(
+	ctx context.Context, tx *store.WriteTx, id domain.InvocationID, reason string, createdAt time.Time,
 ) (domain.AttentionItem, error) {
 	state, err := tx.ServerState(ctx)
 	if err != nil {
@@ -66,11 +94,7 @@ func InvocationStalledItem(
 		ID:        domain.ItemID(fmt.Sprintf("%s%d", invocationStalledPrefix(id), state.Revision+1)),
 		ProjectID: "project-system", Subject: subject,
 		Type: domain.AttentionSystemHealth, Priority: domain.PriorityHigh,
-		Reason: fmt.Sprintf(
-			"Invocation %s has had no provider response for %s. The writer is still running, "+
-				"possibly a long tool command, and its hard budget is unchanged. "+
-				"This notice resolves itself when provider responses resume or the writer stops.",
-			id, interval),
+		Reason:            reason,
 		RequestedDecision: []domain.Action{domain.ActionAcknowledge},
 		HealthDiagnostic: &domain.HealthDiagnostic{
 			Code: "invocation_stalled", Impairs: domain.ImpairedCapabilityNone,

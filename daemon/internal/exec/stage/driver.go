@@ -45,7 +45,7 @@ type Config struct {
 	CordonRunsRoot       string
 	HostLost             func(context.Context, domain.ExecutionHostID) (bool, error)
 	PreJob               func(context.Context, domain.InvocationID, domain.ImageRef) error
-	Stall                func(ctx context.Context, id domain.InvocationID, stalled bool) error
+	Stall                func(ctx context.Context, id domain.InvocationID, report ward.StallReport) error
 	AdoptedRegistryHosts func(ctx context.Context, repositoryID int64) ([]string, error)
 	BuildCache           func(ctx context.Context, base domain.BaseRevision, image domain.ImageRef, checkoutDir string) ward.BuildCacheSource
 	Import               importer.Options
@@ -80,7 +80,7 @@ type Driver struct {
 	provider            Provider
 	credentialMount     CredentialMountPolicy
 	preJob              func(context.Context, domain.InvocationID, domain.ImageRef) error
-	stall               func(context.Context, domain.InvocationID, bool) error
+	stall               func(context.Context, domain.InvocationID, ward.StallReport) error
 	recoveryStall       func(context.Context, RecoveryStall) error
 	adoptedHosts        func(context.Context, int64) ([]string, error)
 	buildCache          func(context.Context, domain.BaseRevision, domain.ImageRef, string) ward.BuildCacheSource

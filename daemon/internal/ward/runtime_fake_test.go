@@ -54,6 +54,10 @@ func (stubRuntime) ExecRead(context.Context, string, []string, int) ([]byte, err
 	return nil, nil
 }
 
+func (stubRuntime) Stats(context.Context, string) (ContainerStats, error) {
+	return ContainerStats{}, errors.New("stats not supported by stubRuntime")
+}
+
 type fakeCtr struct {
 	spec     ContainerSpec
 	started  bool
@@ -129,6 +133,7 @@ type fakeRuntime struct {
 	onListVolumes       func(list []VolumeSummary) ([]VolumeSummary, error)
 	onExport            func(id string, dest io.Writer) error
 	onExecRead          func(ctx context.Context, id string, argv []string, maxBytes int) ([]byte, error)
+	onStats             func(id string) (ContainerStats, error)
 	onCopyIntoContainer func(id, hostDir, targetDir string) error
 	bootLogs            map[string][]byte
 	bootLogErr          error
@@ -1040,6 +1045,20 @@ func stateProofFor(
 		contents,
 		credStateDigest(string(kind)+":"+contents),
 	)
+}
+
+func (f *fakeRuntime) Stats(ctx context.Context, id string) (ContainerStats, error) {
+	f.mu.Lock()
+	f.record("stats %s", id)
+	hook := f.onStats
+	f.mu.Unlock()
+	if err := f.checkCtx(ctx); err != nil {
+		return ContainerStats{}, err
+	}
+	if hook == nil {
+		return ContainerStats{}, fmt.Errorf("stats of %q not scripted", id)
+	}
+	return hook(id)
 }
 
 func (f *fakeRuntime) ExecRead(ctx context.Context, id string, argv []string, maxBytes int) ([]byte, error) {

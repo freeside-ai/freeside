@@ -22,10 +22,10 @@ type stallCalls struct {
 	err   error
 }
 
-func (c *stallCalls) hook(_ context.Context, stalled bool) error {
+func (c *stallCalls) hook(_ context.Context, report StallReport) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.calls = append(c.calls, stalled)
+	c.calls = append(c.calls, report.Stalled)
 	return c.err
 }
 
@@ -50,7 +50,7 @@ func TestStallWatchReportsTransitionsOnce(t *testing.T) {
 	pollAt := func(offset time.Duration) {
 		t.Helper()
 		now = start.Add(offset)
-		w.poll()
+		w.poll(nil)
 		w.calls.Wait()
 	}
 	pollAt(time.Minute)
@@ -85,7 +85,7 @@ func TestStallWatchRetriesFailedReport(t *testing.T) {
 
 	for _, offset := range []time.Duration{time.Minute, 2 * time.Minute} {
 		now = start.Add(offset)
-		w.poll()
+		w.poll(nil)
 		w.calls.Wait()
 	}
 	w.finish()
@@ -104,18 +104,18 @@ func TestStallWatchSlowReportStaysOffThePollPath(t *testing.T) {
 	cfg.StallInterval = time.Minute
 	cfg.Now = func() time.Time { return now }
 	hs := testHandoffSpec()
-	hs.Stall = func(ctx context.Context, stalled bool) error {
-		if stalled {
+	hs.Stall = func(ctx context.Context, report StallReport) error {
+		if report.Stalled {
 			<-release
 		}
-		return rec.hook(ctx, stalled)
+		return rec.hook(ctx, report)
 	}
 	w := newStallWatch(context.Background(), cfg, hs, func() time.Time { return time.Time{} })
 
 	now = start.Add(time.Minute)
-	w.poll()
+	w.poll(nil)
 	now = start.Add(2 * time.Minute)
-	w.poll()
+	w.poll(nil)
 	close(release)
 	w.finish()
 	if got, want := rec.got(), []bool{true, false}; !slices.Equal(got, want) {
@@ -204,7 +204,7 @@ func TestHandoffSpecStallHookLeavesJournalDigest(t *testing.T) {
 	t.Parallel()
 	without := testHandoffSpec()
 	with := testHandoffSpec()
-	with.Stall = func(context.Context, bool) error { return nil }
+	with.Stall = func(context.Context, StallReport) error { return nil }
 	a, err := json.Marshal(without)
 	if err != nil {
 		t.Fatal(err)
@@ -296,7 +296,8 @@ func TestHandoffStallDeadlineDoesNotDelayWriterStop(t *testing.T) {
 						}()
 					}
 					if withHook {
-						hs.Stall = func(ctx context.Context, stalled bool) error {
+						hs.Stall = func(ctx context.Context, report StallReport) error {
+							stalled := report.Stalled
 							got.calls = append(got.calls, stalled)
 							<-ctx.Done()
 							got.hookReturned = time.Since(start)
@@ -346,7 +347,8 @@ func TestHandoffStallClearFollowsRaiseAfterWriterStop(t *testing.T) {
 			}
 			return nil
 		}
-		hs.Stall = func(_ context.Context, stalled bool) error {
+		hs.Stall = func(_ context.Context, report StallReport) error {
+			stalled := report.Stalled
 			calls = append(calls, stalled)
 			if stalled {
 				time.Sleep(30 * time.Second)

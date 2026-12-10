@@ -26,6 +26,10 @@ func (r retryingReadRuntime) Inspect(ctx context.Context, id string) (InspectRep
 	return retryRead(ctx, r, "inspect", id, func() (InspectReport, error) { return r.Runtime.Inspect(ctx, id) })
 }
 
+func (r retryingReadRuntime) Stats(ctx context.Context, id string) (ContainerStats, error) {
+	return retryRead(ctx, r, "stats", id, func() (ContainerStats, error) { return r.Runtime.Stats(ctx, id) })
+}
+
 func (r retryingReadRuntime) ListContainers(ctx context.Context) ([]ContainerSummary, error) {
 	return retryRead(ctx, r, "list", "", func() ([]ContainerSummary, error) { return r.Runtime.ListContainers(ctx) })
 }

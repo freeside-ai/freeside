@@ -28,8 +28,6 @@ const (
 	instructionBundlePath            = "/root/.claude/CLAUDE.md"
 	workspaceDir                     = "/workspace"
 	WorkspaceSizeMB            int64 = 4096
-	agentUID                         = "1001"
-	agentGID                         = "1001"
 	writerOutcomePrepareFailed       = 87
 	prepareHome                      = "/tmp/freeside-home"
 )
@@ -210,18 +208,18 @@ func agentCommandWithSettings(
 			"printf '%%s %%s\\n' %s \"$status\" > %s; sync; exit \"$status\"",
 		shellQuote(evidenceDir), excludeReservedPaths(), hydrate,
 		shellQuote(workspaceDir),
-		agentUID, agentGID,
+		ward.WriterAgentUID, ward.WriterAgentGID,
 		shellQuote(workspaceDir), shellQuote(workspaceDir),
 		shellQuote(evidenceDir), shellQuote(evidenceDir), shellQuote(evidenceDir),
 		shellQuote(controlDir), shellQuote(controlDir), "0755", shellQuote(controlDir),
 		beforeAgent, installDriver,
-		agentUID, agentGID,
+		ward.WriterAgentUID, ward.WriterAgentGID,
 		shellQuote(ward.ClaudeContinuityTarget), shellQuote(ward.ClaudeSessionScratchTarget),
 		shellQuote(ward.ClaudeContinuityTarget), shellQuote(ward.ClaudeSessionScratchTarget),
 		shellQuote(workspaceDir),
 		guardPrefix,
 		shellQuote(credentialTokenPath), shellQuote(credentialTokenPath),
-		shellQuote(ward.ClaudeConfigRootTarget), scopes, agentUID, agentGID, runner, promptInput,
+		shellQuote(ward.ClaudeConfigRootTarget), scopes, ward.WriterAgentUID, ward.WriterAgentGID, runner, promptInput,
 		shellQuote(sessionID), shellQuote(instructionBundlePath), selection,
 		redirect,
 		afterAgent,

@@ -7,8 +7,17 @@ import (
 	"time"
 )
 
+type StallReport struct {
+	Stalled        bool
+	MemoryPressure *MemoryPressure
+}
+
+func (r StallReport) sameState(other StallReport) bool {
+	return r.Stalled == other.Stalled && (r.MemoryPressure == nil) == (other.MemoryPressure == nil)
+}
+
 type stallWatch struct {
-	hook     func(context.Context, bool) error
+	hook     func(context.Context, StallReport) error
 	interval time.Duration
 	started  time.Time
 	now      func() time.Time
@@ -20,7 +29,7 @@ type stallWatch struct {
 
 	calls    sync.WaitGroup
 	mu       sync.Mutex
-	reported bool
+	reported StallReport
 	inFlight bool
 }
 
@@ -41,7 +50,7 @@ func newStallWatch(ctx context.Context, cfg Config, hs HandoffSpec, lastByte fun
 	}
 }
 
-func (w *stallWatch) poll() {
+func (w *stallWatch) poll(pressure *MemoryPressure) {
 	if w == nil {
 		return
 	}
@@ -54,17 +63,18 @@ func (w *stallWatch) poll() {
 	if last := w.lastByte(); last.After(heartbeat) {
 		heartbeat = last
 	}
-	stalled := w.now().Sub(heartbeat) >= w.interval
-	if stalled == w.reported {
+	silent := w.now().Sub(heartbeat) >= w.interval
+	next := StallReport{Stalled: silent || pressure != nil, MemoryPressure: pressure}
+	if next.sameState(w.reported) {
 		return
 	}
 	w.inFlight = true
 	w.calls.Go(func() {
-		accepted := w.report(stalled)
+		accepted := w.report(next)
 		w.mu.Lock()
 		defer w.mu.Unlock()
 		if accepted {
-			w.reported = stalled
+			w.reported = next
 		}
 		w.inFlight = false
 	})
@@ -75,17 +85,18 @@ func (w *stallWatch) finish() {
 		return
 	}
 	w.calls.Wait()
-	if w.reported {
-		w.report(false)
+	if w.reported.Stalled {
+		w.report(StallReport{})
 	}
 }
 
-func (w *stallWatch) report(stalled bool) bool {
+func (w *stallWatch) report(report StallReport) bool {
 	ctx, cancel := context.WithTimeout(w.base, w.timeout)
 	defer cancel()
-	if err := w.hook(ctx, stalled); err != nil {
+	if err := w.hook(ctx, report); err != nil {
 		if w.logger != nil {
-			w.logger.Warn("ward stall report failed", "run", w.runID, "stalled", stalled, "error", err.Error())
+			w.logger.Warn("ward stall report failed", "run", w.runID, "stalled", report.Stalled,
+				"memory_pressure", report.MemoryPressure != nil, "error", err.Error())
 		}
 		return false
 	}

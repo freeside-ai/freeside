@@ -191,8 +191,8 @@ func (d *Driver) handoffAndImport(ctx context.Context, in intent) (exec.StageRes
 	}
 	if d.stall != nil {
 		id := in.InvocationID
-		hs.Stall = func(ctx context.Context, stalled bool) error {
-			return d.stall(ctx, id, stalled)
+		hs.Stall = func(ctx context.Context, report ward.StallReport) error {
+			return d.stall(ctx, id, report)
 		}
 	}
 	closeLive := d.openLiveTranscript(in.InvocationID, d.wardLiveTranscript(in.RunID))
