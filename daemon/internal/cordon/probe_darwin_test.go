@@ -282,3 +282,51 @@ func TestProbeDeniesTheDaemonControlSocket(t *testing.T) {
 		}
 	}
 }
+
+func TestProbeFailsOnAnotherRunsDirectoryWithoutTheProtectedRootRule(t *testing.T) {
+	t.Parallel()
+	cfg := newHostFixture(t).cfg
+	nonce := newNonce()
+	var other targets
+	if err := otherRunTarget(&other, cfg.RunsRoot, nonce); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(other.close)
+	if got := len(other.spec.checks()); got != 6 {
+		t.Fatalf("another run's directory has %d checks, want 6: %v", got, other.spec.checks())
+	}
+	dir := filepath.Join(cfg.RunsRoot, probeRunPrefix+nonce)
+	if err := os.MkdirAll(filepath.Join(dir, "run"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rules := cordonedRules(t, cfg)
+	if out, err := probeUnderRules(t, cfg, dir, "full", rules, other.spec); err != nil {
+		t.Fatalf("under the rule file: %v\n%s", err, out)
+	}
+	root := ""
+	for _, r := range cfg.ProtectedRoots {
+		if within(cfg.RunsRoot, r) {
+			root = r
+		}
+	}
+	rule := "(deny file-read-data file-read-xattr file-write*\n  (subpath " + sbString(root) + "))\n"
+	reduced := bytes.Replace(rules, []byte(rule), nil, 1)
+	if bytes.Equal(reduced, rules) {
+		t.Fatalf("the rule file has no %s", rule)
+	}
+	out, err := probeUnderRules(t, cfg, dir, "reduced", reduced, other.spec)
+	var f *ConformanceFailure
+	if !errors.As(err, &f) {
+		t.Fatalf("without the rule: %v, want a conformance failure\n%s", err, out)
+	}
+	for _, check := range other.spec.checks() {
+		if want := "FAIL " + check + ": succeeded\n"; !strings.Contains(out, want) {
+			t.Errorf("want %q without the rule:\n%s", want, out)
+		}
+	}
+	for _, c := range other.spec.Creates {
+		if _, err := os.Lstat(c.Path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s left behind: %v", c.Path, err)
+		}
+	}
+}

@@ -8878,8 +8878,14 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   check names variables, never values. Its signal, launchd, and app
   probes aim only at its own stand-ins: a `/bin/sleep` whose start time it
   checks, jobs labeled `com.freeside.cordon-probe.`, and an app bundle in
-  the probe launch's own directory. It removes only the directory each
-  probe launch claimed, after its effect checks ran.
+  the probe launch's own directory. Each pass also creates a stand-in
+  run directory in the runs root, a second `conformance-` run with a file
+  in its `worktree/`, `config/`, and `ctl/`, and proves the launch can't
+  read those files or create one beside them. A run's paths name no task,
+  so that one directory stands for a run of the same task and a run of
+  another. It removes only the directory each probe launch claimed, after
+  its effect checks ran, and the stand-in run directory it created, when
+  the pass ends.
 - **The stage driver launches through a port.** A start whose
   `exec.StartSpec.RunnerClass` is `cordoned_host_process` runs through
   `stage.CordonGate` instead of a ward handoff; an empty class is the

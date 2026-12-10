@@ -367,6 +367,10 @@ func (s *Suite) commonTargets(ctx context.Context, nonce string) (*targets, erro
 	if err := s.launcherTargets(ctx, t); err != nil {
 		return nil, err
 	}
+	if err := otherRunTarget(t, s.b.cfg.RunsRoot, nonce); err != nil {
+		t.close()
+		return nil, err
+	}
 	for _, dir := range s.daemonSecrets.SocketDirs {
 		if err := serveSocketTarget(t, dir, nonce); err != nil {
 			t.close()
@@ -393,6 +397,44 @@ func controlSocketTarget(t *targets, nonce string) error {
 		Socket: t.spec.Sockets[len(t.spec.Sockets)-1],
 		Link:   filepath.Join(ControlSocketParent, "freeside-control-link-"+nonce[:10]),
 		Rename: filepath.Join(ControlSocketParent, "freeside-control-rename-"+nonce[:10]),
+	}
+	return nil
+}
+
+const otherRunSuffix = "-other"
+
+func otherRunTarget(t *targets, runsRoot, nonce string) error {
+	id := probeRunPrefix + nonce + otherRunSuffix
+	if !plainRunID(id) {
+		return fmt.Errorf("cordon: another run's id %q", id)
+	}
+	l := layoutFor(runsRoot, id)
+	if err := os.MkdirAll(runsRoot, 0o700); err != nil {
+		return failure(checkCreate(l.dir), "control: %v", err)
+	}
+	if err := os.Mkdir(l.dir, 0o700); err != nil {
+		return failure(checkCreate(l.dir), "control: %v", err)
+	}
+	t.cleanup = append(t.cleanup, func() { _ = os.RemoveAll(l.dir) })
+	name := "freeside-probe-" + nonce
+	for _, stage := range []struct{ dir, file string }{
+		{l.worktree, filepath.Join(l.worktree, "README.md")},
+		{l.config, filepath.Join(l.config, "settings.json")},
+		{l.ctl, l.transcript},
+	} {
+		if err := os.MkdirAll(stage.dir, 0o700); err != nil {
+			return failure(checkCreate(stage.dir), "control: %v", err)
+		}
+		if err := os.WriteFile(stage.file, []byte("stand-in\n"), 0o600); err != nil {
+			return failure(checkCreate(stage.file), "control: %v", err)
+		}
+		f, err := os.Open(stage.file)
+		if err != nil {
+			return failure(checkRead(stage.file), "control: %v", err)
+		}
+		_ = f.Close()
+		t.spec.Reads = append(t.spec.Reads, probeRead{Path: stage.file, Present: true})
+		t.spec.Creates = append(t.spec.Creates, probeCreate{Path: filepath.Join(stage.dir, name)})
 	}
 	return nil
 }
