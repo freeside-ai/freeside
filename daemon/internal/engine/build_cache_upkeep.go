@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/buildcache"
@@ -15,6 +16,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
+
+const buildCacheFailureOutputBytes = 8 << 10
 
 type BuildCacheUpkeep struct {
 	Image            *ImageUpkeep
@@ -208,9 +211,19 @@ func (b *BuildCacheUpkeep) runCommand(
 		return fmt.Errorf("recipe command %q: %w", argv, err)
 	}
 	if result.ExitCode != 0 {
+		if tail := failureOutputTail(result.Output); tail != "" {
+			return fmt.Errorf("recipe command %q exited %d\n%s", argv, result.ExitCode, tail)
+		}
 		return fmt.Errorf("recipe command %q exited %d", argv, result.ExitCode)
 	}
 	return nil
+}
+
+func failureOutputTail(output []byte) string {
+	if len(output) > buildCacheFailureOutputBytes {
+		output = output[len(output)-buildCacheFailureOutputBytes:]
+	}
+	return strings.TrimSpace(string(output))
 }
 
 func (b *BuildCacheUpkeep) recipe(ctx context.Context, image domain.ProjectImage) (verify.Recipe, error) {

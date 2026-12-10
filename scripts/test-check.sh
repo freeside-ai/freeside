@@ -22,6 +22,7 @@ for name in $(compgen -e); do
   if [[ $name == FREESIDE_* && ${name#FREESIDE} == *_LIVE* ]]; then unset "$name"; fi
 done
 unset DAEMON_TEST_SANDBOX SCRIPTS_SUITE_SHARD
+unset GOCACHE GOMODCACHE GOPATH GOENV
 # The cgo flag cases state what each step inherits; a developer's own value
 # would change every expectation.
 unset CGO_CPPFLAGS

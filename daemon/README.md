@@ -7962,8 +7962,10 @@ commit that isn't on the default branch is refused), checks that the image
 serves it and that current policy approves the image's recipe, and runs the
 recipe's `project_image` commands that don't ask for history in the image's
 own room. Every cache directory starts empty. A command that fails or runs
-over its time limit stores nothing. Candidates, writers, and earlier caches
-feed nothing into a build.
+over its time limit stores nothing. The daemon's `build cache build failed`
+warning for a failed command names its exit code and ends with the last
+8 KiB of its output. Candidates, writers, and earlier caches feed nothing
+into a build.
 
 A build reserves one verification room's memory while the recipe runs. It
 never waits for that memory: with none free it is skipped, and a later pass
