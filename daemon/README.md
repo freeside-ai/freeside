@@ -1275,7 +1275,12 @@ Each local run sizes itself to its share of the machine:
   `HOME` it removes only that. So Go keeps its caches, modules, toolchain
   downloads, and `go env -w` settings, the step first asks `go env` for
   `GOCACHE`, `GOMODCACHE`, `GOPATH`, and `GOENV` under your `HOME` and hands
-  the tests those values; a failed `go env` fails the step. The path stays
+  the tests those values; a failed `go env` fails the step. It also hands them
+  `MISE_DATA_DIR` and `MISE_CONFIG_DIR` (your own values, or else
+  `${XDG_DATA_HOME:-$HOME/.local/share}/mise` and
+  `${XDG_CONFIG_HOME:-$HOME/.config}/mise` under your `HOME`), so a tool your
+  `PATH` reaches only through a mise shim still finds its install and your
+  global version. The slot `HOME` stays
   the same from run to run in a slot, so Go's test cache still replays a
   result that read `HOME`. A run whose environment sets an
   opt-in live-suite variable (a name that starts with `FREESIDE_` and
