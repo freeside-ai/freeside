@@ -587,6 +587,25 @@ func TestReadmissionMovesAnAttemptOffAHostThatIsAway(t *testing.T) {
 	}
 }
 
+func TestReadmissionMovesAnAttemptOffAnAwayHostToTheWardItsTaskMovedTo(t *testing.T) {
+	t.Parallel()
+	h := newNamedHostAttempt(t, domain.BackendUncordonedSimulatorHostProcess, failFirst)
+	h.set(t, "studio", domain.ExecutionHostUnreachable)
+	ward := h.moveToWard(t)
+	if started, err := h.engine.dispatchPendingInvocations(t.Context()); err != nil || started != 1 {
+		t.Fatalf("dispatch = %d, %v; want the attempt started in the ward", started, err)
+	}
+	fresh := h.admission(t)
+	if spec, _ := h.driver.StartSpec(h.id); spec.AdmissionID != fresh.ID || fresh.Backend != ward.Name() ||
+		fresh.Host() != domain.DaemonHostID || fresh.ExecutionMode != domain.ExecutionModeWard {
+		t.Fatalf("started under %s; stored admission %s on %s at %s in mode %q, want one ward admission",
+			spec.AdmissionID, fresh.ID, fresh.Backend, fresh.Host(), fresh.ExecutionMode)
+	}
+	if hold := storedRunHold(t, h.store, h.runID); hold != nil {
+		t.Fatalf("hold = %+v, want none", hold)
+	}
+}
+
 func TestReadmissionWaitsWhenNoOtherHostIsOpen(t *testing.T) {
 	t.Parallel()
 	for _, class := range []domain.RunnerBackendClass{

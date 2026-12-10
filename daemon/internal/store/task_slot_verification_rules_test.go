@@ -19,7 +19,7 @@ func TestSetTaskSlotVerificationRefusesASettingValidateRefuses(t *testing.T) {
 	taskID, _ := seedTaskSubmissionTarget(t, ctx, s)
 	err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		return tx.SetTaskSlotVerification(ctx, domain.TaskSlotVerification{
-			TaskID: taskID, SetBy: "cli:operator", SetAt: taskWriterClassSetAt.In(time.FixedZone("x", 3600)),
+			TaskID: taskID, SetBy: "cli:operator", SetAt: taskExecutionModeSetAt.In(time.FixedZone("x", 3600)),
 		})
 	})
 	if !errors.Is(err, domain.ErrTimestampNotUTC) {
@@ -35,7 +35,7 @@ func TestTaskSlotVerificationReadFailsOnAStoredRowThatFailsValidation(t *testing
 	taskID, _ := seedTaskSubmissionTarget(t, ctx, s)
 	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		return tx.SetTaskSlotVerification(ctx, domain.TaskSlotVerification{
-			TaskID: taskID, SetBy: "cli:operator", SetAt: taskWriterClassSetAt,
+			TaskID: taskID, SetBy: "cli:operator", SetAt: taskExecutionModeSetAt,
 		})
 	}); err != nil {
 		t.Fatal(err)

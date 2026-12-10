@@ -564,7 +564,7 @@ func TestCapabilityRetryRefusesAnUnenforceableManifest(t *testing.T) {
 	}
 }
 
-func TestCapabilityRetryHoldsWhenItsRunNowResolvesTheCordon(t *testing.T) {
+func TestCapabilityRetryStaysWardedWhenItsProjectNowResolvesTheCordon(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
@@ -601,34 +601,30 @@ func TestCapabilityRetryHoldsWhenItsRunNowResolvesTheCordon(t *testing.T) {
 				})),
 			}
 		})
-	for pass := range 2 {
-		if result := reconcileCapabilityRetryPass(t, restarted, "cordoned capability retry"); result.InvocationsStarted != 0 {
-			t.Fatalf("pass %d started %d invocations, want the retry held", pass, result.InvocationsStarted)
-		}
+	if result := reconcileCapabilityRetryPass(t, restarted, "warded capability retry"); result.InvocationsStarted != 1 {
+		t.Fatalf("started %d invocations, want the retry started", result.InvocationsStarted)
 	}
 	if err := restarted.store.Read(ctx, func(tx *store.ReadTx) error {
-		hold, found, err := tx.GetRunHold(ctx, selection.retryRunID)
+		admission, err := tx.GetExecutionAdmissionRecord(ctx, selection.retryInvocation)
 		if err != nil {
 			return err
 		}
-		if !found || hold.Reason != domain.HoldBackendNotConformant {
-			t.Errorf("retry hold = %+v, found %t; want backend_not_conformant", hold, found)
+		if admission.ExecutionMode != domain.ExecutionModeWard || domain.RunnerBackendClass(admission.Backend).RunsUnderCordon() {
+			t.Errorf("retry admission mode = %q on %q, want ward mode in the ward", admission.ExecutionMode, admission.Backend)
 		}
-		if _, err := tx.GetExecutionAdmissionRecord(ctx, selection.retryInvocation); !errors.Is(err, store.ErrNotFound) {
-			t.Errorf("retry admission err = %v, want none recorded", err)
+		if _, found, err := tx.GetRunHold(ctx, selection.retryRunID); err != nil {
+			return err
+		} else if found {
+			t.Error("the retry run is held")
 		}
 		items, err := tx.ListAttentionItems(ctx)
 		if err != nil {
 			return err
 		}
-		notices := 0
 		for _, item := range items {
 			if strings.HasPrefix(string(item.Value.ID), "writer-class-changed-") {
-				notices++
+				t.Errorf("class-change notice %s raised", item.Value.ID)
 			}
-		}
-		if notices != 1 {
-			t.Errorf("class-change notices = %d, want 1", notices)
 		}
 		return nil
 	}); err != nil {

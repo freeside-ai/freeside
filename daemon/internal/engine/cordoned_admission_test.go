@@ -26,15 +26,15 @@ func daemonCordon(cordon exec.ConfigurationBoundBackend) map[domain.ExecutionHos
 	}
 }
 
-func (f inputFilesFixture) setProjectWriterClass(class *domain.RunnerBackendClass) {
-	setWriterClass(f.engine, class)
+func (f inputFilesFixture) setProjectExecutionMode(mode *domain.ExecutionMode) {
+	setExecutionMode(f.engine, mode)
 }
 
 func (f inputFilesFixture) requireTaskWarded(t *testing.T) {
 	t.Helper()
 	if err := f.store.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
-		return tx.SetTaskWriterClass(t.Context(), domain.TaskWriterClass{
-			TaskID: f.taskID, Class: domain.BackendFreshVMReadOnlyVolumeHandoff,
+		return tx.SetTaskExecutionMode(t.Context(), domain.TaskExecutionMode{
+			TaskID: f.taskID, Mode: domain.ExecutionModeWard,
 			SetBy: "cli:operator", SetAt: agentTestAt,
 		})
 	}); err != nil {
@@ -59,20 +59,20 @@ func TestWriterAdmissionResolvesTheWriterClass(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name       string
-		project    *domain.RunnerBackendClass
+		project    *domain.ExecutionMode
 		taskWarded bool
 		cordoned   bool
 	}{
 		{name: "no setting", cordoned: true},
-		{name: "cordoned project", project: new(domain.BackendCordonedHostProcess), cordoned: true},
-		{name: "warded project", project: new(domain.BackendFreshVMReadOnlyVolumeHandoff)},
-		{name: "warded task", project: new(domain.BackendCordonedHostProcess), taskWarded: true},
+		{name: "cordoned project", project: new(domain.ExecutionModeCordoned), cordoned: true},
+		{name: "warded project", project: new(domain.ExecutionModeWard)},
+		{name: "warded task", project: new(domain.ExecutionModeCordoned), taskWarded: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newInputFilesFixture(t)
 			f.composeCordon()
-			f.setProjectWriterClass(tc.project)
+			f.setProjectExecutionMode(tc.project)
 			if tc.taskWarded {
 				f.requireTaskWarded(t)
 			}
@@ -103,11 +103,11 @@ func TestWriterAdmissionPinsTheRecipeBinding(t *testing.T) {
 		Repository: "owner/repo", RepositoryID: 1, CommitSHA: strings.Repeat("c", 40),
 		RecipeDigest: domain.Digest("sha256:" + strings.Repeat("e", 64)),
 	}
-	noImageProject := func(e *Engine, class *domain.RunnerBackendClass) {
+	noImageProject := func(e *Engine, mode *domain.ExecutionMode) {
 		base := e.admission.environment.Base
 		e.projectAuthoritySource = FixedProjectAuthority(ProjectAuthority{
 			Repo: base.Repo, RepositoryID: base.RepositoryID, BaseRef: base.BaseRef,
-			WriterClass: class, RecipeBinding: &binding,
+			ExecutionMode: mode, RecipeBinding: &binding,
 		})
 	}
 	f := newInputFilesFixture(t)
@@ -130,16 +130,16 @@ func TestWriterAdmissionPinsTheRecipeBinding(t *testing.T) {
 
 	warded := newInputFilesFixture(t)
 	warded.composeCordon()
-	noImageProject(warded.engine, new(domain.BackendFreshVMReadOnlyVolumeHandoff))
-	if _, _, err := warded.admitAs(t, domain.RoleImplementer); !errors.Is(err, domain.ErrWardedWithoutProjectImage) {
-		t.Fatalf("warded project with no image: admit err = %v, want ErrWardedWithoutProjectImage", err)
+	noImageProject(warded.engine, new(domain.ExecutionModeWard))
+	if _, _, err := warded.admitAs(t, domain.RoleImplementer); !errors.Is(err, domain.ErrWardModeWithoutProjectImage) {
+		t.Fatalf("warded project with no image: admit err = %v, want ErrWardModeWithoutProjectImage", err)
 	}
 }
 
 func TestSpecifierAdmissionResolvesNoWriterClass(t *testing.T) {
 	t.Parallel()
 	f := newInputFilesFixture(t)
-	f.setProjectWriterClass(nil)
+	f.setProjectExecutionMode(nil)
 	f.bindConversation(t, 1, inputMessage(t, 1, domain.AuthorUser))
 	admission, admitted, err := f.admitAs(t, domain.RoleSpecifier)
 	if err != nil || !admitted {
@@ -196,7 +196,7 @@ func TestCordonedWriterHoldsWithoutAProvenCordon(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newInputFilesFixture(t)
-			f.setProjectWriterClass(nil)
+			f.setProjectExecutionMode(nil)
 			if tc.compose {
 				f.composeCordon()
 			}
@@ -225,7 +225,7 @@ func (c boundCordon) ConfigurationDigest() domain.Digest { return c.digest }
 func TestCordonedWriterIsOfferedOnEachHostItsCordonClears(t *testing.T) {
 	t.Parallel()
 	f := newInputFilesFixture(t)
-	f.setProjectWriterClass(nil)
+	f.setProjectExecutionMode(nil)
 	env := &f.engine.admission.environment
 	env.OperatingMode, env.ReviewConfigurationDigest = domain.ModeUnattended, "sha256:review-config"
 	seedUnattendedAdmissionTrust(t, f.store, env.Base)
@@ -274,73 +274,11 @@ func TestCordonedWriterIsOfferedOnEachHostItsCordonClears(t *testing.T) {
 	}
 }
 
-func TestLaterWriterAdmissionsFollowTheRunsFirstWriterClass(t *testing.T) {
-	t.Parallel()
-	for _, first := range []domain.RunnerBackendClass{
-		domain.BackendCordonedHostProcess, domain.BackendFreshVMReadOnlyVolumeHandoff,
-	} {
-		t.Run(string(first), func(t *testing.T) {
-			t.Parallel()
-			f := newInputFilesFixture(t)
-			f.composeCordon()
-			f.setProjectWriterClass(new(first))
-			admission, _, err := f.admitAs(t, domain.RoleImplementer)
-			if err != nil {
-				t.Fatal(err)
-			}
-			f = f.recordFirstWriter(t, admission)
-
-			remediation, _, err := f.admitAs(t, domain.RoleRemediator)
-			if err != nil || remediation.Backend != admission.Backend {
-				t.Fatalf("remediation admitted on %s, %v; want the first writer's %s",
-					remediation.Backend, err, admission.Backend)
-			}
-			feedback := f.binding
-			feedbackID := domain.InvocationID("inv-feedback-1")
-			feedback.invocation.ID = feedbackID
-			stage := domain.Stage{ID: operatorFeedbackStageID(feedbackID), RunID: f.run.ID, Name: productionStageName}
-			turn, _, _, err := f.engine.admitAttempt(t.Context(), feedback, stage, feedbackID)
-			if err != nil || turn.Backend != admission.Backend {
-				t.Fatalf("feedback turn admitted on %s, %v; want the first writer's %s",
-					turn.Backend, err, admission.Backend)
-			}
-
-			other := domain.BackendFreshVMReadOnlyVolumeHandoff
-			if first == other {
-				other = domain.BackendCordonedHostProcess
-			}
-			f.setProjectWriterClass(new(other))
-			for range 2 {
-				_, admitted, err := f.admitAs(t, domain.RoleRemediator)
-				if admitted || !errors.Is(err, ErrWriterClassChanged) {
-					t.Fatalf("admit after the change = %t, %v; want ErrWriterClassChanged", admitted, err)
-				}
-				if reason, ok := dispatchHoldReason(err); !ok || reason != domain.HoldBackendNotConformant ||
-					!invocationDispatchHold(err) {
-					t.Fatalf("hold = %q, %t; want an invocation hold under backend_not_conformant", reason, ok)
-				}
-			}
-			for occurrence, want := range []bool{true, false} {
-				_, found, err := readProductionQuarantineItem(t.Context(), f.store,
-					productionQuarantineOccurrenceID(writerClassChangedPrefix, f.run.ID, occurrence+1))
-				if err != nil || found != want {
-					t.Fatalf("notice %d found %t, %v; want %t", occurrence+1, found, err, want)
-				}
-			}
-
-			f.setProjectWriterClass(new(first))
-			if _, _, err := f.admitAs(t, domain.RoleRemediator); err != nil {
-				t.Fatalf("admit after the setting was restored: %v", err)
-			}
-		})
-	}
-}
-
 func TestCordonedWriterRefusesAttachments(t *testing.T) {
 	t.Parallel()
 	f := newInputFilesFixture(t)
 	f.composeCordon()
-	f.setProjectWriterClass(nil)
+	f.setProjectExecutionMode(nil)
 	f.putTaskAttachments(t, []domain.TaskAttachment{
 		taskAttachment("notes.txt", domain.TaskAttachmentMediaOctetStream, []byte("notes")),
 	})
@@ -348,7 +286,7 @@ func TestCordonedWriterRefusesAttachments(t *testing.T) {
 	if admitted || !errors.Is(err, errOperatorInputsUndeliverable) {
 		t.Fatalf("admit = %t, %v; want the attachments refused", admitted, err)
 	}
-	f.setProjectWriterClass(new(domain.BackendFreshVMReadOnlyVolumeHandoff))
+	f.setProjectExecutionMode(new(domain.ExecutionModeWard))
 	if _, _, err := f.admitAs(t, domain.RoleImplementer); err != nil {
 		t.Fatalf("warded admit: %v", err)
 	}
@@ -416,7 +354,19 @@ func TestWithCordonedWritersRefusesAnUnusableCordon(t *testing.T) {
 	}
 }
 
-func TestReadmissionKeepsACordonedAdmissionsClass(t *testing.T) {
+func (c cordonedImplementer) moveToWard(t *testing.T) execfake.RunnerBackend {
+	t.Helper()
+	setExecutionMode(c.engine, new(domain.ExecutionModeWard))
+	ceiling, _ := domain.ProvableCapabilities(domain.BackendFreshVMReadOnlyVolumeHandoff)
+	ward := execfake.RunnerBackend{
+		BackendName: string(domain.BackendFreshVMReadOnlyVolumeHandoff), Caps: exec.NewCapabilitySet(ceiling...),
+	}
+	c.engine.admission.backend, c.engine.admission.backendConfigurationDigest = ward, ward.ConfigurationDigest()
+	proveHost(t, c.store, domain.DaemonHostID, domain.BackendFreshVMReadOnlyVolumeHandoff, ward.ConfigurationDigest(), ceiling)
+	return ward
+}
+
+func TestReadmissionMovesAStaleCordonedAdmissionToTheWardItsTaskMovedTo(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	c := newCordonedImplementer(t)
@@ -463,31 +413,20 @@ func TestReadmissionKeepsACordonedAdmissionsClass(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.engine.admission.cordons[domain.DaemonHostID] = hostCordon{backend: c.cordon, configurationDigest: reconfigured}
-	setWriterClass(c.engine, new(domain.BackendFreshVMReadOnlyVolumeHandoff))
-	if started, err := c.engine.dispatchPendingInvocations(ctx); err != nil || started != 0 {
-		t.Fatalf("dispatch = %d, %v; want the pass to continue with nothing started", started, err)
-	}
-	if _, started := c.driver.StartSpec(c.id); started {
-		t.Fatal("a re-admission that changes the run's writer class started")
-	}
-	if hold := storedRunHold(t, c.store, c.runID); hold == nil || hold.Reason != domain.HoldBackendNotConformant {
-		t.Fatalf("hold = %+v, want backend_not_conformant", hold)
-	}
-	if got, superseded := storedAdmission(); got.ID != stale.ID || superseded != 0 {
-		t.Fatalf("stored admission %s with %d superseded, want the stale %s alone", got.ID, superseded, stale.ID)
-	}
-
-	c.engine.admission.cordons = daemonCordon(c.cordon)
-	setWriterClass(c.engine, nil)
+	ward := c.moveToWard(t)
 	if started, err := c.engine.dispatchPendingInvocations(ctx); err != nil || started != 1 {
-		t.Fatalf("dispatch = %d, %v; want the attempt started", started, err)
+		t.Fatalf("dispatch = %d, %v; want the attempt started in the ward", started, err)
 	}
+	got, superseded := storedAdmission()
 	spec, started := c.driver.StartSpec(c.id)
-	if !started || spec.AdmissionID != stale.ID {
-		t.Fatalf("started %t under admission %s, want the stale %s", started, spec.AdmissionID, stale.ID)
+	if !started || spec.AdmissionID != got.ID || got.Backend != ward.Name() ||
+		got.ExecutionMode != domain.ExecutionModeWard || superseded != 1 {
+		t.Fatalf("started %t under %s; stored admission %s on %s in mode %q with %d superseded, "+
+			"want one ward admission in place of the stale %s",
+			started, spec.AdmissionID, got.ID, got.Backend, got.ExecutionMode, superseded, stale.ID)
 	}
-	if _, superseded := storedAdmission(); superseded != 0 {
-		t.Fatalf("an admission bound to the running cordon was superseded %d times", superseded)
+	if hold := storedRunHold(t, c.store, c.runID); hold != nil {
+		t.Fatalf("hold = %+v, want none", hold)
 	}
 }
 
@@ -711,7 +650,7 @@ func TestCordonedWriterIsOfferedOnEachProvenNamedHost(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newInputFilesFixture(t)
-			f.setProjectWriterClass(nil)
+			f.setProjectExecutionMode(nil)
 			env := &f.engine.admission.environment
 			env.OperatingMode, env.ReviewConfigurationDigest = domain.ModeUnattended, "sha256:review-config"
 			seedUnattendedAdmissionTrust(t, f.store, env.Base)
@@ -790,7 +729,7 @@ func TestCordonedWriterIsOfferedOnEachProvenNamedHost(t *testing.T) {
 func TestAttendedCordonedOfferOnANamedHostBindsNoProof(t *testing.T) {
 	t.Parallel()
 	f := newInputFilesFixture(t)
-	f.setProjectWriterClass(nil)
+	f.setProjectExecutionMode(nil)
 	addRunnerHost(t, f.store, "studio")
 	f.engine.admission.namedHosts = []domain.ExecutionHostID{"studio"}
 	f.engine.admission.hostConfiguration = func(domain.ExecutionHostID, domain.RunnerBackendClass) domain.Digest {

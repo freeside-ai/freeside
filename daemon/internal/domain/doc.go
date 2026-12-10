@@ -71,8 +71,9 @@
 //     missing section
 //   - recipe_binding.go the recipe a project with no project image binds,
 //     which an admission pins and every proof binds by digest
-//   - writer_class.go the classes a writer may run on, a task's requirement
-//     that its writers run warded, and the resolver that picks a writer's class
+//   - execution_mode.go a project's execution mode (cordoned or ward), a
+//     task's setting that puts it in ward mode, the resolver from the two
+//     settings to a mode, and the class a mode gives a writer
 //   - task_slot_verification.go a task's setting that sends its cordoned
 //     candidates to the slot executor
 //   - uncordoned.go the uncordoned classes the Simulator and desktop-control

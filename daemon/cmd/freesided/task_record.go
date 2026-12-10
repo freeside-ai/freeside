@@ -16,7 +16,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-const taskRecordVersion = "freeside-task-record-v24"
+const taskRecordVersion = "freeside-task-record-v25"
 
 type taskRecord struct {
 	Version               string                      `json:"version"`
@@ -32,8 +32,8 @@ type taskRecord struct {
 	ItemsError            *taskRecordError            `json:"items_error"`
 	TaskLines             []taskRecordTaskLine        `json:"task_lines"`
 	TaskLinesError        *taskRecordError            `json:"task_lines_error"`
-	WriterClass           *taskRecordWriterClass      `json:"writer_class"`
-	WriterClassError      *taskRecordError            `json:"writer_class_error"`
+	ExecutionMode         *taskRecordExecutionMode    `json:"execution_mode"`
+	ExecutionModeError    *taskRecordError            `json:"execution_mode_error"`
 	SlotVerification      *taskRecordSlotVerification `json:"slot_verification"`
 	SlotVerificationError *taskRecordError            `json:"slot_verification_error"`
 	Counts                taskRecordCounts            `json:"counts"`
@@ -44,10 +44,10 @@ type taskRecordSlotVerification struct {
 	SetAt time.Time `json:"set_at"`
 }
 
-type taskRecordWriterClass struct {
-	Class domain.RunnerBackendClass `json:"class"`
-	SetBy string                    `json:"set_by"`
-	SetAt time.Time                 `json:"set_at"`
+type taskRecordExecutionMode struct {
+	Mode  domain.ExecutionMode `json:"mode"`
+	SetBy string               `json:"set_by"`
+	SetAt time.Time            `json:"set_at"`
 }
 
 type taskRecordTaskLine struct {
@@ -267,6 +267,7 @@ type taskRecordAdmission struct {
 	AttemptID          domain.AttemptID      `json:"attempt_id"`
 	AdmittedAt         time.Time             `json:"admitted_at"`
 	Backend            string                `json:"backend"`
+	ExecutionMode      *domain.ExecutionMode `json:"execution_mode"`
 	OperatingMode      domain.OperatingMode  `json:"operating_mode"`
 	CredentialMode     domain.CredentialMode `json:"credential_mode"`
 	EgressProfile      domain.EgressProfile  `json:"egress_profile"`
@@ -392,7 +393,7 @@ func newTaskRecordError(err error) *taskRecordError {
 
 func (r taskRecord) hasErrorKind(kind taskRecordErrorKind) bool {
 	for _, e := range []*taskRecordError{
-		r.TaskError, r.TimelineError, r.ItemsError, r.TaskLinesError, r.WriterClassError, r.SlotVerificationError,
+		r.TaskError, r.TimelineError, r.ItemsError, r.TaskLinesError, r.ExecutionModeError, r.SlotVerificationError,
 	} {
 		if e != nil && e.Kind == kind {
 			return true
@@ -456,11 +457,11 @@ func readTaskRecord(ctx context.Context, tx *store.ReadTx, id domain.TaskID, asO
 	} else {
 		record.TaskLines = projectTaskRecordTaskLines(lines)
 	}
-	if requirement, err := tx.TaskWriterClass(ctx, id); err != nil {
-		record.WriterClassError = newTaskRecordError(err)
-	} else if requirement != nil {
-		record.WriterClass = &taskRecordWriterClass{
-			Class: requirement.Class, SetBy: requirement.SetBy, SetAt: requirement.SetAt,
+	if setting, err := tx.TaskExecutionMode(ctx, id); err != nil {
+		record.ExecutionModeError = newTaskRecordError(err)
+	} else if setting != nil {
+		record.ExecutionMode = &taskRecordExecutionMode{
+			Mode: setting.Mode, SetBy: setting.SetBy, SetAt: setting.SetAt,
 		}
 	}
 	if setting, err := tx.TaskSlotVerification(ctx, id); err != nil {
@@ -834,6 +835,9 @@ func projectTaskRecordAdmission(admission domain.ExecutionAdmission) taskRecordA
 		EgressProfile: admission.EgressProfile, ImageRef: admission.ImageRef, Base: admission.Base,
 		SpecDigest: admission.SpecDigest, PolicyDigest: admission.PolicyDigest, InputDigest: admission.InputDigest,
 		TrustProfileDigest: admission.TrustProfileDigest,
+	}
+	if mode := admission.ExecutionMode; mode != "" {
+		out.ExecutionMode = &mode
 	}
 	if binding := admission.AgentBinding; binding != nil {
 		agent := projectTaskRecordAgent(*binding)

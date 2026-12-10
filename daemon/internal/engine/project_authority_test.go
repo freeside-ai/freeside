@@ -11,10 +11,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-func setWriterClass(e *Engine, class *domain.RunnerBackendClass) {
+func setExecutionMode(e *Engine, mode *domain.ExecutionMode) {
 	base := e.admission.environment.Base
 	e.projectAuthoritySource = FixedProjectAuthority(ProjectAuthority{
-		Repo: base.Repo, RepositoryID: base.RepositoryID, BaseRef: base.BaseRef, WriterClass: class,
+		Repo: base.Repo, RepositoryID: base.RepositoryID, BaseRef: base.BaseRef, ExecutionMode: mode,
 	})
 }
 
@@ -31,14 +31,14 @@ func projectsByID(projects map[domain.ProjectID]ProjectAuthority) ProjectAuthori
 func TestAdmissionReadsTheRunsProject(t *testing.T) {
 	t.Parallel()
 	f := newAgentAdmissionFixture(t)
-	warded := domain.BackendFreshVMReadOnlyVolumeHandoff
+	warded := domain.ExecutionModeWard
 	widgets := ProjectAuthority{
 		ProjectID: f.run.ProjectID, SettingsRevision: 7,
-		Repo: "owner/repo", RepositoryID: 1, BaseRef: "refs/heads/main", WriterClass: &warded,
+		Repo: "owner/repo", RepositoryID: 1, BaseRef: "refs/heads/main", ExecutionMode: &warded,
 	}
 	gadgets := ProjectAuthority{
 		ProjectID: "project-gadgets", SettingsRevision: 3,
-		Repo: "owner/gadgets", RepositoryID: 2, BaseRef: "refs/heads/trunk", WriterClass: &warded,
+		Repo: "owner/gadgets", RepositoryID: 2, BaseRef: "refs/heads/trunk", ExecutionMode: &warded,
 	}
 	projects := map[domain.ProjectID]ProjectAuthority{widgets.ProjectID: widgets, gadgets.ProjectID: gadgets}
 	f.engine.projectAuthoritySource = projectsByID(projects)

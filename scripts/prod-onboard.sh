@@ -21,7 +21,7 @@
 # stops, starts, pauses, or resumes prod (docs/plan.md §10): it prints those.
 # In order, each skipped once the state file records it:
 #   1. Refuse a bad DIR, a config that sets a key or flag this script sets
-#      or a writer class the installed daemon can't launch, a placeholder
+#      or an execution mode the installed daemon can't launch, a placeholder
 #      image or recipe that isn't a digest, an agent-tree checkout that
 #      isn't a repository holding the commit the run starts from (or, on a
 #      resume, the recorded one), and a missing tool, before anything is
@@ -65,11 +65,18 @@
 #      run `freesided settings import` once.
 #   9. `freesided settings set` each prod_onboard.instance_sections entry
 #      (cordon and execution_host_launcher among them), then the project's
-#      writer_class, warded, when the config names no class, then the
-#      instance's execution and the project's enabled switches. A directory
-#      onboarded before this script set writer_class gets it on its next
-#      run. A class the config names is imported, or set once when the
-#      directory was imported without it; cordoned_host_process needs
+#      execution_mode, ward, when the config names no mode, then the
+#      instance's execution and the project's enabled switches. Unset, the
+#      project would take the cordoned default, which the installed daemon
+#      launches only with a cordon section. It is a set, not a rendered
+#      settings key, so it reaches a directory already imported and moves
+#      no prepared fingerprint, and it runs once, so an operator's later
+#      change stands. A directory onboarded before this script set the
+#      mode, or while the section was named writer_class, counts its old
+#      state keys: writer_class for the mode this script set, and
+#      config_class for the class its config named, read as that class's
+#      mode. A mode the config names is imported, or set once when the
+#      directory was imported without it; cordoned needs
 #      instance_sections.cordon.
 #  10. Stop once with approval=FreesideMac daemon start --timeout 30 when
 #      prod is stopped, or `freesided execution resume` when it runs driverless.
@@ -200,16 +207,14 @@ for key in cordon execution_host_launcher; do
 done
 # The installed daemon composes a cordon only from the stored cordon section
 # (#3850), so a cordoned writer would wait at admission without it.
-warded_class=fresh_vm_read_only_volume_handoff
-cordoned_class=cordoned_host_process
-jq -e --arg warded "$warded_class" --arg cordoned "$cordoned_class" '
+ward_mode=ward
+cordoned_mode=cordoned
+jq -e --arg ward "$ward_mode" --arg cordoned "$cordoned_mode" '
   (.prod_onboard.instance_sections | has("cordon")) as $cordon |
-  [.settings.repository | objects | select(has("writer_class")) | .writer_class] |
-  all(. == "" or . == $warded or (. == $cordoned and $cordon))' "$config" >/dev/null ||
-  refuse "settings.repository.writer_class must be unset or $warded_class, or $cordoned_class with prod_onboard.instance_sections.cordon set: the installed daemon composes a cordon only from that section"
-# A class the config names reaches the store through the import, or one
-# set after it (step 9).
-config_class=$(jq -r '.settings.repository.writer_class // ""' "$config")
+  [.settings.repository | objects | select(has("execution_mode")) | .execution_mode] |
+  all(. == "" or . == $ward or (. == $cordoned and $cordon))' "$config" >/dev/null ||
+  refuse "settings.repository.execution_mode must be unset or $ward_mode, or $cordoned_mode with prod_onboard.instance_sections.cordon set: the installed daemon composes a cordon only from that section"
+config_mode=$(jq -r '.settings.repository.execution_mode // ""' "$config")
 jq -e '(.prod_onboard.dns // []) | type == "array" and all(type == "string")' "$config" >/dev/null ||
   refuse 'prod_onboard.dns must be an array of strings'
 
@@ -679,7 +684,7 @@ if [[ "$(state_get .imported)" != true ]]; then
     die "settings import failed; see $logs/settings-import.err"
   }
   state_set imported true
-  state_set config_class "$(jq -n --arg c "$config_class" '$c')"
+  state_set config_mode "$(jq -n --arg m "$config_mode" '$m')"
 fi
 
 while IFS= read -r section; do
@@ -687,22 +692,14 @@ while IFS= read -r section; do
   settings_set "$section" -section "$section" -value "$(jq -c --arg s "$section" '.prod_onboard.instance_sections[$s]' "$config")"
   state_set sections "$(jq -c --arg s "$section" '(.sections // {}) + {($s): true}' "$state")"
 done < <(jq -r '.prod_onboard.instance_sections | keys[]' "$config")
-# When the config names no class, the project's class would be the cordoned
-# default, which the installed daemon launches only with a cordon section.
-# The script sets warded instead. This is a set rather than a rendered
-# settings key so it reaches a directory already imported and moves no
-# prepared fingerprint, and it runs once so an operator's later change
-# stands. A class the config names was imported; one the import didn't
-# carry, because the directory was imported before the config named it or
-# named another, is set once, so an operator's later set stands until the
-# config names another class.
-if [[ -z "$config_class" && "$(state_get .writer_class)" != true ]]; then
-  settings_set writer_class -project "$project" -section writer_class -value "\"$warded_class\""
-  state_set writer_class true
+if [[ -z "$config_mode" && "$(state_get '.execution_mode // .writer_class')" != true ]]; then
+  settings_set execution_mode -project "$project" -section execution_mode -value "\"$ward_mode\""
+  state_set execution_mode true
 fi
-if [[ -n "$config_class" && "$(state_get .config_class)" != "$config_class" ]]; then
-  settings_set writer_class -project "$project" -section writer_class -value "\"$config_class\""
-  state_set config_class "$(jq -n --arg c "$config_class" '$c')"
+recorded_config_mode=$(state_get ".config_mode // {fresh_vm_read_only_volume_handoff: \"$ward_mode\", cordoned_host_process: \"$cordoned_mode\"}[.config_class // \"\"]")
+if [[ -n "$config_mode" && "$recorded_config_mode" != "$config_mode" ]]; then
+  settings_set execution_mode -project "$project" -section execution_mode -value "\"$config_mode\""
+  state_set config_mode "$(jq -n --arg m "$config_mode" '$m')"
 fi
 if [[ "$(state_get .switches)" != true ]]; then
   settings_set execution -section execution -value '{"enabled":true}'

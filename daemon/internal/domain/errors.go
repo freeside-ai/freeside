@@ -625,9 +625,10 @@ var (
 )
 
 var (
-	ErrInvalidWriterClass                  = errors.New("not a class a writer may run on")
-	ErrTaskWriterClassNotWarded            = errors.New("a task can only require the warded writer class")
-	ErrWardedWithoutProjectImage           = errors.New("the warded writer class needs a project image, and the project has none")
+	ErrInvalidExecutionMode                = errors.New("not an execution mode")
+	ErrWardModeUnderCordon                 = errors.New("an admission in ward mode can't run on a class under the cordon")
+	ErrTaskExecutionModeNotWard            = errors.New("a task's setting can only put it in ward mode")
+	ErrWardModeWithoutProjectImage         = errors.New("ward mode needs a project image, and the project has none")
 	ErrSlotVerificationWithoutProjectImage = errors.New("the project has no project image, and so no slot to verify in")
 	ErrUncordonedOnDaemonOwnerHost         = errors.New("an uncordoned launch runs only on a host whose run account isn't the daemon owner's")
 )

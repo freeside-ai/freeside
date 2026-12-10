@@ -107,7 +107,7 @@ func selectVerificationRoute(
 	switch {
 	case unnamed:
 		return routeHold, ""
-	case anyUncordoned:
+	case anyUncordoned && !warded:
 		return routeUncordonedCheck, uncordoned
 	case noImage, cordoned && !warded && !handBack:
 		return routeSelfCheck, domain.BackendCordonedHostProcess

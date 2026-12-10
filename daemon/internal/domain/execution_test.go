@@ -465,6 +465,55 @@ func TestAdmissionExecutionHostEncoding(t *testing.T) {
 	}
 }
 
+func TestAdmissionExecutionModeEncoding(t *testing.T) {
+	t.Parallel()
+	in := admissionInput()
+	in.ExecutionHostID = "mac-studio"
+	unset := mustAdmission(t, in)
+	in.ExecutionMode = domain.ExecutionModeWard
+	ward := mustAdmission(t, in)
+	in.ExecutionMode = domain.ExecutionModeCordoned
+	cordoned := mustAdmission(t, in)
+	if ward.ID == unset.ID || cordoned.ID == unset.ID || ward.ID == cordoned.ID {
+		t.Fatalf("execution mode did not change the admission identity: unset %s, ward %s, cordoned %s",
+			unset.ID, ward.ID, cordoned.ID)
+	}
+	unsetBody, err := json.Marshal(unset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(unsetBody), "execution_mode") {
+		t.Fatalf("unset execution mode reached the body: %s", unsetBody)
+	}
+
+	in.ExecutionMode = "warded"
+	if _, err := domain.NewExecutionAdmission(in); !errors.Is(err, domain.ErrInvalidExecutionMode) {
+		t.Errorf("unknown execution mode = %v, want ErrInvalidExecutionMode", err)
+	}
+	for _, class := range []domain.RunnerBackendClass{
+		domain.BackendCordonedHostProcess, domain.BackendUncordonedSimulatorHostProcess,
+	} {
+		underCordon := admissionInput()
+		underCordon.Backend = string(class)
+		underCordon.EgressProfile = domain.EgressHostOpen
+		underCordon.ExecutionHostID = "mac-studio"
+		underCordon.ExecutionMode = domain.ExecutionModeCordoned
+		if _, err := domain.NewExecutionAdmission(underCordon); err != nil {
+			t.Errorf("cordoned mode on %q = %v, want accepted", class, err)
+		}
+		underCordon.ExecutionMode = domain.ExecutionModeWard
+		if _, err := domain.NewExecutionAdmission(underCordon); !errors.Is(err, domain.ErrWardModeUnderCordon) {
+			t.Errorf("ward mode on %q = %v, want ErrWardModeUnderCordon", class, err)
+		}
+	}
+
+	stored := decodeFixture[domain.ExecutionAdmission](t, "execution_admission_execution_host.golden")
+	stored.ExecutionMode = domain.ExecutionModeWard
+	if err := stored.Validate(); !errors.Is(err, domain.ErrAdmissionInconsistent) {
+		t.Fatalf("mode added to a stored body: Validate() = %v, want ErrAdmissionInconsistent", err)
+	}
+}
+
 func TestExecutionAdmissionRefusesLegacyAttendedFlag(t *testing.T) {
 	t.Parallel()
 	ts := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)

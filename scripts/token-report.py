@@ -104,11 +104,7 @@ import sys
 from pathlib import Path
 
 INDEX_VERSIONS = ("freeside-inspect-index-v1",)
-# v21 to v24 only added fields this script doesn't read (an admission's
-# backend, the task's writer class, closure provenance, a timeline event's
-# pr_reference), so a root's own older build still reads. A newer version
-# is refused until checked.
-RECORD_VERSIONS = tuple(f"freeside-task-record-v{n}" for n in (20, 21, 22, 23, 24))
+RECORD_VERSIONS = tuple(f"freeside-task-record-v{n}" for n in (20, 21, 22, 23, 24, 25))
 LEDGER_VERSIONS = ("freeside.inference-budget/v4",)
 PLAN_MARKER = "<!-- freeside-implementation-plan:v1 -->"
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}

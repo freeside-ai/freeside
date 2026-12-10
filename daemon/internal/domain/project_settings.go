@@ -21,7 +21,7 @@ const (
 	ProjectSectionAgentImage       ProjectSettingsSection = "agent_image"
 	ProjectSectionRecipeBinding    ProjectSettingsSection = "recipe_binding"
 	ProjectSectionHandBackLabel    ProjectSettingsSection = "hand_back_label"
-	ProjectSectionWriterClass      ProjectSettingsSection = "writer_class"
+	ProjectSectionExecutionMode    ProjectSettingsSection = "execution_mode"
 	ProjectSectionEnabled          ProjectSettingsSection = "enabled"
 	ProjectSectionSimulator        ProjectSettingsSection = "simulator"
 	ProjectSectionDesktopControl   ProjectSettingsSection = "desktop_control"
@@ -30,14 +30,14 @@ const (
 
 var AllProjectSettingsSections = []ProjectSettingsSection{
 	ProjectSectionRepository, ProjectSectionAllowedPaths, ProjectSectionApprovedRecipe, ProjectSectionRetainedRecipes,
-	ProjectSectionAgentImage, ProjectSectionRecipeBinding, ProjectSectionHandBackLabel, ProjectSectionWriterClass,
+	ProjectSectionAgentImage, ProjectSectionRecipeBinding, ProjectSectionHandBackLabel, ProjectSectionExecutionMode,
 	ProjectSectionEnabled, ProjectSectionSimulator, ProjectSectionDesktopControl, ProjectSectionSlotVerification,
 }
 
 func (s ProjectSettingsSection) valid() bool {
 	switch s {
 	case ProjectSectionRepository, ProjectSectionAllowedPaths, ProjectSectionApprovedRecipe, ProjectSectionRetainedRecipes,
-		ProjectSectionAgentImage, ProjectSectionRecipeBinding, ProjectSectionHandBackLabel, ProjectSectionWriterClass,
+		ProjectSectionAgentImage, ProjectSectionRecipeBinding, ProjectSectionHandBackLabel, ProjectSectionExecutionMode,
 		ProjectSectionEnabled, ProjectSectionSimulator, ProjectSectionDesktopControl, ProjectSectionSlotVerification:
 		return true
 	default:
@@ -55,7 +55,7 @@ func ParseProjectSettingsSection(name string) (ProjectSettingsSection, error) {
 func (s ProjectSettingsSection) Optional() bool {
 	switch s {
 	case ProjectSectionRetainedRecipes, ProjectSectionAgentImage, ProjectSectionRecipeBinding, ProjectSectionHandBackLabel,
-		ProjectSectionWriterClass, ProjectSectionEnabled, ProjectSectionSimulator, ProjectSectionDesktopControl,
+		ProjectSectionExecutionMode, ProjectSectionEnabled, ProjectSectionSimulator, ProjectSectionDesktopControl,
 		ProjectSectionSlotVerification:
 		return true
 	case ProjectSectionRepository, ProjectSectionAllowedPaths, ProjectSectionApprovedRecipe:
@@ -78,7 +78,7 @@ type ProjectSettings struct {
 	AgentImage       *ImageRef                 `json:"agent_image"`
 	RecipeBinding    *RecipeBinding            `json:"recipe_binding"`
 	HandBackLabel    *string                   `json:"hand_back_label"`
-	WriterClass      *RunnerBackendClass       `json:"writer_class"`
+	ExecutionMode    *ExecutionMode            `json:"execution_mode"`
 	Enabled          *EnabledSettings          `json:"enabled"`
 	Simulator        *EnabledSettings          `json:"simulator"`
 	DesktopControl   *EnabledSettings          `json:"desktop_control"`
@@ -106,16 +106,16 @@ func (s ProjectSettings) Validate() error {
 		return fmt.Errorf("%s or %s: %w", ProjectSectionAgentImage, ProjectSectionRecipeBinding,
 			ErrSettingsSectionMissing)
 	}
-	return checkRecipeSource(s.AgentImage != nil, s.RecipeBinding != nil, s.WriterClass, s.VerifiesInSlots())
+	return checkRecipeSource(s.AgentImage != nil, s.RecipeBinding != nil, s.ExecutionMode, s.VerifiesInSlots())
 }
 
-func checkRecipeSource(hasImage, hasBinding bool, writerClass *RunnerBackendClass, slots bool) error {
+func checkRecipeSource(hasImage, hasBinding bool, mode *ExecutionMode, slots bool) error {
 	if hasImage && hasBinding {
 		return fmt.Errorf("%s and %s: %w", ProjectSectionAgentImage, ProjectSectionRecipeBinding,
 			ErrProjectRecipeSourceAmbiguous)
 	}
-	if hasBinding && writerClass != nil && *writerClass == BackendFreshVMReadOnlyVolumeHandoff {
-		return fmt.Errorf("%s %q: %w", ProjectSectionWriterClass, *writerClass, ErrWardedWithoutProjectImage)
+	if hasBinding && mode != nil && *mode == ExecutionModeWard {
+		return fmt.Errorf("%s %q: %w", ProjectSectionExecutionMode, *mode, ErrWardModeWithoutProjectImage)
 	}
 	if hasBinding && slots {
 		return fmt.Errorf("%s: %w", ProjectSectionSlotVerification, ErrSlotVerificationWithoutProjectImage)
@@ -165,13 +165,13 @@ func (s ProjectSettings) ValidateSection(section ProjectSettingsSection) error {
 			return errors.New("hand_back_label is required")
 		}
 		return nil
-	case ProjectSectionWriterClass:
-		if s.WriterClass == nil {
-			return errors.New("writer_class is required")
+	case ProjectSectionExecutionMode:
+		if s.ExecutionMode == nil {
+			return errors.New("execution_mode is required")
 		}
-		if ValidateWriterClass(*s.WriterClass) != nil {
-			return fmt.Errorf("writer_class %q is not %s or %s",
-				*s.WriterClass, BackendCordonedHostProcess, BackendFreshVMReadOnlyVolumeHandoff)
+		if !s.ExecutionMode.valid() {
+			return fmt.Errorf("execution_mode %q is not %s or %s",
+				*s.ExecutionMode, ExecutionModeCordoned, ExecutionModeWard)
 		}
 		return nil
 	case ProjectSectionEnabled:
@@ -242,8 +242,8 @@ func (s *ProjectSettings) field(section ProjectSettingsSection) any {
 		return &s.RecipeBinding
 	case ProjectSectionHandBackLabel:
 		return &s.HandBackLabel
-	case ProjectSectionWriterClass:
-		return &s.WriterClass
+	case ProjectSectionExecutionMode:
+		return &s.ExecutionMode
 	case ProjectSectionEnabled:
 		return &s.Enabled
 	case ProjectSectionSimulator:
@@ -276,8 +276,8 @@ func (s ProjectSettings) unset(section ProjectSettingsSection) bool {
 		return s.RecipeBinding == nil
 	case ProjectSectionHandBackLabel:
 		return s.HandBackLabel == nil
-	case ProjectSectionWriterClass:
-		return s.WriterClass == nil
+	case ProjectSectionExecutionMode:
+		return s.ExecutionMode == nil
 	case ProjectSectionEnabled:
 		return s.Enabled == nil
 	case ProjectSectionSimulator:
@@ -460,7 +460,7 @@ func (r ProjectSettingsRecord) CheckRecipeSource() error {
 	if err != nil {
 		return err
 	}
-	writer, _, err := r.sectionAlone(ProjectSectionWriterClass)
+	mode, _, err := r.sectionAlone(ProjectSectionExecutionMode)
 	if err != nil {
 		return err
 	}
@@ -468,7 +468,7 @@ func (r ProjectSettingsRecord) CheckRecipeSource() error {
 	if err != nil {
 		return err
 	}
-	if err := checkRecipeSource(hasImage, hasBinding, writer.WriterClass, slots.VerifiesInSlots()); err != nil {
+	if err := checkRecipeSource(hasImage, hasBinding, mode.ExecutionMode, slots.VerifiesInSlots()); err != nil {
 		return fmt.Errorf("project %q settings: %w", r.ProjectID, err)
 	}
 	return nil

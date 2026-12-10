@@ -14,7 +14,7 @@
       "ids": [
         "task_id"
       ],
-      "version": "freeside-task-record-v24"
+      "version": "freeside-task-record-v25"
     },
     {
       "name": "inspect conversations",

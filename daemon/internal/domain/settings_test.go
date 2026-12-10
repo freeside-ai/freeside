@@ -63,7 +63,7 @@ func projectSettingsFixture() domain.ProjectSettings {
 		ApprovedRecipe: domain.Digest("sha256:" + strings.Repeat("b", 64)),
 		AgentImage:     new(settingsImage("agent")),
 		HandBackLabel:  new("needs-rework"),
-		WriterClass:    new(domain.BackendFreshVMReadOnlyVolumeHandoff),
+		ExecutionMode:  new(domain.ExecutionModeWard),
 		Enabled:        &domain.EnabledSettings{Enabled: true},
 	}
 }
@@ -79,7 +79,7 @@ func noImageProjectSettingsFixture() domain.ProjectSettings {
 	project := projectSettingsFixture()
 	project.AgentImage = nil
 	project.RecipeBinding = new(recipeBindingFixture())
-	project.WriterClass = new(domain.BackendCordonedHostProcess)
+	project.ExecutionMode = new(domain.ExecutionModeCordoned)
 	return project
 }
 
@@ -205,15 +205,15 @@ func TestProjectSettingsNeedExactlyOneRecipeSource(t *testing.T) {
 		t.Errorf("both: Validate = %v, want ErrProjectRecipeSourceAmbiguous", err)
 	}
 	warded := noImageProjectSettingsFixture()
-	warded.WriterClass = new(domain.BackendFreshVMReadOnlyVolumeHandoff)
-	if err := warded.Validate(); !errors.Is(err, domain.ErrWardedWithoutProjectImage) ||
+	warded.ExecutionMode = new(domain.ExecutionModeWard)
+	if err := warded.Validate(); !errors.Is(err, domain.ErrWardModeWithoutProjectImage) ||
 		!strings.Contains(err.Error(), "project image") {
-		t.Errorf("warded with no image: Validate = %v, want ErrWardedWithoutProjectImage naming the image", err)
+		t.Errorf("warded with no image: Validate = %v, want ErrWardModeWithoutProjectImage naming the image", err)
 	}
 	unsetClass := noImageProjectSettingsFixture()
-	unsetClass.WriterClass = nil
+	unsetClass.ExecutionMode = nil
 	if err := unsetClass.Validate(); err != nil {
-		t.Errorf("no image, writer_class unset: Validate = %v, want nil", err)
+		t.Errorf("no image, execution_mode unset: Validate = %v, want nil", err)
 	}
 
 	slots := noImageProjectSettingsFixture()
@@ -235,7 +235,7 @@ func TestProjectSettingsNeedExactlyOneRecipeSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wardedValue := json.RawMessage(`"fresh_vm_read_only_volume_handoff"`)
+	wardedValue := json.RawMessage(`"ward"`)
 	slotsOn := json.RawMessage(`{"enabled":true}`)
 	for name, tc := range map[string]struct {
 		sections []domain.ProjectSettingsSection
@@ -248,14 +248,14 @@ func TestProjectSettingsNeedExactlyOneRecipeSource(t *testing.T) {
 			domain.ErrProjectRecipeSourceAmbiguous,
 		},
 		"binding then warded": {
-			[]domain.ProjectSettingsSection{domain.ProjectSectionRecipeBinding, domain.ProjectSectionWriterClass},
+			[]domain.ProjectSettingsSection{domain.ProjectSectionRecipeBinding, domain.ProjectSectionExecutionMode},
 			[]json.RawMessage{binding, wardedValue},
-			domain.ErrWardedWithoutProjectImage,
+			domain.ErrWardModeWithoutProjectImage,
 		},
 		"warded then binding": {
-			[]domain.ProjectSettingsSection{domain.ProjectSectionWriterClass, domain.ProjectSectionRecipeBinding},
+			[]domain.ProjectSettingsSection{domain.ProjectSectionExecutionMode, domain.ProjectSectionRecipeBinding},
 			[]json.RawMessage{wardedValue, binding},
-			domain.ErrWardedWithoutProjectImage,
+			domain.ErrWardModeWithoutProjectImage,
 		},
 		"binding then slots": {
 			[]domain.ProjectSettingsSection{domain.ProjectSectionRecipeBinding, domain.ProjectSectionSlotVerification},
@@ -422,9 +422,9 @@ func TestSettingsSectionRefusalsNameTheField(t *testing.T) {
 			"recipe_binding: recipe_digest: required settings key is absent",
 		},
 		{domain.ProjectSectionHandBackLabel, `""`, "hand_back_label is required"},
-		{domain.ProjectSectionWriterClass, `"credential_free_host_verification"`, `writer_class "credential_free_host_verification" is not`},
-		{domain.ProjectSectionWriterClass, `"warded"`, `writer_class "warded" is not`},
-		{domain.ProjectSectionWriterClass, `""`, `writer_class "" is not`},
+		{domain.ProjectSectionExecutionMode, `"fresh_vm_read_only_volume_handoff"`, `execution_mode "fresh_vm_read_only_volume_handoff" is not`},
+		{domain.ProjectSectionExecutionMode, `"warded"`, `execution_mode "warded" is not`},
+		{domain.ProjectSectionExecutionMode, `""`, `execution_mode "" is not`},
 		{domain.ProjectSectionEnabled, `{}`, "enabled: enabled: required settings key is absent"},
 		{domain.ProjectSectionEnabled, `{"enabled":"yes"}`, "enabled: "},
 	} {

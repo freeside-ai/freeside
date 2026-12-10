@@ -225,7 +225,7 @@ func TestSettingsRecordsRoundTripEverySection(t *testing.T) {
 		domain.ProjectSectionApprovedRecipe: `"sha256:` + hex64 + `"`,
 		domain.ProjectSectionAgentImage:     `"r/a@sha256:` + hex64 + `"`,
 		domain.ProjectSectionHandBackLabel:  `"needs-rework"`,
-		domain.ProjectSectionWriterClass:    `"cordoned_host_process"`,
+		domain.ProjectSectionExecutionMode:  `"cordoned"`,
 		domain.ProjectSectionEnabled:        `{"enabled":true}`,
 	}
 	for _, section := range domain.AllProjectSettingsSections {
@@ -265,7 +265,7 @@ func TestProjectSettingsAppendRefusesAConflictingRecipeSource(t *testing.T) {
 	image := `"r/a@sha256:` + hex64 + `"`
 	binding := `{"repository":"acme/widgets","repository_id":42,"commit_sha":"` + hex64[:40] +
 		`","recipe_digest":"sha256:` + hex64 + `"}`
-	warded := `"fresh_vm_read_only_volume_handoff"`
+	warded := `"ward"`
 	for name, tc := range map[string]struct {
 		first, second domain.ProjectSettingsSection
 		firstValue    string
@@ -281,12 +281,12 @@ func TestProjectSettingsAppendRefusesAConflictingRecipeSource(t *testing.T) {
 			domain.ErrProjectRecipeSourceAmbiguous,
 		},
 		"warded over a binding": {
-			domain.ProjectSectionRecipeBinding, domain.ProjectSectionWriterClass, binding, warded,
-			domain.ErrWardedWithoutProjectImage,
+			domain.ProjectSectionRecipeBinding, domain.ProjectSectionExecutionMode, binding, warded,
+			domain.ErrWardModeWithoutProjectImage,
 		},
 		"binding over warded": {
-			domain.ProjectSectionWriterClass, domain.ProjectSectionRecipeBinding, warded, binding,
-			domain.ErrWardedWithoutProjectImage,
+			domain.ProjectSectionExecutionMode, domain.ProjectSectionRecipeBinding, warded, binding,
+			domain.ErrWardModeWithoutProjectImage,
 		},
 		"slots over a binding": {
 			domain.ProjectSectionRecipeBinding, domain.ProjectSectionSlotVerification, binding, `{"enabled":true}`,

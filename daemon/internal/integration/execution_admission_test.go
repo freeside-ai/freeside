@@ -60,7 +60,7 @@ func wardedProject(base domain.BaseRevision) engine.Option {
 func wardedProjectSource(base domain.BaseRevision) engine.ProjectAuthoritySource {
 	return engine.FixedProjectAuthority(engine.ProjectAuthority{
 		Repo: base.Repo, RepositoryID: base.RepositoryID, BaseRef: base.BaseRef,
-		WriterClass: new(domain.BackendFreshVMReadOnlyVolumeHandoff),
+		ExecutionMode: new(domain.ExecutionModeWard),
 	})
 }
 

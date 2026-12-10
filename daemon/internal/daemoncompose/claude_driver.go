@@ -69,7 +69,7 @@ type ClaudeDriverConfig struct {
 	SettingsRevisions                  *domain.SettingsRevisions
 	ProjectID                          domain.ProjectID
 	ApprovedRecipe                     domain.Digest
-	WriterClass                        *domain.RunnerBackendClass
+	ExecutionMode                      *domain.ExecutionMode
 	Served                             []ServedProject
 	RunConformance                     bool
 	HostVerification                   MacverifyExecutorConfig

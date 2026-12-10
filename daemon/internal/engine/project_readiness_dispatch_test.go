@@ -115,12 +115,12 @@ func newReadinessDispatchEngine(
 	h.engine.admission.environment.ReviewConfigurationDigest = "sha256:review-config"
 	h.engine.readinessGate = gate.gate
 	base := h.engine.admission.environment.Base
-	warded := domain.BackendFreshVMReadOnlyVolumeHandoff
+	warded := domain.ExecutionModeWard
 	projects = map[domain.ProjectID]ProjectAuthority{}
 	for _, r := range readinessDispatchRuns {
 		projects[r.project] = ProjectAuthority{
 			ProjectID: r.project, Repo: base.Repo, RepositoryID: base.RepositoryID,
-			BaseRef: base.BaseRef, WriterClass: &warded,
+			BaseRef: base.BaseRef, ExecutionMode: &warded,
 		}
 	}
 	h.engine.projectAuthoritySource = projectsByID(projects)

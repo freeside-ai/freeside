@@ -125,10 +125,10 @@ expect("stage prefixes", sorted({k[1] for k in b["rows"]}),
 expect("usage error is a gap", b["errors"], [("run-b", ["usage"])])
 expect("older root build reads", m.read_task(record("task-c", [], version="freeside-task-record-v21"))["pr"], None)
 try:
-    m.read_task(record("task-c", [], version="freeside-task-record-v25"))
-    raise AssertionError("v25 record was accepted")
+    m.read_task(record("task-c", [], version="freeside-task-record-v26"))
+    raise AssertionError("v26 record was accepted")
 except m.ReportError as err:
-    expect("version named", "freeside-task-record-v25" in str(err), True)
+    expect("version named", "freeside-task-record-v26" in str(err), True)
 
 # Judgment calls: one attributed to run-2, one unobserved, one unattributed.
 ledger = {"version": m.LEDGER_VERSIONS[0], "calls": [

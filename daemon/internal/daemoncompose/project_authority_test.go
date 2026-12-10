@@ -55,7 +55,7 @@ func TestStoredProjectAuthorityReadsEachProjectsRecord(t *testing.T) {
 	other[domain.ProjectSectionRepository] = `{"repo":"acme/gadgets","repository_id":43,"base_ref":"trunk"}`
 	other[domain.ProjectSectionAllowedPaths] = `["lib/**"]`
 	other[domain.ProjectSectionHandBackLabel] = `"needs rework"`
-	other[domain.ProjectSectionWriterClass] = `"fresh_vm_read_only_volume_handoff"`
+	other[domain.ProjectSectionExecutionMode] = `"ward"`
 	other[domain.ProjectSectionSimulator] = `{"enabled":true}`
 	other[domain.ProjectSectionDesktopControl] = `{"enabled":false}`
 	other[domain.ProjectSectionSlotVerification] = `{"enabled":true}`
@@ -67,7 +67,7 @@ func TestStoredProjectAuthorityReadsEachProjectsRecord(t *testing.T) {
 	}
 	if widgets.ProjectID != runSettingsProject || widgets.Repo != "acme/widgets" || widgets.RepositoryID != 42 ||
 		widgets.BaseRef != "main" || !slices.Equal(widgets.AllowedPaths, []string{"src/**"}) ||
-		widgets.HandBackLabel != "" || widgets.WriterClass != nil || widgets.Simulator || widgets.DesktopControl ||
+		widgets.HandBackLabel != "" || widgets.ExecutionMode != nil || widgets.Simulator || widgets.DesktopControl ||
 		widgets.SlotVerification ||
 		widgets.SettingsRevision != len(storedProjectSections()) {
 		t.Fatalf("widgets authority %+v", widgets)
@@ -78,7 +78,7 @@ func TestStoredProjectAuthorityReadsEachProjectsRecord(t *testing.T) {
 	}
 	if gadgets.Repo != "acme/gadgets" || gadgets.RepositoryID != 43 || gadgets.BaseRef != "trunk" ||
 		!slices.Equal(gadgets.AllowedPaths, []string{"lib/**"}) || gadgets.HandBackLabel != "needs rework" ||
-		gadgets.WriterClass == nil || *gadgets.WriterClass != domain.BackendFreshVMReadOnlyVolumeHandoff ||
+		gadgets.ExecutionMode == nil || *gadgets.ExecutionMode != domain.ExecutionModeWard ||
 		!gadgets.Simulator || gadgets.DesktopControl || !gadgets.SlotVerification ||
 		gadgets.SettingsRevision != len(other) {
 		t.Fatalf("gadgets authority %+v", gadgets)

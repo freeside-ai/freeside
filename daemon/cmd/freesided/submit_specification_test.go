@@ -28,7 +28,7 @@ type submitSpecificationBackend struct{}
 func wardedSubmitProject() engine.Option {
 	return engine.WithProjectAuthority(engine.FixedProjectAuthority(engine.ProjectAuthority{
 		Repo: "owner/repo", RepositoryID: 1, BaseRef: "refs/heads/main",
-		WriterClass: new(domain.BackendFreshVMReadOnlyVolumeHandoff),
+		ExecutionMode: new(domain.ExecutionModeWard),
 	}))
 }
 

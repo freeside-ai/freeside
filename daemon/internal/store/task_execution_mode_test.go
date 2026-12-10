@@ -12,38 +12,38 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
-var taskWriterClassSetAt = time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
+var taskExecutionModeSetAt = time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
 
-func readTaskWriterClass(t *testing.T, s *store.Store, task domain.TaskID) (*domain.TaskWriterClass, error) {
+func readTaskExecutionMode(t *testing.T, s *store.Store, task domain.TaskID) (*domain.TaskExecutionMode, error) {
 	t.Helper()
-	var got *domain.TaskWriterClass
+	var got *domain.TaskExecutionMode
 	err := s.Read(context.Background(), func(tx *store.ReadTx) error {
 		var err error
-		got, err = tx.TaskWriterClass(context.Background(), task)
+		got, err = tx.TaskExecutionMode(context.Background(), task)
 		return err
 	})
 	return got, err
 }
 
-func TestTaskWriterClassSetsReadsAndClears(t *testing.T) {
+func TestTaskExecutionModeSetsReadsAndClears(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	s := openStoreAt(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
 	taskID, _ := seedTaskSubmissionTarget(t, ctx, s)
-	if got, err := readTaskWriterClass(t, s, taskID); err != nil || got != nil {
+	if got, err := readTaskExecutionMode(t, s, taskID); err != nil || got != nil {
 		t.Fatalf("before any set: %+v, %v; want nil, nil", got, err)
 	}
-	requirement := domain.TaskWriterClass{
-		TaskID: taskID, Class: domain.BackendFreshVMReadOnlyVolumeHandoff, SetBy: "cli:operator", SetAt: taskWriterClassSetAt,
+	requirement := domain.TaskExecutionMode{
+		TaskID: taskID, Mode: domain.ExecutionModeWard, SetBy: "cli:operator", SetAt: taskExecutionModeSetAt,
 	}
 	for _, setBy := range []string{"cli:operator", "cli:other"} {
 		requirement.SetBy = setBy
 		if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
-			return tx.SetTaskWriterClass(ctx, requirement)
+			return tx.SetTaskExecutionMode(ctx, requirement)
 		}); err != nil {
 			t.Fatal(err)
 		}
-		got, err := readTaskWriterClass(t, s, taskID)
+		got, err := readTaskExecutionMode(t, s, taskID)
 		if err != nil || got == nil || *got != requirement {
 			t.Fatalf("after set by %s: %+v, %v; want %+v", setBy, got, err, requirement)
 		}
@@ -52,7 +52,7 @@ func TestTaskWriterClassSetsReadsAndClears(t *testing.T) {
 		var removed bool
 		if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
 			var err error
-			removed, err = tx.ClearTaskWriterClass(ctx, taskID)
+			removed, err = tx.ClearTaskExecutionMode(ctx, taskID)
 			return err
 		}); err != nil {
 			t.Fatal(err)
@@ -61,39 +61,39 @@ func TestTaskWriterClassSetsReadsAndClears(t *testing.T) {
 			t.Fatalf("clear removed %t, want %t", removed, want)
 		}
 	}
-	if got, err := readTaskWriterClass(t, s, taskID); err != nil || got != nil {
+	if got, err := readTaskExecutionMode(t, s, taskID); err != nil || got != nil {
 		t.Fatalf("after clear: %+v, %v; want nil, nil", got, err)
 	}
 }
 
-func TestTaskWriterClassRefusesAMissingTaskAndAnotherClass(t *testing.T) {
+func TestTaskExecutionModeRefusesAMissingTaskAndAnotherMode(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	s := openStoreAt(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
 	taskID, _ := seedTaskSubmissionTarget(t, ctx, s)
-	missing := domain.TaskWriterClass{
-		TaskID: "task-missing", Class: domain.BackendFreshVMReadOnlyVolumeHandoff, SetBy: "cli:operator", SetAt: taskWriterClassSetAt,
+	missing := domain.TaskExecutionMode{
+		TaskID: "task-missing", Mode: domain.ExecutionModeWard, SetBy: "cli:operator", SetAt: taskExecutionModeSetAt,
 	}
-	err := s.WriteInternal(ctx, func(tx *store.InternalTx) error { return tx.SetTaskWriterClass(ctx, missing) })
+	err := s.WriteInternal(ctx, func(tx *store.InternalTx) error { return tx.SetTaskExecutionMode(ctx, missing) })
 	if !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("set on a missing task: %v, want ErrNotFound", err)
 	}
 	err = s.WriteInternal(ctx, func(tx *store.InternalTx) error {
-		_, err := tx.ClearTaskWriterClass(ctx, "task-missing")
+		_, err := tx.ClearTaskExecutionMode(ctx, "task-missing")
 		return err
 	})
 	if !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("clear on a missing task: %v, want ErrNotFound", err)
 	}
 	cordoned := missing
-	cordoned.TaskID, cordoned.Class = taskID, domain.BackendCordonedHostProcess
-	err = s.WriteInternal(ctx, func(tx *store.InternalTx) error { return tx.SetTaskWriterClass(ctx, cordoned) })
-	if !errors.Is(err, domain.ErrTaskWriterClassNotWarded) {
-		t.Fatalf("set naming the cordon: %v, want ErrTaskWriterClassNotWarded", err)
+	cordoned.TaskID, cordoned.Mode = taskID, domain.ExecutionModeCordoned
+	err = s.WriteInternal(ctx, func(tx *store.InternalTx) error { return tx.SetTaskExecutionMode(ctx, cordoned) })
+	if !errors.Is(err, domain.ErrTaskExecutionModeNotWard) {
+		t.Fatalf("set naming cordoned mode: %v, want ErrTaskExecutionModeNotWard", err)
 	}
 }
 
-func TestTaskWriterClassRefusesATaskOfAProjectWithNoImage(t *testing.T) {
+func TestTaskExecutionModeRefusesATaskOfAProjectWithNoImage(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	s := openStoreAt(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
@@ -103,24 +103,24 @@ func TestTaskWriterClassRefusesATaskOfAProjectWithNoImage(t *testing.T) {
 	if _, err := appendProjectSettings(t, s, "project", domain.ProjectSectionRecipeBinding, binding); err != nil {
 		t.Fatal(err)
 	}
-	requirement := domain.TaskWriterClass{
-		TaskID: taskID, Class: domain.BackendFreshVMReadOnlyVolumeHandoff, SetBy: "cli:operator", SetAt: taskWriterClassSetAt,
+	requirement := domain.TaskExecutionMode{
+		TaskID: taskID, Mode: domain.ExecutionModeWard, SetBy: "cli:operator", SetAt: taskExecutionModeSetAt,
 	}
-	err := s.WriteInternal(ctx, func(tx *store.InternalTx) error { return tx.SetTaskWriterClass(ctx, requirement) })
-	if !errors.Is(err, domain.ErrWardedWithoutProjectImage) {
-		t.Fatalf("set on a no-image project's task: %v, want ErrWardedWithoutProjectImage", err)
+	err := s.WriteInternal(ctx, func(tx *store.InternalTx) error { return tx.SetTaskExecutionMode(ctx, requirement) })
+	if !errors.Is(err, domain.ErrWardModeWithoutProjectImage) {
+		t.Fatalf("set on a no-image project's task: %v, want ErrWardModeWithoutProjectImage", err)
 	}
 }
 
-func TestTaskWriterClassReadFailsOnAStoredRowNamingAnotherClass(t *testing.T) {
+func TestTaskExecutionModeReadFailsOnAStoredRowNamingAnotherMode(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "freeside.db")
 	s := openStoreAt(t, path, store.Options{})
 	taskID, _ := seedTaskSubmissionTarget(t, ctx, s)
 	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
-		return tx.SetTaskWriterClass(ctx, domain.TaskWriterClass{
-			TaskID: taskID, Class: domain.BackendFreshVMReadOnlyVolumeHandoff, SetBy: "cli:operator", SetAt: taskWriterClassSetAt,
+		return tx.SetTaskExecutionMode(ctx, domain.TaskExecutionMode{
+			TaskID: taskID, Mode: domain.ExecutionModeWard, SetBy: "cli:operator", SetAt: taskExecutionModeSetAt,
 		})
 	}); err != nil {
 		t.Fatal(err)
@@ -130,10 +130,10 @@ func TestTaskWriterClassReadFailsOnAStoredRowNamingAnotherClass(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	if _, err := db.ExecContext(ctx, `UPDATE task_writer_classes SET class = 'cordoned_host_process'`); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE task_execution_modes SET mode = 'cordoned'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readTaskWriterClass(t, s, taskID); !errors.Is(err, domain.ErrTaskWriterClassNotWarded) {
-		t.Fatalf("read after rewrite: %v, want ErrTaskWriterClassNotWarded", err)
+	if _, err := readTaskExecutionMode(t, s, taskID); !errors.Is(err, domain.ErrTaskExecutionModeNotWard) {
+		t.Fatalf("read after rewrite: %v, want ErrTaskExecutionModeNotWard", err)
 	}
 }

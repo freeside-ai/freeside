@@ -55,7 +55,7 @@ func (tx *WriteTx) AppendProjectSettingsRevision(
 
 func (tx *InternalTx) checkRecipeSource(ctx context.Context, revision domain.ProjectSettingsRevision) error {
 	switch revision.Section {
-	case domain.ProjectSectionAgentImage, domain.ProjectSectionWriterClass, domain.ProjectSectionSlotVerification:
+	case domain.ProjectSectionAgentImage, domain.ProjectSectionExecutionMode, domain.ProjectSectionSlotVerification:
 	case domain.ProjectSectionRecipeBinding:
 		if !revision.Cleared() {
 			var binding domain.RecipeBinding

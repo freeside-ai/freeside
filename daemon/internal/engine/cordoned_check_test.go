@@ -131,7 +131,7 @@ func TestSelectVerificationRoute(t *testing.T) {
 		},
 		{
 			name: "warded and uncordoned writers", admissions: []domain.ExecutionAdmission{warded, desktop},
-			want: routeUncordonedCheck, class: domain.BackendUncordonedDesktopHostProcess,
+			want: routeSlotExecutor,
 		},
 		{
 			name: "uncordoned writer, hand-back", admissions: []domain.ExecutionAdmission{simulator}, chain: handBack,
@@ -486,7 +486,7 @@ type cordonedCandidate struct {
 func newCordonedCandidate(t *testing.T, hosts ...domain.ExecutionHostID) cordonedCandidate {
 	t.Helper()
 	f := newInputFilesFixture(t)
-	f.setProjectWriterClass(nil)
+	f.setProjectExecutionMode(nil)
 	if err := WithNamedHosts(hosts)(f.engine); err != nil {
 		t.Fatal(err)
 	}

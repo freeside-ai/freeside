@@ -80,12 +80,12 @@ func TestReadLatestClaudeCode(t *testing.T) {
 
 func TestAgentBaseBumpOpensATaskOnlyForANewerRelease(t *testing.T) {
 	t.Parallel()
-	warded := domain.BackendFreshVMReadOnlyVolumeHandoff
-	cordoned := domain.BackendCordonedHostProcess
+	warded := domain.ExecutionModeWard
+	cordoned := domain.ExecutionModeCordoned
 	ours := &domain.AgentBaseSettings{RepositoryID: 42, Repository: "owner/repo"}
 	for name, tc := range map[string]struct {
 		setting     *domain.AgentBaseSettings
-		writerClass *domain.RunnerBackendClass
+		mode        *domain.ExecutionMode
 		tip, latest string
 		latestErr   error
 		submits     bool
@@ -93,7 +93,7 @@ func TestAgentBaseBumpOpensATaskOnlyForANewerRelease(t *testing.T) {
 		gated       bool
 	}{
 		"newer release":           {setting: ours, tip: "2.1.319", latest: "2.1.320", submits: true},
-		"newer release, cordoned": {setting: ours, writerClass: &cordoned, tip: "2.1.319", latest: "2.1.320", submits: true},
+		"newer release, cordoned": {setting: ours, mode: &cordoned, tip: "2.1.319", latest: "2.1.320", submits: true},
 		"pin is current":          {setting: ours, tip: "2.1.319", latest: "2.1.319"},
 		"tip already bumped":      {setting: ours, tip: "2.1.320", latest: "2.1.320"},
 		"newer than the tip":      {setting: ours, tip: "2.1.320", latest: "2.1.321", submits: true},
@@ -101,7 +101,7 @@ func TestAgentBaseBumpOpensATaskOnlyForANewerRelease(t *testing.T) {
 		"tip pins a pre-release":  {setting: ours, tip: "2.1.320-next.0", latest: "2.1.320", gated: true},
 		"setting unset":           {tip: "2.1.319", latest: "2.1.320", gated: true},
 		"another repository":      {setting: &domain.AgentBaseSettings{RepositoryID: 7, Repository: "owner/repo"}, tip: "2.1.319", latest: "2.1.320", gated: true},
-		"warded writers":          {setting: ours, writerClass: &warded, tip: "2.1.319", latest: "2.1.320", gated: true},
+		"ward mode":               {setting: ours, mode: &warded, tip: "2.1.319", latest: "2.1.320", gated: true},
 		"registry unreadable":     {setting: ours, tip: "2.1.319", latestErr: errors.New("timeout"), fails: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -111,7 +111,7 @@ func TestAgentBaseBumpOpensATaskOnlyForANewerRelease(t *testing.T) {
 			bump := &agentBaseBump{
 				store: st, attention: signet.NewService(st), project: "project-1",
 				authority: func(context.Context, *store.ReadTx, domain.ProjectID) (engine.ProjectAuthority, error) {
-					return engine.ProjectAuthority{WriterClass: tc.writerClass}, nil
+					return engine.ProjectAuthority{ExecutionMode: tc.mode}, nil
 				},
 				source:     func(context.Context) (*domain.AgentBaseSettings, error) { return tc.setting, nil },
 				repository: "owner/repo", repositoryID: 42, pinned: "2.1.319",

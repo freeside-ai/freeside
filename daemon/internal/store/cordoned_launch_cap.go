@@ -352,16 +352,12 @@ func (tx *ReadTx) taskWorktreeHost(ctx context.Context, runID domain.RunID) (dom
 	if run.TaskID == "" {
 		return "", nil
 	}
-	ids, err := queryIDs[domain.InvocationID](ctx, tx, listTaskExecutionAdmissionsSQL, string(run.TaskID))
+	admissions, err := tx.ListTaskExecutionAdmissionRecords(ctx, run.TaskID)
 	if err != nil {
-		return "", fmt.Errorf("list task %q admissions: %w", run.TaskID, err)
+		return "", err
 	}
 	var latest *domain.ExecutionAdmission
-	for _, id := range ids {
-		admission, err := tx.GetExecutionAdmissionRecord(ctx, id)
-		if err != nil {
-			return "", err
-		}
+	for _, admission := range admissions {
 		if !domain.RunnerBackendClass(admission.Backend).RunsUnderCordon() {
 			continue
 		}
@@ -374,11 +370,6 @@ func (tx *ReadTx) taskWorktreeHost(ctx context.Context, runID domain.RunID) (dom
 	}
 	return latest.Host(), nil
 }
-
-const listTaskExecutionAdmissionsSQL = `
-SELECT invocation_id FROM execution_admissions
-WHERE run_id IN (SELECT id FROM runs WHERE task_id = ?)
-ORDER BY rowid`
 
 type runningCordonedLaunch struct {
 	invocation domain.InvocationID

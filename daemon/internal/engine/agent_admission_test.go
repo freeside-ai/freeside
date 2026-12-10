@@ -231,7 +231,7 @@ func newAgentAdmissionFixture(t *testing.T) *agentAdmissionFixture {
 			now: func() time.Time { return agentTestAt },
 		},
 	}
-	setWriterClass(f.engine, new(domain.BackendFreshVMReadOnlyVolumeHandoff))
+	setExecutionMode(f.engine, new(domain.ExecutionModeWard))
 	for name, role := range map[string]domain.RoleName{
 		agentTestWriterAgent: domain.RoleImplementer, agentTestSpecifierAgent: domain.RoleSpecifier,
 	} {

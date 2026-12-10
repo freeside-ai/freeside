@@ -30,11 +30,11 @@ func TestReviewApprovalReadsTheRunsProjectRepository(t *testing.T) {
 	env.OperatingMode = domain.ModeUnattended
 	env.ReviewConfigurationDigest = composed.Review.ConfigDigest
 	env.Base.Repo, env.Base.RepositoryID = composed.Repo, composed.RepositoryID
-	warded := domain.BackendFreshVMReadOnlyVolumeHandoff
+	warded := domain.ExecutionModeWard
 	projects := func(_ context.Context, _ *store.ReadTx, id domain.ProjectID) (engine.ProjectAuthority, error) {
 		authority := engine.ProjectAuthority{
 			ProjectID: id, Repo: other.Repo, RepositoryID: other.RepositoryID,
-			BaseRef: env.Base.BaseRef, WriterClass: &warded,
+			BaseRef: env.Base.BaseRef, ExecutionMode: &warded,
 		}
 		if id == "project-composed" {
 			authority.Repo, authority.RepositoryID = composed.Repo, composed.RepositoryID
@@ -91,7 +91,7 @@ func TestPublishGateRefusesAnotherProjectsRepository(t *testing.T) {
 	) (engine.ProjectAuthority, error) {
 		authority := engine.ProjectAuthority{
 			ProjectID: id, Repo: fakePublicationRepo, RepositoryID: p.profile.RepositoryID, BaseRef: "main",
-			WriterClass: new(domain.BackendFreshVMReadOnlyVolumeHandoff),
+			ExecutionMode: new(domain.ExecutionModeWard),
 		}
 		if moved.Load() {
 			authority.RepositoryID++
@@ -124,7 +124,7 @@ func recipeAuthority(p *productionPublicationHarness, current *atomic.Pointer[do
 	) (engine.ProjectAuthority, error) {
 		authority := engine.ProjectAuthority{
 			ProjectID: id, Repo: fakePublicationRepo, RepositoryID: p.profile.RepositoryID, BaseRef: "main",
-			WriterClass: new(domain.BackendFreshVMReadOnlyVolumeHandoff), ApprovedRecipe: p.recipeD,
+			ExecutionMode: new(domain.ExecutionModeWard), ApprovedRecipe: p.recipeD,
 		}
 		if id == "project-production-publication" {
 			authority.ApprovedRecipe = *current.Load()

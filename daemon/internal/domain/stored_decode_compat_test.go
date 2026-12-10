@@ -331,6 +331,7 @@ func TestStoredDecodeCompatibility(t *testing.T) {
 		{fixture: "execution_admission_recipe_binding.golden", run: checkExecutionAdmission},
 		{fixture: "execution_admission_execution_host.golden", run: checkExecutionAdmission},
 		{fixture: "execution_admission_uncordoned.golden", run: checkExecutionAdmission},
+		{fixture: "execution_admission_execution_mode.golden", run: checkExecutionAdmission},
 		{fixture: "execution_admission_recorded_facts.golden", run: checkExecutionAdmission},
 		{fixture: "execution_admission_cli_held.golden", run: checkExecutionAdmission},
 		{

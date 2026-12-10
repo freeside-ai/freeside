@@ -20,6 +20,7 @@ const (
 	admissionSettingsEncodingVersion           = "freeside.execution.admission/v7"
 	admissionRecipeBindingEncodingVersion      = "freeside.execution.admission/v8"
 	admissionExecutionHostEncodingVersion      = "freeside.execution.admission/v9"
+	admissionExecutionModeEncodingVersion      = "freeside.execution.admission/v10"
 )
 
 type SettingsRevisions struct {
@@ -153,6 +154,7 @@ type ExecutionAdmission struct {
 	SettingsRevisions          *SettingsRevisions      `json:"settings_revisions,omitempty"`
 	RecipeBinding              *RecipeBinding          `json:"recipe_binding,omitempty"`
 	ExecutionHostID            ExecutionHostID         `json:"execution_host_id,omitempty"`
+	ExecutionMode              ExecutionMode           `json:"execution_mode,omitempty"`
 	AdmittedAt                 time.Time               `json:"admitted_at"`
 }
 
@@ -354,6 +356,7 @@ type ExecutionAdmissionInput struct {
 	SettingsRevisions          *SettingsRevisions
 	RecipeBinding              *RecipeBinding
 	ExecutionHostID            ExecutionHostID
+	ExecutionMode              ExecutionMode
 	AdmittedAt                 time.Time
 }
 
@@ -391,6 +394,7 @@ func NewExecutionAdmission(in ExecutionAdmissionInput) (ExecutionAdmission, erro
 		SettingsRevisions:          clonePtr(in.SettingsRevisions),
 		RecipeBinding:              clonePtr(in.RecipeBinding),
 		ExecutionHostID:            in.ExecutionHostID,
+		ExecutionMode:              in.ExecutionMode,
 		AdmittedAt:                 in.AdmittedAt.UTC(),
 	}
 	id, err := a.ComputeID()
@@ -432,6 +436,7 @@ type canonicalAdmission struct {
 	SettingsRevisions          *SettingsRevisions      `json:"settings_revisions,omitempty"`
 	RecipeBinding              *RecipeBinding          `json:"recipe_binding,omitempty"`
 	ExecutionHostID            ExecutionHostID         `json:"execution_host_id,omitempty"`
+	ExecutionMode              ExecutionMode           `json:"execution_mode,omitempty"`
 	AdmittedAt                 time.Time               `json:"admitted_at"`
 }
 
@@ -464,6 +469,9 @@ func (a ExecutionAdmission) ComputeID() (Digest, error) {
 	if a.ExecutionHostID != "" {
 		version = admissionExecutionHostEncodingVersion
 	}
+	if a.ExecutionMode != "" {
+		version = admissionExecutionModeEncodingVersion
+	}
 	body, err := json.Marshal(canonicalAdmission{
 		Version:                    version,
 		InvocationID:               a.InvocationID,
@@ -492,6 +500,7 @@ func (a ExecutionAdmission) ComputeID() (Digest, error) {
 		SettingsRevisions:          a.SettingsRevisions,
 		RecipeBinding:              a.RecipeBinding,
 		ExecutionHostID:            a.ExecutionHostID,
+		ExecutionMode:              a.ExecutionMode,
 		AdmittedAt:                 a.AdmittedAt,
 	})
 	if err != nil {
@@ -624,6 +633,9 @@ func (a ExecutionAdmission) Validate() error {
 				a.Base.Repo, a.Base.RepositoryID, ErrAdmissionInconsistent)
 		}
 	}
+	if err := a.validateExecutionMode(); err != nil {
+		return err
+	}
 	if a.AdmittedAt.IsZero() {
 		return fmt.Errorf("execution admission %s admitted_at: %w", a.InvocationID, ErrMissingTimestamp)
 	}
@@ -657,6 +669,21 @@ func (a ExecutionAdmission) validateEgressClass() error {
 	if a.EgressProfile.hostNetwork() != underCordon {
 		return fmt.Errorf("execution admission %s egress_profile %q on backend %q: %w",
 			a.InvocationID, a.EgressProfile, a.Backend, ErrInvalidEgressProfile)
+	}
+	return nil
+}
+
+func (a ExecutionAdmission) validateExecutionMode() error {
+	if a.ExecutionMode == "" {
+		return nil
+	}
+	if !a.ExecutionMode.valid() {
+		return fmt.Errorf("execution admission %s execution_mode %q: %w",
+			a.InvocationID, a.ExecutionMode, ErrInvalidExecutionMode)
+	}
+	if a.ExecutionMode == ExecutionModeWard && RunnerBackendClass(a.Backend).RunsUnderCordon() {
+		return fmt.Errorf("execution admission %s execution_mode %q on backend %q: %w",
+			a.InvocationID, a.ExecutionMode, a.Backend, ErrWardModeUnderCordon)
 	}
 	return nil
 }

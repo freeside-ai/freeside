@@ -14,7 +14,7 @@ import (
 func TestACordonedWriterWithNoCordonHoldsOnItBeforeItsImage(t *testing.T) {
 	t.Parallel()
 	f := newInputFilesFixture(t)
-	f.setProjectWriterClass(nil)
+	f.setProjectExecutionMode(nil)
 	f.engine.selectImage = func(
 		context.Context, domain.InvocationID, domain.BaseRevision, *domain.ImageUpkeepRefusal,
 	) (domain.ImageRef, error) {

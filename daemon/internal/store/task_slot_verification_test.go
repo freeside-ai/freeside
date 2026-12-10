@@ -18,7 +18,7 @@ func TestTaskSlotVerification(t *testing.T) {
 	set := func(task domain.TaskID, setBy string) error {
 		return s.WriteInternal(ctx, func(tx *store.InternalTx) error {
 			return tx.SetTaskSlotVerification(ctx, domain.TaskSlotVerification{
-				TaskID: task, SetBy: setBy, SetAt: taskWriterClassSetAt,
+				TaskID: task, SetBy: setBy, SetAt: taskExecutionModeSetAt,
 			})
 		})
 	}
@@ -46,7 +46,7 @@ func TestTaskSlotVerification(t *testing.T) {
 		if err := set(taskID, setBy); err != nil {
 			t.Fatal(err)
 		}
-		requireStored(&domain.TaskSlotVerification{TaskID: taskID, SetBy: setBy, SetAt: taskWriterClassSetAt})
+		requireStored(&domain.TaskSlotVerification{TaskID: taskID, SetBy: setBy, SetAt: taskExecutionModeSetAt})
 	}
 	for _, want := range []bool{true, false} {
 		if removed, err := clear(taskID); err != nil || removed != want {
