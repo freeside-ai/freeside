@@ -165,9 +165,30 @@ claim_watchdog_state() { # <state-file> <value>
 	return "$claim_status"
 }
 
+command_not_found=127
+
+proc_group_members() { # <pgid>
+	local pgid=$1 stat_file stat pgrp
+	[ -r /proc/self/stat ] || return 2
+	for stat_file in /proc/[0-9]*/stat; do
+		{ stat=$(<"$stat_file"); } 2>/dev/null || continue
+		read -r _ _ pgrp _ <<<"${stat##*) }"
+		if [ "$pgrp" = "$pgid" ]; then
+			stat_file=${stat_file#/proc/}
+			printf '%s\n' "${stat_file%/stat}"
+		fi
+	done
+	return 0
+}
+
 runtime_group_members() { # <pgid>
-	local pgid=$1 listing pid state
-	listing=$(pgrep -g "$pgid" 2>/dev/null) || [ "$?" -eq 1 ] || return 2
+	local pgid=$1 listing pid state pgrep_status=0
+	listing=$(pgrep -g "$pgid" 2>/dev/null) || pgrep_status=$?
+	case $pgrep_status in
+	0 | 1) ;;
+	"$command_not_found") listing=$(proc_group_members "$pgid") || return 2 ;;
+	*) return 2 ;;
+	esac
 	for pid in $listing; do
 		[ "$pid" != "$pgid" ] || continue
 		if [ -d /proc/self ]; then

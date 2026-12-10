@@ -215,13 +215,14 @@ run_checker_then_term() {
   OUT=$(cat "$checker_output")
 }
 
-run_checker_with_stub() { # <command> <member|fail|refuse>
+run_checker_with_stub() { # <command> <member|fail|refuse|missing>
   stub_bin_dir=$CASE_DIR/stub-bin
   mkdir -p "$stub_bin_dir"
   case "$2" in
   member) stub_body="echo $$" ;;
   fail) stub_body='exit 3' ;;
   refuse) stub_body='echo "Operation not permitted" >&2; exit 126' ;;
+  missing) stub_body='exit 127' ;;
   esac
   printf '#!/usr/bin/env bash\n%s\n' "$stub_body" >"$stub_bin_dir/$1"
   chmod +x "$stub_bin_dir/$1"
@@ -761,6 +762,53 @@ assert_rc 1
 assert_contains "runtime call exceeded 1s"
 assert_deletes "--force probe-1"
 assert_lacks "could not inspect process group"
+
+begin_case "39d the drain doesn't need pgrep where /proc exists"
+printf '' >"$CASE_DIR/hang-inspect-probe-1-1"
+compliant_report probe-1 >"$CASE_DIR/inspect-probe-1-2.json"
+export FREESIDE_CHECK_AGENT_IMAGE_RUNTIME_BOUND_SECONDS=1
+run_checker_with_stub pgrep missing
+assert_rc 1
+assert_contains "runtime call exceeded 1s"
+assert_deletes "--force probe-1"
+if [ -d /proc/self ]; then
+  assert_lacks "could not inspect process group"
+else
+  assert_contains "could not inspect process group"
+fi
+
+if [ -d /proc/self ]; then
+  begin_case "39e the /proc listing finds a live member whose name holds ') '"
+  eval "$(sed -n '/^proc_group_members() {/,/^}/p' "$CHECKER")"
+  member_name='a) (b) c'
+  ln -s "$(command -v bash)" "$CASE_DIR/$member_name"
+  set -m
+  "$CASE_DIR/$member_name" -c 'sleep 30; :' &
+  member_pid=$!
+  set +m
+  for _ in $(seq 1 50); do
+    [ "$(cat "/proc/$member_pid/comm" 2>/dev/null)" != "$member_name" ] || break
+    sleep 0.1
+  done
+  member_comm=$(cat "/proc/$member_pid/comm" 2>/dev/null || true)
+  set +e
+  OUT=$(proc_group_members "$member_pid")
+  RC=$?
+  set -e
+  kill -KILL -- "-$member_pid" 2>/dev/null || true
+  wait "$member_pid" 2>/dev/null || true
+  assert_rc 0
+  if [ "$member_comm" = "$member_name" ]; then
+    pass=$((pass + 1))
+  else
+    report_failure "member's command name is '$member_comm', not '$member_name'"
+  fi
+  if printf '%s\n' "$OUT" | grep -qx "$member_pid"; then
+    pass=$((pass + 1))
+  else
+    report_failure "/proc listing of group $member_pid lacks its leader"
+  fi
+fi
 
 # --------------------- detector battery: adversarial input-space fixtures
 # Each document stands in for the whole inspect report. Duplicates of every
