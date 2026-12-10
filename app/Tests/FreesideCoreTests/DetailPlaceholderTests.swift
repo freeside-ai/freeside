@@ -54,6 +54,26 @@
             #expect(!lines.contains("Nothing needs you."))
         }
 
+        @Test func aDaemonFloorAboveTheAppReplacesTheInboxWithTheRefusalScreen() async throws {
+            let level = APIContract.compatibilityLevel
+            let server = MockServer()
+            let incompatibility = DaemonIncompatibility.appBelowFloor(floor: level + 1, daemonVersion: "mock")
+            let words = CompatibilityWords(incompatibility: incompatibility, platform: .mac, appLevel: level)
+            var freshness: InboxStore.Freshness?
+            let lines = try await mountedLines(
+                showsInboxClearResult: false, server: server,
+                afterMount: { session in
+                    guard case .ready(let coordinator) = session.phase else { return }
+                    await server.setHealthCompatibility(level: level + 2, floor: level + 1)
+                    await coordinator.refresh()
+                    freshness = coordinator.store.freshness
+                },
+                until: { $0.contains(words.command) })
+            #expect(freshness == .incompatible(incompatibility))
+            #expect(lines.contains(words.command))
+            #expect(!lines.contains("Nothing open"))
+        }
+
         @Test func panesOutsideAScrollViewKeepAWindowShort() throws {
             func minimumHeight(_ view: some View) -> CGFloat {
                 NSHostingController(rootView: view).sizeThatFits(in: .zero).height
