@@ -5137,3 +5137,45 @@ Nothing was built, so nothing is removed.
 (Owner decision of 2026-12-10;
 the owner accepts the revision by merging its pull request;
 [decision note](../../devlog/2026-12-10-1030-withdraw-landing-queue.md).)
+
+## Revision 154 ("External Harnesses Submit Through a Scoped Device"):
+
+1. **A `submit_only` device scope** (Section [5.14](../plan.md#514-client-synchronization-and-conversations), Devices, Commands, and Caches).
+   The daemon host fixes a device's scope when it mints the pairing code,
+   and the pairing request can't change it. A `submit_only` credential is
+   accepted only on the revision read and on a `submit_task` command.
+   Everything else refuses it by default, its own revocation and
+   notification deliveries included. The accepting transaction rechecks the
+   scope, and a missing or unrecognized scope grants nothing. The revision
+   read names each served project's repository. On a Mac the token lives
+   only in the login keychain, which the cordon denies a cordoned run.
+2. **A `submit_only` submission may carry task lines** (Section [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency), Admitted Agents).
+   The device is the operator's, paired from the daemon host, and admission
+   still refuses any line it wouldn't admit from another device.
+3. **Duplicate refusal is opt-in** (Sections [5.12](../plan.md#512-workflow-definition-initiators-and-artifacts) and [5.14](../plan.md#514-client-synchronization-and-conversations), test 17).
+   A fresh `command_id` still means new work by default. A submission that
+   asks for refusal gets HTTP 409 naming the unfinished task that already
+   holds its source, and nothing is created.
+4. **External-harness submission and `skills/`** (Section [11](../plan.md#11-roadmap-build-order-and-coordination), External-Harness Submission).
+   Tracker #4499 carries the work. Skills that people install into external
+   harnesses live in the top-level `skills/` directory, licensed under CC
+   BY-SA 4.0 as an exception to the AGPL grant; ADR 0001 records the
+   amendment.
+5. **The owner accepts the `submit_only` residual** (Section [14](../plan.md#14-risks)).
+   Any process that can read the token can submit tasks as that device and
+   choose their task lines, including code a cordoned run plants for an
+   unconfined session to run later.
+
+Rejected: SSH from each machine to the daemon host, which would put a full
+login key on an extra host, and a local-only `freesided submit` path
+(#4494), which fails whenever a session runs on another machine; keeping
+the skill in `free-skills`, which would tie that product-agnostic
+collection to Freeside; leaving `skills/` under the AGPL grant; refusing
+duplicates by default, which would change what the app and test 17 rely
+on; and refusing task lines from a `submit_only` device.
+
+Nothing in this revision is built yet: #4496, #4497, and #4498 build it.
+
+(Owner decisions of 2026-12-10;
+the owner accepts the revision by merging its pull request; #4495;
+[decision note](../../devlog/2026-12-10-1149-external-harness-submission.md).)

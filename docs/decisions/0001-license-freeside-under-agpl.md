@@ -1,6 +1,6 @@
 # 0001: License Freeside under AGPL-3.0-or-later
 
-- Status: Accepted
+- Status: Accepted; amended 2026-12-10 for `skills/`
 - Date: 2026-07-15
 - Decider: Ben Nelson-Weiss
 
@@ -65,12 +65,31 @@ sacrificing a primary distribution model.
 - **CC BY-SA 4.0** fits knowledge artifacts but is not an appropriate primary
   software license.
 
+## Amendment, 2026-12-10: `skills/`
+
+The top-level `skills/` directory is licensed under CC BY-SA 4.0, not
+AGPL-3.0-or-later. The exception covers the whole directory, including any
+script a skill bundles. Everything else in the repository keeps the
+Decision above.
+
+`skills/` holds the skills that people install into external agent
+harnesses so those agents can hand work to Freeside (plan revision 154).
+`LICENSING-PHILOSOPHY.md` classes agent skills as knowledge artifacts,
+which take CC BY-SA 4.0, and a skill installs as one directory, so one
+license per skill directory keeps its grant clear wherever it's copied.
+The skills used to develop Freeside, under `.claude/skills/` and
+`.agents/skills/`, stay under the Decision above.
+
+Decided by the owner. Reasoning and rejected options:
+[decision note](../../devlog/2026-12-10-1149-external-harness-submission.md).
+
 ## References
 
 - [Issue #18](https://github.com/freeside-ai/freeside/issues/18)
 - [Repository-publication follow-up #101](https://github.com/freeside-ai/freeside/issues/101)
 - [Originating decision note](../../devlog/2026-07-08-1051-scaffold-phase0.md)
 - [Plan revision 9 decision record](../history/decisions.md#revision-9-current)
+- [Plan revision 154 decision record](../history/decisions.md#revision-154-external-harnesses-submit-through-a-scoped-device)
 - [Licensing philosophy](../../LICENSING-PHILOSOPHY.md)
 - [GNU AGPL 3.0](https://www.gnu.org/licenses/agpl-3.0.html)
 - [GitHub Actions billing and usage](https://docs.github.com/en/actions/concepts/billing-and-usage)

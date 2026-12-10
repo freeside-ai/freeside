@@ -1,6 +1,6 @@
 ---
 title: Freeside Project Plan
-revision: 153
+revision: 154
 status: active
 updated: 2026-12-10
 ---
@@ -126,6 +126,7 @@ why.
     - [1B.2: The Initiative View](#1b2-the-initiative-view)
   - [One Daemon for Every Project, in Three Stages](#one-daemon-for-every-project-in-three-stages)
   - [Timeline Strips, Work Status, and Cause Counts](#timeline-strips-work-status-and-cause-counts)
+  - [External-Harness Submission](#external-harness-submission)
   - [Implementation Coordination (Building Freeside with Agents)](#implementation-coordination-building-freeside-with-agents)
   - [Phase 2: Breadth and Hardening](#phase-2-breadth-and-hardening)
   - [Phase 3: Comprehension and Interaction](#phase-3-comprehension-and-interaction)
@@ -487,7 +488,7 @@ useful, correct work per unit of attention, governs. An item's timing fields
 are aggregates derived from its deliveries.
 
 **TaskCancellation** records a task-scoped Stop independently of attention
-items, display lifecycle, and WIP. A paired device can request it while a task
+items, display lifecycle, and WIP. An operator device can request it while a task
 is queued or in specification, implementation, review, or verification. The
 record is absent (explicit null in sync), `requested`, `failed_to_stop`, or
 `confirmed`. Acceptance is not termination. Existing attention-item Stop
@@ -1719,10 +1720,20 @@ selects a tuple only: the role's prompt stays the one its lineup line names.
   [5.13](#513-deterministic-components-judgment-calls-and-the-effect-registry),
   Specifier Triage), only an authenticated operator sets a task line: at submission (`freesided submit`
   or `submit_task`), when starting a `task_proposal` card (Section [4](#4-the-attention-model)), or later by a recorded operator command while no attempt
-  of that role is running. A change records a new line that supersedes the
+  of that role is running. A `submit_task` from a `submit_only` device
+  (Section [5.14](#514-client-synchronization-and-conversations), Devices,
+  Commands, and Caches) may carry task lines too, because that device is
+  the operator's, paired from the daemon host (revision 154). Such a line
+  is a choice among the selections the operator already admitted, and
+  admission refuses it as it would the same line from any other device;
+  the device can't change a line after submission. Whatever holds the
+  device's token makes that choice, so it chooses which admitted credential
+  runs. A token holder that reads an issue or repository text may be
+  steered by it, the one way such content can reach a line; the owner
+  accepts that residual (Section [14](#14-risks)). A change records a new line that supersedes the
   role's last one and never edits it, so the line an admission cites stays
   the choice that authorized that attempt. Intake from an issue, a label, or repository
-  content never sets one, because choosing a selection chooses which credential
+  content never sets one by itself, because choosing a selection chooses which credential
   runs (Section [5.8](#58-control-plane-trust)). The triager reads issue
   content, but its answer chooses only a tier of one role, between selections
   paired on one enrollment, so it never chooses a credential; under a
@@ -5289,7 +5300,14 @@ Additional rules:
   specification run, reserved implementation run, and campaign, in the
   transaction that records the command result. A fresh `command_id` always
   means new work, even with identical project, source, and name. Content is
-  provenance, never evidence that the operator intended a retry.
+  provenance, never evidence that the operator intended a retry. That is the
+  default. A `submit_task` may instead ask for duplicate refusal (revision
+  154; not built yet, #4497): when an unfinished task in the project already
+  holds the same source, the daemon refuses the command with HTTP 409, names
+  that task (`unfinished_duplicate`, with its `task_id`), and creates
+  nothing. Replaying a command the daemon already accepted still returns
+  its original result. #4497 settles when two sources are the same.
+  `freesided submit` already refuses an unfinished duplicate by default.
   The client supplies none of the other immutable run inputs. The daemon
   resolves the project's configured policy and publication metadata for new
   work. Their digests and the submission identity bind the reserved run.
@@ -5945,6 +5963,45 @@ can never enroll an authorized device on its own. A hosted account identity may
 prove that a caller is eligible to reach a pairing endpoint; it never confers
 application authority. The daemon alone turns a pairing ceremony into a device.
 
+**Device scope** (revision 154; not built yet, #4496; tracker #4499).
+Every device has a scope that bounds what its credential may do.
+`operator` is the authority every paired device has had. `submit_only`
+lets an agent in an external harness, on any machine the owner pairs,
+submit tasks and do nothing else.
+
+- **The daemon host fixes the scope.** It is chosen when the pairing code
+  is minted on the daemon host and is bound to that code. The pairing
+  request can't choose it or raise it.
+- **A `submit_only` credential is accepted in two places and nowhere
+  else:** the revision read (`GET /sync/revision`) and a `POST /commands`
+  carrying `submit_task`. `GET /health` and pairing take no credential, so
+  they stay open to it as to any caller that reaches Signet.
+- **Everything else refuses it by default.** A route or command kind added
+  later refuses it until this plan names it. The refusals include the
+  bootstrap read; attention items and their decisions; `stop_task` and
+  every other command kind; the device list and revocation, its own
+  included; settings; attachment upload and download; run transcripts; and
+  conversations. A `submit_task` from it that names an attachment is
+  refused. The daemon sends it no notification deliveries, because a
+  delivery carries card content.
+- **The revision read names each served project's repository**
+  (`owner/repo`), so a submit-only client can match a GitHub issue to a
+  project without the bootstrap read. Otherwise the read shows a
+  `submit_only` device what it shows any device, including unattended
+  operation's state and the identifiers of the stops behind it.
+- **Scope is rechecked when a command is accepted.** The accepting
+  transaction rechecks the device's scope, replay included, so a replay
+  never returns a result for a command kind the scope refuses. A device
+  paired before scopes existed keeps `operator`. A missing or unrecognized stored scope grants nothing and is
+  never read as `operator`.
+- **An operator device sees each device's scope** and can revoke a
+  `submit_only` device.
+- **The owner accepts one residual.** Any process that can read a
+  `submit_only` token can submit tasks as that device (Section
+  [14](#14-risks)). The storage rule under client caches (below) keeps a
+  cordoned run from reading it directly, not from planting code that an
+  unconfined session later runs.
+
 Every judgment-bearing mutation is:
 
 `ClientCommand {command_id, device_id, expected_entity_version,
@@ -6024,6 +6081,11 @@ Client caches are part of the threat model:
 
 - metadata uses platform-protected storage;
 - only device credentials use Keychain;
+- on a Mac, a `submit_only` credential is kept only in the login keychain,
+  never in a file, an argument, or the environment, because cordoned runs
+  share the run account and the cordon denies them the login keychain
+  (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes),
+  Cordoned Runs, denial 1; revision 154);
 - high-sensitivity attachments are not cached long-term by default;
 - epoch changes evict caches; and
 - revocation prevents future access but cannot erase content already cached.
@@ -6093,7 +6155,9 @@ has not finished.
     recorded result but causes no new side effect.
 17. Two concurrent distinct `submit_task` commands carrying identical inputs
     create distinct tasks, specification runs, reserved implementation runs,
-    and campaigns. Concurrent delivery of one saved command returns its
+    and campaigns. When both ask for duplicate refusal, only one is
+    accepted; the other returns HTTP 409 naming the first one's task and
+    creates nothing. Concurrent delivery of one saved command returns its
     original result and revision, without another invocation. Manual Retry
     after lost response and restart uses the saved command; if no attempt
     committed, it may make the first commit. Changed request fields fail closed.
@@ -8730,7 +8794,9 @@ Phase 1A proves the secure path from controlled input to published PR.
 #### Open-Source Publication, Accelerated
 
 The entire monorepo, including owned prior revisions, is licensed under
-AGPL-3.0-or-later and will become public after the licensing change lands. This
+AGPL-3.0-or-later and will become public after the licensing change lands,
+except the top-level `skills/` directory, which is licensed under CC BY-SA
+4.0 (External-Harness Submission, below; revision 154). This
 moves only the packaging and visibility decision forward from Phase 4, so the
 project can use public-repository CI capacity. It doesn't advance Phase 4
 features or create new support commitments. See
@@ -9034,6 +9100,37 @@ by fiat.
 All three read stored records and decide nothing. The initiative view
 stays in [1B.2](#1b2-the-initiative-view).
 
+### External-Harness Submission
+
+Revision 154 commits Freeside to letting an agent in an external harness,
+such as Claude Code, Codex, or Antigravity, submit tasks to `prod` from any
+machine the owner pairs, without an SSH key or a full device credential.
+The work runs on the ad hoc tracker #4499, which is not a wave tracker; it
+lists the units and the exit checks, and its units start by fiat.
+
+- **A `submit_only` device.** Signet gains the device scope in Section
+  [5.14](#514-client-synchronization-and-conversations) (Devices, Commands,
+  and Caches): a credential that reads the revision and submits tasks, and
+  nothing else. #4496 builds it.
+- **Opt-in duplicate refusal.** A submission may ask to be refused when an
+  unfinished task in the project already holds its source (Section
+  [5.12](#512-workflow-definition-initiators-and-artifacts)). #4497 builds
+  it.
+- **A submission skill.** #4498 adds a skill, with its own small client,
+  that people install into an external harness and that submits issues to
+  `prod` and exits. It starts after #4496 and #4497 merge.
+- **The `skills/` directory.** Skills that people install into external
+  harnesses live in the top-level `skills/` directory and are installed
+  with `npx skills add` or `scripts/link-skills.sh`, which #4498 adds.
+  `.claude/skills/` and `.agents/skills/` keep the skills used to develop
+  Freeside, which stay with the code they serve. `skills/`, including any
+  script a skill bundles, is licensed under CC BY-SA 4.0, an exception to
+  the AGPL grant (Open-Source Publication, Accelerated, above;
+  [ADR 0001](decisions/0001-license-freeside-under-agpl.md)): a skill that
+  people copy into their own harness is a knowledge artifact under
+  [`LICENSING-PHILOSOPHY.md`](../LICENSING-PHILOSOPHY.md), and one license
+  for the whole directory travels with each copy.
+
 ### Implementation Coordination (Building Freeside with Agents)
 
 Contracts and fakes coordinate implementation. The required check on the
@@ -9253,36 +9350,47 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 153 ("Freeside Builds No Lander"):
+Revision 154 ("External Harnesses Submit Through a Scoped Device"):
 
-1. **The landing queue is withdrawn** (Section [5.19](#519-deferred-subsystems-provisional-contracts), Landing Queue).
-   Freeside builds no lander. Merging stays on GitHub, outside Freeside,
-   by whatever process the project runs, such as this repository's
-   `land-approved-prs` skill. Goal 7 is unchanged. Freeside publishes
-   ready PRs and reworks the PRs handed back to it (Section [7](#7-review-policy)).
-2. **A lander is a repository role, and Freeside acts for one operator**
-   (Sections [1](#1-what-freeside-is) and [5.19](#519-deferred-subsystems-provisional-contracts)). A lander inside the daemon would either run
-   beside another lander, with no single approval order, or need authority
-   across operators that this plan doesn't grant.
-3. **Nothing else points at the queue** (Sections [2](#2-goals-and-non-goals), [5.16](#516-the-durable-scheduler), [7](#7-review-policy), and [11](#11-roadmap-build-order-and-coordination)).
-   Non-Goal 1 and Section [5.16](#516-the-durable-scheduler) drop their pointers to it. The gap after
-   the ready card stays named and uncommitted. Phase 2 no longer lists the
-   queue.
+1. **A `submit_only` device scope** (Section [5.14](#514-client-synchronization-and-conversations), Devices, Commands, and Caches).
+   The daemon host fixes a device's scope when it mints the pairing code,
+   and the pairing request can't change it. A `submit_only` credential is
+   accepted only on the revision read and on a `submit_task` command.
+   Everything else refuses it by default, its own revocation and
+   notification deliveries included. The accepting transaction rechecks the
+   scope, and a missing or unrecognized scope grants nothing. The revision
+   read names each served project's repository. On a Mac the token lives
+   only in the login keychain, which the cordon denies a cordoned run.
+2. **A `submit_only` submission may carry task lines** (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Admitted Agents).
+   The device is the operator's, paired from the daemon host, and admission
+   still refuses any line it wouldn't admit from another device.
+3. **Duplicate refusal is opt-in** (Sections [5.12](#512-workflow-definition-initiators-and-artifacts) and [5.14](#514-client-synchronization-and-conversations), test 17).
+   A fresh `command_id` still means new work by default. A submission that
+   asks for refusal gets HTTP 409 naming the unfinished task that already
+   holds its source, and nothing is created.
+4. **External-harness submission and `skills/`** (Section [11](#11-roadmap-build-order-and-coordination), External-Harness Submission).
+   Tracker #4499 carries the work. Skills that people install into external
+   harnesses live in the top-level `skills/` directory, licensed under CC
+   BY-SA 4.0 as an exception to the AGPL grant; ADR 0001 records the
+   amendment.
+5. **The owner accepts the `submit_only` residual** (Section [14](#14-risks)).
+   Any process that can read the token can submit tasks as that device and
+   choose their task lines, including code a cordoned run plants for an
+   unconfined session to run later.
 
-Rejected: a first version that lands only Freeside-published PRs beside
-the skill, which two council rounds made safe but which kept two landers
-ordering their own approvals; dividing PRs between the landers or sharing
-the skill's lock, each of which patches that split rather than removing
-it; naming one daemon the repository's lander in the Landing Record,
-because trusting a lander across operators is the multi-user decision
-itself; and a separate lander project, which meets the same authority
-question at a cost one owner starting batches doesn't justify.
+Rejected: SSH from each machine to the daemon host, which would put a full
+login key on an extra host, and a local-only `freesided submit` path
+(#4494), which fails whenever a session runs on another machine; keeping
+the skill in `free-skills`, which would tie that product-agnostic
+collection to Freeside; leaving `skills/` under the AGPL grant; refusing
+duplicates by default, which would change what the app and test 17 rely
+on; and refusing task lines from a `submit_only` device.
 
-Nothing was built, so nothing is removed.
+Nothing in this revision is built yet: #4496, #4497, and #4498 build it.
 
-(Owner decision of 2026-12-10;
-the owner accepts the revision by merging its pull request;
-[decision note](../devlog/2026-12-10-1030-withdraw-landing-queue.md).)
+(Owner decisions of 2026-12-10;
+the owner accepts the revision by merging its pull request; #4495;
+[decision note](../devlog/2026-12-10-1149-external-harness-submission.md).)
 
 ## 14. Risks
 
@@ -9306,6 +9414,7 @@ the owner accepts the revision by merging its pull request;
 | **Codex cloud review as a load-bearing dependency** | Realized 2026-07-31: the live-run trigger falsification (#427) showed no App-visible trigger path. The dependency is removed. Review is Freeside-invoked (Section [7](#7-review-policy)), and native review is best-effort extra evidence. |
 | Host capacity | Several accounts' limits can add up to more containers than one machine holds. Give every ward container a CPU cap and a declared memory size, and bound their memory by each instance's declared budget, with each launch reserving its declared size plus its VM's overhead, so a launch that doesn't fit waits under a visible hold instead of exhausting memory; waiting launches go oldest task first, and a size that can never fit fails at once (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Machine Capacity). Residual: the budget can't see load outside Freeside or another instance's containers, so the operator declares it with room for interactive use and keeps the budgets of every instance on one host within what the host holds. Cordoned runs reserve no VM, so one count per instance and per host bounds every cordoned launch (every role and every cordoned check) together, with a built-in default the operator may override, and a host whose memory pressure isn't normal takes no new launch (revisions 134, 137, and 150). Residual: the count can't see what each run's builds use, and instances that share a host add their counts. |
 | Execution host trust | No extra host stores a provider credential: each run's token travels with its launch and lives on the host only while the run does, and Freeside puts no GitHub credential, App key, or daemon state on an extra host (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Execution Hosts; revision 137, replacing revision 94's token volume on every host). The daemon sends a launch only to a host it has authenticated, and every host is owner-held. Residual: a host holds each running run's token, so a compromised host can spend it; a host's report of a run's end and of a cordoned check's verdict is trusted as far as the host is; the owner's own credentials sit on the run account behind the denials; and the owner's unconfined sessions on the run account are inside the host's trust, and so is code a cordoned run plants for them, such as a shell startup file, which can spend a later run's token or forge a host's report. A host the owner does not hold would need `subscription_injected` (revision 95), which is held (revision 103), so no such host is enrolled (#3421). |
+| **A `submit_only` device credential** | A `submit_only` device (Section [5.14](#514-client-synchronization-and-conversations), Devices, Commands, and Caches) reads the revision and submits tasks, and nothing else: it can't decide a card, stop a task, read a transcript or conversation, list or revoke a device, or receive a notification. On a Mac its token lives only in the login keychain, which the cordon denies a cordoned run (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned Runs). Residual, accepted by the owner (revision 154): any process that can read the token can submit tasks as that device. That includes the owner's own unconfined agent sessions on a paired machine, and code a cordoned run plants for them to run later, such as a shell startup file (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Execution Hosts); an uncordoned run on an extra host whose run account holds the token, since its device processes and typed commands reach what that account can (Cordoned Runs); and, on Linux, any process running as the user, since #4498 keeps the token there in a file only the user can read. With duplicate refusal it can also learn whether an unfinished task holds a given source, and that task's id. Such a process may be steered by issue or repository text, and the task lines it may send choose which admitted credential runs (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Admitted Agents). A submitted task is an ordinary operator task: before a person acts, and as far as the project's gates allow, it spends provider allowance, runs its roles, opens a pull request, and, where the gates for them are off, files follow-up issues or comments on issues. It posts no specification comment, because a submitted task binds no issue, but a same-repository issue URL as its source can become a `Closes` reference under the default policy (Section [5.12](#512-workflow-definition-initiators-and-artifacts)). Merging still needs a person. An operator device can revoke the device to end its access. |
 | Single-provider execution capacity | Claude usage limits can stall real work. From revision 99 the hedge is a second Claude subscription under a routing policy (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), routing policy), not the Codex execution driver, which moved to Phase 2. Two subscriptions hedge a quota window, not a Claude outage or a Claude policy change; the owner accepts that residual while the Codex plan is downgraded. The router picks a subscription only at a new task's first admission, records the selection with its policy revision, and keeps every role of the task with a selection on that pool there; a quota failure parks the task until its window resets instead of moving it (Section [4](#4-the-attention-model); revision 103). A task in flight moves to another subscription only by the operator's explicit choice on the alternate-agent card or a task line change (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Admitted Agents), never silently and never automatically. Usage remains observed telemetry (Section [8](#8-observability-and-optimization-telemetry)); an allowance observation shows the stall coming (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), usage observation) and may mark a window exhausted or report its weekly reset, which the router reads to rank and pick a new task's pool and the quota park reads to time a parked task's next attempt; admission never reads one. |
 | Classifier mislabeling | Preserve immutable raw findings; require second adjudication for the safety case; enforce ceilings. |
 | Subscription-terms drift | Keep it as an explicit operating risk. Open question: whether Anthropic permits choosing among one owner's Claude subscriptions to spend each before its reset (the routing policy's drain-first by reset, Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)). The Consumer Terms (effective 2025-10-08) forbid "bypassing any of our systems or protective measures", and Claude Code's legal page says advertised Pro and Max limits "assume ordinary, individual usage". Current response (revisions 103 and 107): the router chooses a subscription only for new tasks, ranking by reset, and pins each task to it, nothing fails over mid-task, and proxy credential injection is held. Recommended: ask Anthropic; its answer reopens revisions 103 and 107. Antigravity's terms have their own row. |
