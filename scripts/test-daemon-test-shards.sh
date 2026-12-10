@@ -4,6 +4,7 @@
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 python3 - "$ROOT" <<'PY'
+from datetime import datetime, timedelta, timezone
 import importlib.util
 import json
 import os
@@ -338,8 +339,30 @@ class Coverage(unittest.TestCase):
         self.assertIn('bash scripts/check.sh daemon build', macos_tests)
         self.assertIn('    runs-on: xcode-27\n', macos_tests)
         self.assertNotIn('actions/cache/save', macos_tests)
+        wait = jobs['macos-main-wait']
+        self.assertIn('    name: macos-main queue wait\n', wait)
+        wait_name = re.search(r'^    name: (.+)$', wait, re.M).group(1)
+        self.assertIsNone(re.match(r'^(linux|macos) \(', wait_name))
+        self.assertIn('    runs-on: ubuntu-latest\n', wait)
+        self.assertIn("    if: github.event_name == 'push'\n", wait)
+        self.assertIn('    timeout-minutes: 35\n', wait)
+        self.assertIn('    permissions:\n      contents: read\n      actions: read\n', wait)
+        self.assertNotIn('actions: read', workflow.split('\njobs:\n', 1)[0])
+        self.assertNotIn('actions/checkout', wait)
+        self.assertNotIn('actions/cache/save', wait)
+        for env_default in (
+            'SETTLE_SECONDS: "180"',
+            'POLL_SECONDS: "60"',
+            'QUIET_POLLS: "2"',
+            'MAX_WAIT_SECONDS: "1500"',
+            'ACTIVE_WINDOW_SECONDS: "3600"',
+        ):
+            self.assertIn('          ' + env_default + '\n', wait)
+        for linux_job in ('linux-build', 'linux-lint', 'linux-tests', 'linux'):
+            self.assertNotIn('macos-main-wait', jobs[linux_job], linux_job)
         main = jobs['macos-main']
         self.assertIn("    if: github.event_name == 'push'\n", main)
+        self.assertIn('    needs: [macos-main-wait]\n', main)
         self.assertIn('    runs-on: xcode-27\n', main)
         self.assertIn('fetch-depth: 2', main)
         self.assertLess(main.index("go test -trimpath -count=1 -run '^$' ./..."), main.index('bash scripts/check.sh daemon test'))
@@ -418,6 +441,10 @@ class Coverage(unittest.TestCase):
         self.assertIn('  workflow_call:', workflow)
         self.assertNotIn('race', workflow)
         caller = (root / '.github/workflows/pull-request.yml').read_text()
+        caller_jobs = dict(re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)',
+                                      caller.split('\njobs:\n', 1)[1], re.M | re.S))
+        self.assertNotIn('actions: read', caller.split('\njobs:\n', 1)[0])
+        self.assertIn('    permissions:\n      contents: read\n      actions: read\n', caller_jobs['daemon'])
         selector = re.search(r'          select_component daemon (.*?)(?=\n          select_component)',
                              caller, re.S).group(1)
         for helper in ('scripts/daemon-test-shards.py', 'scripts/daemon-test-shards.json'):
@@ -705,6 +732,14 @@ class Coverage(unittest.TestCase):
                       "        uses: actions/cache/save@v4\n        with:\n          path: .swiftpm-mirror\n"
                       "          key: ${{ steps.swiftpm-mirror.outputs.cache-primary-key }}\n", generate)
         self.assertNotIn('actions/cache/save', app_jobs['linux'])
+        scripts_ci = (root / '.github/workflows/scripts-ci.yml').read_text()
+        self.assertIn('  workflow_call:\n', scripts_ci)
+        scripts_jobs = dict(re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)',
+                                       scripts_ci.split('\njobs:\n', 1)[1], re.M | re.S))
+        self.assertEqual({name for name, body in scripts_jobs.items() if re.search(r'runs-on: (?:macos|xcode)', body)},
+                         {'mac-installer'})
+        self.assertIn("    if: github.event_name != 'push' && inputs.mac_installer\n", scripts_jobs['mac-installer'])
+        self.assertNotIn('actions/cache/save', scripts_jobs['mac-installer'])
 
     def test_required_gate_rejects_selected_skips_and_missing_children(self):
         caller = (root / '.github/workflows/pull-request.yml').read_text()
@@ -767,6 +802,165 @@ fi
                 result = subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn('daemon=' + expected + '\n', output.read_text())
+
+    def test_macos_main_wait_yields_and_fails_open(self):
+        workflow = (root / '.github/workflows/daemon-ci.yml').read_text()
+        jobs = dict(re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)',
+                               workflow.split('\njobs:\n', 1)[1], re.M | re.S))
+        body = jobs['macos-main-wait'].split('        run: |\n', 1)[1]
+        script = '\n'.join(line[10:] if line.startswith('          ') else line for line in body.splitlines()) + '\n'
+        syntax = subprocess.run(['bash', '-n'], input=script, capture_output=True, text=True)
+        self.assertEqual(syntax.returncode, 0, syntax.stderr)
+        base_time = datetime(2026, 12, 10, 2, 0, 0, tzinfo=timezone.utc)
+        base_epoch = int(base_time.timestamp())
+        now_iso = base_time.strftime('%Y-%m-%dT%H:%M:%SZ')
+        stale_iso = (base_time - timedelta(seconds=7200)).strftime('%Y-%m-%dT%H:%M:%SZ')
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            fake_date = directory / 'date'
+            fake_date.write_text('''#!/usr/bin/env python3
+import os, sys
+from pathlib import Path
+if sys.argv[1:] != ['+%s']:
+    sys.stderr.write(f'unexpected date args: {sys.argv[1:]}\\n')
+    sys.exit(2)
+print(Path(os.environ['WAIT_CLOCK']).read_text().strip())
+''')
+            fake_date.chmod(0o755)
+            fake_sleep = directory / 'sleep'
+            fake_sleep.write_text('''#!/usr/bin/env python3
+import os, sys
+from pathlib import Path
+if len(sys.argv) != 2:
+    sys.stderr.write(f'unexpected sleep args: {sys.argv[1:]}\\n')
+    sys.exit(2)
+seconds = int(sys.argv[1])
+clock = Path(os.environ['WAIT_CLOCK'])
+clock.write_text(str(int(clock.read_text().strip()) + seconds))
+with Path(os.environ['WAIT_LOG']).open('a') as handle:
+    handle.write(f'sleep:{seconds}\\n')
+''')
+            fake_sleep.chmod(0o755)
+            fake_gh = directory / 'gh'
+            fake_gh.write_text('''#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+if len(sys.argv) != 3 or sys.argv[1] != 'api':
+    sys.exit(2)
+url = sys.argv[2]
+parsed = urlparse(url)
+if parsed.path != 'repos/freeside-ai/freeside/actions/workflows/pull-request.yml/runs':
+    sys.stderr.write(f'unexpected api path: {url}\\n')
+    sys.exit(2)
+params = parse_qs(parsed.query)
+status = params.get('status', [''])[0]
+if status not in ('queued', 'in_progress') or params.get('per_page') != ['100']:
+    sys.stderr.write(f'unexpected api query: {url}\\n')
+    sys.exit(2)
+with Path(os.environ['WAIT_LOG']).open('a') as handle:
+    handle.write(status + '\\n')
+state_path = Path(os.environ['WAIT_STATE'])
+state = json.loads(state_path.read_text())
+responses = state['responses'][status]
+index = state['index'][status]
+entry = responses[index] if index < len(responses) else responses[-1]
+state['index'][status] = index + 1
+state_path.write_text(json.dumps(state))
+if entry.get('stdout'):
+    sys.stdout.write(entry['stdout'])
+if entry.get('stderr'):
+    sys.stderr.write(entry['stderr'])
+sys.exit(entry.get('rc', 0))
+''')
+            fake_gh.chmod(0o755)
+            def run_case(responses, **overrides):
+                clock = directory / 'clock'
+                state = directory / 'state.json'
+                log = directory / 'calls.log'
+                clock.write_text(str(base_epoch))
+                log.write_text('')
+                state.write_text(json.dumps({'responses': responses, 'index': {'queued': 0, 'in_progress': 0}}))
+                env = dict(
+                    os.environ,
+                    PATH=str(directory) + os.pathsep + os.environ['PATH'],
+                    GH_TOKEN='test-token',
+                    REPO='freeside-ai/freeside',
+                    SETTLE_SECONDS='180',
+                    POLL_SECONDS='60',
+                    QUIET_POLLS='2',
+                    MAX_WAIT_SECONDS='1500',
+                    ACTIVE_WINDOW_SECONDS='3600',
+                    WAIT_CLOCK=str(clock),
+                    WAIT_STATE=str(state),
+                    WAIT_LOG=str(log),
+                )
+                env.update(overrides)
+                result = subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True)
+                events = log.read_text().splitlines()
+                return result, events
+            empty = {'rc': 0, 'stdout': json.dumps({'workflow_runs': []})}
+            recent = {'rc': 0, 'stdout': json.dumps({'workflow_runs': [{'updated_at': now_iso}]})}
+            stale = {'rc': 0, 'stdout': json.dumps({
+                'workflow_runs': [
+                    {'updated_at': stale_iso},
+                    {'updated_at': None, 'created_at': stale_iso},
+                ]
+            })}
+            result, events = run_case({'queued': [empty], 'in_progress': [empty]})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('no active pull-request.yml runs; proceeding', result.stdout)
+            self.assertEqual(result.stderr, '')
+            self.assertEqual(events, ['sleep:180', 'queued', 'in_progress'])
+            result, events = run_case(
+                {'queued': [empty], 'in_progress': [recent, empty, recent, empty, empty]},
+                SETTLE_SECONDS='0',
+                POLL_SECONDS='1',
+                MAX_WAIT_SECONDS='10',
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('2 consecutive quiet polls; proceeding', result.stdout)
+            self.assertEqual(result.stderr, '')
+            self.assertEqual(
+                events,
+                ['queued', 'in_progress', 'sleep:1', 'queued', 'in_progress', 'sleep:1',
+                 'queued', 'in_progress', 'sleep:1', 'queued', 'in_progress', 'sleep:1',
+                 'queued', 'in_progress'],
+            )
+            result, events = run_case({'queued': [stale], 'in_progress': [empty]}, SETTLE_SECONDS='0')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('no active pull-request.yml runs; proceeding', result.stdout)
+            self.assertEqual(result.stderr, '')
+            self.assertEqual(events, ['queued', 'in_progress'])
+            result, events = run_case(
+                {'queued': [empty], 'in_progress': [recent]},
+                SETTLE_SECONDS='0',
+                POLL_SECONDS='1',
+                MAX_WAIT_SECONDS='2',
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('reached 2s wait cap; proceeding', result.stdout)
+            self.assertEqual(result.stderr, '')
+            self.assertEqual(events, ['queued', 'in_progress', 'sleep:1', 'queued', 'in_progress', 'sleep:1'])
+            result, events = run_case(
+                {'queued': [empty], 'in_progress': [recent]},
+                SETTLE_SECONDS='180',
+                POLL_SECONDS='60',
+                MAX_WAIT_SECONDS='200',
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('reached 200s wait cap; proceeding', result.stdout)
+            self.assertEqual(events, ['sleep:180', 'queued', 'in_progress', 'sleep:20'])
+            for label, bad_response, expected_stderr in [
+                ('gh api error', {'rc': 1, 'stderr': 'HTTP 502\n'}, 'failed to query queued pull-request.yml runs; failing open'),
+                ('malformed json', {'rc': 0, 'stdout': 'not-json\n'}, 'failed to parse queued pull-request.yml runs; failing open'),
+                ('missing workflow_runs', {'rc': 0, 'stdout': '{}\n'}, 'failed to parse queued pull-request.yml runs; failing open'),
+            ]:
+                with self.subTest(case=label):
+                    result, events = run_case({'queued': [bad_response], 'in_progress': [empty]})
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(expected_stderr, result.stderr)
+                    self.assertEqual(events, ['sleep:180', 'queued'])
 
     def test_rest_shard_passes_hinted_packages_first(self):
         listed = ['module/a', 'module/internal/ward', 'module/b', 'module/internal/store',

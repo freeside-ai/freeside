@@ -131,6 +131,9 @@ jobs:
   daemon:
     needs: select
     if: needs.select.outputs.daemon == 'true'
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/daemon-ci.yml
 
   app:

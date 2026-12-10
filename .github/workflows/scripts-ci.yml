@@ -108,7 +108,7 @@ jobs:
   # mutation cases, which skip here and run in the `test` job.
   mac-installer:
     name: Mac installer real-Swift matrix
-    if: github.event_name == 'push' || inputs.mac_installer
+    if: github.event_name != 'push' && inputs.mac_installer
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4

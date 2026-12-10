@@ -502,7 +502,7 @@ assert '        type: boolean\n' in mac_block.group(1), mac_block.group(1)
 assert '        default: true\n' in mac_block.group(1), mac_block.group(1)
 
 scripts_jobs = dict(re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)', scripts_ci, re.M | re.S))
-assert "    if: github.event_name == 'push' || inputs.mac_installer\n" in scripts_jobs['mac-installer'], (
+assert "    if: github.event_name != 'push' && inputs.mac_installer\n" in scripts_jobs['mac-installer'], (
     scripts_jobs['mac-installer']
 )
 assert not re.search(r'^    if:', scripts_jobs['test'], re.M), scripts_jobs['test']
