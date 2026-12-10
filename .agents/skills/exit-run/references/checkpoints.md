@@ -10,9 +10,10 @@ specification list only with the gate on, and the seeded-pass list only for
 a row that needs a device. "Names" below includes a Mac row whose own
 condition holds, where the list says so. One of the six left with only its
 screenshot row isn't sent.
-When the owner delegates `prod`'s lifecycle and run-setup commands for the
-run (SKILL.md, Lifecycle Delegation), you run the rows each list marks
-**Delegated** yourself and send the operator only the rest. Without a
+When the owner delegates `prod`'s lifecycle, crash-kill, and run-setup
+commands for the run (SKILL.md, Lifecycle Delegation), you run the rows
+each list marks **Delegated** yourself and send the operator only the
+rest. Without a
 grant, send every row as written.
 SKILL.md says when each is used; this file fixes their shape so every run
 asks the same way. Replace every bracketed placeholder and delete rows the
@@ -81,12 +82,13 @@ instead, and adds one sentence saying what is lost if the window closes.
 On a host that doesn't wake the agent when a background command ends,
 the cue adds: "I can't re-send this on my own; reply when it's done."
 
-For example, the crash step's cue:
+For example, the crash step's cue. A delegated session doesn't send this
+cue for the crash kill; it runs the kill itself (SKILL.md, Timed Asks):
 
 ```text
 **Timed: kill `prod` now.** The kill must land while the first implementation invocation runs, so the restart has a running invocation to recover.
 
-- Run: `pgrep -P 1 -f '^freesided -environment prod '`, and when it prints exactly one PID, `kill -9` that PID. Otherwise, tell me what it printed.
+- Run: `pgrep -P 1 -f '^freesided -environment prod '`, and when it prints exactly one PID, run `pkill -KILL -P 1 -f '^freesided -environment prod '`. Otherwise, tell me what it printed.
 - Window opened: 18:01:29 UTC, when the first implementation invocation admitted warded.
 - Elapsed: 12 min as of 18:13:30 UTC.
 - Window closes: when that invocation ends. At risk after 18:31:29 UTC.
@@ -125,7 +127,9 @@ exit-proof unit that no Exit bullet covers. The trigger names come from
 A device no clause names reads "Not in this run" in every row. A row
 whose action must land inside a window is a timed ask (Timed Ask, above),
 and writes its When cell as `Timed ask: opens when <event>, closes when
-<event>, at risk after <duration>`.
+<event>, at risk after <duration>`. Under a lifecycle grant, the crash
+kill's row writes `Delegated kill:` in place of `Timed ask:` (SKILL.md,
+Timed Asks).
 
 Where a card shows: a decision card is in the inbox, marked unviewed until
 someone opens it on either device; a system-health finding (`stall`,
