@@ -29,6 +29,7 @@ import (
 
 type proofCordonRun struct {
 	worktree, session string
+	specification     bool
 	ended             bool
 }
 
@@ -39,6 +40,8 @@ type proofCordon struct {
 	writeOutput bool
 	dropsAfter  bool
 	unreachable bool
+	failSpec    bool
+	keepsRuns   bool
 	onLaunch    func()
 	launches    []cordon.LaunchRequest
 	cancels     []string
@@ -59,6 +62,16 @@ func argAfter(args []string, flag string) string {
 	return ""
 }
 
+func specificationLaunch(req cordon.LaunchRequest) bool {
+	return slices.Contains(req.Args, "--json-schema")
+}
+
+func (c *proofCordon) launchesOf(launch domain.StageName) []cordon.LaunchRequest {
+	return slices.DeleteFunc(slices.Clone(c.launches), func(req cordon.LaunchRequest) bool {
+		return specificationLaunch(req) != (launch == domain.StageNameSpecification)
+	})
+}
+
 func (c *proofCordon) Launch(ctx context.Context, req cordon.LaunchRequest) (cordon.LaunchResult, error) {
 	if c.refusal != nil {
 		return cordon.LaunchResult{}, c.refusal
@@ -67,7 +80,10 @@ func (c *proofCordon) Launch(ctx context.Context, req cordon.LaunchRequest) (cor
 	if c.onLaunch != nil {
 		c.onLaunch()
 	}
-	run := &proofCordonRun{worktree: filepath.Join(c.t.TempDir(), "worktree"), session: argAfter(req.Args, "--session-id")}
+	run := &proofCordonRun{
+		worktree: filepath.Join(c.t.TempDir(), "worktree"), session: argAfter(req.Args, "--session-id"),
+		specification: specificationLaunch(req),
+	}
 	c.runs[req.RunID] = run
 	if err := req.Seeder.FetchBaseWorktree(ctx, req.Repository, req.BaseRef, req.BaseSHA, run.worktree); err != nil {
 		return cordon.LaunchResult{}, err
@@ -91,6 +107,9 @@ func (c *proofCordon) Launch(ctx context.Context, req cordon.LaunchRequest) (cor
 		return cordon.LaunchResult{}, err
 	}
 	run.ended = true
+	if c.failSpec && run.specification {
+		return cordon.LaunchResult{EndedBy: cordon.EndedByExited, ExitCode: 1}, nil
+	}
 	return cordon.LaunchResult{EndedBy: cordon.EndedByExited, ExitCode: c.exitCode}, nil
 }
 
@@ -123,8 +142,16 @@ func (c *proofCordon) Export(_ context.Context, req cordon.ExportRequest) (cordo
 	if err != nil {
 		return cordon.ExportResult{}, err
 	}
+	structured := ""
+	if run.specification {
+		reply, err := json.Marshal(string(summary))
+		if err != nil {
+			return cordon.ExportResult{}, err
+		}
+		structured = fmt.Sprintf(`,"structured_output":{"reply":%s}`, reply)
+	}
 	transcript := fmt.Appendf(nil, `{"type":"system","subtype":"init","session_id":%q,"mcp_servers":[],"plugins":[]}`+"\n"+
-		`{"type":"result","subtype":"success","session_id":%q,"is_error":false}`+"\n", run.session, run.session)
+		`{"type":"result","subtype":"success","session_id":%q,"is_error":false%s}`+"\n", run.session, run.session, structured)
 	for _, source := range []struct {
 		label, media string
 		body         []byte
@@ -172,6 +199,9 @@ func (c *proofCordon) ReleaseFinished(_ context.Context, runIDs []string) error 
 	if c.unreachable {
 		return errProofHostUnreachable
 	}
+	if c.keepsRuns {
+		return errors.New("the host kept the run")
+	}
 	for _, id := range runIDs {
 		if run, ok := c.runs[id]; ok && run.ended {
 			delete(c.runs, id)
@@ -212,11 +242,15 @@ func newCordonProofFixture(t *testing.T, env adapterProofEnv, hosts ...daemoncom
 
 func (f *cordonProofFixture) cordonedRecord(t *testing.T) (domain.AdapterConformance, bool) {
 	t.Helper()
+	return f.cordonedRecordFor(t, domain.StageNameImplementation)
+}
+
+func (f *cordonProofFixture) cordonedRecordFor(t *testing.T, launch domain.StageName) (domain.AdapterConformance, bool) {
+	t.Helper()
 	adapter, err := agentbaseline.ClaudeWardAdapter()
 	if err != nil {
 		t.Fatal(err)
 	}
-	launch := domain.StageNameImplementation
 	var (
 		record domain.AdapterConformance
 		found  bool
@@ -269,23 +303,29 @@ func TestStartProvesTheCordonedWriterLaunchOnAStoreWithOnlyAWardedProof(t *testi
 			t.Fatalf("start proof = retry %t, %v, want a recorded pass", retry, err)
 		}
 
-		record, found := f.cordonedRecord(t)
 		adapter, err := agentbaseline.ClaudeWardAdapter()
 		if err != nil {
 			t.Fatal(err)
 		}
 		want := domain.LaunchCapabilitiesProvableUnder(domain.BackendCordonedHostProcess, adapter.LaunchCapabilities)
-		if !found || record.Outcome != domain.ConformancePassed || !slices.Equal(record.ProvedCapabilities, want) {
-			t.Fatalf("cordoned record = %+v, found %t, want a pass proving %v", record, found, want)
+		for _, launch := range []domain.StageName{domain.StageNameImplementation, domain.StageNameSpecification} {
+			record, found := f.cordonedRecordFor(t, launch)
+			if !found || record.Outcome != domain.ConformancePassed || !slices.Equal(record.ProvedCapabilities, want) {
+				t.Fatalf("cordoned %s record = %+v, found %t, want a pass proving %v", launch, record, found, want)
+			}
+			if len(firstNamed.launchesOf(launch)) != 1 || len(secondNamed.launches) != 0 {
+				t.Fatalf("%s launches = %d on the first host that can launch and %d on the next, want 1 and 0",
+					launch, len(firstNamed.launchesOf(launch)), len(secondNamed.launches))
+			}
 		}
-		if len(firstNamed.launches) != 1 || len(secondNamed.launches) != 0 {
-			t.Fatalf("launches = %d on the first host that can launch and %d on the next, want 1 and 0",
-				len(firstNamed.launches), len(secondNamed.launches))
+		specifier, err := engine.ResolveRole(ctx, env.st, env.tree, domain.RoleSpecifier)
+		if err != nil {
+			t.Fatal(err)
 		}
-		launched := firstNamed.launches[0]
+		launched := firstNamed.launchesOf(domain.StageNameImplementation)[0]
 		if launched.Class != domain.BackendCordonedHostProcess || !launched.RequireProof ||
 			!slices.Contains(launched.Args, "--safe-mode") || len(launched.Token.Reveal()) == 0 ||
-			!slices.Equal(f.tokenRead, []domain.ClientEnrollmentID{env.implementer.Enrollment.ID}) {
+			!slices.Equal(f.tokenRead, []domain.ClientEnrollmentID{env.implementer.Enrollment.ID, specifier.Enrollment.ID}) {
 			t.Fatalf("launch = class %q, require proof %t, args %v, token reads %v",
 				launched.Class, launched.RequireProof, launched.Args, f.tokenRead)
 		}
@@ -298,6 +338,7 @@ func TestStartProvesTheCordonedWriterLaunchOnAStoreWithOnlyAWardedProof(t *testi
 		}{
 			{domain.RoleImplementer, domain.BackendCordonedHostProcess},
 			{domain.RoleRemediator, domain.BackendCordonedHostProcess},
+			{domain.RoleSpecifier, domain.BackendCordonedHostProcess},
 			{domain.RoleImplementer, domain.BackendUncordonedSimulatorHostProcess},
 			{domain.RoleImplementer, domain.BackendFreshVMReadOnlyVolumeHandoff},
 		} {
@@ -396,10 +437,10 @@ func TestACordonedWriterProofNoHostCanLaunchRecordsNothingAndIsRetried(t *testin
 			t.Fatalf("cordoned record after a start no host could launch = %+v, want the earlier pass left alone", record)
 		}
 		named.refusal = nil
-		launched := len(named.launches)
-		if ran, err := f.proof.ProveHeld(ctx); err != nil || !ran || len(named.launches) != launched+1 {
+		launched := len(named.launchesOf(domain.StageNameImplementation))
+		if ran, err := f.proof.ProveHeld(ctx); err != nil || !ran || len(named.launchesOf(domain.StageNameImplementation)) != launched+1 {
 			t.Fatalf("retry over a standing pass = ran %t, %v, after %d launches, want the start's unfinished proof",
-				ran, err, len(named.launches)-launched)
+				ran, err, len(named.launchesOf(domain.StageNameImplementation))-launched)
 		}
 		if ran, err := f.proof.ProveHeld(ctx); err != nil || ran {
 			t.Fatalf("a pass after the proof settled = ran %t, %v, want no proof", ran, err)
@@ -422,8 +463,10 @@ func TestACordonedWriterProofMovesPastAHostThatStopsAnsweringAndLeavesNoRunThere
 		if err != nil || retry {
 			t.Fatalf("proof past a host that stopped answering = retry %t, %v, want the next host's pass", retry, err)
 		}
-		if record, _ := f.cordonedRecord(t); record.Outcome != domain.ConformancePassed || len(next.launches) != 1 {
-			t.Fatalf("cordoned record = %+v after %d launches on the next host, want its pass", record, len(next.launches))
+		if record, _ := f.cordonedRecord(t); record.Outcome != domain.ConformancePassed ||
+			len(next.launchesOf(domain.StageNameImplementation)) != 1 {
+			t.Fatalf("cordoned record = %+v after %d launches on the next host, want its pass",
+				record, len(next.launchesOf(domain.StageNameImplementation)))
 		}
 		if len(silent.runs) != 1 || len(f.leftBehind(t)) != 2 {
 			t.Fatalf("runs = %d, kept = %v, want the unanswered run's recovery record kept until its host answers",
@@ -480,67 +523,166 @@ func TestACordonedWriterProofKeepsOneRecoveryRecordForAHostThatNeverAnswers(t *t
 			t.Fatalf("proof once the host answers = ran %t, %v, want a pass", ran, err)
 		}
 		if record, _ := f.cordonedRecord(t); record.Outcome != domain.ConformancePassed ||
-			len(asleep.launches) != 1 || len(f.leftBehind(t)) != 0 {
+			len(asleep.launchesOf(domain.StageNameImplementation)) != 1 || len(f.leftBehind(t)) != 0 {
 			t.Fatalf("record = %+v after %d launches, kept = %v, want one launch's pass and nothing kept",
-				record, len(asleep.launches), f.leftBehind(t))
+				record, len(asleep.launchesOf(domain.StageNameImplementation)), f.leftBehind(t))
 		}
 	})
 }
 
-func TestAnInterruptedCordonedWriterProofIsNeverAPassAndLeavesNoRun(t *testing.T) {
+func TestAnInterruptedCordonedProofIsNeverAPassAndLeavesNoRun(t *testing.T) {
+	t.Parallel()
+	launches := []domain.StageName{domain.StageNameImplementation, domain.StageNameSpecification}
+	for _, interrupted := range launches {
+		t.Run(string(interrupted), func(t *testing.T) {
+			t.Parallel()
+			withAdapterProof(t, func(env adapterProofEnv) {
+				ctx := t.Context()
+				host := newProofCordon(t)
+				f := newCordonProofFixture(t, env, daemoncompose.CordonProofHost{ID: "mini-a", Launcher: host})
+				records := filepath.Join(f.proof.StateDir, "cordon-adapter-conformance")
+				var (
+					name string
+					body []byte
+				)
+				host.onLaunch = func() {
+					entries, err := os.ReadDir(records)
+					if err != nil || len(entries) != 1 {
+						t.Fatalf("recovery records at launch = %v, %v, want one", entries, err)
+					}
+					if specificationLaunch(host.launches[len(host.launches)-1]) != (interrupted == domain.StageNameSpecification) {
+						return
+					}
+					name = entries[0].Name()
+					if body, err = os.ReadFile(filepath.Join(records, name)); err != nil { //nolint:gosec // G304: test-owned state directory
+						t.Fatal(err)
+					}
+				}
+				if err := f.proof.Prove(ctx); err != nil {
+					t.Fatal(err)
+				}
+				var killed struct {
+					Seed   string
+					Export cordon.ExportRequest
+				}
+				if err := json.Unmarshal(body, &killed); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(killed.Seed, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(records, name), body, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				host.runs[killed.Export.RunID] = &proofCordonRun{}
+
+				atLaunch := map[domain.StageName]domain.AdapterConformance{}
+				host.onLaunch = func() {
+					if len(atLaunch) != 0 {
+						return
+					}
+					for _, launch := range launches {
+						atLaunch[launch], _ = f.cordonedRecordFor(t, launch)
+					}
+				}
+				restarted := *f.proof
+				if err := restarted.Prove(ctx); err != nil {
+					t.Fatal(err)
+				}
+				for _, launch := range launches {
+					want := domain.ConformancePassed
+					if launch == interrupted {
+						want = domain.ConformanceFailed
+					}
+					if atLaunch[launch].Outcome != want {
+						t.Fatalf("cordoned %s record once the daemon was back = %+v, want %s: only the interrupted proof revokes its pass",
+							launch, atLaunch[launch], want)
+					}
+				}
+				if !slices.Contains(host.cancels, killed.Export.RunID) || len(host.runs) != 0 || len(f.leftBehind(t)) != 0 {
+					t.Fatalf("cancels = %v, runs = %d, kept = %v, want the interrupted run ended and released",
+						host.cancels, len(host.runs), f.leftBehind(t))
+				}
+				if record, _ := f.cordonedRecordFor(t, interrupted); record.Outcome != domain.ConformancePassed {
+					t.Fatalf("cordoned record after the next start = %+v, want its own proof's pass", record)
+				}
+			})
+		})
+	}
+}
+
+func TestAFailedSpecificationProofHoldsOnlyTheCordonedSpecifier(t *testing.T) {
+	t.Parallel()
+	withAdapterProof(t, func(env adapterProofEnv) {
+		ctx, at := t.Context(), time.Now().UTC()
+		host := newProofCordon(t)
+		f := newCordonProofFixture(t, env, daemoncompose.CordonProofHost{ID: domain.DaemonHostID, Launcher: host})
+		if retry, err := f.proof.ProveAtStart(ctx); err != nil || retry {
+			t.Fatalf("first proof = retry %t, %v", retry, err)
+		}
+		host.failSpec = true
+
+		if retry, err := f.proof.ProveAtStart(ctx); err != nil || retry {
+			t.Fatalf("failed specification proof = retry %t, %v, want a recorded failure and no retry", retry, err)
+		}
+		if record, _ := f.cordonedRecordFor(t, domain.StageNameSpecification); record.Outcome != domain.ConformanceFailed {
+			t.Fatalf("specification record = %+v, want a failure", record)
+		}
+		if record, _ := f.cordonedRecord(t); record.Outcome != domain.ConformancePassed {
+			t.Fatalf("writer record = %+v, want its pass to stand", record)
+		}
+		if _, err := env.selection.CheckRole(ctx, env.st, domain.RoleImplementer, domain.BackendCordonedHostProcess,
+			env.prompts[domain.RoleImplementer], at); err != nil {
+			t.Fatalf("cordoned implementer after a failed specification proof: %v", err)
+		}
+		if _, err := env.selection.CheckRole(ctx, env.st, domain.RoleSpecifier, domain.BackendCordonedHostProcess,
+			env.prompts[domain.RoleSpecifier], at); err == nil {
+			t.Fatal("cordoned specifier admitted after its proof failed")
+		}
+		if left := f.leftBehind(t); len(left) != 0 || len(host.runs) != 0 {
+			t.Fatalf("the proof left %v and %d runs behind", left, len(host.runs))
+		}
+
+		host.failSpec = false
+		writers := len(host.launchesOf(domain.StageNameImplementation))
+		if ran, err := f.proof.ProveHeld(ctx); err != nil || !ran {
+			t.Fatalf("retry of the held specification proof = ran %t, %v", ran, err)
+		}
+		if record, _ := f.cordonedRecordFor(t, domain.StageNameSpecification); record.Outcome != domain.ConformancePassed ||
+			len(host.launchesOf(domain.StageNameImplementation)) != writers {
+			t.Fatalf("specification record = %+v after %d new writer launches, want its pass and no writer proof",
+				record, len(host.launchesOf(domain.StageNameImplementation))-writers)
+		}
+	})
+}
+
+func TestACordonedProofNeverLaunchesBesideAnUnreleasedRun(t *testing.T) {
 	t.Parallel()
 	withAdapterProof(t, func(env adapterProofEnv) {
 		ctx := t.Context()
 		host := newProofCordon(t)
 		f := newCordonProofFixture(t, env, daemoncompose.CordonProofHost{ID: "mini-a", Launcher: host})
-		records := filepath.Join(f.proof.StateDir, "cordon-adapter-conformance")
-		var (
-			name string
-			body []byte
-		)
-		host.onLaunch = func() {
-			entries, err := os.ReadDir(records)
-			if err != nil || len(entries) != 1 {
-				t.Fatalf("recovery records at launch = %v, %v, want one", entries, err)
-			}
-			name = entries[0].Name()
-			if body, err = os.ReadFile(filepath.Join(records, name)); err != nil { //nolint:gosec // G304: test-owned state directory
-				t.Fatal(err)
-			}
-		}
-		if err := f.proof.Prove(ctx); err != nil {
-			t.Fatal(err)
-		}
-		var killed struct {
-			Seed   string
-			Export cordon.ExportRequest
-		}
-		if err := json.Unmarshal(body, &killed); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Mkdir(killed.Seed, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(records, name), body, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		host.runs[killed.Export.RunID] = &proofCordonRun{}
+		host.keepsRuns = true
 
-		var atLaunch domain.AdapterConformance
-		host.onLaunch = func() { atLaunch, _ = f.cordonedRecord(t) }
-		restarted := *f.proof
-		if err := restarted.Prove(ctx); err != nil {
-			t.Fatal(err)
+		if retry, err := f.proof.ProveAtStart(ctx); err != nil || !retry {
+			t.Fatalf("start proof on a host that keeps its run = retry %t, %v, want a retry", retry, err)
 		}
-		if atLaunch.Outcome != domain.ConformanceFailed {
-			t.Fatalf("cordoned record once the daemon was back = %+v, want the interrupted proof to revoke the earlier pass", atLaunch)
+		if len(host.launches) != 1 || len(host.runs) != 1 {
+			t.Fatalf("launches = %d, runs = %d, want the writer proof's one run and no launch beside it",
+				len(host.launches), len(host.runs))
 		}
-		if !slices.Contains(host.cancels, killed.Export.RunID) || len(host.runs) != 0 || len(f.leftBehind(t)) != 0 {
-			t.Fatalf("cancels = %v, runs = %d, kept = %v, want the interrupted run ended and released",
-				host.cancels, len(host.runs), f.leftBehind(t))
+
+		host.keepsRuns = false
+		if ran, err := f.proof.ProveHeld(ctx); err != nil || !ran {
+			t.Fatalf("retry once the host releases = ran %t, %v, want both proofs", ran, err)
 		}
-		if record, _ := f.cordonedRecord(t); record.Outcome != domain.ConformancePassed {
-			t.Fatalf("cordoned record after the next start = %+v, want its own proof's pass", record)
+		for _, launch := range []domain.StageName{domain.StageNameImplementation, domain.StageNameSpecification} {
+			if record, _ := f.cordonedRecordFor(t, launch); record.Outcome != domain.ConformancePassed {
+				t.Fatalf("cordoned %s record after the release = %+v, want a pass", launch, record)
+			}
+		}
+		if len(host.runs) != 0 || len(f.leftBehind(t)) != 0 {
+			t.Fatalf("runs = %d, kept = %v, want every run released", len(host.runs), f.leftBehind(t))
 		}
 	})
 }
