@@ -20,10 +20,7 @@ on:
   # from the changed paths and reports the required check. The macOS
   # Swift tests and the swift-format gate run in convergence-ci.yml's one
   # macOS job, which the caller gives `app_tests` whenever it selects this
-  # component (#2248). On a push to main the Linux jobs run, `generate`
-  # saving the SwiftPM mirror the PR's macOS jobs restore (`apps` here
-  # and convergence-ci.yml's `convergence`), and `swift-build-cache`
-  # saves the Swift build `convergence` restores.
+  # component (#2248).
   workflow_call:
     inputs:
       macos_runner:
@@ -70,14 +67,52 @@ jobs:
           mkdir -p .swiftpm-mirror ~/.cache/org.swift.swiftpm
           rm -rf ~/.cache/org.swift.swiftpm/repositories
           ln -s "$PWD/.swiftpm-mirror" ~/.cache/org.swift.swiftpm/repositories
+      - name: Resolve the generator cache key
+        id: generator-key
+        run: |
+          raw="$(swift --version 2>&1)"
+          if [ -z "${ImageOS:-}" ] || [ -z "${raw}" ]; then
+            echo "generator-key: empty part (ImageOS=${ImageOS:-} raw=${raw})" >&2
+            exit 1
+          fi
+          tag="$(printf '%s\n' "$raw" | sed -n 's/.*(\(swift[^ ),]*\)).*/\1/p' | head -n1)"
+          hash="$(printf '%s' "$raw" | sha256sum | awk '{print substr($1, 1, 12)}')"
+          echo "image=${ImageOS}" >>"$GITHUB_OUTPUT"
+          echo "toolchain=${tag:-swift}-${hash}" >>"$GITHUB_OUTPUT"
+      - name: Restore the generator build
+        id: generator-build
+        if: github.event_name != 'push' || steps.swiftpm-mirror.outputs.cache-hit == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            app/.build
+            ~/.cache/org.swift.swiftpm/manifests
+          key: app-generate-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.generator-key.outputs.image }}-${{ steps.generator-key.outputs.toolchain }}-${{ hashFiles('app/Package.resolved') }}
       - name: Verify generated API client (scripts/check.sh)
-        run: bash scripts/check.sh app generate
+        run: |
+          swift_bin="$(dirname "$(command -v swift)")"
+          env -i "PATH=${swift_bin}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+            "HOME=${HOME:?}" LANG=C.UTF-8 \
+            bash scripts/check.sh app generate
+      - name: Record the generator build cache result
+        if: always()
+        run: |
+          echo "cache-hit=${{ steps.generator-build.outputs.cache-hit }}"
+          du -sh app/.build ~/.cache/org.swift.swiftpm/manifests 2>/dev/null || true
       - name: Save the SwiftPM mirror
         if: github.event_name == 'push' && steps.swiftpm-mirror.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: .swiftpm-mirror
           key: ${{ steps.swiftpm-mirror.outputs.cache-primary-key }}
+      - name: Save the generator build
+        if: github.event_name == 'push' && steps.generator-build.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            app/.build
+            ~/.cache/org.swift.swiftpm/manifests
+          key: app-generate-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.generator-key.outputs.image }}-${{ steps.generator-key.outputs.toolchain }}-${{ hashFiles('app/Package.resolved') }}
 
   # The Linux-clean targets (FreesideAPI, FreesideModel, and their tests)
   # in the official Swift image, which pins the toolchain instead of

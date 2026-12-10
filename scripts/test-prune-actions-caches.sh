@@ -480,6 +480,14 @@ class TestClassificationAndPlanning(unittest.TestCase):
                 ("swiftpm-mirror-v1", "deps"),
             ),
             (
+                f"app-generate-v1-Linux-X64-ubuntu24-swift-6.3-RELEASE-0123456789ab-{HEX64}",
+                ("app-generate-v1:Linux:X64", "deps"),
+            ),
+            (
+                f"app-generate-v1-Linux-X64-ubuntu26-swift-6.4-RELEASE-ba9876543210-{HEX64_2}",
+                ("app-generate-v1:Linux:X64", "deps"),
+            ),
+            (
                 f"swiftpm-Linux-linux-{HEX64}",
                 ("swiftpm:Linux:linux", "deps"),
             ),
@@ -500,6 +508,7 @@ class TestClassificationAndPlanning(unittest.TestCase):
             f"convergence-harness-v1-macOS-ARM64-{HEX40}\n",
             f"go-mod-Linux-{HEX64}\n",
             f"swiftpm-mirror-v1-{HEX64}\n",
+            f"app-generate-v1-Linux-X64-ubuntu24-swift-6.3-RELEASE-0123456789ab-{HEX64}\n",
             f"swiftpm-Linux-linux-{HEX64}\n",
             f"prefix-go-mod-Linux-{HEX64}",
             f"go-mod-Linux-{HEX64}-extra",

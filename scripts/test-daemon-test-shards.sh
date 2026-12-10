@@ -598,10 +598,13 @@ class Coverage(unittest.TestCase):
             spotlight = re.search(r'^      - name: Turn Spotlight off\n(.*?)(?=^      (?:- |#))',
                                   job, re.M | re.S).group(1)
             self.assertIn("        if: runner.environment != 'self-hosted'\n", spotlight)
-        for job in (convergence, app_jobs['apps']):
+        convergence_mirror_if = ("runner.environment != 'self-hosted' && "
+                                 "(steps.swift-build.outputs.cache-hit != 'true' || inputs.app_tests)")
+        for job, mirror_if in ((convergence, convergence_mirror_if),
+                               (app_jobs['apps'], "runner.environment != 'self-hosted'")):
             link = re.search(r'^      - name: Link the SwiftPM mirror into SwiftPM\'s cache\n(.*?)(?=^      (?:- |#))',
                              job, re.M | re.S).group(1)
-            self.assertIn("        if: runner.environment != 'self-hosted'\n", link)
+            self.assertIn(f"        if: {mirror_if}\n", link)
         self.assertIn("          FREESIDE_SCREENSHOT_OUTPUT: ${{ runner.temp }}/freeside-screenshot-regressions\n",
                       step('Run the convergence pass (scripts/check.sh)'))
         self.assertIn("          path: ${{ runner.temp }}/freeside-screenshot-regressions\n",
@@ -809,6 +812,15 @@ class Coverage(unittest.TestCase):
             self.assertIn('        uses: actions/cache/restore@v4\n', restore)
             self.assertIn(mirror, restore)
         self.assertIn('ln -s "$PWD/.swiftpm-mirror" ~/Library/Caches/org.swift.swiftpm/repositories\n', convergence)
+        mirror_guard = f"        if: {convergence_mirror_if}\n"
+        self.assertLess(reader_titles.index('Restore the Swift build'),
+                        reader_titles.index('Restore the SwiftPM mirror'))
+        self.assertLess(reader_titles.index('Restore the SwiftPM mirror'),
+                        reader_titles.index("Link the SwiftPM mirror into SwiftPM's cache"))
+        self.assertLess(reader_titles.index("Link the SwiftPM mirror into SwiftPM's cache"),
+                        reader_titles.index('Run the convergence pass (scripts/check.sh)'))
+        for title in ('Restore the SwiftPM mirror', "Link the SwiftPM mirror into SwiftPM's cache"):
+            self.assertIn(mirror_guard, reader[title], title)
         self.assertIn('ln -s "$PWD/.swiftpm-mirror" ~/.cache/org.swift.swiftpm/repositories\n', generate)
         self.assertIn('ln -s "$PWD/.swiftpm-mirror" ~/Library/Caches/org.swift.swiftpm/repositories\n', app_jobs['apps'])
         self.assertNotIn('actions/cache@v4', app_jobs['apps'])
@@ -819,6 +831,53 @@ class Coverage(unittest.TestCase):
         self.assertIn("        if: github.event_name == 'push' && steps.swiftpm-mirror.outputs.cache-hit != 'true'\n"
                       "        uses: actions/cache/save@v4\n        with:\n          path: .swiftpm-mirror\n"
                       "          key: ${{ steps.swiftpm-mirror.outputs.cache-primary-key }}\n", generate)
+        generate_steps = re.findall(r'^      - (.*?)\n(.*?)(?=^      (?:- |#)|^  #|\Z)', generate, re.M | re.S)
+        generate_titles = [title.removeprefix('name: ') for title, _ in generate_steps]
+        generate_body = {title.removeprefix('name: '): body for title, body in generate_steps}
+        gen_key_step = generate_body['Resolve the generator cache key']
+        self.assertIn('        id: generator-key\n', gen_key_step)
+        self.assertIn('raw="$(swift --version 2>&1)"\n', gen_key_step)
+        self.assertIn('if [ -z "${ImageOS:-}" ] || [ -z "${raw}" ]; then\n', gen_key_step)
+        self.assertIn('echo "image=${ImageOS}" >>"$GITHUB_OUTPUT"\n', gen_key_step)
+        self.assertIn('echo "toolchain=${tag:-swift}-${hash}" >>"$GITHUB_OUTPUT"\n', gen_key_step)
+        gen_cache = (
+            "          path: |\n"
+            "            app/.build\n"
+            "            ~/.cache/org.swift.swiftpm/manifests\n"
+            "          key: app-generate-v1-${{ runner.os }}-${{ runner.arch }}-"
+            "${{ steps.generator-key.outputs.image }}-${{ steps.generator-key.outputs.toolchain }}-"
+            "${{ hashFiles('app/Package.resolved') }}\n"
+        )
+        gen_restore = generate_body['Restore the generator build']
+        self.assertIn('        id: generator-build\n', gen_restore)
+        self.assertIn("        if: github.event_name != 'push' || steps.swiftpm-mirror.outputs.cache-hit == 'true'\n",
+                      gen_restore)
+        self.assertIn('        uses: actions/cache/restore@v4\n', gen_restore)
+        self.assertIn(gen_cache, gen_restore)
+        self.assertNotIn('restore-keys', gen_restore)
+        gen_verify = generate_body['Verify generated API client (scripts/check.sh)']
+        self.assertNotIn('        if:', gen_verify)
+        self.assertIn('env -i ', gen_verify)
+        self.assertIn('bash scripts/check.sh app generate\n', gen_verify)
+        gen_save = generate_body['Save the generator build']
+        self.assertIn("        if: github.event_name == 'push' && steps.generator-build.outputs.cache-hit != 'true'\n",
+                      gen_save)
+        self.assertIn('        uses: actions/cache/save@v4\n', gen_save)
+        self.assertIn(gen_cache, gen_save)
+        self.assertEqual(gen_restore.split('        with:\n', 1)[1].strip(),
+                         gen_save.split('        with:\n', 1)[1].strip())
+        self.assertLess(generate_titles.index('Restore the SwiftPM mirror'),
+                        generate_titles.index("Link the SwiftPM mirror into SwiftPM's cache"))
+        self.assertLess(generate_titles.index("Link the SwiftPM mirror into SwiftPM's cache"),
+                        generate_titles.index('Resolve the generator cache key'))
+        self.assertLess(generate_titles.index('Resolve the generator cache key'),
+                        generate_titles.index('Restore the generator build'))
+        self.assertLess(generate_titles.index('Restore the generator build'),
+                        generate_titles.index('Verify generated API client (scripts/check.sh)'))
+        self.assertLess(generate_titles.index('Verify generated API client (scripts/check.sh)'),
+                        generate_titles.index('Save the SwiftPM mirror'))
+        self.assertLess(generate_titles.index('Verify generated API client (scripts/check.sh)'),
+                        generate_titles.index('Save the generator build'))
         self.assertNotIn('actions/cache/save', app_jobs['linux'])
         scripts_ci = (root / '.github/workflows/scripts-ci.yml').read_text()
         self.assertIn('  workflow_call:\n', scripts_ci)
