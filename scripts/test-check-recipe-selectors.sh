@@ -5,8 +5,8 @@
 # and no network, runs scripts/check-recipe-selectors.py against them, and
 # asserts the PR workflow runs the check on every pull request. It also runs
 # the real select step from pull-request.yml against stubbed file lists to
-# check which component README files skip CI. Exit code: 0 when every
-# assertion passes, 1 otherwise.
+# check README exclusions, per-workflow scoping, and scripts_mac_installer
+# wiring. Exit code: 0 when every assertion passes, 1 otherwise.
 set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -239,6 +239,44 @@ run_check
 assert_rc 1
 assert_contains "selector 'daemon' excludes 'daemon/main.go', which is not an exact README.md path"
 
+begin_case "workflow entries in selectors pass when omitted from command paths"
+agreeing
+sed -i.bak "s|'!daemon/README.md'|& .github/workflows/daemon-ci.yml|" "$DIR/workflow.yml"
+sed -i.bak "s|select_component scripts scripts/ .githooks/|& .github/workflows/|" "$DIR/workflow.yml"
+run_check
+assert_rc 0
+assert_contains 'recipe paths agree with 4 CI selectors'
+
+begin_case "a workflow file in a command's paths fails even when the selector lists it"
+agreeing
+sed -i.bak "s|'!daemon/README.md'|& .github/workflows/daemon-ci.yml|" "$DIR/workflow.yml"
+edit_recipe 'r["commands"][1]["paths"].append(".github/workflows/daemon-ci.yml")'
+run_check
+assert_rc 1
+assert_contains "differ from selector 'daemon'"
+
+begin_case "a workflow directory in a command's paths fails even when the selector lists it"
+agreeing
+sed -i.bak "s|select_component scripts scripts/ .githooks/|& .github/workflows/|" "$DIR/workflow.yml"
+edit_recipe 'r["commands"][3]["paths"].append(".github/workflows/")'
+run_check
+assert_rc 1
+assert_contains "differ from selector 'scripts'"
+
+begin_case "a workflow exclusion fails as a non-README.md exclusion"
+agreeing
+sed -i.bak "s|'!daemon/README.md'|& '!.github/workflows/daemon-ci.yml'|" "$DIR/workflow.yml"
+run_check
+assert_rc 1
+assert_contains "selector 'daemon' excludes '.github/workflows/daemon-ci.yml', which is not an exact README.md path"
+
+begin_case "a workflow entry with glob characters fails"
+agreeing
+sed -i.bak "s|'!daemon/README.md'|& '.github/workflows/*.yml'|" "$DIR/workflow.yml"
+run_check
+assert_rc 1
+assert_contains "selector 'daemon' workflow entry '.github/workflows/*.yml' contains glob characters"
+
 begin_case "a selector defined twice is an input error"
 agreeing
 echo '          select_component app app/' >>"$DIR/workflow.yml"
@@ -352,6 +390,146 @@ RC=$?
 set -e
 assert_rc 0
 assert_contains 'PASS: select step skips exactly the listed README files'
+
+begin_case "the real select step scopes workflow files and scripts_mac_installer"
+set +e
+OUT=$(python3 - "$SCRIPT_DIR/.." 2>&1 <<'PY'
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+root = Path(sys.argv[1])
+caller = (root / '.github/workflows/pull-request.yml').read_text()
+body = caller.split('        run: |\n', 1)[1].split('\n  daemon:', 1)[0]
+script = """if (( BASH_VERSINFO[0] < 4 )); then
+mapfile() {
+  [[ $1 == -t && $2 == files ]] || return 1
+  files=()
+  while IFS= read -r line; do files[${#files[@]}]=$line; done
+}
+fi
+""" + '\n'.join(line[10:] for line in body.splitlines())
+components = ('daemon', 'app', 'api', 'docs', 'scripts', 'convergence', 'vocabulary')
+all_components = set(components)
+cases = [
+    (['.github/workflows/daemon-ci.yml'], None, {'daemon', 'scripts'}, False),
+    (['.github/workflows/app-ci.yml'], None, {'app', 'scripts'}, False),
+    (['.github/workflows/api-ci.yml'], None, {'api', 'scripts'}, False),
+    (['.github/workflows/docs-ci.yml'], None, {'docs', 'scripts'}, False),
+    (['.github/workflows/convergence-ci.yml'], None, {'convergence', 'scripts'}, False),
+    (['.github/workflows/vocabulary-ci.yml'], None, {'vocabulary', 'scripts'}, False),
+    (['.github/workflows/scripts-ci.yml'], None, {'scripts'}, True),
+    (['.github/workflows/pull-request.yml'], None, all_components, True),
+    (['.github/workflows/tier-a-paths.yml'], None, {'scripts'}, False),
+    (['.github/workflows/daemon-vuln.yml'], None, {'scripts'}, False),
+    (['.github/workflows/new-check.yml'], None, {'scripts'}, False),
+    (['scripts/check.sh'], None, all_components, True),
+    (['app/scripts/install-mac-app.sh'], None, {'app', 'scripts', 'convergence', 'vocabulary'}, True),
+    (['.githooks/commit-msg'], None, {'scripts'}, True),
+    (['.github/workflows/daemon-ci.yml', 'app/scripts/install-mac-app.sh'], None,
+     {'daemon', 'app', 'scripts', 'convergence', 'vocabulary'}, True),
+    (['README.md'], 3000, all_components, True),
+]
+failures = []
+with tempfile.TemporaryDirectory() as temporary:
+    directory = Path(temporary)
+    fake = directory / 'gh'
+    fake.write_text('#!/bin/sh\nprintf "%s\\n" "$CHANGED_PATHS"\n')
+    fake.chmod(0o755)
+    output = directory / 'outputs'
+    for paths, changed_count, wanted, mac_installer in cases:
+        output.write_text('')
+        count = len(paths) if changed_count is None else changed_count
+        env = dict(os.environ, PATH=str(directory) + os.pathsep + os.environ['PATH'],
+                   CHANGED_PATHS='\n'.join(paths), CHANGED_FILES=str(count),
+                   GITHUB_OUTPUT=str(output), GITHUB_REPOSITORY='freeside-ai/freeside', PR='1')
+        result = subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True)
+        if result.returncode != 0:
+            failures.append(f'{paths}: exit {result.returncode}: {result.stderr}')
+            continue
+        selected = dict(line.split('=', 1) for line in output.read_text().splitlines())
+        expected = {c: str(c in wanted).lower() for c in components}
+        expected['scripts_mac_installer'] = str(mac_installer).lower()
+        for key, want in expected.items():
+            if selected.get(key) != want:
+                failures.append(f'{paths}: {key}={selected.get(key)}, want {want}')
+for failure in failures:
+    print('FAIL: ' + failure)
+if not failures:
+    print('PASS: select step scopes workflow files and scripts_mac_installer')
+sys.exit(1 if failures else 0)
+PY
+)
+RC=$?
+set -e
+assert_rc 0
+assert_contains 'PASS: select step scopes workflow files and scripts_mac_installer'
+
+begin_case "pull-request.yml and scripts-ci.yml wire mac_installer and keep path parity"
+set +e
+OUT=$(python3 - "$SCRIPT_DIR/.." 2>&1 <<'PY'
+import re
+import shlex
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+caller = (root / '.github/workflows/pull-request.yml').read_text()
+scripts_ci = (root / '.github/workflows/scripts-ci.yml').read_text()
+
+caller_jobs = dict(re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)', caller, re.M | re.S))
+assert '      scripts_mac_installer: ${{ steps.select.outputs.scripts_mac_installer }}\n' in caller_jobs['select']
+scripts_job = [line.strip() for line in caller_jobs['scripts'].splitlines()
+               if line.strip() and not line.lstrip().startswith('#')]
+assert scripts_job == [
+    'needs: select',
+    "if: needs.select.outputs.scripts == 'true'",
+    'uses: ./.github/workflows/scripts-ci.yml',
+    'with:',
+    "mac_installer: ${{ needs.select.outputs.scripts_mac_installer == 'true' }}",
+], scripts_job
+
+workflow_call = re.search(r'^  workflow_call:\n(.*?)(?=^\S|\Z)', scripts_ci, re.M | re.S)
+assert workflow_call, 'missing workflow_call in scripts-ci.yml'
+call_body = workflow_call.group(1)
+mac_input = re.search(r'^    inputs:\n(.*?)(?=^    \S|\Z)', call_body, re.M | re.S)
+assert mac_input, 'missing workflow_call.inputs in scripts-ci.yml'
+mac_block = re.search(r'^      mac_installer:\n(.*?)(?=^      \S|\Z)', mac_input.group(1), re.M | re.S)
+assert mac_block, 'missing workflow_call.inputs.mac_installer in scripts-ci.yml'
+assert '        type: boolean\n' in mac_block.group(1), mac_block.group(1)
+assert '        default: true\n' in mac_block.group(1), mac_block.group(1)
+
+scripts_jobs = dict(re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)', scripts_ci, re.M | re.S))
+assert "    if: github.event_name == 'push' || inputs.mac_installer\n" in scripts_jobs['mac-installer'], (
+    scripts_jobs['mac-installer']
+)
+assert not re.search(r'^    if:', scripts_jobs['test'], re.M), scripts_jobs['test']
+assert not re.search(r'^    if:', scripts_jobs['trackercollect'], re.M), scripts_jobs['trackercollect']
+
+joined = re.sub(r'\\\n', ' ', caller)
+scripts_selector = re.search(r'^\s*select_component scripts (.+)$', joined, re.M)
+assert scripts_selector, 'missing select_component scripts'
+scripts_paths = shlex.split(scripts_selector.group(1), comments=True)
+mac_match = re.search(
+    r'scripts_mac_installer=false\n\s*if \[\[ \$select_all == true \]\] \|\| changed_under ([^;]+); then',
+    joined,
+)
+assert mac_match, 'missing scripts_mac_installer changed_under guard'
+mac_paths = shlex.split(mac_match.group(1), comments=True)
+expected_mac = {p for p in scripts_paths if not p.startswith('.github/workflows/')} | {
+    '.github/workflows/scripts-ci.yml'
+}
+assert len(mac_paths) == len(set(mac_paths)), mac_paths
+assert set(mac_paths) == expected_mac, (sorted(mac_paths), sorted(expected_mac))
+print('PASS: mac_installer wiring and path parity match')
+PY
+)
+RC=$?
+set -e
+assert_rc 0
+assert_contains 'PASS: mac_installer wiring and path parity match'
 
 echo
 echo "passed $pass assertion(s), failed $fail"

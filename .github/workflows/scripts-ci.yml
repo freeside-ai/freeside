@@ -35,6 +35,11 @@ on:
   # Pull requests run this through pull-request.yml, which selects it
   # from the changed paths and reports the required check.
   workflow_call:
+    inputs:
+      mac_installer:
+        description: Run the macOS real-Swift installer matrix
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -103,6 +108,7 @@ jobs:
   # mutation cases, which skip here and run in the `test` job.
   mac-installer:
     name: Mac installer real-Swift matrix
+    if: github.event_name == 'push' || inputs.mac_installer
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
