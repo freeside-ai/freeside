@@ -358,10 +358,83 @@ jobs:
           path: evidence/
           if-no-files-found: error
 
+  macos-main-wait:
+    name: macos-main queue wait
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push'
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Wait for burst merges and active PR runs to settle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SETTLE_SECONDS: "180"
+          POLL_SECONDS: "60"
+          QUIET_POLLS: "2"
+          MAX_WAIT_SECONDS: "1500"
+          ACTIVE_WINDOW_SECONDS: "3600"
+        run: |
+          set -euo pipefail
+          start=$(date +%s)
+          if (( SETTLE_SECONDS > 0 )); then
+            sleep "$SETTLE_SECONDS"
+          fi
+          saw_active=0
+          quiet_streak=0
+          while (( $(date +%s) - start < MAX_WAIT_SECONDS )); do
+            cutoff=$(( $(date +%s) - ACTIVE_WINDOW_SECONDS ))
+            active=0
+            for status in queued in_progress; do
+              if ! response=$(gh api "repos/${REPO}/actions/workflows/pull-request.yml/runs?status=${status}&per_page=100"); then
+                echo "macos-main-wait: failed to query ${status} pull-request.yml runs; failing open" >&2
+                exit 0
+              fi
+              if ! count=$(jq -er --argjson cutoff "$cutoff" '(.workflow_runs | if type == "array" then . else error("workflow_runs not array") end) | map(select(((.updated_at // .created_at) | fromdateiso8601) >= $cutoff)) | length' <<<"$response"); then
+                echo "macos-main-wait: failed to parse ${status} pull-request.yml runs; failing open" >&2
+                exit 0
+              fi
+              if [[ ! $count =~ ^[0-9]+$ ]]; then
+                echo "macos-main-wait: unexpected ${status} run count '${count}'; failing open" >&2
+                exit 0
+              fi
+              active=$(( active + count ))
+            done
+            if (( active == 0 )); then
+              if (( saw_active == 0 )); then
+                echo "macos-main-wait: no active pull-request.yml runs; proceeding"
+                exit 0
+              fi
+              quiet_streak=$(( quiet_streak + 1 ))
+              if (( quiet_streak >= QUIET_POLLS )); then
+                echo "macos-main-wait: ${quiet_streak} consecutive quiet polls; proceeding"
+                exit 0
+              fi
+            else
+              saw_active=1
+              quiet_streak=0
+            fi
+            elapsed=$(( $(date +%s) - start ))
+            remaining=$(( MAX_WAIT_SECONDS - elapsed ))
+            if (( remaining <= 0 )); then
+              break
+            fi
+            sleep_for=$POLL_SECONDS
+            if (( remaining < sleep_for )); then
+              sleep_for=$remaining
+            fi
+            echo "macos-main-wait: active=${active} quiet_polls=${quiet_streak}/${QUIET_POLLS} elapsed=${elapsed}s; sleeping ${sleep_for}s"
+            sleep "$sleep_for"
+          done
+          echo "macos-main-wait: reached ${MAX_WAIT_SECONDS}s wait cap; proceeding"
+
   macos-main:
     name: macos (test, rest + freesided + store + integration 1-3/3)
     runs-on: xcode-27
     if: github.event_name == 'push'
+    needs: [macos-main-wait]
     steps:
       - uses: actions/checkout@v4
         with:
