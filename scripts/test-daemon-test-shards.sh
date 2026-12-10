@@ -883,7 +883,95 @@ class Coverage(unittest.TestCase):
                         generate_titles.index('Save the SwiftPM mirror'))
         self.assertLess(generate_titles.index('Verify generated API client (scripts/check.sh)'),
                         generate_titles.index('Save the generator build'))
-        self.assertNotIn('actions/cache/save', app_jobs['linux'])
+        self.assertIn('comment-tools', app_jobs)
+        self.assertNotIn('app comment-tools', app_jobs['linux'])
+        linux_specs = (
+            ('linux', 'app', 'app/Package.resolved', 'swift-linux-build-v1',
+             'Build and test the Linux targets (scripts/check.sh)', 'bash scripts/check.sh app linux'),
+            ('comment-tools', 'app/CommentTools', 'app/CommentTools/Package.resolved',
+             'swift-comment-tools-build-v1',
+             'Test the Swift comment tools (scripts/check.sh)', 'bash scripts/check.sh app comment-tools'),
+        )
+        for job_name, tree_path, resolved_path, prefix, check_title, check_cmd in linux_specs:
+            job = app_jobs[job_name]
+            self.assertIn('    runs-on: ubuntu-latest\n', job, job_name)
+            self.assertIn('    container: swift:6.3\n', job, job_name)
+            self.assertNotIn('actions/cache@v4', job, job_name)
+            job_steps = re.findall(r'^      - (.*?)\n(.*?)(?=^      (?:- |#)|\Z)', job, re.M | re.S)
+            step_map = {title.removeprefix('name: '): body for title, body in job_steps}
+            step_titles = [title.removeprefix('name: ') for title, _ in job_steps]
+            self.assertIn('        id: swift-key\n', step_map['Resolve the Linux Swift build key'], job_name)
+            self.assertIn('safe.directory "$GITHUB_WORKSPACE"', step_map['Resolve the Linux Swift build key'], job_name)
+            self.assertIn(f'tree="$(git rev-parse HEAD:{tree_path})"',
+                          step_map['Resolve the Linux Swift build key'], job_name)
+            swiftpm_restore = step_map['Restore SwiftPM dependencies']
+            self.assertIn('        id: swiftpm\n        uses: actions/cache/restore@v4\n', swiftpm_restore, job_name)
+            self.assertIn(f"          key: swiftpm-${{{{ runner.os }}}}-${{{{ github.job }}}}-${{{{ hashFiles('{resolved_path}') }}}}\n",
+                          swiftpm_restore, job_name)
+            self.assertIn('          restore-keys: swiftpm-${{ runner.os }}-${{ github.job }}-\n',
+                          swiftpm_restore, job_name)
+            build_key = (f'{prefix}-${{{{ runner.os }}}}-${{{{ runner.arch }}}}-'
+                         '${{ steps.swift-key.outputs.platform }}-${{ steps.swift-key.outputs.toolchain }}-'
+                         '${{ steps.swift-key.outputs.tree }}')
+            build_prefix = (f'{prefix}-${{{{ runner.os }}}}-${{{{ runner.arch }}}}-'
+                            '${{ steps.swift-key.outputs.platform }}-${{ steps.swift-key.outputs.toolchain }}-')
+            pr_restore = step_map['Restore the Linux Swift build']
+            self.assertIn('        id: swift-build-pr\n'
+                          "        if: github.event_name != 'push'\n"
+                          '        uses: actions/cache/restore@v4\n', pr_restore, job_name)
+            self.assertIn(f'          path: {tree_path}/.build\n'
+                          f'          key: {build_key}\n'
+                          f'          restore-keys: {build_prefix}\n', pr_restore, job_name)
+            prepare = step_map['Prepare the restored Linux Swift build']
+            self.assertIn("        if: github.event_name != 'push' && steps.swift-build-pr.outputs.cache-matched-key != ''\n",
+                          prepare, job_name)
+            self.assertIn(f'bash scripts/swift-build-warm.sh restore {tree_path} || status=$?', prepare, job_name)
+            self.assertIn(f'if [ "$status" -eq 3 ]; then rm -rf {tree_path}/.build; elif [ "$status" -ne 0 ]; then exit "$status"; fi',
+                          prepare, job_name)
+            main_lookup = step_map['Look up the Linux Swift build']
+            self.assertIn('        id: swift-build-main\n'
+                          "        if: github.event_name == 'push'\n"
+                          '        uses: actions/cache/restore@v4\n', main_lookup, job_name)
+            self.assertIn(f'          path: {tree_path}/.build\n'
+                          f'          key: {build_key}\n'
+                          '          lookup-only: true\n', main_lookup, job_name)
+            self.assertNotIn('restore-keys', main_lookup, job_name)
+            self.assertIn(f'        run: {check_cmd}\n', step_map[check_title], job_name)
+            record_times = step_map['Record the Linux source file times']
+            self.assertIn("        if: github.event_name == 'push' && steps.swift-build-main.outputs.cache-hit != 'true'\n",
+                          record_times, job_name)
+            self.assertIn(f'bash scripts/swift-build-warm.sh save {tree_path}', record_times, job_name)
+            save_steps = [(title.removeprefix('name: '), body) for title, body in job_steps
+                          if 'actions/cache/save' in body]
+            self.assertEqual([title for title, _ in save_steps],
+                             ['Save SwiftPM dependencies', 'Save the Linux Swift build'], job_name)
+            self.assertIn("        if: github.event_name == 'push' && steps.swiftpm.outputs.cache-hit != 'true'\n"
+                          '        uses: actions/cache/save@v4\n'
+                          '        with:\n'
+                          '          path: ~/.cache/org.swift.swiftpm\n'
+                          '          key: ${{ steps.swiftpm.outputs.cache-primary-key }}\n',
+                          save_steps[0][1], job_name)
+            self.assertIn("        if: github.event_name == 'push' && steps.swift-build-main.outputs.cache-hit != 'true'\n"
+                          '        uses: actions/cache/save@v4\n'
+                          '        with:\n'
+                          f'          path: {tree_path}/.build\n'
+                          '          key: ${{ steps.swift-build-main.outputs.cache-primary-key }}\n',
+                          save_steps[1][1], job_name)
+            self.assertLess(step_titles.index('Prepare the restored Linux Swift build'),
+                            step_titles.index(check_title), job_name)
+            self.assertLess(step_titles.index(check_title),
+                            step_titles.index('Save SwiftPM dependencies'), job_name)
+            self.assertLess(step_titles.index(check_title),
+                            step_titles.index('Record the Linux source file times'), job_name)
+            self.assertLess(step_titles.index('Record the Linux source file times'),
+                            step_titles.index('Save the Linux Swift build'), job_name)
+            result_step = step_map['Record the Linux Swift build cache result']
+            self.assertIn('        if: always()\n', result_step, job_name)
+            self.assertIn('pr-cache-hit=${{ steps.swift-build-pr.outputs.cache-hit }}', result_step, job_name)
+            self.assertIn('pr-cache-matched-key=${{ steps.swift-build-pr.outputs.cache-matched-key }}',
+                          result_step, job_name)
+            self.assertIn('main-cache-hit=${{ steps.swift-build-main.outputs.cache-hit }}', result_step, job_name)
+            self.assertIn(f'du -sh {tree_path}/.build', result_step, job_name)
         scripts_ci = (root / '.github/workflows/scripts-ci.yml').read_text()
         self.assertIn('  workflow_call:\n', scripts_ci)
         scripts_jobs = dict(re.findall(r'^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:|\Z)',

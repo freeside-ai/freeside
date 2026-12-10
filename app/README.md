@@ -703,6 +703,34 @@ prefix bump, or a hit would run a bundle built with other flags. To retire
 every entry, bump the `swift-build-v3` prefix in both workflows and in
 `scripts/test-daemon-test-shards.sh`.
 
+CI's Linux Swift build caches hold `app/.build` for app CI's `linux` job
+(`FreesideModel`) and `app/CommentTools/.build` for its parallel
+`comment-tools` job inside `container: swift:6.3` (#4450). Their keys are
+`swift-linux-build-v1-<os>-<arch>-<platform>-<toolchain>-<app/ tree>` and
+`swift-comment-tools-build-v1-<os>-<arch>-<platform>-<toolchain>-<app/CommentTools/ tree>`,
+where `platform` is `$ID$VERSION_ID` from `/etc/os-release`, `toolchain` is
+the parenthesized release token from `swift --version`, and the tree is
+`git rev-parse HEAD:app` or `HEAD:app/CommentTools`. Both jobs separate
+the `main` cold-writer path from the PR restore path: on a push to `main`,
+each job runs an exact-key `lookup-only: true` check, never restores a
+fallback `.build`, compiles cold, and runs `scripts/swift-build-warm.sh
+save` plus `actions/cache/save@v4` only after its tests pass on a miss
+(alongside its push-only `Package.resolved`-keyed SwiftPM dependency cache).
+On a PR, each job restores its exact key or newest prefix fallback from
+`main` and runs `scripts/swift-build-warm.sh restore` before `scripts/check.sh`,
+wiping `.build` and falling back to a clean build if the hook exits `3`
+(missing or unusable `source-times.tsv`). Because `swift:6.3` ships
+`libpython3.12-stdlib` without the `python3` binary, the restore and save
+steps install `python3-minimal` when `python3` is absent
+(`devlog/2026-12-10-0001-linux-swift-warm-python-minimal.md`). To retire
+either cache prefix, bump `swift-linux-build-v1` or
+`swift-comment-tools-build-v1` in `.github/workflows/app-ci.yml`,
+`scripts/test-daemon-test-shards.sh`, its rule in
+`scripts/prune-actions-caches.py`, and its cases in
+`scripts/test-prune-actions-caches.sh`, then delete old entries with
+`gh cache list --repo freeside-ai/freeside` and
+`gh cache delete --repo freeside-ai/freeside <id>`.
+
 CI's convergence harness cache holds the `freeside-signet-dev` binary the
 `convergence` job launches, so a PR that leaves `daemon/` alone skips Go
 entirely there: `setup-go`, both Go caches, and the harness build (#3293).
