@@ -5278,3 +5278,38 @@ daemon's host.
 (Owner decisions of 2026-12-09; planned in #4395;
 the owner accepts the revision by merging its pull request;
 [decision note](../../devlog/2026-12-10-1220-place-every-role-on-any-host.md).)
+
+## Revision 156 ("A Delegated Proof Session Lands Its Crash Kill"):
+
+1. **The one-run delegation also covers killing the `prod` daemon with
+   `KILL`** (Section [10](../plan.md#10-operations-and-onboarding), Environments),
+   by the same fixed pattern as the `TERM` kill: only the daemon launchd
+   started, and only when exactly one process matches. The grant stays
+   one run long, in the owner's own words in that run's session, enforced
+   by the owner's harness permission rules, and closed. A kill by process
+   ID stays outside it.
+2. **The `KILL` is for a crash step only** (Section
+   [10](../plan.md#10-operations-and-onboarding), Environments). The session uses it
+   only for a crash step the proof's contract names, which a permission
+   rule can't check, so the session checks it. Every other restart still
+   uses `TERM`. Under a grant, the crash kill stops being a timed ask to
+   the operator; it falls back to one when there is no grant, when the
+   harness refuses the line, or when the pattern doesn't match exactly one
+   process.
+3. **The grant's phrase changes** from `Delegate prod lifecycle and run
+   setup for this run` to `Delegate prod lifecycle, crash kill, and run
+   setup for this run`, so a phrase an owner learned under revision 147
+   doesn't silently grant the kill. Revision 139's and revision 147's
+   phrases grant nothing.
+
+Rejected: delegating an arbitrary `kill -9 <pid>`, which a permission rule
+can't tell from a kill of any other process; `KILL` for every restart,
+which turns an orderly shutdown into a crash for steps that don't test
+one; keeping the timed cue to a person, which in the #3208 proof landed
+the kill 72 minutes into the attempt; and keeping revision 147's phrase,
+which would grant the kill to an owner who didn't ask for it.
+
+(Owner decision of 2026-12-10, filing tracker #4507 from the 2026-12-09
+exit-run automation review; #4504; the owner accepts the revision by
+merging its pull request;
+[decision note](../../devlog/2026-12-10-1417-delegate-prod-crash-kill.md).)
