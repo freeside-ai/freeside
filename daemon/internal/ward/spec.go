@@ -392,6 +392,11 @@ type BuildCacheSource interface {
 	Unpack(ctx context.Context, dir string) (domain.Digest, error)
 }
 
+const (
+	WriterAgentUID = "1001"
+	WriterAgentGID = "1001"
+)
+
 type HandoffSpec struct {
 	RunID           string
 	WorkspaceSizeMB int64

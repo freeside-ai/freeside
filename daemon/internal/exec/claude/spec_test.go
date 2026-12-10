@@ -101,7 +101,7 @@ func TestHandoffSpecBindsContainmentAndInstructions(t *testing.T) {
 	}
 	command := strings.Join(hs.Agent.Command, " ")
 	for _, required := range []string{
-		"setpriv --reuid=" + agentUID,
+		"setpriv --reuid=" + ward.WriterAgentUID,
 		"--bounding-set=-all --no-new-privs",
 		writerOutcomePath,
 	} {
@@ -641,8 +641,8 @@ func TestAgentCommandKeepsTheOutcomeMarkerOutOfWriterReach(t *testing.T) {
 	privateLaunch := at("rm -rf '" + launchDir + "'; mkdir '" + launchDir + "'; chown 0:0 '" + launchDir +
 		"'; chmod 0700 '" + launchDir + "'")
 
-	dropWorkspace := at("chown -hR " + agentUID + ":" + agentGID)
-	drop := at("setpriv --reuid=" + agentUID + " --regid=" + agentGID)
+	dropWorkspace := at("chown -hR " + ward.WriterAgentUID + ":" + ward.WriterAgentGID)
+	drop := at("setpriv --reuid=" + ward.WriterAgentUID + " --regid=" + ward.WriterAgentGID)
 	for _, flag := range []string{
 		"--clear-groups", "--inh-caps=-all", "--ambient-caps=-all",
 		"--bounding-set=-all", "--no-new-privs",
@@ -880,8 +880,8 @@ func TestAgentCommandHydratesBeforeTheOwnershipDrop(t *testing.T) {
 	hydrate := at("( cd '" + workspaceDir + "' && HOME='" + prepareHome +
 		"' LC_ALL=C '/usr/local/bin/freeside-project-prepare' )")
 	prepareStatus := at("prepare_status=$?")
-	sweep := at("chown -hR " + agentUID + ":" + agentGID)
-	drop := at("setpriv --reuid=" + agentUID)
+	sweep := at("chown -hR " + ward.WriterAgentUID + ":" + ward.WriterAgentGID)
+	drop := at("setpriv --reuid=" + ward.WriterAgentUID)
 	marker := at("> '" + writerOutcomePath + "'")
 	cleanup := at("rm -rf -- '" + workspaceDir + "/node_modules'")
 
