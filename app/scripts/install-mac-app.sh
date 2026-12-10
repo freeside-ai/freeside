@@ -47,11 +47,20 @@
 # directories only.
 #
 # The installer builds freesided from this checkout with
-# `go build -trimpath -buildvcs=false`, so the same sources give the same
-# bytes, and copies it into the app bundle before the app receives its final
-# code-signature seal. --daemon-path supplies a binary to use instead. The
-# bundle's Info.plist records the checkout's commit (FreesideBuildCommit,
-# with -dirty for uncommitted changes) and the sha256 of the unsigned daemon
+# `go build -trimpath -buildvcs=false` and GOFLAGS cleared, so the same
+# sources give the same bytes from any checkout, and copies it into the app
+# bundle before the app receives its final code-signature seal. The build
+# is stamped with `-ldflags "-X main.version=<name>"`, the name the daemon
+# reports and a cordon host's hello compares (other_build): the last commit
+# that changed daemon/ (`git log -1 --format=%H HEAD -- daemon`), with
+# -dirty for uncommitted or untracked changes under daemon/. The name changes exactly
+# when the daemon's sources do, so an app-only update still leaves the
+# daemon's bytes unchanged. It assumes a full checkout; in a shallow one the
+# last daemon commit can read as the shallow boundary. --daemon-path
+# supplies a binary to use instead. The bundle's Info.plist records the
+# checkout's commit (FreesideBuildCommit, with -dirty for any uncommitted
+# change), the build name (FreesideDaemonBuild, only when the installer
+# built the daemon), and the sha256 of the unsigned daemon
 # (FreesideDaemonDigest).
 #
 # An update that leaves the daemon unchanged (same digest, LaunchAgent, and
@@ -1145,15 +1154,20 @@ checkout_status=$(git -C "$repo_root" status --porcelain) ||
 [[ -z "$checkout_status" ]] || build_commit+="-dirty"
 echo "install-mac-app: building commit $build_commit"
 
-# -trimpath and -buildvcs=false keep the checkout's path and VCS state out
-# of the binary, so the same sources give the same bytes from any checkout,
-# and an unchanged daemon can be recognized by its digest below. GOFLAGS is
-# cleared so an operator's setting cannot change the bytes either.
 if [[ "$daemon_path_given" == false ]]; then
+    daemon_build=$(git -C "$repo_root" log -1 --no-show-signature --format=%H HEAD -- daemon) ||
+        die "could not read the last daemon commit of the checkout at $repo_root"
+    [[ -n "$daemon_build" ]] ||
+        die "the checkout at $repo_root has no commit that changed daemon/"
+    daemon_status=$(git -C "$repo_root" status --porcelain --untracked-files=all -- daemon) ||
+        die "could not read the daemon status of the checkout at $repo_root"
+    [[ -z "$daemon_status" ]] || daemon_build+="-dirty"
+    echo "install-mac-app: daemon build $daemon_build"
     daemon_path="$build_dir/freesided"
     daemon_build_log="$build_dir/go-build.log"
     echo "install-mac-app: building freesided (log: $daemon_build_log)"
     if ! GOFLAGS='' go build -C "$repo_root/daemon" -trimpath -buildvcs=false \
+        -ldflags "-X main.version=$daemon_build" \
         -o "$daemon_path" ./cmd/freesided >"$daemon_build_log" 2>&1; then
         tail -40 "$daemon_build_log" >&2
         die "the freesided build failed; full log at $daemon_build_log"
@@ -1202,11 +1216,15 @@ plutil -replace CFBundleName -string "$bundle_name" "$built_info" ||
     die "could not set the app bundle name"
 plutil -replace FreesideEnvironment -string "$target" "$built_info" ||
     die "could not set the app environment"
-# The build identity, which the next install compares against.
 plutil -replace FreesideBuildCommit -string "$build_commit" "$built_info" ||
     die "could not record the build commit"
 plutil -replace FreesideDaemonDigest -string "$new_daemon_digest" "$built_info" ||
     die "could not record the daemon digest"
+if [[ "$daemon_path_given" == false ]]; then
+    plutil -replace FreesideDaemonBuild -string "$daemon_build" "$built_info" ||
+        die "could not record the daemon build name"
+    require_plist_value "$built_info" FreesideDaemonBuild "$daemon_build" "the daemon build name"
+fi
 require_plist_value "$built_info" CFBundleDisplayName "$display_name" "the app display name"
 require_plist_value "$built_info" CFBundleName "$bundle_name" "the app bundle name"
 require_plist_value "$built_info" CFBundleIconName "$app_icon_name" "the app icon name"
