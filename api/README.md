@@ -113,8 +113,8 @@ daemon and the app beside the digest, and `GET /health` reports them as
   `granted_scope`, so a `submit_only` code's preview fails to decode there
   and the app can't pair with it. That is the refusal it should give. With
   an `operator` code it pairs as before, never meets the `403` a
-  `submit_only` device gets, and ignores the added `scope` field, so the
-  daemon still serves it.
+  `submit_only` device gets, and ignores the added `scope` and `repo`
+  fields, so the daemon still serves it.
 
 ## Task Submission Duplicate Refusal
 

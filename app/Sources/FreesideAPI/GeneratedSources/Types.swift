@@ -83,7 +83,8 @@ public protocol APIProtocol: Sendable {
     /// or project-list change that moves no revision reaches the client by
     /// the 25-second bound at the latest.
     ///
-    /// Both operator and submit_only devices may read it.
+    /// Both operator and submit_only devices may read it. A submit_only
+    /// device reads `projects` to learn each project's id and repository.
     ///
     ///
     /// - Remark: HTTP `GET /sync/revision`.
@@ -643,7 +644,8 @@ extension APIProtocol {
     /// or project-list change that moves no revision reaches the client by
     /// the 25-second bound at the latest.
     ///
-    /// Both operator and submit_only devices may read it.
+    /// Both operator and submit_only devices may read it. A submit_only
+    /// device reads `projects` to learn each project's id and repository.
     ///
     ///
     /// - Remark: HTTP `GET /sync/revision`.
@@ -1509,21 +1511,30 @@ public enum Components {
             public var project_id: Swift.String
             /// - Remark: Generated from `#/components/schemas/ConfiguredProject/display_name`.
             public var display_name: Components.Schemas.DisplayName
+            /// The repository's owner/repo once the daemon has bound the project to a repository, and null until then.
+            ///
+            ///
+            /// - Remark: Generated from `#/components/schemas/ConfiguredProject/repo`.
+            public var repo: Swift.String?
             /// Creates a new `ConfiguredProject`.
             ///
             /// - Parameters:
             ///   - project_id:
             ///   - display_name:
+            ///   - repo: The repository's owner/repo once the daemon has bound the project to a repository, and null until then.
             public init(
                 project_id: Swift.String,
-                display_name: Components.Schemas.DisplayName
+                display_name: Components.Schemas.DisplayName,
+                repo: Swift.String? = nil
             ) {
                 self.project_id = project_id
                 self.display_name = display_name
+                self.repo = repo
             }
             public enum CodingKeys: String, CodingKey {
                 case project_id
                 case display_name
+                case repo
             }
         }
         /// Whether the daemon admits new unattended work, and what stops it (plan §4 stop_unattended, §5.7). It is the verdict of the one gate admission enforces at the read that produced it. Live inputs can change the verdict without moving the sync revision, so it carries no sync metadata of its own. A client renders it as a standing indicator and never infers the state from attention items: acknowledging or dismissing an item does not change it.
@@ -20568,7 +20579,8 @@ public enum Operations {
     /// or project-list change that moves no revision reaches the client by
     /// the 25-second bound at the latest.
     ///
-    /// Both operator and submit_only devices may read it.
+    /// Both operator and submit_only devices may read it. A submit_only
+    /// device reads `projects` to learn each project's id and repository.
     ///
     ///
     /// - Remark: HTTP `GET /sync/revision`.

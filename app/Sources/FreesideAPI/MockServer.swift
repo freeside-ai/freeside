@@ -869,7 +869,7 @@ public actor MockServer {
                 } else {
                     .init(text: projectID, source: .identifier)
                 }
-            return .init(project_id: projectID, display_name: displayName)
+            return .init(project_id: projectID, display_name: displayName, repo: projectRepositories[projectID])
         }
     }
 

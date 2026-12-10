@@ -279,7 +279,8 @@ public struct Client: APIProtocol {
     /// or project-list change that moves no revision reaches the client by
     /// the 25-second bound at the latest.
     ///
-    /// Both operator and submit_only devices may read it.
+    /// Both operator and submit_only devices may read it. A submit_only
+    /// device reads `projects` to learn each project's id and repository.
     ///
     ///
     /// - Remark: HTTP `GET /sync/revision`.

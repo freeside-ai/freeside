@@ -241,7 +241,8 @@ paths:
         or project-list change that moves no revision reaches the client by
         the 25-second bound at the latest.
 
-        Both operator and submit_only devices may read it.
+        Both operator and submit_only devices may read it. A submit_only
+        device reads `projects` to learn each project's id and repository.
       parameters:
         - name: after
           in: query
@@ -1718,18 +1719,26 @@ components:
         repository's owner/repo with source name once the daemon has bound the
         project to a repository, and the project id with source identifier
         until then.
-      required: [project_id, display_name]
+      required: [project_id, display_name, repo]
       properties:
         project_id:
           type: string
           minLength: 1
         display_name:
           $ref: "#/components/schemas/DisplayName"
+        repo:
+          type: string
+          nullable: true
+          minLength: 1
+          description: >
+            The repository's owner/repo once the daemon has bound the project
+            to a repository, and null until then.
       example:
         project_id: freeside
         display_name:
           text: freeside-ai/freeside
           source: name
+        repo: freeside-ai/freeside
 
     UnattendedOperationSnapshot:
       type: object
@@ -6387,6 +6396,7 @@ components:
             display_name:
               text: freeside-ai/freeside
               source: name
+            repo: freeside-ai/freeside
 
     DeviceSnapshot:
       type: object

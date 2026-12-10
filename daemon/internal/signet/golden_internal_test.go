@@ -785,6 +785,7 @@ func configuredProjectsFixture() []ConfiguredProject {
 		{
 			ProjectID:   "project-569",
 			DisplayName: domain.DisplayName{Text: "owner/repo", Source: domain.DisplayNameSourceName},
+			Repo:        new("owner/repo"),
 		},
 		{
 			ProjectID:   "project-empty",
