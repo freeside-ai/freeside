@@ -345,7 +345,7 @@ func main() {
 		"durable-scheduler due-scan tick in production driver mode")
 	attentionDeliveryInterval := flags.Duration(
 		"attention-delivery-interval", defaultAttentionDeliveryInterval,
-		"how often to send the notifications owed to paired devices (0 turns the sender off)")
+		"fallback cadence for sending the notifications owed to paired devices; the sender also runs after each store change (0 turns the sender off)")
 	approvedRecipes := digestSetFlag{}
 	flags.Var(&approvedRecipes, "approved-recipe",
 		"approved verification-recipe digest for persistence and doctor (repeatable)")
