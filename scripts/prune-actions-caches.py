@@ -19,6 +19,7 @@ GH_TIMEOUT_SECONDS = 120
 MAX_NON_404_FAILURES = 3
 
 REPO_PATTERN = re.compile(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+")
+PR_MERGE_REF_PATTERN = re.compile(r"refs/pull/(?P<number>[1-9][0-9]*)/merge")
 ISO8601_UTC_PATTERN = re.compile(
     r"(?P<base>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(?P<frac>\d+))?(?P<tz>Z|[+-]\d{2}:\d{2})"
 )
@@ -127,6 +128,13 @@ PRUNE_RULES: tuple[PruneRule, ...] = (
         group_format="swiftpm:{os}:{job}",
         tier="deps",
     ),
+    PruneRule(
+        name="setup-go",
+        prefix="setup-go-",
+        pattern=re.compile(r"setup-go-(?P<os>[^-]+)-(?P<arch>[^-]+)-.+-[0-9a-f]{64}"),
+        group_format="setup-go:{os}:{arch}",
+        tier="deps",
+    ),
 )
 
 PRUNE_RULE_PREFIXES: frozenset[str] = frozenset(rule.prefix for rule in PRUNE_RULES)
@@ -156,6 +164,7 @@ class PrunePlan:
     groups: tuple[GroupPlan, ...]
     unmatched: tuple[CacheEntry, ...]
     ignored_other_ref: int
+    open_pr_kept: tuple[CacheEntry, ...] = ()
 
     @property
     def to_delete(self) -> list[tuple[str, CacheEntry]]:
@@ -167,13 +176,19 @@ class PrunePlan:
 
     @property
     def before_count(self) -> int:
-        return sum(len(g.kept) + len(g.to_delete) for g in self.groups) + len(self.unmatched)
+        return (
+            sum(len(g.kept) + len(g.to_delete) for g in self.groups)
+            + len(self.unmatched)
+            + len(self.open_pr_kept)
+        )
 
     @property
     def before_bytes(self) -> int:
-        return sum(
-            e.size_in_bytes for g in self.groups for e in (*g.kept, *g.to_delete)
-        ) + sum(e.size_in_bytes for e in self.unmatched)
+        return (
+            sum(e.size_in_bytes for g in self.groups for e in (*g.kept, *g.to_delete))
+            + sum(e.size_in_bytes for e in self.unmatched)
+            + sum(e.size_in_bytes for e in self.open_pr_kept)
+        )
 
     @property
     def delete_count(self) -> int:
@@ -248,6 +263,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--keep-deps", default=DEFAULT_KEEP_DEPS, type=parse_positive_int)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--fail-open", action="store_true")
+    parser.add_argument("--prune-closed-prs", action="store_true")
     return parser
 
 
@@ -365,6 +381,38 @@ def decode_and_validate_pages(raw_json: str) -> list[CacheEntry]:
     return list(by_id.values())
 
 
+def decode_and_validate_open_prs(raw_json: str) -> frozenset[int]:
+    try:
+        pages = json.loads(raw_json)
+    except json.JSONDecodeError as exc:
+        raise SchemaError(f"malformed JSON from gh api: {exc}") from exc
+    if not isinstance(pages, list) or not pages:
+        raise SchemaError(f"expected non-empty JSON list of pages, got {type(pages).__name__}")
+    open_prs: set[int] = set()
+    for page_index, page in enumerate(pages):
+        if not isinstance(page, list):
+            raise SchemaError(
+                f"page {page_index}: expected list of pull requests, got {type(page).__name__}"
+            )
+        for item_index, item in enumerate(page):
+            if not isinstance(item, dict):
+                raise SchemaError(
+                    f"page {page_index} entry {item_index}: expected object, got {type(item).__name__}"
+                )
+            number = item.get("number")
+            if type(number) is not int or number <= 0:
+                raise SchemaError(
+                    f"page {page_index} entry {item_index}: invalid number {number!r}"
+                )
+            state = item.get("state")
+            if state != "open":
+                raise SchemaError(
+                    f"page {page_index} entry {item_index}: expected state 'open', got {state!r}"
+                )
+            open_prs.add(number)
+    return frozenset(open_prs)
+
+
 def classify_key(key: str) -> tuple[str, str] | None:
     for rule in PRUNE_RULES:
         match = rule.pattern.fullmatch(key)
@@ -378,14 +426,26 @@ def build_plan(
     target_ref: str,
     keep: int,
     keep_deps: int,
+    open_pr_numbers: frozenset[int] | None = None,
 ) -> PrunePlan:
     if keep < 1 or keep_deps < 1:
         raise ValueError("keep and keep_deps must be >= 1")
     grouped: dict[str, tuple[int, list[CacheEntry]]] = {}
     unmatched: list[CacheEntry] = []
+    open_pr_kept: list[CacheEntry] = []
+    closed_pr_entries: list[CacheEntry] = []
     ignored_other_ref = 0
     for entry in entries:
         if entry.ref != target_ref:
+            if open_pr_numbers is not None:
+                pr_match = PR_MERGE_REF_PATTERN.fullmatch(entry.ref)
+                if pr_match is not None:
+                    pr_number = int(pr_match.group("number"))
+                    if pr_number in open_pr_numbers:
+                        open_pr_kept.append(entry)
+                    else:
+                        closed_pr_entries.append(entry)
+                    continue
             ignored_other_ref += 1
             continue
         matched = classify_key(entry.key)
@@ -417,6 +477,24 @@ def build_plan(
             GroupPlan(group=group_name, limit=limit, kept=kept, to_delete=to_delete)
         )
 
+    if closed_pr_entries:
+        if open_pr_numbers is None:
+            raise AssertionError("closed-pr entries collected without open_pr_numbers")
+        ordered_closed = tuple(
+            sorted(
+                closed_pr_entries,
+                key=lambda item: (item.created_at, item.cache_id),
+                reverse=True,
+            )
+        )
+        for doomed in ordered_closed:
+            pr_match = PR_MERGE_REF_PATTERN.fullmatch(doomed.ref)
+            if pr_match is None or int(pr_match.group("number")) in open_pr_numbers:
+                raise AssertionError(f"closed-pr invariant violated for id={doomed.cache_id}")
+        group_plans.append(
+            GroupPlan(group="closed-pr", limit=0, kept=(), to_delete=ordered_closed)
+        )
+
     return PrunePlan(
         target_ref=target_ref,
         groups=tuple(group_plans),
@@ -424,6 +502,9 @@ def build_plan(
             sorted(unmatched, key=lambda item: (item.created_at, item.cache_id), reverse=True)
         ),
         ignored_other_ref=ignored_other_ref,
+        open_pr_kept=tuple(
+            sorted(open_pr_kept, key=lambda item: (item.created_at, item.cache_id), reverse=True)
+        ),
     )
 
 
@@ -457,15 +538,31 @@ def run_gh(args: list[str]) -> subprocess.CompletedProcess[str]:
 def fetch_caches(
     repo: str,
     ref: str,
+    all_refs: bool = False,
     runner: Callable[[list[str]], subprocess.CompletedProcess[str]] = run_gh,
 ) -> list[CacheEntry]:
-    encoded_ref = urllib.parse.quote(ref, safe="")
-    endpoint = f"repos/{repo}/actions/caches?per_page=100&ref={encoded_ref}"
+    if all_refs:
+        endpoint = f"repos/{repo}/actions/caches?per_page=100"
+    else:
+        encoded_ref = urllib.parse.quote(ref, safe="")
+        endpoint = f"repos/{repo}/actions/caches?per_page=100&ref={encoded_ref}"
     result = runner(["api", "--paginate", "--slurp", endpoint])
     if result.returncode != 0:
         detail = result.stderr.strip() or f"gh api exited with status {result.returncode}"
         raise ApiError(detail, classify_gh_error(detail))
     return decode_and_validate_pages(result.stdout)
+
+
+def fetch_open_pr_numbers(
+    repo: str,
+    runner: Callable[[list[str]], subprocess.CompletedProcess[str]] = run_gh,
+) -> frozenset[int]:
+    endpoint = f"repos/{repo}/pulls?state=open&per_page=100"
+    result = runner(["api", "--paginate", "--slurp", endpoint])
+    if result.returncode != 0:
+        detail = result.stderr.strip() or f"gh api exited with status {result.returncode}"
+        raise ApiError(detail, classify_gh_error(detail))
+    return decode_and_validate_open_prs(result.stdout)
 
 
 def print_summary(
@@ -488,6 +585,11 @@ def print_summary(
         print(
             f"  {group_plan.group}: keep={len(group_plan.kept)} ({format_size(kept_bytes)}, {kept_bytes} B) "
             f"delete={len(group_plan.to_delete)} ({format_size(del_bytes)}, {del_bytes} B)"
+        )
+    if plan.open_pr_kept:
+        open_pr_bytes = sum(e.size_in_bytes for e in plan.open_pr_kept)
+        print(
+            f"  open-pr: keep={len(plan.open_pr_kept)} ({format_size(open_pr_bytes)}, {open_pr_bytes} B) delete=0"
         )
     unmatched_bytes = sum(e.size_in_bytes for e in plan.unmatched)
     print(
@@ -535,7 +637,7 @@ def execute_deletes(
             deleted_bytes += entry.size_in_bytes
             print(
                 f"deleted id={entry.cache_id} created_at={entry.created_at_raw} "
-                f"size={entry.size_in_bytes} group={group_name} key={entry.key}"
+                f"size={entry.size_in_bytes} group={group_name} ref={entry.ref} key={entry.key}"
             )
             continue
 
@@ -577,30 +679,62 @@ def execute_deletes(
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    ref_desc = "all refs" if args.prune_closed_prs else args.ref
     try:
-        entries = fetch_caches(args.repo, args.ref)
+        entries = fetch_caches(args.repo, args.ref, all_refs=args.prune_closed_prs)
     except ApiError as exc:
         transient_fail_open = args.fail_open and exc.classification.is_transient
         emit_error(
-            f"failed to list Actions caches for {args.repo} ({args.ref}): {exc}",
+            f"failed to list Actions caches for {args.repo} ({ref_desc}): {exc}",
             fail_open_transient=transient_fail_open,
         )
         return 0 if transient_fail_open else 1
     except SchemaError as exc:
         emit_error(
-            f"invalid Actions cache response for {args.repo} ({args.ref}): {exc}",
+            f"invalid Actions cache response for {args.repo} ({ref_desc}): {exc}",
             fail_open_transient=False,
         )
         return 1
 
-    plan = build_plan(entries, args.ref, args.keep, args.keep_deps)
+    open_pr_numbers: frozenset[int] | None = None
+    if args.prune_closed_prs:
+        has_pr_cache = any(
+            entry.ref != args.ref and PR_MERGE_REF_PATTERN.fullmatch(entry.ref) is not None
+            for entry in entries
+        )
+        if has_pr_cache:
+            try:
+                open_pr_numbers = fetch_open_pr_numbers(args.repo)
+            except ApiError as exc:
+                transient_fail_open = args.fail_open and exc.classification.is_transient
+                emit_error(
+                    f"failed to list open pull requests for {args.repo}: {exc}",
+                    fail_open_transient=transient_fail_open,
+                )
+                return 0 if transient_fail_open else 1
+            except SchemaError as exc:
+                emit_error(
+                    f"invalid open pull requests response for {args.repo}: {exc}",
+                    fail_open_transient=False,
+                )
+                return 1
+        else:
+            open_pr_numbers = frozenset()
+
+    plan = build_plan(
+        entries,
+        args.ref,
+        args.keep,
+        args.keep_deps,
+        open_pr_numbers=open_pr_numbers,
+    )
     print_summary(args.repo, plan, args.keep, args.keep_deps, args.dry_run)
 
     if args.dry_run:
         for group_name, entry in plan.to_delete:
             print(
                 f"would-delete id={entry.cache_id} created_at={entry.created_at_raw} "
-                f"size={entry.size_in_bytes} group={group_name} key={entry.key}"
+                f"size={entry.size_in_bytes} group={group_name} ref={entry.ref} key={entry.key}"
             )
         return 0
 

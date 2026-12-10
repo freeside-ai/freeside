@@ -56,6 +56,15 @@ if len(args) >= 3 and args[0] == "api" and "-X" in args and "DELETE" in args:
         sys.stderr.write(resp["stderr"])
     raise SystemExit(resp.get("rc", 0))
 
+endpoint = args[-1] if args else ""
+if "/pulls?" in endpoint or endpoint.endswith("/pulls"):
+    pulls_resp = config.get("pulls_response", {"rc": 0, "stdout": "[[]]", "stderr": ""})
+    if pulls_resp.get("stdout"):
+        sys.stdout.write(pulls_resp["stdout"])
+    if pulls_resp.get("stderr"):
+        sys.stderr.write(pulls_resp["stderr"])
+    raise SystemExit(pulls_resp.get("rc", 0))
+
 list_resp = config.get("list_response", {"rc": 0, "stdout": "[]", "stderr": ""})
 if list_resp.get("stdout"):
     sys.stdout.write(list_resp["stdout"])
@@ -67,8 +76,6 @@ raise SystemExit(list_resp.get("rc", 0))
 
 def strip_yaml_scalar(raw: str) -> str:
     value = raw.strip()
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
-        return value[1:-1]
     in_single = False
     in_double = False
     for index, ch in enumerate(value):
@@ -77,7 +84,10 @@ def strip_yaml_scalar(raw: str) -> str:
         elif ch == '"' and not in_single:
             in_double = not in_double
         elif ch == "#" and not in_single and not in_double and (index == 0 or value[index - 1].isspace()):
-            return value[:index].strip()
+            value = value[:index].strip()
+            break
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+        return value[1:-1]
     return value
 
 
@@ -300,9 +310,9 @@ def check_prune_workflow(prune_path: Path) -> list[str]:
             except ValueError as exc:
                 errors.append(f"job {job_name}: invalid permissions: {exc}")
                 job_perms = {}
-            if job_perms != {"contents": "read", "actions": "write"}:
+            if job_perms != {"contents": "read", "pull-requests": "read", "actions": "write"}:
                 errors.append(
-                    f"job {job_name}: permissions must be contents: read and actions: write, got {job_perms!r}"
+                    f"job {job_name}: permissions must be contents: read, pull-requests: read, and actions: write, got {job_perms!r}"
                 )
 
         step_lines = job_map.get("steps", [])
@@ -319,6 +329,7 @@ def check_prune_workflow(prune_path: Path) -> list[str]:
             checkout_steps.append(current_step)
 
         found_checkout = False
+        found_prune_step = False
         for step in checkout_steps:
             step_text = "\n".join(step)
             if re.search(r"uses\s*:\s*['\"]?actions/checkout@", step_text):
@@ -327,9 +338,118 @@ def check_prune_workflow(prune_path: Path) -> list[str]:
                     errors.append(f"job {job_name}: checkout step must use actions/checkout@v4")
                 if not re.search(r"^\s*persist-credentials\s*:\s*false\s*$", step_text, re.MULTILINE):
                     errors.append(f"job {job_name}: actions/checkout@v4 missing persist-credentials: false")
+            first = step[0]
+            dash_match = re.match(r"^(\s*-\s+)", first)
+            if dash_match is not None:
+                key_indent = len(dash_match.group(1))
+                normalized = [" " * key_indent + first[key_indent:], *step[1:]]
+                try:
+                    step_map = parse_mapping_lines(normalized, key_indent)
+                except ValueError as exc:
+                    errors.append(f"job {job_name}: invalid step mapping: {exc}")
+                    continue
+                run_lines = step_map.get("run")
+                if run_lines:
+                    active_run = "\n".join(strip_yaml_scalar(line) for line in run_lines)
+                    if "scripts/prune-actions-caches.py" in active_run:
+                        found_prune_step = True
+                        if not re.search(r"(?:^|\s)--prune-closed-prs(?:\s|$)", active_run):
+                            errors.append(f"job {job_name}: prune step must pass --prune-closed-prs")
         if not found_checkout:
             errors.append(f"job {job_name}: missing actions/checkout@v4 step")
+        if not found_prune_step:
+            errors.append(f"job {job_name}: missing scripts/prune-actions-caches.py step")
 
+    return errors
+
+
+def check_setup_go_cache_disabled(workflows_dir: Path) -> list[str]:
+    errors: list[str] = []
+    files = sorted(workflows_dir.glob("*.y*ml"))
+    if not files:
+        return [f"no workflow files found in {workflows_dir}"]
+    setup_go_re = re.compile(r"^\s*(?:-\s+)?uses\s*:\s*(.+)$")
+    for wf in files:
+        lines = wf.read_text(encoding="utf-8").splitlines()
+        setup_go_lines = [
+            idx
+            for idx, raw_line in enumerate(lines)
+            if not raw_line.lstrip().startswith("#")
+            and (m := setup_go_re.match(raw_line)) is not None
+            and strip_yaml_scalar(m.group(1)).startswith("actions/setup-go@")
+        ]
+        if not setup_go_lines:
+            continue
+        step_blocks: list[tuple[int, int, list[str]]] = []
+        i = 0
+        while i < len(lines):
+            raw_line = lines[i]
+            m = re.match(r"^(\s*)-\s+", raw_line)
+            if m is None or raw_line.lstrip().startswith("#"):
+                i += 1
+                continue
+            dash_indent = len(m.group(1))
+            block_start = i
+            block = [raw_line]
+            i += 1
+            while i < len(lines):
+                nxt = lines[i]
+                if not nxt.strip() or nxt.lstrip().startswith("#"):
+                    block.append(nxt)
+                    i += 1
+                    continue
+                nxt_indent = len(nxt) - len(nxt.lstrip(" "))
+                if nxt_indent <= dash_indent:
+                    break
+                block.append(nxt)
+                i += 1
+            step_blocks.append((block_start, i - 1, block))
+        checked_lines: set[int] = set()
+        for start, end, block in step_blocks:
+            matched_line = next((ln for ln in setup_go_lines if start <= ln <= end), None)
+            if matched_line is None:
+                continue
+            checked_lines.add(matched_line)
+            first = block[0]
+            dash_match = re.match(r"^(\s*-\s+)", first)
+            assert dash_match is not None
+            key_indent = len(dash_match.group(1))
+            normalized = [" " * key_indent + first[key_indent:], *block[1:]]
+            try:
+                step_map = parse_mapping_lines(normalized, key_indent)
+            except ValueError as exc:
+                errors.append(f"{wf.name}:{matched_line + 1}: invalid setup-go step: {exc}")
+                continue
+            with_lines = step_map.get("with")
+            if not with_lines:
+                errors.append(f"{wf.name}:{matched_line + 1}: actions/setup-go step missing with.cache: false")
+                continue
+            if len(with_lines) == 1 and with_lines[0].startswith("{") and with_lines[0].endswith("}"):
+                try:
+                    with_vals = parse_inline_or_block_perms(with_lines)
+                except ValueError as exc:
+                    errors.append(f"{wf.name}:{matched_line + 1}: invalid with mapping: {exc}")
+                    continue
+                cache_val = with_vals.get("cache")
+            else:
+                non_empty = [l for l in with_lines if l.strip() and not l.lstrip().startswith("#")]
+                if not non_empty:
+                    errors.append(f"{wf.name}:{matched_line + 1}: actions/setup-go step missing with.cache: false")
+                    continue
+                with_indent = min(len(l) - len(l.lstrip(" ")) for l in non_empty)
+                try:
+                    with_map = parse_mapping_lines(with_lines, with_indent)
+                except ValueError as exc:
+                    errors.append(f"{wf.name}:{matched_line + 1}: invalid with mapping: {exc}")
+                    continue
+                cache_entries = with_map.get("cache")
+                cache_val = strip_yaml_scalar(cache_entries[0]) if cache_entries and len(cache_entries) == 1 else None
+            if cache_val != "false":
+                errors.append(
+                    f"{wf.name}:{matched_line + 1}: actions/setup-go must set cache: false, got {cache_val!r}"
+                )
+        for unvisited in sorted(set(setup_go_lines) - checked_lines):
+            errors.append(f"{wf.name}:{unvisited + 1}: actions/setup-go outside parsed step block")
     return errors
 
 
@@ -513,6 +633,14 @@ class TestClassificationAndPlanning(unittest.TestCase):
                 f"swiftpm-macOS-build-and-test-{HEX64}",
                 ("swiftpm:macOS:build-and-test", "deps"),
             ),
+            (
+                f"setup-go-Linux-x64-ubuntu24-go-1.27.4-{HEX64}",
+                ("setup-go:Linux:x64", "deps"),
+            ),
+            (
+                f"setup-go-macOS-arm64-macOS-15-go-1.27.4-{HEX64_2}",
+                ("setup-go:macOS:arm64", "deps"),
+            ),
         ]
         for key, expected in cases:
             with self.subTest(key=key):
@@ -530,6 +658,9 @@ class TestClassificationAndPlanning(unittest.TestCase):
             f"swiftpm-mirror-v1-{HEX64}\n",
             f"app-generate-v1-Linux-X64-ubuntu24-swift-6.3-RELEASE-0123456789ab-{HEX64}\n",
             f"swiftpm-Linux-linux-{HEX64}\n",
+            f"setup-go-Linux-x64-ubuntu24-go-1.27.4-{HEX64}\n",
+            f"setup-go-Linux-x64-ubuntu24-go-1.27.4-{HEX64[:63]}",
+            f"setup-go-Linux-x64-{HEX64}",
             f"prefix-go-mod-Linux-{HEX64}",
             f"go-mod-Linux-{HEX64}-extra",
             f"daemon-build-v2-Linux-X64-1.27.4-unknown-{HEX64}-{HEX40}",
@@ -641,6 +772,70 @@ class TestClassificationAndPlanning(unittest.TestCase):
                 with self.assertRaises(mod.SchemaError):
                     mod.decode_and_validate_pages(payload)
 
+    def test_decode_and_validate_open_prs(self):
+        self.assertEqual(mod.decode_and_validate_open_prs("[[]]"), frozenset())
+        multi = [
+            [{"number": 10, "state": "open"}, {"number": 20, "state": "open"}],
+            [{"number": 20, "state": "open"}, {"number": 30, "state": "open"}],
+        ]
+        self.assertEqual(mod.decode_and_validate_open_prs(json.dumps(multi)), frozenset({10, 20, 30}))
+
+        bad_payloads = [
+            "not json",
+            "{}",
+            "[]",
+            json.dumps([{"number": 1, "state": "open"}]),
+            json.dumps([None]),
+            json.dumps([["not-a-dict"]]),
+            json.dumps([[{"number": 0, "state": "open"}]]),
+            json.dumps([[{"number": -1, "state": "open"}]]),
+            json.dumps([[{"number": True, "state": "open"}]]),
+            json.dumps([[{"number": "42", "state": "open"}]]),
+            json.dumps([[{"number": 42, "state": "closed"}]]),
+            json.dumps([[{"number": 42}]]),
+            json.dumps([[{"state": "open"}]]),
+        ]
+        for payload in bad_payloads:
+            with self.subTest(payload=payload[:80]):
+                with self.assertRaises(mod.SchemaError):
+                    mod.decode_and_validate_open_prs(payload)
+
+    def test_closed_pr_and_setup_go_planning(self):
+        raw = [
+            {
+                "actions_caches": [
+                    make_cache(1, f"setup-go-Linux-x64-ubuntu24-go-1.27.4-{HEX64}", "2026-12-01T00:00:00Z", 100),
+                    make_cache(2, f"setup-go-Linux-x64-ubuntu24-go-1.27.4-{HEX64_2}", "2026-12-02T00:00:00Z", 200),
+                    make_cache(3, f"daemon-build-v2-Linux-X64-1.27.4-rest-{HEX64}-{HEX40}", "2026-12-03T00:00:00Z", 300, ref="refs/pull/4477/merge"),
+                    make_cache(4, f"go-mod-macOS-{HEX64}", "2026-12-04T00:00:00Z", 400, ref="refs/pull/4489/merge"),
+                    make_cache(5, f"setup-go-Linux-x64-ubuntu24-go-1.27.4-{HEX64}", "2026-12-05T00:00:00Z", 500, ref="refs/pull/4490/merge"),
+                    make_cache(6, "measurement-custom-key", "2026-12-05T00:00:00Z", 600, ref="refs/pull/4477/merge"),
+                    make_cache(7, f"daemon-build-v2-Linux-X64-1.27.4-rest-{HEX64}-{HEX40}", "2026-12-06T00:00:00Z", 700, ref="refs/pull/4501/merge"),
+                    make_cache(8, f"go-mod-Linux-{HEX64}", "2026-12-06T00:00:00Z", 800, ref="refs/heads/feature"),
+                    make_cache(9, f"go-mod-Linux-{HEX64}", "2026-12-06T00:00:00Z", 900, ref="refs/pull/4477/head"),
+                    make_cache(10, f"go-mod-Linux-{HEX64}", "2026-12-06T00:00:00Z", 1000, ref="refs/pull/042/merge"),
+                    make_cache(11, f"go-mod-Linux-{HEX64}", "2026-12-06T00:00:00Z", 1100, ref="refs/pull/0/merge"),
+                    make_cache(12, f"go-mod-Linux-{HEX64}", "2026-12-06T00:00:00Z", 1200, ref="refs/pull/4477/merge\n"),
+                ]
+            }
+        ]
+        entries = mod.decode_and_validate_pages(json.dumps(raw))
+        plan = mod.build_plan(entries, "refs/heads/main", keep=2, keep_deps=1, open_pr_numbers=frozenset({4501}))
+        by_group = {g.group: g for g in plan.groups}
+        self.assertEqual([e.cache_id for e in by_group["setup-go:Linux:x64"].kept], [2])
+        self.assertEqual([e.cache_id for e in by_group["setup-go:Linux:x64"].to_delete], [1])
+        self.assertEqual(by_group["closed-pr"].limit, 0)
+        self.assertEqual(by_group["closed-pr"].kept, ())
+        self.assertEqual([e.cache_id for e in by_group["closed-pr"].to_delete], [6, 5, 4, 3])
+        self.assertEqual([e.cache_id for e in plan.open_pr_kept], [7])
+        self.assertEqual(plan.ignored_other_ref, 5)
+        self.assertEqual(plan.before_count, 7)
+        self.assertEqual(plan.before_bytes, 100 + 200 + 300 + 400 + 500 + 600 + 700)
+        self.assertEqual(plan.delete_count, 5)
+        self.assertEqual(plan.delete_bytes, 100 + 300 + 400 + 500 + 600)
+        self.assertEqual(plan.after_count, 2)
+        self.assertEqual(plan.after_bytes, 200 + 700)
+
 
 class TestCLIFlows(unittest.TestCase):
     def setUp(self):
@@ -713,6 +908,7 @@ class TestCLIFlows(unittest.TestCase):
         self.assertIn("planned_delete=4", proc.stdout)
         self.assertIn("projected_after=3", proc.stdout)
         self.assertIn("would-delete id=2", proc.stdout)
+        self.assertIn("ref=refs/heads/main", proc.stdout)
         self.assertIn("would-delete id=1", proc.stdout)
         self.assertIn("would-delete id=6", proc.stdout)
         self.assertIn("would-delete id=7", proc.stdout)
@@ -892,12 +1088,177 @@ class TestCLIFlows(unittest.TestCase):
                     self.assertEqual(proc.returncode, 2)
                     self.assertEqual(calls, [])
 
+    def closed_pr_pages(self) -> str:
+        return json.dumps(
+            [
+                {
+                    "actions_caches": [
+                        make_cache(1, f"setup-go-Linux-x64-ubuntu24-go-1.27.4-{HEX64}", "2026-12-01T00:00:00Z", 100),
+                        make_cache(2, f"setup-go-Linux-x64-ubuntu24-go-1.27.4-{HEX64_2}", "2026-12-02T00:00:00Z", 200),
+                        make_cache(3, f"setup-go-Linux-x64-ubuntu24-go-1.27.4-{HEX64}", "2026-12-03T00:00:00Z", 300),
+                        make_cache(10, f"daemon-build-v2-Linux-X64-1.27.4-rest-{HEX64}-{HEX40}", "2026-12-04T00:00:00Z", 1000, ref="refs/pull/4477/merge"),
+                        make_cache(11, f"go-mod-macOS-{HEX64}", "2026-12-05T00:00:00Z", 2000, ref="refs/pull/4489/merge"),
+                        make_cache(12, f"setup-go-Linux-x64-ubuntu24-go-1.27.4-{HEX64}", "2026-12-06T00:00:00Z", 3000, ref="refs/pull/4490/merge"),
+                        make_cache(13, f"daemon-build-v2-Linux-X64-1.27.4-static-{HEX64}-{HEX40}", "2026-12-07T00:00:00Z", 4000, ref="refs/pull/4501/merge"),
+                        make_cache(14, f"go-mod-Linux-{HEX64}", "2026-12-08T00:00:00Z", 5000, ref="refs/heads/feature"),
+                    ]
+                }
+            ]
+        )
+
+    def test_prune_closed_prs_dry_run_and_live_delete(self):
+        pulls_ok = json.dumps([[{"number": 4501, "state": "open"}]])
+        proc, calls = self.run_cli(
+            ["--repo", "freeside-ai/freeside", "--prune-closed-prs", "--dry-run"],
+            {
+                "list_response": {"rc": 0, "stdout": self.closed_pr_pages(), "stderr": ""},
+                "pulls_response": {"rc": 0, "stdout": pulls_ok, "stderr": ""},
+            },
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(
+            calls,
+            [
+                ["api", "--paginate", "--slurp", "repos/freeside-ai/freeside/actions/caches?per_page=100"],
+                ["api", "--paginate", "--slurp", "repos/freeside-ai/freeside/pulls?state=open&per_page=100"],
+            ],
+        )
+        self.assertIn("  open-pr: keep=1", proc.stdout)
+        self.assertIn("  closed-pr: keep=0", proc.stdout)
+        self.assertIn("  ignored non-target-ref entries: 1", proc.stdout)
+        self.assertIn("would-delete id=1 ", proc.stdout)
+        self.assertIn("ref=refs/heads/main", proc.stdout)
+        self.assertIn("would-delete id=12 ", proc.stdout)
+        self.assertIn("ref=refs/pull/4490/merge", proc.stdout)
+        self.assertIn("would-delete id=11 ", proc.stdout)
+        self.assertIn("ref=refs/pull/4489/merge", proc.stdout)
+        self.assertIn("would-delete id=10 ", proc.stdout)
+        self.assertIn("ref=refs/pull/4477/merge", proc.stdout)
+        self.assertNotIn("would-delete id=13 ", proc.stdout)
+        self.assertNotIn("would-delete id=14 ", proc.stdout)
+
+        proc, calls = self.run_cli(
+            ["--repo", "freeside-ai/freeside", "--prune-closed-prs"],
+            {
+                "list_response": {"rc": 0, "stdout": self.closed_pr_pages(), "stderr": ""},
+                "pulls_response": {"rc": 0, "stdout": pulls_ok, "stderr": ""},
+            },
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(
+            [c[-1] for c in calls[2:]],
+            [
+                "repos/freeside-ai/freeside/actions/caches/1",
+                "repos/freeside-ai/freeside/actions/caches/12",
+                "repos/freeside-ai/freeside/actions/caches/11",
+                "repos/freeside-ai/freeside/actions/caches/10",
+            ],
+        )
+        self.assertIn("deleted id=12 ", proc.stdout)
+        self.assertIn("ref=refs/pull/4490/merge", proc.stdout)
+        self.assertIn("result deleted=4", proc.stdout)
+
+    def test_prune_closed_prs_skips_pulls_api_when_no_pr_caches_exist(self):
+        only_main = json.dumps(
+            [
+                {
+                    "actions_caches": [
+                        make_cache(1, f"setup-go-Linux-x64-ubuntu24-go-1.27.4-{HEX64}", "2026-12-01T00:00:00Z", 100),
+                        make_cache(2, f"setup-go-Linux-x64-ubuntu24-go-1.27.4-{HEX64_2}", "2026-12-02T00:00:00Z", 200),
+                        make_cache(3, f"setup-go-Linux-x64-ubuntu24-go-1.27.4-{HEX64}", "2026-12-03T00:00:00Z", 300),
+                        make_cache(4, f"go-mod-Linux-{HEX64}", "2026-12-04T00:00:00Z", 400, ref="refs/heads/feature"),
+                    ]
+                }
+            ]
+        )
+        proc, calls = self.run_cli(
+            ["--repo", "freeside-ai/freeside", "--prune-closed-prs"],
+            {
+                "list_response": {"rc": 0, "stdout": only_main, "stderr": ""},
+                "pulls_response": {"rc": 1, "stdout": "", "stderr": "should not be called\n"},
+            },
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(
+            calls,
+            [
+                ["api", "--paginate", "--slurp", "repos/freeside-ai/freeside/actions/caches?per_page=100"],
+                ["api", "-X", "DELETE", "repos/freeside-ai/freeside/actions/caches/1"],
+            ],
+        )
+        self.assertNotIn("  open-pr:", proc.stdout)
+
+    def test_prune_closed_prs_pulls_schema_error_aborts_before_any_delete(self):
+        for payload in ("{bad", "[]", json.dumps([[{"number": 4501, "state": "closed"}]])):
+            for extra in ([], ["--fail-open"]):
+                with self.subTest(payload=payload, extra=extra):
+                    proc, calls = self.run_cli(
+                        ["--repo", "freeside-ai/freeside", "--prune-closed-prs", *extra],
+                        {
+                            "list_response": {"rc": 0, "stdout": self.closed_pr_pages(), "stderr": ""},
+                            "pulls_response": {"rc": 0, "stdout": payload, "stderr": ""},
+                        },
+                    )
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertEqual(len(calls), 2)
+                    self.assertNotIn("::warning::", proc.stderr)
+
+    def test_prune_closed_prs_pulls_auth_and_404_errors_never_fail_open(self):
+        for err in (
+            "gh: Bad credentials (HTTP 401)\n",
+            "gh: Resource not accessible by integration (HTTP 403)\n",
+            "gh: Not Found (HTTP 404)\n",
+        ):
+            for extra in ([], ["--fail-open"]):
+                with self.subTest(err=err.strip(), extra=extra):
+                    proc, calls = self.run_cli(
+                        ["--repo", "freeside-ai/freeside", "--prune-closed-prs", *extra],
+                        {
+                            "list_response": {"rc": 0, "stdout": self.closed_pr_pages(), "stderr": ""},
+                            "pulls_response": {"rc": 1, "stdout": "", "stderr": err},
+                        },
+                    )
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertEqual(len(calls), 2)
+                    self.assertNotIn("::warning::", proc.stderr)
+
+    def test_prune_closed_prs_pulls_transient_errors_respect_fail_open_without_deleting(self):
+        for err in (
+            "gh: Internal Server Error (HTTP 500)\n",
+            "gh: Too Many Requests (HTTP 429)\n",
+            "gh: API rate limit exceeded for user (HTTP 403)\n",
+            'Get "https://api.github.com/...": dial tcp: i/o timeout\n',
+        ):
+            with self.subTest(err=err.strip(), fail_open=False):
+                proc, calls = self.run_cli(
+                    ["--repo", "freeside-ai/freeside", "--prune-closed-prs"],
+                    {
+                        "list_response": {"rc": 0, "stdout": self.closed_pr_pages(), "stderr": ""},
+                        "pulls_response": {"rc": 1, "stdout": "", "stderr": err},
+                    },
+                )
+                self.assertEqual(proc.returncode, 1)
+                self.assertEqual(len(calls), 2)
+                self.assertNotIn("::warning::", proc.stderr)
+            with self.subTest(err=err.strip(), fail_open=True):
+                proc, calls = self.run_cli(
+                    ["--repo", "freeside-ai/freeside", "--prune-closed-prs", "--fail-open"],
+                    {
+                        "list_response": {"rc": 0, "stdout": self.closed_pr_pages(), "stderr": ""},
+                        "pulls_response": {"rc": 1, "stdout": "", "stderr": err},
+                    },
+                )
+                self.assertEqual(proc.returncode, 0)
+                self.assertEqual(len(calls), 2)
+                self.assertIn("::warning::", proc.stderr)
+
 
 class TestWorkflowAndPrefixGuards(unittest.TestCase):
     def test_live_repo_workflows_pass_all_guards(self):
         workflows_dir = root / ".github/workflows"
         self.assertEqual(check_workflow_permissions(workflows_dir), [])
         self.assertEqual(check_prune_workflow(workflows_dir / "actions-cache-prune.yml"), [])
+        self.assertEqual(check_setup_go_cache_disabled(workflows_dir), [])
         self.assertEqual(
             check_cache_key_prefixes(workflows_dir, mod.PRUNE_RULE_PREFIXES, UNPRUNED_KEY_PREFIXES),
             [],
@@ -932,6 +1293,13 @@ class TestWorkflowAndPrefixGuards(unittest.TestCase):
             good.replace("permissions:\n  contents: read\n", "permissions:\n  contents: read\n  actions: write\n", 1),
             good.replace("    if: github.ref == 'refs/heads/main'\n", ""),
             good.replace("      actions: write\n", ""),
+            good.replace("      pull-requests: read\n", ""),
+            good.replace("      pull-requests: read\n", "      pull-requests: write\n"),
+            good.replace(" --prune-closed-prs", ""),
+            good.replace(
+                '        run: python3 -I scripts/prune-actions-caches.py --repo "$REPO" --prune-closed-prs --fail-open',
+                '        # previously passed --prune-closed-prs\n        run: python3 -I scripts/prune-actions-caches.py --repo "$REPO" --fail-open',
+            ),
             good.replace("          persist-credentials: false\n", ""),
             good.replace("  cancel-in-progress: false\n", "  cancel-in-progress: true\n"),
         ]
@@ -942,6 +1310,37 @@ class TestWorkflowAndPrefixGuards(unittest.TestCase):
                     target = Path(tmp) / f"bad-{index}.yml"
                     target.write_text(mutated, encoding="utf-8")
                     self.assertTrue(check_prune_workflow(target))
+
+    def test_negative_self_tests_for_setup_go_cache_disabled_guard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wf_dir = Path(tmp)
+            (wf_dir / "good.yml").write_text(
+                "jobs:\n"
+                "  a:\n"
+                "    steps:\n"
+                "      - uses: actions/setup-go@v5\n"
+                "        with:\n"
+                "          go-version-file: daemon/go.mod\n"
+                "          cache: false\n"
+                "      - name: Set up Go\n"
+                "        uses: actions/setup-go@v5\n"
+                "        with:\n"
+                "          go-version-file: daemon/go.mod\n"
+                "          cache: false\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(check_setup_go_cache_disabled(wf_dir), [])
+
+            for bad_wf in [
+                "jobs:\n  a:\n    steps:\n      - uses: actions/setup-go@v5\n        with:\n          go-version-file: daemon/go.mod\n          cache-dependency-path: daemon/go.sum\n",
+                "jobs:\n  a:\n    steps:\n      - uses: actions/setup-go@v5\n        with:\n          go-version-file: daemon/go.mod\n          cache: true\n",
+                "jobs:\n  a:\n    steps:\n      - name: Go\n        uses: actions/setup-go@v5\n        with:\n          go-version-file: daemon/go.mod\n          cache: 'true'\n",
+                "jobs:\n  a:\n    steps:\n      - uses: actions/setup-go@v5\n",
+                "jobs:\n  a:\n    steps:\n      - uses: 'actions/setup-go@v5' # pin\n        with:\n          go-version-file: daemon/go.mod\n",
+            ]:
+                with self.subTest(bad_wf=bad_wf):
+                    (wf_dir / "bad.yml").write_text(bad_wf, encoding="utf-8")
+                    self.assertTrue(check_setup_go_cache_disabled(wf_dir))
 
     def test_negative_self_tests_for_cache_key_prefix_guard(self):
         with tempfile.TemporaryDirectory() as tmp:
