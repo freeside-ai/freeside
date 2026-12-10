@@ -76,6 +76,13 @@ struct RunningTranscriptSheet: View {
             send: { Task { await model.send() } }, retry: { Task { await model.retry() } })
     }
 
+    private var format: AgentTranscriptPresentation.Format {
+        let round = coordinator.timelinesByRunID[runID]?.review?.value1.rounds.first {
+            $0.invocation_id == invocationID
+        }
+        return AgentTranscriptPresentation.Format(reviewProvider: round?.provider)
+    }
+
     private func follow() async {
         running.startedAt = startedAt
         while !Task.isCancelled, kept == nil, !stopped {
@@ -105,8 +112,9 @@ struct RunningTranscriptSheet: View {
         switch buffer.take(answer) {
         case .showLive:
             let bytes = buffer.bytes
+            let format = format
             let parsed = await Task.detached(priority: .userInitiated) {
-                AgentTranscriptPresentation(bytes: bytes, streamEnded: false)
+                AgentTranscriptPresentation(bytes: bytes, streamEnded: false, format: format)
             }.value
             guard !Task.isCancelled else { return }
             running.presentation = parsed
@@ -163,8 +171,9 @@ struct RunningTranscriptSheet: View {
         if let endedOutcome {
             outcome = endedOutcome
         } else {
+            let format = format
             let finished = await Task.detached(priority: .userInitiated) {
-                AgentTranscriptPresentation(bytes: held, streamEnded: true).result?.isError == false
+                AgentTranscriptPresentation(bytes: held, streamEnded: true, format: format).result?.isError == false
             }.value
             outcome = finished ? .finished : .failed
         }
