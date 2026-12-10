@@ -1044,6 +1044,34 @@ func composeClaudeDriver(
 		if pressure, err = startHostPressureWatcher(ctx, st, cordon.ReadMemoryPressure, logger); err != nil {
 			return nil, errors.Join(err, named.Close(ctx))
 		}
+		byClass := func(warded exec.ReviewSource, role domain.RoleName, digest domain.Digest) (exec.ReviewSource, error) {
+			if warded == nil {
+				return nil, nil
+			}
+			cordoned, err := newCordonedReviewSource(cordonedReviewConfig{
+				backend: cordonBackend.Backend, journal: adapters.Journal, artifacts: blobs, inputBlobs: blobs,
+				admit:     ReviewAdmission(st, agents.Tree, reviewRoles[role], utcNow),
+				readToken: gateConfig.readToken,
+				prove: func(ctx context.Context) error {
+					return daemonGate.probe(ctx, domain.BackendCordonedHostProcess)
+				},
+				settle: func(ctx context.Context, failed error) error {
+					return daemonGate.settle(ctx, domain.BackendCordonedHostProcess, failed)
+				},
+				configurationDigest: digest, now: utcNow,
+				logger: logger.With("subsystem", "cordoned_review", "role", role),
+			})
+			if err != nil {
+				return nil, err
+			}
+			return &reviewSourceByClass{warded: warded, cordoned: cordoned, admission: storedReviewAdmission(st)}, nil
+		}
+		if reviewSource, err = byClass(reviewSource, domain.RoleReviewer, reviewConfigurationDigest); err != nil {
+			return nil, errors.Join(err, named.Close(ctx))
+		}
+		if shadowReviewSource, err = byClass(shadowReviewSource, domain.RoleShadowReviewer, shadowReviewDigests.Runtime); err != nil {
+			return nil, errors.Join(err, named.Close(ctx))
+		}
 	}
 	if named != nil {
 		for id, gate := range named.gates {

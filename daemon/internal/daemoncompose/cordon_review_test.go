@@ -1,0 +1,491 @@
+package daemoncompose
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/cordon"
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/exec/contract"
+	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
+	"github.com/freeside-ai/freeside/daemon/internal/store"
+	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
+	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
+)
+
+var errDaemonGone = errors.New("the daemon process that made this call is gone")
+
+type fakeReviewRun struct {
+	launched chan struct{}
+	ended    chan struct{}
+	result   cordon.LaunchResult
+}
+
+type fakeReviewCordon struct {
+	mu   sync.Mutex
+	dir  string
+	runs map[string]*fakeReviewRun
+}
+
+func (c *fakeReviewCordon) run(runID string) *fakeReviewRun {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.runs[runID]
+}
+
+func (c *fakeReviewCordon) end(runID string, result cordon.LaunchResult) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	run := c.runs[runID]
+	select {
+	case <-run.ended:
+		return
+	default:
+	}
+	run.result = result
+	close(run.ended)
+}
+
+type fakeReviewCordonView struct {
+	cordon *fakeReviewCordon
+	gone   chan struct{}
+}
+
+func (v *fakeReviewCordonView) alive() error {
+	select {
+	case <-v.gone:
+		return errDaemonGone
+	default:
+		return nil
+	}
+}
+
+func (v *fakeReviewCordonView) wait(runID string, run *fakeReviewRun, cancelRun <-chan struct{}) (cordon.LaunchResult, error) {
+	select {
+	case <-run.ended:
+		return run.result, nil
+	case <-cancelRun:
+		v.cordon.end(runID, cordon.LaunchResult{EndedBy: cordon.EndedByCanceled})
+		<-run.ended
+		return run.result, nil
+	case <-v.gone:
+		return cordon.LaunchResult{}, errDaemonGone
+	}
+}
+
+func (v *fakeReviewCordonView) Review(ctx context.Context, req cordon.ReviewRequest) (cordon.LaunchResult, error) {
+	if err := errors.Join(v.alive(), ctx.Err()); err != nil {
+		return cordon.LaunchResult{}, err
+	}
+	token := req.Token.Reveal()
+	defer clear(token)
+	if len(token) == 0 || len(req.Instructions) == 0 || len(req.Prompt) == 0 || req.Checkout == nil {
+		return cordon.LaunchResult{}, errors.New("an incomplete review request")
+	}
+	v.cordon.mu.Lock()
+	if _, ok := v.cordon.runs[req.RunID]; ok {
+		v.cordon.mu.Unlock()
+		return cordon.LaunchResult{}, errors.New("the run is already claimed")
+	}
+	run := &fakeReviewRun{launched: make(chan struct{}), ended: make(chan struct{})}
+	v.cordon.runs[req.RunID] = run
+	close(run.launched)
+	v.cordon.mu.Unlock()
+	return v.wait(req.RunID, run, ctx.Done())
+}
+
+func (v *fakeReviewCordonView) RecoverReview(_ context.Context, runID string) (cordon.LaunchResult, error) {
+	if err := v.alive(); err != nil {
+		return cordon.LaunchResult{}, err
+	}
+	run := v.cordon.run(runID)
+	if run == nil {
+		return cordon.LaunchResult{}, cordon.ErrNoRun
+	}
+	return v.wait(runID, run, nil)
+}
+
+func (v *fakeReviewCordonView) Started(_ context.Context, runID string) (bool, error) {
+	if err := v.alive(); err != nil {
+		return false, err
+	}
+	return v.cordon.run(runID) != nil, nil
+}
+
+func (v *fakeReviewCordonView) RequestCancellation(_ context.Context, runID string) error {
+	if err := v.alive(); err != nil {
+		return err
+	}
+	if v.cordon.run(runID) == nil {
+		return cordon.ErrNoRun
+	}
+	v.cordon.end(runID, cordon.LaunchResult{EndedBy: cordon.EndedByCanceled})
+	return nil
+}
+
+func (v *fakeReviewCordonView) ReleaseFinished(_ context.Context, runIDs []string) error {
+	if err := v.alive(); err != nil {
+		return err
+	}
+	v.cordon.mu.Lock()
+	defer v.cordon.mu.Unlock()
+	for _, runID := range runIDs {
+		if run := v.cordon.runs[runID]; run != nil {
+			select {
+			case <-run.ended:
+				delete(v.cordon.runs, runID)
+			default:
+			}
+		}
+	}
+	return nil
+}
+
+func (v *fakeReviewCordonView) ReviewInputDir(runID string) string {
+	return filepath.Join(v.cordon.dir, runID, "inputs")
+}
+
+type mortalReviewJournal struct {
+	ward.CodexReviewJournal
+	gone chan struct{}
+}
+
+func (j mortalReviewJournal) alive() error {
+	select {
+	case <-j.gone:
+		return errDaemonGone
+	default:
+		return nil
+	}
+}
+
+func (j mortalReviewJournal) PutCodexReviewOutcome(ctx context.Context, id string, outcome ward.CodexReviewSourceOutcome) error {
+	if err := j.alive(); err != nil {
+		return err
+	}
+	return j.CodexReviewJournal.PutCodexReviewOutcome(ctx, id, outcome)
+}
+
+func (j mortalReviewJournal) MarkCodexReviewOutcomeReady(ctx context.Context, id string) error {
+	if err := j.alive(); err != nil {
+		return err
+	}
+	return j.CodexReviewJournal.MarkCodexReviewOutcomeReady(ctx, id)
+}
+
+type reviewInstructionBlobs map[domain.Digest][]byte
+
+func (b reviewInstructionBlobs) Open(digest domain.Digest) (io.ReadCloser, error) {
+	body, ok := b[digest]
+	if !ok {
+		return nil, os.ErrNotExist
+	}
+	return io.NopCloser(bytes.NewReader(body)), nil
+}
+
+type cordonedReviewHarness struct {
+	cordon    *fakeReviewCordon
+	journal   ward.CodexReviewJournal
+	blobs     reviewInstructionBlobs
+	gone      chan struct{}
+	source    *cordonedReviewSource
+	scenarios map[domain.InvocationID]contract.Scenario
+}
+
+var _ contract.ReviewSourceHarness = (*cordonedReviewHarness)(nil)
+
+func newCordonedReviewHarness(t *testing.T) contract.ReviewSourceHarness {
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+	adapters, err := wardstore.New(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &cordonedReviewHarness{
+		cordon:    &fakeReviewCordon{dir: t.TempDir(), runs: map[string]*fakeReviewRun{}},
+		journal:   adapters.Journal,
+		blobs:     reviewInstructionBlobs{},
+		scenarios: map[domain.InvocationID]contract.Scenario{},
+	}
+	h.Restart(t)
+	return h
+}
+
+func (h *cordonedReviewHarness) Prepare(t *testing.T, id domain.InvocationID, scenario contract.Scenario) exec.ReviewRequest {
+	body, instructions, err := exec.ComposeCodexReviewInstructions(exec.ReviewHostInstructionInput{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.blobs[instructions.ResultDigest] = body
+	admission := fake.ReviewAdmission(domain.RoleReviewer, "run-1", id)
+	admission.RunnerClass, admission.ExecutionHostID = domain.BackendCordonedHostProcess, domain.DaemonHostID
+	h.scenarios[id] = scenario
+	return exec.ReviewRequest{
+		RunID: "run-1", Round: 1, Repo: "owner/repo", RepositoryID: 42,
+		BaseRef: "main", BaseSHA: strings.Repeat("a", 40), HeadSHA: strings.Repeat("c", 40),
+		Workspace: t.TempDir(), Verification: exec.ReviewVerificationEvidence{
+			Outcome:                domain.VerificationPassed,
+			RecipeDigest:           domain.Digest("sha256:" + strings.Repeat("c", 64)),
+			EvidenceSnapshotDigest: domain.Digest("sha256:" + strings.Repeat("d", 64)),
+		}, Instructions: instructions, RequestedAt: time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC),
+		Admission: admission,
+	}
+}
+
+func (h *cordonedReviewHarness) Source() exec.ReviewSource { return h.source }
+
+func (h *cordonedReviewHarness) Restart(t *testing.T) exec.ReviewSource {
+	if h.gone != nil {
+		h.kill()
+	}
+	h.gone = make(chan struct{})
+	token, err := ward.NewSetupToken([]byte("sk-ant-oat-" + strings.Repeat("x", 40)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := newCordonedReviewSource(cordonedReviewConfig{
+		backend:   &fakeReviewCordonView{cordon: h.cordon, gone: h.gone},
+		journal:   mortalReviewJournal{CodexReviewJournal: h.journal, gone: h.gone},
+		artifacts: h.blobs,
+		readToken: func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error) {
+			return token, nil
+		},
+		prove:               func(context.Context) error { return nil },
+		settle:              func(context.Context, error) error { return nil },
+		configurationDigest: domain.Digest(contentaddr.Sum([]byte("cordoned review configuration"))),
+		now:                 func() time.Time { return time.Date(2026, 12, 10, 12, 1, 0, 0, time.UTC) },
+		logger:              slog.New(slog.DiscardHandler),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.source = source
+	return source
+}
+
+func (h *cordonedReviewHarness) kill() {
+	select {
+	case <-h.gone:
+	default:
+		close(h.gone)
+	}
+}
+
+func (h *cordonedReviewHarness) AwaitReady(t *testing.T, id domain.InvocationID) {
+	waitFor(t, "the cordoned review's launch", func() bool {
+		run := h.cordon.run(cordonedReviewRunID(id))
+		return run != nil
+	})
+}
+
+func (h *cordonedReviewHarness) Finish(t *testing.T, id domain.InvocationID) {
+	runID := cordonedReviewRunID(id)
+	h.AwaitReady(t, id)
+	transcript := filepath.Join(h.cordon.dir, runID+".jsonl")
+	writeTranscript := func(lines ...string) {
+		if err := os.WriteFile(transcript, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	initLine := `{"type":"system","subtype":"init","mcp_servers":[],"plugins":[]}`
+	success := `{"type":"result","subtype":"success","is_error":false,"structured_output":{"findings":[]},` +
+		`"usage":{"input_tokens":3,"output_tokens":2}}`
+	switch h.scenarios[id].Outcome {
+	case contract.OutcomeComplete:
+		writeTranscript(initLine, success)
+		h.cordon.end(runID, cordon.LaunchResult{EndedBy: cordon.EndedByExited, TranscriptPath: transcript})
+		h.awaitOutcome(t, id)
+	case contract.OutcomeFail:
+		writeTranscript(initLine, `{"type":"result","subtype":"error_during_execution","is_error":true,"result":"failed"}`)
+		h.cordon.end(runID, cordon.LaunchResult{EndedBy: cordon.EndedByExited, ExitCode: 1, TranscriptPath: transcript})
+		h.awaitOutcome(t, id)
+	case contract.OutcomeCrashBeforeResult:
+		h.kill()
+		h.cordon.end(runID, cordon.LaunchResult{EndedBy: cordon.EndedByLost})
+	case contract.OutcomeCrashAfterResult:
+		h.kill()
+		writeTranscript(initLine, success)
+		h.cordon.end(runID, cordon.LaunchResult{EndedBy: cordon.EndedByExited, TranscriptPath: transcript})
+	}
+}
+
+func (h *cordonedReviewHarness) awaitOutcome(t *testing.T, id domain.InvocationID) {
+	waitFor(t, "the cordoned review's outcome", func() bool {
+		_, ready, err := h.journal.GetCodexReviewOutcome(t.Context(), string(id))
+		return err == nil && ready
+	})
+}
+
+func (h *cordonedReviewHarness) AuthorityRejectionComplete(t *testing.T, id domain.InvocationID) error {
+	h.awaitOutcome(t, id)
+	if h.cordon.run(cordonedReviewRunID(id)) != nil {
+		return errors.New("the rejected review's cordoned run wasn't released")
+	}
+	return nil
+}
+
+func waitFor(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !done() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestCordonedReviewSourceContract(t *testing.T) {
+	t.Parallel()
+	contract.RunReviewSourceContract(t, contract.ReviewSourceFactory{
+		New: newCordonedReviewHarness,
+		KnownDivergences: []contract.KnownDivergence{
+			{Case: contract.ReviewCaseCrashBeforeResult, Issue: 663, Failure: "Inspect after crash-before-result = \"running\", want StatusGone"},
+			{Case: contract.ReviewCaseCrashAfterResult, Issue: 664, Failure: "Inspect after crash-after-result = \"running\", want StatusGone"},
+		},
+	})
+}
+
+func TestCordonedReviewStartFailureEndsTheReviewUnlessItIsTransient(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	h := newCordonedReviewHarness(t).(*cordonedReviewHarness)
+	assertEnded := func(id domain.InvocationID) {
+		t.Helper()
+		outcome, ready, err := h.journal.GetCodexReviewOutcome(ctx, string(id))
+		if err != nil || !ready || outcome.FailureClass != domain.ReviewFailureConfiguration {
+			t.Fatalf("%s outcome = %+v, ready %t, %v; want a ready configuration failure", id, outcome, ready, err)
+		}
+		if h.cordon.run(cordonedReviewRunID(id)) != nil {
+			t.Fatalf("%s launched a run", id)
+		}
+	}
+
+	tokenless := domain.InvocationID("review-tokenless")
+	h.source.cfg.readToken = func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error) {
+		return ward.SetupToken{}, errors.New("the generation's setup token is gone")
+	}
+	req := h.Prepare(t, tokenless, contract.Scenario{})
+	if err := h.source.RequestReview(ctx, tokenless, req); exec.ClassifyReviewSourceFailure(err) != domain.ReviewFailureConfiguration {
+		t.Fatalf("request = %v, want a configuration failure", err)
+	}
+	assertEnded(tokenless)
+	if err := h.source.start(ctx, tokenless, req); err != nil {
+		t.Fatalf("start over a recorded outcome = %v", err)
+	}
+	assertEnded(tokenless)
+
+	h.Restart(t)
+	unproven := domain.InvocationID("review-unproven")
+	h.source.cfg.prove = func(context.Context) error { return errors.New("the probe timed out") }
+	if err := h.source.RequestReview(ctx, unproven, h.Prepare(t, unproven, contract.Scenario{})); exec.ClassifyReviewSourceFailure(err) != domain.ReviewFailureTransient {
+		t.Fatalf("request = %v, want a transient failure", err)
+	}
+	if _, _, err := h.journal.GetCodexReviewOutcome(ctx, string(unproven)); !errors.Is(err, ward.ErrCodexReviewOutcomeNotFound) {
+		t.Fatalf("a transient start failure recorded an outcome: %v", err)
+	}
+	h.source.cfg.prove = func(context.Context) error { return nil }
+	h.source.cfg.admit = func(context.Context, exec.ReviewRequest) error { return errors.New("the adapter lost its coverage") }
+	if _, err := h.source.Inspect(ctx, unproven); exec.ClassifyReviewSourceFailure(err) != domain.ReviewFailureConfiguration {
+		t.Fatalf("relaunch = %v, want a configuration failure", err)
+	}
+	assertEnded(unproven)
+
+	retried := domain.InvocationID("review-retried")
+	h.source.cfg.admit = nil
+	h.source.cfg.prove = func(context.Context) error { return errors.New("the probe timed out") }
+	if err := h.source.RequestReview(ctx, retried, h.Prepare(t, retried, contract.Scenario{})); err == nil {
+		t.Fatal("request with a failing probe succeeded")
+	}
+	h.source.cfg.prove = func(context.Context) error { return nil }
+	if status, err := h.source.Inspect(ctx, retried); err != nil || status != exec.StatusRunning {
+		t.Fatalf("relaunch = %s, %v; want running", status, err)
+	}
+	h.AwaitReady(t, retried)
+}
+
+type heldReviewCordonView struct {
+	*fakeReviewCordonView
+	held chan struct{}
+}
+
+func (v heldReviewCordonView) Review(ctx context.Context, req cordon.ReviewRequest) (cordon.LaunchResult, error) {
+	<-v.held
+	return v.fakeReviewCordonView.Review(ctx, req)
+}
+
+func TestCordonedReviewStoppedBeforeItsRunExistsNeverLaunches(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	h := newCordonedReviewHarness(t).(*cordonedReviewHarness)
+	held := make(chan struct{})
+	h.source.cfg.backend = heldReviewCordonView{fakeReviewCordonView: h.source.cfg.backend.(*fakeReviewCordonView), held: held}
+	id := domain.InvocationID("review-stopped-early")
+	if err := h.source.RequestReview(ctx, id, h.Prepare(t, id, contract.Scenario{})); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.source.CancelReview(ctx, id); err != nil {
+		t.Fatalf("cancel = %v", err)
+	}
+	close(held)
+	if err := h.AuthorityRejectionComplete(t, id); err != nil {
+		t.Fatal(err)
+	}
+	outcome, _, err := h.journal.GetCodexReviewOutcome(ctx, string(id))
+	if err != nil || outcome.Failure != "review stopped by task cancellation" {
+		t.Fatalf("outcome = %+v, %v; want the cancellation's outcome", outcome, err)
+	}
+}
+
+func TestReviewSourceByClassFailsClosedOnAnUnreadAdmission(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	h := newCordonedReviewHarness(t).(*cordonedReviewHarness)
+	id := domain.InvocationID("review-dispatched")
+	if err := h.source.RequestReview(ctx, id, h.Prepare(t, id, contract.Scenario{})); err != nil {
+		t.Fatal(err)
+	}
+	var (
+		cordoned = fake.ReviewAdmission(domain.RoleReviewer, "run-1", id)
+		found    bool
+		readErr  error
+	)
+	cordoned.RunnerClass, cordoned.ExecutionHostID = domain.BackendCordonedHostProcess, domain.DaemonHostID
+	byClass := &reviewSourceByClass{
+		warded: fake.NewReviewSource(), cordoned: h.source,
+		admission: func(context.Context, domain.InvocationID) (domain.ReviewAdmission, bool, error) {
+			return cordoned, found, readErr
+		},
+	}
+	for _, tc := range []struct {
+		name    string
+		found   bool
+		readErr error
+		warded  bool
+	}{
+		{name: "unread admission", readErr: errors.New("database is locked")},
+		{name: "cordoned admission", found: true},
+		{name: "no admission", warded: true},
+	} {
+		found, readErr = tc.found, tc.readErr
+		_, err := byClass.Inspect(ctx, id)
+		reachedWard := errors.Is(err, exec.ErrUnknownInvocation)
+		if reachedWard != tc.warded {
+			t.Fatalf("%s: inspect = %v, reached the warded source %t; want %t", tc.name, err, reachedWard, tc.warded)
+		}
+		if tc.readErr != nil && exec.ClassifyReviewSourceFailure(err) != domain.ReviewFailureTransient {
+			t.Fatalf("%s: inspect = %v, want a transient failure", tc.name, err)
+		}
+	}
+}
