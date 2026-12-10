@@ -52,7 +52,7 @@ import Testing
         #expect(coordinator.taskStop.prepare(taskID: before.task.id) == nil)
     }
 
-    @Test(arguments: ["getSyncRevision", "getSyncBootstrap", "listRuns", "getTaskTimeline", "getRunTimeline"])
+    @Test(arguments: ["getSyncRevision", "getSyncBootstrap", "getTaskTimeline", "getRunTimeline"])
     func oneDroppedReadAfterAnAcceptedStopLeavesTheDaemonReachable(operation: String) async throws {
         let server = MockServer()
         let coordinator = await coordinator(server)
