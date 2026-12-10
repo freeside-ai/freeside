@@ -270,6 +270,9 @@ func runProbes(lines io.Reader) int {
 		if len(fields) < 2 {
 			continue
 		}
+		for i, field := range fields[2:] {
+			fields[2+i] = strings.ReplaceAll(field, "$"+InputFilesVariable, os.Getenv(InputFilesVariable))
+		}
 		err := fakeProbe(fields[1], fields[2:])
 		switch {
 		case fields[0] == "allow" && err == nil, fields[0] == "deny" && errors.Is(err, errDenied), fields[0] == "any":
@@ -293,6 +296,24 @@ func fakeProbe(kind string, args []string) error {
 		return denial(os.WriteFile(args[0], []byte("x"), 0o600))
 	case "rename":
 		return denial(os.Rename(args[0], args[1]))
+	case "read-is":
+		body, err := os.ReadFile(args[0])
+		if err == nil && string(body) != args[1] {
+			return fmt.Errorf("read %q, want %q", body, args[1])
+		}
+		return denial(err)
+	case "append":
+		f, err := os.OpenFile(args[0], os.O_WRONLY|os.O_APPEND, 0)
+		if err == nil {
+			_ = f.Close()
+		}
+		return denial(err)
+	case "remove":
+		return denial(os.Remove(args[0]))
+	case "chmod":
+		return denial(os.Chmod(args[0], 0o600))
+	case "link":
+		return denial(os.Link(args[0], args[1]))
 	case "selfsocket":
 		path := filepath.Join(os.Getenv("TMPDIR"), "s.sock")
 		ln, err := net.Listen("unix", path)

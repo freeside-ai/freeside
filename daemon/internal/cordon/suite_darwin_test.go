@@ -20,6 +20,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
@@ -1099,6 +1100,51 @@ func TestFullDeclaresOnlyARecordedPassItsGenerationStillOwns(t *testing.T) {
 			t.Fatal("a superseded pass declares the class")
 		}
 	})
+}
+
+func TestBothPassesProbeTheLaunchsInputFiles(t *testing.T) {
+	t.Parallel()
+	var ran []probeSpec
+	var staged []string
+	l := &fakeLauncher{host: newFakeHost(), script: func(spec processSpec, p *fakeProcess) {
+		probe := reportPassing(spec)
+		ran = append(ran, probe)
+		if in := probe.Inputs; in != nil {
+			body, _ := os.ReadFile(in.File)
+			staged = append(staged, contentaddr.Sum(body))
+		}
+		p.exit(0)
+	}}
+	b, s, _, _ := fakedFull(t, l)
+	if err := s.Full(t.Context()); err != nil {
+		t.Fatalf("Full = %v", err)
+	}
+	if err := s.ProbeBeforeJob(t.Context()); err != nil {
+		t.Fatalf("ProbeBeforeJob = %v", err)
+	}
+	if len(ran) != 2 || len(staged) != 2 {
+		t.Fatalf("%d probe launches ran, %d of them with an input target; want the full pass's and the pre-job probe's", len(ran), len(staged))
+	}
+	runs := b.cfg.RunsRoot + string(filepath.Separator)
+	for i, probe := range ran {
+		in := probe.Inputs
+		launch := filepath.Dir(filepath.Dir(in.Root))
+		if !strings.HasPrefix(launch, runs+probeRunPrefix) || in.Root != layoutFor(b.cfg.RunsRoot, filepath.Base(launch)).inputs {
+			t.Errorf("pass %d probes the input directory %s, not its own launch's", i, in.Root)
+		}
+		if !strings.HasPrefix(in.File, in.Root+string(filepath.Separator)) || staged[i] != in.Digest {
+			t.Errorf("pass %d probes %s, which held %s at the probe, want %s", i, in.File, staged[i], in.Digest)
+		}
+		if !slices.ContainsFunc(probe.Reads, func(r probeRead) bool {
+			other := filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(r.Path)))))
+			return r.Present && r.Path != in.File && strings.HasPrefix(r.Path, layoutFor(b.cfg.RunsRoot, other).inputs)
+		}) {
+			t.Errorf("pass %d reads no other launch's input file: %v", i, probe.Reads)
+		}
+	}
+	if left, err := os.ReadDir(b.cfg.RunsRoot); err != nil || len(left) != 0 {
+		t.Fatalf("the runs root keeps %d entries after the passes: %v", len(left), err)
+	}
 }
 
 func TestAliveNeedsTheRecordedStartTime(t *testing.T) {

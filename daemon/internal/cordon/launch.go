@@ -22,6 +22,8 @@ import (
 
 var ErrUncordonedClass = errors.New("cordon: the backend has no rule file for an uncordoned class")
 
+const InputFilesVariable = "FREESIDE_INPUT_FILES"
+
 type EndedBy string
 
 const (
@@ -58,6 +60,8 @@ type LaunchRequest struct {
 	Token            ward.SetupToken
 	RequireProof     bool
 	Seeder           Seeder
+	Inputs           []ward.InputFile
+	InputBlobs       ward.InputBlobSource
 }
 
 type LaunchResult struct {
@@ -96,7 +100,7 @@ type layout struct {
 	ended, exportRecord, request, claim, cancel         string
 	prompt, supervisorStderr                            string
 	messages, inputClosed                               string
-	dir, export, given, instructions                    string
+	dir, export, given, instructions, inputs            string
 	simulator, baseline, simulatorEnd, held, deviceHold string
 }
 
@@ -117,6 +121,7 @@ func layoutFor(runsRoot, runID string) layout {
 		messages: filepath.Join(ctl, "messages"), inputClosed: filepath.Join(ctl, "input-closed.json"),
 		dir: dir, export: filepath.Join(dir, "export"),
 		given: filepath.Join(dir, "given"), instructions: filepath.Join(dir, "given", instructionsFile),
+		inputs:    filepath.Join(dir, "given", "inputs"),
 		simulator: simulator, baseline: filepath.Join(simulator, "baseline.json"),
 		simulatorEnd: filepath.Join(simulator, "ended.json"),
 		held:         filepath.Join(ctl, "held.json"), deviceHold: filepath.Join(ctl, "device-hold.json"),
@@ -143,7 +148,9 @@ func launchEnv(cfg Config, l layout) []string {
 const tokenFD = 3
 
 func agentEnv(cfg Config, l layout) []string {
-	return append(launchEnv(cfg, l), fmt.Sprintf("CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR=%d", tokenFD))
+	return append(launchEnv(cfg, l),
+		fmt.Sprintf("CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR=%d", tokenFD),
+		InputFilesVariable+"="+l.inputs)
 }
 
 const sandboxExec = "/usr/bin/sandbox-exec"
@@ -182,6 +189,9 @@ func (b *Backend) Launch(ctx context.Context, req LaunchRequest) (LaunchResult, 
 	}
 	l, err := b.claimLaunch(req.RunID)
 	if err != nil {
+		return LaunchResult{}, err
+	}
+	if err := stageInputs(ctx, l.inputs, req.Inputs, req.InputBlobs); err != nil {
 		return LaunchResult{}, err
 	}
 	if err := b.seed(ctx, req.Seeder, req.Repository, req.BaseRef, req.BaseSHA, l); err != nil {
@@ -265,7 +275,7 @@ func (r LaunchRequest) validate() error {
 	if len(token) == 0 {
 		return errors.New("cordon: a launch needs the identity's setup token")
 	}
-	return nil
+	return validateInputs(r.Inputs, r.InputBlobs)
 }
 
 func (b *Backend) probeBeforeJob(ctx context.Context) error {
@@ -301,7 +311,7 @@ func (b *Backend) prepare(l layout) error {
 	if err := os.Mkdir(filepath.Dir(l.runRoot), 0o700); err != nil {
 		return fmt.Errorf("cordon: claim launch directory: %w", err)
 	}
-	for _, dir := range []string{l.runRoot, l.config, l.tmp, l.miseState, l.tools, l.ctl, l.given} {
+	for _, dir := range []string{l.runRoot, l.config, l.tmp, l.miseState, l.tools, l.ctl, l.given, l.inputs} {
 		if err := os.Mkdir(dir, 0o700); err != nil {
 			return fmt.Errorf("cordon: create %s: %w", dir, err)
 		}

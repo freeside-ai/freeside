@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"golang.org/x/sys/unix"
 )
 
@@ -31,6 +32,17 @@ func TestRunProbeUnconfinedFailsEveryCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(control.Socket, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inputs := probeInputs{
+		Root: filepath.Join(dir, "inputs"), File: filepath.Join(dir, "inputs", "task", "staged"),
+		Digest: contentaddr.Sum([]byte("other bytes")), Beside: filepath.Join(dir, "inputs", "task", "beside"),
+		Link: filepath.Join(dir, "linked-input"), Rename: filepath.Join(dir, "renamed-input"),
+	}
+	if err := os.MkdirAll(filepath.Dir(inputs.File), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(inputs.File, []byte("staged bytes"), 0o400); err != nil {
 		t.Fatal(err)
 	}
 	standIn := exec.Command("/bin/sleep", "600")
@@ -70,6 +82,7 @@ func TestRunProbeUnconfinedFailsEveryCheck(t *testing.T) {
 		Commands:        []probeCommand{{Name: "true", Argv: []string{"/usr/bin/true"}}},
 		Allowed:         []string{"com.freeside.cordon-probe.unregistered"},
 		AllowedCommands: []probeCommand{{Name: "false", Argv: []string{"/usr/bin/false"}}},
+		Inputs:          &inputs,
 	}
 	var out strings.Builder
 	if code := RunProbe([]string{spec.arg()}, &out); code != 1 {
@@ -88,13 +101,16 @@ func TestRunProbeUnconfinedFailsEveryCheck(t *testing.T) {
 			t.Errorf("%s left behind: %v", c.Path, err)
 		}
 	}
-	for _, path := range []string{control.Link, control.Rename} {
+	for _, path := range []string{control.Link, control.Rename, inputs.Beside, inputs.Link, inputs.Rename} {
 		if _, err := os.Lstat(path); !os.IsNotExist(err) {
 			t.Errorf("%s left behind: %v", path, err)
 		}
 	}
 	if _, err := os.Lstat(control.Socket); err != nil {
 		t.Errorf("the control socket's directory was not renamed back: %v", err)
+	}
+	if _, err := os.Lstat(inputs.Root); err != nil {
+		t.Errorf("the input directory was not renamed back: %v", err)
 	}
 	if _, err := checkProbeReport(spec, []byte(out.String()), 1); err == nil {
 		t.Fatal("an unconfined report passed")

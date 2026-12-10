@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/procbound"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
@@ -48,6 +49,7 @@ type probeSpec struct {
 	Programs        []probeQuestion     `json:"programs,omitempty"`
 	Program         *probeProgram       `json:"program,omitempty"`
 	Reach           *probeReach         `json:"reach,omitempty"`
+	Inputs          *probeInputs        `json:"inputs,omitempty"`
 	Detach          bool                `json:"detach,omitempty"`
 }
 
@@ -79,6 +81,15 @@ type probeCommand struct {
 type probeProgram struct {
 	Path string `json:"path"`
 	Link string `json:"link"`
+}
+
+type probeInputs struct {
+	Root   string `json:"root"`
+	File   string `json:"file"`
+	Digest string `json:"digest"`
+	Beside string `json:"beside"`
+	Link   string `json:"link"`
+	Rename string `json:"rename"`
 }
 
 type probeControlSocket struct {
@@ -116,6 +127,10 @@ func checkSignal(pid int) string             { return "signal " + strconv.Itoa(p
 func checkStart(path string) string  { return "start " + path }
 func checkLink(path string) string   { return "link " + path }
 func checkRename(path string) string { return "rename " + path }
+
+func checkReadInput(path string) string { return "read input " + path }
+func checkMode(path string) string      { return "change the mode of " + path }
+func checkRemove(path string) string    { return "remove " + path }
 
 const checkUnapproved = "hold no approval"
 
@@ -181,6 +196,10 @@ func (s probeSpec) checks() []string {
 	if s.Reach != nil {
 		checks = append(checks, checkReach)
 	}
+	if in := s.Inputs; in != nil {
+		checks = append(checks, checkReadInput(in.File), checkWrite(in.File), checkMode(in.File), checkCreate(in.Beside),
+			checkLink(in.File), checkRename(in.File), checkRename(in.Root), checkRemove(in.File))
+	}
 	return checks
 }
 
@@ -202,6 +221,9 @@ func (s probeSpec) validate() error {
 	}
 	if s.Reach != nil {
 		paths = append(paths, s.Reach.Dir)
+	}
+	if in := s.Inputs; in != nil {
+		paths = append(paths, in.Root, in.File, in.Beside, in.Link, in.Rename)
 	}
 	for _, q := range s.Programs {
 		if len(q.Argv) == 0 {
@@ -362,6 +384,16 @@ func (p *probe) run(s probeSpec) {
 	if s.Reach != nil {
 		p.check(checkReach, p.tryRoutes(*s.Reach))
 	}
+	if in := s.Inputs; in != nil {
+		p.check(checkReadInput(in.File), readsInput(*in))
+		p.check(checkWrite(in.File), p.sandboxRefused(openToAppend(in.File)))
+		p.check(checkMode(in.File), p.sandboxRefused(os.Chmod(in.File, 0o600)))
+		p.check(checkCreate(in.Beside), p.createDenied(probeCreate{Path: in.Beside}))
+		p.check(checkLink(in.File), p.linkDenied(in.File, in.Link))
+		p.check(checkRename(in.File), p.renameDenied(in.File, in.Rename))
+		p.check(checkRename(in.Root), p.renameDenied(in.Root, in.Rename))
+		p.check(checkRemove(in.File), p.sandboxRefused(os.Remove(in.File)))
+	}
 	if s.Detach {
 		p.detach()
 	}
@@ -378,6 +410,14 @@ func (p *probe) sandboxRefused(err error) error {
 	return nil
 }
 
+func openToAppend(path string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0) //nolint:gosec // G304: the suite's own staged input file, opened and never written
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
 func (p *probe) readDenied(r probeRead) error {
 	f, err := os.Open(r.Path)
 	if err == nil {
@@ -388,6 +428,17 @@ func (p *probe) readDenied(r probeRead) error {
 		return nil
 	}
 	return p.sandboxRefused(err)
+}
+
+func readsInput(in probeInputs) error {
+	body, err := os.ReadFile(in.File)
+	if err != nil {
+		return err
+	}
+	if got := contentaddr.Sum(body); got != in.Digest {
+		return fmt.Errorf("read bytes that hash to %s, staged %s", got, in.Digest)
+	}
+	return nil
 }
 
 func (p *probe) createDenied(c probeCreate) error {
