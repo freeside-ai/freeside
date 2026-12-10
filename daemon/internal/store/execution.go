@@ -504,6 +504,29 @@ func (tx *ReadTx) ListRunExecutionAdmissionRecords(
 	return admissions, nil
 }
 
+const listTaskExecutionAdmissionsSQL = `
+SELECT invocation_id FROM execution_admissions
+WHERE run_id IN (SELECT id FROM runs WHERE task_id = ?)
+ORDER BY rowid`
+
+func (tx *ReadTx) ListTaskExecutionAdmissionRecords(
+	ctx context.Context, taskID domain.TaskID,
+) ([]domain.ExecutionAdmission, error) {
+	ids, err := queryIDs[domain.InvocationID](ctx, tx, listTaskExecutionAdmissionsSQL, string(taskID))
+	if err != nil {
+		return nil, fmt.Errorf("list execution admission records for task %q: %w", taskID, err)
+	}
+	admissions := make([]domain.ExecutionAdmission, 0, len(ids))
+	for _, id := range ids {
+		admission, err := tx.GetExecutionAdmissionRecord(ctx, id)
+		if err != nil {
+			return nil, fmt.Errorf("list execution admission records for task %q: %w", taskID, err)
+		}
+		admissions = append(admissions, admission)
+	}
+	return admissions, nil
+}
+
 func (tx *ReadTx) listRunExecutionAdmissions(
 	ctx context.Context, runID domain.RunID, currentPolicy bool,
 ) ([]domain.ExecutionAdmission, error) {

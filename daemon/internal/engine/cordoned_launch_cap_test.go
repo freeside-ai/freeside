@@ -41,12 +41,12 @@ func newCordonedImplementer(t *testing.T) cordonedImplementer {
 	scriptSpecification(t, driver, specificationInvocationID("specification-run", 1), 0)
 	f.submit(t)
 	engine := f.newEngine(t, driver)
+	setExecutionMode(engine, nil)
 	if result, err := engine.Reconcile(ctx); err != nil || result.ResultsAccepted != 1 {
 		t.Fatalf("specification reconcile = %+v, %v", result, err)
 	}
 	engine.admission.environment.OperatingMode = domain.ModeUnattended
 	engine.admission.environment.ReviewConfigurationDigest = "sha256:review-config"
-	setExecutionMode(engine, nil)
 	seedUnattendedAdmissionTrust(t, f.store, engine.admission.environment.Base)
 	cordon := execfake.RunnerBackend{
 		BackendName: string(domain.BackendCordonedHostProcess),

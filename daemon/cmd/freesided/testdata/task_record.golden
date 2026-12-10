@@ -645,12 +645,13 @@
       "invocations": [],
       "admissions": [
         {
-          "id": "sha256:80c89a2ca3350f33b69099ba7b8f81d0c9a413564d305d8e2080c2b8c52a3c8e",
+          "id": "sha256:73ecdea3c53b9284c00f2c1693ce0bc0ebaec1428f9012e0bcc4c09cdc38bb24",
           "invocation_id": "inv-specify-run-specification-4e43b0ee6a2c5cade4f35788f3138230700ac6f98d5524dd68f013c0e5db8e6b-1",
           "stage_id": "specify-run-specification-4e43b0ee6a2c5cade4f35788f3138230700ac6f98d5524dd68f013c0e5db8e6b",
           "attempt_id": "attempt-inv-specify-run-specification-4e43b0ee6a2c5cade4f35788f3138230700ac6f98d5524dd68f013c0e5db8e6b-1",
           "admitted_at": "2026-09-01T13:05:00Z",
           "backend": "fresh_vm_read_only_volume_handoff",
+          "execution_mode": "ward",
           "operating_mode": "attended_dev",
           "credential_mode": "local_trusted",
           "egress_profile": "clean_verification",
@@ -711,12 +712,13 @@
       ],
       "admissions": [
         {
-          "id": "sha256:325c17449d645a4ead5468952c6a8be60271aa598e81dcd315cb715218cab062",
+          "id": "sha256:7c88afaee8ae1dbbbddaa21d85ed79e4c6530dd67f9037e890c21116dc81a241",
           "invocation_id": "inv-implement-run-freeside-656",
           "stage_id": "implement-run-freeside-656",
           "attempt_id": "attempt-inv-implement-run-freeside-656",
           "admitted_at": "2026-09-01T13:32:00Z",
           "backend": "fresh_vm_read_only_volume_handoff",
+          "execution_mode": "ward",
           "operating_mode": "attended_dev",
           "credential_mode": "local_trusted",
           "egress_profile": "clean_verification",
@@ -827,12 +829,13 @@
       ],
       "admissions": [
         {
-          "id": "sha256:e82641dfcf99728f12096df97ce041181d042b33e68ccdc49188bf087049400c",
+          "id": "sha256:fd1a4d95892842c16ccdbcf8dcf530b10cdd675bea1671f160bddc23e1965dfc",
           "invocation_id": "inv-implement-run-71837d21033d7251252de29a44e14d0b71cb3738b752030c981e4bc45c238315",
           "stage_id": "implement-run-71837d21033d7251252de29a44e14d0b71cb3738b752030c981e4bc45c238315",
           "attempt_id": "attempt-inv-implement-run-71837d21033d7251252de29a44e14d0b71cb3738b752030c981e4bc45c238315",
           "admitted_at": "2026-09-01T13:56:00Z",
           "backend": "fresh_vm_read_only_volume_handoff",
+          "execution_mode": "ward",
           "operating_mode": "attended_dev",
           "credential_mode": "local_trusted",
           "egress_profile": "clean_verification",

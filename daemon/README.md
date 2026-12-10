@@ -1970,7 +1970,7 @@ stays true for a run Codex reviews, because Codex reports tokens only.
 | --- | --- |
 | `task` | Project, creation time, lifecycle facts, and the current cancellation with its acknowledgement state. |
 | `timeline` | The timeline a paired client gets, unchanged: runs and attempts, milestones, the current hold, review rounds, verification, pull request, completion, and stop events. |
-| `runs` | For each run: `conclusion` (outcome, hold reason, terminal invocation status), the current `hold`, each invocation's last observed status, the governing digests of each recorded admission and its `backend`, the runner class it was placed on (`cordoned_host_process` or `fresh_vm_read_only_volume_handoff`), the resolved policy digest, `billable_cost` (`null` when none was recorded), `usage`: each admitted invocation's `invocation_id`, `coverage` (`complete` when its route reported the whole invocation, `partial` when it ended early and its tokens are a lower bound from the transcript it left, `missing` when nothing was recorded), `tokens` (the reported token totals by `metric`, only those observed; a partial Claude invocation has no `output_tokens`, because its transcript doesn't hold them), and `wall_seconds` (its working time in the timeline's clocks, rounded down; `null` while it is working, when it never started, or when the timeline didn't read), `publication` (`null` until the run publishes), `verifications`: each verification step with its `invocation_id`, `started_at` (`null` for a verdict recorded without running the verifier), and `finished_at` and `result` (`passed` or `failed`; both `null` while it runs), `closure_cards`: the closure cards of the run's work unit, open or closed, in the card shape `freesided inspect proposals` prints, and `closure`: the source-issue-closure answer of the cycle `publication` shows, with its `origin`, `provenance` (`verified` or `recommended`, `null` when no proposal was made), and `fallback_cause` (`null` until that cycle's closure step answers), `specification_retries`: each operator retry of a failed specification invocation, with the `invocation_id` it added, the `retried_invocation_id`, and the `reason`, and `review_admissions`: each routed and shadow review admission, with its `invocation_id`, `role`, `lineage_group`, `admitted_at`, and `agent`, and `outcomes`: the outcome list the run timeline serves, the follow-up filings and issue comments the run posted or tried to post with where each stands, and the findings it declined or deferred; an entry the read could not reconstruct reports under `outcome_entries` and leaves `complete` false. |
+| `runs` | For each run: `conclusion` (outcome, hold reason, terminal invocation status), the current `hold`, each invocation's last observed status, the governing digests of each recorded admission, its `backend`, the runner class it was placed on (`cordoned_host_process` or `fresh_vm_read_only_volume_handoff`), and its `execution_mode`, the task's mode at that admission (`null` on an admission recorded before the mode was), the resolved policy digest, `billable_cost` (`null` when none was recorded), `usage`: each admitted invocation's `invocation_id`, `coverage` (`complete` when its route reported the whole invocation, `partial` when it ended early and its tokens are a lower bound from the transcript it left, `missing` when nothing was recorded), `tokens` (the reported token totals by `metric`, only those observed; a partial Claude invocation has no `output_tokens`, because its transcript doesn't hold them), and `wall_seconds` (its working time in the timeline's clocks, rounded down; `null` while it is working, when it never started, or when the timeline didn't read), `publication` (`null` until the run publishes), `verifications`: each verification step with its `invocation_id`, `started_at` (`null` for a verdict recorded without running the verifier), and `finished_at` and `result` (`passed` or `failed`; both `null` while it runs), `closure_cards`: the closure cards of the run's work unit, open or closed, in the card shape `freesided inspect proposals` prints, and `closure`: the source-issue-closure answer of the cycle `publication` shows, with its `origin`, `provenance` (`verified` or `recommended`, `null` when no proposal was made), and `fallback_cause` (`null` until that cycle's closure step answers), `specification_retries`: each operator retry of a failed specification invocation, with the `invocation_id` it added, the `retried_invocation_id`, and the `reason`, and `review_admissions`: each routed and shadow review admission, with its `invocation_id`, `role`, `lineage_group`, `admitted_at`, and `agent`, and `outcomes`: the outcome list the run timeline serves, the follow-up filings and issue comments the run posted or tried to post with where each stands, and the findings it declined or deferred; an entry the read could not reconstruct reports under `outcome_entries` and leaves `complete` false. |
 | `items` | Every attention item of the task or one of its runs, open or closed, and the writer-stall and stalled-recovery notices for the task's invocations: type, status, `created_at`, `decided_at`, the `conclusion` (how it closed: the cause, when, the daemon's reason, the successor item, and for a decision the command, action, device and its name, and the applied routes), the typed cause (`health_diagnostic`, `execution_failure` with its outcome and failure `cause`, the `handoff_check` that refused it (`check`, screened `evidence`, and `content_evidence`), the first gauntlet findings of an `export_rejection` (`kind` and screened `path`, with the `total`), and its `retry_outlook` (`would_repeat` or `may_succeed`; absent on an item raised before it existed), `interpretation_failure` with the `cause` of a failure found after the invocation exported, `publish_block`, `blocked_on`), the item's `conversation_id` (`null` when it has none), the `alternate_agents` a card offers to retry its failed role on (`enrollment`, `pool`, `harness`, `model`, `qualification`, and a pre-#2735 offer's `agent`; empty when it offers none), the commands applied (command id, action, device id), and the deliveries. |
 | `task_lines` | Every line version of the task, ordered by role then version: `id`, `role`, `version`, `predecessor_id`, `agent` (a v1 line's agent name), `selection` (a v2 line's `enrollment_id`, `model_id`, and `effort`), `source`, `set_by`, `set_at`, `provenance` (a router or alternate-agent-move line's routing reading), and `cleared`. |
 | `execution_mode` | The task's setting that puts it in ward mode, from `freesided task-execution-mode`: `mode`, `set_by`, and `set_at`; `null` when it has none and the task follows the project's mode. |
@@ -3483,9 +3483,10 @@ either all of `-enrollment`, `-model`, and `-effort`, or `-clear`.
 
 `freesided task-execution-mode` puts one task in ward mode, where its
 writers run warded, in a VM, or clears that setting. A task is in ward mode
-when its project's `execution_mode` is `ward` or its own setting says so; a
-task can't move itself into cordoned mode when its project is in ward mode,
-so the only mode the command takes is `ward`. It works with the
+when its project's `execution_mode` is `ward`, its own setting says so, or
+one of its earlier admissions was in ward mode; a task can't move itself
+into cordoned mode when its project is in ward mode, so the only mode the
+command takes is `ward`. It works with the
 daemon running or stopped: on a running daemon it goes through that daemon,
 which holds the store. It prints the task, the setting (`null` after a
 clear), and whether a clear `removed` one.
@@ -3499,12 +3500,14 @@ It refuses a task the store doesn't hold, any other mode, and a task
 whose project binds its recipe with no project image, since the warded
 writer runs in that image, and records nothing then. A binding set after
 the setting is refused at admission, naming the missing image. The task's record shows the setting as `execution_mode`.
-Admission reads it with the project's setting for every implementer and
-remediator attempt (Cordoned Launches, Admission). A run keeps the class of
-its first writer admission: set the mode before the task's first
-run starts writing. Changing it afterwards holds that run's next writer
-attempt under `backend_not_conformant` with an `execution_failure` notice,
-until the setting is restored or the task is stopped.
+Admission reads it with the project's setting at every admission of the
+task (Cordoned Launches, Admission), and a task's mode only tightens. Setting
+it applies from the task's next admission, with no hold, and every later
+admission of the task stays in ward mode. A clear, like a project's move to
+cordoned mode, applies only to a task that has no admission yet: a task
+already admitted in ward mode stays there, in this run and its later runs.
+`freesided inspect task` shows the mode each admission recorded as its
+`execution_mode`.
 
 ### Set A Host's Cordoned Count
 
@@ -3710,7 +3713,10 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   `cordoned_host_process`, or `ward`, where they run warded as
   `fresh_vm_read_only_volume_handoff`; any other value is refused.
   A task can also be put in ward mode (Put A Task In Ward Mode).
-  Each writer admission resolves its class from both (#3472).
+  Each admission resolves the task's mode from both and records it, and
+  each writer admission takes its class from that mode (#3472, #4416). A
+  move to `ward` applies from each task's next admission; a move to
+  `cordoned` applies only to tasks with no admission yet.
 - **`simulator` and `desktop_control` move a cordoned writer off the
   cordon's class.** Each takes `{"enabled": true}` or `{"enabled": false}`,
   and an unset section reads as off. A writer that resolves to
@@ -3752,7 +3758,8 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   with, so until its next start a `repository` edit holds new admissions
   with a repository mismatch. `execution_mode`, `simulator`, and
   `desktop_control` apply at the next admission, which reads them from the
-  store; a run whose first writer already ran keeps its class (Cordoned
+  store; a task already admitted in ward mode stays in it, and a run whose
+  first cordoned writer already ran keeps that writer's class (Cordoned
   Launches, Uncordoned Classes). `slot_verification` applies at the next
   verification, which reads it when it picks where a candidate's commands
   run. A digest added to `retained_recipes` approves stored evidence at
@@ -8915,11 +8922,12 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   credential scan, as the ward does. On shutdown it detaches before the
   driver's lifetime ends and closes first in the session group, so no
   context a shutdown cancels reaches a run.
-- **Admission places writers on the cordon by default.** An implementer or
-  remediator attempt resolves its class from the task's
-  `task-execution-mode` setting, then the project's `execution_mode`
-  setting, then cordoned mode (`domain.ResolveExecutionMode`); the specifier and
-  clean verification stay on the ward. A cordoned admission records
+- **Admission places writers on the cordon by default.** Every admission
+  resolves the task's mode from the task's `task-execution-mode` setting,
+  then the project's `execution_mode` setting, then cordoned mode
+  (`domain.ResolveExecutionMode`), and records it as the admission's
+  `execution_mode`. An implementer or remediator attempt takes its class
+  from that mode; the specifier and clean verification stay on the ward. A cordoned admission records
   `cordoned_host_process`, `host_open` whatever egress the run's policy
   asks for, and the image selection picked, which verification and rebuild
   compare against. Under `unattended` its floor is the cordon's four
@@ -8929,20 +8937,30 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   every host whose cordon clears the floor, and the store places it on one
   (Bound Container Memory). `freesided inspect task` shows the class as
   each admission's `backend`.
-- **A run keeps its first writer's class.** Every later writer admission
-  of the run, a remediation round or an operator-feedback turn, must
-  resolve the class the run's first writer admission recorded. One that
-  doesn't is refused with `ErrWriterClassChanged`, holds only its own
-  invocation under `backend_not_conformant`, and raises one
-  `execution_failure` notice; once the setting is restored, the next pass
-  admits it. The same
-  gate keeps a stale warded admission from being re-admitted on the
-  cordon, so it never leaves a memory reservation behind. A run admitted
-  warded before this change, in a project with no `execution_mode`, now
-  resolves the cordon and waits this way: set `execution_mode` to
-  `ward` to let it finish warded.
+- **A task's mode only tightens.** A task is in ward mode from the first
+  admission that finds its project's or its own setting at `ward`, and it
+  stays there: every later admission of the task, in this run or a later
+  one, is in ward mode whatever the settings then say. Admission reads the
+  mode each earlier admission of the task recorded, never the class it was
+  placed on, so a cordoned-mode task's warded specifier doesn't make it a
+  ward-mode task. An admission recorded before the mode was counts as ward
+  mode when it is a writer's and was placed on the ward. A stale admission
+  that is re-admitted is read before it is superseded, so re-admission
+  can't loosen a task either. A move to ward mode holds nothing: the next
+  writer is admitted on the ward, and the candidate is then verified as a
+  warded candidate (Verify A Cordoned Candidate). Ward mode for a project with no
+  project image is refused with `ErrWardModeWithoutProjectImage`, which
+  holds only that invocation under `admission_policy_refused`.
+- **A run keeps its first cordoned writer's class.** Every later cordoned
+  writer admission of the run, a remediation round or an operator-feedback
+  turn, must resolve the class the run's first cordoned writer admission
+  recorded, which only the `simulator` and `desktop_control` settings
+  change. One that doesn't is refused with `ErrWriterClassChanged`, holds
+  only its own invocation under `backend_not_conformant`, and raises one
+  `execution_failure` notice; once the settings are restored, the next
+  pass admits it.
   A capability retry, a new run whose attempt names a manifest, holds the
-  same way when it resolves the cordon, because only the ward's proxy
+  same way when its task is in cordoned mode, because only the ward's proxy
   applies a manifest; a cordoned writer's failure card offers no
   manifests.
 - **A missing or unproven cordon holds, never falls back.** A writer
@@ -8964,9 +8982,9 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   deliver attached files yet (#3593), so an attempt whose stage inputs
   carry any stops before it starts, as any undeliverable writer input does, with a
   failure card whose reason names ward mode, rather than run
-  without them. Put a task in ward mode before its first writer when it carries
-  files; a run already writing on the cordon keeps its class, so its
-  feedback turns can't take files.
+  without them. Put a task in ward mode when it carries files: the setting
+  applies from the task's next admission, so a run already writing on the
+  cordon takes files from its next writer on.
 - **Uncordoned Classes.** A project with the `simulator` or
   `desktop_control` setting on (Store Instance And Project Settings) admits
   a writer that resolves to the cordon on its uncordoned class instead:
@@ -8974,8 +8992,8 @@ for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`.
   or `uncordoned_simulator_desktop_host_process` (`domain.UncordonedClass`,
   #3629). Each runs under the cordon's rules where they share a path: the
   host's network, no memory reservation, a place in its host's count, and a run
-  that pins its first writer's class, so a setting changed mid-run holds
-  the next writer as an `execution_mode` change does. The Simulator classes
+  that pins its first cordoned writer's class, so either setting changed
+  mid-run holds the next cordoned writer. The Simulator classes
   declare `supports_cordoned_launch_denial_outside_simulator` in place of
   the cordon's full launch denial; the desktop class's ceiling is the
   cordon's four capabilities.
@@ -9392,9 +9410,11 @@ A candidate that only cordoned runs wrote is verified by running its
 recipe's commands as check launches on the daemon's host or a named one
 (#3627, #3863), after import, on a copy of the imported commit. A candidate
 an uncordoned run helped write is verified by check launches of its
-uncordoned class on a named host (#3628). The verdict proves that the
-commands passed there for that commit, and no more; the independent check is
-the project's CI and the owner's review (plan §5.7, Cordoned Verification).
+uncordoned class on a named host (#3628), unless a warded run helped write
+it too: any warded writer makes it a warded candidate (#4416). The verdict
+proves that the commands passed there for that commit, and no more; the
+independent check is the project's CI and the owner's review (plan §5.7,
+Cordoned Verification).
 Decision records: `devlog/2026-11-28-2153-cordoned-self-check.md`,
 `devlog/2026-11-29-1107-uncordoned-candidate-check.md`,
 `devlog/2026-11-29-1716-cordoned-check-named-hosts.md`, and
@@ -9408,11 +9428,15 @@ Decision records: `devlog/2026-11-28-2153-cordoned-self-check.md`,
   | Candidate (the first row that matches) | `project_image` commands | `macos_host` commands |
   | --- | --- | --- |
   | A writer of a class that isn't cordoned, warded, or uncordoned | held | held |
-  | An uncordoned writer helped | ward, or check with no project image | uncordoned check |
+  | An uncordoned writer helped and no warded writer did | ward, or check with no project image | uncordoned check |
   | A project with no project image, an adopted head included | check | check |
   | Only cordoned writers, no hand-back, the slot setting off | ward | check |
   | Only cordoned writers, no hand-back, the slot setting on | ward | slot executor |
   | A warded writer helped, a hand-back adopted the head, or no writer | ward | slot executor |
+
+  A task that tightens to ward mode after an uncordoned writer ran gives a
+  candidate both wrote, and the warded writer decides: it is verified as a
+  warded candidate, never by uncordoned checks.
 
   The held row waits under `backend_not_conformant`. The slot setting is the
   project's `slot_verification` or the task's own (Store Instance And

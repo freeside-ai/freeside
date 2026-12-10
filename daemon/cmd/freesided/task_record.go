@@ -267,6 +267,7 @@ type taskRecordAdmission struct {
 	AttemptID          domain.AttemptID      `json:"attempt_id"`
 	AdmittedAt         time.Time             `json:"admitted_at"`
 	Backend            string                `json:"backend"`
+	ExecutionMode      *domain.ExecutionMode `json:"execution_mode"`
 	OperatingMode      domain.OperatingMode  `json:"operating_mode"`
 	CredentialMode     domain.CredentialMode `json:"credential_mode"`
 	EgressProfile      domain.EgressProfile  `json:"egress_profile"`
@@ -834,6 +835,9 @@ func projectTaskRecordAdmission(admission domain.ExecutionAdmission) taskRecordA
 		EgressProfile: admission.EgressProfile, ImageRef: admission.ImageRef, Base: admission.Base,
 		SpecDigest: admission.SpecDigest, PolicyDigest: admission.PolicyDigest, InputDigest: admission.InputDigest,
 		TrustProfileDigest: admission.TrustProfileDigest,
+	}
+	if mode := admission.ExecutionMode; mode != "" {
+		out.ExecutionMode = &mode
 	}
 	if binding := admission.AgentBinding; binding != nil {
 		agent := projectTaskRecordAgent(*binding)

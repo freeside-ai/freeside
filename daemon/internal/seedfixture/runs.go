@@ -134,6 +134,7 @@ func (s seeder) admit(tx *store.WriteTx, p project, run domain.Run, at time.Time
 	admission, err := domain.NewExecutionAdmission(domain.ExecutionAdmissionInput{
 		InvocationID: attempt.InvocationID, RunID: run.ID, StageID: stage.ID, AttemptID: attempt.ID,
 		Backend:       "fresh_vm_read_only_volume_handoff",
+		ExecutionMode: domain.ExecutionModeWard,
 		Capabilities:  AdmissionCapabilities,
 		OperatingMode: domain.ModeAttendedDev, CredentialMode: domain.CredentialLocalTrusted,
 		EgressProfile: domain.EgressCleanVerification,

@@ -24,6 +24,7 @@ type ProjectAuthority struct {
 	Simulator        bool
 	DesktopControl   bool
 	SlotVerification bool
+	MovedToCordoned  bool
 }
 
 type ProjectAuthoritySource func(ctx context.Context, tx *store.ReadTx, project domain.ProjectID) (ProjectAuthority, error)

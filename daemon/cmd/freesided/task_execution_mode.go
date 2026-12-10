@@ -91,7 +91,9 @@ func parseTaskExecutionModeConfig(args []string, output io.Writer) (taskExecutio
 	flags.StringVar(&task, "task", "", "task id (required)")
 	flags.StringVar(&mode, "mode", "",
 		"the execution mode to put the task in: only "+string(domain.ExecutionModeWard)+"; or -clear")
-	flags.BoolVar(&cfg.Clear, "clear", false, "remove the setting, so the task follows the project's mode")
+	flags.BoolVar(&cfg.Clear, "clear", false,
+		"remove the setting, so a task with no admission yet follows the project's mode; "+
+			"a task already admitted in ward mode stays in it")
 	if err := flags.Parse(args); err != nil {
 		return taskExecutionModeConfig{}, err
 	}

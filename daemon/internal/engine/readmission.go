@@ -76,7 +76,7 @@ func (e *Engine) readmitStaleAdmission(
 	if err != nil {
 		return reserved, false, err
 	}
-	if len(away) > 0 {
+	if len(away) > 0 && domain.RunnerBackendClass(fresh.Admissions[0].Backend).RunsUnderCordon() {
 		if fresh, err = leaveHost(fresh, stale.Host(), away); err != nil {
 			return reserved, false, fmt.Errorf("re-admit invocation %q: %w", invocationID, err)
 		}

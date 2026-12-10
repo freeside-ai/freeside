@@ -158,6 +158,10 @@ var holdClasses = []holdClass{
 		reason: domain.HoldAdmissionPolicyRefused,
 	},
 	{
+		sentinel: domain.ErrWardModeWithoutProjectImage, action: holdActionInvocation,
+		reason: domain.HoldAdmissionPolicyRefused,
+	},
+	{
 		sentinel: domain.ErrGenerationIntegrityMarked, action: holdActionInvocation,
 		reason: domain.HoldAdmissionPolicyRefused, check: domain.AdmissionCheckGenerationIntegrityMarked,
 	},

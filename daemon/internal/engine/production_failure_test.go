@@ -82,11 +82,11 @@ func newFailedImplementationFixtureCore(
 		f.submit(t)
 	}
 	engine := f.newEngine(t, driver)
-	if result, err := engine.Reconcile(t.Context()); err != nil || result.ResultsAccepted != 1 {
-		t.Fatalf("specification reconcile = %+v, %v", result, err)
-	}
 	for _, prepare := range beforeAdmission {
 		prepare(f, engine)
+	}
+	if result, err := engine.Reconcile(t.Context()); err != nil || result.ResultsAccepted != 1 {
+		t.Fatalf("specification reconcile = %+v, %v", result, err)
 	}
 	var entry store.QueueEntry
 	if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {

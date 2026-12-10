@@ -274,66 +274,6 @@ func TestCordonedWriterIsOfferedOnEachHostItsCordonClears(t *testing.T) {
 	}
 }
 
-func TestLaterWriterAdmissionsFollowTheRunsFirstWriterClass(t *testing.T) {
-	t.Parallel()
-	for _, first := range domain.AllExecutionModes {
-		t.Run(string(first), func(t *testing.T) {
-			t.Parallel()
-			f := newInputFilesFixture(t)
-			f.composeCordon()
-			f.setProjectExecutionMode(new(first))
-			admission, _, err := f.admitAs(t, domain.RoleImplementer)
-			if err != nil {
-				t.Fatal(err)
-			}
-			f = f.recordFirstWriter(t, admission)
-
-			remediation, _, err := f.admitAs(t, domain.RoleRemediator)
-			if err != nil || remediation.Backend != admission.Backend {
-				t.Fatalf("remediation admitted on %s, %v; want the first writer's %s",
-					remediation.Backend, err, admission.Backend)
-			}
-			feedback := f.binding
-			feedbackID := domain.InvocationID("inv-feedback-1")
-			feedback.invocation.ID = feedbackID
-			stage := domain.Stage{ID: operatorFeedbackStageID(feedbackID), RunID: f.run.ID, Name: productionStageName}
-			turn, _, _, err := f.engine.admitAttempt(t.Context(), feedback, stage, feedbackID)
-			if err != nil || turn.Backend != admission.Backend {
-				t.Fatalf("feedback turn admitted on %s, %v; want the first writer's %s",
-					turn.Backend, err, admission.Backend)
-			}
-
-			other := domain.ExecutionModeWard
-			if first == other {
-				other = domain.ExecutionModeCordoned
-			}
-			f.setProjectExecutionMode(new(other))
-			for range 2 {
-				_, admitted, err := f.admitAs(t, domain.RoleRemediator)
-				if admitted || !errors.Is(err, ErrWriterClassChanged) {
-					t.Fatalf("admit after the change = %t, %v; want ErrWriterClassChanged", admitted, err)
-				}
-				if reason, ok := dispatchHoldReason(err); !ok || reason != domain.HoldBackendNotConformant ||
-					!invocationDispatchHold(err) {
-					t.Fatalf("hold = %q, %t; want an invocation hold under backend_not_conformant", reason, ok)
-				}
-			}
-			for occurrence, want := range []bool{true, false} {
-				_, found, err := readProductionQuarantineItem(t.Context(), f.store,
-					productionQuarantineOccurrenceID(writerClassChangedPrefix, f.run.ID, occurrence+1))
-				if err != nil || found != want {
-					t.Fatalf("notice %d found %t, %v; want %t", occurrence+1, found, err, want)
-				}
-			}
-
-			f.setProjectExecutionMode(new(first))
-			if _, _, err := f.admitAs(t, domain.RoleRemediator); err != nil {
-				t.Fatalf("admit after the setting was restored: %v", err)
-			}
-		})
-	}
-}
-
 func TestCordonedWriterRefusesAttachments(t *testing.T) {
 	t.Parallel()
 	f := newInputFilesFixture(t)
@@ -414,7 +354,19 @@ func TestWithCordonedWritersRefusesAnUnusableCordon(t *testing.T) {
 	}
 }
 
-func TestReadmissionKeepsACordonedAdmissionsClass(t *testing.T) {
+func (c cordonedImplementer) moveToWard(t *testing.T) execfake.RunnerBackend {
+	t.Helper()
+	setExecutionMode(c.engine, new(domain.ExecutionModeWard))
+	ceiling, _ := domain.ProvableCapabilities(domain.BackendFreshVMReadOnlyVolumeHandoff)
+	ward := execfake.RunnerBackend{
+		BackendName: string(domain.BackendFreshVMReadOnlyVolumeHandoff), Caps: exec.NewCapabilitySet(ceiling...),
+	}
+	c.engine.admission.backend, c.engine.admission.backendConfigurationDigest = ward, ward.ConfigurationDigest()
+	proveHost(t, c.store, domain.DaemonHostID, domain.BackendFreshVMReadOnlyVolumeHandoff, ward.ConfigurationDigest(), ceiling)
+	return ward
+}
+
+func TestReadmissionMovesAStaleCordonedAdmissionToTheWardItsTaskMovedTo(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	c := newCordonedImplementer(t)
@@ -461,31 +413,20 @@ func TestReadmissionKeepsACordonedAdmissionsClass(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.engine.admission.cordons[domain.DaemonHostID] = hostCordon{backend: c.cordon, configurationDigest: reconfigured}
-	setExecutionMode(c.engine, new(domain.ExecutionModeWard))
-	if started, err := c.engine.dispatchPendingInvocations(ctx); err != nil || started != 0 {
-		t.Fatalf("dispatch = %d, %v; want the pass to continue with nothing started", started, err)
-	}
-	if _, started := c.driver.StartSpec(c.id); started {
-		t.Fatal("a re-admission that changes the run's writer class started")
-	}
-	if hold := storedRunHold(t, c.store, c.runID); hold == nil || hold.Reason != domain.HoldBackendNotConformant {
-		t.Fatalf("hold = %+v, want backend_not_conformant", hold)
-	}
-	if got, superseded := storedAdmission(); got.ID != stale.ID || superseded != 0 {
-		t.Fatalf("stored admission %s with %d superseded, want the stale %s alone", got.ID, superseded, stale.ID)
-	}
-
-	c.engine.admission.cordons = daemonCordon(c.cordon)
-	setExecutionMode(c.engine, nil)
+	ward := c.moveToWard(t)
 	if started, err := c.engine.dispatchPendingInvocations(ctx); err != nil || started != 1 {
-		t.Fatalf("dispatch = %d, %v; want the attempt started", started, err)
+		t.Fatalf("dispatch = %d, %v; want the attempt started in the ward", started, err)
 	}
+	got, superseded := storedAdmission()
 	spec, started := c.driver.StartSpec(c.id)
-	if !started || spec.AdmissionID != stale.ID {
-		t.Fatalf("started %t under admission %s, want the stale %s", started, spec.AdmissionID, stale.ID)
+	if !started || spec.AdmissionID != got.ID || got.Backend != ward.Name() ||
+		got.ExecutionMode != domain.ExecutionModeWard || superseded != 1 {
+		t.Fatalf("started %t under %s; stored admission %s on %s in mode %q with %d superseded, "+
+			"want one ward admission in place of the stale %s",
+			started, spec.AdmissionID, got.ID, got.Backend, got.ExecutionMode, superseded, stale.ID)
 	}
-	if _, superseded := storedAdmission(); superseded != 0 {
-		t.Fatalf("an admission bound to the running cordon was superseded %d times", superseded)
+	if hold := storedRunHold(t, c.store, c.runID); hold != nil {
+		t.Fatalf("hold = %+v, want none", hold)
 	}
 }
 
