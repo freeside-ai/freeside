@@ -223,6 +223,9 @@ func (s *CodexReviewSource) RequestReview(
 			Err:   errors.Join(err, ErrInvalidCodexReviewSpec),
 		}
 	}
+	if err := refuseCordonedRequest(req); err != nil {
+		return err
+	}
 	if _, err := s.cfg.Journal.GetCodexReviewRequest(ctx, string(id)); err == nil {
 		return fmt.Errorf("codex review request %s: %w", id, exec.ErrDuplicateStart)
 	} else if !errors.Is(err, exec.ErrUnknownInvocation) {
@@ -298,6 +301,15 @@ func requestLaunchFailure(err error) error {
 		class = failure.Class
 	}
 	return &exec.ReviewSourceFailure{Class: class, Err: err}
+}
+
+var ErrCordonedReviewInWard = errors.New("a cordoned review's request reached the warded review source")
+
+func refuseCordonedRequest(req exec.ReviewRequest) error {
+	if !req.Admission.Cordoned() {
+		return nil
+	}
+	return &exec.ReviewSourceFailure{Class: domain.ReviewFailureConfiguration, Err: ErrCordonedReviewInWard}
 }
 
 func (s *CodexReviewSource) startRequestedReview(
@@ -848,6 +860,9 @@ func (s *CodexReviewSource) Inspect(
 	}
 	if errors.Is(intentErr, ErrCodexReviewIntentNotFound) ||
 		(intentErr == nil && intent.State != CodexReviewIntentStarted) {
+		if err := refuseCordonedRequest(request); err != nil {
+			return "", err
+		}
 		if s.cfg.Admit != nil {
 			if err := s.cfg.Admit(ctx, request); err != nil {
 				return "", &exec.ReviewSourceFailure{Class: domain.ReviewFailureConfiguration, Err: err}

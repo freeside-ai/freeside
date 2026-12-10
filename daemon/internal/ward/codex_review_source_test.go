@@ -4831,3 +4831,36 @@ func TestCodexReviewSourceRejectedRequestReapsAStartedReviewWhoseStoredAbortBitW
 			containers, volumes, networks)
 	}
 }
+
+func TestWardedReviewSourceRefusesACordonedRequest(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fx := newHandoffFixture(t)
+	seedSpec := fx.seed(t)
+	cfg, requestSpec := testCodexReview(t)
+	journal := &fakeCodexReviewJournal{}
+	source, err := NewCodexReviewSource(codexReviewSourceConfigForTest(t, fx.codexReviewLifecycle(t), cfg, requestSpec, journal))
+	if err != nil {
+		t.Fatal(err)
+	}
+	admission := testReviewAdmission("run-cordoned")
+	admission.RunnerClass, admission.ExecutionHostID = domain.BackendCordonedHostProcess, domain.DaemonHostID
+	request := exec.ReviewRequest{
+		Admission: admission, RunID: "run-cordoned", Round: 1, Repo: seedSpec.Seed.Base.Repo,
+		RepositoryID: seedSpec.Seed.Base.RepositoryID, BaseRef: seedSpec.Seed.Base.BaseRef,
+		BaseSHA: strings.Repeat("a", 40), HeadSHA: seedSpec.Seed.Base.BaseSHA,
+		Workspace: seedSpec.Seed.SourceDir, Verification: testReviewVerificationEvidence(),
+		Instructions: requestSpec.InstructionBinding, RequestedAt: codexReviewEpoch,
+	}
+	err = source.RequestReview(ctx, "review-cordoned", request)
+	if !errors.Is(err, ErrCordonedReviewInWard) ||
+		exec.ClassifyReviewSourceFailure(err) != domain.ReviewFailureConfiguration {
+		t.Fatalf("request = %v, want the cordoned request refused", err)
+	}
+	if _, err := journal.GetCodexReviewRequest(ctx, "review-cordoned"); !errors.Is(err, exec.ErrUnknownInvocation) {
+		t.Fatalf("stored request = %v, want none", err)
+	}
+	if journal.intent != nil {
+		t.Fatal("a warded launch began for a cordoned request")
+	}
+}

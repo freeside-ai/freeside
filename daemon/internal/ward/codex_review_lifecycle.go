@@ -1272,12 +1272,30 @@ func (r *CodexReviewRecovery) Reconcile(ctx context.Context) error {
 		if _, exists := orphanWorkspaceIDs[id]; exists {
 			continue
 		}
+		if cordoned, err := r.cordonedOutcome(ctx, id); err != nil || cordoned {
+			if err != nil {
+				recoveryErrs = append(recoveryErrs,
+					fmt.Errorf("recover Codex review outcome %q: read its request's class: %w", id, err))
+			}
+			continue
+		}
 		if err := r.markFenceOnlyOutcomeReady(ctx, id); err != nil {
 			recoveryErrs = append(recoveryErrs,
 				fmt.Errorf("recover fence-only Codex review outcome %q: %w", id, err))
 		}
 	}
 	return errors.Join(recoveryErrs...)
+}
+
+func (r *CodexReviewRecovery) cordonedOutcome(ctx context.Context, id string) (bool, error) {
+	request, err := r.cfg.Journal.GetCodexReviewRequest(ctx, id)
+	if errors.Is(err, exec.ErrUnknownInvocation) || errors.Is(err, ErrCodexReviewRequestRejected) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return request.Admission.Cordoned(), nil
 }
 
 func (r *CodexReviewRecovery) markFenceOnlyOutcomeReady(ctx context.Context, id string) error {
