@@ -10177,8 +10177,9 @@ The following advisory, acknowledge-only health items describe reply failures:
 - `external_review_reply_ambiguous`: the request may have posted, but recovery
   could not prove which comment belongs to it. Check the pull request by hand.
   Acknowledging the item does not resend it or settle the earlier effect.
-- `external_review_reply_unreadable`: stored dispositions could not be
-  reconstructed. Replies for that run wait until the records can be read.
+- `external_review_reply_unreadable`: a stored disposition for that run could
+  not be reconstructed. Replies for that run wait until its records can be
+  read; other runs' replies continue.
 - `external_review_thread_unresolved`: a declined or deferred inline reply
   posted, but the daemon could not find or resolve its review thread. Resolve
   it on the pull request by hand; the daemon will not try again.

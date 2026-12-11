@@ -100,57 +100,46 @@ func (tx *WriteTx) PutExternalFindingDisposition(
 func (tx *ReadTx) GetExternalFindingDisposition(
 	ctx context.Context, findingID domain.FindingID, round int,
 ) (domain.ExternalFindingDisposition, error) {
-	dispositions, err := tx.loadExternalFindingDispositions(ctx)
+	dispositions, err := tx.loadExternalFindingDispositions(ctx, `SELECT finding_id, run_id, round, body
+        FROM external_finding_dispositions WHERE finding_id = ? AND round = ?`, findingID, round)
 	if err != nil {
 		return domain.ExternalFindingDisposition{}, fmt.Errorf(
 			"get external finding disposition %q round %d: %w", findingID, round, err)
 	}
-	for _, disposition := range dispositions {
-		if disposition.FindingID == findingID && disposition.Round == round {
-			return disposition, nil
-		}
+	if len(dispositions) == 0 {
+		return domain.ExternalFindingDisposition{}, fmt.Errorf(
+			"get external finding disposition %q round %d: %w", findingID, round, ErrNotFound)
 	}
-	return domain.ExternalFindingDisposition{}, fmt.Errorf(
-		"get external finding disposition %q round %d: %w", findingID, round, ErrNotFound)
+	return dispositions[0], nil
 }
 
 func (tx *ReadTx) ListExternalFindingDispositions(
 	ctx context.Context, runID domain.RunID,
 ) ([]domain.ExternalFindingDisposition, error) {
-	dispositions, err := tx.loadExternalFindingDispositions(ctx)
+	dispositions, err := tx.loadExternalFindingDispositions(ctx, `SELECT finding_id, run_id, round, body
+        FROM external_finding_dispositions WHERE run_id = ? ORDER BY round, finding_id`, runID)
 	if err != nil {
 		return nil, fmt.Errorf("list external finding dispositions %q: %w", runID, err)
 	}
-	out := make([]domain.ExternalFindingDisposition, 0, len(dispositions))
-	for _, disposition := range dispositions {
-		if disposition.RunID == runID {
-			out = append(out, disposition)
-		}
-	}
-	return out, nil
+	return dispositions, nil
 }
 
 func (tx *ReadTx) loadExternalFindingDispositions(
-	ctx context.Context,
+	ctx context.Context, query string, args ...any,
 ) ([]domain.ExternalFindingDisposition, error) {
 	type rawDisposition struct {
-		findingID, runID, class, reason, remediationInvocationID string
-		createdAt                                                string
-		round                                                    int
-		body                                                     []byte
+		findingID, runID string
+		round            int
+		body             []byte
 	}
-	rows, err := tx.tx.QueryContext(ctx, `SELECT finding_id, run_id, round, disposition,
-        reason, remediation_invocation_id, created_at, body FROM external_finding_dispositions
-        ORDER BY run_id, round, finding_id`)
+	rows, err := tx.tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	raw := []rawDisposition{}
 	for rows.Next() {
 		var item rawDisposition
-		if err := rows.Scan(&item.findingID, &item.runID, &item.round, &item.class,
-			&item.reason, &item.remediationInvocationID, &item.createdAt,
-			&item.body); err != nil {
+		if err := rows.Scan(&item.findingID, &item.runID, &item.round, &item.body); err != nil {
 			_ = rows.Close()
 			return nil, fmt.Errorf("row %d: %w", len(raw)+1, err)
 		}
@@ -167,10 +156,7 @@ func (tx *ReadTx) loadExternalFindingDispositions(
 			return nil, fmt.Errorf("row %d: %w: %w", index+1, errRowInconsistent, err)
 		}
 		if string(disposition.FindingID) != item.findingID || string(disposition.RunID) != item.runID ||
-			disposition.Round != item.round || string(disposition.Disposition) != item.class ||
-			disposition.Reason != item.reason ||
-			string(disposition.Remediation()) != item.remediationInvocationID ||
-			formatTime(disposition.CreatedAt) != item.createdAt {
+			disposition.Round != item.round {
 			return nil, fmt.Errorf("row %d: %w", index+1, errRowInconsistent)
 		}
 		if err := tx.validateExternalFindingDispositionBinding(ctx, disposition); err != nil {

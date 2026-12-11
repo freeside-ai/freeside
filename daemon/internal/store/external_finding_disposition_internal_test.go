@@ -67,11 +67,15 @@ func (f externalCycleFixture) get(d domain.ExternalFindingDisposition) (domain.E
 }
 
 func (f externalCycleFixture) list() ([]domain.ExternalFindingDisposition, error) {
+	return f.listRun(f.run.ID)
+}
+
+func (f externalCycleFixture) listRun(runID domain.RunID) ([]domain.ExternalFindingDisposition, error) {
 	ctx := context.Background()
 	var got []domain.ExternalFindingDisposition
 	err := f.st.Read(ctx, func(tx *ReadTx) error {
 		var err error
-		got, err = tx.ListExternalFindingDispositions(ctx, f.run.ID)
+		got, err = tx.ListExternalFindingDispositions(ctx, runID)
 		return err
 	})
 	return got, err
@@ -296,7 +300,7 @@ func TestExternalFindingDispositionRefused(t *testing.T) {
 			if err := f.put(d); !errors.Is(err, tc.want) {
 				t.Fatalf("put = %v, want %v", err, tc.want)
 			}
-			if got, err := f.list(); err != nil || len(got) != 0 {
+			if got, err := f.listRun(d.RunID); err != nil || len(got) != 0 {
 				t.Fatalf("refused write left %#v, %v", got, err)
 			}
 
@@ -316,7 +320,7 @@ func TestExternalFindingDispositionRefused(t *testing.T) {
 			if _, err := f.get(d); !errors.Is(err, tc.want) {
 				t.Fatalf("get of the stored row = %v, want %v", err, tc.want)
 			}
-			if _, err := f.list(); !errors.Is(err, tc.want) {
+			if _, err := f.listRun(d.RunID); !errors.Is(err, tc.want) {
 				t.Fatalf("list over the stored row = %v, want %v", err, tc.want)
 			}
 		})
@@ -502,15 +506,6 @@ func TestExternalFindingDispositionReadRegatesStoredState(t *testing.T) {
 			},
 			want: domain.ErrExternalFindingInconsistent,
 		},
-		"copied disposition column": {
-			alter: func(t *testing.T, f externalCycleFixture) {
-				if _, err := f.st.db.ExecContext(context.Background(),
-					`UPDATE external_finding_dispositions SET reason = 'rewritten'`); err != nil {
-					t.Fatal(err)
-				}
-			},
-			want: errRowInconsistent,
-		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -530,5 +525,44 @@ func TestExternalFindingDispositionReadRegatesStoredState(t *testing.T) {
 				t.Fatal("replay converged over altered state")
 			}
 		})
+	}
+}
+
+func TestExternalFindingDispositionCorruptRowStaysInItsRun(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := seedExternalCycle(t)
+	d := f.fixed(f.second, f.fixedBy.InvocationID)
+	if err := f.put(d); err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	if _, err := f.st.db.ExecContext(ctx,
+		`UPDATE external_finding_dispositions SET body = json_set(body, '$.run_id', 'run-elsewhere') WHERE finding_id = ?`,
+		d.FindingID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.Read(ctx, func(tx *ReadTx) error {
+		got, err := tx.ListExternalFindingDispositions(ctx, "run-unrelated")
+		if err != nil {
+			return err
+		}
+		if len(got) != 0 {
+			t.Fatalf("list unrelated run = %v, want none", got)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("list unrelated run: %v", err)
+	}
+	if err := f.st.Read(ctx, func(tx *ReadTx) error {
+		_, err := tx.GetExternalFindingDisposition(ctx, "finding-unrelated", 1)
+		return err
+	}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("get unrelated key = %v, want ErrNotFound", err)
+	}
+	if _, err := f.list(); !errors.Is(err, errRowInconsistent) {
+		t.Fatalf("list own run = %v, want errRowInconsistent", err)
+	}
+	if _, err := f.get(d); !errors.Is(err, errRowInconsistent) {
+		t.Fatalf("get own key = %v, want errRowInconsistent", err)
 	}
 }
