@@ -634,14 +634,16 @@ lists only the names resolved against it. All under `daemon/`:
   check that refuses to serve from an install the run account could
   change, the seed it stages, the conformance records that cross back
   to the daemon, and the probe, stand-in, disclaim, supervise, serve, and
-  holds verbs the launcher runs), `internal/daemoncompose/execution_hosts.go` (makes the
-  daemon's SSH key, writes each named host's known-hosts file from its
-  pinned key, and builds the forward and the gate that carry a launch's
-  token to that host),
-  `internal/daemoncompose/host_lost.go` (refuses a lost host's launches, and
-  decides from the host's report when it may have launches again), and
-  `cmd/freesided/execution_host.go` (scans and pins
-  the host key that forward trusts, and prints the daemon's public key).
+  holds verbs the launcher runs),
+  `internal/daemoncompose/execution_hosts.go` (makes the daemon's SSH key,
+  writes each named host's known-hosts file from its pinned key, and
+  builds the forward and the gate that carry a launch's token to that
+  host), `internal/daemoncompose/host_lost.go` (refuses a lost host's
+  launches, and decides from the host's report when it may have launches
+  again), `cmd/freesided/execution_host.go` (scans and pins the host key
+  that forward trusts, and prints the daemon's public key), and
+  `cmd/freeside-launcher-build/` (computes the launcher build hash that
+  decides which host launchers the daemon treats as its own build).
 - **Rig cleanup namespace:** `internal/wardname/` (the one definition of
   the runtime names rig cleanup and stale recovery may act on),
   `internal/daemonlock/rig.go` (admits a bound name only through those
