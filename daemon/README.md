@@ -3909,7 +3909,10 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   reads as not yet evaluated until its readiness loop observes it, within
   a minute, and while the image chosen for the base tip was built from
   another recipe `writer_image` fails and the project's launches hold at
-  dispatch. The tip watch still follows the repository the daemon started
+  dispatch. For a project without a project image on a daemon that
+  executes, the tip watch follows a `repository` edit within a minute
+  (Projects Left Out And The Seed Root). For a project with a project
+  image, the tip watch still follows the repository the daemon started
   with, so until its next start a `repository` edit holds new admissions
   with a repository mismatch. `execution_mode`, `simulator`, and
   `desktop_control` apply at the next admission, which reads them from the
@@ -3921,10 +3924,11 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   once, since the store reads the section in each transaction; the start
   also adds the digests it finds to the set it fixes for the daemon's
   life, the one local backups check, so a digest dropped from the list
-  stays approved until the next start. Every other
-  section, `agent_image` and `enabled` included, takes effect at the
-  daemon's next start, so `freesided execution resume` restarts it on
-  them.
+  stays approved until the next start. `enabled` starts or stops serving
+  a project without a project image within a minute on a daemon that
+  executes, and otherwise takes effect at the daemon's next start. Every
+  other section, `agent_image` included, takes effect at the daemon's
+  next start, so `freesided execution resume` restarts it on them.
 - **A run re-checks what's stored.** The loader a run composes from folds
   both scopes, refuses a scope that lacks a required section and names it,
   and re-runs every check above against current policy, with the
@@ -4212,7 +4216,9 @@ this one.
 3. **Pause and resume once.** Run `freesided execution pause -db "$DB"` to
    finish running work and restart `prod` without execution, then run
    `freesided execution resume -db "$DB"` to clear the pause and restart `prod`
-   serving both projects. Confirm as in step 5 of Run The Installed Daemon From
+   serving both projects. Skip this step for a project without a project image
+   when `prod` already serves one: within a minute of step 2, `prod` serves it
+   (Projects Left Out And The Seed Root). Confirm as in step 5 of Run The Installed Daemon From
    Its Settings, and that no `project_left_out` card is open.
 
 #### Stop-And-Start Procedure (Refused Cases)
@@ -4266,6 +4272,23 @@ Fix the cause, run `freesided execution pause`, and once `prod` has
 restarted without execution run `freesided execution resume`; a start that
 no longer leaves the project out closes its card. A `prod` that executes
 doesn't restart on `resume` alone.
+
+**A project without a project image joins and leaves while `prod` runs.**
+On a `prod` that executes, a pass each minute reads the stored `enabled`
+and `repository` sections and applies the start's rules to every project
+without a project image. It starts serving a newly enabled project (its
+readiness, tip watch, move to cordoned mode, and onboarding guard), follows
+a `repository` edit, and stops serving a disabled project. A project the
+start would leave out gets its card, and the card closes once the pass
+serves the project or it is disabled, so no restart is needed for these
+fixes. The pass leaves out a project without a project image when the
+start served none, since only the start checks the agent base image those
+projects run on; its card says to pause and resume. A project with a
+project image, and a project without one on a repository an image project
+serves, still join at the daemon's next start. The onboarding guard keeps
+refusing a repository the pass served until the next start, even after
+the project is disabled. A pass that fails before it decides, such as on
+a store read, keeps serving what it served and tries again a minute later.
 
 The start's conformance pass on the first served project's image leaves no
 project out when it fails: `prod` then serves without a driver (#3802).

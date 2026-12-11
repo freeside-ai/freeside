@@ -8626,9 +8626,11 @@ allowlist, ward-mode approved recipe, or publication repository, can stop an
 in-flight task at its next gate (Stage 2 of tracker #3201; revision 160). The
 gates read a project's path allowlist, ward-mode approved recipe, and
 publication repository from its current settings, so such an edit applies with
-no restart; the
-per-repository loops a repository edit moves, and readiness, still follow
-at the daemon's next start. These
+no restart. On a daemon that executes, the per-repository loops a
+repository edit moves, and readiness, follow within a minute for a project
+without a project image, and turning such a project on or off applies in
+the same pass; for a project with a project image they still follow at the
+daemon's next start. These
 scopes are not the Workflow settings layers of Section
 [3.2](#32-the-interruption-budget), which resolve a run's workflow policy.
 

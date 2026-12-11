@@ -33,7 +33,11 @@ const retiredTakeEffect = "never: nothing reads this retired section"
 
 const nextGateTakeEffect = "at each task's next gate"
 
-const repositoryTakeEffect = nextGateTakeEffect + "; the tip watch and readiness follow at the daemon's next start"
+const repositoryTakeEffect = nextGateTakeEffect + "; the tip watch and readiness follow within a minute " +
+	"for a project without a project image, and at the daemon's next start otherwise"
+
+const enabledTakeEffect = "within a minute on a daemon that executes, for a project without a project image; " +
+	"otherwise at the daemon's next start"
 
 const recipeTakeEffect = nextGateTakeEffect + "; work on an image built from the old recipe blocks at publication, " +
 	"and readiness follows at the daemon's next start"
@@ -70,7 +74,9 @@ func projectSectionTakesEffect(section domain.ProjectSettingsSection) string {
 		return nextAdmissionTakeEffect
 	case domain.ProjectSectionSlotVerification:
 		return nextVerificationTakeEffect
-	case domain.ProjectSectionAgentImage, domain.ProjectSectionRecipeBinding, domain.ProjectSectionEnabled:
+	case domain.ProjectSectionEnabled:
+		return enabledTakeEffect
+	case domain.ProjectSectionAgentImage, domain.ProjectSectionRecipeBinding:
 		return settingsTakeEffect
 	}
 	return settingsTakeEffect
