@@ -44,6 +44,7 @@ func TestHelperRoleSequence(t *testing.T) {
 		{"scratch-observer", names.ScratchObserver, nil},
 		{"workspace-seeder", names.Seeder, nil},
 		{"base-observer", names.Observer, nil},
+		{"live-read-seeder", names.LiveReadSeeder, nil},
 		{"credential-pre-observer", names.CredObsPre, leaseHelperRoleSequence},
 		{"writer-outcome-observer", names.WriterObserver, markHelperRoleSequenceOutcome},
 		{"credential-post-observer", names.CredObsPost, leaseHelperRoleSequence},

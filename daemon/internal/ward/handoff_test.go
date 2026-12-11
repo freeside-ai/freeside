@@ -528,8 +528,8 @@ func TestHandoffVendorInstructionTopology(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(res.ExportDir) })
 
-	if len(agentSpec.Mounts) != 3 {
-		t.Fatalf("agent mounts = %+v, want workspace, credential, instructions", agentSpec.Mounts)
+	if len(agentSpec.Mounts) != 4 {
+		t.Fatalf("agent mounts = %+v, want workspace, credential, instructions, live-read", agentSpec.Mounts)
 	}
 	instructions := agentSpec.Mounts[2]
 	if instructions.Source != names.Instructions ||
@@ -1457,7 +1457,7 @@ func TestHandoffListContainersError(t *testing.T) {
 	listCalls := 0
 	fx.rt.onListContainers = func([]ContainerSummary) ([]ContainerSummary, error) {
 		listCalls++
-		if listCalls == 3 {
+		if listCalls == 4 {
 			return nil, errors.New("apiserver down")
 		}
 		return []ContainerSummary{}, nil
@@ -1979,9 +1979,9 @@ func TestHandoffOwnedContainerReapedWhenListFails(t *testing.T) {
 		unknownState       bool
 		stopErrorAfterStop bool
 	}{
-		{name: "agent unknown state", containerID: names.Agent, failListCall: 3, unknownState: true},
-		{name: "exporter unknown state", containerID: names.Exporter, failListCall: 4, unknownState: true},
-		{name: "stop errors after stopping", containerID: names.Agent, failListCall: 3, stopErrorAfterStop: true},
+		{name: "agent unknown state", containerID: names.Agent, failListCall: 4, unknownState: true},
+		{name: "exporter unknown state", containerID: names.Exporter, failListCall: 5, unknownState: true},
+		{name: "stop errors after stopping", containerID: names.Agent, failListCall: 4, stopErrorAfterStop: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2042,8 +2042,8 @@ func TestHandoffAmbiguousContainerReapedWhenListFails(t *testing.T) {
 		id           string
 		failListCall int
 	}{
-		{id: names.Agent, failListCall: 3},
-		{id: names.Exporter, failListCall: 4},
+		{id: names.Agent, failListCall: 4},
+		{id: names.Exporter, failListCall: 5},
 	}
 	for _, tc := range cases {
 		t.Run(tc.id, func(t *testing.T) {
@@ -2087,7 +2087,7 @@ func TestHandoffAmbiguousContainerLeftWhenListFailsAndUnowned(t *testing.T) {
 	listCalls := 0
 	fx.rt.onListContainers = func(list []ContainerSummary) ([]ContainerSummary, error) {
 		listCalls++
-		if listCalls == 3 {
+		if listCalls == 4 {
 			return nil, errors.New("unrelated malformed list row")
 		}
 		for i := range list {
@@ -2128,7 +2128,7 @@ func TestHandoffAgentOwnershipDowngradedAfterDeleteUncertainty(t *testing.T) {
 	listCalls := 0
 	fx.rt.onListContainers = func(list []ContainerSummary) ([]ContainerSummary, error) {
 		listCalls++
-		if listCalls == 3 {
+		if listCalls == 4 {
 			return nil, errors.New("unrelated malformed list row")
 		}
 		return append(list, foreign), nil
@@ -2452,7 +2452,7 @@ func TestHandoffReplacementSparedWhenListFails(t *testing.T) {
 		listCalls := 0
 		fx.rt.onListContainers = func(list []ContainerSummary) ([]ContainerSummary, error) {
 			listCalls++
-			if listCalls == 3 {
+			if listCalls == 4 {
 				fx.rt.ctrs[names.Agent] = &fakeCtr{created: "external-replacement"}
 				return nil, errors.New("unrelated malformed list row")
 			}
@@ -2480,7 +2480,7 @@ func TestHandoffReplacementSparedWhenListFails(t *testing.T) {
 		listCalls := 0
 		fx.rt.onListContainers = func(list []ContainerSummary) ([]ContainerSummary, error) {
 			listCalls++
-			if listCalls == 3 {
+			if listCalls == 4 {
 				return nil, errors.New("unrelated malformed list row")
 			}
 			return list, nil
@@ -2629,8 +2629,8 @@ func TestHandoffSleepBudget(t *testing.T) {
 	if _, err := fx.run(t); err != nil {
 		t.Fatalf("Handoff = %v", err)
 	}
-	if *fx.sleeps != 6 {
-		t.Errorf("sleeps = %d, want 6", *fx.sleeps)
+	if *fx.sleeps != 7 {
+		t.Errorf("sleeps = %d, want 7", *fx.sleeps)
 	}
 }
 

@@ -304,7 +304,7 @@ func TestHandoffStallDeadlineDoesNotDelayWriterStop(t *testing.T) {
 					defer cancel()
 					if cancelled {
 						go func() {
-							time.Sleep(3500 * time.Millisecond)
+							time.Sleep(4500 * time.Millisecond)
 							cancel()
 						}()
 					}

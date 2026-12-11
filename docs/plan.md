@@ -3342,8 +3342,8 @@ The live view below is no exception.
 
 **Live view of a running writer or reviewer** (revisions 132 and 152; the
 writer's view built in #1926 on tracker #3461 for implementation writers,
-remediations included, and in #4356 for specification writers, and whether
-its read meets the "daemon pulls" condition below is #4414; the routed
+remediations included, and in #4356 for specification writers, and its read
+meets the "daemon pulls" condition below since #4414; the routed
 reviewer's view built in #4398, and whether its read meets that condition
 is #4434; the shadow reviewer's view not built yet, #4429). The operator
 may watch a running stage's writer, and a running reviewer, the routed

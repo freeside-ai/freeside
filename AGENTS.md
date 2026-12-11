@@ -920,8 +920,11 @@ lists only the names resolved against it. All under `daemon/`:
   never-launched proof may confirm a task Stop).
 - **Live writer and reviewer transcript:** the display-only read of a
   running writer's transcript (#1926) or a running routed reviewer's
-  events file (#4398). `internal/ward/` reads a writer's from the running
-  container and a reviewer's from its review container, at the path the
+  events file (#4398). `internal/liveread/` opens the transcript without
+  following links (`openat2` with `RESOLVE_NO_SYMLINKS`) for the static
+  reader binary, `internal/ward/` seeds that reader onto a per-run
+  read-only mount and runs it from that mount for a writer (#4414) and
+  reads a reviewer's from its review container, at the path the
   review's result is read from, `internal/cordon/` reads a writer's from a
   cordoned run's control directory (#3709), and `internal/cordonhost/`
   carries that read from a named host; `internal/exec/stage/live_transcript.go`

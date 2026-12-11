@@ -77,7 +77,7 @@ func TestReadLiveTranscriptReadsTheRegisteredWriter(t *testing.T) {
 	if string(out) != "{}\n" {
 		t.Errorf("read %q", out)
 	}
-	want := []string{"sh", "-c", liveTranscriptReadScript, "sh", WriterTranscriptPath, "42", "1024"}
+	want := []string{LiveReadBinaryPath, "live-read", WriterTranscriptPath, "41", "1024"}
 	if !slices.Equal(gotArgv, want) {
 		t.Errorf("argv = %q, want %q", gotArgv, want)
 	}

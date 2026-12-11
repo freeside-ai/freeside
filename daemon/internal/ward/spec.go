@@ -619,6 +619,8 @@ type handoffNames struct {
 	Workspace           string
 	BuildCache          string
 	BuildCacheSeeder    string
+	LiveRead            string
+	LiveReadSeeder      string
 	Instructions        string
 	ConfigRoot          string
 	Continuity          string
@@ -708,6 +710,12 @@ func buildAgentSpec(
 		Type:     MountVolume,
 		Source:   names.Instructions,
 		Target:   vendorInstructionMountTarget(hs.Agent.VendorInstructions.Vendor),
+		ReadOnly: true,
+	})
+	mounts = append(mounts, Mount{
+		Type:     MountVolume,
+		Source:   names.LiveRead,
+		Target:   LiveReadMountTarget,
 		ReadOnly: true,
 	})
 	if hs.Agent.LaunchState == LaunchStateClaudeClean {

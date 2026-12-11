@@ -18,6 +18,7 @@
     "delete-container agent",
     "delete-container exporter",
     "delete-container gocache-seed",
+    "delete-container live-read-seed",
     "delete-volume prompt",
     "delete-volume inputs",
     "delete-volume ws",
@@ -26,6 +27,7 @@
     "delete-volume projects",
     "delete-volume session-env",
     "delete-volume gocache",
+    "delete-volume live-read",
     "delete-network egress"
   ],
   "recovery_adoption_reap": [
@@ -45,7 +47,8 @@
     "delete-container inputs-seed",
     "delete-container inputs-check",
     "delete-container cred-pre",
-    "delete-container gocache-seed"
+    "delete-container gocache-seed",
+    "delete-container live-read-seed"
   ],
   "recovery_attempted": [
     {
@@ -61,9 +64,11 @@
         "delete-container agent",
         "delete-container exporter",
         "delete-container gocache-seed",
+        "delete-container live-read-seed",
         "delete-volume ws",
         "delete-volume ins",
         "delete-volume gocache",
+        "delete-volume live-read",
         "delete-network egress"
       ]
     },
@@ -84,12 +89,14 @@
         "delete-container agent",
         "delete-container exporter",
         "delete-container gocache-seed",
+        "delete-container live-read-seed",
         "delete-volume ws",
         "delete-volume ins",
         "delete-volume cfg",
         "delete-volume projects",
         "delete-volume session-env",
         "delete-volume gocache",
+        "delete-volume live-read",
         "delete-network egress"
       ]
     },
@@ -112,6 +119,7 @@
         "delete-container agent",
         "delete-container exporter",
         "delete-container gocache-seed",
+        "delete-container live-read-seed",
         "delete-volume prompt",
         "delete-volume ws",
         "delete-volume ins",
@@ -119,6 +127,7 @@
         "delete-volume projects",
         "delete-volume session-env",
         "delete-volume gocache",
+        "delete-volume live-read",
         "delete-network egress"
       ]
     },
@@ -143,6 +152,7 @@
         "delete-container agent",
         "delete-container exporter",
         "delete-container gocache-seed",
+        "delete-container live-read-seed",
         "delete-volume prompt",
         "delete-volume inputs",
         "delete-volume ws",
@@ -151,6 +161,7 @@
         "delete-volume projects",
         "delete-volume session-env",
         "delete-volume gocache",
+        "delete-volume live-read",
         "delete-network egress"
       ]
     }
@@ -168,6 +179,7 @@
       "freeside-handoff-golden-run-inputs-seed",
       "freeside-handoff-golden-run-ins-check",
       "freeside-handoff-golden-run-ins-seed",
+      "freeside-handoff-golden-run-live-read-seed",
       "freeside-handoff-golden-run-observer",
       "freeside-handoff-golden-run-projects-check",
       "freeside-handoff-golden-run-prompt-check",
@@ -181,6 +193,7 @@
       "freeside-handoff-golden-run-gocache",
       "freeside-handoff-golden-run-inputs",
       "freeside-handoff-golden-run-ins",
+      "freeside-handoff-golden-run-live-read",
       "freeside-handoff-golden-run-projects",
       "freeside-handoff-golden-run-prompt",
       "freeside-handoff-golden-run-session-env",
@@ -196,6 +209,7 @@
       "freeside-handoff-golden-registry-exporter",
       "freeside-handoff-golden-registry-ins-check",
       "freeside-handoff-golden-registry-ins-seed",
+      "freeside-handoff-golden-registry-live-read-seed",
       "freeside-handoff-golden-registry-observer",
       "freeside-handoff-golden-registry-seeder",
       "freeside-handoff-golden-registry-writer-check",
@@ -203,6 +217,7 @@
       "freeside-handoff-golden-run-exporter",
       "freeside-handoff-golden-run-ins-check",
       "freeside-handoff-golden-run-ins-seed",
+      "freeside-handoff-golden-run-live-read-seed",
       "freeside-handoff-golden-run-observer",
       "freeside-handoff-golden-run-seeder",
       "freeside-handoff-golden-run-writer-check",
@@ -218,8 +233,10 @@
     ],
     "Volumes": [
       "freeside-handoff-golden-registry-ins",
+      "freeside-handoff-golden-registry-live-read",
       "freeside-handoff-golden-registry-ws",
       "freeside-handoff-golden-run-ins",
+      "freeside-handoff-golden-run-live-read",
       "freeside-handoff-golden-run-ws",
       "freeside-ward-conf-golden-run-cred",
       "freeside-ward-conf-golden-run-excl-ws",

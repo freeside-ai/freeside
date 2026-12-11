@@ -130,6 +130,15 @@ export freeside-handoff-golden-run-sess-check
 delete-container freeside-handoff-golden-run-sess-check
 list-containers
 journal-state-prepared golden-run
+create-volume freeside-handoff-golden-run-live-read
+inspect-volume freeside-handoff-golden-run-live-read
+create-container freeside-handoff-golden-run-live-read-seed
+inspect freeside-handoff-golden-run-live-read-seed
+start-container freeside-handoff-golden-run-live-read-seed
+inspect freeside-handoff-golden-run-live-read-seed
+inspect freeside-handoff-golden-run-live-read-seed
+delete-container freeside-handoff-golden-run-live-read-seed
+list-containers
 create-network freeside-handoff-golden-run-egress
 inspect-network freeside-handoff-golden-run-egress
 create-container freeside-handoff-golden-run-agent
@@ -164,6 +173,7 @@ delete-volume freeside-handoff-golden-run-ins
 delete-volume freeside-handoff-golden-run-cfg
 delete-volume freeside-handoff-golden-run-projects
 delete-volume freeside-handoff-golden-run-session-env
+delete-volume freeside-handoff-golden-run-live-read
 list-networks
 delete-network freeside-handoff-golden-run-egress
 list-networks
@@ -232,6 +242,11 @@ base-observer inspect conformance:observed_base_identity no-evidence reaped
 base-observer allowlist conformance:observed_base_identity no-evidence reaped
 base-observer start conformance:observed_base_identity no-evidence reaped
 base-observer stopped conformance:observed_base_identity no-evidence reaped
+live-read-seeder create conformance:control_plane_isolation no-evidence reaped
+live-read-seeder inspect conformance:control_plane_isolation no-evidence reaped
+live-read-seeder allowlist conformance:control_plane_isolation no-evidence reaped
+live-read-seeder start conformance:control_plane_isolation no-evidence reaped
+live-read-seeder stopped conformance:control_plane_isolation no-evidence reaped
 credential-pre-observer create conformance:auth_store_mutation_lease no-evidence reaped
 credential-pre-observer inspect conformance:auth_store_mutation_lease no-evidence reaped
 credential-pre-observer allowlist conformance:auth_store_mutation_lease no-evidence reaped

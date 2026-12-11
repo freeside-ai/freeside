@@ -34,6 +34,7 @@ const (
 	Agent          = "agent"
 	Exporter       = "exporter"
 	BuildCacheSeed = "gocache-seed"
+	LiveReadSeed   = "live-read-seed"
 
 	Workspace  = "ws"
 	Ins        = "ins"
@@ -43,6 +44,7 @@ const (
 	Projects   = "projects"
 	SessionEnv = "session-env"
 	BuildCache = "gocache"
+	LiveRead   = "live-read"
 
 	Egress = "egress"
 )
@@ -143,15 +145,15 @@ func RigShapes() []Shape {
 				Seeder, Observer, InsSeed, InsCheck, PromptSeed, PromptCheck,
 				InputsSeed, InputsCheck, CfgSeed, CfgCheck, ProjectsCheck,
 				SessCheck, WriterCheck, CredPre, CredPost, Agent, Exporter,
-				BuildCacheSeed,
+				BuildCacheSeed, LiveReadSeed,
 			},
-			Volumes:  []string{Workspace, Ins, Prompt, Inputs, Cfg, Projects, SessionEnv, BuildCache},
+			Volumes:  []string{Workspace, Ins, Prompt, Inputs, Cfg, Projects, SessionEnv, BuildCache, LiveRead},
 			Networks: []string{Egress},
 		},
 		{
 			Prefix: HandoffPrefix, RunID: conformanceRunID,
-			Containers: []string{Seeder, Observer, InsSeed, InsCheck, WriterCheck, Agent, Exporter},
-			Volumes:    []string{Workspace, Ins},
+			Containers: []string{Seeder, Observer, InsSeed, InsCheck, WriterCheck, Agent, Exporter, LiveReadSeed},
+			Volumes:    []string{Workspace, Ins, LiveRead},
 			Networks:   []string{Egress},
 		},
 		{

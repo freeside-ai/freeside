@@ -87,11 +87,18 @@ func (b *Backend) ReadLiveTranscript(ctx context.Context, runID string, offset i
 	if rep.State != StateRunning {
 		return nil, ErrNoLiveWriter
 	}
-	out, err := b.rt.ExecRead(ctx, w.container, liveTranscriptReadArgv(WriterTranscriptPath, offset, maxBytes), maxBytes)
+	out, err := b.rt.ExecRead(ctx, w.container, writerLiveReadArgv(WriterTranscriptPath, offset, maxBytes), maxBytes)
 	if err != nil {
 		return nil, ended(fmt.Errorf("live transcript read: %w", err))
 	}
 	return out, nil
+}
+
+func writerLiveReadArgv(path string, offset int64, maxBytes int) []string {
+	return []string{
+		LiveReadBinaryPath, "live-read", path,
+		strconv.FormatInt(offset, 10), strconv.Itoa(maxBytes),
+	}
 }
 
 const liveTranscriptReadScript = `p=$1

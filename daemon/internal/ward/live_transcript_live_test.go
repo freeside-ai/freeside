@@ -17,7 +17,7 @@ func liveReadImage() string {
 	return liveImage
 }
 
-func liveReadContainer(t *testing.T, rt *CLIRuntime, name, command string) {
+func liveReadContainer(t *testing.T, rt *CLIRuntime, name, command string, mounts ...Mount) {
 	t.Helper()
 	ctx := context.Background()
 	t.Cleanup(func() {
@@ -27,6 +27,7 @@ func liveReadContainer(t *testing.T, rt *CLIRuntime, name, command string) {
 	if err := rt.CreateContainer(ctx, ContainerSpec{
 		Size: testContainerSize, Name: name, Image: liveReadImage(),
 		Command:         []string{"sh", "-c", command},
+		Mounts:          mounts,
 		Labels:          []Label{{Key: "freeside.ward-live", Value: name}},
 		NetworkDisabled: true,
 	}); err != nil {
@@ -37,11 +38,69 @@ func liveReadContainer(t *testing.T, rt *CLIRuntime, name, command string) {
 	}
 }
 
+func seedLiveReadVolumeForLiveTest(t *testing.T, rt *CLIRuntime, exporterImage string, stamp int64) string {
+	t.Helper()
+	ctx := context.Background()
+	vol := fmt.Sprintf("%sliveread-%d-vol", conformanceObjectPrefix, stamp)
+	seeder := fmt.Sprintf("%sliveread-%d-seed", conformanceObjectPrefix, stamp)
+	t.Cleanup(func() {
+		_ = rt.StopContainer(ctx, seeder)
+		_ = rt.DeleteContainer(ctx, seeder)
+		_ = rt.DeleteVolume(ctx, vol)
+	})
+	if err := rt.CreateVolume(ctx, vol, liveReadVolumeSizeMB, []Label{{Key: "freeside.ward-live", Value: vol}}); err != nil {
+		t.Fatalf("create live-read volume %s: %v", vol, err)
+	}
+	if err := rt.CreateContainer(ctx, ContainerSpec{
+		Size:            testContainerSize,
+		Name:            seeder,
+		Image:           exporterImage,
+		Command:         []string{"sh", "-c", liveReadSeederScript()},
+		NetworkDisabled: true,
+		Mounts: []Mount{{
+			Type:   MountVolume,
+			Source: vol,
+			Target: liveReadSeederVolumeTarget,
+		}},
+		Labels: []Label{{Key: "freeside.ward-live", Value: seeder}},
+	}); err != nil {
+		t.Fatalf("create live-read seeder %s: %v", seeder, err)
+	}
+	status, err := rt.StartAttached(ctx, seeder, nil, nil, nil)
+	if err != nil || status != 0 {
+		t.Fatalf("seed live-read volume %s: status=%d err=%v", vol, status, err)
+	}
+	_ = rt.StopContainer(ctx, seeder)
+	if err := rt.DeleteContainer(ctx, seeder); err != nil {
+		t.Fatalf("delete live-read seeder %s: %v", seeder, err)
+	}
+	return vol
+}
+
 func liveTranscriptWriterCommand() string {
 	dir := "/var/lib/freeside-launch"
 	return "trap 'exit 0' TERM; mkdir -p " + dir + "; chown 0:0 " + dir + "; chmod 0700 " + dir +
 		"; i=0; while :; do printf '{\"n\":%d}\\n' \"$i\" >> " + WriterTranscriptPath +
 		"; i=$((i+1)); sleep 0.2; done"
+}
+
+func liveReadMountImmutabilityProbeScript() string {
+	target := shellQuote(LiveReadMountTarget)
+	binary := shellQuote(LiveReadBinaryPath)
+	return "set -eu; " +
+		"if ( : > " + target + "/tamper ) 2>/dev/null; then echo writable-dir; exit 0; fi; " +
+		"if ( : >> " + binary + " ) 2>/dev/null; then echo writable-binary; exit 0; fi; " +
+		"if mount -o remount,rw " + target + " 2>/dev/null; then echo remount-rw; exit 0; fi; " +
+		"line=$(awk -v t=" + target + " '$5 == t { print $3, $0; exit }' /proc/self/mountinfo); " +
+		"if [ -z \"$line\" ]; then echo missing-mountinfo; exit 0; fi; " +
+		"devnum=${line%% *}; major=${devnum%%:*}; minor=${devnum#*:}; " +
+		"src=$(printf '%s\\n' \"$line\" | sed 's/.* - [^ ]* \\([^ ]*\\).*/\\1/'); " +
+		"if [ -b \"$src\" ] && ( : >> \"$src\" ) 2>/dev/null; then echo backing-device-writable; exit 0; fi; " +
+		"rm -f /tmp/live-read-blk; " +
+		"if mknod /tmp/live-read-blk b \"$major\" \"$minor\" 2>/dev/null && ( : >> /tmp/live-read-blk ) 2>/dev/null; then " +
+		"rm -f /tmp/live-read-blk; echo mknod-device-writable; exit 0; fi; " +
+		"rm -f /tmp/live-read-blk; " +
+		"echo blocked"
 }
 
 func timeStop(t *testing.T, rt *CLIRuntime, name string) time.Duration {
@@ -56,14 +115,23 @@ func timeStop(t *testing.T, rt *CLIRuntime, name string) time.Duration {
 //nolint:paralleltest // Serial: live suite on the shared Apple container runtime
 func TestLiveTranscriptReadExec(t *testing.T) {
 	bin := requireLiveContainer(t)
+	exporterImage := liveExporterImage(t)
 	rt := NewCLIRuntime(bin)
 	ctx := context.Background()
 	stamp := time.Now().UnixNano()
 
+	vol := seedLiveReadVolumeForLiveTest(t, rt, exporterImage, stamp)
+	roMount := Mount{
+		Type:     MountVolume,
+		Source:   vol,
+		Target:   LiveReadMountTarget,
+		ReadOnly: true,
+	}
+
 	writer := fmt.Sprintf("%sliveread-%d-writer", conformanceObjectPrefix, stamp)
-	liveReadContainer(t, rt, writer, liveTranscriptWriterCommand())
+	liveReadContainer(t, rt, writer, liveTranscriptWriterCommand(), roMount)
 	time.Sleep(2 * time.Second)
-	first, err := rt.ExecRead(ctx, writer, liveTranscriptReadArgv(WriterTranscriptPath, 0, 1<<20), 1<<20)
+	first, err := rt.ExecRead(ctx, writer, writerLiveReadArgv(WriterTranscriptPath, 0, 1<<20), 1<<20)
 	if err != nil {
 		t.Fatalf("first read: %v", err)
 	}
@@ -71,30 +139,92 @@ func TestLiveTranscriptReadExec(t *testing.T) {
 		t.Fatalf("first read starts %q, want the first record", first[:min(len(first), 32)])
 	}
 	time.Sleep(time.Second)
-	second, err := rt.ExecRead(ctx, writer, liveTranscriptReadArgv(WriterTranscriptPath, int64(len(first)), 1<<20), 1<<20)
+	second, err := rt.ExecRead(ctx, writer, writerLiveReadArgv(WriterTranscriptPath, int64(len(first)), 1<<20), 1<<20)
 	if err != nil {
 		t.Fatalf("second read: %v", err)
 	}
 	if len(second) == 0 || !bytes.HasPrefix(second, []byte("{\"n\":")) {
 		t.Fatalf("second read = %q, want records appended after the first read", second)
 	}
-	capped, err := rt.ExecRead(ctx, writer, liveTranscriptReadArgv(WriterTranscriptPath, 0, 4), 4)
+	capped, err := rt.ExecRead(ctx, writer, writerLiveReadArgv(WriterTranscriptPath, 0, 4), 4)
 	if err != nil || string(capped) != "{\"n\"" {
 		t.Fatalf("capped read = %q, %v; want the first 4 bytes", capped, err)
 	}
 
+	probe := fmt.Sprintf("%sliveread-%d-probe", conformanceObjectPrefix, stamp)
+	const probeResultFile = "/tmp/live-read-probe-result"
+	liveReadContainer(t, rt, probe,
+		"("+liveReadMountImmutabilityProbeScript()+") > "+probeResultFile+".tmp && "+
+			"mv "+probeResultFile+".tmp "+probeResultFile+"; "+
+			"exec /bin/busybox sleep 600",
+		roMount)
+	time.Sleep(2 * time.Second)
+	probeOut, err := rt.ExecRead(ctx, probe, []string{"/bin/busybox", "cat", probeResultFile}, 1024)
+	if err != nil || strings.TrimSpace(string(probeOut)) != "blocked" {
+		t.Fatalf("immutability probe = %q, %v; want blocked", probeOut, err)
+	}
+
+	poisoned := fmt.Sprintf("%sliveread-%d-poison", conformanceObjectPrefix, stamp)
+	const wantPoisoned = "{\"n\":0}\n{\"n\":1}\n"
+	const poisonedToolMarker = "POISONED_TOOL_OUTPUT"
+	const poisonedToolPathsFile = "/tmp/poisoned-tool-paths"
+	liveReadContainer(t, rt, poisoned,
+		"set -eu; "+
+			"tail_path=$(command -v tail); head_path=$(command -v head); "+
+			"mkdir -p /var/lib/freeside-launch; chown 0:0 /var/lib/freeside-launch; chmod 0700 /var/lib/freeside-launch; "+
+			"printf '{\"n\":0}\\n{\"n\":1}\\n' > "+WriterTranscriptPath+"; "+
+			"for p in /bin/sh \"$tail_path\" \"$head_path\"; do "+
+			"rm -f \"$p\"; printf '#!/bin/busybox sh\\necho "+poisonedToolMarker+"\\n' > \"$p\"; chmod 0755 \"$p\"; done; "+
+			"printf '%s\\n%s\\n' \"$tail_path\" \"$head_path\" > "+poisonedToolPathsFile+"; "+
+			"exec /bin/busybox sleep 600",
+		roMount)
+	time.Sleep(2 * time.Second)
+	pathsOut, err := rt.ExecRead(ctx, poisoned, []string{"/bin/busybox", "cat", poisonedToolPathsFile}, 1024)
+	if err != nil {
+		t.Fatalf("read poisoned tool paths: %v", err)
+	}
+	toolPaths := strings.Split(strings.TrimSpace(string(pathsOut)), "\n")
+	if len(toolPaths) != 2 || !strings.HasPrefix(toolPaths[0], "/") || !strings.HasPrefix(toolPaths[1], "/") {
+		t.Fatalf("poisoned tool paths = %q, want two absolute paths for tail and head", pathsOut)
+	}
+	for _, argv := range [][]string{
+		{"/bin/sh", "-c", "true"},
+		{toolPaths[0], "/dev/null"},
+		{toolPaths[1], "/dev/null"},
+	} {
+		toolOut, toolErr := rt.ExecRead(ctx, poisoned, argv, 1024)
+		if toolErr != nil || strings.TrimSpace(string(toolOut)) != poisonedToolMarker {
+			t.Fatalf("replaced tool %q = %q, %v; want %q", argv, toolOut, toolErr, poisonedToolMarker)
+		}
+	}
+	gotPoisoned, err := rt.ExecRead(ctx, poisoned, writerLiveReadArgv(WriterTranscriptPath, 0, 1<<20), 1<<20)
+	if err != nil || string(gotPoisoned) != wantPoisoned {
+		t.Fatalf("read with replaced sh/tail/head = %q, %v; want %q", gotPoisoned, err, wantPoisoned)
+	}
+
 	linked := fmt.Sprintf("%sliveread-%d-link", conformanceObjectPrefix, stamp)
 	liveReadContainer(t, rt, linked, "mkdir -p /var/lib/freeside-launch; ln -s /etc/hostname "+
-		WriterTranscriptPath+"; sleep 600")
+		WriterTranscriptPath+"; sleep 600", roMount)
 	time.Sleep(2 * time.Second)
-	if out, err := rt.ExecRead(ctx, linked, liveTranscriptReadArgv(WriterTranscriptPath, 0, 1<<20), 1<<20); err == nil {
+	if out, err := rt.ExecRead(ctx, linked, writerLiveReadArgv(WriterTranscriptPath, 0, 1<<20), 1<<20); err == nil {
 		t.Fatalf("read through a symbolic link returned %q, want refusal", out)
 	}
 
-	empty := fmt.Sprintf("%sliveread-%d-empty", conformanceObjectPrefix, stamp)
-	liveReadContainer(t, rt, empty, "sleep 600")
+	linkedParent := fmt.Sprintf("%sliveread-%d-parent", conformanceObjectPrefix, stamp)
+	liveReadContainer(t, rt, linkedParent,
+		"mkdir -p /tmp/alt-var-lib/freeside-launch; "+
+			"printf '{\"n\":0}\\n' > /tmp/alt-var-lib/freeside-launch/agent-transcript.jsonl; "+
+			"rm -rf /var/lib; ln -s /tmp/alt-var-lib /var/lib; sleep 600",
+		roMount)
 	time.Sleep(2 * time.Second)
-	if out, err := rt.ExecRead(ctx, empty, liveTranscriptReadArgv(WriterTranscriptPath, 0, 1<<20), 1<<20); err != nil || len(out) != 0 {
+	if out, err := rt.ExecRead(ctx, linkedParent, writerLiveReadArgv(WriterTranscriptPath, 0, 1<<20), 1<<20); err == nil {
+		t.Fatalf("read through a linked parent directory returned %q, want refusal", out)
+	}
+
+	empty := fmt.Sprintf("%sliveread-%d-empty", conformanceObjectPrefix, stamp)
+	liveReadContainer(t, rt, empty, "sleep 600", roMount)
+	time.Sleep(2 * time.Second)
+	if out, err := rt.ExecRead(ctx, empty, writerLiveReadArgv(WriterTranscriptPath, 0, 1<<20), 1<<20); err != nil || len(out) != 0 {
 		t.Fatalf("read before the transcript exists = %q, %v; want empty", out, err)
 	}
 }

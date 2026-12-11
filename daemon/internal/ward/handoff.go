@@ -94,6 +94,8 @@ type runState struct {
 	workspace              objectClaim
 	buildCache             objectClaim
 	buildCacheSeeder       objectClaim
+	liveRead               objectClaim
+	liveReadSeeder         objectClaim
 	instructions           objectClaim
 	configRoot             objectClaim
 	continuity             objectClaim
@@ -432,6 +434,9 @@ func (b *Backend) Handoff(ctx context.Context, hs HandoffSpec) (result *HandoffR
 		return nil, err
 	}
 	if err := b.prepareLaunchState(ctx, hs, names, st); err != nil {
+		return nil, err
+	}
+	if err := b.seedLiveRead(ctx, hs, names, st); err != nil {
 		return nil, err
 	}
 
