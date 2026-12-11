@@ -694,6 +694,12 @@ lists only the names resolved against it. All under `daemon/`:
   against the class's floor before a cordoned review is admitted),
   `internal/store/cordoned_review.go` (re-checks the host's durable proof
   and the cordoned place count before a cordoned review is admitted),
+  `internal/daemoncompose/cordoned_mode_move.go` (decides when a project's
+  cordoned launches and recipe are proved and records its move to
+  cordoned mode, after which no role or check of its cordoned-mode tasks
+  runs in a ward), `internal/domain/cordoned_mode.go` and
+  `internal/store/cordoned_mode.go` (the move's record, which a later
+  write never undoes),
   `internal/daemoncompose/cordon_review.go` (sends each review to the
   source its admitted class names, hands a cordoned review the setup token
   of its admission's generation on the daemon host's cordon, and reads its
