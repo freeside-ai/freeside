@@ -72,8 +72,15 @@ tasks. Pair it once per machine:
    From another machine, use the daemon's Tailscale address in place of a
    loopback `api_url`.
 
+   An agent whose harness has a private secret card that delivers the
+   value to one command as a file, such as T3 Code's, can run this step
+   for you: you type the code into the card, and the code never enters
+   the transcript. The skill's `SKILL.md` describes the flow.
+
 The client keeps the device token in the login keychain on macOS, and in a
 `0600` file under `$XDG_CONFIG_HOME/freeside-submit/` (by default
 `~/.config/freeside-submit/`) elsewhere. A locked keychain stops pairing
-and submission until you unlock it. To stop a machine submitting, revoke its
+and submission until you unlock it. Pairing checks the keychain before it
+sends the code, so a locked keychain leaves the code unused and enrolls no
+device. To stop a machine submitting, revoke its
 device from an operator device (the Mac or iPhone app).
