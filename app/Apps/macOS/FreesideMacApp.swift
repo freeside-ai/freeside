@@ -138,7 +138,7 @@ struct FreesideMacApp: App {
 
         Window("Pair a Device", id: PairDeviceWindow.id) {
             if let pairingCodeSource {
-                PairDeviceWindow(source: pairingCodeSource)
+                PairDeviceWindow(source: pairingCodeSource, submitClientStore: FreesideSubmitCredentialWriter())
             }
         }
         .windowResizability(.contentSize)

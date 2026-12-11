@@ -4782,25 +4782,48 @@
                 code: "7KQ4M2XP", expiresAt: screenshotNow.addingTimeInterval(9 * 60 + 41),
                 apiURL: URL(string: "http://127.0.0.1:7331")!)
             let pairTailnet = URL(string: "http://100.101.102.103:7331")!
-            for (name, colorScheme, state, now) in [
+            for (name, colorScheme, state, thisMac, now) in [
                 (
                     "pair-device-forwarded", ColorScheme.light,
-                    PairDeviceModel.State.minted(pairCode, .forwarded(pairTailnet)), screenshotNow
+                    PairDeviceModel.State.minted(pairCode, .forwarded(pairTailnet), .fullOperator),
+                    PairDeviceModel.ThisMacPairing?.none, screenshotNow
                 ),
-                ("pair-device-tailnet-dark", .dark, .minted(pairCode, .tailnet(pairTailnet)), screenshotNow),
-                ("pair-device-this-mac-only", .light, .minted(pairCode, .thisMacOnly(pairCode.apiURL)), screenshotNow),
                 (
-                    "pair-device-expired", .light, .minted(pairCode, .forwarded(pairTailnet)),
+                    "pair-device-tailnet-dark", .dark, .minted(pairCode, .tailnet(pairTailnet), .fullOperator), nil,
+                    screenshotNow
+                ),
+                (
+                    "pair-device-this-mac-only", .light,
+                    .minted(pairCode, .thisMacOnly(pairCode.apiURL), .fullOperator), nil, screenshotNow
+                ),
+                (
+                    "pair-device-expired", .light, .minted(pairCode, .forwarded(pairTailnet), .fullOperator), nil,
                     pairCode.expiresAt.addingTimeInterval(1)
                 ),
-                ("pair-device-failed", .light, .failed(.refused(exitStatus: 1)), screenshotNow),
+                ("pair-device-failed", .light, .failed(.refused(exitStatus: 1)), nil, screenshotNow),
+                (
+                    "pair-device-submit-only", .light, .minted(pairCode, .forwarded(pairTailnet), .submitOnly),
+                    .idle, screenshotNow
+                ),
+                (
+                    "pair-device-submit-only-paired", .dark,
+                    .minted(pairCode, .thisMacOnly(pairCode.apiURL), .submitOnly),
+                    .paired(
+                        deviceID: "dev_8f2c41", previousDeviceID: "dev_51ab07",
+                        configPath: "~/.config/freeside-submit/config.json"),
+                    screenshotNow
+                ),
             ] {
+                let scope: PairingCodeScope = if case .minted(_, _, let scope) = state { scope } else { .fullOperator }
                 surfaces.append(
                     Surface(
                         name: name,
                         width: 420,
                         colorScheme: colorScheme,
-                        view: AnyView(PairDeviceView(state: state, newCode: {}, now: now))))
+                        view: AnyView(
+                            PairDeviceView(
+                                state: state, scope: scope, thisMac: thisMac, selectScope: { _ in }, newCode: {},
+                                pairThisMac: {}, now: now))))
             }
 
             var due = AttentionFixtures.degradedReady().item
