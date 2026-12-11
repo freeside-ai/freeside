@@ -17,7 +17,8 @@
 //     input digests before a real driver commits an invocation intent.
 //
 // Production implementations live in exec/stage and exec/claude (Claude stage
-// driver) and ward.CodexReviewSource, which serves Codex, Claude, and
+// driver), exec/codex (the cordoned Codex review launch and its judge), and
+// ward.CodexReviewSource, which serves Codex, Claude, and
 // Antigravity review as one type configured per provider. Permanent scripted
 // fakes live in exec/fake.
 //

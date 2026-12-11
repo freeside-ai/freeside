@@ -1,0 +1,25 @@
+// Package codex builds the cordoned Codex review launch's arguments and
+// judges the proof run that decides which launch capabilities its adapter
+// conformance row covers.
+//
+// The launch keeps the warded review's flags with Codex's own sandbox off
+// (-s danger-full-access): Codex's read-only sandbox is a Seatbelt profile,
+// and a second profile under the cordon's fails with sandbox_apply, so the
+// cordon is the launch's only confinement. The prompt arrives on stdin (the
+// cordon appends "-"), and the daemon reads the final agent message from the
+// --json stream on stdout, so the launch writes no result file.
+//
+// Facts about the Codex CLI measured on 0.172.0 that no test here can check:
+// --json prints one JSON object per line (thread.started, turn.started,
+// item.completed carrying agent_message text or command_execution output,
+// turn.completed with usage, and turn.failed with a top-level error); the
+// final agent_message holds the whole --output-schema answer; the stream
+// names no MCP server and no project doc; and project_doc_max_bytes=0 keeps
+// a checkout's AGENTS.md out of the context while CODEX_HOME's AGENTS.md is
+// still delivered.
+//
+// The judge grants context_severance only from the stream, never from the
+// arguments: one thread and one turn, and a decoy AGENTS.md committed to the
+// proof checkout whose token appears nowhere in the stream while the
+// delivered instruction token does.
+package codex
