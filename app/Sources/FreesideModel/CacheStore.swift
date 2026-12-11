@@ -20,6 +20,8 @@ public struct SyncCursors: Codable, Equatable, Sendable {
 public struct CachedState: Codable, Equatable, Sendable {
     public var pendingTaskStops: [String: PendingTaskStop]?
     public var stopDaemonID: String?
+    public var pendingTaskCompletions: [String: PendingTaskCompletion]?
+    public var completionDaemonID: String?
     public var pendingRoutingPolicyChange: PendingRoutingPolicyChange?
     public var routingDaemonID: String?
     public var pendingWorkflowPolicyChange: PendingWorkflowPolicyChange?
@@ -72,6 +74,8 @@ public struct CachedState: Codable, Equatable, Sendable {
         submissionDaemonID: String? = nil,
         pendingTaskStops: [String: PendingTaskStop]? = nil,
         stopDaemonID: String? = nil,
+        pendingTaskCompletions: [String: PendingTaskCompletion]? = nil,
+        completionDaemonID: String? = nil,
         pendingRoutingPolicyChange: PendingRoutingPolicyChange? = nil,
         routingDaemonID: String? = nil,
         pendingWorkflowPolicyChange: PendingWorkflowPolicyChange? = nil,
@@ -106,6 +110,8 @@ public struct CachedState: Codable, Equatable, Sendable {
         self.submissionDaemonID = submissionDaemonID
         self.pendingTaskStops = pendingTaskStops
         self.stopDaemonID = stopDaemonID
+        self.pendingTaskCompletions = pendingTaskCompletions
+        self.completionDaemonID = completionDaemonID
         self.pendingRoutingPolicyChange = pendingRoutingPolicyChange
         self.routingDaemonID = routingDaemonID
         self.pendingWorkflowPolicyChange = pendingWorkflowPolicyChange
@@ -164,6 +170,9 @@ public struct CachedState: Codable, Equatable, Sendable {
         submissionDaemonID = try? container.decodeIfPresent(String.self, forKey: .submissionDaemonID)
         pendingTaskStops = try? container.decodeIfPresent([String: PendingTaskStop].self, forKey: .pendingTaskStops)
         stopDaemonID = try? container.decodeIfPresent(String.self, forKey: .stopDaemonID)
+        pendingTaskCompletions = try? container.decodeIfPresent(
+            [String: PendingTaskCompletion].self, forKey: .pendingTaskCompletions)
+        completionDaemonID = try? container.decodeIfPresent(String.self, forKey: .completionDaemonID)
         pendingRoutingPolicyChange = try? container.decodeIfPresent(
             PendingRoutingPolicyChange.self, forKey: .pendingRoutingPolicyChange)
         routingDaemonID = try? container.decodeIfPresent(String.self, forKey: .routingDaemonID)
@@ -243,6 +252,8 @@ public struct DiskCacheStore: CacheStore {
                 submissionDaemonID: file.state.submissionDaemonID,
                 pendingTaskStops: file.state.pendingTaskStops,
                 stopDaemonID: file.state.stopDaemonID,
+                pendingTaskCompletions: file.state.pendingTaskCompletions,
+                completionDaemonID: file.state.completionDaemonID,
                 pendingRoutingPolicyChange: file.state.pendingRoutingPolicyChange,
                 routingDaemonID: file.state.routingDaemonID,
                 pendingWorkflowPolicyChange: file.state.pendingWorkflowPolicyChange,

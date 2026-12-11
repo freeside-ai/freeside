@@ -2107,6 +2107,31 @@ public actor MockServer {
         deletedTaskIDs.insert(taskID)
     }
 
+    public func confirmPendingCompletion(taskID: String) {
+        guard !deletedTaskIDs.contains(taskID), var snapshot = tasksByID[taskID],
+            snapshot.task.lifecycle == .completing,
+            var cancellation = snapshot.task.cancellation?.value1,
+            cancellation.state == .requested,
+            let start = snapshot.task.lifecycle_facts.last(where: { $0.kind == .started })
+        else { return }
+        revision += 1
+        let recordedAt = max(currentTime, cancellation.requested_at)
+        cancellation.state = .confirmed
+        cancellation.acknowledgement = .init(
+            value1: .init(
+                id: "ack-\(snapshot.task.id)", request_id: cancellation.request_id,
+                target_digest: cancellation.target_digest, state: .confirmed,
+                evidence_digest: cancellation.target_digest, recorded_at: recordedAt))
+        snapshot.task.cancellation = .init(value1: cancellation)
+        snapshot.task.lifecycle_facts.append(
+            .init(kind: .operator_completed, run_id: start.run_id, recorded_at: currentTime))
+        snapshot.task.lifecycle = .finished
+        snapshot.task.wip = false
+        snapshot.entity_version = revision
+        snapshot.as_of_revision = revision
+        tasksByID[taskID] = snapshot
+    }
+
     private func requestCancellation(
         of snapshot: inout Components.Schemas.TaskSnapshot
     ) throws -> Components.Schemas.TaskCancellation {

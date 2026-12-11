@@ -69,14 +69,29 @@ import Testing
         var accepted = prepared.entry
         accepted.receipt = try output.ok.body.json
 
+        let completionTask = try #require(coordinator.tasks.first { TaskDisplay.offersCompletion($0.task) })
+        let preparedCompletion = try #require(coordinator.taskCompletion.prepare(taskID: completionTask.task.id))
+        let unsentCompletion = preparedCompletion.entry
+        let completionOutput = try await coordinator.store.client.submitCommand(
+            body: .json(preparedCompletion.entry.command))
+        var acceptedCompletion = preparedCompletion.entry
+        acceptedCompletion.receipt = try completionOutput.ok.body.json
+
         #expect(
             FreesideRootView.unsentActionCount(
-                pendingCommands: 0, pendingTaskSubmissions: 0, taskStops: [accepted]) == 0)
+                pendingCommands: 0, pendingTaskSubmissions: 0, taskStops: [accepted],
+                taskCompletions: [acceptedCompletion]) == 0)
         #expect(
             FreesideRootView.unsentActionCount(
-                pendingCommands: 0, pendingTaskSubmissions: 0, taskStops: [unsent]) == 1)
+                pendingCommands: 0, pendingTaskSubmissions: 0, taskStops: [unsent],
+                taskCompletions: []) == 1)
         #expect(
             FreesideRootView.unsentActionCount(
-                pendingCommands: 2, pendingTaskSubmissions: 1, taskStops: [accepted, unsent]) == 4)
+                pendingCommands: 0, pendingTaskSubmissions: 0, taskStops: [],
+                taskCompletions: [unsentCompletion]) == 1)
+        #expect(
+            FreesideRootView.unsentActionCount(
+                pendingCommands: 2, pendingTaskSubmissions: 1, taskStops: [accepted, unsent],
+                taskCompletions: [acceptedCompletion, unsentCompletion]) == 5)
     }
 }

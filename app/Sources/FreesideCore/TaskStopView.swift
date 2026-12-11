@@ -27,7 +27,7 @@ struct TaskStopView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let cancellation = snapshot?.task.cancellation?.value1 {
-                Self.cancellationNotice(cancellation.state)
+                Self.cancellationNotice(cancellation.state, completing: snapshot?.task.lifecycle == .completing)
                 if cancellationMayBeOutdated {
                     note("Last synced status. Refresh to check current task state.")
                 }
@@ -116,7 +116,9 @@ struct TaskStopView: View {
             .foregroundStyle(color)
     }
 
-    private static func cancellationNotice(_ state: Components.Schemas.TaskCancellationState) -> some View {
+    private static func cancellationNotice(
+        _ state: Components.Schemas.TaskCancellationState, completing: Bool = false
+    ) -> some View {
         let (tone, keyword): (Notice.Tone, String) =
             switch state {
             case .requested: (.neutral, "Requested")
@@ -124,13 +126,18 @@ struct TaskStopView: View {
             case .confirmed: (.neutral, "Recorded")
             case .unknown: (.wax, "Unrecognized")
             }
-        return Notice(tone: tone, keyword: keyword, sentence: cancellationText(state))
+        return Notice(tone: tone, keyword: keyword, sentence: cancellationText(state, completing: completing))
             .accessibilityElement(children: .combine)
     }
 
-    static func cancellationText(_ state: Components.Schemas.TaskCancellationState) -> String {
+    static func cancellationText(
+        _ state: Components.Schemas.TaskCancellationState, completing: Bool = false
+    ) -> String {
         switch state {
-        case .requested: "Stop sent; waiting for the daemon to confirm."
+        case .requested:
+            completing
+                ? "Stopping this task's work before marking it finished."
+                : "Stop sent; waiting for the daemon to confirm."
         case .failed_to_stop:
             "Freeside starts no new work for this task but hasn't confirmed that work already running has ended."
         case .confirmed: "Stop confirmed by the daemon. Existing history and PRs remain available."
@@ -149,11 +156,13 @@ struct TaskActionsMenu: View {
     let taskID: String
     var actions: [Action] = []
     let confirmation: Binding<TaskStopModel.Confirmation?>
+    let completion: Binding<TaskCompletionModel.Confirmation?>
     let lineChange: Binding<TaskLineChangeRequest?>
     var rendersInteractiveControls = true
     var outlined = false
 
     private var model: TaskStopModel { coordinator.taskStop }
+    private var completionModel: TaskCompletionModel { coordinator.taskCompletion }
     private var snapshot: Components.Schemas.TaskSnapshot? {
         coordinator.tasks.first { $0.task.id == taskID }
     }
@@ -165,14 +174,30 @@ struct TaskActionsMenu: View {
 
     var stopIsUnavailable: Bool { model.unavailableReason != nil || snapshot == nil }
 
+    var offersCompletion: Bool {
+        guard let task = snapshot?.task else { return false }
+        return TaskDisplay.offersCompletion(task) && !completionModel.sending.contains(taskID)
+            && !completionModel.confirming.contains(taskID) && completionModel.pending(for: taskID) == nil
+    }
+
+    var completionIsUnavailable: Bool { completionModel.unavailableReason != nil || snapshot == nil }
+
     var offersLineChange: Bool { offersStop && TaskLineChangeMenu.offers(snapshot?.task) }
 
-    var drawsMenu: Bool { offersStop || !actions.isEmpty || offersLineChange }
+    var drawsMenu: Bool { offersStop || offersCompletion || !actions.isEmpty || offersLineChange }
 
-    var isDisabled: Bool { actions.isEmpty && stopIsUnavailable && !offersLineChange }
+    var isDisabled: Bool {
+        actions.isEmpty && !offersLineChange
+            && (!offersStop || stopIsUnavailable)
+            && (!offersCompletion || completionIsUnavailable)
+    }
 
     func requestStop() {
         confirmation.wrappedValue = model.prepare(taskID: taskID)
+    }
+
+    func requestCompletion() {
+        completion.wrappedValue = completionModel.prepare(taskID: taskID)
     }
 
     @ViewBuilder var body: some View {
@@ -186,10 +211,16 @@ struct TaskActionsMenu: View {
                     ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
                         Button(action.title, action: action.perform)
                     }
-                    if offersStop {
+                    if offersCompletion || offersStop {
                         if !actions.isEmpty || offersLineChange { Divider() }
-                        Button("Stop Task…", role: .destructive, action: requestStop)
-                            .disabled(stopIsUnavailable)
+                        if offersCompletion {
+                            Button("Mark Complete…", action: requestCompletion)
+                                .disabled(completionIsUnavailable)
+                        }
+                        if offersStop {
+                            Button("Stop Task…", role: .destructive, action: requestStop)
+                                .disabled(stopIsUnavailable)
+                        }
                     }
                 } label: {
                     label
@@ -229,6 +260,8 @@ struct TaskActionsMenu: View {
     private var hint: String {
         let items =
             (offersLineChange ? ["Change Agent, one role at a time"] : []) + actions.map(\.title)
+            + (offersCompletion
+                ? ["Mark Complete, which reviews what marking this task complete will do"] : [])
             + (offersStop ? ["Stop Task, which reviews what stopping this task will do"] : [])
         return "Holds \(items.formatted(.list(type: .and)))"
     }

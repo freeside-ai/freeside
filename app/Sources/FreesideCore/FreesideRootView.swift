@@ -152,7 +152,8 @@ public struct FreesideRootView: View {
         let pendingUnderOldPairing = Self.unsentActionCount(
             pendingCommands: coordinator.store.pendingCommandsByItemID.count,
             pendingTaskSubmissions: coordinator.pendingTaskSubmissions.count,
-            taskStops: coordinator.pendingTaskStops.values)
+            taskStops: coordinator.pendingTaskStops.values,
+            taskCompletions: coordinator.pendingTaskCompletions.values)
         return VStack(spacing: 0) {
             if case .incompatible(let incompatibility) = coordinator.store.freshness {
                 CompatibilityRefusalView(incompatibility: incompatibility)
@@ -244,10 +245,12 @@ public struct FreesideRootView: View {
     static func unsentActionCount(
         pendingCommands: Int,
         pendingTaskSubmissions: Int,
-        taskStops: some Sequence<PendingTaskStop>
+        taskStops: some Sequence<PendingTaskStop>,
+        taskCompletions: some Sequence<PendingTaskCompletion>
     ) -> Int {
         pendingCommands + pendingTaskSubmissions
             + taskStops.filter { $0.receipt == nil }.count
+            + taskCompletions.filter { $0.receipt == nil }.count
     }
 
     private var phoneNotificationSubscription: DeviceNtfySubscription? {
@@ -537,7 +540,8 @@ public struct FreesideRootView: View {
                 unresolvedActionCount: Self.unsentActionCount(
                     pendingCommands: coordinator.store.pendingCommandsByItemID.count,
                     pendingTaskSubmissions: coordinator.pendingTaskSubmissions.count,
-                    taskStops: coordinator.pendingTaskStops.values),
+                    taskStops: coordinator.pendingTaskStops.values,
+                    taskCompletions: coordinator.pendingTaskCompletions.values),
                 store: coordinator.store, unattendedOperation: coordinator.unattendedOperation)
         }
 

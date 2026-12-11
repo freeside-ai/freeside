@@ -117,7 +117,8 @@
                         unresolvedActionCount: FreesideRootView.unsentActionCount(
                             pendingCommands: coordinator.store.pendingCommandsByItemID.count,
                             pendingTaskSubmissions: coordinator.pendingTaskSubmissions.count,
-                            taskStops: coordinator.pendingTaskStops.values),
+                            taskStops: coordinator.pendingTaskStops.values,
+                            taskCompletions: coordinator.pendingTaskCompletions.values),
                         store: coordinator.store, unattendedOperation: coordinator.unattendedOperation),
                     flowPreferences: flowPreferences,
                     host: SettingsHost.line(session.serverURL),
