@@ -166,6 +166,14 @@ func projectTaskSnapshot(
 	} else {
 		value.Lifecycle = task.DisplayLifecycle(nil)
 	}
+	pendingCompletion, err := tx.TaskCompletionPending(ctx, task)
+	if err != nil {
+		return TaskSnapshot{}, err
+	}
+	if pendingCompletion {
+		completing := domain.TaskCompleting
+		value.Lifecycle = &completing
+	}
 	for _, fact := range task.LifecycleFacts {
 		if fact.RecordedAt.After(value.LastActivityAt) {
 			value.LastActivityAt = fact.RecordedAt

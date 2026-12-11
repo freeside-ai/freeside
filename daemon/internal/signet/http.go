@@ -490,6 +490,9 @@ func (h httpHandler) submitCommand(w http.ResponseWriter, r *http.Request, authe
 	case domain.CommandKindStopTask:
 		h.stopTaskCommand(w, r, request)
 		return
+	case domain.CommandKindCompleteTask:
+		h.completeTaskCommand(w, r, request)
+		return
 	case domain.CommandKindSubmitTask:
 		h.submitTaskCommand(w, r, request, authenticatedDevice.Scope)
 		return
@@ -501,7 +504,7 @@ func (h httpHandler) submitCommand(w http.ResponseWriter, r *http.Request, authe
 	case domain.CommandKindDecision, "":
 		h.submitDecisionCommand(w, r, request)
 		return
-	case domain.CommandKindCompleteTask, domain.CommandKindDeleteTask:
+	case domain.CommandKindDeleteTask:
 	}
 	writeJSON(w, http.StatusBadRequest, commandRequestRejection{
 		Message: "payload.kind is not a command kind this daemon serves",
@@ -626,6 +629,30 @@ func (h httpHandler) stopTaskCommand(w http.ResponseWriter, r *http.Request, req
 		return
 	}
 	result, err := h.service.Submit(r.Context(), ClientCommand{CommandID: request.CommandID, DeviceID: request.DeviceID, Kind: domain.CommandKindStopTask, ExpectedEntityVersion: *request.ExpectedEntityVersion, StopTask: arm.StopTaskPayload})
+	if err != nil {
+		writeCommandError(w, h.service, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (h httpHandler) completeTaskCommand(w http.ResponseWriter, r *http.Request, request clientCommandRequest) {
+	if request.ExpectedEntityVersion == nil || request.ExpectedBindings != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Message: "complete_task requires expected_entity_version and forbids expected_bindings"})
+		return
+	}
+	var arm struct {
+		Kind domain.CommandKind `json:"kind"`
+		CompleteTaskPayload
+	}
+	if err := strictjson.Decode(request.Payload, &arm, strictjson.RejectInvalidUTF8, strictjson.Limit(maxCommandBodyBytes)); err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Message: err.Error()})
+		return
+	}
+	result, err := h.service.Submit(r.Context(), ClientCommand{
+		CommandID: request.CommandID, DeviceID: request.DeviceID, Kind: domain.CommandKindCompleteTask,
+		ExpectedEntityVersion: *request.ExpectedEntityVersion, CompleteTask: arm.CompleteTaskPayload,
+	})
 	if err != nil {
 		writeCommandError(w, h.service, err)
 		return
@@ -1062,7 +1089,8 @@ func isCommandRequestError(err error) bool {
 		domain.ErrClaimTextTooLarge,
 		ErrInvalidDigest,
 		store.ErrActionNotOffered, store.ErrImmutableConflict,
-		ErrInvalidSubmitTaskPayload, ErrInvalidStopTaskPayload, ErrInvalidOperatorCommandPayload,
+		ErrInvalidSubmitTaskPayload, ErrInvalidStopTaskPayload, ErrInvalidCompleteTaskPayload, ErrInvalidOperatorCommandPayload,
+		store.ErrTaskNotStarted, store.ErrTaskCompletionRecorded,
 		store.ErrEnrollmentNotOnPool, domain.ErrRoutingPolicyAgentUnknown, ErrTaskLineSelectionUnserved,
 		domain.ErrRoutingPolicyDrainFirstUnknown, domain.ErrRoutingPolicyEnrollmentUnknown,
 		domain.ErrRoutingPolicyEnrollmentDisabled, domain.ErrRoutingPolicyEnrollmentUnserved,

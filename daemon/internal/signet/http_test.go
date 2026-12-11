@@ -346,8 +346,7 @@ func TestHTTPCommandRefusesAnUnknownKindByReason(t *testing.T) {
 	f := newFixture(t)
 	handler := signet.NewHTTPHandler(f.service, testAuthorizer)
 	for _, kind := range []string{
-		"archive_task", "unknown", string(domain.CommandKindCompleteTask),
-		string(domain.CommandKindDeleteTask),
+		"archive_task", "unknown", string(domain.CommandKindDeleteTask),
 	} {
 		t.Run(kind, func(t *testing.T) {
 			before := f.revision(t)

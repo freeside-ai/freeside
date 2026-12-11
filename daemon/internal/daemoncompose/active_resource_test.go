@@ -9,6 +9,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/domain/domaintest"
+	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -1184,6 +1185,98 @@ func TestActiveResourceReconcileRecoversSupersededCompletion(t *testing.T) {
 	pulls, issues, completion = readCaptureState(t, st)
 	if len(pulls) != 1 || len(issues) != 1 || completion == nil {
 		t.Fatalf("write-once capture = %v %v %v", pulls, issues, completion)
+	}
+}
+
+func TestActiveResourceReconcileRecordsLateMergeAfterOperatorCompletion(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := schedTestStore(t)
+	item := capturedRun(t, st)
+	armActiveTestSchedules(t, st, item)
+	runID := *item.Subject.RunID
+
+	var taskID domain.TaskID
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
+		run, err := tx.GetRun(ctx, runID)
+		if err != nil {
+			return err
+		}
+		taskID = run.TaskID
+		if err := tx.RecordTaskStart(ctx, runID, activeResourceTestTime.Add(-time.Hour)); err != nil {
+			return err
+		}
+		_, err = tx.AbandonTask(ctx, taskID, activeResourceTestTime.Add(-30*time.Minute))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := st.ServerState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
+		if _, _, err := tx.CompleteTask(ctx, domain.CompleteTaskRequest{
+			CommandID: "complete-late-merge", DeviceID: "device-1", TaskID: taskID, ProjectID: item.ProjectID,
+			ExpectedSyncEpoch: state.SyncEpoch, ExpectedEntityVersion: state.Revision,
+		}, activeResourceTestTime); err != nil {
+			return err
+		}
+		_, err := engine.RetireCompletedTaskItems(ctx, tx, taskID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	superseded := readActiveItem(t, st, item.ID)
+	if superseded.Status != domain.StatusSuperseded {
+		t.Fatalf("ready card status after operator completion = %q, want superseded", superseded.Status)
+	}
+
+	reconciler := ActiveResourceReconciler{
+		Store: st,
+		Pull: func(context.Context, string, int) (publish.PullObservation, error) {
+			return exactPull("closed", true), nil
+		},
+		issue: func(context.Context, string, int) (publish.IssueObservation, error) {
+			return publish.IssueObservation{
+				Number: 443, State: "closed", ClosedByCommitSHA: "deadbeef",
+			}, nil
+		},
+		Now: func() time.Time { return activeResourceTestTime.Add(time.Minute) },
+	}
+	if failures, err := reconcileActiveResource(&reconciler, ctx); err != nil || len(failures) != 0 {
+		t.Fatalf("late merge Reconcile = %v, %v", failures, err)
+	}
+
+	pulls, issues, completion := readCaptureState(t, st)
+	if len(pulls) != 1 || len(issues) != 1 || completion == nil {
+		t.Fatalf("late merge capture = %v %v %v", pulls, issues, completion)
+	}
+	for _, id := range publicationScheduleIDs(item.ID) {
+		if schedule := readScheduleRow(t, st, id); !schedule.Status.Terminal() {
+			t.Fatalf("schedule %s not concluded after operator completion: %s", id, schedule.Status)
+		}
+	}
+	var task domain.Task
+	if err := st.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		task, err = tx.GetTask(ctx, taskID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	hasOperator, hasCompleted := false, false
+	for _, fact := range task.LifecycleFacts {
+		if fact.Kind == domain.TaskLifecycleOperatorCompleted {
+			hasOperator = true
+		}
+		if fact.Kind == domain.TaskLifecycleCompleted {
+			hasCompleted = true
+		}
+	}
+	if !hasOperator || !hasCompleted || *task.DisplayLifecycle(new(domain.RunLifecycleActive)) != domain.TaskFinished {
+		t.Fatalf("task after late merge = %+v", task)
 	}
 }
 
