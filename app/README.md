@@ -575,8 +575,9 @@ failure message names that exact file. CI uploads the parent directory as the
 ## Measuring Performance
 
 Freeside measures client performance with Apple's built-in tools and no extra
-SwiftPM dependencies, starting with `OSSignposter` intervals in
-`FreesideModel` and `FreesideCore`. See
+SwiftPM dependencies: `OSSignposter` intervals in `FreesideModel` and
+`FreesideCore`, and an opt-in `XCTMetric` suite for headless model work. The
+`XCTMetric` suite doesn't run in `scripts/check.sh` or CI. See
 [`docs/performance.md`](../docs/performance.md) for the integrity guards and
 noise discipline.
 
@@ -601,6 +602,29 @@ never inside a `var body` getter or `@ViewBuilder` function.
 | `view` | `taskPage.restorePlace` | `TaskPageView.restorePlace()` |
 | `view` | `runTimeline.refresh` | `RunTimelineView` run-timeline `.task(id:)` refresh |
 | `view` | `runTimeline.refreshTask` | `RunTimelineView` task-timeline `.task(id:)` refresh |
+
+### Headless Model Benchmarks
+
+`Tests/FreesidePerformanceTests/` measures seeded, offline 200-task, 200-run
+workloads: full `SyncCoordinator.bootstrap()` through `MockServer`, standalone
+bootstrap JSON decoding, `UnifiedList` construction, coalesced
+`CoalescingCacheStore` disk writes, and incremental `LiveTranscriptBuffer`
+parsing. The target uses `XCTestCase` rather than Swift Testing because
+`XCTMetric` and `measure(metrics:)` exist only on XCTest.
+
+Every test skips unless `FREESIDE_APP_PERF_TESTS=1` is set, so default
+`scripts/check.sh app test` and convergence runs stay unaffected. Run the suite
+on macOS from `app/`:
+
+```sh
+FREESIDE_APP_PERF_TESTS=1 swift test --filter FreesidePerformanceTests
+```
+
+Each case reports `XCTClockMetric`, `XCTCPUMetric`, and `XCTMemoryMetric`
+measurements and asserts only that the fixture completed its work, with no
+timing thresholds. `XCTOSSignpostMetric` is omitted: on a non-admin macOS
+account without log-store read access (where `log show` is refused), it
+printed nothing under either `swift test` or `xcodebuild test`.
 
 ## Structure
 
