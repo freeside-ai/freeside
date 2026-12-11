@@ -1,0 +1,60 @@
+package daemoncompose
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/freeside-ai/freeside/daemon/internal/cordon"
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/exec/codex"
+	"github.com/freeside-ai/freeside/daemon/internal/ward"
+)
+
+var errNoCordonedCodexCLI = errors.New("the daemon's host pins no Codex CLI for a cordoned review")
+
+var codexCordonedReview = cordonedReviewVendor{
+	credentialed: func(cfg cordonedReviewConfig) bool { return cfg.codexAccess != nil && cfg.codexIdentity != "" },
+	args:         codexCordonedReviewArgs,
+	launch:       launchCodexCordonedReview,
+	usage:        ward.CodexReviewUsage,
+	result:       ward.CodexReviewFinalMessage,
+	normalize:    ward.NormalizeCodexReview,
+	verify:       ward.CodexReviewSourceOutcome.VerifyCodexEvidence,
+}
+
+func codexCordonedReviewArgs(s *cordonedReviewSource, req exec.ReviewRequest, runID string) ([]string, error) {
+	if !s.cfg.backend.HasCodexCLI() {
+		return nil, errNoCordonedCodexCLI
+	}
+	if req.Admission.AuthIdentityID != s.cfg.codexIdentity {
+		return nil, fmt.Errorf("the review was admitted under identity %s, and this source delivers only %s's credential",
+			req.Admission.AuthIdentityID, s.cfg.codexIdentity)
+	}
+	paths := s.cfg.backend.CodexReviewPaths(runID)
+	binding := req.Admission.AgentBinding
+	return codex.CordonReviewArgs(binding.RouteModelID, binding.NativeEffort, paths.Checkout, paths.Schema)
+}
+
+func launchCodexCordonedReview(
+	ctx context.Context, s *cordonedReviewSource, start cordonedReviewStart,
+) (cordonedReviewLaunch, error) {
+	req := start.req
+	snapshot, err := s.cfg.codexAccess(ctx, req.RunID)
+	if err != nil {
+		return nil, &exec.ReviewSourceFailure{
+			Class: ward.ClassifyCodexLaunchFailure(err),
+			Err:   fmt.Errorf("identity %s's access-only snapshot: %w", s.cfg.codexIdentity, err),
+		}
+	}
+	launch := cordon.CodexReviewRequest{
+		Class: domain.BackendCordonedHostProcess, RunID: start.runID,
+		Repository: req.Repo, BaseRef: req.BaseRef, HeadSHA: req.HeadSHA,
+		Prompt:       []byte(ward.CodexReviewPromptWithInputsAt(req, s.cfg.backend.ReviewInputDir(start.runID))),
+		Instructions: start.instructions, Args: start.args, Credential: snapshot, RequireProof: true,
+		Checkout: workspaceSeeder{workspace: req.Workspace},
+		Inputs:   start.inputs, InputBlobs: s.cfg.inputBlobs,
+	}
+	return func(ctx context.Context) (cordon.LaunchResult, error) { return s.cfg.backend.CodexReview(ctx, launch) }, nil
+}

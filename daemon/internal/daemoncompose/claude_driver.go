@@ -907,7 +907,10 @@ func composeClaudeDriver(
 		}
 		antigravityReviewRecovery = antigravityRecovery.Reconcile
 	}
-	var shadowReviewSource exec.ReviewSource
+	var (
+		shadowReviewSource exec.ReviewSource
+		codexAccess        func(context.Context, domain.RunID) (ward.CodexAccessSnapshot, error)
+	)
 	reviewRoles := map[domain.RoleName]engine.ReviewRole{}
 	if cfg.ShadowReviewImage != "" {
 		shadowRole := ReviewRole(domain.RoleShadowReviewer, ShadowReviewProvider(),
@@ -975,6 +978,14 @@ func composeClaudeDriver(
 					runtime, cfg.ExporterImage, ProductionRigRuntimeAuthorizer(cfg.StateDir, cfg.RigTokenFile)),
 				Now: utcNow,
 			}.Read),
+		}
+		if cfg.ReviewProvider.Vendor == domain.AgentVendorCodex {
+			codexAccess = func(ctx context.Context, runID domain.RunID) (ward.CodexAccessSnapshot, error) {
+				return reviewLifecycle.CordonedCodexAccessSnapshot(ctx, reviewConfig, ward.CordonedCodexAuth{
+					WorkflowRunID: runID, AuthMode: cfg.ReviewAuthMode,
+					AuthIdentityID: cfg.ReviewAuthIdentityID, AuthSnapshot: cfg.ReviewAuthSnapshot,
+				})
+			}
 		}
 		reviewSource, err = newRoutedReviewSource(
 			cfg.ReviewProvider, sourceConfig, claudeLifecycle, antigravityLifecycle)
@@ -1044,11 +1055,18 @@ func composeClaudeDriver(
 		if pressure, err = startHostPressureWatcher(ctx, st, cordon.ReadMemoryPressure, logger); err != nil {
 			return nil, errors.Join(err, named.Close(ctx))
 		}
-		byClass := func(warded exec.ReviewSource, role domain.RoleName, digest domain.Digest) (exec.ReviewSource, error) {
+		byClass := func(
+			warded exec.ReviewSource, role domain.RoleName, vendor domain.AgentVendor, digest domain.Digest,
+		) (exec.ReviewSource, error) {
 			if warded == nil {
 				return nil, nil
 			}
+			launch := claudeCordonedReview
+			if vendor == domain.AgentVendorCodex {
+				launch = codexCordonedReview
+			}
 			cordoned, err := newCordonedReviewSource(cordonedReviewConfig{
+				vendor: launch, codexAccess: codexAccess, codexIdentity: cfg.ReviewAuthIdentityID,
 				backend: cordonBackend.Backend, journal: adapters.Journal, artifacts: blobs, inputBlobs: blobs,
 				admit:     ReviewAdmission(st, agents.Tree, reviewRoles[role], utcNow),
 				readToken: gateConfig.readToken,
@@ -1066,10 +1084,14 @@ func composeClaudeDriver(
 			}
 			return &reviewSourceByClass{warded: warded, cordoned: cordoned, admission: storedReviewAdmission(st)}, nil
 		}
-		if reviewSource, err = byClass(reviewSource, domain.RoleReviewer, reviewConfigurationDigest); err != nil {
+		if reviewSource, err = byClass(
+			reviewSource, domain.RoleReviewer, cfg.ReviewProvider.Vendor, reviewConfigurationDigest,
+		); err != nil {
 			return nil, errors.Join(err, named.Close(ctx))
 		}
-		if shadowReviewSource, err = byClass(shadowReviewSource, domain.RoleShadowReviewer, shadowReviewDigests.Runtime); err != nil {
+		if shadowReviewSource, err = byClass(
+			shadowReviewSource, domain.RoleShadowReviewer, ShadowReviewProvider().Vendor, shadowReviewDigests.Runtime,
+		); err != nil {
 			return nil, errors.Join(err, named.Close(ctx))
 		}
 	}
