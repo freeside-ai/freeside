@@ -24,6 +24,9 @@ FROM attention_items WHERE item_type = ? AND status = 'open' ORDER BY id`
 	listOpenAttentionItemsForRunSQL = `
 SELECT id, project_id, conversation_id, item_type, status, health_posture, subject_run_id, subject_task_id, readiness_summary, readiness_detail, yield_history, entity_version, as_of_revision, body
 FROM attention_items WHERE subject_run_id = ? AND status = 'open' ORDER BY id`
+	listAttentionItemsForRunSQL = `
+SELECT id, project_id, conversation_id, item_type, status, health_posture, subject_run_id, subject_task_id, readiness_summary, readiness_detail, yield_history, entity_version, as_of_revision, body
+FROM attention_items WHERE subject_run_id = ? ORDER BY id`
 	attentionRunBodyLookupSQL = `
 SELECT id, item_type, status, subject_run_id, body
 FROM attention_items ORDER BY id`
@@ -426,6 +429,34 @@ func (tx *ReadTx) ListOpenAttentionItems(
 	return items, nil
 }
 
+func (tx *ReadTx) checkAttentionRunColumnDivergence(ctx context.Context, runID domain.RunID, op string) error {
+	var divergent int
+	if err := tx.tx.QueryRowContext(ctx, attentionRunColumnDivergenceSQL, runID).Scan(&divergent); err != nil {
+		return fmt.Errorf("%s for run %q: column integrity: %w", op, runID, err)
+	}
+	if divergent > 0 {
+		return fmt.Errorf("%s for run %q: %d row(s) whose lookup columns diverge from their bodies: %w",
+			op, runID, divergent, errRowInconsistent)
+	}
+	return nil
+}
+
+func (tx *ReadTx) ListAttentionItemsForRun(
+	ctx context.Context, runID domain.RunID,
+) ([]Snapshotted[domain.AttentionItem], error) {
+	if err := tx.checkAttentionRunColumnDivergence(ctx, runID, "list attention items"); err != nil {
+		return nil, err
+	}
+	items, err := listSnapshotted(ctx, tx, listAttentionItemsForRunSQL,
+		func(tx *ReadTx, sc scanner) (domain.AttentionItem, Snapshot, error) {
+			return tx.scanAttentionItemSnapshot(ctx, sc)
+		}, runID)
+	if err != nil {
+		return nil, fmt.Errorf("list attention items for run %q: %w", runID, err)
+	}
+	return items, nil
+}
+
 func (tx *ReadTx) ListOpenAttentionItemRecordsForRun(
 	ctx context.Context, runID domain.RunID,
 ) ([]domain.AttentionItem, error) {
@@ -439,13 +470,8 @@ func (tx *ReadTx) listOpenAttentionItemsForRun(
 	runID domain.RunID,
 	scan func(scanner) (domain.AttentionItem, Snapshot, error),
 ) ([]domain.AttentionItem, error) {
-	var divergent int
-	if err := tx.tx.QueryRowContext(ctx, attentionRunColumnDivergenceSQL, runID).Scan(&divergent); err != nil {
-		return nil, fmt.Errorf("list open items for run %q: column integrity: %w", runID, err)
-	}
-	if divergent > 0 {
-		return nil, fmt.Errorf("list open items for run %q: %d row(s) whose lookup columns diverge from their bodies: %w",
-			runID, divergent, errRowInconsistent)
+	if err := tx.checkAttentionRunColumnDivergence(ctx, runID, "list open items"); err != nil {
+		return nil, err
 	}
 	if err := tx.checkAttentionRunBodyLookup(ctx, runID); err != nil {
 		return nil, fmt.Errorf("list open items for run %q: column integrity: %w", runID, err)
