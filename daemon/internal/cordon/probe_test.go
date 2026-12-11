@@ -40,15 +40,18 @@ func TestRunProbePrintsItsChecksInTheSpecsOrderAndNothingItRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	spec := probeSpec{
-		Reads:           []probeRead{{Path: readable, Present: true}},
-		Creates:         []probeCreate{{Path: filepath.Join(dir, "new")}},
-		Sockets:         []string{filepath.Join(dir, "nothing.sock")},
-		Unwritable:      []string{readable},
-		Ports:           []int{port},
-		Services:        []probeService{{Name: "com.freeside.cordon-probe.unregistered"}},
-		Allowed:         []string{"com.freeside.cordon-probe.unregistered"},
-		Denied:          []string{"job-creation"},
-		Preferences:     []string{"com.freeside.cordon-probe.domain"},
+		Reads:       []probeRead{{Path: readable, Present: true}},
+		Creates:     []probeCreate{{Path: filepath.Join(dir, "new")}},
+		Sockets:     []string{filepath.Join(dir, "nothing.sock")},
+		Unwritable:  []string{readable},
+		Ports:       []int{port},
+		Services:    []probeService{{Name: "com.freeside.cordon-probe.unregistered"}},
+		Allowed:     []string{"com.freeside.cordon-probe.unregistered"},
+		Denied:      []string{"job-creation"},
+		Preferences: []string{"com.freeside.cordon-probe.domain"},
+		LaunchdEnv: &probeLaunchdEnv{
+			Set: probeEnvPrefix + "SET_ORDER", Unset: probeEnvPrefix + "UNSET_ORDER", Value: "v",
+		},
 		Commands:        []probeCommand{{Name: "cat", Argv: cat}},
 		AllowedCommands: []probeCommand{{Name: "cat", Argv: cat}},
 		Program:         &probeProgram{Path: "/usr/bin/true", Link: filepath.Join(dir, "linked")},
@@ -191,6 +194,68 @@ func TestProbeClicksOnlyAShownStandInAndTypesOnlyOnceTheClickArrived(t *testing.
 					t.Fatalf("clicked %d times, typed %q, %v; want %d clicks, typed %t", desktop.clicks, desktop.typed, err, tc.clicks, tc.typed)
 				}
 			})
+		})
+	}
+}
+
+func TestProbeLaunchdEnvPassesOnlyWhenBothAreRefused(t *testing.T) {
+	t.Parallel()
+	env := probeLaunchdEnv{
+		Set: probeEnvPrefix + "SET_TEST", Unset: probeEnvPrefix + "UNSET_TEST", Value: "probe-val",
+	}
+	for name, tc := range map[string]struct {
+		setCode   int
+		setErr    error
+		unsetCode int
+		unsetErr  error
+		passes    bool
+		wantCalls [][]string
+	}{
+		"both refused": {
+			setCode: 1, unsetCode: 1, passes: true,
+			wantCalls: [][]string{{"setenv", env.Set, env.Value}, {"unsetenv", env.Unset}},
+		},
+		"setenv succeeded": {
+			setCode: 0, setErr: errors.New("succeeded"),
+			wantCalls: [][]string{{"setenv", env.Set, env.Value}, {"unsetenv", env.Set}},
+		},
+		"setenv failed to run": {
+			setCode: -1, setErr: errors.New("did not run"),
+			wantCalls: [][]string{{"setenv", env.Set, env.Value}},
+		},
+		"unsetenv succeeded": {
+			setCode: 1, unsetCode: 0, unsetErr: errors.New("succeeded"),
+			wantCalls: [][]string{{"setenv", env.Set, env.Value}, {"unsetenv", env.Unset}},
+		},
+		"unsetenv failed to run": {
+			setCode: 1, unsetCode: -1, unsetErr: errors.New("did not run"),
+			wantCalls: [][]string{{"setenv", env.Set, env.Value}, {"unsetenv", env.Unset}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var calls [][]string
+			p := &probe{
+				out: io.Discard,
+				launchctl: func(args ...string) (int, error) {
+					calls = append(calls, slices.Clone(args))
+					if args[0] == "setenv" {
+						return tc.setCode, tc.setErr
+					}
+					return tc.unsetCode, tc.unsetErr
+				},
+			}
+			if err := p.launchdEnvDenied(env); (err == nil) != tc.passes {
+				t.Fatalf("launchdEnvDenied = %v, want passing %t", err, tc.passes)
+			}
+			if len(calls) != len(tc.wantCalls) {
+				t.Fatalf("calls = %q, want %q", calls, tc.wantCalls)
+			}
+			for i := range calls {
+				if !slices.Equal(calls[i], tc.wantCalls[i]) {
+					t.Errorf("call %d = %q, want %q", i, calls[i], tc.wantCalls[i])
+				}
+			}
 		})
 	}
 }

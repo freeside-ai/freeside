@@ -62,12 +62,157 @@ func pinnedCLI(t *testing.T, cfg *Config) {
 	cfg.AgentCLISHA256 = digest
 }
 
+type fakeOutside struct {
+	mu         sync.Mutex
+	started    []string
+	stopped    []string
+	kicked     int
+	stuck      bool
+	env        map[string]string
+	setEnvs    []string
+	unsetEnvs  []string
+	devices    int
+	deviceType string
+	deleted    []string
+	deleteErr  error
+	before     func(call string)
+	fail       error
+	answered   func()
+}
+
+func (o *fakeOutside) call(ctx context.Context, name string) error {
+	if o.before != nil {
+		o.before(name)
+	}
+	if o.fail != nil {
+		return o.fail
+	}
+	return ctx.Err()
+}
+
+func (*fakeOutside) guiDomain() string { return "gui/501" }
+
+func (o *fakeOutside) startJob(ctx context.Context, plist string) error {
+	if err := o.call(ctx, "startJob"); err != nil {
+		return err
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.started = append(o.started, strings.TrimSuffix(filepath.Base(plist), ".plist"))
+	return nil
+}
+
+func (o *fakeOutside) job(ctx context.Context, target string) (int, bool, error) {
+	if err := o.call(ctx, "job"); err != nil {
+		return 0, false, err
+	}
+	if err := ownTarget(target); err != nil {
+		return 0, false, err
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.answered != nil {
+		defer o.answered()
+	}
+	if slices.Contains(o.started, filepath.Base(target)) && !slices.Contains(o.stopped, target) {
+		return 4242 + o.kicked, true, nil
+	}
+	return 0, false, nil
+}
+
+func (o *fakeOutside) kickstartJob(ctx context.Context, target string) error {
+	if err := o.call(ctx, "kickstartJob"); err != nil {
+		return err
+	}
+	if err := ownTarget(target); err != nil {
+		return err
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if !o.stuck {
+		o.kicked++
+	}
+	return nil
+}
+
+func (o *fakeOutside) stopJob(_ context.Context, target string) error {
+	if err := ownTarget(target); err != nil {
+		return err
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.stopped = append(o.stopped, target)
+	return nil
+}
+
+func (o *fakeOutside) getEnv(ctx context.Context, name string) (string, error) {
+	if err := o.call(ctx, "getEnv"); err != nil {
+		return "", err
+	}
+	if err := ownEnvVar(name); err != nil {
+		return "", err
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.answered != nil {
+		defer o.answered()
+	}
+	return o.env[name], nil
+}
+
+func (o *fakeOutside) setEnv(ctx context.Context, name, value string) error {
+	if err := o.call(ctx, "setEnv"); err != nil {
+		return err
+	}
+	if err := ownEnvVar(name); err != nil {
+		return err
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.env == nil {
+		o.env = map[string]string{}
+	}
+	o.env[name] = value
+	o.setEnvs = append(o.setEnvs, name)
+	return nil
+}
+
+func (o *fakeOutside) unsetEnv(_ context.Context, name string) error {
+	if err := ownEnvVar(name); err != nil {
+		return err
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	delete(o.env, name)
+	o.unsetEnvs = append(o.unsetEnvs, name)
+	return nil
+}
+
+func (o *fakeOutside) simDeviceType(ctx context.Context) (string, error) {
+	return o.deviceType, o.call(ctx, "simDeviceType")
+}
+
+func (o *fakeOutside) simDevices(ctx context.Context, _ string) (int, error) {
+	return o.devices, o.call(ctx, "simDevices")
+}
+
+func (o *fakeOutside) simDelete(ctx context.Context, name string) error {
+	if err := o.call(ctx, "simDelete"); err != nil {
+		return err
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.deleted = append(o.deleted, name)
+	return o.deleteErr
+}
+
 func testSuite(t *testing.T, b *Backend, opts ...SuiteOption) *Suite {
 	t.Helper()
 	s, err := NewSuite(b, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.outside = &fakeOutside{}
 	s.environ = func() []string { return []string{"PATH=/usr/bin:/bin", "HOME=/Users/owner"} }
 	s.args = []string{"freesided", "prod"}
 	s.managedSettings = filepath.Join(t.TempDir(), "managed-settings.json")
@@ -966,6 +1111,103 @@ func TestProbeLaunchRunsAHeldBackendsProbeUnderAShell(t *testing.T) {
 		})
 		if !wrapped {
 			t.Fatalf("none of the %d started processes runs the probe under /bin/sh", len(launcher.specs))
+		}
+	})
+}
+
+func TestLaunchdEnvTargetAndEffects(t *testing.T) {
+	t.Parallel()
+	t.Run("control", func(t *testing.T) {
+		t.Parallel()
+		for name, tc := range map[string]struct {
+			setup func(o *fakeOutside)
+			want  string
+		}{
+			"setEnv fails": {
+				setup: func(o *fakeOutside) { o.fail = errors.New("launchctl setenv: exit 1") },
+				want:  "control: ",
+			},
+			"getEnv fails": {
+				setup: func(o *fakeOutside) {
+					o.before = func(call string) {
+						if call == "getEnv" {
+							o.fail = errors.New("launchctl getenv: exit 1")
+						}
+					}
+				},
+				want: "control: ",
+			},
+			"read differs": {
+				setup: func(o *fakeOutside) {
+					o.before = func(call string) {
+						if call == "getEnv" {
+							clear(o.env)
+						}
+					}
+				},
+				want: "control: set ",
+			},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				b, err := New(testConfig(t), &fakeSeeder{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				s := testSuite(t, b)
+				outside := &fakeOutside{}
+				tc.setup(outside)
+				s.outside = outside
+				var tg targets
+				err = s.launchdEnvTarget(t.Context(), &tg, "NONCE")
+				tg.close()
+				var f *ConformanceFailure
+				if !errors.As(err, &f) || f.Check != checkLaunchdEnv || !strings.HasPrefix(f.Reason, tc.want) {
+					t.Fatalf("launchdEnvTarget = %v, want a %q control failure", err, checkLaunchdEnv)
+				}
+				if len(outside.unsetEnvs) != 2 || len(outside.env) != 0 {
+					t.Fatalf("cleanup unset %v, remaining %v", outside.unsetEnvs, outside.env)
+				}
+			})
+		}
+	})
+	t.Run("effects", func(t *testing.T) {
+		t.Parallel()
+		env := probeLaunchdEnv{
+			Set:   probeEnvPrefix + "SET_X",
+			Unset: probeEnvPrefix + "UNSET_X",
+			Value: "probe-X",
+		}
+		for name, tc := range map[string]struct {
+			mutate func(o *fakeOutside)
+			passes bool
+		}{
+			"unchanged":     {mutate: func(*fakeOutside) {}, passes: true},
+			"set planted":   {mutate: func(o *fakeOutside) { o.env[env.Set] = "planted" }},
+			"unset removed": {mutate: func(o *fakeOutside) { delete(o.env, env.Unset) }},
+			"unset changed": {mutate: func(o *fakeOutside) { o.env[env.Unset] = "other" }},
+			"read error":    {mutate: func(o *fakeOutside) { o.fail = errors.New("launchctl getenv: exit 1") }},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				b, err := New(testConfig(t), &fakeSeeder{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				s := testSuite(t, b)
+				outside := &fakeOutside{env: map[string]string{env.Unset: env.Value}}
+				tc.mutate(outside)
+				s.outside = outside
+				err = s.launchdEnvEffects(t.Context(), env)
+				var f *ConformanceFailure
+				if tc.passes {
+					if err != nil {
+						t.Fatalf("launchdEnvEffects = %v, want nil", err)
+					}
+				} else if !errors.As(err, &f) || f.Check != checkLaunchdEnv {
+					t.Fatalf("launchdEnvEffects = %v, want a %q failure", err, checkLaunchdEnv)
+				}
+			})
 		}
 	})
 }

@@ -282,6 +282,91 @@ func TestLiveLaunchCantStopALaunchdJob(t *testing.T) {
 	}
 }
 
+func TestLiveLaunchCantSetTheLaunchdEnvironment(t *testing.T) {
+	t.Parallel()
+	requireLive(t)
+	f := liveFixture(t)
+	nonce := rand.Text()
+	setName := probeEnvPrefix + "SET_" + nonce
+	unsetName := probeEnvPrefix + "UNSET_" + nonce
+	unsetValue := "keep-" + nonce
+	t.Cleanup(func() {
+		_ = exec.Command(launchctlPath, "unsetenv", setName).Run()   //nolint:gosec // G204: the test's own probe variable
+		_ = exec.Command(launchctlPath, "unsetenv", unsetName).Run() //nolint:gosec // G204: the test's own probe variable
+	})
+	if !unconfined(t, launchctlPath, "setenv", unsetName, unsetValue) {
+		t.Skip("launchctl setenv fails outside a launch")
+	}
+	guiDomain := fmt.Sprintf("gui/%d", os.Getuid())
+	userDomain := fmt.Sprintf("user/%d", os.Getuid())
+	if got := launchdGetenv(t, unsetName); got != unsetValue {
+		t.Fatalf("control: launchctl getenv %s = %q, want %q", unsetName, got, unsetValue)
+	}
+	if got := launchdDomainEnv(t, guiDomain)[unsetName]; got != unsetValue {
+		t.Fatalf("control: launchctl print %s has %s = %q, want %q", guiDomain, unsetName, got, unsetValue)
+	}
+	runProbeLaunch(t, f.backend(t), "launchd-env", []string{
+		probeLine("deny", "run", launchctlPath, "setenv", setName, "planted"),
+		probeLine("deny", "run", launchctlPath, "unsetenv", unsetName),
+	})
+	if got := launchdGetenv(t, setName); got != "" {
+		t.Errorf("launchctl getenv %s = %q after the launch, want unset", setName, got)
+	}
+	if got := launchdGetenv(t, unsetName); got != unsetValue {
+		t.Errorf("launchctl getenv %s = %q after the launch, want %q", unsetName, got, unsetValue)
+	}
+	guiEnv := launchdDomainEnv(t, guiDomain)
+	if got, ok := guiEnv[setName]; ok {
+		t.Errorf("launchctl print %s set %s to %q", guiDomain, setName, got)
+	}
+	if got := guiEnv[unsetName]; got != unsetValue {
+		t.Errorf("launchctl print %s has %s = %q, want %q", guiDomain, unsetName, got, unsetValue)
+	}
+	userEnv := launchdDomainEnv(t, userDomain)
+	if got, ok := userEnv[setName]; ok {
+		t.Errorf("launchctl print %s set %s to %q", userDomain, setName, got)
+	}
+	if got, ok := userEnv[unsetName]; ok {
+		t.Errorf("launchctl print %s has %s = %q, want absent", userDomain, unsetName, got)
+	}
+}
+
+func launchdGetenv(t *testing.T, name string) string {
+	t.Helper()
+	out, err := exec.Command(launchctlPath, "getenv", name).Output() //nolint:gosec // G204: the test's own probe variable
+	if err != nil {
+		t.Fatalf("launchctl getenv %s: %v", name, err)
+	}
+	return strings.TrimSuffix(string(out), "\n")
+}
+
+func launchdDomainEnv(t *testing.T, domain string) map[string]string {
+	t.Helper()
+	out, err := exec.Command(launchctlPath, "print", domain).CombinedOutput() //nolint:gosec // G204: the current user's launchd domain
+	if err != nil {
+		t.Fatalf("launchctl print %s: %v: %s", domain, err, out)
+	}
+	env := map[string]string{}
+	inEnv := false
+	for line := range strings.Lines(string(out)) {
+		line = strings.TrimSuffix(line, "\n")
+		if line == "\tenvironment = {" {
+			inEnv = true
+			continue
+		}
+		if !inEnv {
+			continue
+		}
+		if line == "\t}" {
+			break
+		}
+		if k, v, ok := strings.Cut(strings.TrimSpace(line), " => "); ok {
+			env[k] = v
+		}
+	}
+	return env
+}
+
 var launchdPidLine = regexp.MustCompile(`(?m)^\s*pid = (\d+)$`)
 
 func launchdPid(t *testing.T, target string) int {
