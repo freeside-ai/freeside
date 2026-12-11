@@ -178,22 +178,24 @@ func TestHTTPActivityRecordingFailureDoesNotDenyTheRequest(t *testing.T) {
 		return signet.AuthorizedDevice{ID: "device-without-a-row", Scope: domain.DeviceScopeOperator}, true
 	})
 
-	response := bearerRequest(t, handler, http.MethodGet, "/devices", "Bearer unused", nil)
-	if response.Code != http.StatusOK {
-		t.Fatalf("status = %d body=%s, want 200 despite the failed activity write", response.Code, response.Body.String())
-	}
-	var entries []signet.DeviceListEntry
-	if err := json.Unmarshal(response.Body.Bytes(), &entries); err != nil {
-		t.Fatalf("decode device list: %v", err)
-	}
-	for _, entry := range entries {
-		if entry.LastSeenAt != nil {
-			t.Errorf("device %q last_seen_at = %v, want null: the only request came from an unrecorded device",
-				entry.Device.ID, entry.LastSeenAt)
+	for range 2 {
+		response := bearerRequest(t, handler, http.MethodGet, "/devices", "Bearer unused", nil)
+		if response.Code != http.StatusOK {
+			t.Fatalf("status = %d body=%s, want 200 despite the failed activity write", response.Code, response.Body.String())
+		}
+		var entries []signet.DeviceListEntry
+		if err := json.Unmarshal(response.Body.Bytes(), &entries); err != nil {
+			t.Fatalf("decode device list: %v", err)
+		}
+		for _, entry := range entries {
+			if entry.LastSeenAt != nil {
+				t.Errorf("device %q last_seen_at = %v, want null: every request came from an unrecorded device",
+					entry.Device.ID, entry.LastSeenAt)
+			}
 		}
 	}
-	if !strings.Contains(logs.String(), `level=WARN msg="record device activity"`) {
-		t.Errorf("failed activity write logged no warning:\n%s", logs.String())
+	if got := strings.Count(logs.String(), `level=WARN msg="record device activity"`); got != 2 {
+		t.Errorf("failed activity write warnings = %d, want 2:\n%s", got, logs.String())
 	}
 }
 
@@ -216,5 +218,50 @@ func TestHTTPCanceledRequestActivityLogsAtDebug(t *testing.T) {
 	if strings.Contains(got, `level=WARN msg="record device activity"`) ||
 		!strings.Contains(got, `level=DEBUG msg="record device activity"`) {
 		t.Errorf("canceled activity write must log at debug, not warn:\n%s", got)
+	}
+}
+
+func TestHTTPActivityWriteSkippedInsideGranularity(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	t0 := *f.now
+	now := t0
+	var logs bytes.Buffer
+	service := signet.NewService(f.store,
+		signet.WithClock(func() time.Time { return now }),
+		signet.WithLogger(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))))
+	handler := signet.NewHTTPHandler(service, func(*http.Request) (signet.AuthorizedDevice, bool) {
+		return signet.AuthorizedDevice{ID: f.device.ID, Scope: domain.DeviceScopeOperator}, true
+	})
+
+	entries, _ := listDevicesOverHTTP(t, handler, "unused")
+	if got := entries[f.device.ID].LastSeenAt; got == nil || !got.Equal(t0) {
+		t.Fatalf("initial last_seen_at = %v, want %v", got, t0)
+	}
+
+	canceledRequest := func() {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		request := httptest.NewRequestWithContext(ctx, http.MethodGet, "/devices", nil)
+		request.Header.Set("Authorization", "Bearer unused")
+		handler.ServeHTTP(httptest.NewRecorder(), request)
+	}
+
+	now = t0.Add(5*time.Minute - time.Second)
+	canceledRequest()
+	if strings.Contains(logs.String(), `record device activity`) {
+		t.Fatalf("throttled request inside granularity logged an activity write:\n%s", logs.String())
+	}
+
+	now = t0.Add(5 * time.Minute)
+	canceledRequest()
+	if got := logs.String(); strings.Contains(got, `level=WARN msg="record device activity"`) ||
+		!strings.Contains(got, `level=DEBUG msg="record device activity"`) {
+		t.Fatalf("canceled request after granularity must log at debug, not warn:\n%s", got)
+	}
+
+	entries, _ = listDevicesOverHTTP(t, handler, "unused")
+	if got := entries[f.device.ID].LastSeenAt; got == nil || !got.Equal(now) {
+		t.Fatalf("last_seen_at after failed activity write = %v, want %v", got, now)
 	}
 }

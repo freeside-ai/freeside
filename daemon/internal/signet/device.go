@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -192,22 +191,6 @@ func (s *Service) Revoke(ctx context.Context, caller, id domain.DeviceID) (Devic
 		return DeviceSnapshot{}, err
 	}
 	return out, nil
-}
-
-const deviceActivityGranularity = 5 * time.Minute
-
-func (s *Service) recordDeviceActivity(ctx context.Context, id domain.DeviceID) {
-	err := s.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
-		return tx.TouchDeviceActivity(ctx, id, s.now(), deviceActivityGranularity)
-	})
-	if err == nil {
-		return
-	}
-	if ended := ctx.Err(); ended != nil && errors.Is(err, ended) {
-		s.logger.Debug("record device activity", "device_id", id, "error", err)
-		return
-	}
-	s.logger.Warn("record device activity", "device_id", id, "error", err)
 }
 
 func (s *Service) ListDevices(ctx context.Context) ([]DeviceListEntry, error) {

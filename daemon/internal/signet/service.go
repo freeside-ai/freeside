@@ -48,6 +48,7 @@ type Service struct {
 	unseenWarned          map[domain.ItemID]struct{}
 	testNoticeMu          sync.Mutex
 	testNoticeLastSent    map[domain.DeviceID]time.Time
+	deviceActivity        deviceActivityThrottle
 }
 
 type FollowUpFiler interface {
