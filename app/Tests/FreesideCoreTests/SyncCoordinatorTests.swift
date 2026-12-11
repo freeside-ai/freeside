@@ -492,7 +492,13 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
             projected.as_of_revision = taskRevision
             return projected
         }
-        #expect(coordinator.tasks == projectedTasks)
+        #expect(coordinator.tasks.allSatisfy { $0.content_digest != nil })
+        #expect(
+            coordinator.tasks.map { snapshot in
+                var stripped = snapshot
+                stripped.content_digest = nil
+                return stripped
+            } == projectedTasks)
         let taskID = try #require(
             coordinator.tasks.first { $0.task.run_ids.contains(RunFixtures.activeRunID) }
         ).task.id
@@ -547,10 +553,18 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         #expect(coordinator.taskTimelineLoadStates[taskID] == .unavailable)
     }
 
-    @Test func aTimelineResponseDroppedByABootstrapIsNotLeftLoading() async {
+    @Test func aTimelineResponseDroppedByABootstrapIsNotLeftLoading() async throws {
         let server = MockServer()
         let coordinator = makeCoordinator(server: server)
         await coordinator.bootstrap()
+        func requestKey() throws -> RunTimelineView.TimelineRequestKey {
+            let snapshot = try #require(coordinator.runs.first { $0.run.id == RunFixtures.activeRunID })
+            return RunTimelineView.TimelineRequestKey(
+                snapshot: snapshot, cursors: coordinator.cursors,
+                discardGeneration: coordinator.cacheDiscardGeneration,
+                retry: coordinator.runTimelineRetries[RunFixtures.activeRunID])
+        }
+        let keyBefore = try requestKey()
         let reached = AsyncGate()
         let release = AsyncGate()
         await server.setBeforeRespond { operationID in
@@ -568,6 +582,7 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         await refresh.value
 
         #expect(coordinator.timelineLoadStates[RunFixtures.activeRunID] == .idle)
+        #expect(try requestKey() != keyBefore)
     }
 
     private func backupWaiverServer() -> MockServer {
@@ -578,7 +593,7 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         return MockServer(items: [item])
     }
 
-    @Test func aRunTimelineReadDroppedByASameRevisionBootstrapIsReissued() async throws {
+    @Test func aRunTimelineReadSurvivesABootstrapThatLeavesTheRunUnchanged() async throws {
         let server = backupWaiverServer()
         let coordinator = makeCoordinator(server: server)
         await coordinator.bootstrap()
@@ -586,7 +601,9 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         func requestKey() throws -> RunTimelineView.TimelineRequestKey {
             let snapshot = try #require(coordinator.runs.first { $0.run.id == RunFixtures.activeRunID })
             return RunTimelineView.TimelineRequestKey(
-                snapshot: snapshot, cursors: coordinator.cursors, cacheGeneration: coordinator.cacheGeneration)
+                snapshot: snapshot, cursors: coordinator.cursors,
+                discardGeneration: coordinator.cacheDiscardGeneration,
+                retry: coordinator.runTimelineRetries[RunFixtures.activeRunID])
         }
         let keyBefore = try requestKey()
         let reached = AsyncGate()
@@ -601,30 +618,17 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         let refresh = Task { await coordinator.refreshTimeline(for: RunFixtures.activeRunID) }
         await reached.wait()
         await server.setBackupHealthy(false)
-        await confirmation { generationChanged in
-            withObservationTracking {
-                _ = coordinator.cacheGeneration
-            } onChange: {
-                generationChanged()
-            }
-            await coordinator.heartbeat()
-        }
+        await coordinator.heartbeat()
         await server.setBeforeRespond(nil)
         await release.open()
         await refresh.value
 
         #expect(coordinator.cursors == cursors)
-        #expect(coordinator.timelineLoadStates[RunFixtures.activeRunID] == .idle)
-        #expect(try requestKey() != keyBefore)
-        await coordinator.refreshTimeline(for: RunFixtures.activeRunID)
         #expect(coordinator.timelineLoadStates[RunFixtures.activeRunID] == .loaded)
-
-        let keyAfterReissue = try requestKey()
-        await coordinator.heartbeat()
-        #expect(try requestKey() == keyAfterReissue)
+        #expect(try requestKey() == keyBefore)
     }
 
-    @Test func aTaskTimelineReadDroppedByASameRevisionBootstrapIsReissued() async throws {
+    @Test func aTaskTimelineReadSurvivesABootstrapThatLeavesTheTaskUnchanged() async throws {
         let server = backupWaiverServer()
         let coordinator = makeCoordinator(server: server)
         await coordinator.bootstrap()
@@ -635,7 +639,9 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         func requestKey() throws -> TaskPageView.TimelineRequestKey {
             let snapshot = try #require(coordinator.tasks.first { $0.task.id == taskID })
             return TaskPageView.TimelineRequestKey(
-                snapshot: snapshot, cursors: coordinator.cursors, cacheGeneration: coordinator.cacheGeneration)
+                snapshot: snapshot, cursors: coordinator.cursors,
+                discardGeneration: coordinator.cacheDiscardGeneration,
+                retry: coordinator.taskTimelineRetries[taskID])
         }
         let keyBefore = try requestKey()
         let reached = AsyncGate()
@@ -656,10 +662,220 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         await refresh.value
 
         #expect(coordinator.cursors == cursors)
-        #expect(coordinator.taskTimelineLoadStates[taskID] == .idle)
-        #expect(try requestKey() != keyBefore)
-        await coordinator.refreshTaskTimeline(for: taskID)
         #expect(coordinator.taskTimelineLoadStates[taskID] == .loaded)
+        #expect(try requestKey() == keyBefore)
+    }
+
+    @Test func bootstrapChangingOnlyOneTaskDigestRefetchesOnlyThatTask() async throws {
+        let server = MockServer()
+        let coordinator = makeCoordinator(server: server)
+        await coordinator.bootstrap()
+        try #require(coordinator.tasks.count >= 2)
+        let taskA = coordinator.tasks[0].task.id
+        let taskB = coordinator.tasks[1].task.id
+        func requestKey(_ taskID: String) throws -> TaskPageView.TimelineRequestKey {
+            let snapshot = try #require(coordinator.tasks.first { $0.task.id == taskID })
+            return TaskPageView.TimelineRequestKey(
+                snapshot: snapshot, cursors: coordinator.cursors,
+                discardGeneration: coordinator.cacheDiscardGeneration,
+                retry: coordinator.taskTimelineRetries[taskID])
+        }
+        await coordinator.refreshTaskTimeline(for: taskA)
+        await coordinator.refreshTaskTimeline(for: taskB)
+        let keyABefore = try requestKey(taskA)
+        let keyBBefore = try requestKey(taskB)
+
+        let recorder = OperationRecorder()
+        await server.setBeforeRespond { operation in
+            if operation == "getTaskTimeline" { await recorder.append(operation) }
+        }
+        await server.advanceTask(id: taskA)
+        await coordinator.heartbeat()
+
+        #expect(try requestKey(taskA) != keyABefore)
+        #expect(try requestKey(taskB) == keyBBefore)
+
+        await coordinator.refreshTaskTimeline(for: taskA)
+        await coordinator.refreshTaskTimeline(for: taskB)
+        #expect(await recorder.recorded.count == 1)
+        #expect(coordinator.taskTimelineLoadStates[taskA] == .loaded)
+        #expect(coordinator.taskTimelineLoadStates[taskB] == .loaded)
+    }
+
+    @Test func epochRotationChangesEveryTimelineKeyAndRefetchesEveryTimeline() async throws {
+        let server = MockServer()
+        let coordinator = makeCoordinator(server: server)
+        await coordinator.bootstrap()
+        try #require(coordinator.tasks.count >= 2)
+        try #require(coordinator.runs.count >= 2)
+        let taskA = coordinator.tasks[0].task.id
+        let taskB = coordinator.tasks[1].task.id
+        let runA = coordinator.runs[0].run.id
+        let runB = coordinator.runs[1].run.id
+        func taskKey(_ taskID: String) throws -> TaskPageView.TimelineRequestKey {
+            let snapshot = try #require(coordinator.tasks.first { $0.task.id == taskID })
+            return TaskPageView.TimelineRequestKey(
+                snapshot: snapshot, cursors: coordinator.cursors,
+                discardGeneration: coordinator.cacheDiscardGeneration,
+                retry: coordinator.taskTimelineRetries[taskID])
+        }
+        func runKey(_ runID: String) throws -> RunTimelineView.TimelineRequestKey {
+            let snapshot = try #require(coordinator.runs.first { $0.run.id == runID })
+            return RunTimelineView.TimelineRequestKey(
+                snapshot: snapshot, cursors: coordinator.cursors,
+                discardGeneration: coordinator.cacheDiscardGeneration,
+                retry: coordinator.runTimelineRetries[runID])
+        }
+        await coordinator.refreshTaskTimeline(for: taskA)
+        await coordinator.refreshTaskTimeline(for: taskB)
+        await coordinator.refreshTimeline(for: runA)
+        await coordinator.refreshTimeline(for: runB)
+        let taskABefore = try taskKey(taskA)
+        let taskBBefore = try taskKey(taskB)
+        let runABefore = try runKey(runA)
+        let runBBefore = try runKey(runB)
+        let reviewBefore = try #require(coordinator.taskReviewRequestKey(for: taskA))
+        let discardBefore = coordinator.cacheDiscardGeneration
+
+        let recorder = OperationRecorder()
+        await server.setBeforeRespond { operation in
+            if operation == "getTaskTimeline" || operation == "getRunTimeline" {
+                await recorder.append(operation)
+            }
+        }
+        await server.rotateEpoch()
+        await coordinator.heartbeat()
+
+        #expect(coordinator.cacheDiscardGeneration > discardBefore)
+        #expect(try taskKey(taskA) != taskABefore)
+        #expect(try taskKey(taskB) != taskBBefore)
+        #expect(try runKey(runA) != runABefore)
+        #expect(try runKey(runB) != runBBefore)
+
+        await coordinator.refreshTaskTimeline(for: taskA)
+        await coordinator.refreshTaskTimeline(for: taskB)
+        let reviewAfter = try #require(coordinator.taskReviewRequestKey(for: taskA))
+        #expect(reviewAfter != reviewBefore)
+        await coordinator.refreshTimeline(for: runA)
+        await coordinator.refreshTimeline(for: runB)
+
+        let recorded = await recorder.recorded
+        #expect(recorded.filter { $0 == "getTaskTimeline" }.count == 2)
+        #expect(recorded.filter { $0 == "getRunTimeline" }.count == 2)
+    }
+
+    @Test func withoutContentDigestsAdvancingARunMovesItsKeyAndRefetchesIt() async throws {
+        let server = MockServer()
+        await server.setServesContentDigests(false)
+        let coordinator = makeCoordinator(server: server)
+        await coordinator.bootstrap()
+        let runID = RunFixtures.activeRunID
+        let taskID = try #require(coordinator.runs.first { $0.run.id == runID }?.run.task_id)
+        let initialRun = try #require(coordinator.runs.first { $0.run.id == runID })
+        let initialTask = try #require(coordinator.tasks.first { $0.task.id == taskID })
+        #expect(initialRun.content_digest == nil)
+        #expect(initialTask.content_digest == nil)
+        func runKey() throws -> RunTimelineView.TimelineRequestKey {
+            let snapshot = try #require(coordinator.runs.first { $0.run.id == runID })
+            return RunTimelineView.TimelineRequestKey(
+                snapshot: snapshot, cursors: coordinator.cursors,
+                discardGeneration: coordinator.cacheDiscardGeneration,
+                retry: coordinator.runTimelineRetries[runID])
+        }
+        func taskKey() throws -> TaskPageView.TimelineRequestKey {
+            let snapshot = try #require(coordinator.tasks.first { $0.task.id == taskID })
+            return TaskPageView.TimelineRequestKey(
+                snapshot: snapshot, cursors: coordinator.cursors,
+                discardGeneration: coordinator.cacheDiscardGeneration,
+                retry: coordinator.taskTimelineRetries[taskID])
+        }
+        await coordinator.refreshTaskTimeline(for: taskID)
+        await coordinator.refreshTaskReviews(for: taskID)
+        let runKeyBefore = try runKey()
+        let taskKeyBefore = try taskKey()
+
+        let recorder = OperationRecorder()
+        await server.setBeforeRespond { operation in
+            if operation == "getTaskTimeline" || operation == "getRunTimeline" {
+                await recorder.append(operation)
+            }
+        }
+        await server.advanceRun(id: runID)
+        await coordinator.heartbeat()
+
+        #expect(try runKey() != runKeyBefore)
+        #expect(try taskKey() != taskKeyBefore)
+
+        await coordinator.refreshTaskTimeline(for: taskID)
+        await coordinator.refreshTaskReviews(for: taskID)
+        let recorded = await recorder.recorded
+        #expect(recorded.filter { $0 == "getTaskTimeline" }.count == 1)
+        #expect(recorded.filter { $0 == "getRunTimeline" }.count == 1)
+    }
+
+    @Test func failedTimelineReadsRetryOnTheNextAdoptionWithoutRefetchingLoadedSiblings() async throws {
+        let server = MockServer()
+        let coordinator = makeCoordinator(server: server)
+        await coordinator.bootstrap()
+        let taskB = TaskFixtures.retryTaskID
+        let taskA = try #require(coordinator.tasks.first { $0.task.id != taskB }?.task.id)
+        let runA = RunFixtures.activeRunID
+        let runB = try #require(coordinator.runs.first { $0.run.id != runA }?.run.id)
+        func taskKey(_ taskID: String) throws -> TaskPageView.TimelineRequestKey {
+            let snapshot = try #require(coordinator.tasks.first { $0.task.id == taskID })
+            return TaskPageView.TimelineRequestKey(
+                snapshot: snapshot, cursors: coordinator.cursors,
+                discardGeneration: coordinator.cacheDiscardGeneration,
+                retry: coordinator.taskTimelineRetries[taskID])
+        }
+        func runKey(_ runID: String) throws -> RunTimelineView.TimelineRequestKey {
+            let snapshot = try #require(coordinator.runs.first { $0.run.id == runID })
+            return RunTimelineView.TimelineRequestKey(
+                snapshot: snapshot, cursors: coordinator.cursors,
+                discardGeneration: coordinator.cacheDiscardGeneration,
+                retry: coordinator.runTimelineRetries[runID])
+        }
+
+        await coordinator.refreshTaskTimeline(for: taskB)
+        await coordinator.refreshTimeline(for: runB)
+        #expect(coordinator.taskTimelineLoadStates[taskB] == .loaded)
+        #expect(coordinator.timelineLoadStates[runB] == .loaded)
+
+        await server.setBeforeRespond { operation in
+            if operation == "getTaskTimeline" || operation == "getRunTimeline" {
+                throw InjectedFailure()
+            }
+        }
+        await coordinator.refreshTaskTimeline(for: taskA)
+        await coordinator.refreshTimeline(for: runA)
+        #expect(coordinator.taskTimelineLoadStates[taskA] == .unavailable)
+        #expect(coordinator.timelineLoadStates[runA] == .unavailable)
+
+        let taskABefore = try taskKey(taskA)
+        let taskBBefore = try taskKey(taskB)
+        let runABefore = try runKey(runA)
+        let runBBefore = try runKey(runB)
+        let reviewBefore = try #require(coordinator.taskReviewRequestKey(for: taskB))
+
+        await server.setBeforeRespond(nil)
+        await coordinator.bootstrap()
+
+        #expect(try taskKey(taskA) != taskABefore)
+        #expect(try runKey(runA) != runABefore)
+        #expect(try taskKey(taskB) == taskBBefore)
+        #expect(try runKey(runB) == runBBefore)
+        #expect(try #require(coordinator.taskReviewRequestKey(for: taskB)) != reviewBefore)
+
+        await coordinator.refreshTaskTimeline(for: taskA)
+        await coordinator.refreshTimeline(for: runA)
+        #expect(coordinator.taskTimelineLoadStates[taskA] == .loaded)
+        #expect(coordinator.timelineLoadStates[runA] == .loaded)
+
+        let taskAAfterLoad = try taskKey(taskA)
+        let runAAfterLoad = try runKey(runA)
+        await coordinator.bootstrap()
+        #expect(try taskKey(taskA) == taskAAfterLoad)
+        #expect(try runKey(runA) == runAAfterLoad)
     }
 
     @Test func partialRefetchAdvancesOnlyTheObservedCursor() async throws {

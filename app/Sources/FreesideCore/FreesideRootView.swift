@@ -353,7 +353,8 @@ public struct FreesideRootView: View {
             usagePools: coordinator.usagePools,
             runTimelines: .init(
                 timelines: coordinator.timelinesByRunID, runs: coordinator.runs,
-                cursors: coordinator.cursors, cacheGeneration: coordinator.cacheGeneration,
+                cursors: coordinator.cursors, cacheDiscardGeneration: coordinator.cacheDiscardGeneration,
+                runTimelineRetries: coordinator.runTimelineRetries,
                 load: coordinator.refreshTimeline),
             servesQuestionOptionAnswers: coordinator.daemonFeatures.contains(.question_option_answers),
             onConclusion: { conclusion in
@@ -385,7 +386,8 @@ public struct FreesideRootView: View {
             taskTimelines: coordinator.taskTimelinesByTaskID,
             runTimelines: coordinator.timelinesByRunID,
             cursors: coordinator.cursors,
-            cacheGeneration: coordinator.cacheGeneration,
+            cacheDiscardGeneration: coordinator.cacheDiscardGeneration,
+            taskTimelineRetries: coordinator.taskTimelineRetries,
             onLoadTimeline: coordinator.refreshTaskTimeline,
             navigation: navigation,
             preferences: listPreferences,

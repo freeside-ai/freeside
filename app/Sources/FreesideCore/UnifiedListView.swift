@@ -58,7 +58,8 @@ struct UnifiedListView: View {
     var taskTimelines: [String: Components.Schemas.TaskTimeline] = [:]
     var runTimelines: [String: Components.Schemas.RunTimeline] = [:]
     var cursors: SyncCursors?
-    var cacheGeneration = 0
+    var cacheDiscardGeneration = 0
+    var taskTimelineRetries: [String: Int] = [:]
     var onLoadTimeline: @MainActor (String) async -> Void = { _ in }
     let navigation: NavigationModel
     let preferences: ListSectionPreferences
@@ -505,7 +506,8 @@ struct UnifiedListView: View {
     private func timelineKey(_ row: UnifiedRow) -> TaskPageView.TimelineRequestKey? {
         row.taskSnapshot.map {
             TaskPageView.TimelineRequestKey(
-                snapshot: $0, cursors: cursors, cacheGeneration: cacheGeneration)
+                snapshot: $0, cursors: cursors, discardGeneration: cacheDiscardGeneration,
+                retry: taskTimelineRetries[$0.task.id])
         }
     }
 

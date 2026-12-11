@@ -141,6 +141,9 @@ public actor MockServer {
     private var taskLineEvents: [String: [Components.Schemas.TaskEvent]] = [:]
     private var runningTaskLineRoles: Set<String> = []
     private var timelinesByRunID: [String: Components.Schemas.RunTimeline] = [:]
+    private var servesContentDigests = true
+    private var runContentCounters: [String: Int] = [:]
+    private var taskContentCounters: [String: Int] = [:]
     private var operatorMessagesByInvocation: [String: [Components.Schemas.OperatorMessage]] = [:]
     private var capabilityContractsByDevice: [String: Components.Schemas.ClientCapabilityContract] = [:]
     private var actionSurfacesByDigest: [String: Components.Schemas.DecisionActionSurface] = [:]
@@ -348,6 +351,11 @@ public actor MockServer {
 
     public func setTaskTimeline(_ timeline: Components.Schemas.TaskTimeline) {
         taskHistoryFixtures[timeline.task_id] = timeline
+        taskContentCounters[timeline.task_id, default: 0] += 1
+    }
+
+    public func setServesContentDigests(_ serves: Bool) {
+        servesContentDigests = serves
     }
 
     public func setWorkHours(
@@ -457,6 +465,15 @@ public actor MockServer {
             timeline.as_of_revision = revision
             timelinesByRunID[id] = timeline
         }
+        runContentCounters[id, default: 0] += 1
+    }
+
+    public func advanceTask(id: String) {
+        guard var snapshot = tasksByID[id] else { return }
+        revision += 1
+        snapshot.as_of_revision = revision
+        tasksByID[id] = snapshot
+        taskContentCounters[id, default: 0] += 1
     }
 
     public func setCurrentVerificationStep(runID: String, _ step: Components.Schemas.CurrentVerificationStep?) {
@@ -478,6 +495,8 @@ public actor MockServer {
         timelinesByRunID[runID] = timeline
         snapshot.as_of_revision = revision
         runsByID[runID] = snapshot
+        runContentCounters[runID, default: 0] += 1
+        taskContentCounters[snapshot.run.task_id, default: 0] += 1
     }
 
     public func advanceUsagePool(id: String) {
@@ -999,13 +1018,33 @@ public actor MockServer {
         conversationsByID[id].map { conversationTransform?($0) ?? $0 }
     }
 
+    private func stamped(_ snapshot: Components.Schemas.RunSnapshot) -> Components.Schemas.RunSnapshot {
+        var snapshot = snapshot
+        snapshot.content_digest =
+            servesContentDigests
+            ? MockContractValidation.sha256Digest(
+                of: "run:\(snapshot.run.id):\(runContentCounters[snapshot.run.id, default: 0])")
+            : nil
+        return snapshot
+    }
+
+    private func stamped(_ snapshot: Components.Schemas.TaskSnapshot) -> Components.Schemas.TaskSnapshot {
+        var snapshot = snapshot
+        snapshot.content_digest =
+            servesContentDigests
+            ? MockContractValidation.sha256Digest(
+                of: "task:\(snapshot.task.id):\(taskContentCounters[snapshot.task.id, default: 0])")
+            : nil
+        return snapshot
+    }
+
     func listRuns() throws -> [Components.Schemas.RunSnapshot] {
         try runsByID.keys.sorted().compactMap { id in
             guard let snapshot = runsByID[id], !ownedByDeletedTask(snapshot) else { return nil }
             if let reason = MockContractValidation.runSnapshotBreach(snapshot, serverRevision: revision) {
                 throw InvalidRunError(runID: id, reason: reason)
             }
-            return snapshot
+            return stamped(snapshot)
         }
     }
 
@@ -1018,7 +1057,7 @@ public actor MockServer {
         if let reason = MockContractValidation.runSnapshotBreach(snapshot, serverRevision: revision) {
             throw InvalidRunError(runID: id, reason: reason)
         }
-        return snapshot
+        return stamped(snapshot)
     }
 
     func listTasks() throws -> [Components.Schemas.TaskSnapshot] {
@@ -1034,7 +1073,7 @@ public actor MockServer {
         }
         snapshot.entity_version = revision
         snapshot.as_of_revision = revision
-        return snapshot
+        return stamped(snapshot)
     }
 
     struct InvalidTaskError: Error {
@@ -2046,6 +2085,7 @@ public actor MockServer {
         }
         let cancellation = try requestCancellation(of: &snapshot)
         tasksByID[payload.task_id] = snapshot
+        taskContentCounters[payload.task_id, default: 0] += 1
         let record = Components.Schemas.StopTaskRecord(
             kind: .stop_task, command_id: command.command_id,
             device_id: command.device_id, task_id: payload.task_id, project_id: payload.project_id,
@@ -2085,6 +2125,7 @@ public actor MockServer {
             let cancellation = try requestCancellation(of: &snapshot)
             snapshot.task.lifecycle = .deleting
             tasksByID[payload.task_id] = snapshot
+            taskContentCounters[payload.task_id, default: 0] += 1
             cancellationRequestID = cancellation.request_id
         } else {
             revision += 1
@@ -2227,6 +2268,7 @@ public actor MockServer {
         snapshot.entity_version = revision
         snapshot.as_of_revision = revision
         tasksByID[payload.task_id] = snapshot
+        taskContentCounters[payload.task_id, default: 0] += 1
         let record = Components.Schemas.CompleteTaskRecord(
             kind: .complete_task, command_id: command.command_id,
             device_id: command.device_id, task_id: payload.task_id, project_id: payload.project_id,
@@ -2360,6 +2402,7 @@ public actor MockServer {
             snapshot.entity_version = revision
             snapshot.as_of_revision = revision
             tasksByID[payload.task_id] = snapshot
+            taskContentCounters[payload.task_id, default: 0] += 1
         }
         return recordOperatorResult(
             command,
@@ -2439,6 +2482,7 @@ public actor MockServer {
         snapshot.entity_version = revision
         snapshot.as_of_revision = revision
         tasksByID[payload.task_id] = snapshot
+        taskContentCounters[payload.task_id, default: 0] += 1
         for section in history.sections.indices {
             for run in history.sections[section].runs.indices where history.sections[section].runs[run].run_id == runID
             {

@@ -58,9 +58,8 @@ import Testing
         let coordinator = await coordinator(server)
         let prepared = try preparation(coordinator)
         let taskID = prepared.entry.taskID
-        let before = try #require(coordinator.tasks.first { $0.task.id == taskID })
         await coordinator.refreshTaskTimeline(for: taskID)
-        await coordinator.refreshTaskReviews(for: taskID, revision: before.as_of_revision)
+        await coordinator.refreshTaskReviews(for: taskID)
         let log = OperationLog()
         let dropped = InjectedFailures(times: 1)
         await server.setBeforeRespond { current in
@@ -70,9 +69,12 @@ import Testing
             }
         }
         await coordinator.taskStop.confirm(prepared)
-        let after = try #require(coordinator.tasks.first { $0.task.id == taskID })
+        if operation == "getRunTimeline", let runID = coordinator.taskReviewRequestKey(for: taskID)?.runIDs.first {
+            await server.advanceRun(id: runID)
+            await coordinator.heartbeat()
+        }
         await coordinator.refreshTaskTimeline(for: taskID)
-        await coordinator.refreshTaskReviews(for: taskID, revision: after.as_of_revision)
+        await coordinator.refreshTaskReviews(for: taskID)
         let operations = await log.operations
         let sent = try #require(operations.firstIndex(of: "submitCommand"))
         #expect(operations[(sent + 1)...].contains(operation))

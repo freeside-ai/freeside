@@ -1534,11 +1534,13 @@ extension DecisionCardCompositionTests {
 
     @Test func onlyAListedFinalReviewLoadsItsRunTimeline() throws {
         let runs = RunFixtures.defaultRuns()
-        let timelines = DecisionDetailView.RunTimelines(runs: runs, cacheGeneration: 3)
+        let timelines = DecisionDetailView.RunTimelines(runs: runs, cacheDiscardGeneration: 3)
         let key = try #require(timelines.requestKey(for: Self.readyItem))
         #expect(key.runID == RunFixtures.readyRunID)
         #expect(
-            key != DecisionDetailView.RunTimelines(runs: runs, cacheGeneration: 4).requestKey(for: Self.readyItem))
+            key
+                != DecisionDetailView.RunTimelines(runs: runs, cacheDiscardGeneration: 4)
+                .requestKey(for: Self.readyItem))
 
         #expect(DecisionDetailView.RunTimelines().requestKey(for: Self.readyItem) == nil)
         for type in AttentionFixtures.fixtureTypes where type != .ready_for_final_review {

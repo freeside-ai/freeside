@@ -3588,7 +3588,7 @@
                 cache: InMemoryCacheStore())
             await legacyCoordinator.bootstrap()
             await legacyCoordinator.refreshTaskTimeline(for: legacyTask.task.id)
-            await legacyCoordinator.refreshTaskReviews(for: legacyTask.task.id, revision: legacyTask.as_of_revision)
+            await legacyCoordinator.refreshTaskReviews(for: legacyTask.task.id)
             let legacyHistory = try #require(legacyCoordinator.taskTimelinesByTaskID[legacyTask.task.id])
             for scheme in [ColorScheme.light, .dark] {
                 surfaces.append(

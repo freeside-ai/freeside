@@ -5,16 +5,18 @@ struct RunTimelineView: View {
     struct TimelineRequestKey: Hashable {
         let runID: String
         let syncEpoch: String?
-        let lastFullSnapshotRevision: Int64?
-        let cacheGeneration: Int
-        let revision: Int64
+        let marker: TimelineMarker
+        let discardGeneration: Int
+        let retry: Int?
 
-        init(snapshot: Components.Schemas.RunSnapshot, cursors: SyncCursors?, cacheGeneration: Int) {
+        init(
+            snapshot: Components.Schemas.RunSnapshot, cursors: SyncCursors?, discardGeneration: Int, retry: Int?
+        ) {
             runID = snapshot.run.id
             syncEpoch = cursors?.syncEpoch
-            lastFullSnapshotRevision = cursors?.lastFullSnapshotRevision
-            self.cacheGeneration = cacheGeneration
-            revision = snapshot.as_of_revision
+            marker = TimelineMarker(snapshot)
+            self.discardGeneration = discardGeneration
+            self.retry = retry
         }
     }
 
@@ -65,7 +67,7 @@ struct RunTimelineView: View {
         .task(id: requestKey) {
             await coordinator.refreshTimeline(for: snapshot.run.id)
         }
-        .task(id: requestKey) {
+        .task(id: taskRequestKey) {
             await coordinator.refreshTaskTimeline(for: snapshot.run.task_id)
         }
     }
@@ -98,8 +100,20 @@ struct RunTimelineView: View {
         TimelineRequestKey(
             snapshot: snapshot,
             cursors: coordinator.cursors,
-            cacheGeneration: coordinator.cacheGeneration
+            discardGeneration: coordinator.cacheDiscardGeneration,
+            retry: coordinator.runTimelineRetries[snapshot.run.id]
         )
+    }
+
+    private var taskRequestKey: TaskPageView.TimelineRequestKey? {
+        coordinator.tasks.first { $0.task.id == snapshot.run.task_id }.map {
+            TaskPageView.TimelineRequestKey(
+                snapshot: $0,
+                cursors: coordinator.cursors,
+                discardGeneration: coordinator.cacheDiscardGeneration,
+                retry: coordinator.taskTimelineRetries[snapshot.run.task_id]
+            )
+        }
     }
 
     func screenshotContent(_ timeline: Components.Schemas.RunTimeline) -> some View {
