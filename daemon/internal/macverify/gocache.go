@@ -17,11 +17,11 @@ const (
 	goCacheRecordFormat = "freeside.macverify.go-cache-record/v1"
 )
 
-const goToolchainVersion = "1.27.4"
+const goToolchainVersion = "1.27.5"
 
 var goToolchainArchives = map[string]string{
-	"arm64": "91a44a2b8a716600ad94a4f143e156116620db8828086a6e3602291be9bd0bb4",
-	"amd64": "2b799377704ef12db39bd254995d5c348c9cc8d86562ca817724390e56c38f43",
+	"arm64": "fc3e42ad253316ca380b8c79650e5949a2070035240bcba14020400eef19d2b0",
+	"amd64": "830cfc7aa9cac957f03908131bee2a0e0e5d5b22f1596e2b5dcdd8740e1ee597",
 }
 
 func goToolchainPin() (archive, sha256 string, err error) {

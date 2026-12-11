@@ -64,7 +64,7 @@ REFUSED=120
 COMMAND_PATH=/usr/bin:/bin:/usr/sbin:/sbin
 # GO_VERSION is the pinned Go toolchain's version; the daemon's copy must
 # match (TestHelperScriptConstants).
-GO_VERSION=1.27.4
+GO_VERSION=1.27.5
 MAX_PROFILE_BYTES=262144
 
 # shellcheck disable=SC2154 # status is assigned inside the trap itself

@@ -5911,7 +5911,7 @@ otherwise a root `go.mod` selects Go at the root, and otherwise a root
 root `package.json` beside a declared module, package, or both is refused:
 no image bakes npm beside another toolchain.
 
-A Go image bakes Go 1.27.4 and golangci-lint 2.15.0 from pinned archives,
+A Go image bakes Go 1.27.5 and golangci-lint 2.15.0 from pinned archives,
 and a module cache warmed from the commit's `go.mod` and `go.sum` at
 `/opt/freeside/go-mod-cache`. It bakes no build cache, so every room compiles
 from scratch. For Freeside's `api/` and `scripts/` checks it also bakes:
@@ -5977,7 +5977,7 @@ rebuild gate report, the Go inputs no image serves:
   above it, up to the root.
 - A `replace` in `go.mod` whose target is a local path, inside the module or
   not: the seed holds only `go.mod` and `go.sum`, so no image can warm it.
-- A `go` directive above 1.27.4, or a `toolchain` directive naming any other
+- A `go` directive above 1.27.5, or a `toolchain` directive naming any other
   toolchain.
 
 A `go.mod` or `go.sum` that is missing or not a regular file is refused too.
@@ -8556,17 +8556,17 @@ cannot nest inside the room's profile. `-skipMacroValidation` and
 has never answered. Decision record: `devlog/2026-11-09-0909-macos-swift-cache.md`.
 
 **Go toolchain and modules.** A job whose workspace holds any `go.mod` or
-`go.sum` runs Go from a toolchain the daemon pins, Go 1.27.4, by version and
+`go.sum` runs Go from a toolchain the daemon pins, Go 1.27.5, by version and
 by the SHA-256 of each darwin archive on go.dev. It takes its modules from an
 offline cache entry keyed by a SHA-256 over every `go.mod` and `go.sum`
 outside `.git`, `.build`, and `testdata` directories. The room refuses the
 job before any slot is leased, with `ErrGoCacheMissing` naming the key and
-the files, unless `<root>/go-cache/go1.27.4/bin/go` and a complete
+the files, unless `<root>/go-cache/go1.27.5/bin/go` and a complete
 `<root>/go-cache/<key>/` are in place. The command then runs with the
 toolchain first on its `PATH` and Go held to it and to the entry, offline:
 
 ```text
-PATH=<root>/go-cache/go1.27.4/bin:/usr/bin:/bin:/usr/sbin:/sbin
+PATH=<root>/go-cache/go1.27.5/bin:/usr/bin:/bin:/usr/sbin:/sbin
 GOFLAGS=-mod=readonly  GOMODCACHE=<root>/go-cache/<key>/modcache
 GOPROXY=off  GOTOOLCHAIN=local  GOWORK=off
 ```
