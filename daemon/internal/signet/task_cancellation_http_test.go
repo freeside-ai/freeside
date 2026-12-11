@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -87,9 +88,12 @@ const notServedBeforeAcceptance = domain.CommandKindCompleteTask
 
 func TestStopCommandCrossKindCollisions(t *testing.T) {
 	t.Parallel()
-	for _, firstKind := range domain.AllCommandKinds {
-		for _, secondKind := range domain.AllCommandKinds {
-			if firstKind == secondKind || firstKind == notServedBeforeAcceptance || secondKind == notServedBeforeAcceptance {
+	served := slices.DeleteFunc(slices.Clone(domain.AllCommandKinds), func(k domain.CommandKind) bool {
+		return k == notServedBeforeAcceptance || k == domain.CommandKindDeleteTask
+	})
+	for _, firstKind := range served {
+		for _, secondKind := range served {
+			if firstKind == secondKind {
 				continue
 			}
 			t.Run(string(firstKind)+"/"+string(secondKind), func(t *testing.T) {
@@ -132,7 +136,7 @@ func TestStopCommandCrossKindCollisions(t *testing.T) {
 							domain.WorkflowGateIssueComment, new("true"), nil)
 					case domain.CommandKindSendWriterMessage:
 						return writerMessageCommand("shared", "run-writer", "writer-1", "hello")
-					case domain.CommandKindCompleteTask:
+					case domain.CommandKindCompleteTask, domain.CommandKindDeleteTask:
 					}
 					t.Fatal("unknown kind")
 					return signet.ClientCommand{}

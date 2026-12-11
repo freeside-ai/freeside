@@ -196,6 +196,34 @@ import Testing
         #expect(!CommandResultTrust.accepts(.init(record: .complete_task(joined), revision: 11), for: stop))
     }
 
+    @Test func deleteTaskTrustChecksReceiptFieldsAndRevision() {
+        let command = Components.Schemas.ClientCommand(
+            command_id: "delete", device_id: "device-1", expected_entity_version: 10,
+            payload: .delete_task(
+                .init(kind: .delete_task, task_id: "task-1", project_id: "project-1", expected_sync_epoch: "epoch-1")))
+        let receipt = Components.Schemas.DeleteTaskRecord(
+            kind: .delete_task, command_id: "delete", device_id: "device-1", task_id: "task-1",
+            project_id: "project-1", expected_sync_epoch: "epoch-1", expected_entity_version: 10,
+            cancellation_request_id: nil)
+        #expect(CommandResultTrust.accepts(.init(record: .delete_task(receipt), revision: 11), for: command))
+        var pending = receipt
+        pending.cancellation_request_id = "cancel-1"
+        #expect(CommandResultTrust.accepts(.init(record: .delete_task(pending), revision: 11), for: command))
+
+        for change in 0..<5 {
+            var changed = receipt
+            switch change {
+            case 0: changed.device_id = "other"
+            case 1: changed.task_id = "other"
+            case 2: changed.expected_entity_version += 1
+            case 3: changed.expected_sync_epoch = "other"
+            default: changed.cancellation_request_id = ""
+            }
+            #expect(!CommandResultTrust.accepts(.init(record: .delete_task(changed), revision: 11), for: command))
+        }
+        #expect(!CommandResultTrust.accepts(.init(record: .delete_task(receipt), revision: 10), for: command))
+    }
+
     @Test func usageCommandTrustChecksRefreshAndReassign() {
         let now = Date(timeIntervalSince1970: 1_786_500_000)
         let refreshCommand = Components.Schemas.ClientCommand(

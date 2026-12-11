@@ -25,7 +25,7 @@ info:
   # - Raise the floor with the level, unless the daemon deliberately keeps
   #   serving the old shape; an app below the floor refuses to sync.
   # Keep each on its own line in exactly this form; the scripts read them.
-  x-compatibility-level: 5
+  x-compatibility-level: 6
   x-compatibility-floor: 0
   description: |
     **Provisional.** This schema is provisional until exercised by real
@@ -193,7 +193,9 @@ paths:
         `last_full_snapshot_revision` and `highest_observed_server_revision`
         separately, and a revision gap triggers a new bootstrap or a refetch
         of all potentially affected resources. A changed `sync_epoch` (a
-        daemon restore) forces cache discard and a fresh bootstrap.
+        daemon restore) forces cache discard and a fresh bootstrap. A deleted
+        task, and the runs, attention items, deliveries, conversations, and
+        schedules it owns, are left out of the snapshot.
       responses:
         "200":
           description: The canonical snapshot.
@@ -949,6 +951,24 @@ paths:
         operator_completed fact commits; on any other task the fact commits
         at acceptance. A daemon that does not serve complete_task yet answers
         400 with reason unknown_command_kind.
+        A delete_task command soft-deletes a task: it records deletion state
+        and removes no record. It carries the same bindings as stop_task and
+        follows the same epoch, version, revocation, and replay rules. On a
+        task that holds no WIP the delete commits in the accepting
+        transaction and its receipt's cancellation_request_id is null. On a
+        task that holds WIP it requests a cancellation, or joins one already
+        requested or failed_to_stop, and its receipt names that
+        cancellation; the task shows lifecycle deleting until the
+        cancellation is confirmed, and the delete commits in that
+        transaction. A delete_task while an operator completion is pending,
+        or a completion while a delete is pending, is rejected with 409
+        carrying the current task (StaleTaskRejection). A deleted task, and
+        the runs, attention items, deliveries, conversations, and schedules
+        it owns, are left out of bootstrap and every list read; a command
+        that names a deleted task, another delete_task included, answers
+        404. A daemon serves delete_task only when GET /health lists the
+        task_delete feature; one that does not answers it 400
+        unknown_command_kind.
         The operator commands refresh_usage, reassign_collector,
         change_task_line, set_routing_policy, move_parked_task, and
         set_workflow_policy carry neither envelope field
@@ -1057,7 +1077,8 @@ paths:
             An entity the command names does not exist, such as the decided
             attention item or the task or pool an operator command names;
             this operation's description lists each operator command's
-            cases. The daemon applied no command effect and saved no
+            cases. A command that names a deleted task, or an entity a
+            deleted task owns, answers 404 too. The daemon applied no command effect and saved no
             command result.
           content:
             application/json:
@@ -1069,8 +1090,9 @@ paths:
             expected_entity_version or expected_bindings no longer match
             canonical state. Carries the replacement item snapshot so the
             client can re-render without a refetch (sync test 2). A Stop
-            carries the current task instead, a line change refused for a
-            running role carries the current task, a stale routing policy
+            or a delete_task carries the current task instead, and so does
+            a delete_task refused while an operator completion is pending
+            and a line change refused for a running role; a stale routing policy
             change carries the current policy, and a stale workflow policy
             change carries the current workflow policy. A submit_task that
             set refuse_unfinished_duplicate, refused because an unfinished
@@ -1635,7 +1657,10 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
     NotFound:
-      description: No entity exists under the identifier.
+      description: >
+        No entity exists under the identifier, or it is a deleted task or
+        a run, attention item, delivery, conversation, transcript, review
+        evidence, or schedule a deleted task owns.
       content:
         application/json:
           schema:
@@ -3380,7 +3405,9 @@ components:
         explicit abandonment, otherwise the newest run's display state. It never
         determines WIP membership; wip is the authoritative slot state, derived
         from lifecycle facts and bound confirmed cancellation. Source is null only for legacy or demo
-        work without a recoverable intake reference.
+        work without a recoverable intake reference. A deleted task never
+        appears in bootstrap or a list read, and a direct read of it
+        answers 404.
       required: [id, project_id, display_names, source, issue, created_at, last_activity_at,
                  lifecycle, current_position, campaign_ids, run_ids, wip, lifecycle_facts, cancellation,
                  task_lines, attachments]
@@ -3416,12 +3443,16 @@ components:
         lifecycle:
           type: string
           nullable: true
-          enum: [active, completing, finished, stopped, abandoned, null, unknown]
+          enum: [active, completing, deleting, finished, stopped, abandoned, null, unknown]
           description: >
             completing comes ahead of every other state while an accepted
-            complete_task waits for its cancellation to confirm; a pending
-            Stop leaves the lifecycle alone and shows only in cancellation.
-            A completed current episode is finished, and so is one an
+            complete_task waits for its cancellation to confirm, and deleting
+            comes ahead of every other state while a delete_task waits for
+            its cancellation to be confirmed; the two never hold together,
+            because each command is rejected while the other is pending. A
+            deleting task is neither finished nor hidden. A pending Stop
+            leaves the lifecycle alone and shows only in cancellation. A
+            completed current episode is finished, and so is one an
             operator_completed fact ends. Otherwise bound confirmed
             cancellation is stopped, explicit current-episode abandonment is
             abandoned, and unaffected tasks keep the newest run's display state.
@@ -6576,7 +6607,7 @@ components:
           format: int64
           minimum: 1
           description: >
-            Required for decision, stop_task, and complete_task; absent for
+            Required for decision, stop_task, complete_task, and delete_task; absent for
             submit_task and the
             operator commands (refresh_usage, reassign_collector,
             change_task_line, set_routing_policy, move_parked_task,
@@ -6588,7 +6619,7 @@ components:
             task row version; it is accepted when between 1 and the current
             revision, and only a greater value (or a stale epoch) is rejected,
             so unrelated revision movement no longer rejects a Stop.
-            complete_task binds it the same way.
+            complete_task and delete_task bind it the same way.
         expected_bindings:
           type: object
           additionalProperties:
@@ -6607,6 +6638,7 @@ components:
             - $ref: "#/components/schemas/SubmitTaskPayload"
             - $ref: "#/components/schemas/StopTaskPayload"
             - $ref: "#/components/schemas/CompleteTaskPayload"
+            - $ref: "#/components/schemas/DeleteTaskPayload"
             - $ref: "#/components/schemas/RefreshUsagePayload"
             - $ref: "#/components/schemas/ReassignCollectorPayload"
             - $ref: "#/components/schemas/ChangeTaskLinePayload"
@@ -6621,6 +6653,7 @@ components:
               submit_task: "#/components/schemas/SubmitTaskPayload"
               stop_task: "#/components/schemas/StopTaskPayload"
               complete_task: "#/components/schemas/CompleteTaskPayload"
+              delete_task: "#/components/schemas/DeleteTaskPayload"
               refresh_usage: "#/components/schemas/RefreshUsagePayload"
               reassign_collector: "#/components/schemas/ReassignCollectorPayload"
               change_task_line: "#/components/schemas/ChangeTaskLinePayload"
@@ -6657,6 +6690,29 @@ components:
         kind:
           type: string
           enum: [stop_task]
+        task_id:
+          type: string
+          minLength: 1
+        project_id:
+          type: string
+          minLength: 1
+        expected_sync_epoch:
+          type: string
+          minLength: 1
+
+    DeleteTaskPayload:
+      type: object
+      additionalProperties: false
+      description: >
+        Soft-delete a task. Requires the envelope expected_entity_version and
+        forbids expected_bindings, with the same acceptance rules as
+        StopTaskPayload. A task that holds WIP is deleted only once the
+        cancellation the delete requests or joins is confirmed.
+      required: [kind, task_id, project_id, expected_sync_epoch]
+      properties:
+        kind:
+          type: string
+          enum: [delete_task]
         task_id:
           type: string
           minLength: 1
@@ -6779,6 +6835,47 @@ components:
             transaction, because the task held no WIP.
           allOf:
             - $ref: "#/components/schemas/TaskCancellation"
+
+    DeleteTaskRecord:
+      type: object
+      description: >
+        Immutable decoded delete request. Exact replay returns this receipt
+        and its original revision, whether the delete has committed since or
+        is still pending.
+      required: [kind, command_id, device_id, task_id, project_id, expected_sync_epoch, expected_entity_version, cancellation_request_id]
+      properties:
+        kind:
+          type: string
+          enum: [delete_task]
+        command_id:
+          type: string
+          minLength: 1
+        device_id:
+          type: string
+          minLength: 1
+        task_id:
+          type: string
+          minLength: 1
+        project_id:
+          type: string
+          minLength: 1
+        expected_sync_epoch:
+          type: string
+          minLength: 1
+        expected_entity_version:
+          type: integer
+          format: int64
+          minimum: 1
+          description: The client's observed version, recorded unchanged.
+        cancellation_request_id:
+          type: string
+          nullable: true
+          minLength: 1
+          description: >
+            Null when the task held no WIP and the delete committed in the
+            accepting transaction. Otherwise the request_id of the
+            TaskCancellation the delete waits on; the delete commits in the
+            transaction that records it confirmed.
 
     RefreshUsagePayload:
       type: object
@@ -7448,7 +7545,10 @@ components:
           $ref: "#/components/schemas/WorkflowPolicySnapshot"
 
     StaleTaskRejection:
-      description: Current task projection and epoch for an obsolete prepared Stop.
+      description: >
+        Current task projection and epoch for an obsolete prepared Stop or
+        delete_task, or for a delete_task refused while an operator
+        completion is pending.
       type: object
       required: [message, replacement_task, sync_epoch]
       properties:
@@ -8009,6 +8109,7 @@ components:
             - $ref: "#/components/schemas/TaskSubmissionRecord"
             - $ref: "#/components/schemas/StopTaskRecord"
             - $ref: "#/components/schemas/CompleteTaskRecord"
+            - $ref: "#/components/schemas/DeleteTaskRecord"
             - $ref: "#/components/schemas/UsageRefreshRecord"
             - $ref: "#/components/schemas/CollectorReassignmentRecord"
             - $ref: "#/components/schemas/TaskLineChangeRecord"
@@ -8023,6 +8124,7 @@ components:
               submit_task: "#/components/schemas/TaskSubmissionRecord"
               stop_task: "#/components/schemas/StopTaskRecord"
               complete_task: "#/components/schemas/CompleteTaskRecord"
+              delete_task: "#/components/schemas/DeleteTaskRecord"
               refresh_usage: "#/components/schemas/UsageRefreshRecord"
               reassign_collector: "#/components/schemas/CollectorReassignmentRecord"
               change_task_line: "#/components/schemas/TaskLineChangeRecord"
@@ -8144,7 +8246,7 @@ components:
 
     DaemonFeature:
       type: string
-      enum: [parked_task_move, work_hours, question_option_answers, execution_hosts, device_test_notification, settings, unknown]
+      enum: [parked_task_move, work_hours, question_option_answers, execution_hosts, device_test_notification, settings, task_delete, unknown]
       description: >
         A feature a daemon build may serve, named in `/health`'s `features`
         so an app can turn off what an older daemon lacks. A name is
@@ -8155,7 +8257,8 @@ components:
         `question_option_answers`: `question_answers` on an agent_question
         answer. `execution_hosts`: the `GET /execution-hosts` read.
         `device_test_notification`: `POST /devices/{device_id}/test-notification`.
-        `settings`: the `GET /settings` read.
+        `settings`: the `GET /settings` read. `task_delete`: the
+        `delete_task` command and the `deleting` task lifecycle.
 
     PairingRequest:
       type: object

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -41,6 +42,14 @@ func (a routeAccess) admits(scope domain.DeviceScope) bool {
 	return false
 }
 
+const featureNotYetServed = domain.DaemonFeatureTaskDelete
+
+func advertisedDaemonFeatures() []domain.DaemonFeature {
+	return slices.DeleteFunc(slices.Clone(domain.AllDaemonFeatures), func(f domain.DaemonFeature) bool {
+		return f == featureNotYetServed
+	})
+}
+
 func NewHTTPHandler(service *Service, authorize RequestAuthorizer, configuredHealth ...HealthResponse) http.Handler {
 	health := HealthResponse{Status: "ok", Version: "devel", StartedAt: time.Now().UTC()}
 	if len(configuredHealth) > 0 {
@@ -50,7 +59,7 @@ func NewHTTPHandler(service *Service, authorize RequestAuthorizer, configuredHea
 	health.ContractDigest = APIContractDigest
 	health.CompatibilityLevel = APIContractCompatibilityLevel
 	health.CompatibilityFloor = APIContractCompatibilityFloor
-	health.Features = domain.AllDaemonFeatures
+	health.Features = advertisedDaemonFeatures()
 	h := httpHandler{service: service, authorize: authorize, health: health}
 	mux := http.NewServeMux()
 	for _, route := range h.routes() {
@@ -492,7 +501,7 @@ func (h httpHandler) submitCommand(w http.ResponseWriter, r *http.Request, authe
 	case domain.CommandKindDecision, "":
 		h.submitDecisionCommand(w, r, request)
 		return
-	case domain.CommandKindCompleteTask:
+	case domain.CommandKindCompleteTask, domain.CommandKindDeleteTask:
 	}
 	writeJSON(w, http.StatusBadRequest, commandRequestRejection{
 		Message: "payload.kind is not a command kind this daemon serves",
@@ -721,7 +730,8 @@ func (h httpHandler) operatorCommand(
 			Kind domain.CommandKind `json:"kind"`
 			*SendWriterMessagePayload
 		}{SendWriterMessagePayload: &in.SendWriterMessage}
-	case domain.CommandKindDecision, domain.CommandKindSubmitTask, domain.CommandKindStopTask, domain.CommandKindCompleteTask:
+	case domain.CommandKindDecision, domain.CommandKindSubmitTask, domain.CommandKindStopTask,
+		domain.CommandKindCompleteTask, domain.CommandKindDeleteTask:
 		writeJSON(w, http.StatusInternalServerError, errorResponse{Message: "internal server error"})
 		return
 	}

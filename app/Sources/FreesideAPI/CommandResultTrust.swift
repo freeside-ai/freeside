@@ -52,6 +52,14 @@ public enum CommandResultTrust {
                 && record.expected_entity_version < result.revision
                 && record.episode_ordinal >= 1
                 && cancellationMatches
+        case .delete_task(let payload):
+            guard case .delete_task(let record) = result.record else { return false }
+            return record.command_id == command.command_id && record.device_id == command.device_id
+                && record.task_id == payload.task_id && record.project_id == payload.project_id
+                && record.expected_sync_epoch == payload.expected_sync_epoch
+                && record.expected_entity_version == command.expected_entity_version
+                && record.expected_entity_version < result.revision
+                && record.cancellation_request_id.map { !$0.isEmpty } ?? true
         case .submit_task(let payload):
             guard case .submit_task(let record) = result.record else { return false }
             return record.command_id == command.command_id

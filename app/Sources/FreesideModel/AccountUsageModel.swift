@@ -10,7 +10,7 @@ public struct PendingUsageCommand: Codable, Equatable, Sendable {
     func isValid(deviceID: String) -> Bool {
         switch command.payload {
         case .refresh_usage, .reassign_collector: break
-        case .decision, .stop_task, .complete_task, .submit_task, .change_task_line, .set_routing_policy,
+        case .decision, .stop_task, .complete_task, .delete_task, .submit_task, .change_task_line, .set_routing_policy,
             .move_parked_task, .set_workflow_policy, .send_writer_message:
             return false
         }
@@ -23,7 +23,7 @@ public struct PendingUsageCommand: Codable, Equatable, Sendable {
         switch command.payload {
         case .refresh_usage(let payload): payload.pool
         case .reassign_collector(let payload): payload.pool
-        case .decision, .stop_task, .complete_task, .submit_task, .change_task_line, .set_routing_policy,
+        case .decision, .stop_task, .complete_task, .delete_task, .submit_task, .change_task_line, .set_routing_policy,
             .move_parked_task, .set_workflow_policy, .send_writer_message:
             nil
         }

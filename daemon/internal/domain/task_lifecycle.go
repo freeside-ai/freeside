@@ -8,13 +8,14 @@ const (
 	TaskFinished   TaskLifecycle = "finished"
 	TaskStopped    TaskLifecycle = "stopped"
 	TaskAbandoned  TaskLifecycle = "abandoned"
+	TaskDeleting   TaskLifecycle = "deleting"
 )
 
-var AllTaskLifecycles = []TaskLifecycle{TaskActive, TaskCompleting, TaskFinished, TaskStopped, TaskAbandoned}
+var AllTaskLifecycles = []TaskLifecycle{TaskActive, TaskCompleting, TaskFinished, TaskStopped, TaskAbandoned, TaskDeleting}
 
 func (v TaskLifecycle) valid() bool {
 	switch v {
-	case TaskActive, TaskCompleting, TaskFinished, TaskStopped, TaskAbandoned:
+	case TaskActive, TaskCompleting, TaskFinished, TaskStopped, TaskAbandoned, TaskDeleting:
 		return true
 	default:
 		return false

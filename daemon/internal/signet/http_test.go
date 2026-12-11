@@ -76,7 +76,8 @@ func TestHTTPHealthIsMinimalAndUnauthenticated(t *testing.T) {
 	wantDigest := `"` + signet.APIContractDigest + `"`
 	wantLevel := strconv.Itoa(signet.APIContractCompatibilityLevel)
 	wantFloor := strconv.Itoa(signet.APIContractCompatibilityFloor)
-	wantFeatures, err := json.Marshal(domain.AllDaemonFeatures)
+	wantFeatures, err := json.Marshal(slices.DeleteFunc(slices.Clone(domain.AllDaemonFeatures),
+		func(f domain.DaemonFeature) bool { return f == domain.DaemonFeatureTaskDelete }))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +345,10 @@ func TestHTTPCommandRefusesAnUnknownKindByReason(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	handler := signet.NewHTTPHandler(f.service, testAuthorizer)
-	for _, kind := range []string{"archive_task", "unknown", string(domain.CommandKindCompleteTask)} {
+	for _, kind := range []string{
+		"archive_task", "unknown", string(domain.CommandKindCompleteTask),
+		string(domain.CommandKindDeleteTask),
+	} {
 		t.Run(kind, func(t *testing.T) {
 			before := f.revision(t)
 			body := mustJSON(map[string]any{

@@ -129,6 +129,7 @@ public actor MockServer {
     private var deliveriesByKey: [DeliveryKey: Components.Schemas.AttentionDeliverySnapshot] = [:]
     private var runsByID: [String: Components.Schemas.RunSnapshot] = [:]
     private var tasksByID: [String: Components.Schemas.TaskSnapshot] = [:]
+    private var deletedTaskIDs: Set<String> = []
     private var schedulesByID: [String: Components.Schemas.ScheduleSnapshot] = [:]
     private var usagePoolsByID: [String: Components.Schemas.UsagePoolSnapshot] = [:]
     private var routingPolicy: Components.Schemas.RoutingPolicy?
@@ -778,7 +779,7 @@ public actor MockServer {
                 original.deviceID == deviceID
             else { return nil }
             return resultsByCommandID[command.command_id]
-        case .stop_task, .complete_task, .refresh_usage, .reassign_collector, .change_task_line,
+        case .stop_task, .complete_task, .delete_task, .refresh_usage, .reassign_collector, .change_task_line,
             .set_routing_policy, .move_parked_task, .set_workflow_policy, .send_writer_message:
             return nil
         case .submit_task:
@@ -1000,7 +1001,7 @@ public actor MockServer {
 
     func listRuns() throws -> [Components.Schemas.RunSnapshot] {
         try runsByID.keys.sorted().compactMap { id in
-            guard let snapshot = runsByID[id] else { return nil }
+            guard let snapshot = runsByID[id], !ownedByDeletedTask(snapshot) else { return nil }
             if let reason = MockContractValidation.runSnapshotBreach(snapshot, serverRevision: revision) {
                 throw InvalidRunError(runID: id, reason: reason)
             }
@@ -1008,8 +1009,12 @@ public actor MockServer {
         }
     }
 
+    private func ownedByDeletedTask(_ snapshot: Components.Schemas.RunSnapshot) -> Bool {
+        deletedTaskIDs.contains(snapshot.run.task_id)
+    }
+
     func run(id: String) throws -> Components.Schemas.RunSnapshot? {
-        guard let snapshot = runsByID[id] else { return nil }
+        guard let snapshot = runsByID[id], !ownedByDeletedTask(snapshot) else { return nil }
         if let reason = MockContractValidation.runSnapshotBreach(snapshot, serverRevision: revision) {
             throw InvalidRunError(runID: id, reason: reason)
         }
@@ -1021,7 +1026,7 @@ public actor MockServer {
     }
 
     func task(id: String) throws -> Components.Schemas.TaskSnapshot? {
-        guard var snapshot = tasksByID[id] else { return nil }
+        guard var snapshot = tasksByID[id], !deletedTaskIDs.contains(id) else { return nil }
         if let reason = MockContractValidation.taskSnapshotBreach(
             snapshot, serverRevision: revision, servedDigests: Set(attachmentsByDigest.keys))
         {
@@ -1038,7 +1043,9 @@ public actor MockServer {
     }
 
     func runTimeline(id: String) -> Components.Schemas.RunTimeline? {
-        guard var timeline = timelinesByRunID[id] else { return nil }
+        guard var timeline = timelinesByRunID[id], !(runsByID[id].map(ownedByDeletedTask) ?? false) else {
+            return nil
+        }
         timeline.hold_history = MockRunTime.holdHistory(timeline)
         timeline.clocks = MockRunTime.clocks(
             timeline.milestones, finished: runsByID[id]?.run.lifecycle == .finished, asOf: timeline.as_of
@@ -1471,6 +1478,7 @@ public actor MockServer {
     {
         switch payload {
         case .move_parked_task: .parked_task_move
+        case .delete_task: .task_delete
         case .stop_task, .complete_task, .submit_task, .decision, .refresh_usage, .reassign_collector,
             .change_task_line, .set_routing_policy, .set_workflow_policy, .send_writer_message:
             nil
@@ -1493,6 +1501,8 @@ public actor MockServer {
             return try submitStopTaskCommand(command, payload)
         case .complete_task(let payload):
             return try submitCompleteTaskCommand(command, payload)
+        case .delete_task(let payload):
+            return try submitDeleteTaskCommand(command, payload)
         case .submit_task(let payload):
             return try submitTaskCommand(command, payload)
         case .decision(let payload):
@@ -2034,6 +2044,73 @@ public actor MockServer {
             return .staleTask(
                 .init(message: "task cancellation binding changed", replacement_task: snapshot, sync_epoch: syncEpoch))
         }
+        let cancellation = try requestCancellation(of: &snapshot)
+        tasksByID[payload.task_id] = snapshot
+        let record = Components.Schemas.StopTaskRecord(
+            kind: .stop_task, command_id: command.command_id,
+            device_id: command.device_id, task_id: payload.task_id, project_id: payload.project_id,
+            expected_sync_epoch: payload.expected_sync_epoch, expected_entity_version: expectedVersion,
+            cancellation: cancellation)
+        let result = Components.Schemas.CommandResult(record: .stop_task(record), revision: revision)
+        resultsByCommandID[command.command_id] = result
+        return .ok(commandResultTransform?(result) ?? result)
+    }
+
+    private func submitDeleteTaskCommand(
+        _ command: Components.Schemas.ClientCommand,
+        _ payload: Components.Schemas.DeleteTaskPayload
+    ) throws -> SubmitOutcome {
+        if case .enforcing = authMode {
+            guard let device = devicesByID[command.device_id], case .active = device.device else {
+                throw InactiveStopDeviceError()
+            }
+        }
+        if let recorded = resultsByCommandID[command.command_id] {
+            guard CommandResultTrust.accepts(recorded, for: command) else {
+                throw ImmutableConflictError(commandID: command.command_id)
+            }
+            return .ok(commandResultTransform?(recorded) ?? recorded)
+        }
+        guard var snapshot = try task(id: payload.task_id), snapshot.task.project_id == payload.project_id else {
+            throw UnknownItemError(itemID: payload.task_id)
+        }
+        guard let expectedVersion = command.expected_entity_version, payload.expected_sync_epoch == syncEpoch,
+            expectedVersion >= 1, expectedVersion <= revision
+        else {
+            return .staleTask(
+                .init(message: "task delete binding changed", replacement_task: snapshot, sync_epoch: syncEpoch))
+        }
+        let cancellationRequestID: String?
+        if snapshot.task.wip {
+            let cancellation = try requestCancellation(of: &snapshot)
+            snapshot.task.lifecycle = .deleting
+            tasksByID[payload.task_id] = snapshot
+            cancellationRequestID = cancellation.request_id
+        } else {
+            revision += 1
+            deletedTaskIDs.insert(payload.task_id)
+            cancellationRequestID = nil
+        }
+        let record = Components.Schemas.DeleteTaskRecord(
+            kind: .delete_task, command_id: command.command_id,
+            device_id: command.device_id, task_id: payload.task_id, project_id: payload.project_id,
+            expected_sync_epoch: payload.expected_sync_epoch, expected_entity_version: expectedVersion,
+            cancellation_request_id: cancellationRequestID)
+        let result = Components.Schemas.CommandResult(record: .delete_task(record), revision: revision)
+        resultsByCommandID[command.command_id] = result
+        return .ok(commandResultTransform?(result) ?? result)
+    }
+
+    public func confirmPendingDelete(taskID: String) {
+        guard !deletedTaskIDs.contains(taskID), tasksByID[taskID]?.task.lifecycle == .deleting else { return }
+        revision += 1
+        deletedTaskIDs.insert(taskID)
+    }
+
+    private func requestCancellation(
+        of snapshot: inout Components.Schemas.TaskSnapshot
+    ) throws -> Components.Schemas.TaskCancellation {
+        let payload = (task_id: snapshot.task.id, project_id: snapshot.task.project_id)
         let target = Components.Schemas.TaskCancellationTarget(
             task_id: payload.task_id, project_id: payload.project_id,
             episode_ordinal: snapshot.task.lifecycle_facts.lastIndex(where: { $0.kind == .started }).map { $0 + 1 }
@@ -2059,15 +2136,7 @@ public actor MockServer {
         snapshot.task.cancellation = .init(value1: cancellation)
         snapshot.entity_version = revision
         snapshot.as_of_revision = revision
-        tasksByID[payload.task_id] = snapshot
-        let record = Components.Schemas.StopTaskRecord(
-            kind: .stop_task, command_id: command.command_id,
-            device_id: command.device_id, task_id: payload.task_id, project_id: payload.project_id,
-            expected_sync_epoch: payload.expected_sync_epoch, expected_entity_version: expectedVersion,
-            cancellation: cancellation)
-        let result = Components.Schemas.CommandResult(record: .stop_task(record), revision: revision)
-        resultsByCommandID[command.command_id] = result
-        return .ok(commandResultTransform?(result) ?? result)
+        return cancellation
     }
 
     private func submitCompleteTaskCommand(

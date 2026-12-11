@@ -96,7 +96,7 @@ func encodeCommandReceipt(receipt domain.CommandReceipt) (string, error) {
 	case domain.CommandKindSetWorkflowPolicy:
 		return encode(receipt.WorkflowPolicyChange)
 	case domain.CommandKindDecision, domain.CommandKindSubmitTask, domain.CommandKindStopTask,
-		domain.CommandKindCompleteTask, domain.CommandKindSendWriterMessage:
+		domain.CommandKindCompleteTask, domain.CommandKindDeleteTask, domain.CommandKindSendWriterMessage:
 	}
 	return "", domain.ErrCommandReceiptArms
 }
@@ -122,7 +122,7 @@ func decodeCommandReceipt(kind domain.CommandKind, body []byte) (domain.CommandR
 		arm, err := decode[domain.WorkflowPolicyChangeReceipt](body)
 		return domain.CommandReceipt{WorkflowPolicyChange: &arm}, err
 	case domain.CommandKindDecision, domain.CommandKindSubmitTask, domain.CommandKindStopTask,
-		domain.CommandKindCompleteTask, domain.CommandKindSendWriterMessage:
+		domain.CommandKindCompleteTask, domain.CommandKindDeleteTask, domain.CommandKindSendWriterMessage:
 	}
 	return domain.CommandReceipt{}, fmt.Errorf("kind %q: %w", kind, domain.ErrInvalidCommandKind)
 }

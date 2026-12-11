@@ -127,6 +127,12 @@ daemon and the app beside the digest, and `GET /health` reports them as
   and `task_operator_completed` values as `unknown`. The daemon still
   serves it. A daemon that doesn't serve `complete_task` yet answers 400
   with reason `unknown_command_kind`.
+- **Level 6 kept the floor at 0.** It added the `DeleteTaskRecord` arm
+  to `CommandResult.record`. Only an app that sends `delete_task` can get
+  that arm, and a level 5 app never sends it. The `deleting` task
+  lifecycle and the `task_delete` feature are response enum members that
+  an older app reads as `unknown`, and a daemon serves neither until
+  `GET /health` lists `task_delete`.
 
 ## Task Submission Duplicate Refusal
 
@@ -156,6 +162,32 @@ Acceptance stays pending until #1368 supplies bound quiescence evidence;
 cancellation state. The mock also stays pending unless a test explicitly seeds
 acknowledgement evidence. See [the plan](../docs/plan.md#59-durability-effectively-once)
 for admission/publication ordering, late results, and restart reconciliation.
+
+## Task Deletion Contract
+
+`delete_task` on `/commands` soft-deletes a task. It carries the same
+bindings as `stop_task` (task ID, project ID, expected sync epoch, and
+observed task snapshot version) and follows the same epoch, version,
+revocation, and replay rules. A `submit_only` device gets 403. The receipt,
+`DeleteTaskRecord`, holds the request and a nullable
+`cancellation_request_id`: null when the task held no WIP and the delete
+committed in the accepting transaction, otherwise the cancellation the
+delete requested or joined. A pending delete shows lifecycle `deleting`
+and commits in the transaction that records that cancellation
+`confirmed`. A delete while an operator completion is pending, or the
+reverse, answers 409 `StaleTaskRejection`.
+
+A deleted task and the runs, attention items, deliveries, conversations,
+and schedules it owns leave bootstrap and every list read; a direct read of
+any of them, and any command that names the task, answers 404. Deletion
+removes no record, so a later restore stays possible.
+
+The daemon serves `delete_task` only once `GET /health` lists `task_delete`
+(#4604). Until then it answers the command 400 `unknown_command_kind`. The
+mock server serves it both ways: at once for a task with no WIP, and
+pending, with a test hook that confirms it, for one that holds WIP. See
+[the plan](../docs/plan.md#4-the-attention-model) (Core Records) for the
+teardown order.
 
 ## Usage and Routing Command Contract
 

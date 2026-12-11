@@ -374,6 +374,7 @@ const (
 	CommandKindSubmitTask        CommandKind = "submit_task"
 	CommandKindStopTask          CommandKind = "stop_task"
 	CommandKindCompleteTask      CommandKind = "complete_task"
+	CommandKindDeleteTask        CommandKind = "delete_task"
 	CommandKindRefreshUsage      CommandKind = "refresh_usage"
 	CommandKindReassignCollector CommandKind = "reassign_collector"
 	CommandKindChangeTaskLine    CommandKind = "change_task_line"
@@ -388,6 +389,7 @@ var AllCommandKinds = []CommandKind{
 	CommandKindSubmitTask,
 	CommandKindStopTask,
 	CommandKindCompleteTask,
+	CommandKindDeleteTask,
 	CommandKindRefreshUsage,
 	CommandKindReassignCollector,
 	CommandKindChangeTaskLine,
@@ -399,8 +401,8 @@ var AllCommandKinds = []CommandKind{
 
 func (k CommandKind) valid() bool {
 	switch k {
-	case CommandKindDecision, CommandKindSubmitTask, CommandKindStopTask, CommandKindCompleteTask, CommandKindRefreshUsage,
-		CommandKindReassignCollector, CommandKindChangeTaskLine, CommandKindSetRoutingPolicy,
+	case CommandKindDecision, CommandKindSubmitTask, CommandKindStopTask, CommandKindCompleteTask, CommandKindDeleteTask,
+		CommandKindRefreshUsage, CommandKindReassignCollector, CommandKindChangeTaskLine, CommandKindSetRoutingPolicy,
 		CommandKindMoveParkedTask, CommandKindSetWorkflowPolicy, CommandKindSendWriterMessage:
 		return true
 	default:
@@ -2281,6 +2283,7 @@ const (
 	DaemonFeatureExecutionHosts         DaemonFeature = "execution_hosts"
 	DaemonFeatureDeviceTestNotification DaemonFeature = "device_test_notification"
 	DaemonFeatureSettings               DaemonFeature = "settings"
+	DaemonFeatureTaskDelete             DaemonFeature = "task_delete"
 )
 
 var AllDaemonFeatures = []DaemonFeature{
@@ -2290,12 +2293,14 @@ var AllDaemonFeatures = []DaemonFeature{
 	DaemonFeatureExecutionHosts,
 	DaemonFeatureDeviceTestNotification,
 	DaemonFeatureSettings,
+	DaemonFeatureTaskDelete,
 }
 
 func (f DaemonFeature) valid() bool {
 	switch f {
 	case DaemonFeatureParkedTaskMove, DaemonFeatureWorkHours, DaemonFeatureQuestionOptionAnswers,
-		DaemonFeatureExecutionHosts, DaemonFeatureDeviceTestNotification, DaemonFeatureSettings:
+		DaemonFeatureExecutionHosts, DaemonFeatureDeviceTestNotification, DaemonFeatureSettings,
+		DaemonFeatureTaskDelete:
 		return true
 	default:
 		return false
