@@ -1684,13 +1684,18 @@ func TestProposalSnoozeReleasesOnceAtExpiry(t *testing.T) {
 	if got := version(); got != snoozedVersion+1 {
 		t.Fatalf("item version after a repeat pass = %d, want %d", got, snoozedVersion+1)
 	}
-	t.Run("snoozed read refuses a release after now", func(t *testing.T) {
+	t.Run("released snooze reads as not snoozed before its release time", func(t *testing.T) {
+		var snoozed bool
 		err := f.st.Read(ctx, func(tx *ReadTx) error {
-			_, err := tx.ProposalSnoozed(ctx, f.item.ID, until.Add(-time.Minute))
+			var err error
+			snoozed, err = tx.ProposalSnoozed(ctx, f.item.ID, until.Add(-time.Minute))
 			return err
 		})
-		if !errors.Is(err, errRowInconsistent) {
-			t.Fatalf("snoozed read before the recorded release = %v, want row inconsistency", err)
+		if err != nil {
+			t.Fatalf("snoozed read before the recorded release = %v, want nil", err)
+		}
+		if snoozed {
+			t.Fatal("snoozed read before the recorded release = true, want false")
 		}
 	})
 

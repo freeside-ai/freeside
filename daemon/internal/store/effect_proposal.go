@@ -1911,8 +1911,11 @@ func (tx *WriteTx) RecordProposalSnooze(
 	if err != nil {
 		return fmt.Errorf("record proposal snooze %q prior: %w", instanceID, err)
 	}
-	if len(snoozes) > 0 && snoozes[len(snoozes)-1].releasedAt == nil {
-		return fmt.Errorf("record proposal snooze %q: %w", instanceID, ErrImmutableConflict)
+	if len(snoozes) > 0 {
+		latest := snoozes[len(snoozes)-1]
+		if latest.releasedAt == nil || createdAt.Before(latest.until) {
+			return fmt.Errorf("record proposal snooze %q: %w", instanceID, ErrImmutableConflict)
+		}
 	}
 	_, err = tx.tx.ExecContext(ctx, `INSERT INTO effect_proposal_snoozes
 		(command_id, instance_id, snooze_until, created_at, released_at) VALUES (?, ?, ?, ?, NULL)`,
@@ -2021,8 +2024,8 @@ func (tx *ReadTx) ProposalSnoozed(
 		return false, err
 	}
 	latest := snoozes[len(snoozes)-1]
-	if latest.releasedAt != nil && latest.releasedAt.After(now) {
-		return false, fmt.Errorf("proposal snooze for item %q future release: %w", itemID, errRowInconsistent)
+	if latest.releasedAt != nil {
+		return false, nil
 	}
 	return now.Before(latest.until), nil
 }
