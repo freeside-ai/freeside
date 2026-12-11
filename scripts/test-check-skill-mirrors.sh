@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # test-check-skill-mirrors.sh — fixtures for the skill mirror check.
 #
-# Builds synthetic repo roots (.claude/skills and .agents/skills trees) with
-# no git and no network, then asserts CI runs the check whenever either tree
-# changes. Exit code: 0 when every assertion passes, 1 otherwise.
+# Builds synthetic repo roots (.claude/skills and .agents/skills trees, and
+# skills/ where a case needs it) with no git and no network, then asserts CI
+# runs the check whenever any of those trees changes. Exit code: 0 when
+# every assertion passes, 1 otherwise.
 set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -132,6 +133,29 @@ assert_rc 1
 assert_contains '.agents is a symlink'
 assert_not_contains 'mirrored exactly'
 
+begin_case "a symlinked skills/ fails"
+mkdir -p "$ROOT/elsewhere/freeside-submit"
+ln -s elsewhere "$ROOT/skills"
+run_check "$ROOT"
+assert_rc 1
+assert_contains 'skills is a symlink'
+assert_not_contains 'mirrored exactly'
+
+begin_case "a symlink inside skills/ fails"
+mkdir -p "$ROOT/skills/freeside-submit"
+printf 'submit skill\n' >"$ROOT/skills/freeside-submit/SKILL.md"
+ln -s SKILL.md "$ROOT/skills/freeside-submit/alias.md"
+run_check "$ROOT"
+assert_rc 1
+assert_contains 'skills/freeside-submit/alias.md is a symlink'
+
+begin_case "a plain skills/ passes and isn't counted as mirrored"
+mkdir -p "$ROOT/skills/freeside-submit/scripts"
+printf 'submit skill\n' >"$ROOT/skills/freeside-submit/SKILL.md"
+run_check "$ROOT"
+assert_rc 0
+assert_contains '2 skill(s) mirrored exactly'
+
 begin_case "a drifted file's name prints as it is"
 mkdir -p "$ROOT/.claude/skills/alpha/v1." "$ROOT/.agents/skills/alpha/v1."
 printf 'one\n' >"$ROOT/.claude/skills/alpha/v1./f.md"
@@ -192,6 +216,8 @@ selector = re.search(r'select_component scripts ((?:[^\n]*\\\n)*[^\n]*)', caller
 assert selector, 'no scripts selector'
 paths = selector.group(1).replace('\\\n', ' ').split()
 assert '.claude/skills/' in paths and '.agents/skills/' in paths, paths
+assert 'skills/' in paths, paths
+assert re.search(r'^      - "skills/\*\*"$', ci, re.M)
 print('PASS: skill mirror check is wired into CI')
 PY
 )
