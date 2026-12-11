@@ -342,6 +342,10 @@ bare `go test`, which skips the run limit, git change, and decoy and may not
 reuse their cached results. Run the full `bash scripts/check.sh daemon` once
 before push. Detail: `daemon/README.md` (Local Test Runs on a Shared Machine).
 
+Before measuring or optimizing performance at any layer, read
+`docs/performance.md` for the measures, integrity guards, existing tools,
+noise discipline, and Freeside-specific measurement traps.
+
 ## Code Comments
 
 Write no code comments or docstrings, in any language. A comment can't be
