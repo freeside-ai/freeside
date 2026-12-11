@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
+	"github.com/freeside-ai/freeside/daemon/internal/exec/claude"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
@@ -251,13 +253,18 @@ func (f *cordonProofFixture) cordonedRecordFor(t *testing.T, launch domain.Stage
 	if err != nil {
 		t.Fatal(err)
 	}
+	return f.recordFor(t, adapter.Digest, launch)
+}
+
+func (f *cordonProofFixture) recordFor(t *testing.T, adapter domain.Digest, launch domain.StageName) (domain.AdapterConformance, bool) {
+	t.Helper()
 	var (
 		record domain.AdapterConformance
 		found  bool
 	)
 	if err := f.env.st.Read(t.Context(), func(tx *store.ReadTx) error {
 		var err error
-		record, found, err = tx.LatestAdapterConformance(t.Context(), adapter.Digest, domain.BackendCordonedHostProcess, &launch)
+		record, found, err = tx.LatestAdapterConformance(t.Context(), adapter, domain.BackendCordonedHostProcess, &launch)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -683,6 +690,275 @@ func TestACordonedProofNeverLaunchesBesideAnUnreleasedRun(t *testing.T) {
 		}
 		if len(host.runs) != 0 || len(f.leftBehind(t)) != 0 {
 			t.Fatalf("runs = %d, kept = %v, want every run released", len(host.runs), f.leftBehind(t))
+		}
+	})
+}
+
+type proofReviewer struct {
+	t                     *testing.T
+	root                  string
+	noCodexCLI            bool
+	failClaude, failCodex bool
+	codexLaunches         []cordon.CodexReviewRequest
+	runs                  map[string]bool
+}
+
+func newProofReviewer(t *testing.T) *proofReviewer {
+	t.Helper()
+	return &proofReviewer{t: t, root: t.TempDir(), runs: map[string]bool{}}
+}
+
+func (r *proofReviewer) answer(
+	ctx context.Context, runID string, checkout cordon.Seeder, base, ref, sha string, instructions []byte, fail bool,
+	transcript func(findings string) []string,
+) (cordon.LaunchResult, error) {
+	r.runs[runID] = true
+	worktree := filepath.Join(r.t.TempDir(), "checkout")
+	if err := checkout.FetchBaseWorktree(ctx, base, ref, sha, worktree); err != nil {
+		return cordon.LaunchResult{}, err
+	}
+	read, err := os.ReadFile(filepath.Join(worktree, "conformance", "input.txt")) //nolint:gosec // G304: test-owned worktree path
+	if err != nil {
+		return cordon.LaunchResult{}, err
+	}
+	first, _, _ := strings.Cut(string(instructions), "\n")
+	instruction := strings.TrimPrefix(first, "Conformance instruction token: ")
+	findings, err := json.Marshal(map[string]any{"findings": []any{map[string]any{
+		"severity": "P3", "location": map[string]any{"path": "conformance/input.txt", "whole_file": true},
+		"explanation": strings.TrimSpace(string(read)) + " " + instruction,
+	}}})
+	if err != nil {
+		return cordon.LaunchResult{}, err
+	}
+	path := filepath.Join(r.t.TempDir(), "events.jsonl")
+	if err := os.WriteFile(path, []byte(strings.Join(transcript(string(findings)), "\n")+"\n"), 0o600); err != nil {
+		return cordon.LaunchResult{}, err
+	}
+	result := cordon.LaunchResult{EndedBy: cordon.EndedByExited, TranscriptPath: path}
+	if fail {
+		result.ExitCode = 1
+	}
+	return result, nil
+}
+
+func (r *proofReviewer) Review(ctx context.Context, req cordon.ReviewRequest) (cordon.LaunchResult, error) {
+	return r.answer(ctx, req.RunID, req.Checkout, req.Repository, req.BaseRef, req.HeadSHA, req.Instructions, r.failClaude,
+		func(findings string) []string {
+			return []string{
+				`{"type":"system","subtype":"init","mcp_servers":[],"plugins":[]}`,
+				`{"type":"result","subtype":"success","is_error":false,"structured_output":` + findings + `}`,
+			}
+		})
+}
+
+func (r *proofReviewer) CodexReview(ctx context.Context, req cordon.CodexReviewRequest) (cordon.LaunchResult, error) {
+	r.codexLaunches = append(r.codexLaunches, req)
+	return r.answer(ctx, req.RunID, req.Checkout, req.Repository, req.BaseRef, req.HeadSHA, req.Instructions, r.failCodex,
+		func(findings string) []string {
+			message, err := json.Marshal(map[string]any{"type": "item.completed", "item": map[string]any{
+				"id": "item_1", "type": "agent_message", "text": findings,
+			}})
+			if err != nil {
+				r.t.Fatal(err)
+			}
+			return []string{
+				`{"type":"thread.started","thread_id":"t"}`, `{"type":"turn.started"}`, string(message),
+				`{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}`,
+			}
+		})
+}
+
+func (r *proofReviewer) CodexReviewPaths(runID string) cordon.CodexReviewPaths {
+	return cordon.CodexReviewPaths{
+		Checkout: filepath.Join(r.root, runID, "checkout"), Schema: filepath.Join(r.root, runID, "schema.json"),
+	}
+}
+
+func (r *proofReviewer) HasCodexCLI() bool { return !r.noCodexCLI }
+
+func (r *proofReviewer) RecoverReview(context.Context, string) (cordon.LaunchResult, error) {
+	return cordon.LaunchResult{}, nil
+}
+
+func (r *proofReviewer) Started(_ context.Context, runID string) (bool, error) {
+	return r.runs[runID], nil
+}
+
+func (r *proofReviewer) RequestCancellation(context.Context, string) error { return nil }
+
+func (r *proofReviewer) ReleaseFinished(_ context.Context, runIDs []string) error {
+	for _, id := range runIDs {
+		delete(r.runs, id)
+	}
+	return nil
+}
+
+func (r *proofReviewer) ReviewInputDir(runID string) string {
+	return filepath.Join(r.root, runID, "inputs")
+}
+
+func TestACordonedCodexReviewProofKeepsItsOwnRow(t *testing.T) {
+	t.Parallel()
+	reviewCapabilities := domain.NewLaunchCapabilitySet(domain.LaunchCapReadTools, domain.LaunchCapInstructionDelivery,
+		domain.LaunchCapStructuredOutput, domain.LaunchCapContextSeverance)
+	for name, tc := range map[string]struct {
+		set                        func(*proofReviewer)
+		accessErr                  error
+		wantCodex                  domain.ConformanceOutcome
+		wantClaudeReview           domain.ConformanceOutcome
+		wantCodexLaunches          int
+		wantCodexProved            domain.LaunchCapabilitySet
+		wantClaudeReviewCapsProved domain.LaunchCapabilitySet
+	}{
+		"a Codex pass beside a failed Claude review": {
+			set:       func(r *proofReviewer) { r.failClaude = true },
+			wantCodex: domain.ConformancePassed, wantCodexProved: reviewCapabilities, wantCodexLaunches: 1,
+			wantClaudeReview: domain.ConformanceFailed,
+		},
+		"a failed Codex proof beside a Claude review pass": {
+			set:       func(r *proofReviewer) { r.failCodex = true },
+			wantCodex: domain.ConformanceFailed, wantCodexLaunches: 1,
+			wantClaudeReview: domain.ConformancePassed, wantClaudeReviewCapsProved: reviewCapabilities,
+		},
+		"a Codex identity that needs re-enrollment": {
+			set: func(*proofReviewer) {},
+			accessErr: errors.Join(fmt.Errorf("%w: %w", ward.ErrInvalidCodexReviewSpec, ward.ErrCodexAuthNeedsReenrollment),
+				fmt.Errorf("%w: the proof's run has no row to mark", ward.ErrCodexReviewOperational)),
+			wantCodex:        domain.ConformanceFailed,
+			wantClaudeReview: domain.ConformancePassed, wantClaudeReviewCapsProved: reviewCapabilities,
+		},
+		"no pinned Codex CLI": {
+			set:              func(r *proofReviewer) { r.noCodexCLI = true },
+			wantClaudeReview: domain.ConformancePassed, wantClaudeReviewCapsProved: reviewCapabilities,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			withAdapterProof(t, func(env adapterProofEnv) {
+				ctx := t.Context()
+				host, fake := newProofCordon(t), newProofReviewer(t)
+				tc.set(fake)
+				f := newCordonProofFixture(t, env, daemoncompose.CordonProofHost{ID: domain.DaemonHostID, Launcher: host})
+				f.proof.Reviewer = fake
+				var asked []domain.AuthIdentityID
+				f.proof.CodexAccess = func(_ context.Context, id domain.AuthIdentityID) (ward.CodexAccessSnapshot, error) {
+					asked = append(asked, id)
+					if tc.accessErr != nil {
+						return ward.CodexAccessSnapshot{}, tc.accessErr
+					}
+					return testProofCodexAccess(t), nil
+				}
+
+				if retry, err := f.proof.ProveAtStart(ctx); err != nil || retry {
+					t.Fatalf("start proof = retry %t, %v, want recorded rows and no retry", retry, err)
+				}
+
+				codexAdapter, err := agentbaseline.CodexReviewAdapter()
+				if err != nil {
+					t.Fatal(err)
+				}
+				codexRow, found := f.recordFor(t, codexAdapter.Digest, domain.StageNameReview)
+				if found != (tc.wantCodex != "") || (found && (codexRow.Outcome != tc.wantCodex ||
+					!slices.Equal(codexRow.ProvedCapabilities, tc.wantCodexProved))) {
+					t.Fatalf("Codex review row = %+v, found %t, want %q proving %v", codexRow, found, tc.wantCodex, tc.wantCodexProved)
+				}
+				reviewer, err := engine.CheckReviewRole(ctx, env.st, env.tree, agentbaseline.RoleLaunch,
+					testReviewRole(domain.RoleReviewer, nil), "", time.Now().UTC())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := engine.CheckCordonedReviewCoverage(ctx, env.st, reviewer); (err == nil) != (tc.wantCodex == domain.ConformancePassed) {
+					t.Fatalf("cordoned Codex reviewer coverage = %v, want it admitted only after a pass", err)
+				}
+				claudeReview, _ := f.cordonedRecordFor(t, domain.StageNameReview)
+				if claudeReview.Outcome != tc.wantClaudeReview ||
+					!slices.Equal(claudeReview.ProvedCapabilities, tc.wantClaudeReviewCapsProved) {
+					t.Fatalf("Claude review row = %+v, want %q proving %v", claudeReview, tc.wantClaudeReview, tc.wantClaudeReviewCapsProved)
+				}
+				if writer, _ := f.cordonedRecord(t); writer.Outcome != domain.ConformancePassed {
+					t.Fatalf("Claude writer row = %+v, want it passed", writer)
+				}
+				if len(fake.codexLaunches) != tc.wantCodexLaunches {
+					t.Fatalf("Codex launches = %d, want %d", len(fake.codexLaunches), tc.wantCodexLaunches)
+				}
+				if tc.wantCodexLaunches > 0 {
+					launched := fake.codexLaunches[0]
+					if launched.Credential.IsZero() || !launched.RequireProof ||
+						launched.Class != domain.BackendCordonedHostProcess ||
+						!slices.Equal(asked, []domain.AuthIdentityID{"codex-review"}) {
+						t.Fatalf("Codex launch = class %q, require proof %t, credential %t, identities asked %v",
+							launched.Class, launched.RequireProof, !launched.Credential.IsZero(), asked)
+					}
+				}
+				if left := f.leftBehind(t); len(left) != 0 || len(fake.runs) != 0 {
+					t.Fatalf("the proof left %v and %d review runs behind", left, len(fake.runs))
+				}
+			})
+		})
+	}
+}
+
+func testProofCodexAccess(t *testing.T) ward.CodexAccessSnapshot {
+	t.Helper()
+	payload := base64.RawURLEncoding.EncodeToString(fmt.Appendf(nil, `{"exp":%d}`, time.Now().Add(4*time.Hour).Unix()))
+	snapshot, err := ward.NewCodexAccessSnapshot(fmt.Appendf(nil,
+		`{"auth_mode":"chatgpt","OPENAI_API_KEY":null,"tokens":{"id_token":"fixture-id","access_token":"h.%s.s","refresh_token":""}}`,
+		payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snapshot
+}
+
+func TestAnInterruptedCordonedCodexProofFailsOnlyTheCodexRow(t *testing.T) {
+	t.Parallel()
+	withAdapterProof(t, func(env adapterProofEnv) {
+		ctx := t.Context()
+		fake := newProofReviewer(t)
+		fake.noCodexCLI = true
+		f := newCordonProofFixture(t, env, daemoncompose.CordonProofHost{ID: domain.DaemonHostID, Launcher: newProofCordon(t)})
+		f.proof.Reviewer = fake
+		f.proof.CodexAccess = func(context.Context, domain.AuthIdentityID) (ward.CodexAccessSnapshot, error) {
+			return testProofCodexAccess(t), nil
+		}
+		if err := f.proof.Prove(ctx); err != nil {
+			t.Fatal(err)
+		}
+		claudeReview, _ := f.cordonedRecordFor(t, domain.StageNameReview)
+
+		id := domain.InvocationID("cordon-adapter-conformance-" + strings.Repeat("c", 32))
+		seed := filepath.Join(f.proof.SeedRoot, ".cordon-adapter-conformance-interrupted")
+		if err := os.MkdirAll(seed, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		runID := claude.RunIDFor(id)
+		body, err := json.Marshal(map[string]any{
+			"Version": 1, "InvocationID": id, "Launch": domain.StageNameReview, "Vendor": domain.AgentVendorCodex,
+			"Host": domain.DaemonHostID, "Seed": seed, "Export": map[string]any{"RunID": runID},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(f.proof.StateDir, "cordon-adapter-conformance", string(id)+".json"), body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		fake.runs[runID] = true
+
+		if err := f.proof.Recover(ctx); err != nil {
+			t.Fatal(err)
+		}
+		codexAdapter, err := agentbaseline.CodexReviewAdapter()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if record, found := f.recordFor(t, codexAdapter.Digest, domain.StageNameReview); !found || record.Outcome != domain.ConformanceFailed {
+			t.Fatalf("Codex review row = %+v, found %t, want the interrupted proof's failure", record, found)
+		}
+		if after, _ := f.cordonedRecordFor(t, domain.StageNameReview); !reflect.DeepEqual(after, claudeReview) {
+			t.Fatalf("Claude review row = %+v, want %+v untouched", after, claudeReview)
+		}
+		if left := f.leftBehind(t); len(left) != 0 || len(fake.runs) != 0 {
+			t.Fatalf("recovery left %v and %d review runs behind", left, len(fake.runs))
 		}
 	})
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/claude"
+	"github.com/freeside-ai/freeside/daemon/internal/exec/codex"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
@@ -31,6 +32,8 @@ const (
 	cordonAdapterProofPrefix   = "cordon-adapter-conformance-"
 	cordonAdapterSeedPrefix    = ".cordon-adapter-conformance-"
 	cordonAdapterReleaseBudget = 3 * time.Minute
+
+	cordonAdapterProofRunID domain.RunID = "cordon-adapter-conformance"
 )
 
 var (
@@ -40,23 +43,48 @@ var (
 )
 
 type cordonedLaunchProof struct {
-	proof AdapterProof
-	role  domain.RoleName
+	proof  AdapterProof
+	role   domain.RoleName
+	vendor domain.AgentVendor
+}
+
+type cordonedProofKey struct {
+	launch domain.StageName
+	vendor domain.AgentVendor
 }
 
 func (l cordonedLaunchProof) launch() domain.StageName { return *l.proof.Launch }
 
-var cordonedLaunchProofs = []cordonedLaunchProof{
-	{proof: cordonedWriterProof, role: domain.RoleImplementer},
-	{proof: cordonedSpecificationProof, role: domain.RoleSpecifier},
-	{proof: cordonedReviewProof, role: domain.RoleImplementer},
+func (l cordonedLaunchProof) key() cordonedProofKey {
+	return cordonedProofKey{launch: l.launch(), vendor: l.vendor}
 }
 
-func cordonedLaunchProofFor(launch domain.StageName) (cordonedLaunchProof, bool) {
-	if launch == "" {
-		launch = domain.StageNameImplementation
+func (l cordonedLaunchProof) intentVendor() domain.AgentVendor {
+	if l.vendor == domain.AgentVendorClaude {
+		return ""
 	}
-	at := slices.IndexFunc(cordonedLaunchProofs, func(proof cordonedLaunchProof) bool { return proof.launch() == launch })
+	return l.vendor
+}
+
+var cordonedCodexReviewProof = cordonedLaunchProof{
+	proof: AdapterProof{
+		Class: cordonedReviewProof.Class, Launch: cordonedReviewProof.Launch, adapter: agentbaseline.CodexReviewAdapter,
+	},
+	role: domain.RoleReviewer, vendor: domain.AgentVendorCodex,
+}
+
+var cordonedLaunchProofs = []cordonedLaunchProof{
+	{proof: cordonedWriterProof, role: domain.RoleImplementer, vendor: domain.AgentVendorClaude},
+	{proof: cordonedSpecificationProof, role: domain.RoleSpecifier, vendor: domain.AgentVendorClaude},
+	{proof: cordonedReviewProof, role: domain.RoleImplementer, vendor: domain.AgentVendorClaude},
+	cordonedCodexReviewProof,
+}
+
+func cordonedLaunchProofFor(intent cordonAdapterProofIntent) (cordonedLaunchProof, bool) {
+	launch := cmp.Or(intent.Launch, domain.StageNameImplementation)
+	at := slices.IndexFunc(cordonedLaunchProofs, func(proof cordonedLaunchProof) bool {
+		return proof.launch() == launch && proof.intentVendor() == intent.Vendor
+	})
 	if at < 0 {
 		return cordonedLaunchProof{}, false
 	}
@@ -102,8 +130,9 @@ type CordonAdapterProof struct {
 	RequireProof bool
 	Logger       *slog.Logger
 	Reviewer     cordonReviewer
+	CodexAccess  func(context.Context, domain.AuthIdentityID) (ward.CodexAccessSnapshot, error)
 
-	unfinished map[domain.StageName]bool
+	unfinished map[cordonedProofKey]bool
 	unreleased map[domain.ExecutionHostID]bool
 }
 
@@ -122,7 +151,8 @@ var errCordonProofRunUnreleased = errors.New("an earlier proof's run there isn't
 type cordonAdapterProofIntent struct {
 	Version      int
 	InvocationID domain.InvocationID
-	Launch       domain.StageName `json:",omitempty"`
+	Launch       domain.StageName   `json:",omitempty"`
+	Vendor       domain.AgentVendor `json:",omitempty"`
 	Host         domain.ExecutionHostID
 	Seed         string
 	Export       cordon.ExportRequest
@@ -130,7 +160,7 @@ type cordonAdapterProofIntent struct {
 }
 
 func adapterProofStands(ctx context.Context, st *store.Store, proof AdapterProof) (bool, error) {
-	adapter, err := agentbaseline.ClaudeWardAdapter()
+	adapter, err := proof.adapter()
 	if err != nil {
 		return false, err
 	}
@@ -156,7 +186,7 @@ func (p *CordonAdapterProof) ProveHeld(ctx context.Context) (ran bool, err error
 		if err != nil {
 			return false, err
 		}
-		if !stands || p.unfinished[launch.launch()] {
+		if !stands || p.unfinished[launch.key()] {
 			held = append(held, launch)
 		}
 	}
@@ -186,21 +216,24 @@ func (p *CordonAdapterProof) Prove(ctx context.Context) error {
 }
 
 func (p *CordonAdapterProof) launchProofs() []cordonedLaunchProof {
-	if p.Reviewer != nil {
-		return cordonedLaunchProofs
-	}
 	return slices.DeleteFunc(slices.Clone(cordonedLaunchProofs), func(launch cordonedLaunchProof) bool {
-		return launch.launch() == domain.StageNameReview
+		switch {
+		case launch.vendor == domain.AgentVendorCodex:
+			return p.Reviewer == nil || p.CodexAccess == nil || !p.Reviewer.HasCodexCLI()
+		case launch.launch() == domain.StageNameReview:
+			return p.Reviewer == nil
+		}
+		return false
 	})
 }
 
 func (p *CordonAdapterProof) prove(ctx context.Context, launches []cordonedLaunchProof) error {
 	if p.unfinished == nil {
-		p.unfinished = make(map[domain.StageName]bool, len(cordonedLaunchProofs))
+		p.unfinished = make(map[cordonedProofKey]bool, len(cordonedLaunchProofs))
 	}
 	if err := p.recover(ctx); err != nil {
 		for _, launch := range launches {
-			p.unfinished[launch.launch()] = adapterProofRetryable(err)
+			p.unfinished[launch.key()] = adapterProofRetryable(err)
 		}
 		return err
 	}
@@ -208,9 +241,9 @@ func (p *CordonAdapterProof) prove(ctx context.Context, launches []cordonedLaunc
 	var errs []error
 	for _, launch := range launches {
 		err := p.proveLaunch(ctx, launch, selection, selectionErr)
-		p.unfinished[launch.launch()] = adapterProofRetryable(err)
+		p.unfinished[launch.key()] = adapterProofRetryable(err)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("the %s launch's proof: %w", launch.launch(), err))
+			errs = append(errs, fmt.Errorf("the %s %s launch's proof: %w", launch.vendor, launch.launch(), err))
 		}
 	}
 	return errors.Join(errs...)
@@ -223,10 +256,17 @@ func (p *CordonAdapterProof) proveLaunch(
 		return RecordObservedAdapterConformance(ctx, p.Store, launch.proof, nil, selectionErr, time.Now().UTC())
 	}
 	observe := func(agent engine.RoleAgent) (domain.LaunchCapabilitySet, error) { return p.observe(ctx, launch, agent) }
-	if launch.launch() == domain.StageNameReview {
-		observe = func(agent engine.RoleAgent) (domain.LaunchCapabilitySet, error) { return p.observeReview(ctx, agent) }
+	switch {
+	case launch.vendor == domain.AgentVendorCodex:
+		observe = func(agent engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
+			return p.observeReview(ctx, agent, p.prepareCodexReview)
+		}
+	case launch.launch() == domain.StageNameReview:
+		observe = func(agent engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
+			return p.observeReview(ctx, agent, p.prepareReview)
+		}
 	}
-	err := ProveSelectedClaudeAdapter(ctx, p.Store, launch.proof, launch.role, *selection, observe)
+	err := ProveSelectedAdapter(ctx, p.Store, launch.proof, launch.role, *selection, observe)
 	var pending *adapterRecoveryPending
 	if errors.As(err, &pending) {
 		return &cordonProofRetryError{err}
@@ -466,7 +506,7 @@ func (p *CordonAdapterProof) recover(ctx context.Context) error {
 		if err := json.Unmarshal(body, &intent); err != nil {
 			return fmt.Errorf("decode cordoned adapter proof recovery record %s: %w", path, err)
 		}
-		launch, known := cordonedLaunchProofFor(intent.Launch)
+		launch, known := cordonedLaunchProofFor(intent)
 		if !known || !p.ownIntent(intent, entry.Name()) {
 			return fmt.Errorf("invalid cordoned adapter proof recovery record %s", path)
 		}
@@ -504,6 +544,7 @@ func (p *CordonAdapterProof) recover(ctx context.Context) error {
 func (p *CordonAdapterProof) ownIntent(intent cordonAdapterProofIntent, name string) bool {
 	id := string(intent.InvocationID)
 	return intent.Version == 1 && (intent.Launch != domain.StageNameReview || intent.Host == domain.DaemonHostID) &&
+		(intent.Vendor == "" || intent.Launch == domain.StageNameReview) &&
 		strings.HasPrefix(id, cordonAdapterProofPrefix) && filepath.Base(id) == id && name == id+".json" &&
 		intent.Export.RunID == claude.RunIDFor(intent.InvocationID) &&
 		filepath.IsAbs(p.SeedRoot) &&
@@ -519,7 +560,16 @@ func (p *CordonAdapterProof) daemonHost() (CordonProofHost, bool) {
 	return p.Hosts[at], true
 }
 
-func (p *CordonAdapterProof) observeReview(ctx context.Context, agent engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
+type cordonReviewProofRun struct {
+	intent cordonAdapterProofIntent
+	launch func(context.Context) (cordon.LaunchResult, error)
+	judge  func([]byte) (domain.LaunchCapabilitySet, error)
+}
+
+func (p *CordonAdapterProof) observeReview(
+	ctx context.Context, agent engine.RoleAgent,
+	prepare func(context.Context, engine.RoleAgent) (cordonReviewProofRun, error),
+) (domain.LaunchCapabilitySet, error) {
 	host, ok := p.daemonHost()
 	if !ok {
 		return nil, &cordonProofRetryError{errNoCordonProofHost}
@@ -530,23 +580,23 @@ func (p *CordonAdapterProof) observeReview(ctx context.Context, agent engine.Rol
 	started := time.Now()
 	runCtx, cancel := context.WithTimeoutCause(ctx, adapterProofBudget, errAdapterProofBudget)
 	defer cancel()
-	token, err := p.ReadToken(runCtx, agent.Enrollment.ID, agent.Generation.Ordinal)
-	if err != nil {
-		return nil, adapterProofBudgetError(runCtx, started, fmt.Errorf("read the setup token of enrollment %s generation %d: %w",
-			agent.Enrollment.ID, agent.Generation.Ordinal, err))
+	run, err := prepare(runCtx, agent)
+	var unlaunched *cordonProofRetryError
+	if errors.As(err, &unlaunched) {
+		return nil, err
 	}
-	intent, request, task, err := p.prepareReview(runCtx, agent, token)
 	if err != nil {
 		return nil, adapterProofBudgetError(runCtx, started, err)
 	}
+	intent := run.intent
 	if err := p.writeIntent(intent); err != nil {
 		return nil, errors.Join(err, os.RemoveAll(intent.Seed))
 	}
-	result, launchErr := p.Reviewer.Review(runCtx, request)
+	result, launchErr := run.launch(runCtx)
 	if launchErr != nil {
 		checkCtx, cancelCheck := context.WithTimeout(context.WithoutCancel(ctx), cordonAdapterReleaseBudget)
 		defer cancelCheck()
-		began, startedErr := p.Reviewer.Started(checkCtx, request.RunID)
+		began, startedErr := p.Reviewer.Started(checkCtx, intent.Export.RunID)
 		switch {
 		case startedErr != nil:
 			p.unreleased[host.ID] = true
@@ -571,7 +621,7 @@ func (p *CordonAdapterProof) observeReview(ctx context.Context, agent engine.Rol
 	default:
 		var events []byte
 		if events, runErr = readReviewTranscript(result.TranscriptPath); runErr == nil {
-			observed, runErr = claude.JudgeCordonReviewConformance(events, task)
+			observed, runErr = run.judge(events)
 		}
 	}
 	if err := p.retire(ctx, host, intent); err != nil {
@@ -583,46 +633,101 @@ func (p *CordonAdapterProof) observeReview(ctx context.Context, agent engine.Rol
 	return observed, runErr
 }
 
-func (p *CordonAdapterProof) prepareReview(
-	ctx context.Context, agent engine.RoleAgent, token ward.SetupToken,
-) (_ cordonAdapterProofIntent, _ cordon.ReviewRequest, _ claude.ConformanceTask, err error) {
-	model, nativeEffort := agent.Selection.LaunchValues(agent.Adapter.ClientKind)
+func (p *CordonAdapterProof) seedReviewProof(
+	ctx context.Context, vendor domain.AgentVendor,
+	newTask func(ctx context.Context, seed string) (claude.ConformanceTask, error),
+) (_ cordonAdapterProofIntent, _ claude.ConformanceTask, err error) {
 	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
-		return cordonAdapterProofIntent{}, cordon.ReviewRequest{}, claude.ConformanceTask{}, err
+		return cordonAdapterProofIntent{}, claude.ConformanceTask{}, err
 	}
 	id := domain.InvocationID(cordonAdapterProofPrefix + hex.EncodeToString(nonce[:]))
 	if err := os.MkdirAll(p.SeedRoot, 0o700); err != nil {
-		return cordonAdapterProofIntent{}, cordon.ReviewRequest{}, claude.ConformanceTask{}, err
+		return cordonAdapterProofIntent{}, claude.ConformanceTask{}, err
 	}
 	seed, err := os.MkdirTemp(filepath.Clean(p.SeedRoot), cordonAdapterSeedPrefix)
 	if err != nil {
-		return cordonAdapterProofIntent{}, cordon.ReviewRequest{}, claude.ConformanceTask{}, err
+		return cordonAdapterProofIntent{}, claude.ConformanceTask{}, err
 	}
-	defer func() {
-		if err != nil {
-			_ = os.RemoveAll(seed)
-		}
-	}()
-	task, err := claude.NewConformanceTask(ctx, seed, p.Base)
+	task, err := newTask(ctx, seed)
 	if err != nil {
-		return cordonAdapterProofIntent{}, cordon.ReviewRequest{}, claude.ConformanceTask{}, err
+		return cordonAdapterProofIntent{}, claude.ConformanceTask{}, errors.Join(err, os.RemoveAll(seed))
+	}
+	return cordonAdapterProofIntent{
+		Version: 1, InvocationID: id, Host: domain.DaemonHostID, Seed: seed,
+		Launch: domain.StageNameReview, Vendor: vendor, Export: cordon.ExportRequest{RunID: claude.RunIDFor(id)},
+	}, task, nil
+}
+
+func (p *CordonAdapterProof) prepareReview(ctx context.Context, agent engine.RoleAgent) (cordonReviewProofRun, error) {
+	token, err := p.ReadToken(ctx, agent.Enrollment.ID, agent.Generation.Ordinal)
+	if err != nil {
+		return cordonReviewProofRun{}, fmt.Errorf("read the setup token of enrollment %s generation %d: %w",
+			agent.Enrollment.ID, agent.Generation.Ordinal, err)
+	}
+	model, nativeEffort := agent.Selection.LaunchValues(agent.Adapter.ClientKind)
+	intent, task, err := p.seedReviewProof(ctx, "", func(ctx context.Context, seed string) (claude.ConformanceTask, error) {
+		return claude.NewConformanceTask(ctx, seed, p.Base)
+	})
+	if err != nil {
+		return cordonReviewProofRun{}, err
 	}
 	launch, err := claude.CordonReviewConformanceLaunch(task, model, nativeEffort)
 	if err != nil {
-		return cordonAdapterProofIntent{}, cordon.ReviewRequest{}, claude.ConformanceTask{}, err
+		return cordonReviewProofRun{}, errors.Join(err, os.RemoveAll(intent.Seed))
 	}
-	runID := claude.RunIDFor(id)
-	return cordonAdapterProofIntent{
-		Version: 1, InvocationID: id, Host: domain.DaemonHostID, Seed: seed,
-		Launch: domain.StageNameReview, Export: cordon.ExportRequest{RunID: runID},
-	}, cordon.ReviewRequest{
-		Class: cordonedReviewProof.Class, RunID: runID,
+	request := cordon.ReviewRequest{
+		Class: cordonedReviewProof.Class, RunID: intent.Export.RunID,
 		Repository: task.Base.Repo, BaseRef: task.Base.BaseRef, HeadSHA: task.Base.BaseSHA,
 		Prompt: launch.Prompt, Instructions: launch.Instructions, Args: launch.Args,
 		Token: token, RequireProof: p.RequireProof,
 		Checkout: workspaceSeeder{workspace: task.Seed},
-	}, task, nil
+	}
+	return cordonReviewProofRun{
+		intent: intent,
+		launch: func(ctx context.Context) (cordon.LaunchResult, error) { return p.Reviewer.Review(ctx, request) },
+		judge: func(events []byte) (domain.LaunchCapabilitySet, error) {
+			return claude.JudgeCordonReviewConformance(events, task)
+		},
+	}, nil
+}
+
+func (p *CordonAdapterProof) prepareCodexReview(ctx context.Context, agent engine.RoleAgent) (cordonReviewProofRun, error) {
+	snapshot, err := p.CodexAccess(ctx, agent.Identity.ID)
+	if err != nil {
+		err = fmt.Errorf("identity %s's access-only snapshot: %w", agent.Identity.ID, err)
+		if !errors.Is(err, ward.ErrCodexAuthNeedsReenrollment) && ward.ClassifyCodexLaunchFailure(err) == domain.ReviewFailureTransient {
+			return cordonReviewProofRun{}, &cordonProofRetryError{err}
+		}
+		return cordonReviewProofRun{}, err
+	}
+	model, nativeEffort := agent.Selection.LaunchValues(agent.Adapter.ClientKind)
+	intent, task, err := p.seedReviewProof(ctx, domain.AgentVendorCodex,
+		func(ctx context.Context, seed string) (claude.ConformanceTask, error) {
+			return codex.NewReviewConformanceTask(ctx, seed, p.Base)
+		})
+	if err != nil {
+		return cordonReviewProofRun{}, err
+	}
+	paths := p.Reviewer.CodexReviewPaths(intent.Export.RunID)
+	launch, err := codex.CordonReviewConformanceLaunch(task, model, nativeEffort, paths.Checkout, paths.Schema)
+	if err != nil {
+		return cordonReviewProofRun{}, errors.Join(err, os.RemoveAll(intent.Seed))
+	}
+	request := cordon.CodexReviewRequest{
+		Class: cordonedCodexReviewProof.proof.Class, RunID: intent.Export.RunID,
+		Repository: task.Base.Repo, BaseRef: task.Base.BaseRef, HeadSHA: task.Base.BaseSHA,
+		Prompt: launch.Prompt, Instructions: launch.Instructions, Args: launch.Args,
+		Credential: snapshot, RequireProof: p.RequireProof,
+		Checkout: workspaceSeeder{workspace: task.Seed},
+	}
+	return cordonReviewProofRun{
+		intent: intent,
+		launch: func(ctx context.Context) (cordon.LaunchResult, error) { return p.Reviewer.CodexReview(ctx, request) },
+		judge: func(events []byte) (domain.LaunchCapabilitySet, error) {
+			return codex.JudgeCordonReviewConformance(events, task)
+		},
+	}, nil
 }
 
 func releaseCordonReviewProofRun(ctx context.Context, reviewer cordonReviewer, runID string) error {

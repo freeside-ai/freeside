@@ -1129,6 +1129,16 @@ func composeClaudeDriver(
 		if cordonBackend != nil {
 			cordonProof.Reviewer = cordonBackend.Backend
 		}
+		if cordonBackend != nil && codexAccess != nil {
+			cordonProof.CodexAccess = func(ctx context.Context, identity domain.AuthIdentityID) (ward.CodexAccessSnapshot, error) {
+				if identity != cfg.ReviewAuthIdentityID {
+					return ward.CodexAccessSnapshot{}, fmt.Errorf(
+						"%w: the reviewer line runs identity %s, and the daemon delivers only %s's credential",
+						ward.ErrInvalidCodexReviewSpec, identity, cfg.ReviewAuthIdentityID)
+				}
+				return codexAccess(ctx, cordonAdapterProofRunID)
+			}
+		}
 		proveHeldCordoned = cordonProof.ProveHeld
 		if cfg.RunConformance {
 			if cordonProofRetry, err = cordonProof.ProveAtStart(ctx); err != nil {
