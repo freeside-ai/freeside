@@ -120,7 +120,7 @@ func newWiringFixture(t *testing.T) *wiringFixture {
 	manual := engine.ManualInitiator{PolicyKeys: f.initiator.PolicyKeys, CommitAuthor: f.initiator.CommitAuthor}
 	var wiring *ClaudeComposition
 	f.wiredDaemon, wiring = composeWiredDaemon(t, intake,
-		&projectReadinessSet{evaluators: []*projectReadinessEvaluator{f.evaluator}}, manual, wiringProject)
+		readinessSetOf(f.evaluator), manual, wiringProject)
 
 	noop := func(context.Context) error { return nil }
 	var err error
@@ -502,7 +502,7 @@ func newTwoProjectWiring(t *testing.T) *twoProjectWiring {
 			appBotIdentity: &fakeBotIdentity{},
 			baseInputs:     readBase(base),
 		}, func() time.Time { return widgets.now })
-	for _, e := range w.set.evaluators {
+	for _, e := range w.set.evaluators.list() {
 		if readiness := widgets.evaluate(e); !readiness.Ready() {
 			t.Fatalf("fresh %s not ready: %+v", e.project, readiness.NotPassed())
 		}

@@ -25,6 +25,10 @@ const (
 
 var testTipWatch = repositoryTipWatch{Repo: "owner/repo", RepositoryID: tipWatchRepositoryID, Branch: "main"}
 
+func fixedTipWatches(watches ...repositoryTipWatch) func() []repositoryTipWatch {
+	return func() []repositoryTipWatch { return watches }
+}
+
 type tipWatchHarness struct {
 	tip      string
 	readErr  error
@@ -42,7 +46,7 @@ func (h *tipWatchHarness) reconciler(st *store.Store) *ActiveResourceReconciler 
 			h.readyHit++
 			return exactPull("open", false), nil
 		},
-		tipWatches: []repositoryTipWatch{testTipWatch},
+		tipWatches: fixedTipWatches(testTipWatch),
 		observeTip: func(_ context.Context, repo, branch string) (string, error) {
 			h.reads++
 			if repo != testTipWatch.Repo || branch != testTipWatch.Branch {
@@ -335,7 +339,7 @@ func TestActiveResourceWithoutTipWatchReadsNoTip(t *testing.T) {
 		t.Fatalf("an unset watch read %d tips, wrote %v, handed %v", h.reads, found, h.handed)
 	}
 
-	r.tipWatches, r.upkeepTipAdvance = []repositoryTipWatch{testTipWatch}, nil
+	r.tipWatches, r.upkeepTipAdvance = fixedTipWatches(testTipWatch), nil
 	if _, err := r.Reconcile(context.Background()); err == nil {
 		t.Fatal("a tip watch without an entry point reconciled")
 	}

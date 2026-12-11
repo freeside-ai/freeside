@@ -42,11 +42,10 @@ func (t *imageUpkeepTrigger) Wake() {
 }
 
 func upkeepTipAdvance(
-	cfg ClaudeDriverConfig, trigger *imageUpkeepTrigger,
+	noImage *repositorySet, trigger *imageUpkeepTrigger,
 ) func(context.Context, domain.RepositoryTipObservation) error {
-	noImage := cfg.noImageRepositoryIDs()
 	return func(ctx context.Context, observation domain.RepositoryTipObservation) error {
-		if noImage[observation.RepositoryID] {
+		if noImage.has(observation.RepositoryID) {
 			return nil
 		}
 		return trigger.tipAdvanced(ctx, observation)

@@ -526,6 +526,7 @@ func ComposeClaudeLoops(
 	upkeepTrigger = newImageUpkeepTrigger(upkeeps.all()...)
 	late.UpkeepTrigger = upkeepTrigger
 	buildCaches := newBuildCacheTrigger(upkeeps)
+	startWatches := tipWatches(claudeWiring.loops)
 	activeReconciler = &ActiveResourceReconciler{
 		Store: st, Pull: claudeWiring.observePull,
 		issue:            claudeWiring.observeIssue,
@@ -539,9 +540,9 @@ func ComposeClaudeLoops(
 		handBackLabels:   claudeWiring.handBackLabels,
 		mergeBase:        claudeWiring.mergeBase,
 		evictConcluded:   claudeWiring.evictConcluded,
-		tipWatches:       tipWatches(claudeWiring.loops),
+		tipWatches:       func() []repositoryTipWatch { return startWatches },
 		observeTip:       claudeWiring.observeRepositoryTip,
-		upkeepTipAdvance: upkeepTipAdvance(*cfg.Claude, upkeepTrigger),
+		upkeepTipAdvance: upkeepTipAdvance(claudeWiring.noImageRepos, upkeepTrigger),
 		readinessGate:    claudeWiring.ReadinessGate(),
 		Now:              func() time.Time { return time.Now().UTC() },
 	}

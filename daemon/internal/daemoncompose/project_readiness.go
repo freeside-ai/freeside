@@ -375,40 +375,41 @@ func (e *projectReadinessEvaluator) gate(ctx context.Context, tx *store.ReadTx) 
 }
 
 type projectReadinessSet struct {
-	evaluators []*projectReadinessEvaluator
+	evaluators   projectLoopSet[*projectReadinessEvaluator]
+	newEvaluator func(ServedProject) *projectReadinessEvaluator
 }
 
 func (s *projectReadinessSet) gate(ctx context.Context, tx *store.ReadTx, project domain.ProjectID) error {
-	for _, e := range s.evaluators {
-		if e.project == project {
-			return e.gate(ctx, tx)
-		}
+	if e, ok := s.evaluators.get(project); ok {
+		return e.gate(ctx, tx)
 	}
 	return &domain.ProjectNotReadyError{ProjectID: project, Reason: fmt.Sprintf(
 		"this daemon evaluates readiness only for %v", s.projects())}
 }
 
 func (s *projectReadinessSet) projects() []domain.ProjectID {
-	projects := make([]domain.ProjectID, 0, len(s.evaluators))
-	for _, e := range s.evaluators {
-		projects = append(projects, e.project)
-	}
-	return projects
+	return s.evaluators.projects()
+}
+
+func (s *projectReadinessSet) add(project ServedProject) {
+	s.evaluators.add(project.ProjectID, s.newEvaluator(project))
+}
+
+func (s *projectReadinessSet) remove(project domain.ProjectID) {
+	s.evaluators.remove(project)
 }
 
 func (s *projectReadinessSet) run(
 	ctx context.Context, fullInterval time.Duration, lock sync.Locker, doctor operations.Doctor, logger *slog.Logger,
 ) {
-	var wg sync.WaitGroup
-	for _, e := range s.evaluators {
-		wg.Go(func() { e.run(ctx, fullInterval, lock, doctor, logger) })
-	}
-	wg.Wait()
+	s.evaluators.run(ctx, func(ctx context.Context, e *projectReadinessEvaluator) {
+		e.run(ctx, fullInterval, lock, doctor, logger)
+	})
 }
 
 func (s *projectReadinessSet) refresh(ctx context.Context, doctor operations.Doctor) error {
 	var err error
-	for _, e := range s.evaluators {
+	for _, e := range s.evaluators.list() {
 		err = errors.Join(err, e.refresh(ctx, doctor))
 	}
 	return err

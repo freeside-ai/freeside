@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -125,6 +127,33 @@ func (c ClaudeDriverConfig) noImageRepositoryIDs() map[int64]bool {
 		}
 	}
 	return ids
+}
+
+type repositorySet struct {
+	mu  sync.Mutex
+	ids map[int64]bool
+}
+
+func newRepositorySet(ids map[int64]bool) *repositorySet {
+	return &repositorySet{ids: maps.Clone(ids)}
+}
+
+func (s *repositorySet) add(id int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ids == nil {
+		s.ids = map[int64]bool{}
+	}
+	s.ids[id] = true
+}
+
+func (s *repositorySet) has(id int64) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ids[id]
 }
 
 func (c ClaudeDriverConfig) defaultWardImage() domain.ImageRef {
@@ -387,13 +416,16 @@ func composeProjectReadiness(
 	st *store.Store, cfg ClaudeDriverConfig, reviewConfigurationDigest domain.Digest,
 	github projectReadinessGitHub, now func() time.Time,
 ) *projectReadinessSet {
-	set := &projectReadinessSet{}
-	for _, project := range cfg.served() {
-		set.evaluators = append(set.evaluators, &projectReadinessEvaluator{
+	authority := projectAuthoritySource(cfg)
+	set := &projectReadinessSet{newEvaluator: func(project ServedProject) *projectReadinessEvaluator {
+		return &projectReadinessEvaluator{
 			store: st, project: project.ProjectID, composed: project.SettingsRevisions,
-			authority: projectAuthoritySource(cfg), agentImage: project.AgentImage,
+			authority: authority, agentImage: project.AgentImage,
 			reviewConfigurationDigest: reviewConfigurationDigest, github: github, now: now,
-		})
+		}
+	}}
+	for _, project := range cfg.served() {
+		set.add(project)
 	}
 	return set
 }

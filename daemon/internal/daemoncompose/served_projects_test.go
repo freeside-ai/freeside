@@ -439,7 +439,7 @@ func TestReadinessIsComposedPerServedProject(t *testing.T) {
 	if !slices.Equal(set.projects(), projectIDs(cfg.Served)) {
 		t.Fatalf("evaluators for %v, want %v", set.projects(), projectIDs(cfg.Served))
 	}
-	for at, e := range set.evaluators {
+	for at, e := range set.evaluators.list() {
 		if e.agentImage != cfg.Served[at].AgentImage || e.composed != cfg.Served[at].SettingsRevisions {
 			t.Errorf("%s evaluates %s at %v, want its own image and revisions", e.project, e.agentImage, e.composed)
 		}
@@ -689,7 +689,7 @@ func TestMixedCompositionPreparesSelectsAndUpkeepsPerProject(t *testing.T) {
 		t.Fatalf("upkeeps = %+v, want one upkeep for repository 12 only", upkeeps)
 	}
 	trigger := newImageUpkeepTrigger(upkeeps.all()...)
-	advance := upkeepTipAdvance(cfg, trigger)
+	advance := upkeepTipAdvance(newRepositorySet(cfg.noImageRepositoryIDs()), trigger)
 	for _, repoID := range []int64{11, 13, 12} {
 		if err := advance(ctx, domain.RepositoryTipObservation{
 			RepositoryID: repoID, TipSHA: strings.Repeat("1", 40),
@@ -709,7 +709,7 @@ func TestMixedCompositionPreparesSelectsAndUpkeepsPerProject(t *testing.T) {
 			return domain.ProjectImageBaseInputs{}, nil
 		}, nil),
 		agentBase:    baseImage,
-		noImageRepos: cfg.noImageRepositoryIDs(),
+		noImageRepos: newRepositorySet(cfg.noImageRepositoryIDs()),
 	}
 	for _, tc := range []struct {
 		repo   string

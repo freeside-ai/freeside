@@ -107,7 +107,7 @@ func TestNoProjectImageComposesNoUpkeepAndKeepsTheTipWatch(t *testing.T) {
 	trigger.Run(t.Context(), slog.New(slog.DiscardHandler))
 	h := &tipWatchHarness{tip: tipA, now: activeResourceTestTime}
 	r := h.reconciler(st)
-	r.tipWatches, r.upkeepTipAdvance = watches, upkeepTipAdvance(noImage, trigger)
+	r.tipWatches, r.upkeepTipAdvance = fixedTipWatches(watches...), upkeepTipAdvance(newRepositorySet(noImage.noImageRepositoryIDs()), trigger)
 	if failures := reconcileTipWatch(t, r); len(failures) != 0 {
 		t.Fatalf("a moved tip failed the pass: %v", failures)
 	}
