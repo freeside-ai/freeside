@@ -495,6 +495,9 @@ func (e *Engine) acknowledgeTaskStop(ctx context.Context, retry *taskStopRetry, 
 			return errReplay
 		}
 		if retire {
+			if _, err := RetireCompletedTaskItems(ctx, tx, c.Target.TaskID); err != nil {
+				return fmt.Errorf("%w: %w", errStopItemRetirement, err)
+			}
 			if _, err := RetireStoppedTaskItems(ctx, tx, c.Target.TaskID); err != nil {
 				return fmt.Errorf("%w: %w", errStopItemRetirement, err)
 			}

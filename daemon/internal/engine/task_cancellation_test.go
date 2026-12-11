@@ -219,6 +219,154 @@ func TestTaskCancellationWithoutRuntimeProofKeepsWIP(t *testing.T) {
 	}
 }
 
+func TestTaskCancellationReconcileCommitsAndRetiresPendingCompletion(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		st := watchTestStore(t)
+		ctx := t.Context()
+		now := time.Now().UTC()
+		var taskID domain.TaskID
+		runID := domain.RunID("run-complete-1")
+		readyID := domain.ItemID("ready-complete-1")
+		if err := st.Write(ctx, func(tx *store.WriteTx) error {
+			task, err := tx.GetOrCreateTask(ctx, "project-1", domain.SpecificationSource{
+				Kind:         domain.SpecificationSourceIssueSubject,
+				IssueSubject: &domain.IssueSubjectRef{Repo: "owner/repo", RepositoryID: 1, IssueNumber: 91},
+			})
+			if err != nil {
+				return err
+			}
+			taskID = task.ID
+			if err := tx.PutRun(ctx, domain.Run{
+				ID: runID, TaskID: taskID, ProjectID: "project-1",
+				SpecDigest: "sha256:spec", PolicyDigest: "sha256:policy", Stages: []domain.Stage{},
+			}); err != nil {
+				return err
+			}
+			if err := tx.RecordTaskStart(ctx, runID, now); err != nil {
+				return err
+			}
+			ready, err := domain.NewAttentionItem(domain.AttentionItemInput{
+				ID: readyID, ProjectID: "project-1",
+				Subject: domain.Subject{Type: domain.SubjectRun, ID: domain.SubjectID(runID), RunID: &runID},
+				Type:    domain.AttentionReadyForFinalReview, Priority: domain.PriorityNormal, Reason: "Published.",
+				RequestedDecision: []domain.Action{domain.ActionOpenPR}, ItemVersion: 1, Status: domain.StatusOpen,
+				PRHeadSHA: "cafebabe", PRReference: &domain.PRReference{Repo: "owner/repo", Number: 91},
+				InterruptionClass: domain.InterruptionPlannedGate,
+			}, nil)
+			if err != nil {
+				return err
+			}
+			return tx.PutAttentionItem(ctx, ready)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		state, err := st.ServerState(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Write(ctx, func(tx *store.WriteTx) error {
+			_, _, err := tx.CompleteTask(ctx, domain.CompleteTaskRequest{
+				CommandID: "complete-reconcile-confirm", DeviceID: "device-1", TaskID: taskID, ProjectID: "project-1",
+				ExpectedSyncEpoch: state.SyncEpoch, ExpectedEntityVersion: state.Revision,
+			}, now)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		e := &Engine{store: st}
+		e.cancellation.runtime = TaskCancellationRuntime{
+			Timeout: time.Second,
+			StopRun: func(context.Context, domain.Run, []domain.ReviewRequestRecord) ([]string, error) {
+				return nil, nil
+			},
+		}
+		if err := e.ReconcileTaskCancellations(ctx); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if err := e.ReconcileTaskCancellations(ctx); err != nil {
+			t.Fatal(err)
+		}
+		task := cancellationTask(t, st, taskID)
+		if task.Cancellation == nil || task.Cancellation.State != domain.TaskCancellationConfirmed ||
+			domain.TaskWIP(task) || len(task.LifecycleFacts) != 2 ||
+			task.LifecycleFacts[1].Kind != domain.TaskLifecycleOperatorCompleted {
+			t.Fatalf("after completion confirm: %+v", task)
+		}
+		var item domain.AttentionItem
+		if err := st.Read(ctx, func(tx *store.ReadTx) error {
+			var err error
+			item, err = tx.GetAttentionItem(ctx, readyID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if item.Status != domain.StatusSuperseded || item.Conclusion == nil || item.Conclusion.Reason != operatorCompletedItemReason {
+			t.Fatalf("ready card after completion confirm = status %q conclusion %+v", item.Status, item.Conclusion)
+		}
+	})
+}
+
+func TestTaskCancellationWithoutRuntimeProofKeepsCompletionPending(t *testing.T) {
+	t.Parallel()
+	st := watchTestStore(t)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	var taskID domain.TaskID
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
+		task, err := tx.GetOrCreateTask(ctx, "project-1", domain.SpecificationSource{
+			Kind:         domain.SpecificationSourceIssueSubject,
+			IssueSubject: &domain.IssueSubjectRef{Repo: "owner/repo", RepositoryID: 1, IssueNumber: 92},
+		})
+		if err != nil {
+			return err
+		}
+		taskID = task.ID
+		run := domain.Run{
+			ID: "run-complete-unprovable", TaskID: taskID, ProjectID: "project-1",
+			SpecDigest: "sha256:spec", PolicyDigest: "sha256:policy", Stages: []domain.Stage{},
+		}
+		if err := tx.PutRun(ctx, run); err != nil {
+			return err
+		}
+		return tx.RecordTaskStart(ctx, run.ID, now)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := st.ServerState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
+		_, _, err := tx.CompleteTask(ctx, domain.CompleteTaskRequest{
+			CommandID: "complete-unprovable", DeviceID: "device-1", TaskID: taskID, ProjectID: "project-1",
+			ExpectedSyncEpoch: state.SyncEpoch, ExpectedEntityVersion: state.Revision,
+		}, now)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e := &Engine{store: st}
+	if err := e.ReconcileTaskCancellations(ctx); err != nil {
+		t.Fatal(err)
+	}
+	task := cancellationTask(t, st, taskID)
+	var pending bool
+	if err := st.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		pending, err = tx.TaskCompletionPending(ctx, task)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if task.Cancellation.State != domain.TaskCancellationFailed || !domain.TaskWIP(task) ||
+		len(task.LifecycleFacts) != 1 || !pending {
+		t.Fatalf("unprovable completion did not stay pending with WIP: task=%+v pending=%v", task, pending)
+	}
+}
+
 func TestTaskCancellationRetryAfterMissingProofReleasesOnlyBoundWIP(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

@@ -347,6 +347,7 @@ func TestCompletedEpisodeAgreesWithDisplayLifecycle(t *testing.T) {
 		{"unstarted", nil, false},
 		{"active", []domain.TaskLifecycleFact{started}, false},
 		{"completed", []domain.TaskLifecycleFact{started, fact(2, domain.TaskLifecycleCompleted, &first, 1)}, true},
+		{"operator completed", []domain.TaskLifecycleFact{started, fact(2, domain.TaskLifecycleOperatorCompleted, &first, 1)}, true},
 		{"legacy episode", []domain.TaskLifecycleFact{started, fact(2, domain.TaskLifecycleCompleted, &first, 0)}, true},
 		{"other campaign", []domain.TaskLifecycleFact{started, fact(2, domain.TaskLifecycleCompleted, &second, 1)}, false},
 		{"no campaign", []domain.TaskLifecycleFact{started, fact(2, domain.TaskLifecycleCompleted, nil, 1)}, false},
@@ -539,5 +540,109 @@ func TestOpenAtCompletionCountsALegacyItemWithNoCreationTime(t *testing.T) {
 		if got := openAtCompletion(domain.AttentionItem{CreatedAt: tc.createdAt}, completed); got != tc.want {
 			t.Errorf("%s: openAtCompletion = %t, want %t", name, got, tc.want)
 		}
+	}
+}
+
+func TestRetireCompletedTaskItemsHandlesOperatorCompletionAndLateMerge(t *testing.T) {
+	t.Parallel()
+	f := newCompletionFixture(t, "abandoned")
+	ctx := t.Context()
+	taskProposalID := domain.ItemID("completion-task-proposal")
+	subject := domain.Subject{Type: domain.SubjectRun, ID: domain.SubjectID(f.run.ID), RunID: &f.run.ID}
+	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
+		item, err := domain.NewAttentionItem(domain.AttentionItemInput{
+			ID: taskProposalID, ProjectID: f.run.ProjectID, Subject: subject,
+			Type: domain.AttentionTaskProposal, Priority: domain.PriorityNormal, Reason: "Start this task.",
+			RequestedDecision: []domain.Action{domain.ActionStart}, ItemVersion: 1, Status: domain.StatusOpen,
+			InterruptionClass: domain.InterruptionPlannedGate,
+		}, nil)
+		if err != nil {
+			return err
+		}
+		return tx.PutAttentionItem(ctx, item)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	state, err := f.store.ServerState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
+		_, _, err := tx.CompleteTask(ctx, domain.CompleteTaskRequest{
+			CommandID: "complete-op-1", DeviceID: "device-1", TaskID: f.run.TaskID, ProjectID: f.run.ProjectID,
+			ExpectedSyncEpoch: state.SyncEpoch, ExpectedEntityVersion: state.Revision,
+		}, completionFixtureAt)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	beforeProposal := f.item(t, f.proposal)
+	beforeTaskProposal := f.item(t, taskProposalID)
+	wantRetired := []domain.ItemID{f.dispute, f.ready}
+	slices.Sort(wantRetired)
+	if ids := f.retire(t); !slices.Equal(ids, wantRetired) {
+		t.Fatalf("retired = %v, want %v", ids, wantRetired)
+	}
+
+	dispute := f.item(t, f.dispute)
+	wantDisputeReason := operatorCompletedItemReason + unroutedFindingsNote
+	if dispute.Status != domain.StatusSuperseded || dispute.Conclusion == nil ||
+		dispute.Conclusion.Cause != domain.ConcludedBySupersession || dispute.Conclusion.Reason != wantDisputeReason ||
+		!dispute.Conclusion.ConcludedAt.Equal(completionFixtureAt) {
+		t.Fatalf("dispute = status %q conclusion %+v", dispute.Status, dispute.Conclusion)
+	}
+	ready := f.item(t, f.ready)
+	if ready.Status != domain.StatusSuperseded || ready.Conclusion == nil ||
+		ready.Conclusion.Cause != domain.ConcludedBySupersession || ready.Conclusion.Reason != operatorCompletedItemReason ||
+		!ready.Conclusion.ConcludedAt.Equal(completionFixtureAt) {
+		t.Fatalf("ready = status %q conclusion %+v", ready.Status, ready.Conclusion)
+	}
+	if !reflect.DeepEqual(f.item(t, f.proposal), beforeProposal) {
+		t.Fatal("effect_proposal card changed")
+	}
+	if !reflect.DeepEqual(f.item(t, taskProposalID), beforeTaskProposal) {
+		t.Fatal("task_proposal card changed")
+	}
+
+	seedRunCompletion(t, f.store, f.run, completionPolicy(t, f.run.ID), completionFixturePR, completionFixtureAt.Add(time.Minute))
+	if ids := f.retire(t); len(ids) != 0 {
+		t.Fatalf("retirement after late GitHub merge = %v, want none", ids)
+	}
+}
+
+func TestReconcileRetiresReadyItemAfterOperatorCompletion(t *testing.T) {
+	t.Parallel()
+	f := newCompletionFixture(t, "abandoned")
+	ctx := t.Context()
+	state, err := f.store.ServerState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
+		_, _, err := tx.CompleteTask(ctx, domain.CompleteTaskRequest{
+			CommandID: "complete-reconcile", DeviceID: "device-1", TaskID: f.run.TaskID, ProjectID: f.run.ProjectID,
+			ExpectedSyncEpoch: state.SyncEpoch, ExpectedEntityVersion: state.Revision,
+		}, completionFixtureAt)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e, err := New(f.store, signet.NewService(f.store), execfake.NewStageDriver())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.reconcileCompletedTaskItems(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if status := f.item(t, f.ready).Status; status != domain.StatusSuperseded {
+		t.Fatalf("ready status after reconcile = %q, want superseded", status)
+	}
+	if status := f.item(t, f.dispute).Status; status != domain.StatusSuperseded {
+		t.Fatalf("dispute status after reconcile = %q, want superseded", status)
+	}
+	if status := f.item(t, f.proposal).Status; status != domain.StatusOpen {
+		t.Fatalf("effect_proposal status after reconcile = %q, want open", status)
 	}
 }
