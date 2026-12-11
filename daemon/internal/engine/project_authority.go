@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -25,6 +26,7 @@ type ProjectAuthority struct {
 	DesktopControl   bool
 	SlotVerification bool
 	MovedToCordoned  bool
+	MovedAt          time.Time
 }
 
 type ProjectAuthoritySource func(ctx context.Context, tx *store.ReadTx, project domain.ProjectID) (ProjectAuthority, error)

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -253,6 +254,45 @@ func TestTheModeAnswerCarriesWhetherTheProjectMoved(t *testing.T) {
 	answer, err := f.engine.taskMode(t.Context(), taskless, ProjectAuthority{})
 	if err != nil || answer.mode != domain.ExecutionModeWard {
 		t.Fatalf("a run with no task and a ward admission of its own = %+v, %v; want ward mode", answer, err)
+	}
+}
+
+func TestATaskAdmittedBeforeTheMoveKeepsTheMix(t *testing.T) {
+	t.Parallel()
+	moved := func(t *testing.T, f inputFilesFixture, at time.Time) bool {
+		t.Helper()
+		answer, err := f.engine.taskMode(t.Context(), f.binding.run, ProjectAuthority{MovedToCordoned: true, MovedAt: at})
+		if err != nil || answer.mode != domain.ExecutionModeCordoned {
+			t.Fatalf("answer = %+v, %v; want cordoned mode", answer, err)
+		}
+		return answer.movedToCordoned
+	}
+
+	f := newExecutionModeFixture(t)
+	f.setProjectExecutionMode(nil)
+	if !moved(t, f, time.Time{}) {
+		t.Fatal("a task with no admission doesn't follow its moved project")
+	}
+	specifier := f.admitInMode(t, domain.RoleSpecifier, domain.ExecutionModeCordoned)
+	f = f.recordAdmitted(t, domain.RoleSpecifier, specifier)
+	for name, at := range map[string]time.Time{
+		"moved after the warded specifier's admission":  specifier.AdmittedAt.Add(time.Second),
+		"moved before the warded specifier's admission": specifier.AdmittedAt.Add(-time.Second),
+	} {
+		if moved(t, f, at) {
+			t.Errorf("%s: the task left the mix", name)
+		}
+	}
+
+	f = newExecutionModeFixture(t)
+	f.setProjectExecutionMode(nil)
+	writer := f.admitInMode(t, domain.RoleImplementer, domain.ExecutionModeCordoned)
+	f = f.recordAdmitted(t, domain.RoleImplementer, writer)
+	if moved(t, f, writer.AdmittedAt.Add(time.Second)) {
+		t.Error("a task whose writer was admitted before the move left the mix")
+	}
+	if !moved(t, f, writer.AdmittedAt) {
+		t.Error("a task first admitted at the move doesn't follow the moved project")
 	}
 }
 

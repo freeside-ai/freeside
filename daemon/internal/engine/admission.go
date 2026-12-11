@@ -334,7 +334,19 @@ func readTaskMode(
 		}
 		mode = domain.ExecutionModeWard
 	}
-	return taskModeAnswer{mode: mode, movedToCordoned: project.MovedToCordoned}, nil
+	moved := project.MovedToCordoned && !slices.ContainsFunc(admissions, func(admission domain.ExecutionAdmission) bool {
+		return startedUnderTheMix(admission, project.MovedAt)
+	})
+	return taskModeAnswer{mode: mode, movedToCordoned: moved}, nil
+}
+
+func startedUnderTheMix(admission domain.ExecutionAdmission, movedAt time.Time) bool {
+	if admission.AdmittedAt.Before(movedAt) {
+		return true
+	}
+	role, ok := wardInvocationRole(admission.RunID, admission.InvocationID)
+	return ok && role == domain.RoleSpecifier && !admittedInWardMode(admission) &&
+		!domain.RunnerBackendClass(admission.Backend).RunsUnderCordon()
 }
 
 func (a taskModeAnswer) cordonsTheSpecifier() bool {

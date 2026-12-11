@@ -43,6 +43,13 @@ func StoredProjectAuthority(ctx context.Context, tx *store.ReadTx, project domai
 	}
 	authority.Simulator, authority.DesktopControl = settings.Uncordoned()
 	authority.SlotVerification = settings.VerifiesInSlots()
+	mode, found, err := tx.ProjectCordonedMode(ctx, project)
+	if err != nil {
+		return engine.ProjectAuthority{}, err
+	}
+	if found && mode.Moved() {
+		authority.MovedToCordoned, authority.MovedAt = true, *mode.MovedAt
+	}
 	return authority, nil
 }
 

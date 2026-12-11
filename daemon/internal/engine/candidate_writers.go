@@ -34,7 +34,9 @@ func (w *productionPublicationWorkflow) bindMovedMode(
 			return nil
 		}
 		answer, err := readTaskMode(ctx, tx, binding.run, project)
-		binding.movedMode = answer.mode
+		if answer.movedToCordoned {
+			binding.movedMode = answer.mode
+		}
 		return err
 	}); err != nil {
 		return productionBinding{}, verificationGateError(ctx, err)

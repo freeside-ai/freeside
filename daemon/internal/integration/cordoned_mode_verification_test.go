@@ -2,12 +2,16 @@ package integration_test
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
@@ -308,4 +312,87 @@ func TestMovedCordonedModeHandBackHeadVerifiesAsChecks(t *testing.T) {
 		t.Fatalf("ran %d checks, want two per verified head", port.count())
 	}
 	assertStepsPlaced(t, readyReport(t, p), domain.BackendCordonedHostProcess, domain.BackendCordonedHostProcess)
+}
+
+func storeImageProjectAuthority(t *testing.T, p *productionPublicationHarness, moved bool) *[]domain.RunnerBackendClass {
+	t.Helper()
+	sections := map[domain.ProjectSettingsSection]string{
+		domain.ProjectSectionRepository: fmt.Sprintf(`{"repo":%q,"repository_id":%d,"base_ref":"main"}`,
+			fakePublicationRepo, p.profile.RepositoryID),
+		domain.ProjectSectionAllowedPaths:   `["package.json","package-lock.json","README.md"]`,
+		domain.ProjectSectionApprovedRecipe: fmt.Sprintf("%q", p.recipeD),
+		domain.ProjectSectionAgentImage:     fmt.Sprintf("%q", p.image.ImageRef),
+	}
+	if err := p.store.Write(p.ctx, func(tx *store.WriteTx) error {
+		for _, section := range domain.AllProjectSettingsSections {
+			if value, ok := sections[section]; ok {
+				if _, err := tx.AppendProjectSettingsRevision(p.ctx, domain.ProjectSettingsInput{
+					ProjectID: p.projectID, Section: section, Value: json.RawMessage(value), SetBy: "cli:operator",
+				}, fakePublicationTime); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if moved {
+		at := fakePublicationTime.Add(-time.Hour)
+		if err := p.store.WriteInternal(p.ctx, func(tx *store.InternalTx) error {
+			return tx.RecordProjectCordonedMode(p.ctx, domain.ProjectCordonedMode{ProjectID: p.projectID, MovedAt: &at})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reviewClasses := &[]domain.RunnerBackendClass{}
+	var mu sync.Mutex
+	p.reviewAdmission = func(
+		ctx context.Context, role domain.RoleName, runID domain.RunID,
+		id domain.InvocationID, class domain.RunnerBackendClass, at time.Time,
+	) (domain.ReviewAdmission, error) {
+		mu.Lock()
+		*reviewClasses = append(*reviewClasses, class)
+		mu.Unlock()
+		return fake.AdmitReview(ctx, role, runID, id, class, at)
+	}
+	p.engineOptions = append(p.engineOptions, engine.WithProjectAuthority(func(
+		ctx context.Context, tx *store.ReadTx, project domain.ProjectID,
+	) (engine.ProjectAuthority, error) {
+		authority, err := daemoncompose.StoredProjectAuthority(ctx, tx, project)
+		authority.SettingsRevision = 0
+		return authority, err
+	}))
+	p.workflow = p.newEngine(t, productionCrashSeams{}, true)
+	return reviewClasses
+}
+
+func TestAStoredMoveVerifiesAndReviewsWithNoWard(t *testing.T) {
+	t.Parallel()
+	p, port, builder := newMovedProjectHarness(t, mixedRecipe, movedProject{})
+	reviews := storeImageProjectAuthority(t, p, true)
+	p.publishReady(t)
+	assertNoWardVerification(t, p, port, builder)
+	if port.count() != 2 {
+		t.Fatalf("ran %d checks, want one per command", port.count())
+	}
+	if len(*reviews) == 0 || slices.ContainsFunc(*reviews, func(class domain.RunnerBackendClass) bool {
+		return class != domain.BackendCordonedHostProcess
+	}) {
+		t.Fatalf("review admitted as %v, want every review cordoned", *reviews)
+	}
+}
+
+func TestAnImageProjectWithNoStoredMoveRunsAsToday(t *testing.T) {
+	t.Parallel()
+	p, port, builder := newMovedProjectHarness(t, []byte(`{"commands":[["/usr/bin/true"]],"capture":"none"}`), movedProject{})
+	reviews := storeImageProjectAuthority(t, p, false)
+	p.publishReady(t)
+	if port.count() != 0 || p.room.runs != 1 || len(builder.requests) != 1 {
+		t.Fatalf("ran %d checks, %d ward commands, %d image builds; want today's ward verification",
+			port.count(), p.room.runs, len(builder.requests))
+	}
+	if len(*reviews) == 0 || slices.Contains(*reviews, domain.BackendCordonedHostProcess) {
+		t.Fatalf("review admitted as %v, want no cordoned review", *reviews)
+	}
 }
