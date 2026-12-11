@@ -23,6 +23,15 @@ func rewindAdmittedAgentBases(t *testing.T, ctx context.Context, db *sql.DB) {
 func rewindAgentBaseBumpSchedule(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	execAll(t, ctx, db,
+		`DROP INDEX attention_items_by_task`,
+		`DROP INDEX runs_by_project`,
+		`DROP INDEX findings_by_run`,
+		`DROP INDEX review_admissions_by_run`,
+		`DROP INDEX effect_proposal_instances_by_subject`,
+		`DROP INDEX commands_by_action`,
+		`DROP INDEX commands_by_item`,
+		`DROP INDEX outbox_by_kind_status`,
+		`DELETE FROM schema_migrations WHERE name = '0167_hot_path_indexes.sql'`,
 		`DROP TABLE project_cordoned_modes`,
 		`DELETE FROM schema_migrations WHERE name = '0166_project_cordoned_modes.sql'`,
 		`DELETE FROM schema_migrations WHERE name = '0165_device_scope.sql'`,

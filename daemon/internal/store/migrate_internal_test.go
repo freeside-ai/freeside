@@ -212,7 +212,8 @@ func TestMigrateRejectsDivergedHistory(t *testing.T) {
 func TestPragmasOnEveryConnection(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	db, err := openDB(filepath.Join(t.TempDir(), "store.db"), Options{})
+	path := filepath.Join(t.TempDir(), "store.db")
+	db, err := openDB(path, Options{})
 	if err != nil {
 		t.Fatalf("openDB: %v", err)
 	}
@@ -237,10 +238,47 @@ func TestPragmasOnEveryConnection(t *testing.T) {
 	for i, conn := range []*sql.Conn{first, second} {
 		p, err := connPragmas(ctx, conn)
 		if err != nil {
-			t.Fatalf("conn %d pragmas: %v", i+1, err)
+			t.Fatalf("writable conn %d pragmas: %v", i+1, err)
 		}
-		if !p.ForeignKeys || p.Synchronous != 2 || p.JournalMode != "wal" {
-			t.Fatalf("conn %d pragmas = %+v, want wal/FULL/foreign keys on", i+1, p)
+		if !p.ForeignKeys || p.Synchronous != 2 || p.JournalMode != "wal" ||
+			p.CacheSize != -65536 || p.TempStore != 2 ||
+			p.BusyTimeout != DefaultBusyTimeout || p.LockingMode != "normal" {
+			t.Fatalf("writable conn %d pragmas = %+v, want wal/FULL/foreign keys on/cache_size=-65536/temp_store=2/busy_timeout=%v/locking_mode=normal",
+				i+1, p, DefaultBusyTimeout)
+		}
+	}
+
+	roDB, err := openReadOnlyDB(path, Options{})
+	if err != nil {
+		t.Fatalf("openReadOnlyDB: %v", err)
+	}
+	defer func() {
+		if err := roDB.Close(); err != nil {
+			t.Errorf("close read-only: %v", err)
+		}
+	}()
+	roDB.SetMaxOpenConns(2)
+
+	roFirst, err := roDB.Conn(ctx)
+	if err != nil {
+		t.Fatalf("read-only first conn: %v", err)
+	}
+	defer func() { _ = roFirst.Close() }()
+	roSecond, err := roDB.Conn(ctx)
+	if err != nil {
+		t.Fatalf("read-only second conn: %v", err)
+	}
+	defer func() { _ = roSecond.Close() }()
+
+	for i, conn := range []*sql.Conn{roFirst, roSecond} {
+		p, err := connPragmas(ctx, conn)
+		if err != nil {
+			t.Fatalf("read-only conn %d pragmas: %v", i+1, err)
+		}
+		if !p.ForeignKeys || p.CacheSize != -65536 || p.TempStore != 2 ||
+			p.BusyTimeout != DefaultBusyTimeout || p.LockingMode != "normal" {
+			t.Fatalf("read-only conn %d pragmas = %+v, want foreign keys on/cache_size=-65536/temp_store=2/busy_timeout=%v/locking_mode=normal",
+				i+1, p, DefaultBusyTimeout)
 		}
 	}
 }

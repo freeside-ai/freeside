@@ -13,6 +13,8 @@
 //   - DSN pragmas: pragmas ride _pragma= DSN parameters, never db.Exec,
 //     because every pragma except journal_mode is per-connection and a PRAGMA
 //     on the pool would leave replacement connections at SQLite's defaults.
+//     Every connection also sets a 64 MiB page cache (cache_size=-65536) and
+//     in-memory temp storage (temp_store=MEMORY).
 //     Options.ExclusiveLocking adds locking_mode=EXCLUSIVE, which a supervised
 //     daemon sets to hold its live file against every other process. The driver
 //     applies _pragma parameters in lexicographic order rather than DSN order,

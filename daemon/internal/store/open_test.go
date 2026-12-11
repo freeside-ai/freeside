@@ -79,6 +79,8 @@ func TestOpenPragmas(t *testing.T) {
 		{"foreign_keys", got.ForeignKeys, true},
 		{"busy_timeout", got.BusyTimeout, 2 * time.Second},
 		{"locking_mode", got.LockingMode, "normal"},
+		{"cache_size", got.CacheSize, -65536},
+		{"temp_store", got.TempStore, 2},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
