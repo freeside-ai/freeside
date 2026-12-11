@@ -93,17 +93,17 @@ func currentTaskSnapshot(
 	if err != nil {
 		return TaskSnapshot{}, err
 	}
-	runs := make(map[domain.RunID]Run, len(ids))
+	runs := make(map[domain.RunID]projectedRun, len(ids))
 	for _, id := range ids {
 		run, err := tx.GetRunSnapshot(ctx, id)
 		if err != nil {
 			return TaskSnapshot{}, err
 		}
-		projected, err := projectRunSnapshot(ctx, tx, state, run.Value, run.Snapshot, items)
+		projected, observation, err := projectRunSnapshot(ctx, tx, state, run.Value, run.Snapshot, items)
 		if err != nil {
 			return TaskSnapshot{}, err
 		}
-		runs[id] = projected.Run
+		runs[id] = projectedRun{run: projected.Run, observation: observation}
 	}
 	return projectTaskSnapshot(ctx, tx, state, task, runs)
 }

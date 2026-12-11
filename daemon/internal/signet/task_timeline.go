@@ -129,30 +129,31 @@ func loadedTaskTimeline(
 	if err != nil {
 		return TaskTimeline{}, err
 	}
-	runs, err := tx.ListRuns(ctx)
-	if err != nil {
-		return TaskTimeline{}, err
-	}
 	runsByID := make(map[domain.RunID]store.Snapshotted[domain.Run], len(ids))
-	for _, run := range runs {
-		if run.Value.TaskID == id {
-			runsByID[run.Value.ID] = run
+	for _, runID := range ids {
+		run, err := tx.GetRunSnapshot(ctx, runID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return TaskTimeline{}, fmt.Errorf("task run %s is unavailable: %w: %w", runID, ErrRunObservationIntegrity, err)
+			}
+			return TaskTimeline{}, err
 		}
+		if run.Value.TaskID != id {
+			return TaskTimeline{}, fmt.Errorf("task run membership: %w", ErrRunObservationIntegrity)
+		}
+		runsByID[runID] = run
 	}
 	if len(runsByID) != len(ids) {
 		return TaskTimeline{}, fmt.Errorf("task run membership: %w", ErrRunObservationIntegrity)
 	}
-	items, err := tx.ListAttentionItems(ctx)
-	if err != nil {
-		return TaskTimeline{}, err
-	}
 	inputs := make([]taskTimelineInput, 0, len(ids))
 	for _, runID := range ids {
-		run, ok := runsByID[runID]
-		if !ok {
-			return TaskTimeline{}, fmt.Errorf("task run %s is unavailable: %w", runID, ErrRunObservationIntegrity)
-		}
+		run := runsByID[runID]
 		if err := validateSnapshot(state, run.Snapshot); err != nil {
+			return TaskTimeline{}, err
+		}
+		items, err := tx.ListAttentionItemsForRun(ctx, runID)
+		if err != nil {
 			return TaskTimeline{}, err
 		}
 		observation, err := observeAuthenticatedRun(ctx, tx, state, run.Value, items)

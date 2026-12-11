@@ -34,12 +34,24 @@ const listConversationsSQL = `
 SELECT id, entity_version, as_of_revision, body
 FROM conversations ORDER BY id`
 
+const getConversationSQL = `
+SELECT id, entity_version, as_of_revision, body
+FROM conversations WHERE id = ?`
+
 func (tx *ReadTx) ListConversations(ctx context.Context) ([]Snapshotted[domain.Conversation], error) {
 	conversations, err := listSnapshotted(ctx, tx, listConversationsSQL, (*ReadTx).scanConversationSnapshot)
 	if err != nil {
 		return nil, fmt.Errorf("list conversations: %w", err)
 	}
 	return conversations, nil
+}
+
+func (tx *ReadTx) GetConversationSnapshot(ctx context.Context, id domain.ConversationID) (Snapshotted[domain.Conversation], error) {
+	conversation, snap, err := tx.scanConversationSnapshot(tx.tx.QueryRowContext(ctx, getConversationSQL, id))
+	if err != nil {
+		return Snapshotted[domain.Conversation]{}, fmt.Errorf("get conversation %q: %w", id, notFoundOr(err))
+	}
+	return Snapshotted[domain.Conversation]{Value: conversation, Snapshot: snap}, nil
 }
 
 const listAttentionItemsSQL = `
@@ -101,10 +113,22 @@ const listAttentionDeliveriesSQL = `
 SELECT item_id, device_id, channel, attempt, entity_version, as_of_revision, body
 FROM attention_deliveries ORDER BY item_id, device_id, channel, attempt`
 
+const listAttentionDeliveriesForItemSQL = `
+SELECT item_id, device_id, channel, attempt, entity_version, as_of_revision, body
+FROM attention_deliveries WHERE item_id = ? ORDER BY device_id, channel, attempt`
+
 func (tx *ReadTx) ListAttentionDeliveries(ctx context.Context) ([]Snapshotted[domain.AttentionDelivery], error) {
 	deliveries, err := listSnapshotted(ctx, tx, listAttentionDeliveriesSQL, (*ReadTx).scanAttentionDeliverySnapshot)
 	if err != nil {
 		return nil, fmt.Errorf("list attention deliveries: %w", err)
+	}
+	return deliveries, nil
+}
+
+func (tx *ReadTx) ListAttentionDeliveriesForItem(ctx context.Context, itemID domain.ItemID) ([]Snapshotted[domain.AttentionDelivery], error) {
+	deliveries, err := listSnapshotted(ctx, tx, listAttentionDeliveriesForItemSQL, (*ReadTx).scanAttentionDeliverySnapshot, itemID)
+	if err != nil {
+		return nil, fmt.Errorf("list attention deliveries for item %q: %w", itemID, err)
 	}
 	return deliveries, nil
 }
@@ -176,11 +200,11 @@ ORDER BY command_id`, actionSet)
 	return commands, nil
 }
 
-func listSnapshotted[T any](ctx context.Context, tx *ReadTx, query string, scan func(*ReadTx, scanner) (T, Snapshot, error)) ([]Snapshotted[T], error) {
+func listSnapshotted[T any](ctx context.Context, tx *ReadTx, query string, scan func(*ReadTx, scanner) (T, Snapshot, error), args ...any) ([]Snapshotted[T], error) {
 	out, err := queryAll(ctx, tx.tx, func(s scanner) (Snapshotted[T], error) {
 		value, snap, err := scan(tx, s)
 		return Snapshotted[T]{Value: value, Snapshot: snap}, err
-	}, query)
+	}, query, args...)
 	if err != nil {
 		return nil, err
 	}

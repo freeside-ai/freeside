@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/domain/domaintest"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
@@ -435,4 +436,202 @@ func equalTaskIDs(a, b *domain.TaskID) bool {
 		return a == b
 	}
 	return *a == *b
+}
+
+func TestListAttentionItemsForRun(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openStore(t, store.Options{})
+	ts := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+
+	newRunItem := func(id domain.ItemID, runID domain.RunID) domain.AttentionItem {
+		t.Helper()
+		item, err := domain.NewAttentionItem(domain.AttentionItemInput{
+			ID: id, ProjectID: "proj-1",
+			Subject:           domain.Subject{Type: domain.SubjectRun, ID: domain.SubjectID(runID), RunID: &runID},
+			Type:              domain.AttentionExecutionFailure,
+			Priority:          domain.PriorityNormal,
+			Reason:            "recovery needed",
+			RequestedDecision: []domain.Action{domain.ActionStop},
+			ItemVersion:       1,
+			InterruptionClass: domain.InterruptionExceptional,
+			Status:            domain.StatusOpen,
+		}, nil)
+		if err != nil {
+			t.Fatalf("NewAttentionItem %q: %v", id, err)
+		}
+		return item
+	}
+
+	if err := s.Write(ctx, func(tx *store.WriteTx) error {
+		for _, runID := range []domain.RunID{"run-a", "run-b"} {
+			if err := tx.PutRun(ctx, domain.Run{
+				ID: runID, ProjectID: "proj-1", SpecDigest: "sha256:spec", PolicyDigest: "sha256:policy",
+			}); err != nil {
+				return err
+			}
+		}
+		openA := newRunItem("item-a-open", "run-a")
+		concludedA := newRunItem("item-a-closed", "run-a")
+		otherB := newRunItem("item-b-open", "run-b")
+		for _, item := range []domain.AttentionItem{openA, concludedA, otherB} {
+			if err := tx.PutAttentionItem(ctx, item); err != nil {
+				return err
+			}
+		}
+		concludedA.ItemVersion = 2
+		concludedA.Status = domain.StatusResolved
+		var err error
+		if concludedA, err = concludedA.WithDecidedAt(ts); err != nil {
+			return err
+		}
+		concludedA = domaintest.MustConclude(concludedA)
+		return tx.PutAttentionItem(ctx, concludedA)
+	}); err != nil {
+		t.Fatalf("seed items: %v", err)
+	}
+
+	var (
+		gotA       []store.Snapshotted[domain.AttentionItem]
+		gotMissing []store.Snapshotted[domain.AttentionItem]
+	)
+	if err := s.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		if gotA, err = tx.ListAttentionItemsForRun(ctx, "run-a"); err != nil {
+			return err
+		}
+		gotMissing, err = tx.ListAttentionItemsForRun(ctx, "run-missing")
+		return err
+	}); err != nil {
+		t.Fatalf("ListAttentionItemsForRun: %v", err)
+	}
+	if len(gotA) != 2 || gotA[0].Value.ID != "item-a-closed" || gotA[1].Value.ID != "item-a-open" {
+		t.Fatalf("run-a items = %+v, want item-a-closed then item-a-open", gotA)
+	}
+	if gotA[0].Value.Status != domain.StatusResolved || gotA[1].Value.Status != domain.StatusOpen {
+		t.Fatalf("run-a statuses = %s/%s, want resolved/open", gotA[0].Value.Status, gotA[1].Value.Status)
+	}
+	if gotA[0].Snapshot.EntityVersion != 2 || gotA[1].Snapshot.EntityVersion != 1 {
+		t.Fatalf("run-a entity versions = %d/%d, want 2/1", gotA[0].Snapshot.EntityVersion, gotA[1].Snapshot.EntityVersion)
+	}
+	if gotMissing == nil || len(gotMissing) != 0 {
+		t.Fatalf("missing run items = %#v, want empty non-nil slice", gotMissing)
+	}
+}
+
+func TestGetConversationSnapshot(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openStore(t, store.Options{})
+
+	convA := domain.Conversation{ID: "conv-a", Status: domain.ConversationIdle}
+	convB := domain.Conversation{ID: "conv-b", Status: domain.ConversationIdle}
+	if err := s.Write(ctx, func(tx *store.WriteTx) error {
+		if err := tx.PutConversation(ctx, convA); err != nil {
+			return err
+		}
+		return tx.PutConversation(ctx, convB)
+	}); err != nil {
+		t.Fatalf("seed conversations: %v", err)
+	}
+	state, err := s.ServerState(ctx)
+	if err != nil {
+		t.Fatalf("ServerState: %v", err)
+	}
+
+	var got store.Snapshotted[domain.Conversation]
+	var missErr error
+	if err := s.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		if got, err = tx.GetConversationSnapshot(ctx, "conv-a"); err != nil {
+			return err
+		}
+		_, missErr = tx.GetConversationSnapshot(ctx, "conv-missing")
+		return nil
+	}); err != nil {
+		t.Fatalf("GetConversationSnapshot: %v", err)
+	}
+	if !reflect.DeepEqual(got.Value, convA) {
+		t.Fatalf("conversation = %+v, want %+v", got.Value, convA)
+	}
+	wantSnap := store.Snapshot{EntityVersion: 1, AsOfRevision: state.Revision}
+	if got.Snapshot != wantSnap {
+		t.Fatalf("snapshot = %+v, want %+v", got.Snapshot, wantSnap)
+	}
+	if !errors.Is(missErr, store.ErrNotFound) {
+		t.Fatalf("missing conversation error = %v, want ErrNotFound", missErr)
+	}
+}
+
+func TestListAttentionDeliveriesForItem(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := openStore(t, store.Options{})
+	ts := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+
+	if err := s.Write(ctx, func(tx *store.WriteTx) error {
+		for _, id := range []domain.ItemID{"item-a", "item-b"} {
+			item, err := domain.NewAttentionItem(domain.AttentionItemInput{
+				ID: id, ProjectID: "proj-1",
+				Subject:           domain.Subject{Type: domain.SubjectSystem, ID: "daemon"},
+				Type:              domain.AttentionExecutionFailure,
+				Priority:          domain.PriorityNormal,
+				Reason:            "delivery test",
+				RequestedDecision: []domain.Action{domain.ActionStop},
+				ItemVersion:       1,
+				InterruptionClass: domain.InterruptionExceptional,
+				Status:            domain.StatusOpen,
+			}, nil)
+			if err != nil {
+				return err
+			}
+			if err := tx.PutAttentionItem(ctx, item); err != nil {
+				return err
+			}
+		}
+		deliveries := []domain.AttentionDelivery{
+			{ItemID: "item-a", DeviceID: "device-2", Channel: "ntfy", Attempt: 1, SubmittedAt: ts, Status: domain.DeliverySubmitted},
+			{ItemID: "item-b", DeviceID: "device-1", Channel: "ntfy", Attempt: 1, SubmittedAt: ts, Status: domain.DeliverySubmitted},
+			{ItemID: "item-a", DeviceID: "device-1", Channel: "push", Attempt: 2, SubmittedAt: ts, Status: domain.DeliverySubmitted},
+			{ItemID: "item-a", DeviceID: "device-1", Channel: "ntfy", Attempt: 2, SubmittedAt: ts, Status: domain.DeliverySubmitted},
+			{ItemID: "item-a", DeviceID: "device-1", Channel: "ntfy", Attempt: 1, SubmittedAt: ts, Status: domain.DeliverySubmitted},
+		}
+		for _, delivery := range deliveries {
+			if err := tx.PutAttentionDelivery(ctx, delivery); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed deliveries: %v", err)
+	}
+
+	var (
+		gotA       []store.Snapshotted[domain.AttentionDelivery]
+		gotMissing []store.Snapshotted[domain.AttentionDelivery]
+	)
+	if err := s.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		if gotA, err = tx.ListAttentionDeliveriesForItem(ctx, "item-a"); err != nil {
+			return err
+		}
+		gotMissing, err = tx.ListAttentionDeliveriesForItem(ctx, "item-missing")
+		return err
+	}); err != nil {
+		t.Fatalf("ListAttentionDeliveriesForItem: %v", err)
+	}
+	var gotOrder []string
+	for _, d := range gotA {
+		if d.Value.ItemID != "item-a" {
+			t.Fatalf("leaked delivery for %q", d.Value.ItemID)
+		}
+		gotOrder = append(gotOrder, fmt.Sprintf("%s/%s/%d", d.Value.DeviceID, d.Value.Channel, d.Value.Attempt))
+	}
+	wantOrder := []string{"device-1/ntfy/1", "device-1/ntfy/2", "device-1/push/2", "device-2/ntfy/1"}
+	if fmt.Sprint(gotOrder) != fmt.Sprint(wantOrder) {
+		t.Fatalf("delivery order = %v, want %v", gotOrder, wantOrder)
+	}
+	if gotMissing == nil || len(gotMissing) != 0 {
+		t.Fatalf("missing item deliveries = %#v, want empty non-nil slice", gotMissing)
+	}
 }
