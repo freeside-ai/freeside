@@ -13,8 +13,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/specify"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func testCordonInput() stage.ProviderHandoffInput {
@@ -36,7 +37,7 @@ func TestCordonLaunchArgs(t *testing.T) {
 		name   string
 		edit   func(*stage.ProviderHandoffInput)
 		want   []string
-		inputs []ward.InputFile
+		inputs []runnerio.InputFile
 	}{
 		{name: "plain", edit: func(*stage.ProviderHandoffInput) {}, want: cli},
 		{name: "input files", edit: func(in *stage.ProviderHandoffInput) {
@@ -44,7 +45,7 @@ func TestCordonLaunchArgs(t *testing.T) {
 				{Digest: testDigest([]byte("a")), Name: "task/shot.png", MediaType: domain.TaskAttachmentMediaPNG, SizeBytes: 1},
 				{Digest: testDigest([]byte("b")), Name: "discussion/4/1.bin", MediaType: domain.TaskAttachmentMediaOctetStream, SizeBytes: 1},
 			}}
-		}, want: cli, inputs: []ward.InputFile{
+		}, want: cli, inputs: []runnerio.InputFile{
 			{Name: "task/shot.png", Digest: testDigest([]byte("a")), SizeBytes: 1},
 			{Name: "discussion/4/1.bin", Digest: testDigest([]byte("b")), SizeBytes: 1},
 		}},
@@ -155,8 +156,8 @@ func TestCordonLaunchRefusals(t *testing.T) {
 	}
 }
 
-func instructions(vendor domain.AgentVendor, body []byte) ward.VendorInstructions {
-	return ward.VendorInstructions{Vendor: vendor, Present: true, Body: body}
+func instructions(vendor domain.AgentVendor, body []byte) runnerio.VendorInstructions {
+	return runnerio.VendorInstructions{Vendor: vendor, Present: true, Body: body}
 }
 
 func TestCordonReviewArgsKeepTheWardedReviewFlags(t *testing.T) {
@@ -167,7 +168,7 @@ func TestCordonReviewArgsKeepTheWardedReviewFlags(t *testing.T) {
 	}
 	want := []string{
 		"-p", "--output-format", "stream-json", "--verbose",
-		"--json-schema", ward.ReviewFindingsJSONSchema,
+		"--json-schema", reviewjournal.ReviewFindingsJSONSchema,
 		"--model", "claude-opus-4-7", "--effort", "high",
 		"--no-session-persistence", "--safe-mode", "--dangerously-skip-permissions",
 		"--allowedTools", "Read", "Grep", "Glob",

@@ -15,10 +15,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func writeSubmissionInputs(t *testing.T, root string) (taskPath, policyPath, publicationPath string) {
@@ -657,9 +657,9 @@ func TestSubmitRefusesAnUnrunnablePolicyBeforeSaving(t *testing.T) {
 		},
 		"launch size that cannot resolve": {
 			policy: strings.TrimSuffix(submissionPolicyBody("daemon/**", strings.Repeat("ab", 32)), "]") +
-				`,{"key":"` + ward.PolicyWriterMemoryMiB + `","value":"2G","provenance":{"source":"override","digest":"sha256:` +
+				`,{"key":"` + runnerio.PolicyWriterMemoryMiB + `","value":"2G","provenance":{"source":"override","digest":"sha256:` +
 				strings.Repeat("ab", 32) + `"}}]`,
-			want: ward.ErrLaunchSizePolicy,
+			want: runnerio.ErrLaunchSizePolicy,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

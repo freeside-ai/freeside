@@ -383,9 +383,9 @@
 //
 // Layout, by concept:
 //
-//   - errors.go the Check vocabulary and typed ConformanceFailure
-//   - check_failure.go a ConformanceFailure as the domain's screened handoff
-//     check record
+//   - moved.go type aliases, constants, and forwarding functions keeping the
+//     ward names for declarations moved into runnerio, reviewjournal, and
+//     strictjson
 //   - runtime.go the Runtime seam over the container runtime, and its report
 //     vocabulary
 //   - seed.go workspace seeding: host-side source verification, the seeder
@@ -401,14 +401,11 @@
 //   - launch_record.go the one structured record per launch that sizes are
 //     tuned from, how the launch ended, memory-limit kill detection, and the
 //     stopped-helper check
-//   - rootwalk.go walkRoot, raw relative-name traversal under an os.Root
 //   - egress.go the host-only network lifecycle and exact CONNECT allowlist
 //     proxy
 //   - config.go Backend configuration and validation
-//   - spec.go HandoffSpec and its validation: pinned image refs, credential
-//     mounts and manifest policy, launch-state policy, and the observer tool
-//     registry
-//   - sizes.go launch classes and the CPU and memory each declares
+//   - spec.go handoff container builders, observer scripts, and the observer
+//     tool registry
 //   - launch_guard.go the reservation a start runs under, carried in its
 //     context and in its containers' ai.freeside.reservation label
 //   - backend.go the exec.RunnerBackend implementation and its frozen
@@ -425,13 +422,13 @@
 //     creation, seeding, and the observed proof
 //   - scratch.go PrepareScratchParent, the start-up sweep of the ward scratch
 //     parent
-//   - prompt.go PromptFile, the bounded user prompt delivered as a file
-//   - input.go operator input files: the manifest rules, the staged archive
-//     with byte-for-byte digest checks, and the observed listing proof
+//   - prompt.go staging and observation for the bounded user prompt file
+//   - input.go staging archive with byte-for-byte digest checks and observed
+//     listing proof for operator input files
 //   - staged_volume.go the seeder/observer handshake that fills a read-only
 //     writer input volume
-//   - instruction.go the Claude instruction bundle composed from the
-//     exact-base snapshot, its seeding, and its observation from another VM
+//   - instruction.go seeding and observation of the Claude instruction bundle
+//     from another VM
 //   - stall.go stallWatch, the running writer's stall heartbeat (§5.12),
 //     and the CPU time the writer used during a provider silence
 //   - memory_pressure.go thrashWatch, which samples a running writer's
@@ -488,7 +485,7 @@
 //     settings) that run the CLI on its home volume without the daemon reading
 //     it, and enrollment and re-sign-in over them
 //   - claude_auth_enrollment.go, claude_auth_probe.go
-//     the redacting Claude SetupToken and the enrollment probe's verdict
+//     Claude setup-token volume enrollment and the enrollment probe's verdict
 //   - codex_auth_enrollment.go, codex_auth_refresh.go, codex_auth_renewal.go
 //     Codex login enrollment, the host-only refresh transaction and
 //     re-enrollment marker, and operator renewal under the same lifetime gates
@@ -527,9 +524,9 @@
 //   - cordoned_review.go the warded Claude and Codex reviews' prompt, result
 //     parsing, usage, and outcome re-gates, exported for a cordoned review's
 //     source
-//   - cordoned_codex_auth.go CodexAccessSnapshot, the refreshed access-only
-//     Codex store a cordoned Codex review runs from, read under the same
-//     lease and lifetime gates as the warded review's
+//   - cordoned_codex_auth.go reading a refreshed access-only Codex store for
+//     a cordoned Codex review under the same lease and lifetime gates as the
+//     warded review's
 //   - codex_review_usage.go usage measurements from a Codex transcript
 //   - codex_review_rig_recovery.go RecoverCodexReviewResources, journal
 //     reconciliation scoped to one runtime namespace

@@ -16,8 +16,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/specify"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 const conformanceTestID domain.InvocationID = "conformance-test"
@@ -45,16 +45,16 @@ func writeConformanceTestBlob(t *testing.T, root, channel string, body []byte) e
 	return export.Digest("sha256:" + hexDigest)
 }
 
-func conformanceTestResult(t *testing.T, summary, output, transcript []byte) *ward.HandoffResult {
+func conformanceTestResult(t *testing.T, summary, output, transcript []byte) *runnerio.HandoffResult {
 	t.Helper()
 	root := t.TempDir()
 	size := int64(len(output))
 	digest := writeConformanceTestBlob(t, root, "blobs", output)
-	result := &ward.HandoffResult{
+	result := &runnerio.HandoffResult{
 		ExportDir: root, EvidencePresent: true,
 		Manifest:  export.Manifest{Entries: []export.Entry{{Path: conformanceOutput, Kind: export.EntryRegular, Digest: &digest, Size: &size}}},
-		AuthStore: ward.AuthStoreObservation{Leased: true, Shared: true, PostAttested: true, AuthIdentityID: "claude-test", Holder: conformanceTestID, PreDigest: "store-digest", PostDigest: "store-digest"},
-		Egress:    ward.EgressObservation{Profile: domain.EgressProviderOnly, HostOnly: true, Allowlist: []string{"api.anthropic.com:443"}},
+		AuthStore: runnerio.AuthStoreObservation{Leased: true, Shared: true, PostAttested: true, AuthIdentityID: "claude-test", Holder: conformanceTestID, PreDigest: "store-digest", PostDigest: "store-digest"},
+		Egress:    runnerio.EgressObservation{Profile: domain.EgressProviderOnly, HostOnly: true, Allowlist: []string{"api.anthropic.com:443"}},
 	}
 	for _, source := range []struct {
 		label, media string
@@ -208,10 +208,12 @@ func TestJudgeCordonConformanceProvesTheSpecificationReply(t *testing.T) {
 
 func TestJudgeConformanceRouteRequiresObservedAllowlistAndStore(t *testing.T) {
 	task := conformanceTestTask()
-	for _, mutate := range []func(*ward.HandoffResult){
-		func(r *ward.HandoffResult) { r.Egress.Allowlist = append(r.Egress.Allowlist, "telemetry.invalid:443") },
-		func(r *ward.HandoffResult) { r.AuthStore.PostDigest = "changed" },
-		func(r *ward.HandoffResult) { r.AuthStore.Shared = false },
+	for _, mutate := range []func(*runnerio.HandoffResult){
+		func(r *runnerio.HandoffResult) {
+			r.Egress.Allowlist = append(r.Egress.Allowlist, "telemetry.invalid:443")
+		},
+		func(r *runnerio.HandoffResult) { r.AuthStore.PostDigest = "changed" },
+		func(r *runnerio.HandoffResult) { r.AuthStore.Shared = false },
 	} {
 		result := conformanceTestResult(t, nil, nil, conformanceTestTranscript("[]"))
 		mutate(result)
@@ -260,7 +262,7 @@ func TestConformanceHandoffUsesWriterLaunch(t *testing.T) {
 		!reflect.DeepEqual(hs.AuthStoreLease, want.AuthStoreLease) {
 		t.Fatal("conformance diverges from production launch")
 	}
-	if hs.Class != ward.LaunchConformance || hs.Size != ward.DefaultLaunchSize(ward.LaunchConformance) {
+	if hs.Class != runnerio.LaunchConformance || hs.Size != runnerio.DefaultLaunchSize(runnerio.LaunchConformance) {
 		t.Fatal("conformance launch lacks its declared resource budget")
 	}
 	cordonIn := in

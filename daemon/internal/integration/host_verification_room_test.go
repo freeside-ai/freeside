@@ -15,9 +15,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/macverify"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 var mixedRecipe = []byte(`{"commands":[["/usr/bin/true"],{"argv":["/usr/bin/true"],"room":"macos_host"}],"capture":"none"}`)
@@ -187,9 +187,9 @@ func TestHostExecutorReservation(t *testing.T) {
 			p := newMixedRecipeHarness(t)
 			host := newHostExecutor(t, p)
 			p.startAndRecordExport(t)
-			bound := ward.LaunchBound{RuntimeVersion: ward.RuntimeNone, BudgetMiB: 1}
+			bound := runnerio.LaunchBound{RuntimeVersion: runnerio.RuntimeNone, BudgetMiB: 1}
 			job, _, err := bound.LaunchReservation("verification-probe", p.runID,
-				domain.ReservationVerification, ward.DefaultLaunchSize(ward.LaunchVerification))
+				domain.ReservationVerification, runnerio.DefaultLaunchSize(runnerio.LaunchVerification))
 			if err != nil {
 				t.Fatal(err)
 			}

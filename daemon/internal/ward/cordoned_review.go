@@ -12,9 +12,8 @@ import (
 )
 
 const (
-	ReviewFindingsJSONSchema = reviewFindingsJSONSchema
-	MaxReviewEventsBytes     = maxCodexReviewEventsBytes
-	MaxReviewResultBytes     = maxCodexReviewResultBytes
+	MaxReviewEventsBytes = maxCodexReviewEventsBytes
+	MaxReviewResultBytes = maxCodexReviewResultBytes
 )
 
 func ClaudeReviewPromptWithInputsAt(req exec.ReviewRequest, inputDir string) string {

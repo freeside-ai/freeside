@@ -10,13 +10,14 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
+	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
 type quotaClassifyingProvider struct{ testProvider }
 
 func (quotaClassifyingProvider) ClassifyQuotaRefusal(transcript []byte) *domain.QuotaRefusal {
-	return exec.ClassifyClaudeQuotaRefusal(transcript, ward.RejectDuplicateJSONKeys)
+	return exec.ClassifyClaudeQuotaRefusal(transcript, strictjson.RejectDuplicateJSONKeys)
 }
 
 const refusedTranscript = `{"type":"system","subtype":"init"}
@@ -26,11 +27,11 @@ const refusedTranscript = `{"type":"system","subtype":"init"}
 
 var refusedWindow = domain.QuotaRefusal{Window: "five_hour", ResetsAt: new(time.Unix(1794400000, 0).UTC())}
 
-func failedWithEvidence(status int, body []byte, kill bool) func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
-	return func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
-		return &ward.RecoveryResult{
-			Outcome: ward.RecoveryFailed, FailureStatus: status, MemoryLimitKill: kill,
-			FailureEvidence: &ward.FailureEvidence{Body: body, Digest: contentaddr.Sum(body)},
+func failedWithEvidence(status int, body []byte, kill bool) func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
+	return func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
+		return &runnerio.RecoveryResult{
+			Outcome: runnerio.RecoveryFailed, FailureStatus: status, MemoryLimitKill: kill,
+			FailureEvidence: &runnerio.FailureEvidence{Body: body, Digest: contentaddr.Sum(body)},
 		}, nil
 	}
 }
@@ -53,7 +54,7 @@ func TestFailedWriterQuotaRefusalClassifies(t *testing.T) {
 			ctx := context.Background()
 			outcomes := newStubExports()
 			gate := &stubGate{
-				handoffFn: func(ward.HandoffSpec) (*ward.HandoffResult, error) { return nil, ward.ErrWriterFailed },
+				handoffFn: func(runnerio.HandoffSpec) (*runnerio.HandoffResult, error) { return nil, runnerio.ErrWriterFailed },
 				recoverFn: failedWithEvidence(1, []byte(refusedTranscript), false),
 			}
 			d := newTestDriver(t, gate, outcomes)
@@ -80,24 +81,24 @@ func TestFailedWriterQuotaRefusalClassifies(t *testing.T) {
 }
 
 func TestFailedWriterQuotaRefusalFallsBack(t *testing.T) {
-	size := ward.DefaultLaunchSize(ward.LaunchWriter)
-	unavailable := func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
-		return &ward.RecoveryResult{
-			Outcome: ward.RecoveryFailed, FailureStatus: 1,
-			FailureEvidence: &ward.FailureEvidence{Unavailable: true},
+	size := runnerio.DefaultLaunchSize(runnerio.LaunchWriter)
+	unavailable := func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
+		return &runnerio.RecoveryResult{
+			Outcome: runnerio.RecoveryFailed, FailureStatus: 1,
+			FailureEvidence: &runnerio.FailureEvidence{Unavailable: true},
 		}, nil
 	}
-	noEvidence := func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
-		return &ward.RecoveryResult{Outcome: ward.RecoveryFailed, FailureStatus: 1}, nil
+	noEvidence := func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
+		return &runnerio.RecoveryResult{Outcome: runnerio.RecoveryFailed, FailureStatus: 1}, nil
 	}
 	withStderr := refusedTranscript + "[claude-code:unrecognized_model] {\"model\":\"x\"}\n"
-	result := func(t *testing.T, classify bool, recoverFn func(string, ward.HandoffSpec) (*ward.RecoveryResult, error)) exec.StageResult {
+	result := func(t *testing.T, classify bool, recoverFn func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error)) exec.StageResult {
 		t.Helper()
 		d := newTestDriver(t, &stubGate{recoverFn: recoverFn}, newStubExports())
 		if classify {
 			d.provider = quotaClassifyingProvider{d.provider.(testProvider)}
 		}
-		recovered, err := recoverFn("", ward.HandoffSpec{})
+		recovered, err := recoverFn("", runnerio.HandoffSpec{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -112,7 +113,7 @@ func TestFailedWriterQuotaRefusalFallsBack(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name      string
-		recoverFn func(string, ward.HandoffSpec) (*ward.RecoveryResult, error)
+		recoverFn func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error)
 		cause     domain.FailureCause
 	}{
 		{"memory-limit kill wins", failedWithEvidence(137, []byte(refusedTranscript), true), domain.FailureCauseMemoryLimit},
@@ -144,11 +145,11 @@ func TestFailedWriterQuotaRefusalWithoutReset(t *testing.T) {
 	d := newTestDriver(t, &stubGate{}, newStubExports())
 	d.provider = quotaClassifyingProvider{d.provider.(testProvider)}
 	body := []byte(strings.Replace(refusedTranscript, `"resetsAt":1794400000,`, "", 1))
-	recovered, err := failedWithEvidence(1, body, false)("", ward.HandoffSpec{})
+	recovered, err := failedWithEvidence(1, body, false)("", runnerio.HandoffSpec{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := d.failedWriterResult(context.Background(), orphan(t, d, phaseRunning, nil), recovered, ward.ContainerSize{})
+	got, err := d.failedWriterResult(context.Background(), orphan(t, d, phaseRunning, nil), recovered, runnerio.ContainerSize{})
 	if err != nil || got.Cause != domain.FailureCauseQuota ||
 		!reflect.DeepEqual(got.QuotaRefusal, &domain.QuotaRefusal{Window: "five_hour"}) {
 		t.Fatalf("result = %+v, %v; want the five_hour refusal with no reset", got, err)
@@ -164,7 +165,7 @@ func TestFailedWriterQuotaRefusalWithoutReset(t *testing.T) {
 func TestFailedWriterQuotaRefusalOutcomeRestoreKeepsOnlyTheCause(t *testing.T) {
 	ctx := context.Background()
 	gate := &stubGate{
-		handoffFn: func(ward.HandoffSpec) (*ward.HandoffResult, error) { return nil, ward.ErrWriterFailed },
+		handoffFn: func(runnerio.HandoffSpec) (*runnerio.HandoffResult, error) { return nil, runnerio.ErrWriterFailed },
 		recoverFn: failedWithEvidence(1, []byte(refusedTranscript), false),
 	}
 	d := newTestDriver(t, gate, newStubExports())

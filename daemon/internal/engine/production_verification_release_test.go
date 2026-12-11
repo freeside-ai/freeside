@@ -17,6 +17,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/macverify"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
@@ -44,14 +45,14 @@ func newReleaseFixture(t *testing.T, bound bool) *releaseFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	size := ward.DefaultLaunchSize(ward.LaunchVerification).MemoryMiB
+	size := runnerio.DefaultLaunchSize(runnerio.LaunchVerification).MemoryMiB
 	rf := &releaseFixture{
 		task: productionPublicationTask{RunID: runID, ProjectID: run.ProjectID, VerificationID: "inv-verification"},
 		run:  run, budget: size + size/2, size: size, at: *f.now,
 	}
 	rf.w = &productionPublicationWorkflow{
 		store: f.store, attention: f.signet, now: func() time.Time { return *f.now },
-		launchBound: ward.LaunchBound{BudgetMiB: rf.budget, RuntimeVersion: ward.RuntimeNone},
+		launchBound: runnerio.LaunchBound{BudgetMiB: rf.budget, RuntimeVersion: runnerio.RuntimeNone},
 	}
 	if bound {
 		rf.w.proveVerificationAbsent = func(ctx context.Context, got domain.Run, invocation domain.InvocationID) error {
@@ -199,14 +200,14 @@ type (
 func TestProductionPublicationRefusesBoundRoomsWithoutAbsenceProof(t *testing.T) {
 	t.Parallel()
 	f := newSpecificationFixture(t, false, 4)
-	newRoom := func(domain.ProjectImage, ward.ContainerSize) (ProductionVerificationRoom, error) {
+	newRoom := func(domain.ProjectImage, runnerio.ContainerSize) (ProductionVerificationRoom, error) {
 		return nil, errors.New("unused")
 	}
 	cfg := ProductionPublicationConfig{
 		WorkDir: t.TempDir(), VerifyScratchDir: t.TempDir(), Transport: fakeTransport{}, Publisher: &publish.Publisher{},
 		Artifacts: fakeArtifacts{}, NewRoom: newRoom, HoldOnly: true,
 		ReviewRecovery: func(context.Context) error { return nil },
-		NewBoundRoom: func(domain.ProjectImage, ward.ContainerSize, domain.Run, domain.InvocationID) (ProductionVerificationRoom, error) {
+		NewBoundRoom: func(domain.ProjectImage, runnerio.ContainerSize, domain.Run, domain.InvocationID) (ProductionVerificationRoom, error) {
 			return nil, errors.New("unused")
 		},
 	}
@@ -229,7 +230,7 @@ func TestProductionPublicationPreparesVerifyScratchDir(t *testing.T) {
 	cfg := ProductionPublicationConfig{
 		WorkDir: t.TempDir(), Transport: fakeTransport{}, Publisher: &publish.Publisher{},
 		Artifacts: fakeArtifacts{}, HoldOnly: true,
-		NewRoom: func(domain.ProjectImage, ward.ContainerSize) (ProductionVerificationRoom, error) {
+		NewRoom: func(domain.ProjectImage, runnerio.ContainerSize) (ProductionVerificationRoom, error) {
 			return nil, errors.New("unused")
 		},
 		ReviewRecovery: func(context.Context) error { return nil },
@@ -267,7 +268,7 @@ func productionVerificationClaimsWorkflow(
 	}
 	w := &productionPublicationWorkflow{
 		store: f.store, attention: f.signet, now: func() time.Time { return *f.now }, running: NewRunningWork(),
-		launchBound: ward.LaunchBound{BudgetMiB: budgetMiB, RuntimeVersion: ward.RuntimeNone},
+		launchBound: runnerio.LaunchBound{BudgetMiB: budgetMiB, RuntimeVersion: runnerio.RuntimeNone},
 	}
 	return w, productionPublicationTask{RunID: runID, ProjectID: run.ProjectID, VerificationID: "inv-verification"}, f
 }
@@ -287,7 +288,7 @@ func productionVerificationClaimsOpenReservations(t *testing.T, st *store.Store)
 
 func TestNoImageVerificationReservesNoMemoryUnderABudget(t *testing.T) {
 	t.Parallel()
-	size := ward.DefaultLaunchSize(ward.LaunchVerification).MemoryMiB
+	size := runnerio.DefaultLaunchSize(runnerio.LaunchVerification).MemoryMiB
 	w, task, _ := productionVerificationClaimsWorkflow(t, 2*size)
 	binding := productionBinding{recipeBinding: &domain.RecipeBinding{CommitSHA: strings.Repeat("a", 40)}}
 	end, err := w.reserveVerification(t.Context(), task, binding)

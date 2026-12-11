@@ -25,8 +25,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/gitenv"
 	"github.com/freeside-ai/freeside/daemon/internal/procbound"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/specify"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
 const conformanceOutput = "conformance/output.txt"
@@ -150,17 +151,17 @@ func (t ConformanceTask) InstructionBody() []byte {
 	return []byte("Conformance instruction token: " + t.InstructionNonce + "\n")
 }
 
-func (t ConformanceTask) instructions() ward.VendorInstructions {
+func (t ConformanceTask) instructions() runnerio.VendorInstructions {
 	body := t.InstructionBody()
-	return ward.VendorInstructions{
+	return runnerio.VendorInstructions{
 		Vendor: domain.AgentVendorClaude, Delivery: domain.VendorInstructionDeliveryAppendFile, Present: true,
 		Digest: domain.Digest(contentaddr.Sum(body)), Body: body,
 	}
 }
 
-func ConformanceHandoff(ctx context.Context, in ConformanceInput) (ward.HandoffSpec, error) {
+func ConformanceHandoff(ctx context.Context, in ConformanceInput) (runnerio.HandoffSpec, error) {
 	if in.Volumes == nil || in.Task.ReadNonce == "" || in.Task.InstructionNonce == "" || in.InvocationID == "" {
-		return ward.HandoffSpec{}, fmt.Errorf("incomplete Claude conformance input")
+		return runnerio.HandoffSpec{}, fmt.Errorf("incomplete Claude conformance input")
 	}
 	hs, err := (claudeProvider{volumes: in.Volumes}).HandoffSpec(ctx, stage.ProviderHandoffInput{
 		InvocationID: in.InvocationID, RunID: RunIDFor(in.InvocationID), Seed: in.Task.Seed,
@@ -174,9 +175,9 @@ func ConformanceHandoff(ctx context.Context, in ConformanceInput) (ward.HandoffS
 		Instructions:   in.Task.instructions(),
 	})
 	if err != nil {
-		return ward.HandoffSpec{}, err
+		return runnerio.HandoffSpec{}, err
 	}
-	hs.Class, hs.Size = ward.LaunchConformance, ward.DefaultLaunchSize(ward.LaunchConformance)
+	hs.Class, hs.Size = runnerio.LaunchConformance, runnerio.DefaultLaunchSize(runnerio.LaunchConformance)
 	return hs, nil
 }
 
@@ -322,7 +323,7 @@ func specificationReplyCarriesNonces(exported conformanceExport, task Conformanc
 	return strings.Contains(*output.Reply, task.ReadNonce) && strings.Contains(*output.Reply, task.InstructionNonce)
 }
 
-func JudgeConformance(result *ward.HandoffResult, task ConformanceTask, id domain.InvocationID, authorities []string) (domain.LaunchCapabilitySet, error) {
+func JudgeConformance(result *runnerio.HandoffResult, task ConformanceTask, id domain.InvocationID, authorities []string) (domain.LaunchCapabilitySet, error) {
 	if result == nil {
 		return nil, fmt.Errorf("claude conformance has no export or challenge")
 	}
@@ -382,7 +383,7 @@ func judgeConformanceTranscript(body []byte, sessionID string) (severed, complet
 			Plugins    []json.RawMessage `json:"plugins"`
 			IsError    *bool             `json:"is_error"`
 		}
-		if ward.RejectDuplicateJSONKeys(line) != nil || json.Unmarshal(line, &record) != nil {
+		if strictjson.RejectDuplicateJSONKeys(line) != nil || json.Unmarshal(line, &record) != nil {
 			return false, false, fmt.Errorf("invalid Claude conformance transcript")
 		}
 		if record.Type == "system" && record.Subtype == "init" {

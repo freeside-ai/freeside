@@ -35,6 +35,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/procbound"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 	"github.com/freeside-ai/freeside/daemon/internal/topicstore"
@@ -178,7 +179,7 @@ type preflightConfig struct {
 	AgentTreeCommit             string
 	AuthVolume                  string
 	ReviewInputRoot             string
-	ReviewAuthMode              ward.CodexAuthMode
+	ReviewAuthMode              runnerio.CodexAuthMode
 	ReviewAuthSnapshot          string
 	ReviewInstructions          string
 	PublicationStateDir         string
@@ -918,7 +919,7 @@ func evaluateComposition(
 		ctx, cfg, now, database.ReviewRefreshStrategy == domain.RefreshOnDemand,
 	); credential.Error != nil {
 		failCheck(manifest, "codex_credentials", "Codex credential snapshot is absent, invalid, or below its lifetime floor", "for an expired subscription snapshot, run freesided renew-codex; for an absent or invalid subscription snapshot, run codex login then freesided enroll-codex; for an API-key snapshot, replace it with a valid key")
-	} else if cfg.ReviewAuthMode == ward.CodexAuthSubscription && database.ReviewAuthStoreVolume != credential.ResolvedPath {
+	} else if cfg.ReviewAuthMode == runnerio.CodexAuthSubscription && database.ReviewAuthStoreVolume != credential.ResolvedPath {
 		failCheck(manifest, "codex_credentials", "Codex auth identity is bound to a different host store", "see daemon/README.md: Enroll A Codex Subscription Identity (freesided enroll-codex)")
 	} else if credential.ExpiresAt == nil {
 		passCheck(manifest, "codex_credentials", "Codex API-key snapshot is ready; no expiry is declared")
@@ -1094,7 +1095,7 @@ func inspectCompositionIdentity(ctx context.Context, cfg preflightConfig) (compo
 	if err != nil {
 		return compositionIdentity{}, err
 	}
-	if err := ward.RejectDuplicateJSONKeys(policyFile.body); err != nil {
+	if err := strictjson.RejectDuplicateJSONKeys(policyFile.body); err != nil {
 		return compositionIdentity{}, err
 	}
 	var keys []domain.PolicyKey
@@ -1111,7 +1112,7 @@ func inspectCompositionIdentity(ctx context.Context, cfg preflightConfig) (compo
 	if err != nil {
 		return compositionIdentity{}, err
 	}
-	if err := ward.RejectDuplicateJSONKeys(publicationFile.body); err != nil {
+	if err := strictjson.RejectDuplicateJSONKeys(publicationFile.body); err != nil {
 		return compositionIdentity{}, err
 	}
 	var publication engine.ProductionPublication
@@ -1142,7 +1143,7 @@ func inspectCompositionIdentity(ctx context.Context, cfg preflightConfig) (compo
 		if err != nil {
 			return compositionIdentity{}, err
 		}
-		if err := ward.RejectDuplicateJSONKeys(workUnitFile.body); err != nil {
+		if err := strictjson.RejectDuplicateJSONKeys(workUnitFile.body); err != nil {
 			return compositionIdentity{}, err
 		}
 		var declared submittedWorkUnit
@@ -1461,7 +1462,7 @@ func preflightShadowReviewConfigurationDigest(cfg preflightConfig) (domain.Diges
 		ProviderEndpoints: []string{"api.anthropic.com:443"},
 		ApprovedImage:     cfg.ShadowReviewImage, ObserverImage: cfg.ExporterImage,
 		Model: cfg.Agents.ShadowReviewModel, ReasoningEffort: cfg.Agents.ShadowReviewReasoningEffort,
-	}, cfg.ShadowReviewWorkspaceSizeMB, ward.CodexAuthSetupToken,
+	}, cfg.ShadowReviewWorkspaceSizeMB, runnerio.CodexAuthSetupToken,
 		cfg.Agents.ShadowReviewAuthIdentityID, cfg.Agents.ShadowReviewCostOwner)
 	if err != nil {
 		return "", err
@@ -1701,7 +1702,7 @@ func selectWriterLaunch(tree agenttree.Tree, role domain.RoleName, agent engine.
 
 func resolvePreflightAgents(
 	ctx context.Context, st *store.Store, tree agenttree.Tree, revision domain.Digest,
-	reviewAuthMode ward.CodexAuthMode, shadow bool, now time.Time,
+	reviewAuthMode runnerio.CodexAuthMode, shadow bool, now time.Time,
 ) (preflightAgentSelection, error) {
 	selection := preflightAgentSelection{LineupRevision: revision}
 	for _, role := range []domain.RoleName{domain.RoleImplementer, domain.RoleSpecifier, domain.RoleRemediator} {
@@ -1816,7 +1817,7 @@ func (productionPreflightEnvironment) InspectDatabase(
 			}
 		}
 		switch cfg.ReviewAuthMode {
-		case ward.CodexAuthSubscription:
+		case runnerio.CodexAuthSubscription:
 			reviewIdentity, err := tx.GetAuthIdentity(ctx, cfg.Agents.ReviewAuthIdentityID)
 			inspection.ReviewAuthStoreVolume = reviewIdentity.Interim.AuthStoreVolume
 			inspection.ReviewRefreshStrategy = reviewIdentity.Interim.RefreshStrategy
@@ -1827,7 +1828,7 @@ func (productionPreflightEnvironment) InspectDatabase(
 					err, errors.New("identity cannot support lease-held Codex auth snapshot refresh"),
 				)
 			}
-		case ward.CodexAuthSetupToken:
+		case runnerio.CodexAuthSetupToken:
 			reviewIdentity, err := tx.GetAuthIdentity(ctx, cfg.Agents.ReviewAuthIdentityID)
 			if err != nil || reviewIdentity.ID != cfg.Agents.ReviewAuthIdentityID ||
 				reviewIdentity.Provider != domain.AuthProviderClaude || !reviewIdentity.AuthStoreMutationLease {
@@ -1835,8 +1836,8 @@ func (productionPreflightEnvironment) InspectDatabase(
 					err, errors.New("identity is not a lease-enabled Claude identity"),
 				)
 			}
-		case ward.CodexAuthAPIKey:
-		case ward.CodexAuthCLIHeld:
+		case runnerio.CodexAuthAPIKey:
+		case runnerio.CodexAuthCLIHeld:
 			inspection.ReviewCredentialError = errors.New("preflight does not inspect a CLI-held review identity")
 		}
 		inspection.ProjectImage, inspection.ProjectImageFound, inspection.ProjectImageError = tx.GetProjectImageByRef(ctx, domain.ImageRef(cfg.AgentImage))
@@ -1853,7 +1854,7 @@ func (productionPreflightEnvironment) InspectDatabase(
 		inspection.OpenError = err
 		return inspection
 	}
-	if inspection.ShadowReviewAuthorized && cfg.ReviewAuthMode == ward.CodexAuthSubscription &&
+	if inspection.ShadowReviewAuthorized && cfg.ReviewAuthMode == runnerio.CodexAuthSubscription &&
 		inspection.ReviewCredentialError == nil {
 		adapters, err := wardstore.New(st)
 		if err != nil {
@@ -2011,7 +2012,7 @@ func (productionPreflightEnvironment) CheckAuthVolume(
 	for _, volume := range volumes {
 		if volume.Name == name {
 			return ward.InspectCredentialVolumeManifest(
-				ctx, runtime, exporterImage, name, ward.CredentialManifestSetupToken, authorize,
+				ctx, runtime, exporterImage, name, runnerio.CredentialManifestSetupToken, authorize,
 			)
 		}
 	}

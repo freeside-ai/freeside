@@ -9,9 +9,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 const (
@@ -21,7 +21,7 @@ const (
 
 func ComposeFakeWorkflow(
 	st *store.Store, attention *signet.Service, driver exec.StageDriver,
-	lock *daemonlock.Lock, bound ward.LaunchBound, running *engine.RunningWork, logger *slog.Logger,
+	lock *daemonlock.Lock, bound runnerio.LaunchBound, running *engine.RunningWork, logger *slog.Logger,
 ) (*engine.Engine, error) {
 	walkingSkeletonOptions := []engine.Option{
 		engine.WithDaemonLock(lock), engine.WithMachineCapacity(bound), engine.WithRunningWork(running),

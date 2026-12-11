@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
@@ -57,7 +58,7 @@ func TestModelCatalogRefreshDiscoversEachEnabledClaudeEnrollment(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	token, err := ward.NewSetupToken([]byte(authAddTestToken))
+	token, err := runnerio.NewSetupToken([]byte(authAddTestToken))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,14 +68,14 @@ func TestModelCatalogRefreshDiscoversEachEnabledClaudeEnrollment(t *testing.T) {
 	observedAt := time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC)
 	refresh := modelCatalogRefresh{
 		store: st,
-		readToken: func(_ context.Context, id domain.ClientEnrollmentID, ordinal int) (ward.SetupToken, error) {
+		readToken: func(_ context.Context, id domain.ClientEnrollmentID, ordinal int) (runnerio.SetupToken, error) {
 			read = append(read, string(id))
 			if ordinal != 1 {
 				t.Errorf("read %s generation %d, want the current one", id, ordinal)
 			}
 			return token, nil
 		},
-		discover: func(_ context.Context, image string, _ ward.SetupToken) (ward.ModelReport, error) {
+		discover: func(_ context.Context, image string, _ runnerio.SetupToken) (ward.ModelReport, error) {
 			if image != modelDiscoveryTestImage {
 				t.Errorf("discovered through %q", image)
 			}
@@ -109,7 +110,7 @@ func TestModelCatalogRefreshDiscoversEachEnabledClaudeEnrollment(t *testing.T) {
 
 func TestModelCatalogRefreshSettlesTheDispatchHold(t *testing.T) {
 	t.Parallel()
-	token, err := ward.NewSetupToken([]byte(authAddTestToken))
+	token, err := runnerio.NewSetupToken([]byte(authAddTestToken))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,10 +139,10 @@ func TestModelCatalogRefreshSettlesTheDispatchHold(t *testing.T) {
 			discovered := false
 			refresh := modelCatalogRefresh{
 				store: st,
-				readToken: func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error) {
+				readToken: func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error) {
 					return token, nil
 				},
-				discover: func(context.Context, string, ward.SetupToken) (ward.ModelReport, error) {
+				discover: func(context.Context, string, runnerio.SetupToken) (ward.ModelReport, error) {
 					discovered = true
 					if !held() {
 						t.Error("the dispatch hold closed before the probe ran")

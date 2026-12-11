@@ -5,7 +5,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/claude"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 func TestConformanceSuiteFixtureSeedsARunSizedWorkspace(t *testing.T) {
@@ -19,7 +19,7 @@ func TestConformanceSuiteFixtureSeedsARunSizedWorkspace(t *testing.T) {
 	if fx.WorkspaceSizeMB != claude.WorkspaceSizeMB {
 		t.Fatalf("conformance workspace = %d MB, want a run's %d MB", fx.WorkspaceSizeMB, claude.WorkspaceSizeMB)
 	}
-	if fx.Seed.Mode != ward.SeedBaseCheckout || fx.Seed.SourceDir != "/seed/.conf-0000000000000000" {
+	if fx.Seed.Mode != runnerio.SeedBaseCheckout || fx.Seed.SourceDir != "/seed/.conf-0000000000000000" {
 		t.Fatalf("conformance seed = %+v, want the base checkout it was given", fx.Seed)
 	}
 }

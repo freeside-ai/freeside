@@ -27,10 +27,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/macverify"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/specify"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 const (
@@ -499,7 +499,7 @@ func checkSubmittedPolicy(policyPath string, runID domain.RunID) (domain.Resolve
 	if err != nil {
 		return domain.ResolvedPolicy{}, err
 	}
-	if _, err := ward.ResolveLaunchSizes(policy.Keys, ward.LaunchBound{}); err != nil {
+	if _, err := runnerio.ResolveLaunchSizes(policy.Keys, runnerio.LaunchBound{}); err != nil {
 		return domain.ResolvedPolicy{}, err
 	}
 	if _, err := specify.ParsePolicy(policy); err != nil {

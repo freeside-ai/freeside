@@ -21,9 +21,7 @@ import (
 )
 
 const (
-	codexAuthRefreshIssuer        = "https://auth.openai.com"
 	codexAuthRefreshEndpoint      = codexAuthRefreshIssuer + "/oauth/token"
-	codexAuthRefreshClientID      = "app_EMoamEEZ73f0CkXaXp7hrann"
 	codexAuthRefreshLeaseDuration = 2 * time.Minute
 	codexAuthRefreshResponseLimit = 1 << 20
 	codexAuthStartTimeout         = 30 * time.Second

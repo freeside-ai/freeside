@@ -487,7 +487,7 @@ func (f *fakeRuntime) CreateContainer(ctx context.Context, spec ContainerSpec) e
 			return err
 		}
 	}
-	if err := spec.Size.validate(); err != nil {
+	if err := spec.Size.Validate(); err != nil {
 		return fmt.Errorf("refusing to create container %q: %w", spec.Name, err)
 	}
 	for _, m := range spec.Mounts {

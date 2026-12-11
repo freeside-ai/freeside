@@ -15,10 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-var ErrInvalidJournalRecord = errors.New("invalid handoff journal record")
-
-var ErrJournalRecordNotFound = errors.New("handoff journal record not found")
-
 type HandoffJournalOutcome string
 
 const (
@@ -104,28 +100,6 @@ func (s HandoffJournalState) validate() error {
 	return nil
 }
 
-type HandoffJournalInstructions struct {
-	CompositionVersion       string `json:"composition_version"`
-	HostDigest               string `json:"host_digest"`
-	RepositoryManifestDigest string `json:"repository_manifest_digest"`
-	BundleDigest             string `json:"bundle_digest"`
-}
-
-func (i HandoffJournalInstructions) validate() error {
-	if i.CompositionVersion != instructionCompositionVersion {
-		return errors.New("handoff journal instruction composition version is invalid")
-	}
-	if i.HostDigest != instructionSourceAbsent &&
-		!sha256HexPattern.MatchString(i.HostDigest) {
-		return errors.New("handoff journal host-instruction digest is invalid")
-	}
-	if !sha256HexPattern.MatchString(i.RepositoryManifestDigest) ||
-		!sha256HexPattern.MatchString(i.BundleDigest) {
-		return errors.New("handoff journal instruction bundle digest is invalid")
-	}
-	return nil
-}
-
 type HandoffJournalRecord struct {
 	RunID                      string                      `json:"run_id"`
 	OwnershipToken             string                      `json:"ownership_token"`
@@ -187,7 +161,7 @@ func (r HandoffJournalRecord) Validate() error {
 		}
 	}
 	if r.Instructions != nil {
-		if err := r.Instructions.validate(); err != nil {
+		if err := r.Instructions.Validate(); err != nil {
 			return fmt.Errorf("%w: %w", ErrInvalidJournalRecord, err)
 		}
 	}

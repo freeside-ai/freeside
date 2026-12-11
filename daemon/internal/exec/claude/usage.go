@@ -13,7 +13,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
 var (
@@ -23,7 +23,7 @@ var (
 )
 
 func (claudeProvider) ClassifyQuotaRefusal(transcript []byte) *domain.QuotaRefusal {
-	return exec.ClassifyClaudeQuotaRefusal(transcript, ward.RejectDuplicateJSONKeys)
+	return exec.ClassifyClaudeQuotaRefusal(transcript, strictjson.RejectDuplicateJSONKeys)
 }
 
 func (claudeProvider) ExtractFailureUsage(transcript []byte, observedAt time.Time) []exec.UsageMeasurement {
@@ -33,12 +33,12 @@ func (claudeProvider) ExtractFailureUsage(transcript []byte, observedAt time.Tim
 func ExtractUsage(transcript []byte, observedAt time.Time) []exec.UsageMeasurement {
 	return exec.ExtractClaudeUsage(
 		transcript, observedAt, domain.UsageSourceAdapterTranscript,
-		ward.RejectDuplicateJSONKeys,
+		strictjson.RejectDuplicateJSONKeys,
 	)
 }
 
 func ExtractUsageCapture(transcript []byte, observedAt time.Time) *exec.ClaudeUsageCapture {
-	return exec.ExtractClaudeUsageCapture(transcript, observedAt, ward.RejectDuplicateJSONKeys)
+	return exec.ExtractClaudeUsageCapture(transcript, observedAt, strictjson.RejectDuplicateJSONKeys)
 }
 
 func (claudeProvider) ExtractUsage(

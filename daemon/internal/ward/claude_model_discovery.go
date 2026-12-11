@@ -128,7 +128,7 @@ func DecodeClaudeModelReport(out LineupProbeOutput, token SetupToken) (ModelRepo
 		}
 		report.Models = append(report.Models, model)
 	}
-	if reportCarriesSecret(report, [][]byte{bytes.TrimPrefix(token.value, []byte(setupTokenPrefix))}) {
+	if reportCarriesSecret(report, [][]byte{bytes.TrimPrefix(token.Reveal(), []byte(setupTokenPrefix))}) {
 		return ModelReport{}, ErrModelReportCarriesCredential
 	}
 	if err := domain.ValidateDiscoveredModels(report.Models); err != nil {

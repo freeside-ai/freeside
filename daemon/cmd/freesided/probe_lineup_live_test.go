@@ -10,6 +10,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
@@ -26,7 +27,7 @@ func TestLiveProbeLineup(t *testing.T) {
 		}
 		return value
 	}
-	token, err := ward.NewSetupToken([]byte(required("CLAUDE_CODE_OAUTH_TOKEN")))
+	token, err := runnerio.NewSetupToken([]byte(required("CLAUDE_CODE_OAUTH_TOKEN")))
 	if err != nil {
 		t.Fatal("CLAUDE_CODE_OAUTH_TOKEN is not a setup token")
 	}
@@ -35,7 +36,7 @@ func TestLiveProbeLineup(t *testing.T) {
 	reviewAuth := required("FREESIDE_WARD_CODEX_REVIEW_AUTH")
 	var settings loadedDeputySettings
 	settings.Review.InputRoot, settings.Review.AuthSnapshot = filepath.Dir(reviewAuth), reviewAuth
-	settings.Review.AuthMode = ward.CodexAuthSubscription
+	settings.Review.AuthMode = runnerio.CodexAuthSubscription
 	settings.Judgment.ClaudeBin = required("FREESIDE_JUDGMENT_CLI")
 	settings.Judgment.ClaudeSHA256 = required("FREESIDE_JUDGMENT_CLI_SHA256")
 	bin, err := exec.LookPath("container")
@@ -48,7 +49,7 @@ func TestLiveProbeLineup(t *testing.T) {
 	claudeReview := settings
 	claudeReview.Review.InputRoot = t.TempDir()
 	claudeReview.Review.AuthSnapshot = filepath.Join(claudeReview.Review.InputRoot, "setup-token")
-	claudeReview.Review.AuthMode = ward.CodexAuthSetupToken
+	claudeReview.Review.AuthMode = runnerio.CodexAuthSetupToken
 	if err := os.WriteFile(claudeReview.Review.AuthSnapshot, []byte(token.Reveal()), 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
@@ -76,7 +77,7 @@ func TestModelCatalogRefreshDiscoversAntigravityEnrollmentsForAnAntigravityRevie
 	at := time.Now().UTC().Add(-time.Hour)
 	seedUsageEnrollment(t, st, "auth-claude", "enroll-claude", "pool-claude", domain.HarnessClientClaudeCode, at)
 	seedAntigravityEnrollment(t, st, "auth-agy", "enroll-agy", at)
-	token, err := ward.NewSetupToken([]byte(authAddTestToken))
+	token, err := runnerio.NewSetupToken([]byte(authAddTestToken))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,11 +87,11 @@ func TestModelCatalogRefreshDiscoversAntigravityEnrollmentsForAnAntigravityRevie
 	observedAt := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
 	refresh := modelCatalogRefresh{
 		store: st,
-		readToken: func(_ context.Context, id domain.ClientEnrollmentID, _ int) (ward.SetupToken, error) {
+		readToken: func(_ context.Context, id domain.ClientEnrollmentID, _ int) (runnerio.SetupToken, error) {
 			order = append(order, string(id))
 			return token, nil
 		},
-		discover: func(context.Context, string, ward.SetupToken) (ward.ModelReport, error) {
+		discover: func(context.Context, string, runnerio.SetupToken) (ward.ModelReport, error) {
 			return discoveredReport("opus"), nil
 		},
 		image:            modelDiscoveryTestImage,
@@ -155,7 +156,7 @@ func TestModelCatalogRefreshDiscoversAntigravityOnlyForAnUnattendedCLIHeldReview
 	t.Parallel()
 	reviewer := ClaudeDriverConfig{
 		OperatingMode: domain.ModeUnattended, ReviewImage: antigravityModelDiscoveryTestImage,
-		ReviewAuthMode: ward.CodexAuthCLIHeld,
+		ReviewAuthMode: runnerio.CodexAuthCLIHeld,
 	}
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
 	configured := newModelCatalogRefresh(st, reviewer, "container", "", nil, nil, slog.New(slog.DiscardHandler))
@@ -164,7 +165,7 @@ func TestModelCatalogRefreshDiscoversAntigravityOnlyForAnUnattendedCLIHeldReview
 			configured.antigravityImage, configured.discoverAntigravity != nil)
 	}
 	subscription := reviewer
-	subscription.ReviewAuthMode = ward.CodexAuthSubscription
+	subscription.ReviewAuthMode = runnerio.CodexAuthSubscription
 	attended := reviewer
 	attended.OperatingMode = domain.ModeAttendedDev
 	noImage := reviewer

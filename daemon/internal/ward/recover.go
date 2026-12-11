@@ -12,47 +12,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
-	"github.com/freeside-ai/freeside/daemon/internal/export"
 )
-
-type RecoveryOutcome string
-
-const (
-	RecoveryExported RecoveryOutcome = "exported"
-	RecoveryFailed   RecoveryOutcome = "failed"
-	RecoveryCanceled RecoveryOutcome = "canceled"
-	RecoveryLoss     RecoveryOutcome = "loss"
-)
-
-var AllRecoveryOutcomes = []RecoveryOutcome{
-	RecoveryExported, RecoveryCanceled, RecoveryFailed, RecoveryLoss,
-}
-
-func (o RecoveryOutcome) valid() bool {
-	switch o {
-	case RecoveryExported, RecoveryCanceled, RecoveryFailed, RecoveryLoss:
-		return true
-	default:
-		return false
-	}
-}
-
-type RecoveryResult struct {
-	Outcome           RecoveryOutcome
-	Admission         exec.Admission
-	LossCause         string
-	LossCheck         *domain.HandoffCheckFailure
-	FailureStatus     int
-	MemoryLimitKill   bool
-	FailureEvidence   *FailureEvidence
-	ExportDir         string
-	Manifest          export.Manifest
-	Evidence          export.EvidenceManifest
-	EvidencePresent   bool
-	CommitPlanPresent bool
-	Workspace         WorkspaceObservation
-	AuthStore         AuthStoreObservation
-}
 
 func (b *Backend) Recover(ctx context.Context, runID string, hs HandoffSpec) (result *RecoveryResult, err error) {
 	ctx, cancel := context.WithTimeout(ctx, b.cfg.HandoffTimeout)
@@ -79,7 +39,7 @@ func (b *Backend) Recover(ctx context.Context, runID string, hs HandoffSpec) (re
 		hs.Agent.InstructionPolicy.Boundaries,
 	)
 	hs.RegistryHosts = slices.Clone(hs.RegistryHosts)
-	if err := hs.validate(); err != nil {
+	if err := hs.Validate(); err != nil {
 		return nil, err
 	}
 	if hs.RunID != rec.RunID {
@@ -95,7 +55,7 @@ func (b *Backend) Recover(ctx context.Context, runID string, hs HandoffSpec) (re
 	if (hs.AuthStoreLease == nil) != (rec.Lease == nil && rec.ReadHold == nil) {
 		return nil, fmt.Errorf("%w: record and spec disagree on the auth-store lease", ErrInvalidJournalRecord)
 	}
-	if rec.ReadHold != nil && hs.leasedCredentialWritable() {
+	if rec.ReadHold != nil && leasedCredentialWritable(hs) {
 		return nil, fmt.Errorf("%w: record holds a shared read hold for a writable credential mount", ErrInvalidJournalRecord)
 	}
 	if rec.ReadHold != nil &&
@@ -181,7 +141,7 @@ func (b *Backend) Recover(ctx context.Context, runID string, hs HandoffSpec) (re
 		if verr != nil {
 			return nil, fmt.Errorf("re-gate auth-store volume for identity %q: %w", id, verr)
 		}
-		if mounted := hs.leasedCredentialVolume(); boundVolume != mounted {
+		if mounted := leasedCredentialVolume(hs); boundVolume != mounted {
 			return nil, fmt.Errorf(
 				"%w: identity %q is bound to auth-store volume %q, not the record's credential mount %q",
 				ErrInvalidJournalRecord, id, boundVolume, mounted)

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
@@ -24,8 +25,8 @@ func IsInvocationStallNotice(itemID string, id domain.InvocationID) bool {
 
 func InvocationStallNotice(
 	st *store.Store, interval time.Duration, now func() time.Time,
-) func(context.Context, domain.InvocationID, ward.StallReport) error {
-	return func(ctx context.Context, id domain.InvocationID, report ward.StallReport) error {
+) func(context.Context, domain.InvocationID, runnerio.StallReport) error {
+	return func(ctx context.Context, id domain.InvocationID, report runnerio.StallReport) error {
 		return st.Write(ctx, func(tx *store.WriteTx) error {
 			open, err := OpenInvocationStallNotices(ctx, tx, func(itemID string) bool {
 				return IsInvocationStallNotice(itemID, id)
@@ -62,7 +63,7 @@ const (
 		"on its task. Otherwise the writer still ends at its unchanged hard budget."
 )
 
-func invocationStallReason(id domain.InvocationID, interval time.Duration, report ward.StallReport) string {
+func invocationStallReason(id domain.InvocationID, interval time.Duration, report runnerio.StallReport) string {
 	pressure := report.MemoryPressure
 	if pressure == nil {
 		return invocationSilenceReason(id, interval, report.Silence)
@@ -76,7 +77,7 @@ func invocationStallReason(id domain.InvocationID, interval time.Duration, repor
 		int(pressure.Held/time.Minute), int(ward.MemoryPressureEndWindow/time.Minute))
 }
 
-func invocationSilenceReason(id domain.InvocationID, interval time.Duration, silence *ward.WriterSilence) string {
+func invocationSilenceReason(id domain.InvocationID, interval time.Duration, silence *runnerio.WriterSilence) string {
 	quiet := fmt.Sprintf("Invocation %s has had no provider response for %s.", id, interval)
 	if silence == nil {
 		return quiet + " A quiet provider is all the daemon observed, because the writer's container CPU use " +
@@ -96,7 +97,7 @@ func invocationSilenceReason(id domain.InvocationID, interval time.Duration, sil
 func InvocationStalledItem(
 	ctx context.Context, tx *store.WriteTx, id domain.InvocationID, interval time.Duration, createdAt time.Time,
 ) (domain.AttentionItem, error) {
-	reason := invocationStallReason(id, interval, ward.StallReport{Stalled: true})
+	reason := invocationStallReason(id, interval, runnerio.StallReport{Stalled: true})
 	return invocationStalledItem(ctx, tx, id, reason, createdAt)
 }
 

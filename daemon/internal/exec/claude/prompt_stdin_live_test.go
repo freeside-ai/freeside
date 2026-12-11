@@ -16,6 +16,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
@@ -96,7 +97,7 @@ func runNetworklessClaudeProbe(t *testing.T, input map[string][]byte) []byte {
 	labels := []ward.Label{{Key: "freeside.prompt-probe", Value: name}}
 	spec := ward.ContainerSpec{
 		Name: name, Image: image, NetworkDisabled: true, Labels: labels,
-		Size:    ward.DefaultLaunchSize(ward.LaunchConformance),
+		Size:    runnerio.DefaultLaunchSize(runnerio.LaunchConformance),
 		Command: []string{"sh", "-c", "n=0; while [ ! -f /probe-ready/ready ]; do n=$((n+1)); [ \"$n\" -lt 90 ] || exit 1; sleep 1; done; exec node /probe/probe.cjs"},
 	}
 	if err := rt.CreateContainer(ctx, spec); err != nil {

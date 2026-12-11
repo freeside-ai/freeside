@@ -16,6 +16,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
@@ -385,18 +386,18 @@ func TestReentryStopsOnAVerificationMemoryLimitKill(t *testing.T) {
 	task := newReentryTask("project-reentry", reentrySuccessorForTest(
 		productionReadyItemID("run-reentry"), domain.ReadinessInvalidationBaseAdvanced))
 	base := task.Successor.Reentry.BaseSHA
-	kill := func(class ward.LaunchClass) error {
+	kill := func(class runnerio.LaunchClass) error {
 		return fmt.Errorf("clean re-entry verification: %w", &ward.MemoryLimitError{
-			Class: class, Size: ward.DefaultLaunchSize(class), Cause: errors.New("exited 137"),
+			Class: class, Size: runnerio.DefaultLaunchSize(class), Cause: errors.New("exited 137"),
 		})
 	}
-	reason, stop := reentryMemoryLimitReason(task, base, kill(ward.LaunchVerification))
+	reason, stop := reentryMemoryLimitReason(task, base, kill(runnerio.LaunchVerification))
 	if !stop || !strings.Contains(reason, task.HeadSHA) || !strings.Contains(reason, base) ||
-		!strings.Contains(reason, ward.PolicyVerificationMemoryMiB) {
+		!strings.Contains(reason, runnerio.PolicyVerificationMemoryMiB) {
 		t.Errorf("stop = %t, reason = %q", stop, reason)
 	}
 	for _, cause := range []error{
-		nil, kill(ward.LaunchWriter), kill(ward.LaunchReview), verify.ErrGitPlumbing,
+		nil, kill(runnerio.LaunchWriter), kill(runnerio.LaunchReview), verify.ErrGitPlumbing,
 		productionPublicationRetryableError(errors.New("runtime unavailable")),
 	} {
 		if reason, stop := reentryMemoryLimitReason(task, base, cause); stop || reason != "" {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
@@ -36,7 +37,7 @@ func TestModelCatalogRefreshDiscoversCodexEnrollmentsForACodexReviewer(t *testin
 	at := time.Now().UTC().Add(-time.Hour)
 	seedUsageEnrollment(t, st, "auth-claude", "enroll-claude", "pool-claude", domain.HarnessClientClaudeCode, at)
 	seedUsageEnrollment(t, st, "auth-codex", "enroll-codex", "pool-codex", domain.HarnessClientCodexCLI, at)
-	token, err := ward.NewSetupToken([]byte(authAddTestToken))
+	token, err := runnerio.NewSetupToken([]byte(authAddTestToken))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,11 +47,11 @@ func TestModelCatalogRefreshDiscoversCodexEnrollmentsForACodexReviewer(t *testin
 	observedAt := time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC)
 	refresh := modelCatalogRefresh{
 		store: st,
-		readToken: func(_ context.Context, id domain.ClientEnrollmentID, _ int) (ward.SetupToken, error) {
+		readToken: func(_ context.Context, id domain.ClientEnrollmentID, _ int) (runnerio.SetupToken, error) {
 			order = append(order, string(id))
 			return token, nil
 		},
-		discover: func(context.Context, string, ward.SetupToken) (ward.ModelReport, error) {
+		discover: func(context.Context, string, runnerio.SetupToken) (ward.ModelReport, error) {
 			return discoveredReport("opus"), nil
 		},
 		image:      modelDiscoveryTestImage,
@@ -102,11 +103,11 @@ func TestModelCatalogRefreshSkipsCodexEnrollmentsNotOnOAuth(t *testing.T) {
 	discovered := 0
 	refresh := modelCatalogRefresh{
 		store: st,
-		readToken: func(_ context.Context, id domain.ClientEnrollmentID, _ int) (ward.SetupToken, error) {
+		readToken: func(_ context.Context, id domain.ClientEnrollmentID, _ int) (runnerio.SetupToken, error) {
 			t.Errorf("read setup token for %s; no enrollment is a Claude target", id)
-			return ward.SetupToken{}, errors.New("unexpected setup-token read")
+			return runnerio.SetupToken{}, errors.New("unexpected setup-token read")
 		},
-		discover: func(context.Context, string, ward.SetupToken) (ward.ModelReport, error) {
+		discover: func(context.Context, string, runnerio.SetupToken) (ward.ModelReport, error) {
 			t.Error("Claude discovery ran; no enrollment is a Claude target")
 			return ward.ModelReport{}, errors.New("unexpected Claude discovery")
 		},
@@ -138,12 +139,12 @@ func TestModelCatalogRefreshSkipsCodexWithoutACodexReviewer(t *testing.T) {
 	t.Parallel()
 	codexReviewer := ClaudeDriverConfig{
 		OperatingMode: domain.ModeUnattended, ReviewImage: codexModelDiscoveryTestImage,
-		ReviewInputRoot: "/private/review", ReviewAuthMode: ward.CodexAuthSubscription,
+		ReviewInputRoot: "/private/review", ReviewAuthMode: runnerio.CodexAuthSubscription,
 	}
 	claudeReviewer := codexReviewer
-	claudeReviewer.ReviewAuthMode = ward.CodexAuthSetupToken
+	claudeReviewer.ReviewAuthMode = runnerio.CodexAuthSetupToken
 	apiKeyReviewer := codexReviewer
-	apiKeyReviewer.ReviewAuthMode = ward.CodexAuthAPIKey
+	apiKeyReviewer.ReviewAuthMode = runnerio.CodexAuthAPIKey
 	attended := codexReviewer
 	attended.OperatingMode = domain.ModeAttendedDev
 	if !codexReviewerConfigured(codexReviewer) {

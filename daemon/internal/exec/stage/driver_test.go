@@ -25,6 +25,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
@@ -48,7 +49,7 @@ const (
 )
 
 var testCredentialMountPolicy = CredentialMountPolicy{
-	Target: "/var/lib/freeside/test-token", Manifest: ward.CredentialManifestSetupToken,
+	Target: "/var/lib/freeside/test-token", Manifest: runnerio.CredentialManifestSetupToken,
 }
 
 type testVolumeLookup interface {
@@ -58,7 +59,7 @@ type testVolumeLookup interface {
 type testProvider struct {
 	volumes            testVolumeLookup
 	handoffInputMutate func(*ProviderHandoffInput)
-	handoffMutate      func(*ward.HandoffSpec)
+	handoffMutate      func(*runnerio.HandoffSpec)
 	runIDFor           func(domain.InvocationID) string
 	workspaceFor       func(domain.InvocationID) string
 	usageExtractor     func(string, export.EvidenceManifest, time.Time) ([]exec.UsageMeasurement, error)
@@ -175,7 +176,7 @@ func agentCommand(prompt, _ string, _ domain.InvocationID, preparation []string)
 
 func (p testProvider) HandoffSpec(
 	ctx context.Context, in ProviderHandoffInput,
-) (ward.HandoffSpec, error) {
+) (runnerio.HandoffSpec, error) {
 	if p.handoffInputMutate != nil {
 		p.handoffInputMutate(&in)
 	}
@@ -185,35 +186,35 @@ func (p testProvider) HandoffSpec(
 	if spec.CredentialMode != domain.CredentialSubscriptionContained ||
 		!enforceable || spec.AuthIdentityID == "" ||
 		spec.Workspace != p.Workspace(in.InvocationID) {
-		return ward.HandoffSpec{}, ErrUnsupportedStart
+		return runnerio.HandoffSpec{}, ErrUnsupportedStart
 	}
 	volume := testAuthVol
 	if p.volumes != nil {
 		var err error
 		volume, err = p.volumes.AuthStoreVolume(ctx, spec.AuthIdentityID, in.InvocationID)
 		if err != nil {
-			return ward.HandoffSpec{}, err
+			return runnerio.HandoffSpec{}, err
 		}
 	}
-	hs := ward.HandoffSpec{
+	hs := runnerio.HandoffSpec{
 		RunID: in.RunID,
-		Seed:  ward.WorkspaceSeed{Mode: ward.SeedBaseCheckout, SourceDir: in.Seed, Base: spec.Base},
-		Agent: ward.AgentSpec{
+		Seed:  runnerio.WorkspaceSeed{Mode: runnerio.SeedBaseCheckout, SourceDir: in.Seed, Base: spec.Base},
+		Agent: runnerio.AgentSpec{
 			Image: string(spec.ImageRef), Command: agentCommand(in.Prompt, "session", in.InvocationID, in.Preparation),
 			Env: []string{
 				"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=safe.directory",
 				"GIT_CONFIG_VALUE_0=" + workspaceDir,
 			},
 			EgressProfile: spec.EgressProfile, OutcomeMarkerPath: writerOutcomePath,
-			LaunchState: ward.LaunchStateClaudeClean,
-			CredentialMounts: []ward.CredentialMount{{
+			LaunchState: runnerio.LaunchStateClaudeClean,
+			CredentialMounts: []runnerio.CredentialMount{{
 				Volume: volume, Target: "/var/lib/freeside/test-token",
-				Manifest: ward.CredentialManifestSetupToken,
+				Manifest: runnerio.CredentialManifestSetupToken,
 			}},
 			VendorInstructions: in.Instructions,
-			PromptFile:         ward.NewPromptFile([]byte(in.Prompt)),
+			PromptFile:         runnerio.NewPromptFile([]byte(in.Prompt)),
 		},
-		AuthStoreLease: &ward.AuthStoreLeaseClaim{
+		AuthStoreLease: &runnerio.AuthStoreLeaseClaim{
 			AuthIdentityID: spec.AuthIdentityID, Holder: in.InvocationID,
 		},
 	}
@@ -225,20 +226,20 @@ func (p testProvider) HandoffSpec(
 
 type stubGate struct {
 	mu             sync.Mutex
-	specs          []ward.HandoffSpec
-	handoffFn      func(ward.HandoffSpec) (*ward.HandoffResult, error)
-	handoffCtxFn   func(context.Context, ward.HandoffSpec) (*ward.HandoffResult, error)
+	specs          []runnerio.HandoffSpec
+	handoffFn      func(runnerio.HandoffSpec) (*runnerio.HandoffResult, error)
+	handoffCtxFn   func(context.Context, runnerio.HandoffSpec) (*runnerio.HandoffResult, error)
 	handoffStarted func(string) (bool, error)
 	cancelFn       func(string) error
 	quiescentFn    func(string) error
 	neverLaunched  func(string, domain.InvocationID) error
-	recoverFn      func(string, ward.HandoffSpec) (*ward.RecoveryResult, error)
+	recoverFn      func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error)
 	authenticateFn func(string, string) error
 	liveReadFn     func(context.Context, string, int64, int) ([]byte, error)
 	releases       [][]string
 }
 
-func (g *stubGate) Handoff(ctx context.Context, hs ward.HandoffSpec) (*ward.HandoffResult, error) {
+func (g *stubGate) Handoff(ctx context.Context, hs runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
 	g.mu.Lock()
 	g.specs = append(g.specs, hs)
 	g.mu.Unlock()
@@ -279,7 +280,7 @@ func (g *stubGate) NeverLaunched(_ context.Context, runID string, id domain.Invo
 	return g.neverLaunched(runID, id)
 }
 
-func (g *stubGate) Recover(_ context.Context, runID string, hs ward.HandoffSpec) (*ward.RecoveryResult, error) {
+func (g *stubGate) Recover(_ context.Context, runID string, hs runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
 	if g.recoverFn == nil {
 		return nil, errors.New("no recovery scripted")
 	}
@@ -297,7 +298,7 @@ func (g *stubGate) AuthenticateReleasedExport(
 
 func (g *stubGate) ReadLiveTranscript(ctx context.Context, runID string, offset int64, maxBytes int) ([]byte, error) {
 	if g.liveReadFn == nil {
-		return nil, ward.ErrNoLiveWriter
+		return nil, runnerio.ErrNoLiveWriter
 	}
 	return g.liveReadFn(ctx, runID, offset, maxBytes)
 }
@@ -320,7 +321,7 @@ func (g *stubGate) releaseCalls() int {
 	return len(g.releases)
 }
 
-func (g *stubGate) lastSpec(t *testing.T) ward.HandoffSpec {
+func (g *stubGate) lastSpec(t *testing.T) runnerio.HandoffSpec {
 	t.Helper()
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -1351,7 +1352,7 @@ func TestCloseCancelsAndAwaitsLiveSessions(t *testing.T) {
 			close(cancellationRequested)
 			return nil
 		},
-		handoffCtxFn: func(ctx context.Context, _ ward.HandoffSpec) (*ward.HandoffResult, error) {
+		handoffCtxFn: func(ctx context.Context, _ runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
 			close(entered)
 			<-ctx.Done()
 			close(canceled)
@@ -1405,7 +1406,7 @@ func TestCloseDrainsEverySessionAfterCancellationAmendmentFailure(t *testing.T) 
 	cancelErr := errors.New("journal temporarily unavailable")
 	gate := &stubGate{
 		cancelFn: func(string) error { return cancelErr },
-		handoffCtxFn: func(ctx context.Context, _ ward.HandoffSpec) (*ward.HandoffResult, error) {
+		handoffCtxFn: func(ctx context.Context, _ runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
 			entered <- struct{}{}
 			<-ctx.Done()
 			canceled <- struct{}{}
@@ -1486,7 +1487,7 @@ func TestCancelMakesPreJournalSeedTerminal(t *testing.T) {
 	t.Parallel()
 	records := newStubExports()
 	d := newTestDriver(t, &stubGate{
-		cancelFn: func(string) error { return ward.ErrJournalRecordNotFound },
+		cancelFn: func(string) error { return runnerio.ErrJournalRecordNotFound },
 	}, records)
 	entered := make(chan struct{})
 	d.seeder = cancelSeeder{entered: entered}
@@ -1519,7 +1520,7 @@ func TestCancelRemainsAvailableAfterCurrentPolicyDrifts(t *testing.T) {
 	t.Parallel()
 	records := newStubExports()
 	d := newTestDriver(t, &stubGate{
-		cancelFn: func(string) error { return ward.ErrJournalRecordNotFound },
+		cancelFn: func(string) error { return runnerio.ErrJournalRecordNotFound },
 	}, records)
 	entered := make(chan struct{})
 	d.seeder = cancelSeeder{entered: entered}
@@ -1549,7 +1550,7 @@ func TestPreJournalCancellationPersistenceFailureRetainsRetry(t *testing.T) {
 	t.Parallel()
 	records := newStubExports()
 	d := newTestDriver(t, &stubGate{
-		cancelFn: func(string) error { return ward.ErrJournalRecordNotFound },
+		cancelFn: func(string) error { return runnerio.ErrJournalRecordNotFound },
 	}, records)
 	entered := make(chan struct{})
 	d.seeder = cancelSeeder{entered: entered}
@@ -1696,7 +1697,7 @@ func TestHandoffSpecBindsContainmentAndInstructions(t *testing.T) {
 	d := newTestDriver(t, gate, newStubExports())
 	spec := testStartSpec()
 	inputs := stageInputs(t, &spec)
-	instructions, err := ward.VendorInstructionsFromStageInputs(inputs)
+	instructions, err := runnerio.VendorInstructionsFromStageInputs(inputs)
 	if err != nil {
 		t.Fatalf("vendor instructions: %v", err)
 	}
@@ -1720,7 +1721,7 @@ func TestHandoffSpecBindsContainmentAndInstructions(t *testing.T) {
 	}
 	mount := hs.Agent.CredentialMounts[0]
 	if mount.Volume != testAuthVol || mount.Writable ||
-		mount.Manifest != ward.CredentialManifestSetupToken {
+		mount.Manifest != runnerio.CredentialManifestSetupToken {
 		t.Errorf(
 			"credential mount = %#v, want the manifest-verified trusted token volume read-only",
 			mount,
@@ -1729,7 +1730,7 @@ func TestHandoffSpecBindsContainmentAndInstructions(t *testing.T) {
 	if mount.Target == "/root/.claude" || strings.HasPrefix(mount.Target, "/root/.claude/") {
 		t.Errorf("credential mount target %q collides with the read-only instruction mount", mount.Target)
 	}
-	if hs.Agent.LaunchState != ward.LaunchStateClaudeClean {
+	if hs.Agent.LaunchState != runnerio.LaunchStateClaudeClean {
 		t.Errorf("launch state = %q, want clean lifecycle-scoped Claude state",
 			hs.Agent.LaunchState)
 	}
@@ -1772,7 +1773,7 @@ func testHandoffIntent(t *testing.T, d *Driver) intent {
 	t.Helper()
 	spec := testStartSpec()
 	inputs := stageInputs(t, &spec)
-	instructions, err := ward.VendorInstructionsFromStageInputs(inputs)
+	instructions, err := runnerio.VendorInstructionsFromStageInputs(inputs)
 	if err != nil {
 		t.Fatalf("vendor instructions: %v", err)
 	}
@@ -1792,29 +1793,29 @@ func TestHandoffSpecRefusesProviderRetargeting(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name   string
-		mutate func(*ward.HandoffSpec)
+		mutate func(*runnerio.HandoffSpec)
 	}{
-		{"run ID", func(hs *ward.HandoffSpec) { hs.RunID = "different-run" }},
-		{"seed mode", func(hs *ward.HandoffSpec) {
-			hs.Seed = ward.WorkspaceSeed{Mode: ward.SeedBlank}
+		{"run ID", func(hs *runnerio.HandoffSpec) { hs.RunID = "different-run" }},
+		{"seed mode", func(hs *runnerio.HandoffSpec) {
+			hs.Seed = runnerio.WorkspaceSeed{Mode: runnerio.SeedBlank}
 		}},
-		{"seed source", func(hs *ward.HandoffSpec) { hs.Seed.SourceDir = "/tmp/different-seed" }},
-		{"base repository", func(hs *ward.HandoffSpec) { hs.Seed.Base.Repo = "other/repo" }},
-		{"base repository ID", func(hs *ward.HandoffSpec) { hs.Seed.Base.RepositoryID++ }},
-		{"base ref", func(hs *ward.HandoffSpec) { hs.Seed.Base.BaseRef = "refs/heads/other" }},
-		{"base SHA", func(hs *ward.HandoffSpec) {
+		{"seed source", func(hs *runnerio.HandoffSpec) { hs.Seed.SourceDir = "/tmp/different-seed" }},
+		{"base repository", func(hs *runnerio.HandoffSpec) { hs.Seed.Base.Repo = "other/repo" }},
+		{"base repository ID", func(hs *runnerio.HandoffSpec) { hs.Seed.Base.RepositoryID++ }},
+		{"base ref", func(hs *runnerio.HandoffSpec) { hs.Seed.Base.BaseRef = "refs/heads/other" }},
+		{"base SHA", func(hs *runnerio.HandoffSpec) {
 			hs.Seed.Base.BaseSHA = strings.Repeat("9", 40)
 		}},
-		{"agent image", func(hs *ward.HandoffSpec) {
+		{"agent image", func(hs *runnerio.HandoffSpec) {
 			hs.Agent.Image = "example.test/other-agent@sha256:" + strings.Repeat("cd", 32)
 		}},
-		{"egress profile", func(hs *ward.HandoffSpec) {
+		{"egress profile", func(hs *runnerio.HandoffSpec) {
 			hs.Agent.EgressProfile = domain.EgressProviderWebRead
 		}},
-		{"registry set", func(hs *ward.HandoffSpec) {
+		{"registry set", func(hs *runnerio.HandoffSpec) {
 			hs.RegistryHosts = []string{"registry.npmjs.org"}
 		}},
-		{"vendor instructions", func(hs *ward.HandoffSpec) {
+		{"vendor instructions", func(hs *runnerio.HandoffSpec) {
 			body := []byte("different trusted instructions")
 			digest := sha256.Sum256(body)
 			hs.Agent.VendorInstructions.Body = body
@@ -1822,35 +1823,35 @@ func TestHandoffSpecRefusesProviderRetargeting(t *testing.T) {
 				"sha256:" + hex.EncodeToString(digest[:]),
 			)
 		}},
-		{"missing credential mount", func(hs *ward.HandoffSpec) {
+		{"missing credential mount", func(hs *runnerio.HandoffSpec) {
 			hs.Agent.CredentialMounts = nil
 		}},
-		{"additional read-only credential mount", func(hs *ward.HandoffSpec) {
-			hs.Agent.CredentialMounts = append(hs.Agent.CredentialMounts, ward.CredentialMount{
+		{"additional read-only credential mount", func(hs *runnerio.HandoffSpec) {
+			hs.Agent.CredentialMounts = append(hs.Agent.CredentialMounts, runnerio.CredentialMount{
 				Volume: "unrelated-credentials", Target: "/var/lib/freeside/unrelated-token",
-				Manifest: ward.CredentialManifestSetupToken,
+				Manifest: runnerio.CredentialManifestSetupToken,
 			})
 		}},
-		{"additional writable credential mount", func(hs *ward.HandoffSpec) {
-			hs.Agent.CredentialMounts = append(hs.Agent.CredentialMounts, ward.CredentialMount{
+		{"additional writable credential mount", func(hs *runnerio.HandoffSpec) {
+			hs.Agent.CredentialMounts = append(hs.Agent.CredentialMounts, runnerio.CredentialMount{
 				Volume: "unrelated-credentials", Target: "/var/lib/freeside/unrelated-token",
-				Manifest: ward.CredentialManifestOpaque, Writable: true,
+				Manifest: runnerio.CredentialManifestOpaque, Writable: true,
 			})
 		}},
-		{"credential mount target", func(hs *ward.HandoffSpec) {
+		{"credential mount target", func(hs *runnerio.HandoffSpec) {
 			hs.Agent.CredentialMounts[0].Target = "/var/lib/freeside/other-token"
 		}},
-		{"credential mount manifest", func(hs *ward.HandoffSpec) {
-			hs.Agent.CredentialMounts[0].Manifest = ward.CredentialManifestOpaque
+		{"credential mount manifest", func(hs *runnerio.HandoffSpec) {
+			hs.Agent.CredentialMounts[0].Manifest = runnerio.CredentialManifestOpaque
 		}},
-		{"credential mount writable", func(hs *ward.HandoffSpec) {
+		{"credential mount writable", func(hs *runnerio.HandoffSpec) {
 			hs.Agent.CredentialMounts[0].Writable = true
 		}},
-		{"missing auth-store lease", func(hs *ward.HandoffSpec) { hs.AuthStoreLease = nil }},
-		{"auth identity", func(hs *ward.HandoffSpec) {
+		{"missing auth-store lease", func(hs *runnerio.HandoffSpec) { hs.AuthStoreLease = nil }},
+		{"auth identity", func(hs *runnerio.HandoffSpec) {
 			hs.AuthStoreLease.AuthIdentityID = "other-auth"
 		}},
-		{"lease holder", func(hs *ward.HandoffSpec) {
+		{"lease holder", func(hs *runnerio.HandoffSpec) {
 			hs.AuthStoreLease.Holder = "other-invocation"
 		}},
 	}
@@ -1884,10 +1885,10 @@ func TestHandoffSpecRefusesProviderWorkspaceDerivation(t *testing.T) {
 
 func TestHandoffSpecDetachesProviderResult(t *testing.T) {
 	t.Parallel()
-	var providerOwned *ward.HandoffSpec
+	var providerOwned *runnerio.HandoffSpec
 	d := newTestDriver(t, &stubGate{}, newStubExports())
-	d.provider = testProvider{handoffMutate: func(hs *ward.HandoffSpec) {
-		hs.Agent.InstructionPolicy.Boundaries = []ward.InvocationBoundary{ward.InvocationStartup}
+	d.provider = testProvider{handoffMutate: func(hs *runnerio.HandoffSpec) {
+		hs.Agent.InstructionPolicy.Boundaries = []runnerio.InvocationBoundary{runnerio.InvocationStartup}
 		providerOwned = hs
 	}}
 	in := testHandoffIntent(t, d)
@@ -1903,14 +1904,14 @@ func TestHandoffSpecDetachesProviderResult(t *testing.T) {
 	providerOwned.Agent.Env[0] = "CHANGED=1"
 	providerOwned.Agent.CredentialMounts[0].Volume = "changed-volume"
 	providerOwned.Agent.VendorInstructions.Body[0] ^= 0xff
-	providerOwned.Agent.InstructionPolicy.Boundaries[0] = ward.InvocationRecovery
+	providerOwned.Agent.InstructionPolicy.Boundaries[0] = runnerio.InvocationRecovery
 	providerOwned.AuthStoreLease.AuthIdentityID = "changed-auth"
 	providerOwned.AuthStoreLease.Holder = "changed-holder"
 
 	if hs.Agent.Command[0] != "sh" || hs.Agent.Env[0] != "GIT_CONFIG_COUNT=1" ||
 		hs.Agent.CredentialMounts[0].Volume != testAuthVol ||
 		hs.Agent.VendorInstructions.Body[0] != in.Instructions.Body[0] ||
-		hs.Agent.InstructionPolicy.Boundaries[0] != ward.InvocationStartup ||
+		hs.Agent.InstructionPolicy.Boundaries[0] != runnerio.InvocationStartup ||
 		hs.AuthStoreLease.AuthIdentityID != testAuthID || hs.AuthStoreLease.Holder != testInvoke {
 		t.Fatalf("handoff retained provider-owned mutable state: %#v", hs)
 	}
@@ -1964,7 +1965,7 @@ func TestHandoffSpecCommandTracksTheRecordNotComposition(t *testing.T) {
 	t.Parallel()
 	spec := testStartSpec()
 	inputs := stageInputs(t, &spec)
-	instructions, err := ward.VendorInstructionsFromStageInputs(inputs)
+	instructions, err := runnerio.VendorInstructionsFromStageInputs(inputs)
 	if err != nil {
 		t.Fatalf("vendor instructions: %v", err)
 	}
@@ -2039,7 +2040,7 @@ func TestDecodeIntentReGatesPreparation(t *testing.T) {
 	t.Parallel()
 	spec := testStartSpec()
 	inputs := stageInputs(t, &spec)
-	instructions, err := ward.VendorInstructionsFromStageInputs(inputs)
+	instructions, err := runnerio.VendorInstructionsFromStageInputs(inputs)
 	if err != nil {
 		t.Fatalf("vendor instructions: %v", err)
 	}
@@ -2101,7 +2102,7 @@ func TestHandoffSpecRefusesUnsupportedContainment(t *testing.T) {
 	d := newTestDriver(t, gate, newStubExports())
 	valid := testStartSpec()
 	inputs := stageInputs(t, &valid)
-	instructions, _ := ward.VendorInstructionsFromStageInputs(inputs)
+	instructions, _ := runnerio.VendorInstructionsFromStageInputs(inputs)
 	prompt, _ := renderPrompt(inputs)
 	base := intent{
 		InvocationID: testInvoke, RunID: testRunIDFor(testInvoke), Phase: phaseRunning,
@@ -2134,7 +2135,7 @@ func TestHandoffSpecRefusesUnsupportedContainment(t *testing.T) {
 func TestStartRefusesDuplicateAndLeavesNoIntentOnRefusal(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	gate := &stubGate{handoffFn: func(ward.HandoffSpec) (*ward.HandoffResult, error) {
+	gate := &stubGate{handoffFn: func(runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
 		return nil, errors.New("scripted handoff failure")
 	}}
 	d := newTestDriver(t, gate, newStubExports())
@@ -2177,10 +2178,10 @@ func TestHandoffStallHookNamesRunningInvocation(t *testing.T) {
 		ctx := context.Background()
 		hooked := make(chan bool, 1)
 		gate := &stubGate{
-			handoffFn: func(hs ward.HandoffSpec) (*ward.HandoffResult, error) {
+			handoffFn: func(hs runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
 				hooked <- hs.Stall != nil
 				if hs.Stall != nil {
-					if err := hs.Stall(ctx, ward.StallReport{Stalled: true}); err != nil {
+					if err := hs.Stall(ctx, runnerio.StallReport{Stalled: true}); err != nil {
 						return nil, err
 					}
 				}
@@ -2190,7 +2191,7 @@ func TestHandoffStallHookNamesRunningInvocation(t *testing.T) {
 		d := newTestDriver(t, gate, newStubExports())
 		var reported []domain.InvocationID
 		if configured {
-			d.stall = func(_ context.Context, id domain.InvocationID, report ward.StallReport) error {
+			d.stall = func(_ context.Context, id domain.InvocationID, report runnerio.StallReport) error {
 				if !report.Stalled {
 					return errors.New("unexpected conclusion")
 				}
@@ -2219,7 +2220,7 @@ func TestStartRunsPreJobAfterDuplicateArbitration(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	d := newTestDriver(t, &stubGate{
-		handoffFn: func(ward.HandoffSpec) (*ward.HandoffResult, error) {
+		handoffFn: func(runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
 			return nil, errors.New("scripted handoff failure")
 		},
 	}, newStubExports())
@@ -2761,12 +2762,12 @@ func testLiveExportCompletionTime(t *testing.T, completedAt time.Time) {
 	released := timestampTestExport(t, base)
 	now := fixedNow
 	release := make(chan struct{})
-	gate := &stubGate{handoffFn: func(ward.HandoffSpec) (*ward.HandoffResult, error) {
+	gate := &stubGate{handoffFn: func(runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
 		<-release
 		now = completedAt
-		return &ward.HandoffResult{
+		return &runnerio.HandoffResult{
 			ExportDir: released.Dir, Manifest: released.Manifest,
-			Workspace: ward.WorkspaceObservation{ObservedBaseSHA: base},
+			Workspace: runnerio.WorkspaceObservation{ObservedBaseSHA: base},
 		}, nil
 	}}
 	exports := newStubExports()
@@ -2892,7 +2893,7 @@ func TestRestartEnumerationReGatesIntents(t *testing.T) {
 	d := newTestDriver(t, &stubGate{}, newStubExports())
 	spec := testStartSpec()
 	inputs := stageInputs(t, &spec)
-	instructions, _ := ward.VendorInstructionsFromStageInputs(inputs)
+	instructions, _ := runnerio.VendorInstructionsFromStageInputs(inputs)
 	priorBody := []byte("durable research")
 	priorDigest := digestOf(priorBody)
 	snapshot, err := domain.NewStageInputSnapshot(domain.StageInputSnapshotInput{
@@ -3007,17 +3008,17 @@ func TestRestartEnumerationReGatesIntents(t *testing.T) {
 func TestRecoveryOfLostHandoffReportsNoResult(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	gate := &stubGate{recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
-		return &ward.RecoveryResult{Outcome: ward.RecoveryLoss}, nil
+	gate := &stubGate{recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
+		return &runnerio.RecoveryResult{Outcome: runnerio.RecoveryLoss}, nil
 	}}
 	d := newTestDriver(t, gate, newStubExports())
-	d.SetBuildCache(func(context.Context, domain.BaseRevision, domain.ImageRef, string) ward.BuildCacheSource {
+	d.SetBuildCache(func(context.Context, domain.BaseRevision, domain.ImageRef, string) runnerio.BuildCacheSource {
 		t.Error("recovery called the build-cache chooser")
 		return stubBuildCacheSource{}
 	})
 	spec := testStartSpec()
 	inputs := stageInputs(t, &spec)
-	instructions, _ := ward.VendorInstructionsFromStageInputs(inputs)
+	instructions, _ := runnerio.VendorInstructionsFromStageInputs(inputs)
 	prompt, _ := renderPrompt(inputs)
 	in := intent{
 		InvocationID: testInvoke, RunID: testRunIDFor(testInvoke), Phase: phaseRunning,
@@ -3056,7 +3057,7 @@ func TestHandoffSpecBuildCacheSelection(t *testing.T) {
 		var gotCheckout string
 		d.SetBuildCache(func(
 			_ context.Context, base domain.BaseRevision, image domain.ImageRef, checkoutDir string,
-		) ward.BuildCacheSource {
+		) runnerio.BuildCacheSource {
 			calls++
 			gotBase, gotImage, gotCheckout = base, image, checkoutDir
 			return want
@@ -3083,7 +3084,7 @@ func TestHandoffSpecBuildCacheSelection(t *testing.T) {
 		in := testHandoffIntent(t, d)
 		in.Spec.StageID = domain.SpecificationStageID(in.Spec.RunID)
 		called := false
-		d.SetBuildCache(func(context.Context, domain.BaseRevision, domain.ImageRef, string) ward.BuildCacheSource {
+		d.SetBuildCache(func(context.Context, domain.BaseRevision, domain.ImageRef, string) runnerio.BuildCacheSource {
 			called = true
 			return stubBuildCacheSource{}
 		})
@@ -3102,7 +3103,7 @@ func TestHandoffSpecBuildCacheSelection(t *testing.T) {
 	t.Run("provider build cache is refused", func(t *testing.T) {
 		t.Parallel()
 		d := newTestDriver(t, &stubGate{}, newStubExports())
-		d.provider = testProvider{handoffMutate: func(hs *ward.HandoffSpec) {
+		d.provider = testProvider{handoffMutate: func(hs *runnerio.HandoffSpec) {
 			hs.BuildCache = stubBuildCacheSource{}
 		}}
 		in := testHandoffIntent(t, d)

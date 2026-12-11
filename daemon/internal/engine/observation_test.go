@@ -13,10 +13,10 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/specify"
 	specifyfake "github.com/freeside-ai/freeside/daemon/internal/specify/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func TestDispatchHoldReasonCoversEveryHoldClass(t *testing.T) {
@@ -228,7 +228,7 @@ func TestDispatchWaitsForMachineMemory(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	f := newSpecificationFixture(t, false, 4)
-	f.launchBound = ward.LaunchBound{BudgetMiB: 3072, RuntimeVersion: ward.RuntimeNone}
+	f.launchBound = runnerio.LaunchBound{BudgetMiB: 3072, RuntimeVersion: runnerio.RuntimeNone}
 	driver := f.newDriver(t)
 	runID := domain.RunID("specification-run")
 	id := specificationInvocationID(runID, 1)
@@ -293,7 +293,7 @@ func TestDispatchReportsALaunchThatCanNeverFit(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	f := newSpecificationFixture(t, false, 4)
-	f.launchBound = ward.LaunchBound{BudgetMiB: 1024, RuntimeVersion: ward.RuntimeNone}
+	f.launchBound = runnerio.LaunchBound{BudgetMiB: 1024, RuntimeVersion: runnerio.RuntimeNone}
 	driver := f.newDriver(t)
 	runID := domain.RunID("specification-run")
 	id := specificationInvocationID(runID, 1)
@@ -329,7 +329,7 @@ func TestDispatchReportsALaunchThatCanNeverFit(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	f.launchBound = ward.LaunchBound{BudgetMiB: 4096, RuntimeVersion: ward.RuntimeNone}
+	f.launchBound = runnerio.LaunchBound{BudgetMiB: 4096, RuntimeVersion: runnerio.RuntimeNone}
 	if err := specifyfake.Script(driver, id, 0, 0, specify.Output{Specification: &specify.Specification{
 		Summary: "The implementation plan is ready.", Body: "# Specification\n\nImplement.",
 		Addressals: []specify.Addressal{},

@@ -9,8 +9,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	execfake "github.com/freeside-ai/freeside/daemon/internal/exec/fake"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func setDaemonHostCondition(t *testing.T, st *store.Store, condition domain.ExecutionHostCondition, at time.Time) {
@@ -36,7 +36,7 @@ func newCordonedImplementer(t *testing.T) cordonedImplementer {
 	t.Helper()
 	ctx := t.Context()
 	f := newSpecificationFixture(t, false, 4)
-	f.launchBound = ward.LaunchBound{BudgetMiB: 3072, RuntimeVersion: ward.RuntimeNone}
+	f.launchBound = runnerio.LaunchBound{BudgetMiB: 3072, RuntimeVersion: runnerio.RuntimeNone}
 	driver := f.newDriver(t)
 	scriptSpecification(t, driver, specificationInvocationID("specification-run", 1), 0)
 	f.submit(t)
@@ -203,7 +203,7 @@ func TestACordonedSpecifierWaitsForTheDaemonsHost(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			f := newSpecificationFixture(t, false, 4)
-			f.launchBound = ward.LaunchBound{BudgetMiB: 3072, RuntimeVersion: ward.RuntimeNone}
+			f.launchBound = runnerio.LaunchBound{BudgetMiB: 3072, RuntimeVersion: runnerio.RuntimeNone}
 			driver := f.newDriver(t)
 			id := specificationInvocationID("specification-run", 1)
 			scriptSpecification(t, driver, id, 0)

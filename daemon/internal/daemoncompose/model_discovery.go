@@ -9,19 +9,20 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
 type ClaudeModelDiscoverer func(
-	ctx context.Context, image string, token ward.SetupToken,
+	ctx context.Context, image string, token runnerio.SetupToken,
 ) (ward.ModelReport, error)
 
 func ProductionClaudeModelDiscoverer(
 	runtime ward.Runtime, authorize ward.RuntimeResourceAuthorizer, scratchParent string,
 ) ClaudeModelDiscoverer {
-	return func(ctx context.Context, image string, token ward.SetupToken) (ward.ModelReport, error) {
+	return func(ctx context.Context, image string, token runnerio.SetupToken) (ward.ModelReport, error) {
 		return ward.DiscoverClaudeModels(ctx, runtime, image, token, authorize, scratchParent)
 	}
 }
@@ -62,7 +63,7 @@ func ProductionAntigravityModelDiscoverer(
 
 type modelCatalogRefresh struct {
 	store               *store.Store
-	readToken           func(ctx context.Context, id domain.ClientEnrollmentID, ordinal int) (ward.SetupToken, error)
+	readToken           func(ctx context.Context, id domain.ClientEnrollmentID, ordinal int) (runnerio.SetupToken, error)
 	discover            ClaudeModelDiscoverer
 	image               string
 	codexImage          string
@@ -83,7 +84,7 @@ func (r modelCatalogRefresh) settle() {
 	}
 }
 
-var probeSize = ward.DefaultLaunchSize(ward.LaunchConformance)
+var probeSize = runnerio.DefaultLaunchSize(runnerio.LaunchConformance)
 
 func newModelCatalogRefresh(
 	st *store.Store, cfg ClaudeDriverConfig, containerBin, scratchParent string,
@@ -119,7 +120,7 @@ func newModelCatalogRefresh(
 
 func codexReviewerConfigured(cfg ClaudeDriverConfig) bool {
 	return cfg.OperatingMode == domain.ModeUnattended && cfg.ReviewImage != "" && cfg.ReviewInputRoot != "" &&
-		cfg.ReviewAuthMode == ward.CodexAuthSubscription
+		cfg.ReviewAuthMode == runnerio.CodexAuthSubscription
 }
 
 type modelCatalogTarget struct {
@@ -289,7 +290,7 @@ func (r modelCatalogRefresh) discoverOne(ctx context.Context, target modelCatalo
 }
 
 func RecordClaudeModelCatalog(
-	ctx context.Context, st *store.Store, discover ClaudeModelDiscoverer, image string, token ward.SetupToken,
+	ctx context.Context, st *store.Store, discover ClaudeModelDiscoverer, image string, token runnerio.SetupToken,
 	enrollment domain.ClientEnrollmentID, now func() time.Time,
 ) (domain.DiscoveredModelCatalog, error) {
 	report, err := discover(ctx, image, token)

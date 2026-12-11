@@ -23,10 +23,10 @@ import (
 	execfake "github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 const (
@@ -431,7 +431,7 @@ func TestComposedDaemonBuildsTheImageForANewTip(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, upkeep := range upkeeps.all() {
-			upkeep.NewRoom = func(domain.ProjectImage, ward.ContainerSize) (engine.ProductionVerificationRoom, error) {
+			upkeep.NewRoom = func(domain.ProjectImage, runnerio.ContainerSize) (engine.ProductionVerificationRoom, error) {
 				return wiringRoom{}, nil
 			}
 		}

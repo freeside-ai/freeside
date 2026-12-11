@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,7 +22,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
-	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 	"github.com/freeside-ai/freeside/daemon/internal/wardname"
 )
 
@@ -50,7 +48,6 @@ const (
 	codexReviewSchemaPath             = codexReviewOutputDir + "/schema.json"
 
 	codexReviewTopologyVersion = "codex_review_read_only_v3"
-	maxCodexAuthSnapshotBytes  = 1 << 20
 	maxCodexReviewPromptBytes  = 120 << 10
 	emptyCodexShadowDigest     = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
@@ -58,8 +55,6 @@ const (
 	codexWorkspaceAgentsDir    = "dir"
 	codexWorkspaceAgentsAbsent = "absent"
 )
-
-var ErrInvalidCodexReviewSpec = errors.New("invalid codex review spec")
 
 var (
 	ErrCodexReviewVolumeLeaseTransferred  = errors.New("codex review volume lease transferred")
@@ -89,29 +84,7 @@ func (b CodexReviewBoundary) valid() bool {
 	}
 }
 
-type CodexAuthMode string
-
-const (
-	CodexAuthSubscription CodexAuthMode = "subscription"
-	CodexAuthAPIKey       CodexAuthMode = "api_key"
-	CodexAuthSetupToken   CodexAuthMode = "setup_token"
-	CodexAuthCLIHeld      CodexAuthMode = "cli_held"
-)
-
-var AllCodexAuthModes = []CodexAuthMode{
-	CodexAuthSubscription, CodexAuthAPIKey, CodexAuthSetupToken, CodexAuthCLIHeld,
-}
-
-func (m CodexAuthMode) valid() bool {
-	switch m {
-	case CodexAuthSubscription, CodexAuthAPIKey, CodexAuthSetupToken, CodexAuthCLIHeld:
-		return true
-	default:
-		return false
-	}
-}
-
-func (m CodexAuthMode) providerEndpoints() []string {
+func codexAuthProviderEndpoints(m CodexAuthMode) []string {
 	switch m {
 	case CodexAuthSubscription:
 		return []string{"chatgpt.com:443"}
@@ -1141,7 +1114,7 @@ func (b CodexReviewJournalBinding) validate(
 			b.WorkspacePreStartObserverFingerprint == b.WorkspaceObserverFingerprint) {
 		return errors.New("codex review journal omits distinct pre-start workspace evidence")
 	}
-	if !b.AuthMode.valid() || b.AuthIdentityID == "" || b.instructionBinding().Validate() != nil {
+	if !b.AuthMode.Valid() || b.AuthIdentityID == "" || b.instructionBinding().Validate() != nil {
 		return errors.New("codex review journal credential or instruction binding is invalid")
 	}
 	if b.AuthMode == CodexAuthSubscription && b.AccessTokenExpiresAt == nil {
@@ -1182,7 +1155,7 @@ func (b CodexReviewJournalBinding) validate(
 			!ownershipTokenPattern.MatchString(b.ReviewOwnershipToken)) {
 		return errors.New("codex review journal container ownership evidence is invalid")
 	}
-	if !slices.Equal(b.ProviderEndpoints, b.AuthMode.providerEndpoints()) ||
+	if !slices.Equal(b.ProviderEndpoints, codexAuthProviderEndpoints(b.AuthMode)) ||
 		b.ProviderNetwork != codexReviewNetworkName(b.RunID) || !cliSafe(b.ProviderNetwork) ||
 		b.ProviderNetworkFingerprint == "" || b.ProviderNetworkGateway == "" ||
 		!b.ProviderNetworkHostOnly || b.ProviderNetworkSubnet == "" || b.ProviderProxyAuthority == "" ||
@@ -1271,7 +1244,7 @@ func validateCodexReviewRequest(provider reviewProvider, cfg CodexReviewConfig, 
 		return fmt.Errorf("%w: unsupported boundary %q", ErrInvalidCodexReviewSpec, req.Boundary)
 	case req.Boundary != CodexReviewFreshStart:
 		return fmt.Errorf("%w: %w", ErrInvalidCodexReviewSpec, ErrCodexReviewContinuityRefused)
-	case !req.AuthMode.valid() || !provider.acceptsAuthMode(req.AuthMode):
+	case !req.AuthMode.Valid() || !provider.acceptsAuthMode(req.AuthMode):
 		return fmt.Errorf("%w: unsupported auth mode %q", ErrInvalidCodexReviewSpec, req.AuthMode)
 	case req.AuthIdentityID == "":
 		return fmt.Errorf("%w: AuthIdentityID is required", ErrInvalidCodexReviewSpec)
@@ -1299,7 +1272,7 @@ func validateCodexReviewRequest(provider reviewProvider, cfg CodexReviewConfig, 
 		return fmt.Errorf("%w: AccessTokenRefreshThreshold must exceed AccessTokenLifetimeFloor", ErrInvalidCodexReviewSpec)
 	case cfg.Now == nil:
 		return fmt.Errorf("%w: Now is required", ErrInvalidCodexReviewSpec)
-	case !slices.Equal(cfg.ProviderEndpoints, req.AuthMode.providerEndpoints()):
+	case !slices.Equal(cfg.ProviderEndpoints, codexAuthProviderEndpoints(req.AuthMode)):
 		return fmt.Errorf("%w: provider_only endpoints do not exactly match auth mode", ErrInvalidCodexReviewSpec)
 	case slices.Contains(cfg.ProviderEndpoints, "auth.openai.com:443"):
 		return fmt.Errorf("%w: refresh endpoint is forbidden in the review profile", ErrInvalidCodexReviewSpec)
@@ -1317,7 +1290,7 @@ func validateCodexReviewRequest(provider reviewProvider, cfg CodexReviewConfig, 
 	if req.Network.proxyAuthority != mustProxyAddress(cfg.ProxyURL) {
 		return fmt.Errorf("%w: provider network observation does not bind the configured proxy", ErrInvalidCodexReviewSpec)
 	}
-	if err := req.Instructions.validate(); err != nil {
+	if err := req.Instructions.Validate(); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidCodexReviewSpec, err)
 	}
 	if req.Instructions.Vendor != provider.vendor() || !req.Instructions.Present {
@@ -1425,39 +1398,6 @@ func codexReviewUIDMatches(stat *syscall.Stat_t, euid int) bool {
 	return stat != nil && euid >= 0 && uint64(stat.Uid) == uint64(euid)
 }
 
-type codexAuthTokens struct {
-	IDToken         string                    `json:"id_token"`
-	AccessToken     string                    `json:"access_token"`
-	RefreshToken    *string                   `json:"refresh_token"`
-	AccountID       *string                   `json:"account_id,omitempty"`
-	OAuthProvenance *codexAuthOAuthProvenance `json:"oauth_provenance,omitempty"`
-	LoginOwnerID    *string                   `json:"login_owner_id,omitempty"`
-}
-
-type codexAuthOAuthProvenance struct {
-	Issuer   string `json:"issuer"`
-	ClientID string `json:"client_id"`
-}
-
-type codexAuthFile struct {
-	AuthMode     string           `json:"auth_mode,omitempty"`
-	OpenAIAPIKey *string          `json:"OPENAI_API_KEY"`
-	Tokens       *codexAuthTokens `json:"tokens"`
-	LastRefresh  json.RawMessage  `json:"last_refresh,omitempty"`
-}
-
-func inspectCodexAuthSnapshot(mode CodexAuthMode, body []byte) (*time.Time, error) {
-	auth, expires, err := inspectCodexHostAuth(mode, body)
-	if err != nil {
-		return nil, err
-	}
-	if mode == CodexAuthSubscription && auth.Tokens != nil && auth.Tokens.RefreshToken != nil &&
-		*auth.Tokens.RefreshToken != "" {
-		return nil, errors.New("subscription snapshot carries a refresh token")
-	}
-	return expires, nil
-}
-
 func InspectCodexAuthReadiness(
 	inputRoot, snapshotPath string,
 	mode CodexAuthMode,
@@ -1499,107 +1439,6 @@ func InspectCodexAuthReadiness(
 	return resolvedPath, expiresAt, nil
 }
 
-func inspectCodexHostAuth(
-	mode CodexAuthMode, body []byte,
-) (codexAuthFile, *time.Time, error) {
-	var auth codexAuthFile
-	if err := strictjson.Decode(
-		body, &auth, strictjson.TolerateInvalidUTF8, strictjson.Limit(maxCodexAuthSnapshotBytes),
-	); err != nil {
-		if errors.Is(err, strictjson.ErrTrailingData) {
-			return codexAuthFile{}, nil, errors.New("auth.json carries trailing content")
-		}
-		return codexAuthFile{}, nil, errors.New("auth.json is malformed or carries an unknown field")
-	}
-	if len(auth.LastRefresh) != 0 && !bytes.Equal(auth.LastRefresh, []byte("null")) {
-		var refreshed time.Time
-		if err := json.Unmarshal(auth.LastRefresh, &refreshed); err != nil || refreshed.IsZero() {
-			return codexAuthFile{}, nil, errors.New("auth.json last_refresh is not an instant or null")
-		}
-	}
-	switch mode {
-	case CodexAuthSubscription:
-		if auth.AuthMode != "" && auth.AuthMode != "chatgpt" {
-			return codexAuthFile{}, nil, errors.New("auth.json mode is not chatgpt")
-		}
-		if auth.OpenAIAPIKey != nil && *auth.OpenAIAPIKey != "" {
-			return codexAuthFile{}, nil, errors.New("subscription snapshot also carries an API key")
-		}
-		if auth.Tokens == nil || auth.Tokens.AccessToken == "" {
-			return codexAuthFile{}, nil, errors.New("subscription snapshot carries no access token")
-		}
-		if auth.Tokens.RefreshToken == nil {
-			return codexAuthFile{}, nil, errors.New("subscription snapshot carries no explicit refresh-token field")
-		}
-		if codexAuthRefreshTokenAliased(auth.Tokens) {
-			return codexAuthFile{}, nil, errors.New("subscription refresh token is aliased into an agent-visible field")
-		}
-		if err := checkCodexAuthOAuthProvenance(auth.Tokens.OAuthProvenance); err != nil {
-			return codexAuthFile{}, nil, err
-		}
-		expires, err := jwtExpiry(auth.Tokens.AccessToken)
-		if err != nil {
-			return codexAuthFile{}, nil, err
-		}
-		return auth, &expires, nil
-	case CodexAuthAPIKey:
-		if auth.AuthMode != "" && auth.AuthMode != "apikey" && auth.AuthMode != "api_key" {
-			return codexAuthFile{}, nil, errors.New("auth.json mode is not API key")
-		}
-		if auth.OpenAIAPIKey == nil || *auth.OpenAIAPIKey == "" {
-			return codexAuthFile{}, nil, errors.New("API-key snapshot carries no key")
-		}
-		if auth.Tokens != nil {
-			return codexAuthFile{}, nil, errors.New("API-key snapshot also carries token credentials")
-		}
-		return auth, nil, nil
-	case CodexAuthSetupToken:
-		return codexAuthFile{}, nil, errors.New("setup-token auth is not a Codex host-auth mode")
-	case CodexAuthCLIHeld:
-		return codexAuthFile{}, nil, errors.New("CLI-held auth is not a Codex host-auth mode")
-	}
-	return codexAuthFile{}, nil, errors.New("unsupported auth mode")
-}
-
-func checkCodexAuthOAuthProvenance(provenance *codexAuthOAuthProvenance) error {
-	if provenance == nil {
-		return nil
-	}
-	if provenance.Issuer == "" || provenance.ClientID == "" {
-		return errors.New("auth.json OAuth provenance is incomplete")
-	}
-	if strings.TrimRight(provenance.Issuer, "/") != codexAuthRefreshIssuer ||
-		provenance.ClientID != codexAuthRefreshClientID {
-		return errors.New("auth.json OAuth provenance names an authority Freeside does not refresh against")
-	}
-	return nil
-}
-
-func codexAuthRefreshTokenAliased(tokens *codexAuthTokens) bool {
-	if tokens == nil || tokens.RefreshToken == nil || *tokens.RefreshToken == "" {
-		return false
-	}
-	return codexAuthTokensExpose(tokens, *tokens.RefreshToken)
-}
-
-func codexAuthTokensExpose(tokens *codexAuthTokens, secret string) bool {
-	if tokens == nil || secret == "" {
-		return false
-	}
-	if strings.Contains(tokens.IDToken, secret) || strings.Contains(tokens.AccessToken, secret) {
-		return true
-	}
-	if tokens.AccountID != nil && strings.Contains(*tokens.AccountID, secret) {
-		return true
-	}
-	if tokens.LoginOwnerID != nil && strings.Contains(*tokens.LoginOwnerID, secret) {
-		return true
-	}
-	return tokens.OAuthProvenance != nil &&
-		(strings.Contains(tokens.OAuthProvenance.Issuer, secret) ||
-			strings.Contains(tokens.OAuthProvenance.ClientID, secret))
-}
-
 func codexReviewAgentAuthSnapshot(
 	mode CodexAuthMode, body []byte,
 ) ([]byte, *time.Time, error) {
@@ -1618,32 +1457,6 @@ func codexReviewAgentAuthSnapshot(
 		return nil, nil, errors.New("auth.json snapshot cannot be encoded")
 	}
 	return snapshot, expires, nil
-}
-
-func jwtExpiry(token string) (time.Time, error) {
-	parts := strings.Split(token, ".")
-	if len(parts) != 3 {
-		return time.Time{}, errors.New("access token is not a compact JWT")
-	}
-	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		return time.Time{}, errors.New("access token payload is not base64url")
-	}
-	dec := json.NewDecoder(bytes.NewReader(payload))
-	dec.UseNumber()
-	var claims map[string]any
-	if err := dec.Decode(&claims); err != nil {
-		return time.Time{}, errors.New("access token payload is not JSON")
-	}
-	exp, ok := claims["exp"].(json.Number)
-	if !ok {
-		return time.Time{}, errors.New("access token carries no numeric exp claim")
-	}
-	seconds, err := exp.Int64()
-	if err != nil || seconds <= 0 {
-		return time.Time{}, errors.New("access token exp claim is invalid")
-	}
-	return time.Unix(seconds, 0).UTC(), nil
 }
 
 func codexReviewCommand(workspaceTarget, model, reasoningEffort, prompt, baseSHA, headSHA string) []string {
@@ -2074,7 +1887,7 @@ func validateReviewAgentSpec(
 		binding.AgentsShadowObserverFingerprint != req.AgentsShadow.observerFingerprint ||
 		binding.AgentsShadowPreStartObserverFingerprint != "" ||
 		!slices.Equal(binding.AgentsShadowTargets, wantTargets) ||
-		!slices.Equal(binding.ProviderEndpoints, req.AuthMode.providerEndpoints()) ||
+		!slices.Equal(binding.ProviderEndpoints, codexAuthProviderEndpoints(req.AuthMode)) ||
 		binding.ProviderNetwork != req.Network.name ||
 		binding.ProviderNetworkFingerprint != req.Network.fingerprint ||
 		!binding.ProviderNetworkHostOnly ||

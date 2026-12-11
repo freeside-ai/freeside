@@ -17,6 +17,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
@@ -39,7 +40,7 @@ func TestRecoverDaemonReservationsReleasesOnlyWhatItProves(t *testing.T) {
 	runtime := filepath.Join(t.TempDir(), "container")
 	execfixture.Write(t, runtime, []byte(leftContainerRuntime), 0o755)
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
-	bound := ward.LaunchBound{BudgetMiB: 16384, RuntimeVersion: ward.RuntimeNone}
+	bound := runnerio.LaunchBound{BudgetMiB: 16384, RuntimeVersion: runnerio.RuntimeNone}
 	earlier := &engine.DaemonMemory{Store: st, Bound: bound, Now: time.Now}
 	memory := &engine.DaemonMemory{Store: st, Bound: bound, Now: time.Now}
 	for id, kind := range map[domain.InvocationID]domain.LaunchReservationKind{
@@ -51,7 +52,7 @@ func TestRecoverDaemonReservationsReleasesOnlyWhatItProves(t *testing.T) {
 		"probe-gone":                             domain.ReservationProbe,
 	} {
 		if _, err := earlier.TryReserve(t.Context(), engine.DaemonWork{
-			Kind: kind, ID: id, Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1,
+			Kind: kind, ID: id, Size: runnerio.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1,
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -94,7 +95,7 @@ func TestRecoverDaemonReservationsKeepsABuildItCannotProve(t *testing.T) {
 	runtime := filepath.Join(t.TempDir(), "container")
 	execfixture.Write(t, runtime, []byte(leftContainerRuntime), 0o755)
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
-	bound := ward.LaunchBound{BudgetMiB: 16384, RuntimeVersion: ward.RuntimeNone}
+	bound := runnerio.LaunchBound{BudgetMiB: 16384, RuntimeVersion: runnerio.RuntimeNone}
 	earlier := &engine.DaemonMemory{Store: st, Bound: bound, Now: time.Now}
 	memory := &engine.DaemonMemory{Store: st, Bound: bound, Now: time.Now}
 	for id, kind := range map[domain.InvocationID]domain.LaunchReservationKind{
@@ -102,7 +103,7 @@ func TestRecoverDaemonReservationsKeepsABuildItCannotProve(t *testing.T) {
 		"probe-gone":       domain.ReservationProbe,
 	} {
 		if _, err := earlier.TryReserve(t.Context(), engine.DaemonWork{
-			Kind: kind, ID: id, Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1,
+			Kind: kind, ID: id, Size: runnerio.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1,
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -186,7 +187,7 @@ func newWorkRunner(t *testing.T, budgetMiB int) (daemonWorkRunner, string) {
 	return daemonWorkRunner{
 		store: st, running: engine.NewRunningWork(), containerPath: runtime,
 		memory: &engine.DaemonMemory{
-			Store: st, Bound: ward.LaunchBound{BudgetMiB: budgetMiB, RuntimeVersion: ward.RuntimeNone}, Now: time.Now,
+			Store: st, Bound: runnerio.LaunchBound{BudgetMiB: budgetMiB, RuntimeVersion: runnerio.RuntimeNone}, Now: time.Now,
 		},
 	}, filepath.Join(dir, "label")
 }
@@ -284,7 +285,7 @@ func TestDaemonWorkRunnerReservedFilesAlertWhenWorkCancelsContext(t *testing.T) 
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
 	memory := &engine.DaemonMemory{
 		Store: st,
-		Bound: ward.LaunchBound{BudgetMiB: 16384, RuntimeVersion: ward.RuntimeNone},
+		Bound: runnerio.LaunchBound{BudgetMiB: 16384, RuntimeVersion: runnerio.RuntimeNone},
 		Now:   time.Now,
 	}
 	runner := daemonWorkRunner{store: st, memory: memory, containerPath: runtime}
@@ -294,7 +295,7 @@ func TestDaemonWorkRunnerReservedFilesAlertWhenWorkCancelsContext(t *testing.T) 
 	work := engine.DaemonWork{
 		Kind: domain.ReservationProbe,
 		ID:   "probe-kept",
-		Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 1024},
+		Size: runnerio.ContainerSize{CPUs: 1, MemoryMiB: 1024},
 		VMs:  1,
 	}
 	if err := runner.reserved(ctx, work, false, func(context.Context) error {
@@ -370,7 +371,7 @@ func TestReleaseDaemonMemoryProvesAndReportsEachKind(t *testing.T) {
 	runtime := filepath.Join(t.TempDir(), "container")
 	execfixture.Write(t, runtime, []byte(leftContainerRuntime), 0o755)
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
-	bound := ward.LaunchBound{BudgetMiB: 16384, RuntimeVersion: ward.RuntimeNone}
+	bound := runnerio.LaunchBound{BudgetMiB: 16384, RuntimeVersion: runnerio.RuntimeNone}
 	earlier := &engine.DaemonMemory{Store: st, Bound: bound, Now: time.Now}
 	memory := &engine.DaemonMemory{Store: st, Bound: bound, Now: time.Now}
 
@@ -379,7 +380,7 @@ func TestReleaseDaemonMemoryProvesAndReportsEachKind(t *testing.T) {
 		"probe-kept": domain.ReservationProofPass,
 	} {
 		if _, err := earlier.TryReserve(t.Context(), engine.DaemonWork{
-			Kind: kind, ID: id, Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1,
+			Kind: kind, ID: id, Size: runnerio.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1,
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -408,9 +409,9 @@ func TestReleaseDaemonMemoryProvesAndReportsEachKind(t *testing.T) {
 
 	var live []engine.DaemonReservation
 	for _, work := range []engine.DaemonWork{
-		{Kind: domain.ReservationProbe, ID: "probe-live", Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1},
-		{Kind: domain.ReservationProofPass, ID: "proof-pass-live", Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1},
-		{Kind: domain.ReservationImageBuild, ID: "image-build-live", Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1},
+		{Kind: domain.ReservationProbe, ID: "probe-live", Size: runnerio.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1},
+		{Kind: domain.ReservationProofPass, ID: "proof-pass-live", Size: runnerio.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1},
+		{Kind: domain.ReservationImageBuild, ID: "image-build-live", Size: runnerio.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1},
 	} {
 		r, err := memory.TryReserve(t.Context(), work)
 		if err != nil {
@@ -544,7 +545,7 @@ func TestRecoverDaemonReservationsReturnsTheComposedRebuildOrARecoveryOne(t *tes
 	execfixture.Write(t, runtime, []byte(leftContainerRuntime), 0o755)
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
 	memory := &engine.DaemonMemory{
-		Store: st, Bound: ward.LaunchBound{BudgetMiB: 16384, RuntimeVersion: ward.RuntimeNone}, Now: time.Now,
+		Store: st, Bound: runnerio.LaunchBound{BudgetMiB: 16384, RuntimeVersion: runnerio.RuntimeNone}, Now: time.Now,
 	}
 
 	recovery, err := recoverDaemonReservations(t.Context(), memory, nil, runtime)
@@ -604,7 +605,7 @@ func TestRegistryMemoryRefusesAtOnceRatherThanWaiting(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
 		memory := &engine.DaemonMemory{
-			Store: st, Bound: ward.LaunchBound{BudgetMiB: projectimage.RegistrySize.MemoryMiB, RuntimeVersion: ward.RuntimeNone},
+			Store: st, Bound: runnerio.LaunchBound{BudgetMiB: projectimage.RegistrySize.MemoryMiB, RuntimeVersion: runnerio.RuntimeNone},
 			Now: time.Now,
 		}
 		registries := registryMemory{memory: memory}

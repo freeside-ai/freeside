@@ -9,7 +9,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 func capLossCheck() *domain.HandoffCheckFailure {
@@ -24,7 +24,7 @@ func saveRunningOrphan(t *testing.T, d *Driver) intent {
 	t.Helper()
 	spec := testStartSpec()
 	inputs := stageInputs(t, &spec)
-	instructions, _ := ward.VendorInstructionsFromStageInputs(inputs)
+	instructions, _ := runnerio.VendorInstructionsFromStageInputs(inputs)
 	prompt, _ := renderPrompt(inputs)
 	in := intent{
 		InvocationID: testInvoke, RunID: testRunIDFor(testInvoke), Phase: phaseRunning,
@@ -39,8 +39,8 @@ func saveRunningOrphan(t *testing.T, d *Driver) intent {
 }
 
 func lossGate(check *domain.HandoffCheckFailure) *stubGate {
-	return &stubGate{recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
-		return &ward.RecoveryResult{Outcome: ward.RecoveryLoss, LossCheck: check}, nil
+	return &stubGate{recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
+		return &runnerio.RecoveryResult{Outcome: runnerio.RecoveryLoss, LossCheck: check}, nil
 	}}
 }
 

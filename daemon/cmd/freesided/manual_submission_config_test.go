@@ -15,7 +15,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 func manualConfigFixture(t *testing.T) manualSubmissionConfig {
@@ -177,11 +177,11 @@ func TestManualSubmissionConfigRefusesAnUnresolvableLaunchSize(t *testing.T) {
 			cfg := manualConfigFixture(t)
 			keys := cfg.Projects[0].PolicyKeys
 			sized := keys[0]
-			sized.Key, sized.Value = ward.PolicyWriterMemoryMiB, value
+			sized.Key, sized.Value = runnerio.PolicyWriterMemoryMiB, value
 			cfg.Projects[0].PolicyKeys = append(slices.Clone(keys), sized)
 			path := filepath.Join(t.TempDir(), "manual.json")
 			writeManualConfig(t, path, cfg)
-			if _, err := loadManualSubmissionConfig(path); !errors.Is(err, ward.ErrLaunchSizePolicy) {
+			if _, err := loadManualSubmissionConfig(path); !errors.Is(err, runnerio.ErrLaunchSizePolicy) {
 				t.Fatalf("load = %v, want ErrLaunchSizePolicy", err)
 			}
 		})
@@ -193,16 +193,16 @@ func TestManualSubmissionConfigRefusesASizeThatCanNeverFitTheBudget(t *testing.T
 	cfg := manualConfigFixture(t)
 	keys := cfg.Projects[0].PolicyKeys
 	sized := keys[0]
-	sized.Key, sized.Value = ward.PolicyWriterMemoryMiB, "16384"
+	sized.Key, sized.Value = runnerio.PolicyWriterMemoryMiB, "16384"
 	cfg.Projects[0].PolicyKeys = append(slices.Clone(keys), sized)
 	path := filepath.Join(t.TempDir(), "manual.json")
 	writeManualConfig(t, path, cfg)
-	bound := ward.LaunchBound{BudgetMiB: 8192, RuntimeVersion: "apple-container 1.1.0"}
+	bound := runnerio.LaunchBound{BudgetMiB: 8192, RuntimeVersion: "apple-container 1.1.0"}
 	projects, err := readManualSubmissionProjects(path, nil)
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
-	if err := daemoncompose.RequireManualProjectsFit(projects, ward.LaunchBound{}); err != nil {
+	if err := daemoncompose.RequireManualProjectsFit(projects, runnerio.LaunchBound{}); err != nil {
 		t.Fatalf("unbudgeted fit: %v", err)
 	}
 	err = daemoncompose.RequireManualProjectsFit(projects, bound)

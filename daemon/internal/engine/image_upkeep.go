@@ -13,10 +13,10 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 type ImageUpkeep struct {
@@ -25,7 +25,7 @@ type ImageUpkeep struct {
 	RepositoryID       int64
 	ReadTip            func(context.Context) (string, error)
 	Checkout           func(ctx context.Context, tipSHA, dir string) (int64, error)
-	NewRoom            func(domain.ProjectImage, ward.ContainerSize) (ProductionVerificationRoom, error)
+	NewRoom            func(domain.ProjectImage, runnerio.ContainerSize) (ProductionVerificationRoom, error)
 	RecipeReadTimeout  time.Duration
 	Policy             domain.ResolvedPolicy
 	PreparationDigest  domain.Digest
@@ -507,7 +507,7 @@ func keeps(image domain.ProjectImage, adopted *domain.Digest, base *domain.Admit
 var errImageUpkeepHostFault = errors.New("the image-upkeep host failed")
 
 func (u *ImageUpkeep) readRecipe(ctx context.Context, image domain.ProjectImage) ([]byte, error) {
-	sizes, err := ward.ResolveLaunchSizes(u.Policy.Keys, ward.LaunchBound{})
+	sizes, err := runnerio.ResolveLaunchSizes(u.Policy.Keys, runnerio.LaunchBound{})
 	if err != nil {
 		return nil, fmt.Errorf("resolve verification size: %w", err)
 	}

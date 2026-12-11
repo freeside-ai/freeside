@@ -10,6 +10,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/claude"
+	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
@@ -66,7 +67,7 @@ func JudgeCordonReviewConformance(events []byte, task claude.ConformanceTask) (d
 				Type string `json:"type"`
 			} `json:"item"`
 		}
-		if ward.RejectDuplicateJSONKeys(line) != nil || json.Unmarshal(line, &event) != nil {
+		if strictjson.RejectDuplicateJSONKeys(line) != nil || json.Unmarshal(line, &event) != nil {
 			return nil, errors.New("invalid Codex review conformance transcript")
 		}
 		switch event.Type {

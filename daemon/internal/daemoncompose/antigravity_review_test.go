@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
@@ -14,7 +15,7 @@ import (
 func antigravityReviewProvider(t *testing.T) ward.RoutedReviewProvider {
 	t.Helper()
 	provider, ok := ward.LookupRoutedReviewProvider(domain.HarnessClientAntigravityCLI)
-	if !ok || provider.Vendor != domain.AgentVendorAntigravity || !provider.AcceptsAuthMode(ward.CodexAuthCLIHeld) {
+	if !ok || provider.Vendor != domain.AgentVendorAntigravity || !provider.AcceptsAuthMode(runnerio.CodexAuthCLIHeld) {
 		t.Fatalf("Antigravity routed provider = %+v, %v", provider, ok)
 	}
 	return provider
@@ -22,7 +23,7 @@ func antigravityReviewProvider(t *testing.T) ward.RoutedReviewProvider {
 
 func TestAntigravityReviewEndpointsAreTheCLIHeldHostsWithoutTelemetry(t *testing.T) {
 	t.Parallel()
-	got := RoutedReviewEndpoints(antigravityReviewProvider(t), ward.CodexAuthCLIHeld)
+	got := RoutedReviewEndpoints(antigravityReviewProvider(t), runnerio.CodexAuthCLIHeld)
 	if !slices.Equal(got, ward.AntigravityReviewEndpoints()) || len(got) == 0 {
 		t.Fatalf("endpoints = %q, want the CLI-held hosts", got)
 	}

@@ -20,7 +20,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/gitenv"
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 func transcriptSource() export.EvidenceSource {
@@ -400,7 +400,7 @@ func TestExportRefusesWhatTheCredentialScanMatches(t *testing.T) {
 		b := launched(t, cfg, "run-scan", agentWriting(0, func(wt string) { writeIn(t, wt, "id_ed25519", key) }))
 		_, err := b.Export(t.Context(), exportRequest("run-scan"))
 		var refusal *ScanRefusalError
-		if !errors.As(err, &refusal) || !errors.Is(err, ward.ErrOutputScanRefused) {
+		if !errors.As(err, &refusal) || !errors.Is(err, runnerio.ErrOutputScanRefused) {
 			t.Fatalf("Export = %v, want a ScanRefusalError", err)
 		}
 		if want := `worktree file "id_ed25519" matched credential rule pem_private_key`; !strings.Contains(refusal.Reason, want) ||
@@ -640,7 +640,7 @@ func TestExportRefusesARequestWhoseEvidenceSourcesDontHold(t *testing.T) {
 
 func TestScanRefusalReasonNamesWhatMatchedWithoutTheMatch(t *testing.T) {
 	t.Parallel()
-	for refusal, want := range map[ward.OutputScanRefusal]string{
+	for refusal, want := range map[runnerio.OutputScanRefusal]string{
 		{Rule: "pem_private_key", File: export.ManifestFilename}:         "the repo manifest matched credential rule pem_private_key",
 		{Rule: "pem_private_key", File: export.EvidenceFilename}:         "the evidence manifest matched credential rule pem_private_key",
 		{Rule: "pem_private_key", File: export.CommitPlanFilename}:       "the commit plan matched credential rule pem_private_key",

@@ -18,6 +18,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
@@ -41,7 +42,7 @@ func (s conformanceLiveScanner) Scan(ctx context.Context, dir string) error {
 			return err
 		}
 		if bytes.Contains(body, s.token) {
-			return fmt.Errorf("%w: setup token appeared in export", ward.ErrOutputScanRefused)
+			return fmt.Errorf("%w: setup token appeared in export", runnerio.ErrOutputScanRefused)
 		}
 		return nil
 	})
@@ -100,7 +101,7 @@ type liveClaudeLaunch struct {
 	exporter string
 	volume   string
 	backend  *ward.Backend
-	spec     ward.HandoffSpec
+	spec     runnerio.HandoffSpec
 	task     ConformanceTask
 	id       domain.InvocationID
 }
@@ -111,7 +112,7 @@ func newLiveClaudeLaunch(ctx context.Context, t *testing.T) liveClaudeLaunch {
 	if !strings.Contains(image, "@sha256:") || !strings.Contains(exporter, "@sha256:") {
 		t.Fatal("both live-test images must be digest pinned")
 	}
-	token, err := ward.NewSetupToken([]byte(os.Getenv(tokenEnv)))
+	token, err := runnerio.NewSetupToken([]byte(os.Getenv(tokenEnv)))
 	if err != nil {
 		t.Fatal("CLAUDE_CODE_OAUTH_TOKEN must contain a setup token")
 	}
@@ -194,7 +195,7 @@ func newLiveClaudeLaunch(ctx context.Context, t *testing.T) liveClaudeLaunch {
 	}
 }
 
-func (l liveClaudeLaunch) run(ctx context.Context, t *testing.T) *ward.HandoffResult {
+func (l liveClaudeLaunch) run(ctx context.Context, t *testing.T) *runnerio.HandoffResult {
 	t.Helper()
 	result, err := l.backend.Handoff(ctx, l.spec)
 	if err != nil {

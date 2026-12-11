@@ -12,7 +12,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/contract"
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 type stageContractHarness struct {
@@ -78,15 +78,15 @@ func (h *stageContractHarness) Prepare(
 	spec, source := contractStageSpec(t, id)
 	h.source = source
 	h.gate = &stubGate{
-		cancelFn: func(string) error { return ward.ErrJournalRecordNotFound },
-		recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
-			return &ward.RecoveryResult{Outcome: ward.RecoveryLoss}, nil
+		cancelFn: func(string) error { return runnerio.ErrJournalRecordNotFound },
+		recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
+			return &runnerio.RecoveryResult{Outcome: runnerio.RecoveryLoss}, nil
 		},
 	}
 	var seeder Seeder = stubSeeder{}
 	switch scenario.Outcome {
 	case contract.OutcomeCrashBeforeResult:
-		h.gate.handoffFn = func(ward.HandoffSpec) (*ward.HandoffResult, error) {
+		h.gate.handoffFn = func(runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
 			return nil, errors.New("contract crash before result")
 		}
 	case contract.OutcomeFail, contract.OutcomeCrashAfterResult:

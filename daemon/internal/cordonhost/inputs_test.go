@@ -16,7 +16,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 type memoryBlobs map[domain.Digest][]byte
@@ -29,8 +29,8 @@ func (m memoryBlobs) OpenContext(_ context.Context, digest domain.Digest) (io.Re
 	return io.NopCloser(bytes.NewReader(body)), nil
 }
 
-func inputFile(name, body string) ward.InputFile {
-	return ward.InputFile{Name: domain.TaskAttachmentName(name), Digest: digestOf(body), SizeBytes: int64(len(body))}
+func inputFile(name, body string) runnerio.InputFile {
+	return runnerio.InputFile{Name: domain.TaskAttachmentName(name), Digest: digestOf(body), SizeBytes: int64(len(body))}
 }
 
 var fixtureInputs = map[string]string{
@@ -128,7 +128,7 @@ func TestAClientRefusesInputBytesThatDontMatchBeforeItDials(t *testing.T) {
 	c := newTestClient(t, s.socket, "build", seeder, &collectingRecorder{})
 	req := launchRequest(t, "run-1")
 	f := inputFile("task/notes.txt", "the operator's notes")
-	req.Inputs, req.InputBlobs = []ward.InputFile{f}, memoryBlobs{f.Digest: []byte("the operator's n0tes")}
+	req.Inputs, req.InputBlobs = []runnerio.InputFile{f}, memoryBlobs{f.Digest: []byte("the operator's n0tes")}
 	if _, err := c.Launch(t.Context(), req); !errors.Is(err, cordon.ErrInputMismatch) {
 		t.Fatalf("Launch = %v, want %v", err, cordon.ErrInputMismatch)
 	}
@@ -160,7 +160,7 @@ func TestALaunchStagingItsInputFilesIsOnItsWay(t *testing.T) {
 	req := launchRequest(t, "run-1")
 	f := inputFile("task/notes.txt", "the operator's notes")
 	blobs := heldBlobs{memoryBlobs{f.Digest: []byte("the operator's notes")}, make(chan struct{}), make(chan struct{})}
-	req.Inputs, req.InputBlobs = []ward.InputFile{f}, blobs
+	req.Inputs, req.InputBlobs = []runnerio.InputFile{f}, blobs
 	returned := make(chan error, 1)
 	go func() {
 		_, err := c.Launch(t.Context(), req)
@@ -215,7 +215,7 @@ func TestALaunchWhoseInputFilesFailToStageNeverStarts(t *testing.T) {
 	}
 }
 
-func rawLaunch(t *testing.T, s *testLauncher, listed []ward.InputFile, inputs func(*tar.Writer), cutAt ...int) *replyBody {
+func rawLaunch(t *testing.T, s *testLauncher, listed []runnerio.InputFile, inputs func(*tar.Writer), cutAt ...int) *replyBody {
 	t.Helper()
 	conn, err := net.Dial("unix", s.socket)
 	if err != nil {
@@ -288,7 +288,7 @@ func TestTheLauncherRechecksTheInputBytesItReceived(t *testing.T) {
 			backend := &fakeServed{digest: digestOf("config")}
 			backend.launch = stagesItsInputs(t, staged)
 			s := serve(t, "build", backend)
-			reply := rawLaunch(t, s, []ward.InputFile{notes}, func(tw *tar.Writer) {
+			reply := rawLaunch(t, s, []runnerio.InputFile{notes}, func(tw *tar.Writer) {
 				tarDir(tw, "task")
 				tarFile(tw, "task/notes.txt", row.body)
 			})
@@ -314,41 +314,41 @@ func TestTheLauncherRefusesInputFilesTheLaunchDidNotList(t *testing.T) {
 	outside := notes
 	outside.Name = "../notes.txt"
 	cases := map[string]struct {
-		listed []ward.InputFile
+		listed []runnerio.InputFile
 		build  func(*tar.Writer)
 	}{
-		"an unlisted file": {listed: []ward.InputFile{notes}, build: func(tw *tar.Writer) {
+		"an unlisted file": {listed: []runnerio.InputFile{notes}, build: func(tw *tar.Writer) {
 			tarDir(tw, "task")
 			tarFile(tw, "task/notes.txt", "the operator's notes")
 			tarFile(tw, "task/planted", "x")
 		}},
-		"another name in a listed file's place": {listed: []ward.InputFile{notes}, build: func(tw *tar.Writer) {
+		"another name in a listed file's place": {listed: []runnerio.InputFile{notes}, build: func(tw *tar.Writer) {
 			tarDir(tw, "task")
 			tarFile(tw, "task/other.txt", "the operator's notes")
 		}},
 		"a file where no file was listed": {build: func(tw *tar.Writer) { tarFile(tw, "planted", "x") }},
-		"a listed name as a link": {listed: []ward.InputFile{notes}, build: func(tw *tar.Writer) {
+		"a listed name as a link": {listed: []runnerio.InputFile{notes}, build: func(tw *tar.Writer) {
 			tarDir(tw, "task")
 			_ = tw.WriteHeader(&tar.Header{Name: "task/notes.txt", Typeflag: tar.TypeSymlink, Linkname: "/etc/hosts", Mode: 0o700})
 		}},
-		"a listed directory as a link": {listed: []ward.InputFile{notes}, build: func(tw *tar.Writer) {
+		"a listed directory as a link": {listed: []runnerio.InputFile{notes}, build: func(tw *tar.Writer) {
 			_ = tw.WriteHeader(&tar.Header{Name: "task", Typeflag: tar.TypeSymlink, Linkname: "..", Mode: 0o700})
 			tarFile(tw, "task/notes.txt", "the operator's notes")
 		}},
-		"a listed file as a directory": {listed: []ward.InputFile{notes}, build: func(tw *tar.Writer) {
+		"a listed file as a directory": {listed: []runnerio.InputFile{notes}, build: func(tw *tar.Writer) {
 			tarDir(tw, "task")
 			tarDir(tw, "task/notes.txt")
 		}},
-		"bytes past the listed total": {listed: []ward.InputFile{notes}, build: func(tw *tar.Writer) {
+		"bytes past the listed total": {listed: []runnerio.InputFile{notes}, build: func(tw *tar.Writer) {
 			tarDir(tw, "task")
 			tarFile(tw, "task/notes.txt", "the operator's notes and more")
 		}},
-		"a listed file twice": {listed: []ward.InputFile{inputFile("task/notes.txt", "xx")}, build: func(tw *tar.Writer) {
+		"a listed file twice": {listed: []runnerio.InputFile{inputFile("task/notes.txt", "xx")}, build: func(tw *tar.Writer) {
 			tarDir(tw, "task")
 			tarFile(tw, "task/notes.txt", "x")
 			tarFile(tw, "task/notes.txt", "x")
 		}},
-		"a list admission would refuse": {listed: []ward.InputFile{outside}, build: func(*tar.Writer) {}},
+		"a list admission would refuse": {listed: []runnerio.InputFile{outside}, build: func(*tar.Writer) {}},
 	}
 	for name, row := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -383,7 +383,7 @@ func TestAnInputStreamCutMidFileStartsNoLaunch(t *testing.T) {
 		return cordon.LaunchResult{}, errors.New("a launch whose input files were cut short started")
 	}
 	s := serve(t, "build", backend)
-	reply := rawLaunch(t, s, []ward.InputFile{inputFile("task/notes.txt", body)}, func(tw *tar.Writer) {
+	reply := rawLaunch(t, s, []runnerio.InputFile{inputFile("task/notes.txt", body)}, func(tw *tar.Writer) {
 		tarDir(tw, "task")
 		tarFile(tw, "task/notes.txt", body)
 	}, 2<<10)
@@ -400,7 +400,7 @@ func TestInputRulesFitTheTreeTheClientWrites(t *testing.T) {
 	long := strings.Repeat("d", domain.MaxTaskAttachmentSegmentBytes)
 	deep := fmt.Sprintf("task/%s/%s.txt", long, strings.Repeat("f", domain.MaxTaskAttachmentSegmentBytes-len(".txt")))
 	bodies := []string{"x", "", strings.Repeat("y", 2*streamChunk+1), "z"}
-	files := []ward.InputFile{
+	files := []runnerio.InputFile{
 		inputFile(deep, bodies[0]), inputFile("task/empty", bodies[1]),
 		inputFile("discussion/3/1.png", bodies[2]), inputFile(`task/back\slash.txt`, bodies[3]),
 	}

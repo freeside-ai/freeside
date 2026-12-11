@@ -12,7 +12,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/credentialpattern"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 const (
@@ -267,7 +267,7 @@ func (r *LiveTranscripts) pull(id domain.InvocationID, t *liveTailer) (pulled bo
 		t.failing = false
 		t.ingest(data)
 		return true, len(data), elapsed, len(data) == liveTranscriptPullBytes && !t.withheld
-	case errors.Is(pullErr, ward.ErrNoLiveWriter), errors.Is(pullErr, ErrCordonNoRun):
+	case errors.Is(pullErr, runnerio.ErrNoLiveWriter), errors.Is(pullErr, ErrCordonNoRun):
 		return true, 0, elapsed, false
 	default:
 		if !t.failing {

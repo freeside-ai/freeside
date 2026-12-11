@@ -104,7 +104,7 @@ func probeLineupHome(
 func (r *lineupProbeRun) probeHome(
 	ctx context.Context, rt AttachedRuntime, provider reviewProvider, p LineupProbe, home ReviewHome, command []string,
 ) (LineupProbeOutput, error) {
-	if err := r.openEgress(ctx, p.Credential.mode.providerEndpoints()); err != nil {
+	if err := r.openEgress(ctx, codexAuthProviderEndpoints(p.Credential.mode)); err != nil {
 		return LineupProbeOutput{}, err
 	}
 	spec := ContainerSpec{

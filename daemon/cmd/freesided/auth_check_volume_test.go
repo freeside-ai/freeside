@@ -8,13 +8,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func TestAuthCheckVolume(t *testing.T) {
 	t.Parallel()
 	const sentinel = "CHECKVOLUMESENTINEL7f3a9c"
-	token, err := ward.NewSetupToken([]byte("sk-ant-oat01-" + sentinel + strings.Repeat("x", ward.MinSetupTokenBytes)))
+	token, err := runnerio.NewSetupToken([]byte("sk-ant-oat01-" + sentinel + strings.Repeat("x", runnerio.MinSetupTokenBytes)))
 	if err != nil {
 		t.Fatal(err)
 	}

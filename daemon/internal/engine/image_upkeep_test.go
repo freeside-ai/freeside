@@ -19,10 +19,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/gitenv"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 const (
@@ -243,7 +243,7 @@ func newUpkeepHarness(t *testing.T, st *store.Store, repo upkeepRepo, registrySe
 			runUpkeepGit(t, dir, "checkout", "-q", "--detach", tipSHA)
 			return 42, nil
 		},
-		NewRoom: func(domain.ProjectImage, ward.ContainerSize) (ProductionVerificationRoom, error) {
+		NewRoom: func(domain.ProjectImage, runnerio.ContainerSize) (ProductionVerificationRoom, error) {
 			return upkeepRoom{recipe: []byte(upkeepRecipe)}, nil
 		},
 		Policy: policy, PreparationDigest: projectimage.PreparationDigest(),
@@ -512,7 +512,7 @@ func TestImageUpkeepRecordsEachRefusalClassOnce(t *testing.T) {
 			name: "a recipe-read room that cannot start",
 			tip:  map[string]string{"src/index.js": "export const a = 1;\n"},
 			harness: func(h *upkeepHarness) {
-				h.upkeep.NewRoom = func(domain.ProjectImage, ward.ContainerSize) (ProductionVerificationRoom, error) {
+				h.upkeep.NewRoom = func(domain.ProjectImage, runnerio.ContainerSize) (ProductionVerificationRoom, error) {
 					return nil, errors.New("no container runtime")
 				}
 			},
@@ -523,7 +523,7 @@ func TestImageUpkeepRecordsEachRefusalClassOnce(t *testing.T) {
 			name: "a recipe the image record does not name",
 			tip:  map[string]string{"src/index.js": "export const a = 1;\n"},
 			harness: func(h *upkeepHarness) {
-				h.upkeep.NewRoom = func(domain.ProjectImage, ward.ContainerSize) (ProductionVerificationRoom, error) {
+				h.upkeep.NewRoom = func(domain.ProjectImage, runnerio.ContainerSize) (ProductionVerificationRoom, error) {
 					return upkeepRoom{recipe: []byte(upkeepRecipe + "# altered\n")}, nil
 				}
 			},

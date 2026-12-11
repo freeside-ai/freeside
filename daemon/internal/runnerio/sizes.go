@@ -1,4 +1,4 @@
-package ward
+package runnerio
 
 import (
 	"errors"
@@ -38,12 +38,12 @@ type ContainerSize struct {
 
 var ErrInvalidContainerSize = errors.New("invalid container size")
 
-const minContainerMemoryMiB = 200
+const MinContainerMemoryMiB = 200
 
-func (s ContainerSize) validate() error {
-	if s.CPUs < 1 || s.MemoryMiB < minContainerMemoryMiB {
+func (s ContainerSize) Validate() error {
+	if s.CPUs < 1 || s.MemoryMiB < MinContainerMemoryMiB {
 		return fmt.Errorf("%w: %d CPUs and %d MiB; need at least 1 CPU and %d MiB",
-			ErrInvalidContainerSize, s.CPUs, s.MemoryMiB, minContainerMemoryMiB)
+			ErrInvalidContainerSize, s.CPUs, s.MemoryMiB, MinContainerMemoryMiB)
 	}
 	return nil
 }

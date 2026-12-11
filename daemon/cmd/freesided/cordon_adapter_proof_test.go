@@ -25,6 +25,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/claude"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
@@ -221,7 +222,7 @@ type cordonProofFixture struct {
 func newCordonProofFixture(t *testing.T, env adapterProofEnv, hosts ...daemoncompose.CordonProofHost) *cordonProofFixture {
 	t.Helper()
 	root := t.TempDir()
-	token, err := ward.NewSetupToken([]byte("sk-ant-oat01-" + strings.Repeat("f", 40)))
+	token, err := runnerio.NewSetupToken([]byte("sk-ant-oat01-" + strings.Repeat("f", 40)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +231,7 @@ func newCordonProofFixture(t *testing.T, env adapterProofEnv, hosts ...daemoncom
 		Store:     env.st,
 		Selection: func(context.Context) (*engine.AgentSelection, error) { return &env.selection, nil },
 		Hosts:     hosts,
-		ReadToken: func(_ context.Context, id domain.ClientEnrollmentID, _ int) (ward.SetupToken, error) {
+		ReadToken: func(_ context.Context, id domain.ClientEnrollmentID, _ int) (runnerio.SetupToken, error) {
 			f.tokenRead = append(f.tokenRead, id)
 			return token, nil
 		},
@@ -822,7 +823,7 @@ func TestACordonedCodexReviewProofKeepsItsOwnRow(t *testing.T) {
 		},
 		"a Codex identity that needs re-enrollment": {
 			set: func(*proofReviewer) {},
-			accessErr: errors.Join(fmt.Errorf("%w: %w", ward.ErrInvalidCodexReviewSpec, ward.ErrCodexAuthNeedsReenrollment),
+			accessErr: errors.Join(fmt.Errorf("%w: %w", runnerio.ErrInvalidCodexReviewSpec, ward.ErrCodexAuthNeedsReenrollment),
 				fmt.Errorf("%w: the proof's run has no row to mark", ward.ErrCodexReviewOperational)),
 			wantCodex:        domain.ConformanceFailed,
 			wantClaudeReview: domain.ConformancePassed, wantClaudeReviewCapsProved: reviewCapabilities,
@@ -841,10 +842,10 @@ func TestACordonedCodexReviewProofKeepsItsOwnRow(t *testing.T) {
 				f := newCordonProofFixture(t, env, daemoncompose.CordonProofHost{ID: domain.DaemonHostID, Launcher: host})
 				f.proof.Reviewer = fake
 				var asked []domain.AuthIdentityID
-				f.proof.CodexAccess = func(_ context.Context, id domain.AuthIdentityID) (ward.CodexAccessSnapshot, error) {
+				f.proof.CodexAccess = func(_ context.Context, id domain.AuthIdentityID) (runnerio.CodexAccessSnapshot, error) {
 					asked = append(asked, id)
 					if tc.accessErr != nil {
-						return ward.CodexAccessSnapshot{}, tc.accessErr
+						return runnerio.CodexAccessSnapshot{}, tc.accessErr
 					}
 					return testProofCodexAccess(t), nil
 				}
@@ -898,10 +899,10 @@ func TestACordonedCodexReviewProofKeepsItsOwnRow(t *testing.T) {
 	}
 }
 
-func testProofCodexAccess(t *testing.T) ward.CodexAccessSnapshot {
+func testProofCodexAccess(t *testing.T) runnerio.CodexAccessSnapshot {
 	t.Helper()
 	payload := base64.RawURLEncoding.EncodeToString(fmt.Appendf(nil, `{"exp":%d}`, time.Now().Add(4*time.Hour).Unix()))
-	snapshot, err := ward.NewCodexAccessSnapshot(fmt.Appendf(nil,
+	snapshot, err := runnerio.NewCodexAccessSnapshot(fmt.Appendf(nil,
 		`{"auth_mode":"chatgpt","OPENAI_API_KEY":null,"tokens":{"id_token":"fixture-id","access_token":"h.%s.s","refresh_token":""}}`,
 		payload))
 	if err != nil {
@@ -918,7 +919,7 @@ func TestAnInterruptedCordonedCodexProofFailsOnlyTheCodexRow(t *testing.T) {
 		fake.noCodexCLI = true
 		f := newCordonProofFixture(t, env, daemoncompose.CordonProofHost{ID: domain.DaemonHostID, Launcher: newProofCordon(t)})
 		f.proof.Reviewer = fake
-		f.proof.CodexAccess = func(context.Context, domain.AuthIdentityID) (ward.CodexAccessSnapshot, error) {
+		f.proof.CodexAccess = func(context.Context, domain.AuthIdentityID) (runnerio.CodexAccessSnapshot, error) {
 			return testProofCodexAccess(t), nil
 		}
 		if err := f.proof.Prove(ctx); err != nil {

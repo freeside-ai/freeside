@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
@@ -20,7 +21,7 @@ var errProbeRolledBack = errors.New("memory probe rolled back")
 
 func (p *productionPublicationHarness) budgetMemory(t *testing.T, budgetMiB int) {
 	t.Helper()
-	p.machineCapacity = &ward.LaunchBound{RuntimeVersion: ward.RuntimeNone}
+	p.machineCapacity = &runnerio.LaunchBound{RuntimeVersion: runnerio.RuntimeNone}
 	p.recordMemoryBudget(t, budgetMiB)
 }
 
@@ -257,9 +258,9 @@ func TestHandoffVerificationWaitsForMemory(t *testing.T) {
 	p := newProductionPublicationHarness(t, "")
 	p.startAndRecordExport(t)
 	advanced, _ := p.advanceBaseBeforePublication(t, "UPSTREAM.md", "upstream change\n")
-	review := ward.DefaultLaunchSize(ward.LaunchReview).MemoryMiB
+	review := runnerio.DefaultLaunchSize(runnerio.LaunchReview).MemoryMiB
 	var size, budget int
-	p.machineCapacity = &ward.LaunchBound{RuntimeVersion: ward.RuntimeNone}
+	p.machineCapacity = &runnerio.LaunchBound{RuntimeVersion: runnerio.RuntimeNone}
 	filled := false
 	p.workflow = p.newEngine(t, productionCrashSeams{afterVerification: func() error {
 		if filled {
@@ -331,7 +332,7 @@ func TestHandoffVerificationWaitsForMemory(t *testing.T) {
 func TestRebuildRecipeReadWaitsForMemory(t *testing.T) {
 	t.Parallel()
 	p, builder := newProjectImageRebuildHarness(t, rebuildCandidate("registry.npmjs.org"), rebuildDeclaredSet)
-	size := ward.DefaultLaunchSize(ward.LaunchVerification).MemoryMiB
+	size := runnerio.DefaultLaunchSize(runnerio.LaunchVerification).MemoryMiB
 	p.startAndRecordExport(t)
 	p.budgetMemory(t, size)
 	p.holdMemory(t, size, size)

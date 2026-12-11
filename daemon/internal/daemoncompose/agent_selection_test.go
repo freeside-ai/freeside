@@ -15,9 +15,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/claude"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func testObservedClaudeCapabilities() domain.LaunchCapabilitySet {
@@ -25,9 +25,9 @@ func testObservedClaudeCapabilities() domain.LaunchCapabilitySet {
 		domain.LaunchCapInstructionDelivery, domain.LaunchCapStructuredOutput, domain.LaunchCapContextSeverance, domain.LaunchCapRouteStoreContract)
 }
 
-type conformanceGateFunc func(context.Context, ward.HandoffSpec) (*ward.HandoffResult, error)
+type conformanceGateFunc func(context.Context, runnerio.HandoffSpec) (*runnerio.HandoffResult, error)
 
-func (f conformanceGateFunc) Handoff(ctx context.Context, spec ward.HandoffSpec) (*ward.HandoffResult, error) {
+func (f conformanceGateFunc) Handoff(ctx context.Context, spec runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
 	return f(ctx, spec)
 }
 
@@ -51,7 +51,7 @@ func TestAdapterProofPastItsBudgetSaysSo(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			var cause error
-			gate := conformanceGateFunc(func(ctx context.Context, _ ward.HandoffSpec) (*ward.HandoffResult, error) {
+			gate := conformanceGateFunc(func(ctx context.Context, _ runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
 				<-ctx.Done()
 				cause = context.Cause(ctx)
 				return nil, errKilled
@@ -77,7 +77,7 @@ func TestAdapterProofPastItsBudgetSaysSo(t *testing.T) {
 	})
 	t.Run("failed in time", func(t *testing.T) {
 		t.Parallel()
-		gate := conformanceGateFunc(func(context.Context, ward.HandoffSpec) (*ward.HandoffResult, error) {
+		gate := conformanceGateFunc(func(context.Context, runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
 			return nil, errKilled
 		})
 		_, err := runAdapterConformance(t.Context(), gate, input, nil)
@@ -107,13 +107,13 @@ func TestAdapterConformanceRunFailuresAndOtherAdapters(t *testing.T) {
 				t.Fatal(err)
 			}
 			exportDir := t.TempDir()
-			gate := conformanceGateFunc(func(ctx context.Context, _ ward.HandoffSpec) (*ward.HandoffResult, error) {
+			gate := conformanceGateFunc(func(ctx context.Context, _ runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
 				switch kind {
 				case "timeout":
 					<-ctx.Done()
 					return nil, ctx.Err()
 				case "no transcript":
-					return &ward.HandoffResult{ExportDir: exportDir}, nil
+					return &runnerio.HandoffResult{ExportDir: exportDir}, nil
 				default:
 					return nil, errors.New("handoff failed")
 				}

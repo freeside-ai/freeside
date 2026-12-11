@@ -12,7 +12,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 var liveTestToken = "sk-ant-oat01-" + strings.Repeat("Q", 40)
@@ -308,7 +308,7 @@ func TestLiveTranscriptFailedPullServesWhatIsHeld(t *testing.T) {
 	t.Parallel()
 	h := newLiveHarness(t)
 	h.mu.Lock()
-	h.pullErr = ward.ErrNoLiveWriter
+	h.pullErr = runnerio.ErrNoLiveWriter
 	h.mu.Unlock()
 	if got := h.read(t, 0); got.State != LiveTranscriptLive || got.End != 0 {
 		t.Fatalf("before the writer starts = %+v", got)
@@ -386,7 +386,7 @@ func TestLiveTranscriptLastsOnlyAsLongAsTheHandoff(t *testing.T) {
 	var d *Driver
 	var duringHandoff bool
 	gate := &stubGate{
-		handoffFn: func(ward.HandoffSpec) (*ward.HandoffResult, error) {
+		handoffFn: func(runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
 			_, found, err := d.LiveTranscript(ctx, testInvoke, 0)
 			duringHandoff = found && err == nil
 			return nil, errors.New("scripted handoff failure")

@@ -26,6 +26,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
@@ -632,7 +633,7 @@ func TestProductionPreflightDatabaseStopsAtShadowApproval(t *testing.T) {
 	cfg := preflightConfig{
 		DBPath: dbPath, Repo: profile.Repo, RepositoryID: profile.RepositoryID,
 		ApprovedRecipe: domain.Digest("sha256:" + strings.Repeat("7", 64)),
-		ReviewAuthMode: ward.CodexAuthSubscription,
+		ReviewAuthMode: runnerio.CodexAuthSubscription,
 		Agents: preflightAgentSelection{
 			AuthIdentityID: "missing-claude", ReviewAuthIdentityID: "missing-codex",
 			ShadowReviewAuthIdentityID: "missing-claude", ShadowReviewCostOwner: "subscription:shadow",
@@ -1616,7 +1617,7 @@ func claudeReviewerPreflightFixture(t *testing.T) ([]string, *fakePreflightEnvir
 	for i := range args {
 		switch args[i] {
 		case "-review-auth-mode":
-			args[i+1] = string(ward.CodexAuthSetupToken)
+			args[i+1] = string(runnerio.CodexAuthSetupToken)
 		case "-review-auth-snapshot":
 			args[i+1] = token
 		}
@@ -1746,7 +1747,7 @@ func TestPreflightNamesAReviewProviderMismatch(t *testing.T) {
 	t.Parallel()
 	for name, mismatch := range map[string]*daemoncompose.ReviewProviderMismatch{
 		"no routed provider": {Harness: "gemini_cli"},
-		"auth mode":          {Harness: domain.HarnessClientClaudeCode, AuthMode: ward.CodexAuthSubscription},
+		"auth mode":          {Harness: domain.HarnessClientClaudeCode, AuthMode: runnerio.CodexAuthSubscription},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1810,7 +1811,7 @@ func TestProductionPreflightDatabaseChecksAClaudeReviewIdentity(t *testing.T) {
 			inspection := (productionPreflightEnvironment{}).InspectDatabase(ctx, preflightConfig{
 				DBPath: dbPath, Repo: "owner/repo", RepositoryID: 42,
 				ApprovedRecipe: domain.Digest("sha256:" + strings.Repeat("7", 64)),
-				ReviewAuthMode: ward.CodexAuthSetupToken,
+				ReviewAuthMode: runnerio.CodexAuthSetupToken,
 				Agents:         preflightAgentSelection{ReviewAuthIdentityID: "review"},
 			}, domain.Digest("sha256:"+strings.Repeat("8", 64)))
 			if inspection.OpenError != nil || inspection.ShadowReviewError != nil {
@@ -1937,7 +1938,7 @@ func TestProductionPreflightDatabaseChecksTheWriterVolumeTheLineupResolves(t *te
 			inspection := (productionPreflightEnvironment{}).InspectDatabase(ctx, preflightConfig{
 				DBPath: dbPath, Repo: "owner/repo", RepositoryID: 42,
 				ApprovedRecipe: domain.Digest("sha256:" + strings.Repeat("7", 64)),
-				ReviewAuthMode: ward.CodexAuthAPIKey,
+				ReviewAuthMode: runnerio.CodexAuthAPIKey,
 				AuthVolume:     "claude-writer-auth",
 				Agents:         preflightAgentSelection{AuthIdentityID: "writer", AuthVolume: tc.resolved},
 			}, domain.Digest("sha256:"+strings.Repeat("8", 64)))
@@ -2007,7 +2008,7 @@ func TestPreflightRefusesWriterRolesOnTwoCredentialVolumes(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.withStore(t, func(st *store.Store) {
-		_, err := resolvePreflightAgents(ctx, st, tree, revision, ward.CodexAuthSubscription, false, time.Now().UTC())
+		_, err := resolvePreflightAgents(ctx, st, tree, revision, runnerio.CodexAuthSubscription, false, time.Now().UTC())
 		var admission *daemoncompose.RoleAdmissionError
 		if !errors.As(err, &admission) || admission.Role != domain.RoleRemediator ||
 			!strings.Contains(err.Error(), "another credential volume") {
@@ -2035,7 +2036,7 @@ func TestPreflightResolvesEachWriterThroughItsLaunchAdapter(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.withStore(t, func(st *store.Store) {
-		_, err := resolvePreflightAgents(ctx, st, tree, revision, ward.CodexAuthSubscription, false, time.Now().UTC())
+		_, err := resolvePreflightAgents(ctx, st, tree, revision, runnerio.CodexAuthSubscription, false, time.Now().UTC())
 		var admission *daemoncompose.RoleAdmissionError
 		if !errors.As(err, &admission) || admission.Role != domain.RoleRemediator ||
 			!strings.Contains(err.Error(), "covers the stage launch") {
@@ -2064,10 +2065,10 @@ func TestPreflightResolvesTheShadowReviewerOnlyWhileItsArmIsOn(t *testing.T) {
 	}
 	f.withStore(t, func(st *store.Store) {
 		now := time.Now().UTC()
-		if _, err := resolvePreflightAgents(ctx, st, tree, revision, ward.CodexAuthSubscription, false, now); err != nil {
+		if _, err := resolvePreflightAgents(ctx, st, tree, revision, runnerio.CodexAuthSubscription, false, now); err != nil {
 			t.Fatalf("no shadow arm, no shadow line = %v, want resolved", err)
 		}
-		if _, err := resolvePreflightAgents(ctx, st, tree, revision, ward.CodexAuthSubscription, true, now); err == nil {
+		if _, err := resolvePreflightAgents(ctx, st, tree, revision, runnerio.CodexAuthSubscription, true, now); err == nil {
 			t.Fatal("a shadow arm with no shadow line resolved, want a refusal")
 		}
 	})

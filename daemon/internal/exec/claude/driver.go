@@ -9,7 +9,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 var (
@@ -56,7 +56,7 @@ type Config struct {
 	Artifacts     stage.Artifacts
 	Volumes       AuthStoreVolumes
 	PreJob        func(context.Context, domain.InvocationID, domain.ImageRef) error
-	Stall         func(context.Context, domain.InvocationID, ward.StallReport) error
+	Stall         func(context.Context, domain.InvocationID, runnerio.StallReport) error
 	RecoveryStall func(context.Context, stage.RecoveryStall) error
 	Import        importer.Options
 	Preparation   []string
@@ -80,7 +80,7 @@ func New(cfg Config) (*Driver, error) {
 		DisplayName: "Claude",
 		Provider:    claudeProvider{volumes: cfg.Volumes},
 		CredentialMount: stage.CredentialMountPolicy{
-			Target: credentialMountTarget, Manifest: ward.CredentialManifestSetupToken,
+			Target: credentialMountTarget, Manifest: runnerio.CredentialManifestSetupToken,
 		},
 		ProviderConfigError: providerConfigError,
 		Lifetime:            cfg.Lifetime,

@@ -10,6 +10,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
@@ -36,7 +37,7 @@ func decodeCodexReview[T any](body []byte) (T, error) {
 
 func classifyCodexReviewMutation(err error) error {
 	if errors.Is(err, store.ErrImmutableConflict) {
-		return errors.Join(ward.ErrConformance, err)
+		return errors.Join(runnerio.ErrConformance, err)
 	}
 	return err
 }
@@ -128,11 +129,11 @@ func (a *Journal) PutCodexReviewWorkspaceBinding(
 		return err
 	}
 	if err := verifyCodexReviewBody(existing); err != nil {
-		return errors.Join(ward.ErrConformance, err)
+		return errors.Join(runnerio.ErrConformance, err)
 	}
 	prior, err := decodeCodexReview[ward.CodexReviewWorkspaceBinding](existing.Body)
 	if err != nil {
-		return errors.Join(ward.ErrConformance, err)
+		return errors.Join(runnerio.ErrConformance, err)
 	}
 	if prior == binding {
 		return nil
@@ -140,7 +141,7 @@ func (a *Journal) PutCodexReviewWorkspaceBinding(
 	if prior.SourceRunID != binding.SourceRunID || prior.Volume != binding.Volume ||
 		prior.OwnershipToken != binding.OwnershipToken || prior.CreationFingerprint != "" ||
 		binding.CreationFingerprint == "" {
-		return errors.Join(ward.ErrConformance, store.ErrImmutableConflict)
+		return errors.Join(runnerio.ErrConformance, store.ErrImmutableConflict)
 	}
 	return classifyCodexReviewMutation(a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		return tx.FinalizeCodexReviewWorkspace(ctx, binding.SourceRunID, existing.Body, body)
@@ -277,15 +278,15 @@ func (a *Journal) GetCodexReviewWorkspaceBinding(
 		return ward.CodexReviewWorkspaceBinding{}, err
 	}
 	if err := verifyCodexReviewBody(record); err != nil {
-		return ward.CodexReviewWorkspaceBinding{}, errors.Join(ward.ErrConformance, err)
+		return ward.CodexReviewWorkspaceBinding{}, errors.Join(runnerio.ErrConformance, err)
 	}
 	binding, err := decodeCodexReview[ward.CodexReviewWorkspaceBinding](record.Body)
 	if err != nil {
-		return ward.CodexReviewWorkspaceBinding{}, errors.Join(ward.ErrConformance, err)
+		return ward.CodexReviewWorkspaceBinding{}, errors.Join(runnerio.ErrConformance, err)
 	}
 	if binding.SourceRunID != sourceRunID || binding.Volume != record.Key {
 		return ward.CodexReviewWorkspaceBinding{},
-			errors.Join(ward.ErrConformance, domain.ErrParentKeyMismatch)
+			errors.Join(runnerio.ErrConformance, domain.ErrParentKeyMismatch)
 	}
 	return binding, nil
 }
@@ -342,14 +343,14 @@ func (a *Journal) GetCodexReviewIntent(
 		return ward.CodexReviewLaunchIntent{}, err
 	}
 	if err := verifyCodexReviewStateBody(record); err != nil {
-		return ward.CodexReviewLaunchIntent{}, errors.Join(ward.ErrConformance, err)
+		return ward.CodexReviewLaunchIntent{}, errors.Join(runnerio.ErrConformance, err)
 	}
 	intent, err := decodeCodexReview[ward.CodexReviewLaunchIntent](record.Body)
 	if err != nil {
-		return ward.CodexReviewLaunchIntent{}, errors.Join(ward.ErrConformance, err)
+		return ward.CodexReviewLaunchIntent{}, errors.Join(runnerio.ErrConformance, err)
 	}
 	if string(intent.State) != record.State || intent.RunID != runID {
-		return ward.CodexReviewLaunchIntent{}, errors.Join(ward.ErrConformance, domain.ErrParentKeyMismatch)
+		return ward.CodexReviewLaunchIntent{}, errors.Join(runnerio.ErrConformance, domain.ErrParentKeyMismatch)
 	}
 	return intent, nil
 }
@@ -378,18 +379,18 @@ func (a *Journal) updateCodexReviewIntent(
 			return err
 		}
 		if err := verifyCodexReviewStateBody(record); err != nil {
-			return errors.Join(ward.ErrConformance, err)
+			return errors.Join(runnerio.ErrConformance, err)
 		}
 		intent, err := decodeCodexReview[ward.CodexReviewLaunchIntent](record.Body)
 		if err != nil {
-			return errors.Join(ward.ErrConformance, err)
+			return errors.Join(runnerio.ErrConformance, err)
 		}
 		if intent.RunID != runID || string(intent.State) != record.State {
-			return errors.Join(ward.ErrConformance, domain.ErrParentKeyMismatch)
+			return errors.Join(runnerio.ErrConformance, domain.ErrParentKeyMismatch)
 		}
 		if requireOutcomeAbsent && intent.State == ward.CodexReviewIntentPreparing {
 			if _, outcomeErr := tx.GetCodexReviewOutcome(ctx, runID); outcomeErr == nil {
-				return errors.Join(ward.ErrConformance, store.ErrImmutableConflict)
+				return errors.Join(runnerio.ErrConformance, store.ErrImmutableConflict)
 			} else if !errors.Is(outcomeErr, store.ErrNotFound) {
 				return outcomeErr
 			}
@@ -399,7 +400,7 @@ func (a *Journal) updateCodexReviewIntent(
 		if err := mutate(&intent); err != nil {
 			if errors.Is(err, store.ErrImmutableConflict) ||
 				errors.Is(err, domain.ErrParentKeyMismatch) {
-				return errors.Join(ward.ErrConformance, err)
+				return errors.Join(runnerio.ErrConformance, err)
 			}
 			return err
 		}
@@ -498,15 +499,15 @@ func (a *Journal) GetCodexReviewBinding(
 		return ward.CodexReviewJournalBinding{}, err
 	}
 	if err := verifyCodexReviewBody(record); err != nil {
-		return ward.CodexReviewJournalBinding{}, errors.Join(ward.ErrConformance, err)
+		return ward.CodexReviewJournalBinding{}, errors.Join(runnerio.ErrConformance, err)
 	}
 	binding, err := decodeCodexReview[ward.CodexReviewJournalBinding](record.Body)
 	if err != nil {
-		return ward.CodexReviewJournalBinding{}, errors.Join(ward.ErrConformance, err)
+		return ward.CodexReviewJournalBinding{}, errors.Join(runnerio.ErrConformance, err)
 	}
 	if binding.RunID != runID {
 		return ward.CodexReviewJournalBinding{},
-			errors.Join(ward.ErrConformance, domain.ErrParentKeyMismatch)
+			errors.Join(runnerio.ErrConformance, domain.ErrParentKeyMismatch)
 	}
 	return binding, nil
 }
@@ -1309,7 +1310,7 @@ func (a *Journal) Begin(ctx context.Context, rec ward.HandoffJournalRecord) erro
 func (a *Journal) BeginLeased(
 	ctx context.Context,
 	rec ward.HandoffJournalRecord,
-	claim ward.AuthStoreLeaseClaim,
+	claim runnerio.AuthStoreLeaseClaim,
 	now, expiresAt time.Time,
 ) (domain.AuthStoreMutationLease, error) {
 	if err := rec.Validate(); err != nil {
@@ -1332,7 +1333,7 @@ func (a *Journal) BeginLeased(
 func (a *Journal) BeginReadHeld(
 	ctx context.Context,
 	rec ward.HandoffJournalRecord,
-	claim ward.AuthStoreLeaseClaim,
+	claim runnerio.AuthStoreLeaseClaim,
 	now, expiresAt time.Time,
 ) (domain.AuthStoreReadHold, error) {
 	if err := rec.Validate(); err != nil {
@@ -1364,7 +1365,7 @@ func (a *Journal) Get(
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return ward.HandoffJournalRecord{}, fmt.Errorf(
-				"%w: %w", ward.ErrJournalRecordNotFound, err)
+				"%w: %w", runnerio.ErrJournalRecordNotFound, err)
 		}
 		return ward.HandoffJournalRecord{}, err
 	}
@@ -1400,7 +1401,7 @@ func (a *Journal) MarkStatePrepared(
 func (a *Journal) MarkInstructionsPrepared(
 	ctx context.Context,
 	runID string,
-	instructions ward.HandoffJournalInstructions,
+	instructions runnerio.HandoffJournalInstructions,
 ) error {
 	return a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		return tx.MarkHandoffInstructionsPrepared(ctx, runID, toStoreJournalInstructions(instructions))
@@ -1589,7 +1590,7 @@ func fromStoreJournalState(state store.HandoffJournalState) ward.HandoffJournalS
 	}
 }
 
-func toStoreJournalInstructions(instructions ward.HandoffJournalInstructions) store.HandoffJournalInstructions {
+func toStoreJournalInstructions(instructions runnerio.HandoffJournalInstructions) store.HandoffJournalInstructions {
 	return store.HandoffJournalInstructions{
 		CompositionVersion:       instructions.CompositionVersion,
 		HostDigest:               instructions.HostDigest,
@@ -1598,8 +1599,8 @@ func toStoreJournalInstructions(instructions ward.HandoffJournalInstructions) st
 	}
 }
 
-func fromStoreJournalInstructions(instructions store.HandoffJournalInstructions) ward.HandoffJournalInstructions {
-	return ward.HandoffJournalInstructions{
+func fromStoreJournalInstructions(instructions store.HandoffJournalInstructions) runnerio.HandoffJournalInstructions {
+	return runnerio.HandoffJournalInstructions{
 		CompositionVersion:       instructions.CompositionVersion,
 		HostDigest:               instructions.HostDigest,
 		RepositoryManifestDigest: instructions.RepositoryManifestDigest,

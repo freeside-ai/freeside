@@ -7,7 +7,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 func TestWorkflowClosureNeverRestartsOrFabricatesAResult(t *testing.T) {
@@ -15,7 +15,7 @@ func TestWorkflowClosureNeverRestartsOrFabricatesAResult(t *testing.T) {
 		t.Run(string(ph), func(t *testing.T) {
 			gate := &stubGate{
 				handoffStarted: func(string) (bool, error) { return false, nil },
-				handoffFn: func(ward.HandoffSpec) (*ward.HandoffResult, error) {
+				handoffFn: func(runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
 					t.Fatal("closed workflow launched a handoff")
 					return nil, nil
 				},
@@ -56,18 +56,18 @@ func TestWorkflowClosureRecoversAnExistingProviderUnderStopRegistration(t *testi
 					cancelled = true
 					return nil
 				},
-				recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
+				recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
 					calls++
 					if stopped {
 						if !cancelled {
 							t.Fatal("Stop recovery lacked cancellation authority")
 						}
-						return &ward.RecoveryResult{Outcome: ward.RecoveryCanceled}, nil
+						return &runnerio.RecoveryResult{Outcome: runnerio.RecoveryCanceled}, nil
 					}
 					if !registered {
 						t.Fatal("observation escaped task Stop registration")
 					}
-					return &ward.RecoveryResult{Outcome: ward.RecoveryFailed, FailureStatus: 7}, nil
+					return &runnerio.RecoveryResult{Outcome: runnerio.RecoveryFailed, FailureStatus: 7}, nil
 				},
 			}
 			d := newTestDriver(t, gate, newStubExports())

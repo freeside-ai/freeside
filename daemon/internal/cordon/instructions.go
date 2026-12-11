@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 const SimulatorPrefixVariable = "FREESIDE_SIMULATOR_DEVICE_PREFIX"
@@ -28,8 +28,8 @@ func setsSystemPrompt(arg string) bool {
 	return strings.HasPrefix(arg, "--append-system-prompt") || strings.HasPrefix(arg, "--system-prompt")
 }
 
-func (b *Backend) giveInstructions(l layout, host ward.VendorInstructions) (string, error) {
-	body, err := ward.ComposeClaudeInstructions(l.worktree, host)
+func (b *Backend) giveInstructions(l layout, host runnerio.VendorInstructions) (string, error) {
+	body, err := runnerio.ComposeClaudeInstructions(l.worktree, host)
 	if err != nil {
 		return "", fmt.Errorf("cordon: compose the instructions: %w", err)
 	}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
@@ -43,7 +44,7 @@ func TestInvocationStallNoticeLifecycle(t *testing.T) {
 		}
 		return ids
 	}
-	stepReport := func(id domain.InvocationID, r ward.StallReport) {
+	stepReport := func(id domain.InvocationID, r runnerio.StallReport) {
 		t.Helper()
 		if err := report(ctx, id, r); err != nil {
 			t.Fatalf("report(%s, %+v): %v", id, r, err)
@@ -51,7 +52,7 @@ func TestInvocationStallNoticeLifecycle(t *testing.T) {
 	}
 	step := func(id domain.InvocationID, stalled bool) {
 		t.Helper()
-		stepReport(id, ward.StallReport{Stalled: stalled})
+		stepReport(id, runnerio.StallReport{Stalled: stalled})
 	}
 	onlyOpen := func(id domain.InvocationID) domain.AttentionItem {
 		t.Helper()
@@ -87,19 +88,19 @@ func TestInvocationStallNoticeLifecycle(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		silence ward.WriterSilence
+		silence runnerio.WriterSilence
 		want    []string
 	}{
-		{ward.WriterSilence{CPU: 72 * time.Second, Over: 4*time.Minute + 30*time.Second}, []string{
+		{runnerio.WriterSilence{CPU: 72 * time.Second, Over: 4*time.Minute + 30*time.Second}, []string{
 			"used 1m12s of CPU time in 4m30s of that silence", "a tool command is most likely running",
 			"Nothing needs doing", "unchanged hard budget",
 		}},
-		{ward.WriterSilence{CPU: 230 * time.Millisecond, Over: 4*time.Minute + 30*time.Second}, []string{
+		{runnerio.WriterSilence{CPU: 230 * time.Millisecond, Over: 4*time.Minute + 30*time.Second}, []string{
 			"used almost no CPU (230ms of CPU time in 4m30s of that silence)", "use Stop Task",
 			"unchanged hard budget",
 		}},
 	} {
-		stepReport(inv, ward.StallReport{Stalled: true, Silence: &tc.silence})
+		stepReport(inv, runnerio.StallReport{Stalled: true, Silence: &tc.silence})
 		notice := onlyOpen(inv)
 		for _, phrase := range append(tc.want, string(inv), "5m0s", "resolves itself") {
 			if !strings.Contains(notice.Reason, phrase) {
@@ -108,8 +109,8 @@ func TestInvocationStallNoticeLifecycle(t *testing.T) {
 		}
 	}
 
-	pressured := ward.StallReport{Stalled: true, MemoryPressure: &ward.MemoryPressure{
-		Size:               ward.ContainerSize{CPUs: 4, MemoryMiB: 2048},
+	pressured := runnerio.StallReport{Stalled: true, MemoryPressure: &runnerio.MemoryPressure{
+		Size:               runnerio.ContainerSize{CPUs: 4, MemoryMiB: 2048},
 		ReadBytesPerMinute: 190 << 30,
 		Held:               5*time.Minute + 30*time.Second,
 	}}

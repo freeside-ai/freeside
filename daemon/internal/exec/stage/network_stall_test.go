@@ -17,7 +17,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 type stallingStartAuthority struct {
@@ -108,13 +108,13 @@ func TestInspectRecoversOutsideTheCaller(t *testing.T) {
 	reached, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	gate := &stubGate{
-		handoffFn: func(ward.HandoffSpec) (*ward.HandoffResult, error) {
+		handoffFn: func(runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
 			return nil, errors.New("handoff returned before teardown was proven")
 		},
-		recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
+		recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
 			once.Do(func() { close(reached) })
 			<-release
-			return &ward.RecoveryResult{Outcome: ward.RecoveryLoss}, nil
+			return &runnerio.RecoveryResult{Outcome: runnerio.RecoveryLoss}, nil
 		},
 	}
 	d := newTestDriver(t, gate, newStubExports())
@@ -622,7 +622,7 @@ func TestRestartCurrentCheckHoldResolvesOnRefusalAndTerminal(t *testing.T) {
 		t.Parallel()
 		ctx := context.Background()
 		gate := &stubGate{
-			cancelFn:       func(string) error { return ward.ErrJournalRecordNotFound },
+			cancelFn:       func(string) error { return runnerio.ErrJournalRecordNotFound },
 			handoffStarted: func(string) (bool, error) { return false, nil },
 		}
 		d := newTestDriver(t, gate, newStubExports())
@@ -1382,7 +1382,7 @@ func TestRestartCurrentCheckRaiseRacingTerminalResolvesAfterRaise(t *testing.T) 
 	t.Parallel()
 	ctx := context.Background()
 	gate := &stubGate{
-		cancelFn:       func(string) error { return ward.ErrJournalRecordNotFound },
+		cancelFn:       func(string) error { return runnerio.ErrJournalRecordNotFound },
 		handoffStarted: func(string) (bool, error) { return false, nil },
 	}
 	d := newTestDriver(t, gate, newStubExports())

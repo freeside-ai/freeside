@@ -368,7 +368,7 @@ func (fx SuiteFixture) validate() error {
 	case fx.Seed.Mode != SeedBaseCheckout:
 		return fmt.Errorf("%w: SuiteFixture.Seed must use %s", ErrInvalidConfig, SeedBaseCheckout)
 	}
-	if err := fx.Seed.validate(); err != nil {
+	if err := fx.Seed.Validate(); err != nil {
 		return fmt.Errorf("%w: SuiteFixture.Seed: %w", ErrInvalidConfig, err)
 	}
 	return nil

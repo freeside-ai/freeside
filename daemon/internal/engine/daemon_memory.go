@@ -11,13 +11,14 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 type DaemonMemory struct {
 	Store  *store.Store
-	Bound  ward.LaunchBound
+	Bound  runnerio.LaunchBound
 	Now    func() time.Time
 	Logger *slog.Logger
 	Poll   time.Duration
@@ -31,7 +32,7 @@ const daemonMemoryPoll = 10 * time.Second
 type DaemonWork struct {
 	Kind domain.LaunchReservationKind
 	ID   domain.InvocationID
-	Size ward.ContainerSize
+	Size runnerio.ContainerSize
 	VMs  int
 }
 

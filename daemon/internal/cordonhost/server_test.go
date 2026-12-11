@@ -24,7 +24,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 func shortDir(t *testing.T) string {
@@ -249,7 +249,7 @@ const fixtureToken = "sk-ant-" + "oat01-cordonhost-fixture-0123456789abcdefghijk
 
 func launchRequest(t *testing.T, runID string) cordon.LaunchRequest {
 	t.Helper()
-	token, err := ward.NewSetupToken([]byte(fixtureToken))
+	token, err := runnerio.NewSetupToken([]byte(fixtureToken))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,9 +260,9 @@ func launchRequest(t *testing.T, runID string) cordon.LaunchRequest {
 	}
 }
 
-func fixtureInstructions() ward.VendorInstructions {
+func fixtureInstructions() runnerio.VendorInstructions {
 	body := []byte("the operator's host instruction\n")
-	return ward.VendorInstructions{
+	return runnerio.VendorInstructions{
 		Vendor: domain.AgentVendorClaude, Delivery: domain.VendorInstructionDeliveryAppendFile,
 		Present: true, Digest: domain.Digest(contentaddr.Sum(body)), Body: body,
 	}
@@ -1722,7 +1722,7 @@ func TestReadFailureBodySendsOnlyABoundedRegularFile(t *testing.T) {
 	if err := os.WriteFile(large, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Truncate(large, ward.MaxFailureTranscriptBytes+1); err != nil {
+	if err := os.Truncate(large, runnerio.MaxFailureTranscriptBytes+1); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range []string{"", filepath.Join(dir, "absent"), large, dir, os.DevNull} {

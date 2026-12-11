@@ -13,7 +13,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 const registrySetPolicy = `[{"key":"execution.egress_profile","value":"provider_registry"},` +
@@ -78,7 +78,7 @@ func TestProviderRegistryIntentPassesTheReconstructionGate(t *testing.T) {
 		[]byte("You are the Phase 1A implementer.\n"),
 		[]byte(registrySetPolicy),
 	)
-	instructions, err := ward.VendorInstructionsFromStageInputs(inputs)
+	instructions, err := runnerio.VendorInstructionsFromStageInputs(inputs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestRegistryStartRecordsOnlyItsRepositoryAndRecoveryReplaysIt(t *testing.T)
 		t.Run(strconv.FormatInt(repositoryID, 10), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx := context.Background()
-				gate := &stubGate{handoffFn: func(ward.HandoffSpec) (*ward.HandoffResult, error) {
+				gate := &stubGate{handoffFn: func(runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
 					return nil, errors.New("leave the running intent for recovery")
 				}}
 				d := newTestDriver(t, gate, newStubExports())
@@ -168,7 +168,7 @@ func TestRegistryStartRecordsOnlyItsRepositoryAndRecoveryReplaysIt(t *testing.T)
 				}
 				recoveryStop := errors.New("recovery spec captured")
 				var recovered []string
-				gate.recoverFn = func(_ string, hs ward.HandoffSpec) (*ward.RecoveryResult, error) {
+				gate.recoverFn = func(_ string, hs runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
 					recovered = hs.RegistryHosts
 					return nil, recoveryStop
 				}

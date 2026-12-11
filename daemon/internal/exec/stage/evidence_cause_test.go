@@ -12,7 +12,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 func releasedEvidenceExport(
@@ -92,21 +92,21 @@ func TestImportRefusalCause(t *testing.T) {
 	}
 	paths := map[string]func(t *testing.T, d *Driver, spec exec.StartSpec, released *releasedExport){
 		"live": func(t *testing.T, d *Driver, spec exec.StartSpec, released *releasedExport) {
-			d.gate = &stubGate{handoffFn: func(ward.HandoffSpec) (*ward.HandoffResult, error) {
-				return &ward.HandoffResult{
+			d.gate = &stubGate{handoffFn: func(runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
+				return &runnerio.HandoffResult{
 					ExportDir: released.Dir, Manifest: released.Manifest,
 					Evidence: released.Evidence, EvidencePresent: true,
-					Workspace: ward.WorkspaceObservation{ObservedBaseSHA: released.ObservedBaseSHA},
+					Workspace: runnerio.WorkspaceObservation{ObservedBaseSHA: released.ObservedBaseSHA},
 				}, nil
 			}}
 			d.runPipeline(context.Background(), orphanWithSpec(t, d, phaseSeeding, nil, spec))
 		},
 		"running recovery": func(t *testing.T, d *Driver, spec exec.StartSpec, released *releasedExport) {
-			d.gate = &stubGate{recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
-				return &ward.RecoveryResult{
-					Outcome: ward.RecoveryExported, ExportDir: released.Dir, Manifest: released.Manifest,
+			d.gate = &stubGate{recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
+				return &runnerio.RecoveryResult{
+					Outcome: runnerio.RecoveryExported, ExportDir: released.Dir, Manifest: released.Manifest,
 					Evidence: released.Evidence, EvidencePresent: true,
-					Workspace: ward.WorkspaceObservation{ObservedBaseSHA: released.ObservedBaseSHA},
+					Workspace: runnerio.WorkspaceObservation{ObservedBaseSHA: released.ObservedBaseSHA},
 				}, nil
 			}}
 			orphanWithSpec(t, d, phaseRunning, nil, spec)

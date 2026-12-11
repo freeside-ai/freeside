@@ -5,7 +5,7 @@ package cordon
 import (
 	"testing"
 
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 func HostConfig(t *testing.T) Config {
@@ -37,7 +37,7 @@ func WithInputs(req LaunchRequest, bodies map[string]string, names ...string) La
 
 func WithInputServedAs(req LaunchRequest, name, admitted, served string) LaunchRequest {
 	f := inputFile(name, admitted)
-	req.Inputs, req.InputBlobs = []ward.InputFile{f}, memoryBlobs{f.Digest: []byte(served)}
+	req.Inputs, req.InputBlobs = []runnerio.InputFile{f}, memoryBlobs{f.Digest: []byte(served)}
 	return req
 }
 

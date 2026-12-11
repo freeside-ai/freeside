@@ -9,11 +9,11 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-func WithMachineCapacity(bound ward.LaunchBound) Option {
+func WithMachineCapacity(bound runnerio.LaunchBound) Option {
 	return func(e *Engine) error {
 		if bound.BudgetMiB < 0 {
 			return fmt.Errorf("machine capacity: budget %d MiB: %w", bound.BudgetMiB, domain.ErrNegativeSize)
@@ -23,10 +23,10 @@ func WithMachineCapacity(bound ward.LaunchBound) Option {
 	}
 }
 
-func launchBoundAt(ctx context.Context, tx *store.ReadTx, startup ward.LaunchBound) (ward.LaunchBound, error) {
+func launchBoundAt(ctx context.Context, tx *store.ReadTx, startup runnerio.LaunchBound) (runnerio.LaunchBound, error) {
 	budgetMiB, recorded, err := tx.MemoryBudget(ctx)
 	if err != nil {
-		return ward.LaunchBound{}, err
+		return runnerio.LaunchBound{}, err
 	}
 	if recorded {
 		startup.BudgetMiB = budgetMiB
@@ -34,8 +34,8 @@ func launchBoundAt(ctx context.Context, tx *store.ReadTx, startup ward.LaunchBou
 	return startup, nil
 }
 
-func currentLaunchBound(ctx context.Context, st *store.Store, startup ward.LaunchBound) (ward.LaunchBound, error) {
-	var bound ward.LaunchBound
+func currentLaunchBound(ctx context.Context, st *store.Store, startup runnerio.LaunchBound) (runnerio.LaunchBound, error) {
+	var bound runnerio.LaunchBound
 	err := st.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
 		bound, err = launchBoundAt(ctx, tx, startup)
@@ -58,7 +58,7 @@ func (e *Engine) executionMemory(
 	if err != nil {
 		return nil, fmt.Errorf("writer size policy: %w", err)
 	}
-	sizes, err := ward.ResolveLaunchSizes(policy.Keys, ward.LaunchBound{})
+	sizes, err := runnerio.ResolveLaunchSizes(policy.Keys, runnerio.LaunchBound{})
 	if err != nil {
 		return nil, err
 	}
@@ -73,9 +73,9 @@ func (e *Engine) executionMemory(
 }
 
 func reviewReservation(
-	bound ward.LaunchBound, runID domain.RunID, id domain.InvocationID,
+	bound runnerio.LaunchBound, runID domain.RunID, id domain.InvocationID,
 ) (domain.LaunchReservation, bool, error) {
-	return bound.LaunchReservation(id, runID, domain.ReservationReview, ward.DefaultLaunchSize(ward.LaunchReview))
+	return bound.LaunchReservation(id, runID, domain.ReservationReview, runnerio.DefaultLaunchSize(runnerio.LaunchReview))
 }
 
 const launchMemoryRefusedPrefix = "launch-memory-refused-"

@@ -13,6 +13,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
@@ -30,12 +31,12 @@ func (b reservationBuilder) Build(ctx context.Context, request projectimage.Requ
 }
 
 func buildSize() int {
-	return max(ward.DefaultLaunchSize(ward.LaunchVerification).MemoryMiB, projectimage.BuilderSize.MemoryMiB)
+	return max(runnerio.DefaultLaunchSize(runnerio.LaunchVerification).MemoryMiB, projectimage.BuilderSize.MemoryMiB)
 }
 
 func withBuildMemory(h *upkeepHarness) (*DaemonMemory, *[]domain.InvocationID) {
 	memory := &DaemonMemory{
-		Store: h.st, Bound: ward.LaunchBound{BudgetMiB: buildSize() * 3 / 2, RuntimeVersion: ward.RuntimeNone},
+		Store: h.st, Bound: runnerio.LaunchBound{BudgetMiB: buildSize() * 3 / 2, RuntimeVersion: runnerio.RuntimeNone},
 		Now: time.Now,
 	}
 	var under []domain.InvocationID
@@ -62,7 +63,7 @@ func TestImageUpkeepWaitsForMemoryThenBuilds(t *testing.T) {
 		memory, under := withBuildMemory(h)
 		holder, err := memory.TryReserve(t.Context(), DaemonWork{
 			Kind: domain.ReservationProofPass, ID: "holder",
-			Size: ward.ContainerSize{CPUs: 1, MemoryMiB: buildSize()}, VMs: 1,
+			Size: runnerio.ContainerSize{CPUs: 1, MemoryMiB: buildSize()}, VMs: 1,
 		})
 		if err != nil || !holder.Held() {
 			t.Fatalf("holder = %+v, %v", holder, err)
@@ -184,7 +185,7 @@ func TestPublicationRebuildHoldsTheVerificationReservationThroughTheBuild(t *tes
 				input.RecipeDigest = verify.RecipeDigest(recipe)
 			})
 			rf.w.recipeReadTimeout = time.Minute
-			rf.w.newRoom = func(domain.ProjectImage, ward.ContainerSize) (ProductionVerificationRoom, error) {
+			rf.w.newRoom = func(domain.ProjectImage, runnerio.ContainerSize) (ProductionVerificationRoom, error) {
 				return upkeepRoom{recipe: recipe}, nil
 			}
 			var (
@@ -335,7 +336,7 @@ func TestTwoRepositoriesBuildAtOnceUnderALimitOfTwo(t *testing.T) {
 		first := newUpkeepHarness(t, st, repo, "")
 		first.seed(upkeepImage(t, built, nil))
 		memory := &DaemonMemory{
-			Store: st, Bound: ward.LaunchBound{BudgetMiB: buildSize() * 5 / 2, RuntimeVersion: ward.RuntimeNone},
+			Store: st, Bound: runnerio.LaunchBound{BudgetMiB: buildSize() * 5 / 2, RuntimeVersion: runnerio.RuntimeNone},
 			Now: time.Now,
 		}
 		barrier := &barrierBuilder{
@@ -418,10 +419,10 @@ func TestALaneBuildsReservationCoversTheBuilder(t *testing.T) {
 	t.Parallel()
 	for _, keys := range [][]domain.PolicyKey{
 		nil,
-		{{Key: ward.PolicyVerificationMemoryMiB, Value: "8192"}},
-		{{Key: ward.PolicyVerificationMemoryMiB, Value: "1024"}},
+		{{Key: runnerio.PolicyVerificationMemoryMiB, Value: "8192"}},
+		{{Key: runnerio.PolicyVerificationMemoryMiB, Value: "1024"}},
 	} {
-		sizes, err := ward.ResolveLaunchSizes(keys, ward.LaunchBound{})
+		sizes, err := runnerio.ResolveLaunchSizes(keys, runnerio.LaunchBound{})
 		if err != nil {
 			continue
 		}
@@ -437,26 +438,26 @@ func TestRecoverLeftBuildTierAGate(t *testing.T) {
 	t.Parallel()
 	rf := newReleaseFixture(t, true)
 	st := rf.w.store
-	bound := ward.LaunchBound{BudgetMiB: 16384, RuntimeVersion: ward.RuntimeNone}
+	bound := runnerio.LaunchBound{BudgetMiB: 16384, RuntimeVersion: runnerio.RuntimeNone}
 	earlier := &DaemonMemory{Store: st, Bound: bound, Now: time.Now}
 	memory := &DaemonMemory{Store: st, Bound: bound, Now: time.Now}
 
 	leftBuild, err := earlier.TryReserve(t.Context(), DaemonWork{
 		Kind: domain.ReservationImageBuild, ID: "image-build-left",
-		Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1,
+		Size: runnerio.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := earlier.TryReserve(t.Context(), DaemonWork{
 		Kind: domain.ReservationProofPass, ID: "proof-pass-left",
-		Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1,
+		Size: runnerio.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	releasedBuild, err := earlier.TryReserve(t.Context(), DaemonWork{
 		Kind: domain.ReservationImageBuild, ID: "image-build-released",
-		Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1,
+		Size: runnerio.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -466,7 +467,7 @@ func TestRecoverLeftBuildTierAGate(t *testing.T) {
 	}
 	liveBuild, err := memory.TryReserve(t.Context(), DaemonWork{
 		Kind: domain.ReservationImageBuild, ID: "image-build-live",
-		Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1,
+		Size: runnerio.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1,
 	})
 	if err != nil {
 		t.Fatal(err)

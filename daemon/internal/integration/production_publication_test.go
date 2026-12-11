@@ -38,6 +38,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/observe/observedb"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
@@ -59,7 +60,7 @@ type productionRoom struct {
 	fail   bool
 	gate   func(context.Context) error
 	runErr error
-	sizes  []ward.ContainerSize
+	sizes  []runnerio.ContainerSize
 	images []domain.Digest
 }
 
@@ -250,7 +251,7 @@ type productionPublicationHarness struct {
 	rebuild                   *engine.ProjectImageRebuild
 	rebuiltImages             map[domain.Digest]bool
 	agents                    *engine.AgentSelection
-	machineCapacity           *ward.LaunchBound
+	machineCapacity           *runnerio.LaunchBound
 	engineOptions             []engine.Option
 	withoutProjectAuthority   bool
 	checks                    *checkPort
@@ -976,7 +977,7 @@ func (p *productionPublicationHarness) tryNewEngineForMode(
 			ReviewAdmission:                p.reviewAdmission,
 			ReviewRecovery:                 reviewRecovery,
 			ReviewConfigurationDigest:      p.reviewConfigurationDigest,
-			NewRoom: func(image domain.ProjectImage, size ward.ContainerSize) (engine.ProductionVerificationRoom, error) {
+			NewRoom: func(image domain.ProjectImage, size runnerio.ContainerSize) (engine.ProductionVerificationRoom, error) {
 				if image.ID != p.image.ID && !p.rebuiltImages[image.ID] {
 					return nil, domain.ErrParentKeyMismatch
 				}
@@ -1162,7 +1163,7 @@ func (p *productionPublicationHarness) assertRecoveryIdentity(t *testing.T) {
 func TestProductionVerificationRoomTakesThePolicySize(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarnessWithPolicyKeys(t, "", []domain.PolicyKey{{
-		Key: ward.PolicyVerificationMemoryMiB, Value: "8192",
+		Key: runnerio.PolicyVerificationMemoryMiB, Value: "8192",
 		Provenance: domain.KeyProvenance{
 			Source: domain.ProvenanceOverride,
 			Digest: submissionDigest("run-production-publication", "verification-memory"),
@@ -1172,7 +1173,7 @@ func TestProductionVerificationRoomTakesThePolicySize(t *testing.T) {
 	if _, err := p.reconcileLanes(); err != nil {
 		t.Fatal(err)
 	}
-	want := ward.ContainerSize{CPUs: ward.DefaultLaunchSize(ward.LaunchVerification).CPUs, MemoryMiB: 8192}
+	want := runnerio.ContainerSize{CPUs: runnerio.DefaultLaunchSize(runnerio.LaunchVerification).CPUs, MemoryMiB: 8192}
 	if len(p.room.sizes) == 0 {
 		t.Fatal("no verification room was constructed")
 	}
@@ -1223,7 +1224,7 @@ func TestProductionExecutionPublishesOnlyAfterCleanVerification(t *testing.T) {
 	if p.room.reads != 1 {
 		t.Fatalf("project-image recipe reads = %d, want 1", p.room.reads)
 	}
-	if want := []ward.ContainerSize{ward.DefaultLaunchSize(ward.LaunchVerification)}; !slices.Equal(p.room.sizes, want) {
+	if want := []runnerio.ContainerSize{runnerio.DefaultLaunchSize(runnerio.LaunchVerification)}; !slices.Equal(p.room.sizes, want) {
 		t.Fatalf("verification room sizes = %v, want %v", p.room.sizes, want)
 	}
 	message := p.transport.PushedCommitMessage()
@@ -5373,7 +5374,7 @@ func TestProductionVerificationMemoryLimitKillBlocksDefinitively(t *testing.T) {
 			t.Parallel()
 			p := newProductionPublicationHarness(t, "")
 			p.room.runErr = &ward.MemoryLimitError{
-				Class: ward.LaunchVerification, Size: ward.DefaultLaunchSize(ward.LaunchVerification),
+				Class: runnerio.LaunchVerification, Size: runnerio.DefaultLaunchSize(runnerio.LaunchVerification),
 				Cause: errors.New("verification container exited 137"),
 			}
 			if crash {

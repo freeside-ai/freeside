@@ -641,7 +641,7 @@ func TestHandoffJournalInstructionsAcceptOnlyTheCurrentCompositionVersion(t *tes
 	t.Parallel()
 	instructions := testJournalInstructions()
 	instructions.CompositionVersion = instructionCompositionVersion
-	if err := instructions.validate(); err != nil {
+	if err := instructions.Validate(); err != nil {
 		t.Errorf("validate(%q) = %v, want nil", instructionCompositionVersion, err)
 	}
 	record := testJournalRecord()
@@ -653,7 +653,7 @@ func TestHandoffJournalInstructionsAcceptOnlyTheCurrentCompositionVersion(t *tes
 	for _, version := range []string{"claude_explicit_bundle_v2", "claude_explicit_bundle_v4"} {
 		refused := testJournalInstructions()
 		refused.CompositionVersion = version
-		if err := refused.validate(); err == nil {
+		if err := refused.Validate(); err == nil {
 			t.Errorf("composition version %q remained valid", version)
 		}
 	}

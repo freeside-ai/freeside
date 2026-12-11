@@ -22,10 +22,10 @@ import (
 	execfake "github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/keyedrun"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func newDispatchLane(t *testing.T) *productionPublicationWorkflow {
@@ -345,7 +345,7 @@ func TestProductionPublicationRefusesPartialShadowReviewConfiguration(t *testing
 		return ProductionPublicationConfig{
 			WorkDir: t.TempDir(), VerifyScratchDir: t.TempDir(), Transport: fakeTransport{},
 			Publisher: &publish.Publisher{}, Artifacts: fakeArtifacts{}, HoldOnly: true,
-			NewRoom: func(domain.ProjectImage, ward.ContainerSize) (ProductionVerificationRoom, error) {
+			NewRoom: func(domain.ProjectImage, runnerio.ContainerSize) (ProductionVerificationRoom, error) {
 				return nil, errors.New("unused")
 			},
 			ReviewRecovery: func(context.Context) error { return nil },
@@ -570,10 +570,10 @@ func TestReviewAdmissionRetiresAMemoryNoticeARecordedBudgetRaisedWithNoStartupBu
 		store: f.store, attention: f.signet, reviewAdmitter: execfake.AdmitReview,
 		now:              func() time.Time { return *f.now },
 		reviewRetryAfter: make(map[domain.RunID]time.Time),
-		launchBound:      ward.LaunchBound{RuntimeVersion: ward.RuntimeNone},
+		launchBound:      runnerio.LaunchBound{RuntimeVersion: runnerio.RuntimeNone},
 	}
 	id := ProductionReviewInvocationID(runID, 1)
-	size := ward.DefaultLaunchSize(ward.LaunchReview).MemoryMiB
+	size := runnerio.DefaultLaunchSize(runnerio.LaunchReview).MemoryMiB
 	recordBudget(t, f.store, size-1)
 	_, err = w.ensureReviewAdmission(ctx, domain.RoleReviewer, runID, id)
 	if !launchMemoryRefusal(err) {

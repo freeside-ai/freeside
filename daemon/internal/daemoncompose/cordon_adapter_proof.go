@@ -24,6 +24,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/claude"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/codex"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
@@ -171,14 +172,14 @@ type CordonAdapterProof struct {
 	Store        *store.Store
 	Selection    func(context.Context) (*engine.AgentSelection, error)
 	Hosts        []CordonProofHost
-	ReadToken    func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error)
+	ReadToken    func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error)
 	StateDir     string
 	SeedRoot     string
 	Base         domain.BaseRevision
 	RequireProof bool
 	Logger       *slog.Logger
 	Reviewer     cordonReviewer
-	CodexAccess  func(context.Context, domain.AuthIdentityID) (ward.CodexAccessSnapshot, error)
+	CodexAccess  func(context.Context, domain.AuthIdentityID) (runnerio.CodexAccessSnapshot, error)
 
 	unfinished map[cordonedProofKey]bool
 	unreleased map[domain.ExecutionHostID]bool
@@ -579,7 +580,7 @@ type cordonProofRun struct {
 
 func (p *CordonAdapterProof) prepare(
 	ctx context.Context, host domain.ExecutionHostID, proof cordonedLaunchProof, agent engine.RoleAgent,
-	token ward.SetupToken,
+	token runnerio.SetupToken,
 ) (_ cordonProofRun, err error) {
 	model, nativeEffort := agent.Selection.LaunchValues(agent.Adapter.ClientKind)
 	var nonce [16]byte
@@ -629,7 +630,7 @@ func (p *CordonAdapterProof) prepare(
 
 func (p *CordonAdapterProof) observeOn(
 	ctx, runCtx context.Context, host CordonProofHost, proof cordonedLaunchProof, agent engine.RoleAgent,
-	token ward.SetupToken,
+	token runnerio.SetupToken,
 ) (observed domain.LaunchCapabilitySet, ran bool, err error) {
 	if p.unreleased[host.ID] {
 		return nil, false, errCordonProofRunUnreleased

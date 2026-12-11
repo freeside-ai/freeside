@@ -13,7 +13,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 const (
@@ -21,9 +21,9 @@ const (
 	judgmentSecondToken   = "sk-ant-" + "oat-JUDGMENT-SECOND-0123456789abcdefghijklmnopqrs"
 )
 
-func judgmentTestToken(t *testing.T, value string) ward.SetupToken {
+func judgmentTestToken(t *testing.T, value string) runnerio.SetupToken {
 	t.Helper()
-	token, err := ward.NewSetupToken([]byte(value))
+	token, err := runnerio.NewSetupToken([]byte(value))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,17 +38,17 @@ func TestJudgmentCredentialsFailClosed(t *testing.T) {
 	if token, err := none.Token(ctx, enrollment, 1); !errors.Is(err, ErrJudgmentCredentialUnavailable) || token != "" {
 		t.Fatalf("nil source = %v", err)
 	}
-	empty := NewJudgmentCredentials(func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error) {
-		return ward.SetupToken{}, nil
+	empty := NewJudgmentCredentials(func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error) {
+		return runnerio.SetupToken{}, nil
 	}, nil)
 	if token, err := empty.Token(ctx, enrollment, 1); !errors.Is(err, ErrJudgmentCredentialUnavailable) || token != "" {
 		t.Fatalf("a read with no token = %v", err)
 	}
 
 	failing := false
-	source := NewJudgmentCredentials(func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error) {
+	source := NewJudgmentCredentials(func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error) {
 		if failing {
-			return ward.SetupToken{}, errors.New("volume gone")
+			return runnerio.SetupToken{}, errors.New("volume gone")
 		}
 		return judgmentTestToken(t, judgmentSentinelToken), nil
 	}, nil)
@@ -82,7 +82,7 @@ func TestJudgmentCredentialsShareOneReadAndWaitNoLongerThanTheirDeadline(t *test
 		const enrollment = domain.ClientEnrollmentID("claude-main/claude_code")
 		release := make(chan struct{})
 		reads := 0
-		source := NewJudgmentCredentials(func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error) {
+		source := NewJudgmentCredentials(func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error) {
 			reads++
 			<-release
 			return judgmentTestToken(t, judgmentSentinelToken), nil
@@ -121,7 +121,7 @@ func TestJudgmentCredentialsShareOneReadAndWaitNoLongerThanTheirDeadline(t *test
 func TestJudgmentCredentialsNeverPrintAHeldToken(t *testing.T) {
 	t.Parallel()
 	const enrollment = domain.ClientEnrollmentID("claude-main/claude_code")
-	source := NewJudgmentCredentials(func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error) {
+	source := NewJudgmentCredentials(func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error) {
 		return judgmentTestToken(t, judgmentSentinelToken), nil
 	}, nil)
 	if _, err := source.Token(context.Background(), enrollment, 1); err != nil {
@@ -145,8 +145,8 @@ func TestJudgmentCredentialRefusalCarriesNoCauseAndLogsIt(t *testing.T) {
 	t.Parallel()
 	const cause = "exporter failed on volume freeside-auth-claude-main"
 	var logged bytes.Buffer
-	source := NewJudgmentCredentials(func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error) {
-		return ward.SetupToken{}, errors.New(cause)
+	source := NewJudgmentCredentials(func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error) {
+		return runnerio.SetupToken{}, errors.New(cause)
 	}, slog.New(slog.NewTextHandler(&logged, nil)))
 	_, err := source.Token(context.Background(), "claude-main/claude_code", 1)
 	if !errors.Is(err, ErrJudgmentCredentialUnavailable) || strings.Contains(err.Error(), cause) {

@@ -13,6 +13,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
@@ -42,7 +43,7 @@ func TestPinnedClaudeUsageDriverLive(t *testing.T) {
 	command = "setpriv --reuid=" + strings.NewReplacer(
 		shellQuote(instructionBundlePath), "'/probe/instructions.txt'",
 		shellQuote(usageDriverPath), "'/probe/usage-driver.cjs'",
-		shellQuote(ward.PromptFilePath), "'/probe/prompt.txt'",
+		shellQuote(runnerio.PromptFilePath), "'/probe/prompt.txt'",
 	).Replace(command)
 	config, err := json.Marshal(struct {
 		Digest  string `json:"digest"`

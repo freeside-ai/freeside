@@ -11,7 +11,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 func TestScheduledExternalFailureThresholdRecordsTheRun(t *testing.T) {
@@ -72,8 +72,8 @@ func TestScheduledFailureClassificationFailsClosed(t *testing.T) {
 			&publish.APIError{Status: http.StatusUnauthorized, RequestPath: "/installations"},
 		)),
 		"conformance regression caused by an exit": fmt.Errorf("scheduled doctor pass: %w",
-			fmt.Errorf("re-prove image %s: %w", "image", &ward.ConformanceFailure{
-				Backend: ward.BackendName, Check: ward.CheckCredentialContainment,
+			fmt.Errorf("re-prove image %s: %w", "image", &runnerio.ConformanceFailure{
+				Backend: runnerio.BackendName, Check: runnerio.CheckCredentialContainment,
 				Reason: "credential seed did not stop", Err: &osexec.ExitError{},
 			})),
 		"runtime-command re-prove joined with an unclassified failure": fmt.Errorf("scheduled doctor pass: %w",

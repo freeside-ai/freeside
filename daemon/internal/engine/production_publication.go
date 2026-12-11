@@ -32,10 +32,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publicationrecord"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 const (
@@ -94,8 +94,8 @@ type ProductionPublicationConfig struct {
 	Publisher                         *publish.Publisher
 	Artifacts                         ArtifactStore
 	ApprovedRecipes                   map[domain.Digest]bool
-	NewRoom                           func(domain.ProjectImage, ward.ContainerSize) (ProductionVerificationRoom, error)
-	NewBoundRoom                      func(domain.ProjectImage, ward.ContainerSize, domain.Run, domain.InvocationID) (ProductionVerificationRoom, error)
+	NewRoom                           func(domain.ProjectImage, runnerio.ContainerSize) (ProductionVerificationRoom, error)
+	NewBoundRoom                      func(domain.ProjectImage, runnerio.ContainerSize, domain.Run, domain.InvocationID) (ProductionVerificationRoom, error)
 	ProveVerificationAbsent           func(context.Context, domain.Run, domain.InvocationID) error
 	ProveVerificationContainersAbsent func(context.Context, domain.Run, domain.InvocationID) error
 	RebuildProjectImage               *ProjectImageRebuild
@@ -187,7 +187,7 @@ type productionVerificationCheckpoint struct {
 }
 
 type productionPublicationWorkflow struct {
-	launchBound                       ward.LaunchBound
+	launchBound                       runnerio.LaunchBound
 	logger                            *slog.Logger
 	store                             *store.Store
 	attention                         attentionService
@@ -198,8 +198,8 @@ type productionPublicationWorkflow struct {
 	publisher                         *publish.Publisher
 	artifacts                         ArtifactStore
 	operatorRecipes                   map[domain.Digest]bool
-	newRoom                           func(domain.ProjectImage, ward.ContainerSize) (ProductionVerificationRoom, error)
-	newBoundRoom                      func(domain.ProjectImage, ward.ContainerSize, domain.Run, domain.InvocationID) (ProductionVerificationRoom, error)
+	newRoom                           func(domain.ProjectImage, runnerio.ContainerSize) (ProductionVerificationRoom, error)
+	newBoundRoom                      func(domain.ProjectImage, runnerio.ContainerSize, domain.Run, domain.InvocationID) (ProductionVerificationRoom, error)
 	proveVerificationAbsent           func(context.Context, domain.Run, domain.InvocationID) error
 	proveVerificationContainersAbsent func(context.Context, domain.Run, domain.InvocationID) error
 	verificationMu                    sync.Mutex

@@ -24,12 +24,12 @@ import (
 	fakeforge "github.com/freeside-ai/freeside/daemon/internal/exec/fake/forge"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/scheduler"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/specify"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 type ScenarioComposition struct {
@@ -63,7 +63,7 @@ type ScenarioParts struct {
 	Attention *signet.Service
 	Blobs     *signet.BlobStore
 	Lock      *daemonlock.Lock
-	Bound     ward.LaunchBound
+	Bound     runnerio.LaunchBound
 	DBPath    string
 	Logger    *slog.Logger
 	Scenario  *Scenario
@@ -299,7 +299,7 @@ func ComposeScenario(ctx context.Context, parts ScenarioParts) (_ *ScenarioCompo
 			BuildCaches:                     nil,
 			Now:                             now,
 			TransitionHook:                  sc.PublicationTransitionHook,
-			NewRoom: func(image domain.ProjectImage, _ ward.ContainerSize) (engine.ProductionVerificationRoom, error) {
+			NewRoom: func(image domain.ProjectImage, _ runnerio.ContainerSize) (engine.ProductionVerificationRoom, error) {
 				recipe, err := world.recipe(image)
 				if err != nil {
 					return nil, err

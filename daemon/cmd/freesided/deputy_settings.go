@@ -19,8 +19,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 const (
@@ -73,12 +73,12 @@ type deputySettings struct {
 		SecondWriter       *deputySecondWriter      `json:"second_writer,omitempty"`
 	} `json:"agent_tree"`
 	Review struct {
-		InputRoot    string             `json:"input_root"`
-		AuthMode     ward.CodexAuthMode `json:"auth_mode"`
-		AuthSnapshot string             `json:"auth_snapshot"`
-		Instructions string             `json:"instructions"`
-		Model        string             `json:"model"`
-		Effort       domain.EffortLevel `json:"effort"`
+		InputRoot    string                 `json:"input_root"`
+		AuthMode     runnerio.CodexAuthMode `json:"auth_mode"`
+		AuthSnapshot string                 `json:"auth_snapshot"`
+		Instructions string                 `json:"instructions"`
+		Model        string                 `json:"model"`
+		Effort       domain.EffortLevel     `json:"effort"`
 	} `json:"review"`
 	Writers struct {
 		Specifier          deputyWriterSelection  `json:"specifier"`
@@ -126,7 +126,7 @@ func loadDeputySettings(path string) (loadedDeputySettings, error) {
 	if err != nil {
 		return loadedDeputySettings{}, err
 	}
-	if err := ward.RejectDuplicateJSONKeys(body); err != nil {
+	if err := strictjson.RejectDuplicateJSONKeys(body); err != nil {
 		return loadedDeputySettings{}, fmt.Errorf("settings: %w", err)
 	}
 	var settings deputySettings
@@ -543,7 +543,7 @@ func validateDeputyReviewHarness(s deputySettings) error {
 	sharedIdentity := s.AgentTree.AuthIdentity == s.AgentTree.ReviewAuthIdentity
 	switch s.reviewHarness() {
 	case domain.HarnessClientCodexCLI:
-		if s.Review.AuthMode != ward.CodexAuthSubscription {
+		if s.Review.AuthMode != runnerio.CodexAuthSubscription {
 			return errors.New("review.auth_mode must be subscription; api_key enrollment is not supported yet (#1677)")
 		}
 		if sharedIdentity {
@@ -551,7 +551,7 @@ func validateDeputyReviewHarness(s deputySettings) error {
 		}
 		return nil
 	case domain.HarnessClientClaudeCode:
-		if s.Review.AuthMode != ward.CodexAuthSetupToken {
+		if s.Review.AuthMode != runnerio.CodexAuthSetupToken {
 			return errors.New("review.auth_mode must be setup_token with agent_tree.review_harness claude_code")
 		}
 		if sharedIdentity && s.AgentTree.ReviewCostOwner != s.AgentTree.CostOwner {

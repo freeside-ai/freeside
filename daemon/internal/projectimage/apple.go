@@ -21,6 +21,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/buildproxy"
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
+	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 	"golang.org/x/sys/unix"
 )
@@ -426,7 +428,7 @@ func validateImageAllowlist(
 	}
 }
 
-var proofSize = ward.DefaultLaunchSize(ward.LaunchVerification)
+var proofSize = runnerio.DefaultLaunchSize(runnerio.LaunchVerification)
 
 func (a appleBackend) Run(ctx context.Context, spec runSpec) (result runResult, err error) {
 	token, err := randomToken()
@@ -1308,7 +1310,7 @@ func projectEvidenceTargets(toolchains []toolchainEvidence) map[string]int64 {
 }
 
 func decodeStrictJSON(body []byte, destination any) error {
-	if err := ward.RejectDuplicateJSONKeys(body); err != nil {
+	if err := strictjson.RejectDuplicateJSONKeys(body); err != nil {
 		return err
 	}
 	return json.Unmarshal(body, destination)

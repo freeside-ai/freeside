@@ -1226,7 +1226,7 @@ func newCodexReviewConfigurationEnvelope(
 	if cfg.WorkspaceTarget == "" || !digestPinnedImagePattern.MatchString(cfg.ApprovedImage) ||
 		!digestPinnedImagePattern.MatchString(cfg.ObserverImage) || cfg.Model == "" ||
 		(cfg.ReasoningEffort == "" && provider.requiresReasoningEffort()) || len(cfg.ProviderEndpoints) == 0 ||
-		workspaceSizeMB <= 0 || !authMode.valid() || !provider.acceptsAuthMode(authMode) ||
+		workspaceSizeMB <= 0 || !authMode.Valid() || !provider.acceptsAuthMode(authMode) ||
 		authIdentityID == "" || costOwner == "" {
 		return codexReviewConfigurationEnvelope{}, ErrInvalidCodexReviewSpec
 	}

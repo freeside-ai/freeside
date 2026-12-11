@@ -19,6 +19,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
 	"github.com/freeside-ai/freeside/daemon/internal/macverify"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
@@ -583,7 +584,7 @@ func (w *productionPublicationWorkflow) reserveVerification(
 	if !bound.Budgeted() {
 		return began, nil
 	}
-	sizes, err := ward.ResolveLaunchSizes(binding.resolvedPolicy.Keys, ward.LaunchBound{})
+	sizes, err := runnerio.ResolveLaunchSizes(binding.resolvedPolicy.Keys, runnerio.LaunchBound{})
 	if err != nil {
 		return nil, fmt.Errorf("resolve verification size: %w", err)
 	}
@@ -696,7 +697,7 @@ func (w *productionPublicationWorkflow) roomAndRecipe(
 	ctx context.Context, task productionPublicationTask, binding productionBinding,
 	image domain.ProjectImage,
 ) (ProductionVerificationRoom, []byte, error) {
-	sizes, err := ward.ResolveLaunchSizes(binding.resolvedPolicy.Keys, ward.LaunchBound{})
+	sizes, err := runnerio.ResolveLaunchSizes(binding.resolvedPolicy.Keys, runnerio.LaunchBound{})
 	if err != nil {
 		return nil, nil, fmt.Errorf("resolve verification size: %w", err)
 	}
@@ -968,7 +969,7 @@ func (w *productionPublicationWorkflow) runVerification(
 
 func verificationMemoryLimit(err error) bool {
 	var limit *ward.MemoryLimitError
-	return errors.As(err, &limit) && limit.Class == ward.LaunchVerification
+	return errors.As(err, &limit) && limit.Class == runnerio.LaunchVerification
 }
 
 func productionVerificationStateContradiction(err error) bool {

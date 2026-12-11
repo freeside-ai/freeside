@@ -12,7 +12,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 func TestFramesCarryOnlyTheirKindsFields(t *testing.T) {
@@ -150,7 +150,7 @@ func TestRefusalsCrossAsTheBackendsErrors(t *testing.T) {
 		"no end record": {fmt.Errorf("%w: run-1", cordon.ErrNoEndRecord), func(e error) bool { return errors.Is(e, cordon.ErrNoEndRecord) }},
 		"scan refused": {&cordon.ScanRefusalError{Reason: `worktree file "secret-name" matched credential rule x`}, func(e error) bool {
 			var scan *cordon.ScanRefusalError
-			return errors.As(e, &scan) && errors.Is(e, ward.ErrOutputScanRefused) && !strings.Contains(e.Error(), "secret-name")
+			return errors.As(e, &scan) && errors.Is(e, runnerio.ErrOutputScanRefused) && !strings.Contains(e.Error(), "secret-name")
 		}},
 		"desktop busy": {ErrDesktopBusy, func(e error) bool {
 			return errors.Is(e, ErrDesktopBusy) && errors.Is(e, ErrNoAnswer)
@@ -257,7 +257,7 @@ func TestCheckEndRefusesAnImplausibleReport(t *testing.T) {
 		"recovery lost body":    {end: endBody{Outcome: cordon.RecoveryLost, EndedBy: cordon.EndedByStalled, Transcript: body}, recovery: true},
 		"oversized body": {end: endBody{
 			EndedBy: cordon.EndedByExited, ExitCode: 1,
-			Transcript: &failureBody{Bytes: make([]byte, ward.MaxFailureTranscriptBytes+1)},
+			Transcript: &failureBody{Bytes: make([]byte, runnerio.MaxFailureTranscriptBytes+1)},
 		}},
 	}
 	for name, tc := range cases {
@@ -328,7 +328,7 @@ func TestBoundTextCutsToValidUTF8WithinMaxText(t *testing.T) {
 
 func TestEachBoundedReplyAtItsBoundFitsAFrame(t *testing.T) {
 	t.Parallel()
-	full := bytes.Repeat([]byte{0xff}, ward.MaxFailureTranscriptBytes)
+	full := bytes.Repeat([]byte{0xff}, runnerio.MaxFailureTranscriptBytes)
 	replies := map[string]replyBody{
 		"failed end": {End: &endBody{
 			EndedBy: cordon.EndedByExited, ExitCode: 1,

@@ -48,7 +48,7 @@ const testCLIHeldIdentity domain.AuthIdentityID = "agy-reviewer"
 func testCLIHeldReview(t *testing.T) (CodexReviewConfig, CodexReviewSpec) {
 	t.Helper()
 	cfg, req := testClaudeReview(t)
-	cfg.ProviderEndpoints = CodexAuthCLIHeld.providerEndpoints()
+	cfg.ProviderEndpoints = codexAuthProviderEndpoints(CodexAuthCLIHeld)
 	owner := testOwnershipLabel()
 	volume := codexReviewSnapshotVolumeName(req.RunID)
 	spec, err := buildReviewSnapshotObserverSpec(cliHeldStandInProvider{}, cfg, req.RunID, volume, owner)
@@ -349,7 +349,7 @@ func TestReviewSnapshotProofCarriesAuthOnlyForADeliveredCredential(t *testing.T)
 func TestCLIHeldReviewEgressIsTheAntigravityHosts(t *testing.T) {
 	t.Parallel()
 	want := []string{"oauth2.googleapis.com:443", "daily-cloudcode-pa.googleapis.com:443", "www.googleapis.com:443"}
-	if got := CodexAuthCLIHeld.providerEndpoints(); !slices.Equal(got, want) {
+	if got := codexAuthProviderEndpoints(CodexAuthCLIHeld); !slices.Equal(got, want) {
 		t.Fatalf("CLI-held egress = %v, want %v", got, want)
 	}
 }

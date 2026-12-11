@@ -65,16 +65,17 @@
 //
 // A writer's instructions (instructions.go) are the bundle the ward gives a
 // warded writer: after seeding and before any process starts, Launch composes
-// it with ward.ComposeClaudeInstructions from the worktree and the operator's
-// host instruction, adds the Simulator section for a Simulator class, writes
-// it to given/CLAUDE.md, and names that file with --append-system-prompt-file.
-// The worktree holds exactly the base then, so the bytes equal the ward's for
-// the same base and host instruction. It composes on the launching host, so a
-// named host's launcher does it from the host instruction its launch frame
-// carries. No argument carries instruction text, and Launch refuses a request
-// whose arguments set a system prompt. A base the composer refuses fails the
-// launch after its directory is claimed, so the run ends lost, with nothing
-// started. Rationale: devlog/2026-12-09-2010-cordon-instructions-file.md.
+// it with runnerio.ComposeClaudeInstructions from the worktree and the
+// operator's host instruction, adds the Simulator section for a Simulator
+// class, writes it to given/CLAUDE.md, and names that file with
+// --append-system-prompt-file. The worktree holds exactly the base then, so
+// the bytes equal the ward's for the same base and host instruction. It
+// composes on the launching host, so a named host's launcher does it from the
+// host instruction its launch frame carries. No argument carries instruction
+// text, and Launch refuses a request whose arguments set a system prompt. A
+// base the composer refuses fails the launch after its directory is claimed,
+// so the run ends lost, with nothing started. Rationale:
+// devlog/2026-12-09-2010-cordon-instructions-file.md.
 //
 // A launch's input files (LaunchRequest.Inputs: an operator's task
 // attachments and message files) are staged under given/inputs/ at the names

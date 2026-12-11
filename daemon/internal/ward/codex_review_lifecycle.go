@@ -767,7 +767,7 @@ func validateCodexReviewLaunchShape(provider reviewProvider, cfg CodexReviewConf
 		return fmt.Errorf("%w: Prompt is invalid", ErrInvalidCodexReviewSpec)
 	case launch.Boundary != CodexReviewFreshStart:
 		return fmt.Errorf("%w: %w", ErrInvalidCodexReviewSpec, ErrCodexReviewContinuityRefused)
-	case !launch.AuthMode.valid() || launch.AuthIdentityID == "":
+	case !launch.AuthMode.Valid() || launch.AuthIdentityID == "":
 		return fmt.Errorf("%w: auth identity is invalid", ErrInvalidCodexReviewSpec)
 	case checkReviewCredentialSource(provider, launch.AuthMode, launch.AuthSnapshot, launch.Credential, launch.Home) != nil:
 		return fmt.Errorf("%w: the launch's credential source does not match its provider", ErrInvalidCodexReviewSpec)
@@ -789,7 +789,7 @@ func validateCodexReviewLaunchShape(provider reviewProvider, cfg CodexReviewConf
 	case launch.AuthMode == CodexAuthSubscription &&
 		(cfg.AuthStoreLeaser == nil || cfg.AuthRefresher == nil || cfg.AuthState == nil):
 		return fmt.Errorf("%w: subscription host refresh dependencies are required", ErrInvalidCodexReviewSpec)
-	case !slices.Equal(cfg.ProviderEndpoints, launch.AuthMode.providerEndpoints()):
+	case !slices.Equal(cfg.ProviderEndpoints, codexAuthProviderEndpoints(launch.AuthMode)):
 		return fmt.Errorf("%w: provider_only endpoints do not exactly match auth mode", ErrInvalidCodexReviewSpec)
 	}
 	if len(launch.Inputs) > 0 {
@@ -797,7 +797,7 @@ func validateCodexReviewLaunchShape(provider reviewProvider, cfg CodexReviewConf
 			return fmt.Errorf("%w: %w", ErrInvalidCodexReviewSpec, err)
 		}
 	}
-	if err := launch.Instructions.validate(); err != nil ||
+	if err := launch.Instructions.Validate(); err != nil ||
 		launch.Instructions.Vendor != provider.vendor() || !launch.Instructions.Present {
 		return fmt.Errorf("%w: Codex instructions are invalid", ErrInvalidCodexReviewSpec)
 	}

@@ -16,6 +16,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
@@ -183,10 +184,10 @@ func TestCodexReviewJournalClassifiesRejectedPersistedRows(t *testing.T) {
 		"rewritten-workspace", "review-run-1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := adapters.Journal.DeleteCodexReviewWorkspaceBinding(ctx, workspace); !errors.Is(err, ward.ErrConformance) {
+	if err := adapters.Journal.DeleteCodexReviewWorkspaceBinding(ctx, workspace); !errors.Is(err, runnerio.ErrConformance) {
 		t.Fatalf("delete rewritten workspace volume = %v, want ErrConformance", err)
 	}
-	if _, err := adapters.Journal.GetCodexReviewWorkspaceBinding(ctx, "review-run-1"); !errors.Is(err, ward.ErrConformance) {
+	if _, err := adapters.Journal.GetCodexReviewWorkspaceBinding(ctx, "review-run-1"); !errors.Is(err, runnerio.ErrConformance) {
 		t.Fatalf("workspace after refused delete = %v, want ErrConformance", err)
 	}
 	if _, err := db.ExecContext(ctx,
@@ -208,14 +209,14 @@ func TestCodexReviewJournalClassifiesRejectedPersistedRows(t *testing.T) {
 		`UPDATE codex_review_intents SET state = 'started' WHERE run_id = ?`, "review-run-1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := adapters.Journal.GetCodexReviewIntent(ctx, "review-run-1"); !errors.Is(err, ward.ErrConformance) {
+	if _, err := adapters.Journal.GetCodexReviewIntent(ctx, "review-run-1"); !errors.Is(err, runnerio.ErrConformance) {
 		t.Fatalf("rewritten intent state = %v, want ErrConformance", err)
 	}
 	if got, err := adapters.Journal.ListCodexReviewIntentIDs(ctx); err != nil ||
 		!slices.Equal(got, []string{"review-run-1"}) {
 		t.Fatalf("listed rewritten intent id = %v, %v", got, err)
 	}
-	if err := adapters.Journal.BeginCodexReviewIntent(ctx, intent); !errors.Is(err, ward.ErrConformance) {
+	if err := adapters.Journal.BeginCodexReviewIntent(ctx, intent); !errors.Is(err, runnerio.ErrConformance) {
 		t.Fatalf("restart with rewritten intent state = %v, want ErrConformance", err)
 	}
 	if _, err := db.ExecContext(ctx,
@@ -233,7 +234,7 @@ func TestCodexReviewJournalClassifiesRejectedPersistedRows(t *testing.T) {
 		string(rewrittenBody), "review-run-1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := adapters.Journal.GetCodexReviewIntent(ctx, "review-run-1"); !errors.Is(err, ward.ErrConformance) {
+	if _, err := adapters.Journal.GetCodexReviewIntent(ctx, "review-run-1"); !errors.Is(err, runnerio.ErrConformance) {
 		t.Fatalf("validly rewritten intent = %v, want ErrConformance", err)
 	}
 	for _, tc := range []struct {
@@ -284,7 +285,7 @@ func TestCodexReviewJournalClassifiesRejectedPersistedRows(t *testing.T) {
 		if err := tc.corrupt(); err != nil {
 			t.Fatal(err)
 		}
-		if err := tc.read(); !errors.Is(err, ward.ErrConformance) {
+		if err := tc.read(); !errors.Is(err, runnerio.ErrConformance) {
 			t.Fatalf("rejected %s row = %v, want ErrConformance", tc.name, err)
 		}
 	}
@@ -357,7 +358,7 @@ func TestCodexReviewJournalRejectsRewrittenOutcomeAuthority(t *testing.T) {
 			if _, _, err := adapters.Journal.GetCodexReviewOutcome(ctx, id); !errors.Is(err, ward.ErrCodexReviewOutcomeRejected) {
 				t.Fatalf("rewritten outcome state = %v, want ErrCodexReviewOutcomeRejected", err)
 			}
-			if err := adapters.Journal.MarkCodexReviewOutcomeReady(ctx, id); !errors.Is(err, ward.ErrConformance) {
+			if err := adapters.Journal.MarkCodexReviewOutcomeReady(ctx, id); !errors.Is(err, runnerio.ErrConformance) {
 				t.Fatalf("ready transition with rewritten state = %v, want ErrConformance", err)
 			}
 			if _, err := db.ExecContext(ctx,

@@ -23,9 +23,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 const (
@@ -1266,8 +1266,8 @@ func TestConformanceFollowerScheduledRetriesARuntimeCommandFailure(t *testing.T)
 	image := "ghcr.io/owner/project@sha256:" + domain.ImageRef(strings.Repeat("a", 64))
 	runtimeFailure := fmt.Errorf("conformance: credential seed did not stop: %w",
 		fmt.Errorf("container inspect: %w", &osexec.ExitError{}))
-	regression := &ward.ConformanceFailure{
-		Backend: ward.BackendName, Check: ward.CheckCredentialContainment,
+	regression := &runnerio.ConformanceFailure{
+		Backend: runnerio.BackendName, Check: runnerio.CheckCredentialContainment,
 		Reason: "credential seed did not stop", Err: &osexec.ExitError{},
 	}
 	for name, tc := range map[string]struct {

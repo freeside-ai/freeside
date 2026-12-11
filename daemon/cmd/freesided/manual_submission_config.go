@@ -8,9 +8,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/specify"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 type manualSubmissionConfig struct {
@@ -41,7 +41,7 @@ func readManualSubmissionProjects(
 		if err != nil {
 			return nil, fmt.Errorf("manual submission config: %w", err)
 		}
-		if err := ward.RejectDuplicateJSONKeys(file.body); err != nil {
+		if err := strictjson.RejectDuplicateJSONKeys(file.body); err != nil {
 			return nil, fmt.Errorf("manual submission config: %w", err)
 		}
 		var cfg manualSubmissionConfig
@@ -80,7 +80,7 @@ func readManualSubmissionProjects(
 			if _, err := specify.ParsePolicy(policy); err != nil {
 				return nil, fmt.Errorf("manual submission config project %d: %w", index, err)
 			}
-			if _, err := ward.ResolveLaunchSizes(policy.Keys, ward.LaunchBound{}); err != nil {
+			if _, err := runnerio.ResolveLaunchSizes(policy.Keys, runnerio.LaunchBound{}); err != nil {
 				return nil, fmt.Errorf("manual submission config project %d: %w", index, err)
 			}
 			if err := project.CommitAuthor.Validate(); err != nil {

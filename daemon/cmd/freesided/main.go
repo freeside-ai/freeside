@@ -31,9 +31,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/seedfixture"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 const defaultReconcileInterval = 100 * time.Millisecond
@@ -524,9 +524,9 @@ func main() {
 		if v := repositoryID.Value(); v != nil {
 			id = *v
 		}
-		var reviewAuthMode ward.CodexAuthMode
+		var reviewAuthMode runnerio.CodexAuthMode
 		if mode == domain.ModeUnattended {
-			reviewAuthMode = ward.CodexAuthMode(review.AuthMode)
+			reviewAuthMode = runnerio.CodexAuthMode(review.AuthMode)
 			if !slices.Contains(daemoncompose.ReviewAuthModes, reviewAuthMode) {
 				fmt.Fprintf(os.Stderr,
 					"freesided: -review-auth-mode %q is not subscription, api_key, setup_token, or cli_held\n", review.AuthMode)

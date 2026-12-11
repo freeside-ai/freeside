@@ -10,9 +10,9 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func TestRepositoryUpkeepPolicyTakesTheProjectsOneRegistrySet(t *testing.T) {
@@ -23,7 +23,7 @@ func TestRepositoryUpkeepPolicyTakesTheProjectsOneRegistrySet(t *testing.T) {
 			Provenance: domain.KeyProvenance{Source: "manual-submission-config"},
 		}
 	}
-	other := domain.PolicyKey{Key: ward.PolicyWriterMemoryMiB, Value: "4096"}
+	other := domain.PolicyKey{Key: runnerio.PolicyWriterMemoryMiB, Value: "4096"}
 	projects := func(keys ...[]domain.PolicyKey) map[domain.ProjectID]engine.ManualInitiator {
 		out := map[domain.ProjectID]engine.ManualInitiator{}
 		for index, projectKeys := range keys {

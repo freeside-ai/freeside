@@ -22,7 +22,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 var errDefinitiveExportRejection = errors.New("released export was definitively rejected")
@@ -128,7 +128,7 @@ func failureCause(err error) (domain.FailureCause, *domain.HandoffCheckFailure) 
 	if errors.Is(err, importer.ErrEvidenceInvalid) || errors.Is(err, importer.ErrEvidenceMediaMismatch) {
 		return domain.FailureCauseInvalidEvidence, nil
 	}
-	if check := ward.HandoffCheckFailureOf(err); check != nil {
+	if check := runnerio.HandoffCheckFailureOf(err); check != nil {
 		return domain.FailureCauseHandoffCheck, check
 	}
 	return "", nil
@@ -191,7 +191,7 @@ func (d *Driver) handoffAndImport(ctx context.Context, in intent) (exec.StageRes
 	}
 	if d.stall != nil {
 		id := in.InvocationID
-		hs.Stall = func(ctx context.Context, report ward.StallReport) error {
+		hs.Stall = func(ctx context.Context, report runnerio.StallReport) error {
 			return d.stall(ctx, id, report)
 		}
 	}
@@ -199,12 +199,12 @@ func (d *Driver) handoffAndImport(ctx context.Context, in intent) (exec.StageRes
 	handoff, err := d.gate.Handoff(ctx, hs)
 	closeLive()
 	if err != nil {
-		if errors.Is(err, ward.ErrWriterFailed) {
+		if errors.Is(err, runnerio.ErrWriterFailed) {
 			recovered, recoveryErr := d.gate.Recover(ctx, in.RunID, hs)
 			if recoveryErr != nil {
 				return exec.StageResult{}, fmt.Errorf("%w: recover failed writer: %w", ErrRecoveryRetryable, recoveryErr)
 			}
-			if recovered.Outcome == ward.RecoveryFailed {
+			if recovered.Outcome == runnerio.RecoveryFailed {
 				return d.failedWriterResult(ctx, in, recovered, hs.Size)
 			}
 			return exec.StageResult{}, fmt.Errorf("%w: failed writer recovery returned %s", ErrRecoveryRetryable, recovered.Outcome)
@@ -1021,7 +1021,7 @@ func (d *Driver) authenticateReleasedExport(ctx context.Context, in intent, dir 
 
 func classifyReleasedExportAuthentication(err error) error {
 	if errors.Is(err, ErrUnsupportedStart) ||
-		errors.Is(err, ward.ErrInvalidJournalRecord) {
+		errors.Is(err, runnerio.ErrInvalidJournalRecord) {
 		return err
 	}
 	return fmt.Errorf("%w: authenticate returned handoff: %w",
@@ -1993,7 +1993,7 @@ func (d *Driver) recoverRunning(ctx context.Context, in intent) error {
 		return fmt.Errorf("%w: ward recovery: %w", ErrRecoveryRetryable, err)
 	}
 	switch recovered.Outcome {
-	case ward.RecoveryExported:
+	case runnerio.RecoveryExported:
 		out := exportOutcome{
 			dir: recovered.ExportDir, manifest: recovered.Manifest,
 			evidence: recovered.Evidence, evidencePresent: recovered.EvidencePresent,
@@ -2001,20 +2001,20 @@ func (d *Driver) recoverRunning(ctx context.Context, in intent) error {
 			observedBaseSHA:   recovered.Workspace.ObservedBaseSHA,
 		}
 		return d.recoverReleased(ctx, in, out)
-	case ward.RecoveryLoss:
+	case runnerio.RecoveryLoss:
 		if recovered.LossCause != "" {
 			d.logger.Error("stage recovery lost the invocation",
 				"invocation", string(in.InvocationID), "run", in.RunID,
 				"cause", recovered.LossCause)
 		}
 		return d.commitLost(ctx, in.InvocationID, recovered.LossCheck)
-	case ward.RecoveryFailed:
+	case runnerio.RecoveryFailed:
 		result, err := d.failedWriterResult(ctx, in, recovered, hs.Size)
 		if err != nil {
 			return err
 		}
 		return d.commitRecoveredTerminal(in.InvocationID, result)
-	case ward.RecoveryCanceled:
+	case runnerio.RecoveryCanceled:
 		return d.commitRecoveredTerminal(in.InvocationID, exec.StageResult{
 			InvocationID: in.InvocationID,
 			Status:       exec.StatusCanceled,

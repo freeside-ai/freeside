@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/freeside-ai/freeside/daemon/internal/credentialpattern"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 var credentialRules = credentialpattern.All()
@@ -40,7 +40,7 @@ func (Scanner) Scan(ctx context.Context, dir string) error {
 			if relErr != nil {
 				rel = filepath.Base(path)
 			}
-			return &ward.OutputScanRefusal{Rule: rule.ID, File: filepath.ToSlash(rel)}
+			return &runnerio.OutputScanRefusal{Rule: rule.ID, File: filepath.ToSlash(rel)}
 		}
 		return nil
 	})

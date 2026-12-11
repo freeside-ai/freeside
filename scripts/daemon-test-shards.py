@@ -62,11 +62,14 @@ DARWIN_SELECTION = [
         "TestCommitPlanPreboundsCaseFoldedDuplicateKeys",
         "TestManifestEntryCountCaseInsensitive"],
      "reason": "filesystem: case-insensitive APFS collision checks"},
+    {"package": "internal/runnerio", "families": [
+        "TestComposeClaudeInstructionsUsesRootedPaths"],
+     "reason": "filesystem (runtime.GOOS path branches)"},
     {"package": "internal/ward", "families": [
         "TestConnectProxyRegistryRequiresPublicAddresses", "TestPublicUnicast",
         "TestConnectProxyClientSubnetAdmission",
         "TestPromptScriptsHandleFreshVolumeAndRejectUnexpectedContents",
-        "TestComposeClaudeInstructionsUsesRootedPaths", "TestStageSeedSourceUsesRootedPaths"],
+        "TestStageSeedSourceUsesRootedPaths"],
      "reason": "network (egress.go bind rules), filesystem (runtime.GOOS path branches)"},
     {"package": "internal/exec/claude", "families": [
         "TestRuntimeDependencyCleanupDoesNotFollowReplacementSymlink"],

@@ -3585,7 +3585,7 @@ func TestCodexReviewEnums(t *testing.T) {
 		}
 	}
 	for _, mode := range AllCodexAuthModes {
-		if !mode.valid() {
+		if !mode.Valid() {
 			t.Errorf("registered auth mode %q reports invalid", mode)
 		}
 	}
@@ -3594,7 +3594,7 @@ func TestCodexReviewEnums(t *testing.T) {
 			t.Errorf("registered intent state %q reports invalid", state)
 		}
 	}
-	if CodexReviewBoundary("").valid() || CodexAuthMode("").valid() ||
+	if CodexReviewBoundary("").valid() || CodexAuthMode("").Valid() ||
 		CodexReviewIntentState("").valid() {
 		t.Error("zero enum value reports valid")
 	}

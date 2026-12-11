@@ -13,6 +13,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/domain/domaintest"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
@@ -46,7 +47,7 @@ func TestAdaptersRoundTripAcrossStoreReopen(t *testing.T) {
 	}
 	lease, err := adapters.Journal.BeginLeased(
 		ctx, rec,
-		ward.AuthStoreLeaseClaim{AuthIdentityID: identity.ID, Holder: "inv-1"},
+		runnerio.AuthStoreLeaseClaim{AuthIdentityID: identity.ID, Holder: "inv-1"},
 		at, at.Add(time.Hour),
 	)
 	if err != nil {
@@ -57,8 +58,8 @@ func TestAdaptersRoundTripAcrossStoreReopen(t *testing.T) {
 	}
 	state := ward.HandoffJournalState{
 		ConfigRootFingerprint: "config-root", ContinuityFingerprint: "continuity",
-		SessionScratchFingerprint: "scratch", ConfigRootTarget: ward.ClaudeConfigRootTarget,
-		ContinuityTarget: ward.ClaudeContinuityTarget, SessionScratchTarget: ward.ClaudeSessionScratchTarget,
+		SessionScratchFingerprint: "scratch", ConfigRootTarget: runnerio.ClaudeConfigRootTarget,
+		ContinuityTarget: runnerio.ClaudeContinuityTarget, SessionScratchTarget: runnerio.ClaudeSessionScratchTarget,
 		ConfigRootReadOnly: true, ConfigRootDigest: strings.Repeat("ab", 32),
 		ContinuityDigest: strings.Repeat("cd", 32), SessionScratchDigest: strings.Repeat("ef", 32),
 		PromptFingerprint: "prompt", PromptDigest: strings.Repeat("12", 32),
@@ -216,7 +217,7 @@ func TestJournalMapsMissingRecordToWardSentinel(t *testing.T) {
 		t.Fatalf("wardstore.New: %v", err)
 	}
 	_, err = adapters.Journal.Get(ctx, "missing-run")
-	if !errors.Is(err, ward.ErrJournalRecordNotFound) {
+	if !errors.Is(err, runnerio.ErrJournalRecordNotFound) {
 		t.Fatalf("Journal.Get missing = %v, want ErrJournalRecordNotFound", err)
 	}
 }
@@ -274,7 +275,7 @@ func TestCodexReviewJournalRoundTripsLifecycleAcrossStoreReopen(t *testing.T) {
 	if err := adapters.Journal.PutCodexReviewWorkspaceBinding(ctx, conflictingWorkspace); !errors.Is(err, store.ErrImmutableConflict) {
 		t.Fatalf("workspace replacement = %v, want immutable conflict", err)
 	}
-	if err := adapters.Journal.DeleteCodexReviewWorkspaceBinding(ctx, conflictingWorkspace); !errors.Is(err, ward.ErrConformance) {
+	if err := adapters.Journal.DeleteCodexReviewWorkspaceBinding(ctx, conflictingWorkspace); !errors.Is(err, runnerio.ErrConformance) {
 		t.Fatalf("delete replaced workspace = %v, want conformance failure", err)
 	}
 	if err := adapters.Journal.DeleteCodexReviewWorkspaceBinding(ctx, workspace); err != nil {
@@ -1227,7 +1228,7 @@ func TestReadHoldAdaptersShareIdentityAndExcludeTheLease(t *testing.T) {
 		OpenedAt:       at,
 	}
 	first, err := adapters.Journal.BeginReadHeld(
-		ctx, rec, ward.AuthStoreLeaseClaim{AuthIdentityID: identity.ID, Holder: "inv-1"},
+		ctx, rec, runnerio.AuthStoreLeaseClaim{AuthIdentityID: identity.ID, Holder: "inv-1"},
 		at, at.Add(time.Hour),
 	)
 	if err != nil {

@@ -17,7 +17,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 func TestMain(m *testing.M) {
@@ -65,7 +65,7 @@ func liveFileSHA256(t *testing.T, path string) string {
 	return hex.EncodeToString(sum.Sum(nil))
 }
 
-func liveAccessOnlySnapshot(t *testing.T, path string) ward.CodexAccessSnapshot {
+func liveAccessOnlySnapshot(t *testing.T, path string) runnerio.CodexAccessSnapshot {
 	t.Helper()
 	body, err := os.ReadFile(path) //nolint:gosec // G304: the Codex store the test was given
 	if err != nil {
@@ -86,7 +86,7 @@ func liveAccessOnlySnapshot(t *testing.T, path string) ward.CodexAccessSnapshot 
 		t.Fatal(err)
 	}
 	defer clear(accessOnly)
-	snapshot, err := ward.NewCodexAccessSnapshot(accessOnly)
+	snapshot, err := runnerio.NewCodexAccessSnapshot(accessOnly)
 	if err != nil {
 		t.Fatalf("make the access-only snapshot from %s: %v", path, err)
 	}

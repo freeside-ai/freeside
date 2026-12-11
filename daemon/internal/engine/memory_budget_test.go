@@ -8,10 +8,10 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/specify"
 	specifyfake "github.com/freeside-ai/freeside/daemon/internal/specify/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func recordBudget(t *testing.T, st *store.Store, budgetMiB int) {
@@ -72,7 +72,7 @@ func TestLoweredBudgetRefusesAWaitingDispatchForGood(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	f := newSpecificationFixture(t, false, 4)
-	f.launchBound = ward.LaunchBound{BudgetMiB: 3072, RuntimeVersion: ward.RuntimeNone}
+	f.launchBound = runnerio.LaunchBound{BudgetMiB: 3072, RuntimeVersion: runnerio.RuntimeNone}
 	driver := f.newDriver(t)
 	runID := domain.RunID("specification-run")
 	id := specificationInvocationID(runID, 1)
@@ -133,7 +133,7 @@ func TestRaisedBudgetAdmitsAWaitingDispatch(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	f := newSpecificationFixture(t, false, 4)
-	f.launchBound = ward.LaunchBound{BudgetMiB: 3072, RuntimeVersion: ward.RuntimeNone}
+	f.launchBound = runnerio.LaunchBound{BudgetMiB: 3072, RuntimeVersion: runnerio.RuntimeNone}
 	driver := f.newDriver(t)
 	runID := domain.RunID("specification-run")
 	id := specificationInvocationID(runID, 1)
@@ -167,7 +167,7 @@ func TestLoweredBudgetKeepsARunningDispatch(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	f := newSpecificationFixture(t, false, 4)
-	f.launchBound = ward.LaunchBound{BudgetMiB: 4096, RuntimeVersion: ward.RuntimeNone}
+	f.launchBound = runnerio.LaunchBound{BudgetMiB: 4096, RuntimeVersion: runnerio.RuntimeNone}
 	driver := f.newDriver(t)
 	runID := domain.RunID("specification-run")
 	id := specificationInvocationID(runID, 1)
@@ -223,7 +223,7 @@ func TestRecordedBudgetBoundsAnUnbudgetedInstance(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	f := newSpecificationFixture(t, false, 4)
-	f.launchBound = ward.LaunchBound{RuntimeVersion: ward.RuntimeNone}
+	f.launchBound = runnerio.LaunchBound{RuntimeVersion: runnerio.RuntimeNone}
 	driver := f.newDriver(t)
 	runID := domain.RunID("specification-run")
 	id := specificationInvocationID(runID, 1)
@@ -258,11 +258,11 @@ func TestLoweredBudgetRefusesAWaitingVerificationForGood(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	size := ward.DefaultLaunchSize(ward.LaunchVerification).MemoryMiB
+	size := runnerio.DefaultLaunchSize(runnerio.LaunchVerification).MemoryMiB
 	budget := size + 512
 	w := &productionPublicationWorkflow{
 		store: f.store, attention: f.signet, now: func() time.Time { return *f.now },
-		launchBound: ward.LaunchBound{BudgetMiB: budget, RuntimeVersion: ward.RuntimeNone},
+		launchBound: runnerio.LaunchBound{BudgetMiB: budget, RuntimeVersion: runnerio.RuntimeNone},
 	}
 	task := productionPublicationTask{RunID: runID, ProjectID: run.ProjectID, VerificationID: "inv-verification"}
 	id := task.verificationInvocationID()
@@ -323,12 +323,12 @@ func TestLoweredBudgetRefusesAWaitingReviewForGood(t *testing.T) {
 		t.Fatal(err)
 	}
 	recordFakeReviewIdentities(t, f.store)
-	size := ward.DefaultLaunchSize(ward.LaunchReview).MemoryMiB
+	size := runnerio.DefaultLaunchSize(runnerio.LaunchReview).MemoryMiB
 	budget := size + 512
 	w := &productionPublicationWorkflow{
 		store: f.store, attention: f.signet, reviewAdmitter: fake.AdmitReview,
 		now:         func() time.Time { return *f.now },
-		launchBound: ward.LaunchBound{BudgetMiB: budget, RuntimeVersion: ward.RuntimeNone},
+		launchBound: runnerio.LaunchBound{BudgetMiB: budget, RuntimeVersion: runnerio.RuntimeNone},
 	}
 	id := ProductionReviewInvocationID(runID, 1)
 	fillMemory(t, f.store, runID, budget, 1024, *f.now)

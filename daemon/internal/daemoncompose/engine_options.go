@@ -12,13 +12,13 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	"github.com/freeside-ai/freeside/daemon/internal/macverify"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 type ProductionEngine struct {
 	Lock               *daemonlock.Lock
-	Bound              ward.LaunchBound
+	Bound              runnerio.LaunchBound
 	Backend            exec.RunnerBackend
 	AdmissionFloor     []exec.Capability
 	Admission          engine.AdmissionEnvironment

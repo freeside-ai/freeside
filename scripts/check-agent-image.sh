@@ -95,7 +95,8 @@ valid_container_id() {
 	esac
 }
 
-# Mirrors ward.RejectDuplicateJSONKeys (daemon/internal/ward/runtime_cli.go):
+# Mirrors strictjson.RejectDuplicateJSONKeys
+# (daemon/internal/strictjson/duplicate_keys.go):
 # jq's parser is silently last-value-wins on duplicate object keys, so a
 # report with a duplicated initProcess, environment, or labels key could pass
 # the field comparison below while the daemon's gate rejects it, and could

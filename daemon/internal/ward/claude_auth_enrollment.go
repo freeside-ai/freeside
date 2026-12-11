@@ -1,11 +1,9 @@
 package ward
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -16,10 +14,6 @@ import (
 )
 
 const (
-	MinSetupTokenBytes = 32
-	MaxSetupTokenBytes = 4096
-	setupTokenPrefix   = "sk-ant-oat" //nolint:gosec // G101: a public token-format prefix, not a credential
-
 	defaultClaudeAuthEnrollmentLeaseDuration = 30 * time.Minute
 	defaultClaudeAuthEnrollmentTeardown      = 30 * time.Second
 	claudeCredentialVolumeSizeMB             = 2
@@ -27,37 +21,6 @@ const (
 	claudeCredentialStageDir                 = "/credential-input"  //nolint:gosec // G101: a mount path
 	claudeCredentialReadyDir                 = "/credential-ready"  //nolint:gosec // G101: a mount path
 )
-
-type SetupToken struct{ value []byte }
-
-func (t SetupToken) Reveal() []byte { return bytes.Clone(t.value) }
-
-func NewSetupToken(value []byte) (SetupToken, error) {
-	if len(value) < MinSetupTokenBytes || len(value) > MaxSetupTokenBytes {
-		return SetupToken{}, fmt.Errorf("setup token must be %d to %d bytes",
-			MinSetupTokenBytes, MaxSetupTokenBytes)
-	}
-	for _, c := range value {
-		if c < 0x21 || c > 0x7e {
-			return SetupToken{}, errors.New("setup token must be one line of printable ASCII")
-		}
-	}
-	if !bytes.HasPrefix(value, []byte(setupTokenPrefix)) {
-		return SetupToken{}, errors.New("input is not a Claude setup token (claude setup-token prints one)")
-	}
-	return SetupToken{value: bytes.Clone(value)}, nil
-}
-
-const setupTokenPlaceholder = "[setup token]"
-
-func (SetupToken) String() string   { return setupTokenPlaceholder }
-func (SetupToken) GoString() string { return setupTokenPlaceholder }
-
-func (SetupToken) Format(f fmt.State, _ rune) {
-	io.WriteString(f, setupTokenPlaceholder) //nolint:errcheck,gosec // fmt.State writes cannot be usefully handled
-}
-
-func (SetupToken) MarshalText() ([]byte, error) { return []byte(setupTokenPlaceholder), nil }
 
 type ClaudeAuthEnrollmentStore interface {
 	Begin(
@@ -111,7 +74,7 @@ func EnrollClaudeSetupToken(
 	if err := normalizeClaudeAuthEnrollmentConfig(&cfg); err != nil {
 		return ClaudeAuthEnrollmentResult{}, err
 	}
-	digest := domain.Digest(contentaddr.Sum(cfg.Token.value))
+	digest := domain.Digest(contentaddr.Sum(cfg.Token.Reveal()))
 	identity := domain.AuthIdentity{
 		ID: cfg.AuthIdentityID, Provider: domain.AuthProviderClaude, AccountBinding: cfg.AccountBinding,
 		AuthStoreMutationLease: true, Enabled: true,
@@ -201,7 +164,7 @@ func EnrollClaudeSetupToken(
 }
 
 func normalizeClaudeAuthEnrollmentConfig(cfg *ClaudeAuthEnrollmentConfig) error {
-	if cfg == nil || len(cfg.Token.value) == 0 || cfg.AuthIdentityID == "" ||
+	if cfg == nil || len(cfg.Token.Reveal()) == 0 || cfg.AuthIdentityID == "" ||
 		cfg.EnrollmentID == "" || cfg.Route == "" || cfg.AccountBinding == "" ||
 		cfg.Volume == "" || cfg.Runtime == nil || cfg.ExporterImage == "" || cfg.AgentImage == "" ||
 		cfg.Store == nil || cfg.AuthStoreLeaser == nil {
@@ -321,7 +284,7 @@ func (a *credentialVolumeAuthor) seed(ctx context.Context, token SetupToken) (re
 			return errors.New("create credential staging directory")
 		}
 	}
-	if err := os.WriteFile(filepath.Join(input, "token"), token.value, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(input, "token"), token.Reveal(), 0o600); err != nil {
 		return errors.New("stage setup token")
 	}
 	if err := os.WriteFile(filepath.Join(ready, seedReadyFile), []byte("ready\n"), 0o600); err != nil {

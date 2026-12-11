@@ -18,11 +18,11 @@
     "daemon/internal/inference/adjudicator_test.go": 11,
     "daemon/internal/integration/production_publication_test.go": 43,
     "daemon/internal/publish/store_decision_test.go": 12,
+    "daemon/internal/runnerio/instruction_test.go": 9,
     "daemon/internal/ward/codex_review_source_test.go": 21,
     "daemon/internal/ward/codex_review_test.go": 7,
     "daemon/internal/ward/conformance_test.go": 10,
     "daemon/internal/ward/handoff_test.go": 11,
-    "daemon/internal/ward/instruction_test.go": 9,
     "daemon/internal/ward/spec_test.go": 9
   },
   "screenshot_digests": 36,

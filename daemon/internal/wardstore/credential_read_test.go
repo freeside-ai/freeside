@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
@@ -66,7 +67,7 @@ func (r *credentialReadRig) enrollment(id domain.ClientEnrollmentID) domain.Clie
 
 func stored(t *testing.T, tokenDigest, treeDigest domain.Digest) func() (ward.SetupTokenRead, error) {
 	t.Helper()
-	token, err := ward.NewSetupToken([]byte(readSentinelToken))
+	token, err := runnerio.NewSetupToken([]byte(readSentinelToken))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +76,7 @@ func stored(t *testing.T, tokenDigest, treeDigest domain.Digest) func() (ward.Se
 	}
 }
 
-func assertRefused(t *testing.T, token ward.SetupToken, err, want error) {
+func assertRefused(t *testing.T, token runnerio.SetupToken, err, want error) {
 	t.Helper()
 	if !errors.Is(err, want) {
 		t.Errorf("read = %v, want %v", err, want)
@@ -96,7 +97,7 @@ func TestCredentialReaderReturnsTheRecordedStore(t *testing.T) {
 			enrollment := r.enrollment(r.enrollClaude(readIdentity, recorded))
 			r.volumes[readVolume] = stored(t, tokenHash, tree)
 			reader := r.reader()
-			for how, read := range map[string]func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error){
+			for how, read := range map[string]func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error){
 				"held": reader.Read, "unheld": reader.ReadUnheld,
 			} {
 				token, err := read(context.Background(), enrollment.ID, 1)
@@ -130,7 +131,7 @@ func TestCredentialReaderRefuses(t *testing.T) {
 	t.Run("an enrollment the store does not hold", func(t *testing.T) {
 		r := newCredentialReadRig(t)
 		r.enrollClaude(readIdentity, tokenHash)
-		for _, read := range []func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error){
+		for _, read := range []func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error){
 			r.reader().Read, r.reader().ReadUnheld,
 		} {
 			token, err := read(ctx, "claude-other/claude_code", 1)

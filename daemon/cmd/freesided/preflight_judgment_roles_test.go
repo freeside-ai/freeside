@@ -17,8 +17,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	inferencefake "github.com/freeside-ai/freeside/daemon/internal/inference/fake"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func TestPreflightReportsJudgmentRoles(t *testing.T) {
@@ -172,8 +172,8 @@ func TestPreflightJudgmentRoleCheckReadsTheAdoptedLineup(t *testing.T) {
 		}
 
 		credentials = daemoncompose.NewJudgmentCredentials(
-			func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error) {
-				return ward.SetupToken{}, errors.New("credential volume \"freeside-claude-main-auth\": absent")
+			func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error) {
+				return runnerio.SetupToken{}, errors.New("credential volume \"freeside-claude-main-auth\": absent")
 			}, nil)
 		manifest = evaluate(adopted, daemoncompose.JudgmentRuntime{Driver: driver, AuthorPrompt: authorBody})
 		if manifest.Status != compositionFailed || len(manifest.JudgmentRoles) != 8 ||

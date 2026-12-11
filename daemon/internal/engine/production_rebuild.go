@@ -15,6 +15,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
@@ -241,10 +242,10 @@ func (r *ProjectImageRebuild) reserveBuild(ctx context.Context, keys []domain.Po
 	return r.Memory.Wait(ctx, DaemonWork{Kind: domain.ReservationImageBuild, ID: id, Size: size, VMs: 1})
 }
 
-func BuildReservationSize(keys []domain.PolicyKey) (ward.ContainerSize, error) {
-	sizes, err := ward.ResolveLaunchSizes(keys, ward.LaunchBound{})
+func BuildReservationSize(keys []domain.PolicyKey) (runnerio.ContainerSize, error) {
+	sizes, err := runnerio.ResolveLaunchSizes(keys, runnerio.LaunchBound{})
 	if err != nil {
-		return ward.ContainerSize{}, fmt.Errorf("resolve verification size: %w", err)
+		return runnerio.ContainerSize{}, fmt.Errorf("resolve verification size: %w", err)
 	}
 	if projectimage.BuilderSize.MemoryMiB > sizes.Verification.MemoryMiB {
 		return projectimage.BuilderSize, nil

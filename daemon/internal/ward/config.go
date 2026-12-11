@@ -48,19 +48,6 @@ type OutputScanner interface {
 	Scan(ctx context.Context, dir string) error
 }
 
-var ErrOutputScanRefused = errors.New("output scan refused content")
-
-type OutputScanRefusal struct {
-	Rule string
-	File string
-}
-
-func (r *OutputScanRefusal) Error() string {
-	return fmt.Sprintf("%v: credential rule %s matched exported %s", ErrOutputScanRefused, r.Rule, r.File)
-}
-
-func (r *OutputScanRefusal) Unwrap() error { return ErrOutputScanRefused }
-
 var ErrInvalidConfig = errors.New("invalid ward backend config")
 
 const DefaultWriterStopTimeout = 10 * time.Minute

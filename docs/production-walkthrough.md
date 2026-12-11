@@ -689,8 +689,8 @@ Proofs run one at a time (`proveOffline` and `proveRecipe`,
 containers run one at a time after the build, at `DefaultLaunchSize` for a
 review, 1024 MiB (`daemon/internal/ward/lineup_probe.go:459`), which is
 less than a proof's. The overhead is the value recorded for Apple
-`container` 1.1.0 (`vmOverheadMiB`, `daemon/internal/ward/sizes.go`); with
-another version, use its own entry there, and with no entry the figure
+`container` 1.1.0 (`vmOverheadMiB`, `daemon/internal/runnerio/sizes.go`);
+with another version, use its own entry there, and with no entry the figure
 isn't known and the check fails.
 
 It is an upper bound on one assumption: `freeside-project-image` doesn't

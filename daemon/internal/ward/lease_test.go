@@ -657,7 +657,7 @@ func TestHandoffLeasedRuntimeReadOnlyLeasedMountRefused(t *testing.T) {
 	fx := newHandoffFixture(t)
 	hs, _ := fx.leased(t)
 	names := namesFor(hs.RunID)
-	target := hs.writableCredentialTarget()
+	target := writableCredentialTarget(hs)
 	fx.rt.onInspect = func(id string, rep InspectReport) (InspectReport, error) {
 		if id == names.Agent {
 			for i, m := range rep.Mounts {

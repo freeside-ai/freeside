@@ -10,9 +10,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func TestClaudeDriverConfigRequiresExplicitBindings(t *testing.T) {
@@ -33,7 +33,7 @@ func TestClaudeDriverConfigRequiresExplicitBindings(t *testing.T) {
 		AllowedPaths: []string{"daemon/**", "docs/**"},
 		StateRoot:    "/var/freeside/app", CredentialsDir: "/var/freeside/creds",
 		ReviewImage:     "ghcr.io/x/codex@sha256:" + strings.Repeat("c", 64),
-		ReviewInputRoot: "/var/freeside/review-inputs", ReviewAuthMode: ward.CodexAuthSubscription,
+		ReviewInputRoot: "/var/freeside/review-inputs", ReviewAuthMode: runnerio.CodexAuthSubscription,
 		ReviewAuthSnapshot:    "/var/freeside/review-inputs/auth.json",
 		ReviewInstructions:    "/var/freeside/review-inputs/AGENTS.md",
 		ReviewWorkspaceSizeMB: 8192,
@@ -43,7 +43,7 @@ func TestClaudeDriverConfigRequiresExplicitBindings(t *testing.T) {
 		t.Fatalf("valid config rejected: %v", err)
 	}
 	cliHeld := valid
-	cliHeld.ReviewAuthMode, cliHeld.ReviewAuthSnapshot = ward.CodexAuthCLIHeld, ""
+	cliHeld.ReviewAuthMode, cliHeld.ReviewAuthSnapshot = runnerio.CodexAuthCLIHeld, ""
 	if err := cliHeld.Validate(); err != nil {
 		t.Fatalf("a CLI-held review with no snapshot rejected: %v", err)
 	}
@@ -76,7 +76,7 @@ func TestClaudeDriverConfigRequiresExplicitBindings(t *testing.T) {
 		"review auth mode":        func(c *ClaudeDriverConfig) { c.ReviewAuthMode = "" },
 		"review auth snapshot":    func(c *ClaudeDriverConfig) { c.ReviewAuthSnapshot = "" },
 		"review auth snapshot under a CLI-held home": func(c *ClaudeDriverConfig) {
-			c.ReviewAuthMode = ward.CodexAuthCLIHeld
+			c.ReviewAuthMode = runnerio.CodexAuthCLIHeld
 		},
 		"review instructions":        func(c *ClaudeDriverConfig) { c.ReviewInstructions = "" },
 		"review workspace size":      func(c *ClaudeDriverConfig) { c.ReviewWorkspaceSizeMB = 0 },
@@ -211,7 +211,7 @@ func TestClaudeShadowReviewConfigurationIsExplicitAndDigestBound(t *testing.T) {
 		StateRoot: "/var/freeside/app", CredentialsDir: "/var/freeside/creds",
 		OperatingMode:   domain.ModeUnattended,
 		ReviewImage:     "ghcr.io/x/codex@sha256:" + strings.Repeat("c", 64),
-		ReviewInputRoot: "/var/freeside/review-inputs", ReviewAuthMode: ward.CodexAuthSubscription,
+		ReviewInputRoot: "/var/freeside/review-inputs", ReviewAuthMode: runnerio.CodexAuthSubscription,
 		ReviewAuthIdentityID: "auth-codex-owner", ReviewAuthSnapshot: "/var/freeside/review-inputs/auth.json",
 		ReviewInstructions: "/var/freeside/review-inputs/AGENTS.md",
 		ReviewModel:        "gpt-codex", ReviewReasoningEffort: "high",
@@ -386,7 +386,7 @@ func TestReviewConfigurationApprovalBindsExporterBeforeComposition(t *testing.T)
 		RepositoryID:    44,
 		ExporterImage:   "ghcr.io/x/exporter@sha256:" + strings.Repeat("b", 64),
 		ReviewImage:     "ghcr.io/x/codex@sha256:" + strings.Repeat("c", 64),
-		ReviewInputRoot: "/var/freeside/review-inputs", ReviewAuthMode: ward.CodexAuthSubscription,
+		ReviewInputRoot: "/var/freeside/review-inputs", ReviewAuthMode: runnerio.CodexAuthSubscription,
 		ReviewProvider:       mustRoutedReviewProvider(domain.HarnessClientCodexCLI),
 		ReviewAuthIdentityID: "auth-codex-owner", ReviewModel: "gpt-codex",
 		ReviewReasoningEffort: "high", ReviewCostOwner: "subscription:owner",

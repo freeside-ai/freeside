@@ -14,6 +14,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/claude"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
@@ -35,10 +36,10 @@ type cordonedReviewConfig struct {
 	backend             cordonReviewer
 	journal             ward.CodexReviewJournal
 	artifacts           ward.CodexReviewInstructionArtifacts
-	inputBlobs          ward.InputBlobSource
+	inputBlobs          runnerio.InputBlobSource
 	admit               func(context.Context, exec.ReviewRequest) error
-	readToken           func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error)
-	codexAccess         func(context.Context, domain.RunID) (ward.CodexAccessSnapshot, error)
+	readToken           func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error)
+	codexAccess         func(context.Context, domain.RunID) (runnerio.CodexAccessSnapshot, error)
 	codexIdentity       domain.AuthIdentityID
 	prove               func(context.Context) error
 	settle              func(context.Context, error) error
@@ -169,7 +170,7 @@ type cordonedReviewStart struct {
 	runID        string
 	instructions []byte
 	args         []string
-	inputs       []ward.InputFile
+	inputs       []runnerio.InputFile
 }
 
 type cordonedReviewVendor struct {
@@ -213,9 +214,9 @@ func (s *cordonedReviewSource) launchRequest(
 			Class: domain.ReviewFailureTransient, Err: fmt.Errorf("prove the daemon host's cordon: %w", err),
 		}
 	}
-	inputs := make([]ward.InputFile, len(req.Inputs))
+	inputs := make([]runnerio.InputFile, len(req.Inputs))
 	for i, a := range req.Inputs {
-		inputs[i] = ward.InputFile{Name: a.Name, Digest: a.Digest, SizeBytes: a.SizeBytes}
+		inputs[i] = runnerio.InputFile{Name: a.Name, Digest: a.Digest, SizeBytes: a.SizeBytes}
 	}
 	return s.cfg.vendor.launch(ctx, s, cordonedReviewStart{
 		req: req, runID: runID, instructions: instructions, args: args, inputs: inputs,
@@ -816,7 +817,7 @@ func (r *reviewSourceByClass) ReadLiveReviewTranscript(
 		ReadLiveReviewTranscript(context.Context, domain.InvocationID, int64, int) ([]byte, error)
 	})
 	if !ok {
-		return nil, ward.ErrNoLiveWriter
+		return nil, runnerio.ErrNoLiveWriter
 	}
 	return reader.ReadLiveReviewTranscript(ctx, id, offset, maxBytes)
 }

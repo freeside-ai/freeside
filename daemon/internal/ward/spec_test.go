@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
@@ -74,207 +73,11 @@ func testOwnershipLabel() Label {
 	return Label{Key: ownershipLabelKey, Value: "00000000000000000000000000000000"}
 }
 
-func TestHandoffSpecValidate(t *testing.T) {
-	t.Parallel()
-	if err := testHandoffSpec().validate(); err != nil {
-		t.Fatalf("valid fixture: validate() = %v, want nil", err)
-	}
-
-	cases := []struct {
-		name   string
-		mutate func(*HandoffSpec)
-	}{
-		{"empty run id", func(s *HandoffSpec) { s.RunID = "" }},
-		{"uppercase run id", func(s *HandoffSpec) { s.RunID = "Golden-Run" }},
-		{"run id with slash", func(s *HandoffSpec) { s.RunID = "a/b" }},
-		{"run id too long", func(s *HandoffSpec) { s.RunID = strings.Repeat("a", 33) }},
-		{"zero workspace size", func(s *HandoffSpec) { s.WorkspaceSizeMB = 0 }},
-		{"missing launch class", func(s *HandoffSpec) { s.Class = "" }},
-		{"review launch class", func(s *HandoffSpec) { s.Class = LaunchReview }},
-		{"build cache on blank seed", func(s *HandoffSpec) {
-			s.BuildCache = buildCacheSourceFunc(func(context.Context, string) (domain.Digest, error) { return "", nil })
-		}},
-		{"build cache on conformance launch", func(s *HandoffSpec) {
-			s.Class = LaunchConformance
-			s.Seed = WorkspaceSeed{Mode: SeedBaseCheckout, SourceDir: "/tmp/seed", Base: testBaseRevision()}
-			s.BuildCache = buildCacheSourceFunc(func(context.Context, string) (domain.Digest, error) { return "", nil })
-		}},
-		{"unsized launch", func(s *HandoffSpec) { s.Size = ContainerSize{} }},
-		{"launch without memory", func(s *HandoffSpec) { s.Size.MemoryMiB = 0 }},
-		{"missing agent image", func(s *HandoffSpec) { s.Agent.Image = "" }},
-		{"unpinned agent image", func(s *HandoffSpec) { s.Agent.Image = "example.test/agent:latest" }},
-		{"short agent digest", func(s *HandoffSpec) { s.Agent.Image = "example.test/agent@sha256:abc" }},
-		{"missing agent command", func(s *HandoffSpec) { s.Agent.Command = nil }},
-		{"missing egress profile", func(s *HandoffSpec) { s.Agent.EgressProfile = "" }},
-		{"unenforceable wider egress profile", func(s *HandoffSpec) { s.Agent.EgressProfile = domain.EgressProviderWebRead }},
-		{"registry hosts under provider_only", func(s *HandoffSpec) {
-			s.RegistryHosts = []string{"registry.npmjs.org"}
-		}},
-		{"provider_registry without registry hosts", func(s *HandoffSpec) {
-			s.Agent.EgressProfile = domain.EgressProviderRegistry
-		}},
-		{"provider_registry with unsorted registry hosts", func(s *HandoffSpec) {
-			s.Agent.EgressProfile = domain.EgressProviderRegistry
-			s.RegistryHosts = []string{"registry.npmjs.org", "proxy.golang.org"}
-		}},
-		{"provider_registry with a reserved registry host", func(s *HandoffSpec) {
-			s.Agent.EgressProfile = domain.EgressProviderRegistry
-			s.RegistryHosts = []string{"registry.internal"}
-		}},
-		{"provider_registry with a registry authority", func(s *HandoffSpec) {
-			s.Agent.EgressProfile = domain.EgressProviderRegistry
-			s.RegistryHosts = []string{"registry.npmjs.org:443"}
-		}},
-		{"missing launch state", func(s *HandoffSpec) { s.Agent.LaunchState = "" }},
-		{"unknown launch state", func(s *HandoffSpec) { s.Agent.LaunchState = "shared" }},
-		{"workspace repository instructions", func(s *HandoffSpec) {
-			s.Agent.InstructionPolicy.RepositorySource = "workspace"
-		}},
-		{"missing invocation boundary", func(s *HandoffSpec) {
-			s.Agent.InstructionPolicy.Boundaries = s.Agent.InstructionPolicy.Boundaries[:2]
-		}},
-		{"repeated invocation boundary", func(s *HandoffSpec) {
-			s.Agent.InstructionPolicy.Boundaries[2] = InvocationStartup
-		}},
-		{"unknown invocation boundary", func(s *HandoffSpec) {
-			s.Agent.InstructionPolicy.Boundaries[2] = "fork"
-		}},
-		{"unsupported instruction vendor", func(s *HandoffSpec) {
-			s.Agent.VendorInstructions.Vendor = domain.AgentVendorCodex
-			s.Agent.VendorInstructions.Delivery = domain.VendorInstructionDeliveryAppendFile
-		}},
-		{"antigravity instructions on the writer path", func(s *HandoffSpec) {
-			s.Agent.VendorInstructions.Vendor = domain.AgentVendorAntigravity
-			s.Agent.VendorInstructions.Delivery = domain.VendorInstructionDeliveryAppendFile
-		}},
-		{"replace-authority instruction binding", func(s *HandoffSpec) {
-			s.Agent.VendorInstructions.Delivery = "instructions_key"
-		}},
-		{"absent instructions with digest", func(s *HandoffSpec) {
-			s.Agent.VendorInstructions.Digest = domain.Digest(
-				"sha256:" + strings.Repeat("a", 64),
-			)
-		}},
-		{"present instructions without digest", func(s *HandoffSpec) {
-			s.Agent.VendorInstructions.Present = true
-			s.Agent.VendorInstructions.Body = []byte("instructions")
-		}},
-		{"instruction digest mismatch", func(s *HandoffSpec) {
-			s.Agent.VendorInstructions.Present = true
-			s.Agent.VendorInstructions.Digest = domain.Digest(
-				"sha256:" + strings.Repeat("a", 64),
-			)
-			s.Agent.VendorInstructions.Body = []byte("instructions")
-		}},
-		{"oversized instructions", func(s *HandoffSpec) {
-			s.Agent.VendorInstructions.Present = true
-			s.Agent.VendorInstructions.Digest = domain.Digest(
-				"sha256:" + strings.Repeat("a", 64),
-			)
-			s.Agent.VendorInstructions.Body = make(
-				[]byte, domain.MaxVendorInstructionBytes+1,
-			)
-		}},
-		{"unset seed mode", func(s *HandoffSpec) { s.Seed = WorkspaceSeed{} }},
-		{"unknown seed mode", func(s *HandoffSpec) { s.Seed = WorkspaceSeed{Mode: SeedMode("copy")} }},
-		{"writable mount without lease", func(s *HandoffSpec) {
-			s.Agent.CredentialMounts[0].Writable = true
-		}},
-		{"missing credential manifest", func(s *HandoffSpec) {
-			s.Agent.CredentialMounts[0].Manifest = ""
-		}},
-		{"unknown credential manifest", func(s *HandoffSpec) {
-			s.Agent.CredentialMounts[0].Manifest = "anything"
-		}},
-		{"writable setup token", func(s *HandoffSpec) {
-			s.Agent.CredentialMounts[0].Manifest = CredentialManifestSetupToken
-			s.Agent.CredentialMounts[0].Writable = true
-			s.AuthStoreLease = &AuthStoreLeaseClaim{AuthIdentityID: "id", Holder: "holder"}
-		}},
-		{"lease with empty identity", func(s *HandoffSpec) {
-			s.Agent.CredentialMounts[0].Writable = true
-			s.AuthStoreLease = &AuthStoreLeaseClaim{Holder: "holder"}
-		}},
-		{"lease with empty holder", func(s *HandoffSpec) {
-			s.Agent.CredentialMounts[0].Writable = true
-			s.AuthStoreLease = &AuthStoreLeaseClaim{AuthIdentityID: "id"}
-		}},
-		{"lease with two writable mounts", func(s *HandoffSpec) {
-			s.Agent.CredentialMounts[0].Writable = true
-			s.Agent.CredentialMounts = append(s.Agent.CredentialMounts,
-				CredentialMount{
-					Volume: "second-cred", Target: "/second",
-					Manifest: CredentialManifestOpaque, Writable: true,
-				})
-			s.AuthStoreLease = &AuthStoreLeaseClaim{AuthIdentityID: "id", Holder: "holder"}
-		}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			s := testHandoffSpec()
-			tc.mutate(&s)
-			if err := s.validate(); !errors.Is(err, ErrInvalidHandoffSpec) {
-				t.Errorf("validate() = %v, want ErrInvalidHandoffSpec", err)
-			}
-		})
-	}
-}
-
 func testRegistryHandoffSpec() HandoffSpec {
 	hs := testHandoffSpec()
 	hs.Agent.EgressProfile = domain.EgressProviderRegistry
 	hs.RegistryHosts = []string{"proxy.golang.org", "registry.npmjs.org"}
 	return hs
-}
-
-func TestHandoffSpecValidateProviderRegistry(t *testing.T) {
-	t.Parallel()
-	if err := testRegistryHandoffSpec().validate(); err != nil {
-		t.Fatalf("provider_registry fixture: validate() = %v, want nil", err)
-	}
-}
-
-func TestLaunchStatePolicyEnum(t *testing.T) {
-	t.Parallel()
-	for _, policy := range AllLaunchStatePolicies {
-		if !policy.valid() {
-			t.Errorf("registered launch-state policy %q reports invalid", policy)
-		}
-	}
-	if LaunchStatePolicy("").valid() {
-		t.Error("zero launch-state policy reports valid")
-	}
-}
-
-func TestRepositoryInstructionBasePinsEveryInvocationBoundary(t *testing.T) {
-	t.Parallel()
-	spec := testHandoffSpec()
-	spec.Seed = WorkspaceSeed{
-		Mode:      SeedBaseCheckout,
-		SourceDir: "/trusted/base",
-		Base:      testBaseRevision(),
-	}
-	for _, boundary := range AllInvocationBoundaries {
-		got, err := spec.RepositoryInstructionBase(boundary)
-		if err != nil {
-			t.Fatalf("RepositoryInstructionBase(%s) = %v, want exact base", boundary, err)
-		}
-		if got != spec.Seed.Base {
-			t.Errorf("RepositoryInstructionBase(%s) = %+v, want %+v",
-				boundary, got, spec.Seed.Base)
-		}
-	}
-
-	poisoned := spec
-	poisoned.Agent.InstructionPolicy.RepositorySource = "workspace"
-	for _, boundary := range AllInvocationBoundaries {
-		if _, err := poisoned.RepositoryInstructionBase(boundary); err == nil {
-			t.Errorf("RepositoryInstructionBase(%s) accepted writable-workspace authority", boundary)
-		}
-	}
-	if _, err := spec.RepositoryInstructionBase("fork"); err == nil {
-		t.Error("RepositoryInstructionBase accepted an undeclared child shape")
-	}
 }
 
 func TestVerifyInstructionProofFailsClosed(t *testing.T) {
@@ -784,8 +587,8 @@ func TestBuildAgentSpecLeasedWritableMount(t *testing.T) {
 			Volume: "other-cred", Target: "/other-credentials",
 			Manifest: CredentialManifestOpaque,
 		})
-	if err := hs.validate(); err != nil {
-		t.Fatalf("leased fixture: validate() = %v, want nil", err)
+	if err := hs.Validate(); err != nil {
+		t.Fatalf("leased fixture: Validate() = %v, want nil", err)
 	}
 	names := namesFor(hs.RunID)
 	spec := buildAgentSpec(cfg, hs, names, testOwnershipLabel(), "http://127.0.0.1:12345", false)
@@ -806,11 +609,11 @@ func TestBuildAgentSpecLeasedWritableMount(t *testing.T) {
 		liveRead.Target != LiveReadMountTarget || !liveRead.ReadOnly {
 		t.Errorf("live-read mount = %+v, want %q ro at %q", liveRead, names.LiveRead, LiveReadMountTarget)
 	}
-	if got, want := hs.writableCredentialTarget(), "/credentials"; got != want {
+	if got, want := writableCredentialTarget(hs), "/credentials"; got != want {
 		t.Errorf("writableCredentialTarget() = %q, want %q", got, want)
 	}
 	if err := validateAgentSpec(
-		cfg, spec, names, hs.writableCredentialTarget(), true, hs.Agent.LaunchState, false, false, false,
+		cfg, spec, names, writableCredentialTarget(hs), true, hs.Agent.LaunchState, false, false, false,
 	); err != nil {
 		t.Errorf("validateAgentSpec(generated leased) = %v, want nil", err)
 	}
@@ -1289,35 +1092,20 @@ func TestSetupTokenManifestAdmitsOnlyOneNonemptyRootOwnedReadOnlyTokenFile(t *te
 	}
 }
 
-func TestRepositoryInstructionBaseRefusesABlankSeedBecauseItHasNoRepositoryAuthority(t *testing.T) {
-	t.Parallel()
-	hs := testHandoffSpec()
-	if _, err := hs.RepositoryInstructionBase(InvocationStartup); !errors.Is(err, ErrInvalidHandoffSpec) {
-		t.Errorf("RepositoryInstructionBase(blank seed) = %v, want ErrInvalidHandoffSpec", err)
-	}
-}
-
-func TestVendorInstructionsFromStageInputsRefusesASnapshotWithoutTheRole(t *testing.T) {
-	t.Parallel()
-	if _, err := VendorInstructionsFromStageInputs(exec.StageInputs{}); !errors.Is(err, ErrInvalidHandoffSpec) {
-		t.Errorf("VendorInstructionsFromStageInputs(no role) = %v, want ErrInvalidHandoffSpec", err)
-	}
-}
-
 func TestLeasedCredentialAccessorsNameTheReadOnlyIdentityMountUnderAReadHold(t *testing.T) {
 	t.Parallel()
 	hs := testHandoffSpec()
 	hs.AuthStoreLease = &AuthStoreLeaseClaim{AuthIdentityID: "identity-fixture", Holder: "holder-fixture"}
-	if err := hs.validate(); err != nil {
-		t.Fatalf("read-held fixture: validate() = %v, want nil", err)
+	if err := hs.Validate(); err != nil {
+		t.Fatalf("read-held fixture: Validate() = %v, want nil", err)
 	}
-	if got := hs.writableCredentialTarget(); got != "" {
+	if got := writableCredentialTarget(hs); got != "" {
 		t.Errorf("writableCredentialTarget() = %q under a read hold, want empty", got)
 	}
-	if got, want := hs.leasedCredentialTarget(), hs.Agent.CredentialMounts[0].Target; got != want {
+	if got, want := leasedCredentialTarget(hs), hs.Agent.CredentialMounts[0].Target; got != want {
 		t.Errorf("leasedCredentialTarget() = %q, want the read-only identity mount %q", got, want)
 	}
-	if hs.leasedCredentialWritable() {
+	if leasedCredentialWritable(hs) {
 		t.Error("leasedCredentialWritable() = true for a read-only identity mount")
 	}
 }
@@ -1346,15 +1134,6 @@ func TestHandoffDetachesInstructionBodyFromTheCallerBeforeAnyRuntimeObject(t *te
 	t.Cleanup(func() { _ = os.RemoveAll(res.ExportDir) })
 	if got := fx.rt.instructionState[namesFor(hs.RunID).Instructions]; !bytes.Equal(got, admitted) {
 		t.Errorf("materialized instruction bytes = %q, want the admitted bytes despite the caller's later write", got)
-	}
-}
-
-func TestHandoffSpecRefusesAnUppercaseImageDigestBecauseThePinIsLowercaseHex(t *testing.T) {
-	t.Parallel()
-	hs := testHandoffSpec()
-	hs.Agent.Image = "example.test/agent@sha256:" + strings.Repeat("A", 64)
-	if err := hs.validate(); !errors.Is(err, ErrInvalidHandoffSpec) {
-		t.Errorf("validate(uppercase digest) = %v, want ErrInvalidHandoffSpec", err)
 	}
 }
 

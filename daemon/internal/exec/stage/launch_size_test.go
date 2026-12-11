@@ -9,17 +9,18 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-func handoffSpecWithPolicy(t *testing.T, policyBody string) (ward.HandoffSpec, error) {
+func handoffSpecWithPolicy(t *testing.T, policyBody string) (runnerio.HandoffSpec, error) {
 	t.Helper()
 	return handoffSpecWithProfileAndPolicy(t, domain.EgressProviderOnly, policyBody)
 }
 
 func handoffSpecWithProfileAndPolicy(
 	t *testing.T, profile domain.EgressProfile, policyBody string,
-) (ward.HandoffSpec, error) {
+) (runnerio.HandoffSpec, error) {
 	t.Helper()
 	d := newTestDriver(t, &stubGate{}, newStubExports())
 	spec := testStartSpec()
@@ -29,7 +30,7 @@ func handoffSpecWithProfileAndPolicy(
 		[]byte("You are the Phase 1A implementer.\n"),
 		[]byte(policyBody),
 	)
-	instructions, err := ward.VendorInstructionsFromStageInputs(inputs)
+	instructions, err := runnerio.VendorInstructionsFromStageInputs(inputs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,16 +52,16 @@ func TestHandoffSpecSizesTheWriterFromDurablePolicy(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, policy string
-		want         ward.ContainerSize
+		want         runnerio.ContainerSize
 	}{
-		{"default", `[{"key":"paths","value":"daemon/**"}]`, ward.DefaultLaunchSize(ward.LaunchWriter)},
+		{"default", `[{"key":"paths","value":"daemon/**"}]`, runnerio.DefaultLaunchSize(runnerio.LaunchWriter)},
 		{
 			"raised writer", `[{"key":"execution.writer_cpus","value":"8"},` +
 				`{"key":"execution.writer_memory_mib","value":"6144"},{"key":"paths","value":"daemon/**"}]`,
-			ward.ContainerSize{CPUs: 8, MemoryMiB: 6144},
+			runnerio.ContainerSize{CPUs: 8, MemoryMiB: 6144},
 		},
 		{"raised verification only", `[{"key":"execution.verification_memory_mib","value":"8192"},` +
-			`{"key":"paths","value":"daemon/**"}]`, ward.DefaultLaunchSize(ward.LaunchWriter)},
+			`{"key":"paths","value":"daemon/**"}]`, runnerio.DefaultLaunchSize(runnerio.LaunchWriter)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -68,7 +69,7 @@ func TestHandoffSpecSizesTheWriterFromDurablePolicy(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if hs.Class != ward.LaunchWriter || hs.Size != tc.want {
+			if hs.Class != runnerio.LaunchWriter || hs.Size != tc.want {
 				t.Fatalf("handoff = %s at %s, want writer at %s", hs.Class, hs.Size, tc.want)
 			}
 		})
@@ -95,22 +96,22 @@ func TestHandoffSpecIgnoresAProviderChosenSize(t *testing.T) {
 	t.Parallel()
 	gate := &stubGate{}
 	d := newTestDriver(t, gate, newStubExports())
-	d.provider = testProvider{volumes: stubVolumes{volume: testAuthVol}, handoffMutate: func(hs *ward.HandoffSpec) {
-		hs.Class, hs.Size = ward.LaunchConformance, ward.ContainerSize{CPUs: 64, MemoryMiB: 1 << 20}
+	d.provider = testProvider{volumes: stubVolumes{volume: testAuthVol}, handoffMutate: func(hs *runnerio.HandoffSpec) {
+		hs.Class, hs.Size = runnerio.LaunchConformance, runnerio.ContainerSize{CPUs: 64, MemoryMiB: 1 << 20}
 	}}
 	hs, err := d.handoffSpec(context.Background(), testHandoffIntent(t, d))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if hs.Class != ward.LaunchWriter || hs.Size != ward.DefaultLaunchSize(ward.LaunchWriter) {
+	if hs.Class != runnerio.LaunchWriter || hs.Size != runnerio.DefaultLaunchSize(runnerio.LaunchWriter) {
 		t.Fatalf("handoff = %s at %s, want the policy's writer size", hs.Class, hs.Size)
 	}
 }
 
 func TestWriterMemoryLimitKillNamesTheFailedResult(t *testing.T) {
-	size := ward.DefaultLaunchSize(ward.LaunchWriter)
-	killed := func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
-		return &ward.RecoveryResult{Outcome: ward.RecoveryFailed, FailureStatus: 137, MemoryLimitKill: true}, nil
+	size := runnerio.DefaultLaunchSize(runnerio.LaunchWriter)
+	killed := func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
+		return &runnerio.RecoveryResult{Outcome: runnerio.RecoveryFailed, FailureStatus: 137, MemoryLimitKill: true}, nil
 	}
 	for _, tc := range []struct {
 		name string
@@ -129,8 +130,8 @@ func TestWriterMemoryLimitKillNamesTheFailedResult(t *testing.T) {
 			ctx := context.Background()
 			outcomes := newStubExports()
 			gate := &stubGate{
-				handoffFn: func(ward.HandoffSpec) (*ward.HandoffResult, error) {
-					return nil, &ward.MemoryLimitError{Class: ward.LaunchWriter, Size: size, Cause: ward.ErrWriterFailed}
+				handoffFn: func(runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
+					return nil, &ward.MemoryLimitError{Class: runnerio.LaunchWriter, Size: size, Cause: runnerio.ErrWriterFailed}
 				},
 				recoverFn: killed,
 			}
@@ -155,8 +156,8 @@ func TestWriterMemoryLimitKillNamesTheFailedResult(t *testing.T) {
 func TestWriterFailureWithoutAKillRecordsNoMemoryLimit(t *testing.T) {
 	ctx := context.Background()
 	outcomes := newStubExports()
-	gate := &stubGate{recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
-		return &ward.RecoveryResult{Outcome: ward.RecoveryFailed, FailureStatus: 137}, nil
+	gate := &stubGate{recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
+		return &runnerio.RecoveryResult{Outcome: runnerio.RecoveryFailed, FailureStatus: 137}, nil
 	}}
 	d := newTestDriver(t, gate, outcomes)
 	orphan(t, d, phaseRunning, nil)

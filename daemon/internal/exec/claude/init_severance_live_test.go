@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 func TestPinnedClaudeInitSeveranceLive(t *testing.T) {
@@ -41,7 +41,7 @@ func TestPinnedClaudeInitSeveranceLive(t *testing.T) {
 			command = "setpriv --reuid=" + strings.NewReplacer(
 				shellQuote(instructionBundlePath), "'/probe/instructions.txt'",
 				shellQuote(usageDriverPath), "'/probe/usage-driver.cjs'",
-				shellQuote(ward.PromptFilePath), "'/probe/prompt.txt'",
+				shellQuote(runnerio.PromptFilePath), "'/probe/prompt.txt'",
 			).Replace(command)
 			config, err := json.Marshal(struct {
 				Version string `json:"version"`

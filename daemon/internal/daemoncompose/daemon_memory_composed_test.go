@@ -21,6 +21,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 	"github.com/freeside-ai/freeside/daemon/internal/gitenv"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
@@ -233,7 +234,7 @@ func TestComposedImageUpkeepWaitsForMemory(t *testing.T) {
 			ProjectID: project.ID, Repo: project.Repo, RepositoryID: project.RepositoryID, BaseRef: "main",
 		}})
 		memory := &engine.DaemonMemory{
-			Store: st, Bound: ward.LaunchBound{RuntimeVersion: ward.RuntimeNone}, Now: time.Now,
+			Store: st, Bound: runnerio.LaunchBound{RuntimeVersion: runnerio.RuntimeNone}, Now: time.Now,
 		}
 		rebuild, err := newProjectImageRebuild(claude, dbPath, st, memory)
 		if err != nil {
@@ -265,7 +266,7 @@ func TestComposedImageUpkeepWaitsForMemory(t *testing.T) {
 		}
 		upkeep := upkeeps[0].upkeep
 		upkeep.Running = engine.NewRunningWork()
-		upkeep.NewRoom = func(domain.ProjectImage, ward.ContainerSize) (engine.ProductionVerificationRoom, error) {
+		upkeep.NewRoom = func(domain.ProjectImage, runnerio.ContainerSize) (engine.ProductionVerificationRoom, error) {
 			return composedRoom{}, nil
 		}
 

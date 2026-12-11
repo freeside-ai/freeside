@@ -9824,8 +9824,8 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   with the host closed under `cordoned_count_full`, 1 of 1 running.
 - **A cordoned writer gets the instruction bundle a warded one gets.**
   After seeding and before any process starts, the cordon composes it on
-  the launching host with the ward's composer
-  (`ward.ComposeClaudeInstructions`), from the `CLAUDE.md` files in the
+  the launching host with the composer the ward also uses
+  (`runnerio.ComposeClaudeInstructions`), from the `CLAUDE.md` files in the
   worktree it just seeded and the operator's host instruction, so the same
   base and host instruction give the same bytes in either room. A
   Simulator run's bundle ends with the cordon's Simulator section. The

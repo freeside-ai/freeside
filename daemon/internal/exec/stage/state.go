@@ -18,8 +18,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 type phase string
@@ -42,7 +42,7 @@ type intent struct {
 	Prompt         string                      `json:"prompt"`
 	PromptDelivery PromptDelivery              `json:"prompt_delivery"`
 	Inputs         durableInputs               `json:"inputs"`
-	Instructions   ward.VendorInstructions     `json:"instructions"`
+	Instructions   runnerio.VendorInstructions `json:"instructions"`
 	Preparation    []string                    `json:"preparation,omitempty"`
 	RegistryHosts  []string                    `json:"registry_hosts,omitempty"`
 	Export         *releasedExport             `json:"export,omitempty"`
@@ -424,7 +424,7 @@ func (d *Driver) restoreDurableOutcome(
 }
 
 func decodeIntent(body []byte) (intent, error) {
-	if err := ward.RejectDuplicateJSONKeys(body); err != nil {
+	if err := strictjson.RejectDuplicateJSONKeys(body); err != nil {
 		return intent{}, err
 	}
 	var in intent

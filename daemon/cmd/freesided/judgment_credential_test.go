@@ -23,6 +23,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	inferencefake "github.com/freeside-ai/freeside/daemon/internal/inference/fake"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
@@ -35,9 +36,9 @@ const (
 	judgmentSecondVolume  = "freeside-claude-second-auth"
 )
 
-func judgmentTestToken(t *testing.T, value string) ward.SetupToken {
+func judgmentTestToken(t *testing.T, value string) runnerio.SetupToken {
 	t.Helper()
-	token, err := ward.NewSetupToken([]byte(value))
+	token, err := runnerio.NewSetupToken([]byte(value))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +48,7 @@ func judgmentTestToken(t *testing.T, value string) ward.SetupToken {
 func fixedJudgmentCredentials(t *testing.T) *daemoncompose.JudgmentCredentials {
 	t.Helper()
 	token := judgmentTestToken(t, judgmentSentinelToken)
-	return daemoncompose.NewJudgmentCredentials(func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error) {
+	return daemoncompose.NewJudgmentCredentials(func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error) {
 		return token, nil
 	}, nil)
 }
@@ -585,7 +586,7 @@ func TestJudgmentCredentialStaysOutOfEveryOutput(t *testing.T) {
 		record("secret", inference.Secret(judgmentSentinelToken))
 		record("held", daemoncompose.HeldJudgmentCredential{Ordinal: 1, Token: judgmentSentinelToken})
 		r.logger().Info("held", "held", daemoncompose.HeldJudgmentCredential{Ordinal: 1, Token: judgmentSentinelToken})
-		source := daemoncompose.NewJudgmentCredentials(func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error) {
+		source := daemoncompose.NewJudgmentCredentials(func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error) {
 			return token, nil
 		}, nil)
 		if held, err := source.Token(ctx, r.first.ID, 1); err != nil || held != judgmentSentinelToken {
