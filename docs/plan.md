@@ -1,6 +1,6 @@
 ---
 title: Freeside Project Plan
-revision: 160
+revision: 161
 status: active
 updated: 2026-12-11
 ---
@@ -2402,9 +2402,15 @@ runs on the home, because it can write the CLI's workspace-trust list there,
 and one broad entry would trust every later run's workspace. The live view
 of a running reviewer (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes),
 Writer Outcome Authority) reads the reviewer's own output in a run that
-mounts the home, and it reads neither the home nor the sign-in, so the
-invariant holds. A sign-in the reviewer prints into its output is
-untrusted agent output, in the view as in the output kept after the run.
+mounts the home, and the daemon never opens the home or the sign-in itself.
+A reviewer, root in its own container, could swap a program the read runs,
+link a directory above its output to the home, or swap its output for a
+link to the sign-in after the read's link check, so the read returns the
+sign-in, but only as the reviewer could already print it into its own output
+(revision 161). So the invariant holds: the daemon never chooses to read the
+credential. A sign-in the reviewer prints into its output (or returns through
+that read) is untrusted agent output, in the view as in the output kept
+after the run.
 
 **A home per host** (revision 155; held, Where it runs, below). The home is a
 host's own. To run Antigravity on an extra host, the owner signs in at that
@@ -3378,16 +3384,16 @@ outcome signal: the pinned CLI's terminal stream event can report success
 alongside an authentication error, and only the exit status tells them apart.
 The live view below is no exception.
 
-**Live view of a running writer or reviewer** (revisions 132 and 152; the
-writer's view built in #1926 on tracker #3461 for implementation writers,
+**Live view of a running writer or reviewer** (revisions 132, 152, and 161;
+the writer's view built in #1926 on tracker #3461 for implementation writers,
 remediations included, and in #4356 for specification writers, and its read
 meets the "daemon pulls" condition below since #4414; the routed
-reviewer's view built in #4398, and whether its read meets that condition
-is #4434; the shadow reviewer's view not built yet, #4429). The operator
-may watch a running stage's writer, and a running reviewer, the routed
-reviewer or the shadow reviewer.
-This is the one exception to reading a writer's or a reviewer's output only
-after it is gone, and it holds only under these conditions:
+reviewer's view built in #4398, and revision 161 records how its read meets
+that condition in the reviewer paragraph below; the shadow reviewer's view
+not built yet, #4429). The operator may watch a running stage's writer, and
+a running reviewer, the routed reviewer or the shadow reviewer. This is the
+one exception to reading a writer's or a reviewer's output only after it is
+gone, and it holds only under these conditions:
 
 - **Read-only.** The view has no write path into the running agent.
   Steering is a separate primitive (below), not a path through the view,
@@ -3395,10 +3401,11 @@ after it is gone, and it holds only under these conditions:
 - **The daemon pulls.** The agent gains no new outbound channel and no
   egress. The pull is a fixed read of the daemon's own, at a place the
   daemon fixes, of fixed records only: a writer's transcript or a
-  reviewer's own output files. It runs nothing the agent can change,
-  follows no path the agent chooses and no link, reaches no daemon state
-  or host credential, never reads the credential the run holds or a
-  reviewer's home, and treats what it reads as untrusted.
+  reviewer's own output files. For a writer, it runs nothing the agent can
+  change, follows no path the agent chooses and no link, reaches no daemon
+  state or host credential, never reads the credential the run holds, and
+  treats what it reads as untrusted. The reviewer paragraph below states
+  how a reviewer's read meets this condition.
 - **Scanned before display.** Content is checked with the same credential
   rules as a retained transcript before it leaves the daemon, and the check
   runs as the stream grows, never only at the end. A match ends the view
@@ -3422,14 +3429,25 @@ A reviewer's run holds the review credential, and the reviewer may be able
 to reach its own output, so the reviewer's view rests on the read itself
 rather than on where the output sits. The daemon runs its own fixed read of
 the reviewer's output, at the place it already reads that output once the
-reviewer ends. The read runs nothing the reviewer can change, takes only a
-regular file there, follows no link, and reaches nothing outside that
-output, so never the credential or the reviewer's home. What the reviewer
-prints, its credential included, is untrusted agent output. The view's scan
-screens it before display and ends the view on a match, and a routed
-reviewer's output kept after the run is screened by the same credential rules
-when a client reads it and withheld whole on a match. The owner accepts the
-reviewer's residual (Section [14](#14-risks)).
+reviewer ends. The read runs as root inside the reviewer's own container,
+where the reviewer also runs as root. It takes only a regular file and
+checks for a link at the file itself, but the reviewer could replace a
+program the read runs, link a directory above the file, or swap the file
+after that check. Either way, the read
+reaches nothing outside that container (so no daemon state or host
+credential) and can return only what the reviewer could already print into
+its own output, its credential or home included, and every byte still
+passes the scan. So the read meets the "daemon pulls" condition and grants
+the reviewer nothing (revision 161). That holds only while both the
+reviewer and its read run inside the reviewer's own container, with the
+reviewer as root and holding every privilege the read has; otherwise the
+read must run nothing the reviewer can change and follow no link at any
+path component. What the reviewer prints, its credential included, is
+untrusted agent output. The view's scan screens it before display and ends
+the view on a match, and a routed reviewer's output kept after the run is
+screened by the same credential rules when a client reads it and withheld
+whole on a match. The owner accepts the reviewer's residual (Section
+[14](#14-risks)).
 
 Discussion replies, and every other judgment call, are not covered and
 stay unread while they run.
@@ -9713,58 +9731,50 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 160 ("Anchor Cordoned Verification Recipes to the Default Branch"):
+Revision 161 ("A Reviewer's Live Read Runs in Its Own Container"):
 
-1. **Cordoned verification reads its recipe from the default branch** (Sections
-   [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned
-   Verification; [5.8](#58-control-plane-trust); [6](#6-verification);
-   [7](#7-review-policy); and [10](#10-operations-and-onboarding)). Whether or
-   not a project has a project image, cordoned checks read the verification
-   recipe from the daemon-observed default-branch commit that anchors each
-   cycle (the cycle base, or the audited default-branch tip for a handoff merge
-   check), rather than matching a per-digest approval in image policy. Each
-   observed default-branch recipe digest is recorded once and counts while a
-   stored project (enabled or not) or a flag-composed daemon's served project
-   names that repository and branch: storage-level evidence and proof gates
-   accept any such recorded digest (as they accept any stored project's
-   explicitly approved recipe), while the engine accepts it only for a cordoned
-   cycle of that repository and branch. Ward-mode verification and explicit
-   image-policy approvals stay unchanged.
-2. **Three edge cases and the hand-back base are fixed** (Sections
-   [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes),
-   [7](#7-review-policy), and [14](#14-risks)). When the default-branch recipe
-   at the cycle commit is absent, not a regular file, or over the size limit,
-   verification stops cleanly without retrying, running checks, or publishing,
-   naming the commit (an unparseable default-branch recipe instead fails
-   verification with a parse refusal without running checks or publishing);
-   feature-branch edits to the recipe or repository instructions are ignored in
-   favor of the default-branch commit and flagged; a hand-back keeps the pull
-   request's merge base once proven on the default branch, and when the default
-   branch advances to a commit with a new recipe before handoff, the handoff
-   check verifies the prospective merge under the audited tip's recipe without
-   firing recipe divergence or a revoked-recipe hold, publishing on a re-entry
-   cycle's in-place handoff and stopping at the publication gate in a
-   rerunnable base-advanced block without publishing on a first publication;
-   and in a private repository without branch protection, direct pushes to the
-   default branch are accepted under the personal-leverage model.
-3. **No-image projects serve alongside other projects** (Section
-   [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Golden Agent
-   and Project Images; absorbing #3825). A daemon may serve multiple no-image
-   projects alongside image projects, refusing only to serve one repository
-   both with and without a project image. The automatic move to cordoned mode
-   still requires a parseable default-branch tip recipe with no `history`
-   command, without waiting for its digest to match an explicit approval.
+1. **A reviewer's live read meets "the daemon pulls" by running as root
+   inside the reviewer's own container** (Section
+   [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Writer
+   Outcome Authority). The read takes only a regular file and checks for a
+   link at the file itself, but because the reviewer also runs as root in
+   that container, it could replace a program the read runs, link a
+   directory above the file, or swap the file after that check. Either way,
+   the read reaches nothing outside the container and can return only what
+   the reviewer could already print into its own output, its credential or
+   home included, and every byte still passes the scan. The same argument
+   covers an Antigravity reviewer's sign-in, so the invariant in Section
+   [5.4](#54-credential-modes-egress-profiles-and-concurrency) holds and its
+   wording (and the Antigravity row in Section [14](#14-risks)) now says
+   how. The writer's condition is unchanged, and the "daemon pulls" bullet
+   now scopes its no-change, no-link, and no-credential terms to the writer,
+   whose read meets them since #4414.
+2. **The argument holds only while both the reviewer and its read run
+   inside the reviewer's own container, with the reviewer as root and
+   holding every privilege the read has**
+   (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes),
+   Writer Outcome Authority). Otherwise the read must run nothing the
+   reviewer can change and follow no link at any path component.
+3. **The reviewer's residual is recorded and owner-accepted** (Section
+   [14](#14-risks), Live view of a running writer or reviewer): a program
+   the reviewer replaced, a directory it linked, or a file it swapped after
+   the link check can change what the read returns, the reviewer's
+   credential or home included, bounded to what the reviewer could already
+   print and still screened by the scan.
 
-Rejected: keeping per-digest image-policy approval for cordoned checks, which
-forced manual re-approval on every default-branch recipe edit even though
-cordoned checks already run merged default-branch commands on the host;
-re-anchoring hand-back cycles to the current tip instead of the verified merge
-base; and bypassing the store's check-proof and artifact recipe gates for
-cordoned runs.
+Rejected: dropping the reviewer's root in all three review launches (Codex,
+Claude, and Antigravity), a Tier A change that protects nothing new while
+the reviewer already holds its credential and home in the container and can
+print them into its own output; reusing the writer's read-only reader mount
+(#4414) for the reviewer, which would close the swap and the link but,
+like dropping root, protects nothing the reviewer couldn't already print
+into its own output, at the cost of a Tier A change to every review
+launch; and a host bind mount, which the ward refuses because it accepts
+only named volumes.
 
-(Owner decision of 2026-12-10; planned in #4612, absorbing #3825; the owner
-accepts the revision by merging its pull request;
-[decision note](../devlog/2026-12-11-0618-default-branch-recipe-anchor.md).)
+(Owner decision of 2026-12-10, answering #4434's planning question; #4434;
+the owner accepts the revision by merging its pull request;
+[decision note](../devlog/2026-12-10-2157-reviewer-live-read-root.md).)
 
 ## 14. Risks
 
@@ -9773,7 +9783,7 @@ accepts the revision by merging its pull request;
 | Provider credentials in `subscription_contained` | Document the residual; enforce egress floors; in ward mode, keep the most exposed stage, the specifier, off the web under `provider_only` with no web tool, with allowlisted sources fetched by the daemon and a researcher in its own ward doing its web search (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)). Residual in ward mode: the researcher's ward holds a provider credential and connects only to the provider, so its search queries are its one outward channel (reasoning from the #1620 connection record on one CLI build, not a tested exfiltration case). `subscription_injected`, held by owner decision (revision 103), would remove the token from the writer and bound a leak to the run's own provider use on declared paths; the search channel would remain. In cordoned mode, every role (specifier, researcher, implementer, remediator, reviewer, and shadow reviewer) holds its identity's token on a host under the cordon rather than in a VM, on `host_open` while #3477 is held, with its own residual (Cordoned runs on a shared account, below; revisions 134, 137, and 150). An Antigravity run's CLI holds and renews its own sign-in on a home mounted read-only, whose credential no Freeside code reads; its residuals have their own row (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds). On an extra host a Claude token and a Codex launch's access-only file travel with each launch, and the one credential a host stores is an Antigravity sign-in the owner makes there, held until #4394 reports and a cordoned launch passes conformance (Execution host trust, below; revision 155). |
 | Provider traffic terminated at the control plane under `subscription_injected` | Held by owner decision (revision 103): nothing runs this design until a revision lifts the hold, and the rest of this row is the held design's response. The proxy holds no durable key: a per-run CA, discarded at teardown; the identity's token stays on the credential volume and in the run's proxy memory. It substitutes the placeholder on the declared provider authorities and paths only, refuses credential shape anywhere else and every refresh or account path, verifies the provider's certificate against the system roots with the server name pinned, admits only the run's network, and records every substitution without bodies. The owner accepts what the provider now sees: the daemon's TLS and HTTP client in place of the vendor CLI's, which a provider's bot defence may treat differently; the egress address is unchanged, since the daemon host already originates every tunnel. Residual: a compromised writer still spends the run's identity, request by request, visibly. The subscription-terms judgment on a substituting proxy is the owner's, per vendor. For Claude it is one reason for the hold: with a subscription token, Anthropic would see the daemon's TLS and HTTP client sending Claude Code's requests, close to the Usage Policy's bar on services that "route requests through consumer subscriptions or misrepresent the product or client being used" (effective 2026-11-12). |
 | Registry egress under `subscription_contained` | Keep `provider_only` the default and the floor fixed. Admit `provider_registry` only per project policy through the per-authority proxy allowlist with TLS server-name pinning and no DNS, to public package registries consumed read-only, with any other authority routed to the `provider_web_read` record. Conformance-check the realized allowlist against the declared profile. Residual: the tunnel cannot constrain method or path. So a registry that co-hosts a write endpoint accepts an attacker-credentialed publish. Exclude such hosts per project where the residual is not acceptable; no wider escape is offered while `api_key_isolated` is held (revision 103). Under the held `subscription_injected` design the registry tunnel would be unchanged, but the writer would hold no provider token for such a publish to carry. |
-| Live view of a running writer or reviewer | Show a running writer's transcript, or a running reviewer's own output, only under the conditions in Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Writer Outcome Authority: the daemon pulls it with a fixed read of its own that runs nothing the agent can change, follows no link, and never reads the run's credential or a reviewer's home, scans it as it grows, ends it on a match, stores nothing it shows, and clients render it inertly as unverified agent output. Residual, accepted by the owner (revision 132 for a writer): content the credential rules miss, such as an encoded or partial token, reaches the operator's clients while the writer runs, and content displayed before a later match can't be taken back, though that match withholds the whole retained transcript. Residual for a reviewer, accepted by the owner (revision 152): the same reaches the operator's clients while the reviewer runs, and the reviewer's output can carry the review credential its run holds, an Antigravity sign-in included; a credential whose shape no rule names, such as a Codex sign-in today, passes the scan even in plain form. For a shadow reviewer, and for a routed one whose output isn't kept, such as one stopped or lost mid-run, no client would otherwise see that raw output, so the exposure is new. A routed reviewer's kept output is screened by the same credential rules on read and withheld whole on a match (revision 157), so a credential the rules match in the kept events or result never reaches clients from the kept copy; the same best-effort limits remain, so shapes no rule names and raw-byte misses such as JSON-escaped tokens still pass. Steering a running writer (revision 137) adds operator input to the transcript, never agent output, changes none of these conditions, and never reaches a reviewer. |
+| Live view of a running writer or reviewer | Show a running writer's transcript, or a running reviewer's own output, only under the conditions in Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Writer Outcome Authority: the daemon pulls it with a fixed read of its own (for a writer, one that runs nothing the agent can change, follows no link, and never reads the run's credential; for a reviewer, a read as root inside its own container, under the revision 161 residual below), scans it as it grows, ends it on a match, stores nothing it shows, and clients render it inertly as unverified agent output. Residual, accepted by the owner (revision 132 for a writer): content the credential rules miss, such as an encoded or partial token, reaches the operator's clients while the writer runs, and content displayed before a later match can't be taken back, though that match withholds the whole retained transcript. Residual for a reviewer, accepted by the owner (revision 152): the same reaches the operator's clients while the reviewer runs, and the reviewer's output can carry the review credential its run holds, an Antigravity sign-in included; a credential whose shape no rule names, such as a Codex sign-in today, passes the scan even in plain form. For a shadow reviewer, and for a routed one whose output isn't kept, such as one stopped or lost mid-run, no client would otherwise see that raw output, so the exposure is new. A routed reviewer's kept output is screened by the same credential rules on read and withheld whole on a match (revision 157), so a credential the rules match in the kept events or result never reaches clients from the kept copy; the same best-effort limits remain, so shapes no rule names and raw-byte misses such as JSON-escaped tokens still pass. Residual for a reviewer, accepted by the owner (revision 161): the read runs as root inside the reviewer's own container, so a program the reviewer replaced, a directory it linked, or a file it swapped after the link check can change what the read returns, the reviewer's credential or home included; that is only what the reviewer could already print into its own output, and the scan still screens it. This holds only while both the reviewer and its read run inside the reviewer's own container, with the reviewer as root and holding every privilege the read has; otherwise the read must run nothing the reviewer can change and follow no link at any path component. Steering a running writer (revision 137) adds operator input to the transcript, never agent output, changes none of these conditions, and never reaches a reviewer. |
 | CI privilege crossing | Attest effective authority; block candidate automation changes by default; fail closed on drift, except a workflow change that a merged, surfaced Freeside pull request explains (Section [5.5](#55-the-ci-trust-boundary); not yet built, #3140); prohibit every execution host as a runner (revision 137). Residuals under an `advisory` profile: a candidate's workflow runs before review with whatever authority the repository's settings give a pull-request job, can merge a pull request where the branch rules let its token, and can rewrite the pull request's body, advisory section included. So the owner keeps secrets, environments, runners, and merging out of reach of pull-request jobs before opting in, and acceptance counts the advisory on the ready card, which no candidate can edit. And the profile's limits don't describe jobs on other triggers, so the advisory's job list and the owner's merge are the check on those. |
 | Reviewer-instruction poisoning | Compose agent and reviewer instructions, and in cordoned mode the verification recipe, from the daemon-observed trusted default-branch base (on a hand-back, the pull request's merge base once proven on the default branch), never the candidate; detect control-path edits mechanically and surface them as advisories that the human merge gate reads (Section [5.8](#58-control-plane-trust); revision 160). In a private repository without branch protection, a person with direct push access to the default branch can change instructions or the cordoned verification recipe without a pull request review; under the personal-leverage model, writers hold no push authority to the default branch and direct pushers already hold merge authority (accepted by the owner on 2026-12-10, revision 160). For Antigravity, whose CLI runs a workspace's hooks and MCP servers as well as reading its instructions, the review launch also removes the CLI's configuration files from the reviewed tree (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds). In cordoned mode, the reviewer requires fresh context, a checkout it can't write (not built yet), instructions from the trusted base, and isolation from its task's writer worktree and any writer run's saved session, and may share a host, the daemon's or an extra one, with the writers it judges (revisions 150 and 155); the owner accepts that shared-host review residual (as the owner accepted for cordoned checks, revision 137; Cordoned runs on a shared account, below), so code a writer planted on the host outside the cordon's denials (such as in shared tool caches or version-manager directories) can still influence a cordoned reviewer. |
 | **Rendered agent Markdown in a public PR** | Recipes v2 and v3 (Section [5.15](#515-evidence-and-images)) render authored prose as live Markdown only through a screen at least as strict as v1's: it rejects closing and automation directives at the body source, rejects secrets and control characters, neutralizes cross-reference, bare-URL, commit-reference and mention autolinks, renders raw HTML inert, and resolves links and images only to existing publishable (`publish_eligible`) evidence artifacts. The author's evidence inputs are likewise restricted to policy-approved publishable evidence, so it cannot paraphrase sensitive evidence past the publication gate. On any screen or inference failure it falls back to frozen v1 escaped-text rendering, adding no new publication block. The author's control-plane inputs (the target repository's template and AGENTS.md) resolve from the trusted base, never the candidate head (Section [5.8](#58-control-plane-trust)). The publisher, not agent text, writes any close directive; the closure is an effect proposal whose digest-bound approval is recorded by the project's policy actor, or by the `effect_proposal` action when policy keeps the human gate on, before any `Closes` is written; a same-repository client-supplied source URL is approved as a recommendation whose provenance is recorded on the proposal and shown on the human-gate card. |
@@ -9793,7 +9803,7 @@ accepts the revision by merging its pull request;
 | Classifier mislabeling | Preserve immutable raw findings; require second adjudication for the safety case; enforce ceilings. |
 | Subscription-terms drift | Keep it as an explicit operating risk. Open question: whether Anthropic permits choosing among one owner's Claude subscriptions to spend each before its reset (the routing policy's drain-first by reset, Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)). The Consumer Terms (effective 2025-10-08) forbid "bypassing any of our systems or protective measures", and Claude Code's legal page says advertised Pro and Max limits "assume ordinary, individual usage". Current response (revisions 103 and 107): the router chooses a subscription only for new tasks, ranking by reset, and pins each task to it, nothing fails over mid-task, and proxy credential injection is held. Recommended: ask Anthropic; its answer reopens revisions 103 and 107. Antigravity's terms have their own row. |
 | Antigravity terms change or suspension | Google's Antigravity terms, as read on 2026-12-02, permit the unmodified CLI through its supported interfaces, headless `-p` and ACP among them, forbid using its credentials outside the official runtime, and sanction a breach with suspension of Antigravity access, with an appeal path (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds). They don't address unattended use: agents may act "in a supervised or autonomous manner", and the docs describe CI use. Freeside proceeds on that silence as the owner's reading, not as Google's answer, and keeps one account per deployment, stricter than the terms' text. Signing that one account in on each of the owner's hosts (revision 155) is the owner's reading too, on the precedent of T3 Code's sign-in on each host; the terms weren't re-read for it. Residual: no supported interface names the signed-in account, so nothing but the owner's statement at each sign-in shows that every host holds the same one, and a host signed in to another account would route launches across accounts unseen. Response (revision 146): the owner re-reads the terms and FAQ at each sign-in, and a change that contradicts revision 146's decisions stops Antigravity launches until a revision answers it. A suspension stops both routes at once, and its work moves to another line only by the operator's choice. |
-| Antigravity's CLI-held sign-in | Freeside never touches the sign-in, so what protects it is the read-only home, the removal of the reviewed repository's configuration files, and the ward (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds). A sign-in a reviewer prints into its output is screened by the credential rules (Google's access and refresh token shapes are among them) both while the reviewer runs through the live view and after the run when a client reads a routed reviewer's kept output, under the same scan and residual (the live-view row above, including raw-byte misses such as JSON-escaped tokens; revision 157). Residuals: a configuration surface the removal misses runs as root beside the sign-in; Google's employees and contractors may read what a run sends; provider-side search can carry outside text into a review's findings; and a review whose commands the CLI denies can still answer with an empty finding set that reads as a clean pass, which the launch's read allowance keeps away but no check of the answer catches. Unproved after the spike, each with what settles it: how long the stored refresh token lasts unused and whether Google rotates it, which a read-only run would lose (a read-only run days after the last sign-in); whether a model command can open the CLI's memory (opening it, without reading it, from a model command in the ward); whether a configuration file a writer creates mid-run takes effect (a case in the writer's units, before the writer runs); the refusal when the quota runs out (the first real exhaustion, unless the proposed ceiling keeps it away); and whether a cordon can hold the sign-in (a macOS sign-in under the cordon, which #4394 measures; until a cordoned launch passes conformance, Antigravity serves ward mode only, revision 150). Revision 155 lets the owner sign the one account in on each host once that hold lifts. A host's home is then protected by the cordon's denials in place of the ward, it is readable by whatever is inside that host's trust for as long as the sign-in lasts, and the telemetry and update hosts that the ward's allowlist keeps away are open under `host_open` (Execution host trust, above). |
+| Antigravity's CLI-held sign-in | Freeside never reads the sign-in on its own, so what protects it is the read-only home, the removal of the reviewed repository's configuration files, and the ward (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds). A sign-in a reviewer prints into its output is screened by the credential rules (Google's access and refresh token shapes are among them) both while the reviewer runs through the live view and after the run when a client reads a routed reviewer's kept output, under the same scan and residual (the live-view row above, including raw-byte misses such as JSON-escaped tokens; revision 157), and that row's revision 161 residual covers a live read the reviewer alters as root in its own container. Residuals: a configuration surface the removal misses runs as root beside the sign-in; Google's employees and contractors may read what a run sends; provider-side search can carry outside text into a review's findings; and a review whose commands the CLI denies can still answer with an empty finding set that reads as a clean pass, which the launch's read allowance keeps away but no check of the answer catches. Unproved after the spike, each with what settles it: how long the stored refresh token lasts unused and whether Google rotates it, which a read-only run would lose (a read-only run days after the last sign-in); whether a model command can open the CLI's memory (opening it, without reading it, from a model command in the ward); whether a configuration file a writer creates mid-run takes effect (a case in the writer's units, before the writer runs); the refusal when the quota runs out (the first real exhaustion, unless the proposed ceiling keeps it away); and whether a cordon can hold the sign-in (a macOS sign-in under the cordon, which #4394 measures; until a cordoned launch passes conformance, Antigravity serves ward mode only, revision 150). Revision 155 lets the owner sign the one account in on each host once that hold lifts. A host's home is then protected by the cordon's denials in place of the ward, it is readable by whatever is inside that host's trust for as long as the sign-in lasts, and the telemetry and update hosts that the ward's allowlist keeps away are open under `host_open` (Execution host trust, above). |
 | Apple container immaturity | Prove actual runner capabilities and retain honest fallback classes. |
 | Vendor CLI churn | Pin tooling in golden images and verify its contracts. |
 | Review saturation | Bound work by review bandwidth and use yield policy; the Section [7](#7-review-policy) drift audit stops a loop that converges finding by finding into an over-built change. |
