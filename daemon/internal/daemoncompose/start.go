@@ -538,6 +538,7 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 		}
 		if onboardHost != nil {
 			onboardHost.SetScheduler(loops.ClaudeSched)
+			loops.ServeRepositories(onboardHost.AddServedRepository)
 		}
 	}
 	if workflow != nil {
@@ -1026,6 +1027,11 @@ func (d *Daemon) startClaudeLoops(
 	if loops.CordonedModeLoop != nil {
 		d.Go(func() {
 			loops.CordonedModeLoop(ctx)
+		})
+	}
+	if loops.ServedProjectsLoop != nil {
+		d.Go(func() {
+			loops.ServedProjectsLoop(ctx)
 		})
 	}
 }
