@@ -335,6 +335,25 @@ func TestTaskProposalSnoozeAdvancesVersionAndRetryConverges(t *testing.T) {
 	if !contains(listed) {
 		t.Fatal("expired snooze did not restore proposal")
 	}
+	afterExpiry := *f.now
+	*f.now = until.Add(-30 * time.Minute)
+	if listed, err := f.service.ListAttentionItems(context.Background()); err != nil {
+		t.Errorf("list attention items at earlier now after snooze release: %v", err)
+	} else if !contains(listed) {
+		t.Error("released snooze missing from list at earlier now")
+	}
+	if err := deliveryService.DeliverOwed(context.Background(), nil); err != nil {
+		t.Errorf("deliver owed at earlier now after snooze release: %v", err)
+	}
+	reSnooze := f.proposalCommand("command-resnooze-before-prior-until", domain.ActionSnooze)
+	reSnooze.ExpectedEntityVersion = 4
+	reSnooze.Payload.ItemVersion = 4
+	reSnoozeUntil := (*f.now).Add(10 * time.Minute)
+	reSnooze.Payload.SnoozeUntil = &reSnoozeUntil
+	if _, err := f.service.Submit(context.Background(), reSnooze); !errors.Is(err, store.ErrImmutableConflict) {
+		t.Fatalf("resnooze at earlier now error = %v, want ErrImmutableConflict", err)
+	}
+	*f.now = afterExpiry
 	start.ExpectedEntityVersion = 4
 	start.Payload.ItemVersion = 4
 	if _, err := f.service.Submit(context.Background(), start); err != nil {
