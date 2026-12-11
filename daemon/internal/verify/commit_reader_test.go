@@ -106,6 +106,71 @@ func TestCommitReaderPinsOnceAndKeepsReadChecks(t *testing.T) {
 	check(7, 1)
 }
 
+func TestCommitFilesReadsEachListedPathAsReadFileDoes(t *testing.T) {
+	t.Parallel()
+	dir, base := initRepo(t, map[string]string{"file": "base", "nested/file": "nested"})
+	if err := os.Symlink("file", filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	head := commitCandidate(t, dir, base, map[string]string{"file": "head"})
+	git, check := countedCommitGit(t)
+	reader, err := OpenCommitReader(t.Context(), git, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	files, err := reader.ListFiles(t.Context(), head, []string{"file", "absent", "link", "nested", "nested/file", "file"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		path, want string
+		max        int64
+		present    bool
+		err        error
+	}{
+		{"file", "head", 64, true, nil},
+		{"absent", "", 64, false, nil},
+		{"link", "", 64, false, ErrCommitFileUnreadable},
+		{"nested", "", 64, false, ErrCommitFileUnreadable},
+		{"nested/file", "nested", 64, true, nil},
+		{"file", "", 1, false, ErrCommitFileUnreadable},
+		{"unlisted", "", 64, false, ErrInvalidOptions},
+	} {
+		content, present, err := files.Read(t.Context(), tc.path, tc.max)
+		if !errors.Is(err, tc.err) || present != tc.present || string(content) != tc.want || (!present && content != nil) {
+			t.Fatalf("read %s = %q, %t, %v; want %q, %t, %v", tc.path, content, present, err, tc.want, tc.present, tc.err)
+		}
+	}
+	check(1, 1)
+}
+
+func TestCommitFilesReadsTheFirstOfDuplicateEntriesAsReadFileDoes(t *testing.T) {
+	t.Parallel()
+	dir, base := initRepo(t, map[string]string{"seed": "x\n"})
+	first := runGitStdin(t, dir, []byte("first"), "hash-object", "-w", "--stdin")
+	second := runGitStdin(t, dir, []byte("second"), "hash-object", "-w", "--stdin")
+	raw := append(treeRecord("100644", "file", first), treeRecord("100644", "file", second)...)
+	tree := runGitStdin(t, dir, raw, "hash-object", "-w", "-t", "tree", "--literally", "--stdin")
+	head := runGit(t, dir, "commit-tree", tree, "-p", base, "-m", "duplicate entries")
+	reader, err := OpenCommitReader(t.Context(), "git", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	files, err := reader.ListFiles(t.Context(), head, []string{"file", "seed"})
+	if err != nil {
+		t.Fatalf("ListFiles: %v", err)
+	}
+	listed, listedPresent, listedErr := files.Read(t.Context(), "file", 64)
+	single, singlePresent, singleErr := reader.ReadFile(t.Context(), head, "file", 64)
+	if string(listed) != "first" || !listedPresent || listedErr != nil ||
+		string(single) != "first" || !singlePresent || singleErr != nil {
+		t.Fatalf("listed read = %q, %t, %v and ReadFile = %q, %t, %v; want the first entry from both",
+			listed, listedPresent, listedErr, single, singlePresent, singleErr)
+	}
+}
+
 func tagOver(t *testing.T, dir, target, targetType string) string {
 	t.Helper()
 	raw := fmt.Sprintf("object %s\ntype %s\ntag over\ntagger test <test@example.invalid> 1752600000 +0000\n\ntag\n", target, targetType)

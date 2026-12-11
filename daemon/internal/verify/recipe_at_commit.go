@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
+	"strings"
 
 	"github.com/freeside-ai/freeside/daemon/internal/pathfold"
 )
@@ -80,9 +82,49 @@ func (r *CommitReader) ReadFile(ctx context.Context, commitSHA, path string, max
 	if path == "" || max <= 0 {
 		return nil, false, fmt.Errorf("read %q within %d bytes: %w", path, max, ErrInvalidOptions)
 	}
-	content, state, err := r.runner.blobAt(ctx, commitSHA, path, max)
+	files, err := r.ListFiles(ctx, commitSHA, []string{path})
 	if err != nil {
-		return nil, false, fmt.Errorf("read %s at %s: %w", path, commitSHA, err)
+		return nil, false, err
+	}
+	return files.Read(ctx, path, max)
+}
+
+type CommitFiles struct {
+	runner    *gitRunner
+	commitSHA string
+	paths     []string
+	entries   map[string]listedEntry
+}
+
+func (r *CommitReader) ListFiles(ctx context.Context, commitSHA string, paths []string) (*CommitFiles, error) {
+	if !pathfold.ValidSHA1Hex(commitSHA) {
+		return nil, fmt.Errorf("commit %q: %w", commitSHA, ErrInvalidOptions)
+	}
+	if len(paths) == 0 {
+		return nil, fmt.Errorf("list no paths at %s: %w", commitSHA, ErrInvalidOptions)
+	}
+	if slices.Contains(paths, "") {
+		return nil, fmt.Errorf("read %q: %w", "", ErrInvalidOptions)
+	}
+	paths = slices.Clone(paths)
+	entries, err := r.runner.listAt(ctx, commitSHA, paths)
+	if err != nil {
+		return nil, fmt.Errorf("read %s at %s: %w", strings.Join(paths, ", "), commitSHA, err)
+	}
+	return &CommitFiles{runner: r.runner, commitSHA: commitSHA, paths: paths, entries: entries}, nil
+}
+
+func (f *CommitFiles) Read(ctx context.Context, path string, max int64) ([]byte, bool, error) {
+	if max <= 0 {
+		return nil, false, fmt.Errorf("read %q within %d bytes: %w", path, max, ErrInvalidOptions)
+	}
+	if !slices.Contains(f.paths, path) {
+		return nil, false, fmt.Errorf("read %q, which the listing at %s does not hold: %w",
+			path, f.commitSHA, ErrInvalidOptions)
+	}
+	content, state, err := f.runner.readListed(ctx, f.entries, path, max)
+	if err != nil {
+		return nil, false, fmt.Errorf("read %s at %s: %w", path, f.commitSHA, err)
 	}
 	switch state {
 	case blobPresent:
@@ -93,7 +135,7 @@ func (r *CommitReader) ReadFile(ctx context.Context, commitSHA, path string, max
 	}
 	return nil, false, fmt.Errorf(
 		"%s at %s is non-regular or over the %d-byte limit: %w",
-		path, commitSHA, max, ErrCommitFileUnreadable)
+		path, f.commitSHA, max, ErrCommitFileUnreadable)
 }
 
 func (r *CommitReader) TreeAt(ctx context.Context, commitSHA, path string) (string, bool, error) {
