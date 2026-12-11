@@ -21,11 +21,18 @@
                 arguments: ["pairing-code", "-state-dir", stateDirectory.path])
         }
 
-        public func mint() async throws(PairingCodeFailure) -> MintedPairingCode {
+        func arguments(for scope: PairingCodeScope) -> [String] {
+            switch scope {
+            case .fullOperator: arguments
+            case .submitOnly: arguments + ["-scope", "submit_only"]
+            }
+        }
+
+        public func mint(scope: PairingCodeScope) async throws(PairingCodeFailure) -> MintedPairingCode {
             guard let executableURL else { throw .unavailable }
             let process = Process()
             process.executableURL = executableURL
-            process.arguments = arguments
+            process.arguments = arguments(for: scope)
             let stdout = Pipe()
             process.standardOutput = stdout
             process.standardError = FileHandle.nullDevice

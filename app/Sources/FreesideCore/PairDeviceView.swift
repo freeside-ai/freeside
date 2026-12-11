@@ -6,28 +6,61 @@
 
         @State private var model: PairDeviceModel
 
-        public init(source: any PairingCodeSource) {
+        public init(source: any PairingCodeSource, submitClientStore: (any SubmitClientCredentialStore)?) {
             FreesideFont.registration
             _model = State(
-                initialValue: PairDeviceModel(source: source, phoneAddress: { PhoneAddress.resolve(apiURL: $0) }))
+                initialValue: PairDeviceModel(
+                    source: source, phoneAddress: { PhoneAddress.resolve(apiURL: $0) },
+                    submitClientStore: submitClientStore))
         }
 
         public var body: some View {
-            PairDeviceView(state: model.state, newCode: { Task { await model.mint() } })
-                .task { await model.mint() }
-                .onDisappear { model.clear() }
-                .textSelection(.enabled)
-                .tint(.accentText)
+            PairDeviceView(
+                state: model.state,
+                scope: model.scope,
+                thisMac: model.canPairThisMac ? model.thisMac : nil,
+                selectScope: { scope in Task { await model.select(scope) } },
+                newCode: { Task { await model.mint() } },
+                pairThisMac: { Task { await model.pairThisMac() } }
+            )
+            .task { await model.mint() }
+            .onDisappear { model.clear() }
+            .textSelection(.enabled)
+            .tint(.accentText)
         }
     }
 
     struct PairDeviceView: View {
         let state: PairDeviceModel.State
+        let scope: PairingCodeScope
+        let thisMac: PairDeviceModel.ThisMacPairing?
+        let selectScope: (PairingCodeScope) -> Void
         let newCode: () -> Void
+        let pairThisMac: () -> Void
         var now: Date? = nil
 
-        static let instructions =
-            "On your phone, open Freeside and enter this address, then the code. The code works once."
+        static func instructions(for scope: PairingCodeScope) -> String {
+            switch scope {
+            case .fullOperator:
+                "On your phone, open Freeside and enter this address, then the code. The code works once."
+            case .submitOnly:
+                "This code pairs freeside-submit, which can only submit tasks. Run the command on the other "
+                    + "machine and type the code at its prompt, or pair freeside-submit on this Mac. "
+                    + "The code works once."
+            }
+        }
+
+        static let remoteCommandNote =
+            "On the other machine, run this from the freeside-submit skill's scripts folder, then type the code at the prompt."
+
+        static func remoteCommand(for address: PhoneAddress) -> String? {
+            switch address {
+            case .tailnet(let url), .forwarded(let url):
+                "python3 -I freeside_submit.py pair --url \(SubmitClientGrant.baseURL(of: url))"
+            case .thisMacOnly:
+                nil
+            }
+        }
 
         var body: some View {
             VStack(alignment: .leading, spacing: 22) {
@@ -37,14 +70,30 @@
                         .font(FreesideFont.ask)
                         .accessibilityAddTraits(.isHeader)
                 }
-                Text(Self.instructions)
+                FreesideSegmentedControl(
+                    accessibilityLabel: "Scope",
+                    segments: PairingCodeScope.allCases.map { .init(value: $0, label: $0.label) },
+                    selection: Binding(get: { scope }, set: { selectScope($0) })
+                )
+                .disabled(state == .minting || state == .idle || thisMac == .pairing)
+                Text(Self.instructions(for: scope))
                     .font(FreesideFont.cardBody)
                     .foregroundStyle(Color.inkDim)
                     .fixedSize(horizontal: false, vertical: true)
                 stateContent
-                Button("New Code", action: newCode)
-                    .buttonStyle(FreesideActionButtonStyle(tone: .secondary, expands: false))
-                    .disabled(state == .minting || state == .idle)
+                HStack(spacing: 10) {
+                    Button("New Code", action: newCode)
+                        .buttonStyle(FreesideActionButtonStyle(tone: .secondary, expands: false))
+                        .disabled(state == .minting || state == .idle)
+                    if scope == .submitOnly, let thisMac {
+                        Button("Pair This Mac", action: pairThisMac)
+                            .buttonStyle(FreesideActionButtonStyle(tone: .secondary, expands: false))
+                            .disabled(thisMac == .pairing)
+                    }
+                }
+                if scope == .submitOnly, let thisMac {
+                    thisMacResult(thisMac)
+                }
             }
             .padding(.horizontal, 24)
             .padding(.vertical, 20)
@@ -62,7 +111,7 @@
                         .font(FreesideFont.cardBody)
                         .foregroundStyle(Color.inkDim)
                 }
-            case .minted(let minted, let address):
+            case .minted(let minted, let address, let mintedScope):
                 VStack(alignment: .leading, spacing: 16) {
                     labeled("Address") {
                         valueBox {
@@ -70,15 +119,29 @@
                                 .font(FreesideFont.monoValue)
                         }
                     }
-                    addressNote(address)
-                    labeled("Code") {
+                    addressNote(address, scope: mintedScope)
+                    labeled(Self.codeLabel(for: mintedScope)) {
                         valueBox {
                             Text(minted.formattedCode)
                                 .font(FreesideFont.mono(.title2, weight: .medium))
-                                .accessibilityLabel("Pairing code \(minted.formattedCode)")
+                                .accessibilityLabel(
+                                    "\(Self.codeAccessibilityLabel(for: mintedScope)) \(minted.formattedCode)")
                         }
                     }
                     expiry(minted.expiresAt)
+                    if mintedScope == .submitOnly, let command = Self.remoteCommand(for: address) {
+                        labeled("Command") {
+                            valueBox {
+                                Text(command)
+                                    .font(FreesideFont.monoValue)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        Text(Self.remoteCommandNote)
+                            .font(FreesideFont.cardBody)
+                            .foregroundStyle(Color.inkDim)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             case .failed(let failure):
                 Notice(tone: .wax, keyword: "Failed", sentence: failure.message)
@@ -86,7 +149,54 @@
             }
         }
 
-        @ViewBuilder private func addressNote(_ address: PhoneAddress) -> some View {
+        static func codeLabel(for scope: PairingCodeScope) -> String {
+            switch scope {
+            case .fullOperator: "Code"
+            case .submitOnly: "Submit-only code"
+            }
+        }
+
+        static func codeAccessibilityLabel(for scope: PairingCodeScope) -> String {
+            switch scope {
+            case .fullOperator: "Pairing code"
+            case .submitOnly: "Submit-only pairing code"
+            }
+        }
+
+        @ViewBuilder private func thisMacResult(_ thisMac: PairDeviceModel.ThisMacPairing) -> some View {
+            switch thisMac {
+            case .idle:
+                EmptyView()
+            case .pairing:
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text("Pairing freeside-submit on this Mac…")
+                        .font(FreesideFont.cardBody)
+                        .foregroundStyle(Color.inkDim)
+                }
+            case .paired(let deviceID, let previousDeviceID, let configPath):
+                Notice(
+                    tone: .neutral, keyword: "Paired",
+                    sentence: Self.pairedSentence(
+                        deviceID: deviceID, previousDeviceID: previousDeviceID, configPath: configPath)
+                )
+                .accessibilityElement(children: .combine)
+            case .failed(let message):
+                Notice(tone: .wax, keyword: "Failed", sentence: message)
+                    .accessibilityElement(children: .combine)
+            }
+        }
+
+        static func pairedSentence(deviceID: String, previousDeviceID: String?, configPath: String) -> String {
+            var sentence =
+                "Paired freeside-submit on this Mac as device \(deviceID). Its config is \(configPath)."
+            if let previousDeviceID {
+                sentence += " Device \(previousDeviceID) stays paired until you revoke it in Settings → Devices."
+            }
+            return sentence
+        }
+
+        @ViewBuilder private func addressNote(_ address: PhoneAddress, scope: PairingCodeScope) -> some View {
             switch address {
             case .tailnet:
                 EmptyView()
@@ -98,9 +208,16 @@
             case .thisMacOnly:
                 Notice(
                     tone: .accent, keyword: "This Mac only",
-                    sentence: "This Mac has no Tailscale address, so a phone can't reach the daemon here."
+                    sentence: Self.thisMacOnlySentence(for: scope)
                 )
                 .accessibilityElement(children: .combine)
+            }
+        }
+
+        static func thisMacOnlySentence(for scope: PairingCodeScope) -> String {
+            switch scope {
+            case .fullOperator: "This Mac has no Tailscale address, so a phone can't reach the daemon here."
+            case .submitOnly: "This Mac has no Tailscale address, so another machine can't reach the daemon here."
             }
         }
 

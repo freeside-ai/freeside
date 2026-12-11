@@ -19,11 +19,12 @@ import Testing
     }
 
     private func mint(
-        _ executable: URL?, arguments: [String] = [], timeout: Duration = .seconds(10)
+        _ executable: URL?, arguments: [String] = [], scope: PairingCodeScope = .fullOperator,
+        timeout: Duration = .seconds(10)
     ) async -> Result<MintedPairingCode, PairingCodeFailure> {
         let source = BundledPairingCodeSource(executableURL: executable, arguments: arguments, timeout: timeout)
         do {
-            return .success(try await source.mint())
+            return .success(try await source.mint(scope: scope))
         } catch {
             return .failure(error)
         }
@@ -41,6 +42,24 @@ import Testing
 
         #expect(minted.code == Self.code)
         #expect(minted.apiURL == URL(string: "http://127.0.0.1:7331"))
+    }
+
+    @Test(arguments: [
+        (PairingCodeScope.fullOperator, "pairing-code -state-dir /state/daemon"),
+        (.submitOnly, "pairing-code -state-dir /state/daemon -scope submit_only"),
+    ])
+    func theScopeReachesTheCLIOnlyForSubmitOnly(_ scope: PairingCodeScope, _ expected: String) async throws {
+        let script = try fixture(
+            #"""
+            [ "$*" = '\#(expected)' ] || exit 9
+            echo '\#(Self.line)'
+            """#)
+
+        let minted = try await mint(
+            script, arguments: ["pairing-code", "-state-dir", "/state/daemon"], scope: scope
+        ).get()
+
+        #expect(minted.code == Self.code)
     }
 
     @Test func aNonZeroExitIsARefusal() async throws {

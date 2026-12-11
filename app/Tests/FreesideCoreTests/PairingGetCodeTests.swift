@@ -10,7 +10,7 @@ import Testing
     private struct StubSource: PairingCodeSource {
         let answer: Result<MintedPairingCode, PairingCodeFailure>
 
-        func mint() async throws(PairingCodeFailure) -> MintedPairingCode {
+        func mint(scope: PairingCodeScope) async throws(PairingCodeFailure) -> MintedPairingCode {
             try answer.get()
         }
     }
@@ -70,7 +70,7 @@ import Testing
     private struct GatedSource: PairingCodeSource {
         let gate: AsyncStream<Void>
 
-        func mint() async throws(PairingCodeFailure) -> MintedPairingCode {
+        func mint(scope: PairingCodeScope) async throws(PairingCodeFailure) -> MintedPairingCode {
             for await _ in gate { break }
             return minted
         }

@@ -78,6 +78,18 @@ public enum PairingCodeFailure: Error, Equatable, Sendable {
     }
 }
 
+public enum PairingCodeScope: Sendable, Equatable, Hashable, CaseIterable {
+    case fullOperator
+    case submitOnly
+
+    public var label: String {
+        switch self {
+        case .fullOperator: "Full operator"
+        case .submitOnly: "Submit only"
+        }
+    }
+}
+
 public protocol PairingCodeSource: Sendable {
-    func mint() async throws(PairingCodeFailure) -> MintedPairingCode
+    func mint(scope: PairingCodeScope) async throws(PairingCodeFailure) -> MintedPairingCode
 }

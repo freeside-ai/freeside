@@ -100,7 +100,7 @@ public final class PairingModel {
         codeRequest = .requesting
         let codeBefore = pairingCode
         do {
-            let minted = try await codeSource.mint()
+            let minted = try await codeSource.mint(scope: .fullOperator)
             if pairingCode == codeBefore { applyPairingCodeInput(minted.code) }
             codeRequest = .idle
         } catch {
