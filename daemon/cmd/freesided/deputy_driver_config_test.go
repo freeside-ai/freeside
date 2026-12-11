@@ -84,7 +84,7 @@ func TestDeputyClaudeDriverConfigForTheFixture(t *testing.T) {
 		EndProofTimeout: cordon.DefaultEndProofTimeout,
 	}
 	everyOption.ExecutionHosts = daemoncompose.ExecutionHostsConfig{
-		LauncherSocket: "/var/run/freeside/launcher.sock", Build: buildVersion(),
+		LauncherSocket: "/var/run/freeside/launcher.sock", LauncherBuild: launcherBuildName(),
 	}
 	for name, tc := range map[string]struct {
 		settings map[string]any

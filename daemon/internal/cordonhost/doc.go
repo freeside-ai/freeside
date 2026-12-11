@@ -15,13 +15,15 @@
 // stream; see Seeds, Input Files, and Exports). Suite
 // record frames, each answered by a recorded frame, may precede the reply.
 //
-//   - Build handshake: the version is the build. Both sides decode hello
-//     leniently so it can name a different build, and refuse mismatches with
-//     ErrBuildMismatch before anything else crosses (no token crosses before a
-//     matching hello). A launcher answers a mismatch with a build-only hello
-//     and closes; BuildMismatchError carries that launcher-chosen string for
-//     display only (it decides nothing). Older launchers refuse with a code,
-//     leaving their build unknown.
+//   - Build handshake: the version is the launcher build (a hash of the
+//     launcher's source closure, carried as launcher_build). Both sides decode
+//     hello leniently so it can name a different launcher build, and refuse
+//     mismatches with ErrBuildMismatch before anything else crosses (no token
+//     crosses before a matching hello). A launcher answers a mismatch with a
+//     launcher-build-only hello and closes; BuildMismatchError carries that
+//     launcher-chosen string for display only (it decides nothing). Older
+//     launchers that sent build instead of launcher_build, or refused with a
+//     code, leave their launcher build unknown.
 //   - Launcher hello: carries each served class's configuration digest, run
 //     account, host facts (desktop session, whether the serving program holds
 //     screen-recording or accessibility approval, and whether a pass covers

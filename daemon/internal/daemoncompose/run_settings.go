@@ -116,6 +116,7 @@ type RunLaunch struct {
 	OperatingMode         domain.OperatingMode
 	Served                []ServedProject
 	Build                 string
+	LauncherBuild         string
 }
 
 func NewClaudeDriverConfig(settings RunSettings, launch RunLaunch) ClaudeDriverConfig {
@@ -169,7 +170,7 @@ func NewClaudeDriverConfig(settings RunSettings, launch RunLaunch) ClaudeDriverC
 		ExecutionMode:         project.ExecutionMode,
 		Served:                launch.Served,
 		Cordon:                newCordonBackendConfig(instance.Cordon),
-		ExecutionHosts:        newExecutionHostsConfig(instance.ExecutionHostLauncher, launch.Build),
+		ExecutionHosts:        newExecutionHostsConfig(instance.ExecutionHostLauncher, launch.LauncherBuild),
 	}
 }
 
@@ -185,11 +186,11 @@ func newCordonBackendConfig(section *domain.CordonSettings) cordon.BackendConfig
 	}
 }
 
-func newExecutionHostsConfig(section *domain.ExecutionHostLauncherSettings, build string) ExecutionHostsConfig {
+func newExecutionHostsConfig(section *domain.ExecutionHostLauncherSettings, launcherBuild string) ExecutionHostsConfig {
 	if section == nil {
 		return ExecutionHostsConfig{}
 	}
-	return ExecutionHostsConfig{LauncherSocket: section.Socket, Build: build}
+	return ExecutionHostsConfig{LauncherSocket: section.Socket, LauncherBuild: launcherBuild}
 }
 
 func newJudgmentConfig(judgment *domain.JudgmentSettings, expectedDigest string) JudgmentConfig {

@@ -1041,7 +1041,7 @@ func composeClaudeDriver(
 	if err != nil {
 		return nil, err
 	}
-	trouble.build, trouble.launcherBuild = cfg.ExecutionHosts.Build, named.otherBuild
+	trouble.daemonLauncherBuild, trouble.launcherBuild = cfg.ExecutionHosts.LauncherBuild, named.otherBuild
 	driverLifetime := ctx
 	cordons := map[domain.ExecutionHostID]stage.CordonGate{}
 	hostGates := map[domain.ExecutionHostID]*cordonGate{}

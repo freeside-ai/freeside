@@ -21,7 +21,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-func Main(args []string, build string) int {
+func Main(args []string, launcherBuild string) int {
 	if len(args) > 0 {
 		switch args[0] {
 		case "probe":
@@ -33,9 +33,9 @@ func Main(args []string, build string) int {
 		case "supervise":
 			return cordon.RunSupervisor(args[1:])
 		case "serve":
-			return runCordonServe(args[1:], build)
+			return runCordonServe(args[1:], launcherBuild)
 		case "holds":
-			return runCordonHolds(context.Background(), args[1:], build, os.Stdout, os.Stderr)
+			return runCordonHolds(context.Background(), args[1:], launcherBuild, os.Stdout, os.Stderr)
 		}
 	}
 	fmt.Fprintln(os.Stderr, "usage: freesided cordon probe <spec-json>")
@@ -47,7 +47,7 @@ func Main(args []string, build string) int {
 	return 2
 }
 
-func runCordonServe(args []string, build string) int {
+func runCordonServe(args []string, launcherBuild string) int {
 	flags := flag.NewFlagSet("freesided cordon serve", flag.ContinueOnError)
 	controlRoot := flags.String("control-root", "",
 		"the launcher's own directory: its runs, staged seeds, and socket live under it, and a launch can't reach it")
@@ -62,7 +62,7 @@ func runCordonServe(args []string, build string) int {
 		return 2
 	}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	if err := serveCordon(*controlRoot, *socket, *plist, backendConfig(), build, logger); err != nil {
+	if err := serveCordon(*controlRoot, *socket, *plist, backendConfig(), launcherBuild, logger); err != nil {
 		logger.Error("cordon launcher", "error", err)
 		return 1
 	}
@@ -71,7 +71,7 @@ func runCordonServe(args []string, build string) int {
 
 const cordonHoldsTimeout = 5 * time.Minute
 
-func runCordonHolds(ctx context.Context, args []string, build string, stdout, stderr io.Writer) int {
+func runCordonHolds(ctx context.Context, args []string, launcherBuild string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("freesided cordon holds", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	socket := flags.String("socket", "", "the Unix socket the host's launcher serves on")
@@ -84,7 +84,7 @@ func runCordonHolds(ctx context.Context, args []string, build string, stdout, st
 	}
 	ctx, cancel := context.WithTimeout(ctx, cordonHoldsTimeout)
 	defer cancel()
-	runs, err := Holds(ctx, *socket, build)
+	runs, err := Holds(ctx, *socket, launcherBuild)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "can't tell whether the launcher holds a launch: %v\n", err)
 		return 2
@@ -99,7 +99,7 @@ func runCordonHolds(ctx context.Context, args []string, build string, stdout, st
 	return 1
 }
 
-func serveCordon(controlRoot, socket, plist string, backendConfig cordon.BackendConfig, build string, logger *slog.Logger) error {
+func serveCordon(controlRoot, socket, plist string, backendConfig cordon.BackendConfig, launcherBuild string, logger *slog.Logger) error {
 	if backendConfig.CodexCLI != "" || backendConfig.CodexCLISHA256 != "" {
 		return errors.New("-cordon-codex-cli pins the Codex CLI on the daemon's host only; a host launcher takes none")
 	}
@@ -152,7 +152,7 @@ func serveCordon(controlRoot, socket, plist string, backendConfig cordon.Backend
 		return fmt.Errorf("the run account's uid %q: %w", me.Uid, err)
 	}
 	server, err := NewServer(ServerConfig{
-		Build: build, Classes: classes, Account: Account{Name: me.Username, UID: uid},
+		LauncherBuild: launcherBuild, Classes: classes, Account: Account{Name: me.Username, UID: uid},
 		SeedRoot: filepath.Join(controlRoot, "seeds"), Logger: logger,
 	})
 	if err != nil {
@@ -168,7 +168,7 @@ func serveCordon(controlRoot, socket, plist string, backendConfig cordon.Backend
 		<-signals
 		server.Close()
 	}()
-	logger.Info("cordon launcher serving", "socket", socket, "build", build, "digest", classes[0].Backend.ConfigurationDigest())
+	logger.Info("cordon launcher serving", "socket", socket, "launcher_build", launcherBuild, "digest", classes[0].Backend.ConfigurationDigest())
 	return server.Serve(ln)
 }
 

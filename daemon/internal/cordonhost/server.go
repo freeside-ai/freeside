@@ -48,11 +48,11 @@ type backendAndSuite struct {
 }
 
 type ServerConfig struct {
-	Build    string
-	Classes  []ServedClass
-	Account  Account
-	SeedRoot string
-	Logger   *slog.Logger
+	LauncherBuild string
+	Classes       []ServedClass
+	Account       Account
+	SeedRoot      string
+	Logger        *slog.Logger
 }
 
 type ServedClass struct {
@@ -61,18 +61,18 @@ type ServedClass struct {
 }
 
 type Server struct {
-	build        string
-	launcher     string
-	backends     []served
-	backend      served
-	account      Account
-	seedRoot     string
-	logger       *slog.Logger
-	awake        *awakeHolder
-	readPressure func() (cordon.MemoryPressure, error)
-	exporting    runLocks
-	desktop      chan struct{}
-	onFrame      func(kind)
+	launcherBuild string
+	launcher      string
+	backends      []served
+	backend       served
+	account       Account
+	seedRoot      string
+	logger        *slog.Logger
+	awake         *awakeHolder
+	readPressure  func() (cordon.MemoryPressure, error)
+	exporting     runLocks
+	desktop       chan struct{}
+	onFrame       func(kind)
 
 	mu     sync.Mutex
 	conns  map[net.Conn]struct{}
@@ -82,8 +82,8 @@ type Server struct {
 }
 
 func NewServer(cfg ServerConfig) (*Server, error) {
-	if cfg.Build == "" || cfg.Logger == nil {
-		return nil, errors.New("cordonhost: a server needs a build and a logger")
+	if cfg.LauncherBuild == "" || cfg.Logger == nil {
+		return nil, errors.New("cordonhost: a server needs a launcher build and a logger")
 	}
 	backends := make([]served, 0, len(cfg.Classes))
 	for _, c := range cfg.Classes {
@@ -92,10 +92,10 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		}
 		backends = append(backends, backendAndSuite{c.Backend, c.Suite})
 	}
-	return newServer(cfg.Build, backends, cfg.Account, cfg.SeedRoot, cfg.Logger)
+	return newServer(cfg.LauncherBuild, backends, cfg.Account, cfg.SeedRoot, cfg.Logger)
 }
 
-func newServer(build string, backends []served, account Account, seedRoot string, logger *slog.Logger) (*Server, error) {
+func newServer(launcherBuild string, backends []served, account Account, seedRoot string, logger *slog.Logger) (*Server, error) {
 	if len(backends) == 0 || backends[0].Class() != domain.BackendCordonedHostProcess {
 		return nil, errors.New("cordonhost: a server's first class is the cordoned one")
 	}
@@ -122,7 +122,7 @@ func newServer(build string, backends []served, account Account, seedRoot string
 		}
 	}
 	return &Server{
-		build: build, launcher: rand.Text(), backends: backends, backend: backends[0], account: account, seedRoot: seedRoot, logger: logger,
+		launcherBuild: launcherBuild, launcher: rand.Text(), backends: backends, backend: backends[0], account: account, seedRoot: seedRoot, logger: logger,
 		awake: &awakeHolder{logger: logger}, readPressure: cordon.ReadMemoryPressure, exporting: runLocks{held: map[string]chan struct{}{}},
 		desktop: make(chan struct{}, 1),
 		conns:   map[net.Conn]struct{}{},
@@ -274,9 +274,9 @@ func (s *Server) serveConn(conn net.Conn) {
 		s.logger.Warn("cordon host: a client sent no hello")
 		return
 	}
-	if hello.Hello.Build != s.build {
-		s.logger.Warn("cordon host: refused a client of another build", "client", boundText(hello.Hello.Build), "launcher", s.build)
-		_ = c.write(frame{Kind: kindHello, Hello: &helloBody{Build: s.build}})
+	if hello.Hello.LauncherBuild != s.launcherBuild {
+		s.logger.Warn("cordon host: refused a client of another build", "client", boundText(hello.Hello.LauncherBuild), "launcher", s.launcherBuild)
+		_ = c.write(frame{Kind: kindHello, Hello: &helloBody{LauncherBuild: s.launcherBuild}})
 		return
 	}
 	if err := c.write(frame{Kind: kindHello, Hello: s.hello()}); err != nil {
@@ -307,7 +307,7 @@ func (s *Server) saw(k kind) {
 }
 
 func (s *Server) hello() *helloBody {
-	h := &helloBody{Build: s.build, Launcher: s.launcher, Account: &s.account}
+	h := &helloBody{LauncherBuild: s.launcherBuild, Launcher: s.launcher, Account: &s.account}
 	for _, b := range s.backends {
 		h.Configurations = append(h.Configurations, configurationBody{RunnerClass: b.Class(), Digest: b.ConfigurationDigest()})
 	}

@@ -361,7 +361,7 @@ func TestHostTroubleNamesBothBuilds(t *testing.T) {
 	)
 	compose := func() *hostTrouble {
 		h := testTrouble(st)
-		h.build = "daemon-build"
+		h.daemonLauncherBuild = "daemon-build"
 		h.launcherBuild = func(id domain.ExecutionHostID) (string, bool) {
 			if id != namedTestHost {
 				t.Errorf("read the build of %s", id)
@@ -412,7 +412,7 @@ func TestHostTroubleNamesBothBuilds(t *testing.T) {
 	shows("no build heard", []string{unknown}, a, b)
 	launcher, heard = "a\nbuild", true
 	h.converges(t, st, 1)
-	shows("the build heard", []string{`"a\nbuild"`, "until the builds match"}, a, b)
+	shows("the build heard", []string{`"a\nbuild"`, "until the launcher builds match"}, a, b)
 	h.converges(t, st, 0)
 
 	launcher, heard = "", false
@@ -430,12 +430,12 @@ func TestHostTroubleNamesBothBuilds(t *testing.T) {
 	shows("an older launcher heard", []string{unknown}, b)
 	cancelLaunch(t, st.Store, b)
 	h.converges(t, st, 1)
-	shows("drained", []string{"once no launch is alive there"})
+	shows("drained", []string{"The fleet updates the host to the daemon's launcher build once no launch is alive there."})
 
 	setHostCondition(t, st.Store, namedTestHost, domain.ExecutionHostOtherBuild, false)
 	h.converges(t, st, 1)
 	if items := troubleItems(t, st.Store); len(items) != 0 {
-		t.Fatalf("open notices = %v, want none once the builds match", items)
+		t.Fatalf("open notices = %v, want none once the launcher builds match", items)
 	}
 }
 

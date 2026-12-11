@@ -232,7 +232,7 @@ func rawLaunch(t *testing.T, s *testLauncher, listed []ward.InputFile, inputs fu
 	for _, f := range listed {
 		launch.Inputs = append(launch.Inputs, inputBody{Name: f.Name, Digest: f.Digest, SizeBytes: f.SizeBytes})
 	}
-	for _, f := range []frame{{Kind: kindHello, Hello: &helloBody{Build: "build"}}, {Kind: kindLaunch, Launch: launch}} {
+	for _, f := range []frame{{Kind: kindHello, Hello: &helloBody{LauncherBuild: "build"}}, {Kind: kindLaunch, Launch: launch}} {
 		if err := writeFrame(conn, f); err != nil {
 			t.Fatal(err)
 		}

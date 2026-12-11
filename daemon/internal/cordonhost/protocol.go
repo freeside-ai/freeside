@@ -104,7 +104,7 @@ type frame struct {
 }
 
 type helloBody struct {
-	Build          string              `json:"build"`
+	LauncherBuild  string              `json:"launcher_build"`
 	Launcher       string              `json:"launcher,omitempty"`
 	Configurations []configurationBody `json:"configurations,omitempty"`
 	Account        *Account            `json:"account,omitempty"`

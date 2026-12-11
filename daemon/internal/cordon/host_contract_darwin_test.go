@@ -666,7 +666,7 @@ func serveForTest(args []string) int {
 		return fail(err)
 	}
 	server, err := cordonhost.NewServer(cordonhost.ServerConfig{
-		Build: testBuild, Classes: []cordonhost.ServedClass{{Backend: b, Suite: suite}}, Account: cordonhost.Account{Name: "runner", UID: os.Getuid()},
+		LauncherBuild: testBuild, Classes: []cordonhost.ServedClass{{Backend: b, Suite: suite}}, Account: cordonhost.Account{Name: "runner", UID: os.Getuid()},
 		SeedRoot: args[2], Logger: logger,
 	})
 	if err != nil {
@@ -708,7 +708,7 @@ func newServedHost(t *testing.T, cfg cordon.Config, clientSeeder cordon.Seeder, 
 	h.backend = b
 	suite := cordon.HostSuite(t, b, cordon.WithConformanceRecorder(cordonhost.ConnectionRecorder()))
 	server, err := cordonhost.NewServer(cordonhost.ServerConfig{
-		Build: testBuild, Classes: []cordonhost.ServedClass{{Backend: b, Suite: suite}}, Account: cordonhost.Account{Name: "runner", UID: os.Getuid()},
+		LauncherBuild: testBuild, Classes: []cordonhost.ServedClass{{Backend: b, Suite: suite}}, Account: cordonhost.Account{Name: "runner", UID: os.Getuid()},
 		SeedRoot: h.seedRoot, Logger: slog.New(slog.NewTextHandler(h.log, nil)),
 	})
 	if err != nil {
@@ -749,7 +749,7 @@ func (l *announcingListener) Accept() (net.Conn, error) {
 func (h *servedHost) client(t *testing.T, rec cordon.ConformanceRecorder) *cordonhost.Client {
 	t.Helper()
 	c, err := cordonhost.NewClient(cordonhost.ClientConfig{
-		Socket: h.socket, Build: testBuild, Seeder: h.clientSeeder, Recorder: rec, ScratchRoot: h.scratch,
+		Socket: h.socket, LauncherBuild: testBuild, Seeder: h.clientSeeder, Recorder: rec, ScratchRoot: h.scratch,
 		ExportRoot: h.exports,
 	})
 	if err != nil {
@@ -762,7 +762,7 @@ func (h *servedHost) client(t *testing.T, rec cordon.ConformanceRecorder) *cordo
 func newClient(t *testing.T, socket string, seeder cordon.Seeder, rec cordon.ConformanceRecorder) *cordonhost.Client {
 	t.Helper()
 	c, err := cordonhost.NewClient(cordonhost.ClientConfig{
-		Socket: socket, Build: testBuild, Seeder: seeder, Recorder: rec, ScratchRoot: t.TempDir(),
+		Socket: socket, LauncherBuild: testBuild, Seeder: seeder, Recorder: rec, ScratchRoot: t.TempDir(),
 		ExportRoot: t.TempDir(),
 	})
 	if err != nil {

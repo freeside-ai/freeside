@@ -102,7 +102,7 @@ func testPressureHello(level *cordon.MemoryPressure) cordonhost.Hello {
 func testHello(desktop bool) cordonhost.Hello {
 	normal := cordon.MemoryPressureNormal
 	return cordonhost.Hello{
-		Build: "build", Configurations: testConfigurations("config"),
+		LauncherBuild: "build", Configurations: testConfigurations("config"),
 		Account: cordonhost.Account{Name: "agent", UID: 501}, Facts: &cordon.HostFacts{
 			ScreenRecording: true, Accessibility: true, Console: true, DesktopSession: desktop,
 		},
@@ -508,7 +508,7 @@ func TestComposeNamedHostPinsTheRecordedKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := ClaudeDriverConfig{StateDir: state, ExecutionHosts: ExecutionHostsConfig{
-		LauncherSocket: "/Users/agent/Library/Application Support/Freeside/launcher/launcher.sock", Build: "build",
+		LauncherSocket: "/Users/agent/Library/Application Support/Freeside/launcher/launcher.sock", LauncherBuild: "build",
 	}}
 	proofs := newCordonProofs(st, nil)
 	gates := cordonGateConfig{
@@ -585,7 +585,7 @@ func TestComposeNamedHostsClosesEachHostUntilItsFirstReading(t *testing.T) {
 	}
 	state := shortTempDir(t)
 	cfg := ClaudeDriverConfig{StateDir: state, ExecutionHosts: ExecutionHostsConfig{
-		LauncherSocket: "/tmp/launcher.sock", Build: "build",
+		LauncherSocket: "/tmp/launcher.sock", LauncherBuild: "build",
 	}}
 	gates := cordonGateConfig{store: st, logger: slog.New(slog.DiscardHandler), scanRoot: filepath.Join(state, "scan")}
 	named, err := composeNamedHosts(t.Context(), cfg, newCordonProofs(st, nil), refusingSeeder{}, gates,
@@ -622,7 +622,7 @@ func fakeLauncherSocket(t *testing.T, build string) (string, func() []byte) {
 				return
 			}
 			hello, err := json.Marshal(map[string]any{"kind": "hello", "hello": map[string]any{
-				"build": build, "configuration_digest": contentaddr.Sum([]byte("config")),
+				"launcher_build": build, "configuration_digest": contentaddr.Sum([]byte("config")),
 				"account": map[string]any{"name": "agent", "uid": 501},
 			}})
 			if err != nil {
@@ -651,7 +651,7 @@ func TestCordonGateSendsNoTokenToAnUnreachableOrOtherBuildHost(t *testing.T) {
 	socket, received := fakeLauncherSocket(t, "other-build")
 	newClient := func(socket string) *cordonhost.Client {
 		c, err := cordonhost.NewClient(cordonhost.ClientConfig{
-			Socket: socket, Build: "build", Seeder: refusingSeeder{}, Recorder: StoreConformanceRecorder{},
+			Socket: socket, LauncherBuild: "build", Seeder: refusingSeeder{}, Recorder: StoreConformanceRecorder{},
 			ScratchRoot: t.TempDir(), ExportRoot: t.TempDir(),
 		})
 		if err != nil {

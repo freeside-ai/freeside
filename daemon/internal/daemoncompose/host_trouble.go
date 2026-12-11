@@ -22,14 +22,14 @@ var hostTroubleConditions = []domain.ExecutionHostCondition{
 }
 
 type hostTrouble struct {
-	store         hostConditionStore
-	now           func() time.Time
-	logger        *slog.Logger
-	build         string
-	launcherBuild func(domain.ExecutionHostID) (string, bool)
-	wake          chan struct{}
-	cancel        context.CancelFunc
-	wg            sync.WaitGroup
+	store               hostConditionStore
+	now                 func() time.Time
+	logger              *slog.Logger
+	daemonLauncherBuild string
+	launcherBuild       func(domain.ExecutionHostID) (string, bool)
+	wake                chan struct{}
+	cancel              context.CancelFunc
+	wg                  sync.WaitGroup
 }
 
 func newHostTrouble(st hostConditionStore, logger *slog.Logger) *hostTrouble {
@@ -276,12 +276,12 @@ func (h *hostTrouble) reason(
 		what = "the daemon can't reach its launcher"
 		next = "Check that the host is awake and on the network, and that its launcher is running."
 	case domain.ExecutionHostOtherBuild:
-		until = "the builds match"
-		what = fmt.Sprintf("its launcher runs build %q and the daemon runs build %q", launcherBuild, h.build)
+		until = "the launcher builds match"
+		what = fmt.Sprintf("its launcher's build is %q and the daemon's launcher build is %q", launcherBuild, h.daemonLauncherBuild)
 		if launcherBuild == "" {
-			what = fmt.Sprintf("its launcher runs another build than the daemon's, %q, and hasn't said which", h.build)
+			what = fmt.Sprintf("its launcher's build differs from the daemon's launcher build, %q, and hasn't said which", h.daemonLauncherBuild)
 		}
-		next = "The fleet updates the host to the daemon's build once no launch is alive there."
+		next = "The fleet updates the host to the daemon's launcher build once no launch is alive there."
 	case domain.ExecutionHostNoDesktopSession:
 		what = "no user is logged in to its desktop"
 		next = "Log the host's run account in at its desktop."

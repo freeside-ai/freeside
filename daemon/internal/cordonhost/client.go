@@ -20,16 +20,16 @@ import (
 )
 
 type ClientConfig struct {
-	Socket      string
-	Build       string
-	Seeder      cordon.Seeder
-	Recorder    cordon.ConformanceRecorder
-	ScratchRoot string
-	ExportRoot  string
+	Socket        string
+	LauncherBuild string
+	Seeder        cordon.Seeder
+	Recorder      cordon.ConformanceRecorder
+	ScratchRoot   string
+	ExportRoot    string
 }
 
 type Hello struct {
-	Build          string
+	LauncherBuild  string
 	Launcher       string
 	Configurations []ClassConfiguration
 	Account        Account
@@ -62,9 +62,9 @@ type Client struct {
 }
 
 func NewClient(cfg ClientConfig) (*Client, error) {
-	if cfg.Socket == "" || cfg.Build == "" || cfg.Seeder == nil || cfg.Recorder == nil ||
+	if cfg.Socket == "" || cfg.LauncherBuild == "" || cfg.Seeder == nil || cfg.Recorder == nil ||
 		!filepath.IsAbs(cfg.ScratchRoot) || !filepath.IsAbs(cfg.ExportRoot) {
-		return nil, errors.New("cordonhost: a client needs a socket, a build, a seeder, a recorder, and absolute scratch and export roots")
+		return nil, errors.New("cordonhost: a client needs a socket, a launcher build, a seeder, a recorder, and absolute scratch and export roots")
 	}
 	return &Client{cfg: cfg, conns: map[net.Conn]struct{}{}}, nil
 }
@@ -105,7 +105,7 @@ func (c *Client) dial(ctx context.Context) (*clientConn, error) {
 	c.mu.Unlock()
 	cc := &clientConn{c: c, conn: conn}
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	cc.hello, err = exchangeHellos(conn, c.cfg.Build)
+	cc.hello, err = exchangeHellos(conn, c.cfg.LauncherBuild)
 	if !stop() {
 		cc.close()
 		return nil, ctx.Err()
@@ -117,8 +117,8 @@ func (c *Client) dial(ctx context.Context) (*clientConn, error) {
 	return cc, nil
 }
 
-func exchangeHellos(conn net.Conn, build string) (Hello, error) {
-	if err := writeFrame(conn, frame{Kind: kindHello, Hello: &helloBody{Build: build}}); err != nil {
+func exchangeHellos(conn net.Conn, launcherBuild string) (Hello, error) {
+	if err := writeFrame(conn, frame{Kind: kindHello, Hello: &helloBody{LauncherBuild: launcherBuild}}); err != nil {
 		return Hello{}, err
 	}
 	f, err := readFrame(conn, true)
@@ -135,13 +135,13 @@ func exchangeHellos(conn net.Conn, build string) (Hello, error) {
 	if h == nil {
 		return Hello{}, fmt.Errorf("%w: a hello with no body", ErrProtocol)
 	}
-	if h.Build != build {
-		return Hello{}, &BuildMismatchError{Launcher: boundText(h.Build), Client: build}
+	if h.LauncherBuild != launcherBuild {
+		return Hello{}, &BuildMismatchError{Launcher: boundText(h.LauncherBuild), Client: launcherBuild}
 	}
 	if !validConfigurations(h.Configurations) || h.Account == nil || h.Account.Name == "" || !shortText(h.Account.Name) {
 		return Hello{}, fmt.Errorf("%w: a malformed launcher hello", ErrProtocol)
 	}
-	hello := Hello{Build: h.Build, Launcher: h.Launcher, Account: *h.Account}
+	hello := Hello{LauncherBuild: h.LauncherBuild, Launcher: h.Launcher, Account: *h.Account}
 	for _, c := range h.Configurations {
 		hello.Configurations = append(hello.Configurations, ClassConfiguration{Class: c.RunnerClass, Digest: c.Digest})
 	}

@@ -4,7 +4,10 @@ import (
 	"runtime/debug"
 )
 
-var version string
+var (
+	version       string
+	launcherBuild string
+)
 
 func buildVersion() string {
 	if version != "" {
@@ -14,4 +17,11 @@ func buildVersion() string {
 		return info.Main.Version
 	}
 	return "devel"
+}
+
+func launcherBuildName() string {
+	if launcherBuild != "" {
+		return launcherBuild
+	}
+	return buildVersion()
 }

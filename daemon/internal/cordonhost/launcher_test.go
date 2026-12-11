@@ -22,8 +22,8 @@ func TestCordonHoldsCommand(t *testing.T) {
 	t.Parallel()
 	const build = "build"
 	hello := map[string]any{"kind": "hello", "hello": map[string]any{
-		"build":   build,
-		"account": map[string]any{"name": "agent", "uid": 501},
+		"launcher_build": build,
+		"account":        map[string]any{"name": "agent", "uid": 501},
 		"configurations": []map[string]any{{
 			"runner_class": domain.BackendCordonedHostProcess, "digest": contentaddr.Sum([]byte("config")),
 		}},
@@ -46,7 +46,7 @@ func TestCordonHoldsCommand(t *testing.T) {
 		{"not all read", []map[string]any{hello, reply(false, none)}, 2, "", "can't tell"},
 		{
 			"another build",
-			[]map[string]any{{"kind": "hello", "hello": map[string]any{"build": "another"}}},
+			[]map[string]any{{"kind": "hello", "hello": map[string]any{"launcher_build": "another"}}},
 			2, "", "can't tell",
 		},
 		{"no answer", nil, 2, "", "can't tell"},

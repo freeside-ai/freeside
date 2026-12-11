@@ -144,7 +144,7 @@ func TestNewClaudeDriverConfigCarriesTheImageBuildLimit(t *testing.T) {
 func TestNewClaudeDriverConfigComposesTheCordonFromSettings(t *testing.T) {
 	t.Parallel()
 	var settings daemoncompose.RunSettings
-	launch := daemoncompose.RunLaunch{Build: "build-1"}
+	launch := daemoncompose.RunLaunch{Build: "build-1", LauncherBuild: "launcher-1"}
 	cfg := daemoncompose.NewClaudeDriverConfig(settings, launch)
 	if !reflect.DeepEqual(cfg.Cordon, cordon.BackendConfig{}) ||
 		cfg.ExecutionHosts != (daemoncompose.ExecutionHostsConfig{}) {
@@ -165,7 +165,7 @@ func TestNewClaudeDriverConfigComposesTheCordonFromSettings(t *testing.T) {
 	if !reflect.DeepEqual(cfg.Cordon, want) {
 		t.Fatalf("cordon %+v, want %+v", cfg.Cordon, want)
 	}
-	if want := (daemoncompose.ExecutionHostsConfig{LauncherSocket: "/run/launcher.sock", Build: "build-1"}); cfg.ExecutionHosts != want {
+	if want := (daemoncompose.ExecutionHostsConfig{LauncherSocket: "/run/launcher.sock", LauncherBuild: "launcher-1"}); cfg.ExecutionHosts != want {
 		t.Fatalf("execution hosts %+v, want %+v", cfg.ExecutionHosts, want)
 	}
 	roots[0] = "/elsewhere"

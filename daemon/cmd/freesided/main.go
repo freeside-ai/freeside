@@ -216,7 +216,7 @@ func main() {
 			runMacverifyMain(os.Args[2:])
 			return
 		case "cordon":
-			os.Exit(cordonhost.Main(os.Args[2:], buildVersion()))
+			os.Exit(cordonhost.Main(os.Args[2:], launcherBuildName()))
 		case "commit-plan":
 			runCommitPlanMain(os.Args[2:])
 			return
@@ -552,7 +552,7 @@ func main() {
 			HostVerification:            hostVerification(*listenAddr),
 			Cordon:                      cordonBackend(),
 			ExecutionHosts: daemoncompose.ExecutionHostsConfig{
-				LauncherSocket: *executionHostLauncherSocket, Build: buildVersion(),
+				LauncherSocket: *executionHostLauncherSocket, LauncherBuild: launcherBuildName(),
 			},
 		}
 	}
@@ -719,6 +719,7 @@ func prodRunLaunch(stateDir, appStateDir, appCredentialsDir, listenAddr string) 
 		RunConformance:        true,
 		OperatingMode:         domain.ModeUnattended,
 		Build:                 buildVersion(),
+		LauncherBuild:         launcherBuildName(),
 	}
 }
 

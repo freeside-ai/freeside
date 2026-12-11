@@ -813,6 +813,7 @@ func deputyClaudeDriverConfig(
 		RunConformance:        true,
 		OperatingMode:         domain.ModeUnattended,
 		Build:                 buildVersion(),
+		LauncherBuild:         launcherBuildName(),
 	})
 }
 
