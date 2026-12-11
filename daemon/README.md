@@ -303,6 +303,12 @@ exporter image's base changes:
 go test ./internal/ward -run '^TestExporterInputScriptsLive$' -count=1 -v
 ```
 
+The writer's live view runs `freeside-export live-read` from the pinned
+exporter image (`images.exporter`), so a warded writer's live view needs an
+exporter image built at or after #4414. An older pinned exporter image fails
+the live transcript pull closed and shows no live transcript until the
+operator rebuilds and re-pins `images.exporter`.
+
 `TestLiveClaudeWriterUsage` makes one real writer turn, the conformance launch,
 under the setup token in `CLAUDE_CODE_OAUTH_TOKEN`, enrolled into
 a disposable credential volume as `TestLiveClaudeAdapterConformance` does. It

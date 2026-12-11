@@ -33,6 +33,12 @@
       "source": "freeside-handoff-golden-run-ins",
       "target": "/root/.claude",
       "read_only": true
+    },
+    {
+      "type": "volume",
+      "source": "freeside-handoff-golden-run-live-read",
+      "target": "/freeside-live-read",
+      "read_only": true
     }
   ],
   "labels": [

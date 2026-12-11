@@ -351,6 +351,8 @@ func TestNamesFor(t *testing.T) {
 		Workspace:           "freeside-handoff-run-1-ws",
 		BuildCache:          "freeside-handoff-run-1-gocache",
 		BuildCacheSeeder:    "freeside-handoff-run-1-gocache-seed",
+		LiveRead:            "freeside-handoff-run-1-live-read",
+		LiveReadSeeder:      "freeside-handoff-run-1-live-read-seed",
 		Instructions:        "freeside-handoff-run-1-ins",
 		ConfigRoot:          "freeside-handoff-run-1-cfg",
 		Continuity:          "freeside-handoff-run-1-projects",
@@ -400,6 +402,8 @@ func TestNamesForFitsRuntimeIDLimit(t *testing.T) {
 	for role, name := range map[string]string{
 		"workspace": n.Workspace, "build-cache": n.BuildCache,
 		"build-cache-seeder": n.BuildCacheSeeder,
+		"live-read":          n.LiveRead,
+		"live-read-seeder":   n.LiveReadSeeder,
 		"instructions":       n.Instructions,
 		"config-root":        n.ConfigRoot, "continuity": n.Continuity,
 		"session-scratch": n.SessionScratch,
@@ -731,8 +735,8 @@ func TestBuildAgentSpec(t *testing.T) {
 	if spec.Name != names.Agent {
 		t.Errorf("Name = %q, want %q", spec.Name, names.Agent)
 	}
-	if len(spec.Mounts) != 3 {
-		t.Fatalf("len(Mounts) = %d, want 3", len(spec.Mounts))
+	if len(spec.Mounts) != 4 {
+		t.Fatalf("len(Mounts) = %d, want 4", len(spec.Mounts))
 	}
 	ws := spec.Mounts[0]
 	if ws.Source != names.Workspace || ws.Target != cfg.WorkspaceTarget || ws.ReadOnly {
@@ -748,6 +752,13 @@ func TestBuildAgentSpec(t *testing.T) {
 		!instructions.ReadOnly {
 		t.Errorf("instruction mount = %+v, want %q ro at %q",
 			instructions, names.Instructions, claudeInstructionMountTarget)
+	}
+	liveRead := spec.Mounts[3]
+	if liveRead.Source != names.LiveRead ||
+		liveRead.Target != LiveReadMountTarget ||
+		!liveRead.ReadOnly {
+		t.Errorf("live-read mount = %+v, want %q ro at %q",
+			liveRead, names.LiveRead, LiveReadMountTarget)
 	}
 	if err := validateAgentSpec(cfg, spec, names, "", false, hs.Agent.LaunchState, false, false, false); err != nil {
 		t.Errorf("validateAgentSpec(generated) = %v, want nil", err)
@@ -779,8 +790,8 @@ func TestBuildAgentSpecLeasedWritableMount(t *testing.T) {
 	names := namesFor(hs.RunID)
 	spec := buildAgentSpec(cfg, hs, names, testOwnershipLabel(), "http://127.0.0.1:12345", false)
 
-	if len(spec.Mounts) != 4 {
-		t.Fatalf("len(Mounts) = %d, want 4", len(spec.Mounts))
+	if len(spec.Mounts) != 5 {
+		t.Fatalf("len(Mounts) = %d, want 5", len(spec.Mounts))
 	}
 	if leased := spec.Mounts[1]; leased.ReadOnly {
 		t.Errorf("leased credential mount = %+v, want read-write", leased)
@@ -790,6 +801,10 @@ func TestBuildAgentSpecLeasedWritableMount(t *testing.T) {
 	}
 	if instructions := spec.Mounts[3]; !instructions.ReadOnly {
 		t.Errorf("instruction mount = %+v, want read-only", instructions)
+	}
+	if liveRead := spec.Mounts[4]; liveRead.Source != names.LiveRead ||
+		liveRead.Target != LiveReadMountTarget || !liveRead.ReadOnly {
+		t.Errorf("live-read mount = %+v, want %q ro at %q", liveRead, names.LiveRead, LiveReadMountTarget)
 	}
 	if got, want := hs.writableCredentialTarget(), "/credentials"; got != want {
 		t.Errorf("writableCredentialTarget() = %q, want %q", got, want)

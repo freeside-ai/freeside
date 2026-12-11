@@ -12,6 +12,15 @@ func TestValidateAgentSpecViolations(t *testing.T) {
 	cfg := testConfig()
 	hs := testHandoffSpec()
 	names := namesFor(hs.RunID)
+	liveReadIndex := func(s *ContainerSpec) int {
+		i := slices.IndexFunc(s.Mounts, func(m Mount) bool {
+			return m.Target == LiveReadMountTarget
+		})
+		if i < 0 {
+			panic("spec has no live-read mount at " + LiveReadMountTarget)
+		}
+		return i
+	}
 
 	cases := []struct {
 		name      string
@@ -145,6 +154,41 @@ func TestValidateAgentSpecViolations(t *testing.T) {
 			"control character in mount target",
 			func(s *ContainerSpec) { s.Mounts[1].Target = "/creds\nevil" },
 			CheckCredentialSeparation,
+		},
+		{
+			"live-read mount read-write",
+			func(s *ContainerSpec) { s.Mounts[liveReadIndex(s)].ReadOnly = false },
+			CheckControlPlaneIsolation,
+		},
+		{
+			"live-read volume mounted at another target",
+			func(s *ContainerSpec) { s.Mounts[liveReadIndex(s)].Target = "/elsewhere" },
+			CheckControlPlaneIsolation,
+		},
+		{
+			"wrong volume at live-read target",
+			func(s *ContainerSpec) { s.Mounts[liveReadIndex(s)].Source = "other-volume" },
+			CheckControlPlaneIsolation,
+		},
+		{
+			"mount nested under live-read target",
+			func(s *ContainerSpec) {
+				s.Mounts = append(s.Mounts, Mount{
+					Type:     MountVolume,
+					Source:   "extra-volume",
+					Target:   LiveReadMountTarget + "/x",
+					ReadOnly: true,
+				})
+			},
+			CheckControlPlaneIsolation,
+		},
+		{
+			"live-read mount missing",
+			func(s *ContainerSpec) {
+				i := liveReadIndex(s)
+				s.Mounts = slices.Delete(s.Mounts, i, i+1)
+			},
+			CheckControlPlaneIsolation,
 		},
 	}
 	for _, tc := range cases {

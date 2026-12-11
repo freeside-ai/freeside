@@ -42,6 +42,7 @@ func validateAgentSpec(
 	seenTargets := make(map[string]bool, len(spec.Mounts))
 	workspaceMounts := 0
 	instructionMounts := 0
+	liveReadMounts := 0
 	leasedMounts := 0
 	stateMounts := 0
 	promptCount := 0
@@ -91,6 +92,20 @@ func validateAgentSpec(
 		}
 		if hasBuildCache && (strings.HasPrefix(m.Target, WriterBuildCacheTarget+"/") || strings.HasPrefix(WriterBuildCacheTarget, m.Target+"/")) {
 			return failf(CheckControlPlaneIsolation, "mount overlaps the build cache")
+		}
+		if m.Target == LiveReadMountTarget || m.Source == names.LiveRead {
+			if m.Target != LiveReadMountTarget || m.Source != names.LiveRead ||
+				m.Type != MountVolume || !m.ReadOnly ||
+				!cliSafe(m.Source) || !cliSafe(m.Target) || !cleanAbs(m.Target) ||
+				m.Target == cfg.WorkspaceTarget || strings.HasPrefix(m.Target, cfg.WorkspaceTarget+"/") ||
+				strings.HasPrefix(cfg.WorkspaceTarget, m.Target+"/") {
+				return failf(CheckControlPlaneIsolation, "live-read mount does not match its protected topology")
+			}
+			liveReadMounts++
+			continue
+		}
+		if strings.HasPrefix(m.Target, LiveReadMountTarget+"/") || strings.HasPrefix(LiveReadMountTarget, m.Target+"/") {
+			return failf(CheckControlPlaneIsolation, "mount overlaps the protected live-read directory")
 		}
 		if !m.Type.valid() {
 			return failf(CheckControlPlaneIsolation, "agent spec carries an unknown mount type")
@@ -209,6 +224,10 @@ func validateAgentSpec(
 	if instructionMounts != 1 {
 		return failf(CheckControlPlaneIsolation,
 			"agent spec does not carry exactly one vendor-instruction mount")
+	}
+	if liveReadMounts != 1 {
+		return failf(CheckControlPlaneIsolation,
+			"agent spec does not carry exactly one live-read mount")
 	}
 	if leasedCredentialTarget != "" && leasedMounts != 1 {
 		return failf(CheckCredentialSeparation, "agent spec does not carry the leased credential mount")

@@ -171,6 +171,11 @@ var handoffRoles = []handoffRole{
 		claim: func(s *runState) *objectClaim { return &s.buildCacheSeeder },
 	},
 	{
+		role: wardname.LiveReadSeed, kind: handoffContainer, feature: featureAlways, recoveryReap: 18,
+		name:  func(n *handoffNames) *string { return &n.LiveReadSeeder },
+		claim: func(s *runState) *objectClaim { return &s.liveReadSeeder },
+	},
+	{
 		role: wardname.Prompt, kind: handoffVolume, feature: featurePromptFile,
 		name:  func(n *handoffNames) *string { return &n.Prompt },
 		claim: func(s *runState) *objectClaim { return &s.prompt },
@@ -209,6 +214,11 @@ var handoffRoles = []handoffRole{
 		role: wardname.BuildCache, kind: handoffVolume, feature: featureBuildCache,
 		name:  func(n *handoffNames) *string { return &n.BuildCache },
 		claim: func(s *runState) *objectClaim { return &s.buildCache },
+	},
+	{
+		role: wardname.LiveRead, kind: handoffVolume, feature: featureAlways,
+		name:  func(n *handoffNames) *string { return &n.LiveRead },
+		claim: func(s *runState) *objectClaim { return &s.liveRead },
 	},
 	{
 		role: wardname.Egress, kind: handoffNetwork, feature: featureAlways,

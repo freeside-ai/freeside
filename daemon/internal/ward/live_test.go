@@ -1355,13 +1355,14 @@ func TestLiveWriterBuildCacheIsolation(t *testing.T) {
 	runID := fmt.Sprintf("live-cache-%d", time.Now().Unix())
 	names := namesFor(runID)
 	t.Cleanup(func() {
-		for _, c := range []string{names.Seeder, names.Observer, names.BuildCacheSeeder, names.Agent, names.Exporter} {
+		for _, c := range []string{names.Seeder, names.Observer, names.BuildCacheSeeder, names.LiveReadSeeder, names.Agent, names.Exporter} {
 			_ = rt.StopContainer(ctx, c)
 			_ = rt.DeleteContainer(ctx, c)
 		}
 		_ = rt.DeleteNetwork(ctx, names.Network)
 		_ = rt.DeleteVolume(ctx, names.Workspace)
 		_ = rt.DeleteVolume(ctx, names.BuildCache)
+		_ = rt.DeleteVolume(ctx, names.LiveRead)
 		_ = rt.DeleteVolume(ctx, names.Instructions)
 	})
 

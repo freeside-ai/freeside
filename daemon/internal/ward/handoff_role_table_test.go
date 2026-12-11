@@ -75,6 +75,7 @@ func handoffRoleTeardownDeletes(t *testing.T) []string {
 		&st.prompt, &st.promptSeeder, &st.promptObserver,
 		&st.inputs, &st.inputsSeeder, &st.inputsObserver,
 		&st.workspace, &st.buildCache, &st.buildCacheSeeder,
+		&st.liveRead, &st.liveReadSeeder,
 		&st.instructions, &st.configRoot, &st.continuity, &st.sessionScratch,
 		&st.seeder, &st.observer, &st.instructionSeeder, &st.instructionObserver,
 		&st.configRootSeeder, &st.configRootObserver, &st.continuityObserver, &st.scratchObserver,
@@ -87,8 +88,8 @@ func handoffRoleTeardownDeletes(t *testing.T) []string {
 		t.Fatalf("teardown = %v", err)
 	}
 	deletes := handoffRoleDeletes(fx, runID, start, "")
-	if len(deletes) != 27 {
-		t.Fatalf("teardown deleted %d objects, want all 27: %q", len(deletes), deletes)
+	if len(deletes) != 29 {
+		t.Fatalf("teardown deleted %d objects, want all 29: %q", len(deletes), deletes)
 	}
 	return deletes
 }
@@ -109,8 +110,8 @@ func handoffRoleAdoptionReaps(t *testing.T) []string {
 	start := fx.rt.callCount()
 	_, _ = fx.recover(t, hs.RunID, hs)
 	reaps := handoffRoleDeletes(fx, hs.RunID, start, "create-container ")
-	if len(reaps) != 17 {
-		t.Fatalf("adoption reaped %d containers, want 17: %q", len(reaps), reaps)
+	if len(reaps) != 18 {
+		t.Fatalf("adoption reaped %d containers, want 18: %q", len(reaps), reaps)
 	}
 	return reaps
 }
@@ -143,7 +144,7 @@ func standEveryHandoffObject(t *testing.T, fx *recoveryFixture, runID string, na
 		names.Seeder, names.Observer, names.InstructionSeeder, names.InstructionObserver,
 		names.ConfigRootSeeder, names.ConfigRootObserver, names.ContinuityObserver,
 		names.ScratchObserver, names.WriterObserver, names.CredObsPre, names.CredObsPost,
-		names.Agent, names.Exporter, names.BuildCacheSeeder,
+		names.Agent, names.Exporter, names.BuildCacheSeeder, names.LiveReadSeeder,
 	} {
 		fx.worldContainer(t, ContainerSpec{
 			Size:    testContainerSize,
@@ -155,7 +156,7 @@ func standEveryHandoffObject(t *testing.T, fx *recoveryFixture, runID string, na
 	}
 	for _, name := range []string{
 		names.Prompt, names.Inputs, names.Workspace, names.Instructions,
-		names.ConfigRoot, names.Continuity, names.SessionScratch, names.BuildCache,
+		names.ConfigRoot, names.Continuity, names.SessionScratch, names.BuildCache, names.LiveRead,
 	} {
 		fx.worldVolume(t, name, labels)
 	}
