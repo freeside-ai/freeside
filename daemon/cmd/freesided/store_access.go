@@ -246,6 +246,16 @@ func controlErrorKind(err error) string {
 		return "parent_key_mismatch"
 	case errors.Is(err, domain.ErrUnapprovedRecipe):
 		return "unapproved_recipe"
+	case errors.Is(err, errPerfCaptureBusy):
+		return "perf_capture_busy"
+	case errors.Is(err, errPerfOversize):
+		return "perf_oversize"
+	case errors.Is(err, errPerfFlightRecorderOff):
+		return "perf_flight_recorder_off"
+	case errors.Is(err, errPerfShutdown):
+		return "perf_shutdown"
+	case errors.Is(err, errPerfCanceled):
+		return "perf_canceled"
 	default:
 		return ""
 	}
@@ -263,6 +273,16 @@ func controlErrorCause(kind string) error {
 		return domain.ErrParentKeyMismatch
 	case "unapproved_recipe":
 		return domain.ErrUnapprovedRecipe
+	case "perf_capture_busy":
+		return errPerfCaptureBusy
+	case "perf_oversize":
+		return errPerfOversize
+	case "perf_flight_recorder_off":
+		return errPerfFlightRecorderOff
+	case "perf_shutdown":
+		return errPerfShutdown
+	case "perf_canceled":
+		return errPerfCanceled
 	default:
 		return nil
 	}
