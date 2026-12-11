@@ -1,6 +1,6 @@
 ---
 title: Freeside Project Plan
-revision: 163
+revision: 164
 status: active
 updated: 2026-12-11
 ---
@@ -2793,7 +2793,12 @@ reviews it once; the daemon binds it by digest; drift fails closed, except
 for a merged workflow change accepted as above. One daemon serves every
 onboarded project, each with its own profile (Section
 [10](#10-operations-and-onboarding), Environments; revision 125; built by
-#3213, Stage 2 of tracker #3201).
+#3213, Stage 2 of tracker #3201). A no-image onboarding approval binds
+authority only (the trust profile, the GitHub App installation, and the
+project's identity, base ref, and allowed paths), never the commit or
+`.freeside/verify.json`, because cordoned verification reads the recipe from
+the default branch (Section [10](#10-operations-and-onboarding); revisions 160
+and 164).
 
 Publication authenticates as a per-user agent principal under Section [10](#10-operations-and-onboarding)'s
 GitHub App identity model. Every trusted registration is bound to that principal
@@ -7580,7 +7585,7 @@ Build the installer only after the underlying interfaces survive real use. The
 | Command | Function |
 | --- | --- |
 | `freesided setup` | Performs installation. On the Mac-first path, the operator app registers the daemon LaunchAgent (Section [5.2](#52-the-daemon-and-its-supervisor)) and no step is privileged. When a hardened deployment needs privileged steps (user creation, LaunchDaemon installation), they run through a narrow elevation helper. The daemon never retains root. |
-| `freesided onboard <repo>` | Resolves the selected GitHub App installation, creates the trust profile, attests effective authority for one-time human review, detects the verification recipe, and approves it by its own digest without building or approving any project image (Section [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Cordoned Runs; revisions 137 and 163); a re-review whose profile digest and approved recipe are unchanged completes without a new approval. If the installation, organization approval, or repository selection is missing, onboarding records a bounded pending-install-or-expansion intent before routing the operator into GitHub's native flow, then polls. A callback or `--resume` reopens the same review after approval. |
+| `freesided onboard <repo>` | Resolves the selected GitHub App installation, creates the trust profile, attests effective authority at the base ref's live tip for one-time human review, and binds approval to authority only (the trust profile, installation, and project identity, base ref, and allowed paths), never the commit or verification recipe, without building or approving any project image (Section [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Cordoned Runs; revisions 137, 163, and 164). Approval writes the project's unset settings (`repository`, `allowed_paths`, `approved_recipe`, and `recipe_binding` from the tip's `.freeside/verify.json` when `recipe_binding` is unset, or `approved_recipe` from a stored `recipe_binding`, then `enabled` after the trust profile activates) without overwriting set sections or touching uncordoned settings; a re-review whose installation is trusted and whose profile digest and stored project settings match completes without a new approval even after the default branch or its recipe moves. If the installation, organization approval, or repository selection is missing, onboarding records a bounded pending-install-or-expansion intent before routing the operator into GitHub's native flow, then polls. A callback or `--resume` reopens the same review after approval. |
 | `freesided doctor` | Checks conformance, the workspace-handoff gate, checkpoint encryption, backup age, artifact closure, restore-test age, and, from 1B.1, stored-credential integrity (a truncation and corruption probe; for an Antigravity enrollment, the sign-in check that reads no credential, Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds); the probe rules follow the table. |
 | `freesided auth add`, `auth adopt`, `auth list`, `auth doctor`, `auth re-enroll`, `auth disable`, `auth enable` | Guided identity and enrollment lifecycle (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)); each subcommand's rules follow the table. |
 | `freesided submit` | Creates a new task, specification workflow, campaign, and reserved implementation run for each deliberate submission. Only explicit manual Retry reuses a saved submission identity and its original inputs. The `submit_task` client command uses the same acceptance primitives. |
@@ -7704,9 +7709,12 @@ Sign-In the CLI Holds).
 `disable` sets the identity's `enabled` off, withdrawing every agent on it from
 selection without touching credentials, and `enable` reverses it.
 
-Onboarding builds and approves no project image; it binds and approves the
-repository's verification recipe by its own digest, keeping one copy of recipe
-semantics (revisions 137 and 163).
+Onboarding builds and approves no project image and binds approval to authority
+only, never the commit or `.freeside/verify.json`; the default branch carries
+the cordoned verification recipe, and first approval seeds the project's unset
+settings (`repository`, `allowed_paths`, `approved_recipe`, `recipe_binding`,
+and, after activation, `enabled`) without writing uncordoned settings
+(revisions 137, 160, 163, and 164).
 
 The operator client installs Mac-first: a locally built, personal-team-signed
 FreesideMac with a direct install-and-update script, an icon from the Section
@@ -7972,9 +7980,9 @@ scopes are not the Workflow settings layers of Section
   of a new task for the issues the owner or the proof's contract names,
   and the read-only `settings show`, `inspect`, `auth list`, and
   `execution-host list`. It never covers approving changed trusted content
-  (`freesided onboard` and the onboarding approval, including a `settings
-  set` of a project's approved recipe or recipe binding, which approves a
-  recipe as onboarding does), merging real-work pull requests, exit
+  (`freesided onboard` and the onboarding approval, or a `settings set` of a
+  project's `approved_recipe` or `recipe_binding` section), merging real-work
+  pull requests, exit
   dispositions, the go-ahead to change `prod` or to submit, or the choice
   of which issues to submit. Because the list is closed, it covers nothing
   it doesn't name: no kill by process ID; no other command against `prod`'s
@@ -8937,90 +8945,35 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 163 ("Retire Ward, Project Images, and `macverify`"):
+Revision 164 ("Authority-Only No-Image Onboarding"):
 
-1. **Retire Ward, project images, and `macverify` (owner decision of
-   2026-12-10, superseding revision 150 decision 1)** (Sections
-   [1](#1-what-freeside-is), [2](#2-goals-and-non-goals) Goal 9,
-   [3.1](#31-autonomy-inside-the-boundary),
-   [5.6](#56-the-gauntlet-workspace-handoff-import-and-verification),
-   [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes),
-   [5.8](#58-control-plane-trust), [6](#6-verification),
-   [10](#10-operations-and-onboarding),
-   [11](#11-roadmap-build-order-and-coordination), [14](#14-risks), and
-   [15](#15-naming-and-references)). The OS-native cordon is the only
-   built-in execution model; Ward VM execution, managed project images, agent
-   bases, image upkeep, trusted warm build caches, and the `macverify` slot
-   executor are retired. Verification is defined by cordoned host checks, the
-   repository's CI, and the owner's merge on GitHub, with no local clean
-   room. Enrolled Claude setup tokens move to a daemon-owned host directory
-   that #4621 adds to the cordon's rule file and conformance suite, with the
-   volume copy removed only after each generation's host copy matches its
-   recorded digest on `prod` (#4622). Freeside's own project
-   drops its project image (#4003), drops `history: true` and `app linux`
-   from its local recipe with CI carrying them (#4616), and cuts `prod` over
-   to cordoned mode (#4617). Removal follows tracker #4634's safety order;
-   Ward-era code not yet deleted stays under revision 162 (`092614618`, the
-   last revision before this retirement) and gains nothing new.
-2. **Accept `host_open` explicitly for every role and check (owner decision
-   of 2026-12-10)** (Sections
-   [5.4](#54-credential-modes-egress-profiles-and-concurrency) and
-   [14](#14-risks)). Every role and check of every task runs on the host's
-   open network (`host_open`), which the owner accepts together with the
-   repository's CI and the owner's GitHub merge gate under the
-   personal-leverage model. `#3476` and `#3477` stay fenced as optional later
-   hardening. Proving and enforcing `launchctl setenv` containment (`#3686`)
-   is required before the `prod` cutover (`#4617`).
-3. **Preserve six cheap structural VM seams (owner decision of 2026-12-10)**
-   (Section [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes),
-   Retired Mechanisms, Preserved Seams, and Removal Order). Retain the VM
-   runner class in the closed runner-class vocabulary (with stored records
-   under any retired class remaining readable), keep execution mode as a
-   decodable enum whose `ward` value still decodes for historical rows and
-   `#3110` while admission refuses `ward` mode, route stage execution by a
-   runner-class port map defaulting to the cordon, keep the verification room
-   interface and placement isolation class, keep the capability/conformance
-   vocabulary plus credential-mode and egress-profile fields on launch
-   specifications (with no built-in backend proving the VM class or enforced
-   egress), and keep image references nullable.
-4. **Accept Claude-only review temporarily and prioritize cordoned
-   Antigravity and Claude cross-review (owner decision of 2026-12-10)**
-   (Sections [5.4](#54-credential-modes-egress-profiles-and-concurrency)
-   Admission and Antigravity, and [7](#7-review-policy)). Claude-only review
-   is accepted temporarily so Ward deletion is not blocked, visibly marked as
-   a same-lineage pairing under revision 65 when Claude also writes; Codex
-   review stops being served once Ward's credential store and review parsers
-   are removed (`#4631`) until its deferred port off Ward; and cordoned
-   Antigravity (Neon) and Claude cross-review on `#3937`, gated on `#4394`,
-   comes first.
-5. **A reviewer's live read meets "the daemon pulls" only by the strict
-   rule (owner decision of 2026-12-11)** (Sections
-   [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Writer
-   Outcome Authority, and [14](#14-risks)). Revision 161's argument, that a
-   reviewer's live read is safe because it runs as root inside the
-   reviewer's own container, holds only in a Ward review container. It
-   covers the Ward reviewer's read until that read's removal unit lands and
-   leaves the cordon-era text. Any other reviewer's read runs nothing the
-   reviewer can change, follows no link at any path component, and never
-   reads the run's credential or the reviewer's home, as revision 161's own
-   revisit condition requires once a reviewer leaves its container. No
-   cordoned reviewer has a live view yet.
+1. **No-image onboarding approves authority only and writes unset project
+   settings** (Sections [5.5](#55-the-ci-trust-boundary),
+   [10](#10-operations-and-onboarding), and [14](#14-risks)). A no-image
+   onboarding approval binds only authority fields (the trust profile digest,
+   the GitHub App installation review, and the project's identity, repository,
+   base ref, and sorted `allowed_paths`), never the commit SHA or
+   `.freeside/verify.json`, because cordoned verification already reads the
+   recipe from the default branch (revision 160). Reviews and approvals audit
+   the live tip, re-reviews carry forward across tip and recipe movement when
+   authority and stored settings match, and first approval writes unset
+   `repository`, `allowed_paths`, `approved_recipe`, and `recipe_binding`
+   (reading `.freeside/verify.json` from GitHub at the audited commit when
+   `recipe_binding` is unset, or copying an unset `approved_recipe` from a
+   stored `recipe_binding`) in the same write as the inactive profile, then
+   writes `enabled: true` in its own write after profile activation so #4613's
+   live pass never serves an unactivated project. Uncordoned settings (`simulator`, `desktop_control`)
+   stay explicit `settings set` actions, `-allowed-path` keeps explicit
+   declared-path validation with no `**` default, and image-project onboarding
+   remains unchanged until Ward retirement (#4634).
 
-Rejected: keeping two per-project execution modes (`cordoned` and `ward`) and
-maintaining project images, agent bases, trusted build caches, and `macverify`
-slots (live runs in `#3475` showed remaining warded stages costing up to
-14.8 GB of ward VM memory and five specifier retries from concurrent ward
-handoff failures `#4357`, and `#4003` showed project-image builds costing
-about 27 minutes per input change and 61.1 minutes of build steps on `prod`
-across four attempts for one admitted image); blocking Ward retirement on
-host-side egress filtering (`#3477`); deleting every VM seam or keeping Ward
-as dormant code; and blocking Ward deletion on porting Codex review off
-Ward.
+Rejected: continuing to pin the commit and recipe digest in the no-image
+approval digest after revision 160; defaulting `-allowed-path` to `**` (refused
+by the explicit-paths gate); writing `enabled` before profile activation; and
+changing image-project onboarding code scheduled for removal under #4634.
 
-(Owner decisions of 2026-12-10, #4620, tracker #4634, and of 2026-12-11 for
-decision 5, answering #4661's hand-back; the owner accepts the
-revision by merging its pull request;
-[decision note](../devlog/2026-12-11-0129-retire-ward-and-images.md).)
+(Planned in #4615; the owner accepts the revision by merging its pull request;
+[decision note](../devlog/2026-12-11-2236-onboarding-authority-approval.md).)
 
 ## 14. Risks
 
@@ -9037,6 +8990,7 @@ revision by merging its pull request;
 | **Call roles on a host** | A judgment role runs as a call launch. On the daemon's host nothing sandboxes it; on an extra host the cordon holds it, as it holds every cordoned launch there (revision 155, not built yet); and on neither does an egress proxy sit in front of its harness. Its safety rests on the call launch, which an adapter proves per build against the real harness; Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Admission, holds the launch's clauses, the interim hand-audit exception, and credential handling on the host. The answer is schema-validated and bounded by its site's authority contract on the daemon's host, wherever the call ran, the model sees only the site's allowlisted, redacted fields, and a shadow's output reaches only the advisory store. The daemon's host stays able to run every call, so a call never waits for the fleet, though one lost with its host still fails and returns its site's fail-safe. Residual: a harness update can change what a launch flag means, which is why the proof is per pinned build and not per harness; a host administrator policy file that no launch flag switches off is outside that per-build proof, so an extra host takes a harness's call launches only while its own proof shows the file absent, which is as fresh as that proof and no fresher, so a file that appears between proofs governs calls until the next one, and the daemon's host keeps the residual until #1424 settles it (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)); a call on an extra host puts the site's allowlisted fields, the role's prompt, and the call's credential on that host, and the host supplies the answer, so a compromised host can return any answer inside the site's bounds (Execution host trust, below); and a shadow whose enrollment shares its primary's usage pool draws on a vendor quota that Freeside does not meter (Section [5.13](#513-deterministic-components-judgment-calls-and-the-effect-registry)). |
 | **Cordoned runs on a shared account** | Every agent role (specifier, researcher, implementer, remediator, reviewer, and shadow reviewer) runs on an eligible host as that host's run account, held by fixed denials, each conformance-proven on its host and probed before every unattended job (revisions 134, 137, 150, 155, and 163). The run account is the owner's on the daemon's host, and on an extra host `agent`, which the owner's own unconfined sessions share. The denials: no reading the run account's credentials or the login keychain or using them through a key agent; no reading or writing any instance's daemon state; nothing started outside the cordon through launchd, Launch Services, or a Simulator; no signal, attach, or connection to a daemon's socket or to the program that starts runs on a host; no write to anything the daemon, import, or publication trusts but the owner's temporary directory and Clang module cache, including the programs Freeside runs on any host; no read or write of another run's checkout or its CLI configuration and saved sessions (whether on the same task or another); and, for a cordoned reviewer, a checkout it can't write and no read of its task's writer worktree or any writer run's saved session, shown by both the host's proof and the adapter build's conformance record before any cordoned review runs (Section [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Cordoned Runs). Two pending denials extend this list: `#4621` adds the denial and conformance probe for the daemon-owned host Claude token store, and `#3686` must prove and enforce `launchctl setenv` containment before the `prod` cutover (`#4617`). The Claude token reaches the CLI alone on an inherited descriptor and travels to an extra host with each launch on an inherited pipe, stored on none; no process the daemon starts carries a secret in its arguments or environment; export waits until no process of the run is alive; import and publication are unchanged, and a specifier's, researcher's, and reviewer's outputs cross to the daemon through the same gates. The harness's review of each action is a second check, not a boundary. The owner accepts the residual (revisions 134, 137, 150, and 163), the exposure hand-run sessions on the same account already carry. Residual: a missed rule or a sandbox bug exposes the run account; on the daemon's host the owner's credentials and Freeside's App key sit on the same account as the agent, behind the denials alone; the CLI process holds the provider token; the end-of-run proof rests on finding every process the run started, weaker than a VM's end; and every role and check runs on the host's open network (`host_open`), which the owner accepts for all tasks under the personal-leverage model with `#3476`/`#3477` fenced as optional later hardening, so anything a tool can read, it can send. Specifier, researcher, and reviewer residuals on any host under `host_open`: a cordoned specifier reads untrusted issue and task text while holding the repository and its token on a host with no network wall (its launch withholds web tools under #1657, but nothing keeps it off the web), so an injected specifier can reach the web through its shell or any other tool and send anything it reads outside the denials anywhere; a cordoned researcher reads untrusted open-web search results on a host with no VM and no network wall (only its launch shape keeps it to questions and search), so an injected researcher can likewise reach the web through any tool that sends traffic, read whatever the run account can read outside the denials, and send it anywhere; and a cordoned reviewer or shadow reviewer reads untrusted candidate code and attachments on a host under `host_open`, so an injected reviewer can read and send anything outside the denials. What sits outside the denials differs by host: on the daemon's host the App key and the owner's credentials are on the same account, behind the denials alone, and on an extra host the owner's unconfined sessions share `agent`, so such a run reads their environment and whatever else on `agent` the list doesn't name. The shared-host review residual: a reviewer may run on the host that wrote the candidate it judges, the daemon's or an extra one, and no placement rule separates them (owner decision of 2026-12-09, revision 155; as the owner accepted for cordoned checks, revision 137). It shares that host's caches and tools with the writers, so a writer, an earlier run, or an owner's session there could plant what a review's tools run. On a host that honors the Simulator or desktop-control setting the reach is wider: what an uncordoned run starts outside the rule file reaches everything `agent` can, under no denial, so an injected uncordoned writer can plant what the later review of its own candidate runs, or reach another candidate's review running beside it and the credential that review holds, with no host compromised. Before revision 155 every review ran on the daemon's host, which never honors those settings. A rule that kept each review off the hosts that wrote and checked its candidate would block those, and would keep one compromised host from supplying both a candidate's checks and its review (Execution host trust, below), but not a candidate steering its own reviewer through what it wrote, so the repository's CI and the owner's merge on GitHub stay the independent checks. In addition, what a cordoned specifier or reviewer reads outside the denials can also leave through text Freeside publishes for it, such as a specification or a review reply, whose screens catch credential shapes but not other private data, and this channel survives even if optional `#3477` lands. What the spikes measured and no rule closes: a tool reads the environment of any other process on the account, so a secret another session keeps in its environment, such as another agent's token, is exposed, and on an extra host the owner's unconfined sessions read a run's environment and a run reads theirs; a run can write outside the denied places, including files that run code later outside the cordon, such as other projects' source and Git hooks, shell startup files, Git configuration, and the version-manager directories and tool and dependency caches that every run and the owner's sessions share (#3596); the denials are a fixed list, so a run reads whatever the account can read and the list doesn't name, such as the second Claude configuration directory and the fleet's signing key the spike found on the Mac mini, which #3600 and #3603 have since denied; cordoned runs that share the account aren't isolated from each other beyond the denial of each other's run directories; the clipboard is open, and so are the screen and input to a run started plainly by a program that holds their approvals, which is why an approved host runs only projects with the setting until its own current proof shows that its cordoned runs are kept from them, and why the daemon's host runs no cordoned work while the program that starts runs there holds either, whatever a proof shows; a run's headless browser runs with its own sandbox off, so the cordon is the only wall around a page's content, and it writes two preference files outside the run; and the nested sandboxes of SwiftPM, Xcode, the CLI, and the browser are off, because the cordon's can't nest. The Simulator and desktop control, each a standing project setting covering writers and checks only and honored only on a host whose run account isn't the daemon owner's, record the run as uncordoned, and such a run reaches everything its run account can, other runs' worktrees and later runs' tokens included, because device processes and the commands it types run outside the rule file and the run-end proof. Measured by #3596: a desktop-control run can type into any app in the session, so it can run commands outside the cordon, and the owner's own keystrokes land in its window while it is frontmost; macOS charges the screen and input approvals to the program that starts runs, so they reach every run it starts plainly, and an approved host's cordoned pass shows only that the routes it tries, which rest on those approvals, are refused to its cordoned runs, not System Events, which acts with its own approvals and was refused when #3602 measured it; two Simulator launchd services outlive each Simulator run's device shutdown; a stopped Simulator device without its run's prefix stays, with whatever the run put in it, and a device already running when a run started isn't covered, so a run could use one of the owner's and leave its app there (revision 141); and the owner's unconfined sessions on `agent` reach the program that starts runs, and so does code a cordoned run plants for them, such as a shell startup file the fleet's automation sources (#3596 item 1), which then runs with the account's whole reach, other runs' checkouts, later runs' tokens, and the host's reports of run ends and verdicts included, so a host is trusted as far as those sessions are; the spike's stand-in also sat where they could replace it, and the fleet's install doesn't (#3623). Cordoned work on an approved host carries two more accepted risks, beside the limits the [#3602 note](../devlog/2026-11-29-1648-approval-reach-measurement.md) records, such as a desktop-control run that helps a cordoned one. First, a cordoned run there can leave code, in the version-manager directories for one, that a later desktop-control run on that host executes with the approvals, and no pass sees it; the owner accepted this on 2026-11-30, as that note records. Second, a cordoned run there is charged to its own program, so a screen-recording or accessibility approval given to the agent CLI, a shell, or another program a run can start, such as an older approved copy of the program that starts runs, would reach cordoned runs, and answering Allow to a prompt in such a program's name would give one. Allowing one to control System Events may open that route the same way. That is inferred from how macOS charges a program started this way, not measured. Neither the pass nor the probe before each unattended job is shown to find such an approval, the shell's included, since macOS charges the probe to itself, and no rule refuses it. So the operator approves none of those programs, and the owner accepts this risk by merging revision 145, while #3912 is open. #3912 is to measure it for the agent CLI, `sh`, `bash`, and `zsh`, and to refuse a launch while one of them holds an approval that reaches it; what it doesn't cover, such as any other program, an approval given during a run, or System Events, stays accepted after it. On any host, approved or not, a run can start a program charged to itself, which #3602's planning measured that the rules allow. Started that way by a run on an approved host, the program that starts runs gave the run its approvals when #3602 measured it, which is why cordoned runs there are denied it; what any other approved program would give a run, and what a run on an unapproved host would get, is unmeasured. Both risks assume that a host is approved while it runs nothing and that the program that starts runs is restarted after: a run already started plainly gains the approvals, and whether that program sees an approval given while it runs is unmeasured. |
 | **Cordoned checks on a host** | Every candidate (including an adopted hand-back head that no Freeside run wrote) is checked after import on an eligible host with no local clean room: a fresh checkout of the imported commit, under the cordon as the run account, with no credential and no agent, a fresh workspace per command, the recipe read from the daemon-observed default-branch commit that anchors the cycle (or the audited tip for a handoff merge check), and a verdict bound to that commit and recipe digest (Section [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Cordoned Verification; revisions 137, 150, 160, and 163). Its verdict proves that the recipe's commands passed on that host for that commit, not a clean room: a check uses the run's `PATH`, the tool and dependency caches every run and the owner's sessions share, and the host's open network (`host_open`), so a writer, an earlier run, or an owner's session could plant what a check runs. An adopted hand-back head carries code no Freeside run wrote and is checked on the host, not in a clean room. A failed required command still blocks publication at the re-gate, and a default-branch commit whose recipe is absent, not a regular file, or over the size limit stops without retrying or publishing (an unparseable default-branch recipe instead fails verification with a parse refusal without running checks or publishing). The repository's CI and the owner's merge on GitHub are the independent check; a project with no CI gets the same host checks, and its pull request says no independent check ran (Section [5.5](#55-the-ci-trust-boundary)). The owner accepts the residual (revisions 137, 150, 160, and 163). Residual: a host supplies the verdict, so a compromised host, or code a run planted for an unconfined session there, can report a pass, with CI and the owner's review behind it; a check reads the environment of every process on the account and whatever the account can read beyond the denials, and can render it into an image text scanning can't inspect; in a private repository without branch protection, direct pushes to the default branch can alter the cordoned recipe without pull request review (accepted under the personal-leverage model, Reviewer-instruction poisoning above); and no check has run on an extra host yet, since #3596 used stand-ins. |
+| **Authority-only no-image onboarding** | A no-image onboarding approval binds authority only (the trust profile, installation, and project identity, base ref, and allowed paths), never the commit or `.freeside/verify.json`, and seeds the project's unset settings (`repository`, `allowed_paths`, `approved_recipe`, `recipe_binding`, and `enabled` after activation) without touching `simulator` or `desktop_control` (Sections [5.5](#55-the-ci-trust-boundary) and [10](#10-operations-and-onboarding); revision 164). Residual: an approval no longer pins the first verification recipe, so a recipe change on the default branch between review and approval, or after approval, takes effect without a fresh onboarding approval; this follows revision 160's rule that the default branch is the cordoned recipe authority (Cordoned checks on a host, above), while approval still refuses a missing, unreadable, or unparseable tip recipe when `recipe_binding` must be written (when `recipe_binding` is already stored, an unset `approved_recipe` takes the stored binding's digest without reading the tip). Also residual: once stored, `allowed_paths` can change through `freesided settings set` without a new onboarding approval, and a later review carries forward against the stored value. |
 | **Retired Ward guarantees (accepted residuals)** | Retiring Ward, project images, and `macverify` in revision 163 ends every guarantee only Ward gave, and the owner explicitly accepts each as a residual under the personal-leverage model: (1) **no local clean-room verification** (local checks run under the cordon on a host with shared caches and `host_open`; the repository's CI and the owner's merge on GitHub are the independent checks); (2) **no VM wall for a task whose material the owner doesn't trust** (Freeside has no built-in place to run untrusted material; admission refuses `ward` mode and any VM-class request until a cleaner VM runner slots into the six preserved seams); (3) **no network wall or enforced egress allowlist for any role or check** (every role and check runs on `host_open`, with `#3476` and `#3477` fenced as optional later hardening and `#3686` required before cutover `#4617`); (4) **no read-only container root filesystem or proved read-only volume remount at handoff** (handoff rests on the cordon's run-end process proof, per-run directory isolation, and never following links out of the worktree); and (5) **no cross-provider review of any kind until cordoned Antigravity review (`#4638`, gated on `#4394`) or the deferred Codex port** (Antigravity runs only in a ward today and Codex review depends on Ward's credential store and review parsers, so Claude-only review is accepted temporarily, visibly marked same-lineage under revision 65 when Claude also writes, while cordoned Antigravity and Claude cross-review on `#3937`, gated on `#4394`, comes first). |
 | **Codex cloud review as a load-bearing dependency** | Realized 2026-07-31: the live-run trigger falsification (#427) showed no App-visible trigger path. The dependency is removed. Review is Freeside-invoked (Section [7](#7-review-policy)), and native review is best-effort extra evidence. |
 | Host capacity | One count per instance and per host bounds every cordoned launch (every role and every cordoned check) together, with a built-in default the operator may override, waiting launches go oldest task first, and a host whose memory pressure isn't normal takes no new launch (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Machine Capacity; revisions 134, 137, 150, and 163). Residual: the count can't see what each run's builds use, and instances that share a host add their counts, with the host's memory-pressure hold holding them together. |
