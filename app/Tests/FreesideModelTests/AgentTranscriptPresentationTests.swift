@@ -498,4 +498,83 @@ import Testing
             bytes: Array((failed.joined(separator: "\n") + "\n").utf8), streamEnded: true, format: .antigravity)
         #expect(ended.entries.last == .message(id: 1, text: "Turn ended: ERROR"))
     }
+
+    private static func chunkedStreamLines(for format: Presentation.Format) throws -> [String] {
+        switch format {
+        case .claude:
+            return [
+                try assistant([text("Checking café 🚀 first.")]),
+                "claude: retrying transport",
+                "",
+                try assistant([toolUse("t1", "Read", ["file_path": "/workspace/rig/runner.go"])]),
+                try user([toolResult("t1", "package rig")]),
+                try result("Done with café 🚀."),
+            ]
+        case .codex:
+            var lines = codexReviewLines
+            lines.insert("", at: 2)
+            lines.insert(
+                #"{"type":"item.completed","item":{"id":"item_mb","type":"agent_message","text":"Checking café 🚀."}}"#,
+                at: 5)
+            return lines
+        case .antigravity:
+            var lines = antigravityReviewLines
+            lines.insert("", at: 1)
+            lines.insert(
+                #"{"event":"step_update","step_update":{"step_index":6,"step_type":"agent_response","state":"DONE","text_delta":"Checking café 🚀."}}"#,
+                at: 6)
+            return lines
+        }
+    }
+
+    private static func firstOffset(of needle: [UInt8], in haystack: [UInt8]) -> Int? {
+        guard !needle.isEmpty, haystack.count >= needle.count else { return nil }
+        for index in 0...(haystack.count - needle.count) {
+            if haystack[index..<(index + needle.count)].elementsEqual(needle) {
+                return index
+            }
+        }
+        return nil
+    }
+
+    @Test(arguments: [AgentTranscriptPresentation.Format.claude, .codex, .antigravity])
+    func incrementalParsingMatchesOneShotAcrossChunkBoundaries(format: AgentTranscriptPresentation.Format) throws {
+        let lines = try Self.chunkedStreamLines(for: format)
+        let bytes = Array(lines.joined(separator: "\n").utf8)
+        let accentOffset = try #require(Self.firstOffset(of: Array("é".utf8), in: bytes))
+        let emojiOffset = try #require(Self.firstOffset(of: Array("🚀".utf8), in: bytes))
+
+        var schedules: [[Range<Int>]] = [1, 2, 3, 7, 64].map { size in
+            stride(from: 0, to: bytes.count, by: size).map { start in
+                start..<min(start + size, bytes.count)
+            }
+        }
+        let multiByteCuts = [accentOffset + 1, emojiOffset + 1, emojiOffset + 3, bytes.count]
+        var multiByteRanges: [Range<Int>] = []
+        var previousCut = 0
+        for cut in multiByteCuts {
+            multiByteRanges.append(previousCut..<cut)
+            previousCut = cut
+        }
+        schedules.append(multiByteRanges)
+
+        for schedule in schedules {
+            var parser = Presentation.Parser(format: format)
+            #expect(
+                parser.presentation(of: [], streamEnded: false)
+                    == Presentation(bytes: [], streamEnded: false, format: format))
+            var prefix: [UInt8] = []
+            for range in schedule {
+                let chunk = bytes[range]
+                parser.append(chunk)
+                prefix.append(contentsOf: chunk)
+                #expect(
+                    parser.presentation(of: prefix, streamEnded: false)
+                        == Presentation(bytes: prefix, streamEnded: false, format: format))
+            }
+            let ended = parser.presentation(of: bytes, streamEnded: true)
+            #expect(ended == Presentation(bytes: bytes, streamEnded: true, format: format))
+            #expect(Array(ended.lines) == lines)
+        }
+    }
 }

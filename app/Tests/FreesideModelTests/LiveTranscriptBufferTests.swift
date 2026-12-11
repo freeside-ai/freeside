@@ -81,6 +81,102 @@ import Testing
         #expect(buffer == before)
     }
 
+    @Test func anUnchangedLiveAnswerSkipsReparsingAfterPresentation() {
+        var buffer = LiveTranscriptBuffer()
+        #expect(buffer.take(Self.answer(.live, live: Self.live("", start: 0, end: 0))) == .showLive)
+        #expect(buffer.presentedFormat == nil)
+        let empty = buffer.presentation(format: .claude)
+        #expect(buffer.presentedFormat == .claude)
+        let afterEmpty = buffer
+        #expect(buffer.take(Self.answer(.live, live: Self.live("", start: 0, end: 0))) == .unchanged)
+        #expect(buffer == afterEmpty)
+        #expect(buffer.presentation(format: .claude) == empty)
+
+        let record = Self.assistantMessage("First update.")
+        #expect(buffer.take(Self.answer(.live, live: Self.live(record, start: 0, unreadable: 1))) == .showLive)
+        let shown = buffer.presentation(format: .claude)
+        let beforePoll = buffer
+        #expect(
+            buffer.take(Self.answer(.live, live: Self.live("", start: buffer.end, end: buffer.end, unreadable: 1)))
+                == .unchanged)
+        #expect(buffer == beforePoll)
+        #expect(buffer.presentation(format: .claude) == shown)
+
+        #expect(
+            buffer.take(Self.answer(.live, live: Self.live("", start: buffer.end, end: buffer.end, unreadable: 2)))
+                == .showLive)
+        #expect(buffer.unreadableRecords == 2)
+
+        buffer.drop()
+        #expect(buffer == LiveTranscriptBuffer())
+        #expect(buffer.take(Self.answer(.live, live: Self.live("", start: 0, end: 0))) == .showLive)
+    }
+
+    @Test func aNonContiguousLiveAnswerResetsAndRebuildsPresentation() {
+        var buffer = LiveTranscriptBuffer()
+        let first = Self.assistantMessage("Before jump.")
+        #expect(buffer.take(Self.answer(.live, live: Self.live(first, start: 0))) == .showLive)
+        _ = buffer.presentation(format: .claude)
+
+        let jumped = Self.assistantMessage("After jump.")
+        #expect(buffer.take(Self.answer(.live, live: Self.live(jumped, start: 900, omitted: true))) == .showLive)
+        let afterJump = buffer.presentation(format: .claude)
+        #expect(afterJump == AgentTranscriptPresentation(bytes: buffer.bytes, streamEnded: false))
+        #expect(afterJump.entries == [.message(id: 0, text: "After jump.")])
+        #expect(buffer.omittedBefore)
+
+        let rewound = Self.assistantMessage("After rewind.")
+        #expect(buffer.take(Self.answer(.live, live: Self.live(rewound, start: 0))) == .showLive)
+        let afterRewind = buffer.presentation(format: .claude)
+        #expect(afterRewind == AgentTranscriptPresentation(bytes: buffer.bytes, streamEnded: false))
+        #expect(afterRewind.entries == [.message(id: 0, text: "After rewind.")])
+        #expect(buffer.omittedBefore)
+    }
+
+    @Test func trimmingAtTheByteLimitRebuildsCleanlyAcrossPartialLines() {
+        var buffer = LiveTranscriptBuffer()
+        let padding = String(repeating: "y", count: 1 << 19)
+        let count = LiveTranscriptBuffer.byteLimit / padding.utf8.count + 4
+        var end: Int64 = 0
+        var trimmedWithPartialLine = false
+
+        for index in 0..<count {
+            let record = Self.assistantMessage("m\(index) \(padding)")
+            let split = record.index(record.startIndex, offsetBy: record.count / 2)
+            let firstHalf = String(record[..<split])
+            let secondHalf = String(record[split...])
+
+            let firstResult = buffer.take(Self.answer(.live, live: Self.live(firstHalf, start: end)))
+            #expect(firstResult == .showLive)
+            end = buffer.end
+            let midPresentation = buffer.presentation(format: .claude)
+            #expect(midPresentation == AgentTranscriptPresentation(bytes: buffer.bytes, streamEnded: false))
+            #expect(midPresentation.endsWithPartialLine)
+            if buffer.omittedBefore { trimmedWithPartialLine = true }
+            let midIDs = midPresentation.entries.map(\.id)
+            #expect(midIDs == midIDs.sorted())
+            #expect(Set(midIDs).count == midIDs.count)
+
+            let secondResult = buffer.take(Self.answer(.live, live: Self.live(secondHalf, start: end)))
+            #expect(secondResult == .showLive)
+            end = buffer.end
+            let fullPresentation = buffer.presentation(format: .claude)
+            #expect(fullPresentation == AgentTranscriptPresentation(bytes: buffer.bytes, streamEnded: false))
+            #expect(!fullPresentation.endsWithPartialLine)
+            let fullIDs = fullPresentation.entries.map(\.id)
+            #expect(fullIDs == fullIDs.sorted())
+            #expect(Set(fullIDs).count == fullIDs.count)
+        }
+
+        #expect(buffer.bytes.count <= LiveTranscriptBuffer.byteLimit)
+        #expect(buffer.omittedBefore)
+        #expect(trimmedWithPartialLine)
+    }
+
+    private static func assistantMessage(_ text: String) -> String {
+        #"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"\#(text)"}]}}"# + "\n"
+    }
+
     private static func answer(
         _ availability: Components.Schemas.InvocationTranscriptAvailability,
         live: Components.Schemas.LiveTranscript? = nil

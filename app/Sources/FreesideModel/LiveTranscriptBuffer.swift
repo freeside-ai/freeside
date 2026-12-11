@@ -7,6 +7,9 @@ package struct LiveTranscriptBuffer: Sendable, Equatable {
     package private(set) var end: Int64 = 0
     package private(set) var omittedBefore = false
     package private(set) var unreadableRecords = 0
+    package private(set) var presentedFormat: AgentTranscriptPresentation.Format?
+    private var parser: AgentTranscriptPresentation.Parser?
+    private var parsedByteCount = 0
 
     package init() {}
 
@@ -14,6 +17,8 @@ package struct LiveTranscriptBuffer: Sendable, Equatable {
         if live.start != end {
             bytes = []
             omittedBefore = true
+            parser = nil
+            parsedByteCount = 0
         }
         bytes.append(contentsOf: live.records.data)
         end = live.end
@@ -23,10 +28,35 @@ package struct LiveTranscriptBuffer: Sendable, Equatable {
         let cut = bytes[excess...].firstIndex(of: 10).map { $0 + 1 } ?? bytes.count
         bytes.removeFirst(cut)
         omittedBefore = true
+        parser = nil
+        parsedByteCount = 0
+    }
+
+    package mutating func presentation(
+        format: AgentTranscriptPresentation.Format = .claude
+    ) -> AgentTranscriptPresentation {
+        var current: AgentTranscriptPresentation.Parser
+        if let existing = parser, existing.format == format {
+            parser = nil
+            current = existing
+        } else {
+            parser = nil
+            current = AgentTranscriptPresentation.Parser(format: format)
+            parsedByteCount = 0
+        }
+        if parsedByteCount < bytes.count {
+            current.append(bytes[parsedByteCount...])
+            parsedByteCount = bytes.count
+        }
+        let result = current.presentation(of: bytes, streamEnded: false)
+        parser = current
+        presentedFormat = format
+        return result
     }
 
     package enum Next: Equatable, Sendable {
         case showLive
+        case unchanged
         case keep
         case withheld
         case notKept
@@ -44,6 +74,12 @@ package struct LiveTranscriptBuffer: Sendable, Equatable {
             case .live, .unavailable, .unknown:
                 return .notKept
             }
+        }
+        if presentedFormat != nil, parser != nil, parsedByteCount == bytes.count,
+            live.start == end, live.records.data.isEmpty, live.end == end,
+            live.unreadable_records == unreadableRecords
+        {
+            return .unchanged
         }
         append(live)
         return .showLive
