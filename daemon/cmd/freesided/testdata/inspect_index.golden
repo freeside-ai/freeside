@@ -57,6 +57,15 @@
       "version": "freeside-project-modes-v1"
     },
     {
+      "name": "inspect run-breakdown",
+      "command": "freesided inspect run-breakdown -db PATH [-run RUN_ID | -task TASK_ID] [-limit N]",
+      "ids": [
+        "run_id",
+        "task_id"
+      ],
+      "version": "freeside-run-breakdown-v1"
+    },
+    {
       "name": "follow -snapshot",
       "command": "freesided follow -db PATH -run RUN_ID -snapshot",
       "ids": [

@@ -17,6 +17,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 	"github.com/freeside-ai/freeside/daemon/internal/observe"
+	"github.com/freeside-ai/freeside/daemon/internal/observe/runbreakdown"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
@@ -112,6 +113,17 @@ func TestInspectReadsThroughRunningDaemon(t *testing.T) {
 		item.AgentQuestion == nil {
 		t.Errorf("item = %+v", item)
 	}
+	breakdown := inspect[runBreakdownOutput](t, ctx, "run-breakdown", "-db", dbPath)
+	if breakdown.Version != runBreakdownVersion || breakdown.AsOfRevision < index.AsOfRevision ||
+		len(breakdown.Runs) == 0 || breakdown.Summary == nil || breakdown.Runs[0].Segments != nil {
+		t.Errorf("run-breakdown = %+v", breakdown)
+	}
+	singleBreakdown := inspect[runBreakdownOutput](t, ctx, "run-breakdown", "-db", dbPath, "-run", string(breakdown.Runs[0].RunID))
+	if singleBreakdown.Version != runBreakdownVersion || len(singleBreakdown.Runs) != 1 ||
+		singleBreakdown.Runs[0].RunID != breakdown.Runs[0].RunID || singleBreakdown.Runs[0].Segments == nil ||
+		singleBreakdown.Summary != nil {
+		t.Errorf("single run-breakdown = %+v", singleBreakdown)
+	}
 	for _, args := range unknownInspectReads(dbPath) {
 		err := runInspectCommand(ctx, args, io.Discard, io.Discard)
 		if !errors.Is(err, store.ErrNotFound) || errors.Is(err, observe.ErrUsage) {
@@ -125,6 +137,8 @@ func unknownInspectReads(dbPath string) [][]string {
 		{"task", "-db", dbPath, "-task", "task-unknown"},
 		{"conversations", "-db", dbPath, "-task", "task-unknown"},
 		{"item", "-db", dbPath, "-item", "item-unknown"},
+		{"run-breakdown", "-db", dbPath, "-run", "run-unknown"},
+		{"run-breakdown", "-db", dbPath, "-task", "task-unknown"},
 	}
 }
 
@@ -149,6 +163,12 @@ func TestInspectReadsStoppedRootWithRecipeEvidence(t *testing.T) {
 	served := inspect[taskRecord](t, ctx, args...)
 	if item := recordItem(served, own); item == nil || item.Error != nil || recordItem(served, foreign) != nil {
 		t.Fatalf("served own item = %+v, foreign present = %t", item, recordItem(served, foreign) != nil)
+	}
+	breakdownArgs := []string{"run-breakdown", "-db", dbPath, "-run", string(fixtureActiveRunID)}
+	servedBreakdown := inspect[runBreakdownOutput](t, ctx, breakdownArgs...)
+	if servedBreakdown.Version != runBreakdownVersion || len(servedBreakdown.Runs) != 1 ||
+		servedBreakdown.Runs[0].RunID != fixtureActiveRunID || len(servedBreakdown.Runs[0].Segments) == 0 {
+		t.Fatalf("served run-breakdown = %+v", servedBreakdown)
 	}
 	if err := h.Close(); err != nil {
 		t.Fatal(err)
@@ -219,6 +239,53 @@ func TestInspectReadsStoppedRootWithRecipeEvidence(t *testing.T) {
 		t.Fatalf("approved direct record differs from the served one, or stderr = %q\ndirect: %s\nserved: %s",
 			stderr.String(), comparableRecord(t, approved), comparableRecord(t, served))
 	}
+
+	stdout.Reset()
+	stderr.Reset()
+	breakdownErr := runInspectCommand(ctx, breakdownArgs, &stdout, &stderr)
+	if !errors.Is(breakdownErr, domain.ErrUnapprovedRecipe) || !strings.Contains(breakdownErr.Error(), string(recipe)) || stdout.Len() != 0 {
+		t.Fatalf("refused run-breakdown: err = %v, stdout = %q", breakdownErr, stdout.String())
+	}
+	if note := stderr.String(); !strings.Contains(note, "-approved-recipe") || !strings.Contains(note, "approved 0 ") {
+		t.Fatalf("run-breakdown stderr = %q, want the approved-recipe note", note)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if err := runInspectCommand(ctx, append(slices.Clone(breakdownArgs), "-approved-recipe", string(recipe)), &stdout, &stderr); err != nil {
+		t.Fatal(err)
+	}
+	var approvedBreakdown runBreakdownOutput
+	if err := strictjson.Decode(stdout.Bytes(), &approvedBreakdown, strictjson.RejectInvalidUTF8, strictjson.NoLimit); err != nil {
+		t.Fatal(err)
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("approved direct run-breakdown stderr = %q, want empty", stderr.String())
+	}
+	if approvedBreakdown.Version != servedBreakdown.Version ||
+		approvedBreakdown.AsOfRevision != servedBreakdown.AsOfRevision ||
+		!approvedBreakdown.HoldHistorySince.Equal(servedBreakdown.HoldHistorySince) ||
+		approvedBreakdown.SkippedRunCount != servedBreakdown.SkippedRunCount ||
+		approvedBreakdown.Summary != nil || servedBreakdown.Summary != nil ||
+		len(approvedBreakdown.Runs) != 1 || len(servedBreakdown.Runs) != 1 {
+		t.Fatalf("approved direct run-breakdown envelope differs from served\ndirect: %+v\nserved: %+v",
+			approvedBreakdown, servedBreakdown)
+	}
+	gotRun, wantRun := approvedBreakdown.Runs[0], servedBreakdown.Runs[0]
+	if gotRun.RunID != wantRun.RunID || gotRun.TaskID != wantRun.TaskID ||
+		gotRun.ProjectID != wantRun.ProjectID ||
+		gotRun.StartedBeforeHoldHistory != wantRun.StartedBeforeHoldHistory ||
+		!slices.Equal(segmentClasses(gotRun.Segments), segmentClasses(wantRun.Segments)) {
+		t.Fatalf("approved direct run-breakdown differs from served\ndirect: %+v\nserved: %+v", gotRun, wantRun)
+	}
+}
+
+func segmentClasses(segments []runbreakdown.Segment) []domain.RunTimeClass {
+	classes := make([]domain.RunTimeClass, len(segments))
+	for i, seg := range segments {
+		classes[i] = seg.Class
+	}
+	return classes
 }
 
 func putRecipeEvidenceItem(t *testing.T, st *store.Store, recipe domain.Digest, runID domain.RunID, id domain.ItemID) {
@@ -303,23 +370,31 @@ func TestInspectUsageErrors(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
 	for name, args := range map[string][]string{
-		"no database":              {},
-		"task with no id":          {"task", "-db", dbPath},
-		"conversations with no id": {"conversations", "-db", dbPath},
-		"conversations positional": {"conversations", "-db", dbPath, "-task", "task-1", "extra"},
-		"task flag on index":       {"-db", dbPath, "-task", "task-1"},
-		"item with no id":          {"item", "-db", dbPath},
-		"task flag on item":        {"item", "-db", dbPath, "-item", "item-1", "-task", "task-1"},
-		"item flag on task":        {"task", "-db", dbPath, "-task", "task-1", "-item", "item-1"},
-		"unknown verb":             {"run", "-db", dbPath},
-		"positional":               {"-db", dbPath, "task"},
-		"unknown flag":             {"-db", dbPath, "-follow"},
-		"health with no db":        {"health"},
-		"health positional":        {"health", "-db", dbPath, "extra"},
-		"task flag on health":      {"health", "-db", dbPath, "-task", "task-1"},
-		"proposals with no db":     {"proposals"},
-		"proposals positional":     {"proposals", "-db", dbPath, "extra"},
-		"task flag on proposals":   {"proposals", "-db", dbPath, "-task", "task-1"},
+		"no database":                  {},
+		"task with no id":              {"task", "-db", dbPath},
+		"conversations with no id":     {"conversations", "-db", dbPath},
+		"conversations positional":     {"conversations", "-db", dbPath, "-task", "task-1", "extra"},
+		"task flag on index":           {"-db", dbPath, "-task", "task-1"},
+		"item with no id":              {"item", "-db", dbPath},
+		"task flag on item":            {"item", "-db", dbPath, "-item", "item-1", "-task", "task-1"},
+		"item flag on task":            {"task", "-db", dbPath, "-task", "task-1", "-item", "item-1"},
+		"unknown verb":                 {"run", "-db", dbPath},
+		"positional":                   {"-db", dbPath, "task"},
+		"unknown flag":                 {"-db", dbPath, "-follow"},
+		"health with no db":            {"health"},
+		"health positional":            {"health", "-db", dbPath, "extra"},
+		"task flag on health":          {"health", "-db", dbPath, "-task", "task-1"},
+		"proposals with no db":         {"proposals"},
+		"proposals positional":         {"proposals", "-db", dbPath, "extra"},
+		"task flag on proposals":       {"proposals", "-db", dbPath, "-task", "task-1"},
+		"run-breakdown with no db":     {"run-breakdown"},
+		"run-breakdown positional":     {"run-breakdown", "-db", dbPath, "extra"},
+		"run-breakdown run and task":   {"run-breakdown", "-db", dbPath, "-run", "run-1", "-task", "task-1"},
+		"run-breakdown run and limit":  {"run-breakdown", "-db", dbPath, "-run", "run-1", "-limit", "20"},
+		"run-breakdown limit zero":     {"run-breakdown", "-db", dbPath, "-limit", "0"},
+		"run-breakdown limit too high": {"run-breakdown", "-db", dbPath, "-limit", "201"},
+		"run-breakdown empty run":      {"run-breakdown", "-db", dbPath, "-run", ""},
+		"run-breakdown empty task":     {"run-breakdown", "-db", dbPath, "-task", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out bytes.Buffer

@@ -2554,6 +2554,59 @@ go tool pprof -top -lines <profile-out>
 go tool trace <trace-out>
 ```
 
+### Break Down Where Runs Spend Time
+
+`freesided inspect run-breakdown` prints a read-only wall-clock time breakdown
+(`freeside-run-breakdown-v1`) built directly on `domain.RunTimeSegmentsOf` and
+the same run-loading path as `GET /work-hours`. While a daemon holds the
+database it reads through the control route `/run-breakdown`; without one it
+takes the daemon lock and opens the database directly. No prompt, transcript,
+or credential field appears in the output.
+
+```sh
+freesided inspect run-breakdown -db <db> [-run <run-id> | -task <task-id>] [-limit <n>]
+```
+
+- **Three modes:** `-run <run-id>` returns one run with its ordered,
+  non-overlapping `segments` (each working segment carries its `invocation_id`
+  to join with `scripts/token-report.py`). `-task <task-id>` returns that task's
+  runs, and omitting both selectors returns the newest runs across the instance
+  ordered by observed start (`run_submitted`); both multi-run modes return
+  per-run totals and `summary` (nearest-rank p50, p95, and total seconds per
+  class, hold reason seen, and work split seen, counting runs without a bucket
+  as zero) with `segments: null`. `summary` is `null` for `-run` and when a
+  multi-run mode matches no runs.
+- **Limit:** `-limit` defaults to 20, caps at 200, applies to the newest runs
+  by observed start, and is a usage error with `-run`. `-run` and `-task` are
+  mutually exclusive.
+- **Class precedence and splits:** each instant is assigned using the same
+  precedence and overlap rules as [Work hours](#run-observation-contract)
+  (`agent_working`, `waiting_on_you`, `held` by reason, then `other`). Working
+  time splits into `verification` and `invocation` by admitted role (`null`
+  when an invocation has no admitted role). Review invocations do not currently
+  emit `invocation_started` milestones, so their wall-clock time is not in
+  `agent_working` in `WorkHoursOf` or `run-breakdown` and produces no
+  `reviewer` split.
+- **History, integrity, cost, and rounding:** `hold_history_since` is when hold
+  history began; `started_before_hold_history` flags runs that started before
+  it, whose earlier held time reads as `other`. In multi-run modes,
+  `skipped_run_count` counts runs excluded by the read integrity check (single
+  `-run` mode returns the integrity error instead). `billable_cost` is reported
+  per run as recorded (`null` when absent), never per invocation. Per-run
+  whole-second figures (and segment seconds) round down on their own from exact
+  durations, so printed splits or class totals may sum to slightly less than
+  the printed parent total. Summary p50, p95, and `total_seconds` are computed
+  over those per-run whole seconds, so a summary total equals the sum of the
+  per-run figures shown (and can be less than the exact total by up to a second
+  per run).
+- **`-approved-recipe` applies with no daemon as it does for the task record:**
+  a direct read that meets evidence naming a recipe the flag didn't approve
+  fails (exit status 1, no JSON on stdout) with that recipe named and the
+  stderr note, so pass the digests the daemon ran with (`approved_recipe` and
+  each `retained_recipes` digest in `<root>/daemon/settings.json` for a deputy
+  root; on the installed daemon's root, only a replaced recipe the project
+  didn't retain).
+
 ### Count How Often Each Cause Occurred
 
 `freesided cause-counts` prints how often each typed cause occurred over a
