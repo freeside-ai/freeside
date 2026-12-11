@@ -13,12 +13,16 @@ import (
 )
 
 const (
-	executionConfigurationItemPrefix = "system-health-execution-configuration-"
+	ExecutionConfigurationItemPrefix = "system-health-execution-configuration-"
 	leftOutProjectItemPrefix         = "system-health-project-left-out-"
 	leftOutProjectCode               = "project_left_out"
 )
 
 const ExecutionNotConfiguredCode = "execution_not_configured"
+
+func IsExecutionConfigurationItem(id domain.ItemID) bool {
+	return strings.HasPrefix(string(id), ExecutionConfigurationItemPrefix)
+}
 
 func convergeExecutionConfiguration(
 	ctx context.Context, st *store.Store, state ExecutionState, detail string, now func() time.Time,
@@ -38,7 +42,7 @@ func convergeExecutionConfiguration(
 		}
 		found := false
 		for _, item := range items {
-			if !strings.HasPrefix(string(item.ID), executionConfigurationItemPrefix) {
+			if !IsExecutionConfigurationItem(item.ID) {
 				continue
 			}
 			if !state.Runs() && item.HealthDiagnostic != nil && item.HealthDiagnostic.Code == code &&
@@ -73,7 +77,7 @@ func convergeExecutionConfiguration(
 		}
 		posture := domain.HealthPostureBlocking
 		item, err := domain.NewAttentionItem(domain.AttentionItemInput{
-			ID:        domain.ItemID(fmt.Sprintf("%s%d", executionConfigurationItemPrefix, serverState.Revision+1)),
+			ID:        domain.ItemID(fmt.Sprintf("%s%d", ExecutionConfigurationItemPrefix, serverState.Revision+1)),
 			ProjectID: "project-system", Subject: subject,
 			Type: domain.AttentionSystemHealth, Priority: domain.PriorityNormal,
 			Reason:            reason,
@@ -192,19 +196,17 @@ func executionStateDiagnostic(state ExecutionState, detail string) (code, reason
 		return "", ""
 	case ExecutionNotConfigured:
 		return ExecutionNotConfiguredCode, "Agent execution is not configured. " + executionDriverlessScope +
-			" Follow the README's real-run setup instructions to enable execution. On a deputy, this card " +
-			"closes on the next deputy start whose start-up checks pass."
+			" Follow the README's real-run setup instructions to enable execution."
 	case ExecutionAuthorityInUse:
 		return "app_authority_in_use", "Agent execution is off: another process, most likely a deputy run, " +
 			"held the App authority when this daemon started. " + executionDriverlessScope +
-			" This daemon restarts with execution on its own once that process lets go, and waits while a " +
-			"production rig lease exists. If no deputy run is running, a stale lease needs " +
-			"freesided rig recover. Run freesided execution resume to retry at once."
+			" This daemon restarts with execution on its own once the App authority is free. " +
+			"Run freesided execution resume to retry at once."
 	case ExecutionRigLeasePresent:
 		return "rig_lease_present", "Agent execution is off: a production rig lease existed when this daemon " +
-			"started, so a deputy run holds or held the App authority. " + executionDriverlessScope +
-			" Once the deputy run ends, run freesided execution resume to restart this daemon with execution. " +
-			"If no deputy run is running, the lease is stale: run freesided rig recover first."
+			"started, so another command holds or held the rig. " + executionDriverlessScope +
+			" Once that command ends, run freesided execution resume to restart this daemon with execution. " +
+			"If nothing holds the lease, it is stale: run freesided rig recover first."
 	case ExecutionPaused:
 		return "execution_paused", "Agent execution is paused: an operator ran freesided execution pause, " +
 			"and this daemon finished its running work and restarted without execution, so a deputy run " +
