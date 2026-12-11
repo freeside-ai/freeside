@@ -4,12 +4,12 @@
 # Builds a synthetic repository under a temp directory holding exit-root.sh,
 # its templates, and two commits whose implementer prompt differs, so a
 # rerun on the second commit is a prompt-package change. A stand-in `go`
-# writes a fake freesided whose subcommands agree with each other: `deputy`
-# emits a tree patch derived from the settings' prompt package and second
-# writer, reports a mismatch until agent_tree.commit holds that tree, and,
-# as the real one does, writes its composition manifest before it serves
-# and removes it on every stop, clean or not, and records the settings'
-# identities where `auth list` reads them; `prelaunch` derives
+# writes a fake freesided whose subcommands agree with each other: `auth
+# prepare` emits a tree patch derived from the settings' prompt package and
+# second writer, reports a mismatch until agent_tree.commit holds that tree,
+# and records the settings' identities where `auth list` reads them; `settings
+# import` and `settings set` record their arguments and refuse a second import
+# without `-update`; `deputy` refuses if called; `prelaunch` derives
 # first_missing from the same tree, a trust marker that `onboard -approve`
 # writes, and the image and recipe that approval prints;
 # `check-submission` refuses a policy without the two specification-policy
@@ -36,20 +36,21 @@
 # installation-intent stop, the reviewer-enrollment stop before the first
 # start and the resume once the store exists, the rerun on a new build or a
 # new enrollment, the serve wait, the review at the base ref's tip fetched
-# just before it (after a template pin moved to the tip, and after a deputy
-# start that moved the tip), a root recorded before the template's pin was
-# kept, a root whose state predates the onboarded record reviewing again,
-# the base ref moving alone rendering the new tip with no review and no
-# deputy start, a required base that differs from the fetched tip (at the
-# start, and after a deputy start moved the tip), a failed
+# just before it (after a template pin moved to the tip, and after auth
+# prepare ran while the tip moved), a root recorded before the template's pin
+# was kept, a root whose state predates the onboarded record reviewing again,
+# the base ref moving alone rendering the new tip with no review and no auth
+# prepare, a required base that differs from the fetched tip (at the start,
+# and after auth prepare ran while the tip moved), a failed
 # fetch, a review refused at a moved tip keeping the approval, an approval
 # run after the tip moved applying at the tip, the re-onboarding after a
 # moved review configuration, the re-pin of a newer approval's image, the
 # withheld ready while no recorded image serves the tip, the submit line,
 # port selection, the seeded-routing overlay, the scenario pass, the
-# refusals that create nothing, the production rig lease another root holds
-# refused before the fetch while this root's own lease, a rehearsal, and a
-# scenario go on, and the rehearsal (--rehearse): its exact
+# refusals that create nothing, an existing production rig lease (for this
+# root or another) refused before the fetch while a rehearsal and a scenario
+# go on, open system-health items that close on deputy start versus
+# client-only items and operator stops, and the rehearsal (--rehearse): its exact
 # call sequence, the builder's allowlisted flags and own registry port, the
 # tip's recipe, the built image in the probed settings, its single-use
 # root, a failed build, a failed probe, the submit-input check refusing a
@@ -251,8 +252,8 @@ tree_matches() { # <settings>
 }
 
 # prelaunch_tree_ok <root>: what the real prelaunch checks, the commit
-# against the patch the last deputy start wrote, not against the settings,
-# so a prompt change since that start goes unseen.
+# against the patch the last auth prepare wrote, not against the settings,
+# so a prompt change since that pass goes unseen.
 prelaunch_tree_ok() {
   local have patch=$1/daemon/agent-tree.patch
   have=$(tree_at_commit "$1/daemon/settings.json")
@@ -293,20 +294,21 @@ prelaunch)
     "$(jq -r '.approved_recipe' "$settings")" != "$FAKE_RECIPE2" ]]; then
     missing=approved_recipe
   fi
-  # A deputy-owned card holds admission until the case's deputy has
-  # started FAKE_CARD_STARTS times, as a start whose checks pass closes it.
-  card=false
-  if [[ "$missing" == null && "${FAKE_PRELAUNCH_MODE:-}" == deputy-card ]] &&
-    (($(grep -cx deputy "$STUB_DIR/calls.log" || true) < FAKE_CARD_STARTS)); then
-    card=true
-  fi
+  mode=${FAKE_PRELAUNCH_MODE:-}
   passed=false
-  [[ "$missing" != null || "${FAKE_PRELAUNCH_MODE:-}" == fail || "$card" == true ]] || passed=true
+  case $mode in
+  fail | health-deputy | health-client | health-operator-stop | health-operator-stop-empty | health-deputy-and-other)
+    passed=false
+    ;;
+  *)
+    [[ "$missing" != null ]] || passed=true
+    ;;
+  esac
   # Mode image-pending passes, as readiness does, with preflight's
   # implementer_image wording for a base no recorded image serves.
   pending=false
-  [[ "${FAKE_PRELAUNCH_MODE:-}" != image-pending ]] || pending=true
-  jq -n --arg m "$missing" --argjson passed "$passed" --argjson card "$card" --argjson pending "$pending" \
+  [[ "$mode" != image-pending ]] || pending=true
+  jq -n --arg m "$missing" --arg mode "$mode" --argjson passed "$passed" --argjson pending "$pending" \
     --arg base "$(jq -r '.repository.base_sha' "$settings")" '{
     passed: $passed,
     first_missing: (if $m == "null" then null else {prerequisite: $m, evidence: "fake", fix: "fake"} end),
@@ -314,92 +316,32 @@ prelaunch)
       [{group: "composition", name: "implementer_image", status: "passed",
         evidence: ("implementer image resolved exact digest sha256:fake and passed required tool probes; no recorded image serves base "
           + $base + ", so a daemon whose observed tip is that base starts ward on the admitted image, and writer attempts will hold under image_upkeep_pending until image upkeep records an image for the base")}]
-    elif $passed then [] elif $card then
-      [{group: "state", name: "system_health", status: "failed", evidence: "open items hold unattended admission"}]
+    elif $passed then []
+    elif $mode == "health-deputy" then
+      [{group: "state", name: "system_health", status: "failed", evidence: "open items hold unattended admission: system-health-execution-configuration-7"}]
+    elif $mode == "health-client" then
+      [{group: "state", name: "system_health", status: "failed", evidence: "open items hold unattended admission: system-health-agent-selection-retired-claude-main"}]
+    elif $mode == "health-operator-stop" then
+      [{group: "state", name: "system_health", status: "failed", evidence: "open items hold unattended admission: system-health-execution-configuration-7"}]
+    elif $mode == "health-operator-stop-empty" then
+      [{group: "state", name: "system_health", status: "failed", evidence: "an operator stop is in force: maintenance"}]
+    elif $mode == "health-deputy-and-other" then
+      [{group: "state", name: "system_health", status: "failed", evidence: "open items hold unattended admission: system-health-execution-configuration-7"},
+       {group: "rig", name: "rig", status: "failed", evidence: "fake failure"}]
     else [{group: "rig", name: "rig", status: "failed", evidence: "fake failure"}] end),
-    health_items: (if $card then [{id: "system-health-deputy-preflight-7", requested_decision: ["acknowledge"],
-      operator_stop: false, closes_on_deputy_start: true}] else [] end)
+    health_items: (if $mode == "health-deputy" or $mode == "health-deputy-and-other" then
+      [{id: "system-health-execution-configuration-7", requested_decision: ["acknowledge"], operator_stop: false, closes_on_deputy_start: true}]
+    elif $mode == "health-client" then
+      [{id: "system-health-agent-selection-retired-claude-main", requested_decision: ["acknowledge"], operator_stop: false, closes_on_deputy_start: false}]
+    elif $mode == "health-operator-stop" then
+      [{id: "system-health-execution-configuration-7", requested_decision: ["acknowledge"], operator_stop: true, closes_on_deputy_start: true}]
+    else [] end)
   }' | tee "$root/daemon/prelaunch.json"
   [[ "$passed" == true ]] || exit 1
   ;;
 deputy)
-  root=$(flag -root "$@")
-  settings=$root/daemon/settings.json
-  [[ "$(stat -c %a "$settings" 2>/dev/null || stat -f %Lp "$settings")" == 600 ]] || {
-    echo "freesided deputy: settings mode is not 0600" >&2
-    exit 2
-  }
-  echo "freesided deputy: build fake" >&2
-  case ${FAKE_DEPUTY_MODE:-} in
-  crash)
-    echo "freesided deputy: fake crash" >&2
-    exit 1
-    ;;
-  silent)
-    trap 'exit 0' TERM
-    while :; do sleep 0.1; done
-    ;;
-  slow)
-    # Longer than the case's stall limit in all, but never still for it.
-    for _ in $(seq 1 15); do
-      echo "freesided deputy: still checking" >&2
-      sleep 0.2
-    done
-    ;;
-  esac
-  manifest=$root/daemon/composition-manifest.json
-  rm -f "$manifest"
-  # stop <status>: the real deputy's lease release removes the manifest
-  # on every stop, so it binds nothing once the run is gone.
-  stop() {
-    rm -f "$manifest"
-    exit "$1"
-  }
-  : >"$root/daemon/freeside.db"
-  # Records the settings' identities as the real start does, keeping any
-  # other enrollment (an enroll-codex) and stamping a time each start
-  # changes, which adoption doesn't read.
-  enrollments=$root/daemon/fake-enrollments.json
-  [[ -f "$enrollments" ]] || echo '{"identities":[]}' >"$enrollments"
-  jq --argjson ids "$(jq -c '[.agent_tree.auth_identity, (.agent_tree.second_writer.auth_identity // empty)]' "$settings")" \
-    --arg now "$(date +%s)-$RANDOM" '
-    .identities |= reduce $ids[] as $id (.; if any(.[]; .id == $id) then . else . + [{id: $id, enabled: true,
-      enrollments: [{id: ($id + "/claude_code"), harness_client: "claude_code", route: "subscription",
-        auth_method: "setup_token", credential_mode: "volume"}]}] end)
-    | .identities[].enrollments[].recorded_at = $now' "$enrollments" >"$enrollments.tmp"
-  mv "$enrollments.tmp" "$enrollments"
-  if [[ "${FAKE_DEPUTY_MODE:-}" == exporter ]]; then
-    echo "freesided deputy: exporter_image failed; execution stays disabled (fake)" >&2
-    trap 'stop 0' TERM
-    echo '{"api_url":"http://x"}'
-    for _ in $(seq 1 300); do sleep 0.1; done
-    stop 0
-  fi
-  printf 'diff --git a/policy/lineup b/policy/lineup\nnew file mode 100644\n--- /dev/null\n+++ b/policy/lineup\n@@ -0,0 +1 @@\n+%s\n' \
-    "$(expected_lineup "$settings")" >"$root/daemon/agent-tree.patch"
-  if ! tree_matches "$settings"; then
-    echo "freesided deputy: agent_tree failed; execution stays disabled (fake mismatch)" >&2
-  else
-    # FAKE_MANIFEST_DIGEST moves the review configuration without moving
-    # the trust marker prelaunch checks, as a new exporter image does.
-    jq -n --arg d "${FAKE_MANIFEST_DIGEST:-$REVIEW_DIGEST}" '{review_configuration_digest: $d}' >"$manifest"
-    if [[ "$(cat "$root/daemon/fake-trust" 2>/dev/null)" != "$REVIEW_DIGEST" ]]; then
-      echo "freesided deputy: trust_profile failed; execution stays disabled (fake)" >&2
-    else
-      echo "freesided deputy: composition passed; manifest x" >&2
-    fi
-  fi
-  if [[ "${FAKE_DEPUTY_MODE:-}" == dirty-exit ]]; then
-    trap 'stop 1' TERM
-  else
-    trap 'stop 0' TERM
-  fi
-  # The base ref moves while the start runs, as #3518 and #3519 did.
-  [[ -z "${FAKE_DEPUTY_ADVANCES_TIP:-}" ]] || advance-upstream
-  printf '{"api_url":"http://%s","pairing_code":"ABCD","environment":"ephemeral","run_id":"r1"}\n' \
-    "$(jq -r '.listen' "$settings")"
-  for _ in $(seq 1 300); do sleep 0.1; done
-  stop 0
+  echo "fake freesided: exit-root must not start deputy" >&2
+  exit 2
   ;;
 onboard)
   n=$(find "$STUB_DIR" -name 'onboard-*.args' | wc -l | tr -d ' ')
@@ -499,13 +441,82 @@ probe-lineup)
   echo '{}'
   ;;
 auth)
-  [[ "${1:-}" == list ]] || {
-    echo "fake freesided: no auth ${1:-}" >&2
+  sub=${1:-}
+  shift || true
+  case $sub in
+  list)
+    db=$(flag -db "$@")
+    cat "$(dirname "$db")/fake-enrollments.json"
+    ;;
+  prepare)
+    printf 'auth-prepare\n' >>"${STUB_DIR:?}/calls.log"
+    db=$(flag -db "$@")
+    settings=$(flag -settings "$@")
+    out=$(flag -out "$@")
+    [[ "$(stat -c %a "$settings" 2>/dev/null || stat -f %Lp "$settings")" == 600 ]] || {
+      echo "freesided auth prepare: settings mode is not 0600" >&2
+      exit 1
+    }
+    if [[ "${FAKE_PREPARE_MODE:-}" == exporter ]]; then
+      echo "freesided auth prepare: exporter_image failed: fake" >&2
+      exit 1
+    fi
+    : >"$db"
+    enrollments=$(dirname "$db")/fake-enrollments.json
+    [[ -f "$enrollments" ]] || echo '{"identities":[]}' >"$enrollments"
+    jq --argjson ids "$(jq -c '[.agent_tree.auth_identity, (.agent_tree.second_writer.auth_identity // empty)]' "$settings")" \
+      --arg now "$(date +%s)-$RANDOM" '
+      .identities |= reduce $ids[] as $id (.; if any(.[]; .id == $id) then . else . + [{id: $id, enabled: true,
+        enrollments: [{id: ($id + "/claude_code"), harness_client: "claude_code", route: "subscription",
+          auth_method: "setup_token", credential_mode: "volume"}]}] end)
+      | .identities[].enrollments[].recorded_at = $now' "$enrollments" >"$enrollments.tmp"
+    mv "$enrollments.tmp" "$enrollments"
+    patch=$out/agent-tree.patch
+    printf 'diff --git a/policy/lineup b/policy/lineup\nnew file mode 100644\n--- /dev/null\n+++ b/policy/lineup\n@@ -0,0 +1 @@\n+%s\n' \
+      "$(expected_lineup "$settings")" >"$patch"
+    [[ -z "${FAKE_PREPARE_ADVANCES_TIP:-}" ]] || advance-upstream
+    if tree_matches "$settings"; then
+      jq -n --arg p "$patch" --arg d "${FAKE_PREPARE_DIGEST:-$REVIEW_DIGEST}" \
+        '{recorded_identities: ["claude-first"], agent_tree_matches: true, patch: $p, adopt_report: "", adopt_log: "", review_configuration_digest: $d}'
+    else
+      jq -n --arg p "$patch" \
+        '{recorded_identities: ["claude-first"], agent_tree_matches: false, patch: $p, adopt_report: "", adopt_log: ""}'
+    fi
+    ;;
+  *)
+    echo "fake freesided: no auth $sub" >&2
     exit 2
-  }
-  shift
-  db=$(flag -db "$@")
-  cat "$(dirname "$db")/fake-enrollments.json"
+    ;;
+  esac
+  ;;
+settings)
+  sub=${1:-}
+  shift || true
+  case $sub in
+  import)
+    printf 'settings-import\n' >>"${STUB_DIR:?}/calls.log"
+    printf '%s\n' "$@" >"$STUB_DIR/settings-import.args"
+    db=$(flag -db "$@")
+    marker=$(dirname "$db")/fake-settings-imported
+    has_update=false
+    if printf '%s\n' "$@" | grep -qx -- -update; then has_update=true; fi
+    if [[ -f "$marker" && "$has_update" == false ]]; then
+      echo "freesided settings: instance settings already have revision 1; rerun with -update" >&2
+      exit 1
+    fi
+    : >"$marker"
+    echo '{"instance_revision":1,"project":"fixture","project_revision":1,"changed":{"instance":[],"project":[]},"not_imported":[],"takes_effect":{"instance":"","project":[]}}'
+    ;;
+  set)
+    printf 'settings-set\n' >>"${STUB_DIR:?}/calls.log"
+    printf '%s\n' "$@" >>"$STUB_DIR/settings-set.args"
+    echo '{"revision":{"revision":1},"takes_effect":"at the daemon'\''s next start"}'
+    ;;
+  *)
+    echo "fake freesided: no settings $sub" >&2
+    exit 2
+    ;;
+  esac
   ;;
 *)
   echo "fake freesided: no $cmd" >&2
@@ -577,9 +588,7 @@ pin_template() {
   mv "$1/settings.json.tmp" "$1/settings.json"
 }
 
-# deputy_calls_before_review: how many deputy starts the case's run logged
-# before its first onboard call.
-deputy_calls_before_review() { sed '/^onboard$/q' "$CASE_DIR/calls.log" | grep -cx deputy || true; }
+prepare_calls_before_review() { sed '/^onboard$/q' "$CASE_DIR/calls.log" | grep -cx auth-prepare || true; }
 REPO_SLUG=freeasinbird/freeside-review-challenge
 
 # The reviewer's enrolled store, which every case but the enrollment stop
@@ -659,8 +668,7 @@ if grep -qx -- -approve "$CASE_DIR"/onboard-*.args; then report_failure "the scr
 assert_line "$CASE_DIR/onboard-1.args" "$REVIEW_DIGEST"
 assert_not_exists "$FIX/daemon/composition-manifest.json"
 assert_eq "$(jq -r .review_configuration_digest "$FIX/exit-root.json")" "$REVIEW_DIGEST" 'state review digest'
-mode=$(stat -c %a "$FIX/logs/composition-manifest.json" 2>/dev/null || stat -f %Lp "$FIX/logs/composition-manifest.json" 2>/dev/null || true)
-assert_eq "$mode" 600 'manifest copy mode'
+if grep -qx deputy "$CASE_DIR/calls.log"; then report_failure "exit-root started the deputy"; else ok; fi
 assert_line "$CASE_DIR/onboard-1.args" "$CLONE"
 # The review runs at the base ref's tip.
 assert_line "$CASE_DIR/onboard-1.args" "$(upstream_tip)"
@@ -715,11 +723,17 @@ assert_not_exists "$CASE_DIR/go.log"
 assert_not_exists "$CASE_DIR/onboard-1.args"
 assert_line "$CASE_DIR/prelaunch.args" '-no-live'
 assert_line "$CASE_DIR/prelaunch.args" "$FIX/inputs/policy.json"
-assert_line "$CASE_DIR/stdout" "submit=$FIX/builds/$SHA1/freesided submit -db $FIX/daemon/freeside.db -require-composition \
+assert_line "$CASE_DIR/stdout" "submit=$FIX/builds/$SHA1/freesided submit -db $FIX/daemon/freeside.db \
 -project fixture -task $FIX/inputs/task.md -policy $FIX/inputs/policy.json -publication $FIX/inputs/publication.json \
 -work-unit $FIX/inputs/work-unit.json"
+assert_contains "ready: start the deputy with $FIX/builds/$SHA1/freesided deputy -root $FIX -listen 100.64.0.9:9100 -prod-daemon /Users/<you>/Applications/Freeside.app/Contents/Resources/freesided -memory-budget-mib 16384, attach a client with the client= command, then run the submit= command once the deputy logs 'ready for submissions'"
+assert_line "$CASE_DIR/settings-import.args" "$FIX/daemon/settings.json"
+assert_line "$CASE_DIR/settings-import.args" '-update'
+assert_eq "$(jq -r 'has("settings_imported")' "$FIX/exit-root.json")" 'false' 'no settings_imported state key'
+assert_line "$CASE_DIR/settings-set.args" 'execution'
+assert_line "$CASE_DIR/settings-set.args" 'enabled'
 
-begin_case "a rerun on a new build rebuilds, re-adopts, and keeps the root, database, and port"
+begin_case "a rerun on a new build rebuilds, re-adopts, updates stored settings, and keeps the root, database, and port"
 old_tip=$(git -C "$TREE" rev-parse exit-root/fixture)
 run_exit_root --pass fixture --build "$SHA2" --machine "$MACHINE" fix
 assert_rc 0
@@ -731,24 +745,35 @@ assert_eq "$(jq -r .prompts.prompt_package "$FIX/daemon/settings.json")" "$FIX/b
 assert_eq "$(jq -r .images.agent "$FIX/daemon/settings.json")" "$FAKE_IMAGE" 'image kept'
 if [[ -f "$FIX/daemon/freeside.db" ]]; then ok; else report_failure "database gone"; fi
 assert_not_exists "$CASE_DIR/onboard-1.args"
+assert_line "$CASE_DIR/settings-import.args" '-update'
+assert_not_exists "$CASE_DIR/settings-set.args"
 assert_line "$CASE_DIR/stdout" 'api_url=http://100.64.0.9:9100'
 
-begin_case "a rerun with nothing changed starts no deputy and commits nothing"
+begin_case "a rerun with nothing changed runs no auth prepare and commits nothing"
 old_tip=$(git -C "$TREE" rev-parse exit-root/fixture)
 run_exit_root --pass fixture --build "$SHA2" --machine "$MACHINE" fix
 assert_rc 0
-if grep -qx deputy "$CASE_DIR/calls.log"; then report_failure "an unchanged rerun started the deputy"; else ok; fi
+if grep -qx auth-prepare "$CASE_DIR/calls.log"; then report_failure "an unchanged rerun ran auth prepare"; else ok; fi
 assert_eq "$(git -C "$TREE" rev-parse exit-root/fixture)" "$old_tip" 'tree branch unchanged'
 assert_not_exists "$CASE_DIR/go.log"
 
-begin_case "a new enrollment starts the deputy once"
+begin_case "a rerun for another project turns that project's switch on"
+jq '.switched_on_project = "earlier-project"' "$FIX/exit-root.json" >"$CASE_DIR/state.json"
+cp "$CASE_DIR/state.json" "$FIX/exit-root.json"
+run_exit_root --pass fixture --build "$SHA2" --machine "$MACHINE" fix
+assert_rc 0
+assert_line "$CASE_DIR/settings-set.args" 'enabled'
+assert_line "$CASE_DIR/settings-set.args" 'fixture'
+assert_eq "$(jq -r .switched_on_project "$FIX/exit-root.json")" 'fixture' 'switched-on project'
+
+begin_case "a new enrollment runs auth prepare once"
 jq '.identities[0].enrollments += [{id: "claude-first/codex", harness_client: "codex", route: "subscription",
   auth_method: "chatgpt", credential_mode: "volume", recorded_at: "enrolled"}]' "$FIX/daemon/fake-enrollments.json" \
   >"$CASE_DIR/enrollments.json"
 cp "$CASE_DIR/enrollments.json" "$FIX/daemon/fake-enrollments.json"
 run_exit_root --pass fixture --build "$SHA2" --machine "$MACHINE" fix
 assert_rc 0
-assert_eq "$(grep -cx deputy "$CASE_DIR/calls.log")" 1 'deputy starts after the enrollment'
+assert_eq "$(grep -cx auth-prepare "$CASE_DIR/calls.log")" 1 'auth prepare calls after the enrollment'
 
 begin_case "a rerun is refused while something listens on the root's port"
 FAKE_LISTENING=9100 run_exit_root --pass fixture --build "$SHA2" --machine "$MACHINE" fix
@@ -875,47 +900,29 @@ case $approval in
 *) report_failure "approval is not the enrollment commands: $(cat "$CASE_DIR/stdout")" ;;
 esac
 assert_not_contains 'approved-recipe'
-if grep -qx deputy "$CASE_DIR/calls.log" 2>/dev/null; then report_failure "the stop started the deputy"; else ok; fi
+if grep -qx auth-prepare "$CASE_DIR/calls.log" 2>/dev/null; then report_failure "the stop ran auth prepare"; else ok; fi
 assert_not_exists "$UNENROLLED/auth.json"
 mkdir -p "$UNENROLLED"
 printf '{}\n' >"$UNENROLLED/auth.json"
 run_exit_root --pass fixture --build "$SHA1" --machine "$M" unenrolled
 assert_rc 3
-if grep -qx deputy "$CASE_DIR/calls.log"; then ok; else report_failure "the rerun with the store did not start the deputy"; fi
+if grep -qx auth-prepare "$CASE_DIR/calls.log"; then ok; else report_failure "the rerun with the store did not run auth prepare"; fi
 assert_not_contains 'codex_enrollment'
 case $(sed -n 's/^approval=//p' "$CASE_DIR/stdout") in
 *" onboard $REPO_SLUG "*"-approve $APPROVAL_DIGEST "*) ok ;;
 *) report_failure "the rerun did not go on to the onboarding approval: $(cat "$CASE_DIR/stdout")" ;;
 esac
 
-begin_case "a deputy that does not exit 0 fails with the rig-recover hint"
-FAKE_DEPUTY_MODE=dirty-exit run_exit_root --pass fixture --build "$SHA1" --machine "$MACHINE" dirty
+begin_case "a failed auth prepare stops before onboarding"
+FAKE_PREPARE_MODE=exporter run_exit_root --pass fixture --build "$SHA1" --machine "$MACHINE" exporter
 assert_rc 1
-assert_contains 'the deputy exited 1; it may have left the rig lease'
-
-begin_case "a start that stops before the tree comparison names its failure"
-FAKE_DEPUTY_MODE=exporter run_exit_root --pass fixture --build "$SHA1" --machine "$MACHINE" exporter
-assert_rc 1
-assert_contains 'stopped before its tree comparison: freesided deputy: exporter_image failed'
+assert_contains 'auth prepare failed'
 assert_not_exists "$CASE_DIR/onboard-1.args"
 
 begin_case "prelaunch failures with nothing left to onboard fail before the probe"
 FAKE_PRELAUNCH_MODE=fail run_exit_root --pass fixture --build "$SHA2" --machine "$MACHINE" fix
 assert_rc 1
 assert_contains 'prelaunch failed with nothing left to onboard'
-assert_not_exists "$CASE_DIR/probe.args"
-
-begin_case "a deputy-owned card gets one deputy start, then prelaunch passes"
-FAKE_PRELAUNCH_MODE=deputy-card FAKE_CARD_STARTS=1 run_exit_root --pass fixture --build "$SHA2" --machine "$MACHINE" fix
-assert_rc 0
-assert_eq "$(grep -cx deputy "$CASE_DIR/calls.log")" 1 'deputy starts'
-if [[ -f "$CASE_DIR/probe.args" ]]; then ok; else report_failure "the run stopped before the probe"; fi
-
-begin_case "a deputy-owned card one start does not clear stops after that start"
-FAKE_PRELAUNCH_MODE=deputy-card FAKE_CARD_STARTS=2 run_exit_root --pass fixture --build "$SHA2" --machine "$MACHINE" fix
-assert_rc 1
-assert_contains 'one deputy start did not clear system-health-deputy-preflight-7'
-assert_eq "$(grep -cx deputy "$CASE_DIR/calls.log")" 1 'deputy starts'
 assert_not_exists "$CASE_DIR/probe.args"
 
 begin_case "the seeded-routing overlay adds the second writer, routing, and pool limits"
@@ -965,26 +972,6 @@ run_exit_root --pass scenario:quota-park --build "$SHA1" --machine "$MACHINE" pa
 assert_rc 2
 assert_contains 'single-use'
 
-begin_case "a deputy whose log keeps growing is waited for past the stall limit"
-# The limit counts whole seconds, so 2 allows the fake's short silent steps
-# while its 3 s of logging still outlasts it.
-FAKE_DEPUTY_MODE=slow EXIT_ROOT_SERVE_STALL_SECONDS=2 run_exit_root --pass fixture --build "$SHA1" --machine "$MACHINE" slow
-assert_rc 3
-assert_line "$CASE_DIR/stdout" "root=$ROOTS/slow"
-assert_not_contains 'timed out'
-
-begin_case "a deputy whose log stays still times out with its own message"
-FAKE_DEPUTY_MODE=silent EXIT_ROOT_SERVE_STALL_SECONDS=1 run_exit_root --pass fixture --build "$SHA1" --machine "$MACHINE" silent
-assert_rc 1
-assert_contains 'the deputy timed out after'
-assert_not_contains 'exited'
-
-begin_case "a deputy that exits before it serves says so, with its status"
-FAKE_DEPUTY_MODE=crash run_exit_root --pass fixture --build "$SHA1" --machine "$MACHINE" crash
-assert_rc 1
-assert_contains 'the deputy exited before it served (status 1)'
-assert_not_contains 'timed out'
-
 begin_case "a second tree commit succeeds when the checkout's HEAD and working tree hold other policy files"
 OP_TREE=$TMP/operator-tree
 git_q init "$OP_TREE"
@@ -1006,7 +993,7 @@ assert_eq "$(git -C "$OP_TREE" show "$tip:policy/lineup")" \
   "lineup $(cksum <"$ROOTS/optree/builds/$SHA2/src/prompts/phase-1a/implementer.md" | cut -d' ' -f1) none" 'tree holds the second patch'
 assert_eq "$(git -C "$OP_TREE" status --porcelain)" ' M policy/lineup' 'operator checkout unchanged'
 
-begin_case "a moved template pin reviews the tip before any deputy start, and a rerun before its approval stops for it"
+begin_case "a moved template pin reviews the tip before any auth prepare, and a rerun before its approval stops for it"
 TPL=$TMP/moves-template
 cp -R "$REPO/scripts/exit-root/passes/fixture" "$TPL"
 run_exit_root --pass fixture --template "$TPL" --build "$SHA1" --machine "$MACHINE" moves
@@ -1023,7 +1010,7 @@ run_exit_root --pass fixture --template "$TPL" --build "$SHA1" --machine "$MACHI
 assert_rc 3
 # onboard-1 is the first review and onboard-2 the operator's approval.
 assert_line "$CASE_DIR/onboard-3.args" "$(upstream_tip)"
-assert_eq "$(deputy_calls_before_review)" 0 'deputy starts before the review'
+assert_eq "$(prepare_calls_before_review)" 0 'auth prepare calls before the review'
 assert_eq "$(jq -r .repository.base_sha "$ROOTS/moves/daemon/settings.json")" "$(upstream_tip)" 'rendered base is the fetched tip'
 assert_eq "$(jq -r '.onboarded.base_sha, .onboarded.template_base_sha' "$ROOTS/moves/exit-root.json" | tr '\n' ' ')" \
   "$(upstream_tip) $NEW_BASE " 'state binds the reviewed tip and the new pin'
@@ -1066,18 +1053,19 @@ assert_eq "$(jq -r .images.agent "$ROOTS/moves/daemon/settings.json")" "$FAKE_IM
 # reads (#3556).
 assert_eq "$(jq -r '.approved_recipe, (.retained_recipes | join(","))' "$ROOTS/moves/daemon/settings.json" | tr '\n' ' ')" \
   "$FAKE_RECIPE2 $FAKE_RECIPE " 'new recipe approved and the replaced one retained'
-assert_eq "$(grep -cx deputy "$CASE_DIR/calls.log")" 1 'deputy starts for the new image'
+assert_eq "$(grep -cx auth-prepare "$CASE_DIR/calls.log")" 1 'auth prepare calls for the new image'
+assert_line "$CASE_DIR/settings-set.args" 'retained_recipes'
 
 begin_case "a moved review configuration re-onboards with the new digest"
 NEW_DIGEST="sha256:$(printf '7%.0s' $(seq 1 64))"
 jq '.writers.implementer.effort = "medium"' "$TPL/settings.json" >"$CASE_DIR/t.json"
 mv "$CASE_DIR/t.json" "$TPL/settings.json"
-FAKE_MANIFEST_DIGEST=$NEW_DIGEST run_exit_root --pass fixture --template "$TPL" --build "$SHA1" --machine "$MACHINE" moves
+FAKE_PREPARE_DIGEST=$NEW_DIGEST run_exit_root --pass fixture --template "$TPL" --build "$SHA1" --machine "$MACHINE" moves
 assert_rc 3
 assert_line "$CASE_DIR/onboard-1.args" "$NEW_DIGEST"
 
-begin_case "a tip that moves during the first deputy start is the tip the first review covers"
-FAKE_DEPUTY_ADVANCES_TIP=1 run_exit_root --pass fixture --build "$SHA1" --machine "$MACHINE" racing
+begin_case "a tip that moves during auth prepare is the tip the first review covers"
+FAKE_PREPARE_ADVANCES_TIP=1 run_exit_root --pass fixture --build "$SHA1" --machine "$MACHINE" racing
 assert_rc 3
 assert_line "$CASE_DIR/onboard-1.args" "$(upstream_tip)"
 
@@ -1116,7 +1104,7 @@ assert_rc 3
 assert_line "$CASE_DIR/onboard-1.args" "$(upstream_tip)"
 assert_eq "$(jq -r .onboarded.base_sha "$ROOTS/older/exit-root.json")" "$(upstream_tip)" 'the review recorded what it bound'
 
-begin_case "the base ref moving after a review renders the new tip with no review and no deputy start"
+begin_case "the base ref moving after a review renders the new tip with no review and no auth prepare"
 # Settle the root at the current tip, then move only the tip.
 run_exit_root --pass fixture --build "$SHA2" --machine "$MACHINE" fix
 assert_rc 0
@@ -1125,7 +1113,7 @@ mv "$CASE_DIR/calls.log" "$CASE_DIR/calls-settle.log"
 run_exit_root --pass fixture --build "$SHA2" --machine "$MACHINE" fix
 assert_rc 0
 assert_not_exists "$CASE_DIR/onboard-1.args"
-if grep -qx deputy "$CASE_DIR/calls.log"; then report_failure "a moved tip alone started the deputy"; else ok; fi
+if grep -qx auth-prepare "$CASE_DIR/calls.log"; then report_failure "a moved tip alone ran auth prepare"; else ok; fi
 assert_eq "$(jq -r .repository.base_sha "$FIX/daemon/settings.json")" "$(upstream_tip)" 'deputy renders the fetched tip'
 if git -C "$CLONE" cat-file -e "$(upstream_tip)^{commit}" 2>/dev/null; then ok; else report_failure "the checkout lacks the fetched tip"; fi
 
@@ -1151,12 +1139,12 @@ assert_rc 1
 assert_contains "the base ref's live tip is $(upstream_tip)"
 if cmp -s "$APPROVED" "$CASE_DIR/approved-before.json"; then ok; else report_failure "the refused review moved or changed the approval"; fi
 assert_eq "$(superseded)" "$superseded_before" 'superseded approvals after a refusal'
-if grep -qx deputy "$CASE_DIR/calls.log"; then report_failure "the refused run started the deputy"; else ok; fi
+if grep -qx auth-prepare "$CASE_DIR/calls.log"; then report_failure "the refused run ran auth prepare"; else ok; fi
 mv "$CASE_DIR/calls.log" "$CASE_DIR/calls-refused.log"
 FAKE_ONBOARD_MODE=carry run_exit_root --pass fixture --template "$TPL" --build "$SHA1" --machine "$MACHINE" carry
 assert_rc 0
 assert_line "$CASE_DIR/onboard-2.args" "$(upstream_tip)"
-assert_eq "$(deputy_calls_before_review)" 0 'deputy starts before the rerun review'
+assert_eq "$(prepare_calls_before_review)" 0 'auth prepare calls before the rerun review'
 assert_eq "$(jq -r .onboarded.template_base_sha "$ROOTS/carry/exit-root.json")" '' 'rerun answered the dropped pin'
 
 begin_case "an approval run after the tip moved applies at the tip, and the state binds it"
@@ -1196,11 +1184,11 @@ if cmp -s "$FIX/daemon/settings.json" "$CASE_DIR/settings-before.json" &&
   cmp -s "$FIX/exit-root.json" "$CASE_DIR/state-before.json"; then ok; else report_failure "the refused rerun changed the root"; fi
 assert_not_exists "$CASE_DIR/calls.log"
 
-begin_case "a required base the tip moves past during the first deputy start is refused before the review"
+begin_case "a required base the tip moves past during auth prepare is refused before the review"
 TPL=$CASE_DIR/pinned
 cp -R "$REPO/scripts/exit-root/passes/fixture" "$TPL"
 pin_template "$TPL" "$(upstream_tip)"
-FAKE_DEPUTY_ADVANCES_TIP=1 run_exit_root --pass fixture --template "$TPL" --build "$SHA1" --machine "$MACHINE" pinned-race
+FAKE_PREPARE_ADVANCES_TIP=1 run_exit_root --pass fixture --template "$TPL" --build "$SHA1" --machine "$MACHINE" pinned-race
 assert_rc 2
 assert_contains "but main moved to $(upstream_tip) before the onboarding review"
 if grep -qx onboard "$CASE_DIR/calls.log"; then report_failure "the refused run reviewed"; else ok; fi
@@ -1262,15 +1250,18 @@ assert_not_exists "$CASE_DIR/roots"
 assert_not_exists "$CASE_DIR/go.log"
 rm -f "$RIG_MANIFEST"
 
-begin_case "this root's own rig lease goes on, for the deputy to recover"
+begin_case "this root's own rig lease is refused with the rig recover command, since prelaunch refuses it"
 M=$CASE_DIR/machine.json
 make_machine "$M" "$CASE_DIR/roots"
 # The daemon records the state root with symlinks resolved, as macOS's
 # /var -> /private/var temp paths are.
-write_rig_manifest "$(cd -P "$CASE_DIR" && pwd -P)/roots/own/daemon"
+OWN_STATE_ROOT="$(cd -P "$CASE_DIR" && pwd -P)/roots/own/daemon"
+write_rig_manifest "$OWN_STATE_ROOT"
 run_exit_root --pass fixture --build "$SHA1" --machine "$M" own
-assert_rc 3
-assert_line "$CASE_DIR/stdout" "root=$CASE_DIR/roots/own"
+assert_rc 2
+assert_contains "freesided rig recover -state-root $OWN_STATE_ROOT -confirm"
+assert_not_exists "$CASE_DIR/roots"
+assert_not_exists "$CASE_DIR/go.log"
 rm -f "$RIG_MANIFEST"
 
 begin_case "a scenario pass ignores another root's rig lease"
@@ -1287,12 +1278,43 @@ begin_case "a tip no recorded image serves withholds ready, and a rerun once it 
 FAKE_PRELAUNCH_MODE=image-pending run_exit_root --pass fixture --build "$SHA2" --machine "$MACHINE" fix
 assert_rc 1
 assert_contains "no recorded image serves main's tip $(upstream_tip) yet, so a submit now would hold under image_upkeep_pending"
+assert_contains "-memory-budget-mib 16384"
 if grep -q '^submit=' "$CASE_DIR/stdout"; then report_failure "a root with no image for its tip printed submit="; else ok; fi
 assert_not_contains 'ready:'
 assert_not_exists "$CASE_DIR/probe.args"
 run_exit_root --pass fixture --build "$SHA2" --machine "$MACHINE" fix
 assert_rc 0
 if grep -q '^submit=' "$CASE_DIR/stdout"; then ok; else report_failure "the rerun with an image printed no submit="; fi
+
+begin_case "a root whose settings were imported outside exit-root reruns cleanly with -update"
+: >"$FIX/daemon/fake-settings-imported"
+jq 'del(.settings_imported)' "$FIX/exit-root.json" >"$FIX/exit-root.json.tmp"
+mv "$FIX/exit-root.json.tmp" "$FIX/exit-root.json"
+run_exit_root --pass fixture --build "$SHA2" --machine "$MACHINE" fix
+assert_rc 0
+assert_line "$CASE_DIR/settings-import.args" '-update'
+
+begin_case "an open closes_on_deputy_start health item lets exit-root import fixed settings and reach ready"
+M=$CASE_DIR/machine-fixed.json
+make_machine "$M" "$ROOTS" '.settings.memory_budget_mib = 12288'
+FAKE_PRELAUNCH_MODE=health-deputy run_exit_root --pass fixture --build "$SHA2" --machine "$M" fix
+assert_rc 0
+assert_contains 'open system-health items (system-health-execution-configuration-7) close on the deputy start'
+assert_line "$CASE_DIR/settings-import.args" '-update'
+assert_eq "$(jq -r .memory_budget_mib "$FIX/daemon/settings.json")" 12288 'fixed memory_budget_mib rendered and imported'
+assert_contains "ready: start the deputy with $FIX/builds/$SHA2/freesided deputy -root $FIX -listen 100.64.0.9:9100 -prod-daemon /Users/<you>/Applications/Freeside.app/Contents/Resources/freesided -memory-budget-mib 12288,"
+# Restore the machine's original settings on $FIX for any later case.
+run_exit_root --pass fixture --build "$SHA2" --machine "$MACHINE" fix
+assert_rc 0
+
+begin_case "a client-only health item, an operator stop, or another failure alongside health still dies"
+for mode in health-client health-operator-stop health-operator-stop-empty health-deputy-and-other; do
+  rm -f "$CASE_DIR/settings-import.args"
+  FAKE_PRELAUNCH_MODE=$mode run_exit_root --pass fixture --build "$SHA2" --machine "$MACHINE" fix
+  assert_rc 1
+  assert_not_contains 'ready:'
+  assert_not_exists "$CASE_DIR/settings-import.args"
+done
 
 begin_case "usage errors and an unknown pass create nothing"
 run_exit_root --pass fixture --machine "$MACHINE" nobuild
