@@ -845,15 +845,12 @@ func (s *Service) ListAttentionItemDeliveries(ctx context.Context, id domain.Ite
 		if err := validateSnapshot(state, itemState); err != nil {
 			return err
 		}
-		values, err := tx.ListAttentionDeliveries(ctx)
+		values, err := tx.ListAttentionDeliveriesForItem(ctx, id)
 		if err != nil {
 			return err
 		}
-		out = make([]AttentionDeliverySnapshot, 0)
+		out = make([]AttentionDeliverySnapshot, 0, len(values))
 		for _, value := range values {
-			if value.Value.ItemID != id {
-				continue
-			}
 			if err := validateSnapshot(state, value.Snapshot); err != nil {
 				return err
 			}
@@ -945,7 +942,7 @@ func (s *Service) GetRun(ctx context.Context, id domain.RunID) (RunSnapshot, err
 		if err := validateSnapshot(state, value.Snapshot); err != nil {
 			return err
 		}
-		items, err := tx.ListAttentionItems(ctx)
+		items, err := tx.ListAttentionItemsForRun(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -1000,7 +997,7 @@ func (s *Service) GetRunTimeline(ctx context.Context, id domain.RunID) (RunTimel
 		if err := validateSnapshot(state, run.Snapshot); err != nil {
 			return err
 		}
-		items, err := tx.ListAttentionItems(ctx)
+		items, err := tx.ListAttentionItemsForRun(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -1049,20 +1046,29 @@ func (s *Service) GetRunTimeline(ctx context.Context, id domain.RunID) (RunTimel
 }
 
 func (s *Service) GetConversation(ctx context.Context, id domain.ConversationID) (ConversationSnapshot, error) {
-	state, values, err := readSnapshots(ctx, s.store, (*store.ReadTx).ListConversations)
+	var out ConversationSnapshot
+	err := s.store.Read(ctx, func(tx *store.ReadTx) error {
+		state, err := tx.ServerState(ctx)
+		if err != nil {
+			return err
+		}
+		if err := validateServerState(state); err != nil {
+			return err
+		}
+		value, err := tx.GetConversationSnapshot(ctx, id)
+		if err != nil {
+			return err
+		}
+		if err := validateSnapshot(state, value.Snapshot); err != nil {
+			return err
+		}
+		out = conversationSnapshot(value.Value, value.Snapshot)
+		return nil
+	})
 	if err != nil {
 		return ConversationSnapshot{}, fmt.Errorf("get conversation %q: %w", id, err)
 	}
-	for _, value := range values {
-		if value.Value.ID != id {
-			continue
-		}
-		if err := validateSnapshot(state, value.Snapshot); err != nil {
-			return ConversationSnapshot{}, fmt.Errorf("get conversation %q: %w", id, err)
-		}
-		return conversationSnapshot(value.Value, value.Snapshot), nil
-	}
-	return ConversationSnapshot{}, fmt.Errorf("get conversation %q: %w", id, store.ErrNotFound)
+	return out, nil
 }
 
 func readSnapshots[T any](ctx context.Context, st *store.Store, list func(*store.ReadTx, context.Context) ([]store.Snapshotted[T], error)) (store.ServerState, []store.Snapshotted[T], error) {
