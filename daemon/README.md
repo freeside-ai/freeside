@@ -1545,6 +1545,79 @@ The full reports are in [PR #1878](https://github.com/freeside-ai/freeside/pull/
 These are one pair of observations; timing varies with machine and run
 conditions, and five-second sampling can miss brief competing test activity.
 
+## Benchmarking With perf-bench
+
+Run reproducible, noise-gated Go benchmarks from the repository root with
+`scripts/perf-bench.sh` (backed by stdlib-only `scripts/perf-bench.py`):
+
+```sh
+scripts/perf-bench.sh calibrate --checkout "$PWD" --out "$(mktemp -d)/aa" \
+  --bench AtScale --rounds 6 --benchtime 200ms ./internal/signet
+scripts/perf-bench.sh interleave --base /path/to/base --head /path/to/head \
+  --out "$(mktemp -d)/ab" --bench AtScale --rounds 10 ./internal/signet
+scripts/perf-bench.sh compare /path/to/ab/base /path/to/ab/head
+scripts/perf-bench.sh capture --checkout "$PWD" --out "$(mktemp -d)/cap" \
+  --bench IgnoreRules --count 10 ./internal/importer
+```
+
+Timed runs call each checkout's `bash scripts/check.sh daemon test --` with
+`-run '^$' -bench <regex> -benchmem -p 1`, so they share the slot limit, git
+shim, decoy check, and macOS sandbox. Unless `--no-warm` is passed, each
+checkout runs one untimed warm-up pass (`-run '^$' -bench '^$' -p 1`) first so
+compilation does not overlap timed samples. Raw output goes to `bench.txt`, and
+`fingerprint.json` is written last; a failed run leaves no sidecar. During timed
+passes (excluding warm-up and any slot-wait time), the runner begins sampling
+1-minute host load once benchmark output appears, then samples every 5 seconds
+and again after the pass exits, recording `start`, `end`, and `max` in
+`load_1m`. Every
+`--out` directory must be new or empty and must sit outside the checkout(s)
+being measured. The runner never deletes or overwrites files and never manages
+git worktrees.
+
+Run `calibrate` first on the host you plan to measure. It interleaves the same
+checkout as both `a` and `b` (`OUT/a` and `OUT/b`) and compares them. Treat any
+later A/B delta that falls within that A/A spread as host noise. For real A/B
+comparisons, `interleave` alternates base and head round by round (`-count 1`
+per side; odd rounds run base then head, even rounds run head then base) so
+slow drift hits both sides equally.
+
+`compare` delegates all statistics to `BENCHSTAT`, pinned by default to
+`go run golang.org/x/perf/cmd/benchstat@v0.0.0-20261209194708-331cfee220ce`.
+Set `BENCHSTAT` in the environment to use an installed binary; network access
+to the Go module proxy is needed only for the first `go run` fetch. By default,
+`compare` refuses (exit 3) without calling `benchstat` when either directory
+lacks `fingerprint.json` or `bench.txt`, when must-match fingerprint fields
+(`os`, `arch`, `cpu`, `go_version`, `gomaxprocs`, `ncpu`, `cache_state`,
+`count`, `benchtime`, `bench`, `packages`) differ, or when either side's peak
+1-minute load (`load_1m.max`) exceeds `--max-load` (default: that side's
+`ncpu`). Pass `--allow-mismatch` or `--allow-load` to turn the matching refusal
+into a warning in the output. Counts below 6 always emit a warning because
+`benchstat` cannot compute 95% confidence intervals. Pass `--json` for a
+`perf-bench/v1` JSON document bounded to `--max-rows` rows (default 40). Exit
+codes are `0` (success), `1` (run, tool, or parse failure), `2` (usage or
+output-path error), and `3` (comparison refused).
+
+To evaluate a candidate PGO profile against the same checkout:
+
+```sh
+scripts/perf-bench.sh capture --checkout "$PWD" --out "$(mktemp -d)/prof" \
+  --bench IgnoreRules --count 1 --cpuprofile ./internal/importer
+scripts/perf-bench.sh merge-profiles --out /tmp/candidate.pgo /path/to/prof/cpu.pprof
+scripts/perf-bench.sh interleave --base "$PWD" --head "$PWD" \
+  --out "$(mktemp -d)/pgo-ab" --bench IgnoreRules --rounds 10 \
+  --pgo-head /tmp/candidate.pgo ./internal/importer
+scripts/perf-bench.sh compare /path/to/pgo-ab/base /path/to/pgo-ab/head
+```
+
+`capture --cpuprofile` accepts one package only and writes `cpu.pprof` and
+`<pkg>.test` into `--out`. It runs `check.sh` with `DAEMON_TEST_SANDBOX=0`
+because `scripts/daemon-test.sb` on macOS denies writes to caller directories
+outside the Go caches and the slot's temporary directories (which are removed
+at exit). Only benchmarks run (`-run '^$'`). `merge-profiles` runs
+`go tool pprof -proto` and refuses an existing `--out` file. `--pgo`,
+`--pgo-base`, and `--pgo-head` pass `-pgo=<file>` to `go test` and record the
+file's SHA-256 in the sidecar's `pgo` field.
+
 ## GitHub App Credential Onboarding
 
 The default publish identity is one public GitHub App owned by the operator's
