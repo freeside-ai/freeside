@@ -273,7 +273,7 @@ public final class SyncCoordinator {
             save: { [weak self] in self?.saveSubmissionAttachments($0) ?? false },
             load: { [weak self] in self?.submissionAttachments.load(digest: $0) },
             release: { [weak self] in self?.releaseSubmissionAttachments($0) })
-        store.comprehensionObserver = { [weak self] in _ = self?.persist() }
+        store.comprehensionObserver = { [weak self] in self?.persistSnapshot() }
     }
 
     private func postRoundHousekeeping() async {

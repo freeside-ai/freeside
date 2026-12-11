@@ -10,6 +10,39 @@ private final class StoreBox: @unchecked Sendable {
     var store: InboxStore?
 }
 
+private final class CountingCacheStore: CacheStore, @unchecked Sendable {
+    private let wrapped = InMemoryCacheStore()
+    private let lock = NSLock()
+    private var _saveCount = 0
+    private var _saveSnapshotCount = 0
+
+    var saveCount: Int {
+        lock.withLock { _saveCount }
+    }
+
+    var saveSnapshotCount: Int {
+        lock.withLock { _saveSnapshotCount }
+    }
+
+    func load() -> CachedState? {
+        wrapped.load()
+    }
+
+    func save(_ state: CachedState) throws {
+        lock.withLock { _saveCount += 1 }
+        try wrapped.save(state)
+    }
+
+    func saveSnapshot(_ state: CachedState) {
+        lock.withLock { _saveSnapshotCount += 1 }
+        try? wrapped.save(state)
+    }
+
+    func discard() {
+        wrapped.discard()
+    }
+}
+
 private struct EnqueueDuringRecordTransport: ClientTransport {
     let base: MockServerTransport
     let onRecord: @Sendable () async -> Void
@@ -203,5 +236,26 @@ private struct RecordStatusTransport: ClientTransport {
         } else {
             Issue.record("action surface did not derive after session-start registration")
         }
+    }
+
+    @Test func comprehensionObserverUsesSnapshotPersistForEnqueueAndDrain() async {
+        let cache = CountingCacheStore()
+        let coordinator = SyncCoordinator(
+            client: APIClientFactory.mock(server: MockServer()), cache: cache)
+        await coordinator.bootstrap()
+        let itemID = coordinator.store.rows.first?.item.id ?? "item-spec_approval"
+        let savesBefore = cache.saveCount
+        let snapshotsBefore = cache.saveSnapshotCount
+
+        coordinator.store.enqueueComprehensionEvent(
+            kind: .card_opened, itemID: itemID, itemDecisionSurfaceDigest: surfaceDigest,
+            decisionActionSurfaceDigest: nil, commandID: nil)
+        #expect(cache.saveSnapshotCount == snapshotsBefore + 1)
+        #expect(cache.saveCount == savesBefore)
+
+        await coordinator.store.drainComprehensionEvents()
+        #expect(coordinator.store.comprehensionQueue.isEmpty)
+        #expect(cache.saveSnapshotCount == snapshotsBefore + 2)
+        #expect(cache.saveCount == savesBefore)
     }
 }
