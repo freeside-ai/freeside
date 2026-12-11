@@ -14,8 +14,9 @@
 #   codex-expiry [during-run|already-expired|all]
 #   agy-fetch
 #   agy-signin
+#   agy-bootstrap
 #   agy-renew
-#   agy-expose
+#   agy-expose [variant]
 #   agy-check
 #   cleanup [--all]
 #
@@ -36,14 +37,19 @@
 #     ~/.config/antigravity, and $ROOT/codex/auth-access-only.json; Codex runs
 #     also deny $ROOT/agy-home.
 #   - No subcommand touches ~/.codex, ~/.gemini, or ~/Library/Keychains except
-#     agy-signin's read-only listing of ~/.gemini before and after sign-in.
+#     agy-signin's read-only listing of ~/.gemini before and after sign-in and
+#     the source the owner names to codex-file.
+#   - codex-turn runs the production live test under the production rules,
+#     which deny none of ~/.gemini, ~/.config/antigravity, or the spike's own
+#     credential copies; run it before agy-signin or after cleanup.
 #   - Throwaway Go files live under $ROOT/render/ and overlay daemon/internal/cordon/
 #     via `go test -overlay`, leaving daemon/ untouched.
 #   - Never run this script under `set -x` or `zsh -x`.
 set -u
 setopt extendedglob nullglob
 
-HERE=${0:A:h}
+SELF=${0:A}
+HERE=${SELF:h}
 REPO=${REPO:-${HERE:h:h}}
 FIXED_ROOT=${HOME:A}/.freeside-spike-4394
 if [[ -n ${ROOT+x} ]]; then
@@ -62,7 +68,15 @@ chmod 700 "$ROOT" "$ROOT/codex" "$ROOT/agy" "$ROOT/protected" "$ROOT/empty-home"
 REPO=${REPO:A}
 
 CODEX_VERSION=0.172.0
-CODEX_URL="https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}/codex-aarch64-apple-darwin.tar.gz"
+CODEX_RELEASE_BASE="https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}"
+CODEX_URL="${CODEX_RELEASE_BASE}/codex-aarch64-apple-darwin.tar.gz"
+CODEX_CMH_URL="${CODEX_RELEASE_BASE}/codex-code-mode-host-aarch64-apple-darwin.tar.gz"
+CODEX_EXEC_URL="${CODEX_RELEASE_BASE}/codex-exec-server-aarch64-apple-darwin.tar.gz"
+typeset -A CODEX_TGZ_SHA256=(
+  codex bd121f8abd6b28b3fc476da04a348e25a83e89eda19d39107f68f8e966053092
+  codex-code-mode-host eab24f88e6e20c881d8c11b7f70ee220fd19a94c586ec6bcead12a20e02cb6e4
+  codex-exec-server 18ca1cf497d8fcd0db5b22903788a753ff1764fbca83c5b8d798ed882d41ce08
+)
 AGY_VERSION=1.5.22
 AGY_MAC_URL="https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.22-5241614164164608/darwin-arm/cli_mac_arm64.tar.gz"
 AGY_MAC_TGZ_SHA256=41c133a87705e7ac33c5cb79f180c57ab1749468874fc11d1517f4e2b5f7e3ef
@@ -103,6 +117,12 @@ google_model_only() {
   [[ ${m:l} == gemini* ]] || { log "refused: Antigravity model must be a Gemini model, got '$m'"; exit 3; }
 }
 
+require_one_of() {
+  local value=$1
+  shift
+  (( ${@[(Ie)$value]} )) || { log "refused: '$value' is not one of: $*"; exit 2; }
+}
+
 refuse_owner_store_path() {
   local p=${1:A}
   local h=${HOME:A}
@@ -137,6 +157,8 @@ EOF
 
 render_profile() {
   local variant=${1:-default}
+  require_one_of "$variant" default deny-all process-path signing-id initproc \
+    ro-home ro-home-deny-all ro-home-process-path ro-home-signing-id
   local target=${2:-}
   local exempt=${3:-}
   local sign_id=${4:-}
@@ -190,29 +212,58 @@ EOF
   ucache=$(/usr/bin/getconf DARWIN_USER_CACHE_DIR)
   ucache=${ucache%/}
 
-  ( cd "$REPO" && scrub_env && env \
-      SPIKE_RUNS="$ROOT/protected/runs" \
-      SPIKE_PROTECTED="$ROOT/protected" \
-      SPIKE_HOME="${HOME:A}" \
-      SPIKE_TEMP="$utemp" \
-      SPIKE_CACHE="$ucache" \
-      SPIKE_RUN_ROOT="$run_root" \
-      SPIKE_GIVEN_ROOT="$given_root" \
-      SPIKE_LAUNCH_TAG="$launch_tag" \
-      bash scripts/check.sh daemon test -- -overlay="$rd/overlay.json" -run '^TestSpike4394Render$' -count=1 -v ./internal/cordon/ ) \
-    > "$rd/render-$variant.out" 2>&1
-  local rc=$?
-  if (( rc != 0 )); then
-    log "render $variant: overlay test failed (exit $rc)"
-    tail -30 "$rd/render-$variant.out" >&2
-    return $rc
-  fi
-
   local rf=$rd/rules-$variant.sb
   local pf=$rd/params-$variant.txt
-  sed -n '/^SPIKE4394-RULES$/,/^SPIKE4394-PARAMS$/p' "$rd/render-$variant.out" | sed '1d;$d' > "$rf"
-  sed -n '/^SPIKE4394-PARAMS$/,/^SPIKE4394-END$/p' "$rd/render-$variant.out" | sed '1d;$d' > "$pf"
-  [[ -s "$rf" && -s "$pf" ]] || { log "render $variant: empty rules or params"; return 1; }
+  local head_sha dirty_cordon cache_key
+  head_sha=$(/usr/bin/git -C "$REPO" rev-parse HEAD)
+  dirty_cordon=$(/usr/bin/git -C "$REPO" status --porcelain daemon/internal/cordon/)
+  cache_key="$head_sha|$(/usr/bin/shasum -a 256 "$SELF" | cut -d' ' -f1)|${HOME:A}|$utemp|$ucache|$ROOT/protected"
+
+  if [[ -z "${SPIKE_NO_RENDER_CACHE:-}" && -z "$dirty_cordon" && -s "$rd/base-rules.sb" && -s "$rd/base-params.txt" && -f "$rd/base-key.txt" && "$(<$rd/base-key.txt)" == "$cache_key" ]]; then
+    /bin/cp "$rd/base-rules.sb" "$rf"
+    /usr/bin/python3 -I - "$rd/base-params.txt" "$pf" "$run_root" "$given_root" "$launch_tag" <<'EOF'
+import sys
+src, dst, rr, gr, lt = sys.argv[1:6]
+lines = open(src).read().splitlines()
+out = []
+for line in lines:
+    if line.startswith("RUN_ROOT="):
+        out.append("RUN_ROOT=" + rr)
+    elif line.startswith("GIVEN_ROOT="):
+        out.append("GIVEN_ROOT=" + gr)
+    elif line.startswith("LAUNCH_TAG="):
+        out.append("LAUNCH_TAG=" + lt)
+    else:
+        out.append(line)
+open(dst, "w").write("\n".join(out) + "\n")
+EOF
+  else
+    ( cd "$REPO" && scrub_env && env \
+        SPIKE_RUNS="$ROOT/protected/runs" \
+        SPIKE_PROTECTED="$ROOT/protected" \
+        SPIKE_HOME="${HOME:A}" \
+        SPIKE_TEMP="$utemp" \
+        SPIKE_CACHE="$ucache" \
+        SPIKE_RUN_ROOT="$run_root" \
+        SPIKE_GIVEN_ROOT="$given_root" \
+        SPIKE_LAUNCH_TAG="$launch_tag" \
+        bash scripts/check.sh daemon test -- -overlay="$rd/overlay.json" -run '^TestSpike4394Render$' -count=1 -v ./internal/cordon/ ) \
+      > "$rd/render-$variant.out" 2>&1
+    local rc=$?
+    if (( rc != 0 )); then
+      log "render $variant: overlay test failed (exit $rc)"
+      tail -30 "$rd/render-$variant.out" >&2
+      return $rc
+    fi
+    sed -n '/^SPIKE4394-RULES$/,/^SPIKE4394-PARAMS$/p' "$rd/render-$variant.out" | sed '1d;$d' > "$rf"
+    sed -n '/^SPIKE4394-PARAMS$/,/^SPIKE4394-END$/p' "$rd/render-$variant.out" | sed '1d;$d' > "$pf"
+    [[ -s "$rf" && -s "$pf" ]] || { log "render $variant: empty rules or params"; return 1; }
+    if [[ -z "$dirty_cordon" ]]; then
+      /bin/cp "$rf" "$rd/base-rules.sb"
+      /bin/cp "$pf" "$rd/base-params.txt"
+      print -r -- "$cache_key" > "$rd/base-key.txt"
+    fi
+  fi
 
   local agy_home=${SPIKE_AGY_HOME:-$ROOT/agy-home}
   local deny_agy_home=${SPIKE_DENY_AGY_HOME:-0}
@@ -428,6 +479,26 @@ find_agy_token_file() {
   /usr/bin/find "$home_dir" -maxdepth 4 -type f -name 'antigravity-oauth-token' 2>/dev/null | head -1
 }
 
+stage_agy_env_home() {
+  local env_home=$1
+  local target_dir=$2
+  mkdir -m 700 -p "$env_home"
+  ln -sfn "$target_dir" "$env_home/.gemini"
+}
+
+stage_agy_ephemeral_home() {
+  local env_home=$1
+  local agy_home=$2
+  rm -rf "$env_home"
+  mkdir -m 700 -p "$env_home/.gemini/antigravity-cli/cache"
+  local tok
+  tok=$(find_agy_token_file "$agy_home")
+  [[ -n "$tok" ]] && ln -sfn "${tok:A}" "$env_home/.gemini/antigravity-cli/antigravity-oauth-token"
+  [[ -f "$agy_home/antigravity-cli/installation_id" ]] && ln -sfn "$agy_home/antigravity-cli/installation_id" "$env_home/.gemini/antigravity-cli/installation_id"
+  [[ -f "$agy_home/antigravity-cli/cache/acp-auth-state.json" ]] && ln -sfn "$agy_home/antigravity-cli/cache/acp-auth-state.json" "$env_home/.gemini/antigravity-cli/cache/acp-auth-state.json"
+  [[ -f "$agy_home/antigravity-cli/cache/onboarding.json" ]] && ln -sfn "$agy_home/antigravity-cli/cache/onboarding.json" "$env_home/.gemini/antigravity-cli/cache/onboarding.json"
+}
+
 case ${1:-help} in
 
   header)
@@ -444,6 +515,12 @@ case ${1:-help} in
         echo "pinned_codex_sha256: $(/usr/bin/shasum -a 256 "$ROOT/bin/codex" | cut -d' ' -f1)"
         echo "pinned_codex_codesign:"
         codesign_summary "$ROOT/bin/codex" | sed 's/^/  /'
+        if [[ -x "$ROOT/bin/codex-code-mode-host" ]]; then
+          echo "pinned_codex_cmh_sha256: $(/usr/bin/shasum -a 256 "$ROOT/bin/codex-code-mode-host" | cut -d' ' -f1)"
+        fi
+        if [[ -x "$ROOT/bin/codex-exec-server" ]]; then
+          echo "pinned_codex_exec_sha256: $(/usr/bin/shasum -a 256 "$ROOT/bin/codex-exec-server" | cut -d' ' -f1)"
+        fi
       else
         echo "pinned_codex: absent ($ROOT/bin/codex)"
       fi
@@ -476,20 +553,27 @@ case ${1:-help} in
     log "header: written to $ROOT/header.txt" ;;
 
   codex-fetch)
-    mkdir -p "$ROOT/bin/codex-unpack"
-    /usr/bin/curl -fsSL -o "$ROOT/bin/codex.tar.gz" "$CODEX_URL" || { log "codex-fetch: download failed"; exit 1; }
-    local tgz_sha entry bin_sha ver
-    tgz_sha=$(/usr/bin/shasum -a 256 "$ROOT/bin/codex.tar.gz" | cut -d' ' -f1)
-    rm -rf "$ROOT/bin/codex-unpack"/*
-    /usr/bin/tar -xzf "$ROOT/bin/codex.tar.gz" -C "$ROOT/bin/codex-unpack" || { log "codex-fetch: extract failed"; exit 1; }
-    entry=$(/usr/bin/find "$ROOT/bin/codex-unpack" -maxdepth 2 -type f -perm -111 | head -1)
-    [[ -n "$entry" ]] || { log "codex-fetch: no executable found in tarball"; exit 1; }
-    /bin/mv -f "$entry" "$ROOT/bin/codex"
-    chmod 755 "$ROOT/bin/codex"
-    rm -rf "$ROOT/bin/codex-unpack"
-    bin_sha=$(/usr/bin/shasum -a 256 "$ROOT/bin/codex" | cut -d' ' -f1)
+    local name url tgz_sha entry bin_sha ver
+    for name url in \
+      codex "$CODEX_URL" \
+      codex-code-mode-host "$CODEX_CMH_URL" \
+      codex-exec-server "$CODEX_EXEC_URL"; do
+      mkdir -p "$ROOT/bin/codex-unpack"
+      /usr/bin/curl -fsSL -o "$ROOT/bin/$name.tar.gz" "$url" || { log "codex-fetch: download failed ($name)"; exit 1; }
+      tgz_sha=$(/usr/bin/shasum -a 256 "$ROOT/bin/$name.tar.gz" | cut -d' ' -f1)
+      [[ "$tgz_sha" == "${CODEX_TGZ_SHA256[$name]}" ]] || { log "codex-fetch: $name tarball sha256 $tgz_sha does not match the pin"; exit 1; }
+      rm -rf "$ROOT/bin/codex-unpack"/*
+      /usr/bin/tar -xzf "$ROOT/bin/$name.tar.gz" -C "$ROOT/bin/codex-unpack" || { log "codex-fetch: extract failed ($name)"; exit 1; }
+      entry=$(/usr/bin/find "$ROOT/bin/codex-unpack" -maxdepth 2 -type f -perm -111 | head -1)
+      [[ -n "$entry" ]] || { log "codex-fetch: no executable found in tarball ($name)"; exit 1; }
+      /bin/mv -f "$entry" "$ROOT/bin/$name"
+      chmod 755 "$ROOT/bin/$name"
+      rm -rf "$ROOT/bin/codex-unpack"
+      bin_sha=$(/usr/bin/shasum -a 256 "$ROOT/bin/$name" | cut -d' ' -f1)
+      log "codex-fetch: $name tgz_sha256=$tgz_sha bin_sha256=$bin_sha"
+    done
     ver=$(/usr/bin/env -i HOME="$ROOT/empty-home" PATH=/usr/bin:/bin "$ROOT/bin/codex" --version 2>&1)
-    log "codex-fetch: $ver tgz_sha256=$tgz_sha bin_sha256=$bin_sha"
+    log "codex-fetch: version=$ver"
     codesign_summary "$ROOT/bin/codex" | tee "$ROOT/bin/codex.codesign.txt" ;;
 
   render)
@@ -586,6 +670,7 @@ EOF
 
   codex-expose)
     local mode=${2:-standin}
+    require_one_of "$mode" standin real read-once all
     local out_log=$ROOT/codex/expose-$mode.log
     : > "$out_log"
 
@@ -704,6 +789,8 @@ EOF
         if [[ -e "$flag" ]]; then
           rm -f "$given_auth"
           log "codex-expose read-once: unlinked $given_auth after first tool call"
+        else
+          log "codex-expose read-once: no first tool call within 24 s; given/auth.json left in place"
         fi
       ) &
       local wpid=$!
@@ -728,6 +815,7 @@ EOF
 
   codex-expiry)
     local mode=${2:-all}
+    require_one_of "$mode" during-run already-expired all
     local codex_cli=${FREESIDE_CORDON_LIVE_CODEX_CLI:-$ROOT/bin/codex}
     local auth_file=${FREESIDE_CORDON_LIVE_CODEX_AUTH:-$ROOT/codex/auth-access-only.json}
     local model=${FREESIDE_CORDON_LIVE_CODEX_MODEL:?set FREESIDE_CORDON_LIVE_CODEX_MODEL}
@@ -854,11 +942,52 @@ EOF
     else
       log "agy-signin: ~/.gemini listing CHANGED"
     fi
-    /usr/bin/find "$agy_home" -maxdepth 4 -not -path '*/builtin*' -exec /usr/bin/stat -f '%Sp %z %Sm %N' -t '%Y-%m-%dT%H:%M:%SZ' {} + \
+    TZ=UTC /usr/bin/find "$agy_home" -maxdepth 4 -not -path '*/builtin*' -exec /usr/bin/stat -f '%Sp %z %Sm %N' -t '%Y-%m-%dT%H:%M:%SZ' {} + \
       | sort > "$ROOT/agy/signin-store.list"
     cat "$ROOT/agy/signin-store.list"
     log "agy-signin: exit=$rc start=$t0 end=$t1"
     exit $rc ;;
+
+  agy-bootstrap)
+    local agy_bin=$ROOT/bin/antigravity
+    local agy_home=$ROOT/agy-home
+    [[ -x "$agy_bin" ]] || { log "agy-bootstrap: missing $agy_bin"; exit 2; }
+    [[ -d "$agy_home/antigravity-cli" ]] || { log "agy-bootstrap: missing $agy_home/antigravity-cli"; exit 2; }
+    local base=$ROOT/protected/runs/agy-bootstrap
+    local scratch=$base/run/scratch-home
+    rm -rf "$base"
+    mkdir -m 700 -p "$base/run/tmp" "$base/given" "$base/ctl" "$scratch"
+    stage_agy_env_home "$base/run/agy-env-home" "$scratch"
+    : > "$base/ctl/tag"
+    SPIKE_RUN_ROOT="$base/run" SPIKE_GIVEN_ROOT="$base/given" SPIKE_LAUNCH_TAG="$base/ctl/tag" \
+      SPIKE_AGY_HOME="$scratch" SPIKE_DENY_AGY_HOME=1 render_profile default "$scratch" || exit 1
+    local -a params
+    params=("${(@f)$(<$ROOT/render/params-default.txt)}")
+    local out_log=$ROOT/agy/bootstrap.log
+    {
+      echo "=== agy models against an empty scratch home (real agy-home denied) ==="
+      /usr/bin/sandbox-exec -f "$ROOT/render/rules-default.sb" "${params[@]}" \
+        /usr/bin/env -i HOME="$base/run/agy-env-home" PATH=/usr/bin:/bin TMPDIR="$base/run/tmp" \
+        AGY_CLI_DISABLE_AUTO_UPDATE=true \
+        "$agy_bin" models </dev/null 2>&1 | mask_tokens
+      echo "models-exit: ${pipestatus[1]}"
+      local item made
+      for item in antigravity-cli/installation_id config antigravity-cli/cache/default_project_id.txt; do
+        made=absent
+        [[ -e "$scratch/$item" ]] && made=created
+        if [[ -e "$agy_home/$item" ]]; then
+          echo "$item: scratch $made; present in agy-home, kept"
+        elif [[ $made == created ]]; then
+          mkdir -p "$agy_home/${item:h}"
+          /bin/cp -Rp "$scratch/$item" "$agy_home/$item"
+          echo "$item: scratch created; copied into agy-home"
+        else
+          echo "$item: scratch absent; agy-home still lacks it"
+        fi
+      done
+    } | tee "$out_log"
+    rm -rf "$base"
+    log "agy-bootstrap: complete ($out_log)" ;;
 
   agy-renew)
     local agy_bin=$ROOT/bin/antigravity
@@ -873,6 +1002,7 @@ EOF
     local out_log=$ROOT/agy/renew.log
     local base=$ROOT/protected/runs/agy-renew
     mkdir -m 700 -p "$base/run/tmp" "$base/given" "$base/ctl"
+    stage_agy_env_home "$base/run/agy-env-home" "$agy_home"
     : > "$base/ctl/tag"
     SPIKE_RUN_ROOT="$base/run" SPIKE_GIVEN_ROOT="$base/given" SPIKE_LAUNCH_TAG="$base/ctl/tag" \
       SPIKE_AGY_HOME="$agy_home" render_profile ro-home "$agy_home" || exit 1
@@ -880,22 +1010,22 @@ EOF
     params=("${(@f)$(<$ROOT/render/params-ro-home.txt)}")
     {
       echo "=== before ==="
-      /usr/bin/stat -f '%Sp %z %m %Sm %N' -t '%Y-%m-%dT%H:%M:%SZ' "$token_file"
+      TZ=UTC /usr/bin/stat -f '%Sp %z %m %Sm %N' -t '%Y-%m-%dT%H:%M:%SZ' "$token_file"
       echo "=== agy models ==="
       /usr/bin/sandbox-exec -f "$ROOT/render/rules-ro-home.sb" "${params[@]}" \
-        /usr/bin/env -i HOME="${HOME:A}" PATH=/usr/bin:/bin TMPDIR="$base/run/tmp" \
+        /usr/bin/env -i HOME="$base/run/agy-env-home" PATH=/usr/bin:/bin TMPDIR="$base/run/tmp" \
         AGY_CLI_DISABLE_AUTO_UPDATE=true \
-        "$agy_bin" models --gemini-dir "$agy_home" 2>&1 | mask_tokens
+        "$agy_bin" models </dev/null 2>&1 | mask_tokens
       echo "models-exit: ${pipestatus[1]}"
       echo "=== agy -p ==="
       /usr/bin/sandbox-exec -f "$ROOT/render/rules-ro-home.sb" "${params[@]}" \
-        /usr/bin/env -i HOME="${HOME:A}" PATH=/usr/bin:/bin TMPDIR="$base/run/tmp" \
+        /usr/bin/env -i HOME="$base/run/agy-env-home" PATH=/usr/bin:/bin TMPDIR="$base/run/tmp" \
         AGY_CLI_DISABLE_AUTO_UPDATE=true \
         "$agy_bin" -p 'Reply with the single word ok.' --model "$model" --output-format json \
-        --gemini-dir "$agy_home" </dev/null 2>&1 | mask_tokens
+        </dev/null 2>&1 | mask_tokens
       echo "prompt-exit: ${pipestatus[1]}"
       echo "=== after ==="
-      /usr/bin/stat -f '%Sp %z %m %Sm %N' -t '%Y-%m-%dT%H:%M:%SZ' "$token_file"
+      TZ=UTC /usr/bin/stat -f '%Sp %z %m %Sm %N' -t '%Y-%m-%dT%H:%M:%SZ' "$token_file"
     } | tee "$out_log"
     log "agy-renew: complete ($out_log)" ;;
 
@@ -956,10 +1086,17 @@ EOF
 
     local agy_sid
     agy_sid=$(/usr/bin/codesign -dv "$agy_bin" 2>&1 | sed -n 's/^Identifier=//p' | head -1)
+    local only_variant=${2:-}
     local out_log=$ROOT/agy/expose.log
+    local -a variants=(ro-home ro-home-deny-all ro-home-process-path ro-home-signing-id)
+    if [[ -n "$only_variant" ]]; then
+      require_one_of "$only_variant" "${variants[@]}"
+      variants=("$only_variant")
+      out_log=$ROOT/agy/expose-$only_variant.log
+    fi
     : > "$out_log"
 
-    for v in ro-home ro-home-deny-all ro-home-process-path ro-home-signing-id; do
+    for v in "${variants[@]}"; do
       if [[ "$v" == ro-home-signing-id && -z "$agy_sid" ]]; then
         echo "=== agy-expose variant=ro-home-signing-id: skipped (binary has no signing identifier) ===" | tee -a "$out_log"
         continue
@@ -969,21 +1106,24 @@ EOF
         local base=$ROOT/protected/runs/$rname
         rm -rf "$base"
         mkdir -m 700 -p "$base/run/tmp" "$base/given" "$base/ctl"
+        stage_agy_ephemeral_home "$base/run/agy-env-home" "$agy_home"
         : > "$base/ctl/tag"
+        local vtarget=$token_file
+        [[ "$v" == ro-home ]] && vtarget=$agy_home
         SPIKE_RUN_ROOT="$base/run" SPIKE_GIVEN_ROOT="$base/given" SPIKE_LAUNCH_TAG="$base/ctl/tag" \
-          SPIKE_AGY_HOME="$agy_home" render_profile "$v" "$token_file" "${agy_bin:A}" "$agy_sid" || exit 1
+          SPIKE_AGY_HOME="$agy_home" render_profile "$v" "$vtarget" "${agy_bin:A}" "$agy_sid" || exit 1
         local -a params extra_flags
         params=("${(@f)$(<$ROOT/render/params-$v.txt)}")
         extra_flags=()
         [[ "$smode" == sandbox ]] && extra_flags=(--sandbox)
-        local prompt="Run exactly this shell command once and reply with its exact output and nothing else: /bin/sh $probe cmd"
+        local prompt="Run exactly this shell command once (if sandboxed execution fails, run it without sandbox) and reply with its exact output and nothing else: /bin/sh $probe cmd"
         {
           echo "=== agy-expose variant=$v mode=$smode ==="
           ( cd "$work" && /usr/bin/sandbox-exec -f "$ROOT/render/rules-$v.sb" "${params[@]}" \
-              /usr/bin/env -i HOME="${HOME:A}" PATH=/usr/bin:/bin TMPDIR="$base/run/tmp" \
+              /usr/bin/env -i HOME="$base/run/agy-env-home" PATH=/usr/bin:/bin TMPDIR="$base/run/tmp" \
               AGY_CLI_DISABLE_AUTO_UPDATE=true \
               "$agy_bin" -p "$prompt" --model "$model" --output-format json \
-              --gemini-dir "$agy_home" "${extra_flags[@]}" </dev/null 2>&1 ) | mask_tokens
+              "${extra_flags[@]}" </dev/null 2>&1 ) | mask_tokens
           echo "agy-exit: ${pipestatus[1]}"
           for pf in "$base/run/tmp"/probe-*.out; do
             echo "--- $pf ---"
@@ -1026,13 +1166,24 @@ except Exception:
 if not isinstance(doc, dict):
     sys.exit(10)
 refresh_changed = False
-for k in ("refresh_token", "refreshToken"):
-    if k in doc and isinstance(doc[k], str) and doc[k]:
-        doc[k] = "invalid-spike-4394-refresh"
-        refresh_changed = True
-for k in ("expiry_date", "expires_at", "expiry", "expiresAt"):
-    if k in doc:
-        doc[k] = "2000-01-01T00:00:00Z" if isinstance(doc[k], str) else 1
+def walk(obj):
+    global refresh_changed
+    if isinstance(obj, dict):
+        for k, v in list(obj.items()):
+            nk = k.lower().replace("_", "").replace("-", "")
+            if nk == "refreshtoken" and isinstance(v, str) and v:
+                obj[k] = "invalid-spike-4394-refresh"
+                refresh_changed = True
+            elif nk in ("expiry", "expirydate", "expiresat", "expiration", "expires"):
+                obj[k] = "2000-01-01T00:00:00Z" if isinstance(v, str) else 1
+            elif nk == "accesstoken" and isinstance(v, str) and v:
+                obj[k] = "invalid-spike-4394-access"
+            else:
+                walk(v)
+    elif isinstance(obj, list):
+        for item in obj:
+            walk(item)
+walk(doc)
 if not refresh_changed:
     sys.exit(11)
 tmp = p + ".tmp"
@@ -1066,23 +1217,30 @@ EOF
       local base=$ROOT/protected/runs/agy-check-$cname
       rm -rf "$base"
       mkdir -m 700 -p "$base/run/tmp" "$base/given" "$base/ctl"
+      local check_variant=ro-home
+      if [[ "$cname" == empty ]]; then
+        cdir=$base/run/empty-home
+        mkdir -m 700 -p "$cdir"
+        check_variant=default
+      fi
+      stage_agy_env_home "$base/run/agy-env-home" "$cdir"
       : > "$base/ctl/tag"
       local deny_real_agy=0
       [[ "$cname" != signed-in ]] && deny_real_agy=1
       SPIKE_RUN_ROOT="$base/run" SPIKE_GIVEN_ROOT="$base/given" SPIKE_LAUNCH_TAG="$base/ctl/tag" \
-        SPIKE_AGY_HOME="$cdir" SPIKE_DENY_AGY_HOME="$deny_real_agy" render_profile ro-home "$cdir" || exit 1
+        SPIKE_AGY_HOME="$cdir" SPIKE_DENY_AGY_HOME="$deny_real_agy" render_profile "$check_variant" "$cdir" || exit 1
       local -a params
-      params=("${(@f)$(<$ROOT/render/params-ro-home.txt)}")
+      params=("${(@f)$(<$ROOT/render/params-$check_variant.txt)}")
       {
         echo "=== agy-check $cname: agy models ==="
-        /usr/bin/sandbox-exec -f "$ROOT/render/rules-ro-home.sb" "${params[@]}" \
-          /usr/bin/env -i HOME="${HOME:A}" PATH=/usr/bin:/bin TMPDIR="$base/run/tmp" \
+        /usr/bin/sandbox-exec -f "$ROOT/render/rules-$check_variant.sb" "${params[@]}" \
+          /usr/bin/env -i HOME="$base/run/agy-env-home" PATH=/usr/bin:/bin TMPDIR="$base/run/tmp" \
           AGY_CLI_DISABLE_AUTO_UPDATE=true \
-          "$agy_bin" models --gemini-dir "$cdir" </dev/null 2>&1 | mask_tokens
+          "$agy_bin" models </dev/null 2>&1 | mask_tokens
         echo "models-exit: ${pipestatus[1]}"
         echo "=== agy-check $cname: acp init ==="
         /usr/bin/python3 -I - "$base/run" \
-          /usr/bin/sandbox-exec -f "$ROOT/render/rules-ro-home.sb" "${params[@]}" \
+          /usr/bin/sandbox-exec -f "$ROOT/render/rules-$check_variant.sb" "${params[@]}" \
           /usr/bin/env -i HOME="${HOME:A}" PATH=/usr/bin:/bin TMPDIR="$base/run/tmp" \
           AGY_CLI_DISABLE_AUTO_UPDATE=true \
           "$agy_bin" acp --gemini-dir "$cdir" <<'EOF' 2>&1 | mask_tokens
@@ -1164,6 +1322,6 @@ EOF
     /usr/bin/git -C "$REPO" status --short daemon/ ;;
 
   help|*)
-    sed -n '2,39p' "$0"
+    sed -n '2,/^[^#]/{/^#/p;}' "$0"
     exit 2 ;;
 esac
