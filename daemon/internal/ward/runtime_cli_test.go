@@ -1183,13 +1183,14 @@ func TestDecodeStatsReadsContainer110Output(t *testing.T) {
 		MemoryUsageBytes: 2033283072, MemoryUsageObserved: true,
 		MemoryLimitBytes: 2147483648, MemoryLimitObserved: true,
 		BlockReadBytes: 20988064768, BlockReadObserved: true,
+		CPUUsageUsec: 194346649, CPUUsageObserved: true,
 	}
 	if err != nil || got != want {
 		t.Fatalf("decodeStats = %+v, %v; want %+v", got, err, want)
 	}
 	partial, err := decodeStats([]byte(`[{"id":"`+id+`","memoryLimitBytes":2147483648,"memoryUsageBytes":1}]`), id)
-	if err != nil || partial.BlockReadObserved || !partial.MemoryLimitObserved {
-		t.Fatalf("decodeStats without blockReadBytes = %+v, %v; want reads unobserved", partial, err)
+	if err != nil || partial.BlockReadObserved || partial.CPUUsageObserved || !partial.MemoryLimitObserved {
+		t.Fatalf("decodeStats without blockReadBytes or cpuUsageUsec = %+v, %v; want reads unobserved", partial, err)
 	}
 	for name, out := range map[string]string{
 		"stopped container": `[]`,

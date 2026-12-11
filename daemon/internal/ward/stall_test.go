@@ -44,30 +44,43 @@ func TestStallWatchReportsTransitionsOnce(t *testing.T) {
 	cfg.StallInterval = 5 * time.Minute
 	cfg.Now = func() time.Time { return now }
 	hs := testHandoffSpec()
-	hs.Stall = rec.hook
+	var silences []*WriterSilence
+	hs.Stall = func(ctx context.Context, report StallReport) error {
+		if report.Stalled {
+			silences = append(silences, report.Silence)
+		}
+		return rec.hook(ctx, report)
+	}
 	w := newStallWatch(context.Background(), cfg, hs, func() time.Time { return lastByte })
 
-	pollAt := func(offset time.Duration) {
+	pollAt := func(offset time.Duration, cpu *cpuSample) {
 		t.Helper()
 		now = start.Add(offset)
-		w.poll(nil)
+		w.poll(nil, cpu)
 		w.calls.Wait()
 	}
-	pollAt(time.Minute)
-	pollAt(5*time.Minute - time.Nanosecond)
+	cpuAt := func(offset time.Duration, usedSeconds uint64) *cpuSample {
+		return &cpuSample{at: start.Add(offset), usec: usedSeconds * 1_000_000}
+	}
+	pollAt(time.Minute, cpuAt(30*time.Second, 3))
+	pollAt(5*time.Minute-time.Nanosecond, cpuAt(4*time.Minute+30*time.Second, 50))
 	if got := rec.got(); len(got) != 0 {
 		t.Fatalf("reports before the interval = %v", got)
 	}
-	pollAt(5 * time.Minute)
-	pollAt(6 * time.Minute)
+	pollAt(5*time.Minute, cpuAt(5*time.Minute, 63))
+	pollAt(6*time.Minute, cpuAt(6*time.Minute, 64))
 	lastByte = start.Add(7 * time.Minute)
-	pollAt(7 * time.Minute)
-	pollAt(8 * time.Minute)
-	pollAt(12 * time.Minute)
+	pollAt(7*time.Minute, cpuAt(6*time.Minute+30*time.Second, 65))
+	pollAt(8*time.Minute, nil)
+	pollAt(12*time.Minute, nil)
 	w.finish()
 
 	if got, want := rec.got(), []bool{true, false, true, false}; !slices.Equal(got, want) {
 		t.Fatalf("reports = %v, want %v", got, want)
+	}
+	want := WriterSilence{CPU: time.Minute, Over: 4*time.Minute + 30*time.Second}
+	if len(silences) != 2 || silences[0] == nil || *silences[0] != want || silences[1] != nil {
+		t.Fatalf("stalled reports' silence = %+v, want %+v from the CPU used since the last provider byte, then none without a CPU sample", silences, want)
 	}
 }
 
@@ -85,7 +98,7 @@ func TestStallWatchRetriesFailedReport(t *testing.T) {
 
 	for _, offset := range []time.Duration{time.Minute, 2 * time.Minute} {
 		now = start.Add(offset)
-		w.poll(nil)
+		w.poll(nil, nil)
 		w.calls.Wait()
 	}
 	w.finish()
@@ -113,9 +126,9 @@ func TestStallWatchSlowReportStaysOffThePollPath(t *testing.T) {
 	w := newStallWatch(context.Background(), cfg, hs, func() time.Time { return time.Time{} })
 
 	now = start.Add(time.Minute)
-	w.poll(nil)
+	w.poll(nil, nil)
 	now = start.Add(2 * time.Minute)
-	w.poll(nil)
+	w.poll(nil, nil)
 	close(release)
 	w.finish()
 	if got, want := rec.got(), []bool{true, false}; !slices.Equal(got, want) {

@@ -149,9 +149,11 @@ type ContainerStats struct {
 	MemoryUsageBytes    uint64
 	MemoryLimitBytes    uint64
 	BlockReadBytes      uint64
+	CPUUsageUsec        uint64
 	MemoryUsageObserved bool
 	MemoryLimitObserved bool
 	BlockReadObserved   bool
+	CPUUsageObserved    bool
 }
 
 type Runtime interface {

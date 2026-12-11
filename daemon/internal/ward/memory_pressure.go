@@ -25,6 +25,11 @@ type memorySample struct {
 	reads uint64
 }
 
+type cpuSample struct {
+	at   time.Time
+	usec uint64
+}
+
 type thrashWatch struct {
 	rt     Runtime
 	id     string
@@ -35,6 +40,7 @@ type thrashWatch struct {
 
 	lastPoll        time.Time
 	baseline        *memorySample
+	cpu             *cpuSample
 	pressureSince   time.Time
 	pressured       bool
 	lastRate        uint64
@@ -89,6 +95,9 @@ func (w *thrashWatch) observe(ctx context.Context, now time.Time) {
 		}
 		return
 	}
+	if stats.CPUUsageObserved {
+		w.cpu = &cpuSample{at: now, usec: stats.CPUUsageUsec}
+	}
 	if w.size.MemoryMiB <= 0 || !stats.MemoryUsageObserved || !stats.MemoryLimitObserved || !stats.BlockReadObserved {
 		w.reset(nil)
 		return
@@ -139,6 +148,13 @@ func (w *thrashWatch) end(ctx context.Context, now time.Time) {
 			"run", w.runID, "memory_mib", w.size.MemoryMiB,
 			"read_bytes_per_minute", w.lastRate, "held", now.Sub(w.pressureSince).String())
 	}
+}
+
+func (w *thrashWatch) latestCPU() *cpuSample {
+	if w == nil || w.ended {
+		return nil
+	}
+	return w.cpu
 }
 
 func (w *thrashWatch) endedWriter() (bool, uint64) {

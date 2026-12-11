@@ -3,6 +3,7 @@ package ward
 import (
 	"context"
 	"log/slog"
+	"math"
 	"sync"
 	"time"
 )
@@ -10,6 +11,28 @@ import (
 type StallReport struct {
 	Stalled        bool
 	MemoryPressure *MemoryPressure
+	Silence        *WriterSilence
+}
+
+type WriterSilence struct {
+	CPU  time.Duration
+	Over time.Duration
+}
+
+const maxCPUUsec = uint64(math.MaxInt64 / int64(time.Microsecond))
+
+func (base *cpuSample) silenceUntil(latest *cpuSample) *WriterSilence {
+	if base == nil || latest == nil || !latest.at.After(base.at) || latest.usec < base.usec {
+		return nil
+	}
+	used := latest.usec - base.usec
+	if used > maxCPUUsec {
+		return nil
+	}
+	return &WriterSilence{
+		CPU:  time.Duration(used) * time.Microsecond,
+		Over: latest.at.Sub(base.at),
+	}
 }
 
 func (r StallReport) sameState(other StallReport) bool {
@@ -31,6 +54,7 @@ type stallWatch struct {
 	mu       sync.Mutex
 	reported StallReport
 	inFlight bool
+	cpuBase  *cpuSample
 }
 
 func newStallWatch(ctx context.Context, cfg Config, hs HandoffSpec, lastByte func() time.Time) *stallWatch {
@@ -50,21 +74,30 @@ func newStallWatch(ctx context.Context, cfg Config, hs HandoffSpec, lastByte fun
 	}
 }
 
-func (w *stallWatch) poll(pressure *MemoryPressure) {
+func (w *stallWatch) poll(pressure *MemoryPressure, cpu *cpuSample) {
 	if w == nil {
 		return
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.inFlight {
-		return
-	}
 	heartbeat := w.started
 	if last := w.lastByte(); last.After(heartbeat) {
 		heartbeat = last
 	}
+	if w.cpuBase != nil && w.cpuBase.at.Before(heartbeat) {
+		w.cpuBase = nil
+	}
+	if w.cpuBase == nil && cpu != nil && !cpu.at.Before(heartbeat) {
+		w.cpuBase = cpu
+	}
+	if w.inFlight {
+		return
+	}
 	silent := w.now().Sub(heartbeat) >= w.interval
 	next := StallReport{Stalled: silent || pressure != nil, MemoryPressure: pressure}
+	if silent && pressure == nil {
+		next.Silence = w.cpuBase.silenceUntil(cpu)
+	}
 	if next.sameState(w.reported) {
 		return
 	}
