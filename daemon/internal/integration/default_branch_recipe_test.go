@@ -654,6 +654,119 @@ func TestCordonedVerificationStopsWhenDefaultBranchHasNoReadableRecipe(t *testin
 	}
 }
 
+func TestStoredCompositionServesTwoNoImageProjectsAndOneImageProject(t *testing.T) {
+	t.Parallel()
+	recipeNoImgA := []byte(`{"commands":[["/usr/bin/echo","no-img-a"]],"capture":"none"}` + "\n")
+	recipeNoImgB := []byte(`{"commands":[["/usr/bin/echo","no-img-b"]],"capture":"none"}` + "\n")
+	recipeImaged := []byte(`{"commands":[["/usr/bin/true"]],"capture":"none"}` + "\n")
+
+	type projectSpec struct {
+		id      domain.ProjectID
+		recipe  []byte
+		noImage bool
+		wantCmd []string
+	}
+	for _, spec := range []projectSpec{
+		{id: "project-no-img-a", recipe: recipeNoImgA, noImage: true, wantCmd: []string{"/usr/bin/echo", "no-img-a"}},
+		{id: "project-no-img-b", recipe: recipeNoImgB, noImage: true, wantCmd: []string{"/usr/bin/echo", "no-img-b"}},
+		{id: "project-imaged", recipe: recipeImaged, noImage: false},
+	} {
+		t.Run(string(spec.id), func(t *testing.T) {
+			t.Parallel()
+			files := productionBaseManifests()
+			files[verify.DefaultRecipePath] = string(spec.recipe)
+			p := newProductionPublicationHarnessFromBase(t, newPublicationHarnessWithBaseFiles(t, spec.recipe, files), "", nil, nil, nil)
+			cordon := fake.RunnerBackend{
+				BackendName: string(domain.BackendCordonedHostProcess),
+				Caps:        exec.NewCapabilitySet(domain.CordonedCapabilities()...),
+			}
+			proof, err := domain.NewBackendConformance(domain.BackendConformanceInput{
+				Backend: domain.BackendCordonedHostProcess, Outcome: domain.ConformancePassed,
+				ConfigurationDigest: cordon.ConfigurationDigest(), Capabilities: domain.CordonedCapabilities(),
+				ProvedAt: fakePublicationTime,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := p.store.WriteInternal(p.ctx, func(tx *store.InternalTx) error {
+				_, err := tx.RecordBackendConformance(p.ctx, domain.DaemonHostID, proof)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			seedProject := func(id domain.ProjectID, repo string, repoID int64, recipeD domain.Digest, noImage bool) {
+				sections := map[domain.ProjectSettingsSection]string{
+					domain.ProjectSectionRepository:     fmt.Sprintf(`{"repo":%q,"repository_id":%d,"base_ref":"main"}`, repo, repoID),
+					domain.ProjectSectionAllowedPaths:   `["README.md"]`,
+					domain.ProjectSectionApprovedRecipe: fmt.Sprintf("%q", recipeD),
+					domain.ProjectSectionEnabled:        `{"enabled":true}`,
+				}
+				if noImage {
+					sections[domain.ProjectSectionRecipeBinding] = fmt.Sprintf(
+						`{"repository":%q,"repository_id":%d,"commit_sha":%q,"recipe_digest":%q}`,
+						repo, repoID, p.baseSHA, recipeD)
+				} else {
+					sections[domain.ProjectSectionAgentImage] = fmt.Sprintf("%q", p.image.ImageRef)
+				}
+				if err := p.store.Write(p.ctx, func(tx *store.WriteTx) error {
+					for _, section := range domain.AllProjectSettingsSections {
+						if value, ok := sections[section]; ok {
+							if _, err := tx.AppendProjectSettingsRevision(p.ctx, domain.ProjectSettingsInput{
+								ProjectID: id, Section: section, Value: json.RawMessage(value), SetBy: "cli:operator",
+							}, fakePublicationTime); err != nil {
+								return err
+							}
+						}
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			seedProject(p.projectID, fakePublicationRepo, p.profile.RepositoryID, p.recipeD, spec.noImage)
+			if spec.id != "project-no-img-a" {
+				seedProject("project-no-img-a", "acme/no-img-a", 101, verify.RecipeDigest(recipeNoImgA), true)
+			}
+			if spec.id != "project-no-img-b" {
+				seedProject("project-no-img-b", "acme/no-img-b", 102, verify.RecipeDigest(recipeNoImgB), true)
+			}
+			if spec.id != "project-imaged" {
+				seedProject("project-imaged", "acme/imaged", 103, verify.RecipeDigest(recipeImaged), false)
+			}
+			port := &checkPort{}
+			p.checks = port
+			p.engineOptions = append(p.engineOptions,
+				engine.WithCordonedWriters(map[domain.ExecutionHostID]exec.ConfigurationBoundBackend{domain.DaemonHostID: cordon}),
+				engine.WithCordonedChecks(engine.CordonedCheckPorts{domain.DaemonHostID: port}),
+				engine.WithProjectAuthority(func(
+					ctx context.Context, tx *store.ReadTx, project domain.ProjectID,
+				) (engine.ProjectAuthority, error) {
+					authority, err := daemoncompose.StoredProjectAuthority(ctx, tx, project)
+					authority.SettingsRevision = 0
+					return authority, err
+				}),
+			)
+			p.workflow = p.newEngine(t, productionCrashSeams{}, true)
+			p.publishReady(t)
+			if spec.noImage {
+				assertNoImageRoom(t, p)
+				cmds := port.commands()
+				if len(cmds) != 1 || !slices.Equal(cmds[0], spec.wantCmd) {
+					t.Fatalf("%s ran %v, want %v", spec.id, cmds, spec.wantCmd)
+				}
+				if got := readyReport(t, p).RecipeDigest; got != verify.RecipeDigest(spec.recipe) {
+					t.Fatalf("%s recipe digest = %s, want %s", spec.id, got, verify.RecipeDigest(spec.recipe))
+				}
+			} else {
+				if port.count() != 0 || p.room.runs != 1 {
+					t.Fatalf("%s ran %d checks and %d ward rooms, want 0 checks and 1 ward room",
+						spec.id, port.count(), p.room.runs)
+				}
+			}
+		})
+	}
+}
+
 func TestWardModeTaskHeldRecipeRevokedWhenDefaultBranchRecipeMatchesImage(t *testing.T) {
 	t.Parallel()
 	p := newProductionPublicationHarness(t, "")

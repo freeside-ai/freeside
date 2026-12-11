@@ -165,32 +165,26 @@ func loadEnabledProjects(
 			return err
 		}
 		repositories := map[int64]ServedProject{}
-		var noImage []RunSettings
 		for _, project := range slices.Sorted(slices.Values(enabled)) {
 			settings, err := readProjectRunSettings(ctx, tx, instance, project)
 			if err != nil {
 				leftOut = append(leftOut, leftOutForSettings(project, fmt.Errorf("load run settings: %w", err)))
 				continue
 			}
-			if settings.Project.AgentImage == nil {
-				noImage = append(noImage, settings)
-				continue
-			}
 			served := settings.servedProject()
-			if first, ok := repositories[served.RepositoryID]; ok && !sameRepositoryCheckout(first, served) {
-				leftOut = append(leftOut, leftOutForRepository(served, first))
-				continue
-			} else if !ok {
+			if first, ok := repositories[served.RepositoryID]; ok {
+				if !sameRepositoryCheckout(first, served) {
+					leftOut = append(leftOut, leftOutForRepository(served, first))
+					continue
+				}
+				if first.hasImage() != served.hasImage() {
+					leftOut = append(leftOut, leftOutForRecipeSource(served, first))
+					continue
+				}
+			} else {
 				repositories[served.RepositoryID] = served
 			}
 			projects = append(projects, settings)
-		}
-		if len(projects) == 0 && len(noImage) == 1 {
-			projects = noImage
-			return nil
-		}
-		for _, settings := range noImage {
-			leftOut = append(leftOut, leftOutForNoImage(settings.ProjectID))
 		}
 		return nil
 	})
