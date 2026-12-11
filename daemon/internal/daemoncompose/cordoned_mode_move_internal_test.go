@@ -127,9 +127,9 @@ func TestCordonedModeMoveWaitsOnEachUnprovedCondition(t *testing.T) {
 			want:  []string{"history command", "#4003"},
 		},
 		{
-			name:  "a tip recipe that isn't the approved one",
-			setup: func(f *moveFixture) { f.recipe = []byte(`{"commands":[["/usr/bin/true"]],"capture":"none"}`) },
-			want:  []string{"not the approved recipe"},
+			name:  "a tip recipe that doesn't parse",
+			setup: func(f *moveFixture) { f.recipe = []byte(`not-json`) },
+			want:  []string{"doesn't parse"},
 		},
 		{
 			name:  "an unreadable tip recipe",
@@ -175,8 +175,19 @@ func TestCordonedModeMoveReadsTheRecipeAgainOnlyWhenTheTipMoves(t *testing.T) {
 	if mode.Moved() || authority.MovedToCordoned {
 		t.Fatalf("moved on a recipe read at an earlier tip: %+v", mode)
 	}
-	if !strings.Contains(mode.WaitingOn, "not the approved recipe") {
-		t.Fatalf("waiting on %q, want the new tip's unapproved recipe", mode.WaitingOn)
+	if !strings.Contains(mode.WaitingOn, "history command") {
+		t.Fatalf("waiting on %q, want the new tip's history wait", mode.WaitingOn)
+	}
+}
+
+func TestCordonedModeMoveDoesNotWaitForApprovedRecipeDigestMatch(t *testing.T) {
+	t.Parallel()
+	f := newMoveFixture(t, imageProjectSections(plainRecipe))
+	f.recipe = []byte(`{"commands":[["/usr/bin/true"]],"capture":"none"}`)
+	mode, authority := f.evaluate(t)
+	if !mode.Moved() || !authority.MovedToCordoned {
+		t.Fatalf("moved = %+v, authority moved %t; want moved when tip recipe differs from approved_recipe",
+			mode, authority.MovedToCordoned)
 	}
 }
 

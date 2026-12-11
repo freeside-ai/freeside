@@ -33,13 +33,8 @@ type cordonedModeMove struct {
 	now        func() time.Time
 	logger     *slog.Logger
 
-	recipeReadFor recipeRead
+	recipeReadTip string
 	recipeWait    string
-}
-
-type recipeRead struct {
-	tip      string
-	approved domain.Digest
 }
 
 const cordonedModeMoveInterval = projectReadinessRetryInterval
@@ -130,26 +125,22 @@ func (m *cordonedModeMove) recipeCheck(ctx context.Context, authority engine.Pro
 	if err != nil {
 		return fmt.Sprintf("the tip of %s@%s can't be read: %v", authority.Repo, authority.BaseRef, err)
 	}
-	read := recipeRead{tip: tip, approved: authority.ApprovedRecipe}
-	if m.recipeReadFor == read {
+	if m.recipeReadTip == tip {
 		return m.recipeWait
 	}
 	raw, err := m.readRecipe(ctx, authority, tip)
 	if err != nil {
 		return fmt.Sprintf("the recipe at the tip of %s@%s can't be read: %v", authority.Repo, authority.BaseRef, err)
 	}
-	m.recipeReadFor, m.recipeWait = read, recipeWait(authority, raw)
+	m.recipeReadTip, m.recipeWait = tip, recipeWait(authority, raw)
 	return m.recipeWait
 }
 
 func recipeWait(authority engine.ProjectAuthority, raw []byte) string {
-	if digest := verify.RecipeDigest(raw); digest != authority.ApprovedRecipe {
-		return fmt.Sprintf("the recipe at the tip of %s@%s is %s, not the approved recipe %s",
-			authority.Repo, authority.BaseRef, digest, authority.ApprovedRecipe)
-	}
 	recipe, err := verify.ParseRecipe(raw)
 	if err != nil {
-		return fmt.Sprintf("the approved recipe %s doesn't parse: %v", authority.ApprovedRecipe, err)
+		return fmt.Sprintf("the recipe at the tip of %s@%s doesn't parse: %v",
+			authority.Repo, authority.BaseRef, err)
 	}
 	return historyWait(recipe)
 }
