@@ -3185,10 +3185,10 @@ func (e *Engine) recordSpecificationRevisionFailure(
 	ctx context.Context, run domain.Run, request specificationRequest,
 	cause domain.InterpretationFailureCause, summary string,
 ) error {
-	return e.store.Write(ctx, func(tx *store.WriteTx) error {
+	err := e.store.Write(ctx, func(tx *store.WriteTx) error {
 		id := specificationRevisionFailureItemID(request)
 		if _, err := tx.GetAttentionItem(ctx, id); err == nil {
-			return nil
+			return errReplay
 		} else if !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
@@ -3198,6 +3198,10 @@ func (e *Engine) recordSpecificationRevisionFailure(
 		}
 		return tx.PutAttentionItem(ctx, item)
 	})
+	if errors.Is(err, errReplay) {
+		return nil
+	}
+	return err
 }
 
 func (e *Engine) specificationRevisionFailureItem(
@@ -3727,13 +3731,16 @@ func (e *Engine) enqueueSpecRevision(ctx context.Context, run domain.Run, reques
 		if err != nil {
 			return err
 		}
-		if !inserted && (stored.Kind != KindSpecificationInvocationRequested || !bytes.Equal(stored.Payload, payload)) {
-			return fmt.Errorf("revision specification request %q disagrees: %w",
-				next.InvocationID, domain.ErrImmutableTransition)
+		if !inserted {
+			if stored.Kind != KindSpecificationInvocationRequested || !bytes.Equal(stored.Payload, payload) {
+				return fmt.Errorf("revision specification request %q disagrees: %w",
+					next.InvocationID, domain.ErrImmutableTransition)
+			}
+			return errReplay
 		}
 		return nil
 	})
-	if workflowAdvancementFenced(err) {
+	if errors.Is(err, errReplay) || workflowAdvancementFenced(err) {
 		return nil
 	}
 	return err

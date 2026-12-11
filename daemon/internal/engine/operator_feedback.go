@@ -647,6 +647,11 @@ func (e *Engine) enqueueSpecificationRevisionCampaign(
 		if err != nil {
 			return err
 		}
+		_, artErr := tx.GetArtifact(ctx, feedback.ID)
+		if artErr != nil && !errors.Is(artErr, store.ErrNotFound) {
+			return artErr
+		}
+		artifactCreated := errors.Is(artErr, store.ErrNotFound)
 		if err := putArtifactIdempotent(ctx, tx, feedback); err != nil {
 			return err
 		}
@@ -659,8 +664,14 @@ func (e *Engine) enqueueSpecificationRevisionCampaign(
 			return err
 		}
 		inserted = !existed
+		if !artifactCreated && existed {
+			return errReplay
+		}
 		return nil
 	})
+	if errors.Is(err, errReplay) {
+		return false, nil
+	}
 	if errors.Is(err, domain.ErrClaimTextTooLarge) {
 		return e.recordSpecificationRevisionUndeliverable(ctx, item, command)
 	}
@@ -1003,7 +1014,10 @@ func (e *Engine) recordOperatorFeedbackFailure(ctx context.Context, source domai
 	err := e.store.Write(ctx, func(tx *store.WriteTx) error {
 		existing, err := tx.GetAttentionItem(ctx, itemID)
 		if err == nil {
-			return verifyOperatorFeedbackUndeliverableItem(existing, source, command)
+			if err := verifyOperatorFeedbackUndeliverableItem(existing, source, command); err != nil {
+				return err
+			}
+			return errReplay
 		}
 		if !errors.Is(err, store.ErrNotFound) {
 			return err
@@ -1036,6 +1050,9 @@ func (e *Engine) recordOperatorFeedbackFailure(ctx context.Context, source domai
 		created = true
 		return nil
 	})
+	if errors.Is(err, errReplay) {
+		return false, nil
+	}
 	return created, err
 }
 

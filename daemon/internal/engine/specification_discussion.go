@@ -446,8 +446,11 @@ func (e *Engine) enqueueSpecDiscussion(
 		if err != nil {
 			return err
 		}
-		if !created && (stored.Kind != KindSpecificationDiscussionRequested || !bytes.Equal(stored.Payload, payload)) {
-			return domain.ErrImmutableTransition
+		if !created {
+			if stored.Kind != KindSpecificationDiscussionRequested || !bytes.Equal(stored.Payload, payload) {
+				return domain.ErrImmutableTransition
+			}
+			return errReplay
 		}
 		inserted = created
 		return nil
@@ -455,7 +458,7 @@ func (e *Engine) enqueueSpecDiscussion(
 	if workflowAdvancementFenced(err) {
 		return false, nil
 	}
-	if err != nil {
+	if err != nil && !errors.Is(err, errReplay) {
 		return false, err
 	}
 	if deliveryErr != nil {
