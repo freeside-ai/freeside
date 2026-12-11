@@ -93,12 +93,18 @@ func ReadTaskTimeline(
 	}
 	out, err := loadedTaskTimeline(ctx, tx, state, snapshot, asOf)
 	if err != nil {
-		if store.IsRowVerdict(err) {
+		if !errors.Is(err, ErrRunObservationIntegrity) && store.IsRowVerdict(err) {
 			err = fmt.Errorf("task history: %w: %w", ErrRunObservationIntegrity, err)
 		}
 		return TaskTimeline{}, err
 	}
 	return out, nil
+}
+
+type taskTimelineContext struct {
+	runsByID   map[domain.RunID]store.Snapshotted[domain.Run]
+	loadedRuns map[domain.RunID]loadedRun
+	itemsByRun map[domain.RunID][]store.Snapshotted[domain.AttentionItem]
 }
 
 func loadedTaskTimeline(
@@ -115,16 +121,6 @@ func loadedTaskTimeline(
 		return TaskTimeline{}, err
 	}
 	task.Name = names.Task
-	lines, err := tx.TaskLines(ctx, id)
-	if err != nil {
-		return TaskTimeline{}, asRunObservationIntegrityError(err)
-	}
-	var triage *domain.TaskTriage
-	if record, found, err := tx.GetTaskTriage(ctx, id); err != nil {
-		return TaskTimeline{}, asRunObservationIntegrityError(err)
-	} else if found {
-		triage = &record
-	}
 	ids, err := tx.TaskRunIDs(ctx, id)
 	if err != nil {
 		return TaskTimeline{}, err
@@ -146,7 +142,8 @@ func loadedTaskTimeline(
 	if len(runsByID) != len(ids) {
 		return TaskTimeline{}, fmt.Errorf("task run membership: %w", ErrRunObservationIntegrity)
 	}
-	inputs := make([]taskTimelineInput, 0, len(ids))
+	itemsByRun := make(map[domain.RunID][]store.Snapshotted[domain.AttentionItem], len(ids))
+	loadedRuns := make(map[domain.RunID]loadedRun, len(ids))
 	for _, runID := range ids {
 		run := runsByID[runID]
 		if err := validateSnapshot(state, run.Snapshot); err != nil {
@@ -156,22 +153,71 @@ func loadedTaskTimeline(
 		if err != nil {
 			return TaskTimeline{}, err
 		}
-		observation, err := observeAuthenticatedRun(ctx, tx, state, run.Value, items)
+		loaded, err := loadRun(ctx, tx, state, run, items, nil)
 		if err != nil {
 			return TaskTimeline{}, err
 		}
-		facts, err := runProjectionFactsFor(ctx, tx, run.Value, observation)
-		if err != nil {
-			return TaskTimeline{}, asRunObservationIntegrityError(err)
+		itemsByRun[runID] = items
+		loadedRuns[runID] = loaded
+	}
+	return taskTimelineFor(ctx, tx, state, task, ids, taskTimelineContext{
+		runsByID:   runsByID,
+		loadedRuns: loadedRuns,
+		itemsByRun: itemsByRun,
+	}, asOf)
+}
+
+func taskTimelineFor(
+	ctx context.Context, tx *store.ReadTx, state store.ServerState,
+	task domain.Task, ids []domain.RunID, timelineCtx taskTimelineContext, asOf time.Time,
+) (TaskTimeline, error) {
+	out, err := buildTaskTimelineFor(ctx, tx, state, task, ids, timelineCtx, asOf)
+	if err != nil {
+		if !errors.Is(err, ErrRunObservationIntegrity) && store.IsRowVerdict(err) {
+			err = fmt.Errorf("task history: %w: %w", ErrRunObservationIntegrity, err)
 		}
-		facts.review, err = runReviewFacts(ctx, tx, runID, observation.Invocations)
-		if err != nil {
-			return TaskTimeline{}, asRunObservationIntegrityError(err)
+		return TaskTimeline{}, err
+	}
+	return out, nil
+}
+
+func buildTaskTimelineFor(
+	ctx context.Context, tx *store.ReadTx, state store.ServerState,
+	task domain.Task, ids []domain.RunID, timelineCtx taskTimelineContext, asOf time.Time,
+) (TaskTimeline, error) {
+	id := task.ID
+	lines, err := tx.TaskLines(ctx, id)
+	if err != nil {
+		return TaskTimeline{}, asRunObservationIntegrityError(err)
+	}
+	var triage *domain.TaskTriage
+	if record, found, err := tx.GetTaskTriage(ctx, id); err != nil {
+		return TaskTimeline{}, asRunObservationIntegrityError(err)
+	} else if found {
+		triage = &record
+	}
+	runsByID := timelineCtx.runsByID
+	if len(runsByID) != len(ids) {
+		return TaskTimeline{}, fmt.Errorf("task run membership: %w", ErrRunObservationIntegrity)
+	}
+	inputs := make([]taskTimelineInput, 0, len(ids))
+	for _, runID := range ids {
+		run, ok := runsByID[runID]
+		if !ok {
+			return TaskTimeline{}, fmt.Errorf("task run %s is unavailable: %w", runID, ErrRunObservationIntegrity)
 		}
-		if err := readTimelineTimeFacts(ctx, tx, run.Value, observation, &facts); err != nil {
-			return TaskTimeline{}, err
+		loaded, ok := timelineCtx.loadedRuns[runID]
+		if !ok {
+			return TaskTimeline{}, fmt.Errorf("task run %s is unavailable: %w", runID, ErrRunObservationIntegrity)
 		}
-		input := taskTimelineInput{run: run.Value, observation: observation, facts: facts}
+		if loaded.reviewErr != nil {
+			return TaskTimeline{}, loaded.reviewErr
+		}
+		if loaded.holdErr != nil {
+			return TaskTimeline{}, loaded.holdErr
+		}
+		items := timelineCtx.itemsByRun[runID]
+		input := taskTimelineInput{run: loaded.run, observation: loaded.observation, facts: loaded.facts}
 		for _, storedItem := range items {
 			item := storedItem.Value
 			if item.Type != domain.AttentionReadyForFinalReview || item.Subject.RunID == nil || *item.Subject.RunID != runID {

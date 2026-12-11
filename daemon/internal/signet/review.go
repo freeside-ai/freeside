@@ -72,6 +72,13 @@ type RunReviewRound struct {
 
 func reviewSource() ReviewSource { return ReviewSource{Kind: domain.ReviewSourceFreesideInvoked} }
 
+type preloadedReviewInputs struct {
+	requests     []domain.ReviewRequestRecord
+	records      []domain.ReviewRecord
+	failures     []domain.ReviewFailure
+	dispositions []domain.ReviewDispositionRecord
+}
+
 func runReviewFacts(ctx context.Context, tx *store.ReadTx, runID domain.RunID, observations []domain.InvocationObservation) (*RunReviewFacts, error) {
 	requests, err := tx.ListReviewRequests(ctx, runID)
 	if err != nil {
@@ -89,6 +96,22 @@ func runReviewFacts(ctx context.Context, tx *store.ReadTx, runID domain.RunID, o
 	if err != nil {
 		return nil, err
 	}
+	return runReviewFactsFromInputs(ctx, tx, runID, observations, preloadedReviewInputs{
+		requests:     requests,
+		records:      records,
+		failures:     failures,
+		dispositions: dispositions,
+	})
+}
+
+func runReviewFactsFromInputs(
+	ctx context.Context, tx *store.ReadTx, runID domain.RunID,
+	observations []domain.InvocationObservation, inputs preloadedReviewInputs,
+) (*RunReviewFacts, error) {
+	requests := inputs.requests
+	records := inputs.records
+	failures := inputs.failures
+	dispositions := inputs.dispositions
 	retry, retryErr := tx.GetReviewRetry(ctx, runID)
 	if retryErr != nil && !errors.Is(retryErr, store.ErrNotFound) {
 		return nil, retryErr
