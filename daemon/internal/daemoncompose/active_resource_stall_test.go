@@ -32,7 +32,7 @@ func TestActiveResourceServesOtherProjectWhileOneStalls(t *testing.T) {
 				servedPulls.Add(1)
 				return exactPull("open", false), nil
 			},
-			tipWatches: []repositoryTipWatch{stalledWatch, testTipWatch},
+			tipWatches: fixedTipWatches(stalledWatch, testTipWatch),
 			observeTip: func(ctx context.Context, repo, _ string) (string, error) {
 				if repo == stalledWatch.Repo {
 					stalledTips.Add(1)

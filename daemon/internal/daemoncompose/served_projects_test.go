@@ -2,18 +2,24 @@ package daemoncompose
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/operations"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -439,7 +445,7 @@ func TestReadinessIsComposedPerServedProject(t *testing.T) {
 	if !slices.Equal(set.projects(), projectIDs(cfg.Served)) {
 		t.Fatalf("evaluators for %v, want %v", set.projects(), projectIDs(cfg.Served))
 	}
-	for at, e := range set.evaluators {
+	for at, e := range set.evaluators.list() {
 		if e.agentImage != cfg.Served[at].AgentImage || e.composed != cfg.Served[at].SettingsRevisions {
 			t.Errorf("%s evaluates %s at %v, want its own image and revisions", e.project, e.agentImage, e.composed)
 		}
@@ -689,7 +695,7 @@ func TestMixedCompositionPreparesSelectsAndUpkeepsPerProject(t *testing.T) {
 		t.Fatalf("upkeeps = %+v, want one upkeep for repository 12 only", upkeeps)
 	}
 	trigger := newImageUpkeepTrigger(upkeeps.all()...)
-	advance := upkeepTipAdvance(cfg, trigger)
+	advance := upkeepTipAdvance(newRepositorySet(cfg.noImageRepositoryIDs()), trigger)
 	for _, repoID := range []int64{11, 13, 12} {
 		if err := advance(ctx, domain.RepositoryTipObservation{
 			RepositoryID: repoID, TipSHA: strings.Repeat("1", 40),
@@ -709,7 +715,7 @@ func TestMixedCompositionPreparesSelectsAndUpkeepsPerProject(t *testing.T) {
 			return domain.ProjectImageBaseInputs{}, nil
 		}, nil),
 		agentBase:    baseImage,
-		noImageRepos: cfg.noImageRepositoryIDs(),
+		noImageRepos: newRepositorySet(cfg.noImageRepositoryIDs()),
 	}
 	for _, tc := range []struct {
 		repo   string
@@ -734,3 +740,247 @@ type fakeProvenImages struct {
 }
 
 func (f fakeProvenImages) ProvenImages() []string { return f.proven }
+
+type liveFixture struct {
+	t         *testing.T
+	store     *store.Store
+	live      *liveServedProjects
+	readiness *projectReadinessSet
+	moves     *cordonedModeMoves
+	guarded   []int64
+	tips      map[string]string
+	reads     int
+}
+
+func newLiveFixture(
+	t *testing.T, projects map[domain.ProjectID]map[domain.ProjectSettingsSection]string,
+	startLeftOut []LeftOutProject, enabled ...domain.ProjectID,
+) *liveFixture {
+	t.Helper()
+	st := storedDecisionStore(t, projects)
+	f := &liveFixture{t: t, store: st, tips: map[string]string{
+		"acme/gadgets@main": servedTipA, "acme/gadgets@trunk": servedTipB, "acme/tools@main": servedTipA,
+		"acme/widgets@main": servedTipA,
+	}}
+	for _, project := range slices.Sorted(maps.Keys(projects)) {
+		f.setSection(project, domain.ProjectSectionEnabled, slices.Contains(enabled, project))
+	}
+	started, _, err := loadEnabledProjects(t.Context(), st, enabled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var served []ServedProject
+	for _, settings := range started {
+		served = append(served, settings.servedProject())
+	}
+	cfg := ClaudeDriverConfig{OperatingMode: domain.ModeUnattended}.serving(served)
+	repositoryIDs := map[string]int64{"acme/gadgets": 41, "acme/widgets": 42, "acme/tools": 43}
+	f.readiness = composeProjectReadiness(st, cfg, readinessReviewDigest, projectReadinessGitHub{
+		observeTip: f.observeTip,
+		fetchTip: func(_ context.Context, repo, _, _, _ string) (int64, error) {
+			return repositoryIDs[repo], nil
+		},
+		appBotIdentity: &fakeBotIdentity{},
+	}, time.Now)
+	f.moves = &cordonedModeMoves{newMove: func(project domain.ProjectID) *cordonedModeMove {
+		return &cordonedModeMove{project: project}
+	}}
+	for _, project := range cfg.served() {
+		f.moves.add(project.ProjectID)
+	}
+	f.live = newLiveServedProjects(st, cfg, startLeftOut, f.readiness, f.moves,
+		newRepositorySet(cfg.noImageRepositoryIDs()), f.observeTip, &sync.Mutex{},
+		func() time.Time { return servedNow }, slog.New(slog.DiscardHandler))
+	f.live.servingRepositories(func(id int64) { f.guarded = append(f.guarded, id) })
+	return f
+}
+
+func (f *liveFixture) observeTip(_ context.Context, repo, branch string) (string, error) {
+	if tip, ok := f.tips[repo+"@"+branch]; ok {
+		return tip, nil
+	}
+	f.reads++
+	return "", fmt.Errorf("read %d of %s@%s", f.reads, repo, branch)
+}
+
+func (f *liveFixture) setSection(project domain.ProjectID, section domain.ProjectSettingsSection, value any) {
+	f.t.Helper()
+	body, err := json.Marshal(value)
+	if section == domain.ProjectSectionEnabled {
+		body, err = json.Marshal(map[string]any{"enabled": value})
+	}
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if err := f.store.Write(f.t.Context(), func(tx *store.WriteTx) error {
+		_, err := tx.AppendProjectSettingsRevision(f.t.Context(), domain.ProjectSettingsInput{
+			ProjectID: project, Section: section, Value: body, SetBy: "cli:operator",
+		}, servedNow)
+		return err
+	}); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *liveFixture) pass() {
+	f.t.Helper()
+	if err := f.live.pass(f.t.Context()); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *liveFixture) serves(project domain.ProjectID, repositoryID int64) bool {
+	return slices.Contains(f.readiness.projects(), project) && slices.Contains(f.moves.moves.projects(), project) &&
+		slices.ContainsFunc(f.live.watches(), func(w repositoryTipWatch) bool { return w.RepositoryID == repositoryID })
+}
+
+func (f *liveFixture) leftOutCards() map[domain.ProjectID]string {
+	f.t.Helper()
+	cards := map[domain.ProjectID]string{}
+	if err := f.store.Read(f.t.Context(), func(tx *store.ReadTx) error {
+		items, err := tx.ListOpenAttentionItems(f.t.Context(), domain.AttentionSystemHealth)
+		for _, item := range items {
+			if strings.HasPrefix(string(item.ID), leftOutProjectItemPrefix) {
+				cards[item.ProjectID] = item.Reason
+			}
+		}
+		return err
+	}); err != nil {
+		f.t.Fatal(err)
+	}
+	return cards
+}
+
+func (f *liveFixture) tip(repositoryID int64) domain.RepositoryTipObservation {
+	f.t.Helper()
+	var observation domain.RepositoryTipObservation
+	if err := f.store.Read(f.t.Context(), func(tx *store.ReadTx) error {
+		var err error
+		observation, _, err = tx.GetRepositoryTipObservation(f.t.Context(), repositoryID)
+		return err
+	}); err != nil {
+		f.t.Fatal(err)
+	}
+	return observation
+}
+
+func TestLivePassServesAndStopsANoImageProjectWithoutARestart(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newLiveFixture(t, map[domain.ProjectID]map[domain.ProjectSettingsSection]string{
+			"project-gadgets": storedNoImageProject("acme/gadgets", 41),
+			"project-tools":   storedNoImageProject("acme/tools", 43),
+		}, nil, "project-gadgets")
+		ctx, cancel := context.WithCancel(t.Context())
+		var loops sync.WaitGroup
+		loops.Go(func() {
+			f.readiness.run(ctx, 24*time.Hour, &sync.Mutex{}, operations.Doctor{
+				Store: f.store, Attention: signet.NewService(f.store), ProjectID: "project-system", Now: time.Now,
+			}, slog.New(slog.DiscardHandler))
+		})
+		loops.Go(func() { f.live.run(ctx) })
+		synctest.Wait()
+		if !f.serves("project-gadgets", 41) || f.serves("project-tools", 43) {
+			t.Fatalf("at start: readiness for %v, watches %v; want only project-gadgets", f.readiness.projects(), f.live.watches())
+		}
+		for range 3 {
+			f.setSection("project-tools", domain.ProjectSectionEnabled, true)
+			time.Sleep(liveServedProjectsInterval)
+			synctest.Wait()
+			if !f.serves("project-tools", 43) {
+				t.Fatalf("after enabling: readiness for %v, watches %v; want project-tools served",
+					f.readiness.projects(), f.live.watches())
+			}
+			if tip := f.tip(43); tip.TipSHA != servedTipA || tip.Branch != "main" {
+				t.Fatalf("tip of the enabled project's repository = %+v, want %s on main", tip, servedTipA)
+			}
+			f.setSection("project-tools", domain.ProjectSectionEnabled, false)
+			time.Sleep(liveServedProjectsInterval)
+			synctest.Wait()
+			if f.serves("project-tools", 43) || !f.serves("project-gadgets", 41) {
+				t.Fatalf("after disabling: readiness for %v, watches %v; want only project-gadgets",
+					f.readiness.projects(), f.live.watches())
+			}
+			var notReady *domain.ProjectNotReadyError
+			if err := gateErrOf(t, f.store, f.readiness, "project-tools"); !errors.As(err, &notReady) {
+				t.Fatalf("gate of the disabled project = %v, want it held", err)
+			}
+		}
+		if !slices.Contains(f.guarded, 43) {
+			t.Fatalf("onboarding guard got %v, want repository 43", f.guarded)
+		}
+		cancel()
+		loops.Wait()
+	})
+}
+
+func TestLivePassFollowsARepositoryEdit(t *testing.T) {
+	t.Parallel()
+	f := newLiveFixture(t, map[domain.ProjectID]map[domain.ProjectSettingsSection]string{
+		"project-gadgets": storedNoImageProject("acme/gadgets", 41),
+	}, nil, "project-gadgets")
+	f.setSection("project-gadgets", domain.ProjectSectionRepository,
+		map[string]any{"repo": "acme/gadgets", "repository_id": 41, "base_ref": "trunk"})
+	f.pass()
+	want := []repositoryTipWatch{{Repo: "acme/gadgets", RepositoryID: 41, Branch: "trunk"}}
+	if got := f.live.watches(); !slices.Equal(got, want) {
+		t.Fatalf("watches after the edit = %+v, want %+v", got, want)
+	}
+	if tip := f.tip(41); tip.TipSHA != servedTipB || tip.Branch != "trunk" {
+		t.Fatalf("tip after the edit = %+v, want %s on trunk", tip, servedTipB)
+	}
+	f.setSection("project-gadgets", domain.ProjectSectionRecipeBinding, nil)
+	f.setSection("project-gadgets", domain.ProjectSectionAgentImage, "registry.local/agent-41@"+storedTestDigest)
+	f.pass()
+	if !f.serves("project-gadgets", 41) || len(f.leftOutCards()) != 0 {
+		t.Fatalf("after gaining a project image: readiness for %v, cards %v; want it served as started until a restart",
+			f.readiness.projects(), f.leftOutCards())
+	}
+}
+
+func TestLivePassLeavesOutWhatTheStartWouldAndKeepsImageCards(t *testing.T) {
+	t.Parallel()
+	bolts := LeftOutProject{ProjectID: "project-bolts", Cause: "its project image can't run", image: true}
+	f := newLiveFixture(t, map[domain.ProjectID]map[domain.ProjectSettingsSection]string{
+		"project-gadgets": storedNoImageProject("acme/gadgets", 41),
+		"project-widgets": storedProject("acme/widgets", 42, "main"),
+		"project-spares":  storedNoImageProject("acme/widgets", 42),
+		"project-bolts":   storedProject("acme/bolts", 44, "main"),
+		"project-tools":   storedNoImageProject("acme/tools", 43),
+	}, []LeftOutProject{bolts}, "project-bolts", "project-gadgets", "project-widgets")
+	f.setSection("project-spares", domain.ProjectSectionEnabled, true)
+	f.pass()
+	cards := f.leftOutCards()
+	if f.serves("project-spares", 42) || !strings.Contains(cards["project-spares"], "both with and without an agent image") {
+		t.Fatalf("no-image project on an image repository: cards %v, readiness for %v", cards, f.readiness.projects())
+	}
+	if _, ok := cards["project-bolts"]; !ok || len(cards) != 2 {
+		t.Fatalf("cards %v, want project-spares and the start's image card for project-bolts", cards)
+	}
+	f.setSection("project-spares", domain.ProjectSectionEnabled, false)
+	f.pass()
+	if cards := f.leftOutCards(); len(cards) != 1 || cards["project-bolts"] == "" {
+		t.Fatalf("cards after disabling project-spares = %v, want only project-bolts", cards)
+	}
+
+	delete(f.tips, "acme/tools@main")
+	f.setSection("project-tools", domain.ProjectSectionEnabled, true)
+	f.pass()
+	unread := f.leftOutCards()["project-tools"]
+	f.pass()
+	if again := f.leftOutCards()["project-tools"]; unread == "" || again != unread {
+		t.Fatalf("card for an unreadable base = %q, then %q; want one card that stays as written", unread, again)
+	}
+
+	imageOnly := newLiveFixture(t, map[domain.ProjectID]map[domain.ProjectSettingsSection]string{
+		"project-widgets": storedProject("acme/widgets", 42, "main"),
+		"project-tools":   storedNoImageProject("acme/tools", 43),
+	}, nil, "project-widgets")
+	imageOnly.setSection("project-tools", domain.ProjectSectionEnabled, true)
+	imageOnly.pass()
+	if imageOnly.serves("project-tools", 43) ||
+		!strings.Contains(imageOnly.leftOutCards()["project-tools"], "started serving no project without a project image") {
+		t.Fatalf("no-image project on an image-only start: cards %v, readiness for %v",
+			imageOnly.leftOutCards(), imageOnly.readiness.projects())
+	}
+}

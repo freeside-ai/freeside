@@ -46,7 +46,7 @@ type ActiveResourceReconciler struct {
 	handBackGapSeen          map[domain.ItemID]string
 	reactionsRefusalReported map[domain.ItemID]bool
 	projects                 *activeResourceProjects
-	tipWatches               []repositoryTipWatch
+	tipWatches               func() []repositoryTipWatch
 	observeTip               func(ctx context.Context, repo, branch string) (string, error)
 	upkeepTipAdvance         func(context.Context, domain.RepositoryTipObservation) error
 	Now                      func() time.Time
@@ -453,7 +453,11 @@ func (r *ActiveResourceReconciler) Reconcile(
 	if r.Store == nil || r.Pull == nil || r.Now == nil {
 		return result, errors.New("active resource reconciler is not fully configured")
 	}
-	if len(r.tipWatches) != 0 && (r.observeTip == nil || r.upkeepTipAdvance == nil) {
+	var watches []repositoryTipWatch
+	if r.tipWatches != nil {
+		watches = r.tipWatches()
+	}
+	if len(watches) != 0 && (r.observeTip == nil || r.upkeepTipAdvance == nil) {
 		return result, errors.New("active resource reconciler tip watch is not fully configured")
 	}
 	if r.projects == nil {
@@ -470,7 +474,7 @@ func (r *ActiveResourceReconciler) Reconcile(
 		fatal []error
 		done  []<-chan struct{}
 	)
-	for _, watch := range r.tipWatches {
+	for _, watch := range watches {
 		done = append(done, r.projects.tips.Go(watch.RepositoryID, func() {
 			if err := r.observeRepositoryTip(ctx, watch); err != nil {
 				mu.Lock()

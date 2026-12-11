@@ -663,6 +663,7 @@ type ClaudeComposition struct {
 	appBotIdentity                  appBotIdentitySource
 	evictConcluded                  func(domain.ReadyItemPRBinding, *int)
 	readiness                       *projectReadinessSet
+	noImageRepos                    *repositorySet
 	issueReadTokens                 publish.TokenSource
 	openIssues                      *publish.OpenIssueLister
 }
@@ -1258,17 +1259,18 @@ func composeClaudeDriver(
 	var (
 		selectImage     engine.ImageSelection
 		bindImageUpkeep func(func(context.Context, int64) (*domain.ImageUpkeepHold, error))
+		noImageRepos    = newRepositorySet(cfg.noImageRepositoryIDs())
 	)
 	if cfg.OperatingMode == domain.ModeUnattended && cfg.hasImageProject() {
 		selector := &claudeImageSelector{
 			store: st, backend: backend, base: baseInputs, follower: follower,
-			agentBase: cfg.AgentBaseImage, noImageRepos: cfg.noImageRepositoryIDs(),
+			agentBase: cfg.AgentBaseImage, noImageRepos: noImageRepos,
 		}
 		selectImage, bindImageUpkeep = selector.selectImage, selector.bindImageUpkeep
 	}
 	observeRefTip := refTipObserver(reconciler)
 	composition := &ClaudeComposition{
-		served: cfg, leftOut: started.leftOut,
+		served: cfg, leftOut: started.leftOut, noImageRepos: noImageRepos,
 		work:   work,
 		driver: driver, Backend: backend, authority: authority,
 		keystore: onboardAuth.keystore, rawJanitor: onboardAuth.janitor,

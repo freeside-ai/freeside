@@ -125,7 +125,7 @@ func convergeLeftOutProjects(
 				delete(reasons, item.ProjectID)
 				continue
 			}
-			resolution := "Resolved when a start no longer left this project out."
+			resolution := "Resolved when this daemon no longer leaves this project out."
 			if still {
 				resolution = "Replaced by the card for the reason this daemon now leaves this project out."
 			}

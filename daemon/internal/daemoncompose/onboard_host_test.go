@@ -292,6 +292,10 @@ func TestComposeOnboardSessionsWiresFieldsAndCloseOrder(t *testing.T) {
 		if !slices.Equal(host.ServedRepos, []int64{101, 202}) {
 			t.Fatalf("ServedRepos = %v, want [101 202]", host.ServedRepos)
 		}
+		host.AddServedRepository(303)
+		if !host.ServesRepository(303) || !host.ServesRepository(101) {
+			t.Fatal("onboarding guard dropped a repository the daemon serves or began serving")
+		}
 		group, ok := sessions.(sessionGroup)
 		if !ok || len(group) != 2 || group[0] != host {
 			t.Fatalf("sessions = %#v, want sessionGroup with host first", sessions)

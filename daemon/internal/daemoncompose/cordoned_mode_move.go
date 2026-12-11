@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/agenttree"
@@ -19,7 +18,8 @@ import (
 )
 
 type cordonedModeMoves struct {
-	moves []*cordonedModeMove
+	moves   projectLoopSet[*cordonedModeMove]
+	newMove func(domain.ProjectID) *cordonedModeMove
 }
 
 type cordonedModeMove struct {
@@ -40,11 +40,15 @@ type cordonedModeMove struct {
 const cordonedModeMoveInterval = projectReadinessRetryInterval
 
 func (m *cordonedModeMoves) run(ctx context.Context) {
-	var wg sync.WaitGroup
-	for _, move := range m.moves {
-		wg.Go(func() { move.run(ctx) })
-	}
-	wg.Wait()
+	m.moves.run(ctx, func(ctx context.Context, move *cordonedModeMove) { move.run(ctx) })
+}
+
+func (m *cordonedModeMoves) add(project domain.ProjectID) {
+	m.moves.add(project, m.newMove(project))
+}
+
+func (m *cordonedModeMoves) remove(project domain.ProjectID) {
+	m.moves.remove(project)
 }
 
 func (m *cordonedModeMove) run(ctx context.Context) {
@@ -264,13 +268,15 @@ func composeCordonedModeMoves(
 		now:      utcNow,
 	}
 	recipes := tipRecipeReader{observeTip: wiring.observeRepositoryTip, fetchTip: wiring.fetchTip}
-	moves := &cordonedModeMoves{}
-	for _, project := range served.served() {
-		moves.moves = append(moves.moves, &cordonedModeMove{
-			store: st, project: project.ProjectID, authority: wiring.projectAuthority,
+	moves := &cordonedModeMoves{newMove: func(project domain.ProjectID) *cordonedModeMove {
+		return &cordonedModeMove{
+			store: st, project: project, authority: wiring.projectAuthority,
 			classProof: classProof, roles: roles.waits, observeTip: recipes.tip, readRecipe: recipes.read,
 			now: utcNow, logger: logger.With("subsystem", "cordoned_mode_move"),
-		})
+		}
+	}}
+	for _, project := range served.served() {
+		moves.add(project.ProjectID)
 	}
 	return moves
 }

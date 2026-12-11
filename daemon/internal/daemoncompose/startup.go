@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -501,6 +502,14 @@ type ClaudeLoops struct {
 	BuildCacheTrigger    *buildCacheTrigger
 	ReadinessLoop        func(context.Context)
 	CordonedModeLoop     func(context.Context)
+	ServedProjectsLoop   func(context.Context)
+	servedProjects       *liveServedProjects
+}
+
+func (l *ClaudeLoops) ServeRepositories(add func(int64)) {
+	if l.servedProjects != nil {
+		l.servedProjects.servingRepositories(add)
+	}
 }
 
 func ComposeClaudeLoops(
@@ -526,6 +535,23 @@ func ComposeClaudeLoops(
 	upkeepTrigger = newImageUpkeepTrigger(upkeeps.all()...)
 	late.UpkeepTrigger = upkeepTrigger
 	buildCaches := newBuildCacheTrigger(upkeeps)
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	moves := composeCordonedModeMoves(st, claudeWiring, workflow.CheckCordonedClass, logger)
+	var live *liveServedProjects
+	startWatches := tipWatches(claudeWiring.loops)
+	if claudeWiring.readiness != nil && claudeWiring.served.SettingsRevisions != nil {
+		startLeftOut := slices.Concat(cfg.LeftOut, claudeWiring.leftOut)
+		live = newLiveServedProjects(st, claudeWiring.served, startLeftOut, claudeWiring.readiness, moves,
+			claudeWiring.noImageRepos, claudeWiring.observeRepositoryTip, doctorConvergenceLock,
+			func() time.Time { return time.Now().UTC() }, logger.With("subsystem", "served_projects"))
+		noImage := claudeWiring.served.noImageRepositoryIDs()
+		startWatches = slices.DeleteFunc(startWatches, func(watch repositoryTipWatch) bool {
+			return noImage[watch.RepositoryID]
+		})
+	}
 	activeReconciler = &ActiveResourceReconciler{
 		Store: st, Pull: claudeWiring.observePull,
 		issue:            claudeWiring.observeIssue,
@@ -539,9 +565,14 @@ func ComposeClaudeLoops(
 		handBackLabels:   claudeWiring.handBackLabels,
 		mergeBase:        claudeWiring.mergeBase,
 		evictConcluded:   claudeWiring.evictConcluded,
-		tipWatches:       tipWatches(claudeWiring.loops),
+		tipWatches: func() []repositoryTipWatch {
+			if live == nil {
+				return startWatches
+			}
+			return slices.Concat(startWatches, live.watches())
+		},
 		observeTip:       claudeWiring.observeRepositoryTip,
-		upkeepTipAdvance: upkeepTipAdvance(*cfg.Claude, upkeepTrigger),
+		upkeepTipAdvance: upkeepTipAdvance(claudeWiring.noImageRepos, upkeepTrigger),
 		readinessGate:    claudeWiring.ReadinessGate(),
 		Now:              func() time.Time { return time.Now().UTC() },
 	}
@@ -562,20 +593,15 @@ func ComposeClaudeLoops(
 		doctor := operations.Doctor{
 			Store: st, Attention: attention, ProjectID: domain.ProjectID("project-system"), Now: cfg.Now,
 		}
-		logger := cfg.Logger
-		if logger == nil {
-			logger = slog.New(slog.DiscardHandler)
-		}
 		loops.ReadinessLoop = func(ctx context.Context) {
 			readiness.run(ctx, cfg.DoctorInterval, doctorConvergenceLock, doctor, logger)
 		}
 	}
-	logger := cfg.Logger
-	if logger == nil {
-		logger = slog.New(slog.DiscardHandler)
-	}
-	if moves := composeCordonedModeMoves(st, claudeWiring, workflow.CheckCordonedClass, logger); moves != nil {
+	if moves != nil {
 		loops.CordonedModeLoop = moves.run
+	}
+	if live != nil {
+		loops.ServedProjectsLoop, loops.servedProjects = live.run, live
 	}
 	return loops, nil
 }

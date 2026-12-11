@@ -625,7 +625,7 @@ type claudeImageSelector struct {
 	base         *baseInputsMemo
 	follower     *conformanceFollower
 	agentBase    domain.ImageRef
-	noImageRepos map[int64]bool
+	noImageRepos *repositorySet
 
 	pendingMu sync.Mutex
 	pending   func(context.Context, int64) (*domain.ImageUpkeepHold, error)
@@ -641,7 +641,7 @@ func (s *claudeImageSelector) selectImage(
 	ctx context.Context, _ domain.InvocationID, base domain.BaseRevision, repair *domain.ImageUpkeepRefusal,
 ) (domain.ImageRef, error) {
 	proven := s.backend.ProvenImages()
-	if s.noImageRepos[base.RepositoryID] {
+	if s.noImageRepos.has(base.RepositoryID) {
 		return s.proveOrWait(s.agentBase, proven)
 	}
 	var (

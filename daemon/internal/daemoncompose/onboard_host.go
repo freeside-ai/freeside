@@ -53,6 +53,8 @@ type OnboardHost struct {
 	schedMu sync.RWMutex
 	sched   *scheduler.Scheduler
 
+	servedMu sync.Mutex
+
 	passMu       sync.Mutex
 	lastPassAt   time.Time
 	passInFlight *janitorPassFlight
@@ -150,7 +152,17 @@ func (h *OnboardHost) SetScheduler(sched *scheduler.Scheduler) {
 }
 
 func (h *OnboardHost) ServesRepository(repositoryID int64) bool {
+	h.servedMu.Lock()
+	defer h.servedMu.Unlock()
 	return slices.Contains(h.ServedRepos, repositoryID)
+}
+
+func (h *OnboardHost) AddServedRepository(repositoryID int64) {
+	h.servedMu.Lock()
+	defer h.servedMu.Unlock()
+	if !slices.Contains(h.ServedRepos, repositoryID) {
+		h.ServedRepos = append(h.ServedRepos, repositoryID)
+	}
 }
 
 func (h *OnboardHost) Begin(reqCtx context.Context) (context.Context, func(), error) {

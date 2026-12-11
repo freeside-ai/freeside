@@ -170,6 +170,7 @@ func TestProjectSectionTakesEffect(t *testing.T) {
 		domain.ProjectSectionExecutionMode:  nextAdmissionTakeEffect,
 		domain.ProjectSectionSimulator:      nextAdmissionTakeEffect,
 		domain.ProjectSectionAgentImage:     settingsTakeEffect,
+		domain.ProjectSectionEnabled:        enabledTakeEffect,
 	} {
 		if got := settingsSetTakesEffect("project-widgets", string(section)); got != want {
 			t.Errorf("%s takes effect %q, want %q", section, got, want)

@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -127,6 +129,33 @@ func (c ClaudeDriverConfig) noImageRepositoryIDs() map[int64]bool {
 	return ids
 }
 
+type repositorySet struct {
+	mu  sync.Mutex
+	ids map[int64]bool
+}
+
+func newRepositorySet(ids map[int64]bool) *repositorySet {
+	return &repositorySet{ids: maps.Clone(ids)}
+}
+
+func (s *repositorySet) add(id int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ids == nil {
+		s.ids = map[int64]bool{}
+	}
+	s.ids[id] = true
+}
+
+func (s *repositorySet) has(id int64) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ids[id]
+}
+
 func (c ClaudeDriverConfig) defaultWardImage() domain.ImageRef {
 	if c.AgentImage != "" {
 		return c.AgentImage
@@ -190,6 +219,7 @@ type LeftOutProject struct {
 	ProjectID  domain.ProjectID
 	Cause, Fix string
 	Err        error
+	image      bool
 }
 
 func leftOutErrors(projects []LeftOutProject) error {
@@ -217,7 +247,7 @@ func leftOutForRecipeSource(project, first ServedProject) LeftOutProject {
 		"one repository cannot be served both with and without an agent image",
 		first.ProjectID, first.RepositoryID, project.ProjectID)
 	return LeftOutProject{
-		ProjectID: project.ProjectID, Err: errors.New(cause), Cause: cause,
+		ProjectID: project.ProjectID, Err: errors.New(cause), Cause: cause, image: project.hasImage(),
 		Fix: fmt.Sprintf("give both projects on repository %d the same image mode with freesided settings set -project %s, "+
 			"or turn one of them off", first.RepositoryID, project.ProjectID),
 	}
@@ -227,7 +257,7 @@ func leftOutForRepository(project, first ServedProject) LeftOutProject {
 	cause := fmt.Sprintf("project %s already serves repository %d as %s at %s, and this project names it %s at %s",
 		first.ProjectID, first.RepositoryID, first.Repo, first.BaseRef, project.Repo, project.BaseRef)
 	return LeftOutProject{
-		ProjectID: project.ProjectID, Err: errors.New(cause), Cause: cause,
+		ProjectID: project.ProjectID, Err: errors.New(cause), Cause: cause, image: project.hasImage(),
 		Fix: fmt.Sprintf("give both projects one repository name and branch with freesided settings set -project %s "+
 			"-section repository, or turn one of them off", project.ProjectID),
 	}
@@ -235,7 +265,7 @@ func leftOutForRepository(project, first ServedProject) LeftOutProject {
 
 func leftOutForImage(project ServedProject, err error) LeftOutProject {
 	return LeftOutProject{
-		ProjectID: project.ProjectID, Err: err,
+		ProjectID: project.ProjectID, Err: err, image: project.hasImage(),
 		Cause: fmt.Sprintf("its project image can't run: %v", err),
 		Fix: fmt.Sprintf("build and record the image for %s, then set it with freesided settings set -project %s "+
 			"-section agent_image", project.Repo, project.ProjectID),
@@ -246,7 +276,7 @@ func leftOutForPointer(project ServedProject, recorded string) LeftOutProject {
 	err := fmt.Errorf("admitted image repository %q disagrees with configured %q: %w",
 		recorded, project.Repo, domain.ErrRepositoryIdentityMismatch)
 	return LeftOutProject{
-		ProjectID: project.ProjectID, Err: err,
+		ProjectID: project.ProjectID, Err: err, image: project.hasImage(),
 		Cause: fmt.Sprintf("the image admitted for repository %d was recorded for %s, and this project names it %s",
 			project.RepositoryID, recorded, project.Repo),
 		Fix: fmt.Sprintf("set the repository name it was recorded under, using freesided settings set -project %s "+
@@ -256,7 +286,7 @@ func leftOutForPointer(project ServedProject, recorded string) LeftOutProject {
 
 func leftOutForBinding(project ServedProject, err error) LeftOutProject {
 	return LeftOutProject{
-		ProjectID: project.ProjectID, Err: err,
+		ProjectID: project.ProjectID, Err: err, image: project.hasImage(),
 		Cause: fmt.Sprintf("it is bound to another repository: %v", err),
 		Fix: fmt.Sprintf("set the repository it was onboarded with, using freesided settings set -project %s "+
 			"-section repository", project.ProjectID),
@@ -265,7 +295,7 @@ func leftOutForBinding(project ServedProject, err error) LeftOutProject {
 
 func leftOutForBase(project ServedProject, err error) LeftOutProject {
 	return LeftOutProject{
-		ProjectID: project.ProjectID, Err: err,
+		ProjectID: project.ProjectID, Err: err, image: project.hasImage(),
 		Cause: fmt.Sprintf("the base of %s@%s can't be read: %v", project.Repo, project.BaseRef, err),
 		Fix: fmt.Sprintf("check that the GitHub App is installed on %s, that %s exists there, and that GitHub is "+
 			"reachable", project.Repo, project.BaseRef),
@@ -387,13 +417,16 @@ func composeProjectReadiness(
 	st *store.Store, cfg ClaudeDriverConfig, reviewConfigurationDigest domain.Digest,
 	github projectReadinessGitHub, now func() time.Time,
 ) *projectReadinessSet {
-	set := &projectReadinessSet{}
-	for _, project := range cfg.served() {
-		set.evaluators = append(set.evaluators, &projectReadinessEvaluator{
+	authority := projectAuthoritySource(cfg)
+	set := &projectReadinessSet{newEvaluator: func(project ServedProject) *projectReadinessEvaluator {
+		return &projectReadinessEvaluator{
 			store: st, project: project.ProjectID, composed: project.SettingsRevisions,
-			authority: projectAuthoritySource(cfg), agentImage: project.AgentImage,
+			authority: authority, agentImage: project.AgentImage,
 			reviewConfigurationDigest: reviewConfigurationDigest, github: github, now: now,
-		})
+		}
+	}}
+	for _, project := range cfg.served() {
+		set.add(project)
 	}
 	return set
 }
@@ -415,4 +448,253 @@ func readinessBaseInputs(
 			return fetch(ctx, repository.repo, repository.baseRef, baseSHA, dir)
 		}, repository.repositoryID, baseSHA, layout)
 	}
+}
+
+func leftOutForNoImageStart(project ServedProject) LeftOutProject {
+	cause := fmt.Sprintf("this daemon started serving no project without a project image, so it hasn't checked "+
+		"the agent base image %s runs on", project.ProjectID)
+	return LeftOutProject{
+		ProjectID: project.ProjectID, Err: errors.New(cause), Cause: cause,
+		Fix: "keep the project enabled",
+	}
+}
+
+const liveServedProjectsInterval = projectReadinessRetryInterval
+
+type liveServedProjects struct {
+	store            *store.Store
+	instanceRevision int
+	noImageAtStart   bool
+	imageProjects    map[domain.ProjectID]bool
+	imageRepos       map[int64]ServedProject
+	startLeftOut     []LeftOutProject
+	readiness        *projectReadinessSet
+	moves            *cordonedModeMoves
+	noImageRepos     *repositorySet
+	observeTip       func(ctx context.Context, repo, branch string) (string, error)
+	lock             sync.Locker
+	now              func() time.Time
+	logger           *slog.Logger
+
+	mu                  sync.Mutex
+	served              map[domain.ProjectID]ServedProject
+	addServedRepository func(int64)
+}
+
+func newLiveServedProjects(
+	st *store.Store, cfg ClaudeDriverConfig, startLeftOut []LeftOutProject, readiness *projectReadinessSet,
+	moves *cordonedModeMoves, noImageRepos *repositorySet,
+	observeTip func(ctx context.Context, repo, branch string) (string, error),
+	lock sync.Locker, now func() time.Time, logger *slog.Logger,
+) *liveServedProjects {
+	live := &liveServedProjects{
+		store: st, instanceRevision: cfg.SettingsRevisions.Instance, startLeftOut: slices.Clone(startLeftOut),
+		imageProjects: map[domain.ProjectID]bool{}, imageRepos: map[int64]ServedProject{},
+		readiness: readiness, moves: moves, noImageRepos: noImageRepos, observeTip: observeTip,
+		lock: lock, now: now, logger: logger, served: map[domain.ProjectID]ServedProject{},
+	}
+	for _, project := range cfg.served() {
+		if project.hasImage() {
+			live.imageProjects[project.ProjectID] = true
+			if _, ok := live.imageRepos[project.RepositoryID]; !ok {
+				live.imageRepos[project.RepositoryID] = project
+			}
+			continue
+		}
+		live.noImageAtStart = true
+		live.served[project.ProjectID] = project
+	}
+	return live
+}
+
+func (l *liveServedProjects) servingRepositories(add func(int64)) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.addServedRepository = add
+}
+
+func (l *liveServedProjects) watches() []repositoryTipWatch {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	seen := map[int64]bool{}
+	var watches []repositoryTipWatch
+	for _, id := range slices.Sorted(maps.Keys(l.served)) {
+		project := l.served[id]
+		if seen[project.RepositoryID] {
+			continue
+		}
+		seen[project.RepositoryID] = true
+		watches = append(watches, repositoryTipWatch{
+			Repo: project.Repo, RepositoryID: project.RepositoryID, Branch: project.BaseRef,
+		})
+	}
+	return watches
+}
+
+func (l *liveServedProjects) run(ctx context.Context) {
+	ticker := time.NewTicker(liveServedProjectsInterval)
+	defer ticker.Stop()
+	for {
+		if err := l.pass(ctx); err != nil && ctx.Err() == nil {
+			l.logger.Warn("served projects pass failed; the projects served before it stay served", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (l *liveServedProjects) pass(ctx context.Context) error {
+	var switches storedSwitches
+	if err := l.store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		switches, err = readSwitchesIn(ctx, tx, l.logger)
+		return err
+	}); err != nil {
+		return fmt.Errorf("read the project switches: %w", err)
+	}
+	projects, leftOut, err := loadEnabledProjects(ctx, l.store, switches.enabled)
+	if err != nil {
+		return err
+	}
+	decided := map[domain.ProjectID]bool{}
+	imageNow := map[domain.ProjectID]bool{}
+	var cards []LeftOutProject
+	for _, out := range slices.Concat(switches.refused, leftOut) {
+		if out.image || l.imageProjects[out.ProjectID] {
+			imageNow[out.ProjectID] = out.image
+			continue
+		}
+		decided[out.ProjectID] = true
+		cards = append(cards, out)
+	}
+	var wanted []ServedProject
+	for _, settings := range projects {
+		project := settings.servedProject()
+		if project.hasImage() || l.imageProjects[project.ProjectID] {
+			imageNow[project.ProjectID] = project.hasImage()
+			continue
+		}
+		decided[project.ProjectID] = true
+		if out, refused := l.refusal(project); refused {
+			cards = append(cards, out)
+			continue
+		}
+		wanted = append(wanted, project)
+	}
+	l.mu.Lock()
+	current := maps.Clone(l.served)
+	l.mu.Unlock()
+	var failures []error
+	kept := map[domain.ProjectID]bool{}
+	for id := range current {
+		kept[id] = imageNow[id]
+	}
+	for _, project := range wanted {
+		prior, served := current[project.ProjectID]
+		if served && samePlace(prior, project) {
+			kept[project.ProjectID] = true
+			continue
+		}
+		out, err := l.serve(ctx, project)
+		switch {
+		case err != nil:
+			failures = append(failures, err)
+			kept[project.ProjectID] = served
+		case out != nil:
+			cards = append(cards, *out)
+		default:
+			kept[project.ProjectID] = true
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(current)) {
+		if !kept[id] {
+			l.drop(id)
+		}
+	}
+	if len(failures) != 0 {
+		return errors.Join(failures...)
+	}
+	cards = append(l.standingStartCards(decided, switches.enabled), cards...)
+	l.lock.Lock()
+	defer l.lock.Unlock()
+	return convergeLeftOutProjects(ctx, l.store, ExecutionConfigured, cards, l.now)
+}
+
+func samePlace(a, b ServedProject) bool {
+	return a.RepositoryID == b.RepositoryID && sameRepositoryCheckout(a, b)
+}
+
+func (l *liveServedProjects) refusal(project ServedProject) (LeftOutProject, bool) {
+	if !l.noImageAtStart {
+		return leftOutForNoImageStart(project), true
+	}
+	if first, ok := l.imageRepos[project.RepositoryID]; ok {
+		return leftOutForRecipeSource(project, first), true
+	}
+	return LeftOutProject{}, false
+}
+
+func (l *liveServedProjects) serve(ctx context.Context, project ServedProject) (*LeftOutProject, error) {
+	l.mu.Lock()
+	addServedRepository := l.addServedRepository
+	l.mu.Unlock()
+	if addServedRepository != nil {
+		addServedRepository(project.RepositoryID)
+	}
+	l.noImageRepos.add(project.RepositoryID)
+	if err := bindStartupProject(ctx, l.store, project); err != nil {
+		if !errors.Is(err, store.ErrImmutableConflict) {
+			return nil, err
+		}
+		out := leftOutForBinding(project, err)
+		return &out, nil
+	}
+	if _, err := startupRepositoryTip(ctx, l.store, project, l.observeTip, l.now().UTC(), l.logger); err != nil {
+		if ctx.Err() != nil || !unreadableTip(err) {
+			return nil, err
+		}
+		l.logger.Warn("could not read the project's base", "project", project.ProjectID, "error", err)
+		out := leftOutForBase(project, err)
+		out.Cause = fmt.Sprintf("the base of %s@%s can't be read", project.Repo, project.BaseRef)
+		return &out, nil
+	}
+	project.SettingsRevisions = &domain.SettingsRevisions{
+		Instance: l.instanceRevision, Project: project.SettingsRevisions.Project,
+	}
+	l.mu.Lock()
+	l.served[project.ProjectID] = project
+	l.mu.Unlock()
+	l.readiness.add(project)
+	if l.moves != nil {
+		l.moves.add(project.ProjectID)
+	}
+	l.logger.Info("serving the project", "project", project.ProjectID, "repo", project.Repo, "branch", project.BaseRef)
+	return nil, nil
+}
+
+func (l *liveServedProjects) drop(project domain.ProjectID) {
+	l.mu.Lock()
+	delete(l.served, project)
+	l.mu.Unlock()
+	l.readiness.remove(project)
+	if l.moves != nil {
+		l.moves.remove(project)
+	}
+	l.logger.Info("stopped serving the project", "project", project)
+}
+
+func (l *liveServedProjects) standingStartCards(
+	decided map[domain.ProjectID]bool, enabled []domain.ProjectID,
+) []LeftOutProject {
+	var standing []LeftOutProject
+	for _, out := range l.startLeftOut {
+		if decided[out.ProjectID] || (!out.image && !slices.Contains(enabled, out.ProjectID)) {
+			continue
+		}
+		standing = append(standing, out)
+	}
+	return standing
 }

@@ -44,27 +44,33 @@ func readStoredSwitches(ctx context.Context, dbPath string, opts store.Options, 
 	if err != nil {
 		return storedSwitches{}, err
 	}
-	switches := storedSwitches{recipes: map[domain.Digest]bool{}}
+	var switches storedSwitches
 	err = st.Read(ctx, func(tx *store.ReadTx) error {
-		instance, err := tx.InstanceSettingsRecord(ctx)
-		if err != nil {
-			return err
-		}
-		switches.executionOn, switches.executionRefused = instance.ExecutionEnabled()
-		projects, err := tx.SettingsProjects(ctx)
-		if err != nil {
-			return err
-		}
-		for _, project := range projects {
-			record, err := tx.ProjectSettingsRecord(ctx, project)
-			if err != nil {
-				return err
-			}
-			switches.add(record, logger)
-		}
-		return nil
+		switches, err = readSwitchesIn(ctx, tx, logger)
+		return err
 	})
 	return switches, errors.Join(err, st.Close())
+}
+
+func readSwitchesIn(ctx context.Context, tx *store.ReadTx, logger *slog.Logger) (storedSwitches, error) {
+	switches := storedSwitches{recipes: map[domain.Digest]bool{}}
+	instance, err := tx.InstanceSettingsRecord(ctx)
+	if err != nil {
+		return storedSwitches{}, err
+	}
+	switches.executionOn, switches.executionRefused = instance.ExecutionEnabled()
+	projects, err := tx.SettingsProjects(ctx)
+	if err != nil {
+		return storedSwitches{}, err
+	}
+	for _, project := range projects {
+		record, err := tx.ProjectSettingsRecord(ctx, project)
+		if err != nil {
+			return storedSwitches{}, err
+		}
+		switches.add(record, logger)
+	}
+	return switches, nil
 }
 
 func (s *storedSwitches) add(record domain.ProjectSettingsRecord, logger *slog.Logger) {

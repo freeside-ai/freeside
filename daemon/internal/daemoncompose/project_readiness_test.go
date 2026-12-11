@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -577,7 +578,7 @@ func TestProjectReadinessLoopsRunApart(t *testing.T) {
 		f := newReadinessFixture(t)
 		g := f.secondProject()
 		g.tipHeld = make(chan struct{})
-		set := &projectReadinessSet{evaluators: []*projectReadinessEvaluator{g.evaluator(nil), f.evaluator(nil)}}
+		set := readinessSetOf(g.evaluator(nil), f.evaluator(nil))
 		var lock sync.Mutex
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
@@ -611,9 +612,61 @@ func TestProjectReadinessLoopsRunApart(t *testing.T) {
 	})
 }
 
+func TestRemovingAProjectsReadinessWaitsForItsLoop(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newReadinessFixture(t)
+		stalled := f.secondProject().evaluator(nil)
+		release := make(chan struct{})
+		stalled.github.observeTip = func(context.Context, string, string) (string, error) {
+			<-release
+			return "", errors.New("tip read after removal")
+		}
+		set := readinessSetOf(f.evaluator(nil), stalled)
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			set.run(ctx, 24*time.Hour, &sync.Mutex{}, f.doctor(), slog.New(slog.DiscardHandler))
+		}()
+		synctest.Wait()
+		removed := make(chan struct{})
+		go func() {
+			defer close(removed)
+			set.remove(otherReadinessProject)
+		}()
+		synctest.Wait()
+		select {
+		case <-removed:
+			t.Fatal("remove returned while the project's loop still ran")
+		default:
+		}
+		close(release)
+		synctest.Wait()
+		<-removed
+		var notReady *domain.ProjectNotReadyError
+		if err := gateErrOf(t, f.store, set, otherReadinessProject); !errors.As(err, &notReady) {
+			t.Fatalf("gate of the removed project = %v, want it held", err)
+		}
+		if !slices.Equal(set.projects(), []domain.ProjectID{readinessProject}) {
+			t.Fatalf("projects after removal = %v", set.projects())
+		}
+		cancel()
+		<-done
+	})
+}
+
 func (f *readinessFixture) gateErr(e *projectReadinessEvaluator, project domain.ProjectID) error {
 	f.t.Helper()
-	return gateErrOf(f.t, f.store, &projectReadinessSet{evaluators: []*projectReadinessEvaluator{e}}, project)
+	return gateErrOf(f.t, f.store, readinessSetOf(e), project)
+}
+
+func readinessSetOf(evaluators ...*projectReadinessEvaluator) *projectReadinessSet {
+	set := &projectReadinessSet{}
+	for _, e := range evaluators {
+		set.evaluators.add(e.project, e)
+	}
+	return set
 }
 
 func gateErrOf(t *testing.T, st *store.Store, set *projectReadinessSet, project domain.ProjectID) error {
@@ -730,7 +783,7 @@ func TestProjectReadinessPerProject(t *testing.T) {
 	f := newReadinessFixture(t)
 	g := f.secondProject()
 	widgets, gadgets := f.evaluator(nil), g.evaluator(nil)
-	set := &projectReadinessSet{evaluators: []*projectReadinessEvaluator{widgets, gadgets}}
+	set := readinessSetOf(widgets, gadgets)
 	f.evaluate(widgets)
 	if readiness := g.evaluate(gadgets); !readiness.Ready() {
 		t.Fatalf("second project not ready: %+v", readiness.NotPassed())
@@ -967,7 +1020,7 @@ func TestProjectReadinessRefreshReachesEveryProjectPastAFailure(t *testing.T) {
 	g.trust(readinessReviewDigest, otherReadinessRepositoryID+1, "broken/**")
 	broken := f.doctor()
 	broken.Attention = nil
-	set := &projectReadinessSet{evaluators: []*projectReadinessEvaluator{widgets, gadgets}}
+	set := readinessSetOf(widgets, gadgets)
 	if err := set.refresh(t.Context(), broken); err == nil {
 		t.Fatal("a refresh with no attention service succeeded")
 	}
