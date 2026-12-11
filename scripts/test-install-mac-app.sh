@@ -1973,11 +1973,28 @@ assert_absent "$(dirname "$prod_db")/update-checkpoint"
 assert_absent "$destination.install-superseded"
 assert_file_omits "$CASE_DIR/drain-calls" "-cancel"
 assert_file_omits "$CASE_DIR/defaults-calls" " write "
+assert_omits "keep running across the update"
 if cmp -s "$CASE_DIR/freesided" "$destination/Contents/Resources/freesided"; then
     pass=$((pass + 1))
 else
     report_failure "the drained install did not ship the new freesided"
 fi
+
+begin_case "a drain that keeps cordoned launches running says how many" drain-keeps-cordoned
+destination=$CASE_DIR/Applications/Freeside.app
+make_recovery_app "$destination"
+export STUB_BUILD_SUCCEEDS=true
+export STUB_DRAIN=running
+export STUB_MARKER_SET=true
+reviewing=$(not_ready 1 review_launch)
+drain_statuses "${reviewing%\}},\"cordoned_launches_kept\":2}" \
+    "${READY%\}},\"cordoned_launches_kept\":0}" "$LIFTED"
+run_built_installer
+assert_rc 0
+assert_file_contains "$CASE_DIR/drain-calls" "-status -update-target"
+assert_contains "2 cordoned launches keep running across the update"
+assert_omits "0 cordoned launches keep running"
+assert_contains "the daemon is drained and ready to restart"
 
 # freesided drain refuses when no daemon holds the database; there is then
 # nothing to drain, and the install goes on, starts the new daemon, and waits

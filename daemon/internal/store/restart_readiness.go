@@ -12,28 +12,53 @@ import (
 func (tx *ReadTx) RestartReadiness(
 	ctx context.Context, now time.Time, running map[domain.RestartBlockerKind]int,
 ) (domain.RestartReadiness, error) {
+	readiness, _, err := tx.restartReadiness(ctx, now, running, false)
+	return readiness, err
+}
+
+func (tx *ReadTx) UpdateRestartReadiness(
+	ctx context.Context, now time.Time, running map[domain.RestartBlockerKind]int,
+) (domain.RestartReadiness, int, error) {
+	return tx.restartReadiness(ctx, now, running, true)
+}
+
+func (tx *ReadTx) restartReadiness(
+	ctx context.Context, now time.Time, running map[domain.RestartBlockerKind]int, keepRunningCordoned bool,
+) (domain.RestartReadiness, int, error) {
 	drain, err := tx.UpdateDrainInForce(ctx)
 	if err != nil {
-		return domain.RestartReadiness{}, fmt.Errorf("restart readiness: %w", err)
+		return domain.RestartReadiness{}, 0, fmt.Errorf("restart readiness: %w", err)
 	}
 	executions, err := tx.executionSlotsHeld(ctx, "")
 	if err != nil {
-		return domain.RestartReadiness{}, fmt.Errorf("restart readiness: %w", err)
+		return domain.RestartReadiness{}, 0, fmt.Errorf("restart readiness: %w", err)
 	}
 	reviews, err := tx.reviewSlotsHeld(ctx)
 	if err != nil {
-		return domain.RestartReadiness{}, fmt.Errorf("restart readiness: %w", err)
+		return domain.RestartReadiness{}, 0, fmt.Errorf("restart readiness: %w", err)
 	}
 	counted := make(map[domain.InvocationID]bool, len(executions)+len(reviews))
+	launches, kept := 0, 0
 	for _, id := range executions {
 		counted[id] = true
+		if keepRunningCordoned {
+			keep, err := tx.runningCordonedLaunch(ctx, id)
+			if err != nil {
+				return domain.RestartReadiness{}, 0, fmt.Errorf("restart readiness: %w", err)
+			}
+			if keep {
+				kept++
+				continue
+			}
+		}
+		launches++
 	}
 	for _, id := range reviews {
 		counted[id] = true
 	}
 	leases, err := tx.liveMutationLeases(ctx, now)
 	if err != nil {
-		return domain.RestartReadiness{}, fmt.Errorf("restart readiness: %w", err)
+		return domain.RestartReadiness{}, 0, fmt.Errorf("restart readiness: %w", err)
 	}
 	uncounted := 0
 	for _, lease := range leases {
@@ -42,7 +67,7 @@ func (tx *ReadTx) RestartReadiness(
 		}
 	}
 	counts := map[domain.RestartBlockerKind]int{
-		domain.RestartBlockerExecutionLaunch: len(executions),
+		domain.RestartBlockerExecutionLaunch: launches,
 		domain.RestartBlockerReviewLaunch:    len(reviews),
 		domain.RestartBlockerCredentialLease: uncounted,
 	}
@@ -51,9 +76,21 @@ func (tx *ReadTx) RestartReadiness(
 	}
 	readiness, err := domain.NewRestartReadiness(drain, counts, now)
 	if err != nil {
-		return domain.RestartReadiness{}, fmt.Errorf("restart readiness: %w", err)
+		return domain.RestartReadiness{}, 0, fmt.Errorf("restart readiness: %w", err)
 	}
-	return readiness, nil
+	return readiness, kept, nil
+}
+
+func (tx *ReadTx) runningCordonedLaunch(ctx context.Context, id domain.InvocationID) (bool, error) {
+	admission, err := tx.GetExecutionAdmissionRecord(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	if domain.RunnerBackendClass(admission.Backend) != domain.BackendCordonedHostProcess {
+		return false, nil
+	}
+	terminal, err := tx.executionTerminal(ctx, id)
+	return !terminal, err
 }
 
 func (tx *ReadTx) ReviewLaunchesHeld(ctx context.Context) (int, error) {

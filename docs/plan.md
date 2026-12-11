@@ -1,6 +1,6 @@
 ---
 title: Freeside Project Plan
-revision: 161
+revision: 162
 status: active
 updated: 2026-12-11
 ---
@@ -957,11 +957,18 @@ pause and the stop and restarts it again. The pause is not the update drain
 below, which stays reserved for swapping builds, so a new build's start never
 lifts a pause.
 
-**Update drain** (revision 116;
-[decision note](../devlog/2026-11-11-1630-graceful-updates-and-version-skew.md);
-not built yet, tracker #3113). An update drains the daemon before it replaces
+**Update drain** (revisions 116 and 162;
+[decision note](../devlog/2026-11-11-1630-graceful-updates-and-version-skew.md)).
+An update drains the daemon before it replaces
 the build: the daemon keeps accepting submissions, starts no new launch, and
-lets running launches finish. A drain is not the durable operator stop. It
+lets running launches finish. An update whose new build has the running
+daemon's launcher build (Section
+[5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Execution
+Hosts) doesn't wait for running cordoned writer launches, on the daemon's host
+or an execution host: they outlive the restart, and the new build collects
+them under the same records and recovery code. Every other kind of running
+work still holds the swap, and a different or missing launcher build waits
+for every launch. A drain is not the durable operator stop. It
 exists only so an update can swap builds, so the new build's start ends it:
 the drain lifts by itself when a different build starts, before that start's
 first launch and before any publication. A restart of the same build
@@ -8741,9 +8748,11 @@ scopes are not the Workflow settings layers of Section
   host on another launcher build is ineligible until the fleet updates it
   (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes),
   Execution Hosts; revisions 137 and 159).
-  The installer drains through the daemon before it swaps the bundle (Section
-  [5.2](#52-the-daemon-and-its-supervisor), Update drain; revision 116). That drain is not built yet (tracker
-  #3113): today the installer's re-run restarts the daemon with no drain.
+  The installer drains through the daemon before it swaps the bundle, and
+  when the new build has the running daemon's launcher build it swaps
+  without waiting for running cordoned writer launches (Section
+  [5.2](#52-the-daemon-and-its-supervisor), Update drain; revisions 116 and
+  162).
   The installed app's `daemon start|stop|status` command is the
   second, and it is the operator's, or a delegated proof session's (next
   rule). No procedure names it for a script: since #2080 a deputy run
@@ -9733,50 +9742,28 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 161 ("A Reviewer's Live Read Runs in Its Own Container"):
+Revision 162 ("Keep Cordoned Runs Across a Matching Update"):
 
-1. **A reviewer's live read meets "the daemon pulls" by running as root
-   inside the reviewer's own container** (Section
-   [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Writer
-   Outcome Authority). The read takes only a regular file and checks for a
-   link at the file itself, but because the reviewer also runs as root in
-   that container, it could replace a program the read runs, link a
-   directory above the file, or swap the file after that check. Either way,
-   the read reaches nothing outside the container and can return only what
-   the reviewer could already print into its own output, its credential or
-   home included, and every byte still passes the scan. The same argument
-   covers an Antigravity reviewer's sign-in, so the invariant in Section
-   [5.4](#54-credential-modes-egress-profiles-and-concurrency) holds and its
-   wording (and the Antigravity row in Section [14](#14-risks)) now says
-   how. The writer's condition is unchanged, and the "daemon pulls" bullet
-   now scopes its no-change, no-link, and no-credential terms to the writer,
-   whose read meets them since #4414.
-2. **The argument holds only while both the reviewer and its read run
-   inside the reviewer's own container, with the reviewer as root and
-   holding every privilege the read has**
-   (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes),
-   Writer Outcome Authority). Otherwise the read must run nothing the
-   reviewer can change and follow no link at any path component.
-3. **The reviewer's residual is recorded and owner-accepted** (Section
-   [14](#14-risks), Live view of a running writer or reviewer): a program
-   the reviewer replaced, a directory it linked, or a file it swapped after
-   the link check can change what the read returns, the reviewer's
-   credential or home included, bounded to what the reviewer could already
-   print and still screened by the scan.
+1. **An update with the same launcher build doesn't wait for running cordoned
+   writer launches** (Sections [5.2](#52-the-daemon-and-its-supervisor),
+   Update drain, and [10](#10-operations-and-onboarding), Environments). When
+   the new build's stamped `launcher_build` equals the running daemon's, the
+   installer's drain wait leaves out running cordoned writer launches, on the
+   daemon's host or an execution host, and swaps while they run; the new build
+   collects them under the existing collect check. The records, recovery, and
+   export of a cordoned run sit inside the launcher closure, so both builds
+   read them with the same code. Reviews, uncordoned classes, ward runs,
+   in-process work, and a launch past its run still hold the swap; a different
+   or missing stamp waits for every launch, as before; `drain -force` and the
+   execution pause are unchanged.
 
-Rejected: dropping the reviewer's root in all three review launches (Codex,
-Claude, and Antigravity), a Tier A change that protects nothing new while
-the reviewer already holds its credential and home in the container and can
-print them into its own output; reusing the writer's read-only reader mount
-(#4414) for the reviewer, which would close the swap and the link but,
-like dropping root, protects nothing the reviewer couldn't already print
-into its own output, at the cost of a Tier A change to every review
-launch; and a host bind mount, which the ward refuses because it accepts
-only named volumes.
+Rejected: skipping the wait for any changed build, which risks losing a run
+whose records the new build reads differently; storing the exemption in the
+drain record, since readiness is computed per query; and including reviews or
+uncordoned runs, which the collect check doesn't cover.
 
-(Owner decision of 2026-12-10, answering #4434's planning question; #4434;
-the owner accepts the revision by merging its pull request;
-[decision note](../devlog/2026-12-10-2157-reviewer-live-read-root.md).)
+(Planned in #4636; the owner accepts the revision by merging its pull request;
+[decision note](../devlog/2026-12-11-0941-cordoned-runs-outlive-update.md).)
 
 ## 14. Risks
 

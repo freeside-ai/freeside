@@ -184,3 +184,93 @@ func TestRestartReadinessAddsRunningWork(t *testing.T) {
 		t.Fatalf("readiness with nothing running = %+v, want ready", readiness)
 	}
 }
+
+func TestUpdateRestartReadinessKeepsRunningCordonedLaunches(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	now := admissionEpoch.Add(time.Minute)
+	held := []domain.RestartBlocker{{Kind: domain.RestartBlockerExecutionLaunch, Count: 1}}
+	onHost := func(class domain.RunnerBackendClass, host domain.ExecutionHostID) func(*domain.ExecutionAdmissionInput) {
+		return func(in *domain.ExecutionAdmissionInput) {
+			in.Backend = string(class)
+			in.Capabilities = domain.CordonedCapabilities()
+			if class.Uncordoned() {
+				in.Capabilities, _ = domain.ProvableCapabilities(class)
+			}
+			in.EgressProfile = domain.EgressHostOpen
+			in.ExecutionHostID = host
+		}
+	}
+	for name, tc := range map[string]struct {
+		mutate    func(*domain.ExecutionAdmissionInput)
+		handedOff bool
+		wantKept  bool
+	}{
+		"cordoned on the daemon's host":  {mutate: onHost(domain.BackendCordonedHostProcess, ""), wantKept: true},
+		"cordoned on an execution host":  {mutate: onHost(domain.BackendCordonedHostProcess, "a-studio"), wantKept: true},
+		"ward":                           {},
+		"uncordoned":                     {mutate: onHost(domain.BackendUncordonedSimulatorHostProcess, "a-studio")},
+		"cordoned with its handoff open": {mutate: onHost(domain.BackendCordonedHostProcess, ""), handedOff: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newAdmissionFixture(t, tc.mutate)
+			s := openWithFixture(t, f, store.Options{AdmissionFloors: attendedFloors()})
+			if err := s.Write(ctx, func(tx *store.WriteTx) error {
+				return tx.AddExecutionHost(ctx, extraExecutionHost("a-studio", "studio"))
+			}); err != nil {
+				t.Fatal(err)
+			}
+			drainNow(t, s)
+			if err := recordAdmission(t, s, f.admission); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+				if _, _, err := tx.EnqueueOutbox(ctx, string(f.admission.InvocationID),
+					string(domain.AgentInvocationRequestedKind), []byte("{}")); err != nil {
+					return err
+				}
+				if err := tx.MarkOutboxDispatched(ctx, string(f.admission.InvocationID)); err != nil {
+					return err
+				}
+				if tc.handedOff {
+					_, err := tx.BeginLeasedHandoffJournal(ctx, journalRecord("handoff-run"), "auth-1",
+						f.admission.InvocationID, admissionEpoch, admissionEpoch.Add(time.Hour))
+					return err
+				}
+				_, err := tx.AcquireAuthStoreMutationLease(ctx, "auth-1", f.admission.InvocationID,
+					admissionEpoch, admissionEpoch.Add(time.Hour))
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.handedOff {
+				recordAdmissionExport(t, s, f.admission)
+			}
+
+			if plain := readRestartReadiness(t, s, now); plain.Ready || !reflect.DeepEqual(plain.Blockers, held) {
+				t.Fatalf("plain readiness = %+v, want not ready with blockers %+v", plain, held)
+			}
+			var (
+				got  domain.RestartReadiness
+				kept int
+			)
+			if err := s.Read(ctx, func(tx *store.ReadTx) error {
+				var err error
+				got, kept, err = tx.UpdateRestartReadiness(ctx, now, nil)
+				return err
+			}); err != nil {
+				t.Fatalf("UpdateRestartReadiness: %v", err)
+			}
+			if tc.wantKept {
+				if !got.Ready || len(got.Blockers) != 0 || kept != 1 {
+					t.Fatalf("update readiness = %+v, kept %d; want ready with the launch kept", got, kept)
+				}
+				return
+			}
+			if got.Ready || !reflect.DeepEqual(got.Blockers, held) || kept != 0 {
+				t.Fatalf("update readiness = %+v, kept %d; want not ready with blockers %+v", got, kept, held)
+			}
+		})
+	}
+}

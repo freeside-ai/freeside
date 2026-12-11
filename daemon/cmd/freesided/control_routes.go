@@ -300,6 +300,13 @@ func (p *pairingControl) registerControlRoutes(
 		}
 		return updateDrainInDaemon(ctx, updateDrain, cancelRootImplementations, attention, cfg.Action)
 	})
+	p.handle(mux, updateDrainReadinessRoute, func(ctx context.Context, body json.RawMessage) (any, error) {
+		request, err := decodeControlPayload[updateReadinessRequest](body)
+		if err != nil {
+			return nil, err
+		}
+		return updateReadinessInDaemon(ctx, attention, launcherBuild, request)
+	})
 	p.handle(mux, "/tasks/reattempt", func(ctx context.Context, body json.RawMessage) (any, error) {
 		cfg, err := decodeControlPayload[reattemptCommandConfig](body)
 		if err != nil {

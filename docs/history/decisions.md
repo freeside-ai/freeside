@@ -5528,3 +5528,26 @@ only named volumes.
 (Owner decision of 2026-12-10, answering #4434's planning question; #4434;
 the owner accepts the revision by merging its pull request;
 [decision note](../../devlog/2026-12-10-2157-reviewer-live-read-root.md).)
+
+## Revision 162 ("Keep Cordoned Runs Across a Matching Update"):
+
+1. **An update with the same launcher build doesn't wait for running cordoned
+   writer launches** (Sections [5.2](../plan.md#52-the-daemon-and-its-supervisor),
+   Update drain, and [10](../plan.md#10-operations-and-onboarding), Environments). When
+   the new build's stamped `launcher_build` equals the running daemon's, the
+   installer's drain wait leaves out running cordoned writer launches, on the
+   daemon's host or an execution host, and swaps while they run; the new build
+   collects them under the existing collect check. The records, recovery, and
+   export of a cordoned run sit inside the launcher closure, so both builds
+   read them with the same code. Reviews, uncordoned classes, ward runs,
+   in-process work, and a launch past its run still hold the swap; a different
+   or missing stamp waits for every launch, as before; `drain -force` and the
+   execution pause are unchanged.
+
+Rejected: skipping the wait for any changed build, which risks losing a run
+whose records the new build reads differently; storing the exemption in the
+drain record, since readiness is computed per query; and including reviews or
+uncordoned runs, which the collect check doesn't cover.
+
+(Planned in #4636; the owner accepts the revision by merging its pull request;
+[decision note](../../devlog/2026-12-11-0941-cordoned-runs-outlive-update.md).)

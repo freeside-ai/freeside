@@ -15,7 +15,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 )
 
-const updateDrainRoute = "/update-drain"
+const (
+	updateDrainRoute          = "/update-drain"
+	updateDrainReadinessRoute = "/update-drain/readiness"
+)
 
 type drainAction string
 
@@ -45,7 +48,12 @@ func runDrainMain(args []string) {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	readiness, err := runDrainCommand(ctx, cfg)
+	var readiness any
+	if cfg.UpdateTarget {
+		readiness, err = runUpdateReadinessCommand(ctx, cfg.DBPath, launcherBuild)
+	} else {
+		readiness, err = runDrainCommand(ctx, cfg)
+	}
 	if err == nil {
 		err = json.NewEncoder(os.Stdout).Encode(readiness)
 	}
@@ -63,6 +71,8 @@ func parseDrainCommand(args []string, stderr io.Writer) (drainCommandConfig, err
 		"drain and cancel every running implementation, which re-runs once the drain lifts")
 	cancel := flags.Bool("cancel", false, "lift the update drain in force")
 	status := flags.Bool("status", false, "print restart readiness without changing anything")
+	updateTarget := flags.Bool("update-target", false,
+		"with -status, leave out running cordoned launches when this binary's launcher build matches the daemon's")
 	if err := flags.Parse(args); err != nil {
 		return drainCommandConfig{}, err
 	}
@@ -78,7 +88,10 @@ func parseDrainCommand(args []string, stderr io.Writer) (drainCommandConfig, err
 	if chosen > 1 {
 		return drainCommandConfig{}, errors.New("-force, -cancel, and -status are exclusive")
 	}
-	cfg := drainCommandConfig{DBPath: *dbPath, Action: drainRequest}
+	if *updateTarget && !*status {
+		return drainCommandConfig{}, errors.New("-update-target requires -status")
+	}
+	cfg := drainCommandConfig{DBPath: *dbPath, Action: drainRequest, UpdateTarget: *updateTarget}
 	if *force {
 		cfg.Action = drainForce
 	}
@@ -95,8 +108,18 @@ func parseDrainCommand(args []string, stderr io.Writer) (drainCommandConfig, err
 }
 
 type drainCommandConfig struct {
-	DBPath string      `json:"db_path"`
-	Action drainAction `json:"action"`
+	DBPath       string      `json:"db_path"`
+	Action       drainAction `json:"action"`
+	UpdateTarget bool        `json:"-"`
+}
+
+type updateReadinessRequest struct {
+	TargetLauncherBuild string `json:"target_launcher_build"`
+}
+
+type updateReadinessResponse struct {
+	signet.RestartReadinessResponse
+	CordonedLaunchesKept int `json:"cordoned_launches_kept"`
 }
 
 func validateDrainConfig(cfg drainCommandConfig) error {
@@ -114,21 +137,74 @@ func runDrainCommand(ctx context.Context, cfg drainCommandConfig) (signet.Restar
 	if err := validateDrainConfig(cfg); err != nil {
 		return signet.RestartReadinessResponse{}, fmt.Errorf("drain: %w", err)
 	}
-	access, err := openStoreOrControl(cfg.DBPath)
+	access, err := openDrainControl(cfg.DBPath)
 	if err != nil {
-		return signet.RestartReadinessResponse{}, fmt.Errorf("drain: %w", err)
+		return signet.RestartReadinessResponse{}, err
 	}
 	defer func() { _ = access.Close() }()
-	if access.client == nil {
-		return signet.RestartReadinessResponse{}, fmt.Errorf(
-			"drain: no daemon is running on %s; there is nothing to drain", cfg.DBPath)
-	}
 	cfg.DBPath = access.client.dbPath
 	var readiness signet.RestartReadinessResponse
 	if err := access.client.call(ctx, updateDrainRoute, cfg, &readiness); err != nil {
 		return signet.RestartReadinessResponse{}, err
 	}
 	return readiness, nil
+}
+
+func runUpdateReadinessCommand(
+	ctx context.Context, dbPath, targetLauncherBuild string,
+) (updateReadinessResponse, error) {
+	access, err := openDrainControl(dbPath)
+	if err != nil {
+		return updateReadinessResponse{}, err
+	}
+	defer func() { _ = access.Close() }()
+	return updateReadinessFromDaemon(ctx, access.client, targetLauncherBuild)
+}
+
+func updateReadinessFromDaemon(
+	ctx context.Context, client *controlClient, targetLauncherBuild string,
+) (updateReadinessResponse, error) {
+	if targetLauncherBuild != "" {
+		var readiness updateReadinessResponse
+		err := client.call(ctx, updateDrainReadinessRoute, updateReadinessRequest{TargetLauncherBuild: targetLauncherBuild}, &readiness)
+		var refused controlHTTPError
+		if !errors.As(err, &refused) || !refused.routeMissing() {
+			return readiness, err
+		}
+	}
+	var readiness signet.RestartReadinessResponse
+	if err := client.call(ctx, updateDrainRoute,
+		drainCommandConfig{DBPath: client.dbPath, Action: drainStatus}, &readiness); err != nil {
+		return updateReadinessResponse{}, err
+	}
+	return updateReadinessResponse{RestartReadinessResponse: readiness}, nil
+}
+
+func openDrainControl(dbPath string) (storeAccess, error) {
+	access, err := openStoreOrControl(dbPath)
+	if err != nil {
+		return storeAccess{}, fmt.Errorf("drain: %w", err)
+	}
+	if access.client == nil {
+		_ = access.Close()
+		return storeAccess{}, fmt.Errorf("drain: no daemon is running on %s; there is nothing to drain", dbPath)
+	}
+	return access, nil
+}
+
+func updateReadinessInDaemon(
+	ctx context.Context, attention *signet.Service, runningLauncherBuild string, request updateReadinessRequest,
+) (updateReadinessResponse, error) {
+	if !sameLauncherBuild(runningLauncherBuild, request.TargetLauncherBuild) {
+		readiness, err := attention.RestartReadiness(ctx)
+		return updateReadinessResponse{RestartReadinessResponse: readiness}, err
+	}
+	readiness, kept, err := attention.UpdateRestartReadiness(ctx)
+	return updateReadinessResponse{RestartReadinessResponse: readiness, CordonedLaunchesKept: kept}, err
+}
+
+func sameLauncherBuild(running, target string) bool {
+	return running != "" && target == running
 }
 
 func updateDrainInDaemon(
