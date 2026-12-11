@@ -1110,6 +1110,7 @@ func composeClaudeDriver(
 		driverLifetime = cordonDriverLifetime(ctx, cordonCloser.detach)
 	}
 
+	runningConfiguration := runningConfigurationDigestFor(backend, cordonBackend, named.hostConfiguration)
 	var (
 		proveHeldCordoned func(context.Context) (bool, error)
 		cordonProofRetry  bool
@@ -1120,8 +1121,11 @@ func composeClaudeDriver(
 			Selection: func(ctx context.Context) (*engine.AgentSelection, error) {
 				return LoadAgentSelection(ctx, cfg)
 			},
-			Hosts: cordonProofHosts(hostGates), ReadToken: gateConfig.readToken,
-			StateDir: cfg.StateDir, SeedRoot: cfg.SeedRoot,
+			Hosts: cordonProofHosts(hostGates, func(host domain.ExecutionHostID) domain.Digest {
+				return runningConfiguration(host, domain.BackendCordonedHostProcess, "")
+			}),
+			ReadToken: gateConfig.readToken,
+			StateDir:  cfg.StateDir, SeedRoot: cfg.SeedRoot,
 			RequireProof: gateConfig.unattended,
 			Logger:       logger.With("subsystem", "cordoned_adapter_conformance"),
 		}
@@ -1167,7 +1171,7 @@ func composeClaudeDriver(
 			Store: st, Blobs: blobs, Projects: projectAuthoritySource(cfg),
 			CommitAuthors:                 commitAuthors,
 			StartAuthors:                  admissionauth.NewCommitAuthorCache(),
-			BackendConfigurationDigestFor: runningConfigurationDigestFor(backend, cordonBackend, named.hostConfiguration),
+			BackendConfigurationDigestFor: runningConfiguration,
 		},
 		Artifacts: artifactStore{blobs: blobs, store: st},
 		Volumes:   adapters.Leaser,

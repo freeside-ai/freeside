@@ -18,6 +18,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
 	"github.com/freeside-ai/freeside/daemon/internal/atomicfile"
+	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
@@ -29,6 +30,7 @@ import (
 
 const (
 	cordonAdapterProofDir      = "cordon-adapter-conformance"
+	cordonAdapterStandingFile  = "cordon-adapter-standing.json"
 	cordonAdapterProofPrefix   = "cordon-adapter-conformance-"
 	cordonAdapterSeedPrefix    = ".cordon-adapter-conformance-"
 	cordonAdapterReleaseBudget = 3 * time.Minute
@@ -101,12 +103,23 @@ type CordonProofLauncher interface {
 }
 
 type CordonProofHost struct {
-	ID       domain.ExecutionHostID
-	Launcher CordonProofLauncher
-	Refuse   func(context.Context) error
+	ID            domain.ExecutionHostID
+	Launcher      CordonProofLauncher
+	Refuse        func(context.Context) error
+	Configuration func() domain.Digest
 }
 
-func cordonProofHosts(gates map[domain.ExecutionHostID]*cordonGate) []CordonProofHost {
+func (h CordonProofHost) configurationDigest() domain.Digest {
+	if h.Configuration == nil {
+		return ""
+	}
+	return h.Configuration()
+}
+
+func cordonProofHosts(
+	gates map[domain.ExecutionHostID]*cordonGate,
+	configuration func(domain.ExecutionHostID) domain.Digest,
+) []CordonProofHost {
 	ids := slices.Sorted(maps.Keys(gates))
 	if at := slices.Index(ids, domain.DaemonHostID); at > 0 {
 		ids = slices.Insert(slices.Delete(ids, at, at+1), 0, domain.DaemonHostID)
@@ -114,9 +127,44 @@ func cordonProofHosts(gates map[domain.ExecutionHostID]*cordonGate) []CordonProo
 	hosts := make([]CordonProofHost, 0, len(ids))
 	for _, id := range ids {
 		gate := gates[id]
-		hosts = append(hosts, CordonProofHost{ID: id, Launcher: gate.backend, Refuse: gate.refuseLost})
+		host := CordonProofHost{ID: id, Launcher: gate.backend, Refuse: gate.refuseLost}
+		if configuration != nil {
+			host.Configuration = func() domain.Digest { return configuration(id) }
+		}
+		hosts = append(hosts, host)
 	}
 	return hosts
+}
+
+type cordonProofObservation struct {
+	host   domain.ExecutionHostID
+	digest domain.Digest
+}
+
+type cordonAdapterStandingBinding struct {
+	Launch              domain.StageName       `json:"launch"`
+	Vendor              domain.AgentVendor     `json:"vendor"`
+	AdapterDigest       domain.Digest          `json:"adapter_digest"`
+	Generation          uint64                 `json:"generation"`
+	ProvedAt            time.Time              `json:"proved_at"`
+	Host                domain.ExecutionHostID `json:"host"`
+	ConfigurationDigest domain.Digest          `json:"configuration_digest"`
+}
+
+func (b cordonAdapterStandingBinding) key() cordonedProofKey {
+	return cordonedProofKey{launch: b.Launch, vendor: b.Vendor}
+}
+
+func (b cordonAdapterStandingBinding) valid() bool {
+	return b.Launch != "" && b.Vendor != "" && contentaddr.Valid(string(b.AdapterDigest)) &&
+		b.Generation > 0 && !b.ProvedAt.IsZero() &&
+		b.Host != "" && (b.Launch != domain.StageNameReview || b.Host == domain.DaemonHostID) &&
+		contentaddr.Valid(string(b.ConfigurationDigest))
+}
+
+type cordonAdapterStandingDocument struct {
+	Version  int                            `json:"version"`
+	Bindings []cordonAdapterStandingBinding `json:"bindings"`
 }
 
 type CordonAdapterProof struct {
@@ -134,6 +182,7 @@ type CordonAdapterProof struct {
 
 	unfinished map[cordonedProofKey]bool
 	unreleased map[domain.ExecutionHostID]bool
+	ranOn      map[cordonedProofKey]map[cordonProofObservation]struct{}
 }
 
 type cordonProofRetryError struct{ err error }
@@ -159,24 +208,197 @@ type cordonAdapterProofIntent struct {
 	Recorded     bool
 }
 
-func adapterProofStands(ctx context.Context, st *store.Store, proof AdapterProof) (bool, error) {
+func latestAdapterProof(
+	ctx context.Context, st *store.Store, proof AdapterProof,
+) (record domain.AdapterConformance, found bool, provable domain.LaunchCapabilitySet, err error) {
 	adapter, err := proof.adapter()
 	if err != nil {
-		return false, err
+		return domain.AdapterConformance{}, false, nil, err
 	}
-	var (
-		record domain.AdapterConformance
-		found  bool
-	)
 	if err := st.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
 		record, found, err = tx.LatestAdapterConformance(ctx, adapter.Digest, proof.Class, proof.Launch)
 		return err
 	}); err != nil {
-		return false, fmt.Errorf("read the adapter's newest %s proof: %w", proof.Class, err)
+		return domain.AdapterConformance{}, false, nil, fmt.Errorf("read the adapter's newest %s proof: %w", proof.Class, err)
 	}
+	return record, found, proof.provable(adapter), nil
+}
+
+func adapterProofRowStands(
+	record domain.AdapterConformance, found bool, provable domain.LaunchCapabilitySet,
+) bool {
 	return found && record.Outcome == domain.ConformancePassed &&
-		len(domain.MissingLaunchCapabilities(record.ProvedCapabilities, proof.provable(adapter))) == 0, nil
+		len(domain.MissingLaunchCapabilities(record.ProvedCapabilities, provable)) == 0
+}
+
+func adapterProofStands(ctx context.Context, st *store.Store, proof AdapterProof) (bool, error) {
+	record, found, provable, err := latestAdapterProof(ctx, st, proof)
+	if err != nil {
+		return false, err
+	}
+	return adapterProofRowStands(record, found, provable), nil
+}
+
+func standingCordonedProofApplies(
+	key cordonedProofKey,
+	record domain.AdapterConformance, found bool, provable domain.LaunchCapabilitySet,
+	binding *cordonAdapterStandingBinding,
+	hostDigest func(domain.ExecutionHostID) (domain.Digest, bool),
+) bool {
+	if !adapterProofRowStands(record, found, provable) {
+		return false
+	}
+	if binding == nil || !binding.valid() || binding.key() != key ||
+		binding.Generation != record.Generation ||
+		binding.AdapterDigest != record.AdapterDigest ||
+		!binding.ProvedAt.Equal(record.ProvedAt) {
+		return false
+	}
+	current, present := hostDigest(binding.Host)
+	return present && contentaddr.Valid(string(current)) && current == binding.ConfigurationDigest
+}
+
+func (p *CordonAdapterProof) hostConfigurationDigest(id domain.ExecutionHostID) (domain.Digest, bool) {
+	at := slices.IndexFunc(p.Hosts, func(host CordonProofHost) bool { return host.ID == id })
+	if at < 0 {
+		return "", false
+	}
+	return p.Hosts[at].configurationDigest(), true
+}
+
+func (p *CordonAdapterProof) standingPath() string {
+	return filepath.Join(p.StateDir, cordonAdapterStandingFile)
+}
+
+func loadStandingBindings(path string) (map[cordonedProofKey]cordonAdapterStandingBinding, error) {
+	body, err := os.ReadFile(path) //nolint:gosec // G304: the daemon's own state directory
+	if err != nil {
+		return nil, err
+	}
+	var doc cordonAdapterStandingDocument
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return nil, fmt.Errorf("decode %s: %w", path, err)
+	}
+	if doc.Version != 1 {
+		return nil, fmt.Errorf("unsupported standing binding version %d in %s", doc.Version, path)
+	}
+	bindings := make(map[cordonedProofKey]cordonAdapterStandingBinding, len(doc.Bindings))
+	for _, binding := range doc.Bindings {
+		if !binding.valid() {
+			return nil, fmt.Errorf("invalid standing binding for %q/%q in %s", binding.Launch, binding.Vendor, path)
+		}
+		key := binding.key()
+		if _, duplicate := bindings[key]; duplicate {
+			return nil, fmt.Errorf("duplicate standing binding for %q/%q in %s", binding.Launch, binding.Vendor, path)
+		}
+		bindings[key] = binding
+	}
+	return bindings, nil
+}
+
+func (p *CordonAdapterProof) readStandingBindings() map[cordonedProofKey]cordonAdapterStandingBinding {
+	path := p.standingPath()
+	bindings, err := loadStandingBindings(path)
+	if err != nil {
+		p.Logger.Warn("read cordoned adapter standing bindings; proving launches again", "path", path, "error", err)
+		return nil
+	}
+	return bindings
+}
+
+func (p *CordonAdapterProof) writeStandingBinding(binding cordonAdapterStandingBinding) {
+	if !binding.valid() {
+		return
+	}
+	path := p.standingPath()
+	bindings, err := loadStandingBindings(path)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			p.Logger.Warn("replace unreadable cordoned adapter standing bindings", "path", path, "error", err)
+		}
+		bindings = map[cordonedProofKey]cordonAdapterStandingBinding{}
+	}
+	bindings[binding.key()] = binding
+	ordered := make([]cordonAdapterStandingBinding, 0, len(bindings))
+	for _, item := range bindings {
+		ordered = append(ordered, item)
+	}
+	slices.SortFunc(ordered, func(a, b cordonAdapterStandingBinding) int {
+		if c := cmp.Compare(a.Launch, b.Launch); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Vendor, b.Vendor)
+	})
+	body, err := json.Marshal(cordonAdapterStandingDocument{Version: 1, Bindings: ordered})
+	if err != nil {
+		p.Logger.Warn("encode cordoned adapter standing bindings", "path", path, "error", err)
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		p.Logger.Warn("create cordoned adapter standing bindings directory", "path", path, "error", err)
+		return
+	}
+	if err := atomicfile.WriteFile(path, body, 0o600); err != nil {
+		p.Logger.Warn("write cordoned adapter standing bindings", "path", path, "error", err)
+	}
+}
+
+func (p *CordonAdapterProof) recordObservation(
+	key cordonedProofKey, host domain.ExecutionHostID, before, after domain.Digest,
+) {
+	if p.ranOn == nil {
+		p.ranOn = make(map[cordonedProofKey]map[cordonProofObservation]struct{}, len(cordonedLaunchProofs))
+	}
+	seen := p.ranOn[key]
+	if seen == nil {
+		seen = map[cordonProofObservation]struct{}{}
+		p.ranOn[key] = seen
+	}
+	seen[cordonProofObservation{host: host, digest: before}] = struct{}{}
+	seen[cordonProofObservation{host: host, digest: after}] = struct{}{}
+}
+
+func (p *CordonAdapterProof) recordStandingBinding(ctx context.Context, launch cordonedLaunchProof) {
+	observed := p.ranOn[launch.key()]
+	if len(observed) != 1 {
+		return
+	}
+	var only cordonProofObservation
+	for item := range observed {
+		only = item
+	}
+	if only.host == "" || !contentaddr.Valid(string(only.digest)) {
+		return
+	}
+	record, found, provable, err := latestAdapterProof(ctx, p.Store, launch.proof)
+	if err != nil {
+		p.Logger.Warn("read cordoned adapter conformance after proof; skipping standing binding",
+			"launch", string(launch.launch()), "vendor", string(launch.vendor), "error", err)
+		return
+	}
+	if !adapterProofRowStands(record, found, provable) {
+		return
+	}
+	p.writeStandingBinding(cordonAdapterStandingBinding{
+		Launch:              launch.launch(),
+		Vendor:              launch.vendor,
+		AdapterDigest:       record.AdapterDigest,
+		Generation:          record.Generation,
+		ProvedAt:            record.ProvedAt.UTC(),
+		Host:                only.host,
+		ConfigurationDigest: only.digest,
+	})
+}
+
+func (p *CordonAdapterProof) markUnfinished(launches []cordonedLaunchProof, err error) {
+	if p.unfinished == nil {
+		p.unfinished = make(map[cordonedProofKey]bool, len(cordonedLaunchProofs))
+	}
+	retryable := adapterProofRetryable(err)
+	for _, launch := range launches {
+		p.unfinished[launch.key()] = retryable
+	}
 }
 
 func (p *CordonAdapterProof) ProveHeld(ctx context.Context) (ran bool, err error) {
@@ -199,7 +421,7 @@ func (p *CordonAdapterProof) ProveHeld(ctx context.Context) (ran bool, err error
 func (p *CordonAdapterProof) Recover(ctx context.Context) error { return p.recover(ctx) }
 
 func (p *CordonAdapterProof) ProveAtStart(ctx context.Context) (retry bool, err error) {
-	err = p.Prove(ctx)
+	err = p.proveAtStart(ctx)
 	if ctx.Err() != nil {
 		return false, errors.Join(ctx.Err(), err)
 	}
@@ -209,6 +431,41 @@ func (p *CordonAdapterProof) ProveAtStart(ctx context.Context) (retry bool, err 
 		return true, nil
 	}
 	return false, err
+}
+
+func (p *CordonAdapterProof) proveAtStart(ctx context.Context) error {
+	launches := p.launchProofs()
+	if err := p.recover(ctx); err != nil {
+		p.markUnfinished(launches, err)
+		return err
+	}
+	bindings := p.readStandingBindings()
+	var held []cordonedLaunchProof
+	for _, launch := range launches {
+		record, found, provable, err := latestAdapterProof(ctx, p.Store, launch.proof)
+		if err != nil {
+			p.Logger.Warn("read cordoned adapter conformance at start; proving launch again",
+				"launch", string(launch.launch()), "vendor", string(launch.vendor), "error", err)
+			held = append(held, launch)
+			continue
+		}
+		var binding *cordonAdapterStandingBinding
+		if b, ok := bindings[launch.key()]; ok {
+			binding = &b
+		}
+		if !p.unfinished[launch.key()] &&
+			standingCordonedProofApplies(launch.key(), record, found, provable, binding, p.hostConfigurationDigest) {
+			p.Logger.Info("reusing standing cordoned adapter proof",
+				"launch", string(launch.launch()), "vendor", string(launch.vendor),
+				"generation", record.Generation, "host", string(binding.Host))
+			continue
+		}
+		held = append(held, launch)
+	}
+	if len(held) == 0 {
+		return nil
+	}
+	return p.proveRecovered(ctx, held)
 }
 
 func (p *CordonAdapterProof) Prove(ctx context.Context) error {
@@ -228,23 +485,31 @@ func (p *CordonAdapterProof) launchProofs() []cordonedLaunchProof {
 }
 
 func (p *CordonAdapterProof) prove(ctx context.Context, launches []cordonedLaunchProof) error {
+	if err := p.recover(ctx); err != nil {
+		p.markUnfinished(launches, err)
+		return err
+	}
+	return p.proveRecovered(ctx, launches)
+}
+
+func (p *CordonAdapterProof) proveRecovered(ctx context.Context, launches []cordonedLaunchProof) error {
 	if p.unfinished == nil {
 		p.unfinished = make(map[cordonedProofKey]bool, len(cordonedLaunchProofs))
 	}
-	if err := p.recover(ctx); err != nil {
-		for _, launch := range launches {
-			p.unfinished[launch.key()] = adapterProofRetryable(err)
-		}
-		return err
+	if p.ranOn == nil {
+		p.ranOn = make(map[cordonedProofKey]map[cordonProofObservation]struct{}, len(cordonedLaunchProofs))
 	}
 	selection, selectionErr := p.Selection(ctx)
 	var errs []error
 	for _, launch := range launches {
+		delete(p.ranOn, launch.key())
 		err := p.proveLaunch(ctx, launch, selection, selectionErr)
 		p.unfinished[launch.key()] = adapterProofRetryable(err)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("the %s %s launch's proof: %w", launch.vendor, launch.launch(), err))
+			continue
 		}
+		p.recordStandingBinding(ctx, launch)
 	}
 	return errors.Join(errs...)
 }
@@ -259,11 +524,11 @@ func (p *CordonAdapterProof) proveLaunch(
 	switch {
 	case launch.vendor == domain.AgentVendorCodex:
 		observe = func(agent engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
-			return p.observeReview(ctx, agent, p.prepareCodexReview)
+			return p.observeReview(ctx, launch, agent, p.prepareCodexReview)
 		}
 	case launch.launch() == domain.StageNameReview:
 		observe = func(agent engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
-			return p.observeReview(ctx, agent, p.prepareReview)
+			return p.observeReview(ctx, launch, agent, p.prepareReview)
 		}
 	}
 	err := ProveSelectedAdapter(ctx, p.Store, launch.proof, launch.role, *selection, observe)
@@ -378,6 +643,7 @@ func (p *CordonAdapterProof) observeOn(
 	if err != nil {
 		return nil, true, err
 	}
+	beforeDigest := host.configurationDigest()
 	if err := p.writeIntent(run.intent); err != nil {
 		return nil, true, errors.Join(err, os.RemoveAll(run.intent.Seed))
 	}
@@ -398,6 +664,7 @@ func (p *CordonAdapterProof) observeOn(
 			return nil, false, launchErr
 		}
 	}
+	p.recordObservation(proof.key(), host.ID, beforeDigest, host.configurationDigest())
 	var runErr error
 	if launchErr != nil {
 		runErr = fmt.Errorf("launch the cordoned adapter proof on host %q: %w", host.ID, launchErr)
@@ -567,7 +834,7 @@ type cordonReviewProofRun struct {
 }
 
 func (p *CordonAdapterProof) observeReview(
-	ctx context.Context, agent engine.RoleAgent,
+	ctx context.Context, launch cordonedLaunchProof, agent engine.RoleAgent,
 	prepare func(context.Context, engine.RoleAgent) (cordonReviewProofRun, error),
 ) (domain.LaunchCapabilitySet, error) {
 	host, ok := p.daemonHost()
@@ -588,6 +855,7 @@ func (p *CordonAdapterProof) observeReview(
 	if err != nil {
 		return nil, adapterProofBudgetError(runCtx, started, err)
 	}
+	beforeDigest := host.configurationDigest()
 	intent := run.intent
 	if err := p.writeIntent(intent); err != nil {
 		return nil, errors.Join(err, os.RemoveAll(intent.Seed))
@@ -609,6 +877,7 @@ func (p *CordonAdapterProof) observeReview(
 			return nil, &cordonProofRetryError{launchErr}
 		}
 	}
+	p.recordObservation(launch.key(), host.ID, beforeDigest, host.configurationDigest())
 	var (
 		observed domain.LaunchCapabilitySet
 		runErr   error
