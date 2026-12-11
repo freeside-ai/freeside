@@ -693,6 +693,19 @@ func (cfg config) storeOptions() (store.Options, error) {
 		cfg.Claude.OperatingMode: daemoncompose.AdmissionCapabilitySnapshot(cfg.Claude.OperatingMode),
 	}
 	opts.ApprovedCredentialModes = []domain.CredentialMode{domain.CredentialSubscriptionContained}
+	if len(cfg.Claude.Served) != 0 {
+		for _, project := range cfg.Claude.Served {
+			if project.RepositoryID > 0 && project.BaseRef != "" {
+				opts.ServedBranches = append(opts.ServedBranches, store.ServedBranch{
+					RepositoryID: project.RepositoryID, Branch: project.BaseRef,
+				})
+			}
+		}
+	} else if cfg.Claude.RepositoryID > 0 && cfg.Claude.BaseRef != "" {
+		opts.ServedBranches = []store.ServedBranch{{
+			RepositoryID: cfg.Claude.RepositoryID, Branch: cfg.Claude.BaseRef,
+		}}
+	}
 	return opts, nil
 }
 

@@ -69,8 +69,10 @@
 //   - instance_settings.go, project_settings.go the run settings an instance
 //     and each project store as section revisions, and the fold that names a
 //     missing section
-//   - recipe_binding.go the recipe a project with no project image binds,
-//     which an admission pins and every proof binds by digest
+//   - recipe_binding.go the onboarding recipe binding a project with no
+//     project image records and its admission pins
+//   - default_branch_recipe.go the recorded default-branch recipe observation
+//     that anchors cordoned verification and store recipe gates
 //   - execution_mode.go a project's execution mode (cordoned or ward), a
 //     task's setting that puts it in ward mode, the resolver from the two
 //     settings to a mode, and the class a mode gives a writer

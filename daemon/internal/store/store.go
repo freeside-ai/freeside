@@ -25,6 +25,8 @@ type Options struct {
 
 	ApprovedRecipes map[domain.Digest]bool
 
+	ServedBranches []ServedBranch
+
 	RecommendationRules map[domain.Digest]domain.DaemonPolicyRule
 
 	AdmissionFloors map[domain.OperatingMode]domain.CapabilitySnapshot
@@ -48,6 +50,7 @@ type Store struct {
 	revisionMu                          sync.Mutex
 	revisionChanged                     chan struct{}
 	approvedRecipes                     map[domain.Digest]bool
+	servedBranches                      map[ServedBranch]bool
 	admissionPolicy                     domain.AdmissionPolicy
 	backupHealthSource                  BackupHealthSource
 	verificationFloorRegistryGeneration uint64
@@ -175,10 +178,17 @@ func newStore(
 		approvedRecipes = map[domain.Digest]bool{}
 	}
 	approvedRecipes[domain.EffectProposalRecipeDigest] = true
+	servedBranches := make(map[ServedBranch]bool, len(opts.ServedBranches))
+	for _, branch := range opts.ServedBranches {
+		if branch.RepositoryID > 0 && branch.Branch != "" {
+			servedBranches[branch] = true
+		}
+	}
 	return &Store{
 		db:                                  db,
 		readyItemCreated:                    make(chan struct{}, 1),
 		approvedRecipes:                     approvedRecipes,
+		servedBranches:                      servedBranches,
 		admissionPolicy:                     cloneAdmissionPolicy(opts),
 		backupHealthSource:                  opts.BackupHealthSource,
 		verificationFloorRegistryGeneration: verificationGeneration,

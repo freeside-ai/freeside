@@ -383,6 +383,10 @@ func withDeputyStore(
 ) (err error) {
 	st, _, err := openStoreWithTopicKey(ctx, dbPath, store.Options{
 		ApprovedRecipes: settings.storeRecipes(),
+		ServedBranches: []store.ServedBranch{{
+			RepositoryID: settings.Repository.RepositoryID,
+			Branch:       settings.Repository.BaseRef,
+		}},
 	})
 	if err != nil {
 		return err

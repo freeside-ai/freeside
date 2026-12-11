@@ -570,6 +570,10 @@ var storedRowKinds = []storedRowKind{
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {
 			return discard2(tx.ProjectCordonedMode(ctx, domain.ProjectID(k.s[0])))
 		})},
+	{"default branch recipe", []string{"default_branch_recipes"}, eachKey(`SELECT DISTINCT repository_id, branch FROM default_branch_recipes`, "ns",
+		func(ctx context.Context, tx *ReadTx, k rowKey) error {
+			return discard(tx.ListDefaultBranchRecipes(ctx, k.n[0], k.s[0]))
+		})},
 	{"task slot verification", []string{"task_slot_verifications"}, eachKey(`SELECT task_id FROM task_slot_verifications`, "s",
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {
 			return discard(tx.TaskSlotVerification(ctx, domain.TaskID(k.s[0])))
