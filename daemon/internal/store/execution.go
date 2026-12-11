@@ -483,25 +483,7 @@ func (tx *ReadTx) ListRunExecutionAdmissions(ctx context.Context, runID domain.R
 func (tx *ReadTx) ListRunExecutionAdmissionRecords(
 	ctx context.Context, runID domain.RunID,
 ) ([]domain.ExecutionAdmission, error) {
-	rows, err := tx.tx.QueryContext(ctx, listExecutionAdmissionsSQL)
-	if err != nil {
-		return nil, fmt.Errorf("list execution admission records for run %q: %w", runID, err)
-	}
-	defer rows.Close() //nolint:errcheck // rows.Err below reports any deferred-close failure
-	var admissions []domain.ExecutionAdmission
-	for rows.Next() {
-		admission, err := scanExecutionAdmissionRecord(rows)
-		if err != nil {
-			return nil, fmt.Errorf("list execution admission records for run %q: %w", runID, err)
-		}
-		if admission.RunID == runID {
-			admissions = append(admissions, admission)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list execution admission records for run %q: %w", runID, err)
-	}
-	return admissions, nil
+	return tx.listRunExecutionAdmissions(ctx, runID, false)
 }
 
 const listTaskExecutionAdmissionsSQL = `

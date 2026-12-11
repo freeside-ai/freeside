@@ -1034,11 +1034,22 @@ func TestCostCompletenessEnumerationsRejectCopiedRunIDTamper(t *testing.T) {
 			t.Fatal(err)
 		}
 		err := st.Read(ctx, func(tx *ReadTx) error {
-			_, err := tx.ListRunExecutionAdmissionRecords(ctx, admission.RunID)
+			_, err := tx.ListRunExecutionAdmissionRecords(ctx, otherRun.ID)
 			return err
 		})
 		if !errors.Is(err, errRowInconsistent) {
 			t.Fatalf("admission enumeration = %v, want errRowInconsistent", err)
+		}
+		var got []domain.ExecutionAdmission
+		if err := st.Read(ctx, func(tx *ReadTx) error {
+			var err error
+			got, err = tx.ListRunExecutionAdmissionRecords(ctx, admission.RunID)
+			return err
+		}); err != nil {
+			t.Fatalf("admission enumeration for body run = %v, want nil", err)
+		}
+		if len(got) != 0 {
+			t.Fatalf("admission enumeration for body run returned %d rows, want 0", len(got))
 		}
 	})
 

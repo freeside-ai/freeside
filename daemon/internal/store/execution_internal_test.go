@@ -541,3 +541,82 @@ func TestAdmissionFailsClosedOnAnUnreadableIdentity(t *testing.T) {
 		t.Fatalf("read = %v, want the identity's own validation failure", err)
 	}
 }
+
+func TestRunAdmissionRecordsReadOnlyTheirRunsRows(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, admission := seedAdmission(t, nil)
+
+	otherRun := domain.Run{
+		ID:           "run-2",
+		ProjectID:    "proj-1",
+		SpecDigest:   "sha256:spec",
+		PolicyDigest: "sha256:policy",
+	}
+	if err := s.Write(ctx, func(tx *WriteTx) error {
+		return tx.PutRun(ctx, otherRun)
+	}); err != nil {
+		t.Fatalf("seed second run: %v", err)
+	}
+	if _, err := s.db.ExecContext(ctx,
+		`INSERT INTO execution_admissions
+		   (invocation_id, id, run_id, stage_id, attempt_id, operating_mode, auth_identity_id,
+		    agent_digest, enrollment_id, enrollment_generation, execution_host_id, admitted_at, body)
+		 SELECT 'inv-other', 'adm-other', ?, stage_id, attempt_id, operating_mode, auth_identity_id,
+		        agent_digest, enrollment_id, enrollment_generation, execution_host_id, admitted_at, 'not json'
+		 FROM execution_admissions
+		 WHERE invocation_id = ?`,
+		otherRun.ID, admission.InvocationID); err != nil {
+		t.Fatalf("seed corrupt admission: %v", err)
+	}
+
+	var got []domain.ExecutionAdmission
+	if err := s.Read(ctx, func(tx *ReadTx) error {
+		var err error
+		got, err = tx.ListRunExecutionAdmissionRecords(ctx, admission.RunID)
+		return err
+	}); err != nil {
+		t.Fatalf("read %s admissions with corrupt row on another run: %v", admission.RunID, err)
+	}
+	if len(got) != 1 || got[0].ID != admission.ID || got[0].InvocationID != admission.InvocationID {
+		t.Fatalf("read %s admissions = %+v, want only %s (%s)",
+			admission.RunID, got, admission.ID, admission.InvocationID)
+	}
+
+	err := s.Read(ctx, func(tx *ReadTx) error {
+		_, err := tx.ListRunExecutionAdmissionRecords(ctx, otherRun.ID)
+		return err
+	})
+	if err == nil {
+		t.Fatal("read of a run with a corrupt admission succeeded")
+	}
+
+	rows, err := s.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+listRunExecutionAdmissionsSQL, admission.RunID)
+	if err != nil {
+		t.Fatalf("explain query plan: %v", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var (
+		details []string
+		usedIdx bool
+	)
+	for rows.Next() {
+		var (
+			id, parent, notused int
+			detail              string
+		)
+		if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+			t.Fatalf("scan query plan: %v", err)
+		}
+		details = append(details, detail)
+		if strings.Contains(detail, "USING INDEX execution_admissions_run") {
+			usedIdx = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate query plan: %v", err)
+	}
+	if !usedIdx {
+		t.Fatalf("query plan %q does not use execution_admissions_run", details)
+	}
+}
