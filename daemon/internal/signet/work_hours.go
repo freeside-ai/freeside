@@ -1,11 +1,13 @@
 package signet
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 	_ "time/tzdata"
@@ -74,7 +76,7 @@ func readWorkHours(
 		if err := validateSnapshot(state, value.Snapshot); err != nil {
 			return domain.WorkHours{}, nil, fmt.Errorf("run %q: %w", value.Value.ID, err)
 		}
-		run, err := workHoursRun(ctx, tx, state, value.Value, items)
+		run, _, err := workHoursRun(ctx, tx, state, value.Value, items)
 		if errors.Is(err, ErrRunObservationIntegrity) {
 			excluded = append(excluded, excludedRun{id: value.Value.ID, projectID: value.Value.ProjectID, err: err})
 			continue
@@ -102,22 +104,256 @@ func readWorkHours(
 func workHoursRun(
 	ctx context.Context, tx *store.ReadTx, state store.ServerState, run domain.Run,
 	items []store.Snapshotted[domain.AttentionItem],
-) (domain.WorkHoursRun, error) {
+) (domain.WorkHoursRun, *domain.CostSoFar, error) {
 	observation, err := observeAuthenticatedRun(ctx, tx, state, run, items)
 	if err != nil {
-		return domain.WorkHoursRun{}, err
+		return domain.WorkHoursRun{}, nil, err
 	}
 	facts, err := runProjectionFactsFor(ctx, tx, run, observation)
 	if err != nil {
-		return domain.WorkHoursRun{}, asRunObservationIntegrityError(err)
+		return domain.WorkHoursRun{}, nil, asRunObservationIntegrityError(err)
 	}
 	if err := readTimelineTimeFacts(ctx, tx, run, observation, &facts); err != nil {
-		return domain.WorkHoursRun{}, err
+		return domain.WorkHoursRun{}, nil, err
 	}
 	return domain.WorkHoursRun{
 		RunID: run.ID, TaskID: run.TaskID, Milestones: observation.Milestones,
 		Finished: facts.finished, Holds: facts.holdHistory,
+	}, facts.cost, nil
+}
+
+type RunBreakdownSelection struct {
+	RunID  *domain.RunID
+	TaskID *domain.TaskID
+	Limit  int
+}
+
+type RunBreakdownData struct {
+	AsOfRevision     int64
+	AsOf             time.Time
+	HoldHistorySince time.Time
+	SkippedRunCount  int
+	Runs             []RunBreakdownRunData
+}
+
+type RunBreakdownRunData struct {
+	Run        domain.WorkHoursRun
+	ProjectID  domain.ProjectID
+	Items      []domain.AttentionItem
+	Admissions []domain.InvocationAdmissionFacts
+	Cost       *domain.CostSoFar
+}
+
+func ReadRunBreakdown(
+	ctx context.Context, tx *store.ReadTx, selection RunBreakdownSelection, asOf time.Time,
+) (RunBreakdownData, error) {
+	if selection.RunID != nil && selection.TaskID != nil {
+		return RunBreakdownData{}, errors.New("run breakdown selection cannot name both a run and a task")
+	}
+	state, err := tx.ServerState(ctx)
+	if err != nil {
+		return RunBreakdownData{}, err
+	}
+	if err := validateServerState(state); err != nil {
+		return RunBreakdownData{}, err
+	}
+	holdsSince, err := tx.HoldsRecordedSince(ctx)
+	if err != nil {
+		return RunBreakdownData{}, err
+	}
+	asOf = asOf.UTC()
+	if selection.RunID != nil {
+		return readSingleRunBreakdown(ctx, tx, state, *selection.RunID, holdsSince, asOf)
+	}
+	return readMultiRunBreakdown(ctx, tx, state, selection, holdsSince, asOf)
+}
+
+func readSingleRunBreakdown(
+	ctx context.Context, tx *store.ReadTx, state store.ServerState,
+	runID domain.RunID, holdsSince, asOf time.Time,
+) (RunBreakdownData, error) {
+	snapshot, err := tx.GetRunSnapshot(ctx, runID)
+	if errors.Is(err, store.ErrNotFound) {
+		return RunBreakdownData{}, fmt.Errorf("run %q: %w", runID, err)
+	}
+	if err != nil {
+		return RunBreakdownData{}, err
+	}
+	if err := validateSnapshot(state, snapshot.Snapshot); err != nil {
+		return RunBreakdownData{}, fmt.Errorf("run %q: %w", runID, err)
+	}
+	items, err := tx.ListAttentionItemsForRun(ctx, runID)
+	if err != nil {
+		return RunBreakdownData{}, err
+	}
+	whRun, cost, err := workHoursRun(ctx, tx, state, snapshot.Value, items)
+	if err != nil {
+		return RunBreakdownData{}, fmt.Errorf("run %q: %w", runID, err)
+	}
+	admissions, err := runAdmissionFacts(ctx, tx, runID)
+	if err != nil {
+		return RunBreakdownData{}, fmt.Errorf("run %q admissions: %w", runID, asRunObservationIntegrityError(err))
+	}
+	return RunBreakdownData{
+		AsOfRevision:     state.Revision,
+		AsOf:             asOf,
+		HoldHistorySince: holdsSince,
+		Runs: []RunBreakdownRunData{{
+			Run:        whRun,
+			ProjectID:  snapshot.Value.ProjectID,
+			Items:      plainAttentionItems(items),
+			Admissions: admissions,
+			Cost:       cost,
+		}},
 	}, nil
+}
+
+type runBreakdownCandidate struct {
+	run       domain.WorkHoursRun
+	projectID domain.ProjectID
+	items     []domain.AttentionItem
+	cost      *domain.CostSoFar
+	start     time.Time
+}
+
+func readMultiRunBreakdown(
+	ctx context.Context, tx *store.ReadTx, state store.ServerState,
+	selection RunBreakdownSelection, holdsSince, asOf time.Time,
+) (RunBreakdownData, error) {
+	var snapshots []store.Snapshotted[domain.Run]
+	var itemsByRun map[domain.RunID][]store.Snapshotted[domain.AttentionItem]
+	var skipped int
+
+	if selection.TaskID != nil {
+		taskID := *selection.TaskID
+		taskSnapshot, err := tx.GetTaskSnapshot(ctx, taskID)
+		if errors.Is(err, store.ErrNotFound) {
+			return RunBreakdownData{}, fmt.Errorf("task %q: %w", taskID, err)
+		}
+		if err != nil {
+			return RunBreakdownData{}, err
+		}
+		if err := validateSnapshot(state, taskSnapshot.Snapshot); err != nil {
+			return RunBreakdownData{}, fmt.Errorf("task %q: %w", taskID, err)
+		}
+		runIDs, err := tx.TaskRunIDs(ctx, taskID)
+		if err != nil {
+			return RunBreakdownData{}, err
+		}
+		snapshots = make([]store.Snapshotted[domain.Run], 0, len(runIDs))
+		itemsByRun = make(map[domain.RunID][]store.Snapshotted[domain.AttentionItem], len(runIDs))
+		for _, runID := range runIDs {
+			snap, err := tx.GetRunSnapshot(ctx, runID)
+			if errors.Is(err, store.ErrNotFound) {
+				return RunBreakdownData{}, fmt.Errorf("task run membership: %w", ErrRunObservationIntegrity)
+			}
+			if err != nil {
+				return RunBreakdownData{}, err
+			}
+			if snap.Value.TaskID != taskID {
+				return RunBreakdownData{}, fmt.Errorf("task run membership: %w", ErrRunObservationIntegrity)
+			}
+			runItems, err := tx.ListAttentionItemsForRun(ctx, runID)
+			if err != nil {
+				return RunBreakdownData{}, err
+			}
+			snapshots = append(snapshots, snap)
+			itemsByRun[runID] = runItems
+		}
+	} else {
+		var err error
+		snapshots, err = tx.ListRuns(ctx)
+		if err != nil {
+			return RunBreakdownData{}, err
+		}
+		allItems, err := tx.ListAttentionItems(ctx)
+		if err != nil {
+			return RunBreakdownData{}, err
+		}
+		itemsByRun = make(map[domain.RunID][]store.Snapshotted[domain.AttentionItem])
+		for _, item := range allItems {
+			if item.Value.Subject.RunID != nil {
+				runID := *item.Value.Subject.RunID
+				itemsByRun[runID] = append(itemsByRun[runID], item)
+			}
+		}
+	}
+
+	candidates := make([]runBreakdownCandidate, 0, len(snapshots))
+	for _, snap := range snapshots {
+		if err := validateSnapshot(state, snap.Snapshot); err != nil {
+			return RunBreakdownData{}, fmt.Errorf("run %q: %w", snap.Value.ID, err)
+		}
+		runItems := itemsByRun[snap.Value.ID]
+		whRun, cost, err := workHoursRun(ctx, tx, state, snap.Value, runItems)
+		if errors.Is(err, ErrRunObservationIntegrity) {
+			skipped++
+			continue
+		}
+		if err != nil {
+			return RunBreakdownData{}, fmt.Errorf("run %q: %w", snap.Value.ID, err)
+		}
+		candidates = append(candidates, runBreakdownCandidate{
+			run:       whRun,
+			projectID: snap.Value.ProjectID,
+			items:     plainAttentionItems(runItems),
+			cost:      cost,
+			start:     runBreakdownStart(whRun, asOf),
+		})
+	}
+	slices.SortFunc(candidates, func(a, b runBreakdownCandidate) int {
+		return cmp.Or(b.start.Compare(a.start), cmp.Compare(a.run.RunID, b.run.RunID))
+	})
+
+	capHint := len(candidates)
+	if selection.Limit > 0 && selection.Limit < capHint {
+		capHint = selection.Limit
+	}
+	kept := make([]RunBreakdownRunData, 0, capHint)
+	for _, c := range candidates {
+		if selection.Limit > 0 && len(kept) >= selection.Limit {
+			break
+		}
+		admissions, err := runAdmissionFacts(ctx, tx, c.run.RunID)
+		if err != nil {
+			err = asRunObservationIntegrityError(err)
+			if errors.Is(err, ErrRunObservationIntegrity) {
+				skipped++
+				continue
+			}
+			return RunBreakdownData{}, fmt.Errorf("run %q admissions: %w", c.run.RunID, err)
+		}
+		kept = append(kept, RunBreakdownRunData{
+			Run:        c.run,
+			ProjectID:  c.projectID,
+			Items:      c.items,
+			Admissions: admissions,
+			Cost:       c.cost,
+		})
+	}
+	return RunBreakdownData{
+		AsOfRevision:     state.Revision,
+		AsOf:             asOf,
+		HoldHistorySince: holdsSince,
+		SkippedRunCount:  skipped,
+		Runs:             kept,
+	}, nil
+}
+
+func plainAttentionItems(items []store.Snapshotted[domain.AttentionItem]) []domain.AttentionItem {
+	out := make([]domain.AttentionItem, len(items))
+	for i, item := range items {
+		out[i] = item.Value
+	}
+	return out
+}
+
+func runBreakdownStart(run domain.WorkHoursRun, asOf time.Time) time.Time {
+	clocks := domain.RunClocksOf(run.Milestones, run.Finished, asOf)
+	if clocks == nil {
+		return time.Time{}
+	}
+	return clocks.StartedAt
 }
 
 func (h httpHandler) getWorkHours(w http.ResponseWriter, r *http.Request, _ domain.DeviceID) {
