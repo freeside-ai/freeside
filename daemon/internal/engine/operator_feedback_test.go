@@ -1842,6 +1842,31 @@ func TestOfferOperatorFeedbackRetrySkipsStoppedTask(t *testing.T) {
 			if stopped {
 				stopRunTask(t, f.store, runID)
 			}
+			var byType, byRun []domain.AttentionItem
+			if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+				var err error
+				byType, err = tx.ListOpenAttentionItems(ctx, domain.AttentionExecutionFailure)
+				if err != nil {
+					return err
+				}
+				byRun, err = tx.ListOpenAttentionItemRecordsForRun(ctx, runID)
+				return err
+			}); err != nil {
+				t.Fatalf("read open attention items: %v", err)
+			}
+			if len(byType) != 1 || byType[0].ID != failureCard.ID {
+				t.Fatalf("ListOpenAttentionItems(execution_failure) = %+v, want one item %q", byType, failureCard.ID)
+			}
+			if len(byRun) != 1 || byRun[0].ID != failureCard.ID {
+				t.Fatalf("ListOpenAttentionItemRecordsForRun(%q) = %+v, want one item %q", runID, byRun, failureCard.ID)
+			}
+			if byType[0].ID != byRun[0].ID ||
+				byType[0].Status != byRun[0].Status ||
+				byType[0].Type != byRun[0].Type ||
+				!reflect.DeepEqual(byType[0].ExecutionFailure, byRun[0].ExecutionFailure) ||
+				!slices.Equal(byType[0].RequestedDecision, byRun[0].RequestedDecision) {
+				t.Fatalf("ListOpenAttentionItems and ListOpenAttentionItemRecordsForRun diverged: byType=%+v byRun=%+v", byType[0], byRun[0])
+			}
 			e := f.newEngine(t, f.newDriver(t))
 			if _, err := e.reconcileOperatorFeedbackRetries(ctx); err != nil {
 				t.Fatalf("reconcileOperatorFeedbackRetries: %v", err)

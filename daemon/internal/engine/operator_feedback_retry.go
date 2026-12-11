@@ -16,16 +16,9 @@ func (e *Engine) reconcileOperatorFeedbackRetries(ctx context.Context) (int, err
 	var commands []domain.Command
 	if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
-		runs, err := tx.ListRuns(ctx)
+		items, err = tx.ListOpenAttentionItems(ctx, domain.AttentionExecutionFailure)
 		if err != nil {
 			return err
-		}
-		for _, run := range runs {
-			records, err := tx.ListOpenAttentionItemRecordsForRun(ctx, run.Value.ID)
-			if err != nil {
-				return err
-			}
-			items = append(items, records...)
 		}
 		commands, err = tx.ListCommandsForActions(ctx, domain.ActionRetry)
 		return err
