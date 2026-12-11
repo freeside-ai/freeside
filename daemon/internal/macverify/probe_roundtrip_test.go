@@ -1,6 +1,7 @@
 package macverify
 
 import (
+	"math/rand/v2"
 	"net"
 	"strconv"
 	"syscall"
@@ -9,13 +10,33 @@ import (
 
 func TestTCPRoundTripLeavesNoTimeWaitOnThePort(t *testing.T) {
 	t.Parallel()
-	port := freePorts(t, 1)[0]
+	port := portBelowEphemeralRanges(t)
 	if err := tcpRoundTrip(net.JoinHostPort("127.0.0.1", strconv.Itoa(port))); err != nil {
 		t.Fatal(err)
 	}
 	if err := bindWithoutReuse(port); err != nil {
 		t.Fatalf("a bind of port %d without SO_REUSEADDR after the round trip = %v, want the port left free", port, err)
 	}
+}
+
+const (
+	portBelowEphemeralRangesFirst = 20000
+	portBelowEphemeralRangesCount = 10000
+	portBelowEphemeralRangesTries = 50
+)
+
+func portBelowEphemeralRanges(t *testing.T) int {
+	t.Helper()
+	var lastErr error
+	for range portBelowEphemeralRangesTries {
+		port := portBelowEphemeralRangesFirst + rand.IntN(portBelowEphemeralRangesCount) //nolint:gosec // G404: picks a test port, not security-sensitive
+		if lastErr = bindWithoutReuse(port); lastErr == nil {
+			return port
+		}
+	}
+	t.Fatalf("no port in %d-%d took a bind without SO_REUSEADDR after %d tries, last error %v",
+		portBelowEphemeralRangesFirst, portBelowEphemeralRangesFirst+portBelowEphemeralRangesCount-1, portBelowEphemeralRangesTries, lastErr)
+	return 0
 }
 
 func bindWithoutReuse(port int) error {
