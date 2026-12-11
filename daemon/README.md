@@ -2703,6 +2703,17 @@ blockers still running by kind.
   work, such as remediation rounds, reviews, and verification, still runs
   to its end. An admitted attempt that had not started when the force ran
   starts anyway; a repeat `-force` cancels it.
+- **`-status -update-target` asks for an update to this binary.** It sends
+  the calling binary's stamped `main.launcherBuild` to the running daemon
+  (`/update-drain/readiness`). When both stamps are non-empty and equal, the
+  read leaves out held slots of `cordoned_host_process` executions with no
+  export or outcome record, on any host, and adds `cordoned_launches_kept`,
+  their count; the new build collects them after the restart (#3855). Any
+  other answer is the plain read with a count of 0, and a daemon without the
+  route gets the plain `-status` read. `-update-target` is valid only with
+  `-status`. The installer passes it; `GET /restart-readiness`, plain
+  `-status`, and the execution pause keep counting every launch.
+  Rationale: `devlog/2026-12-11-0941-cordoned-runs-outlive-update.md`.
 
 ### Daemon Re-Runs
 

@@ -391,6 +391,19 @@ func (c *controlClient) get(ctx context.Context, route string, query url.Values,
 	return c.do(request, result)
 }
 
+type controlHTTPError struct {
+	status int
+	body   []byte
+}
+
+func (e controlHTTPError) Error() string {
+	return fmt.Sprintf("daemon control refused request (HTTP %d): %s", e.status, e.body)
+}
+
+func (e controlHTTPError) routeMissing() bool {
+	return e.status == http.StatusNotFound || e.status == http.StatusMethodNotAllowed
+}
+
 func (c *controlClient) do(request *http.Request, result any) error {
 	response, err := c.http.Do(request)
 	if err != nil {
@@ -403,7 +416,7 @@ func (c *controlClient) do(request *http.Request, result any) error {
 		if err := strictjson.Decode(body, &remote, strictjson.RejectInvalidUTF8, 4096); err == nil && remote.Message != "" {
 			return remoteControlError{message: remote.Message, cause: controlErrorCause(remote.Kind)}
 		}
-		return fmt.Errorf("daemon control refused request (HTTP %d): %s", response.StatusCode, bytes.TrimSpace(body))
+		return controlHTTPError{status: response.StatusCode, body: bytes.TrimSpace(body)}
 	}
 	if result == nil {
 		return nil
