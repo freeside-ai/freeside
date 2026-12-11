@@ -86,7 +86,7 @@ struct UnifiedListView: View {
             projectFilter: store.projectID, narrowing: store.narrowing, keeping: store.keptTaskID)
     }
 
-    private var selection: UnifiedSelection? {
+    private func selection(in list: UnifiedList) -> UnifiedSelection? {
         list.selection(
             attentionItemID: navigation.attentionSelection, taskID: navigation.taskSelection)
     }
@@ -221,15 +221,15 @@ struct UnifiedListView: View {
     }
 
     private func finishedPage(_ list: UnifiedList) -> FinishedPage {
-        FinishedPage(list.finished, limit: finishedLimit, holding: selection)
+        FinishedPage(list.finished, limit: finishedLimit, holding: selection(in: list))
     }
 
     private func revealSelection() {
         store.applyListFilters(
             UnifiedList.filters(
                 .init(projectID: store.projectID, narrowing: store.narrowing, keptTaskID: store.keptTaskID),
-                showing: selection, open: store.openSnapshots, closed: store.closedSnapshots, tasks: tasks,
-                runs: runs))
+                showing: selection(in: list), open: store.openSnapshots, closed: store.closedSnapshots,
+                tasks: tasks, runs: runs))
     }
 
     private func tools(_ list: UnifiedList) -> some View {
@@ -308,7 +308,7 @@ struct UnifiedListView: View {
                     guard store.projectID != projectID else { return }
                     navigation.recordOperatorNavigation()
                     store.selectProjectFilter(projectID)
-                    if let selection, !list.holds(selection) { navigation.select(nil) }
+                    if let selected = selection(in: list), !list.holds(selected) { navigation.select(nil) }
                 }
             )
             .presentationCompactAdaptation(.popover)
@@ -349,10 +349,11 @@ struct UnifiedListView: View {
     @ViewBuilder
     private func rows(_ list: UnifiedList) -> some View {
         let names = TaskDisplay.ambiguousTaskIDs(list.rows.compactMap(\.taskSnapshot))
+        let selection = selection(in: list)
         #if os(iOS)
             List {
-                needsYouLines(list, ambiguousTaskIDs: names)
-                sectionLines(list, ambiguousTaskIDs: names)
+                needsYouLines(list, ambiguousTaskIDs: names, selection: selection)
+                sectionLines(list, ambiguousTaskIDs: names, selection: selection)
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
@@ -362,11 +363,11 @@ struct UnifiedListView: View {
                     ScrollView {
                         VStack(spacing: 0) {
                             LazyVStack(spacing: 0) {
-                                needsYouLines(list, ambiguousTaskIDs: names)
+                                needsYouLines(list, ambiguousTaskIDs: names, selection: selection)
                             }
                             Spacer(minLength: 0)
                             LazyVStack(spacing: 0) {
-                                sectionLines(list, ambiguousTaskIDs: names)
+                                sectionLines(list, ambiguousTaskIDs: names, selection: selection)
                             }
                         }
                         .padding(.vertical, 4)
@@ -418,15 +419,19 @@ struct UnifiedListView: View {
     #endif
 
     @ViewBuilder
-    private func needsYouLines(_ list: UnifiedList, ambiguousTaskIDs: Set<String>) -> some View {
+    private func needsYouLines(
+        _ list: UnifiedList, ambiguousTaskIDs: Set<String>, selection: UnifiedSelection?
+    ) -> some View {
         if let draftStore {
             DraftListRow(draftStore: draftStore, navigation: navigation)
         }
-        listRows(list.needsYou, ambiguousTaskIDs: ambiguousTaskIDs)
+        listRows(list.needsYou, ambiguousTaskIDs: ambiguousTaskIDs, selection: selection)
     }
 
     @ViewBuilder
-    private func sectionLines(_ list: UnifiedList, ambiguousTaskIDs: Set<String>) -> some View {
+    private func sectionLines(
+        _ list: UnifiedList, ambiguousTaskIDs: Set<String>, selection: UnifiedSelection?
+    ) -> some View {
         @Bindable var preferences = preferences
         if !list.working.isEmpty {
             ListSectionHead(
@@ -434,7 +439,7 @@ struct UnifiedListView: View {
             )
             .unifiedListLine()
             if preferences.workingExpanded {
-                listRows(list.working, ambiguousTaskIDs: ambiguousTaskIDs)
+                listRows(list.working, ambiguousTaskIDs: ambiguousTaskIDs, selection: selection)
             }
         }
         if !list.finished.isEmpty {
@@ -444,7 +449,8 @@ struct UnifiedListView: View {
             .unifiedListLine()
             if preferences.finishedExpanded {
                 let page = finishedPage(list)
-                listRows(Array(page.rows), ambiguousTaskIDs: ambiguousTaskIDs, compact: true)
+                listRows(
+                    Array(page.rows), ambiguousTaskIDs: ambiguousTaskIDs, selection: selection, compact: true)
                 if page.hiddenCount > 0 {
                     ShowMoreLine(count: page.nextStep) { finishedLimit += FinishedPage.step }
                         .unifiedListLine()
@@ -454,10 +460,12 @@ struct UnifiedListView: View {
     }
 
     private func listRows(
-        _ rows: [UnifiedRow], ambiguousTaskIDs: Set<String>, compact: Bool = false
+        _ rows: [UnifiedRow], ambiguousTaskIDs: Set<String>, selection: UnifiedSelection?,
+        compact: Bool = false
     ) -> some View {
         ForEach(rows) { row in
-            let drawn = rowView(row, ambiguousTaskIDs: ambiguousTaskIDs, compact: compact)
+            let drawn = rowView(
+                row, ambiguousTaskIDs: ambiguousTaskIDs, selection: selection, compact: compact)
             #if os(iOS)
                 loadingTimeline(
                     of: compact ? nil : row,
@@ -503,7 +511,8 @@ struct UnifiedListView: View {
 
     @ViewBuilder
     private func rowView(
-        _ row: UnifiedRow, ambiguousTaskIDs: Set<String>, compact: Bool = false, now: Date? = nil
+        _ row: UnifiedRow, ambiguousTaskIDs: Set<String>, selection: UnifiedSelection?,
+        compact: Bool = false, now: Date? = nil
     ) -> some View {
         let isSelected = selection == row.id
         if compact {
@@ -583,9 +592,10 @@ struct UnifiedListView: View {
     ) -> some View {
         let list = list
         let names = TaskDisplay.ambiguousTaskIDs(list.rows.compactMap(\.taskSnapshot))
+        let selection = selection(in: list)
         let screenshotRows = { (rows: [UnifiedRow], compact: Bool) in
             ForEach(Array(rows.prefix(rowLimit))) { row in
-                rowView(row, ambiguousTaskIDs: names, compact: compact, now: now)
+                rowView(row, ambiguousTaskIDs: names, selection: selection, compact: compact, now: now)
             }
         }
         let page = FinishedPage(list.finished, limit: finishedLimit)

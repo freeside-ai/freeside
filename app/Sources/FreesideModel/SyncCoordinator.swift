@@ -45,17 +45,23 @@ public final class SyncCoordinator {
     public let promptHistory: TaskPromptHistory
     public let newTaskDraft: NewTaskDraftStore
     public private(set) var cursors: SyncCursors?
-    public private(set) var runs: [Components.Schemas.RunSnapshot] = []
+    public private(set) var runs: [Components.Schemas.RunSnapshot] = [] {
+        didSet { if runs != oldValue { listInputsVersion &+= 1 } }
+    }
     public private(set) var schedules: [Components.Schemas.ScheduleSnapshot] = []
     public private(set) var unattendedOperation: Components.Schemas.UnattendedOperationSnapshot?
     public private(set) var agentCatalog: Components.Schemas.AgentCatalog?
-    public private(set) var configuredProjects: [Components.Schemas.ConfiguredProject]?
+    public private(set) var configuredProjects: [Components.Schemas.ConfiguredProject]? {
+        didSet { if configuredProjects != oldValue { listInputsVersion &+= 1 } }
+    }
     public private(set) var routingPolicy: Components.Schemas.RoutingPolicySnapshot?
     public private(set) var workflowPolicy: Components.Schemas.WorkflowPolicySnapshot?
     public private(set) var usagePools: [Components.Schemas.UsagePoolSnapshot] = []
     public private(set) var timelinesByRunID: [String: Components.Schemas.RunTimeline] = [:]
     public private(set) var timelineLoadStates: [String: TimelineLoadState] = [:]
-    public private(set) var tasks: [Components.Schemas.TaskSnapshot] = []
+    public private(set) var tasks: [Components.Schemas.TaskSnapshot] = [] {
+        didSet { if tasks != oldValue { listInputsVersion &+= 1 } }
+    }
     public private(set) var taskTimelinesByTaskID: [String: Components.Schemas.TaskTimeline] = [:]
     public private(set) var taskTimelineLoadStates: [String: TimelineLoadState] = [:]
     public private(set) var answeredRunTimelineIDs: Set<String> = []
@@ -69,6 +75,8 @@ public final class SyncCoordinator {
     private let submissionAttachments: any SubmissionAttachmentStore
     private var syncGeneration = 0
     package private(set) var cacheGeneration = 0
+    private(set) var listInputsVersion = 0
+    @ObservationIgnored var unifiedListCache: (key: UnifiedListKey, list: UnifiedList)?
     private var syncEpochGeneration = 0
     private var runListGeneration = 0
     private var adoptedSnapshotCount = 0

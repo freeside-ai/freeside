@@ -121,6 +121,41 @@ import Testing
         #expect(store.snapshotsByID[id]?.item.surface_first_opened_at == nil)
     }
 
+    @Test func cachedSnapshotListsReflectEveryMutation() {
+        let store = InboxStore(client: APIClientFactory.mock(server: MockServer()))
+        let first = orderingItem("first", age: 60)
+        let second = orderingItem("second", age: 0)
+        store.replaceAll(with: [first, second])
+        #expect(store.openSnapshots.map(\.item.id) == ["second", "first"])
+        #expect(store.closedSnapshots.isEmpty)
+
+        let openedAt = Date(timeIntervalSince1970: 1_767_400_000)
+        store.markSurfaceViewedLocally(
+            itemID: first.item.id, digest: first.item.decision_surface.digest, at: openedAt)
+        #expect(
+            store.openSnapshots.first { $0.item.id == first.item.id }?.item.surface_first_opened_at
+                == openedAt)
+
+        store.removeSnapshot(itemID: second.item.id, atLeastEntityVersion: second.entity_version)
+        #expect(store.openSnapshots.map(\.item.id) == ["first"])
+
+        var resolvedFirst = first
+        resolvedFirst.entity_version += 1
+        resolvedFirst.item.status = .resolved
+        #expect(store.apply(resolvedFirst))
+        #expect(
+            store.openSnapshots.first { $0.item.id == first.item.id }?.item.status == .resolved)
+
+        var closedItem = orderingItem("closed-arrival", age: 30)
+        closedItem.item.status = .resolved
+        #expect(store.apply(closedItem))
+        #expect(store.closedSnapshots.map(\.item.id) == ["closed-arrival"])
+
+        store.discardSnapshots()
+        #expect(store.openSnapshots.isEmpty)
+        #expect(store.closedSnapshots.isEmpty)
+    }
+
     @Test func epochChangeDropsLocalSurfaceView() throws {
         let store = InboxStore(client: APIClientFactory.mock(server: MockServer()))
         let unviewed = AttentionFixtures.fixture(type: .spec_approval)

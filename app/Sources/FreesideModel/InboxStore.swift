@@ -49,7 +49,9 @@ public final class InboxStore {
     }
     var pendingCommandAttachments: PendingCommandAttachments?
     public var comprehensionObserver: (() -> Void)?
-    public private(set) var snapshotsByID: [String: Components.Schemas.AttentionItemSnapshot] = [:]
+    public private(set) var snapshotsByID: [String: Components.Schemas.AttentionItemSnapshot] = [:] {
+        didSet { if snapshotsByID != oldValue { snapshotListVersion &+= 1 } }
+    }
     public private(set) var conversationsByID: [String: Components.Schemas.ConversationSnapshot] = [:]
     public var projectID: String?
     package private(set) var narrowing: UnifiedList.Narrowing?
@@ -97,8 +99,19 @@ public final class InboxStore {
     public private(set) var comprehensionSequence: Int = 0
     public var registeredCapabilityFingerprint: String?
     private var navigationReservations: Set<String> = []
-    private var serverOrder: [String] = []
-    private var statusAtOrderRebuild: [String: Components.Schemas.ItemStatus] = [:]
+    private var serverOrder: [String] = [] {
+        didSet { if serverOrder != oldValue { snapshotListVersion &+= 1 } }
+    }
+    private var statusAtOrderRebuild: [String: Components.Schemas.ItemStatus] = [:] {
+        didSet { if statusAtOrderRebuild != oldValue { snapshotListVersion &+= 1 } }
+    }
+    private(set) var snapshotListVersion = 0
+    @ObservationIgnored private var sortedSnapshots:
+        (
+            version: Int,
+            open: [Components.Schemas.AttentionItemSnapshot],
+            closed: [Components.Schemas.AttentionItemSnapshot]
+        )?
     private var removalVersionFloors: [String: Int64] = [:]
     private var localSurfaceViews: [String: (digest: String, openedAt: Date)] = [:]
     public private(set) var cacheGeneration = 0
@@ -114,15 +127,29 @@ public final class InboxStore {
     }
 
     public var openSnapshots: [Components.Schemas.AttentionItemSnapshot] {
-        indexedRows(open: true).sorted { lhs, rhs in
+        cachedSortedSnapshots().open
+    }
+
+    public var closedSnapshots: [Components.Schemas.AttentionItemSnapshot] {
+        cachedSortedSnapshots().closed
+    }
+
+    private func cachedSortedSnapshots() -> (
+        open: [Components.Schemas.AttentionItemSnapshot],
+        closed: [Components.Schemas.AttentionItemSnapshot]
+    ) {
+        let version = snapshotListVersion
+        if let sortedSnapshots, sortedSnapshots.version == version {
+            return (sortedSnapshots.open, sortedSnapshots.closed)
+        }
+        let open = indexedRows(open: true).sorted { lhs, rhs in
             let (lhsDate, rhsDate) = (lhs.1.item.created_at, rhs.1.item.created_at)
             guard lhsDate != rhsDate else { return lhs.0 < rhs.0 }
             return (lhsDate ?? .distantPast) > (rhsDate ?? .distantPast)
         }.map(\.1)
-    }
-
-    public var closedSnapshots: [Components.Schemas.AttentionItemSnapshot] {
-        indexedRows(open: false).map(\.1)
+        let closed = indexedRows(open: false).map(\.1)
+        sortedSnapshots = (version, open, closed)
+        return (open, closed)
     }
 
     public func refresh() async {
@@ -281,10 +308,11 @@ public final class InboxStore {
     }
 
     private func captureStatusesForCurrentOrder() {
-        statusAtOrderRebuild = [:]
+        var captured: [String: Components.Schemas.ItemStatus] = [:]
         for id in serverOrder {
-            statusAtOrderRebuild[id] = snapshotsByID[id]?.item.status
+            captured[id] = snapshotsByID[id]?.item.status
         }
+        statusAtOrderRebuild = captured
     }
 
     public func repairProjectFilter() {
