@@ -297,12 +297,31 @@ package struct UnifiedList {
     }
 }
 
+struct UnifiedListKey: Equatable {
+    let snapshotListVersion: Int
+    let listInputsVersion: Int
+    let projectID: String?
+    let narrowing: UnifiedList.Narrowing?
+    let keptTaskID: String?
+}
+
 extension SyncCoordinator {
     package var unifiedList: UnifiedList {
-        UnifiedList(
+        let key = UnifiedListKey(
+            snapshotListVersion: store.snapshotListVersion,
+            listInputsVersion: listInputsVersion,
+            projectID: store.projectID,
+            narrowing: store.narrowing,
+            keptTaskID: store.keptTaskID)
+        if let unifiedListCache, unifiedListCache.key == key {
+            return unifiedListCache.list
+        }
+        let list = UnifiedList(
             open: store.openSnapshots, closed: store.closedSnapshots, tasks: tasks, runs: runs,
             configuredProjects: configuredProjects?.map(\.project_id) ?? [],
-            projectFilter: store.projectID, narrowing: store.narrowing, keeping: store.keptTaskID)
+            projectFilter: key.projectID, narrowing: key.narrowing, keeping: key.keptTaskID)
+        unifiedListCache = (key, list)
+        return list
     }
 
     package var workStatus: WorkStatus {
