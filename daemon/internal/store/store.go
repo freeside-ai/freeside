@@ -302,6 +302,8 @@ func openWritableDB(path string, opts Options, requireExisting bool) (*sql.DB, e
 	q.Add("_txlock", "immediate")
 	q.Add("_pragma", "synchronous(FULL)")
 	q.Add("_pragma", "foreign_keys(1)")
+	q.Add("_pragma", "cache_size(-65536)")
+	q.Add("_pragma", "temp_store(MEMORY)")
 	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busyTimeout.Milliseconds()))
 	escaped := (&url.URL{Path: path}).EscapedPath()
 	db, err := sql.Open("sqlite", "file:"+escaped+"?"+q.Encode())
@@ -326,6 +328,8 @@ func openReadOnlyDB(path string, opts Options) (*sql.DB, error) {
 	q.Add("mode", "ro")
 	q.Add("_pragma", "query_only(1)")
 	q.Add("_pragma", "foreign_keys(1)")
+	q.Add("_pragma", "cache_size(-65536)")
+	q.Add("_pragma", "temp_store(MEMORY)")
 	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busyTimeout.Milliseconds()))
 	escaped := (&url.URL{Path: path}).EscapedPath()
 	db, err := sql.Open("sqlite", "file:"+escaped+"?"+q.Encode())
@@ -351,6 +355,8 @@ type Pragmas struct {
 	ForeignKeys bool
 	BusyTimeout time.Duration
 	LockingMode string
+	CacheSize   int
+	TempStore   int
 }
 
 func (s *Store) Pragmas(ctx context.Context) (Pragmas, error) {
@@ -385,6 +391,12 @@ func connPragmas(ctx context.Context, conn *sql.Conn) (Pragmas, error) {
 	}
 	if err := singleValueRow(`PRAGMA locking_mode`, &p.LockingMode); err != nil {
 		return Pragmas{}, fmt.Errorf("pragma locking_mode: %w", err)
+	}
+	if err := singleValueRow(`PRAGMA cache_size`, &p.CacheSize); err != nil {
+		return Pragmas{}, fmt.Errorf("pragma cache_size: %w", err)
+	}
+	if err := singleValueRow(`PRAGMA temp_store`, &p.TempStore); err != nil {
+		return Pragmas{}, fmt.Errorf("pragma temp_store: %w", err)
 	}
 	p.ForeignKeys = foreignKeys == 1
 	p.BusyTimeout = time.Duration(busyTimeoutMS) * time.Millisecond
