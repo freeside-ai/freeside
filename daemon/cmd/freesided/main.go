@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/daemonshell"
@@ -325,7 +326,7 @@ func main() {
 	runConformance := flags.Bool("run-conformance", false,
 		"run and durably record the full ward suite for this exact Claude configuration before admission")
 	hostVerification := macverifyExecutorFlags(flags)
-	cordonBackend := cordonBackendFlags(flags)
+	cordonBackend := cordon.BackendFlags(flags)
 	executionHostLauncherSocket := flags.String("execution-host-launcher-socket", "",
 		"with -driver claude: absolute path of the host launcher's socket on every named execution host, "+
 			"where the fleet installs it; empty (default) reaches no named host")

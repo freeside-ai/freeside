@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/claudeinference"
+	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/macverify"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -172,15 +173,15 @@ func NewClaudeDriverConfig(settings RunSettings, launch RunLaunch) ClaudeDriverC
 	}
 }
 
-func newCordonBackendConfig(section *domain.CordonSettings) CordonBackendConfig {
+func newCordonBackendConfig(section *domain.CordonSettings) cordon.BackendConfig {
 	if section == nil {
-		return CordonBackendConfig{}
+		return cordon.BackendConfig{}
 	}
-	return CordonBackendConfig{
+	return cordon.BackendConfig{
 		AgentCLI: section.AgentCLI, AgentCLISHA256: section.AgentCLISHA256, Projects: section.Projects,
 		CodexCLI: section.CodexCLI, CodexCLISHA256: section.CodexCLISHA256,
 		ProtectedRoots: slices.Clone(section.ProtectedRoots),
-		StallLimit:     DefaultCordonStallLimit, EndGrace: DefaultCordonEndGrace, EndProofTimeout: DefaultCordonEndProofTimeout,
+		StallLimit:     cordon.DefaultStallLimit, EndGrace: cordon.DefaultEndGrace, EndProofTimeout: cordon.DefaultEndProofTimeout,
 	}
 }
 

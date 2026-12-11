@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/claudeinference"
+	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/macverify"
@@ -76,11 +77,11 @@ func TestDeputyClaudeDriverConfigForTheFixture(t *testing.T) {
 		Root: "/Library/Freeside/macverify", Slots: []string{"fvslot2", "fvslot1"},
 		XcodeBuild: "17F42", Swift: "swiftlang-6.1.2.1.2", PortBase: macverify.DefaultPortBase, ListenPort: 7340,
 	}
-	everyOption.Cordon = daemoncompose.CordonBackendConfig{
+	everyOption.Cordon = cordon.BackendConfig{
 		AgentCLI: "/opt/claude/bin/claude", AgentCLISHA256: strings.Repeat("c", 64),
 		Projects: "/Users/run/projects", ProtectedRoots: []string{"/prod"},
-		StallLimit: daemoncompose.DefaultCordonStallLimit, EndGrace: daemoncompose.DefaultCordonEndGrace,
-		EndProofTimeout: daemoncompose.DefaultCordonEndProofTimeout,
+		StallLimit: cordon.DefaultStallLimit, EndGrace: cordon.DefaultEndGrace,
+		EndProofTimeout: cordon.DefaultEndProofTimeout,
 	}
 	everyOption.ExecutionHosts = daemoncompose.ExecutionHostsConfig{
 		LauncherSocket: "/var/run/freeside/launcher.sock", Build: buildVersion(),

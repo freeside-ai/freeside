@@ -25,7 +25,7 @@ func (refusingSeeder) FetchBaseWorktree(context.Context, string, string, string,
 	return errors.New("no seed in a composition test")
 }
 
-func cordonFixture(t *testing.T) (CordonBackendConfig, CordonAccount, string) {
+func cordonFixture(t *testing.T) (cordon.BackendConfig, cordon.Account, string) {
 	t.Helper()
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -42,12 +42,12 @@ func cordonFixture(t *testing.T) (CordonBackendConfig, CordonAccount, string) {
 	if err := os.WriteFile(cli, []byte("cli"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := CordonBackendConfig{
+	cfg := cordon.BackendConfig{
 		AgentCLI: cli, AgentCLISHA256: strings.Repeat("a", 64), Projects: dir("projects"),
 		ProtectedRoots: []string{dir("other-root")},
 		StallLimit:     time.Minute, EndGrace: time.Second, EndProofTimeout: time.Minute,
 	}
-	account := CordonAccount{Home: dir("home"), UserTemp: dir("temp"), UserCache: dir("cache")}
+	account := cordon.Account{Home: dir("home"), UserTemp: dir("temp"), UserCache: dir("cache")}
 	return cfg, account, dir("state")
 }
 
@@ -70,12 +70,16 @@ func TestCordonConfigProtectsTheStateDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.ProtectedRoots = append(cfg.ProtectedRoots, cfg.ProtectedRoots[0])
-	got, err := CordonConfig(cfg, account, link, nil, []int{47004, 47000, 47004})
+	got, err := cordon.NewConfig(cfg, account, link, nil, []int{47004, 47000, 47004})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.RunsRoot != filepath.Join(state, cordonRunsDir) {
-		t.Errorf("RunsRoot = %q, want it under the resolved state directory", got.RunsRoot)
+	wantRunsRoot, err := cordon.RunsRoot(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.RunsRoot != wantRunsRoot {
+		t.Errorf("RunsRoot = %q, want %q under the resolved state directory", got.RunsRoot, wantRunsRoot)
 	}
 	if want := slices.Sorted(slices.Values([]string{state, cfg.ProtectedRoots[0]})); !slices.Equal(got.ProtectedRoots, want) {
 		t.Errorf("ProtectedRoots = %q, want %q", got.ProtectedRoots, want)
@@ -90,7 +94,7 @@ func TestCordonConfigProtectsTheStateDirectory(t *testing.T) {
 		t.Fatalf("the composed configuration doesn't validate: %v", err)
 	}
 	cfg.Projects = filepath.Join(state, "absent")
-	if _, err := CordonConfig(cfg, account, state, nil, nil); err == nil || !strings.Contains(err.Error(), "-cordon-projects") {
+	if _, err := cordon.NewConfig(cfg, account, state, nil, nil); err == nil || !strings.Contains(err.Error(), "-cordon-projects") {
 		t.Fatalf("a missing projects directory = %v, want a refusal naming the flag", err)
 	}
 }
@@ -112,7 +116,7 @@ func TestCordonConfigProtectsTheDaemonsDirectories(t *testing.T) {
 		ReviewInputRoot: dir("review"), HostVerification: MacverifyExecutorConfig{Root: dir("macverify")},
 	}
 	daemonDirs := cordonDaemonDirs(driver)
-	got, err := CordonConfig(cfg, account, state, daemonDirs, nil)
+	got, err := cordon.NewConfig(cfg, account, state, daemonDirs, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,11 +126,11 @@ func TestCordonConfigProtectsTheDaemonsDirectories(t *testing.T) {
 		t.Fatalf("ProtectedRoots = %q, want %q", got.ProtectedRoots, want)
 	}
 	cfg.Database = filepath.Join(state, "freeside.db")
-	if _, err := CordonConfig(cfg, account, state, daemonDirs, nil); err != nil {
+	if _, err := cordon.NewConfig(cfg, account, state, daemonDirs, nil); err != nil {
 		t.Fatalf("a database in the state directory = %v", err)
 	}
 	cfg.Database = filepath.Join(filepath.Dir(cfg.Projects), "freeside.db")
-	if _, err := CordonConfig(cfg, account, state, daemonDirs, nil); err == nil || !strings.Contains(err.Error(), "-db") {
+	if _, err := cordon.NewConfig(cfg, account, state, daemonDirs, nil); err == nil || !strings.Contains(err.Error(), "-db") {
 		t.Fatalf("a database outside every protected root = %v, want a refusal naming -db", err)
 	}
 	cfg.Database = ""
@@ -136,7 +140,7 @@ func TestCordonConfigProtectsTheDaemonsDirectories(t *testing.T) {
 	if err := os.Remove(driver.CredentialsDir); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := CordonConfig(cfg, account, state, daemonDirs, nil); err == nil ||
+	if _, err := cordon.NewConfig(cfg, account, state, daemonDirs, nil); err == nil ||
 		!strings.Contains(err.Error(), "-publication-credentials-dir") {
 		t.Fatalf("a missing credentials directory = %v, want a refusal naming its flag", err)
 	}
@@ -145,7 +149,7 @@ func TestCordonConfigProtectsTheDaemonsDirectories(t *testing.T) {
 func TestComposeCordonBackendOnlyStopsOnAnUnwrittenRecord(t *testing.T) {
 	t.Parallel()
 	cfg, account, state := cordonFixture(t)
-	config, err := CordonConfig(cfg, account, state, nil, nil)
+	config, err := cordon.NewConfig(cfg, account, state, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,17 +219,17 @@ func TestStoredCordonSectionComposesTheCordon(t *testing.T) {
 	}
 	want := fixture
 	want.StallLimit, want.EndGrace, want.EndProofTimeout =
-		DefaultCordonStallLimit, DefaultCordonEndGrace, DefaultCordonEndProofTimeout
+		cordon.DefaultStallLimit, cordon.DefaultEndGrace, cordon.DefaultEndProofTimeout
 	if !reflect.DeepEqual(cfg.Cordon, want) {
 		t.Fatalf("stored cordon composed %+v, want %+v", cfg.Cordon, want)
 	}
 
-	config, err := CordonConfig(cfg.Cordon, account, cfg.StateDir, nil, nil)
+	config, err := cordon.NewConfig(cfg.Cordon, account, cfg.StateDir, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if config.AgentCLI != fixture.AgentCLI || config.Projects != fixture.Projects ||
-		!slices.Contains(config.ProtectedRoots, fixture.ProtectedRoots[0]) || config.StallLimit != DefaultCordonStallLimit {
+		!slices.Contains(config.ProtectedRoots, fixture.ProtectedRoots[0]) || config.StallLimit != cordon.DefaultStallLimit {
 		t.Fatalf("cordon configuration %+v does not carry the stored section", config)
 	}
 	failed := &cordon.ConformanceFailure{Check: "read", Reason: "the probe read it"}
@@ -246,7 +250,7 @@ func TestStoredCordonSectionComposesTheCordon(t *testing.T) {
 func TestRunningConfigurationDigestReadsTheAdmissionsClass(t *testing.T) {
 	t.Parallel()
 	cfg, account, state := cordonFixture(t)
-	config, err := CordonConfig(cfg, account, state, nil, nil)
+	config, err := cordon.NewConfig(cfg, account, state, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,25 +300,5 @@ func TestRunningConfigurationDigestReadsTheAdmissionsClass(t *testing.T) {
 	}
 	if got := runningConfigurationDigestFor(nil, nil, none)(domain.DaemonHostID, domain.BackendCordonedHostProcess, image); got != "" {
 		t.Fatalf("cordoned digest with no cordon = %q, want none", got)
-	}
-}
-
-func TestCordonRunsRootIsTheConfigurationsRunsRoot(t *testing.T) {
-	t.Parallel()
-	cfg, account, state := cordonFixture(t)
-	link := filepath.Join(filepath.Dir(state), "state-link")
-	if err := os.Symlink(state, link); err != nil {
-		t.Fatal(err)
-	}
-	configured, err := CordonConfig(cfg, account, link, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := cordonRunsRoot(link)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got != configured.RunsRoot {
-		t.Fatalf("cordonRunsRoot = %q, want the configuration's runs root %q", got, configured.RunsRoot)
 	}
 }

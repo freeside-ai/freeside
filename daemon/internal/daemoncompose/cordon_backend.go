@@ -1,185 +1,17 @@
 package daemoncompose
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	osexec "os/exec"
-	"os/user"
-	"path/filepath"
-	"slices"
-	"strings"
-	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/macverify"
-	"github.com/freeside-ai/freeside/daemon/internal/procbound"
 )
-
-type CordonBackendConfig struct {
-	AgentCLI, AgentCLISHA256              string
-	CodexCLI, CodexCLISHA256              string
-	Projects                              string
-	ProtectedRoots                        []string
-	StallLimit, EndGrace, EndProofTimeout time.Duration
-	Database                              string
-}
-
-const (
-	DefaultCordonStallLimit      = 10 * time.Minute
-	DefaultCordonEndGrace        = 10 * time.Second
-	DefaultCordonEndProofTimeout = time.Minute
-)
-
-type CordonAccount struct {
-	Home, UserTemp, UserCache string
-}
-
-func LookupCordonAccount() (CordonAccount, error) {
-	account, err := user.Current()
-	if err != nil {
-		return CordonAccount{}, fmt.Errorf("cordon account: %w", err)
-	}
-	home, err := filepath.EvalSymlinks(account.HomeDir)
-	if err != nil {
-		return CordonAccount{}, fmt.Errorf("cordon account home: %w", err)
-	}
-	temp, err := darwinUserDir("DARWIN_USER_TEMP_DIR")
-	if err != nil {
-		return CordonAccount{}, err
-	}
-	cache, err := darwinUserDir("DARWIN_USER_CACHE_DIR")
-	if err != nil {
-		return CordonAccount{}, err
-	}
-	return CordonAccount{Home: home, UserTemp: temp, UserCache: cache}, nil
-}
-
-func darwinUserDir(name string) (string, error) {
-	cmd := osexec.CommandContext(context.Background(), "/usr/bin/getconf", name) //nolint:gosec // G204: a fixed confstr name
-	var stdout bytes.Buffer
-	cmd.Stdout = &stdout
-	if err := procbound.Run(cmd, 0); err != nil {
-		return "", fmt.Errorf("cordon account: getconf %s: %w", name, err)
-	}
-	dir := strings.TrimSpace(stdout.String())
-	if !filepath.IsAbs(dir) {
-		return "", fmt.Errorf("cordon account: getconf %s gave %q", name, dir)
-	}
-	resolved, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		return "", fmt.Errorf("cordon account: %s: %w", name, err)
-	}
-	return resolved, nil
-}
-
-const cordonRunsDir = "cordon-runs"
-
-func cordonRunsRoot(stateDir string) (string, error) {
-	state, err := resolveExisting("the daemon's state directory", stateDir)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(state, cordonRunsDir), nil
-}
 
 const cordonScanDir = "cordon-scan"
-
-type DaemonDir struct{ Flag, Path string }
-
-func CordonConfig(
-	cfg CordonBackendConfig, account CordonAccount, stateDir string, daemonDirs []DaemonDir, reservedPorts []int,
-) (cordon.Config, error) {
-	state, err := resolveExisting("the daemon's state directory", stateDir)
-	if err != nil {
-		return cordon.Config{}, err
-	}
-	projects, err := resolveExisting("-cordon-projects (cordon.projects)", cfg.Projects)
-	if err != nil {
-		return cordon.Config{}, err
-	}
-	cli, err := resolveExisting("-cordon-agent-cli (cordon.agent_cli)", cfg.AgentCLI)
-	if err != nil {
-		return cordon.Config{}, err
-	}
-	var codexCLI string
-	if cfg.CodexCLI != "" {
-		codexCLI, err = resolveExisting("-cordon-codex-cli (cordon.codex_cli)", cfg.CodexCLI)
-		if err != nil {
-			return cordon.Config{}, err
-		}
-	}
-	roots := []string{state}
-	for _, dir := range daemonDirs {
-		resolved, err := resolveExisting(dir.Flag, dir.Path)
-		if err != nil {
-			return cordon.Config{}, err
-		}
-		roots = append(roots, resolved)
-	}
-	for _, root := range cfg.ProtectedRoots {
-		resolved, err := resolveExisting("-cordon-protected-root (cordon.protected_roots)", root)
-		if err != nil {
-			return cordon.Config{}, err
-		}
-		roots = append(roots, resolved)
-	}
-	slices.Sort(roots)
-	if cfg.Database != "" {
-		dbDir, err := resolveExisting("-db's directory", filepath.Dir(cfg.Database))
-		if err != nil {
-			return cordon.Config{}, err
-		}
-		if !slices.ContainsFunc(roots, func(root string) bool { return inside(dbDir, root) }) {
-			return cordon.Config{}, fmt.Errorf(
-				"configure the cordon: -db %s must sit inside -state-dir or a -cordon-protected-root, "+
-					"or a launch could read the database", cfg.Database)
-		}
-	}
-	ports := slices.Clone(reservedPorts)
-	slices.Sort(ports)
-	return cordon.Config{
-		RunsRoot:          filepath.Join(state, cordonRunsDir),
-		Home:              account.Home,
-		OwnerClaudeConfig: filepath.Join(account.Home, ".claude"),
-		Projects:          projects,
-		ProtectedRoots:    slices.Compact(roots),
-		UserTemp:          account.UserTemp,
-		UserCache:         account.UserCache,
-		ReservedPorts:     slices.Compact(ports),
-		AgentCLI:          cli,
-		AgentCLISHA256:    cfg.AgentCLISHA256,
-		CodexCLI:          codexCLI,
-		CodexCLISHA256:    cfg.CodexCLISHA256,
-		Path:              cordon.LaunchPath(filepath.Dir(cli), account.Home),
-		StallLimit:        cfg.StallLimit,
-		EndGrace:          cfg.EndGrace,
-		EndProofTimeout:   cfg.EndProofTimeout,
-	}, nil
-}
-
-func inside(path, root string) bool {
-	rel, err := filepath.Rel(root, path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
-}
-
-func resolveExisting(name, path string) (string, error) {
-	if path == "" {
-		return "", fmt.Errorf("configure the cordon: %s is required", name)
-	}
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return "", fmt.Errorf("configure the cordon: %s: %w", name, err)
-	}
-	resolved, err := filepath.EvalSymlinks(abs)
-	if err != nil {
-		return "", fmt.Errorf("configure the cordon: %s: %w", name, err)
-	}
-	return resolved, nil
-}
 
 func proveCordon(ctx context.Context, suite *cordon.Suite) error { return suite.Full(ctx) }
 
@@ -228,7 +60,7 @@ func composeConfiguredCordon(
 	if cfg.Cordon.AgentCLI == "" {
 		return nil, nil
 	}
-	account, err := LookupCordonAccount()
+	account, err := cordon.LookupAccount()
 	if err != nil {
 		return nil, cordonCheckError(fmt.Errorf("configure the cordon: %w", err))
 	}
@@ -236,13 +68,13 @@ func composeConfiguredCordon(
 }
 
 func composeCordonForAccount(
-	ctx context.Context, proofs *cordonProofs, cfg ClaudeDriverConfig, account CordonAccount, seeder cordon.Seeder,
+	ctx context.Context, proofs *cordonProofs, cfg ClaudeDriverConfig, account cordon.Account, seeder cordon.Seeder,
 ) (*ComposedCordon, error) {
 	var ports []int
 	if cfg.HostVerification.Root != "" {
 		ports = macverify.Config{Slots: cfg.HostVerification.Slots, PortBase: cfg.HostVerification.PortBase}.ReservedPortList()
 	}
-	config, err := CordonConfig(cfg.Cordon, account, cfg.StateDir, cordonDaemonDirs(cfg), ports)
+	config, err := cordon.NewConfig(cfg.Cordon, account, cfg.StateDir, cordonDaemonDirs(cfg), ports)
 	if err != nil {
 		return nil, cordonCheckError(err)
 	}
@@ -266,9 +98,9 @@ func cordonCheckError(err error) *HostCheckError {
 	}
 }
 
-func cordonDaemonDirs(cfg ClaudeDriverConfig) []DaemonDir {
-	var dirs []DaemonDir
-	for _, dir := range []DaemonDir{
+func cordonDaemonDirs(cfg ClaudeDriverConfig) []cordon.DaemonDir {
+	var dirs []cordon.DaemonDir
+	for _, dir := range []cordon.DaemonDir{
 		{Flag: "-seed-root", Path: cfg.SeedRoot},
 		{Flag: "-publication-state-dir", Path: cfg.StateRoot},
 		{Flag: "-publication-credentials-dir", Path: cfg.CredentialsDir},

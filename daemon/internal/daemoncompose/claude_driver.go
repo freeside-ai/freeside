@@ -74,7 +74,7 @@ type ClaudeDriverConfig struct {
 	Served                             []ServedProject
 	RunConformance                     bool
 	HostVerification                   MacverifyExecutorConfig
-	Cordon                             CordonBackendConfig
+	Cordon                             cordon.BackendConfig
 	ExecutionHosts                     ExecutionHostsConfig
 	StateRoot                          string
 	CredentialsDir                     string
@@ -1020,7 +1020,7 @@ func composeClaudeDriver(
 	if err != nil {
 		return nil, err
 	}
-	cordonRuns, err := cordonRunsRoot(cfg.StateDir)
+	cordonRuns, err := cordon.RunsRoot(cfg.StateDir)
 	if err != nil {
 		return nil, err
 	}

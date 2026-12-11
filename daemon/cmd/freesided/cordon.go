@@ -19,7 +19,6 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/cordonhost"
-	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
@@ -55,7 +54,7 @@ func runCordonServe(args []string) int {
 		"the launcher's own directory: its runs, staged seeds, and socket live under it, and a launch can't reach it")
 	socket := flags.String("socket", "", "the Unix socket to serve on, under -control-root or a -cordon-protected-root")
 	plist := flags.String("launch-agent-plist", "", "the LaunchAgent plist that starts this launcher, which must be root-owned")
-	backendConfig := cordonBackendFlags(flags)
+	backendConfig := cordon.BackendFlags(flags)
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -101,18 +100,18 @@ func runCordonHolds(ctx context.Context, args []string, stdout, stderr io.Writer
 	return 1
 }
 
-func serveCordon(controlRoot, socket, plist string, backendConfig daemoncompose.CordonBackendConfig, logger *slog.Logger) error {
+func serveCordon(controlRoot, socket, plist string, backendConfig cordon.BackendConfig, logger *slog.Logger) error {
 	if backendConfig.CodexCLI != "" || backendConfig.CodexCLISHA256 != "" {
 		return errors.New("-cordon-codex-cli pins the Codex CLI on the daemon's host only; a host launcher takes none")
 	}
-	account, err := daemoncompose.LookupCordonAccount()
+	account, err := cordon.LookupAccount()
 	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(controlRoot, 0o700); err != nil {
 		return fmt.Errorf("control root: %w", err)
 	}
-	cfg, err := daemoncompose.CordonConfig(backendConfig, account, controlRoot, nil, nil)
+	cfg, err := cordon.NewConfig(backendConfig, account, controlRoot, nil, nil)
 	if err != nil {
 		return err
 	}
@@ -215,34 +214,4 @@ func listenCordonSocket(path string) (net.Listener, error) {
 		return nil, err
 	}
 	return ln, nil
-}
-
-func cordonBackendFlags(flags *flag.FlagSet) func() daemoncompose.CordonBackendConfig {
-	agentCLI := flags.String("cordon-agent-cli", "",
-		"with -driver claude: absolute path of the pinned agent CLI a cordoned launch runs; empty (default) configures no cordon")
-	agentCLISHA256 := flags.String("cordon-agent-cli-sha256", "",
-		"SHA-256 of -cordon-agent-cli in lowercase hex; required with it")
-	codexCLI := flags.String("cordon-codex-cli", "",
-		"with -cordon-agent-cli: absolute path of the pinned Codex CLI a cordoned Codex review runs on this host; empty (default) configures no cordoned Codex review")
-	codexCLISHA256 := flags.String("cordon-codex-cli-sha256", "",
-		"SHA-256 of -cordon-codex-cli in lowercase hex; required with it")
-	projects := flags.String("cordon-projects", "",
-		"directory holding the owner's other projects, whose .env files a launch can't read; required with -cordon-agent-cli")
-	var protectedRoots repeatedStringFlag
-	flags.Var(&protectedRoots, "cordon-protected-root",
-		"directory a cordoned launch can't list, read, write, or reach a socket under, besides -state-dir; repeatable")
-	stallLimit := flags.Duration("cordon-stall-limit", daemoncompose.DefaultCordonStallLimit,
-		"end a cordoned launch whose output has been silent this long")
-	endGrace := flags.Duration("cordon-end-grace", daemoncompose.DefaultCordonEndGrace,
-		"time a cordoned launch being ended has between SIGTERM and SIGKILL")
-	endProofTimeout := flags.Duration("cordon-end-proof-timeout", daemoncompose.DefaultCordonEndProofTimeout,
-		"bound on the proof that no process of a cordoned launch is alive; a launch it can't prove ended is blocked")
-	return func() daemoncompose.CordonBackendConfig {
-		return daemoncompose.CordonBackendConfig{
-			AgentCLI: *agentCLI, AgentCLISHA256: *agentCLISHA256, Projects: *projects,
-			CodexCLI: *codexCLI, CodexCLISHA256: *codexCLISHA256,
-			ProtectedRoots: protectedRoots,
-			StallLimit:     *stallLimit, EndGrace: *endGrace, EndProofTimeout: *endProofTimeout,
-		}
-	}
 }
