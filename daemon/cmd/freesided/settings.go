@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -284,8 +285,14 @@ type settingsImportResult struct {
 	InstanceRevision int                   `json:"instance_revision"`
 	Project          domain.ProjectID      `json:"project"`
 	ProjectRevision  int                   `json:"project_revision"`
+	Changed          settingsImportChanged `json:"changed"`
 	NotImported      []string              `json:"not_imported"`
 	TakesEffect      settingsImportEffects `json:"takes_effect"`
+}
+
+type settingsImportChanged struct {
+	Instance []domain.InstanceSettingsSection `json:"instance"`
+	Project  []domain.ProjectSettingsSection  `json:"project"`
 }
 
 type settingsImportEffects struct {
@@ -321,6 +328,8 @@ func runSettingsImportCommand(ctx context.Context, args []string, stdout, stderr
 	settingsPath := flags.String("settings", "", "absolute path of the deputy settings.json to import (required)")
 	containerBin := flags.String("container-bin", "",
 		"absolute path of the container tool; empty looks up "+deputyContainerBin+" on this command's PATH")
+	update := flags.Bool("update", false,
+		"append a revision only for each section whose value differs from the file; never clears a section or touches switches")
 	if err := parseSettingsFlags(flags, args); err != nil {
 		return err
 	}
@@ -366,7 +375,9 @@ func runSettingsImportCommand(ctx context.Context, args []string, stdout, stderr
 	}
 	if err := handle.store.Write(ctx, func(tx *store.WriteTx) error {
 		var err error
-		result.InstanceRevision, result.ProjectRevision, err = importRunSettings(ctx, tx, run, setBy, time.Now().UTC())
+		result.InstanceRevision, result.ProjectRevision, result.Changed, err = importRunSettings(
+			ctx, tx, run, *update, setBy, time.Now().UTC(),
+		)
 		return err
 	}); err != nil {
 		return err
@@ -392,63 +403,147 @@ func importContainerBin(flagValue string) (string, error) {
 	return path, nil
 }
 
-func importRunSettings(
-	ctx context.Context, tx *store.WriteTx, run daemoncompose.RunSettings, setBy string, at time.Time,
-) (instanceRevision, projectRevision int, err error) {
-	instanceRevisions, err := tx.InstanceSettingsRevisions(ctx)
-	if err != nil {
-		return 0, 0, err
+func importableInstanceSection(section domain.InstanceSettingsSection) bool {
+	switch section {
+	case domain.InstanceSectionExecution, domain.InstanceSectionExecutionPause,
+		domain.InstanceSectionCordonedLaunches, domain.InstanceSectionImageBuilds:
+		return false
+	case domain.InstanceSectionHostTools, domain.InstanceSectionImages, domain.InstanceSectionAgentBase,
+		domain.InstanceSectionSeedRoot, domain.InstanceSectionPrompts, domain.InstanceSectionAgentTree,
+		domain.InstanceSectionReview, domain.InstanceSectionJudgment, domain.InstanceSectionTimeouts,
+		domain.InstanceSectionBuild, domain.InstanceSectionManualSubmissionConfig,
+		domain.InstanceSectionMacosVerification, domain.InstanceSectionCordon,
+		domain.InstanceSectionExecutionHostLauncher:
+		return true
 	}
-	for _, revision := range instanceRevisions {
-		if revision.Section != domain.InstanceSectionExecutionPause &&
-			revision.Section != domain.InstanceSectionCordonedLaunches &&
-			revision.Section != domain.InstanceSectionExecution &&
-			revision.Section != domain.InstanceSectionImageBuilds {
-			return 0, 0, fmt.Errorf("instance settings already have revision %d; set sections with settings set",
-				instanceRevisions[len(instanceRevisions)-1].Revision)
+	return false
+}
+
+func importableProjectSection(section domain.ProjectSettingsSection) bool {
+	switch section {
+	case domain.ProjectSectionEnabled:
+		return false
+	case domain.ProjectSectionRepository, domain.ProjectSectionAllowedPaths, domain.ProjectSectionApprovedRecipe,
+		domain.ProjectSectionRetainedRecipes, domain.ProjectSectionAgentImage, domain.ProjectSectionRecipeBinding,
+		domain.ProjectSectionHandBackLabel, domain.ProjectSectionExecutionMode,
+		domain.ProjectSectionSimulator, domain.ProjectSectionDesktopControl, domain.ProjectSectionSlotVerification:
+		return true
+	}
+	return false
+}
+
+func importRunSettings(
+	ctx context.Context, tx *store.WriteTx, run daemoncompose.RunSettings, update bool, setBy string, at time.Time,
+) (instanceRevision, projectRevision int, changed settingsImportChanged, err error) {
+	changed = settingsImportChanged{
+		Instance: []domain.InstanceSettingsSection{},
+		Project:  []domain.ProjectSettingsSection{},
+	}
+	if !update {
+		instanceRevisions, err := tx.InstanceSettingsRevisions(ctx)
+		if err != nil {
+			return 0, 0, changed, err
+		}
+		for _, revision := range instanceRevisions {
+			if importableInstanceSection(revision.Section) {
+				return 0, 0, changed, fmt.Errorf("instance settings already have revision %d; set sections with settings set or rerun with -update",
+					instanceRevisions[len(instanceRevisions)-1].Revision)
+			}
+		}
+		projectRevisions, err := tx.ProjectSettingsRevisions(ctx, run.ProjectID)
+		if err != nil {
+			return 0, 0, changed, err
+		}
+		for _, revision := range projectRevisions {
+			if importableProjectSection(revision.Section) {
+				return 0, 0, changed, fmt.Errorf("project %q settings already have revision %d; set sections with settings set or rerun with -update",
+					run.ProjectID, projectRevisions[len(projectRevisions)-1].Revision)
+			}
 		}
 	}
-	projectRevisions, err := tx.ProjectSettingsRevisions(ctx, run.ProjectID)
-	if err != nil {
-		return 0, 0, err
-	}
-	for _, revision := range projectRevisions {
-		if revision.Section != domain.ProjectSectionEnabled {
-			return 0, 0, fmt.Errorf("project %q settings already have revision %d; set sections with settings set",
-				run.ProjectID, projectRevisions[len(projectRevisions)-1].Revision)
+	currentInstance := map[domain.InstanceSettingsSection]json.RawMessage{}
+	currentProject := map[domain.ProjectSettingsSection]json.RawMessage{}
+	if update {
+		record, err := tx.InstanceSettingsRecord(ctx)
+		if err != nil {
+			return 0, 0, changed, err
+		}
+		instanceRevision = record.Revision
+		for _, section := range record.Sections {
+			currentInstance[section.Section] = section.Value
+		}
+		projectRecord, err := tx.ProjectSettingsRecord(ctx, run.ProjectID)
+		if err != nil {
+			return 0, 0, changed, err
+		}
+		projectRevision = projectRecord.Revision
+		for _, section := range projectRecord.Sections {
+			currentProject[section.Section] = section.Value
 		}
 	}
 	for _, section := range domain.AllInstanceSettingsSections {
+		if !importableInstanceSection(section) {
+			continue
+		}
 		value, err := run.Instance.SectionValue(section)
 		if err != nil {
-			return 0, 0, err
+			return 0, 0, changed, err
 		}
 		if value == nil {
 			continue
+		}
+		decoded, canonical, err := domain.DecodeInstanceSection(section, value)
+		if err != nil {
+			return 0, 0, changed, err
+		}
+		if err := daemoncompose.CheckInstanceSettingsSection(decoded, section); err != nil {
+			return 0, 0, changed, err
+		}
+		if update {
+			if existing, ok := currentInstance[section]; ok && bytes.Equal(existing, canonical) {
+				continue
+			}
 		}
 		revision, err := tx.AppendInstanceSettingsRevision(ctx, domain.InstanceSettingsInput{
-			Section: section, Value: value, SetBy: setBy,
+			Section: section, Value: canonical, SetBy: setBy,
 		}, at)
 		if err != nil {
-			return 0, 0, err
+			return 0, 0, changed, err
 		}
 		instanceRevision = revision.Revision
+		changed.Instance = append(changed.Instance, section)
 	}
 	for _, section := range domain.AllProjectSettingsSections {
+		if !importableProjectSection(section) {
+			continue
+		}
 		value, err := run.Project.SectionValue(section)
 		if err != nil {
-			return 0, 0, err
+			return 0, 0, changed, err
 		}
 		if value == nil {
 			continue
 		}
+		decoded, canonical, err := domain.DecodeProjectSection(section, value)
+		if err != nil {
+			return 0, 0, changed, err
+		}
+		if err := daemoncompose.CheckProjectSettingsSection(decoded, section); err != nil {
+			return 0, 0, changed, err
+		}
+		if update {
+			if existing, ok := currentProject[section]; ok && bytes.Equal(existing, canonical) {
+				continue
+			}
+		}
 		revision, err := tx.AppendProjectSettingsRevision(ctx, domain.ProjectSettingsInput{
-			ProjectID: run.ProjectID, Section: section, Value: value, SetBy: setBy,
+			ProjectID: run.ProjectID, Section: section, Value: canonical, SetBy: setBy,
 		}, at)
 		if err != nil {
-			return 0, 0, err
+			return 0, 0, changed, err
 		}
 		projectRevision = revision.Revision
+		changed.Project = append(changed.Project, section)
 	}
-	return instanceRevision, projectRevision, nil
+	return instanceRevision, projectRevision, changed, nil
 }

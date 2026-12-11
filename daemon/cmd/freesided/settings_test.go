@@ -808,3 +808,137 @@ func TestSettingsImportWritesOneRevisionPerSetSection(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSettingsImportUpdateAppendsOnlyChangedSectionsAndPreservesSwitches(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dbPath := filepath.Join(t.TempDir(), "freeside.db")
+	seedTemplateStore(t, dbPath)
+
+	base := deputySettingsFixture(t)
+	base["repository"].(map[string]any)["hand_back_label"] = "needs-rework"
+	firstPath, _ := writeDeputySettings(t, base, 0o600)
+	firstOut, err := runSettings(t, ctx, "import", "-db", dbPath, "-settings", firstPath,
+		"-container-bin", settingsTestContainer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var first settingsImportResult
+	if err := json.Unmarshal([]byte(firstOut), &first); err != nil {
+		t.Fatal(err)
+	}
+	if len(first.Changed.Instance) == 0 || len(first.Changed.Project) == 0 {
+		t.Fatalf("first import changed %+v, want both scopes populated", first.Changed)
+	}
+
+	if _, err := runSettings(t, ctx, "set", "-db", dbPath, "-section", "execution", "-value", `{"enabled":true}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runSettings(t, ctx, "set", "-db", dbPath, "-section", "image_builds", "-value", `{"max_concurrent":2}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runSettings(t, ctx, "set", "-db", dbPath, "-project", "project-widgets", "-section", "enabled", "-value", `{"enabled":true}`); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := runSettings(t, ctx, "import", "-db", dbPath, "-settings", firstPath,
+		"-container-bin", settingsTestContainer); err == nil || !strings.Contains(err.Error(), "already have revision") {
+		t.Fatalf("import without -update = %v, want refusal", err)
+	}
+
+	noopOut, err := runSettings(t, ctx, "import", "-update", "-db", dbPath, "-settings", firstPath,
+		"-container-bin", settingsTestContainer)
+	if err != nil {
+		t.Fatalf("no-op update import: %v", err)
+	}
+	var noop settingsImportResult
+	if err := json.Unmarshal([]byte(noopOut), &noop); err != nil {
+		t.Fatal(err)
+	}
+	if len(noop.Changed.Instance) != 0 || len(noop.Changed.Project) != 0 {
+		t.Fatalf("unchanged update reported changes %+v", noop.Changed)
+	}
+
+	updated := deputySettingsFixture(t)
+	delete(updated["repository"].(map[string]any), "hand_back_label")
+	updated["agent_tree"].(map[string]any)["commit"] = strings.Repeat("e", 40)
+	updated["approved_recipe"] = "sha256:" + strings.Repeat("c", 64)
+	secondPath, _ := writeDeputySettings(t, updated, 0o600)
+
+	secondOut, err := runSettings(t, ctx, "import", "-update", "-db", dbPath, "-settings", secondPath,
+		"-container-bin", settingsTestContainer)
+	if err != nil {
+		t.Fatalf("changed update import: %v", err)
+	}
+	var second settingsImportResult
+	if err := json.Unmarshal([]byte(secondOut), &second); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(second.Changed.Instance, []domain.InstanceSettingsSection{domain.InstanceSectionAgentTree}) {
+		t.Fatalf("changed instance sections = %v, want [agent_tree]", second.Changed.Instance)
+	}
+	if !slices.Equal(second.Changed.Project, []domain.ProjectSettingsSection{domain.ProjectSectionApprovedRecipe}) {
+		t.Fatalf("changed project sections = %v, want [approved_recipe]", second.Changed.Project)
+	}
+	if second.InstanceRevision != noop.InstanceRevision+1 || second.ProjectRevision != noop.ProjectRevision+1 {
+		t.Fatalf("revisions = (%d, %d), want (%d, %d)",
+			second.InstanceRevision, second.ProjectRevision, noop.InstanceRevision+1, noop.ProjectRevision+1)
+	}
+
+	st := storetest.Open(t, dbPath, store.Options{})
+	if err := st.Read(ctx, func(tx *store.ReadTx) error {
+		inst, err := tx.InstanceSettingsRecord(ctx)
+		if err != nil {
+			return err
+		}
+		if on, err := inst.ExecutionEnabled(); err != nil || !on {
+			t.Errorf("execution switch = %t, %v; want preserved true", on, err)
+		}
+		settings, err := inst.Settings()
+		if err != nil {
+			return err
+		}
+		if settings.ImageBuildLimit() != 2 || settings.AgentTree.Commit != strings.Repeat("e", 40) {
+			t.Errorf("instance settings = %+v, want preserved image_builds=2 and updated commit", settings)
+		}
+		proj, err := tx.ProjectSettingsRecord(ctx, "project-widgets")
+		if err != nil {
+			return err
+		}
+		if on, err := proj.Enabled(); err != nil || !on {
+			t.Errorf("project enabled = %t, %v; want preserved true", on, err)
+		}
+		projSettings, err := proj.Settings()
+		if err != nil {
+			return err
+		}
+		if projSettings.HandBackLabel == nil || *projSettings.HandBackLabel != "needs-rework" {
+			t.Errorf("optional hand_back_label = %v, want preserved needs-rework (never cleared)", projSettings.HandBackLabel)
+		}
+		if projSettings.ApprovedRecipe != domain.Digest("sha256:"+strings.Repeat("c", 64)) {
+			t.Errorf("approved_recipe = %s, want updated digest", projSettings.ApprovedRecipe)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	emptyDB := filepath.Join(t.TempDir(), "empty.db")
+	seedTemplateStore(t, emptyDB)
+	emptyOut, err := runSettings(t, ctx, "import", "-update", "-db", emptyDB, "-settings", firstPath,
+		"-container-bin", settingsTestContainer)
+	if err != nil {
+		t.Fatalf("update import on empty store: %v", err)
+	}
+	var emptyResult settingsImportResult
+	if err := json.Unmarshal([]byte(emptyOut), &emptyResult); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(emptyResult.Changed.Instance, first.Changed.Instance) ||
+		!slices.Equal(emptyResult.Changed.Project, first.Changed.Project) ||
+		emptyResult.InstanceRevision != first.InstanceRevision ||
+		emptyResult.ProjectRevision != first.ProjectRevision {
+		t.Fatalf("update import on empty store = %+v, want same sections and revisions as fresh import %+v",
+			emptyResult, first)
+	}
+}
