@@ -704,8 +704,14 @@ lists only the names resolved against it. All under `daemon/`:
   source its admitted class names, hands a cordoned review the setup token
   of its admission's generation on the daemon host's cordon, and reads its
   transcript and outcome),
+  `internal/daemoncompose/cordon_codex_review.go` (hands a cordoned Codex
+  review the access-only credential of the reviewer line's identity on the
+  daemon host's cordon, and reads its transcript and outcome),
   `internal/exec/claude/review_conformance.go` (judges, from a proof run's
   transcript, which capabilities the cordoned review launch proved),
+  `internal/exec/codex/` (a cordoned Codex review's arguments, its proof
+  launch, and the judge whose verdict decides which capabilities its row
+  proves),
   `internal/daemoncompose/cordon_desktop.go` (decides whether a conformance
   pass may capture and type on a host's desktop, or a desktop-control run
   may be using it),
