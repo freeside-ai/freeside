@@ -341,11 +341,16 @@ func (s *Service) Bootstrap(ctx context.Context) (BootstrapSnapshot, error) {
 			out.AttentionDeliveries = append(out.AttentionDeliveries,
 				deliverySnapshot(delivery.Value, delivery.Snapshot))
 		}
+		itemsByRun, err := bucketAttentionItemsByRun(state, items)
+		if err != nil {
+			return err
+		}
+		projectedRuns := make(map[domain.RunID]projectedRun, len(runs))
 		for _, run := range runs {
 			if err := validateSnapshot(state, run.Snapshot); err != nil {
 				return fmt.Errorf("run %q: %w", run.Value.ID, err)
 			}
-			snapshot, err := projectRunSnapshot(ctx, tx, state, run.Value, run.Snapshot, items)
+			snapshot, observation, err := projectRunSnapshot(ctx, tx, state, run.Value, run.Snapshot, itemsByRun[run.Value.ID])
 			if err != nil {
 				if errors.Is(err, ErrRunObservationIntegrity) {
 					excluded = append(excluded, excludedRun{
@@ -356,10 +361,7 @@ func (s *Service) Bootstrap(ctx context.Context) (BootstrapSnapshot, error) {
 				return err
 			}
 			out.Runs = append(out.Runs, snapshot)
-		}
-		projectedRuns := make(map[domain.RunID]Run, len(out.Runs))
-		for _, run := range out.Runs {
-			projectedRuns[run.Run.ID] = run.Run
+			projectedRuns[snapshot.Run.ID] = projectedRun{run: snapshot.Run, observation: observation}
 		}
 		for _, task := range tasks {
 			if err := validateSnapshot(state, task.Snapshot); err != nil {
@@ -898,12 +900,16 @@ func (s *Service) ListRuns(ctx context.Context) ([]RunSnapshot, error) {
 		if err != nil {
 			return err
 		}
+		itemsByRun, err := bucketAttentionItemsByRun(state, items)
+		if err != nil {
+			return err
+		}
 		out = make([]RunSnapshot, 0, len(values))
 		for _, value := range values {
 			if err := validateSnapshot(state, value.Snapshot); err != nil {
 				return fmt.Errorf("run %q: %w", value.Value.ID, err)
 			}
-			snapshot, err := projectRunSnapshot(ctx, tx, state, value.Value, value.Snapshot, items)
+			snapshot, _, err := projectRunSnapshot(ctx, tx, state, value.Value, value.Snapshot, itemsByRun[value.Value.ID])
 			if err != nil {
 				if errors.Is(err, ErrRunObservationIntegrity) {
 					excluded = append(excluded, excludedRun{
@@ -1435,6 +1441,24 @@ func authenticatedCompletionPRBinding(
 	return binding, nil
 }
 
+func bucketAttentionItemsByRun(
+	state store.ServerState,
+	items []store.Snapshotted[domain.AttentionItem],
+) (map[domain.RunID][]store.Snapshotted[domain.AttentionItem], error) {
+	byRun := make(map[domain.RunID][]store.Snapshotted[domain.AttentionItem])
+	for _, snapshot := range items {
+		if err := validateSnapshot(state, snapshot.Snapshot); err != nil {
+			return nil, fmt.Errorf("attention item %q authority: %w", snapshot.Value.ID, err)
+		}
+		if snapshot.Value.Subject.RunID == nil {
+			continue
+		}
+		runID := *snapshot.Value.Subject.RunID
+		byRun[runID] = append(byRun[runID], snapshot)
+	}
+	return byRun, nil
+}
+
 func projectRunSnapshot(
 	ctx context.Context,
 	tx *store.ReadTx,
@@ -1442,26 +1466,26 @@ func projectRunSnapshot(
 	run domain.Run,
 	snapshot store.Snapshot,
 	items []store.Snapshotted[domain.AttentionItem],
-) (RunSnapshot, error) {
+) (RunSnapshot, domain.RunObservation, error) {
 	observation, err := observeAuthenticatedRun(ctx, tx, state, run, items)
 	if err != nil {
-		return RunSnapshot{}, fmt.Errorf("run %q timeline: %w", run.ID, err)
+		return RunSnapshot{}, domain.RunObservation{}, fmt.Errorf("run %q timeline: %w", run.ID, err)
 	}
 	conclusion, err := settledRunConclusion(ctx, tx, run, observation)
 	if err != nil {
-		return RunSnapshot{}, err
+		return RunSnapshot{}, domain.RunObservation{}, err
 	}
 	facts, err := runProjectionFactsFor(ctx, tx, run, observation)
 	if err != nil {
-		return RunSnapshot{}, fmt.Errorf("run %q facts: %w", run.ID, asRunObservationIntegrityError(err))
+		return RunSnapshot{}, domain.RunObservation{}, fmt.Errorf("run %q facts: %w", run.ID, asRunObservationIntegrityError(err))
 	}
 	displayNames, err := tx.DisplayNamesFor(ctx, run.ProjectID, domain.Subject{
 		Type: domain.SubjectRun, ID: domain.SubjectID(run.ID), RunID: &run.ID,
 	})
 	if err != nil {
-		return RunSnapshot{}, fmt.Errorf("run %q display names: %w", run.ID, err)
+		return RunSnapshot{}, domain.RunObservation{}, fmt.Errorf("run %q display names: %w", run.ID, err)
 	}
-	return runSnapshot(run, snapshot, observation, conclusion, state.Revision, displayNames, facts), nil
+	return runSnapshot(run, snapshot, observation, conclusion, state.Revision, displayNames, facts), observation, nil
 }
 
 func settledRunConclusion(

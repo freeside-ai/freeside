@@ -76,8 +76,13 @@ func projectTaskSource(source *domain.SpecificationSource) *TaskSource {
 	return out
 }
 
+type projectedRun struct {
+	run         Run
+	observation domain.RunObservation
+}
+
 func projectTaskSnapshot(
-	ctx context.Context, tx *store.ReadTx, state store.ServerState, task domain.Task, runs map[domain.RunID]Run,
+	ctx context.Context, tx *store.ReadTx, state store.ServerState, task domain.Task, runs map[domain.RunID]projectedRun,
 ) (TaskSnapshot, error) {
 	ids, err := tx.TaskRunIDs(ctx, task.ID)
 	if err != nil {
@@ -125,10 +130,11 @@ func projectTaskSnapshot(
 	value.Attachments = append(make([]domain.TaskAttachment, 0, len(attachments)), attachments...)
 	campaigns := []domain.CampaignID{}
 	for _, id := range ids {
-		run, ok := runs[id]
+		projected, ok := runs[id]
 		if !ok {
 			return TaskSnapshot{}, fmt.Errorf("task %s run %s is unavailable: %w", task.ID, id, ErrRunObservationIntegrity)
 		}
+		run := projected.run
 		if run.TaskID != task.ID || run.ProjectID != task.ProjectID {
 			return TaskSnapshot{}, ErrRunObservationIntegrity
 		}
@@ -144,16 +150,12 @@ func projectTaskSnapshot(
 	}
 	if len(ids) > 0 {
 		newest := runs[ids[len(ids)-1]]
-		value.Lifecycle = task.DisplayLifecycle(&newest.Lifecycle)
-		position := &TaskPosition{RunID: newest.ID, HoldReason: newest.HoldReason}
-		if len(newest.Stages) > 0 {
-			position.Stage = &newest.Stages[len(newest.Stages)-1].Name
+		value.Lifecycle = task.DisplayLifecycle(&newest.run.Lifecycle)
+		position := &TaskPosition{RunID: newest.run.ID, HoldReason: newest.run.HoldReason}
+		if len(newest.run.Stages) > 0 {
+			position.Stage = &newest.run.Stages[len(newest.run.Stages)-1].Name
 		}
-		observation, err := tx.ObserveRun(ctx, newest.ID) //nolint:forbidigo // shows only the newest review round number, never an invocation status
-		if err != nil {
-			return TaskSnapshot{}, err
-		}
-		review, err := runReviewFacts(ctx, tx, newest.ID, observation.Invocations)
+		review, err := runReviewFacts(ctx, tx, newest.run.ID, newest.observation.Invocations)
 		if err != nil {
 			if errors.Is(err, store.ErrRowInconsistent) || errors.Is(err, domain.ErrParentKeyMismatch) {
 				return TaskSnapshot{}, fmt.Errorf("task %s review position: %w: %w", task.ID, ErrRunObservationIntegrity, err)
