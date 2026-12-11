@@ -5483,3 +5483,48 @@ cordoned runs.
 (Owner decision of 2026-12-10; planned in #4612, absorbing #3825; the owner
 accepts the revision by merging its pull request;
 [decision note](../../devlog/2026-12-11-0618-default-branch-recipe-anchor.md).)
+
+## Revision 161 ("A Reviewer's Live Read Runs in Its Own Container"):
+
+1. **A reviewer's live read meets "the daemon pulls" by running as root
+   inside the reviewer's own container** (Section
+   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Writer
+   Outcome Authority). The read takes only a regular file and checks for a
+   link at the file itself, but because the reviewer also runs as root in
+   that container, it could replace a program the read runs, link a
+   directory above the file, or swap the file after that check. Either way,
+   the read reaches nothing outside the container and can return only what
+   the reviewer could already print into its own output, its credential or
+   home included, and every byte still passes the scan. The same argument
+   covers an Antigravity reviewer's sign-in, so the invariant in Section
+   [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency) holds and its
+   wording (and the Antigravity row in Section [14](../plan.md#14-risks)) now says
+   how. The writer's condition is unchanged, and the "daemon pulls" bullet
+   now scopes its no-change, no-link, and no-credential terms to the writer,
+   whose read meets them since #4414.
+2. **The argument holds only while both the reviewer and its read run
+   inside the reviewer's own container, with the reviewer as root and
+   holding every privilege the read has**
+   (Section [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes),
+   Writer Outcome Authority). Otherwise the read must run nothing the
+   reviewer can change and follow no link at any path component.
+3. **The reviewer's residual is recorded and owner-accepted** (Section
+   [14](../plan.md#14-risks), Live view of a running writer or reviewer): a program
+   the reviewer replaced, a directory it linked, or a file it swapped after
+   the link check can change what the read returns, the reviewer's
+   credential or home included, bounded to what the reviewer could already
+   print and still screened by the scan.
+
+Rejected: dropping the reviewer's root in all three review launches (Codex,
+Claude, and Antigravity), a Tier A change that protects nothing new while
+the reviewer already holds its credential and home in the container and can
+print them into its own output; reusing the writer's read-only reader mount
+(#4414) for the reviewer, which would close the swap and the link but,
+like dropping root, protects nothing the reviewer couldn't already print
+into its own output, at the cost of a Tier A change to every review
+launch; and a host bind mount, which the ward refuses because it accepts
+only named volumes.
+
+(Owner decision of 2026-12-10, answering #4434's planning question; #4434;
+the owner accepts the revision by merging its pull request;
+[decision note](../../devlog/2026-12-10-2157-reviewer-live-read-root.md).)
