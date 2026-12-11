@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -143,9 +144,9 @@ func TestNewClaudeDriverConfigCarriesTheImageBuildLimit(t *testing.T) {
 func TestNewClaudeDriverConfigComposesTheCordonFromSettings(t *testing.T) {
 	t.Parallel()
 	var settings daemoncompose.RunSettings
-	launch := daemoncompose.RunLaunch{Build: "build-1"}
+	launch := daemoncompose.RunLaunch{Build: "build-1", LauncherBuild: "launcher-1"}
 	cfg := daemoncompose.NewClaudeDriverConfig(settings, launch)
-	if !reflect.DeepEqual(cfg.Cordon, daemoncompose.CordonBackendConfig{}) ||
+	if !reflect.DeepEqual(cfg.Cordon, cordon.BackendConfig{}) ||
 		cfg.ExecutionHosts != (daemoncompose.ExecutionHostsConfig{}) {
 		t.Fatalf("unset sections composed cordon %+v and hosts %+v, want neither", cfg.Cordon, cfg.ExecutionHosts)
 	}
@@ -155,16 +156,16 @@ func TestNewClaudeDriverConfigComposesTheCordonFromSettings(t *testing.T) {
 	}
 	settings.Instance.ExecutionHostLauncher = &domain.ExecutionHostLauncherSettings{Socket: "/run/launcher.sock"}
 	cfg = daemoncompose.NewClaudeDriverConfig(settings, launch)
-	want := daemoncompose.CordonBackendConfig{
+	want := cordon.BackendConfig{
 		AgentCLI: "/opt/claude", AgentCLISHA256: strings.Repeat("f", 64), Projects: "/projects",
 		ProtectedRoots: []string{"/Users/owner/.freeside-deputy"},
-		StallLimit:     daemoncompose.DefaultCordonStallLimit, EndGrace: daemoncompose.DefaultCordonEndGrace,
-		EndProofTimeout: daemoncompose.DefaultCordonEndProofTimeout,
+		StallLimit:     cordon.DefaultStallLimit, EndGrace: cordon.DefaultEndGrace,
+		EndProofTimeout: cordon.DefaultEndProofTimeout,
 	}
 	if !reflect.DeepEqual(cfg.Cordon, want) {
 		t.Fatalf("cordon %+v, want %+v", cfg.Cordon, want)
 	}
-	if want := (daemoncompose.ExecutionHostsConfig{LauncherSocket: "/run/launcher.sock", Build: "build-1"}); cfg.ExecutionHosts != want {
+	if want := (daemoncompose.ExecutionHostsConfig{LauncherSocket: "/run/launcher.sock", LauncherBuild: "launcher-1"}); cfg.ExecutionHosts != want {
 		t.Fatalf("execution hosts %+v, want %+v", cfg.ExecutionHosts, want)
 	}
 	roots[0] = "/elsewhere"

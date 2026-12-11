@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/claudeinference"
+	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/macverify"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -115,6 +116,7 @@ type RunLaunch struct {
 	OperatingMode         domain.OperatingMode
 	Served                []ServedProject
 	Build                 string
+	LauncherBuild         string
 }
 
 func NewClaudeDriverConfig(settings RunSettings, launch RunLaunch) ClaudeDriverConfig {
@@ -168,27 +170,27 @@ func NewClaudeDriverConfig(settings RunSettings, launch RunLaunch) ClaudeDriverC
 		ExecutionMode:         project.ExecutionMode,
 		Served:                launch.Served,
 		Cordon:                newCordonBackendConfig(instance.Cordon),
-		ExecutionHosts:        newExecutionHostsConfig(instance.ExecutionHostLauncher, launch.Build),
+		ExecutionHosts:        newExecutionHostsConfig(instance.ExecutionHostLauncher, launch.LauncherBuild),
 	}
 }
 
-func newCordonBackendConfig(section *domain.CordonSettings) CordonBackendConfig {
+func newCordonBackendConfig(section *domain.CordonSettings) cordon.BackendConfig {
 	if section == nil {
-		return CordonBackendConfig{}
+		return cordon.BackendConfig{}
 	}
-	return CordonBackendConfig{
+	return cordon.BackendConfig{
 		AgentCLI: section.AgentCLI, AgentCLISHA256: section.AgentCLISHA256, Projects: section.Projects,
 		CodexCLI: section.CodexCLI, CodexCLISHA256: section.CodexCLISHA256,
 		ProtectedRoots: slices.Clone(section.ProtectedRoots),
-		StallLimit:     DefaultCordonStallLimit, EndGrace: DefaultCordonEndGrace, EndProofTimeout: DefaultCordonEndProofTimeout,
+		StallLimit:     cordon.DefaultStallLimit, EndGrace: cordon.DefaultEndGrace, EndProofTimeout: cordon.DefaultEndProofTimeout,
 	}
 }
 
-func newExecutionHostsConfig(section *domain.ExecutionHostLauncherSettings, build string) ExecutionHostsConfig {
+func newExecutionHostsConfig(section *domain.ExecutionHostLauncherSettings, launcherBuild string) ExecutionHostsConfig {
 	if section == nil {
 		return ExecutionHostsConfig{}
 	}
-	return ExecutionHostsConfig{LauncherSocket: section.Socket, Build: build}
+	return ExecutionHostsConfig{LauncherSocket: section.Socket, LauncherBuild: launcherBuild}
 }
 
 func newJudgmentConfig(judgment *domain.JudgmentSettings, expectedDigest string) JudgmentConfig {

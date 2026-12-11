@@ -237,7 +237,7 @@ func serve(t *testing.T, build string, fakes ...*fakeServed) *testLauncher {
 
 func newTestClient(t *testing.T, socket, build string, seeder cordon.Seeder, rec cordon.ConformanceRecorder) *Client {
 	t.Helper()
-	c, err := NewClient(ClientConfig{Socket: socket, Build: build, Seeder: seeder, Recorder: rec, ScratchRoot: t.TempDir(), ExportRoot: t.TempDir()})
+	c, err := NewClient(ClientConfig{Socket: socket, LauncherBuild: build, Seeder: seeder, Recorder: rec, ScratchRoot: t.TempDir(), ExportRoot: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,20 +364,20 @@ func TestBuildsRefuseEachOtherAtTheHello(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close() }()
-	if err := writeFrame(conn, frame{Kind: kindHello, Hello: &helloBody{Build: "build-a"}}); err != nil {
+	if err := writeFrame(conn, frame{Kind: kindHello, Hello: &helloBody{LauncherBuild: "build-a"}}); err != nil {
 		t.Fatal(err)
 	}
 	f, err := readFrame(conn, false)
-	if err != nil || f.Kind != kindHello || !reflect.DeepEqual(f.Hello, &helloBody{Build: "build-b"}) {
+	if err != nil || f.Kind != kindHello || !reflect.DeepEqual(f.Hello, &helloBody{LauncherBuild: "build-b"}) {
 		t.Fatalf("the launcher answered %+v, %v; want a hello with its build alone", f, err)
 	}
 	if _, err := readFrame(conn, false); !errors.Is(err, io.EOF) {
 		t.Fatalf("after its hello the launcher sent %v, want the connection closed", err)
 	}
 
-	full := helloBody{Build: "build-b", Configurations: cordonedConfiguration(), Account: &Account{Name: "run", UID: 501}}
+	full := helloBody{LauncherBuild: "build-b", Configurations: cordonedConfiguration(), Account: &Account{Name: "run", UID: 501}}
 	long := full
-	long.Build = strings.Repeat("b", maxText+1)
+	long.LauncherBuild = strings.Repeat("b", maxText+1)
 	for _, tc := range []struct {
 		name   string
 		answer frame
@@ -1135,7 +1135,7 @@ func TestClientRefusesAMalformedMessageWithoutDialing(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, f := range []frame{
-		{Kind: kindHello, Hello: &helloBody{Build: "build"}},
+		{Kind: kindHello, Hello: &helloBody{LauncherBuild: "build"}},
 		{Kind: kindMessage, Message: &messageBody{RunID: "run-1", Ordinal: 1, CommandID: longID, Text: "t"}},
 	} {
 		if err := writeFrame(conn, f); err != nil {
@@ -1249,7 +1249,7 @@ func TestACheckOutputBoundAReplyCantCarryIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, f := range []frame{
-		{Kind: kindHello, Hello: &helloBody{Build: "build"}},
+		{Kind: kindHello, Hello: &helloBody{LauncherBuild: "build"}},
 		{Kind: kindCheck, Check: &checkBody{RunID: "check-big", MaxOutputBytes: MaxCheckOutputBytes + 1}},
 	} {
 		if err := writeFrame(conn, f); err != nil {
@@ -1550,7 +1550,7 @@ func replyingLauncher(t *testing.T, reply *replyBody) string {
 			return
 		}
 		_ = writeFrame(conn, frame{Kind: kindHello, Hello: &helloBody{
-			Build: "build", Configurations: cordonedConfiguration(), Account: &Account{Name: "run", UID: 501},
+			LauncherBuild: "build", Configurations: cordonedConfiguration(), Account: &Account{Name: "run", UID: 501},
 		}})
 		if _, err := readFrame(conn, false); err != nil {
 			return
@@ -1609,7 +1609,7 @@ func TestLiveTranscriptReadsCrossBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, f := range []frame{
-		{Kind: kindHello, Hello: &helloBody{Build: "build"}},
+		{Kind: kindHello, Hello: &helloBody{LauncherBuild: "build"}},
 		{Kind: kindReadTranscript, ReadTranscript: &transcriptReadBody{RunID: "run-1", MaxBytes: MaxLiveTranscriptReadBytes + 1}},
 	} {
 		if err := writeFrame(conn, f); err != nil {

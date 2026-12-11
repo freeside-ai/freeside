@@ -8,11 +8,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 )
 
 func TestLookupCordonAccountResolvesTheAccountsOwnDirectories(t *testing.T) {
 	t.Parallel()
-	account, err := LookupCordonAccount()
+	account, err := cordon.LookupAccount()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,18 +32,22 @@ func TestLookupCordonAccountResolvesTheAccountsOwnDirectories(t *testing.T) {
 func TestComposeConfiguredCordonNamesTheCordonCheck(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		edit     func(cfg *CordonBackendConfig, state string)
+		edit     func(t *testing.T, cfg *cordon.BackendConfig, state string)
 		evidence string
 	}{
 		"missing agent CLI": {
-			edit: func(cfg *CordonBackendConfig, _ string) {
+			edit: func(_ *testing.T, cfg *cordon.BackendConfig, _ string) {
 				cfg.AgentCLI = filepath.Join(filepath.Dir(cfg.AgentCLI), "missing")
 			},
 			evidence: "-cordon-agent-cli (cordon.agent_cli)",
 		},
 		"protected root inside the runs root": {
-			edit: func(cfg *CordonBackendConfig, state string) {
-				runs := filepath.Join(state, cordonRunsDir, "nested")
+			edit: func(t *testing.T, cfg *cordon.BackendConfig, state string) {
+				runsRoot, err := cordon.RunsRoot(state)
+				if err != nil {
+					t.Fatal(err)
+				}
+				runs := filepath.Join(runsRoot, "nested")
 				if err := os.MkdirAll(runs, 0o700); err != nil {
 					t.Fatal(err)
 				}
@@ -53,7 +59,7 @@ func TestComposeConfiguredCordonNamesTheCordonCheck(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			cordonCfg, account, state := cordonFixture(t)
-			tc.edit(&cordonCfg, state)
+			tc.edit(t, &cordonCfg, state)
 			_, err := composeCordonForAccount(
 				t.Context(), nil, ClaudeDriverConfig{StateDir: state, Cordon: cordonCfg}, account, refusingSeeder{},
 			)
@@ -75,7 +81,7 @@ func TestLookupCordonAccountIgnoresTmpdir(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("TMPDIR", replaced)
-	account, err := LookupCordonAccount()
+	account, err := cordon.LookupAccount()
 	if err != nil {
 		t.Fatal(err)
 	}

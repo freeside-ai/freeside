@@ -616,11 +616,12 @@ lists only the names resolved against it. All under `daemon/`:
   setup token it hands the CLI on its own descriptor, the run-end proof
   that kills every process in the launch's sandbox, the export that reads
   the worktree once that proof has passed, the conformance suite whose
-  recorded pass declares the class, and the supervisor and restart
+  recorded pass declares the class, the supervisor and restart
   recovery that decide which process is signaled, which run is exported
-  or ended lost, and which run's directory is removed),
-  `internal/daemoncompose/cordon_backend.go` (builds the cordon's
-  configuration and chooses which proof its backend declares from),
+  or ended lost, and which run's directory is removed, and the
+  configuration builder and flags the configuration comes from),
+  `internal/daemoncompose/cordon_backend.go` (composes the daemon host's
+  cordon backend and chooses which proof it declares from),
   `internal/daemoncompose/cordon_proofs.go` (runs each host's suite, binds
   each record to the host whose suite wrote it, and sets the host's proof
   condition),
@@ -631,19 +632,18 @@ lists only the names resolved against it. All under `daemon/`:
   kept), `internal/cordonhost/` (the host launcher and its client: the
   protocol that carries a launch's token and its end report, the install
   check that refuses to serve from an install the run account could
-  change, the seed it stages, and the conformance records that cross back
-  to the daemon), `internal/daemoncompose/execution_hosts.go` (makes the
-  daemon's SSH key, writes each named host's known-hosts file from its
-  pinned key, and builds the forward and the gate that carry a launch's
-  token to that host),
-  `internal/daemoncompose/host_lost.go` (refuses a lost host's launches, and
-  decides from the host's report when it may have launches again),
-  `cmd/freesided/execution_host.go` (scans and pins
-  the host key that forward trusts, and prints the daemon's public key),
-  and
-  `cmd/freesided/cordon.go` (the probe verb a probe launch runs, the
-  supervise verb that runs every launch, the serve verb a host launcher
-  runs, and the flags the configuration comes from).
+  change, the seed it stages, the conformance records that cross back
+  to the daemon, and the probe, stand-in, disclaim, supervise, serve, and
+  holds verbs the launcher runs),
+  `internal/daemoncompose/execution_hosts.go` (makes the daemon's SSH key,
+  writes each named host's known-hosts file from its pinned key, and
+  builds the forward and the gate that carry a launch's token to that
+  host), `internal/daemoncompose/host_lost.go` (refuses a lost host's
+  launches, and decides from the host's report when it may have launches
+  again), `cmd/freesided/execution_host.go` (scans and pins the host key
+  that forward trusts, and prints the daemon's public key), and
+  `cmd/freeside-launcher-build/` (computes the launcher build hash that
+  decides which host launchers the daemon treats as its own build).
 - **Rig cleanup namespace:** `internal/wardname/` (the one definition of
   the runtime names rig cleanup and stale recovery may act on),
   `internal/daemonlock/rig.go` (admits a bound name only through those

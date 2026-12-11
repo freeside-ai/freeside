@@ -47,21 +47,25 @@
 # directories only.
 #
 # The installer builds freesided from this checkout with
-# `go build -trimpath -buildvcs=false` and GOFLAGS cleared, so the same
-# sources give the same bytes from any checkout, and copies it into the app
-# bundle before the app receives its final code-signature seal. The build
-# is stamped with `-ldflags "-X main.version=<name>"`, the name the daemon
-# reports and a cordon host's hello compares (other_build): the last commit
-# that changed daemon/ (`git log -1 --format=%H HEAD -- daemon`), with
-# -dirty for uncommitted or untracked changes under daemon/. The name changes exactly
-# when the daemon's sources do, so an app-only update still leaves the
+# `go build -trimpath -buildvcs=false`, GOFLAGS cleared, and GOWORK=off,
+# so the same sources give the same bytes from any checkout, and copies it
+# into the app bundle before the app receives its final code-signature
+# seal. The build is stamped with
+# `-ldflags "-X main.version=<name> -X main.launcherBuild=<hash>"`:
+# `main.version` is the daemon build name the daemon reports (the last commit
+# that changed daemon/, `git log -1 --format=%H HEAD -- daemon`, with
+# -dirty for uncommitted or untracked changes under daemon/), and
+# `main.launcherBuild` is the launcher build hash computed by
+# `go run ./cmd/freeside-launcher-build` over the host launcher's source
+# closure, which a cordon host's hello compares (other_build). Both change
+# only when their sources do, so an app-only update still leaves the
 # daemon's bytes unchanged. It assumes a full checkout; in a shallow one the
 # last daemon commit can read as the shallow boundary. --daemon-path
 # supplies a binary to use instead. The bundle's Info.plist records the
 # checkout's commit (FreesideBuildCommit, with -dirty for any uncommitted
-# change), the build name (FreesideDaemonBuild, only when the installer
-# built the daemon), and the sha256 of the unsigned daemon
-# (FreesideDaemonDigest).
+# change), the build name and launcher build hash (FreesideDaemonBuild and
+# FreesideLauncherBuild, only when the installer built the daemon), and the
+# sha256 of the unsigned daemon (FreesideDaemonDigest).
 #
 # An update that leaves the daemon unchanged (same digest, LaunchAgent, and
 # signing requirement, with the registration marker set) keeps it running and
@@ -1163,11 +1167,16 @@ if [[ "$daemon_path_given" == false ]]; then
         die "could not read the daemon status of the checkout at $repo_root"
     [[ -z "$daemon_status" ]] || daemon_build+="-dirty"
     echo "install-mac-app: daemon build $daemon_build"
+    launcher_build=$(GOFLAGS='' GOWORK=off go run -C "$repo_root/daemon" ./cmd/freeside-launcher-build) ||
+        die "could not compute the launcher build hash of $repo_root/daemon"
+    [[ -n "$launcher_build" ]] ||
+        die "the launcher build hash of $repo_root/daemon was empty"
+    echo "install-mac-app: launcher build $launcher_build"
     daemon_path="$build_dir/freesided"
     daemon_build_log="$build_dir/go-build.log"
     echo "install-mac-app: building freesided (log: $daemon_build_log)"
-    if ! GOFLAGS='' go build -C "$repo_root/daemon" -trimpath -buildvcs=false \
-        -ldflags "-X main.version=$daemon_build" \
+    if ! GOFLAGS='' GOWORK=off go build -C "$repo_root/daemon" -trimpath -buildvcs=false \
+        -ldflags "-X main.version=$daemon_build -X main.launcherBuild=$launcher_build" \
         -o "$daemon_path" ./cmd/freesided >"$daemon_build_log" 2>&1; then
         tail -40 "$daemon_build_log" >&2
         die "the freesided build failed; full log at $daemon_build_log"
@@ -1224,6 +1233,9 @@ if [[ "$daemon_path_given" == false ]]; then
     plutil -replace FreesideDaemonBuild -string "$daemon_build" "$built_info" ||
         die "could not record the daemon build name"
     require_plist_value "$built_info" FreesideDaemonBuild "$daemon_build" "the daemon build name"
+    plutil -replace FreesideLauncherBuild -string "$launcher_build" "$built_info" ||
+        die "could not record the launcher build hash"
+    require_plist_value "$built_info" FreesideLauncherBuild "$launcher_build" "the launcher build hash"
 fi
 require_plist_value "$built_info" CFBundleDisplayName "$display_name" "the app display name"
 require_plist_value "$built_info" CFBundleName "$bundle_name" "the app bundle name"

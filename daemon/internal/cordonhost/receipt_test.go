@@ -122,7 +122,7 @@ func (l *rawLauncher) answer(conn net.Conn) {
 	if _, err := readFrame(conn, true); err != nil {
 		return
 	}
-	hello := &helloBody{Build: "build", Configurations: cordonedConfiguration(), Account: &Account{Name: "run", UID: 501}}
+	hello := &helloBody{LauncherBuild: "build", Configurations: cordonedConfiguration(), Account: &Account{Name: "run", UID: 501}}
 	if writeFrame(conn, frame{Kind: kindHello, Hello: hello}) != nil {
 		return
 	}
@@ -182,7 +182,7 @@ func newReceiptPlaces(t *testing.T) receiptPlaces {
 func newReceiptClient(t *testing.T, socket, exportRoot string) *Client {
 	t.Helper()
 	c, err := NewClient(ClientConfig{
-		Socket: socket, Build: "build", Seeder: &countingSeeder{}, Recorder: &collectingRecorder{},
+		Socket: socket, LauncherBuild: "build", Seeder: &countingSeeder{}, Recorder: &collectingRecorder{},
 		ScratchRoot: t.TempDir(), ExportRoot: exportRoot,
 	})
 	if err != nil {

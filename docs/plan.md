@@ -1,6 +1,6 @@
 ---
 title: Freeside Project Plan
-revision: 158
+revision: 159
 status: active
 updated: 2026-12-10
 ---
@@ -4413,12 +4413,15 @@ sources, and what an uncordoned run starts outside the rule file (Cordoned
 Runs; Section [14](#14-risks)). A cordoned run itself is not: it can't reach
 that program, and the host's proof shows it (#3623). Nothing that runs as the
 run account can replace that program: the fleet repository installs it where
-the run account can't write. A host runs the daemon's build, replacing
-revision 116's rule that a host needs only the runner protocol version: a host
-on any other build takes no new launch until the fleet updates it, and the
-fleet updates a host only once it holds no launch, so its runs drain first. A
-run whose end the daemon can't read from a host on another build is recovered
-as a returning host's runs are (A host lost mid-run, below). The configuration
+the run account can't write. A host must run the daemon's launcher build, the
+hash of the host launcher's source closure (revision 159, revising revision
+137's rule that matched the exact daemon build, which had replaced revision
+116's runner protocol version): a host stays eligible across daemon changes
+outside that closure, while any change inside it still closes the host to new
+launches until the fleet updates it, and the fleet updates a host only once it
+holds no launch, so its runs drain first. A run whose end the daemon can't read
+from a host on another launcher build is recovered as a returning host's runs
+are (A host lost mid-run, below). The configuration
 a run was admitted under authorizes its launch, and nothing else launches it.
 Once an unattended cordoned run has started, the passed proof of the
 configuration its host runs now authorizes reading its end: exporting it, or
@@ -4472,8 +4475,8 @@ never placed; the check of a host's own sign-in is the one that runs on its
 host (Host states, below). A host is eligible
 when its current proof covers the launch's class, which for a call on an
 extra host is the cordoned class, it has a desktop session, it
-is reachable, it runs the daemon's build, and it has room under its cordoned
-count and its pressure hold (Section
+is reachable, it runs the daemon's launcher build, and it has room under its
+cordoned count and its pressure hold (Section
 [5.4](#54-credential-modes-egress-profiles-and-concurrency), Machine Capacity);
 a call launch takes no place in the count, and is cordoned work for every
 other condition here and under Host states. Two more conditions close a host
@@ -8664,11 +8667,12 @@ scopes are not the Workflow settings layers of Section
   delegated proof session, re-runs `app/scripts/install-mac-app.sh
   --daemon-path ...`. The control plane's daemon has no self-updater: the
   operator or a delegated proof session starts every update of it.
-  An execution host runs the daemon's build, which the fleet repository
-  installs where no run can write it, and a host on another build is
-  ineligible (Section
-  [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Execution
-  Hosts; revision 137).
+  An execution host must run the daemon's launcher build (the host launcher's
+  source closure), which the fleet repository installs where no run can write
+  it: a host stays eligible across daemon changes outside that closure, and a
+  host on another launcher build is ineligible until the fleet updates it
+  (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes),
+  Execution Hosts; revisions 137 and 159).
   The installer drains through the daemon before it swaps the bundle (Section
   [5.2](#52-the-daemon-and-its-supervisor), Update drain; revision 116). That drain is not built yet (tracker
   #3113): today the installer's re-run restarts the daemon with no drain.
@@ -9661,73 +9665,25 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 158 ("Operators Complete and Delete Tasks"):
+Revision 159 ("Match Execution Hosts on Launcher Build"):
 
-1. **An operator can mark a task finished with `complete_task`** (Section
-   [4](#4-the-attention-model), Core Records). It records an
-   `operator_completed` lifecycle fact, which displays as `finished` and is
-   never a GitHub completion: no merged-PR or closed-issue record is made,
-   so issue dependencies still read only GitHub's truth. A task that never
-   started refuses it, and a manually completed task is never re-admitted
-   (Section [5.11](#511-github-integration-reconciliation-plus-intake)).
-2. **An operator can soft-delete a task with `delete_task`** (Section
-   [4](#4-the-attention-model), Core Records). It records durable deletion
-   state and removes no record. The task, and the runs, cards, deliveries,
-   conversations, and schedules it owns, leave every projection, and a
-   direct read of any of them answers 404 (Section
-   [5.14](#514-client-synchronization-and-conversations), Authority and
-   Consistency). A deleted task never counts as an unfinished duplicate
-   (Section [5.12](#512-workflow-definition-initiators-and-artifacts)).
-3. **Teardown comes before the outcome** (Section
-   [4](#4-the-attention-model), Core Records; Section
-   [5.12](#512-workflow-definition-initiators-and-artifacts)). On a task that
-   holds WIP, both commands first request a `TaskCancellation`, in any
-   phase that holds it, and the outcome commits only with the confirmed
-   cancellation. Until then the task shows `completing` or `deleting`; on
-   `failed_to_stop` the existing remedy applies, and abandonment ends the
-   outcome without committing it. A task with no WIP gets the outcome at once. While
-   one outcome is pending, the other command is refused.
-4. **Items close with the outcome** (Section [4](#4-the-attention-model),
-   Phase 1 Item Types and Actions). A committed completion retires the
-   task's open episode items, `ready_for_final_review` included, and leaves
-   `effect_proposal` items alone; a committed delete supersedes every open
-   item on the task, admitted `task_proposal` items included.
-5. **GitHub still settles completion after either outcome** (Section
-   [5.11](#511-github-integration-reconciliation-plus-intake)). The daemon
-   keeps watching the bound PR for completion facts only, so a later merge
-   records GitHub's completion of the work unit that dependent tasks read,
-   and the specification
-   comment's claim releases under its existing rule.
-6. **A confirmed delete releases the issue for re-intake** (Section
-   [5.11](#511-github-integration-reconciliation-plus-intake); Section
-   [5.12](#512-workflow-definition-initiators-and-artifacts)). In one
-   transaction it moves the intake occurrence to a terminal `released` state
-   and retires the intake key, so the open labeled issue can start a new
-   task. The deleted task keeps its ID and its old key stays readable.
-7. **Both commands are operator-only** (Section
-   [5.14](#514-client-synchronization-and-conversations), Devices, Commands,
-   and Caches). They carry `stop_task`'s bindings and rules, and a
-   `submit_only` device is refused both by name.
-8. **The rule that no request deletes tasks or changes a completion fact
-   still holds** (Section [5.12](#512-workflow-definition-initiators-and-artifacts)).
-   Soft-delete removes no record, and `operator_completed` adds a fact
-   without changing an existing one.
+1. **An execution host matches the daemon on `launcher_build`, not `daemon_build`**
+   (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes),
+   Execution Hosts, and Section [10](#10-operations-and-onboarding),
+   Environments; revising revision 137). `launcher_build` is a deterministic
+   hash of the host launcher's source closure, stamped into `freesided` beside
+   `daemon_build`. A host stays eligible across daemon changes outside that
+   closure, while any change inside it still closes the host to new launches as
+   `other_build` until the fleet updates it once no launch is alive there.
 
-Rejected: a hard purge of the task's rows, which breaks references and the
-usage and audit ledgers and rules out a restore; recording a GitHub
-completion for a manual one, which would tell dependent issues that work
-merged when it didn't; hiding or finishing an active task before teardown
-confirms, which would show an outcome while an agent may still be writing;
-and closing the task's workflow the way the administrative
-`freesided abandon` does, which would make a later GitHub merge unable to
-record its completion.
+Rejected: keeping exact `daemon_build` matching, which invalidated every
+execution host on every daemon merge including test-only and non-launcher
+changes; two-version protocol skew tolerance, which weakens the fail-closed
+boundary; and narrowing the closure further by splitting `internal/domain` or
+`internal/ward` here.
 
-Nothing in this revision is built yet. #4599 through #4604 build it and
-start after this revision merges.
-
-(Owner decision of 2026-12-10, filing tracker #4605; #4594; the owner
-accepts the revision by merging its pull request;
-[decision note](../devlog/2026-12-10-2231-manual-completion-soft-delete.md).)
+(Planned in #4614; the owner accepts the revision by merging its pull request;
+[decision note](../devlog/2026-12-11-0003-launcher-build.md).)
 
 ## 14. Risks
 

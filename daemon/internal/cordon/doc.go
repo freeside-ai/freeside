@@ -291,9 +291,11 @@
 // # Other Host Facts
 //
 // confstr's DARWIN_USER_TEMP_DIR and DARWIN_USER_CACHE_DIR name the account's
-// per-user temp and cache directories. macOS exposes host memory pressure in
-// kern.memorystatus_vm_pressure_level, readable equally inside and outside the
-// rule file (docs/spikes/cordoned-shared-host.md, item 9). Homebrew moves
+// per-user temp and cache directories; LookupAccount takes them from confstr
+// rather than HOME or TMPDIR, which a test harness or a shell may replace.
+// macOS exposes host memory pressure in kern.memorystatus_vm_pressure_level,
+// readable equally inside and outside the rule file
+// (docs/spikes/cordoned-shared-host.md, item 9). Homebrew moves
 // /opt/homebrew/opt/rustup/bin on each rustup upgrade, so a resolved PATH
 // entry changes across upgrades. sun_path in macOS's sockaddr_un is 104 bytes,
 // including the path and its terminating NUL.

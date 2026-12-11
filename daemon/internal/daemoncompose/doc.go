@@ -43,9 +43,7 @@
 // pinned digest whose seeding registry is gone fails the check instead of
 // pulling again.
 //
-// LookupCordonAccount takes the account's temporary and cache directories
-// from confstr, not HOME or TMPDIR, which a test harness or a shell may
-// replace. Each forward's local socket sits in a short directory of its own,
+// Each forward's local socket sits in a short directory of its own,
 // <stateDir>/hosts/, to fit the sun_path limit cordon describes. TCP
 // sends buffered bytes from either machine again no later than about a minute
 // after a dropped path returns, which bounds how long a launch whose connection

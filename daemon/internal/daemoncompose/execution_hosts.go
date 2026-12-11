@@ -21,7 +21,7 @@ import (
 
 type ExecutionHostsConfig struct {
 	LauncherSocket string
-	Build          string
+	LauncherBuild  string
 }
 
 const (
@@ -122,8 +122,8 @@ func composeNamedHosts(
 		}
 		return nil, nil
 	}
-	if cfg.ExecutionHosts.Build == "" {
-		return nil, errors.New("compose the execution hosts: the daemon's build is required")
+	if cfg.ExecutionHosts.LauncherBuild == "" {
+		return nil, errors.New("compose the execution hosts: the daemon's launcher build is required")
 	}
 	if _, err := DaemonPublicKey(ctx, cfg.StateDir); err != nil {
 		for _, host := range named {
@@ -188,7 +188,7 @@ func composeNamedHost(
 	}
 	socket := filepath.Join(sockets, string(host.ID)+".sock")
 	client, err := cordonhost.NewClient(cordonhost.ClientConfig{
-		Socket: socket, Build: cfg.ExecutionHosts.Build, Seeder: seeder,
+		Socket: socket, LauncherBuild: cfg.ExecutionHosts.LauncherBuild, Seeder: seeder,
 		Recorder: proofs.Recorder(host.ID), ScratchRoot: scratch, ExportRoot: exportRoot,
 	})
 	if err != nil {

@@ -18,7 +18,7 @@ import (
 func TestFramesCarryOnlyTheirKindsFields(t *testing.T) {
 	t.Parallel()
 	good := []frame{
-		{Kind: kindHello, Hello: &helloBody{Build: "b"}},
+		{Kind: kindHello, Hello: &helloBody{LauncherBuild: "b"}},
 		{Kind: kindStarted, RunID: "run-1"},
 		{Kind: kindDeviceHold, RunID: "run-1"},
 		{Kind: kindLeftovers},
@@ -55,7 +55,7 @@ func TestFramesCarryOnlyTheirKindsFields(t *testing.T) {
 		{Kind: kindRecoverCheck, Check: &checkBody{RunID: "run-1"}},
 		{Kind: kindMessage},
 		{Kind: kindMessage, RunID: "run-1", Message: &messageBody{RunID: "run-1", Ordinal: 1, CommandID: "cmd-1", Text: "t"}},
-		{Kind: kindReply, Reply: &replyBody{}, Hello: &helloBody{Build: "b"}},
+		{Kind: kindReply, Reply: &replyBody{}, Hello: &helloBody{LauncherBuild: "b"}},
 	}
 	for _, f := range bad {
 		var buf bytes.Buffer
@@ -117,10 +117,10 @@ func TestReadFrameRefusesOversizedAndUnknownFields(t *testing.T) {
 	if _, err := readFrame(bytes.NewReader(append(size[:], body...)), false); !errors.Is(err, ErrProtocol) {
 		t.Fatalf("an unknown field = %v", err)
 	}
-	body = []byte(`{"kind":"hello","hello":{"build":"other","new_field":true}}`)
+	body = []byte(`{"kind":"hello","hello":{"launcher_build":"other","new_field":true}}`)
 	binary.BigEndian.PutUint32(size[:], uint32(len(body))) //nolint:gosec // G115: a short literal
 	f, err := readFrame(bytes.NewReader(append(size[:], body...)), true)
-	if err != nil || f.Hello.Build != "other" {
+	if err != nil || f.Hello.LauncherBuild != "other" {
 		t.Fatalf("a newer hello = %+v, %v", f, err)
 	}
 }

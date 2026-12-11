@@ -13,7 +13,7 @@ import (
 func TestNewClientRefusesAnIncompleteConfiguration(t *testing.T) {
 	t.Parallel()
 	full := ClientConfig{
-		Socket: "/l.sock", Build: "build", Seeder: &countingSeeder{}, Recorder: &collectingRecorder{},
+		Socket: "/l.sock", LauncherBuild: "build", Seeder: &countingSeeder{}, Recorder: &collectingRecorder{},
 		ScratchRoot: t.TempDir(), ExportRoot: t.TempDir(),
 	}
 	if _, err := NewClient(full); err != nil {
@@ -21,7 +21,7 @@ func TestNewClientRefusesAnIncompleteConfiguration(t *testing.T) {
 	}
 	for name, edit := range map[string]func(*ClientConfig){
 		"no socket":             func(c *ClientConfig) { c.Socket = "" },
-		"no build":              func(c *ClientConfig) { c.Build = "" },
+		"no build":              func(c *ClientConfig) { c.LauncherBuild = "" },
 		"no seeder":             func(c *ClientConfig) { c.Seeder = nil },
 		"no recorder":           func(c *ClientConfig) { c.Recorder = nil },
 		"relative scratch root": func(c *ClientConfig) { c.ScratchRoot = "scratch" },

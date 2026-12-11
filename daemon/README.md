@@ -10176,11 +10176,13 @@ The daemon reads each host's hello every 30 seconds and whenever its
 forward goes up or down. It sets `unreachable` while the forward is down or
 the hello fails, `no_desktop_session` when the hello reports no desktop
 session, and `no_desktop_control` unless it reports both approvals and the
-console. A launcher of another build sets `other_build` instead, and clears
-`unreachable`, since it answered: each side refuses the other's build before
-anything else crosses, and the launcher names its own in that answer. Only a
-hello of the daemon's build clears `other_build`, so a host that then stops
-answering carries both. It sets `memory_pressure` when the hello's level isn't normal or
+console. The hello compares `launcher_build` (the hash of the launcher's
+source closure stamped into `freesided`, falling back to the daemon build
+when unstamped). A launcher of another launcher build sets `other_build`
+instead, and clears `unreachable`, since it answered: each side refuses the
+other's launcher build before anything else crosses, and the launcher names
+its own in that answer. Only a hello of the daemon's launcher build clears
+`other_build`, so a host that then stops answering carries both. It sets `memory_pressure` when the hello's level isn't normal or
 the hello carries none, and at each daemon start until that run's first
 hello (Cordoned Launches, The Pressure Hold). The first hello adds each class it names a digest for to the
 conformance runner, which runs that class's full pass on the host; only the
