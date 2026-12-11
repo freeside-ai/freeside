@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -141,4 +142,159 @@ func prodReviewConfigurationDigest(
 		return "", err
 	}
 	return daemoncompose.ClaudeReviewConfigurationDigest(cfg)
+}
+
+type deputySelfCheckResult struct {
+	Failed      []string
+	Remediation string
+}
+
+func (r deputySelfCheckResult) passed() bool { return len(r.Failed) == 0 }
+
+func withDeputyStore(
+	ctx context.Context, dbPath string, settings loadedDeputySettings, fn func(*store.Store) error,
+) (err error) {
+	st, _, err := openStoreWithTopicKey(ctx, dbPath, store.Options{
+		ApprovedRecipes: settings.storeRecipes(),
+		ServedBranches: []store.ServedBranch{{
+			RepositoryID: settings.Repository.RepositoryID,
+			Branch:       settings.Repository.BaseRef,
+		}},
+	})
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, st.Close()) }()
+	return fn(st)
+}
+
+func recordDeputyIdentities(
+	ctx context.Context, st *store.Store, settings loadedDeputySettings, now func() time.Time,
+) error {
+	identities, err := deputyIdentities(settings)
+	if err != nil {
+		return err
+	}
+	named := map[domain.AuthIdentityID]bool{domain.AuthIdentityID(settings.AgentTree.ReviewAuthIdentity): true}
+	for _, identity := range identities {
+		named[identity.ID] = true
+	}
+	return st.Write(ctx, func(tx *store.WriteTx) error {
+		recorded, err := tx.ListAuthIdentities(ctx)
+		if err != nil {
+			return err
+		}
+		for _, identity := range recorded {
+			if identity.Enabled && identity.Provider == domain.AuthProviderClaude && identity.Interim.AuthStoreVolume != "" &&
+				!named[identity.ID] {
+				return fmt.Errorf("recorded Claude auth identity %s is neither writer nor the reviewer in the settings: "+
+					"name it in agent_tree, or start on a fresh root", identity.ID)
+			}
+		}
+		for _, identity := range identities {
+			stored, err := tx.GetAuthIdentity(ctx, identity.ID)
+			switch {
+			case err == nil:
+				if !stored.SameFixedBindings(identity) {
+					return fmt.Errorf("recorded auth identity %s differs from the settings", identity.ID)
+				}
+				continue
+			case !errors.Is(err, store.ErrNotFound):
+				return err
+			}
+			if err := tx.RecordAuthIdentity(ctx, identity, now()); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func deputyIdentities(settings loadedDeputySettings) ([]domain.AuthIdentity, error) {
+	writer := func(id, volume string) domain.AuthIdentity {
+		return domain.AuthIdentity{
+			ID: domain.AuthIdentityID(id), Provider: domain.AuthProviderClaude,
+			AuthStoreMutationLease: true, Enabled: true,
+			Interim: domain.InterimClientFacts{AuthStoreVolume: volume, RefreshStrategy: domain.RefreshOnDemand},
+		}
+	}
+	identities := []domain.AuthIdentity{writer(settings.AgentTree.AuthIdentity, settings.AgentTree.AuthVolume)}
+	if second := settings.AgentTree.SecondWriter; second != nil {
+		identities = append(identities, writer(second.AuthIdentity, second.AuthVolume))
+	}
+	if settings.reviewHarness() == domain.HarnessClientCodexCLI {
+		reviewSnapshot, err := filepath.EvalSymlinks(settings.Review.AuthSnapshot)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("review.auth_snapshot %s does not exist: enroll the reviewer before "+
+				"the first start with freesided enroll-codex -db <root>/daemon/freeside.db -project %s "+
+				"-auth-identity %s -input-root <separate login root> -input-file <login auth.json> "+
+				"-auth-store-root %s -auth-store %s (docs/production-walkthrough.md, Enroll The Reviewer "+
+				"Before The First Start); never put a raw codex login at that path",
+				settings.Review.AuthSnapshot, settings.Repository.Project,
+				settings.AgentTree.ReviewAuthIdentity, settings.Review.InputRoot, settings.Review.AuthSnapshot)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("review.auth_snapshot: %w", err)
+		}
+		identities = append(identities, domain.AuthIdentity{
+			ID: domain.AuthIdentityID(settings.AgentTree.ReviewAuthIdentity), Provider: domain.AuthProviderOpenAI,
+			AuthStoreMutationLease: true, Enabled: true,
+			Interim: domain.InterimClientFacts{
+				AuthStoreVolume: reviewSnapshot, RefreshStrategy: domain.RefreshOnDemand,
+				SupportsReadOnlyAuthSnapshot: true,
+			},
+		})
+	}
+	return identities, nil
+}
+
+func deputyAdoptArgs(settings loadedDeputySettings, paths deputyPaths) []string {
+	args := []string{
+		"-db", paths.DB,
+		"-approved-recipe", string(settings.ApprovedRecipe),
+		"-auth-identity", settings.AgentTree.AuthIdentity,
+		"-review-auth-identity", settings.AgentTree.ReviewAuthIdentity,
+		"-cost-owner", settings.AgentTree.CostOwner,
+		"-review-cost-owner", settings.AgentTree.ReviewCostOwner,
+		"-claude-account", settings.AgentTree.ClaudeAccount,
+		"-exporter-image", settings.Images.Exporter,
+		"-review-harness", string(settings.reviewHarness()),
+		"-review-model", settings.Review.Model,
+		"-review-effort", string(settings.Review.Effort),
+		"-terms-basis-date", settings.AgentTree.TermsBasisDate,
+		"-pricing-revision", settings.AgentTree.PricingRevision,
+		"-offer-not-after", settings.AgentTree.OfferNotAfter,
+		"-prompt-package", settings.Prompts.PromptPackage,
+		"-specification-prompt-package", settings.Prompts.SpecificationPromptPackage,
+		"-remediation-prompt-package", settings.Prompts.RemediationPromptPackage,
+	}
+	for _, recipe := range settings.RetainedRecipes {
+		args = append(args, "-approved-recipe", string(recipe))
+	}
+	if settings.reviewHarness() == domain.HarnessClientCodexCLI {
+		args = append(args, "-auth-store-root", settings.Review.InputRoot)
+	}
+	for _, writer := range settings.writerSelections() {
+		args = append(args,
+			"-"+string(writer.role)+"-model", writer.selection.Model,
+			"-"+string(writer.role)+"-effort", string(writer.selection.Effort))
+	}
+	if escalated := settings.Writers.SpecifierEscalated; escalated != nil {
+		args = append(args,
+			"-specifier-escalated-model", escalated.Model,
+			"-specifier-escalated-effort", string(escalated.Effort))
+	}
+	if second := settings.AgentTree.SecondWriter; second != nil {
+		args = append(args,
+			"-second-auth-identity", second.AuthIdentity,
+			"-second-cost-owner", second.CostOwner,
+			"-second-claude-account", second.ClaudeAccount)
+	}
+	if settings.Judgment.Model != "" {
+		args = append(args,
+			"-judgment-model", settings.Judgment.Model,
+			"-judgment-effort", string(settings.Judgment.Effort),
+			"-judgment-publication-author-prompt", settings.Judgment.PublicationAuthorPrompt)
+	}
+	return append(args, "-patch", paths.Patch)
 }

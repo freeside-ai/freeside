@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,8 +10,10 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
+	"os/user"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -18,11 +21,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/admissionauth"
 	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
 	"github.com/freeside-ai/freeside/daemon/internal/agenttree"
 	"github.com/freeside-ai/freeside/daemon/internal/atomicfile"
+	"github.com/freeside-ai/freeside/daemon/internal/claudeinference"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
+	"github.com/freeside-ai/freeside/daemon/internal/daemonshell"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/macverify"
@@ -1249,6 +1255,231 @@ func firstPrelaunchMissing(
 				state.projectImage.RecipeDigest, settings.ApprovedRecipe),
 			Fix: "set approved_recipe to the onboarding's project_image.recipe_digest, " + string(state.projectImage.RecipeDigest),
 		}
+	}
+	return nil
+}
+
+type deputyHomes struct {
+	home, account string
+}
+
+func deputyPreLeaseChecks(
+	settings loadedDeputySettings, paths deputyPaths, tailscaleIPs func() ([]netip.Addr, error),
+) (deputyHomes, error) {
+	if err := checkDeputyDaemonSettings(settings, paths, tailscaleIPs); err != nil {
+		return deputyHomes{}, fmt.Errorf("%w: %w", errDeputyUsage, err)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return deputyHomes{}, err
+	}
+	accountHome, err := currentAccountHome()
+	if err != nil {
+		return deputyHomes{}, err
+	}
+	envPaths := environmentPaths{
+		DB: paths.DB, StateDir: paths.StateRoot,
+		PublicationStateDir: settings.Prod.AppStateDir, PublicationCredentialsDir: settings.Prod.AppCredentialsDir,
+		ReviewInputRoot: settings.Review.InputRoot, ProdAppAuthority: true,
+	}
+	for _, h := range []string{home, accountHome} {
+		if err := checkEnvironment(deputyEnvironment, h, envPaths, settings.Listen); err != nil {
+			return deputyHomes{}, err
+		}
+	}
+	return deputyHomes{home: home, account: accountHome}, nil
+}
+
+func deputyRigAcquireConfig(
+	paths deputyPaths, settings loadedDeputySettings, leaseRoot, note string,
+) (daemonlock.RigAcquireConfig, error) {
+	currentUser, err := user.Current()
+	if err != nil {
+		return daemonlock.RigAcquireConfig{}, fmt.Errorf("identify rig owner user: %w", err)
+	}
+	hostname, err := os.Hostname()
+	if err != nil {
+		return daemonlock.RigAcquireConfig{}, fmt.Errorf("identify rig owner host: %w", err)
+	}
+	return daemonlock.RigAcquireConfig{
+		Owner: daemonlock.RigOwner{
+			User: currentUser.Username, Host: hostname, PID: os.Getpid(), Note: note,
+		},
+		StateRoot: paths.StateRoot, DatabasePath: paths.DB,
+		ListenAddress: settings.Listen, SeedRoot: settings.SeedRoot, LeaseRoot: leaseRoot,
+	}, nil
+}
+
+func writeDeputyAcquisition(path string, lease *daemonlock.RigLease) error {
+	body, err := json.Marshal(daemoncompose.RigHoldOutput{Token: lease.Token(), Manifest: lease.Manifest()})
+	if err != nil {
+		return err
+	}
+	return atomicfile.WriteFile(path, append(body, '\n'), 0o600)
+}
+
+func removeIfPresent(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+var deputyAgentTreePaths = []string{"policy/agents", "policy/fragments", "policy/lineup", "policy/agents.lock"}
+
+func agentTreeMatches(ctx context.Context, patch, checkout, commit, scratch string) (bool, error) {
+	const limit = 1 << 20
+	format, err := runPreflightAuthorGit(ctx, checkout, limit, "rev-parse", "--show-object-format")
+	if err != nil {
+		return false, fmt.Errorf("read the checkout's object format: %w", err)
+	}
+	if err := os.RemoveAll(scratch); err != nil {
+		return false, err
+	}
+	if _, err := runPreflightAuthorGit(ctx, filepath.Dir(scratch), limit,
+		"init", "-q", "--object-format="+strings.TrimSpace(string(format)), scratch); err != nil {
+		return false, fmt.Errorf("create the scratch repository: %w", err)
+	}
+	if _, err := runPreflightAuthorGit(ctx, scratch, limit, "apply", "--index", patch); err != nil {
+		return false, fmt.Errorf("apply the emitted patch: %w", err)
+	}
+	emitted, err := runPreflightAuthorGit(ctx, scratch, limit, "write-tree")
+	if err != nil {
+		return false, fmt.Errorf("write the emitted tree: %w", err)
+	}
+	want, err := runPreflightAuthorGit(ctx, scratch, limit,
+		append([]string{"ls-tree", strings.TrimSpace(string(emitted)), "--"}, deputyAgentTreePaths...)...)
+	if err != nil {
+		return false, fmt.Errorf("list the emitted tree: %w", err)
+	}
+	have, err := runPreflightAuthorGit(ctx, checkout, limit,
+		append([]string{"ls-tree", commit, "--"}, deputyAgentTreePaths...)...)
+	if err != nil {
+		return false, nil
+	}
+	return bytes.Equal(want, have), nil
+}
+
+func deputyPreflightConfig(
+	settings loadedDeputySettings, paths deputyPaths, lease *daemonlock.RigLease,
+	authority *publish.AuthorityWriterLock,
+) preflightConfig {
+	cfg := preflightConfig{
+		AuthorityLock: authority,
+		RigTokenFile:  paths.Acquisition,
+		ServerURL:     "http://" + lease.Manifest().Resources.ListenAddress,
+		ContainerBin:  deputyContainerBin,
+		AgentImage:    settings.Images.Agent, ExporterImage: settings.Images.Exporter,
+		ReviewImage: settings.Images.Review,
+		Repo:        settings.Repository.Repo, RepositoryCheckout: settings.Repository.Checkout,
+		RepositoryID: settings.Repository.RepositoryID,
+		BaseRef:      settings.Repository.BaseRef, BaseSHA: settings.Repository.BaseSHA,
+		ApprovedRecipe: settings.ApprovedRecipe, RetainedRecipes: slices.Clone(settings.RetainedRecipes),
+		AgentTreeCheckout: settings.AgentTree.Checkout, AgentTreeCommit: settings.AgentTree.Commit,
+		AuthVolume:      settings.AgentTree.AuthVolume,
+		ReviewInputRoot: settings.Review.InputRoot, ReviewAuthMode: settings.Review.AuthMode,
+		ReviewAuthSnapshot: settings.Review.AuthSnapshot, ReviewInstructions: settings.Review.Instructions,
+		PublicationStateDir:       settings.Prod.AppStateDir,
+		PublicationCredentialsDir: settings.Prod.AppCredentialsDir,
+		ReviewWorkspaceSizeMB:     unattendedReviewWorkspaceSizeMB,
+		ProjectID:                 settings.Repository.Project,
+		BuildProxy:                settings.Build.Proxy,
+		AllowedPaths:              settings.Repository.AllowedPaths,
+		Launch:                    true,
+		SettingsDigest:            settings.Digest,
+	}
+	if second := settings.AgentTree.SecondWriter; second != nil {
+		cfg.SecondAuthIdentityID = domain.AuthIdentityID(second.AuthIdentity)
+		cfg.SecondAuthVolume = second.AuthVolume
+	}
+	cfg.Judgments = deputyJudgments(settings, "")
+	return cfg
+}
+
+func deputyJudgments(settings loadedDeputySettings, expectedDigest string) daemoncompose.JudgmentConfig {
+	if settings.Judgment.ClaudeBin == "" {
+		return daemoncompose.JudgmentConfig{}
+	}
+	return daemoncompose.JudgmentConfig{
+		CLI:                     claudeinference.Config{Binary: settings.Judgment.ClaudeBin, SHA256: settings.Judgment.ClaudeSHA256},
+		PublicationAuthorPrompt: settings.Judgment.PublicationAuthorPrompt,
+		ExpectedDigest:          expectedDigest,
+	}
+}
+
+func deputyClaudeDriverConfig(
+	settings loadedDeputySettings, paths deputyPaths, judgmentDigest string,
+) daemoncompose.ClaudeDriverConfig {
+	return daemoncompose.NewClaudeDriverConfig(settings.runSettings(deputyContainerBin), daemoncompose.RunLaunch{
+		StateDir: paths.StateRoot, RigTokenFile: paths.Acquisition,
+		AppStateDir: settings.Prod.AppStateDir, AppCredentialsDir: settings.Prod.AppCredentialsDir,
+		ListenPort: listenPort(settings.Listen), JudgmentDigest: judgmentDigest,
+		ProviderEndpoints:     []string{unattendedProviderEndpoints},
+		ReviewWorkspaceSizeMB: unattendedReviewWorkspaceSizeMB,
+		RunConformance:        true,
+		OperatingMode:         domain.ModeUnattended,
+		Build:                 buildVersion(),
+		LauncherBuild:         launcherBuildName(),
+	})
+}
+
+func checkDeputyDaemonSettings(
+	settings loadedDeputySettings, paths deputyPaths, tailscaleIPs func() ([]netip.Addr, error),
+) error {
+	if _, err := loadManualSubmissionConfig(settings.ManualSubmissionConfig); err != nil {
+		return fmt.Errorf("settings: manual_submission_config: %w", err)
+	}
+	if _, err := daemonshell.ResolveListenAddress(settings.Listen, tailscaleIPs); err != nil {
+		return fmt.Errorf("settings: listen: %w", err)
+	}
+	if err := checkDeputyWriterBackend(settings); err != nil {
+		return fmt.Errorf("settings: %w", err)
+	}
+	cfg := deputyClaudeDriverConfig(settings, paths, "")
+	if err := cfg.Validate(); err != nil {
+		return fmt.Errorf("settings: Claude configuration: %w", err)
+	}
+	if _, err := daemoncompose.ReadPromptPackages(cfg); err != nil {
+		return fmt.Errorf("settings: %w", err)
+	}
+	return nil
+}
+
+func checkDeputyWriterBackend(settings loadedDeputySettings) error {
+	var project *domain.ExecutionMode
+	if settings.Repository.ExecutionMode != "" {
+		project = &settings.Repository.ExecutionMode
+	}
+	mode, err := domain.ResolveExecutionMode(project, nil, true)
+	if err != nil {
+		return fmt.Errorf("repository.execution_mode: %w", err)
+	}
+	if mode == domain.ExecutionModeCordoned && settings.Cordon == nil && settings.ExecutionHostLauncher == nil {
+		return fmt.Errorf("repository.execution_mode resolves to %s, but no cordoned backend is configured: "+
+			"set repository.execution_mode to %s, or configure cordon or execution_host_launcher "+
+			"(a configured backend's conformance proof is still checked at start)",
+			domain.ExecutionModeCordoned, domain.ExecutionModeWard)
+	}
+	return nil
+}
+
+func validateLaunchComposition(
+	manifest compositionManifest, identity compositionIdentity,
+	project domain.ProjectID, policy domain.ResolvedPolicy,
+) error {
+	if manifest.SettingsDigest == "" || manifest.Project == "" || manifest.PublicationAuthor == nil {
+		return fmt.Errorf("passing manifest binds no submission and no launch: %w", domain.ErrParentKeyMismatch)
+	}
+	if project != manifest.Project {
+		return fmt.Errorf("project %s is not the run's project %s: %w", project, manifest.Project, domain.ErrParentKeyMismatch)
+	}
+	if identity.CommitAuthor != *manifest.PublicationAuthor {
+		return fmt.Errorf("publication commit_author %s[bot] (%d) is not the run's App bot %s[bot] (%d): %w",
+			identity.CommitAuthor.AppSlug, identity.CommitAuthor.BotUserID,
+			manifest.PublicationAuthor.AppSlug, manifest.PublicationAuthor.BotUserID, domain.ErrParentKeyMismatch)
+	}
+	if _, err := admissionauth.ResolvedPathAllowlist(policy, policy.Digest, manifest.AllowedPaths); err != nil {
+		return fmt.Errorf("paths policy against the run's allowed paths: %w", err)
 	}
 	return nil
 }

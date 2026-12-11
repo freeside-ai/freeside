@@ -19,7 +19,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/freeside-ai/freeside/daemon/internal/admissionauth"
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
@@ -1101,27 +1100,6 @@ func (e duplicateSourceError) Error() string {
 }
 
 func (e duplicateSourceError) Unwrap() error { return errDuplicateSource }
-
-func validateLaunchComposition(
-	manifest compositionManifest, identity compositionIdentity,
-	project domain.ProjectID, policy domain.ResolvedPolicy,
-) error {
-	if manifest.SettingsDigest == "" || manifest.Project == "" || manifest.PublicationAuthor == nil {
-		return fmt.Errorf("passing manifest binds no submission and no launch: %w", domain.ErrParentKeyMismatch)
-	}
-	if project != manifest.Project {
-		return fmt.Errorf("project %s is not the run's project %s: %w", project, manifest.Project, domain.ErrParentKeyMismatch)
-	}
-	if identity.CommitAuthor != *manifest.PublicationAuthor {
-		return fmt.Errorf("publication commit_author %s[bot] (%d) is not the run's App bot %s[bot] (%d): %w",
-			identity.CommitAuthor.AppSlug, identity.CommitAuthor.BotUserID,
-			manifest.PublicationAuthor.AppSlug, manifest.PublicationAuthor.BotUserID, domain.ErrParentKeyMismatch)
-	}
-	if _, err := admissionauth.ResolvedPathAllowlist(policy, policy.Digest, manifest.AllowedPaths); err != nil {
-		return fmt.Errorf("paths policy against the run's allowed paths: %w", err)
-	}
-	return nil
-}
 
 type deputyLaunch struct {
 	ManifestDigest domain.Digest
