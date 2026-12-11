@@ -1741,6 +1741,10 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         #expect(await bootstrapCalls.count == 1)
         #expect(await clock.sleepRequest(1) == .init(offset: .seconds(35)))
 
+        let operations = OperationRecorder()
+        await server.setBeforeRespond { operationID in
+            await operations.append(operationID)
+        }
         await server.advance(itemID: "item-spec_approval")
         try #require(await clock.sleepRequest(2) == .init(offset: .zero))
         await server.waitForHeldRevisionRequests(1)
@@ -1748,9 +1752,106 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         #expect(await bootstrapCalls.count == 2)
         #expect(coordinator.cursors?.lastFullSnapshotRevision == start + 1)
         #expect(coordinator.store.freshness == .fresh)
-        #expect(await server.receivedRevisionAfters == [nil, start, nil, start + 1])
+        #expect(await server.receivedRevisionAfters == [nil, start, start + 1])
+        let recorded = await operations.recorded
+        #expect(Array(recorded.prefix(2)) == ["getHealth", "getSyncBootstrap"])
+        #expect(recorded.filter { $0 == "getSyncRevision" }.count == 1)
         loop.cancel()
         await loop.value
+    }
+
+    @Test func heartbeatLoopDropsAnnouncedRevisionWhenHealthFails() async throws {
+        let server = MockServer()
+        await server.setRevisionWaitBound(.seconds(3600))
+        let coordinator = makeCoordinator(server: server)
+        let clock = ManualClock()
+
+        let interval = Duration.seconds(3600)
+        let floor = Duration.seconds(1)
+        let loop = Task {
+            await coordinator.heartbeatLoop(every: interval, changeFloor: floor, clock: clock)
+        }
+        defer { loop.cancel() }
+        await server.waitForHeldRevisionRequests(1)
+        let start = try #require(coordinator.cursors).lastFullSnapshotRevision
+        #expect(await clock.sleepRequest(1) == .init(offset: .seconds(35)))
+
+        await server.advance(itemID: "item-spec_approval")
+        let held = await clock.sleepRequest(2)
+        try #require(held == .init(offset: floor))
+
+        await coordinator.refresh()
+        #expect(coordinator.cursors?.lastFullSnapshotRevision == start + 1)
+        #expect(coordinator.cursors?.highestObservedServerRevision == start + 1)
+        #expect(coordinator.store.freshness == .fresh)
+
+        let operations = OperationRecorder()
+        await server.setBeforeRespond { operationID in
+            await operations.append(operationID)
+            throw MockOutage()
+        }
+
+        clock.advance(to: held)
+        let backoff = await clock.sleepRequest(3)
+        loop.cancel()
+        await loop.value
+
+        #expect(backoff == held.advanced(by: interval))
+        #expect(coordinator.store.freshness == .unreachable)
+        #expect(await operations.recorded == ["getHealth", "getSyncRevision", "listRuns"])
+    }
+
+    @Test func adoptingAnUnchangedSnapshotDoesNotNotifyUnchangedProperties() async throws {
+        let server = MockServer()
+        let coordinator = makeCoordinator(server: server)
+        await coordinator.bootstrap()
+        let taskID = try #require(
+            coordinator.tasks.first { $0.task.run_ids.contains(RunFixtures.activeRunID) }
+        ).task.id
+        await coordinator.refreshTimeline(for: RunFixtures.activeRunID)
+        await coordinator.refreshTaskTimeline(for: taskID)
+        #expect(!coordinator.answeredRunTimelineIDs.isEmpty)
+        #expect(!coordinator.answeredTaskTimelineIDs.isEmpty)
+
+        final class NotificationFlag: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = false
+            var fired: Bool { lock.withLock { value } }
+            func mark() { lock.withLock { value = true } }
+        }
+
+        func track(_ name: String, read: () -> Void) -> (String, NotificationFlag) {
+            let flag = NotificationFlag()
+            withObservationTracking {
+                read()
+            } onChange: {
+                flag.mark()
+            }
+            return (name, flag)
+        }
+
+        let tracked: [(String, NotificationFlag)] = [
+            track("runs") { _ = coordinator.runs },
+            track("schedules") { _ = coordinator.schedules },
+            track("usagePools") { _ = coordinator.usagePools },
+            track("agentCatalog") { _ = coordinator.agentCatalog },
+            track("tasks") { _ = coordinator.tasks },
+            track("configuredProjects") { _ = coordinator.configuredProjects },
+            track("routingPolicy") { _ = coordinator.routingPolicy },
+            track("workflowPolicy") { _ = coordinator.workflowPolicy },
+            track("unattendedOperation") { _ = coordinator.unattendedOperation },
+            track("timelinesByRunID") { _ = coordinator.timelinesByRunID },
+            track("answeredRunTimelineIDs") { _ = coordinator.answeredRunTimelineIDs },
+            track("answeredTaskTimelineIDs") { _ = coordinator.answeredTaskTimelineIDs },
+            track("store.snapshotsByID") { _ = coordinator.store.snapshotsByID },
+            track("store.conversationsByID") { _ = coordinator.store.conversationsByID },
+            track("store.openSnapshots") { _ = coordinator.store.openSnapshots },
+        ]
+
+        await coordinator.bootstrap()
+
+        let notified = tracked.filter { $0.1.fired }.map(\.0)
+        #expect(notified.isEmpty, "Unexpected notifications: \(notified)")
     }
 
     @Test func manualRefreshDuringALongPollDoesNotJoinIt() async throws {
@@ -1834,6 +1935,46 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         #expect(await server.receivedRevisionAfters.prefix(4) == [nil, after, nil, after])
     }
 
+    @Test func anIdleLongPollTimeoutReadsNoRunList() async throws {
+        let server = MockServer()
+        await server.setRevisionWaitBound(.seconds(3600))
+        let coordinator = makeCoordinator(server: server)
+        let clock = ManualClock()
+        let revisionCalls = Counter()
+        let runCalls = Counter()
+        let secondLongPoll = AsyncGate()
+        await server.setBeforeRespond { operationID in
+            switch operationID {
+            case "getSyncRevision":
+                if await revisionCalls.incrementAndGet() == 4 { await secondLongPoll.open() }
+            case "listRuns":
+                await runCalls.increment()
+            default:
+                break
+            }
+        }
+
+        let interval = Duration.seconds(3600)
+        let waitLimit = Duration.seconds(35)
+        let loop = Task {
+            await coordinator.heartbeatLoop(every: interval, waitLimit: waitLimit, clock: clock)
+        }
+        defer { loop.cancel() }
+        await server.waitForHeldRevisionRequests(1)
+        let limit = await clock.sleepRequest(1)
+        try #require(limit == .init(offset: waitLimit))
+        clock.advance(to: limit)
+        let backoff = await clock.sleepRequest(2)
+        try #require(backoff == .init(offset: interval))
+        clock.advance(to: backoff)
+        await secondLongPoll.wait()
+        loop.cancel()
+        await loop.value
+
+        #expect(await runCalls.count == 0)
+        #expect(coordinator.store.freshness == .fresh)
+    }
+
     @Test func heartbeatLoopBacksOffAfterAFailedLongPoll() async throws {
         let server = MockServer()
         let coordinator = makeCoordinator(server: server)
@@ -1872,13 +2013,13 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         let bootstrapCalls = Counter()
         let reached = AsyncGate()
         let release = AsyncGate()
-        let firstRunList = ScriptedResponses([.hold(reached: reached, release: release)])
+        let firstHeartbeat = ScriptedResponses([.hold(reached: reached, release: release)])
         await server.setAfterRespond { operationID in
             switch operationID {
             case "getSyncBootstrap":
                 await bootstrapCalls.increment()
-            case "listRuns":
-                try await firstRunList.next()
+            case "getSyncRevision":
+                try await firstHeartbeat.next()
             default:
                 break
             }
@@ -1927,7 +2068,7 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         #expect(coordinator.lastUpdatedAt != nil)
     }
 
-    @Test func aRoundSkipsTheRunListOnlyAfterAdoptingABootstrap() async {
+    @Test func aRoundSkipsTheRunListWhenItsHeartbeatEndsFresh() async {
         let server = MockServer()
         let coordinator = makeCoordinator(server: server)
         let bootstrapCalls = Counter()
@@ -1954,7 +2095,7 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         await coordinator.refresh()
 
         #expect(await bootstrapCalls.count == 1)
-        #expect(await runCalls.count == 1)
+        #expect(await runCalls.count == 0)
         #expect(coordinator.store.freshness == .fresh)
     }
 
@@ -2000,8 +2141,12 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         let coordinator = makeCoordinator(server: server)
         await coordinator.bootstrap()
         let before = try #require(coordinator.cursors)
+        let failOpeningHeartbeat = OneShot()
         let mutation = OneShot()
         await server.setBeforeRespond { operationID in
+            if operationID == "getSyncRevision", await failOpeningHeartbeat.fire() {
+                throw MockServer.ForcedStatus(500)
+            }
             if operationID == "listRuns", await mutation.fire() {
                 await server.advanceRun(id: RunFixtures.activeRunID)
             }
@@ -2055,7 +2200,7 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         let coordinator = makeCoordinator(server: server)
         await coordinator.bootstrap()
         await server.setBeforeRespond { operationID in
-            if operationID == "listRuns" { throw MockOutage() }
+            if operationID == "getSyncRevision" { throw MockOutage() }
         }
 
         await coordinator.refresh()
