@@ -96,6 +96,15 @@ func (f *onboardGitHubFixture) setGranted(ids ...int64) {
 	f.mu.Unlock()
 }
 
+func (f *onboardGitHubFixture) setRepoReadID(full string, id int64) {
+	f.mu.Lock()
+	if repo, ok := f.reposByName[full]; ok {
+		repo.id = id
+		f.reposByName[full] = repo
+	}
+	f.mu.Unlock()
+}
+
 func (f *onboardGitHubFixture) handle(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	granted := slices.Clone(f.grantedIDs)
@@ -162,6 +171,13 @@ func (f *onboardGitHubFixture) handle(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/repos/") {
 		rest := strings.TrimPrefix(r.URL.Path, "/repos/")
 		parts := strings.SplitN(rest, "/", 3)
+		if len(parts) == 2 {
+			full := parts[0] + "/" + parts[1]
+			if repo, ok := reposByName[full]; ok {
+				_, _ = fmt.Fprintf(w, `{"id":%d,"default_branch":%q}`, repo.id, repo.branch)
+				return
+			}
+		}
 		if len(parts) == 3 {
 			full := parts[0] + "/" + parts[1]
 			repo, ok := reposByName[full]
@@ -190,6 +206,9 @@ func (f *onboardGitHubFixture) handleRepoAudit(w http.ResponseWriter, r *http.Re
 	case "contents/.github/workflows/ci.yml":
 		encoded := base64.StdEncoding.EncodeToString([]byte(wfYAML))
 		_, _ = fmt.Fprintf(w, `{"type":"file","encoding":"base64","content":%q,"sha":"wf-blob","path":".github/workflows/ci.yml"}`, encoded)
+	case "contents/.freeside/verify.json":
+		encoded := base64.StdEncoding.EncodeToString([]byte(onboardTestRecipeBody))
+		_, _ = fmt.Fprintf(w, `{"type":"file","encoding":"base64","content":%q,"sha":"recipe-blob","path":".freeside/verify.json"}`, encoded)
 	case "environments":
 		_, _ = io.WriteString(w, `{"total_count":0,"environments":[]}`)
 	case "actions/runners":
@@ -590,12 +609,11 @@ func (f *daemonOnboardFixture) noImageArgs(repo string, repoID int64, project st
 		"-credentials-dir", f.credsDir,
 		"-registration-id", strconv.FormatInt(onboardTestRegID, 10),
 		"-repository-id", strconv.FormatInt(repoID, 10),
-		"-commit", f.commitSHA,
 		"-base-ref", "main",
 		"-review-config-digest", onboardTestReviewDigest,
 		"-no-image",
 		"-project", project,
-		"-source", f.sourceDir,
+		"-allowed-path", "src/**",
 	}
 }
 
@@ -632,14 +650,24 @@ func runStoppedOnboard(
 	if err != nil {
 		return err
 	}
-	defer func() { err = withIntentRecovery(err, args) }()
-	recipe, err := readOnboardRecipe(ctx, cfg)
-	if err != nil {
-		return err
+	defer func() { err = withIntentRecovery(err, args, cfg.RepositoryID) }()
+	if cfg.StateDir == "" {
+		return errors.New("-state-dir is required")
+	}
+	var recipe []byte
+	if !cfg.NoImage {
+		recipe, err = readOnboardRecipe(ctx, cfg)
+		if err != nil {
+			return err
+		}
 	}
 	if cfg.NoImage {
+		cfg, err = resolveNoImageConfig(ctx, st, authority, ks, cfg)
+		if err != nil {
+			return err
+		}
 		if err := operations.CheckNoImageProject(
-			ctx, st, cfg.Project, cfg.Repository, cfg.RepositoryID, cfg.BaseRef,
+			ctx, st, cfg.Project, cfg.Repository, cfg.RepositoryID, cfg.BaseRef, cfg.AllowedPaths,
 		); err != nil {
 			return err
 		}
@@ -893,6 +921,72 @@ func TestOnboardRunsInExecutingProdMatchesStoppedDaemon(t *testing.T) {
 	if !reflect.DeepEqual(liveBinding, stoppedBinding) || liveBinding.RepositoryID != onboardTestNoImgRepoID {
 		t.Fatalf("recipe_binding differs:\nin-daemon: %+v\nstopped:   %+v", liveBinding, stoppedBinding)
 	}
+
+	t.Run("minimal no-image flags through running daemon", func(t *testing.T) {
+		t.Parallel()
+		f := newDaemonOnboardFixture(t, daemonOnboardOptions{
+			sourceDir:  live.sourceDir,
+			commitSHA:  live.commitSHA,
+			recipePath: live.recipePath,
+		})
+		openArgs := []string{
+			"example/noimg", "-db", f.dbPath, "-no-image",
+			"-repository-id", strconv.FormatInt(onboardTestNoImgRepoID, 10),
+			"-review-config-digest", onboardTestReviewDigest,
+			"-allowed-path", "src/**",
+		}
+		var out bytes.Buffer
+		if err := f.run(t.Context(), openArgs, &out, io.Discard); err != nil {
+			t.Fatalf("open intent: %v", err)
+		}
+		intent := decodeNormalizedIntent(t, out.Bytes())
+		if intent.Status != "installation_pending" {
+			t.Fatalf("intent = %+v, want installation_pending", intent)
+		}
+		f.github.setGranted(onboardTestServedRepoID, onboardTestNoImgRepoID)
+
+		resumeArgs := []string{
+			"example/noimg", "-db", f.dbPath, "-no-image",
+			"-review-config-digest", onboardTestReviewDigest,
+			"-allowed-path", "src/**", "-resume",
+		}
+		out.Reset()
+		if err := f.run(t.Context(), resumeArgs, &out, io.Discard); err != nil {
+			t.Fatalf("resume review: %v", err)
+		}
+		review, _ := decodeNormalizedOnboardResult(t, out.Bytes())
+		if review.Status != "review_required" || review.Project == nil ||
+			review.Project.ProjectID != "noimg" || review.Project.BaseRef != "main" {
+			t.Fatalf("review = %+v", review)
+		}
+
+		out.Reset()
+		if err := f.run(t.Context(), append(slices.Clone(resumeArgs), "-approve", string(review.ApprovalDigest)), &out, io.Discard); err != nil {
+			t.Fatalf("approve: %v", err)
+		}
+		complete, _ := decodeNormalizedOnboardResult(t, out.Bytes())
+		if complete.Status != "complete" || complete.RecipeBinding == nil {
+			t.Fatalf("complete = %+v", complete)
+		}
+		var rec domain.ProjectSettingsRecord
+		if err := f.st.Read(t.Context(), func(tx *store.ReadTx) error {
+			var err error
+			rec, err = tx.ProjectSettingsRecord(t.Context(), "noimg")
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		settings, err := rec.Settings()
+		if err != nil {
+			t.Fatalf("Settings() = %v", err)
+		}
+		if err := daemoncompose.CheckProjectSettings(settings); err != nil {
+			t.Fatalf("CheckProjectSettings() = %v", err)
+		}
+		if !settings.Enabled.Enabled || settings.Repository.BaseRef != "main" {
+			t.Fatalf("settings = %+v", settings)
+		}
+	})
 
 	t.Run("recover-installation", func(t *testing.T) {
 		t.Parallel()
@@ -1193,6 +1287,105 @@ func TestOnboardInDaemonRefusalsWriteNothing(t *testing.T) {
 				return f.noImageArgs("example/noimg", onboardTestNoImgRepoID, "project-bound")
 			},
 			want: []string{"project-bound", "example/served"},
+		},
+		{
+			name:      "no-image with defaulted state-dir and stored served repository",
+			repoName:  "example/served",
+			repoID:    onboardTestServedRepoID,
+			projectID: "served",
+			mutate: func(t *testing.T, f *daemonOnboardFixture) {
+				if err := f.st.Write(t.Context(), func(tx *store.WriteTx) error {
+					if _, err := tx.AppendProjectSettingsRevision(t.Context(), domain.ProjectSettingsInput{
+						ProjectID: "served",
+						Section:   domain.ProjectSectionRepository,
+						Value: json.RawMessage(fmt.Sprintf(
+							`{"repo":"example/served","repository_id":%d,"base_ref":"main"}`,
+							onboardTestServedRepoID,
+						)),
+						SetBy: "cli:test",
+					}, time.Now().UTC()); err != nil {
+						return err
+					}
+					_, err := tx.AppendProjectSettingsRevision(t.Context(), domain.ProjectSettingsInput{
+						ProjectID: "served",
+						Section:   domain.ProjectSectionAllowedPaths,
+						Value:     json.RawMessage(`["src/**"]`),
+						SetBy:     "cli:test",
+					}, time.Now().UTC())
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+			},
+			editArgs: func(_ *testing.T, f *daemonOnboardFixture, _ []string) []string {
+				return []string{
+					"example/served", "-db", f.dbPath, "-no-image",
+					"-review-config-digest", onboardTestReviewDigest,
+				}
+			},
+			want: []string{"already served", "stop-and-start"},
+		},
+		{
+			name:      "no-image with mismatched stored allowed_paths",
+			repoName:  "example/noimg",
+			repoID:    onboardTestNoImgRepoID,
+			projectID: "noimg",
+			mutate: func(t *testing.T, f *daemonOnboardFixture) {
+				if err := f.st.Write(t.Context(), func(tx *store.WriteTx) error {
+					_, err := tx.AppendProjectSettingsRevision(t.Context(), domain.ProjectSettingsInput{
+						ProjectID: "noimg",
+						Section:   domain.ProjectSectionAllowedPaths,
+						Value:     json.RawMessage(`["lib/**"]`),
+						SetBy:     "cli:test",
+					}, time.Now().UTC())
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+			},
+			editArgs: func(_ *testing.T, f *daemonOnboardFixture, _ []string) []string {
+				return []string{
+					"example/noimg", "-db", f.dbPath, "-no-image",
+					"-repository-id", strconv.FormatInt(onboardTestNoImgRepoID, 10),
+					"-review-config-digest", onboardTestReviewDigest,
+					"-allowed-path", "src/**",
+				}
+			},
+			want: []string{"allowed_paths"},
+		},
+		{
+			name:      "no-image default-branch read re-checks repository ID",
+			repoName:  "example/noimg",
+			repoID:    onboardTestNoImgRepoID,
+			projectID: "noimg",
+			mutate: func(t *testing.T, f *daemonOnboardFixture) {
+				if err := f.authority.UpdateDocument(t.Context(), func(doc *publish.InstallationAuthorityDocument) error {
+					doc.Registrations[0].TrustedInstallations[0].RepositoryIDs = []int64{
+						onboardTestServedRepoID, onboardTestNoImgRepoID,
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+				f.github.setGranted(onboardTestServedRepoID, onboardTestNoImgRepoID)
+				if err := f.janitor.RunScheduledPass(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				f.github.setRepoReadID("example/noimg", 999)
+			},
+			editArgs: func(_ *testing.T, f *daemonOnboardFixture, _ []string) []string {
+				return []string{
+					"example/noimg", "-db", f.dbPath, "-no-image",
+					"-repository-id", strconv.FormatInt(onboardTestNoImgRepoID, 10),
+					"-review-config-digest", onboardTestReviewDigest,
+					"-allowed-path", "src/**",
+				}
+			},
+			want: []string{
+				"repository ID 999",
+				"example/noimg",
+				fmt.Sprintf("not %d", onboardTestNoImgRepoID),
+			},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

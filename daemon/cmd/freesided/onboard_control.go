@@ -77,10 +77,13 @@ func (p *pairingControl) registerOnboardRoute(mux *http.ServeMux, host *daemonco
 			writeControlError(w, err)
 			return
 		}
-		recipe, err := readOnboardRecipe(r.Context(), cfg)
-		if err != nil {
-			writeControlError(w, err)
-			return
+		var recipe []byte
+		if !cfg.NoImage {
+			recipe, err = readOnboardRecipe(r.Context(), cfg)
+			if err != nil {
+				writeControlError(w, err)
+				return
+			}
 		}
 		cmdCtx, done, err := host.Begin(r.Context())
 		if err != nil {
@@ -130,7 +133,7 @@ func (p *pairingControl) registerOnboardRoute(mux *http.ServeMux, host *daemonco
 		var out bytes.Buffer
 		env := newDaemonOnboardEnv(host, &out, stream)
 		runErr := runOnboardWithEnv(runCtx, cfg, args, recipe, env)
-		runErr = withIntentRecovery(runErr, args)
+		runErr = withIntentRecovery(runErr, args, cfg.RepositoryID)
 		var result commandOutput
 		if out.Len() > 8<<20 {
 			result.Error = "command output exceeds control limit"
@@ -152,6 +155,37 @@ func validateDaemonOnboardRequest(
 	if err != nil || reqDB != dbPath {
 		return onboardConfig{}, errors.New("database path mismatch")
 	}
+	if cfg.NoImage {
+		if cfg.StateDir != "" {
+			if err := matchDaemonDir("-state-dir", cfg.StateDir, host.StateDir); err != nil {
+				return onboardConfig{}, err
+			}
+		}
+		if cfg.CredentialsDir != "" {
+			if err := matchDaemonDir("-credentials-dir", cfg.CredentialsDir, host.CredentialsDir); err != nil {
+				return onboardConfig{}, err
+			}
+		}
+	} else {
+		if err := matchDaemonDir("-state-dir", cfg.StateDir, host.StateDir); err != nil {
+			return onboardConfig{}, err
+		}
+		credsDir := cfg.CredentialsDir
+		if credsDir == "" {
+			credsDir = filepath.Join(filepath.Dir(cfg.StateDir), "credentials")
+		}
+		if err := matchDaemonDir("-credentials-dir", credsDir, host.CredentialsDir); err != nil {
+			return onboardConfig{}, err
+		}
+	}
+	cfg.StateDir = host.StateDir
+	cfg.CredentialsDir = host.CredentialsDir
+	if cfg.NoImage {
+		cfg, err = resolveNoImageConfig(ctx, host.Store, host.Authority, host.Keystore, cfg)
+		if err != nil {
+			return onboardConfig{}, err
+		}
+	}
 	if host.ServesRepository(cfg.RepositoryID) {
 		return onboardConfig{}, fmt.Errorf(
 			"onboard: repository %d is already served by this running daemon; "+
@@ -159,18 +193,6 @@ func validateDaemonOnboardRequest(
 				"(freesided execution pause, stop the daemon, run freesided onboard, start, and freesided execution resume)",
 			cfg.RepositoryID)
 	}
-	if err := matchDaemonDir("-state-dir", cfg.StateDir, host.StateDir); err != nil {
-		return onboardConfig{}, err
-	}
-	credsDir := cfg.CredentialsDir
-	if credsDir == "" {
-		credsDir = filepath.Join(filepath.Dir(cfg.StateDir), "credentials")
-	}
-	if err := matchDaemonDir("-credentials-dir", credsDir, host.CredentialsDir); err != nil {
-		return onboardConfig{}, err
-	}
-	cfg.StateDir = host.StateDir
-	cfg.CredentialsDir = host.CredentialsDir
 
 	if cfg.GitPath != "" {
 		if err := matchDaemonTool("-git", cfg.GitPath, host.GitPath); err != nil {
@@ -224,7 +246,7 @@ func validateDaemonOnboardRequest(
 	}
 	if cfg.NoImage {
 		if err := operations.CheckNoImageProject(
-			ctx, host.Store, cfg.Project, cfg.Repository, cfg.RepositoryID, cfg.BaseRef,
+			ctx, host.Store, cfg.Project, cfg.Repository, cfg.RepositoryID, cfg.BaseRef, cfg.AllowedPaths,
 		); err != nil {
 			return onboardConfig{}, err
 		}

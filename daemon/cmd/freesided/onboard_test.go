@@ -21,6 +21,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/operations"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
@@ -423,47 +424,172 @@ func TestParseOnboardConfigRepositoryPosition(t *testing.T) {
 
 func TestParseOnboardConfigNoImage(t *testing.T) {
 	t.Parallel()
-	base := []string{
+	minimal := []string{
+		"example/repo", "-db", "/tmp/freeside.db", "-no-image",
+		"-review-config-digest", "sha256:review", "-allowed-path", "src/**",
+	}
+	cfg, err := parseOnboardConfig(minimal, io.Discard)
+	if err != nil || !cfg.NoImage || cfg.Project != "repo" || !slices.Equal(cfg.AllowedPaths, []string{"src/**"}) ||
+		cfg.StateDir != "" || cfg.RegistrationID != 0 || cfg.RepositoryID != 0 || cfg.BaseRef != "" {
+		t.Fatalf("minimal config = %+v, %v; want defaults resolved later", cfg, err)
+	}
+	cfgExplicit, err := parseOnboardConfig(append(slices.Clone(minimal),
+		"-state-dir", "/tmp/freeside-state", "-project", "project-x", "-allowed-path", "docs/**",
+		"-repository-id", "44",
+	), io.Discard)
+	if err != nil || cfgExplicit.Project != "project-x" || !slices.Equal(cfgExplicit.AllowedPaths, []string{"src/**", "docs/**"}) {
+		t.Fatalf("explicit config = %+v, %v", cfgExplicit, err)
+	}
+	imageBase := []string{
 		"example/repo", "-db", "/tmp/freeside.db", "-state-dir", "/tmp/freeside-state",
 		"-registration-id", "11", "-repository-id", "44",
 		"-commit", "0123456789012345678901234567890123456789", "-base-ref", "main",
 		"-review-config-digest", "sha256:review",
 	}
-	noImage := []string{"-no-image", "-project", "project-x", "-source", "/tmp/source"}
-	cfg, err := parseOnboardConfig(append(slices.Clone(base), noImage...), io.Discard)
-	if err != nil || !cfg.NoImage || cfg.Project != "project-x" {
-		t.Fatalf("config = %+v, %v; want a no-image request for project-x", cfg, err)
-	}
 	refusals := map[string]struct {
 		args []string
 		want string
 	}{
-		"no project":  {[]string{"-no-image", "-source", "/tmp/source"}, "-project is required"},
-		"no source":   {[]string{"-no-image", "-project", "project-x"}, "-source is required"},
-		"recipe file": {append(slices.Clone(noImage), "-recipe", "/tmp/verify.json"), "drop -recipe"},
-		"project with an image": {
-			[]string{"-source", "/tmp/source", "-base-image", "example.invalid/agent@sha256:test", "-base-build-ref", "local/agent:test", "-project", "project-x"},
-			"-project names the project -no-image binds",
-		},
-		"neither image nor -no-image": {[]string{"-source", "/tmp/source"}, "-base-image is required"},
+		"commit with -no-image":       {append(slices.Clone(minimal), "-commit", "0123456789012345678901234567890123456789"), "drop -commit"},
+		"source with -no-image":       {append(slices.Clone(minimal), "-source", "/tmp/source"), "drop -source"},
+		"recipe with -no-image":       {append(slices.Clone(minimal), "-recipe", "/tmp/verify.json"), "drop -recipe"},
+		"match-everything allowed":    {append(slices.Clone(minimal), "-allowed-path", "**"), "explicit declared paths"},
+		"match-everything slash":      {append(slices.Clone(minimal), "-allowed-path", "**/*"), "explicit declared paths"},
+		"project with an image":       {append(slices.Clone(imageBase), "-source", "/tmp/source", "-base-image", "example.invalid/agent@sha256:test", "-base-build-ref", "local/agent:test", "-project", "project-x"), "-project names the project -no-image binds"},
+		"allowed-path with an image":  {append(slices.Clone(imageBase), "-source", "/tmp/source", "-base-image", "example.invalid/agent@sha256:test", "-base-build-ref", "local/agent:test", "-allowed-path", "src/**"), "-allowed-path names the project's allowed_paths"},
+		"neither image nor -no-image": {append(slices.Clone(imageBase), "-source", "/tmp/source"), "-base-image is required"},
 	}
 	for _, name := range onboardImageFlags {
 		refusals["-"+name] = struct {
 			args []string
 			want string
-		}{append(slices.Clone(noImage), "-"+name, "1"), "-no-image builds no project image; drop -" + name}
+		}{append(slices.Clone(minimal), "-"+name, "1"), "-no-image builds no project image; drop -" + name}
 	}
 	for name, tc := range refusals {
 		t.Run(name, func(t *testing.T) {
-			_, err := parseOnboardConfig(append(slices.Clone(base), tc.args...), io.Discard)
+			_, err := parseOnboardConfig(tc.args, io.Discard)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want %q", err, tc.want)
 			}
 		})
 	}
+
+	t.Run("resolver fills defaults and refuses missing repository-id or allowed-path", func(t *testing.T) {
+		root := t.TempDir()
+		stateDir := filepath.Join(root, "state")
+		credsDir := filepath.Join(root, "credentials")
+		for _, dir := range []string{stateDir, credsDir} {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		st := storetest.Open(t, filepath.Join(root, "freeside.db"), store.Options{})
+		lock, err := publish.AcquireAuthorityWriterLock(stateDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = lock.Close() })
+		authority, err := publish.NewInstallationAuthorityStore(lock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := authority.InitializeDocument(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		ks, err := publish.NewKeystore(lock, credsDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		app := publish.AppCredentials{
+			Owner: "example", OwnerID: 42, Visibility: publish.AppVisibilityPublic,
+			AppID: 91, Name: "Freeside", Slug: "freeside", ClientID: "Iv1.test", Key: setupTestKey(t),
+		}
+		if err := ks.SaveApp(app); err != nil {
+			t.Fatal(err)
+		}
+		if err := authority.InitializeRegistration(t.Context(), app.Registration()); err != nil {
+			t.Fatal(err)
+		}
+		if err := authority.UpdateDocument(t.Context(), func(doc *publish.InstallationAuthorityDocument) error {
+			doc.Registrations[0].TrustedInstallations = []publish.TrustedInstallationRecord{{
+				InstallationID: 777, Account: "Example", AccountID: 42, RepositoryIDs: []int64{44},
+			}}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		baseCfg, err := parseOnboardConfig([]string{
+			"example/second", "-db", filepath.Join(root, "freeside.db"), "-state-dir", stateDir,
+			"-no-image", "-review-config-digest", "sha256:review", "-allowed-path", "src/**",
+		}, io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := resolveNoImageConfig(t.Context(), st, authority, ks, baseCfg); err == nil ||
+			!strings.Contains(err.Error(), "-repository-id is required") ||
+			!strings.Contains(err.Error(), "gh api repos/example/second --jq .id") {
+			t.Fatalf("missing repository-id err = %v", err)
+		}
+
+		withRepoID := baseCfg
+		withRepoID.RepositoryID = 55
+		resolved, err := resolveNoImageConfig(t.Context(), st, authority, ks, withRepoID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resolved.RegistrationID != 91 || resolved.Account != "Example" || resolved.AccountID != 42 ||
+			resolved.InstallationID != 777 || resolved.Project != "second" {
+			t.Fatalf("resolved = %+v", resolved)
+		}
+
+		noPaths := withRepoID
+		noPaths.AllowedPaths = nil
+		if _, err := resolveNoImageConfig(t.Context(), st, authority, ks, noPaths); err == nil ||
+			!strings.Contains(err.Error(), "-allowed-path is required") || !strings.Contains(err.Error(), "src/**") {
+			t.Fatalf("missing allowed-path err = %v", err)
+		}
+
+		if _, err := operations.BeginInstallation(t.Context(), authority, operations.InstallationIntentRequest{
+			RegistrationID: 91, Account: "example", AccountID: 42, InstallationID: 777,
+			RepositoryID: 55, ExpiresAt: time.Now().UTC().Add(time.Hour),
+		}, time.Now); err != nil {
+			t.Fatal(err)
+		}
+		resumeCfg := baseCfg
+		resumeCfg.Resume = true
+		resolvedResume, err := resolveNoImageConfig(t.Context(), st, authority, ks, resumeCfg)
+		if err != nil || resolvedResume.RepositoryID != 55 || resolvedResume.InstallationID != 777 {
+			t.Fatalf("resume resolved = %+v, %v", resolvedResume, err)
+		}
+
+		if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
+			if _, err := tx.AppendProjectSettingsRevision(t.Context(), domain.ProjectSettingsInput{
+				ProjectID: "second", Section: domain.ProjectSectionRepository,
+				Value: json.RawMessage(`{"repo":"example/second","repository_id":55,"base_ref":"dev"}`),
+				SetBy: "cli:test",
+			}, time.Now().UTC()); err != nil {
+				return err
+			}
+			_, err := tx.AppendProjectSettingsRevision(t.Context(), domain.ProjectSettingsInput{
+				ProjectID: "second", Section: domain.ProjectSectionAllowedPaths,
+				Value: json.RawMessage(`["cmd/**"]`), SetBy: "cli:test",
+			}, time.Now().UTC())
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		storedCfg := baseCfg
+		storedCfg.AllowedPaths = nil
+		resolvedStored, err := resolveNoImageConfig(t.Context(), st, authority, ks, storedCfg)
+		if err != nil || resolvedStored.RepositoryID != 55 || resolvedStored.BaseRef != "dev" ||
+			!slices.Equal(resolvedStored.AllowedPaths, []string{"cmd/**"}) {
+			t.Fatalf("stored defaults resolved = %+v, %v", resolvedStored, err)
+		}
+	})
 }
 
-func TestWriteRecipeBindingPassesTheSettingsGate(t *testing.T) {
+func TestWriteProjectSettingPassesTheSettingsGate(t *testing.T) {
 	t.Parallel()
 	setBy := settingsTestSetBy(t)
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
@@ -472,8 +598,12 @@ func TestWriteRecipeBindingPassesTheSettingsGate(t *testing.T) {
 		RecipeDigest: domain.Digest("sha256:" + strings.Repeat("b", 64)),
 	}
 	write := func(binding domain.RecipeBinding) error {
+		raw, err := json.Marshal(binding)
+		if err != nil {
+			return err
+		}
 		return st.Write(t.Context(), func(tx *store.WriteTx) error {
-			return writeRecipeBinding(t.Context(), tx, "project-x", binding)
+			return writeProjectSetting(t.Context(), tx, "project-x", domain.ProjectSectionRecipeBinding, raw)
 		})
 	}
 	if err := write(binding); err != nil {

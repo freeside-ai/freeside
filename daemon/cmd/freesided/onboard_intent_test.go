@@ -488,18 +488,6 @@ func (f onboardIntentFixture) revision(t *testing.T) int64 {
 func TestOnboardNoImageRefusesBeforeAnInstallationRequest(t *testing.T) {
 	t.Parallel()
 	fixture := newOnboardIntentFixture(t)
-	source := filepath.Join(t.TempDir(), "source")
-	if err := os.MkdirAll(filepath.Join(source, ".freeside"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(source, ".freeside", "verify.json"),
-		[]byte(`{"commands":[["go","test","./..."]],"capture":"none"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	deputyTestGit(t, source, "init", "-q")
-	deputyTestGit(t, source, "add", ".")
-	deputyTestGit(t, source, "commit", "-qm", "recipe")
-	commit := strings.TrimSpace(deputyTestGit(t, source, "rev-parse", "HEAD"))
 	dbPath := fixture.args[slices.Index(fixture.args, "-db")+1]
 	st, err := store.Open(t.Context(), dbPath, store.Options{})
 	if err != nil {
@@ -519,8 +507,8 @@ func TestOnboardNoImageRefusesBeforeAnInstallationRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := []string{
-		"example/repo", "-db", dbPath, "-no-image", "-project", "project-x", "-source", source,
-		"-commit", commit, "-base-ref", "main", "-review-config-digest", "sha256:review",
+		"example/repo", "-db", dbPath, "-no-image", "-project", "project-x", "-allowed-path", "src/**",
+		"-review-config-digest", "sha256:review",
 		"-registration-id", "91", "-repository-id", "55", "-account", "example", "-account-id", "42", "-installation-id", "0",
 	}
 	for _, flag := range []string{"-state-dir", "-credentials-dir"} {
@@ -585,11 +573,11 @@ func TestInstallationPollExpiryNamesTheIntentAndWhatTheJanitorListed(t *testing.
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			got := withIntentRecovery(expiredWaitError(pending, 91, test.observed, test.faults), resume).Error()
+			got := withIntentRecovery(expiredWaitError(pending, 91, test.observed, test.faults), resume, 55).Error()
 			want := append([]string{
 				fmt.Sprintf("revision %d", revision), "account example", "repositories [55]",
 				"expired at " + pending.ExpiresAt.UTC().Format(time.RFC3339),
-				"approval digest", replaceIntentCommand(resume),
+				"approval digest", replaceIntentCommand(resume, 55),
 			}, test.want...)
 			for _, part := range want {
 				if !strings.Contains(got, part) {
@@ -609,18 +597,19 @@ func TestExpiredIntentErrorsNameTheRecoveryCommand(t *testing.T) {
 	fixture.recordIntent(t, true)
 	resume := append(slices.Clone(fixture.args), "-resume")
 	err := runOnboardCommand(t.Context(), resume, io.Discard, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "with: "+replaceIntentCommand(resume)) {
+	if err == nil || !strings.Contains(err.Error(), "with: "+replaceIntentCommand(resume, 55)) {
 		t.Fatalf("gate error = %v, want the recovery command", err)
 	}
-	command := replaceIntentCommand(append(slices.Clone(fixture.args), "-resume", "-approve", "sha256:old"))
-	want := replaceIntentCommand(fixture.args)
+	command := replaceIntentCommand(append(slices.Clone(fixture.args), "-resume", "-approve", "sha256:old"), 55)
+	want := replaceIntentCommand(fixture.args, 55)
 	if command != want || strings.Contains(want, " -resume") || strings.Contains(want, "sha256:old") {
 		t.Fatalf("recovery command = %q, want %q", command, want)
 	}
 	for _, tc := range []struct {
-		name string
-		args []string
-		want string
+		name         string
+		args         []string
+		repositoryID int64
+		want         string
 	}{
 		{
 			name: "repository first",
@@ -632,14 +621,26 @@ func TestExpiredIntentErrorsNameTheRecoveryCommand(t *testing.T) {
 			args: []string{"-replace-intent", "-approve=sha256:old", "-resume=true", "-dns", "1.1.1.1", "example/repo"},
 			want: "freesided onboard -replace-intent -dns 1.1.1.1 example/repo",
 		},
+		{
+			name:         "short no-image form adds resolved repository ID",
+			args:         []string{"example/repo", "-no-image", "-resume", "-allowed-path", "src/**"},
+			repositoryID: 55,
+			want:         "freesided onboard example/repo -replace-intent -repository-id 55 -no-image -allowed-path 'src/**'",
+		},
+		{
+			name:         "existing repository ID flag is unchanged",
+			args:         []string{"example/repo", "-no-image", "-repository-id=55", "-resume"},
+			repositoryID: 55,
+			want:         "freesided onboard example/repo -replace-intent -no-image -repository-id=55",
+		},
 	} {
-		if got := replaceIntentCommand(tc.args); got != tc.want {
+		if got := replaceIntentCommand(tc.args, tc.repositoryID); got != tc.want {
 			t.Fatalf("%s: recovery command = %q, want %q", tc.name, got, tc.want)
 		}
 	}
 	flagsFirst := append(slices.Clone(fixture.args[1:]), "-resume", fixture.args[0])
 	for _, args := range [][]string{resume, flagsFirst} {
-		printed := replaceIntentCommand(args)
+		printed := replaceIntentCommand(args, 55)
 		cfg, err := parseOnboardConfig(strings.Fields(strings.TrimPrefix(printed, "freesided onboard ")), io.Discard)
 		if err != nil || !cfg.ReplaceIntent || cfg.Resume || cfg.Approval != "" || cfg.Repository != "example/repo" {
 			t.Fatalf("parse %q = %+v, %v", printed, cfg, err)
@@ -649,13 +650,56 @@ func TestExpiredIntentErrorsNameTheRecoveryCommand(t *testing.T) {
 		RegistrationID: 91, DurableIntentRevision: 3, ExpectedAccount: "example",
 		ExpectedRepositoryIDs: []int64{55}, ExpiresAt: time.Now(),
 	})
-	if got := withIntentRecovery(operationErr, resume).Error(); !strings.Contains(got, "with: "+want) {
+	if got := withIntentRecovery(operationErr, resume, 55).Error(); !strings.Contains(got, "with: "+want) {
 		t.Fatalf("operation error = %q, want the recovery command", got)
 	}
 	other := errors.New("unrelated")
-	if got := withIntentRecovery(other, resume); got != other { //nolint:errorlint // the contract is the same error value, not a wrap of it
+	if got := withIntentRecovery(other, resume, 55); got != other { //nolint:errorlint // the contract is the same error value, not a wrap of it
 		t.Fatalf("unrelated error = %v, want it unchanged", got)
 	}
+
+	t.Run("short no-image recovery command replaces expired intent", func(t *testing.T) {
+		short := newOnboardIntentFixture(t)
+		rev := short.recordIntent(t, true)
+		stateDir := short.args[slices.Index(short.args, "-state-dir")+1]
+		shortArgs := []string{
+			"example/repo", "-db", short.dbPath(t), "-state-dir", stateDir,
+			"-no-image", "-review-config-digest", "sha256:review", "-allowed-path", "src/**", "-resume",
+		}
+		err := runOnboardCommand(t.Context(), shortArgs, io.Discard, io.Discard)
+		if err == nil {
+			t.Fatal("short -resume against expired intent succeeded")
+		}
+		_, printed, ok := strings.Cut(err.Error(), "with: ")
+		if !ok || !strings.Contains(printed, "-repository-id 55") || !strings.Contains(printed, "-replace-intent") ||
+			strings.Contains(printed, " -resume") {
+			t.Fatalf("short expired-intent error = %q, want recovery command carrying -repository-id 55", err)
+		}
+		rest, ok := strings.CutPrefix(printed, "freesided onboard ")
+		if !ok {
+			t.Fatalf("printed command = %q, want freesided onboard prefix", printed)
+		}
+		rerunArgs := strings.Fields(rest)
+		for i, arg := range rerunArgs {
+			if strings.HasPrefix(arg, "'") && strings.HasSuffix(arg, "'") {
+				rerunArgs[i] = strings.Trim(arg, "'")
+			}
+		}
+		var output bytes.Buffer
+		if err := runOnboardCommand(t.Context(), rerunArgs, &output, io.Discard); err != nil {
+			t.Fatalf("running printed recovery command %q failed: %v", printed, err)
+		}
+		var replaced struct {
+			Status  string                        `json:"status"`
+			Pending publish.PendingEnvelopeRecord `json:"pending"`
+		}
+		if err := json.Unmarshal(output.Bytes(), &replaced); err != nil {
+			t.Fatal(err)
+		}
+		if replaced.Status != "installation_pending" || replaced.Pending.DurableIntentRevision != rev+1 {
+			t.Fatalf("replacement result = %+v, want installation_pending at revision %d", replaced, rev+1)
+		}
+	})
 }
 
 func TestIntentExpiryNotice(t *testing.T) {
