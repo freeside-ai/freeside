@@ -75,13 +75,27 @@ printf '%s\n' "$*" >>"$d/argv.log"
 if [ "$1" = -i ]; then
   input=$(cat)
   printf '%s\n' "$input" >>"$d/stdin.log"
-  if [ -e "$d/locked" ]; then
+  item=$d/keychain
+  case $input in *" -a pairing-probe "*) item=$d/probe ;; esac
+  if [ -e "$d/locked" ] || { [ -e "$d/lock-after-probe" ] && [ "$item" = "$d/keychain" ]; }; then
     echo 'security: SecKeychainItemCreateFromContent (<default>): User interaction is not allowed.' >&2
     echo 'add-generic-password: returned 1' >&2
     exit 1
   fi
-  printf '%s\n' "${input##* -w }" >"$d/keychain"
+  printf '%s\n' "${input##* -w }" >"$item"
   exit 0
+fi
+if [ "$1" = delete-generic-password ]; then
+  case " $* " in
+    *" -a pairing-probe "*)
+      if [ -f "$d/probe" ]; then
+        rm -f "$d/probe"
+        exit 0
+      fi
+      ;;
+  esac
+  echo 'security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.' >&2
+  exit 44
 fi
 if [ "$1" = find-generic-password ]; then
   if [ -e "$d/locked" ]; then
@@ -341,6 +355,8 @@ assert_contains 'Paired as device device-7 (submit_only)'
 assert_not_contains "$CODE"
 assert_true "the keychain holds the token" grep -qxF "$TOKEN" "$TMP/security/keychain"
 assert_true "the token went to security -i on stdin" grep -qF -- "-w $TOKEN" "$TMP/security/stdin.log"
+assert_true "the probe item was removed" test ! -e "$TMP/security/probe"
+assert_true "the probe item was deleted by account" grep -qE -- '^delete-generic-password .*-a pairing-probe' "$TMP/security/argv.log"
 assert_absent "no file under the config directory holds the token" "$TOKEN" "$TMP/home/.config/freeside-submit"
 assert_true "no token file on a Mac" test ! -e "$TMP/home/.config/freeside-submit/token"
 assert_py "the config is private and names the base URL and device" '
@@ -376,13 +392,23 @@ assert_rc 3
 assert_contains 'unknown, expired, or already used'
 assert_not_contains "$CODE"
 
-begin_case "pairing on a locked Mac keychain fails without writing a file"
+begin_case "pairing on a locked Mac keychain stops before it redeems the code"
 scenario "$(grant submit_only)"
 touch "$TMP/security/locked"
 run_client darwin "$CODE"$'\n' pair --url "$BASE"
 assert_rc 3
 assert_contains 'login keychain is locked'
 assert_contains 'security unlock-keychain'
+assert_not_contains 'already enrolled device'
+assert_true "no request reached Signet" test ! -s "$TMP/stub/requests.jsonl"
+assert_true "no file under the config directory" test -z "$(ls -A "$TMP/home/.config/freeside-submit" 2>/dev/null)"
+
+begin_case "a keychain that locks after the probe names the enrolled device to revoke"
+scenario "$(grant submit_only)"
+touch "$TMP/security/lock-after-probe"
+run_client darwin "$CODE"$'\n' pair --url "$BASE"
+assert_rc 3
+assert_contains 'login keychain is locked'
 assert_contains 'already enrolled device device-7; revoke it from an operator device'
 assert_true "no file under the config directory" test -z "$(ls -A "$TMP/home/.config/freeside-submit" 2>/dev/null)"
 

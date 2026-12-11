@@ -12,6 +12,12 @@ environment, and never in a file there. Elsewhere it lives in a 0600 file
 beside the config that the client refuses to read when another user owns it
 or group or others can read it.
 
+Before it reads or sends a pairing code, `pair` on macOS proves the login
+keychain takes a write: it adds a throwaway item (account pairing-probe, a
+fixed non-secret value) through the same `security -i` call and deletes it.
+A locked keychain then stops pairing before the daemon enrolls a device, and
+the code still works until it expires.
+
 The HTTP opener ignores proxy settings and refuses redirects, because urllib
 would otherwise carry the Authorization header to wherever a redirect
 points. Nothing here prints a token, a pairing code, or a raw response body.
@@ -40,6 +46,8 @@ import uuid
 
 KEYCHAIN_SERVICE = "freeside-submit"
 KEYCHAIN_ACCOUNT = "default"
+KEYCHAIN_PROBE_ACCOUNT = "pairing-probe"
+KEYCHAIN_PROBE_VALUE = "not-a-secret"
 TOKEN_PATTERN = re.compile(r"^fsd1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$")
 DEVICE_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
 REPO_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -234,6 +242,25 @@ def store_token(token):
         raise Failure("the login keychain didn't return the token just stored; pair again", EXIT_PREFLIGHT)
 
 
+def check_keychain_writable():
+    unsent = " The pairing code wasn't sent, so it still works until it expires."
+    command = "add-generic-password -U -s {} -a {} -w {}\n".format(
+        KEYCHAIN_SERVICE, KEYCHAIN_PROBE_ACCOUNT, KEYCHAIN_PROBE_VALUE
+    )
+    result = subprocess.run(["security", "-i"], input=command, capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        err = keychain_failure(result.stderr, "stored")
+        raise Failure(str(err) + unsent, err.code)
+    result = subprocess.run(
+        ["security", "delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_PROBE_ACCOUNT],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise Failure("`security` couldn't remove its probe item from the login keychain." + unsent, EXIT_PREFLIGHT)
+
+
 def read_keychain_token():
     result = subprocess.run(
         ["security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", KEYCHAIN_ACCOUNT, "-w"],
@@ -305,6 +332,8 @@ def read_pairing_code():
 
 def command_pair(args):
     base_url = normalize_base_url(args.url)
+    if uses_keychain():
+        check_keychain_writable()
     code = read_pairing_code()
     display_name = args.name or "freeside-submit on " + (socket.gethostname() or "unknown host")
     try:
