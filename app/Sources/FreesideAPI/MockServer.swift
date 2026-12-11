@@ -778,8 +778,8 @@ public actor MockServer {
                 original.deviceID == deviceID
             else { return nil }
             return resultsByCommandID[command.command_id]
-        case .stop_task, .refresh_usage, .reassign_collector, .change_task_line, .set_routing_policy,
-            .move_parked_task, .set_workflow_policy, .send_writer_message:
+        case .stop_task, .complete_task, .refresh_usage, .reassign_collector, .change_task_line,
+            .set_routing_policy, .move_parked_task, .set_workflow_policy, .send_writer_message:
             return nil
         case .submit_task:
             guard let recorded = resultsByCommandID[command.command_id],
@@ -1471,8 +1471,8 @@ public actor MockServer {
     {
         switch payload {
         case .move_parked_task: .parked_task_move
-        case .stop_task, .submit_task, .decision, .refresh_usage, .reassign_collector, .change_task_line,
-            .set_routing_policy, .set_workflow_policy, .send_writer_message:
+        case .stop_task, .complete_task, .submit_task, .decision, .refresh_usage, .reassign_collector,
+            .change_task_line, .set_routing_policy, .set_workflow_policy, .send_writer_message:
             nil
         }
     }
@@ -1491,6 +1491,8 @@ public actor MockServer {
         switch command.payload {
         case .stop_task(let payload):
             return try submitStopTaskCommand(command, payload)
+        case .complete_task(let payload):
+            return try submitCompleteTaskCommand(command, payload)
         case .submit_task(let payload):
             return try submitTaskCommand(command, payload)
         case .decision(let payload):
@@ -2064,6 +2066,80 @@ public actor MockServer {
             expected_sync_epoch: payload.expected_sync_epoch, expected_entity_version: expectedVersion,
             cancellation: cancellation)
         let result = Components.Schemas.CommandResult(record: .stop_task(record), revision: revision)
+        resultsByCommandID[command.command_id] = result
+        return .ok(commandResultTransform?(result) ?? result)
+    }
+
+    private func submitCompleteTaskCommand(
+        _ command: Components.Schemas.ClientCommand,
+        _ payload: Components.Schemas.CompleteTaskPayload
+    ) throws -> SubmitOutcome {
+        if case .enforcing = authMode {
+            guard let device = devicesByID[command.device_id], case .active = device.device else {
+                throw InactiveStopDeviceError()
+            }
+        }
+        if let recorded = resultsByCommandID[command.command_id] {
+            guard CommandResultTrust.accepts(recorded, for: command) else {
+                throw ImmutableConflictError(commandID: command.command_id)
+            }
+            return .ok(commandResultTransform?(recorded) ?? recorded)
+        }
+        guard var snapshot = try task(id: payload.task_id), snapshot.task.project_id == payload.project_id else {
+            throw UnknownItemError(itemID: payload.task_id)
+        }
+        guard let expectedVersion = command.expected_entity_version, payload.expected_sync_epoch == syncEpoch,
+            expectedVersion >= 1, expectedVersion <= revision
+        else {
+            return .staleTask(
+                .init(message: "task completion binding changed", replacement_task: snapshot, sync_epoch: syncEpoch))
+        }
+        guard let startIndex = snapshot.task.lifecycle_facts.lastIndex(where: { $0.kind == .started }) else {
+            throw OperatorCommandRejectedError(commandID: command.command_id, reason: "task has not started")
+        }
+        let start = snapshot.task.lifecycle_facts[startIndex]
+        let episodeOrdinal = startIndex + 1
+        var cancellation: Components.Schemas.TaskCancellation?
+        if snapshot.task.wip {
+            let target = Components.Schemas.TaskCancellationTarget(
+                task_id: payload.task_id, project_id: payload.project_id, episode_ordinal: episodeOrdinal,
+                runs: try snapshot.task.run_ids.map { id in
+                    guard let run = runsByID[id]?.run, run.task_id == payload.task_id,
+                        run.project_id == payload.project_id
+                    else {
+                        throw InvalidTaskError(taskID: payload.task_id, reason: "foreign cancellation run")
+                    }
+                    return .init(run_id: id, campaign_id: run.campaign_id)
+                })
+            let digest = MockContractValidation.cancellationTargetDigest(target, epoch: syncEpoch)
+            revision += 1
+            if let old = snapshot.task.cancellation?.value1, old.target_digest == digest {
+                cancellation = old
+            } else {
+                cancellation = .init(
+                    request_id: "cancel-\(UUID().uuidString.lowercased())", target: target,
+                    target_digest: digest, sync_epoch: syncEpoch, fence_revision: revision,
+                    requested_at: currentTime, state: .requested, acknowledgement: nil)
+            }
+            snapshot.task.cancellation = cancellation.map { .init(value1: $0) }
+            snapshot.task.lifecycle = .completing
+        } else {
+            revision += 1
+            snapshot.task.lifecycle_facts.append(
+                .init(kind: .operator_completed, run_id: start.run_id, recorded_at: currentTime))
+            snapshot.task.lifecycle = .finished
+            snapshot.task.wip = false
+        }
+        snapshot.entity_version = revision
+        snapshot.as_of_revision = revision
+        tasksByID[payload.task_id] = snapshot
+        let record = Components.Schemas.CompleteTaskRecord(
+            kind: .complete_task, command_id: command.command_id,
+            device_id: command.device_id, task_id: payload.task_id, project_id: payload.project_id,
+            expected_sync_epoch: payload.expected_sync_epoch, expected_entity_version: expectedVersion,
+            episode_ordinal: episodeOrdinal, accepted_at: currentTime,
+            cancellation: cancellation.map { .init(value1: $0) })
+        let result = Components.Schemas.CommandResult(record: .complete_task(record), revision: revision)
         resultsByCommandID[command.command_id] = result
         return .ok(commandResultTransform?(result) ?? result)
     }

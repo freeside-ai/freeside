@@ -29,6 +29,7 @@ func TestTaskDisplayLifecycleAndWIP(t *testing.T) {
 		{"legacy abandonment", []domain.TaskLifecycleFact{start, abandon}, "", 0, new(domain.RunLifecycleActive), new(domain.TaskAbandoned), false},
 		{"confirmed", []domain.TaskLifecycleFact{start, abandon}, domain.TaskCancellationConfirmed, 1, new(domain.RunLifecycleActive), new(domain.TaskStopped), false},
 		{"historical confirmation without fact", []domain.TaskLifecycleFact{start}, domain.TaskCancellationConfirmed, 1, new(domain.RunLifecycleActive), new(domain.TaskStopped), false},
+		{"operator completion", []domain.TaskLifecycleFact{start, operatorCompletedFact(2, start)}, "", 0, new(domain.RunLifecycleActive), new(domain.TaskFinished), false},
 		{"completion then confirmation", []domain.TaskLifecycleFact{start, complete}, domain.TaskCancellationConfirmed, 1, new(domain.RunLifecycleActive), new(domain.TaskFinished), false},
 		{"confirmation then late completion", []domain.TaskLifecycleFact{start, abandon, completedFact(3, "implementation", "campaign")}, domain.TaskCancellationConfirmed, 1, new(domain.RunLifecycleActive), new(domain.TaskFinished), false},
 		{"older confirmation", []domain.TaskLifecycleFact{start, abandon, startedFact(3, "retry", "campaign")}, domain.TaskCancellationConfirmed, 1, new(domain.RunLifecycleActive), new(domain.TaskActive), true},

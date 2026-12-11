@@ -5,7 +5,7 @@ package signet
 // APIContractCompatibilityLevel is the spec's x-compatibility-level: the
 // count of changes that broke apps built before them. The daemon reports
 // it on GET /health so a newer app can tell this daemon is too old for it.
-const APIContractCompatibilityLevel = 4
+const APIContractCompatibilityLevel = 5
 
 // APIContractCompatibilityFloor is the spec's x-compatibility-floor: the
 // lowest app compatibility level this daemon serves. The daemon reports it

@@ -2562,6 +2562,14 @@ public struct Client: APIProtocol {
     /// Active-device authority is rechecked inside the transaction, including
     /// receipt replay. Acceptance is pending, never proof of termination or
     /// WIP release.
+    /// A complete_task command carries the bindings of stop_task and follows
+    /// its epoch, version, revocation, and replay rules. A task with no
+    /// started lifecycle fact refuses it. On a task that holds WIP it
+    /// requests, or joins, the task's cancellation, and the task shows
+    /// completing until that cancellation confirms, when the
+    /// operator_completed fact commits; on any other task the fact commits
+    /// at acceptance. A daemon that does not serve complete_task yet answers
+    /// 400 with reason unknown_command_kind.
     /// The operator commands refresh_usage, reassign_collector,
     /// change_task_line, set_routing_policy, move_parked_task, and
     /// set_workflow_policy carry neither envelope field

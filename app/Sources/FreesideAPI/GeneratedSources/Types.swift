@@ -353,6 +353,14 @@ public protocol APIProtocol: Sendable {
     /// Active-device authority is rechecked inside the transaction, including
     /// receipt replay. Acceptance is pending, never proof of termination or
     /// WIP release.
+    /// A complete_task command carries the bindings of stop_task and follows
+    /// its epoch, version, revocation, and replay rules. A task with no
+    /// started lifecycle fact refuses it. On a task that holds WIP it
+    /// requests, or joins, the task's cancellation, and the task shows
+    /// completing until that cancellation confirms, when the
+    /// operator_completed fact commits; on any other task the fact commits
+    /// at acceptance. A daemon that does not serve complete_task yet answers
+    /// 400 with reason unknown_command_kind.
     /// The operator commands refresh_usage, reassign_collector,
     /// change_task_line, set_routing_policy, move_parked_task, and
     /// set_workflow_policy carry neither envelope field
@@ -1040,6 +1048,14 @@ extension APIProtocol {
     /// Active-device authority is rechecked inside the transaction, including
     /// receipt replay. Acceptance is pending, never proof of termination or
     /// WIP release.
+    /// A complete_task command carries the bindings of stop_task and follows
+    /// its epoch, version, revocation, and replay rules. A task with no
+    /// started lifecycle fact refuses it. On a task that holds WIP it
+    /// requests, or joins, the task's cancellation, and the task shows
+    /// completing until that cancellation confirms, when the
+    /// operator_completed fact commits; on any other task the fact commits
+    /// at acceptance. A daemon that does not serve complete_task yet answers
+    /// 400 with reason unknown_command_kind.
     /// The operator commands refresh_usage, reassign_collector,
     /// change_task_line, set_routing_policy, move_parked_task, and
     /// set_workflow_policy carry neither envelope field
@@ -4372,19 +4388,20 @@ public enum Components {
             public var created_at: Foundation.Date
             /// - Remark: Generated from `#/components/schemas/Task/last_activity_at`.
             public var last_activity_at: Foundation.Date
-            /// A completed current episode is finished. Otherwise bound confirmed cancellation is stopped, explicit current-episode abandonment is abandoned, and unaffected tasks keep the newest run's display state. Null means no run or terminal decision. A stopped task may have no run or current_position. A finished run alone proves neither task completion nor execution quiescence. Pending or failed cancellation does not supply a terminal override.
+            /// completing comes ahead of every other state while an accepted complete_task waits for its cancellation to confirm; a pending Stop leaves the lifecycle alone and shows only in cancellation. A completed current episode is finished, and so is one an operator_completed fact ends. Otherwise bound confirmed cancellation is stopped, explicit current-episode abandonment is abandoned, and unaffected tasks keep the newest run's display state. Null means no run or terminal decision. A stopped task may have no run or current_position. A finished run alone proves neither task completion nor execution quiescence. Pending or failed cancellation does not supply a terminal override.
             ///
             ///
             /// - Remark: Generated from `#/components/schemas/Task/lifecycle`.
             @frozen public enum lifecyclePayload: String, Codable, Hashable, Sendable, CaseIterable {
                 case active = "active"
+                case completing = "completing"
                 case finished = "finished"
                 case stopped = "stopped"
                 case abandoned = "abandoned"
                 case _empty = ""
                 case unknown = "unknown"
             }
-            /// A completed current episode is finished. Otherwise bound confirmed cancellation is stopped, explicit current-episode abandonment is abandoned, and unaffected tasks keep the newest run's display state. Null means no run or terminal decision. A stopped task may have no run or current_position. A finished run alone proves neither task completion nor execution quiescence. Pending or failed cancellation does not supply a terminal override.
+            /// completing comes ahead of every other state while an accepted complete_task waits for its cancellation to confirm; a pending Stop leaves the lifecycle alone and shows only in cancellation. A completed current episode is finished, and so is one an operator_completed fact ends. Otherwise bound confirmed cancellation is stopped, explicit current-episode abandonment is abandoned, and unaffected tasks keep the newest run's display state. Null means no run or terminal decision. A stopped task may have no run or current_position. A finished run alone proves neither task completion nor execution quiescence. Pending or failed cancellation does not supply a terminal override.
             ///
             ///
             /// - Remark: Generated from `#/components/schemas/Task/lifecycle`.
@@ -4467,7 +4484,7 @@ public enum Components {
             ///   - issue: The issue the task works on: the intake issue for an issue_subject source, or, for a submitted task whose text was exactly one canonical issue URL in the project's managed repository, that issue. Null for any other task, including one submitted before the daemon recorded this field. Descriptive only; it grants nothing.
             ///   - created_at:
             ///   - last_activity_at:
-            ///   - lifecycle: A completed current episode is finished. Otherwise bound confirmed cancellation is stopped, explicit current-episode abandonment is abandoned, and unaffected tasks keep the newest run's display state. Null means no run or terminal decision. A stopped task may have no run or current_position. A finished run alone proves neither task completion nor execution quiescence. Pending or failed cancellation does not supply a terminal override.
+            ///   - lifecycle: completing comes ahead of every other state while an accepted complete_task waits for its cancellation to confirm; a pending Stop leaves the lifecycle alone and shows only in cancellation. A completed current episode is finished, and so is one an operator_completed fact ends. Otherwise bound confirmed cancellation is stopped, explicit current-episode abandonment is abandoned, and unaffected tasks keep the newest run's display state. Null means no run or terminal decision. A stopped task may have no run or current_position. A finished run alone proves neither task completion nor execution quiescence. Pending or failed cancellation does not supply a terminal override.
             ///   - current_position:
             ///   - campaign_ids:
             ///   - run_ids:
@@ -4739,18 +4756,26 @@ public enum Components {
         ///
         /// - Remark: Generated from `#/components/schemas/TaskLifecycleFact`.
         public struct TaskLifecycleFact: Codable, Hashable, Sendable {
+            /// operator_completed records an operator's complete_task. It is not a GitHub completion: it binds no work unit and makes no merged-PR or closed-issue record.
+            ///
+            ///
             /// - Remark: Generated from `#/components/schemas/TaskLifecycleFact/kind`.
             @frozen public enum kindPayload: String, Codable, Hashable, Sendable, CaseIterable {
                 case started = "started"
                 case completed = "completed"
                 case abandoned = "abandoned"
+                case operator_completed = "operator_completed"
                 case unknown = "unknown"
             }
+            /// operator_completed records an operator's complete_task. It is not a GitHub completion: it binds no work unit and makes no merged-PR or closed-issue record.
+            ///
+            ///
             /// - Remark: Generated from `#/components/schemas/TaskLifecycleFact/kind`.
             public var kind: Components.Schemas.TaskLifecycleFact.kindPayload
             /// - Remark: Generated from `#/components/schemas/TaskLifecycleFact/run_id`.
             public var run_id: Swift.String
-            /// The completed work unit's binding; present only on a completed fact.
+            /// The completed work unit's binding; present only on a completed fact, and null on an operator_completed fact.
+            ///
             ///
             /// - Remark: Generated from `#/components/schemas/TaskLifecycleFact/binding_unit_id`.
             public var binding_unit_id: Swift.String?
@@ -4759,9 +4784,9 @@ public enum Components {
             /// Creates a new `TaskLifecycleFact`.
             ///
             /// - Parameters:
-            ///   - kind:
+            ///   - kind: operator_completed records an operator's complete_task. It is not a GitHub completion: it binds no work unit and makes no merged-PR or closed-issue record.
             ///   - run_id:
-            ///   - binding_unit_id: The completed work unit's binding; present only on a completed fact.
+            ///   - binding_unit_id: The completed work unit's binding; present only on a completed fact, and null on an operator_completed fact.
             ///   - recorded_at:
             public init(
                 kind: Components.Schemas.TaskLifecycleFact.kindPayload,
@@ -5299,7 +5324,7 @@ public enum Components {
                 case clocks
             }
         }
-        /// A recorded fact and its instant, with kind-scoped details. task_created has no details. campaign_allocated requires campaign_id and specification_run_id. specification_approved also requires run_id (the initial implementation) and approved_spec_digest; its instant is that run's submission, committed with approval. Retries reuse approval and emit no new approval event. pr_opened requires run_id and pr_number and uses the daemon's PR binding instant. pr_merged also requires merge_commit_sha and uses the re-gated completion record's instant. task_started, task_completed and task_abandoned require the recorded run_id and retain campaign_id when the lifecycle fact has one. stop_requested, task_stopped and stop_failed have no details; request acceptance and confirmed stopping are distinct events, including for queued tasks with no run. run_milestone requires run_id and milestone, with matching run and timestamp. review_requested, review_completed and review_failed require run_id and review; outcome is present only for completed, failure only for failed. verification_recorded requires run_id and verification, referring to a dated readiness decision with detailed results. It never establishes current readiness. external_review_reentered requires run_id, pr_number and external_review: an admitted external reviewer's finding withdrew the run's ready card and opened another review round. Its instant is the card's conclusion. It reads the recorded finding, not current admission, so a later trust-profile change does not hide it. task_line_set requires line and no run_id: one task line version, at its set_at. A switch is the event whose line names the agent left (superseded_agent, or provenance.passed_over) and the agent taken. specifier_triaged requires triage and no run_id: the task's one triage record (plan §5.13), at its recorded_at. Its reason is advisory, for display only. All other details are null. Events are observations, never authority. Every event that carries pr_number (pr_opened, pr_merged and external_review_reentered) also carries pr_reference, whose number equals pr_number; it is null on every other kind. Every daemon that has pr_reference serves it. It is optional so an app still reads the timeline from a daemon built before the field existed.
+        /// A recorded fact and its instant, with kind-scoped details. task_created has no details. campaign_allocated requires campaign_id and specification_run_id. specification_approved also requires run_id (the initial implementation) and approved_spec_digest; its instant is that run's submission, committed with approval. Retries reuse approval and emit no new approval event. pr_opened requires run_id and pr_number and uses the daemon's PR binding instant. pr_merged also requires merge_commit_sha and uses the re-gated completion record's instant. task_started, task_completed, task_abandoned and task_operator_completed require the recorded run_id and retain campaign_id when the lifecycle fact has one. task_operator_completed is an operator's complete_task, never a GitHub completion. stop_requested, task_stopped and stop_failed have no details; request acceptance and confirmed stopping are distinct events, including for queued tasks with no run. run_milestone requires run_id and milestone, with matching run and timestamp. review_requested, review_completed and review_failed require run_id and review; outcome is present only for completed, failure only for failed. verification_recorded requires run_id and verification, referring to a dated readiness decision with detailed results. It never establishes current readiness. external_review_reentered requires run_id, pr_number and external_review: an admitted external reviewer's finding withdrew the run's ready card and opened another review round. Its instant is the card's conclusion. It reads the recorded finding, not current admission, so a later trust-profile change does not hide it. task_line_set requires line and no run_id: one task line version, at its set_at. A switch is the event whose line names the agent left (superseded_agent, or provenance.passed_over) and the agent taken. specifier_triaged requires triage and no run_id: the task's one triage record (plan §5.13), at its recorded_at. Its reason is advisory, for display only. All other details are null. Events are observations, never authority. Every event that carries pr_number (pr_opened, pr_merged and external_review_reentered) also carries pr_reference, whose number equals pr_number; it is null on every other kind. Every daemon that has pr_reference serves it. It is optional so an app still reads the timeline from a daemon built before the field existed.
         ///
         ///
         /// - Remark: Generated from `#/components/schemas/TaskEvent`.
@@ -5914,6 +5939,7 @@ public enum Components {
             case task_started = "task_started"
             case task_completed = "task_completed"
             case task_abandoned = "task_abandoned"
+            case task_operator_completed = "task_operator_completed"
             case stop_requested = "stop_requested"
             case task_stopped = "task_stopped"
             case stop_failed = "stop_failed"
@@ -9768,7 +9794,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ClientCommand/device_id`.
             public var device_id: Swift.String
-            /// Required for decision and stop_task; absent for submit_task and the operator commands (refresh_usage, reassign_collector, change_task_line, set_routing_policy, move_parked_task, set_workflow_policy, send_writer_message). For a decision command this is the entity_version of the target entity the command was prepared against; a mismatch rejects the command with the replacement state. For Stop this is the observed TaskSnapshot.entity_version (the server revision), never the private task row version; it is accepted when between 1 and the current revision, and only a greater value (or a stale epoch) is rejected, so unrelated revision movement no longer rejects a Stop.
+            /// Required for decision, stop_task, and complete_task; absent for submit_task and the operator commands (refresh_usage, reassign_collector, change_task_line, set_routing_policy, move_parked_task, set_workflow_policy, send_writer_message). For a decision command this is the entity_version of the target entity the command was prepared against; a mismatch rejects the command with the replacement state. For Stop this is the observed TaskSnapshot.entity_version (the server revision), never the private task row version; it is accepted when between 1 and the current revision, and only a greater value (or a stale epoch) is rejected, so unrelated revision movement no longer rejects a Stop. complete_task binds it the same way.
             ///
             ///
             /// - Remark: Generated from `#/components/schemas/ClientCommand/expected_entity_version`.
@@ -9803,6 +9829,8 @@ public enum Components {
             @frozen public enum payloadPayload: Codable, Hashable, Sendable {
                 /// - Remark: Generated from `#/components/schemas/ClientCommand/payload/ChangeTaskLinePayload`.
                 case change_task_line(Components.Schemas.ChangeTaskLinePayload)
+                /// - Remark: Generated from `#/components/schemas/ClientCommand/payload/CompleteTaskPayload`.
+                case complete_task(Components.Schemas.CompleteTaskPayload)
                 /// - Remark: Generated from `#/components/schemas/ClientCommand/payload/DecisionPayload`.
                 case decision(Components.Schemas.DecisionPayload)
                 /// - Remark: Generated from `#/components/schemas/ClientCommand/payload/MoveParkedTaskPayload`.
@@ -9833,6 +9861,8 @@ public enum Components {
                     switch discriminator {
                     case "change_task_line":
                         self = .change_task_line(try .init(from: decoder))
+                    case "complete_task":
+                        self = .complete_task(try .init(from: decoder))
                     case "decision":
                         self = .decision(try .init(from: decoder))
                     case "move_parked_task":
@@ -9863,6 +9893,8 @@ public enum Components {
                     switch self {
                     case let .change_task_line(value):
                         try value.encode(to: encoder)
+                    case let .complete_task(value):
+                        try value.encode(to: encoder)
                     case let .decision(value):
                         try value.encode(to: encoder)
                     case let .move_parked_task(value):
@@ -9891,7 +9923,7 @@ public enum Components {
             /// - Parameters:
             ///   - command_id: Client-generated idempotency key; a retry with the same command_id returns the original recorded result. A command_id is unique across command kinds.
             ///   - device_id: The paired device submitting the command.
-            ///   - expected_entity_version: Required for decision and stop_task; absent for submit_task and the operator commands (refresh_usage, reassign_collector, change_task_line, set_routing_policy, move_parked_task, set_workflow_policy, send_writer_message). For a decision command this is the entity_version of the target entity the command was prepared against; a mismatch rejects the command with the replacement state. For Stop this is the observed TaskSnapshot.entity_version (the server revision), never the private task row version; it is accepted when between 1 and the current revision, and only a greater value (or a stale epoch) is rejected, so unrelated revision movement no longer rejects a Stop.
+            ///   - expected_entity_version: Required for decision, stop_task, and complete_task; absent for submit_task and the operator commands (refresh_usage, reassign_collector, change_task_line, set_routing_policy, move_parked_task, set_workflow_policy, send_writer_message). For a decision command this is the entity_version of the target entity the command was prepared against; a mismatch rejects the command with the replacement state. For Stop this is the observed TaskSnapshot.entity_version (the server revision), never the private task row version; it is accepted when between 1 and the current revision, and only a greater value (or a stale epoch) is rejected, so unrelated revision movement no longer rejects a Stop. complete_task binds it the same way.
             ///   - expected_bindings: Required for decision; forbidden for every other kind. The digest-bound inputs the command was prepared against, keyed by binding name; checked with expected_entity_version. For a decision command the authoritative binding set is the payload's item_version, pr_head_sha, and artifact_digests (the daemon cross-checks those against the live item); this map stays for command types that name individual bindings.
             ///   - payload:
             public init(
@@ -10078,6 +10110,179 @@ public enum Components {
                 case project_id
                 case expected_sync_epoch
                 case expected_entity_version
+                case cancellation
+            }
+        }
+        /// Mark a started task finished when its work ended outside Freeside or needed no tracked PR. Records an operator_completed lifecycle fact, never a GitHub completion. Requires the envelope expected_entity_version and forbids expected_bindings, with the epoch, version, revocation, and replay rules of StopTaskPayload. On a task that holds WIP the completion first requests, or joins, the task's cancellation, and the task shows completing until that cancellation confirms. A task with no started lifecycle fact refuses it.
+        ///
+        ///
+        /// - Remark: Generated from `#/components/schemas/CompleteTaskPayload`.
+        public struct CompleteTaskPayload: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CompleteTaskPayload/kind`.
+            @frozen public enum kindPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case complete_task = "complete_task"
+            }
+            /// - Remark: Generated from `#/components/schemas/CompleteTaskPayload/kind`.
+            public var kind: Components.Schemas.CompleteTaskPayload.kindPayload
+            /// - Remark: Generated from `#/components/schemas/CompleteTaskPayload/task_id`.
+            public var task_id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/CompleteTaskPayload/project_id`.
+            public var project_id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/CompleteTaskPayload/expected_sync_epoch`.
+            public var expected_sync_epoch: Swift.String
+            /// Creates a new `CompleteTaskPayload`.
+            ///
+            /// - Parameters:
+            ///   - kind:
+            ///   - task_id:
+            ///   - project_id:
+            ///   - expected_sync_epoch:
+            public init(
+                kind: Components.Schemas.CompleteTaskPayload.kindPayload,
+                task_id: Swift.String,
+                project_id: Swift.String,
+                expected_sync_epoch: Swift.String
+            ) {
+                self.kind = kind
+                self.task_id = task_id
+                self.project_id = project_id
+                self.expected_sync_epoch = expected_sync_epoch
+            }
+            public enum CodingKeys: String, CodingKey {
+                case kind
+                case task_id
+                case project_id
+                case expected_sync_epoch
+            }
+            public init(from decoder: any Swift.Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.kind = try container.decode(
+                    Components.Schemas.CompleteTaskPayload.kindPayload.self,
+                    forKey: .kind
+                )
+                self.task_id = try container.decode(
+                    Swift.String.self,
+                    forKey: .task_id
+                )
+                self.project_id = try container.decode(
+                    Swift.String.self,
+                    forKey: .project_id
+                )
+                self.expected_sync_epoch = try container.decode(
+                    Swift.String.self,
+                    forKey: .expected_sync_epoch
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "kind",
+                    "task_id",
+                    "project_id",
+                    "expected_sync_epoch"
+                ])
+            }
+        }
+        /// Immutable decoded request at acceptance, the start it completes, and the cancellation it waits on. Exact replay returns this receipt and its original revision. Task sync exposes later state.
+        ///
+        ///
+        /// - Remark: Generated from `#/components/schemas/CompleteTaskRecord`.
+        public struct CompleteTaskRecord: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CompleteTaskRecord/kind`.
+            @frozen public enum kindPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case complete_task = "complete_task"
+            }
+            /// - Remark: Generated from `#/components/schemas/CompleteTaskRecord/kind`.
+            public var kind: Components.Schemas.CompleteTaskRecord.kindPayload
+            /// - Remark: Generated from `#/components/schemas/CompleteTaskRecord/command_id`.
+            public var command_id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/CompleteTaskRecord/device_id`.
+            public var device_id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/CompleteTaskRecord/task_id`.
+            public var task_id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/CompleteTaskRecord/project_id`.
+            public var project_id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/CompleteTaskRecord/expected_sync_epoch`.
+            public var expected_sync_epoch: Swift.String
+            /// The client's observed version, recorded unchanged.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CompleteTaskRecord/expected_entity_version`.
+            public var expected_entity_version: Swift.Int64
+            /// The ordinal of the started lifecycle fact the completion targets.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CompleteTaskRecord/episode_ordinal`.
+            public var episode_ordinal: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/CompleteTaskRecord/accepted_at`.
+            public var accepted_at: Foundation.Date
+            /// The cancellation the completion waits on, as it stood at acceptance. Null means the completion committed in the accepting transaction, because the task held no WIP.
+            ///
+            ///
+            /// - Remark: Generated from `#/components/schemas/CompleteTaskRecord/cancellation`.
+            public struct cancellationPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/CompleteTaskRecord/cancellation/value1`.
+                public var value1: Components.Schemas.TaskCancellation
+                /// Creates a new `cancellationPayload`.
+                ///
+                /// - Parameters:
+                ///   - value1:
+                public init(value1: Components.Schemas.TaskCancellation) {
+                    self.value1 = value1
+                }
+                public init(from decoder: any Swift.Decoder) throws {
+                    self.value1 = try .init(from: decoder)
+                }
+                public func encode(to encoder: any Swift.Encoder) throws {
+                    try self.value1.encode(to: encoder)
+                }
+            }
+            /// The cancellation the completion waits on, as it stood at acceptance. Null means the completion committed in the accepting transaction, because the task held no WIP.
+            ///
+            ///
+            /// - Remark: Generated from `#/components/schemas/CompleteTaskRecord/cancellation`.
+            public var cancellation: Components.Schemas.CompleteTaskRecord.cancellationPayload?
+            /// Creates a new `CompleteTaskRecord`.
+            ///
+            /// - Parameters:
+            ///   - kind:
+            ///   - command_id:
+            ///   - device_id:
+            ///   - task_id:
+            ///   - project_id:
+            ///   - expected_sync_epoch:
+            ///   - expected_entity_version: The client's observed version, recorded unchanged.
+            ///   - episode_ordinal: The ordinal of the started lifecycle fact the completion targets.
+            ///   - accepted_at:
+            ///   - cancellation: The cancellation the completion waits on, as it stood at acceptance. Null means the completion committed in the accepting transaction, because the task held no WIP.
+            public init(
+                kind: Components.Schemas.CompleteTaskRecord.kindPayload,
+                command_id: Swift.String,
+                device_id: Swift.String,
+                task_id: Swift.String,
+                project_id: Swift.String,
+                expected_sync_epoch: Swift.String,
+                expected_entity_version: Swift.Int64,
+                episode_ordinal: Swift.Int,
+                accepted_at: Foundation.Date,
+                cancellation: Components.Schemas.CompleteTaskRecord.cancellationPayload? = nil
+            ) {
+                self.kind = kind
+                self.command_id = command_id
+                self.device_id = device_id
+                self.task_id = task_id
+                self.project_id = project_id
+                self.expected_sync_epoch = expected_sync_epoch
+                self.expected_entity_version = expected_entity_version
+                self.episode_ordinal = episode_ordinal
+                self.accepted_at = accepted_at
+                self.cancellation = cancellation
+            }
+            public enum CodingKeys: String, CodingKey {
+                case kind
+                case command_id
+                case device_id
+                case task_id
+                case project_id
+                case expected_sync_epoch
+                case expected_entity_version
+                case episode_ordinal
+                case accepted_at
                 case cancellation
             }
         }
@@ -12474,6 +12679,8 @@ public enum Components {
             @frozen public enum recordPayload: Codable, Hashable, Sendable {
                 /// - Remark: Generated from `#/components/schemas/CommandResult/record/TaskLineChangeRecord`.
                 case change_task_line(Components.Schemas.TaskLineChangeRecord)
+                /// - Remark: Generated from `#/components/schemas/CommandResult/record/CompleteTaskRecord`.
+                case complete_task(Components.Schemas.CompleteTaskRecord)
                 /// - Remark: Generated from `#/components/schemas/CommandResult/record/CommandRecord`.
                 case decision(Components.Schemas.CommandRecord)
                 /// - Remark: Generated from `#/components/schemas/CommandResult/record/ParkedTaskMoveRecord`.
@@ -12504,6 +12711,8 @@ public enum Components {
                     switch discriminator {
                     case "change_task_line":
                         self = .change_task_line(try .init(from: decoder))
+                    case "complete_task":
+                        self = .complete_task(try .init(from: decoder))
                     case "decision":
                         self = .decision(try .init(from: decoder))
                     case "move_parked_task":
@@ -12533,6 +12742,8 @@ public enum Components {
                 public func encode(to encoder: any Swift.Encoder) throws {
                     switch self {
                     case let .change_task_line(value):
+                        try value.encode(to: encoder)
+                    case let .complete_task(value):
                         try value.encode(to: encoder)
                     case let .decision(value):
                         try value.encode(to: encoder)
@@ -24398,6 +24609,14 @@ public enum Operations {
     /// Active-device authority is rechecked inside the transaction, including
     /// receipt replay. Acceptance is pending, never proof of termination or
     /// WIP release.
+    /// A complete_task command carries the bindings of stop_task and follows
+    /// its epoch, version, revocation, and replay rules. A task with no
+    /// started lifecycle fact refuses it. On a task that holds WIP it
+    /// requests, or joins, the task's cancellation, and the task shows
+    /// completing until that cancellation confirms, when the
+    /// operator_completed fact commits; on any other task the fact commits
+    /// at acceptance. A daemon that does not serve complete_task yet answers
+    /// 400 with reason unknown_command_kind.
     /// The operator commands refresh_usage, reassign_collector,
     /// change_task_line, set_routing_policy, move_parked_task, and
     /// set_workflow_policy carry neither envelope field

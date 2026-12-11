@@ -191,7 +191,7 @@ package enum TaskDisplay {
     package static func isActive(_ task: Components.Schemas.Task) -> Bool {
         switch task.lifecycle {
         case .finished, .stopped, .abandoned: false
-        case .active, ._empty, .unknown, nil: true
+        case .active, .completing, ._empty, .unknown, nil: true
         }
     }
 
@@ -204,7 +204,7 @@ package enum TaskDisplay {
         case .finished: .finished
         case .stopped: .stopped
         case .abandoned: .abandoned
-        case .active, ._empty, .unknown, nil: nil
+        case .active, .completing, ._empty, .unknown, nil: nil
         }
     }
 
@@ -213,6 +213,7 @@ package enum TaskDisplay {
         case .finished: ("Finished", "checkmark.circle")
         case .stopped: ("Stopped", "stop.circle")
         case .abandoned: ("Abandoned", "minus.circle")
+        case .completing: ("Completing", "circle.dotted")
         case .active, ._empty, nil: ("Active", "circle.dotted")
         case .unknown: ("Unknown", "questionmark.circle")
         }

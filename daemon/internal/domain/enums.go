@@ -373,6 +373,7 @@ const (
 	CommandKindDecision          CommandKind = "decision"
 	CommandKindSubmitTask        CommandKind = "submit_task"
 	CommandKindStopTask          CommandKind = "stop_task"
+	CommandKindCompleteTask      CommandKind = "complete_task"
 	CommandKindRefreshUsage      CommandKind = "refresh_usage"
 	CommandKindReassignCollector CommandKind = "reassign_collector"
 	CommandKindChangeTaskLine    CommandKind = "change_task_line"
@@ -386,6 +387,7 @@ var AllCommandKinds = []CommandKind{
 	CommandKindDecision,
 	CommandKindSubmitTask,
 	CommandKindStopTask,
+	CommandKindCompleteTask,
 	CommandKindRefreshUsage,
 	CommandKindReassignCollector,
 	CommandKindChangeTaskLine,
@@ -397,7 +399,7 @@ var AllCommandKinds = []CommandKind{
 
 func (k CommandKind) valid() bool {
 	switch k {
-	case CommandKindDecision, CommandKindSubmitTask, CommandKindStopTask, CommandKindRefreshUsage,
+	case CommandKindDecision, CommandKindSubmitTask, CommandKindStopTask, CommandKindCompleteTask, CommandKindRefreshUsage,
 		CommandKindReassignCollector, CommandKindChangeTaskLine, CommandKindSetRoutingPolicy,
 		CommandKindMoveParkedTask, CommandKindSetWorkflowPolicy, CommandKindSendWriterMessage:
 		return true
@@ -2249,18 +2251,19 @@ func (t DispatchThreshold) rank() int {
 type TaskLifecycleFactKind string
 
 const (
-	TaskLifecycleStarted   TaskLifecycleFactKind = "started"
-	TaskLifecycleCompleted TaskLifecycleFactKind = "completed"
-	TaskLifecycleAbandoned TaskLifecycleFactKind = "abandoned"
+	TaskLifecycleStarted           TaskLifecycleFactKind = "started"
+	TaskLifecycleCompleted         TaskLifecycleFactKind = "completed"
+	TaskLifecycleAbandoned         TaskLifecycleFactKind = "abandoned"
+	TaskLifecycleOperatorCompleted TaskLifecycleFactKind = "operator_completed"
 )
 
 var AllTaskLifecycleFactKinds = []TaskLifecycleFactKind{
-	TaskLifecycleStarted, TaskLifecycleCompleted, TaskLifecycleAbandoned,
+	TaskLifecycleStarted, TaskLifecycleCompleted, TaskLifecycleAbandoned, TaskLifecycleOperatorCompleted,
 }
 
 func (k TaskLifecycleFactKind) valid() bool {
 	switch k {
-	case TaskLifecycleStarted, TaskLifecycleCompleted, TaskLifecycleAbandoned:
+	case TaskLifecycleStarted, TaskLifecycleCompleted, TaskLifecycleAbandoned, TaskLifecycleOperatorCompleted:
 		return true
 	default:
 		return false

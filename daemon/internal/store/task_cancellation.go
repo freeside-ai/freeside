@@ -56,6 +56,9 @@ func (tx *WriteTx) StopTask(ctx context.Context, request domain.StopTaskRequest,
 	if err := tx.rejectRecordedCommandID(ctx, request.CommandID); err != nil {
 		return empty, Snapshot{}, err
 	}
+	if err := tx.rejectTaskCommandID(ctx, request.CommandID); err != nil {
+		return empty, Snapshot{}, err
+	}
 	task, err := tx.GetTask(ctx, request.TaskID)
 	if err != nil {
 		return empty, Snapshot{}, err
@@ -242,11 +245,16 @@ func (tx *WriteTx) AcknowledgeTaskCancellation(ctx context.Context, ack domain.T
 	return err == nil, err
 }
 
-func (tx *WriteTx) rejectStopCommandID(ctx context.Context, id string) error {
-	if body, err := tx.existingBody(ctx, `SELECT body FROM task_stop_commands WHERE command_id = ?`, id); err != nil {
-		return err
-	} else if body != nil {
-		return fmt.Errorf("command %q: %w", id, ErrImmutableConflict)
+func (tx *WriteTx) rejectTaskCommandID(ctx context.Context, id string) error {
+	for _, query := range []string{
+		`SELECT command_id FROM task_stop_commands WHERE command_id = ?`,
+		`SELECT command_id FROM task_complete_commands WHERE command_id = ?`,
+	} {
+		if held, err := tx.existingBody(ctx, query, id); err != nil {
+			return err
+		} else if held != nil {
+			return fmt.Errorf("command %q: %w", id, ErrImmutableConflict)
+		}
 	}
 	return nil
 }

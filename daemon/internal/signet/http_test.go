@@ -344,12 +344,14 @@ func TestHTTPCommandRefusesAnUnknownKindByReason(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	handler := signet.NewHTTPHandler(f.service, testAuthorizer)
-	for _, kind := range []string{"archive_task", "unknown"} {
+	for _, kind := range []string{"archive_task", "unknown", string(domain.CommandKindCompleteTask)} {
 		t.Run(kind, func(t *testing.T) {
 			before := f.revision(t)
 			body := mustJSON(map[string]any{
-				"command_id": "cmd-" + kind, "device_id": "device-1",
-				"payload": map[string]any{"kind": kind, "task_id": "task-1"},
+				"command_id": "cmd-" + kind, "device_id": "device-1", "expected_entity_version": 1,
+				"payload": map[string]any{
+					"kind": kind, "task_id": "task-1", "project_id": "project-1", "expected_sync_epoch": "epoch-1",
+				},
 			})
 			response := authenticatedRequest(t, handler, http.MethodPost, "/commands", bytes.NewReader(body))
 			if response.Code != http.StatusBadRequest {

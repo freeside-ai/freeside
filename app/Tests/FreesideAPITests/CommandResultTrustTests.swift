@@ -149,6 +149,53 @@ import Testing
                 .init(record: .stop_task(confirmed), revision: result.revision), for: command))
     }
 
+    @Test func completeTaskTrustChecksReceiptFieldsAndAnyCancellation() {
+        let epoch = "epoch-1"
+        let target = Components.Schemas.TaskCancellationTarget(
+            task_id: "task-1", project_id: "project-1", episode_ordinal: 2,
+            runs: [.init(run_id: "run-1")])
+        let cancellation = Components.Schemas.TaskCancellation(
+            request_id: "req-1", target: target,
+            target_digest: MockContractValidation.cancellationTargetDigest(target, epoch: epoch), sync_epoch: epoch,
+            fence_revision: 11, requested_at: Date(timeIntervalSince1970: 1_786_500_000), state: .requested)
+        let command = Components.Schemas.ClientCommand(
+            command_id: "complete", device_id: "device-1", expected_entity_version: 10,
+            payload: .complete_task(
+                .init(kind: .complete_task, task_id: "task-1", project_id: "project-1", expected_sync_epoch: epoch)))
+        let receipt = Components.Schemas.CompleteTaskRecord(
+            kind: .complete_task, command_id: "complete", device_id: "device-1", task_id: "task-1",
+            project_id: "project-1", expected_sync_epoch: epoch, expected_entity_version: 10, episode_ordinal: 2,
+            accepted_at: Date(timeIntervalSince1970: 1_786_500_000), cancellation: nil)
+        var joined = receipt
+        joined.cancellation = .init(value1: cancellation)
+        for accepted in [receipt, joined] {
+            #expect(CommandResultTrust.accepts(.init(record: .complete_task(accepted), revision: 11), for: command))
+        }
+
+        for change in 0..<9 {
+            var changed = change == 5 ? receipt : joined
+            switch change {
+            case 0: changed.device_id = "other"
+            case 1: changed.task_id = "other"
+            case 2: changed.expected_entity_version += 1
+            case 3: changed.expected_sync_epoch = "other"
+            case 4: changed.episode_ordinal = 1
+            case 5: changed.episode_ordinal = 0
+            case 6: changed.cancellation?.value1.target.runs = []
+            case 7: changed.cancellation?.value1.state = .confirmed
+            default: changed.cancellation?.value1.fence_revision = 12
+            }
+            #expect(
+                !CommandResultTrust.accepts(.init(record: .complete_task(changed), revision: 11), for: command))
+        }
+        #expect(!CommandResultTrust.accepts(.init(record: .complete_task(receipt), revision: 10), for: command))
+
+        var stop = command
+        stop.payload = .stop_task(
+            .init(kind: .stop_task, task_id: "task-1", project_id: "project-1", expected_sync_epoch: epoch))
+        #expect(!CommandResultTrust.accepts(.init(record: .complete_task(joined), revision: 11), for: stop))
+    }
+
     @Test func usageCommandTrustChecksRefreshAndReassign() {
         let now = Date(timeIntervalSince1970: 1_786_500_000)
         let refreshCommand = Components.Schemas.ClientCommand(

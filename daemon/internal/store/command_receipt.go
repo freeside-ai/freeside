@@ -40,7 +40,7 @@ func (tx *WriteTx) RequireCommandIDFree(ctx context.Context, commandID string) e
 			return fmt.Errorf("command %q: %w", commandID, ErrImmutableConflict)
 		}
 	}
-	return tx.rejectStopCommandID(ctx, commandID)
+	return tx.rejectTaskCommandID(ctx, commandID)
 }
 
 func (tx *ReadTx) GetCommandReceipt(ctx context.Context, commandID string) (domain.CommandReceipt, Snapshot, error) {
@@ -92,7 +92,7 @@ func encodeCommandReceipt(receipt domain.CommandReceipt) (string, error) {
 	case domain.CommandKindSetWorkflowPolicy:
 		return encode(receipt.WorkflowPolicyChange)
 	case domain.CommandKindDecision, domain.CommandKindSubmitTask, domain.CommandKindStopTask,
-		domain.CommandKindSendWriterMessage:
+		domain.CommandKindCompleteTask, domain.CommandKindSendWriterMessage:
 	}
 	return "", domain.ErrCommandReceiptArms
 }
@@ -118,7 +118,7 @@ func decodeCommandReceipt(kind domain.CommandKind, body []byte) (domain.CommandR
 		arm, err := decode[domain.WorkflowPolicyChangeReceipt](body)
 		return domain.CommandReceipt{WorkflowPolicyChange: &arm}, err
 	case domain.CommandKindDecision, domain.CommandKindSubmitTask, domain.CommandKindStopTask,
-		domain.CommandKindSendWriterMessage:
+		domain.CommandKindCompleteTask, domain.CommandKindSendWriterMessage:
 	}
 	return domain.CommandReceipt{}, fmt.Errorf("kind %q: %w", kind, domain.ErrInvalidCommandKind)
 }

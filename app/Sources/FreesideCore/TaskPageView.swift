@@ -2741,6 +2741,7 @@ enum TaskTimelinePresentation {
         case .task_started: "Task started"
         case .task_completed: "Task work completed"
         case .task_abandoned: "Task work abandoned"
+        case .task_operator_completed: "Task marked complete"
         case .stop_requested: "Stop requested"
         case .task_stopped: "Task stopped"
         case .stop_failed: "Stop failed"

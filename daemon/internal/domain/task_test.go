@@ -66,6 +66,10 @@ func completedFact(ord int, run domain.RunID, camp domain.CampaignID) domain.Tas
 	return domain.TaskLifecycleFact{Ordinal: ord, Kind: domain.TaskLifecycleCompleted, RunID: run, CampaignID: campaign(camp), BindingUnitID: binding(domain.WorkUnitIDForRun(run)), SourceID: "complete:" + string(run), RecordedAt: time.Date(2026, 9, 12, 12, ord, 0, 0, time.UTC)}
 }
 
+func operatorCompletedFact(ord int, start domain.TaskLifecycleFact) domain.TaskLifecycleFact {
+	return domain.TaskLifecycleFact{Ordinal: ord, Kind: domain.TaskLifecycleOperatorCompleted, RunID: start.RunID, CampaignID: start.CampaignID, SourceID: domain.OperatorCompleteSourceID(start), RecordedAt: time.Date(2026, 9, 12, 12, ord, 0, 0, time.UTC)}
+}
+
 func abandonedFact(ord int, run domain.RunID) domain.TaskLifecycleFact {
 	return domain.TaskLifecycleFact{Ordinal: ord, Kind: domain.TaskLifecycleAbandoned, RunID: run, SourceID: "abandon:" + string(run), RecordedAt: time.Date(2026, 9, 12, 12, ord, 0, 0, time.UTC)}
 }
@@ -128,10 +132,15 @@ func TestTaskLifecycleFactValidation(t *testing.T) {
 		"invalid kind":              {{Ordinal: 1, Kind: "spawned", RunID: "r1", SourceID: "s1", RecordedAt: base.CreatedAt}},
 		"completed without binding": {{Ordinal: 1, Kind: domain.TaskLifecycleCompleted, RunID: "r1", SourceID: "s1", RecordedAt: base.CreatedAt}},
 		"started with binding":      {startedWithBinding()},
-		"missing run":               {{Ordinal: 1, Kind: domain.TaskLifecycleStarted, SourceID: "s1", RecordedAt: base.CreatedAt}},
-		"non-utc timestamp":         {{Ordinal: 1, Kind: domain.TaskLifecycleStarted, RunID: "r1", SourceID: "s1", RecordedAt: time.Date(2026, 9, 12, 12, 0, 0, 0, time.FixedZone("x", 3600))}},
-		"non-contiguous ordinal":    {startedFact(2, "r1", "c1")},
-		"duplicate source":          {startedFact(1, "r1", "c1"), {Ordinal: 2, Kind: domain.TaskLifecycleAbandoned, RunID: "r2", SourceID: "start:r1:c1", RecordedAt: base.CreatedAt}},
+		"operator completion with binding": {startedFact(1, "r1", "c1"), func() domain.TaskLifecycleFact {
+			f := operatorCompletedFact(2, startedFact(1, "r1", "c1"))
+			f.BindingUnitID = binding("workunit-r1")
+			return f
+		}()},
+		"missing run":            {{Ordinal: 1, Kind: domain.TaskLifecycleStarted, SourceID: "s1", RecordedAt: base.CreatedAt}},
+		"non-utc timestamp":      {{Ordinal: 1, Kind: domain.TaskLifecycleStarted, RunID: "r1", SourceID: "s1", RecordedAt: time.Date(2026, 9, 12, 12, 0, 0, 0, time.FixedZone("x", 3600))}},
+		"non-contiguous ordinal": {startedFact(2, "r1", "c1")},
+		"duplicate source":       {startedFact(1, "r1", "c1"), {Ordinal: 2, Kind: domain.TaskLifecycleAbandoned, RunID: "r2", SourceID: "start:r1:c1", RecordedAt: base.CreatedAt}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			task := base

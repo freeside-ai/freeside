@@ -252,6 +252,10 @@ func (tx *ReadTx) taskLifecycleFacts(ctx context.Context, id domain.TaskID) ([]d
 			return nil, err
 		}
 		for i := range facts {
+			if facts[i].Kind == domain.TaskLifecycleOperatorCompleted {
+				facts[i].EpisodeOrdinal = operatorCompletedStart(facts[:i], facts[i]).Ordinal
+				continue
+			}
 			if facts[i].Kind != domain.TaskLifecycleCompleted {
 				continue
 			}
@@ -287,13 +291,13 @@ func (tx *ReadTx) regateTaskLifecycleFacts(ctx context.Context, id domain.TaskID
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
-	for _, f := range facts {
+	for i, f := range facts {
 		runCampaign, ok := runCampaigns[f.RunID]
 		if !ok {
 			return errRowInconsistent
 		}
 		switch f.Kind {
-		case domain.TaskLifecycleStarted, domain.TaskLifecycleCompleted:
+		case domain.TaskLifecycleStarted, domain.TaskLifecycleCompleted, domain.TaskLifecycleOperatorCompleted:
 			runHasCampaign := runCampaign.Valid && runCampaign.String != ""
 			factHasCampaign := f.CampaignID != nil
 			if runHasCampaign != factHasCampaign ||
@@ -301,6 +305,12 @@ func (tx *ReadTx) regateTaskLifecycleFacts(ctx context.Context, id domain.TaskID
 				return errRowInconsistent
 			}
 		case domain.TaskLifecycleAbandoned:
+		}
+		if f.Kind == domain.TaskLifecycleOperatorCompleted {
+			if err := tx.regateOperatorCompletion(ctx, id, facts[:i], f); err != nil {
+				return err
+			}
+			continue
 		}
 		if f.Kind != domain.TaskLifecycleCompleted {
 			continue
@@ -320,6 +330,33 @@ func (tx *ReadTx) regateTaskLifecycleFacts(ctx context.Context, id domain.TaskID
 		}
 	}
 	return nil
+}
+
+var errUnbackedOperatorCompletion = errors.New("operator completion lacks its start or complete command")
+
+func (tx *ReadTx) regateOperatorCompletion(ctx context.Context, id domain.TaskID, earlier []domain.TaskLifecycleFact, fact domain.TaskLifecycleFact) error {
+	start := operatorCompletedStart(earlier, fact)
+	if start.Kind != domain.TaskLifecycleStarted || start.RunID != fact.RunID ||
+		(start.CampaignID == nil) != (fact.CampaignID == nil) ||
+		(start.CampaignID != nil && *start.CampaignID != *fact.CampaignID) {
+		return errUnbackedOperatorCompletion
+	}
+	var found int
+	err := tx.tx.QueryRowContext(ctx, `SELECT 1 FROM task_complete_commands
+		WHERE task_id = ? AND start_ordinal = ? LIMIT 1`, id, start.Ordinal).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errUnbackedOperatorCompletion
+	}
+	return err
+}
+
+func operatorCompletedStart(earlier []domain.TaskLifecycleFact, fact domain.TaskLifecycleFact) domain.TaskLifecycleFact {
+	for _, start := range earlier {
+		if start.Kind == domain.TaskLifecycleStarted && domain.OperatorCompleteSourceID(start) == fact.SourceID {
+			return start
+		}
+	}
+	return domain.TaskLifecycleFact{}
 }
 
 func (tx *WriteTx) RecordTaskLifecycleFact(ctx context.Context, taskID domain.TaskID, fact domain.TaskLifecycleFact) error {

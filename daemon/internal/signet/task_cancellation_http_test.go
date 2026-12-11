@@ -83,11 +83,13 @@ func TestStopTaskHTTPAuthenticationAndPayloads(t *testing.T) {
 	}
 }
 
+const notServedBeforeAcceptance = domain.CommandKindCompleteTask
+
 func TestStopCommandCrossKindCollisions(t *testing.T) {
 	t.Parallel()
 	for _, firstKind := range domain.AllCommandKinds {
 		for _, secondKind := range domain.AllCommandKinds {
-			if firstKind == secondKind {
+			if firstKind == secondKind || firstKind == notServedBeforeAcceptance || secondKind == notServedBeforeAcceptance {
 				continue
 			}
 			t.Run(string(firstKind)+"/"+string(secondKind), func(t *testing.T) {
@@ -130,6 +132,7 @@ func TestStopCommandCrossKindCollisions(t *testing.T) {
 							domain.WorkflowGateIssueComment, new("true"), nil)
 					case domain.CommandKindSendWriterMessage:
 						return writerMessageCommand("shared", "run-writer", "writer-1", "hello")
+					case domain.CommandKindCompleteTask:
 					}
 					t.Fatal("unknown kind")
 					return signet.ClientCommand{}

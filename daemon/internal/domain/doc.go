@@ -153,6 +153,8 @@
 //   - task_attachment.go the operator-supplied files a submission carries
 //     (§5.15)
 //   - task_cancellation.go stop-task requests, targets, and receipts
+//   - task_completion.go complete-task requests and receipts, and the source
+//     ID of the operator_completed fact a completion records
 //   - operator_message.go an operator's message to a running cordoned writer
 //     and how it settles
 //   - task_triage.go the specifier triager's outcome (§5.13)

@@ -1573,6 +1573,10 @@ enum MockContractValidation {
             guard !payload.task_id.isEmpty, !payload.project_id.isEmpty, !payload.expected_sync_epoch.isEmpty,
                 let expected = command.expected_entity_version, expected >= 1, command.expected_bindings == nil
             else { throw malformed("invalid stop_task binding") }
+        case .complete_task(let payload):
+            guard !payload.task_id.isEmpty, !payload.project_id.isEmpty, !payload.expected_sync_epoch.isEmpty,
+                let expected = command.expected_entity_version, expected >= 1, command.expected_bindings == nil
+            else { throw malformed("invalid complete_task binding") }
         case .submit_task(let payload):
             guard !payload.project_id.isEmpty else { throw malformed("empty project_id") }
             guard !payload.source.isEmpty else { throw malformed("empty source") }
@@ -1619,7 +1623,7 @@ enum MockContractValidation {
                 guard !payload.run_id.isEmpty, !payload.invocation_id.isEmpty else {
                     throw malformed("empty run or invocation")
                 }
-            case .decision, .stop_task, .submit_task:
+            case .decision, .stop_task, .complete_task, .submit_task:
                 break
             }
         }

@@ -102,7 +102,7 @@ func (tx *ReadTx) gateAgentBaseBumpSource(ctx context.Context, submission domain
 }
 
 func (tx *WriteTx) PutTaskSubmission(ctx context.Context, submission domain.TaskSubmission) error {
-	if err := tx.rejectStopCommandID(ctx, submission.CommandID); err != nil {
+	if err := tx.rejectTaskCommandID(ctx, submission.CommandID); err != nil {
 		return err
 	}
 	if err := tx.rejectRecordedCommandID(ctx, submission.CommandID); err != nil {
