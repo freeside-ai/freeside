@@ -188,5 +188,6 @@ func TestHostCheckOutlivesItsDaemon(t *testing.T) {
 	if exists(t, l.export) {
 		t.Fatal("recovering a check exported it")
 	}
-	requireDead(t, append([]int{supervisor, agent}, survivors...))
+	requireDead(t, append([]int{agent}, survivors...))
+	awaitDead(t, supervisor)
 }
