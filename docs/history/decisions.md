@@ -5410,3 +5410,23 @@ start after this revision merges.
 (Owner decision of 2026-12-10, filing tracker #4605; #4594; the owner
 accepts the revision by merging its pull request;
 [decision note](../../devlog/2026-12-10-2231-manual-completion-soft-delete.md).)
+
+## Revision 159 ("Match Execution Hosts on Launcher Build"):
+
+1. **An execution host matches the daemon on `launcher_build`, not `daemon_build`**
+   (Section [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes),
+   Execution Hosts, and Section [10](../plan.md#10-operations-and-onboarding),
+   Environments; revising revision 137). `launcher_build` is a deterministic
+   hash of the host launcher's source closure, stamped into `freesided` beside
+   `daemon_build`. A host stays eligible across daemon changes outside that
+   closure, while any change inside it still closes the host to new launches as
+   `other_build` until the fleet updates it once no launch is alive there.
+
+Rejected: keeping exact `daemon_build` matching, which invalidated every
+execution host on every daemon merge including test-only and non-launcher
+changes; two-version protocol skew tolerance, which weakens the fail-closed
+boundary; and narrowing the closure further by splitting `internal/domain` or
+`internal/ward` here.
+
+(Planned in #4614; the owner accepts the revision by merging its pull request;
+[decision note](../../devlog/2026-12-11-0003-launcher-build.md).)
