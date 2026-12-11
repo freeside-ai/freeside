@@ -251,29 +251,39 @@ func submitProductionRun(
 	}
 	var result ProductionRun
 	err := st.Write(ctx, func(tx *store.WriteTx) error {
+		var wrote bool
 		var err error
-		result, err = submitProductionRunTx(ctx, tx, spec, specificationGrant, false)
-		return err
+		result, wrote, err = submitProductionRunTx(ctx, tx, spec, specificationGrant, false)
+		if err != nil {
+			return err
+		}
+		if !wrote {
+			return errReplay
+		}
+		return nil
 	})
+	if errors.Is(err, errReplay) {
+		return result, nil
+	}
 	return result, err
 }
 
-func submitProductionRunTx(ctx context.Context, tx *store.WriteTx, spec ProductionRunSpec, specificationGrant *specificationRequest, readmit bool) (ProductionRun, error) {
+func submitProductionRunTx(ctx context.Context, tx *store.WriteTx, spec ProductionRunSpec, specificationGrant *specificationRequest, readmit bool) (ProductionRun, bool, error) {
 	if spec.RunID == "" || spec.ProjectID == "" {
-		return ProductionRun{}, fmt.Errorf("submit production run: run and project ids are required: %w", domain.ErrEmptyID)
+		return ProductionRun{}, false, fmt.Errorf("submit production run: run and project ids are required: %w", domain.ErrEmptyID)
 	}
 	if spec.SpecArtifactID == "" || spec.PolicyArtifactID == "" {
-		return ProductionRun{}, fmt.Errorf("submit production run %q: spec and policy artifact ids are required: %w",
+		return ProductionRun{}, false, fmt.Errorf("submit production run %q: spec and policy artifact ids are required: %w",
 			spec.RunID, domain.ErrEmptyID)
 	}
 	if err := spec.Publication.Validate(); err != nil {
-		return ProductionRun{}, fmt.Errorf("submit production run %q: %w", spec.RunID, err)
+		return ProductionRun{}, false, fmt.Errorf("submit production run %q: %w", spec.RunID, err)
 	}
 	if err := spec.ResolvedPolicy.Validate(); err != nil {
-		return ProductionRun{}, fmt.Errorf("submit production run %q resolved policy: %w", spec.RunID, err)
+		return ProductionRun{}, false, fmt.Errorf("submit production run %q resolved policy: %w", spec.RunID, err)
 	}
 	if spec.ResolvedPolicy.RunID != spec.RunID {
-		return ProductionRun{}, fmt.Errorf(
+		return ProductionRun{}, false, fmt.Errorf(
 			"submit production run %q resolved policy names run %q: %w",
 			spec.RunID, spec.ResolvedPolicy.RunID, domain.ErrParentKeyMismatch)
 	}
@@ -281,24 +291,25 @@ func submitProductionRunTx(ctx context.Context, tx *store.WriteTx, spec Producti
 	stageID, invocationID := ProductionLaneIDs(spec.RunID)
 	payload, err := ProductionInvocationRequestPayload(spec.RunID, spec.Publication)
 	if err != nil {
-		return ProductionRun{}, fmt.Errorf("submit production run %q: %w", spec.RunID, err)
+		return ProductionRun{}, false, fmt.Errorf("submit production run %q: %w", spec.RunID, err)
 	}
 	invocation, err := domain.NewAgentInvocation(
 		invocationID, []domain.ArtifactID{spec.SpecArtifactID}, nil, 0,
 	)
 	if err != nil {
-		return ProductionRun{}, fmt.Errorf("submit production run %q: %w", spec.RunID, err)
+		return ProductionRun{}, false, fmt.Errorf("submit production run %q: %w", spec.RunID, err)
 	}
 	publicationReservation, err := publish.NewReservation(
 		domain.ProductionPublicationInvocationID(spec.RunID), spec.RunID,
 	)
 	if err != nil {
-		return ProductionRun{}, fmt.Errorf("submit production run %q publication reservation: %w", spec.RunID, err)
+		return ProductionRun{}, false, fmt.Errorf("submit production run %q publication reservation: %w", spec.RunID, err)
 	}
 
 	var (
 		run        domain.Run
 		runCreated bool
+		wrote      bool
 	)
 	err = func() error {
 		if err := authorizeProductionSubmission(ctx, tx, spec, specificationGrant); err != nil {
@@ -344,8 +355,19 @@ func submitProductionRunTx(ctx context.Context, tx *store.WriteTx, spec Producti
 		if err := want.Validate(); err != nil {
 			return err
 		}
+		approvalWritesAttempt := false
+		if spec.CampaignID != "" && specificationGrant != nil {
+			prior, priorErr := tx.GetProductionAttempt(ctx, spec.CampaignID, spec.AttemptNumber)
+			if priorErr != nil && !errors.Is(priorErr, store.ErrNotFound) {
+				return priorErr
+			}
+			approvalWritesAttempt = priorErr == nil && prior.ApprovedSpecDigest == ""
+		}
 		if err := authenticateProductionAttempt(ctx, tx, spec, specArtifact.Digest, specificationGrant); err != nil {
 			return err
+		}
+		if approvalWritesAttempt {
+			wrote = true
 		}
 		if specificationGrant != nil {
 			parent, err := tx.GetRun(ctx, specificationGrant.SpecificationRunID)
@@ -355,10 +377,14 @@ func submitProductionRunTx(ctx context.Context, tx *store.WriteTx, spec Producti
 			want.TaskID = parent.TaskID
 		}
 		if spec.CampaignID != "" && spec.AttemptNumber >= 2 {
-			if err := supersedeEarlierAttemptFailures(
+			superseded, err := supersedeEarlierAttemptFailures(
 				ctx, tx, spec.CampaignID, spec.AttemptNumber, spec.AttemptReason,
-			); err != nil {
+			)
+			if err != nil {
 				return err
+			}
+			if superseded > 0 {
+				wrote = true
 			}
 		}
 
@@ -439,6 +465,7 @@ func submitProductionRunTx(ctx context.Context, tx *store.WriteTx, spec Producti
 			}
 			run = want
 			runCreated = true
+			wrote = true
 		default:
 			return err
 		}
@@ -491,8 +518,20 @@ func submitProductionRunTx(ctx context.Context, tx *store.WriteTx, spec Producti
 				)
 			}
 		}
+		reservationKey, err := publicationReservation.Key()
+		if err != nil {
+			return err
+		}
+		_, reservationErr := tx.GetOutbox(ctx, reservationKey)
+		if reservationErr != nil && !errors.Is(reservationErr, store.ErrNotFound) {
+			return reservationErr
+		}
+		reservationMissing := errors.Is(reservationErr, store.ErrNotFound)
 		if err := publish.ClaimInvocation(ctx, tx, publicationReservation); err != nil {
 			return err
+		}
+		if reservationMissing {
+			wrote = true
 		}
 		if spec.WorkUnit != nil {
 			declared, err := domain.NewWorkUnitDeclaration(
@@ -550,9 +589,9 @@ func submitProductionRunTx(ctx context.Context, tx *store.WriteTx, spec Producti
 		return tx.RecordTaskStart(ctx, spec.RunID, submittedAt)
 	}()
 	if err != nil {
-		return ProductionRun{}, fmt.Errorf("submit production run %q: %w", spec.RunID, err)
+		return ProductionRun{}, false, fmt.Errorf("submit production run %q: %w", spec.RunID, err)
 	}
-	return ProductionRun{Run: run, InvocationID: invocationID, StageID: stageID}, nil
+	return ProductionRun{Run: run, InvocationID: invocationID, StageID: stageID}, wrote, nil
 }
 
 func authorizeProductionSubmission(
@@ -1960,12 +1999,12 @@ func supersedeEarlierAttemptFailures(
 	campaignID domain.CampaignID,
 	attemptNumber int,
 	reason string,
-) error {
+) (int, error) {
 	var runIDs []domain.RunID
 	for n := 1; n < attemptNumber; n++ {
 		earlier, err := tx.GetProductionAttempt(ctx, campaignID, n)
 		if err != nil {
-			return fmt.Errorf("load earlier attempt %s/%d: %w", campaignID, n, err)
+			return 0, fmt.Errorf("load earlier attempt %s/%d: %w", campaignID, n, err)
 		}
 		for _, runID := range []domain.RunID{earlier.SpecificationRunID, earlier.ImplementationRunID} {
 			if !slices.Contains(runIDs, runID) {
@@ -1974,10 +2013,11 @@ func supersedeEarlierAttemptFailures(
 		}
 	}
 	slices.Sort(runIDs)
+	supersededCount := 0
 	for _, runID := range runIDs {
 		items, err := tx.ListOpenAttentionItemRecordsForRun(ctx, runID)
 		if err != nil {
-			return fmt.Errorf("list open items for earlier-attempt run %q: %w", runID, err)
+			return 0, fmt.Errorf("list open items for earlier-attempt run %q: %w", runID, err)
 		}
 		for _, item := range items {
 			if item.Type != domain.AttentionExecutionFailure ||
@@ -1993,14 +2033,15 @@ func supersedeEarlierAttemptFailures(
 			item, err = item.ConcludeByDaemon(domain.ConcludedBySupersession, time.Now().UTC(),
 				fmt.Sprintf("Superseded by attempt %d of this campaign; no recovery choice is needed.", attemptNumber), nil)
 			if err != nil {
-				return fmt.Errorf("supersede earlier-attempt failure card %q: %w", item.ID, err)
+				return 0, fmt.Errorf("supersede earlier-attempt failure card %q: %w", item.ID, err)
 			}
 			if err := tx.PutAttentionItem(ctx, item); err != nil {
-				return fmt.Errorf("supersede earlier-attempt failure card %q: %w", item.ID, err)
+				return 0, fmt.Errorf("supersede earlier-attempt failure card %q: %w", item.ID, err)
 			}
+			supersededCount++
 		}
 	}
-	return nil
+	return supersededCount, nil
 }
 
 func releaseProductionQuarantine(

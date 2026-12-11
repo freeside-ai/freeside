@@ -136,7 +136,7 @@ func productionAttemptParkable(ctx context.Context, tx *store.WriteTx, run domai
 func parkProductionAttempt(
 	ctx context.Context, tx *store.WriteTx, run domain.Run, hold domain.QuotaWindowHold, now time.Time,
 ) error {
-	next, err := reattemptProductionRunTx(ctx, tx, ProductionReattemptSpec{
+	next, _, err := reattemptProductionRunTx(ctx, tx, ProductionReattemptSpec{
 		ParentRunID: run.ID, Reason: quotaParkReattemptReason,
 	})
 	if err != nil {
