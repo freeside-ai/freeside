@@ -161,7 +161,7 @@ func TestModelCatalogRefreshSkipsCodexWithoutACodexReviewer(t *testing.T) {
 			seedUsageEnrollment(t, st, "auth-codex", "enroll-codex", "pool-codex", domain.HarnessClientCodexCLI,
 				time.Now().UTC().Add(-time.Hour))
 			var logs bytes.Buffer
-			refresh := newModelCatalogRefresh(st, cfg, "container", nil,
+			refresh := newModelCatalogRefresh(st, cfg, "container", "", nil,
 				func(context.Context, string, ward.LineupProbeCredential) (ward.ModelReport, error) {
 					t.Error("Codex discovery ran")
 					return ward.ModelReport{}, nil

@@ -21,7 +21,19 @@ func ReadSetupToken(
 	exporterImage, volume string,
 	authorize RuntimeResourceAuthorizer,
 ) (SetupTokenRead, error) {
-	seen, token, err := observeSetupTokenStore(ctx, runtime, exporterImage, volume, authorize, credObserverTokenRead)
+	return ReadSetupTokenIn(ctx, runtime, exporterImage, volume, authorize, "")
+}
+
+func ReadSetupTokenIn(
+	ctx context.Context,
+	runtime Runtime,
+	exporterImage, volume string,
+	authorize RuntimeResourceAuthorizer,
+	scratchParent string,
+) (SetupTokenRead, error) {
+	seen, token, err := observeSetupTokenStore(
+		ctx, runtime, exporterImage, volume, authorize, credObserverTokenRead, scratchParent,
+	)
 	if err != nil {
 		return SetupTokenRead{}, err
 	}

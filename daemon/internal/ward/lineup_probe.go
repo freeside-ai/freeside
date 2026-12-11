@@ -130,13 +130,14 @@ func (s LineupProbeShape) valid() bool {
 }
 
 type LineupProbe struct {
-	Harness      domain.HarnessClientKind
-	Image        string
-	Model        string
-	NativeEffort string
-	Initialize   bool
-	Shape        LineupProbeShape
-	Credential   LineupProbeCredential
+	Harness       domain.HarnessClientKind
+	Image         string
+	Model         string
+	NativeEffort  string
+	Initialize    bool
+	Shape         LineupProbeShape
+	Credential    LineupProbeCredential
+	ScratchParent string
 }
 
 type LineupProbeOutput struct {
@@ -172,6 +173,8 @@ func (p LineupProbe) validate() error {
 		return errors.New("a CLI-held home is probed mounted read-only, never copied into a probe")
 	case len(p.Credential.body) == 0 || !provider.acceptsAuthMode(p.Credential.mode):
 		return fmt.Errorf("lineup probe credential does not fit the %s harness", p.Harness)
+	case p.ScratchParent != "" && !cleanAbs(p.ScratchParent):
+		return fmt.Errorf("lineup probe scratch parent %q is not a clean absolute non-root path", p.ScratchParent)
 	}
 	return nil
 }
@@ -312,7 +315,7 @@ func lineupProbeOption(flag, value string) string {
 func ProbeLineupImage(
 	ctx context.Context, rt Runtime, p LineupProbe, authorize RuntimeResourceAuthorizer,
 ) (LineupProbeOutput, error) {
-	return probeLineupImage(ctx, rt, p, authorize, Config{})
+	return probeLineupImage(ctx, rt, p, authorize, Config{ScratchParent: p.ScratchParent})
 }
 
 func lineupProbeContainerName(ownerSlice string) string {
@@ -428,7 +431,7 @@ func (r *lineupProbeRun) openEgress(ctx context.Context, endpoints []string) err
 }
 
 func (r *lineupProbeRun) deliver(ctx context.Context, credential LineupProbeCredential) (retErr error) {
-	stage, err := os.MkdirTemp("", "freeside-lineup-probe-")
+	stage, err := os.MkdirTemp(r.cfg.ScratchParent, "freeside-lineup-probe-")
 	if err != nil {
 		return errors.New("create lineup probe staging directory")
 	}
@@ -463,7 +466,7 @@ func (r *lineupProbeRun) deliver(ctx context.Context, credential LineupProbeCred
 }
 
 func (r *lineupProbeRun) collect(ctx context.Context, outputCap int64) (out LineupProbeOutput, retErr error) {
-	dir, err := os.MkdirTemp("", "freeside-lineup-probe-export-")
+	dir, err := os.MkdirTemp(r.cfg.ScratchParent, "freeside-lineup-probe-export-")
 	if err != nil {
 		return LineupProbeOutput{}, errors.New("create lineup probe export directory")
 	}

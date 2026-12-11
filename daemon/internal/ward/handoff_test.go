@@ -44,13 +44,14 @@ func newHandoffFixture(t *testing.T) *handoffFixture {
 		sleeps++
 		return nil
 	}
-	cfg.checkSeedWorkspace = func(context.Context, string, int) error { return nil }
+	cfg.checkSeedWorkspace = func(context.Context, string, int, string) error { return nil }
 	return &handoffFixture{rt: newFakeRuntime(t), cfg: cfg, sleeps: &sleeps}
 }
 
 func (fx *handoffFixture) isolateScratch(t *testing.T) {
 	t.Helper()
 	fx.scratchRoot = t.TempDir()
+	fx.cfg.ScratchParent = fx.scratchRoot
 	t.Setenv("TMPDIR", fx.scratchRoot)
 }
 
@@ -105,7 +106,7 @@ func TestHandoffChecksCanonicalSeedSnapshotBeforeLaunchingAContainer(t *testing.
 	t.Parallel()
 	fx := newHandoffFixture(t)
 	hs := fx.seed(t)
-	fx.cfg.checkSeedWorkspace = func(_ context.Context, dir string, _ int) error {
+	fx.cfg.checkSeedWorkspace = func(_ context.Context, dir string, _ int, _ string) error {
 		if dir == hs.Seed.SourceDir {
 			t.Error("workspace check received the caller-controlled checkout")
 		}
@@ -185,7 +186,7 @@ func TestHandoffRejectsSourceGitConfigBeforeWorkspaceCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	checked := false
-	fx.cfg.checkSeedWorkspace = func(context.Context, string, int) error {
+	fx.cfg.checkSeedWorkspace = func(context.Context, string, int, string) error {
 		checked = true
 		return nil
 	}

@@ -80,6 +80,7 @@ type Config struct {
 	ProofPath               string
 	SeedRoot                string
 	ExportRoot              string
+	ScratchParent           string
 	SeedStageDir            string
 	SeedReadyDir            string
 	BaseProofPath           string
@@ -105,7 +106,7 @@ type Config struct {
 	ReleaseRuntimeResources RuntimeResourceReleaser
 	Now                     func() time.Time
 	Sleep                   func(context.Context, time.Duration) error
-	checkSeedWorkspace      func(context.Context, string, int) error
+	checkSeedWorkspace      func(context.Context, string, int, string) error
 	readEgressAllowlist     func(*connectProxy) (providers, registries []string)
 	listenEgressProxy       func() (net.Listener, error)
 }
@@ -113,6 +114,9 @@ type Config struct {
 func (cfg Config) withDefaults() Config {
 	if cfg.ExportRoot == "" {
 		cfg.ExportRoot = filepath.Clean(os.TempDir())
+	}
+	if cfg.ScratchParent == "" {
+		cfg.ScratchParent = filepath.Clean(os.TempDir())
 	}
 	if cfg.WorkspaceTarget == "" {
 		cfg.WorkspaceTarget = export.HelperWorkspaceDir
@@ -222,6 +226,8 @@ func (cfg Config) validate() error {
 		return fmt.Errorf("%w: SeedRoot %q is not a clean absolute non-root path", ErrInvalidConfig, cfg.SeedRoot)
 	case !cleanAbs(cfg.ExportRoot):
 		return fmt.Errorf("%w: ExportRoot %q is not a clean absolute non-root path", ErrInvalidConfig, cfg.ExportRoot)
+	case !cleanAbs(cfg.ScratchParent):
+		return fmt.Errorf("%w: ScratchParent %q is not a clean absolute non-root path", ErrInvalidConfig, cfg.ScratchParent)
 	case cfg.SeedTimeout < 0:
 		return fmt.Errorf("%w: SeedTimeout %s is negative", ErrInvalidConfig, cfg.SeedTimeout)
 	case cfg.MaxSeedBytes < 0:

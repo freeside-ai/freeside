@@ -293,7 +293,7 @@ func TestAntigravityReviewObservesTheCommitsRemovalSetBeforeLaunch(t *testing.T)
 	h := newAntigravityReviewContractHarness(t).(*reviewSourceContractHarness)
 	const id = domain.InvocationID("antigravity-removal")
 	request := h.Prepare(t, id, contract.Scenario{})
-	want, err := antigravityReviewRemovalSet(t.Context(), request.Workspace, request.HeadSHA)
+	want, err := antigravityReviewRemovalSet(t.Context(), request.Workspace, request.HeadSHA, "")
 	if err != nil {
 		t.Fatal(err)
 	}

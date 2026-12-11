@@ -413,7 +413,8 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 	var integrityProbe CredentialIntegrityProbe
 	if cfg.Claude != nil {
 		integrityProbe = NewCredentialIntegrityProbe(st,
-			ProductionCredentialIntegrityObservers(*cfg.Claude, ward.NewCLIRuntime(claudeWiring.ContainerBin)),
+			productionCredentialIntegrityObservers(
+				*cfg.Claude, ward.NewCLIRuntime(claudeWiring.ContainerBin), claudeWiring.wardScratch),
 			cfg.Now, cfg.Logger)
 	}
 	if err := newDoctorPass(cfg, st, attention, claudeWiring, &doctorConvergenceLock, running, nil)(parent); err != nil {
@@ -902,7 +903,7 @@ func (d *Daemon) startServing(
 		d.Usage.Wait()
 	})
 	if claudeWiring != nil {
-		refresh := newModelCatalogRefresh(st, *cfg.Claude, claudeWiring.ContainerBin,
+		refresh := newModelCatalogRefresh(st, *cfg.Claude, claudeWiring.ContainerBin, claudeWiring.wardScratch,
 			cfg.ClaudeModelDiscoverer, cfg.CodexModelDiscoverer, logger)
 		refresh.running = running
 		refresh.work = claudeWiring.work

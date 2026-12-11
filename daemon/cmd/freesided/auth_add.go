@@ -33,10 +33,10 @@ func productionAuthAddDeps() authAddDeps {
 		codexRefresher: ward.NewCodexAuthHTTPRefresher(),
 		runtime:        func(bin string) ward.Runtime { return ward.NewCLIRuntime(bin) },
 		modelDiscovery: func(runtime ward.Runtime) daemoncompose.ClaudeModelDiscoverer {
-			return daemoncompose.ProductionClaudeModelDiscoverer(runtime, nil)
+			return daemoncompose.ProductionClaudeModelDiscoverer(runtime, nil, "")
 		},
 		codexModelDiscovery: func(runtime ward.Runtime) daemoncompose.CodexModelDiscoverer {
-			return daemoncompose.ProductionCodexModelDiscoverer(runtime, nil)
+			return daemoncompose.ProductionCodexModelDiscoverer(runtime, nil, "")
 		},
 		attachedRuntime: func(bin string) ward.AttachedRuntime { return ward.NewCLIRuntime(bin) },
 		terminal:        operatorTerminal,

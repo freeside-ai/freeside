@@ -1728,7 +1728,7 @@ func (b *CodexReviewLifecycle) seedCodexReviewSnapshot(
 	if err := os.WriteFile(filepath.Join(dir, provider.snapshotInstructionName()), instructionBody, 0o400); err != nil {
 		return codexReviewOperationalCheckf(CheckCredentialSeparation, "stage Codex review snapshot instructions: %v", err)
 	}
-	readyDir, err := os.MkdirTemp("", "freeside-codex-review-snapshot-ready-"+launch.RunID+"-")
+	readyDir, err := os.MkdirTemp(b.cfg.ScratchParent, "freeside-codex-review-snapshot-ready-"+launch.RunID+"-")
 	if err != nil {
 		return codexReviewOperationalCheckf(CheckCredentialSeparation, "create Codex review snapshot sentinel: %v", err)
 	}
@@ -1989,7 +1989,7 @@ func (b *CodexReviewLifecycle) reapCodexReviewContainer(
 }
 
 func (b *CodexReviewLifecycle) readCodexReviewProof(ctx context.Context, id, proofPath string, check Check) ([]byte, error) {
-	dir, err := os.MkdirTemp("", "freeside-codex-review-proof-")
+	dir, err := os.MkdirTemp(b.cfg.ScratchParent, "freeside-codex-review-proof-")
 	if err != nil {
 		return nil, failw(check, err, "create observer proof directory: %v", err)
 	}

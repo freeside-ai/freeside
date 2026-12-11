@@ -480,7 +480,7 @@ func TestCredObserversAreRegistered(t *testing.T) {
 	fx := newTokenReadFixture(t, token, hexSHA256(token))
 	synctest.Test(t, func(t *testing.T) {
 		seen, stored, err := observeSetupTokenStore(context.Background(), fx.rt,
-			integrityExporterImage, integrityCredentialVolume, nil, credObserver(""))
+			integrityExporterImage, integrityCredentialVolume, nil, credObserver(""), "")
 		if err == nil || len(stored.Reveal()) != 0 || seen != (SetupTokenIntegrity{}) || len(fx.specs) != 0 {
 			t.Fatalf("zero observer = %v after %d containers; want a refusal before any", err, len(fx.specs))
 		}

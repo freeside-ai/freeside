@@ -178,7 +178,7 @@ func TestDiscoverCodexModelsRunsOneContainedCall(t *testing.T) {
 	var spec ContainerSpec
 	rt.onCreateContainer = func(s ContainerSpec) error { spec = s; return nil }
 
-	report, err := DiscoverCodexModels(t.Context(), rt, lineupProbeTestReviewImage, credential, nil)
+	report, err := DiscoverCodexModels(t.Context(), rt, lineupProbeTestReviewImage, credential, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +207,7 @@ func TestDiscoverCodexModelsRefusesAnExportStillHoldingTheCredential(t *testing.
 		t.Run(name, func(t *testing.T) {
 			files := append(lineupProbeOutputFiles("codex-cli 0.162.1\n", codexModelListTranscript, "", "0\n"), leftover)
 			rt := newLineupProbeFakeRuntime(t, files...)
-			_, err := DiscoverCodexModels(t.Context(), rt, lineupProbeTestReviewImage, codexModelListCredential(), nil)
+			_, err := DiscoverCodexModels(t.Context(), rt, lineupProbeTestReviewImage, codexModelListCredential(), nil, "")
 			if err == nil || !strings.Contains(err.Error(), "still holds the credential") {
 				t.Fatalf("err = %v", err)
 			}

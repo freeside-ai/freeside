@@ -1070,7 +1070,7 @@ func (s *Suite) probeNetworklessExport(ctx context.Context, run *suiteRun) error
 		return failw(CheckNetworklessExport, err, "networkless exporter probe did not stop: %v", err)
 	}
 
-	archive, err := os.CreateTemp("", "freeside-ward-networkless-"+s.fx.RunID+"-*.tar")
+	archive, err := os.CreateTemp(s.b.cfg.ScratchParent, "freeside-ward-networkless-"+s.fx.RunID+"-*.tar")
 	if err != nil {
 		return failw(CheckNetworklessExport, err, "create networkless exporter archive: %v", err)
 	}
@@ -1156,7 +1156,7 @@ func (s *Suite) probeInExporterVerification(ctx context.Context, run *suiteRun) 
 		return failw(CheckInExporterVerification, err, "in-exporter probe did not stop: %v", err)
 	}
 
-	archive, err := os.CreateTemp("", "freeside-ward-inexporter-"+s.fx.RunID+"-*.tar")
+	archive, err := os.CreateTemp(s.b.cfg.ScratchParent, "freeside-ward-inexporter-"+s.fx.RunID+"-*.tar")
 	if err != nil {
 		return failw(CheckInExporterVerification, err, "create in-exporter probe archive: %v", err)
 	}
@@ -1264,7 +1264,7 @@ func (s *Suite) probeCredentialContainment(ctx context.Context, run *suiteRun, c
 	if err := s.b.waitStopped(ctx, name, run.containers[name], run.ownershipLabel, probeStopTimeout); err != nil {
 		return failw(CheckCredentialContainment, err, "credential-audit container did not stop: %v", err)
 	}
-	archive, err := os.CreateTemp("", "freeside-ward-audit-"+s.fx.RunID+"-*.tar")
+	archive, err := os.CreateTemp(s.b.cfg.ScratchParent, "freeside-ward-audit-"+s.fx.RunID+"-*.tar")
 	if err != nil {
 		return failw(CheckCredentialContainment, err, "create credential-audit archive: %v", err)
 	}

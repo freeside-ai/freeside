@@ -13,6 +13,7 @@ type codexReviewLifecycleConfig struct {
 	EgressDialContext  dialContextFunc
 	EgressProxyTimeout time.Duration
 	ExportRoot         string
+	ScratchParent      string
 	HandoffTimeout     time.Duration
 	InputBlobs         InputBlobSource
 	SeedReadyDir       string
@@ -28,6 +29,7 @@ func newCodexReviewLifecycleConfig(cfg Config) codexReviewLifecycleConfig {
 		EgressDialContext:  cfg.EgressDialContext,
 		EgressProxyTimeout: cfg.EgressProxyTimeout,
 		ExportRoot:         cfg.ExportRoot,
+		ScratchParent:      cfg.ScratchParent,
 		HandoffTimeout:     cfg.HandoffTimeout,
 		InputBlobs:         cfg.InputBlobs,
 		SeedReadyDir:       cfg.SeedReadyDir,

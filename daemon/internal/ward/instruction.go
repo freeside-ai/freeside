@@ -324,7 +324,7 @@ func (b *Backend) seedVendorInstructions(
 		st.instructionBundleBody = bytes.Clone(composed)
 		st.preparedInstructions = &binding
 	}
-	snapshot, err := os.MkdirTemp("", "freeside-handoff-"+hs.RunID+"-instructions-")
+	snapshot, err := os.MkdirTemp(b.cfg.ScratchParent, "freeside-handoff-"+hs.RunID+"-instructions-")
 	if err != nil {
 		return failw(CheckControlPlaneIsolation, err,
 			"create vendor-instruction snapshot directory: %v", err)
@@ -340,7 +340,7 @@ func (b *Backend) seedVendorInstructions(
 				"write vendor-instruction snapshot: %v", err)
 		}
 	}
-	readyDir, err := os.MkdirTemp("", "freeside-handoff-"+hs.RunID+"-instruction-ready-")
+	readyDir, err := os.MkdirTemp(b.cfg.ScratchParent, "freeside-handoff-"+hs.RunID+"-instruction-ready-")
 	if err != nil {
 		return failw(CheckControlPlaneIsolation, err,
 			"create vendor-instruction sentinel directory: %v", err)
@@ -444,7 +444,7 @@ const maxInstructionProofBytes = 4 << 10
 func (b *Backend) readInstructionProof(
 	ctx context.Context, runID, id string, st *runState,
 ) ([]byte, error) {
-	dir, err := os.MkdirTemp("", "freeside-handoff-"+runID+"-instruction-proof-")
+	dir, err := os.MkdirTemp(b.cfg.ScratchParent, "freeside-handoff-"+runID+"-instruction-proof-")
 	if err != nil {
 		return nil, failw(CheckControlPlaneIsolation, err,
 			"create vendor-instruction proof directory: %v", err)

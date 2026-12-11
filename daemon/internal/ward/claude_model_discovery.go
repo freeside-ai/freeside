@@ -40,11 +40,11 @@ func (r ModelReport) Catalog(
 }
 
 func DiscoverClaudeModels(
-	ctx context.Context, rt Runtime, image string, token SetupToken, authorize RuntimeResourceAuthorizer,
+	ctx context.Context, rt Runtime, image string, token SetupToken, authorize RuntimeResourceAuthorizer, scratchParent string,
 ) (ModelReport, error) {
 	out, err := ProbeLineupImage(ctx, rt, LineupProbe{
 		Harness: domain.HarnessClientClaudeCode, Image: image, Initialize: true, Shape: LineupProbeWord,
-		Credential: SetupTokenProbeCredential(token),
+		Credential: SetupTokenProbeCredential(token), ScratchParent: scratchParent,
 	}, authorize)
 	if err != nil {
 		return ModelReport{}, err

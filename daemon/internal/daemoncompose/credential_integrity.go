@@ -31,10 +31,16 @@ type credentialIntegrityObservers struct {
 func ProductionCredentialIntegrityObservers(
 	cfg ClaudeDriverConfig, runtime ward.Runtime,
 ) credentialIntegrityObservers {
+	return productionCredentialIntegrityObservers(cfg, runtime, "")
+}
+
+func productionCredentialIntegrityObservers(
+	cfg ClaudeDriverConfig, runtime ward.Runtime, scratchParent string,
+) credentialIntegrityObservers {
 	authorize := ProductionRigRuntimeAuthorizer(cfg.StateDir, cfg.RigTokenFile)
 	return credentialIntegrityObservers{
 		SetupToken: func(ctx context.Context, volume string) (ward.SetupTokenIntegrity, error) {
-			return ward.ObserveSetupTokenIntegrity(ctx, runtime, cfg.ExporterImage, volume, authorize)
+			return ward.ObserveSetupTokenIntegrityIn(ctx, runtime, cfg.ExporterImage, volume, authorize, scratchParent)
 		},
 		codexStore: func(path string) (ward.CodexStoreIntegrity, error) {
 			return ward.ObserveCodexStoreIntegrity(cfg.ReviewInputRoot, path)

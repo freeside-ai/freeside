@@ -55,10 +55,15 @@ func probeLineupHome(
 		return LineupProbeOutput{}, errors.New("lineup probe image is not digest-pinned")
 	case len(command) == 0:
 		return LineupProbeOutput{}, errors.New("lineup probe needs a command")
+	case p.ScratchParent != "" && !cleanAbs(p.ScratchParent):
+		return LineupProbeOutput{}, fmt.Errorf("lineup probe scratch parent %q is not a clean absolute non-root path", p.ScratchParent)
 	}
 	home := *p.Credential.home
 	if err := home.validate(); err != nil {
 		return LineupProbeOutput{}, err
+	}
+	if base.ScratchParent == "" && p.ScratchParent != "" {
+		base.ScratchParent = p.ScratchParent
 	}
 	cfg := base.withDefaults()
 	owner, err := newOwnershipLabel()

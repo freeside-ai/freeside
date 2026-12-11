@@ -634,6 +634,7 @@ type ClaudeComposition struct {
 	shadowReviewRate                float64
 	reviewHostInstructions          engine.ReviewHostInstructions
 	ContainerBin                    string
+	wardScratch                     string
 	env                             engine.AdmissionEnvironment
 	specificationPromptPackage      domain.Digest
 	remediationPromptPackage        domain.Digest
@@ -744,7 +745,8 @@ func followerProve(
 
 func composeClaudeDriver(
 	ctx context.Context, st *store.Store, blobs *signet.BlobStore, cfg ClaudeDriverConfig,
-	work daemonWorkRunner, usage engine.ClaudeUsageSink, liftDrain func(context.Context) error, logger *slog.Logger,
+	wardScratch string, work daemonWorkRunner, usage engine.ClaudeUsageSink,
+	liftDrain func(context.Context) error, logger *slog.Logger,
 ) (_ *ClaudeComposition, err error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
@@ -831,6 +833,7 @@ func composeClaudeDriver(
 		ExporterCommand:         export.HelperCommand(),
 		SeedRoot:                cfg.SeedRoot,
 		ExportRoot:              filepath.Join(cfg.StateDir, "ward-exports"),
+		ScratchParent:           wardScratch,
 		ProviderEndpoints:       cfg.ProviderEndpoints,
 		WriterStopTimeout:       cfg.WriterStopTimeout,
 		StallInterval:           cfg.WriterStallInterval,
@@ -974,8 +977,8 @@ func composeClaudeDriver(
 			Admit: ReviewAdmission(st, agents.Tree, routedRole, utcNow),
 			Credential: reviewCredential(cfg.ReviewProvider, wardstore.CredentialReader{
 				Store: st,
-				ReadSetupToken: ProductionSetupTokenReader(
-					runtime, cfg.ExporterImage, ProductionRigRuntimeAuthorizer(cfg.StateDir, cfg.RigTokenFile)),
+				ReadSetupToken: productionSetupTokenReader(
+					runtime, cfg.ExporterImage, ProductionRigRuntimeAuthorizer(cfg.StateDir, cfg.RigTokenFile), wardScratch),
 				Now: utcNow,
 			}.Read),
 		}
@@ -1025,8 +1028,8 @@ func composeClaudeDriver(
 		store: st,
 		readToken: wardstore.CredentialReader{
 			Store: st,
-			ReadSetupToken: ProductionSetupTokenReader(
-				runtime, cfg.ExporterImage, ProductionRigRuntimeAuthorizer(cfg.StateDir, cfg.RigTokenFile)),
+			ReadSetupToken: productionSetupTokenReader(
+				runtime, cfg.ExporterImage, ProductionRigRuntimeAuthorizer(cfg.StateDir, cfg.RigTokenFile), wardScratch),
 			Now: utcNow,
 		}.Read,
 		inputBlobs: blobs,
@@ -1322,6 +1325,7 @@ func composeClaudeDriver(
 			return err
 		},
 		ReviewConfigurationDigest: reviewConfigurationDigest, ContainerBin: cfg.ContainerBin,
+		wardScratch:                     wardScratch,
 		shadowReviewConfigurationDigest: shadowReviewDigests.Runtime,
 		shadowReviewRate:                cfg.ShadowReviewRate,
 		reviewHostInstructions:          reviewHostInstructions,

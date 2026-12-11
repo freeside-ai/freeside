@@ -145,7 +145,7 @@ func osMetadataName(base string) bool {
 	return base == ".DS_Store" || base == "Icon\r" || strings.HasPrefix(base, "._")
 }
 
-func checkCanonicalSeedWorkspaceClean(ctx context.Context, dir string, maxEntries int) error {
+func checkCanonicalSeedWorkspaceClean(ctx context.Context, dir string, maxEntries int, scratchParent string) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return failf(CheckWorkspaceSeeding, "workspace cleanliness could not be checked")
@@ -157,7 +157,7 @@ func checkCanonicalSeedWorkspaceClean(ctx context.Context, dir string, maxEntrie
 		return failf(CheckWorkspaceSeeding, "workspace cleanliness could not be checked")
 	}
 
-	scratch, err := os.MkdirTemp("", "freeside-ward-git-status-")
+	scratch, err := os.MkdirTemp(scratchParent, "freeside-ward-git-status-")
 	if err != nil {
 		return failf(CheckWorkspaceSeeding, "workspace cleanliness could not be checked")
 	}
@@ -274,7 +274,7 @@ func checkCanonicalSeedWorkspaceClean(ctx context.Context, dir string, maxEntrie
 }
 
 func CheckCanonicalSeedWorkspaceClean(ctx context.Context, dir string, maxEntries int) error {
-	return checkCanonicalSeedWorkspaceClean(ctx, dir, maxEntries)
+	return checkCanonicalSeedWorkspaceClean(ctx, dir, maxEntries, filepath.Clean(os.TempDir()))
 }
 
 const maxWorkspaceStatusRecordBytes = 1 << 20
@@ -695,7 +695,7 @@ func (b runtimeOps) seedWorkspace(
 	if hs.Seed.Mode != SeedBaseCheckout {
 		return nil
 	}
-	snapshot, err := os.MkdirTemp("", "freeside-handoff-"+hs.RunID+"-seed-")
+	snapshot, err := os.MkdirTemp(b.cfg.ScratchParent, "freeside-handoff-"+hs.RunID+"-seed-")
 	if err != nil {
 		return failw(CheckWorkspaceSeeding, err, "create seed snapshot directory: %v", err)
 	}
@@ -718,12 +718,12 @@ func (b runtimeOps) seedWorkspace(
 		}
 		return err
 	}
-	if err := b.cfg.checkWorkspace(ctx, snapshot, b.cfg.MaxSeedEntries); err != nil {
+	if err := b.cfg.checkWorkspace(ctx, snapshot, b.cfg.MaxSeedEntries, b.cfg.ScratchParent); err != nil {
 		return err
 	}
 	source := snapshot
 	st.seedTreeDigest = digest
-	readyDir, err := os.MkdirTemp("", "freeside-handoff-"+hs.RunID+"-ready-")
+	readyDir, err := os.MkdirTemp(b.cfg.ScratchParent, "freeside-handoff-"+hs.RunID+"-ready-")
 	if err != nil {
 		return failw(CheckWorkspaceSeeding, err, "create seed sentinel directory: %v", err)
 	}
@@ -793,7 +793,7 @@ func (b runtimeOps) observeSeededBase(
 }
 
 func (b runtimeOps) readBaseProof(ctx context.Context, runID, id string, st *runState) (string, error) {
-	dir, err := os.MkdirTemp("", "freeside-handoff-"+runID+"-base-")
+	dir, err := os.MkdirTemp(b.cfg.ScratchParent, "freeside-handoff-"+runID+"-base-")
 	if err != nil {
 		return "", failw(CheckObservedBaseIdentity, err, "create base proof directory: %v", err)
 	}

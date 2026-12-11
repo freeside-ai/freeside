@@ -95,18 +95,25 @@ func (c *JudgmentCredentials) unavailable(enrollment domain.ClientEnrollmentID, 
 func ProductionSetupTokenReader(
 	runtime ward.Runtime, exporterImage string, authorize ward.RuntimeResourceAuthorizer,
 ) func(context.Context, string) (ward.SetupTokenRead, error) {
+	return productionSetupTokenReader(runtime, exporterImage, authorize, "")
+}
+
+func productionSetupTokenReader(
+	runtime ward.Runtime, exporterImage string, authorize ward.RuntimeResourceAuthorizer, scratchParent string,
+) func(context.Context, string) (ward.SetupTokenRead, error) {
 	return func(ctx context.Context, volume string) (ward.SetupTokenRead, error) {
-		return ward.ReadSetupToken(ctx, runtime, exporterImage, volume, authorize)
+		return ward.ReadSetupTokenIn(ctx, runtime, exporterImage, volume, authorize, scratchParent)
 	}
 }
 
 func productionJudgmentCredentials(
-	st *store.Store, cfg ClaudeDriverConfig, runtime ward.Runtime, work daemonWorkRunner, logger *slog.Logger,
+	st *store.Store, cfg ClaudeDriverConfig, runtime ward.Runtime, work daemonWorkRunner,
+	scratchParent string, logger *slog.Logger,
 ) *JudgmentCredentials {
 	reader := wardstore.CredentialReader{
 		Store: st,
-		ReadSetupToken: ProductionSetupTokenReader(
-			runtime, cfg.ExporterImage, ProductionRigRuntimeAuthorizer(cfg.StateDir, cfg.RigTokenFile)),
+		ReadSetupToken: productionSetupTokenReader(
+			runtime, cfg.ExporterImage, ProductionRigRuntimeAuthorizer(cfg.StateDir, cfg.RigTokenFile), scratchParent),
 		Now: func() time.Time { return time.Now().UTC() },
 	}
 	read := func(ctx context.Context, enrollment domain.ClientEnrollmentID, ordinal int) (ward.SetupToken, error) {

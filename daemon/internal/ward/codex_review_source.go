@@ -361,7 +361,7 @@ func (s *CodexReviewSource) startRequestedReview(
 	}
 	var removedPaths []string
 	if s.reviewProvider().stripsRepositoryConfig() {
-		removedPaths, err = antigravityReviewRemovalSet(ctx, req.Workspace, req.HeadSHA)
+		removedPaths, err = antigravityReviewRemovalSet(ctx, req.Workspace, req.HeadSHA, s.cfg.Lifecycle.cfg.ScratchParent)
 		if err != nil {
 			return &exec.ReviewSourceFailure{Class: removalSetFailureClass(err), Err: err}
 		}

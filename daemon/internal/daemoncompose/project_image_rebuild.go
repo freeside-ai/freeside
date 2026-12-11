@@ -180,7 +180,7 @@ func composeImageUpkeep(
 			return wiring.fetchTip(ctx, loop.Repo, loop.BaseRef, tipSHA, dir)
 		},
 		NewRoom: func(image domain.ProjectImage, size ward.ContainerSize) (engine.ProductionVerificationRoom, error) {
-			return ward.NewProjectImageRoom(wiring.ContainerBin, image, size, cfg.Logger)
+			return ward.NewProjectImageRoom(wiring.ContainerBin, image, size, wiring.wardScratch, cfg.Logger)
 		},
 		Policy:            loop.Policy,
 		PreparationDigest: projectimage.PreparationDigest(),
