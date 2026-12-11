@@ -50,16 +50,16 @@ func TestSubmitApplyRefusedWhileProjectNotReady(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := applyLaunchSubmission(t.Context(), st, blobs, req, nil, refuseNotReady); !errors.Is(err, domain.ErrProjectNotReady) {
+	if _, err := applySubmissionWithGate(t.Context(), st, blobs, req, refuseNotReady); !errors.Is(err, domain.ErrProjectNotReady) {
 		t.Fatalf("apply = %v, want ErrProjectNotReady", err)
 	}
 	requireSubmissionAbsent(t, st, req)
 
-	recorded, err := applyLaunchSubmission(t.Context(), st, blobs, req, nil, nil)
+	recorded, err := applySubmissionWithGate(t.Context(), st, blobs, req, nil)
 	if err != nil {
 		t.Fatalf("apply once ready: %v", err)
 	}
-	replayed, err := applyLaunchSubmission(t.Context(), st, blobs, req, nil, refuseNotReady)
+	replayed, err := applySubmissionWithGate(t.Context(), st, blobs, req, refuseNotReady)
 	if err != nil || replayed.ImplementationRunID != recorded.ImplementationRunID {
 		t.Fatalf("replay = %+v, %v; want the recorded submission %+v", replayed, err, recorded)
 	}

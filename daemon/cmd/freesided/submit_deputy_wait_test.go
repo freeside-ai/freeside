@@ -2,35 +2,26 @@ package main
 
 import (
 	"bytes"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 )
-
-func deputyWaitRoot(t *testing.T) (db, manifest string) {
-	t.Helper()
-	root := t.TempDir()
-	return filepath.Join(root, "freeside.db"), newDeputyPaths(root).Manifest
-}
-
-func writeWaitFile(t *testing.T, path string) {
-	t.Helper()
-	if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
 
 func TestWaitForStartingDeputyFailsAtTheBound(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		db, manifest := deputyWaitRoot(t)
-		writeWaitFile(t, newDeputyPaths(filepath.Dir(db)).Acquisition)
-		writeWaitFile(t, manifest)
+		db := filepath.Join(t.TempDir(), "freeside.db")
+		lock, err := daemonlock.Acquire(db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = lock.Close() }()
 		start := time.Now()
-		err := waitForStartingDeputy(t.Context(), db, time.Minute, &bytes.Buffer{})
+		err = waitForStartingDeputy(t.Context(), db, time.Minute, &bytes.Buffer{})
 		if err == nil || !strings.Contains(err.Error(), "the deputy on "+db+" is still starting after 1m0s") ||
 			!strings.Contains(err.Error(), `"ready for submissions"`) {
 			t.Fatalf("err = %v", err)
@@ -44,14 +35,14 @@ func TestWaitForStartingDeputyFailsAtTheBound(t *testing.T) {
 func TestWaitForStartingDeputyDoesNotWaitWithoutAStartingDeputy(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		db, _ := deputyWaitRoot(t)
+		db := filepath.Join(t.TempDir(), "freeside.db")
 		var stderr bytes.Buffer
 		start := time.Now()
 		if err := waitForStartingDeputy(t.Context(), db, time.Minute, &stderr); err != nil {
 			t.Fatal(err)
 		}
 		if waited := time.Since(start); waited != 0 || stderr.Len() != 0 {
-			t.Fatalf("waited %s and wrote %q with no rig acquisition", waited, stderr.String())
+			t.Fatalf("waited %s and wrote %q with no starting daemon", waited, stderr.String())
 		}
 	})
 }

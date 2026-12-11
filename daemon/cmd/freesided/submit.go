@@ -9,10 +9,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"log/slog"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -20,6 +18,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
@@ -103,9 +102,6 @@ func runSubmitMain(args []string) {
 	policyPath := flags.String("policy", "", "base per-run policy-key JSON array (required); keys the Workflow settings pane owns resolve from the store's layers for new work")
 	publicationPath := flags.String("publication", "", "reviewer-facing pull-request metadata JSON file (required); "+
 		"a task that is exactly one GitHub issue URL needs source_issue set to that URL")
-	compositionPath := flags.String("composition-manifest", "", "passing production-composition manifest bound to the submitted inputs "+
-		"(with --require-composition, defaults to composition-manifest.json beside -db, where deputy writes it)")
-	requireComposition := flags.Bool("require-composition", false, "require trusted production-composition evidence (unattended submission)")
 	workUnitPath := flags.String("work-unit", "", "work-unit declaration JSON file (required for new work; §5.18 capture); "+
 		`the smallest is {"completion_criterion":"bound_pr_merged"}`)
 	projectID := flags.String("project", "", "project id the run belongs to (required)")
@@ -126,8 +122,7 @@ func runSubmitMain(args []string) {
 	supervisionTimeout := flags.Duration("supervision-timeout", 0,
 		"harness workflow supervision deadline the writer budget must stay below; 0 skips the check")
 	deputyStartWait := flags.Duration("deputy-start-wait", 15*time.Minute,
-		"with --require-composition, how long to wait for a deputy that is still starting on -db to finish its "+
-			"self-check and serve; 0 doesn't wait")
+		"how long to wait for a daemon that is still starting on -db to finish starting and publish its control socket; 0 doesn't wait")
 	if err := flags.Parse(args); err != nil {
 		os.Exit(2)
 	}
@@ -137,7 +132,7 @@ func runSubmitMain(args []string) {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	if *requireComposition && *dbPath != "" {
+	if *dbPath != "" {
 		if err := waitForStartingDeputy(ctx, *dbPath, *deputyStartWait, os.Stderr); err != nil {
 			fmt.Fprintln(os.Stderr, "freesided:", err)
 			os.Exit(1)
@@ -147,10 +142,8 @@ func runSubmitMain(args []string) {
 		SubmissionID: *submissionID, RetrySubmissionID: *retrySubmissionID,
 		DBPath: *dbPath, TaskPath: *taskPath, PolicyPath: *policyPath,
 		PublicationPath: *publicationPath, WorkUnitPath: *workUnitPath,
-		CompositionPath:    *compositionPath,
-		RequireComposition: *requireComposition,
-		ProjectID:          domain.ProjectID(*projectID),
-		TaskLines:          taskLines, AttachPaths: attachPaths,
+		ProjectID: domain.ProjectID(*projectID),
+		TaskLines: taskLines, AttachPaths: attachPaths,
 		ReplaceTaskID: domain.TaskID(*replaceTaskID),
 	})
 	if err != nil {
@@ -168,14 +161,24 @@ func runSubmitMain(args []string) {
 
 const deputyStartPoll = 500 * time.Millisecond
 
+func daemonLockHeld(dbPath string) bool {
+	lock, err := daemonlock.Acquire(dbPath)
+	if errors.Is(err, daemonlock.ErrAlreadyRunning) {
+		return true
+	}
+	if err == nil {
+		_ = lock.Close()
+	}
+	return false
+}
+
 func waitForStartingDeputy(ctx context.Context, db string, bound time.Duration, stderr io.Writer) error {
 	canonical, err := canonicalDatabasePath(db)
 	if err != nil {
 		canonical = db
 	}
-	acquisition := newDeputyPaths(filepath.Dir(canonical)).Acquisition
 	ready := func() bool { return fileExists(canonical + ".control.json") }
-	if bound <= 0 || ready() || !fileExists(acquisition) {
+	if bound <= 0 || ready() || !daemonLockHeld(canonical) {
 		return nil
 	}
 	_, _ = fmt.Fprintf(stderr, "freesided: waiting up to %s for the deputy on %s to finish starting\n", bound, db)
@@ -188,10 +191,10 @@ func waitForStartingDeputy(ctx context.Context, db string, bound time.Duration, 
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-timeout.C:
-			return fmt.Errorf("the deputy on %s is still starting after %s, or it stopped without removing %s; "+
-				"rerun once it logs \"ready for submissions\"", db, bound, acquisition)
+			return fmt.Errorf("the deputy on %s is still starting after %s; "+
+				"rerun once it logs \"ready for submissions\"", db, bound)
 		case <-poll.C:
-			if ready() || !fileExists(acquisition) {
+			if ready() || !daemonLockHeld(canonical) {
 				return nil
 			}
 		}
@@ -204,22 +207,20 @@ func fileExists(path string) bool {
 }
 
 type submitCommandConfig struct {
-	SubmissionID       string
-	RetrySubmissionID  string
-	SavedInputs        map[string][]byte
-	DBPath             string
-	TaskPath           string
-	PolicyPath         string
-	PublicationPath    string
-	WorkUnitPath       string
-	CompositionPath    string
-	RequireComposition bool
-	ProjectID          domain.ProjectID
-	TaskLines          []domain.TaskLineChoice      `json:",omitempty"`
-	AttachPaths        []string                     `json:"-"`
-	Attachments        []signet.TaskAttachmentInput `json:",omitempty"`
-	ReplaceTaskID      domain.TaskID                `json:",omitempty"`
-	attachmentFiles    []attachmentFile
+	SubmissionID      string
+	RetrySubmissionID string
+	SavedInputs       map[string][]byte
+	DBPath            string
+	TaskPath          string
+	PolicyPath        string
+	PublicationPath   string
+	WorkUnitPath      string
+	ProjectID         domain.ProjectID
+	TaskLines         []domain.TaskLineChoice      `json:",omitempty"`
+	AttachPaths       []string                     `json:"-"`
+	Attachments       []signet.TaskAttachmentInput `json:",omitempty"`
+	ReplaceTaskID     domain.TaskID                `json:",omitempty"`
+	attachmentFiles   []attachmentFile
 }
 
 type taskLineFlag []domain.TaskLineChoice
@@ -388,9 +389,6 @@ func submissionBytes(body []byte) submissionFile {
 }
 
 func runSubmitCommand(ctx context.Context, cfg submitCommandConfig) (submitResult, error) {
-	if cfg.RequireComposition && cfg.CompositionPath == "" && cfg.DBPath != "" {
-		cfg.CompositionPath = filepath.Join(filepath.Dir(cfg.DBPath), deputyCompositionManifestName)
-	}
 	lines, err := domain.CanonicalTaskLineChoices(cfg.TaskLines)
 	if err != nil {
 		return submitResult{}, fmt.Errorf("submit: --task-line: %w", err)
@@ -409,8 +407,6 @@ func runSubmitCommand(ctx context.Context, cfg submitCommandConfig) (submitResul
 		return submitResult{}, errors.New("submit: --policy is required")
 	case cfg.PublicationPath == "":
 		return submitResult{}, errors.New("submit: --publication is required")
-	case cfg.RequireComposition && cfg.CompositionPath == "":
-		return submitResult{}, errors.New("submit: --composition-manifest is required")
 	case cfg.ProjectID == "":
 		return submitResult{}, errors.New("submit: --project is required")
 	}
@@ -529,22 +525,6 @@ func runSubmitCommand(ctx context.Context, cfg submitCommandConfig) (submitResul
 	if err := engine.SubmittedPathBoundary(resolvedPolicy); err != nil {
 		return submitResult{}, fmt.Errorf("submit: %w", err)
 	}
-	var composition submissionFile
-	launchComposition := false
-	if cfg.CompositionPath != "" {
-		composition, err = cfg.input("composition", cfg.CompositionPath)
-		if err != nil {
-			return submitResult{}, fmt.Errorf("submit: read composition manifest: %w", err)
-		}
-		if launchComposition, err = validateSubmissionComposition(composition.body, implementationRunID, compositionIdentity{
-			SubmissionID: cfg.SubmissionID,
-			SourceDigest: spec.digest, PolicyDigest: policyDigest,
-			PublicationDigest: publicationDigest, WorkUnitDigest: workUnitDigest,
-			CommitAuthor: publication.CommitAuthor,
-		}, cfg.ProjectID, resolvedPolicy); err != nil {
-			return submitResult{}, fmt.Errorf("submit: composition manifest: %w", err)
-		}
-	}
 	if err := engine.SubmittedEgressPolicy(resolvedPolicy); err != nil {
 		if _, retainedErr := matchingRetainedSubmission(cfg); retainedErr != nil {
 			return submitResult{}, fmt.Errorf("submit: %w", err)
@@ -587,8 +567,8 @@ func runSubmitCommand(ctx context.Context, cfg submitCommandConfig) (submitResul
 		PublicationBodyDigest: publicationFile.digest, WorkUnitDigest: workUnitDigest,
 		Keys: keys, WorkUnit: workUnit, ResolvedPolicy: resolvedPolicy,
 		ImplementationRunID: implementationRunID, SpecificationRunID: specificationRunID,
-		CampaignID: campaignID, CompositionDigest: composition.digest,
-		TaskLines: cfg.TaskLines, Attachments: cfg.Attachments, ReplaceTaskID: cfg.ReplaceTaskID,
+		CampaignID: campaignID,
+		TaskLines:  cfg.TaskLines, Attachments: cfg.Attachments, ReplaceTaskID: cfg.ReplaceTaskID,
 	}
 	handle, client, err := openCommandStore(ctx, cfg.DBPath, store.Options{}, storeMigrating)
 	if err != nil {
@@ -603,10 +583,6 @@ func runSubmitCommand(ctx context.Context, cfg submitCommandConfig) (submitResul
 		return result, replacementError(result)
 	}
 	defer func() { _ = handle.Close() }()
-	if launchComposition {
-		return submitResult{}, fmt.Errorf("submit: composition manifest %s is a deputy launch's, and no deputy serves %s: %w",
-			cfg.CompositionPath, cfg.DBPath, domain.ErrParentKeyMismatch)
-	}
 	blobs, err := signet.NewBlobStore(cfg.DBPath + ".blobs")
 	if err != nil {
 		return submitResult{}, fmt.Errorf("submit: open blob store: %w", err)
@@ -640,11 +616,11 @@ func replacementError(result submitResult) error {
 }
 
 func applySubmission(ctx context.Context, st *store.Store, blobs *signet.BlobStore, req submitApplyRequest) (submitResult, error) {
-	return applyLaunchSubmission(ctx, st, blobs, req, nil, nil)
+	return applySubmissionWithGate(ctx, st, blobs, req, nil)
 }
 
-func applyLaunchSubmission(
-	ctx context.Context, st *store.Store, blobs *signet.BlobStore, req submitApplyRequest, launch *deputyLaunch,
+func applySubmissionWithGate(
+	ctx context.Context, st *store.Store, blobs *signet.BlobStore, req submitApplyRequest,
 	gate engine.ProjectReadinessGate,
 ) (submitResult, error) {
 	if err := validateSubmitApply(req); err != nil {
@@ -745,9 +721,6 @@ func applyLaunchSubmission(
 			return err
 		}
 		if !replay {
-			if err := launch.admit(req.ProjectID, publication.CommitAuthor, composition.digest, resolvedPolicy); err != nil {
-				return fmt.Errorf("submit: %w", err)
-			}
 			if req.ReplaceTaskID != "" {
 				var err error
 				if replaced, err = abandonReplacedTask(
@@ -1024,40 +997,6 @@ func validateSubmitApply(req submitApplyRequest) error {
 	return nil
 }
 
-func validateSubmissionComposition(
-	body []byte, runID domain.RunID, identity compositionIdentity,
-	project domain.ProjectID, policy domain.ResolvedPolicy,
-) (launch bool, err error) {
-	if err := strictjson.RejectDuplicateJSONKeys(body); err != nil {
-		return false, err
-	}
-	var manifest compositionManifest
-	if err := strictjson.Decode(
-		body, &manifest, strictjson.RejectInvalidUTF8, strictjson.Limit(maxSubmissionFileBytes),
-	); err != nil {
-		return false, err
-	}
-	launch = manifest.Identity == (compositionIdentity{})
-	if manifest.Version != compositionManifestVersion || manifest.Status != compositionPassed {
-		return false, fmt.Errorf("manifest is not a passing %s composition: %w", compositionManifestVersion, domain.ErrParentKeyMismatch)
-	}
-	if launch {
-		return true, validateLaunchComposition(manifest, identity, project, policy)
-	}
-	wantInvocation := domain.InvocationID("inv-implement-" + string(runID))
-	if manifest.Identity.SubmissionID != identity.SubmissionID ||
-		manifest.Identity.SourceDigest != identity.SourceDigest ||
-		manifest.Identity.PolicyDigest != identity.PolicyDigest ||
-		manifest.Identity.PublicationDigest != identity.PublicationDigest ||
-		manifest.Identity.WorkUnitDigest != identity.WorkUnitDigest ||
-		manifest.Identity.ImplementationRunID != runID ||
-		manifest.Identity.ImplementationInvocationID != wantInvocation {
-		return false, fmt.Errorf("passing manifest does not bind the submitted inputs, run %q, and invocation %q: %w",
-			runID, wantInvocation, domain.ErrParentKeyMismatch)
-	}
-	return false, nil
-}
-
 func refuseUnfinishedDuplicate(
 	ctx context.Context, tx *store.ReadTx, project domain.ProjectID, source domain.ArtifactID,
 ) error {
@@ -1100,51 +1039,3 @@ func (e duplicateSourceError) Error() string {
 }
 
 func (e duplicateSourceError) Unwrap() error { return errDuplicateSource }
-
-type deputyLaunch struct {
-	ManifestDigest domain.Digest
-	Manifest       compositionManifest
-}
-
-func (l *deputyLaunch) admit(
-	project domain.ProjectID, author engine.ProductionCommitAuthor, composition domain.Digest, policy domain.ResolvedPolicy,
-) error {
-	switch {
-	case l == nil:
-		return nil
-	case l.ManifestDigest == "":
-		return fmt.Errorf("this deputy's start-up check failed, so it accepts no new work: %w", domain.ErrParentKeyMismatch)
-	case composition != l.ManifestDigest:
-		return fmt.Errorf("new work must bind this deputy's launch manifest %s (submit --require-composition): %w",
-			l.ManifestDigest, domain.ErrParentKeyMismatch)
-	}
-	if err := validateLaunchComposition(l.Manifest, compositionIdentity{CommitAuthor: author}, project, policy); err != nil {
-		return fmt.Errorf("composition manifest: %w", err)
-	}
-	return nil
-}
-
-func (l *deputyLaunch) gateManualInitiator(
-	lookup func(domain.ProjectID) (engine.ManualInitiator, bool), logger *slog.Logger,
-) func(domain.ProjectID) (engine.ManualInitiator, bool) {
-	if l == nil {
-		return lookup
-	}
-	return func(project domain.ProjectID) (engine.ManualInitiator, bool) {
-		initiator, ok := lookup(project)
-		if !ok {
-			return engine.ManualInitiator{}, false
-		}
-		policy, err := domain.NewResolvedPolicy("deputy-launch-admission", initiator.PolicyKeys)
-		if err == nil {
-			err = l.admit(project, initiator.CommitAuthor, l.ManifestDigest, policy)
-		}
-		if err != nil {
-			if logger != nil {
-				logger.Warn("paired-client submission refused by the deputy launch", "project", project, "error", err)
-			}
-			return engine.ManualInitiator{}, false
-		}
-		return initiator, true
-	}
-}

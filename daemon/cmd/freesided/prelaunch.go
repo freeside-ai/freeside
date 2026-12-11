@@ -40,13 +40,19 @@ import (
 )
 
 const (
+	deputyOwnerNote           = "freesided deputy"
+	deputyPreflightFailedCode = "deputy_preflight_failed"
+	deputyReleaseTimeout      = 2 * time.Minute
+)
+
+const (
 	prelaunchRecordName      = "prelaunch.json"
 	prelaunchRecordVersion   = "freeside-prelaunch-v1"
 	prelaunchOwnerNote       = "freesided prelaunch"
 	prelaunchAcquisitionName = "prelaunch-rig-acquisition.json"
 	prelaunchSubmissionID    = "prelaunch"
-	prelaunchFirstStart      = "start the deputy once on this root to adopt the agent tree, then review and commit " +
-		"the patch it emits and set agent_tree.commit to that commit; see docs/production-walkthrough.md, The First Start"
+	prelaunchFirstStart      = "run `freesided auth prepare -db <root>/daemon/freeside.db -create -settings <root>/daemon/settings.json -out <root>/daemon` " +
+		"to adopt the agent tree, then review and commit the patch it emits and set agent_tree.commit to that commit; see docs/production-walkthrough.md, The First Start"
 )
 
 var (
@@ -161,17 +167,10 @@ type prelaunchHealthItem struct {
 }
 
 func closesOnDeputyStart(item systemHealthItem) bool {
-	if daemoncompose.IsWriterRoleItem(item.ID) {
+	if daemoncompose.IsWriterRoleItem(item.ID) || daemoncompose.IsExecutionConfigurationItem(item.ID) {
 		return true
 	}
-	if item.HealthDiagnostic == nil {
-		return false
-	}
-	switch item.HealthDiagnostic.Code {
-	case deputyPreflightFailedCode, daemoncompose.ExecutionNotConfiguredCode:
-		return true
-	}
-	return false
+	return item.HealthDiagnostic != nil && item.HealthDiagnostic.Code == deputyPreflightFailedCode
 }
 
 func (r *prelaunchRecord) add(group prelaunchGroup, name string, status compositionStatus, evidence, fix string) {
@@ -423,16 +422,16 @@ func checkPrelaunchImages(ctx context.Context, record *prelaunchRecord, settings
 }
 
 func skipLeaseBound(record *prelaunchRecord, why string, noLive bool) {
-	record.skip(prelaunchGroupRig, "rig_lease", why)
-	skipUnderLease(record, why, noLive)
-}
-
-func skipUnderLease(record *prelaunchRecord, why string, noLive bool) {
 	record.skip(prelaunchGroupRig, "app_authority_lock", why)
 	skipUnderAuthorityLock(record, why, noLive)
 }
 
 func skipUnderAuthorityLock(record *prelaunchRecord, why string, noLive bool) {
+	record.skip(prelaunchGroupRig, "rig_lease", why)
+	skipUnderLease(record, why, noLive)
+}
+
+func skipUnderLease(record *prelaunchRecord, why string, noLive bool) {
 	record.skip(prelaunchGroupRig, "installed_daemon", why)
 	record.skip(prelaunchGroupComposition, "composition", why)
 	record.skip(prelaunchGroupInputs, "launch_binding", why)
@@ -551,8 +550,8 @@ func checkPrelaunchAgentTree(
 			return unreadable(err, fmt.Sprintf("could not compare %s with %s: %v", paths.Patch, commit, err))
 		case !matches:
 			err := errors.New("agent tree differs from the emitted patch")
-			return failed(err, fmt.Sprintf("the agent tree at %s is not the tree in %s, which a deputy start wrote at %s; "+
-				"if the settings changed since, the next start emits a new one", commit, paths.Patch,
+			return failed(err, fmt.Sprintf("the agent tree at %s is not the tree in %s, which auth prepare wrote at %s; "+
+				"if the settings changed since, the next auth prepare emits a new one", commit, paths.Patch,
 				info.ModTime().UTC().Format(time.RFC3339)))
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -629,10 +628,10 @@ func checkPrelaunchState(
 		skipWindow(record, window, "the database must open first")
 	}
 	if _, err := os.Stat(paths.DB); errors.Is(err, fs.ErrNotExist) {
-		record.skip(prelaunchGroupState, "state_database", "fresh root; the deputy's first start creates the database")
+		record.skip(prelaunchGroupState, "state_database", "fresh root; freesided auth prepare -create creates the database")
 		checkPrelaunchTaskLines(ctx, record, nil, taskLines)
 		skipState("fresh root; no task holds the source")
-		skipWindow(record, window, "fresh root; the deputy's first start creates the database")
+		skipWindow(record, window, "fresh root; freesided auth prepare -create creates the database")
 		return prelaunchState{}
 	}
 	state := prelaunchState{present: true}
@@ -721,8 +720,8 @@ func checkPrelaunchHealth(ctx context.Context, record *prelaunchRecord, st *stor
 	fix := "resolve it in a paired client at the pairing checkpoint"
 	if len(record.HealthItems) != 0 && health.OperatorStop == nil &&
 		!slices.ContainsFunc(record.HealthItems, func(item prelaunchHealthItem) bool { return !item.ClosesOnDeputyStart }) {
-		fix = "these items close on the next deputy start whose start-up checks pass: start `freesided deputy -root` " +
-			"once on this root (exit-root does this), then rerun prelaunch"
+		fix = "these items close on the next deputy start whose stored composition passes: start " +
+			"`freesided deputy -root <root> -listen <host:port> -prod-daemon <path>` once on this root, then rerun prelaunch"
 	}
 	switch {
 	case health.AdmissionError != nil:
@@ -838,7 +837,7 @@ func checkPrelaunchIdentities(
 			"set the settings' agent_tree identities back to what this root recorded, or use a fresh root")
 	case len(absent) != 0:
 		record.skip(prelaunchGroupState, "identities", "not yet recorded: "+strings.Join(absent, ", ")+
-			"; the deputy's first start records them")
+			"; freesided auth prepare records them")
 	default:
 		record.pass(prelaunchGroupState, "identities", "recorded identities carry the settings' fixed bindings")
 	}
@@ -848,9 +847,19 @@ func runPrelaunchUnderLease(
 	ctx context.Context, record *prelaunchRecord, cfg prelaunchConfig, settings loadedDeputySettings,
 	paths deputyPaths, homes deputyHomes, inputs *prelaunchInputs, state prelaunchState, host prelaunchHost, now time.Time,
 ) *compositionManifest {
+	authority, err := host.authorityLock(settings.Prod.AppStateDir)
+	if err != nil {
+		record.fail(prelaunchGroupRig, "app_authority_lock", err.Error(),
+			"pause an executing prod with freesided execution pause, or wait for the deputy run to end, then rerun prelaunch")
+		skipUnderAuthorityLock(record, "the App authority writer lock could not be taken", cfg.NoLive)
+		return nil
+	}
+	defer func() { _ = authority.Close() }()
+	record.pass(prelaunchGroupRig, "app_authority_lock", "held; released when the checks end")
+
 	lease, err := acquirePrelaunchLease(ctx, settings, paths, host)
 	if err != nil {
-		record.fail(prelaunchGroupRig, "rig_lease", err.Error(), prelaunchLeaseFix(err, paths))
+		record.fail(prelaunchGroupRig, "rig_lease", err.Error(), prelaunchLeaseFix(err))
 		skipUnderLease(record, "the rig lease could not be taken", cfg.NoLive)
 		return nil
 	}
@@ -872,7 +881,7 @@ func runPrelaunchUnderLease(
 			}
 			*check = prelaunchCheck{
 				Group: prelaunchGroupRig, Name: "rig_lease", Status: compositionFailed, Evidence: evidence,
-				Fix: "the deputy's start on this root recovers it and names the run as interrupted",
+				Fix: "recover it with `freesided rig recover -state-root " + paths.StateRoot + " -confirm`",
 			}
 		}
 	}()
@@ -882,15 +891,6 @@ func runPrelaunchUnderLease(
 		return nil
 	}
 	record.pass(prelaunchGroupRig, "rig_lease", "acquired and idle; released when the checks end")
-	authority, err := host.authorityLock(settings.Prod.AppStateDir)
-	if err != nil {
-		record.fail(prelaunchGroupRig, "app_authority_lock", err.Error(),
-			"pause an executing prod with freesided execution pause, or wait for the deputy run to end, then rerun prelaunch")
-		skipUnderAuthorityLock(record, "the App authority writer lock could not be taken", cfg.NoLive)
-		return nil
-	}
-	defer func() { _ = authority.Close() }()
-	record.pass(prelaunchGroupRig, "app_authority_lock", "held; released when the checks end")
 
 	if err := host.prodAuthority(ctx, homes, settings, tokenFile, leaseRoot); err != nil {
 		record.fail(prelaunchGroupRig, "installed_daemon", err.Error(),
@@ -928,15 +928,12 @@ func acquirePrelaunchLease(
 	return lease, nil
 }
 
-func prelaunchLeaseFix(err error, paths deputyPaths) string {
+func prelaunchLeaseFix(err error) string {
 	var stale *daemonlock.RigStaleError
 	var conflict *daemonlock.RigConflictError
 	switch {
-	case errors.As(err, &stale) && stale.Manifest.Resources.StateRoot == paths.StateRoot:
-		return "this root's deputy start recovers its own stale lease; run the deputy, or `freesided rig recover -state-root " +
-			paths.StateRoot + " -confirm`, then rerun prelaunch"
 	case errors.As(err, &stale):
-		return "recover it with `freesided rig recover -state-root " + stale.Manifest.Resources.StateRoot + " -confirm`"
+		return "recover it with `freesided rig recover -state-root " + stale.Manifest.Resources.StateRoot + " -confirm`, then rerun prelaunch"
 	case errors.As(err, &conflict):
 		return "stop the holder named here; nothing may hold the rig before a launch"
 	}
@@ -1288,6 +1285,18 @@ func deputyPreLeaseChecks(
 		}
 	}
 	return deputyHomes{home: home, account: accountHome}, nil
+}
+
+func proveDeputyRigClear(ctx context.Context, host rigHost, stateRoot string) error {
+	manifest, err := daemonlock.ReadRigManifest(stateRoot)
+	if err != nil {
+		return err
+	}
+	if err := cleanupRigContainers(ctx, host, deputyContainerBin, manifest.Resources.Containers); err != nil {
+		return err
+	}
+	return requireRigResourcesAbsent(ctx, host, deputyContainerBin, manifest.Resources,
+		clearWithRigRecover("", stateRoot))
 }
 
 func deputyRigAcquireConfig(

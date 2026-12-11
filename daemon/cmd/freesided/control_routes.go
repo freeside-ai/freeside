@@ -133,7 +133,6 @@ type pairingControlSocket struct {
 	repositoryIDs []int64
 	environment   environment
 	execution     executionMode
-	launch        *deputyLaunch
 	flight        *trace.FlightRecorder
 }
 
@@ -153,7 +152,7 @@ func (s pairingControlSocket) RegisterRoutes(in daemoncompose.ControlRouteInputs
 	}
 	s.pairing.registerControlRoutes(
 		s.pairing.mux, in.Store, in.Blobs, in.LocalBackupFiles, in.ApprovedRecipes, repositoryIDs,
-		in.IntegrityProbe, in.Usage, s.environment, effectiveExecution(s.execution, in.Execution), in.Attention, s.launch, in.CommitWorkflowClosure, in.CommitTaskStop,
+		in.IntegrityProbe, in.Usage, s.environment, effectiveExecution(s.execution, in.Execution), in.Attention, in.CommitWorkflowClosure, in.CommitTaskStop,
 		in.ReleaseVerificationMemory, in.ReleaseDaemonMemory, in.UpdateDrain, in.CancelRootImplementations, in.Running,
 		in.ProjectReadinessGate)
 	s.pairing.registerPerfRoutes(s.pairing.mux, in.Store, in.Shutdown, s.flight)
@@ -176,7 +175,7 @@ func (p *pairingControl) registerControlRoutes(
 	mux *http.ServeMux, st *store.Store, blobs *signet.BlobStore, backupFiles *store.LocalBackupFiles,
 	approved map[domain.Digest]bool, repositoryIDs []int64, integrityProbe daemoncompose.CredentialIntegrityProbe,
 	usage *usagecollect.Coordinator, env environment,
-	execution executionMode, attention *signet.Service, launch *deputyLaunch,
+	execution executionMode, attention *signet.Service,
 	commitWorkflowClosure, commitTaskStop func(context.Context, domain.TaskID, func() error) error,
 	releaseVerificationMemory func(context.Context, domain.TaskID, bool) (engine.VerificationMemoryRelease, error),
 	releaseDaemonMemory func(context.Context, domain.InvocationID) (daemoncompose.DaemonMemoryRelease, error),
@@ -364,6 +363,6 @@ func (p *pairingControl) registerControlRoutes(
 		if err != nil {
 			return nil, err
 		}
-		return applyLaunchSubmission(withStore(ctx), st, blobs, req, launch, readinessGate)
+		return applySubmissionWithGate(withStore(ctx), st, blobs, req, readinessGate)
 	})
 }

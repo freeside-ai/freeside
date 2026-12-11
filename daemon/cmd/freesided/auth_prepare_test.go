@@ -217,3 +217,36 @@ func TestAuthPrepareRefusesAMissingDatabaseWithoutCreatingIt(t *testing.T) {
 		t.Fatalf("a refused run created %s: %v", f.db, err)
 	}
 }
+
+func TestAuthPrepareCreatesAMissingDatabaseWithCreateFlag(t *testing.T) {
+	t.Parallel()
+	f := newAuthPrepareFixture(t)
+	f.db = filepath.Join(filepath.Dir(f.db), "fresh.db")
+	var stdout bytes.Buffer
+	err := runAuthPrepareCommand(t.Context(), []string{
+		"-db", f.db, "-create", "-settings", f.settingsFile(t), "-out", f.out,
+	}, &stdout, io.Discard, f.deps)
+	if err != nil {
+		t.Fatalf("auth prepare -create: %v", err)
+	}
+	if _, err := os.Stat(f.db); err != nil {
+		t.Fatalf("database %s not created: %v", f.db, err)
+	}
+	notDir := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(notDir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = runAuthPrepareCommand(t.Context(), []string{
+		"-db", filepath.Join(notDir, "fresh.db"), "-create", "-settings", f.settingsFile(t), "-out", f.out,
+	}, &stdout, io.Discard, f.deps)
+	if err == nil || !strings.Contains(err.Error(), notDir) || !strings.Contains(err.Error(), "not a directory") {
+		t.Fatalf("auth prepare -create with non-directory parent: %v, want error naming %s", err, notDir)
+	}
+	missingParent := filepath.Join(t.TempDir(), "missing")
+	err = runAuthPrepareCommand(t.Context(), []string{
+		"-db", filepath.Join(missingParent, "fresh.db"), "-create", "-settings", f.settingsFile(t), "-out", f.out,
+	}, &stdout, io.Discard, f.deps)
+	if err == nil || !strings.Contains(err.Error(), missingParent) {
+		t.Fatalf("auth prepare -create with missing parent: %v, want error naming %s", err, missingParent)
+	}
+}
