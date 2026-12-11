@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
+	"github.com/freeside-ai/freeside/daemon/internal/cordonhost"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/daemonshell"
@@ -215,8 +216,7 @@ func main() {
 			runMacverifyMain(os.Args[2:])
 			return
 		case "cordon":
-			runCordonMain(os.Args[2:])
-			return
+			os.Exit(cordonhost.Main(os.Args[2:], buildVersion()))
 		case "commit-plan":
 			runCommitPlanMain(os.Args[2:])
 			return
