@@ -229,6 +229,17 @@
 // 127 ("can't detach from console") inside a headless LaunchDaemon with no Aqua
 // console session.
 //
+// On macOS 27.2.1 (26B131), launchctl setenv writes to gui/<uid> (not
+// user/<uid>), readable with launchctl getenv and launchctl print gui/<uid>.
+// launchd refuses domain-environment changes from any Seatbelt-sandboxed
+// caller, even under (version 1)(allow default) with no denials: inside a
+// launch, launchctl setenv and launchctl unsetenv exit 1 ("Not privileged to
+// set domain environment."), legacy launch_msg SetUserEnvironment returns
+// EPERM, and launchctl getenv exits 0 with empty output even for variables set
+// outside. Because getenv reads empty inside a sandbox, the probe requires
+// setenv and unsetenv to exit nonzero while the suite checks outside that
+// neither variable changed.
+//
 // # System Events, AppleScript, and Input
 //
 // System Events asks for its approval per app and acts with its own. It can
