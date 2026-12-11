@@ -1276,18 +1276,11 @@ else
   echo 'skip: git PATH fixtures require /usr/bin/git'
 fi
 
-# The partition stand-in serves `go list` and `go test -json -list` for a
-# module with two packages beside internal/integration, appends one line per
-# call to $RUN.record (arguments, GIT_DIR, GOFLAGS, and whether SIGINT is
-# ignored, tab-separated), and prints each test call's output. PARTITION_LIST=fail fails discovery with a
-# build error; PARTITION_FAIL names a family whose partition exits 42;
-# REST_RC sets the other packages' code; DECOY_WRITE makes each partition
-# write through GIT_DIR.
 mkdir "$TMP/partition-tests"
 printf '#!/bin/bash\necho Linux\n' >"$TMP/partition-tests/uname"
 cat >"$TMP/partition-tests/go" <<'STUB'
 #!/usr/bin/env python3
-import json, os, signal, subprocess, sys
+import json, os, signal, subprocess, sys, time
 args = sys.argv[1:]
 if args[:1] == ['env']:
     root = os.environ['FAKE_GO_ENV']
@@ -1321,6 +1314,7 @@ if '-run' not in args:
     print('ok\t' + ' '.join(args[1:]))
     sys.exit(int(os.environ.get('REST_RC', '0')))
 pattern = args[args.index('-run') + 1]
+time.sleep(float(os.environ.get('PARTITION_SLEEP', '0')))
 if os.environ.get('DECOY_WRITE'):
     subprocess.run(['git', 'config', 'freeside.decoy', 'touched'], check=True)
 print('partition output for ' + pattern)
@@ -1455,6 +1449,64 @@ RUN=$TMP/partition-narrow PATH=$partition_path DAEMON_TEST_INTEGRATION_PARTITION
 assert_rc 0
 [[ $(cut -f1 "$TMP/partition-narrow.record") == 'test -timeout 30m ./internal/integration/...' ]] ||
   report_failure "go received $(cut -f1 "$TMP/partition-narrow.record")"
+
+mkdir "$TMP/heartbeat-tests"
+{ echo '#!/bin/bash'; echo "$go_env_answer"; } >"$TMP/heartbeat-tests/go"
+cat >>"$TMP/heartbeat-tests/go" <<'STUB'
+sleep "$GO_SLEEP"
+echo '--- FAIL: TestSilentPackage'
+python3 -c 'import time; print(time.time())' >"$GO_END"
+exit "${GO_RC:-0}"
+STUB
+printf '#!/bin/bash\necho Linux\n' >"$TMP/heartbeat-tests/uname"
+chmod +x "$TMP/heartbeat-tests/"*
+
+begin_case "a silent package gets a heartbeat, keeps its failure, and leaves no process behind"
+set +e
+env PATH="$TMP/heartbeat-tests:$PATH" DAEMON_TEST_HEARTBEAT_SECONDS=4 GO_SLEEP=4.5 GO_RC=42 \
+  GO_END="$TMP/heartbeat.go-end" \
+  python3 -c 'import os,sys; os.setsid(); os.execvp(sys.argv[1],sys.argv[1:])' \
+  "$CHECK" daemon test >"$TMP/heartbeat.log" 2>&1 &
+heartbeat_group=$!
+wait "$heartbeat_group"
+RC=$?
+set -e
+heartbeat_lag=$(python3 -c 'import sys, time; print(round(time.time() - float(open(sys.argv[1]).read()), 1))' \
+  "$TMP/heartbeat.go-end") || heartbeat_lag=unknown
+heartbeat_deadline=$((SECONDS + 2))
+while kill -0 -- "-$heartbeat_group" 2>/dev/null && ((SECONDS < heartbeat_deadline)); do sleep .1; done
+OUT=$(cat "$TMP/heartbeat.log")
+assert_rc 42
+assert_contains 'daemon test: still running after '
+assert_contains '--- FAIL: TestSilentPackage'
+assert_no_pass
+python3 -c 'import sys; sys.exit(float(sys.argv[1]) >= 2)' "$heartbeat_lag" ||
+  report_failure "the step ended ${heartbeat_lag}s after go test; the heartbeat held it open"
+if kill -0 -- "-$heartbeat_group" 2>/dev/null; then
+  report_failure 'a process of the step outlived it'
+  kill -KILL -- "-$heartbeat_group" 2>/dev/null || :
+fi
+
+begin_case "a partitioned run prints a heartbeat while its partitions run"
+run_partitioned partition-heartbeat PARTITION_SLEEP=2 DAEMON_TEST_HEARTBEAT_SECONDS=1
+assert_rc 0
+[[ $(grep -m1 -e '^daemon test: still running' -e '^== .* partition ' <<<"$OUT") == 'daemon test: still running'* ]] ||
+  report_failure 'no heartbeat came before the partition output'
+[[ $(grep '^== .* partition ' <<<"$OUT") == "$(printf '== module/internal/integration partition %s/3\n' 1 2 3)" ]] ||
+  report_failure 'partition output was not printed in partition order'
+
+begin_case "a heartbeat interval that is not a positive integer fails before go runs"
+for value in 0 abc '' -1 '1 2'; do
+  run_partitioned heartbeat-usage DAEMON_TEST_HEARTBEAT_SECONDS="$value"
+  assert_rc 2
+  assert_contains 'DAEMON_TEST_HEARTBEAT_SECONDS must be a positive integer'
+  [[ ! -e $TMP/heartbeat-usage.record ]] || report_failure "go ran with interval '$value'"
+done
+rm -f "$TMP/heartbeat-usage.record"
+RUN=$TMP/heartbeat-usage PATH=$partition_path DAEMON_TEST_HEARTBEAT_SECONDS=abc \
+  run_check daemon build test
+assert_rc 2
+[[ ! -e $TMP/heartbeat-usage.record ]] || report_failure 'go build ran before the interval was checked'
 
 begin_case "on macOS a partitioned run starts every go test under the profile, discovery outside"
 run_partitioned sandbox-partitioned CI=true PATH="$TMP/darwin-tests:$partition_path"

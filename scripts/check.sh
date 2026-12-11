@@ -123,6 +123,11 @@
 #                          concurrent -run partitions of internal/integration
 #                          in a full run (default: 3, CI's shard count); 1
 #                          runs go test ./... whole with no discovery pass
+#   DAEMON_TEST_HEARTBEAT_SECONDS
+#                          interval of the `daemon test: still running` line
+#                          a local run prints to stderr while its tests run
+#                          (default: 60), so a supervisor's silence limit
+#                          never ends a long package; shard runs print none
 # A full run with more than one partition needs python3: it lists the
 # packages and compiles the integration families (daemon-test-shards.py
 # local), then starts one go test of every other package beside one go test
@@ -294,7 +299,7 @@ GOLANGCI_LINT_PIN=2.15.0
 SHELLCHECK=${SHELLCHECK:-shellcheck}
 VACUUM=${VACUUM:-go run github.com/daveshanley/vacuum@v0.29.9}
 APP_MACVERIFY=${APP_MACVERIFY:-}
-SCRIPTS_SUITE_SECONDS='test-install-ios-app.sh:53 test-exit-root.sh:52 test-install-mac-app.sh:42 test-check-agent-image.sh:32 test-check.sh:25 test-dev-instance.sh:24 test-exit-run-watchdog.sh:17 test-prod-onboard.sh:14 test-daemon-liveness-probe.sh:7 test-daemon-test-shards.sh:5'
+SCRIPTS_SUITE_SECONDS='test-install-ios-app.sh:53 test-exit-root.sh:52 test-install-mac-app.sh:42 test-check.sh:33 test-check-agent-image.sh:32 test-dev-instance.sh:24 test-exit-run-watchdog.sh:17 test-prod-onboard.sh:14 test-daemon-liveness-probe.sh:7 test-daemon-test-shards.sh:5'
 scripts_suite_shard=''
 
 COMPONENTS='daemon app api scripts convergence docs'
@@ -748,6 +753,27 @@ daemon_test_read_partitions() {
   daemon_test_partitions=$count
 }
 
+daemon_test_read_heartbeat() {
+  local seconds=${DAEMON_TEST_HEARTBEAT_SECONDS-60}
+  [[ ! $seconds =~ ^[0-9]+$ ]] || seconds=${seconds#"${seconds%%[!0]*}"}
+  if [[ ! $seconds =~ ^[1-9][0-9]*$ ]]; then
+    echo 'daemon test: DAEMON_TEST_HEARTBEAT_SECONDS must be a positive integer' >&2
+    return 2
+  fi
+  daemon_test_heartbeat_seconds=$seconds
+}
+
+daemon_test_heartbeat() {
+  local interval=$1 start=$SECONDS sleeper=''
+  trap 'kill "$sleeper" 2>/dev/null || :; exit 0' TERM
+  while :; do
+    sleep "$interval" >/dev/null 2>&1 &
+    sleeper=$!
+    wait "$sleeper" || exit 0
+    echo "daemon test: still running after $((SECONDS - start))s" >&2
+  done
+}
+
 # daemon_gocache_read_limit: sets daemon_gocache_limit, the Go build cache
 # cap in gigabytes, 0 for off. Dispatch calls it before any daemon step, so
 # a bad value stops `check.sh daemon` before go runs.
@@ -837,6 +863,11 @@ daemon_test() (
     [[ -z $tmp ]] || export TMPDIR=$tmp
     [[ -z $home ]] || daemon_test_export_home "$home"
     daemon_test_gomaxprocs
+    if ! daemon_test_shard_mode; then
+      daemon_test_heartbeat "$daemon_test_heartbeat_seconds" &
+      heartbeat=$!
+      trap 'kill "$heartbeat" 2>/dev/null || :; wait "$heartbeat" 2>/dev/null || :' EXIT
+    fi
     daemon_test_run "$decoy" ) || rc=$?
   if ! diff -r "$decoy/before" "$decoy/repo/.git" >"$decoy/diff" 2>&1; then
     echo 'daemon test: a test wrote to the decoy repository through the inherited GIT_DIR; build fixture git environments from gitenv.Scrubbed():' >&2
@@ -1167,7 +1198,7 @@ if [ "$component" = daemon ]; then
   # header. Appending keeps a caller's flags, such as a ward recipe's -p=2.
   export GOFLAGS="${GOFLAGS:+$GOFLAGS }-trimpath"
   case " $* " in
-    *' test '*) daemon_test_read_partitions; daemon_test_read_sandbox ;;
+    *' test '*) daemon_test_read_partitions; daemon_test_read_heartbeat; daemon_test_read_sandbox ;;
   esac
   daemon_gocache_read_limit
   # After the usage checks, so a usage error still exits 2.
