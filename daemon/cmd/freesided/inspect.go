@@ -44,6 +44,7 @@ type inspectTask struct {
 func inspectReads() []inspectRead {
 	index, record, health, proposals := inspectIndexVersion, taskRecordVersion, systemHealthVersion, proposalCardsVersion
 	conversations, item, images := taskConversationsVersion, attentionItemReadVersion, projectImagesVersion
+	modes := projectModesVersion
 	return []inspectRead{
 		{Name: "inspect", Command: "freesided inspect -db PATH", IDs: []string{}, Version: &index},
 		{
@@ -61,6 +62,7 @@ func inspectReads() []inspectRead {
 		{Name: "inspect health", Command: "freesided inspect health -db PATH", IDs: []string{}, Version: &health},
 		{Name: "inspect proposals", Command: "freesided inspect proposals -db PATH", IDs: []string{}, Version: &proposals},
 		{Name: "inspect images", Command: "freesided inspect images -db PATH", IDs: []string{}, Version: &images},
+		{Name: "inspect modes", Command: "freesided inspect modes -db PATH", IDs: []string{}, Version: &modes},
 		{
 			Name: "follow -snapshot", Command: "freesided follow -db PATH -run RUN_ID -snapshot",
 			IDs: []string{"run_id"},
@@ -95,6 +97,7 @@ func runInspectCommand(ctx context.Context, args []string, stdout, stderr io.Wri
 	wantHealth := len(args) > 0 && args[0] == "health"
 	wantProposals := len(args) > 0 && args[0] == "proposals"
 	wantImages := len(args) > 0 && args[0] == "images"
+	wantModes := len(args) > 0 && args[0] == "modes"
 	switch {
 	case wantTask:
 		verb, args = "freesided inspect task", args[1:]
@@ -108,6 +111,8 @@ func runInspectCommand(ctx context.Context, args []string, stdout, stderr io.Wri
 		verb, args = "freesided inspect proposals", args[1:]
 	case wantImages:
 		verb, args = "freesided inspect images", args[1:]
+	case wantModes:
+		verb, args = "freesided inspect modes", args[1:]
 	}
 	flags := flag.NewFlagSet(verb, flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -167,6 +172,11 @@ func runInspectCommand(ctx context.Context, args []string, stdout, stderr io.Wri
 	if wantImages {
 		route, read = "/project-images", func(ctx context.Context, st *store.Store) (any, error) {
 			return readProjectImagesFrom(ctx, st)
+		}
+	}
+	if wantModes {
+		route, read = "/project-modes", func(ctx context.Context, st *store.Store) (any, error) {
+			return readProjectModesFrom(ctx, st)
 		}
 	}
 	handle, client, err := openCommandStore(ctx, *dbPath, store.Options{ApprovedRecipes: approvedRecipes}, storeExisting)

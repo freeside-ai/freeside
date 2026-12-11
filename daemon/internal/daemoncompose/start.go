@@ -1022,6 +1022,11 @@ func (d *Daemon) startClaudeLoops(
 			loops.ReadinessLoop(ctx)
 		})
 	}
+	if loops.CordonedModeLoop != nil {
+		d.Go(func() {
+			loops.CordonedModeLoop(ctx)
+		})
+	}
 }
 
 func (d *Daemon) startScenarioLoops(

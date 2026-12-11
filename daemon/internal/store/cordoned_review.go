@@ -52,15 +52,31 @@ func (tx *WriteTx) RequireCordonedReviewPlace(
 func (tx *ReadTx) requireCordonedReviewConformant(
 	ctx context.Context, id domain.InvocationID, host domain.ExecutionHostID, proof CordonedReviewProof,
 ) error {
+	return tx.requireCordonedClassConformant(ctx, fmt.Sprintf("cordoned review %q", id), host, proof)
+}
+
+func (tx *ReadTx) RequireCordonedClassConformant(
+	ctx context.Context, host domain.ExecutionHostID, proof CordonedReviewProof,
+) error {
+	label := fmt.Sprintf("the %s class on host %q", domain.BackendCordonedHostProcess, host)
+	if proof.OperatingMode != domain.ModeUnattended {
+		return fmt.Errorf("%s: the daemon runs %s, and only an unattended daemon's proof counts: %w",
+			label, proof.OperatingMode, ErrBackendNotConformant)
+	}
+	return tx.requireCordonedClassConformant(ctx, label, host, proof)
+}
+
+func (tx *ReadTx) requireCordonedClassConformant(
+	ctx context.Context, label string, host domain.ExecutionHostID, proof CordonedReviewProof,
+) error {
 	if proof.OperatingMode != domain.ModeUnattended {
 		return nil
 	}
 	if proof.ConfigurationDigest == "" {
-		return fmt.Errorf("cordoned review %q names no configuration: %w",
-			id, domain.ErrAdmissionConfigurationMismatch)
+		return fmt.Errorf("%s names no configuration: %w", label, domain.ErrAdmissionConfigurationMismatch)
 	}
 	return tx.requireConformantDeclaration(ctx, conformanceSubject{
-		label:            fmt.Sprintf("cordoned review %q", id),
+		label:            label,
 		host:             host,
 		class:            domain.BackendCordonedHostProcess,
 		digest:           proof.ConfigurationDigest,

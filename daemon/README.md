@@ -3559,11 +3559,59 @@ the setting is refused at admission, naming the missing image. The task's record
 Admission reads it with the project's setting at every admission of the
 task (Cordoned Launches, Admission), and a task's mode only tightens. Setting
 it applies from the task's next admission, with no hold, and every later
-admission of the task stays in ward mode. A clear, like a project's move to
-cordoned mode, applies only to a task that has no admission yet: a task
+admission of the task stays in ward mode. A clear, like setting a project's
+`execution_mode` to `cordoned`, applies only to a task that has no admission
+yet: a task
 already admitted in ward mode stays there, in this run and its later runs.
 `freesided inspect task` shows the mode each admission recorded as its
 `execution_mode`.
+
+### Read A Project's Move To Cordoned Mode
+
+The daemon moves a project to cordoned mode by itself (#4423). Until then
+the project runs today's mix: cordoned writers, with its specifier,
+reviewers, and clean verification in the ward. After it, every role and
+check of a task in cordoned mode runs under the cordon, and nothing starts
+a ward for a role or a check. There is no command, setting, or approval
+for the move, and none that undoes it.
+
+- **When it moves.** A daemon that runs from stored settings evaluates each
+  served project at start and about once a minute after
+  (`daemoncompose/cordoned_mode_move.go`). A project whose
+  `execution_mode` resolves to `cordoned` moves at the first evaluation
+  where all of these hold: the daemon runs unattended and its host has a
+  current proof of the `cordoned_host_process` class; the lineup's specifier, implementer, and
+  remediator each have a passing conformance row for their cordoned
+  launch; and the reviewer runs on Claude and has a passing row for the
+  cordoned `review` launch. A project with a project image also needs the
+  recipe at its base's tip to be the approved recipe with no `history`
+  command (#4003); reading it fetches the tip and starts no ward. A
+  project with no project image skips that condition. The shadow
+  reviewer isn't checked, so an uncovered one doesn't hold the move.
+- **It is never undone.** The move is a row in `project_cordoned_modes`
+  with its time, and the store keeps a move time against every later
+  write. A launch whose proof lapses after the move (a new CLI build, a
+  changed suite, a reviewer switched to a harness with no row) is held
+  under its own refusal and never sent to a ward; the project stays moved.
+- **Tasks in flight keep the mix.** A task with an admission from before
+  the move, or whose specifier ran in the ward, finishes under the mix:
+  warded specification and review, and the old verification route. The
+  move applies to tasks first admitted after it.
+- **Ward mode keeps work in wards.** A project whose `execution_mode` is
+  `ward` isn't evaluated, and a task put in ward mode (Put A Task In Ward
+  Mode) runs every role and check in the ward in a moved project too. A
+  daemon started from a file composition never moves its project.
+
+`freesided inspect modes` reads, for each settings project, its resolved
+`mode` (or the `mode_error` that keeps it from resolving), `moved_at` once
+the daemon moved it, and, while its mode is `cordoned`, `waiting_on`,
+which names every condition the move still waits on. Both are `null` for
+a project not yet evaluated. On a
+running daemon it reads through the control route `/project-modes`.
+
+```sh
+freesided inspect modes -db "$DB"
+```
 
 ### Set A Host's Cordoned Count
 

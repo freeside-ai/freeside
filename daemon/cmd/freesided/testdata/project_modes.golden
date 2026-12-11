@@ -1,0 +1,27 @@
+{
+  "version": "freeside-project-modes-v1",
+  "as_of_revision": 1,
+  "projects": [
+    {
+      "project_id": "alpha",
+      "mode": "cordoned",
+      "mode_error": null,
+      "moved_at": "2026-12-10T12:00:00Z",
+      "waiting_on": null
+    },
+    {
+      "project_id": "beta",
+      "mode": "cordoned",
+      "mode_error": null,
+      "moved_at": null,
+      "waiting_on": "the recipe's history command \"bash scripts/check-commit-messages.sh\" has no cordoned check yet (#4003)"
+    },
+    {
+      "project_id": "gamma",
+      "mode": "ward",
+      "mode_error": null,
+      "moved_at": null,
+      "waiting_on": null
+    }
+  ]
+}

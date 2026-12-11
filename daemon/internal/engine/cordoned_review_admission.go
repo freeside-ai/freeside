@@ -36,7 +36,7 @@ func (w *productionPublicationWorkflow) reviewClass(
 		if err != nil {
 			return err
 		}
-		if answer.mode == domain.ExecutionModeCordoned {
+		if answer.movedToCordoned && answer.mode == domain.ExecutionModeCordoned {
 			class = domain.BackendCordonedHostProcess
 		}
 		return nil
@@ -84,6 +84,16 @@ func (e *Engine) cordonedReviewProof(context.Context) (store.CordonedReviewProof
 		proof.ConfigurationDigest = cordon.configurationDigest
 	}
 	return proof, nil
+}
+
+func (e *Engine) CheckCordonedClass(ctx context.Context) error {
+	proof, err := e.cordonedReviewProof(ctx)
+	if err != nil {
+		return err
+	}
+	return e.store.Read(ctx, func(tx *store.ReadTx) error {
+		return tx.RequireCordonedClassConformant(ctx, domain.DaemonHostID, proof)
+	})
 }
 
 func cordonedReviewCoverageRefusal(err error) bool {

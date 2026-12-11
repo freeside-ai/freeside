@@ -74,6 +74,8 @@
 //   - execution_mode.go a project's execution mode (cordoned or ward), a
 //     task's setting that puts it in ward mode, the resolver from the two
 //     settings to a mode, and the class a mode gives a writer
+//   - cordoned_mode.go a project's move to cordoned mode: when the daemon
+//     moved it, or what the move still waits on
 //   - task_slot_verification.go a task's setting that sends its cordoned
 //     candidates to the slot executor
 //   - uncordoned.go the uncordoned classes the Simulator and desktop-control

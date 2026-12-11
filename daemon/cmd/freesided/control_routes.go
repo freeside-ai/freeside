@@ -338,6 +338,9 @@ func (p *pairingControl) registerControlRoutes(
 	p.handleGet(mux, "/project-images", func(ctx context.Context, _ *http.Request) (any, error) {
 		return readProjectImagesFrom(ctx, st)
 	})
+	p.handleGet(mux, "/project-modes", func(ctx context.Context, _ *http.Request) (any, error) {
+		return readProjectModesFrom(ctx, st)
+	})
 	p.handle(mux, "/submissions", func(ctx context.Context, body json.RawMessage) (any, error) {
 		req, err := decodeControlPayload[submitApplyRequest](body)
 		if err != nil {

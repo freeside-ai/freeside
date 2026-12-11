@@ -496,6 +496,7 @@ type ClaudeLoops struct {
 	UpkeepTrigger        *imageUpkeepTrigger
 	BuildCacheTrigger    *buildCacheTrigger
 	ReadinessLoop        func(context.Context)
+	CordonedModeLoop     func(context.Context)
 }
 
 func ComposeClaudeLoops(
@@ -564,6 +565,13 @@ func ComposeClaudeLoops(
 		loops.ReadinessLoop = func(ctx context.Context) {
 			readiness.run(ctx, cfg.DoctorInterval, doctorConvergenceLock, doctor, logger)
 		}
+	}
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	if moves := composeCordonedModeMoves(st, claudeWiring, workflow.CheckCordonedClass, logger); moves != nil {
+		loops.CordonedModeLoop = moves.run
 	}
 	return loops, nil
 }
