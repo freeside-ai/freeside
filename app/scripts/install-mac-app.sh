@@ -73,10 +73,14 @@
 # first: it prints the installed and new commits, asks the daemon to start no
 # new work (`freesided drain`), names what it waits on, and swaps only once
 # the daemon reports it is ready to restart; then it opens the new app, whose
-# daemon starts on the new build and lifts the drain. --force drains with
-# `freesided drain -force`, which cancels running implementations and
-# re-runs them after the drain lifts. A failure or interrupt before the new
-# app verifies cancels the drain, so the old install keeps serving. A killed
+# daemon starts on the new build and lifts the drain. When the new daemon has
+# the running daemon's launcher build, the swap doesn't wait for running
+# cordoned launches (`freesided drain -status -update-target`): the new build
+# collects them, and the installer says how many keep running. --force
+# drains with `freesided drain -force`, which cancels running
+# implementations and re-runs them after the drain lifts. A failure or
+# interrupt before the new app verifies cancels the drain, so the old
+# install keeps serving. A killed
 # install can leave the drain in force: open the new app if it is in place,
 # otherwise re-run the installer or lift the drain with
 # `freesided drain -cancel -db <tier database>`.
@@ -1453,14 +1457,20 @@ undo_update_and_abort() {
 }
 
 wait_for_drain() {
-    local readiness ready blockers waiting_on=""
+    local readiness ready blockers kept waiting_on="" keeping=0
     while true; do
-        if ! readiness=$("$bundled_daemon" drain -db "$db_path" -status 2>"$drain_error"); then
+        if ! readiness=$("$bundled_daemon" drain -db "$db_path" -status -update-target 2>"$drain_error"); then
             cat "$drain_error" >&2
             die "could not read the daemon's restart readiness"
         fi
         ready=$(jq -r '.ready | if type == "boolean" then . else error("no ready flag") end' \
             <<<"$readiness") || die "unreadable restart readiness: $readiness"
+        kept=$(jq -r '.cordoned_launches_kept // 0 | if type == "number" then . else error("bad count") end' \
+            <<<"$readiness") || die "unreadable restart readiness: $readiness"
+        if [[ "$kept" != "$keeping" ]]; then
+            [[ "$kept" == 0 ]] || echo "install-mac-app: $kept cordoned launches keep running across the update"
+            keeping=$kept
+        fi
         [[ "$ready" == false ]] || return 0
         blockers=$(jq -r '[.blockers[]? | "\(.count) \(.kind)"] | join(", ")' \
             <<<"$readiness") || die "unreadable restart readiness: $readiness"
