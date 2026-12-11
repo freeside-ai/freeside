@@ -844,6 +844,22 @@ func acquireHostLease(ctx context.Context, path, what string, busy TurnBusy) (fu
 	}
 }
 
+func hostLeaseHeld(path, what string) (bool, error) {
+	lock, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // fixed name under the owner-private cache directory
+	if err != nil {
+		return false, fmt.Errorf("open %s lease: %w", what, err)
+	}
+	err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+	if err == nil {
+		return false, errors.Join(unix.Flock(int(lock.Fd()), unix.LOCK_UN), lock.Close())
+	}
+	closeErr := lock.Close()
+	if errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EAGAIN) {
+		return true, closeErr
+	}
+	return false, errors.Join(fmt.Errorf("lock %s: %w", what, err), closeErr)
+}
+
 func temporaryPublicationTag(prefix, token string) string {
 	const maxTagLength = 128
 	maxPrefixLength := maxTagLength - 1 - len(token)

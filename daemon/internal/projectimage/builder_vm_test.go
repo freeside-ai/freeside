@@ -515,6 +515,36 @@ func (w lineWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+func TestBuilderTurnProbeAnswersWithoutHoldingTheTurn(t *testing.T) {
+	t.Parallel()
+	lockDir := t.TempDir()
+	holder := appleBackend{registryLockDir: lockDir}
+	prober := appleBackend{registryLockDir: lockDir}
+	release, err := holder.acquireBuilderTurn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held, err := prober.builderTurnHeld(); err != nil || !held {
+		t.Fatalf("probe beside a held turn = %t, %v; want held", held, err)
+	}
+	if err := release(); err != nil {
+		t.Fatal(err)
+	}
+	if held, err := prober.builderTurnHeld(); err != nil || held {
+		t.Fatalf("probe of a free turn = %t, %v; want free", held, err)
+	}
+	ctx := WithTurnBusy(t.Context(), func() (func(), error) {
+		return nil, errors.New("the probe left the turn held")
+	})
+	release, err = holder.acquireBuilderTurn(ctx)
+	if err != nil {
+		t.Fatalf("take the turn after a probe = %v", err)
+	}
+	if err := release(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestABusyBuilderTurnIsAnsweredByTheCaller(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

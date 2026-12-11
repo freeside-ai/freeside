@@ -62,6 +62,18 @@ func (a appleBackend) acquireBuilderTurn(ctx context.Context) (func() error, err
 	return acquireHostLease(ctx, filepath.Join(dir, builderTurnLease), "the image builder turn", turnBusy(ctx))
 }
 
+func BuilderTurnHeld() (bool, error) {
+	return appleBackend{}.builderTurnHeld()
+}
+
+func (a appleBackend) builderTurnHeld() (bool, error) {
+	dir, err := a.leaseDir()
+	if err != nil {
+		return false, err
+	}
+	return hostLeaseHeld(filepath.Join(dir, builderTurnLease), "the image builder turn")
+}
+
 func (a appleBackend) startBuilder(ctx context.Context) error {
 	report, exists, err := a.inspectContainer(ctx, builderContainerID)
 	if err != nil {

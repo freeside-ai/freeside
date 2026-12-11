@@ -840,6 +840,58 @@ func TestLaneRebuildProvesAnEarlierPassesBuildGoneUnderItsOwnSlot(t *testing.T) 
 	}
 }
 
+func TestLaneRebuildLeavesItsTaskQueuedWhileTheBuilderTurnIsHeld(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		turnHeld  bool
+		wantRooms int
+	}{
+		{name: "held turn skips the recipe read", turnHeld: true, wantRooms: 0},
+		{name: "turn lost to a racing build gives up in build", turnHeld: false, wantRooms: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rf := newReleaseFixture(t, false)
+			recipe := []byte(upkeepRecipe)
+			image := rebuildTestImage(t, func(input *domain.ProjectImageInput) {
+				input.RecipeDigest = verify.RecipeDigest(recipe)
+			})
+			rf.w.recipeReadTimeout = time.Minute
+			rooms := 0
+			rf.w.newRoom = func(domain.ProjectImage, ward.ContainerSize) (ProductionVerificationRoom, error) {
+				rooms++
+				return upkeepRoom{recipe: recipe}, nil
+			}
+			builds := 0
+			rf.w.rebuild = &ProjectImageRebuild{
+				Inputs: projectimage.BuildInputs{BaseBuildRef: "freeside-agent-claude:local"}, BuildLimit: 2,
+				Builder: funcBuilder(func(context.Context, projectimage.Request) (domain.ProjectImage, error) {
+					builds++
+					return domain.ProjectImage{}, ErrProjectImageBuilderBusy
+				}),
+				TurnHeld: func() (bool, error) { return tc.turnHeld, nil },
+			}
+			if !rf.w.rebuild.gate.tryAcquire(rf.w.rebuild.BuildLimit) {
+				t.Fatal("gate busy")
+			}
+			defer rf.w.rebuild.gate.release()
+			_, refusal, err := rf.w.rebuildProjectImage(t.Context(), rf.task,
+				productionBinding{run: rf.run, image: image}, t.TempDir(), strings.Repeat("b", 40),
+				domain.ProjectImageBaseInputs{})
+			if refusal != nil || !errors.Is(err, errProductionRetryable) || !errors.Is(err, ErrProjectImageBuilderBusy) {
+				t.Fatalf("rebuild = %+v, %v; want a retryable busy builder", refusal, err)
+			}
+			if rooms != tc.wantRooms || builds != tc.wantRooms {
+				t.Fatalf("rebuild built %d rooms and called the builder %d times, want %d each", rooms, builds, tc.wantRooms)
+			}
+			if held := rf.held(t); held != tc.turnHeld {
+				t.Fatalf("verification reservation held = %t, want %t: a skipped pass leaves it untouched, a pass that reserved releases it", held, tc.turnHeld)
+			}
+		})
+	}
+}
+
 func TestLaneRebuildGatesTheRecordedImageNotTheBuildersReturn(t *testing.T) {
 	t.Parallel()
 	rf := newReleaseFixture(t, false)

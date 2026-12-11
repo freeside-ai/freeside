@@ -38,6 +38,7 @@ type ProjectImageRebuild struct {
 	BuildLimit   int
 	Memory       *DaemonMemory
 	RecoverBuild func(context.Context, domain.InvocationID) error
+	TurnHeld     func() (bool, error)
 
 	gate         projectImageBuildGate
 	wrapTurnBusy func(context.Context, projectimage.TurnBusy) context.Context
@@ -102,6 +103,20 @@ func (r *ProjectImageRebuild) proveLaneBuildGoneOutsideGate(ctx context.Context,
 const defaultProjectImageRebuildTimeout = time.Hour
 
 func laneTurnBusy() (func(), error) { return nil, ErrProjectImageBuilderBusy }
+
+func (r *ProjectImageRebuild) builderTurnFree() error {
+	if r.TurnHeld == nil {
+		return nil
+	}
+	held, err := r.TurnHeld()
+	if err != nil {
+		return fmt.Errorf("probe the image builder turn: %w", err)
+	}
+	if held {
+		return ErrProjectImageBuilderBusy
+	}
+	return nil
+}
 
 var errBuildBoundExceeded = errors.New("the project-image build bound is exceeded")
 
@@ -702,6 +717,10 @@ func (w *productionPublicationWorkflow) rebuildProjectImage(
 		return domain.ProjectImage{}, &rebuildRefusal{
 			clause: projectimage.RebuildRefusalProofFailed, detail: boundedRebuildText(err.Error()),
 		}, nil
+	}
+	if err := w.rebuild.builderTurnFree(); err != nil {
+		return domain.ProjectImage{}, nil, fmt.Errorf("rebuild project image at %s: %w",
+			verifiedSHA, productionPublicationRetryableError(err))
 	}
 	end, err := w.reserveVerification(ctx, task, binding)
 	if err != nil {
