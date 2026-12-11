@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"runtime/trace"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
@@ -133,6 +134,7 @@ type pairingControlSocket struct {
 	environment   environment
 	execution     executionMode
 	launch        *deputyLaunch
+	flight        *trace.FlightRecorder
 }
 
 func (s pairingControlSocket) Serve() error { return s.pairing.Serve() }
@@ -154,6 +156,7 @@ func (s pairingControlSocket) RegisterRoutes(in daemoncompose.ControlRouteInputs
 		in.IntegrityProbe, in.Usage, s.environment, effectiveExecution(s.execution, in.Execution), in.Attention, s.launch, in.CommitWorkflowClosure, in.CommitTaskStop,
 		in.ReleaseVerificationMemory, in.ReleaseDaemonMemory, in.UpdateDrain, in.CancelRootImplementations, in.Running,
 		in.ProjectReadinessGate)
+	s.pairing.registerPerfRoutes(s.pairing.mux, in.Store, in.Shutdown, s.flight)
 	if s.environment == environmentProd {
 		s.pairing.registerExecutionPauseRoute(s.pairing.mux, in.ExecutionPause)
 		s.pairing.registerOnboardRoute(s.pairing.mux, in.Onboard)

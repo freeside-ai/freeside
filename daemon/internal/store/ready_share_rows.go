@@ -31,10 +31,12 @@ type ReadyShareRows struct {
 }
 
 func (s *Store) ReadReadyShareRows(ctx context.Context, project domain.ProjectID) (ReadyShareRows, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, finish, err := s.begin(ctx, TxKindDirectRead, &sql.TxOptions{ReadOnly: true}, 0)
 	if err != nil {
 		return ReadyShareRows{}, fmt.Errorf("begin ready share read: %w", err)
 	}
+	committed := false
+	defer func() { finish(committed) }()
 	defer func() { _ = tx.Rollback() }()
 
 	raw, err := queryAll(ctx, tx, scanRawReadyShareRow, listReadyShareRowsSQL, project, project)
@@ -53,6 +55,7 @@ func (s *Store) ReadReadyShareRows(ctx context.Context, project domain.ProjectID
 	if err := tx.Commit(); err != nil {
 		return ReadyShareRows{}, fmt.Errorf("commit ready share read: %w", err)
 	}
+	committed = true
 	return rows, nil
 }
 

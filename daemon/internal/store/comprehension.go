@@ -193,10 +193,12 @@ type ComprehensionReadTx struct {
 }
 
 func (s *Store) ReadComprehension(ctx context.Context, fn func(*ComprehensionReadTx) error) error {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, finish, err := s.begin(ctx, TxKindDirectRead, &sql.TxOptions{ReadOnly: true}, 0)
 	if err != nil {
 		return fmt.Errorf("begin comprehension read: %w", err)
 	}
+	committed := false
+	defer func() { finish(committed) }()
 	defer func() { _ = tx.Rollback() }()
 	if err := fn(&ComprehensionReadTx{tx: tx}); err != nil {
 		return err
@@ -204,6 +206,7 @@ func (s *Store) ReadComprehension(ctx context.Context, fn func(*ComprehensionRea
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit comprehension read: %w", err)
 	}
+	committed = true
 	return nil
 }
 

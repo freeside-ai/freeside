@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"os/user"
 	"path/filepath"
+	"runtime/trace"
 	"slices"
 	"strconv"
 	"strings"
@@ -157,6 +158,9 @@ func main() {
 			return
 		case "inspect":
 			runInspectMain(os.Args[2:])
+			return
+		case "perf":
+			runPerfMain(os.Args[2:])
 			return
 		case "pairing-code":
 			runPairingCodeMain(os.Args[2:])
@@ -358,9 +362,17 @@ func main() {
 	var backupEncryptionWaiverRepositoryID repositoryIDFlag
 	flags.Var(&backupEncryptionWaiverRepositoryID, "backup-encryption-waiver-repository-id",
 		"retired Phase 1A.2 option; encrypted-checkpoint builds reject every supplied value")
+	flightRecorderFlag := flags.Bool("flight-recorder", false,
+		"enable runtime/trace.FlightRecorder (default on in dev and ephemeral, off in prod)")
 	if err := flags.Parse(os.Args[1:]); err != nil {
 		os.Exit(2)
 	}
+	flightRecorderSet := false
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "flight-recorder" {
+			flightRecorderSet = true
+		}
+	})
 	if *listScenariosOnly {
 		if err := daemoncompose.ListScenarios(os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "freesided:", err)
@@ -556,6 +568,19 @@ func main() {
 			},
 		}
 	}
+	var flight *trace.FlightRecorder
+	if resolveFlightRecorderEnabled(env, *flightRecorderFlag, flightRecorderSet) {
+		flight = trace.NewFlightRecorder(trace.FlightRecorderConfig{
+			MinAge:   defaultFlightRecorderAge,
+			MaxBytes: defaultFlightRecorderMaxBytes,
+		})
+		if err := flight.Start(); err != nil {
+			fmt.Fprintln(os.Stderr, "freesided: start flight recorder:", err)
+			os.Exit(1)
+		}
+		defer flight.Stop()
+	}
+	daemonConfig.FlightRecorder = flight
 	h, ctx, stop, err := runWithDriverlessRetry(func() (context.Context, func()) {
 		return signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	}, daemonConfig)
@@ -635,6 +660,7 @@ type config struct {
 	ProdAuthority                      *daemoncompose.ProdAuthorityGate
 	StoredExecution                    *daemoncompose.StoredExecution
 	ListenWait                         *daemoncompose.ListenWait
+	FlightRecorder                     *trace.FlightRecorder
 }
 
 const defaultLogLevel = "info"
@@ -858,7 +884,7 @@ func run(parent context.Context, stop func(), cfg config) (*daemon, error) {
 			pairing = opened
 			return pairingControlSocket{
 				pairing: opened, repositoryIDs: repositoryIDs, environment: cfg.Environment,
-				execution: cfg.execution(), launch: cfg.DeputyLaunch,
+				execution: cfg.execution(), launch: cfg.DeputyLaunch, flight: cfg.FlightRecorder,
 			}, nil
 		},
 		StartSeams: cfg.seams,

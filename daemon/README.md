@@ -2433,6 +2433,54 @@ holds every row, including device credentials and pairing codes, so delete it
 when you are done. While the copy is written, the daemon's other database work
 waits for it.
 
+### Profile A Running Daemon
+
+`freesided perf` reads runtime metrics, SQLite transaction timing, `runtime/pprof`
+profiles, and `runtime/trace.FlightRecorder` dumps from a live daemon over its
+peer-UID-verified local Unix control socket. Nothing is exposed on the Signet
+HTTP API, and `freesided perf` refuses to run against a stopped database.
+
+```sh
+freesided perf runtime -db <db>
+freesided perf profile -db <db> -kind <cpu|heap|allocs|mutex|block|goroutine> [-seconds <1-60>] [-out <path>]
+freesided perf trace -db <db> [-out <path>]
+```
+
+- **`runtime`** prints versioned JSON (`freeside-perf-runtime-v1`) carrying
+  allowlisted `runtime/metrics` readings, `sql.DB.Stats()` pool counts and wait
+  time, and per-kind and top-caller SQLite transaction wait (`BeginTx`) and
+  hold (through commit or rollback) quantiles. No SQL text or bound arguments
+  are recorded.
+- **`profile`** captures one profile kind:
+  - Instant kinds (`heap`, `allocs`, `goroutine`) omit `-seconds`.
+  - Windowed kinds (`cpu`, `mutex`, `block`) require `-seconds` from `1` to `60`
+    and share one busy gate so only one windowed capture runs at a time.
+  - `mutex` and `block` temporarily enable runtime sampling for the window;
+    when the window ends or aborts, the mutex fraction is restored to its
+    previous value and the block rate is reset to `0`. Because the Go runtime
+    retains mutex and block profile counts in memory, those profiles are
+    cumulative from the first window that enabled them.
+- **`trace`** dumps the daemon's in-memory `runtime/trace.FlightRecorder` window.
+  Start `freesided` with `-flight-recorder` to control it: the flight recorder
+  defaults to on in `dev` and `ephemeral`, and off in `prod` so production
+  memory overhead (configured with an 8 MiB size hint and 10s minimum age, below
+  the 12 MiB hard dump cap) stays opt-in.
+  Pass `-flight-recorder=true` in `prod` to enable it, or
+  `-flight-recorder=false` in `dev` or `ephemeral` to turn it off.
+- **Output files and caps:** Every profile and trace capture enforces a 12 MiB
+  raw byte cap so responses stay under the control socket's 20 MiB JSON limit.
+  With `-out <path>`, raw bytes are written to a new mode `0600` file and
+  existing files are never overwritten; stdout always prints bounded metadata
+  JSON only (never binary profile or trace bytes). Without `-out`, only the
+  metadata JSON is printed.
+
+Analyze saved files with the Go toolchain:
+
+```sh
+go tool pprof -top -lines <profile-out>
+go tool trace <trace-out>
+```
+
 ### Count How Often Each Cause Occurred
 
 `freesided cause-counts` prints how often each typed cause occurred over a
