@@ -172,3 +172,9 @@ e8aece1ca9e72d57bc6a7a6283b693c83e6fb60b
 
 # Wrap merge-result audit cases in functions (#4388)
 99927b1b42052c8af5d948413330151ec3770171
+
+# Move the cordon configuration builder into the cordon package (#4614)
+90a748f965eaec4390bdc55cb8a6a7f40226ba89
+
+# Move the host launcher's verbs into cordonhost (#4614)
+19c8346d75fba407c8cb838b9a524dbcb81766d0
