@@ -351,6 +351,13 @@ func (p *pairingControl) registerControlRoutes(
 	p.handleGet(mux, "/project-modes", func(ctx context.Context, _ *http.Request) (any, error) {
 		return readProjectModesFrom(ctx, st)
 	})
+	p.handleGet(mux, "/run-breakdown", func(ctx context.Context, r *http.Request) (any, error) {
+		selection, err := parseRunBreakdownQuery(r.URL.Query())
+		if err != nil {
+			return nil, err
+		}
+		return readRunBreakdownFrom(ctx, st, selection)
+	})
 	p.handle(mux, "/submissions", func(ctx context.Context, body json.RawMessage) (any, error) {
 		req, err := decodeControlPayload[submitApplyRequest](body)
 		if err != nil {

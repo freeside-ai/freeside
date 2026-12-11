@@ -44,7 +44,7 @@ type inspectTask struct {
 func inspectReads() []inspectRead {
 	index, record, health, proposals := inspectIndexVersion, taskRecordVersion, systemHealthVersion, proposalCardsVersion
 	conversations, item, images := taskConversationsVersion, attentionItemReadVersion, projectImagesVersion
-	modes := projectModesVersion
+	modes, breakdown := projectModesVersion, runBreakdownVersion
 	return []inspectRead{
 		{Name: "inspect", Command: "freesided inspect -db PATH", IDs: []string{}, Version: &index},
 		{
@@ -63,6 +63,10 @@ func inspectReads() []inspectRead {
 		{Name: "inspect proposals", Command: "freesided inspect proposals -db PATH", IDs: []string{}, Version: &proposals},
 		{Name: "inspect images", Command: "freesided inspect images -db PATH", IDs: []string{}, Version: &images},
 		{Name: "inspect modes", Command: "freesided inspect modes -db PATH", IDs: []string{}, Version: &modes},
+		{
+			Name: "inspect run-breakdown", Command: "freesided inspect run-breakdown -db PATH [-run RUN_ID | -task TASK_ID] [-limit N]",
+			IDs: []string{"run_id", "task_id"}, Version: &breakdown,
+		},
 		{
 			Name: "follow -snapshot", Command: "freesided follow -db PATH -run RUN_ID -snapshot",
 			IDs: []string{"run_id"},
@@ -98,6 +102,7 @@ func runInspectCommand(ctx context.Context, args []string, stdout, stderr io.Wri
 	wantProposals := len(args) > 0 && args[0] == "proposals"
 	wantImages := len(args) > 0 && args[0] == "images"
 	wantModes := len(args) > 0 && args[0] == "modes"
+	wantRunBreakdown := len(args) > 0 && args[0] == "run-breakdown"
 	switch {
 	case wantTask:
 		verb, args = "freesided inspect task", args[1:]
@@ -113,6 +118,8 @@ func runInspectCommand(ctx context.Context, args []string, stdout, stderr io.Wri
 		verb, args = "freesided inspect images", args[1:]
 	case wantModes:
 		verb, args = "freesided inspect modes", args[1:]
+	case wantRunBreakdown:
+		verb, args = "freesided inspect run-breakdown", args[1:]
 	}
 	flags := flag.NewFlagSet(verb, flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -123,6 +130,14 @@ func runInspectCommand(ctx context.Context, args []string, stdout, stderr io.Wri
 	taskID := new(string)
 	if wantTask || wantConversations {
 		taskID = flags.String("task", "", "task id (required)")
+	} else if wantRunBreakdown {
+		taskID = flags.String("task", "", "task id (optional; mutually exclusive with -run)")
+	}
+	runID := new(string)
+	limit := new(int)
+	if wantRunBreakdown {
+		runID = flags.String("run", "", "run id (optional; mutually exclusive with -task and -limit)")
+		limit = flags.Int("limit", defaultRunBreakdownLimit, fmt.Sprintf("maximum runs to return (1 to %d)", maxRunBreakdownLimit))
 	}
 	itemID := new(string)
 	if wantItem {
@@ -141,7 +156,9 @@ func runInspectCommand(ctx context.Context, args []string, stdout, stderr io.Wri
 	case wantItem && *itemID == "":
 		return fmt.Errorf("%w: -item is required", observe.ErrUsage)
 	}
-	route, read := "/inspect", func(ctx context.Context, st *store.Store) (any, error) {
+	route := "/inspect"
+	var query url.Values
+	read := func(ctx context.Context, st *store.Store) (any, error) {
 		return readInspectIndexFrom(ctx, st)
 	}
 	if wantTask {
@@ -179,6 +196,28 @@ func runInspectCommand(ctx context.Context, args []string, stdout, stderr io.Wri
 			return readProjectModesFrom(ctx, st)
 		}
 	}
+	if wantRunBreakdown {
+		var runSet, taskSet, limitSet bool
+		flags.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "run":
+				runSet = true
+			case "task":
+				taskSet = true
+			case "limit":
+				limitSet = true
+			}
+		})
+		selection, err := buildRunBreakdownSelection(*runID, runSet, *taskID, taskSet, *limit, limitSet)
+		if err != nil {
+			return err
+		}
+		route = "/run-breakdown"
+		query = runBreakdownQuery(selection)
+		read = func(ctx context.Context, st *store.Store) (any, error) {
+			return readRunBreakdownFrom(ctx, st, selection)
+		}
+	}
 	handle, client, err := openCommandStore(ctx, *dbPath, store.Options{ApprovedRecipes: approvedRecipes}, storeExisting)
 	if err != nil {
 		return err
@@ -186,7 +225,7 @@ func runInspectCommand(ctx context.Context, args []string, stdout, stderr io.Wri
 	if client != nil {
 		defer client.Close()
 		var body json.RawMessage
-		if err := client.get(ctx, route, nil, &body); err != nil {
+		if err := client.get(ctx, route, query, &body); err != nil {
 			return err
 		}
 		_, err := stdout.Write(append(body, '\n'))
@@ -194,6 +233,11 @@ func runInspectCommand(ctx context.Context, args []string, stdout, stderr io.Wri
 	}
 	value, readErr := read(ctx, handle.store)
 	if err := errors.Join(readErr, handle.Close()); err != nil {
+		if wantRunBreakdown && errors.Is(readErr, domain.ErrUnapprovedRecipe) {
+			if _, noteErr := fmt.Fprintf(stderr, unapprovedRecipeErrorNote, len(approvedRecipes)); noteErr != nil {
+				return errors.Join(err, noteErr)
+			}
+		}
 		return err
 	}
 	if err := json.NewEncoder(stdout).Encode(value); err != nil {
@@ -210,11 +254,16 @@ type errorKindReporter interface {
 	hasErrorKind(kind taskRecordErrorKind) bool
 }
 
-const unapprovedRecipeNote = "freesided inspect: this read approved %d verification recipes, so it " +
-	"could not read evidence it reports as unapproved_recipe. Pass -approved-recipe " +
-	"once per digest the daemon was launched with: approved_recipe in <root>/daemon/settings.json " +
-	"for a deputy root. The installed daemon's root approves each project's approved_recipe and " +
-	"retained_recipes sections itself, so there it needs only a replaced recipe the project didn't retain.\n"
+const (
+	unapprovedRecipeGuidance = " Pass -approved-recipe " +
+		"once per digest the daemon was launched with: approved_recipe in <root>/daemon/settings.json " +
+		"for a deputy root. The installed daemon's root approves each project's approved_recipe and " +
+		"retained_recipes sections itself, so there it needs only a replaced recipe the project didn't retain.\n"
+	unapprovedRecipeNote = "freesided inspect: this read approved %d verification recipes, so it " +
+		"could not read evidence it reports as unapproved_recipe." + unapprovedRecipeGuidance
+	unapprovedRecipeErrorNote = "freesided inspect: this read approved %d verification recipes, so it " +
+		"could not read evidence naming an unapproved recipe." + unapprovedRecipeGuidance
+)
 
 func readTaskRecordFrom(ctx context.Context, st *store.Store, id domain.TaskID) (taskRecord, error) {
 	var record taskRecord

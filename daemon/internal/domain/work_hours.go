@@ -109,12 +109,12 @@ func WorkHoursOf(in WorkHoursInput) (WorkHours, error) {
 	perDay := make([]classTime, len(days))
 	taskTime := make([]map[TaskID]time.Duration, len(days))
 	for _, run := range in.Runs {
-		segments := divideRunTime(run, waits[run.RunID], in.AsOf)
+		segments := RunTimeSegmentsOf(run, waits[run.RunID], in.AsOf)
 		for i, day := range days {
 			from, to := day.StartsAt, earlierOf(day.EndsAt, in.AsOf)
 			var elapsed time.Duration
 			for _, segment := range segments {
-				overlap := earlierOf(segment.to, to).Sub(laterOf(segment.from, from))
+				overlap := earlierOf(segment.EndedAt, to).Sub(laterOf(segment.StartedAt, from))
 				if overlap > 0 {
 					perDay[i].add(segment, overlap)
 					elapsed += overlap
@@ -200,19 +200,21 @@ type classTime struct {
 	heldBy                        map[RunHoldReason]time.Duration
 }
 
-func (c *classTime) add(segment runTimeSegment, d time.Duration) {
-	switch segment.class {
-	case runTimeAgentWorking:
+func (c *classTime) add(segment RunTimeSegment, d time.Duration) {
+	switch segment.Class {
+	case RunTimeAgentWorking:
 		c.working += d
-	case runTimeWaitingOnYou:
+	case RunTimeWaitingOnYou:
 		c.waiting += d
-	case runTimeHeld:
+	case RunTimeHeld:
 		c.held += d
 		if c.heldBy == nil {
 			c.heldBy = make(map[RunHoldReason]time.Duration)
 		}
-		c.heldBy[segment.holdReason] += d
-	case runTimeOther:
+		if segment.HoldReason != nil {
+			c.heldBy[*segment.HoldReason] += d
+		}
+	case RunTimeOther:
 		c.other += d
 	}
 }
@@ -252,33 +254,54 @@ func (c classTime) seconds() WorkHoursSeconds {
 	}
 }
 
-type runTimeClass int
+type RunTimeClass string
 
 const (
-	runTimeAgentWorking runTimeClass = iota + 1
-	runTimeWaitingOnYou
-	runTimeHeld
-	runTimeOther
+	RunTimeAgentWorking RunTimeClass = "agent_working"
+	RunTimeWaitingOnYou RunTimeClass = "waiting_on_you"
+	RunTimeHeld         RunTimeClass = "held"
+	RunTimeOther        RunTimeClass = "other"
 )
 
-type runTimeSegment struct {
-	from, to   time.Time
-	class      runTimeClass
-	holdReason RunHoldReason
+var AllRunTimeClasses = []RunTimeClass{
+	RunTimeAgentWorking,
+	RunTimeWaitingOnYou,
+	RunTimeHeld,
+	RunTimeOther,
 }
 
-func divideRunTime(run WorkHoursRun, items []AttentionItem, asOf time.Time) []runTimeSegment {
+func (c RunTimeClass) valid() bool {
+	switch c {
+	case RunTimeAgentWorking, RunTimeWaitingOnYou, RunTimeHeld, RunTimeOther:
+		return true
+	default:
+		return false
+	}
+}
+
+type RunTimeSegment struct {
+	StartedAt    time.Time
+	EndedAt      time.Time
+	Class        RunTimeClass
+	HoldReason   *RunHoldReason
+	InvocationID *InvocationID
+	Verification bool
+}
+
+func RunTimeSegmentsOf(run WorkHoursRun, items []AttentionItem, asOf time.Time) []RunTimeSegment {
 	if len(run.Milestones) == 0 {
 		return nil
 	}
-	start, end := runBounds(run.Milestones, run.Finished, asOf)
+	start, end, workSpans := activeWorkSpans(run.Milestones, run.Finished, asOf)
 	if !start.Before(end) {
 		return nil
 	}
 	type span struct {
-		from, to time.Time
-		reason   RunHoldReason
-		observed time.Time
+		from, to     time.Time
+		started      time.Time
+		reason       RunHoldReason
+		invocationID InvocationID
+		verification bool
 	}
 	cut := func(from time.Time, to *time.Time) (span, bool) {
 		s := span{from: laterOf(from, start), to: end}
@@ -295,8 +318,11 @@ func divideRunTime(run WorkHoursRun, items []AttentionItem, asOf time.Time) []ru
 		}
 	}
 	var working, waiting, holds []span
-	for _, interval := range RunClocksOf(run.Milestones, run.Finished, asOf).ActiveIntervals {
-		s, ok := cut(interval.StartedAt, interval.EndedAt)
+	for _, ws := range workSpans {
+		s, ok := cut(ws.interval.StartedAt, ws.interval.EndedAt)
+		s.started = ws.interval.StartedAt
+		s.invocationID = ws.interval.InvocationID
+		s.verification = ws.verification
 		collect(&working, s, ok)
 	}
 	for _, item := range items {
@@ -317,40 +343,70 @@ func divideRunTime(run WorkHoursRun, items []AttentionItem, asOf time.Time) []ru
 	}
 	for _, hold := range run.Holds {
 		s, ok := cut(hold.FirstObservedAt, hold.ClearedAt)
-		s.reason, s.observed = hold.Reason, hold.FirstObservedAt
+		s.reason, s.started = hold.Reason, hold.FirstObservedAt
 		collect(&holds, s, ok)
 	}
 	slices.SortFunc(boundaries, time.Time.Compare)
 	boundaries = slices.CompactFunc(boundaries, time.Time.Equal)
 
 	covers := func(s span, at time.Time) bool { return !at.Before(s.from) && at.Before(s.to) }
-	classAt := func(at time.Time) (runTimeClass, RunHoldReason) {
-		if slices.ContainsFunc(working, func(s span) bool { return covers(s, at) }) {
-			return runTimeAgentWorking, ""
-		}
-		if slices.ContainsFunc(waiting, func(s span) bool { return covers(s, at) }) {
-			return runTimeWaitingOnYou, ""
-		}
-		var latest *span
-		for i := range holds {
-			if covers(holds[i], at) && (latest == nil || !holds[i].observed.Before(latest.observed)) {
-				latest = &holds[i]
+	segmentAt := func(from, to time.Time) RunTimeSegment {
+		var latestWork *span
+		for i := range working {
+			if covers(working[i], from) && (latestWork == nil || !working[i].started.Before(latestWork.started)) {
+				latestWork = &working[i]
 			}
 		}
-		if latest != nil {
-			return runTimeHeld, latest.reason
+		if latestWork != nil {
+			return RunTimeSegment{
+				StartedAt:    from,
+				EndedAt:      to,
+				Class:        RunTimeAgentWorking,
+				InvocationID: new(latestWork.invocationID),
+				Verification: latestWork.verification,
+			}
 		}
-		return runTimeOther, ""
+		if slices.ContainsFunc(waiting, func(s span) bool { return covers(s, from) }) {
+			return RunTimeSegment{StartedAt: from, EndedAt: to, Class: RunTimeWaitingOnYou}
+		}
+		var latestHold *span
+		for i := range holds {
+			if covers(holds[i], from) && (latestHold == nil || !holds[i].started.Before(latestHold.started)) {
+				latestHold = &holds[i]
+			}
+		}
+		if latestHold != nil {
+			return RunTimeSegment{
+				StartedAt:  from,
+				EndedAt:    to,
+				Class:      RunTimeHeld,
+				HoldReason: new(latestHold.reason),
+			}
+		}
+		return RunTimeSegment{StartedAt: from, EndedAt: to, Class: RunTimeOther}
 	}
-	var segments []runTimeSegment
+	var segments []RunTimeSegment
 	for i := 0; i+1 < len(boundaries); i++ {
-		from, to := boundaries[i], boundaries[i+1]
-		class, reason := classAt(from)
-		if n := len(segments); n > 0 && segments[n-1].class == class && segments[n-1].holdReason == reason {
-			segments[n-1].to = to
+		seg := segmentAt(boundaries[i], boundaries[i+1])
+		if n := len(segments); n > 0 && sameRunTimeSegment(segments[n-1], seg) {
+			segments[n-1].EndedAt = seg.EndedAt
 			continue
 		}
-		segments = append(segments, runTimeSegment{from: from, to: to, class: class, holdReason: reason})
+		segments = append(segments, seg)
 	}
 	return segments
+}
+
+func sameRunTimeSegment(a, b RunTimeSegment) bool {
+	return a.Class == b.Class &&
+		a.Verification == b.Verification &&
+		equalOptional(a.HoldReason, b.HoldReason) &&
+		equalOptional(a.InvocationID, b.InvocationID)
+}
+
+func equalOptional[T comparable](a, b *T) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }

@@ -398,3 +398,125 @@ func TestWorkHoursRefusesAnInvalidPeriod(t *testing.T) {
 		}
 	}
 }
+
+func TestRunTimeSegmentsOf(t *testing.T) {
+	t.Parallel()
+	c := workHoursClock{t0: time.Date(2026, 11, 16, 9, 0, 0, 0, time.UTC)}
+	run1 := domain.RunID("run-1")
+	inv := func(id domain.InvocationID, verification bool, from, to int) domain.RunTimeSegment {
+		return domain.RunTimeSegment{
+			StartedAt: c.at(from), EndedAt: c.at(to),
+			Class: domain.RunTimeAgentWorking, InvocationID: new(id), Verification: verification,
+		}
+	}
+	held := func(reason domain.RunHoldReason, from, to int) domain.RunTimeSegment {
+		return domain.RunTimeSegment{
+			StartedAt: c.at(from), EndedAt: c.at(to),
+			Class: domain.RunTimeHeld, HoldReason: new(reason),
+		}
+	}
+	other := func(from, to int) domain.RunTimeSegment {
+		return domain.RunTimeSegment{StartedAt: c.at(from), EndedAt: c.at(to), Class: domain.RunTimeOther}
+	}
+	cases := []struct {
+		name  string
+		run   domain.WorkHoursRun
+		items []domain.AttentionItem
+		asOf  int
+		want  []domain.RunTimeSegment
+	}{
+		{
+			name: "overlapping invocation and verification assign the overlap to the later start",
+			run: domain.WorkHoursRun{
+				RunID: run1,
+				Milestones: []domain.RunMilestone{
+					c.milestone(domain.MilestoneRunSubmitted, "inv-submit", 0),
+					c.milestone(domain.MilestoneInvocationStarted, "inv-1", 5),
+					c.milestone(domain.MilestoneVerificationStarted, "inv-1", 10),
+					c.milestone(domain.MilestoneVerificationPassed, "inv-1", 20),
+					c.milestone(domain.MilestoneExecutionExportRecorded, "inv-1", 30),
+				},
+			},
+			asOf: 35,
+			want: []domain.RunTimeSegment{
+				other(0, 5),
+				inv("inv-1", false, 5, 10),
+				inv("inv-1", true, 10, 20),
+				inv("inv-1", false, 20, 30),
+				other(30, 35),
+			},
+		},
+		{
+			name: "equal-start active spans assign the overlap to the later milestone",
+			run: domain.WorkHoursRun{
+				RunID: run1,
+				Milestones: []domain.RunMilestone{
+					c.milestone(domain.MilestoneRunSubmitted, "inv-submit", 0),
+					c.milestone(domain.MilestoneInvocationStarted, "inv-1", 10),
+					c.milestone(domain.MilestoneVerificationStarted, "verify-1", 10),
+					c.milestone(domain.MilestoneVerificationPassed, "verify-1", 20),
+					c.milestone(domain.MilestoneExecutionExportRecorded, "inv-1", 30),
+				},
+			},
+			asOf: 30,
+			want: []domain.RunTimeSegment{
+				other(0, 10),
+				inv("verify-1", true, 10, 20),
+				inv("inv-1", false, 20, 30),
+			},
+		},
+		{
+			name: "back-to-back invocations stay separate segments",
+			run: domain.WorkHoursRun{
+				RunID: run1,
+				Milestones: []domain.RunMilestone{
+					c.milestone(domain.MilestoneRunSubmitted, "inv-submit", 0),
+					c.milestone(domain.MilestoneInvocationStarted, "inv-1", 5),
+					c.milestone(domain.MilestoneExecutionExportRecorded, "inv-1", 15),
+					c.milestone(domain.MilestoneInvocationStarted, "inv-2", 15),
+					c.milestone(domain.MilestoneExecutionExportRecorded, "inv-2", 25),
+				},
+			},
+			asOf: 25,
+			want: []domain.RunTimeSegment{
+				other(0, 5),
+				inv("inv-1", false, 5, 15),
+				inv("inv-2", false, 15, 25),
+			},
+		},
+		{
+			name: "held time keeps its reason and does not merge across reasons",
+			run: domain.WorkHoursRun{
+				RunID: run1,
+				Milestones: []domain.RunMilestone{
+					c.milestone(domain.MilestoneRunSubmitted, "inv-submit", 0),
+					c.milestone(domain.MilestoneInvocationStarted, "inv-1", 20),
+					c.milestone(domain.MilestoneExecutionExportRecorded, "inv-1", 30),
+				},
+				Holds: []domain.RunHoldSpan{
+					c.hold(domain.HoldMachineCapacity, 2, new(18)),
+					c.hold(domain.HoldOperationStopped, 8, new(12)),
+				},
+			},
+			items: []domain.AttentionItem{c.card(&run1, new(15), new(25))},
+			asOf:  30,
+			want: []domain.RunTimeSegment{
+				other(0, 2),
+				held(domain.HoldMachineCapacity, 2, 8),
+				held(domain.HoldOperationStopped, 8, 12),
+				held(domain.HoldMachineCapacity, 12, 15),
+				{StartedAt: c.at(15), EndedAt: c.at(20), Class: domain.RunTimeWaitingOnYou},
+				inv("inv-1", false, 20, 30),
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := domain.RunTimeSegmentsOf(tc.run, tc.items, c.at(tc.asOf))
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("RunTimeSegmentsOf =\n%+v\nwant\n%+v", got, tc.want)
+			}
+		})
+	}
+}

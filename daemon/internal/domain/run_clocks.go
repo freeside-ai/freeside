@@ -19,10 +19,35 @@ type RunActiveInterval struct {
 	EndedAt      *time.Time   `json:"ended_at"`
 }
 
+type activeWorkSpan struct {
+	interval     RunActiveInterval
+	verification bool
+}
+
 func RunClocksOf(milestones []RunMilestone, finished bool, asOf time.Time) *RunClocks {
 	if len(milestones) == 0 {
 		return nil
 	}
+	start, end, spans := activeWorkSpans(milestones, finished, asOf)
+	var endedAt *time.Time
+	if finished {
+		at := end
+		endedAt = &at
+	}
+	intervals := make([]RunActiveInterval, len(spans))
+	for i, span := range spans {
+		intervals[i] = span.interval
+	}
+	return &RunClocks{
+		StartedAt:       start,
+		EndedAt:         endedAt,
+		ElapsedSeconds:  wholeSeconds(end.Sub(start)),
+		ActiveSeconds:   wholeSeconds(coveredTime(intervals, start, end)),
+		ActiveIntervals: intervals,
+	}
+}
+
+func activeWorkSpans(milestones []RunMilestone, finished bool, asOf time.Time) (time.Time, time.Time, []activeWorkSpan) {
 	start, end := runBounds(milestones, finished, asOf)
 	endedAt := func() *time.Time {
 		if !finished {
@@ -31,12 +56,7 @@ func RunClocksOf(milestones []RunMilestone, finished bool, asOf time.Time) *RunC
 		at := end
 		return &at
 	}
-	clocks := &RunClocks{
-		StartedAt:       start,
-		EndedAt:         endedAt(),
-		ElapsedSeconds:  wholeSeconds(end.Sub(start)),
-		ActiveIntervals: []RunActiveInterval{},
-	}
+	spans := make([]activeWorkSpan, 0)
 	for i, m := range milestones {
 		if !startsWork(m.Kind) {
 			continue
@@ -46,10 +66,12 @@ func RunClocksOf(milestones []RunMilestone, finished bool, asOf time.Time) *RunC
 			ending = laterOf(ending, m.RecordedAt)
 			interval.EndedAt = &ending
 		}
-		clocks.ActiveIntervals = append(clocks.ActiveIntervals, interval)
+		spans = append(spans, activeWorkSpan{
+			interval:     interval,
+			verification: m.Kind == MilestoneVerificationStarted,
+		})
 	}
-	clocks.ActiveSeconds = wholeSeconds(coveredTime(clocks.ActiveIntervals, start, end))
-	return clocks
+	return start, end, spans
 }
 
 func runBounds(milestones []RunMilestone, finished bool, asOf time.Time) (start, end time.Time) {

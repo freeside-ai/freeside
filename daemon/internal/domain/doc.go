@@ -298,18 +298,20 @@
 // materialization). StageInputAttachment omits the client's claimed media type
 // so that display hint stays on the task and never reaches an agent.
 //
-// RunClocksOf and WorkHoursOf derive clocks and per-day work-hour breakdowns
-// on each read and never store them. Both read the same run bounds. The app's
-// run time strips apply the same rules and class precedence (agent working,
-// waiting on you, held, other) so a day's bar and a run's strip agree. Holds
-// do not reduce active time because a hold defers the next step without
-// stopping an already-started invocation
-// (devlog/2026-11-16-1845-run-clock-definition.md). When two holds overlap,
-// the one first observed later wins; if both were observed at once, the later
-// span wins. WorkHoursOf caps periods at MaxWorkHoursDays to bound response
-// size and buckets days in the period's time zone rather than the daemon's. It
-// reads held time predating hold history as other, and uses a nonzero
-// SkippedRunCount to signal incomplete figures after a read integrity failure.
+// RunClocksOf, RunTimeSegmentsOf, and WorkHoursOf derive clocks, per-run time
+// segments, and per-day work-hour breakdowns on each read and never store them.
+// All three read the same run bounds. The app's run time strips apply the same
+// rules and class precedence (agent working, waiting on you, held, other) so a
+// day's bar and a run's strip agree. Holds do not reduce active time because a
+// hold defers the next step without stopping an already-started invocation
+// (devlog/2026-11-16-1845-run-clock-definition.md). When two active working
+// intervals overlap, the one that started latest owns the instant; if both
+// started at once, the later milestone wins. When two holds overlap, the one
+// first observed later wins; if both were observed at once, the later span
+// wins. WorkHoursOf caps periods at MaxWorkHoursDays to bound response size and
+// buckets days in the period's time zone rather than the daemon's. It reads
+// held time predating hold history as other, and uses a nonzero SkippedRunCount
+// to signal incomplete figures after a read integrity failure.
 //
 // DefaultCordonedCount counts a host's cordoned writers and self-checks
 // together. Because a count cannot see build memory use, the host-level memory

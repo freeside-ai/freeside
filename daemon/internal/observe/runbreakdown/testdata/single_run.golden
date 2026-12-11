@@ -1,0 +1,210 @@
+{
+  "hold_history_since": "2026-11-16T08:50:00Z",
+  "skipped_run_count": 0,
+  "runs": [
+    {
+      "run_id": "run-complex",
+      "task_id": "task-1",
+      "project_id": "proj-1",
+      "started_at": "2026-11-16T09:00:00Z",
+      "ended_at": null,
+      "started_before_hold_history": false,
+      "elapsed_seconds": 600,
+      "agent_working_seconds": 200,
+      "waiting_on_you_seconds": 240,
+      "held_seconds": 50,
+      "other_seconds": 109,
+      "held_by_reason": [
+        {
+          "reason": "machine_capacity",
+          "seconds": 35
+        },
+        {
+          "reason": "update_drain",
+          "seconds": 15
+        }
+      ],
+      "agent_working_by_work": [
+        {
+          "kind": "invocation",
+          "role": "implementer",
+          "seconds": 60
+        },
+        {
+          "kind": "invocation",
+          "role": "reviewer",
+          "seconds": 50
+        },
+        {
+          "kind": "invocation",
+          "role": null,
+          "seconds": 30
+        },
+        {
+          "kind": "verification",
+          "role": null,
+          "seconds": 59
+        }
+      ],
+      "billable_cost": {
+        "currency": "USD",
+        "amount": "1.25",
+        "invocations": 2,
+        "complete": true
+      },
+      "segments": [
+        {
+          "started_at": "2026-11-16T09:00:00Z",
+          "ended_at": "2026-11-16T09:00:10.5Z",
+          "seconds": 10,
+          "class": "other",
+          "hold_reason": null,
+          "invocation_id": null,
+          "work_kind": null,
+          "role": null
+        },
+        {
+          "started_at": "2026-11-16T09:00:10.5Z",
+          "ended_at": "2026-11-16T09:01:10.5Z",
+          "seconds": 60,
+          "class": "agent_working",
+          "hold_reason": null,
+          "invocation_id": "inv-impl",
+          "work_kind": "invocation",
+          "role": "implementer"
+        },
+        {
+          "started_at": "2026-11-16T09:01:10.5Z",
+          "ended_at": "2026-11-16T09:02:10Z",
+          "seconds": 59,
+          "class": "agent_working",
+          "hold_reason": null,
+          "invocation_id": "inv-verify",
+          "work_kind": "verification",
+          "role": null
+        },
+        {
+          "started_at": "2026-11-16T09:02:10Z",
+          "ended_at": "2026-11-16T09:02:20Z",
+          "seconds": 10,
+          "class": "other",
+          "hold_reason": null,
+          "invocation_id": null,
+          "work_kind": null,
+          "role": null
+        },
+        {
+          "started_at": "2026-11-16T09:02:20Z",
+          "ended_at": "2026-11-16T09:02:40Z",
+          "seconds": 20,
+          "class": "held",
+          "hold_reason": "machine_capacity",
+          "invocation_id": null,
+          "work_kind": null,
+          "role": null
+        },
+        {
+          "started_at": "2026-11-16T09:02:40Z",
+          "ended_at": "2026-11-16T09:02:55Z",
+          "seconds": 15,
+          "class": "held",
+          "hold_reason": "update_drain",
+          "invocation_id": null,
+          "work_kind": null,
+          "role": null
+        },
+        {
+          "started_at": "2026-11-16T09:02:55Z",
+          "ended_at": "2026-11-16T09:03:10Z",
+          "seconds": 15,
+          "class": "held",
+          "hold_reason": "machine_capacity",
+          "invocation_id": null,
+          "work_kind": null,
+          "role": null
+        },
+        {
+          "started_at": "2026-11-16T09:03:10Z",
+          "ended_at": "2026-11-16T09:03:20.4Z",
+          "seconds": 10,
+          "class": "other",
+          "hold_reason": null,
+          "invocation_id": null,
+          "work_kind": null,
+          "role": null
+        },
+        {
+          "started_at": "2026-11-16T09:03:20.4Z",
+          "ended_at": "2026-11-16T09:04:10.9Z",
+          "seconds": 50,
+          "class": "agent_working",
+          "hold_reason": null,
+          "invocation_id": "inv-review",
+          "work_kind": "invocation",
+          "role": "reviewer"
+        },
+        {
+          "started_at": "2026-11-16T09:04:10.9Z",
+          "ended_at": "2026-11-16T09:04:20Z",
+          "seconds": 9,
+          "class": "other",
+          "hold_reason": null,
+          "invocation_id": null,
+          "work_kind": null,
+          "role": null
+        },
+        {
+          "started_at": "2026-11-16T09:04:20Z",
+          "ended_at": "2026-11-16T09:04:50.6Z",
+          "seconds": 30,
+          "class": "agent_working",
+          "hold_reason": null,
+          "invocation_id": "inv-unadmitted",
+          "work_kind": "invocation",
+          "role": null
+        },
+        {
+          "started_at": "2026-11-16T09:04:50.6Z",
+          "ended_at": "2026-11-16T09:05:00Z",
+          "seconds": 9,
+          "class": "other",
+          "hold_reason": null,
+          "invocation_id": null,
+          "work_kind": null,
+          "role": null
+        },
+        {
+          "started_at": "2026-11-16T09:05:00Z",
+          "ended_at": "2026-11-16T09:06:00Z",
+          "seconds": 60,
+          "class": "waiting_on_you",
+          "hold_reason": null,
+          "invocation_id": null,
+          "work_kind": null,
+          "role": null
+        },
+        {
+          "started_at": "2026-11-16T09:06:00Z",
+          "ended_at": "2026-11-16T09:07:00Z",
+          "seconds": 60,
+          "class": "other",
+          "hold_reason": null,
+          "invocation_id": null,
+          "work_kind": null,
+          "role": null
+        },
+        {
+          "started_at": "2026-11-16T09:07:00Z",
+          "ended_at": "2026-11-16T09:10:00Z",
+          "seconds": 180,
+          "class": "waiting_on_you",
+          "hold_reason": null,
+          "invocation_id": null,
+          "work_kind": null,
+          "role": null
+        }
+      ]
+    }
+  ],
+  "summary": null
+}
