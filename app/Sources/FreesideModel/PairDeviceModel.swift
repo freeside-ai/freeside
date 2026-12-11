@@ -28,7 +28,7 @@ public final class PairDeviceModel {
         state = .minting
         let outcome: State
         do {
-            let minted = try await source.mint()
+            let minted = try await source.mint(scope: .fullOperator)
             outcome = .minted(minted, phoneAddress(minted.apiURL))
         } catch {
             outcome = .failed(error)

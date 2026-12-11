@@ -41,7 +41,7 @@
         }
 
         private struct RefusingPairingCodeSource: PairingCodeSource {
-            func mint() async throws(PairingCodeFailure) -> MintedPairingCode {
+            func mint(scope: PairingCodeScope) async throws(PairingCodeFailure) -> MintedPairingCode {
                 throw .refused(exitStatus: 1)
             }
         }

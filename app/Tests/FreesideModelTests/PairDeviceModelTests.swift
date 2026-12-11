@@ -14,7 +14,7 @@ private actor ScriptedPairingCodeSource: PairingCodeSource {
         self.holds = holds
     }
 
-    func mint() async throws(PairingCodeFailure) -> MintedPairingCode {
+    func mint(scope: PairingCodeScope) async throws(PairingCodeFailure) -> MintedPairingCode {
         mintCount += 1
         let answer = answers.removeFirst()
         if holds {
