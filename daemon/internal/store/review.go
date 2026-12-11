@@ -176,37 +176,51 @@ func (tx *ReadTx) GetReviewRecord(
 	return record, nil
 }
 
-func (tx *ReadTx) ListReviewRecords(
-	ctx context.Context, runID domain.RunID,
+func (tx *ReadTx) ListAllReviewRecords(
+	ctx context.Context,
 ) ([]domain.ReviewRecord, error) {
 	rows, err := tx.tx.QueryContext(ctx, `SELECT invocation_id FROM review_records
         ORDER BY run_id, round, invocation_id`)
 	if err != nil {
-		return nil, fmt.Errorf("list review records %q: %w", runID, err)
+		return nil, fmt.Errorf("list review records: %w", err)
 	}
 	var ids []domain.InvocationID
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
 			_ = rows.Close()
-			return nil, fmt.Errorf("list review records %q row %d: %w", runID, len(ids)+1, err)
+			return nil, fmt.Errorf("list review records row %d: %w", len(ids)+1, err)
 		}
 		ids = append(ids, domain.InvocationID(id))
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
-		return nil, fmt.Errorf("list review records %q: %w", runID, err)
+		return nil, fmt.Errorf("list review records: %w", err)
 	}
 	if err := rows.Close(); err != nil {
-		return nil, fmt.Errorf("list review records %q: %w", runID, err)
+		return nil, fmt.Errorf("list review records: %w", err)
 	}
 
 	records := make([]domain.ReviewRecord, 0, len(ids))
 	for _, id := range ids {
 		record, err := tx.GetReviewRecord(ctx, id)
 		if err != nil {
-			return nil, fmt.Errorf("list review records %q: %w", runID, err)
+			return nil, fmt.Errorf("list review records: %w", err)
 		}
+		records = append(records, record)
+	}
+	return records, nil
+}
+
+func (tx *ReadTx) ListReviewRecords(
+	ctx context.Context, runID domain.RunID,
+) ([]domain.ReviewRecord, error) {
+	all, err := tx.ListAllReviewRecords(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list review records %q: %w", runID, err)
+	}
+	records := make([]domain.ReviewRecord, 0)
+	for _, record := range all {
 		if record.RunID == runID {
 			records = append(records, record)
 		}
@@ -370,10 +384,20 @@ func (tx *ReadTx) GetFindingDisposition(
 		"get finding disposition %q round %d: %w", findingID, round, ErrNotFound)
 }
 
+func (tx *ReadTx) ListAllFindingDispositions(
+	ctx context.Context,
+) ([]domain.ReviewDispositionRecord, error) {
+	dispositions, err := tx.loadFindingDispositions(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list finding dispositions: %w", err)
+	}
+	return dispositions, nil
+}
+
 func (tx *ReadTx) ListFindingDispositions(
 	ctx context.Context, runID domain.RunID,
 ) ([]domain.ReviewDispositionRecord, error) {
-	dispositions, err := tx.loadFindingDispositions(ctx)
+	dispositions, err := tx.ListAllFindingDispositions(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list finding dispositions %q: %w", runID, err)
 	}
@@ -496,37 +520,51 @@ func (tx *ReadTx) LatestReviewFailure(
 	return tx.GetReviewFailure(ctx, domain.InvocationID(id))
 }
 
-func (tx *ReadTx) ListReviewFailures(
-	ctx context.Context, runID domain.RunID,
+func (tx *ReadTx) ListAllReviewFailures(
+	ctx context.Context,
 ) ([]domain.ReviewFailure, error) {
 	rows, err := tx.tx.QueryContext(ctx, `SELECT invocation_id FROM review_failures
 		ORDER BY run_id, round, invocation_id`)
 	if err != nil {
-		return nil, fmt.Errorf("list review failures %q: %w", runID, err)
+		return nil, fmt.Errorf("list review failures: %w", err)
 	}
 	var ids []domain.InvocationID
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
 			_ = rows.Close()
-			return nil, fmt.Errorf("list review failures %q row %d: %w", runID, len(ids)+1, err)
+			return nil, fmt.Errorf("list review failures row %d: %w", len(ids)+1, err)
 		}
 		ids = append(ids, domain.InvocationID(id))
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
-		return nil, fmt.Errorf("list review failures %q: %w", runID, err)
+		return nil, fmt.Errorf("list review failures: %w", err)
 	}
 	if err := rows.Close(); err != nil {
-		return nil, fmt.Errorf("list review failures %q: %w", runID, err)
+		return nil, fmt.Errorf("list review failures: %w", err)
 	}
 
 	failures := make([]domain.ReviewFailure, 0, len(ids))
 	for _, id := range ids {
 		failure, err := tx.GetReviewFailure(ctx, id)
 		if err != nil {
-			return nil, fmt.Errorf("list review failures %q: %w", runID, err)
+			return nil, fmt.Errorf("list review failures: %w", err)
 		}
+		failures = append(failures, failure)
+	}
+	return failures, nil
+}
+
+func (tx *ReadTx) ListReviewFailures(
+	ctx context.Context, runID domain.RunID,
+) ([]domain.ReviewFailure, error) {
+	all, err := tx.ListAllReviewFailures(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list review failures %q: %w", runID, err)
+	}
+	failures := make([]domain.ReviewFailure, 0)
+	for _, failure := range all {
 		if failure.RunID == runID {
 			failures = append(failures, failure)
 		}

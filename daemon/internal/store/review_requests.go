@@ -53,7 +53,7 @@ func (tx *ReadTx) GetReviewRequest(ctx context.Context, id domain.InvocationID) 
 	return r, nil
 }
 
-func (tx *ReadTx) ListReviewRequests(ctx context.Context, runID domain.RunID) ([]domain.ReviewRequestRecord, error) {
+func (tx *ReadTx) ListAllReviewRequests(ctx context.Context) ([]domain.ReviewRequestRecord, error) {
 	rows, err := tx.tx.QueryContext(ctx, `SELECT invocation_id FROM review_requests ORDER BY run_id, round`)
 	if err != nil {
 		return nil, err
@@ -74,12 +74,24 @@ func (tx *ReadTx) ListReviewRequests(ctx context.Context, runID domain.RunID) ([
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
-	result := make([]domain.ReviewRequestRecord, 0)
+	result := make([]domain.ReviewRequestRecord, 0, len(ids))
 	for _, id := range ids {
 		r, err := tx.GetReviewRequest(ctx, id)
 		if err != nil {
 			return nil, err
 		}
+		result = append(result, r)
+	}
+	return result, nil
+}
+
+func (tx *ReadTx) ListReviewRequests(ctx context.Context, runID domain.RunID) ([]domain.ReviewRequestRecord, error) {
+	all, err := tx.ListAllReviewRequests(ctx)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]domain.ReviewRequestRecord, 0)
+	for _, r := range all {
 		if r.RunID == runID {
 			result = append(result, r)
 		}
