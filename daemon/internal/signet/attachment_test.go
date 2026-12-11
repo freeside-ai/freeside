@@ -5,9 +5,13 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -111,5 +115,103 @@ func TestHTTPAttachmentUploadTakesUpToThirtyTwoMiBPastTheCommandCap(t *testing.T
 	}
 	if rec := put(bytes.Repeat([]byte("b"), (32<<20)+1)); rec.Code != http.StatusRequestEntityTooLarge {
 		t.Errorf("32 MiB + 1 upload = %d %s, want 413", rec.Code, rec.Body.String())
+	}
+}
+
+func TestBlobStoreHasRemembersPresentDigestsAndRechecksAbsentOnes(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	store, err := signet.NewBlobStore(dir)
+	if err != nil {
+		t.Fatalf("NewBlobStore: %v", err)
+	}
+	writer, err := signet.NewBlobStore(dir)
+	if err != nil {
+		t.Fatalf("NewBlobStore writer: %v", err)
+	}
+
+	blobA := []byte("blob-a")
+	hexA := hex.EncodeToString(sha256sum(blobA))
+	digestA := domain.Digest("sha256:" + hexA)
+	pathA := filepath.Join(dir, "sha256-"+hexA)
+
+	present, err := store.Has(digestA)
+	if err != nil || present {
+		t.Fatalf("Has(A) before write = %v, %v, want false, nil", present, err)
+	}
+
+	if _, err := writer.Put(digestA, bytes.NewReader(blobA)); err != nil {
+		t.Fatalf("writer Put(A): %v", err)
+	}
+	present, err = store.Has(digestA)
+	if err != nil || !present {
+		t.Fatalf("Has(A) after external write = %v, %v, want true, nil", present, err)
+	}
+
+	if err := os.Remove(pathA); err != nil {
+		t.Fatalf("Remove(A): %v", err)
+	}
+	present, err = store.Has(digestA)
+	if err != nil || !present {
+		t.Fatalf("Has(A) after removal = %v, %v, want true, nil", present, err)
+	}
+
+	blobB := []byte("blob-b")
+	hexB := hex.EncodeToString(sha256sum(blobB))
+	digestB := domain.Digest("sha256:" + hexB)
+	pathB := filepath.Join(dir, "sha256-"+hexB)
+
+	if _, err := store.Put(digestB, bytes.NewReader(blobB)); err != nil {
+		t.Fatalf("Put(B): %v", err)
+	}
+	if err := os.Remove(pathB); err != nil {
+		t.Fatalf("Remove(B): %v", err)
+	}
+	present, err = store.Has(digestB)
+	if err != nil || !present {
+		t.Fatalf("Has(B) after Put and removal = %v, %v, want true, nil", present, err)
+	}
+
+	blobC := []byte("blob-c")
+	digestC := domain.Digest("sha256:" + hex.EncodeToString(sha256sum(blobC)))
+	if _, err := store.Put(digestC, bytes.NewReader([]byte("wrong-body"))); !errors.Is(err, signet.ErrDigestMismatch) {
+		t.Fatalf("Put(C) mismatch = %v, want ErrDigestMismatch", err)
+	}
+	present, err = store.Has(digestC)
+	if err != nil || present {
+		t.Fatalf("Has(C) after failed Put = %v, %v, want false, nil", present, err)
+	}
+
+	const workers = 8
+	sharedBlob := []byte("concurrent-shared")
+	sharedDigest := domain.Digest("sha256:" + hex.EncodeToString(sha256sum(sharedBlob)))
+	errCh := make(chan error, workers*3)
+	var wg sync.WaitGroup
+	for i := range workers {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			ownBlob := fmt.Appendf(nil, "concurrent-worker-%d", id)
+			ownDigest := domain.Digest("sha256:" + hex.EncodeToString(sha256sum(ownBlob)))
+			if _, err := store.Put(ownDigest, bytes.NewReader(ownBlob)); err != nil {
+				errCh <- fmt.Errorf("worker %d Put own: %w", id, err)
+				return
+			}
+			if _, err := store.Put(sharedDigest, bytes.NewReader(sharedBlob)); err != nil {
+				errCh <- fmt.Errorf("worker %d Put shared: %w", id, err)
+				return
+			}
+			for _, d := range []domain.Digest{ownDigest, sharedDigest, digestA, digestB, digestC} {
+				if _, err := store.Has(d); err != nil {
+					errCh <- fmt.Errorf("worker %d Has %s: %w", id, d, err)
+					return
+				}
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Error(err)
 	}
 }
