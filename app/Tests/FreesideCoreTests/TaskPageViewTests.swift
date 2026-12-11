@@ -33,7 +33,7 @@ import Testing
         let run = try #require(RunFixtures.defaultRuns().first { $0.run.id == RunFixtures.completedRunID })
         await loadTask(coordinator, id: run.run.task_id)
         let fullRevision = coordinator.cursors?.lastFullSnapshotRevision
-        await coordinator.refreshTaskReviews(for: run.run.task_id, revision: 12)
+        await coordinator.refreshTaskReviews(for: run.run.task_id)
         let round = try #require(coordinator.timelinesByRunID[run.run.id]?.review?.value1.rounds.first)
         #expect(round.outcome?.value1 == .clean)
         let evidence = try await coordinator.reviewEvidence(for: run.run.id, round: round)
@@ -63,10 +63,10 @@ import Testing
         await server.setBeforeRespond { operation in
             if operation == "getRunTimeline" { await calls.increment() }
         }
-        let key = try #require(coordinator.taskReviewRequestKey(for: TaskFixtures.retryTaskID, revision: 12))
+        let key = try #require(coordinator.taskReviewRequestKey(for: TaskFixtures.retryTaskID))
         #expect(Set(key.runIDs) == [RunFixtures.activeRunID, "run-freeside-656"])
-        await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID, revision: 12)
-        await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID, revision: 12)
+        await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID)
+        await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID)
         #expect(await calls.count == 2)
         #expect(coordinator.timelinesByRunID.count == 2)
         let newest = try #require(coordinator.timelinesByRunID[RunFixtures.activeRunID]?.review?.value1.rounds.first)
@@ -80,11 +80,51 @@ import Testing
         await #expect(throws: SyncCoordinator.ReviewEvidenceReadError.self) {
             try await coordinator.reviewEvidence(for: RunFixtures.activeRunID, round: older)
         }
-        await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID, revision: 13)
-        #expect(await calls.count == 4)
         await coordinator.bootstrap()
-        await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID, revision: 13)
+        await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID)
+        #expect(await calls.count == 2)
+        await server.advanceRun(id: RunFixtures.activeRunID)
+        await server.advanceRun(id: "run-freeside-656")
+        await coordinator.bootstrap()
+        await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID)
+        #expect(await calls.count == 4)
+        await server.rotateEpoch()
+        await coordinator.bootstrap()
+        await coordinator.refreshTaskTimeline(for: TaskFixtures.retryTaskID)
+        await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID)
         #expect(await calls.count == 6)
+    }
+
+    @Test func bootstrapChangingOnlyOneRunDigestRefetchesOnlyThatRun() async throws {
+        let server = server()
+        let coordinator = SyncCoordinator(client: APIClientFactory.mock(server: server), cache: InMemoryCacheStore())
+        let calls = Counter()
+        await loadTask(coordinator)
+        func runKey(_ runID: String) throws -> RunTimelineView.TimelineRequestKey {
+            let snapshot = try #require(coordinator.runs.first { $0.run.id == runID })
+            return RunTimelineView.TimelineRequestKey(
+                snapshot: snapshot, cursors: coordinator.cursors,
+                discardGeneration: coordinator.cacheDiscardGeneration,
+                retry: coordinator.runTimelineRetries[runID])
+        }
+        await server.setBeforeRespond { operation in
+            if operation == "getRunTimeline" { await calls.increment() }
+        }
+        await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID)
+        #expect(await calls.count == 2)
+        let activeBefore = try runKey(RunFixtures.activeRunID)
+        let olderBefore = try runKey("run-freeside-656")
+        let reviewBefore = try #require(coordinator.taskReviewRequestKey(for: TaskFixtures.retryTaskID))
+
+        await server.advanceRun(id: RunFixtures.activeRunID)
+        await coordinator.heartbeat()
+
+        #expect(try runKey(RunFixtures.activeRunID) != activeBefore)
+        #expect(try runKey("run-freeside-656") == olderBefore)
+        #expect(try #require(coordinator.taskReviewRequestKey(for: TaskFixtures.retryTaskID)) != reviewBefore)
+
+        await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID)
+        #expect(await calls.count == 3)
     }
 
     @Test func legacyTaskLoadsRecordedReviewAndAuthenticatedOutputWithoutInventingRole() async throws {
@@ -94,7 +134,7 @@ import Testing
         let history = try #require(coordinator.taskTimelinesByTaskID[TaskFixtures.legacyTaskID])
         let run = try #require(history.sections.flatMap(\.runs).first)
         #expect(run.role == nil)
-        await coordinator.refreshTaskReviews(for: history.task_id, revision: 12)
+        await coordinator.refreshTaskReviews(for: history.task_id)
         let round = try #require(coordinator.timelinesByRunID[run.run_id]?.review?.value1.rounds.first)
         #expect(round.outcome?.value1 == .clean)
         let evidence = try await coordinator.reviewEvidence(for: run.run_id, round: round)
@@ -127,7 +167,7 @@ import Testing
         await server.setBeforeRespond { operation in
             if operation == "getRunTimeline" { await calls.increment() }
         }
-        await coordinator.refreshTaskReviews(for: run.run.task_id, revision: 12)
+        await coordinator.refreshTaskReviews(for: run.run.task_id)
         #expect(await calls.count == 1)
         let current = try #require(
             TaskTimelinePresentation.currentRunSection(
@@ -138,7 +178,7 @@ import Testing
         let finished = MockServer(runs: [run], tasks: [task], timelines: [timeline])
         let other = SyncCoordinator(client: APIClientFactory.mock(server: finished), cache: InMemoryCacheStore())
         await loadTask(other, id: run.run.task_id)
-        await other.refreshTaskReviews(for: run.run.task_id, revision: 12)
+        await other.refreshTaskReviews(for: run.run.task_id)
         #expect(other.timelinesByRunID.isEmpty)
     }
 
@@ -156,9 +196,9 @@ import Testing
         await server.setBeforeRespond { operation in
             if operation == "getRunTimeline" { await calls.increment() }
         }
-        await relaunched.refreshTaskReviews(for: "not-fetched", revision: 12)
+        await relaunched.refreshTaskReviews(for: "not-fetched")
         #expect(await calls.count == 0)
-        await relaunched.refreshTaskReviews(for: TaskFixtures.retryTaskID, revision: 12)
+        await relaunched.refreshTaskReviews(for: TaskFixtures.retryTaskID)
         #expect(await calls.count == 2)
     }
 
@@ -169,11 +209,11 @@ import Testing
         let client = APIClientFactory.mock(server: server)
         let coordinator = SyncCoordinator(client: client, cache: cache)
         await loadTask(coordinator)
-        if preload { await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID, revision: 12) }
+        if preload { await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID) }
         let relaunched = SyncCoordinator(client: client, cache: cache)
         #expect(relaunched.timelinesByRunID.count == (preload ? 2 : 0))
         await server.setBeforeRespond { _ in throw InjectedFailure() }
-        await relaunched.refreshTaskReviews(for: TaskFixtures.retryTaskID, revision: 12)
+        await relaunched.refreshTaskReviews(for: TaskFixtures.retryTaskID)
         #expect(relaunched.timelinesByRunID.count == (preload ? 2 : 0))
         #expect(relaunched.timelineLoadStates[RunFixtures.activeRunID] == .unavailable)
         #expect(
@@ -182,7 +222,7 @@ import Testing
                 answered: relaunched.answeredRunTimelineIDs.contains(RunFixtures.activeRunID),
                 freshness: relaunched.store.freshness) != nil)
         await server.setBeforeRespond(nil)
-        await relaunched.refreshTaskReviews(for: TaskFixtures.retryTaskID, revision: 12)
+        await relaunched.refreshTaskReviews(for: TaskFixtures.retryTaskID)
         #expect(relaunched.timelineLoadStates[RunFixtures.activeRunID] == .loaded)
         #expect(relaunched.timelinesByRunID.count == 2)
         await server.rotateEpoch()
@@ -227,7 +267,7 @@ import Testing
         let runID = RunFixtures.activeRunID
         await coordinator.refresh()
         await coordinator.refreshTaskTimeline(for: taskID)
-        await coordinator.refreshTaskReviews(for: taskID, revision: 12)
+        await coordinator.refreshTaskReviews(for: taskID)
         func history() -> String? {
             TaskTimelinePresentation.availabilityMessage(
                 state: coordinator.taskTimelineLoadStates[taskID],
@@ -307,11 +347,12 @@ import Testing
         let taskID = TaskFixtures.retryTaskID
         let runID = RunFixtures.activeRunID
         await loadTask(coordinator)
-        await coordinator.refreshTaskReviews(for: taskID, revision: 12)
+        await coordinator.refreshTaskReviews(for: taskID)
         #expect(coordinator.answeredTaskTimelineIDs.contains(taskID))
         #expect(coordinator.answeredRunTimelineIDs.contains(runID))
         let notices = await sampleNotices(server, coordinator, taskID: taskID, runID: runID)
 
+        await server.advanceTask(id: taskID)
         await coordinator.bootstrap()
         #expect(!coordinator.store.freshness.isFailing)
         var now = Self.notices(coordinator, taskID: taskID, runID: runID)
@@ -330,6 +371,7 @@ import Testing
         await server.setBeforeRespond { operation in
             if operation == "getTaskTimeline" || operation == "getRunTimeline" { throw InjectedFailure() }
         }
+        await server.advanceTask(id: taskID)
         await coordinator.bootstrap()
         await coordinator.refreshTaskTimeline(for: taskID)
         await coordinator.refreshTimeline(for: runID)
@@ -346,7 +388,7 @@ import Testing
         let runID = RunFixtures.activeRunID
         let first = SyncCoordinator(client: client, cache: cache)
         await loadTask(first)
-        await first.refreshTaskReviews(for: taskID, revision: 12)
+        await first.refreshTaskReviews(for: taskID)
 
         let relaunched = SyncCoordinator(client: client, cache: cache)
         #expect(relaunched.taskTimelinesByTaskID[taskID] != nil)
@@ -371,7 +413,7 @@ import Testing
         let runID = RunFixtures.activeRunID
         await coordinator.refresh()
         await coordinator.refreshTaskTimeline(for: taskID)
-        await coordinator.refreshTaskReviews(for: taskID, revision: 12)
+        await coordinator.refreshTaskReviews(for: taskID)
         func history() -> String? {
             TaskTimelinePresentation.availabilityMessage(
                 state: coordinator.taskTimelineLoadStates[taskID],
@@ -422,9 +464,9 @@ import Testing
                 await release.wait()
             }
         }
-        let first = Task { await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID, revision: 12) }
+        let first = Task { await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID) }
         await reached.wait()
-        let second = Task { await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID, revision: 12) }
+        let second = Task { await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID) }
         first.cancel()
         second.cancel()
         await release.open()
@@ -433,7 +475,7 @@ import Testing
         #expect(await calls.count <= 2)
         #expect(coordinator.timelinesByRunID.isEmpty)
         await server.setBeforeRespond(nil)
-        await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID, revision: 12)
+        await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID)
         #expect(coordinator.timelinesByRunID.count == 2)
     }
 
@@ -454,12 +496,17 @@ import Testing
                 }
             }
         }
-        let old = Task { await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID, revision: 12) }
+        let old = Task { await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID) }
         await reached.wait()
-        if rotate { await server.rotateEpoch() }
+        if rotate {
+            await server.rotateEpoch()
+        } else {
+            await server.advanceRun(id: RunFixtures.activeRunID)
+            await server.advanceRun(id: "run-freeside-656")
+        }
         await coordinator.bootstrap()
         await coordinator.refreshTaskTimeline(for: TaskFixtures.retryTaskID)
-        await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID, revision: 12)
+        await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID)
         let current = coordinator.timelinesByRunID
         #expect(current.count == 2)
         await release.open()
@@ -484,13 +531,13 @@ import Testing
                 }
             }
         }
-        let old = Task { await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID, revision: 12) }
+        let old = Task { await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID) }
         await reached.wait()
         old.cancel()
         let entered = AsyncGate()
         let replacement = Task {
             await entered.open()
-            await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID, revision: 12)
+            await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID)
         }
         await entered.wait()
         await Task.yield()
@@ -515,10 +562,10 @@ import Testing
                 await release.wait()
             }
         }
-        let first = Task { await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID, revision: 12) }
+        let first = Task { await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID) }
         await reached.wait()
-        let second = Task { await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID, revision: 12) }
-        let third = Task { await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID, revision: 12) }
+        let second = Task { await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID) }
+        let third = Task { await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID) }
         await Task.yield()
         await release.open()
         await first.value
@@ -536,7 +583,7 @@ import Testing
         await server.setBeforeRespond { operation in
             if operation == "getRunTimeline" { throw MockServer.ForcedStatus(404) }
         }
-        await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID, revision: 12)
+        await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID)
         #expect(coordinator.timelinesByRunID.isEmpty)
         #expect(coordinator.timelineLoadStates[RunFixtures.activeRunID] == .unavailable)
     }
@@ -545,7 +592,7 @@ import Testing
         let server = server()
         let coordinator = SyncCoordinator(client: APIClientFactory.mock(server: server), cache: InMemoryCacheStore())
         await loadTask(coordinator)
-        await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID, revision: 12)
+        await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID)
         let round = try #require(coordinator.timelinesByRunID[RunFixtures.activeRunID]?.review?.value1.rounds.first)
         let reached = AsyncGate()
         let release = AsyncGate()
@@ -652,7 +699,7 @@ import Testing
             }
         }
 
-        let refresh = Task { await coordinator.refreshTaskReviews(for: taskID, revision: 12) }
+        let refresh = Task { await coordinator.refreshTaskReviews(for: taskID) }
         await tracker.waitUntilInFlight(4)
         await Task.yield()
         #expect(await tracker.inFlight == 4)
@@ -678,7 +725,7 @@ import Testing
             }
         }
 
-        let refresh = Task { await coordinator.refreshTaskReviews(for: taskID, revision: 12) }
+        let refresh = Task { await coordinator.refreshTaskReviews(for: taskID) }
         await tracker.waitUntilInFlight(4)
         refresh.cancel()
         await tracker.releaseAll()
@@ -1261,30 +1308,41 @@ import Testing
                 == snapshot.task.display_names.task)
     }
 
-    @Test func requestKeyChangesOnBootstrapAndEpochRotation() throws {
-        let snapshot = try #require(
+    @Test func requestKeyChangesOnContentEpochAndDiscard() throws {
+        var snapshot = try #require(
             TaskFixtures.defaultTasks().first { $0.task.id == TaskFixtures.retryTaskID })
+        snapshot.content_digest = "sha256:" + String(repeating: "a", count: 64)
         let cursors = SyncCursors(
             syncEpoch: "epoch-1", lastFullSnapshotRevision: 10, highestObservedServerRevision: 10)
         func key(
-            _ snapshot: Components.Schemas.TaskSnapshot, cursors: SyncCursors, cacheGeneration: Int = 1
+            _ snapshot: Components.Schemas.TaskSnapshot, cursors: SyncCursors,
+            discardGeneration: Int = 1, retry: Int? = nil
         ) -> TaskPageView.TimelineRequestKey {
             TaskPageView.TimelineRequestKey(
-                snapshot: snapshot, cursors: cursors, cacheGeneration: cacheGeneration)
+                snapshot: snapshot, cursors: cursors, discardGeneration: discardGeneration, retry: retry)
         }
         let original = key(snapshot, cursors: cursors)
 
         #expect(original == key(snapshot, cursors: cursors))
         let afterBootstrap = SyncCursors(
             syncEpoch: "epoch-1", lastFullSnapshotRevision: 11, highestObservedServerRevision: 11)
-        #expect(original != key(snapshot, cursors: afterBootstrap))
+        #expect(original == key(snapshot, cursors: afterBootstrap))
+        var sameDigestNewRevision = snapshot
+        sameDigestNewRevision.as_of_revision += 1
+        #expect(original == key(sameDigestNewRevision, cursors: cursors))
+        var changedDigest = snapshot
+        changedDigest.content_digest = "sha256:" + String(repeating: "b", count: 64)
+        #expect(original != key(changedDigest, cursors: cursors))
         let afterEpoch = SyncCursors(
             syncEpoch: "epoch-2", lastFullSnapshotRevision: 10, highestObservedServerRevision: 10)
         #expect(original != key(snapshot, cursors: afterEpoch))
-        var revised = snapshot
-        revised.as_of_revision += 1
-        #expect(original != key(revised, cursors: cursors))
-        #expect(original != key(snapshot, cursors: cursors, cacheGeneration: 2))
+        #expect(original != key(snapshot, cursors: cursors, discardGeneration: 2))
+
+        var withoutDigest = snapshot
+        withoutDigest.content_digest = nil
+        var revisedWithoutDigest = withoutDigest
+        revisedWithoutDigest.as_of_revision += 1
+        #expect(key(withoutDigest, cursors: cursors) != key(revisedWithoutDigest, cursors: cursors))
     }
 }
 

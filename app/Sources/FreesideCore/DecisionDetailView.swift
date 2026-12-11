@@ -45,7 +45,8 @@ struct DecisionDetailView: View {
         var timelines: [String: Components.Schemas.RunTimeline] = [:]
         var runs: [Components.Schemas.RunSnapshot] = []
         var cursors: SyncCursors?
-        var cacheGeneration = 0
+        var cacheDiscardGeneration = 0
+        var runTimelineRetries: [String: Int] = [:]
         var load: @MainActor (String) async -> Void = { _ in }
 
         func requestKey(
@@ -57,7 +58,9 @@ struct DecisionDetailView: View {
                 let runID = DecisionModel.runID(of: item.subject),
                 let run = runs.first(where: { $0.run.id == runID })
             else { return nil }
-            return .init(snapshot: run, cursors: cursors, cacheGeneration: cacheGeneration)
+            return .init(
+                snapshot: run, cursors: cursors, discardGeneration: cacheDiscardGeneration,
+                retry: runTimelineRetries[run.run.id])
         }
 
         func outcomes(for item: Components.Schemas.AttentionItem) -> Components.Schemas.RunOutcomes? {

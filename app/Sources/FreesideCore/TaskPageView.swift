@@ -5,16 +5,18 @@ struct TaskPageView: View {
     struct TimelineRequestKey: Hashable {
         let taskID: String
         let syncEpoch: String?
-        let lastFullSnapshotRevision: Int64?
-        let cacheGeneration: Int
-        let revision: Int64
+        let marker: TimelineMarker
+        let discardGeneration: Int
+        let retry: Int?
 
-        init(snapshot: Components.Schemas.TaskSnapshot, cursors: SyncCursors?, cacheGeneration: Int) {
+        init(
+            snapshot: Components.Schemas.TaskSnapshot, cursors: SyncCursors?, discardGeneration: Int, retry: Int?
+        ) {
             taskID = snapshot.task.id
             syncEpoch = cursors?.syncEpoch
-            lastFullSnapshotRevision = cursors?.lastFullSnapshotRevision
-            self.cacheGeneration = cacheGeneration
-            revision = snapshot.as_of_revision
+            marker = TimelineMarker(snapshot)
+            self.discardGeneration = discardGeneration
+            self.retry = retry
         }
     }
 
@@ -1622,12 +1624,14 @@ struct TaskPageHost: View {
         .navigationTitle(title)
         .task(
             id: TaskPageView.TimelineRequestKey(
-                snapshot: snapshot, cursors: coordinator.cursors, cacheGeneration: coordinator.cacheGeneration)
+                snapshot: snapshot, cursors: coordinator.cursors,
+                discardGeneration: coordinator.cacheDiscardGeneration,
+                retry: coordinator.taskTimelineRetries[snapshot.task.id])
         ) {
             await coordinator.refreshTaskTimeline(for: snapshot.task.id)
         }
-        .task(id: coordinator.taskReviewRequestKey(for: snapshot.task.id, revision: snapshot.as_of_revision)) {
-            await coordinator.refreshTaskReviews(for: snapshot.task.id, revision: snapshot.as_of_revision)
+        .task(id: coordinator.taskReviewRequestKey(for: snapshot.task.id)) {
+            await coordinator.refreshTaskReviews(for: snapshot.task.id)
         }
     }
 

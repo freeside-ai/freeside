@@ -784,32 +784,48 @@ import Testing
                 == .init(text: run.task_id, source: .identifier))
     }
 
-    @Test func timelineRequestKeyChangesOnBootstrapAndEpochRotation() throws {
-        let snapshot = try #require(
+    @Test func timelineRequestKeyChangesOnContentEpochAndDiscard() throws {
+        var snapshot = try #require(
             RunFixtures.defaultRuns().first { $0.run.id == RunFixtures.activeRunID })
+        snapshot.content_digest = "sha256:" + String(repeating: "a", count: 64)
         let cursors = SyncCursors(
             syncEpoch: "epoch-1", lastFullSnapshotRevision: 10,
             highestObservedServerRevision: 10)
         func key(
-            cursors: SyncCursors, cacheGeneration: Int = 1
+            _ snapshot: Components.Schemas.RunSnapshot = snapshot,
+            cursors: SyncCursors = cursors, discardGeneration: Int = 1, retry: Int? = nil
         ) -> RunTimelineView.TimelineRequestKey {
             RunTimelineView.TimelineRequestKey(
-                snapshot: snapshot, cursors: cursors, cacheGeneration: cacheGeneration)
+                snapshot: snapshot, cursors: cursors, discardGeneration: discardGeneration, retry: retry)
         }
 
-        #expect(key(cursors: cursors) == key(cursors: cursors))
+        #expect(key() == key())
 
         let afterBootstrap = SyncCursors(
             syncEpoch: "epoch-1", lastFullSnapshotRevision: 11,
             highestObservedServerRevision: 11)
-        #expect(key(cursors: cursors) != key(cursors: afterBootstrap))
+        #expect(key() == key(cursors: afterBootstrap))
+
+        var sameDigestNewRevision = snapshot
+        sameDigestNewRevision.as_of_revision += 1
+        #expect(key() == key(sameDigestNewRevision))
+
+        var changedDigest = snapshot
+        changedDigest.content_digest = "sha256:" + String(repeating: "b", count: 64)
+        #expect(key() != key(changedDigest))
 
         let afterEpoch = SyncCursors(
             syncEpoch: "epoch-2", lastFullSnapshotRevision: 10,
             highestObservedServerRevision: 10)
-        #expect(key(cursors: cursors) != key(cursors: afterEpoch))
+        #expect(key() != key(cursors: afterEpoch))
 
-        #expect(key(cursors: cursors) != key(cursors: cursors, cacheGeneration: 2))
+        #expect(key() != key(discardGeneration: 2))
+
+        var withoutDigest = snapshot
+        withoutDigest.content_digest = nil
+        var revisedWithoutDigest = withoutDigest
+        revisedWithoutDigest.as_of_revision += 1
+        #expect(key(withoutDigest) != key(revisedWithoutDigest))
     }
 
     private func stage(

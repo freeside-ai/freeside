@@ -436,12 +436,12 @@ import Testing
                 }
                 let previouslyOpen = Set(coordinator.store.openSnapshots.map(\.item.id))
                 served.state.withLock { serve(&$0) }
-                try await bootstrap(sourceLocation: sourceLocation)
+                try await bootstrap(expectsHistoryRefetch: change != nil, sourceLocation: sourceLocation)
                 navigation.repairSelection(in: coordinator.unifiedList, previouslyOpen: previouslyOpen)
                 var rounds = 0
                 while coordinator.store.freshness == .unvalidated, rounds < 3 {
                     rounds += 1
-                    try await bootstrap(sourceLocation: sourceLocation)
+                    try await bootstrap(expectsHistoryRefetch: false, sourceLocation: sourceLocation)
                 }
                 try #require(
                     coordinator.store.freshness == .fresh,
@@ -449,7 +449,9 @@ import Testing
                     sourceLocation: sourceLocation)
             }
 
-            private func bootstrap(sourceLocation: SourceLocation) async throws {
+            private func bootstrap(
+                expectsHistoryRefetch: Bool, sourceLocation: SourceLocation
+            ) async throws {
                 let generation = coordinator.cacheGeneration
                 let answered = historyAnswers.count
                 await coordinator.bootstrap()
@@ -458,11 +460,17 @@ import Testing
                     "the mock daemon refused the refresh: \(coordinator.store.freshness)",
                     sourceLocation: sourceLocation)
                 let taskID = task.task.id
-                try await settle(
-                    until: {
-                        self.historyAnswers.count > answered
-                            && self.coordinator.taskTimelineLoadStates[taskID] == .loaded
-                    }, sourceLocation: sourceLocation)
+                if expectsHistoryRefetch {
+                    try await settle(
+                        until: {
+                            self.historyAnswers.count > answered
+                                && self.coordinator.taskTimelineLoadStates[taskID] == .loaded
+                        }, sourceLocation: sourceLocation)
+                } else {
+                    try await settle(
+                        until: { self.coordinator.taskTimelineLoadStates[taskID] == .loaded },
+                        sourceLocation: sourceLocation)
+                }
             }
 
             static func pageScroll(in view: NSView) -> NSScrollView? {

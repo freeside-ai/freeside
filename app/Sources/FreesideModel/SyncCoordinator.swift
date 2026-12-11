@@ -77,6 +77,9 @@ public final class SyncCoordinator {
     private let submissionAttachments: any SubmissionAttachmentStore
     private var syncGeneration = 0
     package private(set) var cacheGeneration = 0
+    package private(set) var cacheDiscardGeneration = 0
+    package private(set) var taskTimelineRetries: [String: Int] = [:]
+    package private(set) var runTimelineRetries: [String: Int] = [:]
     private(set) var listInputsVersion = 0
     @ObservationIgnored var unifiedListCache: (key: UnifiedListKey, list: UnifiedList)?
     private var syncEpochGeneration = 0
@@ -84,12 +87,25 @@ public final class SyncCoordinator {
     private var adoptedSnapshotCount = 0
     private var timelineGenerations: [String: Int] = [:]
     private var taskTimelineGenerations: [String: Int] = [:]
+    private func runTimelineMarker(_ runID: String) -> TimelineMarker {
+        if let snapshot = runs.first(where: { $0.run.id == runID }) {
+            return TimelineMarker(snapshot)
+        }
+        return .unlisted(adoption: cacheGeneration)
+    }
+
+    private func taskTimelineMarker(_ taskID: String) -> TimelineMarker {
+        if let snapshot = tasks.first(where: { $0.task.id == taskID }) {
+            return TimelineMarker(snapshot)
+        }
+        return .unlisted(adoption: cacheGeneration)
+    }
+
     private struct TaskHistoryKey: Equatable {
         let taskID: String
-        let revision: Int64?
+        let marker: TimelineMarker
         let epoch: String?
-        let fullRevision: Int64?
-        let generation: Int
+        let discardGeneration: Int
     }
     private struct TaskHistoryRequest {
         let key: TaskHistoryKey
@@ -100,12 +116,17 @@ public final class SyncCoordinator {
 
     private func taskHistoryKey(_ taskID: String) -> TaskHistoryKey {
         .init(
-            taskID: taskID, revision: tasks.first { $0.task.id == taskID }?.as_of_revision,
-            epoch: cursors?.syncEpoch, fullRevision: cursors?.lastFullSnapshotRevision,
-            generation: cacheGeneration)
+            taskID: taskID, marker: taskTimelineMarker(taskID),
+            epoch: cursors?.syncEpoch, discardGeneration: cacheDiscardGeneration)
+    }
+    private struct RunReviewKey: Equatable {
+        let runID: String
+        let marker: TimelineMarker
+        let epoch: String
+        let discardGeneration: Int
     }
     private struct TaskReviewRequest {
-        let key: TaskReviewRequestKey
+        let key: RunReviewKey
         let token: UUID
         let operation: Task<Void, Never>
     }
@@ -114,56 +135,67 @@ public final class SyncCoordinator {
     private static let taskReviewFetchLimit = 4
 
     package struct TaskReviewRequestKey: Hashable, Sendable {
+        package struct RunEntry: Hashable, Sendable {
+            let runID: String
+            let marker: TimelineMarker
+            let retry: Int?
+        }
+
         let taskID: String
-        let taskRevision: Int64
-        let historyRevision: Int64
+        let taskMarker: TimelineMarker
         let epoch: String
-        let fullSnapshotRevision: Int64?
-        let cacheGeneration: Int
-        let runIDs: [String]
+        let discardGeneration: Int
+        let runs: [RunEntry]
+
+        package var runIDs: [String] { runs.map(\.runID) }
     }
 
-    package func taskReviewRequestKey(for taskID: String, revision: Int64) -> TaskReviewRequestKey? {
+    package func taskReviewRequestKey(for taskID: String) -> TaskReviewRequestKey? {
         guard let history = taskTimelinesByTaskID[taskID], let cursors else { return nil }
         let currentRunID = tasks.first { $0.task.id == taskID }?.task.current_position?.value1.run_id
         var seen = Set<String>()
-        let runIDs = history.sections.flatMap(\.runs).filter {
+        let selected = history.sections.flatMap(\.runs).filter {
             ($0.role == nil || $0.role?.value1 == .implementation || $0.run_id == currentRunID)
                 && seen.insert($0.run_id).inserted
-        }.map(\.run_id)
+        }.map {
+            TaskReviewRequestKey.RunEntry(
+                runID: $0.run_id, marker: runTimelineMarker($0.run_id), retry: runTimelineRetries[$0.run_id])
+        }
         return .init(
-            taskID: taskID, taskRevision: revision, historyRevision: history.as_of_revision,
-            epoch: cursors.syncEpoch, fullSnapshotRevision: cursors.lastFullSnapshotRevision,
-            cacheGeneration: cacheGeneration, runIDs: runIDs)
+            taskID: taskID, taskMarker: taskTimelineMarker(taskID),
+            epoch: cursors.syncEpoch, discardGeneration: cacheDiscardGeneration, runs: selected)
     }
 
-    package func refreshTaskReviews(for taskID: String, revision: Int64) async {
-        guard let key = taskReviewRequestKey(for: taskID, revision: revision) else { return }
+    package func refreshTaskReviews(for taskID: String) async {
+        guard let key = taskReviewRequestKey(for: taskID) else { return }
         await withTaskGroup(of: Void.self) { group in
-            for (index, runID) in key.runIDs.enumerated() {
+            for (index, entry) in key.runs.enumerated() {
                 if index >= Self.taskReviewFetchLimit {
                     _ = await group.next()
                 }
                 guard !Task.isCancelled,
-                    key == taskReviewRequestKey(for: taskID, revision: revision)
+                    key == taskReviewRequestKey(for: taskID)
                 else { break }
+                let runKey = RunReviewKey(
+                    runID: entry.runID, marker: entry.marker,
+                    epoch: key.epoch, discardGeneration: key.discardGeneration)
                 group.addTask {
-                    await self.refreshTaskReview(for: runID, key: key, taskID: taskID, revision: revision)
+                    await self.refreshTaskReview(for: entry.runID, runKey: runKey, key: key, taskID: taskID)
                 }
             }
         }
     }
 
     private func refreshTaskReview(
-        for runID: String, key: TaskReviewRequestKey, taskID: String, revision: Int64
+        for runID: String, runKey: RunReviewKey, key: TaskReviewRequestKey, taskID: String
     ) async {
         guard !Task.isCancelled,
-            key == taskReviewRequestKey(for: taskID, revision: revision)
+            key == taskReviewRequestKey(for: taskID)
         else { return }
-        while let existing = taskReviewRequests[runID], existing.key == key {
+        while let existing = taskReviewRequests[runID], existing.key == runKey {
             await existing.operation.value
             guard !Task.isCancelled,
-                key == taskReviewRequestKey(for: taskID, revision: revision)
+                key == taskReviewRequestKey(for: taskID)
             else { return }
             if timelineLoadStates[runID] == .loaded { return }
             if taskReviewRequests[runID]?.token == existing.token {
@@ -172,14 +204,16 @@ public final class SyncCoordinator {
         }
         let operation = Task { await refreshTimeline(for: runID) }
         let token = UUID()
-        taskReviewRequests[runID] = .init(key: key, token: token, operation: operation)
+        taskReviewRequests[runID] = .init(key: runKey, token: token, operation: operation)
         await withTaskCancellationHandler {
             await operation.value
         } onCancel: {
             operation.cancel()
         }
         if taskReviewRequests[runID]?.token == token,
-            timelineLoadStates[runID] != .loaded || key.cacheGeneration != cacheGeneration
+            timelineLoadStates[runID] != .loaded
+                || runKey.discardGeneration != cacheDiscardGeneration
+                || runKey.marker != runTimelineMarker(runID)
         {
             taskReviewRequests[runID] = nil
         }
@@ -764,6 +798,7 @@ public final class SyncCoordinator {
             generations: \.timelineGenerations,
             loadStates: \.timelineLoadStates,
             answered: \.answeredRunTimelineIDs,
+            marker: { runTimelineMarker(runID) },
             read: {
                 switch try await store.client.getRunTimeline(path: .init(run_id: runID)) {
                 case .ok(let ok): .ok(try ok.body.json)
@@ -820,6 +855,7 @@ public final class SyncCoordinator {
             generations: \.taskTimelineGenerations,
             loadStates: \.taskTimelineLoadStates,
             answered: \.answeredTaskTimelineIDs,
+            marker: { taskTimelineMarker(taskID) },
             read: {
                 switch try await store.client.getTaskTimeline(path: .init(task_id: taskID)) {
                 case .ok(let ok): .ok(try ok.body.json)
@@ -849,6 +885,7 @@ public final class SyncCoordinator {
         generations: ReferenceWritableKeyPath<SyncCoordinator, [String: Int]>,
         loadStates: ReferenceWritableKeyPath<SyncCoordinator, [String: TimelineLoadState]>,
         answered: ReferenceWritableKeyPath<SyncCoordinator, Set<String>>,
+        marker: () -> TimelineMarker,
         read: () async throws -> TimelineRead<Timeline>,
         binds: (Timeline) -> Bool,
         adopt: (Timeline) -> Void,
@@ -856,7 +893,11 @@ public final class SyncCoordinator {
     ) async {
         let requestGeneration = (self[keyPath: generations][id] ?? 0) + 1
         self[keyPath: generations][id] = requestGeneration
-        let requestCacheGeneration = cacheGeneration
+        let requestMarker = marker()
+        let requestDiscardGeneration = cacheDiscardGeneration
+        func isCurrent() -> Bool {
+            requestDiscardGeneration == cacheDiscardGeneration && marker() == requestMarker
+        }
         self[keyPath: loadStates][id] = .loading
         func fail() {
             self[keyPath: loadStates][id] = .unavailable
@@ -866,7 +907,7 @@ public final class SyncCoordinator {
             let output = try await read()
             try Task.checkCancellation()
             guard self[keyPath: generations][id] == requestGeneration else { return }
-            guard requestCacheGeneration == cacheGeneration else {
+            guard isCurrent() else {
                 self[keyPath: loadStates][id] = .idle
                 return
             }
@@ -887,14 +928,12 @@ public final class SyncCoordinator {
             case .undocumented(let statusCode):
                 fail()
                 let diagnosed = failureFreshness(status: statusCode)
-                guard self[keyPath: generations][id] == requestGeneration,
-                    requestCacheGeneration == cacheGeneration
-                else { return }
+                guard self[keyPath: generations][id] == requestGeneration, isCurrent() else { return }
                 publish(diagnosed)
             }
         } catch {
             guard self[keyPath: generations][id] == requestGeneration else { return }
-            guard requestCacheGeneration == cacheGeneration else {
+            guard isCurrent() else {
                 self[keyPath: loadStates][id] = .idle
                 return
             }
@@ -904,9 +943,7 @@ public final class SyncCoordinator {
             }
             fail()
             let diagnosed = freshnessForReadError(error)
-            guard self[keyPath: generations][id] == requestGeneration,
-                requestCacheGeneration == cacheGeneration
-            else { return }
+            guard self[keyPath: generations][id] == requestGeneration, isCurrent() else { return }
             if diagnosed == .unreachable {
                 await refresh()
             } else {
@@ -928,7 +965,6 @@ public final class SyncCoordinator {
         }
         cacheGeneration += 1
         adoptedSnapshotCount += 1
-        taskReviewRequests = [:]
         configuredProjects = snapshot.projects
         tasks = snapshot.tasks
         store.replaceAll(with: snapshot.attention_items)
@@ -943,10 +979,25 @@ public final class SyncCoordinator {
         let listedRunIDs = Set(snapshot.runs.map(\.run.id))
         timelinesByRunID = timelinesByRunID.filter { listedRunIDs.contains($0.key) }
         timelineLoadStates = timelineLoadStates.filter { listedRunIDs.contains($0.key) }
+        var nextRunRetries = runTimelineRetries.filter { listedRunIDs.contains($0.key) }
+        for id in listedRunIDs where timelineLoadStates[id] == .unavailable {
+            nextRunRetries[id] = cacheGeneration
+        }
+        if nextRunRetries != runTimelineRetries {
+            runTimelineRetries = nextRunRetries
+        }
         answeredRunTimelineIDs = answeredRunTimelineIDs.intersection(listedRunIDs)
+        taskReviewRequests = taskReviewRequests.filter { listedRunIDs.contains($0.key) }
         let listedTaskIDs = Set(snapshot.tasks.map(\.task.id))
         taskTimelinesByTaskID = taskTimelinesByTaskID.filter { listedTaskIDs.contains($0.key) }
         taskTimelineLoadStates = taskTimelineLoadStates.filter { listedTaskIDs.contains($0.key) }
+        var nextTaskRetries = taskTimelineRetries.filter { listedTaskIDs.contains($0.key) }
+        for id in listedTaskIDs where taskTimelineLoadStates[id] == .unavailable {
+            nextTaskRetries[id] = cacheGeneration
+        }
+        if nextTaskRetries != taskTimelineRetries {
+            taskTimelineRetries = nextTaskRetries
+        }
         answeredTaskTimelineIDs = answeredTaskTimelineIDs.intersection(listedTaskIDs)
         taskHistoryRequests = taskHistoryRequests.filter { listedTaskIDs.contains($0.key) }
         cursors = SyncCursors(
@@ -997,6 +1048,7 @@ public final class SyncCoordinator {
 
     private func discardCache() {
         cacheGeneration += 1
+        cacheDiscardGeneration += 1
         syncEpochGeneration += 1
         store.discardSnapshots()
         runs = []
@@ -1009,10 +1061,13 @@ public final class SyncCoordinator {
         usagePools = []
         timelinesByRunID = [:]
         timelineLoadStates = [:]
+        runTimelineRetries = [:]
         answeredRunTimelineIDs = []
+        taskReviewRequests = [:]
         tasks = []
         taskTimelinesByTaskID = [:]
         taskTimelineLoadStates = [:]
+        taskTimelineRetries = [:]
         answeredTaskTimelineIDs = []
         taskHistoryRequests = [:]
         cursors = nil

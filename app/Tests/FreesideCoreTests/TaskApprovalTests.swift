@@ -194,6 +194,10 @@ import Testing
         #expect(specificationView.specificationLabel == "Source Specification")
         await coordinator.bootstrap()
         await coordinator.refreshTaskTimeline(for: fixture.task.task.id)
+        #expect(await calls.count == 1)
+        await server.advanceTask(id: fixture.task.task.id)
+        await coordinator.bootstrap()
+        await coordinator.refreshTaskTimeline(for: fixture.task.task.id)
         #expect(await calls.count == 2)
     }
 
