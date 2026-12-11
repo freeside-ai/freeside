@@ -118,13 +118,114 @@ package struct AgentTranscriptPresentation: Sendable, Equatable {
         package let text: String
     }
 
+    package struct Lines: RandomAccessCollection, Sendable {
+        private let bytes: [UInt8]
+        private let ranges: [Range<Int>]
+
+        fileprivate init(bytes: [UInt8], ranges: [Range<Int>]) {
+            self.bytes = bytes
+            self.ranges = ranges
+        }
+
+        package var startIndex: Int { ranges.startIndex }
+        package var endIndex: Int { ranges.endIndex }
+
+        package subscript(position: Int) -> String {
+            String(decoding: bytes[ranges[position]], as: UTF8.self)
+        }
+    }
+
+    package struct Parser: Sendable, Equatable {
+        package let format: Format
+        private var builder: Builder
+        private var completedLineRanges: [Range<Int>] = []
+        private var unreadable: [Line] = []
+        private var unfinished: [UInt8] = []
+        private var consumedCount = 0
+
+        package init(format: Format = .claude) {
+            self.format = format
+            builder = Builder(format: format)
+        }
+
+        package mutating func append(_ chunk: some Collection<UInt8>) {
+            guard !chunk.isEmpty else { return }
+            var cursor = chunk.startIndex
+            var offset = consumedCount
+            while cursor < chunk.endIndex, let newline = chunk[cursor...].firstIndex(of: 10) {
+                let segmentLength = chunk.distance(from: cursor, to: newline)
+                let lineStart = offset - unfinished.count
+                let lineEnd = offset + segmentLength
+                completedLineRanges.append(lineStart..<lineEnd)
+                let number = completedLineRanges.count
+                if unfinished.isEmpty {
+                    if segmentLength > 0 {
+                        parseCompletedLine(chunk[cursor..<newline], number: number)
+                    }
+                } else {
+                    unfinished.append(contentsOf: chunk[cursor..<newline])
+                    parseCompletedLine(unfinished, number: number)
+                    unfinished.removeAll(keepingCapacity: true)
+                }
+                cursor = chunk.index(after: newline)
+                offset = lineEnd + 1
+            }
+            if cursor < chunk.endIndex {
+                let remaining = chunk[cursor...]
+                unfinished.append(contentsOf: remaining)
+                offset += remaining.count
+            }
+            consumedCount = offset
+        }
+
+        package func presentation(of bytes: [UInt8], streamEnded: Bool) -> AgentTranscriptPresentation {
+            precondition(bytes.count == consumedCount)
+            var builder = builder
+            var unreadable = unreadable
+            var ranges = completedLineRanges
+            var partial = false
+            if !unfinished.isEmpty {
+                let start = consumedCount - unfinished.count
+                ranges.append(start..<consumedCount)
+                let number = ranges.count
+                let object = (try? JSONSerialization.jsonObject(with: Data(unfinished))) as? [String: Any]
+                if let object {
+                    if !builder.apply(object) {
+                        unreadable.append(Line(id: number, text: String(decoding: unfinished, as: UTF8.self)))
+                    }
+                } else if !streamEnded {
+                    partial = true
+                } else {
+                    unreadable.append(Line(id: number, text: String(decoding: unfinished, as: UTF8.self)))
+                }
+            } else if ranges.isEmpty {
+                ranges.append(0..<0)
+            }
+            let (entries, result, underWay) = builder.finish(streamEnded: streamEnded)
+            return AgentTranscriptPresentation(
+                entries: entries, underWay: underWay, result: result, unreadable: unreadable, bytes: bytes,
+                lineRanges: ranges, endsWithPartialLine: partial)
+        }
+
+        private mutating func parseCompletedLine(_ line: some Collection<UInt8>, number: Int) {
+            let object = (try? JSONSerialization.jsonObject(with: Data(line))) as? [String: Any]
+            guard let object, builder.apply(object) else {
+                unreadable.append(Line(id: number, text: String(decoding: line, as: UTF8.self)))
+                return
+            }
+        }
+    }
+
     package let entries: [Entry]
     package let underWay: Call?
     package let result: Result?
     package let unreadable: [Line]
-    package let lines: [String]
-    package let byteCount: Int
     package let endsWithPartialLine: Bool
+    private let bytes: [UInt8]
+    private let lineRanges: [Range<Int>]
+
+    package var lines: Lines { Lines(bytes: bytes, ranges: lineRanges) }
+    package var byteCount: Int { bytes.count }
 
     package var failedEnding: String {
         guard let result else { return "The run ended without a final message." }
@@ -152,41 +253,26 @@ package struct AgentTranscriptPresentation: Sendable, Equatable {
     ]
 
     package init(bytes: [UInt8], streamEnded: Bool, format: Format = .claude) {
-        byteCount = bytes.count
-        var segments = bytes.split(separator: 10, omittingEmptySubsequences: false)
-        if bytes.last == 10 { segments.removeLast() }
-        lines = segments.map { String(decoding: $0, as: UTF8.self) }
+        var parser = Parser(format: format)
+        parser.append(bytes)
+        self = parser.presentation(of: bytes, streamEnded: streamEnded)
+    }
 
-        var builder = Builder(format: format)
-        var unreadable: [Line] = []
-        var partial = false
-        for (index, segment) in segments.enumerated() {
-            let number = index + 1
-            guard !segment.isEmpty else { continue }
-            let object =
-                (try? JSONSerialization.jsonObject(with: Data(segment))) as? [String: Any]
-            guard let object else {
-                if !streamEnded, index == segments.count - 1, bytes.last != 10 {
-                    partial = true
-                } else {
-                    unreadable.append(Line(id: number, text: lines[index]))
-                }
-                continue
-            }
-            if !builder.apply(object) {
-                unreadable.append(Line(id: number, text: lines[index]))
-            }
-        }
-        let (entries, result, underWay) = builder.finish(streamEnded: streamEnded)
+    private init(
+        entries: [Entry], underWay: Call?, result: Result?, unreadable: [Line], bytes: [UInt8],
+        lineRanges: [Range<Int>], endsWithPartialLine: Bool
+    ) {
         self.entries = entries
         self.underWay = underWay
         self.result = result
         self.unreadable = unreadable
-        endsWithPartialLine = partial
+        self.bytes = bytes
+        self.lineRanges = lineRanges
+        self.endsWithPartialLine = endsWithPartialLine
     }
 
-    private struct Builder {
-        enum Item {
+    private struct Builder: Sendable, Equatable {
+        enum Item: Sendable, Equatable {
             case message(id: Int, text: String)
             case reasoning(Reasoning)
             case call(index: Int)

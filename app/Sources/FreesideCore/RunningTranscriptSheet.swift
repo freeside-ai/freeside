@@ -44,15 +44,7 @@ struct RunningTranscriptSheet: View {
         let outcome: AgentTranscriptSheet.Outcome
     }
 
-    private struct ParsedState: Equatable {
-        let end: Int64
-        let byteCount: Int
-        let omittedBefore: Bool
-        let format: AgentTranscriptPresentation.Format
-    }
-
     @State private var buffer = LiveTranscriptBuffer()
-    @State private var parsedState: ParsedState?
     @State private var running = AgentTranscriptSheet.Running()
     @State private var prompt: String?
     @State private var operatorMessages: [Components.Schemas.OperatorMessage] = []
@@ -131,26 +123,23 @@ struct RunningTranscriptSheet: View {
         prompt = Self.heldPrompt(prompt, answered: answer.prompt, after: after)
         operatorMessages = answer.operator_messages
         messages.settle(polled: answer.operator_messages)
-        switch buffer.take(answer) {
+        var next = buffer
+        switch next.take(answer) {
         case .showLive:
-            let format = format
-            let current = ParsedState(
-                end: buffer.end, byteCount: buffer.bytes.count, omittedBefore: buffer.omittedBefore, format: format)
-            if parsedState != current {
-                if parsedState == nil, running.presentation != nil, buffer.bytes.isEmpty {
-                    return
-                }
-                let bytes = buffer.bytes
-                let parsed = await Task.detached(priority: .userInitiated) {
-                    AgentTranscriptPresentation(bytes: bytes, streamEnded: false, format: format)
-                }.value
-                guard !Task.isCancelled else { return }
-                running.presentation = parsed
-                parsedState = current
+            if next.presentedFormat == nil, running.presentation != nil, next.bytes.isEmpty {
+                buffer = next
+                return
             }
-            running.omittedBefore = buffer.omittedBefore
-            running.unreadableRecords = buffer.unreadableRecords
-            running.notice = nil
+            await present(next, format: format)
+        case .unchanged:
+            let format = format
+            if next.presentedFormat != format {
+                await present(next, format: format)
+            } else {
+                running.omittedBefore = next.omittedBefore
+                running.unreadableRecords = next.unreadableRecords
+                running.notice = nil
+            }
         case .keep:
             clear(notice: nil)
             await keep(answer)
@@ -159,6 +148,20 @@ struct RunningTranscriptSheet: View {
         case .notKept:
             missed()
         }
+    }
+
+    private func present(_ next: LiveTranscriptBuffer, format: AgentTranscriptPresentation.Format) async {
+        let (updated, parsed) = await Task.detached(priority: .userInitiated) {
+            var updated = next
+            let parsed = updated.presentation(format: format)
+            return (updated, parsed)
+        }.value
+        guard !Task.isCancelled else { return }
+        buffer = updated
+        running.presentation = parsed
+        running.omittedBefore = updated.omittedBefore
+        running.unreadableRecords = updated.unreadableRecords
+        running.notice = nil
     }
 
     private func missed() {
@@ -177,13 +180,11 @@ struct RunningTranscriptSheet: View {
 
     private func resetBuffer(notice: String?) {
         buffer.drop()
-        parsedState = nil
         running.notice = notice
     }
 
     private func clear(notice: String?) {
         buffer.drop()
-        parsedState = nil
         running.presentation = nil
         running.omittedBefore = false
         running.unreadableRecords = 0
