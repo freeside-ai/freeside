@@ -115,6 +115,11 @@ daemon and the app beside the digest, and `GET /health` reports them as
   an `operator` code it pairs as before, never meets the `403` a
   `submit_only` device gets, and ignores the added `scope` and `repo`
   fields, so the daemon still serves it.
+- **The transcript's `omit_prompt` parameter left the level at 4 and the
+  floor at 0.** Only a request that sets `omit_prompt=true` gets a null
+  prompt in place of the loaded one, so an older app that never sends it
+  gets the same answers as before, and an older daemon ignores the
+  parameter from a newer app.
 
 ## Task Submission Duplicate Refusal
 

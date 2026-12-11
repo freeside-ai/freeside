@@ -307,11 +307,26 @@ public struct MockServerTransport: ClientTransport {
                 }
                 after = value
             }
+            let omitPrompts = components?.queryItems?.filter { $0.name == "omit_prompt" } ?? []
+            var omitPrompt = false
+            if !omitPrompts.isEmpty {
+                guard omitPrompts.count == 1, let value = omitPrompts[0].value,
+                    value == "true" || value == "false"
+                else {
+                    return try Self.json(
+                        status: .badRequest,
+                        body: Components.Schemas._Error(message: "omit_prompt must be true or false"))
+                }
+                omitPrompt = value == "true"
+            }
             guard var transcript = RunFixtures.invocationTranscript(runID: runID, invocation: invocation, after: after)
             else {
                 return try Self.json(
                     status: .badRequest,
                     body: Components.Schemas._Error(message: "after is not a record boundary of the live transcript"))
+            }
+            if omitPrompt {
+                transcript.prompt = nil
             }
             if let claim = transcript.transcript?.value1, await server.attachmentBytes(digest: claim.digest) == nil {
                 transcript.transcript = nil

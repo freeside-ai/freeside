@@ -31,6 +31,27 @@ func (s stubPrompts) InvocationPrompt(context.Context, domain.InvocationID) (str
 	return s.prompt, s.found, s.err
 }
 
+type countingPrompts struct {
+	prompt string
+	found  bool
+	err    error
+	mu     sync.Mutex
+	calls  int
+}
+
+func (c *countingPrompts) InvocationPrompt(context.Context, domain.InvocationID) (string, bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.calls++
+	return c.prompt, c.found, c.err
+}
+
+func (c *countingPrompts) callCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.calls
+}
+
 type stubLive struct {
 	availability signet.InvocationTranscriptAvailability
 	live         *signet.LiveTranscript
@@ -275,6 +296,45 @@ func TestInvocationTranscriptPromptIsNullUnlessServed(t *testing.T) {
 			t.Errorf("%s = %#v, want a null prompt beside the transcript", tc.name, got)
 		}
 	}
+
+	f.seedWriter(t, "run-prompt-live", "writer-prompt-live")
+	*f.live = &stubLive{
+		availability: signet.InvocationTranscriptLive,
+		live:         &signet.LiveTranscript{Start: 8, End: 24},
+	}
+	reader := &countingPrompts{prompt: "Implement the approved work item.", found: true}
+	*f.prompts = reader
+	wantCalls := 0
+	for _, tc := range []struct {
+		query      string
+		wantPrompt bool
+	}{
+		{"", true},
+		{"?after=8", true},
+		{"?omit_prompt=false", true},
+		{"?omit_prompt=true", false},
+		{"?after=8&omit_prompt=true", false},
+	} {
+		code, body := f.getQuery(t, "run-prompt-live", "writer-prompt-live", tc.query)
+		if code != http.StatusOK {
+			t.Fatalf("%s = %d %s", tc.query, code, body)
+		}
+		var got signet.InvocationTranscript
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Fatal(err)
+		}
+		if tc.wantPrompt {
+			wantCalls++
+			if got.Prompt == nil || *got.Prompt != reader.prompt {
+				t.Errorf("%s prompt = %v, want %q", tc.query, got.Prompt, reader.prompt)
+			}
+		} else if got.Prompt != nil || !bytes.Contains(body, []byte(`"prompt":null`)) {
+			t.Errorf("%s = %s, want \"prompt\":null", tc.query, body)
+		}
+		if gotCalls := reader.callCount(); gotCalls != wantCalls {
+			t.Errorf("%s reader calls = %d, want %d", tc.query, gotCalls, wantCalls)
+		}
+	}
 }
 
 func TestInvocationTranscriptServesARunningWriter(t *testing.T) {
@@ -428,13 +488,21 @@ func TestInvocationTranscriptRefusesABadOffset(t *testing.T) {
 	f.seedWriter(t, "run-offset", "writer-offset")
 	live := &stubLive{availability: signet.InvocationTranscriptLive, live: &signet.LiveTranscript{}}
 	*f.live = live
-	for _, query := range []string{"?after=", "?after=x", "?after=-1", "?after=1.5", "?after=1&after=2"} {
+	prompts := &countingPrompts{prompt: "Implement the approved work item.", found: true}
+	*f.prompts = prompts
+	for _, query := range []string{
+		"?after=", "?after=x", "?after=-1", "?after=1.5", "?after=1&after=2",
+		"?omit_prompt=", "?omit_prompt=1", "?omit_prompt=yes", "?omit_prompt=true&omit_prompt=true",
+	} {
 		if code, body := f.getQuery(t, "run-offset", "writer-offset", query); code != http.StatusBadRequest {
 			t.Errorf("%s = %d %s, want 400", query, code, body)
 		}
 	}
 	if asks := live.asked(); len(asks) != 0 {
-		t.Errorf("reader asked %q for a malformed offset", asks)
+		t.Errorf("reader asked %q for a malformed query", asks)
+	}
+	if calls := prompts.callCount(); calls != 0 {
+		t.Errorf("prompt reader called %d times for a malformed query", calls)
 	}
 	*f.live = &stubLive{err: fmt.Errorf("wrapped: %w", signet.ErrLiveTranscriptOffset)}
 	if code, body := f.getQuery(t, "run-offset", "writer-offset", "?after=3"); code != http.StatusBadRequest {

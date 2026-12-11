@@ -141,10 +141,18 @@ private actor HeldTranscriptTransport: ClientTransport {
             runID: runID, invocationID: invocationID, after: live.end)
         #expect(next.live?.value1.start == live.end)
         #expect(next.live?.value1.records.data.isEmpty == true)
+        #expect(next.prompt == nil)
 
         await #expect(throws: SyncCoordinator.InvocationTranscriptReadError.offsetRefused) {
             try await coordinator.invocationTranscript(runID: runID, invocationID: invocationID, after: 3)
         }
+    }
+
+    @Test func heldPromptKeepsLoadedPromptOnIncrementalNilAndReplacesOtherwise() {
+        #expect(RunningTranscriptSheet.heldPrompt("loaded", answered: nil, after: 42) == "loaded")
+        #expect(RunningTranscriptSheet.heldPrompt("loaded", answered: "newer", after: 42) == "newer")
+        #expect(RunningTranscriptSheet.heldPrompt("loaded", answered: "fresh", after: 0) == "fresh")
+        #expect(RunningTranscriptSheet.heldPrompt("loaded", answered: nil, after: 0) == nil)
     }
 
     @Test func refusesALiveRangeThatDoesNotContinue() async throws {
