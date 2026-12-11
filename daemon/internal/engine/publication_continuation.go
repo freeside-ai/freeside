@@ -219,9 +219,12 @@ func (e *Engine) enqueuePublicationContinuation(ctx context.Context, command dom
 			return errors.Join(err, domain.ErrImmutableTransition)
 		}
 		created = made
+		if !made {
+			return errReplay
+		}
 		return nil
 	})
-	if workflowAdvancementFenced(err) {
+	if errors.Is(err, errReplay) || workflowAdvancementFenced(err) {
 		return false, nil
 	}
 	if errors.Is(err, store.ErrPublicationCompleted) {

@@ -43,10 +43,20 @@ func ReattemptProductionRun(
 	}
 	var result ProductionReattempt
 	err := st.Write(ctx, func(tx *store.WriteTx) error {
+		var wrote bool
 		var err error
-		result, err = reattemptProductionRunTx(ctx, tx, spec)
-		return err
+		result, wrote, err = reattemptProductionRunTx(ctx, tx, spec)
+		if err != nil {
+			return err
+		}
+		if !wrote {
+			return errReplay
+		}
+		return nil
 	})
+	if errors.Is(err, errReplay) {
+		return result, nil
+	}
 	if err != nil {
 		return ProductionReattempt{}, fmt.Errorf("reattempt production run: %w", err)
 	}
@@ -55,13 +65,13 @@ func ReattemptProductionRun(
 
 func reattemptProductionRunTx(
 	ctx context.Context, tx *store.WriteTx, spec ProductionReattemptSpec,
-) (ProductionReattempt, error) {
+) (ProductionReattempt, bool, error) {
 	reason := strings.TrimSpace(spec.Reason)
 	if reason == "" || reason != spec.Reason {
-		return ProductionReattempt{}, errors.New("a non-empty trimmed reason is required")
+		return ProductionReattempt{}, false, errors.New("a non-empty trimmed reason is required")
 	}
 	if (spec.ParentRunID == "") == (spec.CampaignID == "") {
-		return ProductionReattempt{}, errors.New("exactly one parent run or campaign is required")
+		return ProductionReattempt{}, false, errors.New("exactly one parent run or campaign is required")
 	}
 	operatorBindings := 0
 	if spec.OperatorCommandID != "" {
@@ -71,17 +81,17 @@ func reattemptProductionRunTx(
 		operatorBindings++
 	}
 	if spec.CapabilityManifestDigest != "" && spec.AlternateAgentRetryID != "" {
-		return ProductionReattempt{}, errors.New("an operator retry carries one choice")
+		return ProductionReattempt{}, false, errors.New("an operator retry carries one choice")
 	}
 	choice := spec.CapabilityManifestDigest + spec.AlternateAgentRetryID
 	if choice != "" && !contentaddr.Valid(string(choice)) {
-		return ProductionReattempt{}, errors.New("operator retry choice digest is invalid")
+		return ProductionReattempt{}, false, errors.New("operator retry choice digest is invalid")
 	}
 	if operatorBindings == 1 || (choice != "" && operatorBindings != 2) {
-		return ProductionReattempt{}, errors.New("partial operator retry bindings")
+		return ProductionReattempt{}, false, errors.New("partial operator retry bindings")
 	}
 	if operatorBindings != 0 && spec.ParentRunID == "" {
-		return ProductionReattempt{}, errors.New("operator retry requires a parent run")
+		return ProductionReattempt{}, false, errors.New("operator retry requires a parent run")
 	}
 
 	var (
@@ -93,6 +103,7 @@ func reattemptProductionRunTx(
 		policyArtifact domain.Artifact
 		created        bool
 		resumed        bool
+		submitWrote    bool
 	)
 	var run ProductionRun
 	err := func() error {
@@ -242,7 +253,7 @@ func reattemptProductionRunTx(
 		if err != nil {
 			return err
 		}
-		run, err = submitProductionRunTx(ctx, tx, ProductionRunSpec{
+		run, submitWrote, err = submitProductionRunTx(ctx, tx, ProductionRunSpec{
 			RunID: attempt.ImplementationRunID, ProjectID: parentRun.ProjectID,
 			SpecArtifactID: sourceArtifact.ID, PolicyArtifactID: policyArtifact.ID,
 			ResolvedPolicy: resolved, Publication: request.Publication,
@@ -253,7 +264,7 @@ func reattemptProductionRunTx(
 		return err
 	}()
 	if err != nil {
-		return ProductionReattempt{}, err
+		return ProductionReattempt{}, false, err
 	}
 	return ProductionReattempt{
 		Created: created || resumed, Run: run, Attempt: attempt, SourceArtifactID: sourceArtifact.ID,
@@ -262,7 +273,7 @@ func reattemptProductionRunTx(
 		SpecificationStageID:      specificationStageID(attempt.SpecificationRunID),
 		PolicyArtifactID:          policyArtifact.ID, PolicyDigest: policyArtifact.Digest,
 		Publication: request.Publication, HasWorkUnit: request.WorkUnit != nil,
-	}, nil
+	}, created || resumed || submitWrote, nil
 }
 
 func operatorRetryAttemptMatches(

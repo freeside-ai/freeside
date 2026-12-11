@@ -75,7 +75,7 @@ func isDaemonRerunReason(reason string) bool {
 }
 
 func rerunProductionAttempt(ctx context.Context, tx *store.WriteTx, run domain.Run, reason string) error {
-	if _, err := reattemptProductionRunTx(ctx, tx, ProductionReattemptSpec{
+	if _, _, err := reattemptProductionRunTx(ctx, tx, ProductionReattemptSpec{
 		ParentRunID: run.ID, Reason: reason,
 	}); err != nil {
 		return fmt.Errorf("daemon re-run of %q: %w", run.ID, err)

@@ -160,10 +160,13 @@ func (e *Engine) reconcileHeldWorkNotices(ctx context.Context) error {
 	}); err != nil || len(stale) == 0 {
 		return err
 	}
-	return e.store.Write(ctx, func(tx *store.WriteTx) error {
+	err := e.store.Write(ctx, func(tx *store.WriteTx) error {
 		stale, err := e.staleHeldWorkNotices(ctx, &tx.ReadTx)
 		if err != nil {
 			return err
+		}
+		if len(stale) == 0 {
+			return errReplay
 		}
 		now := time.Now().UTC()
 		for _, item := range stale {
@@ -179,6 +182,10 @@ func (e *Engine) reconcileHeldWorkNotices(ctx context.Context) error {
 		}
 		return nil
 	})
+	if errors.Is(err, errReplay) {
+		return nil
+	}
+	return err
 }
 
 func (e *Engine) staleHeldWorkNotices(ctx context.Context, tx *store.ReadTx) ([]domain.AttentionItem, error) {
