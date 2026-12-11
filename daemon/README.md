@@ -2850,6 +2850,42 @@ other entry under the export root (`failure-evidence/`, `failure-scan-*`,
 later in the same process and replaces an earlier unnamed directory, that
 directory is removed on the next start.
 
+### Ward Scratch Sweep
+
+At each Claude-driver start, before any ward component that creates scratch is
+composed or run, `ward.PrepareScratchParent` creates and sweeps
+`<state dir>/ward-scratch` (#4483). The sweep assumes one daemon per state
+directory, as the `ward-exports` sweep already does. While the daemon runs,
+every ward host staging directory and temporary archive created by the ward
+backend, its runtime ops, the review lifecycle and review source, the
+conformance suite, the daemon's model-discovery probes, its setup-token reads
+and credential-integrity observations, and project-image verification rooms
+lives under that parent (seed snapshots, writer build-cache copies, proof and
+export archives, instruction and credential stages, credential-proof and
+token-copy reads, and verification CID directories). A live handoff removes its
+scratch when it returns; the start sweep reclaims what a daemon crash left
+behind.
+
+An entry directly under `<state dir>/ward-scratch` is removed only when both
+conditions hold:
+
+- Its name starts with `freeside-`.
+- It is a real directory or a regular file under the opened scratch root
+  (`os.OpenRoot`).
+
+Read-only subdirectories inside a leftover directory (such as a Go module cache
+copy) are chmodded to `0700` inside the opened root and retried once so removal
+succeeds. Non-prefixed entries, symlinks, and other entry types are kept, and
+the sweep never follows a symlink out of the parent; each kept symlink or
+non-regular entry is logged at warn level. A failed removal of an individual
+entry is logged at warn level and does not stop startup. An invalid, unclean,
+symlinked, non-directory, or uncreatable parent fails startup.
+
+Operator commands that run with the daemon stopped (`freesided auth add`,
+`probe-lineup`, `prelaunch`, `preflight`) keep the OS temp directory instead of
+`<state dir>/ward-scratch`, because the daemon's start sweep does not run while
+they hold the daemon lock.
+
 ### Configure Client Task Submission
 
 Pass `-manual-submission-config /absolute/manual-submission.json` to the
