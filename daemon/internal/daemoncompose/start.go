@@ -105,6 +105,7 @@ type ControlRouteInputs struct {
 	RepositoryIDs             []int64
 	ProjectReadinessGate      engine.ProjectReadinessGate
 	Onboard                   *OnboardHost
+	Shutdown                  <-chan struct{}
 }
 
 type Daemon struct {
@@ -491,7 +492,7 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 		IntegrityProbe: integrityProbe, Usage: d.Usage, Attention: attention,
 		UpdateDrain: updateDrain, Running: running, Execution: execution,
 		ProjectReadinessGate: late.ProjectReadinessGate, RepositoryIDs: servedIDs,
-		Onboard: onboardHost,
+		Onboard: onboardHost, Shutdown: ctx.Done(),
 		CommitWorkflowClosure: func(ctx context.Context, id domain.TaskID, commit func() error) error {
 			if workflow == nil {
 				return commit()
