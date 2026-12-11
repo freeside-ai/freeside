@@ -1,7 +1,5 @@
 {
   "commands": [
-    {"argv": ["bash", "scripts/verify-range-check.sh", "scripts/check-commit-messages.sh"], "room": "project_image", "history": true},
-    {"argv": ["bash", "scripts/verify-range-check.sh", "scripts/check-migration-history.sh"], "room": "project_image", "history": true},
     ["env", "GOFLAGS=-p=2", "GOMEMLIMIT=768MiB", "bash", "scripts/check.sh", "scripts", "tier-a-paths", "credential-literals", "recipe-selectors"],
     {"argv": ["bash", "scripts/check.sh", "docs"], "room": "project_image",
      "paths": ["docs/plan.md", "docs/history/decisions.md", "scripts/link-plan-section-refs.sh", "scripts/check.sh"]},
@@ -16,8 +14,6 @@
     {"argv": ["env", "GOFLAGS=-p=2", "GOMEMLIMIT=768MiB", "bash", "scripts/check.sh", "scripts", "syntax", "shellcheck", "suites", "skill-mirrors", "trackercollect"], "room": "project_image",
      "paths": ["scripts/", "app/scripts/", ".githooks/", "app/Apps/iOS/Info.plist", "app/Freeside.xcodeproj/project.pbxproj", ".claude/skills/", ".agents/skills/", "skills/"]},
     {"argv": ["env", "APP_MACVERIFY=1", "bash", "scripts/check.sh", "app", "generate"], "room": "project_image",
-     "paths": ["app/", "api/openapi.yaml", "scripts/check.sh", "daemon/internal/signet/testdata/action-outcomes.golden", "scripts/swift-build-warm.sh", "scripts/swift-build-times.py", "scripts/swift-fixed-env.sh"]},
-    {"argv": ["env", "APP_MACVERIFY=1", "bash", "scripts/check.sh", "app", "linux"], "room": "project_image",
      "paths": ["app/", "api/openapi.yaml", "scripts/check.sh", "daemon/internal/signet/testdata/action-outcomes.golden", "scripts/swift-build-warm.sh", "scripts/swift-build-times.py", "scripts/swift-fixed-env.sh"]},
     {"argv": ["bash", "scripts/check.sh", "app", "format"], "room": "macos_host",
      "paths": ["app/", "api/openapi.yaml", "scripts/check.sh", "daemon/internal/signet/testdata/action-outcomes.golden", "scripts/swift-build-warm.sh", "scripts/swift-build-times.py", "scripts/swift-fixed-env.sh"]},

@@ -7107,22 +7107,22 @@ origin main && freesided onboard ... -approve <digest>`), and it applies
 at the new head when nothing it covers changed there.
 
 - **Recipe:** `.freeside/verify.json`, detected with `-source`. It runs
-  up to fifteen commands. Ten run in the project image. The first two are the
-  history commands, `bash scripts/verify-range-check.sh
-  scripts/check-commit-messages.sh` and the same wrapper over
-  `scripts/check-migration-history.sh`, each with `"history": true` (A
-  command can ask for the candidate's git history, above). They come
-  first so a candidate that `required` would refuse on either check
-  fails verification in seconds. They need a daemon at or after #3170,
-  which added the field; an older daemon refuses the whole recipe. The
-  operator approves the new recipe digest before it runs. Then come
+  up to twelve commands. Seven run in the project image: first
   `check.sh scripts tier-a-paths credential-literals recipe-selectors`,
   then `docs`, `api lint digest policy`, `daemon vet lint build test`,
   `scripts vocabulary`, `scripts syntax shellcheck
   suites skill-mirrors trackercollect` (the Go and scripts commands sized
-  above), then `app generate` and `app linux`, both run as
-  `env APP_MACVERIFY=1 bash scripts/check.sh app <step>`. There the
-  switch adds `--disable-sandbox` to their SwiftPM calls: in a cordoned
+  above), then `app generate`, run as
+  `env APP_MACVERIFY=1 bash scripts/check.sh app generate`. The recipe has
+  no history command (`"history": true`, A command can ask for the
+  candidate's git history, above): a project with no project image runs
+  every command as a check launch, which can't give git history, so
+  verification refuses a history command there (`History refused`). CI's
+  `required` check runs `check-commit-messages.sh` and
+  `check-migration-history.sh` on every pull request instead. `app linux`
+  is gone for the same reason: no Linux room is left to run it, and
+  `app-ci.yml` runs it in CI. For `app generate` the switch
+  adds `--disable-sandbox` to its SwiftPM calls: in a cordoned
   check SwiftPM's own `sandbox-exec` can't nest inside the cordon's
   sandbox and fails with `sandbox_apply: Operation not permitted`. The
   `api` command names its steps,
@@ -7143,7 +7143,7 @@ at the new head when nothing it covers changed there.
   without `.git` it compares the generated outputs with a snapshot it takes
   before regenerating, so it fails a schema change whose committed client is
   stale, which `api digest` misses when the digest constants were refreshed.
-  The first three commands always run. Every other command carries the
+  The first command always runs. Every other command carries the
   `paths` of the `select_component` call in `pull-request.yml` that runs
   the same check, without that call's `!` README exclusions or
   `.github/workflows/` entries, so it runs whenever CI would and also on
