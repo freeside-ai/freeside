@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/freeside-ai/freeside/daemon/internal/atomicfile"
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
@@ -17,7 +18,8 @@ import (
 )
 
 type BlobStore struct {
-	dir string
+	dir     string
+	present sync.Map
 }
 
 var ErrDigestMismatch = errors.New("attachment body does not hash to the path digest")
@@ -151,6 +153,7 @@ func (b *BlobStore) put(
 		if err := b.syncDirectory(syncDir); err != nil {
 			return false, fmt.Errorf("attachment %q: %w", digest, err)
 		}
+		b.present.Store(digest, struct{}{})
 		return false, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return false, fmt.Errorf("attachment %q: %w", digest, err)
@@ -165,6 +168,7 @@ func (b *BlobStore) put(
 	if commitErr != nil {
 		return false, fmt.Errorf("attachment %q: %w", digest, commitErr)
 	}
+	b.present.Store(digest, struct{}{})
 	return true, nil
 }
 
@@ -207,12 +211,16 @@ func (b *BlobStore) Has(digest domain.Digest) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if _, ok := b.present.Load(digest); ok {
+		return true, nil
+	}
 	if _, err := os.Stat(path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return false, nil
 		}
 		return false, fmt.Errorf("attachment %q: %w", digest, err)
 	}
+	b.present.Store(digest, struct{}{})
 	return true, nil
 }
 
