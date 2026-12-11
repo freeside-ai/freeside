@@ -602,8 +602,8 @@ class TestClassificationAndPlanning(unittest.TestCase):
                 ("swift-comment-tools-build-v1:Linux:X64", "sha"),
             ),
             (
-                f"convergence-harness-v1-macOS-ARM64-{HEX40}",
-                ("convergence-harness-v1:macOS:ARM64", "sha"),
+                f"convergence-harness-v2-macOS-ARM64-{HEX40}",
+                ("convergence-harness-v2:macOS:ARM64", "sha"),
             ),
             (
                 f"go-mod-Linux-{HEX64}",
@@ -653,7 +653,7 @@ class TestClassificationAndPlanning(unittest.TestCase):
             f"swift-build-v3-macOS-ARM64-macos27-{HEX40}\n",
             f"swift-linux-build-v1-Linux-X64-ubuntu24.04-swift-6.3-RELEASE-{HEX40}\n",
             f"swift-comment-tools-build-v1-Linux-X64-ubuntu24.04-swift-6.3-RELEASE-{HEX40}\n",
-            f"convergence-harness-v1-macOS-ARM64-{HEX40}\n",
+            f"convergence-harness-v2-macOS-ARM64-{HEX40}\n",
             f"go-mod-Linux-{HEX64}\n",
             f"swiftpm-mirror-v1-{HEX64}\n",
             f"app-generate-v1-Linux-X64-ubuntu24-swift-6.3-RELEASE-0123456789ab-{HEX64}\n",
@@ -665,7 +665,7 @@ class TestClassificationAndPlanning(unittest.TestCase):
             f"go-mod-Linux-{HEX64}-extra",
             f"daemon-build-v2-Linux-X64-1.27.4-unknown-{HEX64}-{HEX40}",
             f"daemon-build-v2-Linux-X64-1.27.4-static-{HEX64.upper()}-{HEX40}",
-            f"convergence-harness-v1-macOS-ARM64-{HEX40[:39]}",
+            f"convergence-harness-v2-macOS-ARM64-{HEX40[:39]}",
             f"swiftpm-mirror-v2-{HEX64}",
             "unrecognized-cache-key",
         ]
@@ -709,9 +709,9 @@ class TestClassificationAndPlanning(unittest.TestCase):
         raw = [
             {
                 "actions_caches": [
-                    make_cache(100, f"convergence-harness-v1-macOS-ARM64-{HEX40}", "2026-12-10T02:00:00Z"),
-                    make_cache(102, f"convergence-harness-v1-macOS-ARM64-{HEX40_2}", "2026-12-10T02:00:00Z"),
-                    make_cache(101, f"convergence-harness-v1-macOS-ARM64-{HEX40}", "2026-12-10T02:00:00Z"),
+                    make_cache(100, f"convergence-harness-v2-macOS-ARM64-{HEX40}", "2026-12-10T02:00:00Z"),
+                    make_cache(102, f"convergence-harness-v2-macOS-ARM64-{HEX40_2}", "2026-12-10T02:00:00Z"),
+                    make_cache(101, f"convergence-harness-v2-macOS-ARM64-{HEX40}", "2026-12-10T02:00:00Z"),
                 ]
             }
         ]

@@ -178,14 +178,8 @@ jobs:
         id: harness
         uses: actions/cache/restore@v4
         with:
-          # freeside-signet-dev, saved by daemon-ci.yml's `macos-main` job on
-          # a push to main. The key names daemon/'s tree, so a hit holds the
-          # binary this tree builds and any daemon/ change misses. No
-          # fallback key: a stale harness would test the client against old
-          # daemon behavior and pass. Restore-only: a save here would be
-          # scoped to this PR.
           path: .convergence-harness
-          key: convergence-harness-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.harness-key.outputs.tree }}
+          key: convergence-harness-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.harness-key.outputs.tree }}
       - uses: actions/setup-go@v5
         id: go
         if: steps.harness.outputs.cache-hit != 'true' || inputs.daemon_darwin
@@ -282,6 +276,11 @@ jobs:
           CONVERGENCE_FIXED_SWIFT_ENV: '1'
           FREESIDE_SCREENSHOT_OUTPUT: ${{ runner.temp }}/freeside-screenshot-regressions
         run: bash scripts/check.sh convergence
+      - name: Run the ephemeral client suite (scripts/check.sh)
+        env:
+          EPHEMERAL_FREESIDED: ${{ steps.harness.outputs.cache-hit == 'true' && format('{0}/.convergence-harness/freesided', github.workspace) || '' }}
+          EPHEMERAL_SKIP_BUILD: '1'
+        run: bash scripts/check.sh app ephemeral
       - name: Test daemon darwin 1/1 (scripts/check.sh)
         id: daemon-darwin-test
         if: ${{ !cancelled() && inputs.daemon_darwin && steps.daemon-build.outcome == 'success' }}

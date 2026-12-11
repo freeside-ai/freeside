@@ -528,6 +528,7 @@ class Coverage(unittest.TestCase):
             self.assertIn(helper, app_selector)
             self.assertIn(helper, convergence_selector)
             self.assertIn('      - "' + helper + '"', app_push)
+        self.assertIn('scripts/run-ephemeral-client.sh', convergence_selector)
         # The PR's macOS Swift tests run in the convergence job when app is
         # selected; app-ci.yml itself requests no macOS job on push and no
         # macOS test job at all, so a PR asks for three macOS jobs, not five.
@@ -725,14 +726,8 @@ class Coverage(unittest.TestCase):
             self.assertNotIn('build_env', line)
         self.assertEqual(re.findall(r'^[^#\n]*swift-fixed-env\.sh.*$', runner, re.M),
                          ['    build_env=(bash "$repo_root/scripts/swift-fixed-env.sh")'])
-        # The convergence harness cache (#3293): macos-main writes the
-        # binary on a push to main, keyed on daemon/'s git tree, and the
-        # convergence job restores it on an exact key with no fallback, so
-        # a stale harness never tests the client against old daemon
-        # behavior. The two key steps must match, or writer and reader
-        # never share an entry.
         harness_cache = ("          path: .convergence-harness\n"
-                         "          key: convergence-harness-v1-${{ runner.os }}-${{ runner.arch }}-"
+                         "          key: convergence-harness-v2-${{ runner.os }}-${{ runner.arch }}-"
                          "${{ steps.harness-key.outputs.tree }}\n")
         harness_miss = "        if: steps.harness.outputs.cache-hit != 'true'\n"
         harness_keys = [re.search(r'^      - name: Resolve the convergence harness key\n(.*?)(?=^      (?:- |#))',
@@ -805,6 +800,18 @@ class Coverage(unittest.TestCase):
                       "format('{0}/.convergence-harness/freeside-signet-dev', github.workspace) || '' }}\n",
                       reader['Run the convergence pass (scripts/check.sh)'])
         self.assertEqual(len(re.findall(r'^          CONVERGENCE_HARNESS:', convergence, re.M)), 1)
+        ephemeral_step = reader['Run the ephemeral client suite (scripts/check.sh)']
+        self.assertNotIn('        if:', ephemeral_step)
+        self.assertIn("          EPHEMERAL_FREESIDED: ${{ steps.harness.outputs.cache-hit == 'true' && "
+                      "format('{0}/.convergence-harness/freesided', github.workspace) || '' }}\n",
+                      ephemeral_step)
+        self.assertEqual(len(re.findall(r'^          EPHEMERAL_FREESIDED:', convergence, re.M)), 1)
+        self.assertIn("          EPHEMERAL_SKIP_BUILD: '1'\n", ephemeral_step)
+        self.assertIn('        run: bash scripts/check.sh app ephemeral\n', ephemeral_step)
+        self.assertLess(reader_titles.index('Run the convergence pass (scripts/check.sh)'),
+                        reader_titles.index('Run the ephemeral client suite (scripts/check.sh)'))
+        self.assertLess(reader_titles.index('Run the ephemeral client suite (scripts/check.sh)'),
+                        reader_titles.index('Test daemon darwin 1/1 (scripts/check.sh)'))
         # The writer looks the key up, and builds and saves only on a miss,
         # right after the daemon build: a later test failure must not skip
         # the save.
@@ -820,12 +827,13 @@ class Coverage(unittest.TestCase):
         self.assertIn('        id: harness\n        uses: actions/cache/restore@v4\n', lookup)
         self.assertIn(harness_cache + '          lookup-only: true\n', lookup)
         self.assertNotIn('restore-keys', lookup)
-        # The whole build step is pinned, so no step env changes the build.
         self.assertEqual(harness_writer['Build the convergence harness'],
                          harness_miss + '        working-directory: daemon\n        run: |\n'
                          '          mkdir -p ../.convergence-harness\n'
                          '          go build -trimpath -o ../.convergence-harness/freeside-signet-dev '
-                         './cmd/freeside-signet-dev\n')
+                         './cmd/freeside-signet-dev\n'
+                         '          go build -trimpath -o ../.convergence-harness/freesided '
+                         './cmd/freesided\n')
         daemon_ci = (root / '.github/workflows/daemon-ci.yml').read_text()
         workflows_outside_lint = (convergence, daemon_ci.replace(jobs['linux-lint'], ''))
         for job in workflows_outside_lint:
@@ -835,12 +843,6 @@ class Coverage(unittest.TestCase):
                          harness_miss + '        uses: actions/cache/save@v4\n        with:\n'
                          '          path: .convergence-harness\n'
                          '          key: ${{ steps.harness.outputs.cache-primary-key }}\n')
-        # A hit launches the binary the writer built in place of the one
-        # run-convergence.sh would build, so both build with the same flags
-        # from daemon/. A changed flag needs the same flag in both places and
-        # a convergence-harness-v1 prefix bump, or a hit would run a binary
-        # built without it. -trimpath lets both reuse the Go build cache
-        # macos-main compiles with it.
         build = r'go build (.*?) -o (\S+) (\./cmd/freeside-signet-dev)\)?$'
         script_build = re.findall(r'^ *\(cd "\$repo_root/daemon" && ' + build, runner, re.M)
         writer_build = re.findall(r'^          ' + build, harness_writer['Build the convergence harness'], re.M)
@@ -851,6 +853,19 @@ class Coverage(unittest.TestCase):
         self.assertEqual(script_build[0][2], writer_build[0][2])
         self.assertIn('-trimpath', script_build[0][0].split())
         self.assertEqual(runner.count('go build'), 1)
+        ephemeral_runner = (root / 'scripts/run-ephemeral-client.sh').read_text()
+        ephemeral_build = r'go build (.*?) -o (\S+) (\./cmd/freesided)\)?$'
+        ephemeral_script_build = re.findall(r'^ *\(cd "\$repo_root/daemon" && ' + ephemeral_build,
+                                            ephemeral_runner, re.M)
+        ephemeral_writer_build = re.findall(r'^          ' + ephemeral_build,
+                                            harness_writer['Build the convergence harness'], re.M)
+        self.assertEqual(len(ephemeral_script_build), 1)
+        self.assertEqual(ephemeral_writer_build, [('-trimpath', '../.convergence-harness/freesided',
+                                                   './cmd/freesided')])
+        self.assertEqual(ephemeral_script_build[0][0], ephemeral_writer_build[0][0])
+        self.assertEqual(ephemeral_script_build[0][2], ephemeral_writer_build[0][2])
+        self.assertIn('-trimpath', ephemeral_script_build[0][0].split())
+        self.assertEqual(ephemeral_runner.count('go build'), 1)
         # The SwiftPM mirror: generate writes it on push, convergence and
         # apps only restore it, and all three name the same
         # workspace-relative path and key prefix, or the entries would not

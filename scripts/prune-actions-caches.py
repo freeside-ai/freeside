@@ -90,12 +90,12 @@ PRUNE_RULES: tuple[PruneRule, ...] = (
         tier="sha",
     ),
     PruneRule(
-        name="convergence-harness-v1",
-        prefix="convergence-harness-v1-",
+        name="convergence-harness-v2",
+        prefix="convergence-harness-v2-",
         pattern=re.compile(
-            r"convergence-harness-v1-(?P<os>[^-]+)-(?P<arch>[^-]+)-[0-9a-f]{40}"
+            r"convergence-harness-v2-(?P<os>[^-]+)-(?P<arch>[^-]+)-[0-9a-f]{40}"
         ),
-        group_format="convergence-harness-v1:{os}:{arch}",
+        group_format="convergence-harness-v2:{os}:{arch}",
         tier="sha",
     ),
     PruneRule(

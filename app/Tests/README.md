@@ -12,7 +12,7 @@ Facts about the app's test support that no name carries, grouped by test target.
 - Every suite shares one daemon process and must carry `.serialized`: Swift Testing serializes only within a suite, and epoch rotation in one test looks like a restore to any concurrent test.
 - `EphemeralDaemonClientTests` is the exception: it owns its own `freesided`, not the shared `freeside-signet-dev` harness, and is disabled unless `FREESIDE_EPHEMERAL_FREESIDED` names an executable `freesided`. It launches that binary as an `ephemeral` daemon on `127.0.0.1:0` with `-driver scenario -scenario live-writer` in a temporary root it creates and removes, keeps the credential in `InMemoryCredentialStore`, and plays one task through the client models: pairing with the startup code, the specification approval on a restarted daemon with the token paired before the restart, the writer's live transcript, and a steering message.
 - It restarts before approving the specification because a restart while the `live-writer` implementer waits loses the attempt (`daemon/README.md`, Run A Scenario).
-- `bash scripts/check.sh app ephemeral` builds `freesided` and runs it; CI doesn't. A test process that crashes can leave its loopback daemon running.
+- `bash scripts/check.sh app ephemeral` builds `freesided` and runs it; in CI, the `convergence` job runs it right after the convergence pass, reusing that pass's test bundle (`EPHEMERAL_SKIP_BUILD`) and, on a harness-cache hit, the cached `freesided` (`EPHEMERAL_FREESIDED`). A test process that crashes can leave its loopback daemon running.
 
 ## FreesideCoreTests
 

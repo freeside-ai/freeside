@@ -28,7 +28,7 @@
     {"argv": ["env", "APP_MACVERIFY=1", "bash", "scripts/check.sh", "app", "build-ios"], "room": "macos_host",
      "paths": ["app/", "api/openapi.yaml", "scripts/check.sh", "daemon/internal/signet/testdata/action-outcomes.golden", "scripts/swift-build-warm.sh", "scripts/swift-build-times.py", "scripts/swift-fixed-env.sh"]},
     {"argv": ["env", "APP_MACVERIFY=1", "bash", "scripts/check.sh", "convergence", "run"], "room": "macos_host",
-     "paths": ["app/", "daemon/", "api/openapi.yaml", "scripts/run-convergence.sh", "scripts/check.sh", "images/agent-claude/", "images/agent-codex/", "scripts/swift-build-warm.sh", "scripts/swift-build-times.py", "scripts/swift-fixed-env.sh"]}
+     "paths": ["app/", "daemon/", "api/openapi.yaml", "scripts/run-convergence.sh", "scripts/run-ephemeral-client.sh", "scripts/check.sh", "images/agent-claude/", "images/agent-codex/", "scripts/swift-build-warm.sh", "scripts/swift-build-times.py", "scripts/swift-fixed-env.sh"]}
   ],
   "capture": "none",
   "run_all_on": [

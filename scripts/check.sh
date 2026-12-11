@@ -254,6 +254,18 @@
 #                          prints their process tree and logs, and exits 1
 #                          (default 1200)
 #
+# Ephemeral client runs:
+#   EPHEMERAL_FREESIDED    a prebuilt freesided to launch instead of
+#                          building one (run-ephemeral-client.sh
+#                          --freesided); CI sets it only on an exact hit of
+#                          the convergence harness cache, keyed on daemon/'s
+#                          git tree
+#   EPHEMERAL_SKIP_BUILD   non-empty runs `swift test --skip-build` against
+#                          the test bundle already in app/.build
+#                          (run-ephemeral-client.sh --skip-build); CI sets
+#                          it after the convergence pass has built or
+#                          restored that bundle
+#
 # The daemon's opt-in live suites are skipped by `go test` unless their
 # environment is set (FREESIDE_PUBLISH_LIVE_TEST, FREESIDE_WARD_LIVE_TEST,
 # FREESIDE_CLAUDE_TOKEN_LIVE_TEST, FREESIDE_CODEX_ENROLLMENT_LIVE_TEST,
@@ -928,7 +940,11 @@ app_linux() {
 app_comment_tools() {
   in_dir "$ROOT/app/CommentTools" swift test --only-use-versions-from-resolved-file
 }
-app_ephemeral() { in_dir "$ROOT" bash scripts/run-ephemeral-client.sh; }
+app_ephemeral() {
+  in_dir "$ROOT" bash scripts/run-ephemeral-client.sh \
+    ${EPHEMERAL_FREESIDED:+--freesided "$EPHEMERAL_FREESIDED"} \
+    ${EPHEMERAL_SKIP_BUILD:+--skip-build}
+}
 xcodebuild_scheme() { # <scheme> <destination> [build-setting...]
   local scheme=$1 destination=$2
   shift 2
