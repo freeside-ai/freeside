@@ -12,9 +12,10 @@ import (
 )
 
 type TaskSnapshot struct {
-	AsOfRevision  int64 `json:"as_of_revision"`
-	EntityVersion int64 `json:"entity_version"`
-	Task          Task  `json:"task"`
+	AsOfRevision  int64          `json:"as_of_revision"`
+	EntityVersion int64          `json:"entity_version"`
+	ContentDigest *domain.Digest `json:"content_digest,omitempty"`
+	Task          Task           `json:"task"`
 }
 
 type Task struct {

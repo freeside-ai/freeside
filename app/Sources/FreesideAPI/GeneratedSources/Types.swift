@@ -4273,7 +4273,8 @@ public enum Components {
                 case delivery
             }
         }
-        /// One task and its derived summary at a single server revision.
+        /// One task and its derived summary at a single server revision. content_digest is equal across two snapshots of the same task exactly when nothing this snapshot or GET /tasks/{task_id}/timeline serves has changed. It leaves out as_of_revision, as_of, clocks, current_verification_step, its runs' digests, and content served only by other routes (such as transcripts and retained reviewer output). It is absent from an older daemon and when the timeline cannot be read; absent means unknown. Compare content_digest only for equality; it is not ordered and not a revision.
+        ///
         ///
         /// - Remark: Generated from `#/components/schemas/TaskSnapshot`.
         public struct TaskSnapshot: Codable, Hashable, Sendable {
@@ -4281,6 +4282,8 @@ public enum Components {
             public var as_of_revision: Swift.Int64
             /// - Remark: Generated from `#/components/schemas/TaskSnapshot/entity_version`.
             public var entity_version: Swift.Int64
+            /// - Remark: Generated from `#/components/schemas/TaskSnapshot/content_digest`.
+            public var content_digest: Components.Schemas.Digest?
             /// - Remark: Generated from `#/components/schemas/TaskSnapshot/task`.
             public var task: Components.Schemas.Task
             /// Creates a new `TaskSnapshot`.
@@ -4288,19 +4291,23 @@ public enum Components {
             /// - Parameters:
             ///   - as_of_revision:
             ///   - entity_version:
+            ///   - content_digest:
             ///   - task:
             public init(
                 as_of_revision: Swift.Int64,
                 entity_version: Swift.Int64,
+                content_digest: Components.Schemas.Digest? = nil,
                 task: Components.Schemas.Task
             ) {
                 self.as_of_revision = as_of_revision
                 self.entity_version = entity_version
+                self.content_digest = content_digest
                 self.task = task
             }
             public enum CodingKeys: String, CodingKey {
                 case as_of_revision
                 case entity_version
+                case content_digest
                 case task
             }
         }
@@ -5005,7 +5012,8 @@ public enum Components {
                 case issue_number
             }
         }
-        /// A resource snapshot wrapping one run aggregate (plan §5.14).
+        /// A resource snapshot wrapping one run aggregate (plan §5.14). content_digest is equal across two snapshots of the same run exactly when nothing GET /runs/{run_id} or GET /runs/{run_id}/timeline serves has changed. It leaves out as_of_revision, as_of, clocks, current_verification_step, and content served only by other routes (such as transcripts and retained reviewer output). It is absent from an older daemon and when the timeline cannot be read; absent means unknown. Compare content_digest only for equality; it is not ordered and not a revision.
+        ///
         ///
         /// - Remark: Generated from `#/components/schemas/RunSnapshot`.
         public struct RunSnapshot: Codable, Hashable, Sendable {
@@ -5013,6 +5021,8 @@ public enum Components {
             public var as_of_revision: Components.Schemas.AsOfRevision
             /// - Remark: Generated from `#/components/schemas/RunSnapshot/entity_version`.
             public var entity_version: Components.Schemas.EntityVersion
+            /// - Remark: Generated from `#/components/schemas/RunSnapshot/content_digest`.
+            public var content_digest: Components.Schemas.Digest?
             /// - Remark: Generated from `#/components/schemas/RunSnapshot/run`.
             public var run: Components.Schemas.Run
             /// Creates a new `RunSnapshot`.
@@ -5020,19 +5030,23 @@ public enum Components {
             /// - Parameters:
             ///   - as_of_revision:
             ///   - entity_version:
+            ///   - content_digest:
             ///   - run:
             public init(
                 as_of_revision: Components.Schemas.AsOfRevision,
                 entity_version: Components.Schemas.EntityVersion,
+                content_digest: Components.Schemas.Digest? = nil,
                 run: Components.Schemas.Run
             ) {
                 self.as_of_revision = as_of_revision
                 self.entity_version = entity_version
+                self.content_digest = content_digest
                 self.run = run
             }
             public enum CodingKeys: String, CodingKey {
                 case as_of_revision
                 case entity_version
+                case content_digest
                 case run
             }
         }
