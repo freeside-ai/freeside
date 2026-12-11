@@ -227,7 +227,7 @@ func waitForLiveRecords(
 	t.Helper()
 	deadline := time.Now().Add(scenarioWaitBound)
 	for {
-		transcript, err := attention.GetInvocationTranscript(t.Context(), run, invocation, after)
+		transcript, err := attention.GetInvocationTranscript(t.Context(), run, invocation, after, false)
 		if err != nil {
 			t.Fatalf("read transcript of %s after %d: %v", invocation, after, err)
 		}

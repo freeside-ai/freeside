@@ -7078,7 +7078,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/InvocationTranscript/live`.
             public var live: Components.Schemas.InvocationTranscript.livePayload?
-            /// The prompt the writer received, read from the stage driver's record and re-checked against the invocation's admission; null when none is held or the record fails that check.
+            /// The prompt the writer received, read from the stage driver's record and re-checked against the invocation's admission; null when none is held, the record fails that check, or the request set `omit_prompt`.
             ///
             ///
             /// - Remark: Generated from `#/components/schemas/InvocationTranscript/prompt`.
@@ -7096,7 +7096,7 @@ public enum Components {
             ///   - availability:
             ///   - transcript: The invocation's agent-transcript claim, served only when availability is available; null when the invocation recorded none or the blob store no longer holds its bytes.
             ///   - live: A running writer's or reviewer's scanned records, served only when availability is live; null otherwise.
-            ///   - prompt: The prompt the writer received, read from the stage driver's record and re-checked against the invocation's admission; null when none is held or the record fails that check.
+            ///   - prompt: The prompt the writer received, read from the stage driver's record and re-checked against the invocation's admission; null when none is held, the record fails that check, or the request set `omit_prompt`.
             ///   - operator_messages: The messages operators sent this invocation, in ordinal order, whatever availability is. They are the operator's own input, apart from the agent's transcript: the transcript's credential scan never reads them, and a withheld transcript withholds none.
             public init(
                 run_id: Swift.String,
@@ -23562,12 +23562,22 @@ public enum Operations {
                 ///
                 /// - Remark: Generated from `#/paths/runs/{run_id}/invocations/{invocation_id}/transcript/GET/query/after`.
                 public var after: Swift.Int64?
+                /// When `true`, asks the daemon to leave `prompt` null without reading it, for a client that already holds this invocation's prompt. Absent means `false`.
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/runs/{run_id}/invocations/{invocation_id}/transcript/GET/query/omit_prompt`.
+                public var omit_prompt: Swift.Bool?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
                 ///   - after: For a running writer or reviewer, the transcript byte offset the client already holds: 0, or the `end` of an earlier live answer for this invocation. Absent means 0. Ignored when the answer isn't live.
-                public init(after: Swift.Int64? = nil) {
+                ///   - omit_prompt: When `true`, asks the daemon to leave `prompt` null without reading it, for a client that already holds this invocation's prompt. Absent means `false`.
+                public init(
+                    after: Swift.Int64? = nil,
+                    omit_prompt: Swift.Bool? = nil
+                ) {
                     self.after = after
+                    self.omit_prompt = omit_prompt
                 }
             }
             public var query: Operations.getInvocationTranscript.Input.Query
@@ -23679,7 +23689,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// The `after` query parameter is not a non-negative integer, or is not 0 or the `end` of an earlier live answer the daemon can still serve from.
+            /// The `after` query parameter is not a non-negative integer, or is not 0 or the `end` of an earlier live answer the daemon can still serve from; or `omit_prompt` is not `true` or `false`.
             ///
             ///
             /// - Remark: Generated from `#/paths//runs/{run_id}/invocations/{invocation_id}/transcript/get(getInvocationTranscript)/responses/400`.

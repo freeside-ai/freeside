@@ -788,6 +788,15 @@ paths:
             type: integer
             format: int64
             minimum: 0
+        - name: omit_prompt
+          in: query
+          required: false
+          description: >
+            When `true`, asks the daemon to leave `prompt` null without
+            reading it, for a client that already holds this invocation's
+            prompt. Absent means `false`.
+          schema:
+            type: boolean
       responses:
         "200":
           description: The transcript reference or live records and the prompt, or explicit unavailability.
@@ -799,7 +808,7 @@ paths:
           description: >
             The `after` query parameter is not a non-negative integer, or is
             not 0 or the `end` of an earlier live answer the daemon can still
-            serve from.
+            serve from; or `omit_prompt` is not `true` or `false`.
           content:
             application/json:
               schema:
@@ -4711,7 +4720,8 @@ components:
           description: >
             The prompt the writer received, read from the stage driver's
             record and re-checked against the invocation's admission; null
-            when none is held or the record fails that check.
+            when none is held, the record fails that check, or the request
+            set `omit_prompt`.
           nullable: true
         operator_messages:
           type: "array"

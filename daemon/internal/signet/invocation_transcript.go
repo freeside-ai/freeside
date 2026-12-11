@@ -58,7 +58,7 @@ type LiveTranscript struct {
 var ErrLiveTranscriptOffset = errors.New("live transcript offset is not a record boundary")
 
 func (s *Service) GetInvocationTranscript(
-	ctx context.Context, runID domain.RunID, invocationID domain.InvocationID, after int64,
+	ctx context.Context, runID domain.RunID, invocationID domain.InvocationID, after int64, omitPrompt bool,
 ) (InvocationTranscript, error) {
 	var claim *domain.AgentClaim
 	var servedLive bool
@@ -107,6 +107,9 @@ func (s *Service) GetInvocationTranscript(
 		if out.Availability, out.Live, err = s.liveTranscript(ctx, invocationID, after); err != nil {
 			return InvocationTranscript{}, err
 		}
+	}
+	if omitPrompt {
+		return out, nil
 	}
 	out.Prompt, err = s.invocationPrompt(ctx, invocationID)
 	return out, err
@@ -243,8 +246,9 @@ func (s *Service) invocationPrompt(ctx context.Context, invocationID domain.Invo
 }
 
 func (h httpHandler) getInvocationTranscript(w http.ResponseWriter, r *http.Request, _ domain.DeviceID) {
+	query := r.URL.Query()
 	var after int64
-	if raw, given := r.URL.Query()["after"]; given {
+	if raw, given := query["after"]; given {
 		parsed, err := strconv.ParseInt(raw[0], 10, 64)
 		if err != nil || parsed < 0 || len(raw) > 1 {
 			writeJSON(w, http.StatusBadRequest, errorResponse{Message: "after must be a non-negative integer"})
@@ -252,8 +256,16 @@ func (h httpHandler) getInvocationTranscript(w http.ResponseWriter, r *http.Requ
 		}
 		after = parsed
 	}
+	var omitPrompt bool
+	if raw, given := query["omit_prompt"]; given {
+		if len(raw) != 1 || (raw[0] != "true" && raw[0] != "false") {
+			writeJSON(w, http.StatusBadRequest, errorResponse{Message: "omit_prompt must be true or false"})
+			return
+		}
+		omitPrompt = raw[0] == "true"
+	}
 	transcript, err := h.service.GetInvocationTranscript(r.Context(),
-		domain.RunID(r.PathValue("run_id")), domain.InvocationID(r.PathValue("invocation_id")), after)
+		domain.RunID(r.PathValue("run_id")), domain.InvocationID(r.PathValue("invocation_id")), after, omitPrompt)
 	if errors.Is(err, ErrLiveTranscriptOffset) {
 		writeJSON(w, http.StatusBadRequest, errorResponse{Message: "after is not a record boundary of the live transcript"})
 		return
