@@ -5342,3 +5342,71 @@ read; and widening the credential rules to decode JSON escapes here.
 (Planned in #4412; the owner accepts the revision by merging its pull
 request;
 [decision note](../../devlog/2026-12-10-2041-screen-kept-reviewer-output.md).)
+
+## Revision 158 ("Operators Complete and Delete Tasks"):
+
+1. **An operator can mark a task finished with `complete_task`** (Section
+   [4](../plan.md#4-the-attention-model), Core Records). It records an
+   `operator_completed` lifecycle fact, which displays as `finished` and is
+   never a GitHub completion: no merged-PR or closed-issue record is made,
+   so issue dependencies still read only GitHub's truth. A task that never
+   started refuses it, and a manually completed task is never re-admitted
+   (Section [5.11](../plan.md#511-github-integration-reconciliation-plus-intake)).
+2. **An operator can soft-delete a task with `delete_task`** (Section
+   [4](../plan.md#4-the-attention-model), Core Records). It records durable deletion
+   state and removes no record. The task, and the runs, cards, deliveries,
+   conversations, and schedules it owns, leave every projection, and a
+   direct read of any of them answers 404 (Section
+   [5.14](../plan.md#514-client-synchronization-and-conversations), Authority and
+   Consistency). A deleted task never counts as an unfinished duplicate
+   (Section [5.12](../plan.md#512-workflow-definition-initiators-and-artifacts)).
+3. **Teardown comes before the outcome** (Section
+   [4](../plan.md#4-the-attention-model), Core Records; Section
+   [5.12](../plan.md#512-workflow-definition-initiators-and-artifacts)). On a task that
+   holds WIP, both commands first request a `TaskCancellation`, in any
+   phase that holds it, and the outcome commits only with the confirmed
+   cancellation. Until then the task shows `completing` or `deleting`; on
+   `failed_to_stop` the existing remedy applies, and abandonment ends the
+   outcome without committing it. A task with no WIP gets the outcome at once. While
+   one outcome is pending, the other command is refused.
+4. **Items close with the outcome** (Section [4](../plan.md#4-the-attention-model),
+   Phase 1 Item Types and Actions). A committed completion retires the
+   task's open episode items, `ready_for_final_review` included, and leaves
+   `effect_proposal` items alone; a committed delete supersedes every open
+   item on the task, admitted `task_proposal` items included.
+5. **GitHub still settles completion after either outcome** (Section
+   [5.11](../plan.md#511-github-integration-reconciliation-plus-intake)). The daemon
+   keeps watching the bound PR for completion facts only, so a later merge
+   records GitHub's completion of the work unit that dependent tasks read,
+   and the specification
+   comment's claim releases under its existing rule.
+6. **A confirmed delete releases the issue for re-intake** (Section
+   [5.11](../plan.md#511-github-integration-reconciliation-plus-intake); Section
+   [5.12](../plan.md#512-workflow-definition-initiators-and-artifacts)). In one
+   transaction it moves the intake occurrence to a terminal `released` state
+   and retires the intake key, so the open labeled issue can start a new
+   task. The deleted task keeps its ID and its old key stays readable.
+7. **Both commands are operator-only** (Section
+   [5.14](../plan.md#514-client-synchronization-and-conversations), Devices, Commands,
+   and Caches). They carry `stop_task`'s bindings and rules, and a
+   `submit_only` device is refused both by name.
+8. **The rule that no request deletes tasks or changes a completion fact
+   still holds** (Section [5.12](../plan.md#512-workflow-definition-initiators-and-artifacts)).
+   Soft-delete removes no record, and `operator_completed` adds a fact
+   without changing an existing one.
+
+Rejected: a hard purge of the task's rows, which breaks references and the
+usage and audit ledgers and rules out a restore; recording a GitHub
+completion for a manual one, which would tell dependent issues that work
+merged when it didn't; hiding or finishing an active task before teardown
+confirms, which would show an outcome while an agent may still be writing;
+and closing the task's workflow the way the administrative
+`freesided abandon` does, which would make a later GitHub merge unable to
+record its completion.
+
+Nothing in this revision is built yet. #4599 through #4604 build it and
+start after this revision merges.
+
+(Owner decision of 2026-12-10, filing tracker #4605; #4594; the owner
+accepts the revision by merging its pull request;
+[decision note](../../devlog/2026-12-10-2231-manual-completion-soft-delete.md).)

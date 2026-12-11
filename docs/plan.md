@@ -1,6 +1,6 @@
 ---
 title: Freeside Project Plan
-revision: 157
+revision: 158
 status: active
 updated: 2026-12-10
 ---
@@ -489,12 +489,43 @@ are aggregates derived from its deliveries.
 
 **TaskCancellation** records a task-scoped Stop independently of attention
 items, display lifecycle, and WIP. An operator device can request it while a task
-is queued or in specification, implementation, review, or verification. The
+is queued or in specification, implementation, review, or verification; an
+operator completion or delete (below) can request it in any phase that holds
+the task's WIP. The
 record is absent (explicit null in sync), `requested`, `failed_to_stop`, or
 `confirmed`. Acceptance is not termination. Existing attention-item Stop
 semantics remain unchanged until their runtime adapters adopt this contract.
 A terminal-looking run, resolved card, abandonment, missing result, or timeout
 never proves quiescence.
+
+**Operator completion** (`complete_task`) lets an operator device mark a task
+finished when its work ended outside Freeside or needed no tracked PR. It
+records an `operator_completed` lifecycle fact. That fact is not a GitHub
+completion and never stands in for one: no merged-PR or closed-issue record
+is made, so what GitHub says about the work stays the only completion truth
+that issue dependencies read. A task with no `started` lifecycle fact refuses
+it.
+
+**Soft-delete** (`delete_task`) lets an operator device remove a task from
+view. It records durable deletion state on the task and removes no record:
+runs, evidence, usage, audit ledgers, and every reference to the task stay
+intact, so a later restore stays possible.
+
+**Teardown before terminal.** Both commands are accepted on an active task.
+On a task that holds WIP, either one first requests a `TaskCancellation`, in
+any phase that holds it, final review and waits included, or joins the
+task's cancellation already `requested` or `failed_to_stop`. Its outcome
+commits only in the transaction that records the cancellation `confirmed`.
+Until then the task shows `completing` or `deleting`, and is neither finished
+nor hidden. On `failed_to_stop` the outcome stays pending and the existing
+remedy applies: the cancellation's failed state stays visible, and the
+administrative `freesided abandon` releases the task. Abandonment ends the
+pending outcome without committing it, and a later confirmation of that
+cancellation commits nothing; the abandoned task holds no WIP, so a new
+command then gets its outcome at once. A task that holds no WIP, including one
+already stopped, gets its outcome in the accepting transaction. While one
+outcome is pending, the other command is refused. A deleted task refuses
+both and is never re-admitted.
 
 ### Phase 1 Item Types and Actions
 
@@ -511,7 +542,7 @@ Approval is not a universal action.
 | `execution_failure` | Retry; retry with a predefined policy-allowed capability manifest; discuss; or stop. When the failure is classified as provider quota, credential expiry, or capacity, the card also offers retry under a qualified alternate selection, or wait (see the explicit alternate-agent retry below). When a container was killed at its memory limit, the card also offers a retry at the next larger size policy allows (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Machine Capacity). |
 | `agent_question` | Answer and retry, answer without retry, or stop. |
 | `publish_blocked` | Rerun trust evaluation, inspect the trust failure, or stop. When the held run's pull request already exists, the item carries its `pr_reference` and the card also offers viewing the PR (navigation, not resolution); a hold opened before publication gains the reference once and never changes it. Which publication path a repository uses is repository configuration, never a per-item choice (revision 44). |
-| `ready_for_final_review` | Bound to the task. View the PR (navigation, not resolution), return work to the agent with feedback, `mark_seen`, dismiss, or stop. It stays active until Freeside observes merge or close, work is returned, or the item is dismissed. Returning published work starts a new feedback invocation in the same run and supersedes this item; any later final-review item has a new publication identity and exact head binding. Evidence and approvals retain their exact run, artifact-digest, and PR-head bindings. |
+| `ready_for_final_review` | Bound to the task. View the PR (navigation, not resolution), return work to the agent with feedback, `mark_seen`, dismiss, or stop. It stays active until Freeside observes merge or close, work is returned, the item is dismissed, or the task is completed or deleted (Core Records, above). Returning published work starts a new feedback invocation in the same run and supersedes this item; any later final-review item has a new publication identity and exact head binding. Evidence and approvals retain their exact run, artifact-digest, and PR-head bindings. |
 | `task_proposal` | Start, **start with changes**, decline, or snooze. Start begins the task workflow from the exact accepted proposal artifact digest. “Start with changes” creates a revised proposal artifact, supersedes the original item, creates a new item version, and starts the task workflow from the exact revised digest. Either may carry operator-authored task lines, bound to the item version (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Admitted Agents; revision 73). It never uses unversioned ad hoc parameters. Proposals are grouped under `proposal_batch_id` with per-candidate decisions. |
 | `effect_proposal` | Approve, **approve with changes**, decline, or snooze a proposed effect from the Section [5.13](#513-deterministic-components-judgment-calls-and-the-effect-registry) registry (added in 1B with the registry; first instance: the source-issue closure proposal in 1B.1 (Section [5.13](#513-deterministic-components-judgment-calls-and-the-effect-registry)), which reaches this card only when project policy keeps the human gate on or as a fallback item (non-blocking under the default policy; a gate-on project still holds the PR until the closure question resolves), the policy actor otherwise recording the approval at publication; follow-up issue filings and comments on issues the task is not bound to (Section [5.17](#517-follow-up-issue-filing)) reuse the same card, and reach it only when the project's gate for that effect is on or an unmet precondition refuses autonomy (Section [3.2](#32-the-interruption-budget)); proposed watches follow once their schedule kind lands, Section [5.16](#516-the-durable-scheduler)). Approval binds to the proposal artifact digest; “approve with changes” creates a revised proposal artifact and supersedes the item, exactly as `task_proposal`'s start-with-changes. `task_proposal` remains its own type. |
 | `system_health` | Acknowledge, run doctor, stop unattended operation, or, on the notice a stop raises, resume unattended operation; the rules follow the table. |
@@ -536,6 +567,13 @@ Every item declares an immutable posture:
 
 A stop is a durable operating transition: only an explicit resume reopens
 unattended admission; a restart alone never does.
+
+**Completion and delete close a task's items.** A committed operator
+completion retires the task's open episode items, `ready_for_final_review`
+included, and leaves its `effect_proposal` items as they are. A committed
+delete supersedes every open item on the task, admitted `task_proposal` items
+included. While either outcome is pending (Core Records, above), no item
+changes.
 
 Section [9](#9-comprehension) governs each type's presentation: what its card leads with and what
 layers below.
@@ -5091,6 +5129,20 @@ cannot reopen an abandoned task. Explicit re-admission checks the configured
 invalid policy refuses re-admission. A cancellation fence forbids re-admission;
 neither submission nor restart clears it.
 
+Confirmed operator completion and confirmed delete (Section
+[4](#4-the-attention-model), Core Records) release the episode's WIP the same
+way. A manually completed task is never re-admitted, like a stopped one,
+whether or not a cancellation fenced it.
+After either outcome, the daemon keeps watching the task's bound PR for
+completion facts only: a later merge still records GitHub's completion of
+the bound work unit, which tasks that depend on the issue read, changes no
+WIP, and leaves the task finished or hidden as the operator left it. A confirmed delete also moves the
+issue's intake occurrence to a terminal `released` state and frees its intake
+key in the same transaction, so the open labeled issue can start a new task
+with no concurrent writer. What re-intake does while the deleted task's own
+PR for the issue is still open, and so its claim stands, is #4639's to
+settle.
+
 #### The Specification Comment
 
 When the daemon accepts the specification of a task bound to an issue, it
@@ -5288,8 +5340,9 @@ the daemon's store. Not yet built: #1433 through #1439 build the comment, and
   claim. The daemon releases it when the task reaches a terminal state with no
   open pull request of its own for the issue, whether that pull request
   merged or the task published none, and when reconciliation later finds a
-  terminal task's open pull request closed. A re-admitted task's next state
-  renders the claim again. The marker is a coordination signal for hand-run
+  terminal task's open pull request closed. A confirmed operator completion
+  and a confirmed delete are terminal states under this rule. A re-admitted
+  task's next state renders the claim again. The marker is a coordination signal for hand-run
   sessions and `trackercollect`. The daemon never reads it, so it grants
   nothing. Which authors' markers count is the coordination protocol's rule:
   the repository's owner, members, and collaborators, and the project's own
@@ -5385,8 +5438,12 @@ lifecycle and release WIP; #1369 owns controls. The daemon's separate runtime
 coordinator acknowledges only proven quiescence, including exact native process
 group absence. Missing or interrupted ownership evidence keeps WIP held. A
 failed acknowledgement retains the fence and may later be confirmed by bound
-evidence. Confirmation is final. No request deletes tasks, PRs, or evidence,
-changes existing completion facts, or authorizes task restart.
+evidence. Confirmation is final. Operator completion and soft-delete (Section
+[4](#4-the-attention-model), Core Records) are workflow inputs too, and on a
+task that holds WIP they use this same cancellation path. No request deletes
+tasks, PRs, or evidence, changes existing completion facts, or authorizes task
+restart. Soft-delete hides a task and removes no record, and an
+`operator_completed` fact adds a fact without changing any existing one.
 
 The first valid confirmed acknowledgement records any needed abandonment in
 the acknowledgement transaction, bound to the captured start ordinal. Exact
@@ -5499,7 +5556,7 @@ Additional rules:
   (`unfinished_duplicate`, with its `task_id`), and creates nothing.
   Replaying a command the daemon already accepted still returns its original
   result. Two sources are the same when their text is byte-for-byte
-  identical.
+  identical. A deleted task never counts as an unfinished duplicate.
   `freesided submit` already refuses an unfinished duplicate by default.
   The client supplies none of the other immutable run inputs. The daemon
   resolves the project's configured policy and publication metadata for new
@@ -5622,7 +5679,9 @@ Additional rules:
   commits one pair. Distinct manual submissions have different keys and tasks
   even within one project and with identical source bytes. Historical source
   keys remain readable but are never consulted to reuse work for a new manual
-  submission. A separate check-then-insert is insufficient.
+  submission. A separate check-then-insert is insufficient. A confirmed delete
+  retires the task's intake key, so the same key can register a new task; the
+  deleted task keeps its ID, and its old key stays readable for audit.
 - **Production acceptance identity is explicit.** Runs and campaigns retain
   content-addressed IDs that self-certify the bindings approvals rely on;
   the opaque task ID does not replace those bindings. The first manual
@@ -6096,8 +6155,9 @@ databases are disposable read caches. The synchronization contract guarantees:
   unreachable; and
 - no consequential action until the client validates current state.
 
-Task lifecycle is a task-specific display projection: `active`, `finished`,
-`stopped`, or `abandoned`, with null for unaffected work that has no run.
+Task lifecycle is a task-specific display projection: `active`, `completing`,
+`deleting`, `finished`, `stopped`, or `abandoned`, with null for unaffected
+work that has no run.
 Current-episode completion takes precedence; otherwise matching confirmed
 cancellation is stopped, explicit current-episode abandonment is abandoned,
 and unaffected tasks retain the newest run's display state. A finished run
@@ -6105,6 +6165,17 @@ does not prove task completion or quiescence. A confirmed queued task can be
 stopped with no run, position, or lifecycle fact. Active filters and counts
 exclude stopped and abandoned tasks; Finished and All retain their history.
 Cancellation remains separately visible, including when completion wins.
+An `operator_completed` fact counts as current-episode completion here and
+displays as `finished`. While an operator completion or delete waits for
+teardown (Section [4](#4-the-attention-model), Core Records), the task shows
+`completing` or `deleting` ahead of every other state, a GitHub completion
+included.
+
+A deleted task, and the runs, cards, deliveries, conversations, and schedules
+it owns, leave every projection: bootstrap, lists, and counts. The delete is a
+client-visible transaction that invalidates each of them, so a client that
+cached one refetches it, gets 404, and drops it. A direct read of any of them
+answers 404.
 
 #### Revision, Epoch, and Cache Semantics
 
@@ -6179,12 +6250,12 @@ submit tasks and do nothing else.
   they stay open to it as to any caller that reaches Signet.
 - **Everything else refuses it by default.** A route or command kind added
   later refuses it until this plan names it. The refusals include the
-  bootstrap read; attention items and their decisions; `stop_task` and
-  every other command kind; the device list and revocation, its own
-  included; settings; attachment upload and download; run transcripts; and
-  conversations. A `submit_task` from it that names an attachment is
-  refused. The daemon sends it no notification deliveries, because a
-  delivery carries card content.
+  bootstrap read; attention items and their decisions; `stop_task`,
+  `complete_task`, `delete_task`, and every other command kind; the device
+  list and revocation, its own included; settings; attachment upload and
+  download; run transcripts; and conversations. A `submit_task` from it that
+  names an attachment is refused. The daemon sends it no notification
+  deliveries, because a delivery carries card content.
 - **The revision read names each served project's repository**
   (`owner/repo`), so a submit-only client can match a GitHub issue to a
   project without the bootstrap read. Otherwise the read shows a
@@ -6239,6 +6310,12 @@ snapshot and epoch; a prepared Stop is never silently rebound. Unrelated
 revision movement no longer rejects a new command, so a Stop lands on a task
 whose revision is advancing while an agent runs. Same-ID exact replay precedes
 live-target version checks, but never revocation checks.
+
+`complete_task` and `delete_task` carry the same bindings as `stop_task`:
+task ID, project ID, expected sync epoch, and the observed
+`TaskSnapshot.entity_version`. They follow the same epoch, version,
+revocation, and replay rules. Both are operator commands, refused to a
+`submit_only` device (Device scope, above).
 
 The immutable Stop receipt includes the cancellation snapshot at acceptance;
 task sync exposes subsequent state. Daemon acknowledgements bind the request
@@ -9584,34 +9661,73 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 157 ("Screen a Routed Reviewer's Kept Output on Read"):
+Revision 158 ("Operators Complete and Delete Tasks"):
 
-1. **A routed reviewer's kept output is screened on read** (Section
-   [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Writer
-   Outcome Authority). When a client reads a routed reviewer's kept events
-   and result, or the run's review timeline checks their availability, the
-   daemon runs the same credential rules as the live view over both byte
-   fields and withholds the whole collection as `unavailable` on a match,
-   returning no match details. Existing rounds stored before this revision
-   are covered with no migration, and the stored outcome and its
-   collection-evidence digest stay unchanged.
-2. **The reviewer residuals narrow** (Section [14](#14-risks), Live view of
-   a running writer or reviewer, and Antigravity's CLI-held sign-in). The
-   kept copy is screened whole by the same rules, with no stored link to
-   the live view, so a credential the rules match in the kept events or
-   result never reaches clients from it. The best-effort limits remain:
-   shapes no rule names, such as a Codex sign-in today, and raw-byte misses
-   such as JSON-escaped tokens still pass.
+1. **An operator can mark a task finished with `complete_task`** (Section
+   [4](#4-the-attention-model), Core Records). It records an
+   `operator_completed` lifecycle fact, which displays as `finished` and is
+   never a GitHub completion: no merged-PR or closed-issue record is made,
+   so issue dependencies still read only GitHub's truth. A task that never
+   started refuses it, and a manually completed task is never re-admitted
+   (Section [5.11](#511-github-integration-reconciliation-plus-intake)).
+2. **An operator can soft-delete a task with `delete_task`** (Section
+   [4](#4-the-attention-model), Core Records). It records durable deletion
+   state and removes no record. The task, and the runs, cards, deliveries,
+   conversations, and schedules it owns, leave every projection, and a
+   direct read of any of them answers 404 (Section
+   [5.14](#514-client-synchronization-and-conversations), Authority and
+   Consistency). A deleted task never counts as an unfinished duplicate
+   (Section [5.12](#512-workflow-definition-initiators-and-artifacts)).
+3. **Teardown comes before the outcome** (Section
+   [4](#4-the-attention-model), Core Records; Section
+   [5.12](#512-workflow-definition-initiators-and-artifacts)). On a task that
+   holds WIP, both commands first request a `TaskCancellation`, in any
+   phase that holds it, and the outcome commits only with the confirmed
+   cancellation. Until then the task shows `completing` or `deleting`; on
+   `failed_to_stop` the existing remedy applies, and abandonment ends the
+   outcome without committing it. A task with no WIP gets the outcome at once. While
+   one outcome is pending, the other command is refused.
+4. **Items close with the outcome** (Section [4](#4-the-attention-model),
+   Phase 1 Item Types and Actions). A committed completion retires the
+   task's open episode items, `ready_for_final_review` included, and leaves
+   `effect_proposal` items alone; a committed delete supersedes every open
+   item on the task, admitted `task_proposal` items included.
+5. **GitHub still settles completion after either outcome** (Section
+   [5.11](#511-github-integration-reconciliation-plus-intake)). The daemon
+   keeps watching the bound PR for completion facts only, so a later merge
+   records GitHub's completion of the work unit that dependent tasks read,
+   and the specification
+   comment's claim releases under its existing rule.
+6. **A confirmed delete releases the issue for re-intake** (Section
+   [5.11](#511-github-integration-reconciliation-plus-intake); Section
+   [5.12](#512-workflow-definition-initiators-and-artifacts)). In one
+   transaction it moves the intake occurrence to a terminal `released` state
+   and retires the intake key, so the open labeled issue can start a new
+   task. The deleted task keeps its ID and its old key stays readable.
+7. **Both commands are operator-only** (Section
+   [5.14](#514-client-synchronization-and-conversations), Devices, Commands,
+   and Caches). They carry `stop_task`'s bindings and rules, and a
+   `submit_only` device is refused both by name.
+8. **The rule that no request deletes tasks or changes a completion fact
+   still holds** (Section [5.12](#512-workflow-definition-initiators-and-artifacts)).
+   Soft-delete removes no record, and `operator_completed` adds a fact
+   without changing an existing one.
 
-Rejected: dropping the collection when the outcome is kept, which would
-invalidate stored collection-evidence digests and leave existing rows
-unscanned; storing a separate withheld flag beside the outcome, which adds
-state for a deterministic check over bytes already decoded and digested on
-read; and widening the credential rules to decode JSON escapes here.
+Rejected: a hard purge of the task's rows, which breaks references and the
+usage and audit ledgers and rules out a restore; recording a GitHub
+completion for a manual one, which would tell dependent issues that work
+merged when it didn't; hiding or finishing an active task before teardown
+confirms, which would show an outcome while an agent may still be writing;
+and closing the task's workflow the way the administrative
+`freesided abandon` does, which would make a later GitHub merge unable to
+record its completion.
 
-(Planned in #4412; the owner accepts the revision by merging its pull
-request;
-[decision note](../devlog/2026-12-10-2041-screen-kept-reviewer-output.md).)
+Nothing in this revision is built yet. #4599 through #4604 build it and
+start after this revision merges.
+
+(Owner decision of 2026-12-10, filing tracker #4605; #4594; the owner
+accepts the revision by merging its pull request;
+[decision note](../devlog/2026-12-10-2231-manual-completion-soft-delete.md).)
 
 ## 14. Risks
 
