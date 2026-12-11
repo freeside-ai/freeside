@@ -17,6 +17,7 @@ import (
 
 const (
 	liveTranscriptPullInterval  = 2 * time.Second
+	liveTranscriptReadWait      = time.Second
 	liveTranscriptPullBytes     = 1 << 20
 	liveTranscriptCatchUpPulls  = liveTranscriptWindowBytes / liveTranscriptPullBytes
 	liveTranscriptRecordBytes   = 1 << 20
@@ -95,15 +96,21 @@ type liveTailer struct {
 }
 
 type LiveTranscripts struct {
-	now    func() time.Time
-	logger *slog.Logger
+	now      func() time.Time
+	logger   *slog.Logger
+	readWait time.Duration
 
 	mu      sync.Mutex
 	tailers map[domain.InvocationID]*liveTailer
 }
 
 func NewLiveTranscripts(now func() time.Time, logger *slog.Logger) *LiveTranscripts {
-	return &LiveTranscripts{now: now, logger: logger, tailers: map[domain.InvocationID]*liveTailer{}}
+	return &LiveTranscripts{
+		now:      now,
+		logger:   logger,
+		readWait: liveTranscriptReadWait,
+		tailers:  map[domain.InvocationID]*liveTailer{},
+	}
 }
 
 func (r *LiveTranscripts) Open(id domain.InvocationID, read LiveTranscriptRead) func() {
@@ -161,53 +168,113 @@ func (r *LiveTranscripts) Read(
 		return LiveTranscript{}, false, nil
 	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	if t.closed {
+		t.mu.Unlock()
 		return LiveTranscript{}, false, nil
 	}
+	var done chan struct{}
 	if !t.withheld && !t.pulling && (t.lastPull.IsZero() || r.now().Sub(t.lastPull) >= liveTranscriptPullInterval) {
 		t.pulling, t.lastPull = true, r.now()
-		for range liveTranscriptCatchUpPulls {
-			if !r.pull(ctx, id, t) {
-				break
-			}
-		}
-		t.pulling = false
+		done = make(chan struct{})
+		go r.catchUp(id, t, done)
 	}
+	t.mu.Unlock()
+
+	var wait time.Duration
+	if done != nil {
+		waitStart := time.Now()
+		timer := time.NewTimer(r.readWait)
+		select {
+		case <-done:
+		case <-timer.C:
+		case <-ctx.Done():
+		case <-t.ended.Done():
+		}
+		timer.Stop()
+		wait = time.Since(waitStart)
+	}
+
+	t.mu.Lock()
 	if t.closed {
+		t.mu.Unlock()
 		return LiveTranscript{}, false, nil
 	}
 	if t.withheld {
+		t.mu.Unlock()
+		r.logger.Debug("live transcript read", "invocation", string(id), "wait", wait, "bytes", 0)
 		return LiveTranscript{State: LiveTranscriptWithheld}, true, nil
 	}
 	out, err = t.serve(after)
+	t.mu.Unlock()
+	r.logger.Debug("live transcript read", "invocation", string(id), "wait", wait, "bytes", len(out.Records))
 	return out, err == nil, err
 }
 
-func (r *LiveTranscripts) pull(ctx context.Context, id domain.InvocationID, t *liveTailer) bool {
+func (r *LiveTranscripts) catchUp(id domain.InvocationID, t *liveTailer, done chan struct{}) {
+	defer close(done)
+	start := time.Now()
+	var pulls int
+	var totalBytes int
+	var slowest time.Duration
+	defer func() {
+		t.mu.Lock()
+		t.pulling = false
+		t.mu.Unlock()
+		r.logger.Debug(
+			"live transcript catch-up",
+			"invocation", string(id),
+			"pulls", pulls,
+			"bytes", totalBytes,
+			"duration", time.Since(start),
+			"slowest_pull", slowest,
+		)
+	}()
+
+	for range liveTranscriptCatchUpPulls {
+		pulled, n, elapsed, more := r.pull(id, t)
+		if pulled {
+			pulls++
+			totalBytes += n
+			if elapsed > slowest {
+				slowest = elapsed
+			}
+		}
+		if !more {
+			return
+		}
+	}
+}
+
+func (r *LiveTranscripts) pull(id domain.InvocationID, t *liveTailer) (pulled bool, n int, elapsed time.Duration, more bool) {
+	t.mu.Lock()
+	if t.closed || t.withheld {
+		t.mu.Unlock()
+		return false, 0, 0, false
+	}
 	offset := t.offset
 	t.mu.Unlock()
-	readCtx, cancel := context.WithCancel(ctx)
-	stop := context.AfterFunc(t.ended, cancel)
-	data, pullErr := t.read(readCtx, offset, liveTranscriptPullBytes)
-	stop()
-	cancel()
+
+	pullStart := time.Now()
+	data, pullErr := t.read(t.ended, offset, liveTranscriptPullBytes)
+	elapsed = time.Since(pullStart)
+
 	t.mu.Lock()
+	defer t.mu.Unlock()
 	switch {
 	case t.closed || t.withheld:
-		return false
+		return true, 0, elapsed, false
 	case pullErr == nil:
 		t.failing = false
 		t.ingest(data)
-		return len(data) == liveTranscriptPullBytes && !t.withheld
+		return true, len(data), elapsed, len(data) == liveTranscriptPullBytes && !t.withheld
 	case errors.Is(pullErr, ward.ErrNoLiveWriter), errors.Is(pullErr, ErrCordonNoRun):
-		return false
+		return true, 0, elapsed, false
 	default:
 		if !t.failing {
 			r.logger.Warn("live transcript pull failed", "invocation", string(id), "error", pullErr)
 		}
 		t.failing = true
-		return false
+		return true, 0, elapsed, false
 	}
 }
 

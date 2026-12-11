@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -56,6 +57,7 @@ func newLiveHarness(t *testing.T) *liveHarness {
 		defer h.mu.Unlock()
 		return h.now
 	}
+	h.d.live.readWait = time.Hour
 	h.close = h.d.openLiveTranscript(liveTestInvocation, h.d.wardLiveTranscript("run-live"))
 	t.Cleanup(h.close)
 	return h
@@ -457,4 +459,63 @@ func TestLiveTranscriptReopenReplacesTheRegisteredTailer(t *testing.T) {
 	if _, found, err := h.d.LiveTranscript(context.Background(), liveTestInvocation, 0); !found || err != nil {
 		t.Fatalf("after the first handoff's removal = found %v, %v; want the restarted handoff still read", found, err)
 	}
+}
+
+func TestLiveTranscriptReadReturnsWithinWaitWhileCatchUpContinues(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := newLiveHarness(t)
+		h.d.live.readWait = liveTranscriptReadWait
+		h.write(`{"a":1}` + "\n")
+		h.read(t, 0)
+
+		inPull, release := make(chan struct{}), make(chan struct{})
+		gate := h.d.gate.(*stubGate)
+		inner := gate.liveReadFn
+		gate.liveReadFn = func(ctx context.Context, runID string, offset int64, maxBytes int) ([]byte, error) {
+			select {
+			case inPull <- struct{}{}:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			select {
+			case <-release:
+				return inner(ctx, runID, offset, maxBytes)
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		h.write(`{"b":2}` + "\n")
+
+		readDone := make(chan LiveTranscript, 1)
+		go func() {
+			readDone <- h.read(t, 0)
+		}()
+
+		<-inPull
+		synctest.Sleep(liveTranscriptReadWait)
+		synctest.Wait()
+
+		select {
+		case got := <-readDone:
+			if string(got.Records) != `{"a":1}`+"\n" {
+				t.Fatalf("read during slow pull = %q, want held window", got.Records)
+			}
+		default:
+			close(release)
+			<-readDone
+			t.Fatalf("Read did not return within %v while pull was blocked", liveTranscriptReadWait)
+		}
+
+		close(release)
+		synctest.Wait()
+
+		got := h.read(t, 8)
+		if string(got.Records) != `{"b":2}`+"\n" {
+			t.Fatalf("read after release = %q, want pulled record", got.Records)
+		}
+		if h.pulls != 2 {
+			t.Fatalf("%d pulls, want 2", h.pulls)
+		}
+	})
 }
