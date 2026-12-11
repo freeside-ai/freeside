@@ -109,7 +109,9 @@ public final class SyncCoordinator {
     }
     private var taskReviewRequests: [String: TaskReviewRequest] = [:]
 
-    package struct TaskReviewRequestKey: Hashable {
+    private static let taskReviewFetchLimit = 4
+
+    package struct TaskReviewRequestKey: Hashable, Sendable {
         let taskID: String
         let taskRevision: Int64
         let historyRevision: Int64
@@ -135,33 +137,49 @@ public final class SyncCoordinator {
 
     package func refreshTaskReviews(for taskID: String, revision: Int64) async {
         guard let key = taskReviewRequestKey(for: taskID, revision: revision) else { return }
-        runLoop: for runID in key.runIDs {
+        await withTaskGroup(of: Void.self) { group in
+            for (index, runID) in key.runIDs.enumerated() {
+                if index >= Self.taskReviewFetchLimit {
+                    _ = await group.next()
+                }
+                guard !Task.isCancelled,
+                    key == taskReviewRequestKey(for: taskID, revision: revision)
+                else { break }
+                group.addTask {
+                    await self.refreshTaskReview(for: runID, key: key, taskID: taskID, revision: revision)
+                }
+            }
+        }
+    }
+
+    private func refreshTaskReview(
+        for runID: String, key: TaskReviewRequestKey, taskID: String, revision: Int64
+    ) async {
+        guard !Task.isCancelled,
+            key == taskReviewRequestKey(for: taskID, revision: revision)
+        else { return }
+        while let existing = taskReviewRequests[runID], existing.key == key {
+            await existing.operation.value
             guard !Task.isCancelled,
                 key == taskReviewRequestKey(for: taskID, revision: revision)
             else { return }
-            while let existing = taskReviewRequests[runID], existing.key == key {
-                await existing.operation.value
-                guard !Task.isCancelled,
-                    key == taskReviewRequestKey(for: taskID, revision: revision)
-                else { return }
-                if timelineLoadStates[runID] == .loaded { continue runLoop }
-                if taskReviewRequests[runID]?.token == existing.token {
-                    taskReviewRequests[runID] = nil
-                }
-            }
-            let operation = Task { await refreshTimeline(for: runID) }
-            let token = UUID()
-            taskReviewRequests[runID] = .init(key: key, token: token, operation: operation)
-            await withTaskCancellationHandler {
-                await operation.value
-            } onCancel: {
-                operation.cancel()
-            }
-            if taskReviewRequests[runID]?.token == token,
-                timelineLoadStates[runID] != .loaded || key.cacheGeneration != cacheGeneration
-            {
+            if timelineLoadStates[runID] == .loaded { return }
+            if taskReviewRequests[runID]?.token == existing.token {
                 taskReviewRequests[runID] = nil
             }
+        }
+        let operation = Task { await refreshTimeline(for: runID) }
+        let token = UUID()
+        taskReviewRequests[runID] = .init(key: key, token: token, operation: operation)
+        await withTaskCancellationHandler {
+            await operation.value
+        } onCancel: {
+            operation.cancel()
+        }
+        if taskReviewRequests[runID]?.token == token,
+            timelineLoadStates[runID] != .loaded || key.cacheGeneration != cacheGeneration
+        {
+            taskReviewRequests[runID] = nil
         }
     }
     private var heartbeatTask: Task<Void, Never>?

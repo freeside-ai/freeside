@@ -446,9 +446,12 @@ import Testing
         let reached = AsyncGate()
         let release = AsyncGate()
         await server.setBeforeRespond { operation in
-            if operation == "getRunTimeline", await calls.incrementAndGet() == 1 {
-                await reached.open()
-                await release.wait()
+            if operation == "getRunTimeline" {
+                let count = await calls.incrementAndGet()
+                if count <= 2 {
+                    if count == 2 { await reached.open() }
+                    await release.wait()
+                }
             }
         }
         let old = Task { await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID, revision: 12) }
@@ -462,7 +465,7 @@ import Testing
         await release.open()
         await old.value
         #expect(coordinator.timelinesByRunID == current)
-        #expect(await calls.count == 3)
+        #expect(await calls.count == 4)
     }
 
     @Test func reopeningWhileACancelledReadFinishesRetriesWithoutAnotherUserAction() async throws {
@@ -473,9 +476,12 @@ import Testing
         let reached = AsyncGate()
         let release = AsyncGate()
         await server.setBeforeRespond { operation in
-            if operation == "getRunTimeline", await calls.incrementAndGet() == 1 {
-                await reached.open()
-                await release.wait()
+            if operation == "getRunTimeline" {
+                let count = await calls.incrementAndGet()
+                if count <= 2 {
+                    if count == 2 { await reached.open() }
+                    await release.wait()
+                }
             }
         }
         let old = Task { await coordinator.refreshTaskReviews(for: TaskFixtures.retryTaskID, revision: 12) }
@@ -492,7 +498,7 @@ import Testing
         await old.value
         await replacement.value
         #expect(coordinator.timelinesByRunID.count == 2)
-        #expect(await calls.count == 3)
+        #expect(await calls.count == 4)
     }
 
     @Test func simultaneousUncancelledCallersShareTheWholeReadSequence() async throws {
@@ -555,6 +561,133 @@ import Testing
         await coordinator.bootstrap()
         await release.open()
         await #expect(throws: CancellationError.self) { try await read.value }
+    }
+
+    private actor ReviewFlightTracker {
+        private(set) var total = 0
+        private(set) var inFlight = 0
+        private(set) var peak = 0
+        private var targetCount = 0
+        private var targetWaiter: CheckedContinuation<Void, Never>?
+        private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+        private var released = false
+
+        func enter() async {
+            total += 1
+            inFlight += 1
+            if inFlight > peak { peak = inFlight }
+            if targetCount > 0, inFlight >= targetCount, let waiter = targetWaiter {
+                targetWaiter = nil
+                waiter.resume()
+            }
+            if !released {
+                await withCheckedContinuation { releaseWaiters.append($0) }
+            }
+            inFlight -= 1
+        }
+
+        func waitUntilInFlight(_ count: Int) async {
+            if inFlight >= count { return }
+            targetCount = count
+            await withCheckedContinuation { targetWaiter = $0 }
+        }
+
+        func releaseAll() {
+            released = true
+            let waiters = releaseWaiters
+            releaseWaiters.removeAll()
+            for waiter in waiters { waiter.resume() }
+        }
+    }
+
+    private func multiRunReviewServer(count: Int = 6) throws -> (MockServer, taskID: String, runIDs: [String]) {
+        let baseTimeline = try #require(RunFixtures.defaultTimelines().first)
+        let retryTask = try #require(TaskFixtures.defaultTasks().first { $0.task.id == TaskFixtures.retryTaskID })
+        let runIDs = (1...count).map { "run-review-\($0)" }
+        let timelines = runIDs.map { runID in
+            Components.Schemas.RunTimeline(
+                as_of_revision: baseTimeline.as_of_revision,
+                as_of: baseTimeline.as_of,
+                run_id: runID,
+                milestones: [],
+                invocations: [],
+                review: .init(
+                    value1: .init(rounds: [RunFixtures.reviewRound(.completed, availability: .available)])),
+                admissions: [],
+                outcomes: .init(posts: [], findings: [], complete: true))
+        }
+        let taskID = retryTask.task.id
+        let sections: [Components.Schemas.TaskTimelineSection] = [
+            .init(
+                campaign_id: "campaign-many-reviews",
+                events: [],
+                runs: runIDs.enumerated().map { index, runID in
+                    .init(
+                        run_id: runID,
+                        role: .init(value1: .implementation),
+                        attempt_number: index + 1,
+                        milestones: [],
+                        events: [])
+                })
+        ]
+        let taskTimeline = Components.Schemas.TaskTimeline(
+            as_of_revision: baseTimeline.as_of_revision,
+            as_of: baseTimeline.as_of,
+            task_id: taskID,
+            project_id: retryTask.task.project_id,
+            name: .init(text: "Many review runs", source: ._operator),
+            events: [],
+            sections: sections)
+        return (MockServer(timelines: timelines, taskTimelines: [taskTimeline]), taskID, runIDs)
+    }
+
+    @Test func reviewFetchesRunConcurrentlyWithBoundedConcurrency() async throws {
+        let (server, taskID, runIDs) = try multiRunReviewServer(count: 6)
+        let coordinator = SyncCoordinator(client: APIClientFactory.mock(server: server), cache: InMemoryCacheStore())
+        await loadTask(coordinator, id: taskID)
+        let tracker = ReviewFlightTracker()
+        await server.setBeforeRespond { operation in
+            if operation == "getRunTimeline" {
+                await tracker.enter()
+            }
+        }
+
+        let refresh = Task { await coordinator.refreshTaskReviews(for: taskID, revision: 12) }
+        await tracker.waitUntilInFlight(4)
+        await Task.yield()
+        #expect(await tracker.inFlight == 4)
+        #expect(await tracker.total == 4)
+        await tracker.releaseAll()
+        await refresh.value
+
+        #expect(await tracker.peak == 4)
+        #expect(await tracker.total == 6)
+        for runID in runIDs {
+            #expect(coordinator.timelineLoadStates[runID] == .loaded)
+        }
+    }
+
+    @Test func cancellingReviewFetchStopsSchedulingAndLeavesNoRunLoading() async throws {
+        let (server, taskID, runIDs) = try multiRunReviewServer(count: 6)
+        let coordinator = SyncCoordinator(client: APIClientFactory.mock(server: server), cache: InMemoryCacheStore())
+        await loadTask(coordinator, id: taskID)
+        let tracker = ReviewFlightTracker()
+        await server.setBeforeRespond { operation in
+            if operation == "getRunTimeline" {
+                await tracker.enter()
+            }
+        }
+
+        let refresh = Task { await coordinator.refreshTaskReviews(for: taskID, revision: 12) }
+        await tracker.waitUntilInFlight(4)
+        refresh.cancel()
+        await tracker.releaseAll()
+        await refresh.value
+
+        #expect(await tracker.total == 4)
+        for runID in runIDs {
+            #expect(coordinator.timelineLoadStates[runID] != .loading)
+        }
     }
 }
 
