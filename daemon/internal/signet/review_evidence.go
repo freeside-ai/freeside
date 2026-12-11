@@ -63,13 +63,14 @@ func retainedReviewEvidence(ctx context.Context, tx *store.ReadTx, runID domain.
 			return evidence, domain.ErrInvalidReviewCompletionEvidence
 		}
 	}
-	if row.State != "ready" || outcome.Collection == nil {
+	collection := outcome.ServableCollection()
+	if row.State != "ready" || collection == nil {
 		return evidence, nil
 	}
 	evidence.Availability = domain.ReviewEvidenceAvailable
 	evidence.CollectionEvidence = &outcome.CollectionEvidence
-	evidence.Events, evidence.Result = outcome.Collection.Events, outcome.Collection.Result
-	evidence.ExitStatus = &outcome.Collection.ExitStatus
+	evidence.Events, evidence.Result = collection.Events, collection.Result
+	evidence.ExitStatus = &collection.ExitStatus
 	return evidence, nil
 }
 
