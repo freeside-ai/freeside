@@ -55,10 +55,8 @@ import Testing
     @Test(arguments: [
         (Components.Schemas.InvocationTranscriptAvailability.available, LiveTranscriptBuffer.Next.keep),
         (.withheld, .withheld),
-        (.unavailable, .notKept),
-        (.unknown, .notKept),
     ])
-    func anAnswerThatIsNotLiveDropsTheHeldRecords(
+    func availableAndWithheldAnswersDropTheHeldRecords(
         availability: Components.Schemas.InvocationTranscriptAvailability, next: LiveTranscriptBuffer.Next
     ) {
         var buffer = LiveTranscriptBuffer()
@@ -66,6 +64,21 @@ import Testing
         #expect(!buffer.bytes.isEmpty)
         #expect(buffer.take(Self.answer(availability)) == next)
         #expect(buffer == LiveTranscriptBuffer())
+    }
+
+    @Test(arguments: [
+        (Components.Schemas.InvocationTranscriptAvailability.unavailable, LiveTranscriptBuffer.Next.notKept),
+        (.unknown, .notKept),
+    ])
+    func unavailableAndUnknownAnswersKeepTheHeldRecords(
+        availability: Components.Schemas.InvocationTranscriptAvailability, next: LiveTranscriptBuffer.Next
+    ) {
+        var buffer = LiveTranscriptBuffer()
+        #expect(buffer.take(Self.answer(.live, live: Self.live("{\"a\":1}\n", start: 0, unreadable: 1))) == .showLive)
+        let before = buffer
+        #expect(!before.bytes.isEmpty)
+        #expect(buffer.take(Self.answer(availability)) == next)
+        #expect(buffer == before)
     }
 
     private static func answer(

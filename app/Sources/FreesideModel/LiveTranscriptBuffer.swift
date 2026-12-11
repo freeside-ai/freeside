@@ -34,11 +34,15 @@ package struct LiveTranscriptBuffer: Sendable, Equatable {
 
     package mutating func take(_ answer: Components.Schemas.InvocationTranscript) -> Next {
         guard answer.availability == .live, let live = answer.live?.value1 else {
-            drop()
             switch answer.availability {
-            case .available: return .keep
-            case .withheld: return .withheld
-            case .live, .unavailable, .unknown: return .notKept
+            case .available:
+                drop()
+                return .keep
+            case .withheld:
+                drop()
+                return .withheld
+            case .live, .unavailable, .unknown:
+                return .notKept
             }
         }
         append(live)
