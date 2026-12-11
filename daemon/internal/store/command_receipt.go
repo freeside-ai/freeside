@@ -68,11 +68,15 @@ func (tx *WriteTx) rejectRecordedCommandID(ctx context.Context, commandID string
 	} else if body != nil {
 		return fmt.Errorf("command %q: %w", commandID, ErrImmutableConflict)
 	}
-	if held, err := tx.existingBody(ctx,
-		`SELECT command_id FROM operator_messages WHERE command_id = ?`, commandID); err != nil {
-		return err
-	} else if held != nil {
-		return fmt.Errorf("command %q: %w", commandID, ErrImmutableConflict)
+	for _, query := range []string{
+		`SELECT command_id FROM operator_messages WHERE command_id = ?`,
+		`SELECT command_id FROM task_delete_commands WHERE command_id = ?`,
+	} {
+		if held, err := tx.existingBody(ctx, query, commandID); err != nil {
+			return err
+		} else if held != nil {
+			return fmt.Errorf("command %q: %w", commandID, ErrImmutableConflict)
+		}
 	}
 	return nil
 }

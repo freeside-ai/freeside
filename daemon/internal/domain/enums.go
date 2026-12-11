@@ -1853,18 +1853,19 @@ func (p AuthProvider) valid() bool {
 type IntakeOccurrenceState string
 
 const (
-	IntakeOccurrencePresent IntakeOccurrenceState = "present"
-	IntakeOccurrenceAbsent  IntakeOccurrenceState = "absent"
-	IntakeOccurrenceClosed  IntakeOccurrenceState = "closed"
+	IntakeOccurrencePresent  IntakeOccurrenceState = "present"
+	IntakeOccurrenceAbsent   IntakeOccurrenceState = "absent"
+	IntakeOccurrenceClosed   IntakeOccurrenceState = "closed"
+	IntakeOccurrenceReleased IntakeOccurrenceState = "released"
 )
 
 var AllIntakeOccurrenceStates = []IntakeOccurrenceState{
-	IntakeOccurrencePresent, IntakeOccurrenceAbsent, IntakeOccurrenceClosed,
+	IntakeOccurrencePresent, IntakeOccurrenceAbsent, IntakeOccurrenceClosed, IntakeOccurrenceReleased,
 }
 
 func (s IntakeOccurrenceState) valid() bool {
 	switch s {
-	case IntakeOccurrencePresent, IntakeOccurrenceAbsent, IntakeOccurrenceClosed:
+	case IntakeOccurrencePresent, IntakeOccurrenceAbsent, IntakeOccurrenceClosed, IntakeOccurrenceReleased:
 		return true
 	default:
 		return false
@@ -1900,15 +1901,16 @@ type IntakeSupersessionReason string
 const (
 	IntakeSupersededLabelRemoved IntakeSupersessionReason = "label_removed"
 	IntakeSupersededIssueClosed  IntakeSupersessionReason = "issue_closed"
+	IntakeSupersededTaskDeleted  IntakeSupersessionReason = "task_deleted"
 )
 
 var AllIntakeSupersessionReasons = []IntakeSupersessionReason{
-	IntakeSupersededLabelRemoved, IntakeSupersededIssueClosed,
+	IntakeSupersededLabelRemoved, IntakeSupersededIssueClosed, IntakeSupersededTaskDeleted,
 }
 
 func (r IntakeSupersessionReason) valid() bool {
 	switch r {
-	case IntakeSupersededLabelRemoved, IntakeSupersededIssueClosed:
+	case IntakeSupersededLabelRemoved, IntakeSupersededIssueClosed, IntakeSupersededTaskDeleted:
 		return true
 	default:
 		return false

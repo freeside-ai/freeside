@@ -441,6 +441,14 @@ var storedRowKinds = []storedRowKind{
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {
 			return discard2(tx.GetCompleteTaskReceipt(ctx, k.s[0]))
 		})},
+	{"task delete command", []string{"task_delete_commands"}, eachKey(`SELECT command_id FROM task_delete_commands`, "s",
+		func(ctx context.Context, tx *ReadTx, k rowKey) error {
+			return discard2(tx.GetTaskDeleteCommand(ctx, k.s[0]))
+		})},
+	{"task deletion", []string{"task_deletions"}, eachKey(`SELECT task_id FROM task_deletions`, "s",
+		func(ctx context.Context, tx *ReadTx, k rowKey) error {
+			return discard(tx.GetTaskDeletion(ctx, domain.TaskID(k.s[0])))
+		})},
 	{"task submission", []string{"task_submission_commands"}, eachKey(`SELECT command_id FROM task_submission_commands`, "s",
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {
 			return discard2(tx.GetTaskSubmissionSnapshot(ctx, k.s[0]))

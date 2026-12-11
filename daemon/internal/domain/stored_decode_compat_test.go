@@ -425,6 +425,16 @@ func TestStoredDecodeCompatibility(t *testing.T) {
 			}),
 		},
 		{
+			fixture: "intake_occurrence_released.golden",
+			run: checkCompat(func(t *testing.T, name string, v domain.IntakeOccurrence) {
+				if v.State != domain.IntakeOccurrenceReleased || v.Supersession == nil ||
+					v.Supersession.Reason != domain.IntakeSupersededTaskDeleted {
+					t.Fatalf("occurrence = %+v, want released with a task_deleted supersession", v)
+				}
+				checkMarshalRoundTrip(t, name, v)
+			}),
+		},
+		{
 			fixture: "image_policy_adoption.golden",
 			run: checkCompat(func(t *testing.T, _ string, v domain.ImagePolicyAdoption) {
 				got, err := v.ComputeID()

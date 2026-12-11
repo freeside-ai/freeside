@@ -290,3 +290,24 @@ func TestTaskReconstructionRejectsCoherentRunRetarget(t *testing.T) {
 		t.Fatalf("coherent task retarget = %v, want parent mismatch", err)
 	}
 }
+
+func TestTaskReadRefusesARetiredIntakeKeyWithoutADeletion(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st := openTestStore(t)
+	var task domain.Task
+	if err := st.Write(ctx, func(tx *WriteTx) error {
+		var err error
+		task, err = tx.getOrCreateTask(ctx, "project-1", "orphan:retired", nil, time.Now().UTC())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.ExecContext(ctx, `UPDATE task_intake_keys SET intake_key = ? WHERE task_id = ?`,
+		retiredIntakeKey(task.ID, "orphan:retired"), task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Read(ctx, func(tx *ReadTx) error { _, err := tx.GetTask(ctx, task.ID); return err }); !errors.Is(err, errRetiredIntakeKeyWithoutDeletion) {
+		t.Fatalf("task read with a retired key and no deletion = %v, want errRetiredIntakeKeyWithoutDeletion", err)
+	}
+}
