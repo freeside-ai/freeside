@@ -208,12 +208,24 @@ package enum TaskDisplay {
         }
     }
 
+    package static func offersCompletion(_ task: Components.Schemas.Task) -> Bool {
+        guard task.lifecycle_facts.contains(where: { $0.kind == .started }) else { return false }
+        switch task.lifecycle {
+        case .active, .stopped, .abandoned: return true
+        case .finished, .completing, .deleting, ._empty, .unknown, nil: return false
+        }
+    }
+
+    package static func isOperatorCompleted(_ task: Components.Schemas.Task) -> Bool {
+        task.lifecycle == .finished && task.lifecycle_facts.last?.kind == .operator_completed
+    }
+
     package static func lifecycleLabel(_ task: Components.Schemas.Task) -> (text: String, systemImage: String) {
         switch task.lifecycle {
         case .finished: ("Finished", "checkmark.circle")
         case .stopped: ("Stopped", "stop.circle")
         case .abandoned: ("Abandoned", "minus.circle")
-        case .completing: ("Completing", "circle.dotted")
+        case .completing: ("Completing…", "circle.dotted")
         case .deleting: ("Deleting…", "trash")
         case .active, ._empty, nil: ("Active", "circle.dotted")
         case .unknown: ("Unknown", "questionmark.circle")
@@ -329,6 +341,13 @@ package enum TaskDisplay {
     ) -> (text: String, isHistorical: Bool) {
         if task.lifecycle == .abandoned { return (lifecycleLabel(task).text, true) }
         if task.lifecycle == .stopped { return (lifecycleLabel(task).text, false) }
+        if task.lifecycle == .completing {
+            if task.cancellation?.value1.state == .failed_to_stop {
+                return ("Stop Unconfirmed · No New Work", false)
+            }
+            return ("Completing…", false)
+        }
+        if isOperatorCompleted(task) { return ("Finished · Marked Complete", false) }
         if let cancellation = task.cancellation?.value1 {
             switch cancellation.state {
             case .requested: return ("Stopping", false)

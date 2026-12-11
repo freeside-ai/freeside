@@ -146,7 +146,7 @@ import Testing
         var held: TaskStopModel.Confirmation?
         let menu = TaskActionsMenu(
             coordinator: coordinator, taskID: taskID, confirmation: Binding(get: { held }, set: { held = $0 }),
-            lineChange: .constant(nil))
+            completion: .constant(nil), lineChange: .constant(nil))
         #expect(menu.offersStop)
         #expect(!menu.isDisabled)
         menu.requestStop()

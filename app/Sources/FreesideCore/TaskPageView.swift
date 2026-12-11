@@ -43,6 +43,7 @@ struct TaskPageView: View {
     @Environment(\.executionHostNames) private var hosts
     @State private var disclosures: TaskTimelineDisclosurePreferences
     @State private var stopConfirmation: TaskStopModel.Confirmation?
+    @State private var completionConfirmation: TaskCompletionModel.Confirmation?
     @State private var lineChangeRequest: TaskLineChangeRequest?
     @State private var showsStopExplanation = false
     @State private var documentRequest: TaskDocumentRequest?
@@ -236,6 +237,9 @@ struct TaskPageView: View {
             .taskStopConfirmation(
                 $stopConfirmation, model: coordinator.taskStop, dynamicTypeSize: dynamicTypeSize
             )
+            .taskCompletionConfirmation(
+                $completionConfirmation, model: coordinator.taskCompletion, dynamicTypeSize: dynamicTypeSize
+            )
             #if os(iOS)
                 .taskLineChangePicker(
                     $lineChangeRequest, coordinator: coordinator, dynamicTypeSize: dynamicTypeSize)
@@ -291,6 +295,8 @@ struct TaskPageView: View {
             VStack(alignment: .leading, spacing: 22) {
                 stopStates
                     .background(alignment: .top) { bodyMarker("stop") }
+                completionStates
+                    .background(alignment: .top) { bodyMarker("completion") }
                 lineChangeStates
                     .background(alignment: .top) { bodyMarker("line-change") }
                 if let timeline, let current = currentRun(timeline) {
@@ -675,7 +681,7 @@ struct TaskPageView: View {
         TaskActionsMenu(
             coordinator: coordinator, taskID: snapshot.task.id,
             actions: Self.taskActions(timeline, task: taskIdentifiers(timeline), decision: decisionIdentifiers),
-            confirmation: $stopConfirmation, lineChange: $lineChangeRequest,
+            confirmation: $stopConfirmation, completion: $completionConfirmation, lineChange: $lineChangeRequest,
             rendersInteractiveControls: screenshotTimeline == nil, outlined: outlined)
     }
 
@@ -991,6 +997,11 @@ struct TaskPageView: View {
         let stop = TaskStopView(
             coordinator: coordinator, taskID: snapshot.task.id, explanationExpanded: $showsStopExplanation)
         if !stop.isQuiet { stop }
+    }
+
+    @ViewBuilder private var completionStates: some View {
+        let completion = TaskCompletionView(coordinator: coordinator, taskID: snapshot.task.id)
+        if !completion.isQuiet { completion }
     }
 
     @ViewBuilder private var lineChangeStates: some View {

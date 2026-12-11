@@ -321,19 +321,23 @@ import Testing
         #expect(!TaskStopView(coordinator: coordinator, taskID: taskID).isQuiet)
         #expect(
             !TaskActionsMenu(
-                coordinator: coordinator, taskID: taskID, confirmation: .constant(nil), lineChange: .constant(nil)
+                coordinator: coordinator, taskID: taskID, confirmation: .constant(nil), completion: .constant(nil),
+                lineChange: .constant(nil)
             ).offersLineChange)
         await release.open()
         await sending.value
         #expect(coordinator.tasks.first { $0.task.id == taskID }?.task.cancellation?.value1.state == .requested)
         #expect(!TaskStopView(coordinator: coordinator, taskID: taskID).isQuiet)
-        #expect(
-            !TaskActionsMenu(
-                coordinator: coordinator, taskID: taskID, confirmation: .constant(nil), lineChange: .constant(nil)
-            ).drawsMenu)
+        let stoppedMenu = TaskActionsMenu(
+            coordinator: coordinator, taskID: taskID, confirmation: .constant(nil), completion: .constant(nil),
+            lineChange: .constant(nil))
+        #expect(!stoppedMenu.offersStop)
+        #expect(!stoppedMenu.offersLineChange)
+        #expect(stoppedMenu.offersCompletion)
+        #expect(stoppedMenu.drawsMenu)
         let copying = TaskActionsMenu(
             coordinator: coordinator, taskID: taskID, actions: [.init(title: "Copy") {}], confirmation: .constant(nil),
-            lineChange: .constant(nil))
+            completion: .constant(nil), lineChange: .constant(nil))
         #expect(!copying.offersStop)
         #expect(copying.drawsMenu)
         #expect(!copying.isDisabled)
@@ -342,13 +346,14 @@ import Testing
     @Test func aPagesOwnItemsKeepTheMenuEnabledWhileStopIsUnavailable() async {
         let coordinator = await coordinator(MockServer())
         let stopOnly = TaskActionsMenu(
-            coordinator: coordinator, taskID: "task-missing", confirmation: .constant(nil), lineChange: .constant(nil))
+            coordinator: coordinator, taskID: "task-missing", confirmation: .constant(nil), completion: .constant(nil),
+            lineChange: .constant(nil))
         #expect(stopOnly.drawsMenu)
         #expect(stopOnly.isDisabled)
         #expect(stopOnly.stopIsUnavailable)
         let copying = TaskActionsMenu(
             coordinator: coordinator, taskID: "task-missing", actions: [.init(title: "Copy") {}],
-            confirmation: .constant(nil), lineChange: .constant(nil))
+            confirmation: .constant(nil), completion: .constant(nil), lineChange: .constant(nil))
         #expect(copying.offersStop)
         #expect(!copying.isDisabled)
     }

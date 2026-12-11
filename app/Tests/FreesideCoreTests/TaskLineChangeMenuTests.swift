@@ -132,7 +132,8 @@ import Testing
         let task = try #require(coordinator.tasks.first { TaskLineChangeMenu.offers($0.task) }).task
         let control = TaskLineChangeMenu(coordinator: coordinator, task: task, request: .constant(nil))
         let menu = TaskActionsMenu(
-            coordinator: coordinator, taskID: task.id, confirmation: .constant(nil), lineChange: .constant(nil))
+            coordinator: coordinator, taskID: task.id, confirmation: .constant(nil), completion: .constant(nil),
+            lineChange: .constant(nil))
         #expect(control.blockedReason == nil)
         #expect(menu.offersLineChange && menu.drawsMenu && !menu.isDisabled)
 

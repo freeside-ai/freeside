@@ -5925,8 +5925,8 @@
                                     Text(TaskDisplay.projectName(snapshot.task)).font(FreesideFont.callout)
                                     TaskActionsMenu(
                                         coordinator: coordinator, taskID: snapshot.task.id,
-                                        confirmation: .constant(nil), lineChange: .constant(nil),
-                                        rendersInteractiveControls: false)
+                                        confirmation: .constant(nil), completion: .constant(nil),
+                                        lineChange: .constant(nil), rendersInteractiveControls: false)
                                     TaskStopView(coordinator: coordinator, taskID: snapshot.task.id)
                                 }.padding(24).foregroundStyle(Color.ink).background(Color.ground))))
                     if state == "queued", let confirmation = coordinator.taskStop.prepare(taskID: snapshot.task.id) {
@@ -5937,6 +5937,57 @@
                                     TaskStopConfirmationView(entry: confirmation.entry, onConfirm: {}).content)))
                     }
                 }
+            }
+            var completable = try #require(
+                TaskFixtures.defaultTasks().first { $0.task.wip && TaskDisplay.offersCompletion($0.task) })
+            completable.task.display_names.task = .init(
+                text: "Update the release notes and verify the download links", source: ._operator)
+            let confirmCache = InMemoryCacheStore()
+            try confirmCache.save(
+                .init(
+                    cursors: .init(
+                        syncEpoch: "fixture-epoch", lastFullSnapshotRevision: completable.as_of_revision,
+                        highestObservedServerRevision: completable.as_of_revision), attentionItems: [],
+                    tasks: [completable]))
+            let confirmCoordinator = SyncCoordinator(client: APIClientFactory.mock(), cache: confirmCache)
+            confirmCoordinator.store.freshness = .fresh
+            if let confirmation = confirmCoordinator.taskCompletion.prepare(taskID: completable.task.id) {
+                for scheme in [ColorScheme.light, .dark] {
+                    surfaces.append(
+                        Surface(
+                            name: "task-complete-confirmation-\(scheme)", width: 390, colorScheme: scheme,
+                            view: AnyView(
+                                TaskCompletionConfirmationView(entry: confirmation.entry, onConfirm: {}).content)))
+                }
+            }
+            var completing = TaskFixtures.confirmedStopped(completable)
+            completing.task.lifecycle = .completing
+            completing.task.wip = completable.task.wip
+            completing.task.cancellation?.value1.state = .requested
+            completing.task.cancellation?.value1.acknowledgement = nil
+            let completingCache = InMemoryCacheStore()
+            try completingCache.save(
+                .init(
+                    cursors: .init(
+                        syncEpoch: "fixture-epoch", lastFullSnapshotRevision: completing.as_of_revision,
+                        highestObservedServerRevision: completing.as_of_revision), attentionItems: [],
+                    tasks: [completing]))
+            let completingCoordinator = SyncCoordinator(client: APIClientFactory.mock(), cache: completingCache)
+            completingCoordinator.store.freshness = .fresh
+            for scheme in [ColorScheme.light, .dark] {
+                surfaces.append(
+                    Surface(
+                        name: "task-complete-completing-\(scheme)", width: 390, colorScheme: scheme,
+                        view: AnyView(
+                            VStack(alignment: .leading, spacing: 16) {
+                                Text(completing.task.display_names.task.text).font(FreesideFont.title)
+                                Text(TaskDisplay.projectName(completing.task)).font(FreesideFont.callout)
+                                TaskActionsMenu(
+                                    coordinator: completingCoordinator, taskID: completing.task.id,
+                                    confirmation: .constant(nil), completion: .constant(nil),
+                                    lineChange: .constant(nil), rendersInteractiveControls: false)
+                                TaskStopView(coordinator: completingCoordinator, taskID: completing.task.id)
+                            }.padding(24).foregroundStyle(Color.ink).background(Color.ground))))
             }
             return surfaces
         }
