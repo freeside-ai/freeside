@@ -102,6 +102,7 @@ type layout struct {
 	messages, inputClosed                               string
 	dir, export, given, instructions, inputs, checkout  string
 	simulator, baseline, simulatorEnd, held, deviceHold string
+	codexHome, codexAuth, codexSchema                   string
 }
 
 func layoutFor(runsRoot, runID string) layout {
@@ -125,6 +126,8 @@ func layoutFor(runsRoot, runID string) layout {
 		simulator: simulator, baseline: filepath.Join(simulator, "baseline.json"),
 		simulatorEnd: filepath.Join(simulator, "ended.json"),
 		held:         filepath.Join(ctl, "held.json"), deviceHold: filepath.Join(ctl, "device-hold.json"),
+		codexHome: filepath.Join(runRoot, "codex-home"), codexAuth: filepath.Join(dir, "given", "auth.json"),
+		codexSchema: filepath.Join(dir, "given", "review-schema.json"),
 	}
 }
 
