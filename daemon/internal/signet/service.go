@@ -241,6 +241,7 @@ func (s *Service) submit(ctx context.Context, in ClientCommand) (CommandResult, 
 		return s.sendWriterMessage(ctx, in)
 	case domain.CommandKindDecision, "":
 		return s.submitDecision(ctx, in)
+	case domain.CommandKindCompleteTask:
 	}
 	return CommandResult{}, fmt.Errorf("submit command %q: %w", in.CommandID, domain.ErrInvalidCommandKind)
 }

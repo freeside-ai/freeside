@@ -57,7 +57,7 @@ func (r CommandReceipt) CommandID() string {
 		return r.ParkedTaskMove.CommandID
 	case CommandKindSetWorkflowPolicy:
 		return r.WorkflowPolicyChange.CommandID
-	case CommandKindDecision, CommandKindSubmitTask, CommandKindStopTask, CommandKindSendWriterMessage:
+	case CommandKindDecision, CommandKindSubmitTask, CommandKindStopTask, CommandKindCompleteTask, CommandKindSendWriterMessage:
 	}
 	return ""
 }
@@ -76,7 +76,7 @@ func (r CommandReceipt) Validate() error {
 		return r.ParkedTaskMove.Validate()
 	case CommandKindSetWorkflowPolicy:
 		return r.WorkflowPolicyChange.Validate()
-	case CommandKindDecision, CommandKindSubmitTask, CommandKindStopTask, CommandKindSendWriterMessage:
+	case CommandKindDecision, CommandKindSubmitTask, CommandKindStopTask, CommandKindCompleteTask, CommandKindSendWriterMessage:
 	}
 	return ErrCommandReceiptArms
 }

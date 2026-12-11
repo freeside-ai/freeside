@@ -15,6 +15,7 @@ const (
 	TaskEventStarted                 TaskEventKind = "task_started"
 	TaskEventCompleted               TaskEventKind = "task_completed"
 	TaskEventAbandoned               TaskEventKind = "task_abandoned"
+	TaskEventOperatorCompleted       TaskEventKind = "task_operator_completed"
 	TaskEventStopRequested           TaskEventKind = "stop_requested"
 	TaskEventStopped                 TaskEventKind = "task_stopped"
 	TaskEventStopFailed              TaskEventKind = "stop_failed"
@@ -33,7 +34,7 @@ const (
 )
 
 var AllTaskEventKinds = []TaskEventKind{
-	TaskEventCreated, TaskEventStarted, TaskEventCompleted, TaskEventAbandoned,
+	TaskEventCreated, TaskEventStarted, TaskEventCompleted, TaskEventAbandoned, TaskEventOperatorCompleted,
 	TaskEventStopRequested, TaskEventStopped, TaskEventStopFailed, TaskEventRunMilestone,
 	TaskEventReviewRequested, TaskEventReviewCompleted, TaskEventReviewFailed, TaskEventVerificationRecorded,
 	TaskEventCampaignAllocated, TaskEventSpecificationApproved,
@@ -43,7 +44,7 @@ var AllTaskEventKinds = []TaskEventKind{
 
 func (k TaskEventKind) valid() bool {
 	switch k {
-	case TaskEventCreated, TaskEventStarted, TaskEventCompleted, TaskEventAbandoned,
+	case TaskEventCreated, TaskEventStarted, TaskEventCompleted, TaskEventAbandoned, TaskEventOperatorCompleted,
 		TaskEventStopRequested, TaskEventStopped, TaskEventStopFailed, TaskEventRunMilestone,
 		TaskEventReviewRequested, TaskEventReviewCompleted, TaskEventReviewFailed, TaskEventVerificationRecorded,
 		TaskEventCampaignAllocated, TaskEventSpecificationApproved,
@@ -219,7 +220,7 @@ func (e TaskEvent) Validate() error {
 		return ErrTaskEventDetailMismatch
 	}
 	switch e.Kind {
-	case TaskEventStarted, TaskEventCompleted, TaskEventAbandoned:
+	case TaskEventStarted, TaskEventCompleted, TaskEventAbandoned, TaskEventOperatorCompleted:
 		return check(e.CampaignID != nil, true, false, false, false, false)
 	case TaskEventStopRequested, TaskEventStopped, TaskEventStopFailed:
 		return check(false, false, false, false, false, false)

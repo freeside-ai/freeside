@@ -134,6 +134,7 @@ public enum TaskFixtures {
             case .started: kind = .task_started
             case .completed: kind = .task_completed
             case .abandoned: kind = .task_abandoned
+            case .operator_completed: kind = .task_operator_completed
             case .unknown: continue
             }
             events.append(.init(kind: kind, recorded_at: fact.recorded_at, run_id: fact.run_id))

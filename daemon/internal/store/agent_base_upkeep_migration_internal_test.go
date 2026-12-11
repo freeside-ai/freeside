@@ -23,6 +23,9 @@ func rewindAdmittedAgentBases(t *testing.T, ctx context.Context, db *sql.DB) {
 func rewindAgentBaseBumpSchedule(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	execAll(t, ctx, db,
+		`DROP TABLE task_complete_commands`,
+		`DELETE FROM schema_migrations WHERE name = '0170_task_complete_commands.sql'`,
+		`DELETE FROM schema_migrations WHERE name = '0169_task_lifecycle_fact_kinds.sql'`,
 		`DROP TABLE default_branch_recipes`,
 		`DELETE FROM schema_migrations WHERE name = '0168_default_branch_recipes.sql'`,
 		`DROP INDEX attention_items_by_task`,

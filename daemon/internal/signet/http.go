@@ -492,6 +492,7 @@ func (h httpHandler) submitCommand(w http.ResponseWriter, r *http.Request, authe
 	case domain.CommandKindDecision, "":
 		h.submitDecisionCommand(w, r, request)
 		return
+	case domain.CommandKindCompleteTask:
 	}
 	writeJSON(w, http.StatusBadRequest, commandRequestRejection{
 		Message: "payload.kind is not a command kind this daemon serves",
@@ -720,7 +721,7 @@ func (h httpHandler) operatorCommand(
 			Kind domain.CommandKind `json:"kind"`
 			*SendWriterMessagePayload
 		}{SendWriterMessagePayload: &in.SendWriterMessage}
-	case domain.CommandKindDecision, domain.CommandKindSubmitTask, domain.CommandKindStopTask:
+	case domain.CommandKindDecision, domain.CommandKindSubmitTask, domain.CommandKindStopTask, domain.CommandKindCompleteTask:
 		writeJSON(w, http.StatusInternalServerError, errorResponse{Message: "internal server error"})
 		return
 	}

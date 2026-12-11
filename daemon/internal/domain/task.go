@@ -49,7 +49,7 @@ func (f TaskLifecycleFact) Validate() error {
 		if f.BindingUnitID == nil || *f.BindingUnitID == "" {
 			return fmt.Errorf("task lifecycle completed fact binding_unit_id: %w", ErrEmptyField)
 		}
-	case TaskLifecycleStarted, TaskLifecycleAbandoned:
+	case TaskLifecycleStarted, TaskLifecycleAbandoned, TaskLifecycleOperatorCompleted:
 		if f.BindingUnitID != nil {
 			return fmt.Errorf("task lifecycle %s fact binding_unit_id: %w", f.Kind, ErrInvalidTaskLifecycleFact)
 		}
@@ -76,14 +76,13 @@ func TaskWIP(t Task) bool {
 	if t.confirmedCancellationForCurrentEpisode() {
 		return false
 	}
-	current := t.LifecycleFacts[newestStart].CampaignID
 	for i := newestStart + 1; i < len(t.LifecycleFacts); i++ {
 		f := t.LifecycleFacts[i]
 		switch f.Kind {
 		case TaskLifecycleAbandoned:
 			return false
-		case TaskLifecycleCompleted:
-			if sameCampaign(f.CampaignID, current) && (f.EpisodeOrdinal == 0 || f.EpisodeOrdinal == t.LifecycleFacts[newestStart].Ordinal) {
+		case TaskLifecycleCompleted, TaskLifecycleOperatorCompleted:
+			if completesEpisode(f, t.LifecycleFacts[newestStart]) {
 				return false
 			}
 		case TaskLifecycleStarted:
@@ -92,14 +91,18 @@ func TaskWIP(t Task) bool {
 	return true
 }
 
+func completesEpisode(fact, start TaskLifecycleFact) bool {
+	return (fact.Kind == TaskLifecycleCompleted || fact.Kind == TaskLifecycleOperatorCompleted) &&
+		fact.Ordinal > start.Ordinal && sameCampaign(fact.CampaignID, start.CampaignID) &&
+		(fact.EpisodeOrdinal == 0 || fact.EpisodeOrdinal == start.Ordinal)
+}
+
 func (t Task) DisplayLifecycle(newest *RunLifecycle) *TaskLifecycle {
 	var value TaskLifecycle
 	start := t.CurrentStart()
 	if start != nil {
 		for _, fact := range t.LifecycleFacts {
-			if fact.Ordinal > start.Ordinal && fact.Kind == TaskLifecycleCompleted &&
-				sameCampaign(fact.CampaignID, start.CampaignID) &&
-				(fact.EpisodeOrdinal == 0 || fact.EpisodeOrdinal == start.Ordinal) {
+			if completesEpisode(fact, *start) {
 				value = TaskFinished
 				return &value
 			}

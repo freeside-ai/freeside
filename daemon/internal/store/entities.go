@@ -1856,7 +1856,7 @@ func decodeStoredCommand(
 }
 
 func (tx *WriteTx) PutCommand(ctx context.Context, command domain.Command) error {
-	if err := tx.rejectStopCommandID(ctx, command.CommandID); err != nil {
+	if err := tx.rejectTaskCommandID(ctx, command.CommandID); err != nil {
 		return err
 	}
 	if err := tx.rejectRecordedCommandID(ctx, command.CommandID); err != nil {

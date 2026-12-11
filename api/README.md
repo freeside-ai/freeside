@@ -120,6 +120,13 @@ daemon and the app beside the digest, and `GET /health` reports them as
   prompt in place of the loaded one, so an older app that never sends it
   gets the same answers as before, and an older daemon ignores the
   parameter from a newer app.
+- **Level 5 kept the floor at 0.** It added the `CompleteTaskRecord`
+  arm to `CommandResult.record`, a new `oneOf` arm in a response. Only an
+  app that sends `complete_task` can get that record, so a level 4 app
+  never meets it, and it reads the added `completing`, `operator_completed`,
+  and `task_operator_completed` values as `unknown`. The daemon still
+  serves it. A daemon that doesn't serve `complete_task` yet answers 400
+  with reason `unknown_command_kind`.
 
 ## Task Submission Duplicate Refusal
 

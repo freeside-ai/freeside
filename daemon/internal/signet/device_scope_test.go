@@ -233,16 +233,22 @@ func TestSubmitOnlyDeviceTransactionGateRefusesEveryOtherKind(t *testing.T) {
 		service *signet.Service
 		st      *store.Store
 		command signet.ClientCommand
+		want    error
 	}{
-		{svc, st, refreshCommand("cmd-refresh", "pool-a")},
-		{svc, st, reassignCommand("cmd-reassign", "pool-a", "enrollment-usage-1")},
-		{svc, st, lineCommand("cmd-line", taskID, new("codex-primary"))},
-		{svc, st, policyCommand("cmd-policy", nil, codexPrimary)},
-		{svc, st, workflowCommand("cmd-workflow", domain.WorkflowPolicyScopeGeneral, nil, domain.WorkflowGateIssueComment, new("true"), nil)},
-		{svc, st, moveCommand("cmd-move", taskID, "move-claude/claude_code")},
-		{svc, st, stopCommand(t, st, taskID, "cmd-stop")},
-		{svc, st, writerMessageCommand("cmd-message", "run-1", "inv-1", "hello")},
-		{decision.service, decision.store, commandOn(decision.item, "cmd-decision", domain.ActionDismiss)},
+		{svc, st, refreshCommand("cmd-refresh", "pool-a"), nil},
+		{svc, st, reassignCommand("cmd-reassign", "pool-a", "enrollment-usage-1"), nil},
+		{svc, st, lineCommand("cmd-line", taskID, new("codex-primary")), nil},
+		{svc, st, policyCommand("cmd-policy", nil, codexPrimary), nil},
+		{svc, st, workflowCommand("cmd-workflow", domain.WorkflowPolicyScopeGeneral, nil, domain.WorkflowGateIssueComment, new("true"), nil), nil},
+		{svc, st, moveCommand("cmd-move", taskID, "move-claude/claude_code"), nil},
+		{svc, st, stopCommand(t, st, taskID, "cmd-stop"), nil},
+		{svc, st, writerMessageCommand("cmd-message", "run-1", "inv-1", "hello"), nil},
+		{decision.service, decision.store, commandOn(decision.item, "cmd-decision", domain.ActionDismiss), nil},
+		{
+			svc, st,
+			signet.ClientCommand{CommandID: "cmd-complete", Kind: notServedBeforeAcceptance, ExpectedEntityVersion: 1},
+			domain.ErrInvalidCommandKind,
+		},
 	}
 	covered := map[domain.CommandKind]bool{domain.CommandKindSubmitTask: true}
 	for _, tc := range commands {
@@ -255,8 +261,12 @@ func TestSubmitOnlyDeviceTransactionGateRefusesEveryOtherKind(t *testing.T) {
 			command := tc.command
 			command.DeviceID = submitOnlyDevice
 			before := serverRevision(t, tc.st)
-			if _, err := tc.service.Submit(t.Context(), command); !errors.Is(err, signet.ErrDeviceScopeRefused) {
-				t.Fatalf("submit_only %s = %v, want ErrDeviceScopeRefused", kind, err)
+			want := tc.want
+			if want == nil {
+				want = signet.ErrDeviceScopeRefused
+			}
+			if _, err := tc.service.Submit(t.Context(), command); !errors.Is(err, want) {
+				t.Fatalf("submit_only %s = %v, want %v", kind, err, want)
 			}
 			if after := serverRevision(t, tc.st); after != before {
 				t.Fatalf("revision %d after a refused %s, want %d", after, kind, before)

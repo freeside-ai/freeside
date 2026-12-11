@@ -2625,7 +2625,7 @@ func normalizeConversation(conversation domain.Conversation) domain.Conversation
 }
 
 func normalizeCommandResult(result CommandResult) CommandResult {
-	if result.Submission != nil || result.Stop != nil {
+	if result.Submission != nil || result.Stop != nil || result.Complete != nil {
 		return result
 	}
 	result.Record.ArtifactDigests = nonNilSlice(result.Record.ArtifactDigests)

@@ -40,6 +40,8 @@ func taskHistoryEvents(
 			kind = domain.TaskEventCompleted
 		case domain.TaskLifecycleAbandoned:
 			kind = domain.TaskEventAbandoned
+		case domain.TaskLifecycleOperatorCompleted:
+			kind = domain.TaskEventOperatorCompleted
 		}
 		events = append(events, domain.TaskEvent{Kind: kind, RecordedAt: fact.RecordedAt, RunID: &fact.RunID, CampaignID: fact.CampaignID})
 	}

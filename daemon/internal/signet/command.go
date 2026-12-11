@@ -205,6 +205,7 @@ func decisionMessage(payload DecisionPayload) (string, error) {
 type CommandResult struct {
 	Record          domain.Command
 	Stop            *domain.StopTaskReceipt
+	Complete        *domain.CompleteTaskReceipt
 	Submission      *domain.TaskSubmission
 	Receipt         *domain.CommandReceipt
 	OperatorMessage *domain.OperatorMessage
@@ -232,6 +233,11 @@ func (r CommandResult) MarshalJSON() ([]byte, error) {
 			Kind domain.CommandKind `json:"kind"`
 			domain.StopTaskReceipt
 		}{domain.CommandKindStopTask, *r.Stop}
+	} else if r.Complete != nil {
+		wire.Record = struct {
+			Kind domain.CommandKind `json:"kind"`
+			domain.CompleteTaskReceipt
+		}{domain.CommandKindCompleteTask, *r.Complete}
 	} else if r.Receipt != nil {
 		record, err := kindedReceiptRecord(*r.Receipt)
 		if err != nil {
@@ -307,7 +313,7 @@ func kindedReceiptRecord(receipt domain.CommandReceipt) (any, error) {
 			wireTaskLines(move.Lines),
 		}, nil
 	case domain.CommandKindDecision, domain.CommandKindSubmitTask, domain.CommandKindStopTask,
-		domain.CommandKindSendWriterMessage:
+		domain.CommandKindCompleteTask, domain.CommandKindSendWriterMessage:
 	}
 	return nil, domain.ErrCommandReceiptArms
 }
