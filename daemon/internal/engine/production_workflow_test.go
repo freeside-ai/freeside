@@ -206,7 +206,7 @@ func TestProductionReadyItemPreservesReadinessSummary(t *testing.T) {
 				t.Fatalf("test verdict: %v", err)
 			}
 			readiness := productionReadiness{verdict: verdict, detail: detailFor(verdict)}
-			item, err := w.readyItem(t.Context(), task, checkpoint, published, readiness, yieldHistory)
+			item, err := w.readyItem(t.Context(), task, false, checkpoint, published, readiness, yieldHistory)
 			if err != nil {
 				t.Fatalf("readyItem: %v", err)
 			}
@@ -236,7 +236,7 @@ func TestProductionBlockedItemCarriesInvocationBoundSummary(t *testing.T) {
 	}
 	summary := summaryClaimFixture(task.ProducingInvocationID, "Publication stopped at the trust gate.")
 	w := &productionPublicationWorkflow{now: func() time.Time { return time.Unix(1, 0).UTC() }}
-	item, err := w.blockedItem(t.Context(), task, importer.Result{
+	item, err := w.blockedItem(t.Context(), task, false, importer.Result{
 		CommitSHA: strings.Repeat("b", 40), Claims: []domain.AgentClaim{summary},
 	}, nil, "Trust evaluation failed.")
 	if err != nil {

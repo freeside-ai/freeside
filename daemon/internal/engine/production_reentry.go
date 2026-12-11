@@ -308,23 +308,33 @@ func (w *productionPublicationWorkflow) reconcileReentryTask(
 	fetched, err := w.transport.FetchHead(ctx, checkout, cycle.branch, task.HeadSHA)
 	if err != nil {
 		if errors.Is(err, publish.ErrRemoteMissingHead) {
-			return w.stopReentryCycle(ctx, task, reentryMissingHeadReason(task, cycle.branch), nil)
+			return w.stopReentryCycle(ctx, task, binding.checksOnly(), reentryMissingHeadReason(task, cycle.branch), nil)
 		}
 		return w.publicationTransportFailure(ctx, task, "fetch pull request head", err)
 	}
 	if !fetched.DescendsFromBase {
 		if task.answersExternalReview() && !task.Successor.HandsBack() {
-			return w.stopReentryCycle(ctx, task, fmt.Sprintf(
+			return w.stopReentryCycle(ctx, task, binding.checksOnly(), fmt.Sprintf(
 				"Freeside did not review pull request head %s again because it does not descend from the reviewed base %s. That is expected after the base advanced: the last review covered their merge, and this cycle reviews only the head.",
 				task.HeadSHA, base.BaseSHA), nil)
 		}
-		return w.stopReentryCycle(ctx, task, reentryUndescendedHeadReason(task, base.BaseSHA), nil)
+		return w.stopReentryCycle(ctx, task, binding.checksOnly(), reentryUndescendedHeadReason(task, base.BaseSHA), nil)
 	}
 	reviewInstructions, heldOutcome, err := w.exactBaseReviewInstructions(
 		ctx, task, checkout, filepath.Join(scratch, "base-instructions"), base.BaseSHA)
 	if err != nil || heldOutcome != nil {
 		if heldOutcome != nil {
 			return *heldOutcome, nil
+		}
+		return productionTaskOutcome{}, err
+	}
+	binding, err = w.resolveCordonedCycleRecipe(ctx, binding, checkoutDir)
+	if err != nil {
+		var unreadable *unreadableDefaultBranchRecipeError
+		if errors.As(err, &unreadable) {
+			return w.stopReentryCycle(ctx, task, binding.checksOnly(), fmt.Sprintf(
+				"Readiness re-entry stopped because the default branch has no readable verification recipe at commit %s (%s). Add a readable .freeside/verify.json to the default branch and rerun the work.",
+				unreadable.commit, reentryQuoted(unreadable.Error())), nil)
 		}
 		return productionTaskOutcome{}, err
 	}
@@ -344,11 +354,15 @@ func (w *productionPublicationWorkflow) reconcileReentryTask(
 			"ready item %q has no verification checkpoint: %w",
 			task.readyItemID(), domain.ErrParentKeyMismatch)
 	}
-	recipes, err := w.recipes(ctx, task.RunID)
+	recipes, err := w.recipes(ctx, task.RunID, binding.checksOnly())
 	if err != nil {
 		return productionTaskOutcome{}, err
 	}
-	if !readyExists && !recipes[binding.boundRecipe()] {
+	recipe, err := binding.boundRecipe()
+	if err != nil {
+		return productionTaskOutcome{}, err
+	}
+	if !readyExists && !recipes[recipe] {
 		return w.holdBlockedTask(ctx, task, held,
 			"Readiness re-entry is durably held because current trust no longer approves the admitted project-image recipe. Restore that approval to resume.",
 			domain.HoldRecipeRevoked)
@@ -363,7 +377,7 @@ func (w *productionPublicationWorkflow) reconcileReentryTask(
 			if err := w.recordVerificationStopped(ctx, task); err != nil {
 				return productionTaskOutcome{}, err
 			}
-			return w.stopReentryCycle(ctx, task, reason, nil)
+			return w.stopReentryCycle(ctx, task, binding.checksOnly(), reason, nil)
 		}
 		if err != nil {
 			return productionTaskOutcome{}, err
@@ -375,7 +389,7 @@ func (w *productionPublicationWorkflow) reconcileReentryTask(
 		}
 	}
 	if !stored.clean() {
-		return w.stopReentryCycle(ctx, task, fmt.Sprintf(
+		return w.stopReentryCycle(ctx, task, binding.checksOnly(), fmt.Sprintf(
 			"Readiness re-entry stopped because verification of pull request head %s against base %s did not pass cleanly. Inspect the verification evidence.",
 			task.HeadSHA, base.BaseSHA), stored.Artifacts)
 	}
@@ -516,6 +530,7 @@ func reentryMemoryLimitReason(
 func (w *productionPublicationWorkflow) stopReentryCycle(
 	ctx context.Context,
 	task productionPublicationTask,
+	checksOnly bool,
 	reason string,
 	artifacts []domain.Artifact,
 ) (productionTaskOutcome, error) {
@@ -534,7 +549,7 @@ func (w *productionPublicationWorkflow) stopReentryCycle(
 		return productionTaskOutcome{}, err
 	}
 	reference := pull.reference()
-	recipes, err := w.recipes(ctx, task.RunID)
+	recipes, err := w.recipes(ctx, task.RunID, checksOnly)
 	if err != nil {
 		return productionTaskOutcome{}, err
 	}
@@ -703,14 +718,16 @@ func (w *productionPublicationWorkflow) verifyReentry(
 	if err != nil {
 		return productionReentryCheckpoint{}, err
 	}
-	if binding, err = w.bindMovedMode(ctx, binding); err != nil {
-		return productionReentryCheckpoint{}, err
+	if !binding.checksOnly() || binding.cordonedRecipe == "" {
+		if binding, err = w.resolveCordonedCycleRecipe(ctx, binding, checkoutDir); err != nil {
+			return productionReentryCheckpoint{}, err
+		}
 	}
 	binding, err = w.bindReentryImage(ctx, task, binding, checkoutDir, workspaceSHA)
 	if err != nil {
 		return productionReentryCheckpoint{}, err
 	}
-	recipes, err := w.recipes(ctx, task.RunID)
+	recipes, err := w.recipes(ctx, task.RunID, binding.checksOnly())
 	if err != nil {
 		return productionReentryCheckpoint{}, err
 	}
@@ -760,7 +777,11 @@ func (w *productionPublicationWorkflow) verifyReentry(
 		}
 		return productionReentryCheckpoint{}, fmt.Errorf("clean re-entry verification: %w", err)
 	}
-	if verified.HeadSHA != task.HeadSHA || verified.RecipeDigest != binding.boundRecipe() {
+	wantRecipe, err := binding.boundRecipe()
+	if err != nil {
+		return productionReentryCheckpoint{}, err
+	}
+	if verified.HeadSHA != task.HeadSHA || verified.RecipeDigest != wantRecipe {
 		return productionReentryCheckpoint{}, fmt.Errorf(
 			"re-entry verification disagrees with project-image binding: %w",
 			domain.ErrParentKeyMismatch)
@@ -858,8 +879,12 @@ func (w *productionPublicationWorkflow) reuseReentryVerification(
 		return productionReentryCheckpoint{}, false, fmt.Errorf(
 			"re-entry predecessor verification report: %w", errors.Join(err, domain.ErrParentKeyMismatch))
 	}
+	wantRecipe, err := binding.boundRecipe()
+	if err != nil {
+		return productionReentryCheckpoint{}, false, err
+	}
 	if verified.HeadSHA != task.HeadSHA || verified.BaseSHA != baseSHA || verified.EvaluatedSHA != "" ||
-		verified.RecipeDigest != binding.boundRecipe() ||
+		verified.RecipeDigest != wantRecipe ||
 		verified.Outcome != verify.OutcomePassed || len(verified.Findings) != 0 {
 		return productionReentryCheckpoint{}, false, nil
 	}
@@ -1167,6 +1192,10 @@ func (w *productionPublicationWorkflow) loadReentryCheckpoint(
 			validCommitSHA(checkpoint.TreeSHA) && checkpoint.ReusedInvocationID == "") ||
 		(checkpoint.Version == productionReentryCheckpointVersionV1 &&
 			checkpoint.TreeSHA == "" && checkpoint.ReusedInvocationID == "")
+	wantRecipe, err := binding.boundRecipe()
+	if err != nil {
+		return productionReentryCheckpoint{}, false, err
+	}
 	if !versionAgrees ||
 		checkpoint.TaskKey != task.intentKey() ||
 		checkpoint.ProjectImage != binding.verificationImage().ID ||
@@ -1174,7 +1203,7 @@ func (w *productionPublicationWorkflow) loadReentryCheckpoint(
 		checkpoint.EvaluatedSHA != binding.evaluatedSHA ||
 		(checkpoint.Outcome != domain.VerificationPassed &&
 			checkpoint.Outcome != domain.VerificationFailed) ||
-		checkpoint.RecipeDigest != binding.boundRecipe() ||
+		checkpoint.RecipeDigest != wantRecipe ||
 		checkpoint.EvidenceSnapshotDigest != evidenceDigest {
 		return productionReentryCheckpoint{}, false, fmt.Errorf(
 			"production re-entry checkpoint disagrees with task: %w", domain.ErrParentKeyMismatch)
@@ -1240,7 +1269,7 @@ func (w *productionPublicationWorkflow) completeReentryTask(
 		ctx, task, binding, checkpoint, reviewInstructions)
 	if err != nil {
 		if errors.Is(err, errShadowReviewStopped) {
-			return w.stopReentryCycle(ctx, task,
+			return w.stopReentryCycle(ctx, task, binding.checksOnly(),
 				"Readiness re-entry stopped because an operator stopped the run on a shadow review finding.",
 				nil)
 		}
@@ -1268,7 +1297,7 @@ func (w *productionPublicationWorkflow) completeReentryTask(
 			return *outcome, err
 		}
 		if task.Successor.ReworksCheckFailure() {
-			return w.remediateCheckFailure(ctx, task, checkoutDir)
+			return w.remediateCheckFailure(ctx, task, binding.checksOnly(), checkoutDir)
 		}
 		readiness, _, err = w.withPublishedHandoff(ctx, task, binding, readiness)
 	} else {
@@ -1291,14 +1320,14 @@ func (w *productionPublicationWorkflow) completeReentryTask(
 		if err := persistReadiness(ctx); err != nil {
 			return productionTaskOutcome{}, err
 		}
-		ready, err := w.readyItem(ctx, task, checkpoint, published, readiness, yieldHistory)
+		ready, err := w.readyItem(ctx, task, binding.checksOnly(), checkpoint, published, readiness, yieldHistory)
 		if err != nil {
 			return productionTaskOutcome{}, err
 		}
 		live, err := w.transport.FetchHead(ctx, checkout, cycle.branch, task.HeadSHA)
 		if err != nil {
 			if errors.Is(err, publish.ErrRemoteMissingHead) {
-				return w.stopReentryCycle(ctx, task, reentryMissingHeadReason(task, cycle.branch), nil)
+				return w.stopReentryCycle(ctx, task, binding.checksOnly(), reentryMissingHeadReason(task, cycle.branch), nil)
 			}
 			return w.publicationTransportFailure(ctx, task, "observe pull request head before readiness", err)
 		}

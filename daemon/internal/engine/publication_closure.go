@@ -353,7 +353,10 @@ func (w *productionPublicationWorkflow) publicationClosureMerge(
 	targetBaseSHA string,
 	checkpoint productionVerificationCheckpoint,
 ) (domain.ProspectiveMerge, error) {
-	recipe := binding.boundRecipe()
+	recipe, err := binding.boundRecipe()
+	if err != nil {
+		return domain.ProspectiveMerge{}, err
+	}
 	identity, err := publicationIdentity(publish.Candidate{
 		Repo: binding.admission.Base.Repo, BaseRef: binding.admission.Base.BaseRef,
 		HeadSHA: task.HeadSHA, Artifacts: checkpoint.Artifacts, RecipeDigest: &recipe,

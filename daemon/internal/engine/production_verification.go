@@ -101,39 +101,84 @@ func digestProductionBytes(body []byte) domain.Digest {
 	return domain.Digest(contentaddr.Format(sum[:]))
 }
 
+type unreadableDefaultBranchRecipeError struct {
+	commit string
+	err    error
+}
+
+func (e *unreadableDefaultBranchRecipeError) Error() string {
+	return fmt.Sprintf("default branch has no readable verification recipe at commit %s: %v", e.commit, e.err)
+}
+
+func (e *unreadableDefaultBranchRecipeError) Unwrap() error { return e.err }
+
 func (w *productionPublicationWorkflow) verificationRoomAndRecipe(
 	ctx context.Context, task productionPublicationTask, binding productionBinding, checkoutDir string,
 ) (ProductionVerificationRoom, []byte, error) {
 	if binding.checksOnly() {
-		recipe, err := w.recipeAtCommit(ctx, binding, checkoutDir)
+		if _, err := binding.boundRecipe(); err != nil {
+			return nil, nil, err
+		}
+		recipe, err := w.readDefaultBranchRecipe(ctx, binding, checkoutDir)
 		return nil, recipe, err
 	}
 	return w.roomAndRecipe(ctx, task, binding, binding.verificationImage())
 }
 
-func (b productionBinding) recipeCommit() string {
-	if b.recipeBinding != nil {
-		return b.recipeBinding.CommitSHA
+func (w *productionPublicationWorkflow) resolveCordonedCycleRecipe(
+	ctx context.Context, binding productionBinding, checkoutDir string,
+) (productionBinding, error) {
+	binding, err := w.bindMovedMode(ctx, binding)
+	if err != nil {
+		return productionBinding{}, err
 	}
-	return b.image.CommitSHA
+	if !binding.checksOnly() {
+		return binding, nil
+	}
+	binding.cordonedRecipe = ""
+	recipe, err := w.readDefaultBranchRecipe(ctx, binding, checkoutDir)
+	if err != nil {
+		return productionBinding{}, err
+	}
+	binding.cordonedRecipe = verify.RecipeDigest(recipe)
+	return binding, nil
 }
 
-func (w *productionPublicationWorkflow) recipeAtCommit(
+func (w *productionPublicationWorkflow) readDefaultBranchRecipe(
 	ctx context.Context, binding productionBinding, checkoutDir string,
 ) ([]byte, error) {
-	commit := binding.recipeCommit()
+	commit := binding.admission.Base.BaseSHA
 	readCtx, cancel := context.WithTimeout(ctx, w.recipeReadTimeout)
 	recipe, err := verify.ReadRecipeAtCommit(readCtx, "git", checkoutDir, commit)
 	cancel()
 	if err != nil {
 		if ctx.Err() != nil || !errors.Is(err, verify.ErrRecipeUnreadable) {
-			err = productionPublicationRetryableError(err)
+			return nil, fmt.Errorf("load default-branch recipe at %s: %w", commit, productionPublicationRetryableError(err))
 		}
-		return nil, fmt.Errorf("load the recipe at its bound commit %s: %w", commit, err)
+		return nil, &unreadableDefaultBranchRecipeError{commit: commit, err: err}
 	}
-	if got := verify.RecipeDigest(recipe); got != binding.boundRecipe() {
-		return nil, fmt.Errorf("recipe at its bound commit %s has digest %s, want %s: %w",
-			commit, got, binding.boundRecipe(), domain.ErrParentKeyMismatch)
+	digest := verify.RecipeDigest(recipe)
+	if binding.cordonedRecipe != "" && digest != binding.cordonedRecipe {
+		return nil, fmt.Errorf("default-branch recipe at %s has digest %s, want %s: %w",
+			commit, digest, binding.cordonedRecipe, domain.ErrParentKeyMismatch)
+	}
+	if w.store != nil {
+		observedAt := time.Now().UTC()
+		if w.now != nil {
+			observedAt = w.now().UTC()
+		}
+		record := domain.DefaultBranchRecipe{
+			RepositoryID: binding.admission.Base.RepositoryID,
+			Branch:       binding.admission.Base.BaseRef,
+			RecipeDigest: digest,
+			CommitSHA:    commit,
+			ObservedAt:   observedAt,
+		}
+		if err := w.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+			return tx.RecordDefaultBranchRecipe(ctx, record)
+		}); err != nil {
+			return nil, fmt.Errorf("record default-branch recipe at %s: %w", commit, err)
+		}
 	}
 	return recipe, nil
 }
@@ -156,7 +201,7 @@ func (w *productionPublicationWorkflow) verificationRooms(
 	}
 	parsed, err := verify.ParseRecipe(recipe)
 	if err != nil && checksOnly {
-		return verificationRoomSet{}, fmt.Errorf("recipe at its bound commit %s: %w", binding.recipeCommit(), err)
+		return verificationRoomSet{}, fmt.Errorf("recipe on the default branch at %s: %w", binding.admission.Base.BaseSHA, err)
 	}
 	runs := func(class verify.ExecutionClass) bool { return parsed.RunsClass(class, changes) }
 	if err != nil || !slices.ContainsFunc(routed, runs) {
@@ -430,7 +475,10 @@ func selfCheckHistoryRefusedVerification(
 			"Freeside did not verify candidate %s. No verification command ran.\n\n"+
 			"%s, then rerun the work.\n",
 		selfCheckHistoryRefusedLine(refused), headSHA, refused.remedy())
-	recipe := binding.boundRecipe()
+	recipe, err := binding.boundRecipe()
+	if err != nil {
+		return verify.Result{}, err
+	}
 	evidence, err := daemonVerificationEvidence(task.verificationInvocationID(), headSHA, recipe,
 		content, binding.export.RecordedAt, approvedRecipes)
 	if err != nil {
@@ -469,7 +517,10 @@ func hostVerificationRefusedVerification(
 			"Freeside did not verify candidate %s. No verification command ran.\n\n"+
 			"Configure and prove the executor (freesided -macverify-root and -run-conformance), then rerun the work.\n",
 		hostVerificationRefusedLine(unavailable), headSHA)
-	recipe := binding.boundRecipe()
+	recipe, err := binding.boundRecipe()
+	if err != nil {
+		return verify.Result{}, err
+	}
 	evidence, err := daemonVerificationEvidence(task.verificationInvocationID(), headSHA, recipe,
 		content, binding.export.RecordedAt, approvedRecipes)
 	if err != nil {
@@ -673,10 +724,14 @@ func (w *productionPublicationWorkflow) roomAndRecipe(
 			verify.DefaultMaxRecipeBytes,
 		)
 	}
-	if got := verify.RecipeDigest(recipe); got != binding.boundRecipe() {
+	want, err := binding.boundRecipe()
+	if err != nil {
+		return nil, nil, err
+	}
+	if got := verify.RecipeDigest(recipe); got != want {
 		return nil, nil, fmt.Errorf(
 			"project-image verification recipe digest %s, want %s: %w",
-			got, binding.boundRecipe(), domain.ErrParentKeyMismatch,
+			got, want, domain.ErrParentKeyMismatch,
 		)
 	}
 	return room, recipe, nil
@@ -742,15 +797,18 @@ func (w *productionPublicationWorkflow) verifyAndCheckpoint(
 	imported importer.Result,
 	checkoutDir string,
 ) (productionVerificationCheckpoint, error) {
-	binding, err := w.bindMovedMode(ctx, binding)
-	if err != nil {
-		return productionVerificationCheckpoint{}, err
+	if !binding.checksOnly() || binding.cordonedRecipe == "" {
+		var err error
+		binding, err = w.resolveCordonedCycleRecipe(ctx, binding, checkoutDir)
+		if err != nil {
+			return productionVerificationCheckpoint{}, err
+		}
 	}
 	binding, refusal, err := w.bindFirstCycleImage(ctx, task, binding, imported, checkoutDir)
 	if err != nil {
 		return productionVerificationCheckpoint{}, err
 	}
-	recipes, err := w.recipes(ctx, task.RunID)
+	recipes, err := w.recipes(ctx, task.RunID, binding.checksOnly())
 	if err != nil {
 		return productionVerificationCheckpoint{}, err
 	}
@@ -766,7 +824,11 @@ func (w *productionPublicationWorkflow) verifyAndCheckpoint(
 			return productionVerificationCheckpoint{}, err
 		}
 	}
-	if verified.HeadSHA != imported.CommitSHA || verified.RecipeDigest != binding.boundRecipe() {
+	wantRecipe, err := binding.boundRecipe()
+	if err != nil {
+		return productionVerificationCheckpoint{}, err
+	}
+	if verified.HeadSHA != imported.CommitSHA || verified.RecipeDigest != wantRecipe {
 		return productionVerificationCheckpoint{}, fmt.Errorf("verification disagrees with project-image binding: %w",
 			domain.ErrParentKeyMismatch)
 	}
@@ -1038,6 +1100,10 @@ func (w *productionPublicationWorkflow) loadCheckpoint(
 	if err != nil {
 		return productionVerificationCheckpoint{}, false, err
 	}
+	wantRecipe, err := binding.boundRecipe()
+	if err != nil {
+		return productionVerificationCheckpoint{}, false, err
+	}
 	authorization := checkpoint.Authorization
 	versionMatches := checkpoint.Version == productionVerificationVersion &&
 		checkpoint.HeadSHA == task.HeadSHA
@@ -1049,7 +1115,7 @@ func (w *productionPublicationWorkflow) loadCheckpoint(
 		authorization.BaseSHA != binding.admission.Base.BaseSHA ||
 		authorization.HeadSHA != task.HeadSHA ||
 		authorization.ImportResultDigest != importDigest ||
-		authorization.VerificationRecipeDigest != binding.boundRecipe() ||
+		authorization.VerificationRecipeDigest != wantRecipe ||
 		authorization.EvidenceSnapshotDigest != evidenceDigest ||
 		authorization.TrustProfileDigest != binding.profile.ProfileDigest ||
 		authorization.InvocationID != task.verificationInvocationID() {

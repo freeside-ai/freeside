@@ -73,7 +73,7 @@ func (w *productionPublicationWorkflow) reconcileHandoff(
 		return check, nil, nil
 	}
 	block := func(reason string, artifacts []domain.Artifact) (domain.HandoffCheck, *productionTaskOutcome, error) {
-		outcome, err := w.blockHandoff(ctx, task, binding.run, checkpoint, artifacts, reason)
+		outcome, err := w.blockHandoff(ctx, task, binding, checkpoint, artifacts, reason)
 		return domain.HandoffCheck{}, &outcome, err
 	}
 	if task.HeadSHA == check.TipSHA {
@@ -129,6 +129,20 @@ func (w *productionPublicationWorkflow) reconcileHandoff(
 		}
 		return block(productionBlockHandoffVerification, stop.Artifacts)
 	}
+	cycle, err = w.resolveCordonedCycleRecipe(ctx, cycle, checkoutDir)
+	if err != nil {
+		var unreadable *unreadableDefaultBranchRecipeError
+		if errors.As(err, &unreadable) {
+			reason := domain.PublicationBlockDefaultBranchRecipeUnreadable(unreadable.commit)
+			if task.reentersInPlace() {
+				reason = fmt.Sprintf(
+					"Handoff check stopped because the default branch has no readable verification recipe at commit %s (%s). Add a readable .freeside/verify.json to the default branch and rerun the work.",
+					unreadable.commit, reentryQuoted(unreadable.Error()))
+			}
+			return block(reason, checkpoint.Artifacts)
+		}
+		return domain.HandoffCheck{}, nil, err
+	}
 	if err := w.resolveVerificationImage(ctx, &cycle, merge); err != nil {
 		return domain.HandoffCheck{}, nil, err
 	}
@@ -151,7 +165,7 @@ func (w *productionPublicationWorkflow) reconcileHandoff(
 			if err := w.recordVerificationStopped(ctx, verifyTask); err != nil {
 				return domain.HandoffCheck{}, nil, err
 			}
-			artifacts, err := w.recordHandoffStop(ctx, task, binding, check, merge, account, createdAt)
+			artifacts, err := w.recordHandoffStop(ctx, task, cycle, check, merge, account, createdAt)
 			if err != nil {
 				return domain.HandoffCheck{}, nil, err
 			}
@@ -171,7 +185,7 @@ func (w *productionPublicationWorkflow) reconcileHandoff(
 	if !stored.clean() {
 		return block(productionBlockHandoffVerification, stored.Artifacts)
 	}
-	proved, err := w.proveHandoffMerge(ctx, binding, check, identity)
+	proved, err := w.proveHandoffMerge(ctx, cycle, check, identity)
 	if err != nil {
 		return domain.HandoffCheck{}, nil, err
 	}
@@ -260,7 +274,11 @@ func (w *productionPublicationWorkflow) proveHandoffMerge(
 	}
 	tip := binding.admission.Base
 	tip.BaseSHA = check.TipSHA
-	proof, err := domain.NewProspectiveMergeCheckProof(*cleanVerification, identity, tip, binding.boundRecipe())
+	recipe, err := binding.boundRecipe()
+	if err != nil {
+		return domain.HandoffCheck{}, err
+	}
+	proof, err := domain.NewProspectiveMergeCheckProof(*cleanVerification, identity, tip, recipe)
 	if err != nil {
 		return domain.HandoffCheck{}, err
 	}
@@ -283,19 +301,19 @@ func (w *productionPublicationWorkflow) proveHandoffMerge(
 func (w *productionPublicationWorkflow) blockHandoff(
 	ctx context.Context,
 	task productionPublicationTask,
-	run domain.Run,
+	binding productionBinding,
 	checkpoint productionVerificationCheckpoint,
 	artifacts []domain.Artifact,
 	reason string,
 ) (productionTaskOutcome, error) {
 	if task.reentersInPlace() {
-		return w.stopReentryCycle(ctx, task, reason, artifacts)
+		return w.stopReentryCycle(ctx, task, binding.checksOnly(), reason, artifacts)
 	}
 	facts, err := definitivePublishBlockFacts(reason)
 	if err != nil {
 		return productionTaskOutcome{}, err
 	}
-	return w.completeBlockedTask(ctx, task, run, checkpoint.Imported, artifacts,
+	return w.completeBlockedTask(ctx, task, binding.run, binding.checksOnly(), checkpoint.Imported, artifacts,
 		reason, productionShadowStopBlockActions, facts)
 }
 
@@ -352,12 +370,16 @@ func (w *productionPublicationWorkflow) recordHandoffStop(
 	mergeSHA, account string,
 	createdAt time.Time,
 ) ([]domain.Artifact, error) {
-	recipes, err := w.recipes(ctx, task.RunID)
+	recipes, err := w.recipes(ctx, task.RunID, binding.checksOnly())
+	if err != nil {
+		return nil, err
+	}
+	recipe, err := binding.boundRecipe()
 	if err != nil {
 		return nil, err
 	}
 	evidence, err := daemonVerificationEvidence(handoffVerificationInvocationID(task), task.HeadSHA,
-		binding.boundRecipe(), account, createdAt, recipes)
+		recipe, account, createdAt, recipes)
 	if err != nil {
 		return nil, err
 	}
@@ -490,7 +512,7 @@ func (w *productionPublicationWorkflow) handoffBlockArtifacts(
 	if stopped {
 		return stop.Artifacts, nil
 	}
-	merge, err := w.loadHandoffCheckpointMerge(ctx, task)
+	merge, recipe, err := w.loadHandoffCheckpointMerge(ctx, task)
 	if err != nil {
 		return nil, err
 	}
@@ -498,6 +520,9 @@ func (w *productionPublicationWorkflow) handoffBlockArtifacts(
 	cycle.admission.Base.BaseSHA = check.TipSHA
 	cycle.evaluatedSHA = merge
 	cycle.remediation = nil
+	if cycle.checksOnly() {
+		cycle.cordonedRecipe = recipe
+	}
 	if err := w.resolveVerificationImage(ctx, &cycle, merge); err != nil {
 		return nil, err
 	}
@@ -516,15 +541,19 @@ func (w *productionPublicationWorkflow) handoffBlockArtifacts(
 
 func (w *productionPublicationWorkflow) loadHandoffCheckpointMerge(
 	ctx context.Context, task productionPublicationTask,
-) (string, error) {
-	var merge string
+) (string, domain.Digest, error) {
+	var (
+		merge  string
+		recipe domain.Digest
+	)
 	err := w.store.Read(ctx, func(tx *store.ReadTx) error {
 		entry, err := tx.GetInbox(ctx, handoffCheckpointKey(task))
 		if err != nil {
 			return err
 		}
 		var row struct {
-			EvaluatedSHA string `json:"evaluated_sha"`
+			EvaluatedSHA string        `json:"evaluated_sha"`
+			RecipeDigest domain.Digest `json:"recipe_digest"`
 		}
 		if entry.Kind != productionReentryCheckpointKind {
 			return domain.ErrParentKeyMismatch
@@ -533,12 +562,13 @@ func (w *productionPublicationWorkflow) loadHandoffCheckpointMerge(
 			return errors.Join(err, domain.ErrParentKeyMismatch)
 		}
 		merge = row.EvaluatedSHA
+		recipe = row.RecipeDigest
 		return nil
 	})
 	if err == nil && merge == "" {
 		err = fmt.Errorf("handoff checkpoint of %s names no merge: %w", task.handoffID(), domain.ErrParentKeyMismatch)
 	}
-	return merge, err
+	return merge, recipe, err
 }
 
 func (w *productionPublicationWorkflow) taskRecordedAt(
@@ -595,7 +625,7 @@ func (w *productionPublicationWorkflow) remediateHandoffConflict(
 	conflict handoffConflict,
 ) (domain.HandoffCheck, *productionTaskOutcome, error) {
 	block := func() (domain.HandoffCheck, *productionTaskOutcome, error) {
-		outcome, err := w.blockHandoff(ctx, task, binding.run, checkpoint,
+		outcome, err := w.blockHandoff(ctx, task, binding, checkpoint,
 			conflict.blockArtifacts(checkpoint), conflict.blockReason())
 		return domain.HandoffCheck{}, &outcome, err
 	}

@@ -152,7 +152,7 @@ func (w *productionPublicationWorkflow) buildPublicationAuthorInput(
 	if err != nil {
 		return inference.PublicationAuthorInput{}, authorInputFailure(authorInputStageVisibility, err)
 	}
-	recipes, err := w.recipes(ctx, task.RunID)
+	recipes, err := w.recipes(ctx, task.RunID, binding.checksOnly())
 	if err != nil {
 		return inference.PublicationAuthorInput{}, err
 	}

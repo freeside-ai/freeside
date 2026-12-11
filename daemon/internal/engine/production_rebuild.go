@@ -793,7 +793,10 @@ func refusedRebuildVerification(
 		"%s\n\n"+
 			"Freeside did not verify candidate %s. Its dependency manifests differ from the ones project image %s was built with, and Freeside rebuilds an image without a person only for a change inside the project's policy. No verification command ran.\n",
 		rebuildRefusedLine(refusal), headSHA, binding.image.ImageRef)
-	recipe := binding.boundRecipe()
+	recipe, err := binding.boundRecipe()
+	if err != nil {
+		return verify.Result{}, err
+	}
 	evidence, err := daemonVerificationEvidence(task.verificationInvocationID(), headSHA, recipe,
 		content, binding.export.RecordedAt, approvedRecipes)
 	if err != nil {

@@ -193,7 +193,7 @@ func TestPublishCandidateRefusesASuccessorUpdateOnACreateOnlyTransport(t *testin
 	t.Parallel()
 	w := &productionPublicationWorkflow{transport: fetchBaseTransport{}}
 	task := productionPublicationTask{RunID: "run-1", Successor: &domain.PublicationSuccessor{}}
-	_, err := w.publishCandidate(t.Context(), task, publish.Candidate{}, stubPublicationCheckout{})
+	_, err := w.publishCandidate(t.Context(), task, false, publish.Candidate{}, stubPublicationCheckout{})
 	if err == nil || !strings.Contains(err.Error(), "does not support authenticated successor updates") {
 		t.Fatalf("publishCandidate() error = %v, want the create-only refusal", err)
 	}
