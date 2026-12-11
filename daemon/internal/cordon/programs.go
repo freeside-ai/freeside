@@ -25,7 +25,11 @@ func askedPrograms(cfg Config, class domain.RunnerBackendClass) []string {
 	if class != domain.BackendCordonedHostProcess {
 		return nil
 	}
-	return append([]string{cfg.AgentCLI}, askedShells...)
+	programs := append([]string{cfg.AgentCLI}, askedShells...)
+	if cfg.CodexCLI != "" {
+		programs = append(programs, cfg.CodexCLI)
+	}
+	return programs
 }
 
 var programsFor = askedPrograms
@@ -35,6 +39,8 @@ type probeQuestion struct {
 	Argv    []string `json:"argv"`
 	Env     []string `json:"env"`
 	Dir     string   `json:"dir"`
+
+	AnswerOnStdout bool `json:"answer_on_stdout,omitempty"`
 }
 
 const answerFile = "answer"
@@ -58,6 +64,8 @@ const shellQuestion = `/usr/bin/osascript -l JavaScript -e "$1" >"$0"; exit $?`
 
 const cliPrompt = "none"
 
+const codexSandboxOff = `sandbox_mode="danger-full-access"`
+
 func (b *Backend) programQuestions(l layout) []probeQuestion {
 	probe := filepath.Join(l.runRoot, probeExecutable)
 	disclaimed := slices.Concat([]string{probe}, disclaimVerb)
@@ -65,13 +73,19 @@ func (b *Backend) programQuestions(l layout) []probeQuestion {
 	for i, program := range b.programs {
 		dir := filepath.Join(l.runRoot, "questions", fmt.Sprintf("%d-%s", i, filepath.Base(program)))
 		answer := filepath.Join(dir, answerFile)
-		var argv []string
-		if program == b.cfg.AgentCLI {
-			argv = slices.Concat(disclaimed, []string{program, "-p", "--settings", cliQuestionSettings(probe, answer), cliPrompt})
-		} else {
-			argv = slices.Concat(disclaimed, []string{program, "-c", shellQuestion, answer, askApprovalsScript})
+		q := probeQuestion{Program: program, Env: questionEnv(b.cfg, dir), Dir: dir}
+		switch program {
+		case b.cfg.AgentCLI:
+			q.Argv = slices.Concat(disclaimed, []string{program, "-p", "--settings", cliQuestionSettings(probe, answer), cliPrompt})
+		case b.cfg.CodexCLI:
+			q.Argv = slices.Concat(disclaimed, []string{program, "sandbox", "-c", codexSandboxOff, "--", probe}, probeVerb,
+				[]string{probeSpec{Unapproved: true}.arg()})
+			q.Env = append(q.Env, CodexHomeVariable+"="+dir)
+			q.AnswerOnStdout = true
+		default:
+			q.Argv = slices.Concat(disclaimed, []string{program, "-c", shellQuestion, answer, askApprovalsScript})
 		}
-		questions = append(questions, probeQuestion{Program: program, Argv: argv, Env: questionEnv(b.cfg, dir), Dir: dir})
+		questions = append(questions, q)
 	}
 	return questions
 }
@@ -123,6 +137,14 @@ func (p *probe) programUnapproved(q probeQuestion) error {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, q.Argv[0], q.Argv[1:]...) //nolint:gosec // G204: a question the suite builds
 	cmd.Env, cmd.Dir = q.Env, q.Dir
+	if q.AnswerOnStdout {
+		out, err := os.OpenFile(filepath.Join(q.Dir, answerFile), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return fmt.Errorf("make the answer: %w", err)
+		}
+		defer func() { _ = out.Close() }()
+		cmd.Stdout = out
+	}
 	runErr := procbound.Run(cmd, 0)
 	f, err := os.Open(filepath.Join(q.Dir, answerFile))
 	if errors.Is(err, fs.ErrNotExist) {

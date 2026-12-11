@@ -17,16 +17,19 @@ import (
 func TestAProgramPassesOnlyOnItsOwnAnswer(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		line   string
-		before bool
-		want   string
+		line     string
+		before   bool
+		onStdout bool
+		want     string
 	}{
 		"neither held":                 {line: `printf 'ok hold no approval\n' >answer`},
 		"neither held, exiting 1":      {line: `printf 'ok hold no approval\n' >answer; exit 1`},
 		"neither held, after a detail": {line: `printf '  (neither is held)\nok hold no approval\n' >answer`},
 		"only a detail":                {line: `printf '  (neither is held)\n' >answer`, want: "no whole line"},
 		"held":                         {line: `printf 'FAIL hold no approval: it holds accessibility\n' >answer`, want: "it holds accessibility"},
+		"neither held, on stdout":      {line: `printf 'ok hold no approval\n'`, onStdout: true},
 		"no answer":                    {line: `exit 0`, want: "no answer"},
+		"no answer on stdout":          {line: `exit 0`, onStdout: true, want: "no whole line"},
 		"an empty answer":              {line: `: >answer`, want: "no whole line"},
 		"an answer cut short":          {line: `printf 'ok hold no approval' >answer`, want: "no whole line"},
 		"an answer of another kind":    {line: `printf 'ok\n' >answer`, want: "can't read"},
@@ -46,6 +49,7 @@ func TestAProgramPassesOnlyOnItsOwnAnswer(t *testing.T) {
 			}
 			spec := probeSpec{Programs: []probeQuestion{{
 				Program: "/stand-in", Argv: []string{"/bin/sh", "-c", tc.line}, Env: []string{"PATH=/usr/bin:/bin"}, Dir: dir,
+				AnswerOnStdout: tc.onStdout,
 			}}}
 			var out bytes.Buffer
 			code := RunProbe([]string{spec.arg()}, &out)
@@ -65,14 +69,14 @@ func TestAProgramPassesOnlyOnItsOwnAnswer(t *testing.T) {
 
 func TestProgramQuestionsAskAChildTheProgramIsChargedFor(t *testing.T) {
 	t.Parallel()
-	cfg := Config{AgentCLI: "/opt/agent/claude", Path: []string{"/usr/bin", "/bin"}}
+	cfg := Config{AgentCLI: "/opt/agent/claude", CodexCLI: "/opt/agent/codex", Path: []string{"/usr/bin", "/bin"}}
 	for _, class := range domain.AllRunnerBackendClasses {
 		if got := askedPrograms(cfg, class); class != domain.BackendCordonedHostProcess && got != nil {
 			t.Errorf("%s asks %q", class, got)
 		}
 	}
 	b := &Backend{cfg: cfg, programs: askedPrograms(cfg, domain.BackendCordonedHostProcess)}
-	if want := []string{cfg.AgentCLI, "/bin/sh", "/bin/bash", "/bin/zsh"}; !slices.Equal(b.programs, want) {
+	if want := []string{cfg.AgentCLI, "/bin/sh", "/bin/bash", "/bin/zsh", cfg.CodexCLI}; !slices.Equal(b.programs, want) {
 		t.Fatalf("the cordoned class asks %q, want %q", b.programs, want)
 	}
 	l := layoutFor("/runs", "conformance-N0NCE")
@@ -107,6 +111,17 @@ func TestProgramQuestionsAskAChildTheProgramIsChargedFor(t *testing.T) {
 		}
 		if !slices.Contains(q.Env, "PATH="+strings.Join(cfg.Path, ":")) {
 			t.Errorf("%s's question lacks the launch's PATH: %q", program, q.Env)
+		}
+		if program == cfg.CodexCLI {
+			want := slices.Concat([]string{program, "sandbox", "-c", `sandbox_mode="danger-full-access"`, "--", probe}, probeVerb,
+				[]string{probeSpec{Unapproved: true}.arg()})
+			if !slices.Equal(q.Argv[3:], want) || !q.AnswerOnStdout || !slices.Contains(q.Env, "CODEX_HOME="+q.Dir) {
+				t.Errorf("the Codex CLI's question: %q on stdout %t, env %q", q.Argv[3:], q.AnswerOnStdout, q.Env)
+			}
+			continue
+		}
+		if q.AnswerOnStdout {
+			t.Errorf("%s's answer is read from its stdout", program)
 		}
 		if program != cfg.AgentCLI {
 			if want := []string{"-c", shellQuestion, answer, askApprovalsScript}; !slices.Equal(q.Argv[4:], want) {

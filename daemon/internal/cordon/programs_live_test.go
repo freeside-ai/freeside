@@ -19,7 +19,7 @@ func TestLiveProgramQuestions(t *testing.T) {
 	if cli == "" {
 		t.Fatal("FREESIDE_CORDON_LIVE_CLI names no agent CLI")
 	}
-	cfg := Config{AgentCLI: cli, Path: []string{"/usr/bin", "/bin"}}
+	cfg := Config{AgentCLI: cli, CodexCLI: os.Getenv("FREESIDE_CORDON_LIVE_CODEX_CLI"), Path: []string{"/usr/bin", "/bin"}}
 	spec := probeSpec{Programs: askedFrom(t, cfg, askedPrograms(cfg, domain.BackendCordonedHostProcess)...)}
 	var out bytes.Buffer
 	if code := RunProbe([]string{spec.arg()}, &out); code != 0 {
@@ -29,6 +29,13 @@ func TestLiveProgramQuestions(t *testing.T) {
 	t.Run("inside a launch", func(t *testing.T) {
 		f := newHostFixture(t)
 		f.cfg.AgentCLI = cli
+		if f.cfg.CodexCLI = cfg.CodexCLI; f.cfg.CodexCLI != "" {
+			digest, err := fileSHA256(f.cfg.CodexCLI)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.cfg.CodexCLISHA256 = digest
+		}
 		b, err := New(f.cfg, moduleSeeder{})
 		if err != nil {
 			t.Fatal(err)

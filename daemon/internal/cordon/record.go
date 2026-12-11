@@ -78,19 +78,20 @@ const requestVersion = "freeside.cordon.supervise/v4"
 type launchKind string
 
 const (
-	kindWriter launchKind = "writer"
-	kindCheck  launchKind = "check"
-	kindProbe  launchKind = "probe"
-	kindReview launchKind = "review"
+	kindWriter      launchKind = "writer"
+	kindCheck       launchKind = "check"
+	kindProbe       launchKind = "probe"
+	kindReview      launchKind = "review"
+	kindCodexReview launchKind = "codex_review"
 )
 
-var allLaunchKinds = []launchKind{kindWriter, kindCheck, kindProbe, kindReview}
+var allLaunchKinds = []launchKind{kindWriter, kindCheck, kindProbe, kindReview, kindCodexReview}
 
 func (k launchKind) takesAgentInput() bool { return k == kindWriter || k == kindReview }
 
 func (k launchKind) valid() bool {
 	switch k {
-	case kindWriter, kindCheck, kindProbe, kindReview:
+	case kindWriter, kindCheck, kindProbe, kindReview, kindCodexReview:
 		return true
 	default:
 		return false

@@ -82,7 +82,7 @@ func JudgeCordonReviewConformance(events []byte, task ConformanceTask) (domain.L
 	if severed {
 		observed = append(observed, domain.LaunchCapContextSeverance)
 	}
-	explanation, structured := reviewConformanceExplanation(findings)
+	explanation, structured := ReviewConformanceExplanation(findings)
 	if structured {
 		observed = append(observed, domain.LaunchCapStructuredOutput)
 	}
@@ -95,7 +95,7 @@ func JudgeCordonReviewConformance(events []byte, task ConformanceTask) (domain.L
 	return domain.NewLaunchCapabilitySet(observed...), nil
 }
 
-func reviewConformanceExplanation(findings []byte) ([]byte, bool) {
+func ReviewConformanceExplanation(findings []byte) ([]byte, bool) {
 	var document struct {
 		Findings []struct {
 			Severity string `json:"severity"`

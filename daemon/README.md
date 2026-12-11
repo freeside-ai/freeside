@@ -3694,7 +3694,8 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   `cordoned_launches` (`max_concurrent`, retired), `image_builds`
   (`max_concurrent`), `execution`, `agent_base` (`repository_id`,
   `repository`; Keep Project Images Current), `cordon` (`agent_cli`,
-  `agent_cli_sha256`, `projects`, `protected_roots`), and
+  `agent_cli_sha256`, `codex_cli`, `codex_cli_sha256`, `projects`,
+  `protected_roots`), and
   `execution_host_launcher` (`socket`); a project holds `repository`
   (`repo`, `repository_id`, `base_ref`), `allowed_paths`,
   `approved_recipe`, `retained_recipes`, `agent_image`, `recipe_binding`,
@@ -3760,7 +3761,8 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   `images.agent_base` when it has one.
 - **`cordon` and `execution_host_launcher` hold the cordon's flags.**
   `cordon` holds what `-cordon-agent-cli`, `-cordon-agent-cli-sha256`,
-  `-cordon-projects`, and the repeatable `-cordon-protected-root` hold,
+  `-cordon-codex-cli`, `-cordon-codex-cli-sha256`, `-cordon-projects`,
+  and the repeatable `-cordon-protected-root` hold,
   so the installed daemon composes the cordon on its own host from it, as
   a deputy does from its settings file's key of the same name (Cordoned
   Launches, Composition):
@@ -3773,8 +3775,11 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   ```
 
   Every path is absolute and clean, the digest is 64 lowercase hex digits,
-  and no protected root is named twice. `protected_roots` may be omitted,
-  but name every other instance root on the Mac there, such as a deputy's
+  and no protected root is named twice. `codex_cli` and
+  `codex_cli_sha256` are optional and set together: they pin the Codex
+  CLI a cordoned Codex review runs (Cordoned Launches, A Cordoned Codex
+  Review), and only on the daemon's own host, so a host launcher's
+  `serve` refuses them. `protected_roots` may be omitted, but name every other instance root on the Mac there, such as a deputy's
   beside `prod`'s: it is the only way to deny a cordoned launch that root.
   The section stores no durations; a cordon composed from it runs with the
   flags' defaults (10m stall limit, 10s end grace, 1m end proof).
@@ -6465,8 +6470,9 @@ A task in a project moved to cordoned execution, whose mode resolves to
 class on the daemon's host, and the admission records that class and host;
 every other task's reviews run in the ward. A cordoned review needs a
 passing conformance row for the reviewer's adapter and the `review` launch
-under the cordon, which only the Claude adapter's start-time proof writes,
-and the daemon host's proof of the class; it takes one of the host's
+under the cordon, which the start-time proof writes for the Claude adapter
+and, when the host pins a Codex CLI, for the Codex review adapter (A
+Cordoned Codex Review), and the daemon host's proof of the class; it takes one of the host's
 cordoned places and reserves no ward memory. A routed review refused on any
 of these holds the run (`admission_policy_refused`, `backend_not_conformant`,
 or `cordoned_launch_cap`) until an admission succeeds. A shadow review
@@ -6948,7 +6954,7 @@ container volume, not a host path.
 | `timeouts` | `writer_stop`, `writer_stall`: Go durations |
 | `build` | `proxy`, `base_build_ref`, `dns` |
 | `macos_verification` | Optional: `root`, `slots`, `xcode_build`, `swift`, all required when present; `port_base`, optional, defaults to 47000 |
-| `cordon` | Optional: `agent_cli`, `agent_cli_sha256`, `projects`, and the optional `protected_roots`, as the `cordon` instance section holds them |
+| `cordon` | Optional: `agent_cli`, `agent_cli_sha256`, `projects`, and the optional `protected_roots`, `codex_cli`, and `codex_cli_sha256`, as the `cordon` instance section holds them |
 | `execution_host_launcher` | Optional: `socket`, as the `execution_host_launcher` instance section holds it |
 
 `retained_recipes` lists the recipes the root approved before
@@ -9248,6 +9254,50 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   proof holds only cordoned specifier admissions under
   `agent_launch_coverage`, never a writer. Decision record:
   `devlog/2026-12-10-1215-cordoned-specifier.md`.
+- **A Cordoned Codex Review** (#4422). A Codex reviewer of a task whose
+  mode resolves to `cordoned` runs on the daemon's host as a cordoned
+  review when the `cordon` section pins a Codex CLI (`codex_cli`,
+  `codex_cli_sha256`). The cordon's suite checks the binary against its
+  digest, as it does the agent CLI's, so a pin takes effect at the next
+  start, which proves it. Install the CLI and pin its resolved binary:
+
+  ```sh
+  brew install --cask codex
+  shasum -a 256 "$(realpath /opt/homebrew/bin/codex)"
+  ```
+
+  The launch runs `codex exec --json --ephemeral` with the reviewer line's
+  model and effort, the prompt on stdin, and the run's checkout as its
+  working directory. It ignores the account's Codex configuration and
+  rules, reads no `AGENTS.md` from the checkout, lists no skill from the
+  checkout or the owner's home (`skills.include_instructions=false`), and
+  turns off apps and web search. Codex's own sandbox is off
+  (`-s danger-full-access`), as the Claude CLI's is: a Seatbelt profile can't be applied inside the cordon's,
+  and the cordon's profile is what contains the run. `CODEX_HOME` is a
+  directory of the run's own, holding the review's instructions and an
+  access-only `auth.json` with no refresh token. The daemon refreshes the
+  review identity's token under its lease, as a warded review does, and
+  refuses a token that won't last an hour; the file is removed when the
+  run ends or is ended lost. Two limits stand until later work: the run's
+  commands can read that file (#4394), and under the class's `host_open`
+  egress a run can reach any host, OpenAI's refresh, update, and
+  telemetry hosts among them (#3477); with no refresh token, it can't
+  mint a new one. The start proof runs the launch beside the Claude
+  launches, on the daemon's host only, with the reviewer line's
+  subscription, a fixture whose `AGENTS.md` and checkout skill carry a
+  decoy token, and a judge that reads the `--json` stream. It writes the Codex review
+  adapter's row for the `review` launch: `structured_output`,
+  `read_tools`, and `instruction_delivery` from the final message, and
+  `context_severance` only for one thread, one turn, and no decoy. It
+  keeps its own recovery record and retry, so a failed or unfinished
+  Codex proof holds only cordoned Codex reviews and costs no Claude row.
+  An identity that needs re-enrollment fails the Codex row without a
+  retry, since a retry would only spend its dead refresh token again.
+  Without a pin, the proof doesn't run and such a review holds under
+  `agent_launch_coverage`. The row names the adapter, whose build is the
+  warded image's Codex CLI; the cordon's pin is its own binary, so a new
+  pin is proved by the next start, not by an image's pass. Decision
+  record: `devlog/2026-12-10-1846-cordoned-codex-review.md`.
 - **A cordoned writer gets its input files.** A writer on the cordon or an
   uncordoned class is admitted with its task's attachments and its feedback
   turn's message files, as a warded one is. The launch stages them under
@@ -9346,8 +9396,11 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   charged to itself, as the launcher above starts every run, so an approval
   given to one of them would reach every cordoned run on the host. So before
   each cordoned launch, writer or check, on every host, the agent CLI, `sh`,
-  `bash`, and `zsh` are each started that way and asked, and the launch is
-  refused unless each answers that it holds neither approval. A shell is
+  `bash`, `zsh`, and the pinned Codex CLI when the host pins one are each
+  started that way and asked, and the launch is refused unless each answers
+  that it holds neither approval. The Codex CLI is asked through
+  `codex sandbox`, which starts the probe as its own child with its sandbox
+  off and passes the answer back on stdout. A shell is
   asked through its `osascript` child, which macOS charges to the shell, and
   the CLI through the probe its SessionStart hook runs. The CLI gets an empty
   home and configuration, so it finds no credential and makes no model call.
@@ -9654,12 +9707,15 @@ and needs no one at the console. The CLI's answer depends on its SessionStart
 hook running before it finds it has no login, so run it with the CLI pinned in
 `images/agent-claude/` (the darwin-arm64 build of the same version) on every
 CLI version bump. If the CLI stops running the hook, every cordoned launch is
-refused. Run it with a bare `go test`, since its launch skips under
+refused. With `FREESIDE_CORDON_LIVE_CODEX_CLI` set, it asks the pinned
+Codex CLI too, through `codex sandbox`; run it that way on every Codex pin
+change. Run it with a bare `go test`, since its launch skips under
 `scripts/check.sh`'s macOS sandbox:
 
 ```sh
 cd daemon && FREESIDE_CORDON_PROGRAMS_LIVE_TEST=1 \
   FREESIDE_CORDON_LIVE_CLI=<pinned claude binary> \
+  FREESIDE_CORDON_LIVE_CODEX_CLI=<pinned codex binary> \
   go test ./internal/cordon -run LiveProgramQuestions -v
 ```
 
@@ -9684,6 +9740,25 @@ cd daemon && FREESIDE_CORDON_CREDENTIAL_LIVE_TEST=1 \
   FREESIDE_CORDON_LIVE_TOKEN_VOLUME=<credential volume> \
   FREESIDE_WARD_EXPORTER_IMAGE=<digest-pinned exporter image> \
   go test ./internal/cordon -run LiveCredential -v
+```
+
+`TestLiveCordonedCodexReviewConformance` runs the cordoned Codex review's
+start proof (A Cordoned Codex Review) with the pinned Codex CLI and a real
+subscription, and passes when the judge proves all four of the adapter's
+review capabilities and the access-only credential is gone at the run's
+end. It reads a Codex `auth.json`, blanks its refresh token before the
+launch, refuses one whose access token expires within ten minutes, and
+spends one short turn of that account's quota. It needs the pinned agent
+CLI too, because every cordoned launch asks it the approval question. Run
+it on every Codex pin change, with a bare `go test`:
+
+```sh
+cd daemon && FREESIDE_CORDON_CODEX_LIVE_TEST=1 \
+  FREESIDE_CORDON_LIVE_CLI=<pinned claude binary> \
+  FREESIDE_CORDON_LIVE_CODEX_CLI=<pinned codex binary> \
+  FREESIDE_CORDON_LIVE_CODEX_AUTH=<codex auth.json> \
+  FREESIDE_CORDON_LIVE_CODEX_MODEL=<model the account serves> \
+  go test ./internal/exec/codex -run LiveCordonedCodexReview -v
 ```
 
 #### Verify A Cordoned Candidate

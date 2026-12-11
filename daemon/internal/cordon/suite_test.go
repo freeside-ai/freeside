@@ -182,6 +182,29 @@ func TestEnvironmentFailureNamesOnlyTheVariable(t *testing.T) {
 	}
 }
 
+func TestFullRefusesACodexCLIThatIsNotItsPin(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t)
+	pinnedCLI(t, &cfg)
+	cfg.CodexCLI = filepath.Join(filepath.Dir(cfg.AgentCLI), "codex")
+	if err := os.WriteFile(cfg.CodexCLI, []byte("the Codex CLI"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.CodexCLISHA256 = strings.Repeat("0", 64)
+	b, err := New(cfg, &fakeSeeder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := testSuite(t, b, WithConformanceRecorder(&fakeRecorder{}))
+	var f *ConformanceFailure
+	if err := s.Full(t.Context()); !errors.As(err, &f) || f.Check != "Codex CLI pin" {
+		t.Fatalf("Full = %v, want the Codex CLI pin unproven", err)
+	}
+	if declares(b) {
+		t.Fatal("a Codex CLI off its pin left the declaration standing")
+	}
+}
+
 func TestFullRecordsAFailedPassAndDeclaresNothing(t *testing.T) {
 	t.Parallel()
 	cfg := testConfig(t)

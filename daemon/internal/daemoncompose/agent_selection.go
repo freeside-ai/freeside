@@ -75,14 +75,17 @@ func (l *AdapterConformanceLeaser) Bind(id domain.InvocationID, agent engine.Rol
 }
 
 type AdapterProof struct {
-	Class  domain.RunnerBackendClass
-	Launch *domain.StageName
+	Class   domain.RunnerBackendClass
+	Launch  *domain.StageName
+	adapter func() (domain.AdapterFragment, error)
 }
 
-var WardAdapterProof = AdapterProof{Class: domain.BackendFreshVMReadOnlyVolumeHandoff}
+var WardAdapterProof = AdapterProof{
+	Class: domain.BackendFreshVMReadOnlyVolumeHandoff, adapter: agentbaseline.ClaudeWardAdapter,
+}
 
 func CordonedAdapterProof(launch domain.StageName) AdapterProof {
-	return AdapterProof{Class: domain.BackendCordonedHostProcess, Launch: &launch}
+	return AdapterProof{Class: domain.BackendCordonedHostProcess, Launch: &launch, adapter: agentbaseline.ClaudeWardAdapter}
 }
 
 func (p AdapterProof) provable(adapter domain.AdapterFragment) domain.LaunchCapabilitySet {
@@ -93,7 +96,7 @@ func RecordObservedAdapterConformance(
 	ctx context.Context, st *store.Store, proof AdapterProof,
 	observed domain.LaunchCapabilitySet, runErr error, provedAt time.Time,
 ) error {
-	adapter, err := agentbaseline.ClaudeWardAdapter()
+	adapter, err := proof.adapter()
 	if err != nil {
 		return err
 	}
@@ -200,12 +203,12 @@ func proveClaudeAdapter(
 	if err != nil {
 		return RecordObservedAdapterConformance(ctx, st, WardAdapterProof, nil, err, time.Now().UTC())
 	}
-	return ProveSelectedClaudeAdapter(ctx, st, WardAdapterProof, domain.RoleImplementer, *selection, func(agent engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
+	return ProveSelectedAdapter(ctx, st, WardAdapterProof, domain.RoleImplementer, *selection, func(agent engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
 		return observeClaudeAdapter(ctx, backend, cfg, image, base, leaser, agent)
 	})
 }
 
-func ProveSelectedClaudeAdapter(
+func ProveSelectedAdapter(
 	ctx context.Context, st *store.Store, proof AdapterProof, role domain.RoleName, selection engine.AgentSelection,
 	observe func(engine.RoleAgent) (domain.LaunchCapabilitySet, error),
 ) error {
@@ -216,10 +219,10 @@ func ProveSelectedClaudeAdapter(
 	}
 	switch {
 	case errors.Is(err, domain.ErrGenerationIntegrityMarked):
-		slog.Warn("Claude adapter conformance skips the role's subscription: its generation is marked",
+		slog.Warn("adapter conformance skips the role's subscription: its generation is marked",
 			"role", role, "error", err)
 	case err != nil:
-		slog.Warn("cannot resolve the role for Claude adapter conformance", "role", role, "error", err)
+		slog.Warn("cannot resolve the role for adapter conformance", "role", role, "error", err)
 		return RecordObservedAdapterConformance(ctx, st, proof, nil, err, time.Now().UTC())
 	default:
 		candidates = append(candidates, resolved)
@@ -231,7 +234,7 @@ func ProveSelectedClaudeAdapter(
 	for _, substitute := range substitutes {
 		selected, err := selectForLaunch(selection, role, substitute)
 		if err != nil {
-			slog.Info("Claude adapter conformance skips a subscription whose launch does not resolve",
+			slog.Info("adapter conformance skips a subscription whose launch does not resolve",
 				"enrollment", substitute.Enrollment.ID, "error", err)
 			continue
 		}
@@ -280,7 +283,11 @@ func selectForLaunch(selection engine.AgentSelection, role domain.RoleName, agen
 	if err != nil {
 		return engine.RoleAgent{}, err
 	}
-	adapter, err := selection.Tree.AdapterForLaunch(agent.Enrollment.HarnessClient, launch, agent.Line.Names.Effort)
+	var waived []domain.LaunchCapability
+	if launch.Stage == domain.StageNameReview {
+		waived = append(waived, domain.LaunchCapAuxiliaryInferenceControl)
+	}
+	adapter, err := selection.Tree.AdapterForLaunch(agent.Enrollment.HarnessClient, launch, agent.Line.Names.Effort, waived...)
 	if err != nil {
 		return engine.RoleAgent{}, err
 	}
@@ -291,7 +298,7 @@ func proveAdapterOnCandidates(
 	ctx context.Context, st *store.Store, proof AdapterProof, candidates []engine.RoleAgent,
 	recheck func(engine.RoleAgent) error, observe func(engine.RoleAgent) (domain.LaunchCapabilitySet, error),
 ) error {
-	adapter, err := agentbaseline.ClaudeWardAdapter()
+	adapter, err := proof.adapter()
 	if err != nil {
 		return err
 	}
@@ -308,18 +315,18 @@ func proveAdapterOnCandidates(
 			break
 		}
 		if candidate.Adapter.Digest != adapter.Digest {
-			slog.Info("Claude adapter conformance skips a subscription whose launch uses another adapter",
+			slog.Info("adapter conformance skips a subscription whose launch uses another adapter",
 				"enrollment", candidate.Enrollment.ID)
 			continue
 		}
 		if err := domain.ValidateGenerationExpiryMargin(candidate.Enrollment, candidate.Generation,
 			time.Now().Add(adapterProofBudget), 0); err != nil {
-			slog.Warn("Claude adapter conformance skips a subscription whose credential does not cover the proof",
+			slog.Warn("adapter conformance skips a subscription whose credential does not cover the proof",
 				"enrollment", candidate.Enrollment.ID, "error", err)
 			continue
 		}
 		if err := recheck(candidate); errors.Is(err, errProofCandidateStale) {
-			slog.Warn("Claude adapter conformance skips a subscription that changed while earlier proofs ran",
+			slog.Warn("adapter conformance skips a subscription that changed while earlier proofs ran",
 				"enrollment", candidate.Enrollment.ID, "error", err)
 			continue
 		} else if err != nil {
@@ -331,13 +338,13 @@ func proveAdapterOnCandidates(
 			if err := RecordObservedAdapterConformance(ctx, st, proof, firstSeen, firstErr, time.Now().UTC()); err != nil {
 				return err
 			}
-			slog.Warn("Claude adapter conformance fell short on one subscription and didn't run on the next; "+
+			slog.Warn("adapter conformance fell short on one subscription and didn't run on the next; "+
 				"admission of the launch it proves held while the daemon retries it",
 				"enrollment", firstAgent, "error", firstErr, "unlaunched", candidate.Enrollment.ID, "unlaunched_error", runErr)
 			return runErr
 		}
 		if errors.As(runErr, &unlaunched) {
-			slog.Warn("Claude adapter conformance didn't run; the adapter's last record stands while the daemon retries it",
+			slog.Warn("adapter conformance didn't run; the adapter's last record stands while the daemon retries it",
 				"enrollment", candidate.Enrollment.ID, "error", runErr)
 			return runErr
 		}
@@ -346,7 +353,7 @@ func proveAdapterOnCandidates(
 			if err := RecordObservedAdapterConformance(ctx, st, proof, observed, runErr, time.Now().UTC()); err != nil {
 				return err
 			}
-			slog.Warn("Claude adapter conformance failed; admission of the launch it proves held",
+			slog.Warn("adapter conformance failed; admission of the launch it proves held",
 				"enrollment", candidate.Enrollment.ID, "error", runErr)
 			return runErr
 		}
@@ -354,7 +361,7 @@ func proveAdapterOnCandidates(
 		if runErr == nil && len(missing) == 0 {
 			return RecordObservedAdapterConformance(ctx, st, proof, observed, nil, time.Now().UTC())
 		}
-		slog.Warn("Claude adapter conformance fell short on one subscription",
+		slog.Warn("adapter conformance fell short on one subscription",
 			"enrollment", candidate.Enrollment.ID, "missing", missing, "error", runErr)
 		allOverran = allOverran && adapterProofRetryable(runErr)
 		if !ran {
@@ -362,18 +369,18 @@ func proveAdapterOnCandidates(
 		}
 	}
 	if !ran {
-		slog.Warn("skipping Claude adapter conformance: no subscription could run the proof; the adapter's last record stands")
+		slog.Warn("skipping adapter conformance: no subscription could run the proof; the adapter's last record stands")
 		return nil
 	}
 	if err := RecordObservedAdapterConformance(ctx, st, proof, firstSeen, firstErr, time.Now().UTC()); err != nil {
 		return err
 	}
 	if allOverran {
-		slog.Warn("Claude adapter conformance ran out its budget on every subscription; admission of the launch it proves held "+
+		slog.Warn("adapter conformance ran out its budget on every subscription; admission of the launch it proves held "+
 			"while the daemon retries the proof", "enrollment", firstAgent, "error", firstErr)
 		return fmt.Errorf("adapter proof ran out its budget on every subscription it ran on: %w", firstErr)
 	}
-	slog.Warn("Claude adapter conformance failed on every subscription; admission of the launch it proves held",
+	slog.Warn("adapter conformance failed on every subscription; admission of the launch it proves held",
 		"enrollment", firstAgent, "error", firstErr)
 	return nil
 }

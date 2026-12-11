@@ -123,7 +123,7 @@ func (b *Backend) RecoverReview(ctx context.Context, runID string) (LaunchResult
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
 		return LaunchResult{}, err
-	case kind != kindReview:
+	case kind != kindReview && kind != kindCodexReview:
 		return LaunchResult{}, fmt.Errorf("cordon: %s is a %s launch, not a review", runID, kind)
 	}
 	end, _, err := b.awaitEnd(ctx, l, runID)

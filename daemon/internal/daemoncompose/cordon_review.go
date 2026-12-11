@@ -20,6 +20,9 @@ import (
 
 type cordonReviewer interface {
 	Review(context.Context, cordon.ReviewRequest) (cordon.LaunchResult, error)
+	CodexReview(context.Context, cordon.CodexReviewRequest) (cordon.LaunchResult, error)
+	CodexReviewPaths(string) cordon.CodexReviewPaths
+	HasCodexCLI() bool
 	RecoverReview(context.Context, string) (cordon.LaunchResult, error)
 	Started(context.Context, string) (bool, error)
 	RequestCancellation(context.Context, string) error
@@ -28,12 +31,15 @@ type cordonReviewer interface {
 }
 
 type cordonedReviewConfig struct {
+	vendor              cordonedReviewVendor
 	backend             cordonReviewer
 	journal             ward.CodexReviewJournal
 	artifacts           ward.CodexReviewInstructionArtifacts
 	inputBlobs          ward.InputBlobSource
 	admit               func(context.Context, exec.ReviewRequest) error
 	readToken           func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error)
+	codexAccess         func(context.Context, domain.RunID) (ward.CodexAccessSnapshot, error)
+	codexIdentity       domain.AuthIdentityID
 	prove               func(context.Context) error
 	settle              func(context.Context, error) error
 	configurationDigest domain.Digest
@@ -57,7 +63,8 @@ var (
 var errCordonedReviewRunNotEnded = errors.New("the cordoned review's run hasn't ended")
 
 func newCordonedReviewSource(cfg cordonedReviewConfig) (*cordonedReviewSource, error) {
-	if cfg.backend == nil || cfg.journal == nil || cfg.artifacts == nil || cfg.readToken == nil ||
+	if cfg.vendor.launch == nil || !cfg.vendor.credentialed(cfg) ||
+		cfg.backend == nil || cfg.journal == nil || cfg.artifacts == nil ||
 		cfg.prove == nil || cfg.settle == nil || cfg.now == nil || cfg.logger == nil ||
 		cfg.configurationDigest == "" {
 		return nil, errors.New("cordoned review source: incomplete configuration")
@@ -130,7 +137,7 @@ func (s *cordonedReviewSource) start(ctx context.Context, id domain.InvocationID
 		return s.refuseStart(ctx, id, err)
 	}
 	go s.run(context.WithoutCancel(ctx), id, req, func(runCtx context.Context) (cordon.LaunchResult, error) {
-		res, err := s.cfg.backend.Review(launchCtx, launch)
+		res, err := launch(launchCtx)
 		if err != nil {
 			if settleErr := s.cfg.settle(runCtx, err); settleErr != nil {
 				s.cfg.logger.Warn("settle the daemon host's proof condition after a failed review", "error", settleErr)
@@ -155,45 +162,86 @@ func (s *cordonedReviewSource) refuseStart(ctx context.Context, id domain.Invoca
 	return cause
 }
 
+type cordonedReviewLaunch func(context.Context) (cordon.LaunchResult, error)
+
+type cordonedReviewStart struct {
+	req          exec.ReviewRequest
+	runID        string
+	instructions []byte
+	args         []string
+	inputs       []ward.InputFile
+}
+
+type cordonedReviewVendor struct {
+	credentialed func(cordonedReviewConfig) bool
+	args         func(*cordonedReviewSource, exec.ReviewRequest, string) ([]string, error)
+	launch       func(context.Context, *cordonedReviewSource, cordonedReviewStart) (cordonedReviewLaunch, error)
+	usage        func([]byte, time.Time) []exec.UsageMeasurement
+	result       func([]byte) []byte
+	normalize    func(domain.InvocationID, exec.ReviewRequest, ward.CodexReviewCollection, func() time.Time) ward.CodexReviewSourceOutcome
+	verify       func(ward.CodexReviewSourceOutcome) error
+}
+
+var claudeCordonedReview = cordonedReviewVendor{
+	credentialed: func(cfg cordonedReviewConfig) bool { return cfg.readToken != nil },
+	args: func(_ *cordonedReviewSource, req exec.ReviewRequest, _ string) ([]string, error) {
+		return claude.CordonReviewArgs(req.Admission.AgentBinding.RouteModelID, req.Admission.AgentBinding.NativeEffort)
+	},
+	launch:    launchClaudeCordonedReview,
+	usage:     ward.ClaudeReviewUsage,
+	result:    ward.ClaudeReviewStructuredOutput,
+	normalize: ward.NormalizeClaudeReview,
+	verify:    ward.CodexReviewSourceOutcome.VerifyClaudeEvidence,
+}
+
 func (s *cordonedReviewSource) launchRequest(
 	ctx context.Context, id domain.InvocationID, req exec.ReviewRequest,
-) (cordon.ReviewRequest, error) {
+) (cordonedReviewLaunch, error) {
 	instructions, class, err := ward.ReconstructReviewInstructions(ctx, s.cfg.artifacts, req.Instructions)
 	if err != nil {
-		return cordon.ReviewRequest{}, &exec.ReviewSourceFailure{
+		return nil, &exec.ReviewSourceFailure{
 			Class: class, Err: fmt.Errorf("reconstruct the review's instructions: %w", err),
 		}
 	}
-	binding := req.Admission.AgentBinding
-	args, err := claude.CordonReviewArgs(binding.RouteModelID, binding.NativeEffort)
+	runID := cordonedReviewRunID(id)
+	args, err := s.cfg.vendor.args(s, req, runID)
 	if err != nil {
-		return cordon.ReviewRequest{}, &exec.ReviewSourceFailure{Class: domain.ReviewFailureConfiguration, Err: err}
+		return nil, &exec.ReviewSourceFailure{Class: domain.ReviewFailureConfiguration, Err: err}
 	}
 	if err := s.cfg.prove(ctx); err != nil {
-		return cordon.ReviewRequest{}, &exec.ReviewSourceFailure{
+		return nil, &exec.ReviewSourceFailure{
 			Class: domain.ReviewFailureTransient, Err: fmt.Errorf("prove the daemon host's cordon: %w", err),
 		}
 	}
-	token, err := s.cfg.readToken(ctx, binding.EnrollmentID, binding.EnrollmentGeneration)
-	if err != nil {
-		return cordon.ReviewRequest{}, &exec.ReviewSourceFailure{
-			Class: domain.ReviewFailureConfiguration,
-			Err:   fmt.Errorf("enrollment %s generation %d: %w", binding.EnrollmentID, binding.EnrollmentGeneration, err),
-		}
-	}
-	runID := cordonedReviewRunID(id)
 	inputs := make([]ward.InputFile, len(req.Inputs))
 	for i, a := range req.Inputs {
 		inputs[i] = ward.InputFile{Name: a.Name, Digest: a.Digest, SizeBytes: a.SizeBytes}
 	}
-	return cordon.ReviewRequest{
-		Class: domain.BackendCordonedHostProcess, RunID: runID,
+	return s.cfg.vendor.launch(ctx, s, cordonedReviewStart{
+		req: req, runID: runID, instructions: instructions, args: args, inputs: inputs,
+	})
+}
+
+func launchClaudeCordonedReview(
+	ctx context.Context, s *cordonedReviewSource, start cordonedReviewStart,
+) (cordonedReviewLaunch, error) {
+	req, binding := start.req, start.req.Admission.AgentBinding
+	token, err := s.cfg.readToken(ctx, binding.EnrollmentID, binding.EnrollmentGeneration)
+	if err != nil {
+		return nil, &exec.ReviewSourceFailure{
+			Class: domain.ReviewFailureConfiguration,
+			Err:   fmt.Errorf("enrollment %s generation %d: %w", binding.EnrollmentID, binding.EnrollmentGeneration, err),
+		}
+	}
+	launch := cordon.ReviewRequest{
+		Class: domain.BackendCordonedHostProcess, RunID: start.runID,
 		Repository: req.Repo, BaseRef: req.BaseRef, HeadSHA: req.HeadSHA,
-		Prompt:       []byte(ward.ClaudeReviewPromptWithInputsAt(req, s.cfg.backend.ReviewInputDir(runID))),
-		Instructions: instructions, Args: args, Token: token, RequireProof: true,
+		Prompt:       []byte(ward.ClaudeReviewPromptWithInputsAt(req, s.cfg.backend.ReviewInputDir(start.runID))),
+		Instructions: start.instructions, Args: start.args, Token: token, RequireProof: true,
 		Checkout: workspaceSeeder{workspace: req.Workspace},
-		Inputs:   inputs, InputBlobs: s.cfg.inputBlobs,
-	}, nil
+		Inputs:   start.inputs, InputBlobs: s.cfg.inputBlobs,
+	}
+	return func(ctx context.Context) (cordon.LaunchResult, error) { return s.cfg.backend.Review(ctx, launch) }, nil
 }
 
 func (s *cordonedReviewSource) claim(id domain.InvocationID, stopLaunch context.CancelFunc) bool {
@@ -262,22 +310,22 @@ func (s *cordonedReviewSource) outcome(
 	if err != nil {
 		return failed(domain.ReviewFailureContradiction, "read the cordoned review's transcript: %v", err)
 	}
-	usage := ward.ClaudeReviewUsage(events, s.cfg.now().UTC())
+	usage := s.cfg.vendor.usage(events, s.cfg.now().UTC())
 	if res.EndedBy != cordon.EndedByExited {
 		outcome := failed(domain.ReviewFailureTransient, "the cordoned review ended by %s", res.EndedBy)
 		outcome.Usage = usage
 		return outcome
 	}
-	result := ward.ClaudeReviewStructuredOutput(events)
+	result := s.cfg.vendor.result(events)
 	if len(result) > ward.MaxReviewResultBytes || res.ExitCode < 0 || res.ExitCode > 255 {
 		outcome := failed(domain.ReviewFailureContradiction, "the cordoned review returned an out-of-bounds result")
 		outcome.Usage = usage
 		return outcome
 	}
-	outcome := ward.NormalizeClaudeReview(id, req, ward.CodexReviewCollection{
+	outcome := s.cfg.vendor.normalize(id, req, ward.CodexReviewCollection{
 		ExitStatus: res.ExitCode, Result: result, Events: events, ConfigurationDigest: s.cfg.configurationDigest,
 	}, s.cfg.now)
-	if err := errors.Join(outcome.VerifyClaudeEvidence(), outcome.VerifyReturnedAdmission(req)); err != nil || outcome.InvocationID != id {
+	if err := errors.Join(s.cfg.vendor.verify(outcome), outcome.VerifyReturnedAdmission(req)); err != nil || outcome.InvocationID != id {
 		if outcome.Result != nil {
 			usage = outcome.Result.Usage
 		}
@@ -424,7 +472,7 @@ func (s *cordonedReviewSource) awaitEndAndRelease(ctx context.Context, id domain
 }
 
 func (s *cordonedReviewSource) validOutcome(id domain.InvocationID, outcome ward.CodexReviewSourceOutcome) error {
-	if err := outcome.VerifyClaudeEvidence(); err != nil {
+	if err := s.cfg.vendor.verify(outcome); err != nil {
 		return &exec.ReviewSourceFailure{Class: domain.ReviewFailureContradiction, Err: err}
 	}
 	if outcome.InvocationID != id {

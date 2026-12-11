@@ -297,6 +297,16 @@ func (s *Suite) preconditions() error {
 	if digest != s.b.cfg.AgentCLISHA256 {
 		return failure("agent CLI pin", "%s is %s, not the pinned %s", s.b.cfg.AgentCLI, digest, s.b.cfg.AgentCLISHA256)
 	}
+	if s.b.cfg.CodexCLI == "" {
+		return nil
+	}
+	digest, err = fileSHA256(s.b.cfg.CodexCLI)
+	if err != nil {
+		return failure("Codex CLI pin", "%v", err)
+	}
+	if digest != s.b.cfg.CodexCLISHA256 {
+		return failure("Codex CLI pin", "%s is %s, not the pinned %s", s.b.cfg.CodexCLI, digest, s.b.cfg.CodexCLISHA256)
+	}
 	return nil
 }
 

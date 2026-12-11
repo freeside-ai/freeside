@@ -519,8 +519,12 @@
 //     stopped review
 //   - codex_review_source.go the review source's configuration, instruction
 //     artifacts, and the persisted outcome and its re-gates
-//   - cordoned_review.go the warded Claude review's prompt, result parsing,
-//     usage, and outcome re-gates, exported for a cordoned review's source
+//   - cordoned_review.go the warded Claude and Codex reviews' prompt, result
+//     parsing, usage, and outcome re-gates, exported for a cordoned review's
+//     source
+//   - cordoned_codex_auth.go CodexAccessSnapshot, the refreshed access-only
+//     Codex store a cordoned Codex review runs from, read under the same
+//     lease and lifetime gates as the warded review's
 //   - codex_review_usage.go usage measurements from a Codex transcript
 //   - codex_review_rig_recovery.go RecoverCodexReviewResources, journal
 //     reconciliation scoped to one runtime namespace

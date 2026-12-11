@@ -198,6 +198,9 @@ func (b *Backend) awaitEnd(ctx context.Context, l layout, runID string) (endReco
 }
 
 func (b *Backend) endLost(ctx context.Context, l layout, runID string, host hostProcesses, reason string) (endRecord, string, error) {
+	if err := dropStagedCredential(l); err != nil {
+		return endRecord{}, "", err
+	}
 	if host != nil {
 		c, target, err := b.proofCanary(l, host)
 		if err == nil {

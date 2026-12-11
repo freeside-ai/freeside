@@ -101,13 +101,15 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 	if err := req.check(s.runID); err != nil {
 		return supervisorFailed, err
 	}
-	var takesInput, oneStream bool
+	var takesInput, oneStream, promptOnStdin bool
 	switch req.Kind {
 	case kindWriter, kindReview:
 		takesInput = true
 	case kindCheck:
 		oneStream = true
 	case kindProbe:
+	case kindCodexReview:
+		promptOnStdin = true
 	}
 	switch {
 	case takesInput && s.secret == nil:
@@ -164,7 +166,7 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 	}
 	spec := processSpec{argv: req.Program.Argv, dir: req.Program.Dir, env: req.Program.Env, secret: s.secret}
 	var input *inputFeed
-	if takesInput {
+	if takesInput || promptOnStdin {
 		prompt, err := os.ReadFile(s.l.prompt)
 		if err == nil && !utf8.Valid(prompt) {
 			err = errors.New("it is not UTF-8")
@@ -172,8 +174,12 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 		if err != nil {
 			return s.failWithoutProgram(ctx, target, lim, fmt.Errorf("cordon: read the prompt: %w", err))
 		}
-		input = newInputFeed(s.l, s.runID, prompt)
-		spec.stdin = input.reader
+		if takesInput {
+			input = newInputFeed(s.l, s.runID, prompt)
+			spec.stdin = input.reader
+		} else {
+			spec.stdin = bytes.NewReader(prompt)
+		}
 	}
 	activity := newActivity()
 	spec.stdout, spec.stderr, spec.mergeStderr = activity.to(transcript), activity.to(stderr), oneStream
@@ -192,15 +198,19 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 		input.start()
 	}
 	endedBy, exitCode, waitErr := watch(ctx, lim, agent, activity)
+	dropErr := dropStagedCredential(s.l)
 	if input != nil {
 		if err := input.stop(); err != nil {
 			_, _ = fmt.Fprintf(said, "cordon supervise %s: the agent's input: %v\n", s.runID, err)
 		}
 	}
 	if err := endLaunch(context.WithoutCancel(ctx), s.host, target, lim.endProof); err != nil {
-		return blockedStatus(endedBy), &BlockedError{RunID: s.runID, EndedBy: endedBy, Err: err}
+		return blockedStatus(endedBy), &BlockedError{RunID: s.runID, EndedBy: endedBy, Err: errors.Join(err, dropErr)}
 	}
 	agent.closeIO(lim.endGrace)
+	if dropErr != nil {
+		return supervisorFailed, dropErr
+	}
 	if waitErr != nil {
 		return supervisorFailed, fmt.Errorf("cordon: wait for the agent: %w", waitErr)
 	}
@@ -250,11 +260,12 @@ func makeSyncedDir(dir string) error {
 }
 
 func (s *superviseEnv) endWithoutProgram(ctx context.Context, target proofTarget, lim limits, endedBy EndedBy, end *endRecord) error {
+	dropErr := dropStagedCredential(s.l)
 	if err := endLaunch(context.WithoutCancel(ctx), s.host, target, lim.endProof); err != nil {
-		return &BlockedError{RunID: s.runID, EndedBy: endedBy, Err: err}
+		return &BlockedError{RunID: s.runID, EndedBy: endedBy, Err: errors.Join(err, dropErr)}
 	}
-	if end == nil {
-		return nil
+	if end == nil || dropErr != nil {
+		return dropErr
 	}
 	return writeEndRecord(s.l, *end)
 }
@@ -386,7 +397,7 @@ func (b *Backend) supervise(ctx context.Context, l layout, req supervisorRequest
 		return LaunchResult{}, err
 	}
 	read := readEndRecord
-	if !req.Kind.takesAgentInput() {
+	if !req.Kind.takesAgentInput() && req.Kind != kindCodexReview {
 		read = readRecordedEnd
 	}
 	end, err := read(l, req.RunID)

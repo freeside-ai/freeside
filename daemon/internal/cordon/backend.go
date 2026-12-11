@@ -125,6 +125,8 @@ type conformanceConfiguration struct {
 	AgentCLISHA256    string         `json:"agent_cli_sha256"`
 	AgentCLISettings  []string       `json:"agent_cli_settings"`
 	AgentCLIInput     []string       `json:"agent_cli_input"`
+	CodexCLI          string         `json:"codex_cli,omitempty"`
+	CodexCLISHA256    string         `json:"codex_cli_sha256,omitempty"`
 	Path              []string       `json:"path"`
 	StallLimit        int64          `json:"stall_limit_ns"`
 	EndGrace          int64          `json:"end_grace_ns"`
@@ -157,6 +159,8 @@ func (b *Backend) ConfigurationDigest() domain.Digest {
 		AgentCLISHA256:    b.cfg.AgentCLISHA256,
 		AgentCLISettings:  cliSettings,
 		AgentCLIInput:     cliInput,
+		CodexCLI:          b.cfg.CodexCLI,
+		CodexCLISHA256:    b.cfg.CodexCLISHA256,
 		Path:              b.cfg.Path,
 		StallLimit:        int64(b.cfg.StallLimit),
 		EndGrace:          int64(b.cfg.EndGrace),
