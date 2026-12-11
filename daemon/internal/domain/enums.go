@@ -374,6 +374,7 @@ const (
 	CommandKindSubmitTask        CommandKind = "submit_task"
 	CommandKindStopTask          CommandKind = "stop_task"
 	CommandKindCompleteTask      CommandKind = "complete_task"
+	CommandKindDeleteTask        CommandKind = "delete_task"
 	CommandKindRefreshUsage      CommandKind = "refresh_usage"
 	CommandKindReassignCollector CommandKind = "reassign_collector"
 	CommandKindChangeTaskLine    CommandKind = "change_task_line"
@@ -388,6 +389,7 @@ var AllCommandKinds = []CommandKind{
 	CommandKindSubmitTask,
 	CommandKindStopTask,
 	CommandKindCompleteTask,
+	CommandKindDeleteTask,
 	CommandKindRefreshUsage,
 	CommandKindReassignCollector,
 	CommandKindChangeTaskLine,
@@ -399,8 +401,8 @@ var AllCommandKinds = []CommandKind{
 
 func (k CommandKind) valid() bool {
 	switch k {
-	case CommandKindDecision, CommandKindSubmitTask, CommandKindStopTask, CommandKindCompleteTask, CommandKindRefreshUsage,
-		CommandKindReassignCollector, CommandKindChangeTaskLine, CommandKindSetRoutingPolicy,
+	case CommandKindDecision, CommandKindSubmitTask, CommandKindStopTask, CommandKindCompleteTask, CommandKindDeleteTask,
+		CommandKindRefreshUsage, CommandKindReassignCollector, CommandKindChangeTaskLine, CommandKindSetRoutingPolicy,
 		CommandKindMoveParkedTask, CommandKindSetWorkflowPolicy, CommandKindSendWriterMessage:
 		return true
 	default:
@@ -1853,18 +1855,19 @@ func (p AuthProvider) valid() bool {
 type IntakeOccurrenceState string
 
 const (
-	IntakeOccurrencePresent IntakeOccurrenceState = "present"
-	IntakeOccurrenceAbsent  IntakeOccurrenceState = "absent"
-	IntakeOccurrenceClosed  IntakeOccurrenceState = "closed"
+	IntakeOccurrencePresent  IntakeOccurrenceState = "present"
+	IntakeOccurrenceAbsent   IntakeOccurrenceState = "absent"
+	IntakeOccurrenceClosed   IntakeOccurrenceState = "closed"
+	IntakeOccurrenceReleased IntakeOccurrenceState = "released"
 )
 
 var AllIntakeOccurrenceStates = []IntakeOccurrenceState{
-	IntakeOccurrencePresent, IntakeOccurrenceAbsent, IntakeOccurrenceClosed,
+	IntakeOccurrencePresent, IntakeOccurrenceAbsent, IntakeOccurrenceClosed, IntakeOccurrenceReleased,
 }
 
 func (s IntakeOccurrenceState) valid() bool {
 	switch s {
-	case IntakeOccurrencePresent, IntakeOccurrenceAbsent, IntakeOccurrenceClosed:
+	case IntakeOccurrencePresent, IntakeOccurrenceAbsent, IntakeOccurrenceClosed, IntakeOccurrenceReleased:
 		return true
 	default:
 		return false
@@ -1900,15 +1903,16 @@ type IntakeSupersessionReason string
 const (
 	IntakeSupersededLabelRemoved IntakeSupersessionReason = "label_removed"
 	IntakeSupersededIssueClosed  IntakeSupersessionReason = "issue_closed"
+	IntakeSupersededTaskDeleted  IntakeSupersessionReason = "task_deleted"
 )
 
 var AllIntakeSupersessionReasons = []IntakeSupersessionReason{
-	IntakeSupersededLabelRemoved, IntakeSupersededIssueClosed,
+	IntakeSupersededLabelRemoved, IntakeSupersededIssueClosed, IntakeSupersededTaskDeleted,
 }
 
 func (r IntakeSupersessionReason) valid() bool {
 	switch r {
-	case IntakeSupersededLabelRemoved, IntakeSupersededIssueClosed:
+	case IntakeSupersededLabelRemoved, IntakeSupersededIssueClosed, IntakeSupersededTaskDeleted:
 		return true
 	default:
 		return false
@@ -2279,6 +2283,7 @@ const (
 	DaemonFeatureExecutionHosts         DaemonFeature = "execution_hosts"
 	DaemonFeatureDeviceTestNotification DaemonFeature = "device_test_notification"
 	DaemonFeatureSettings               DaemonFeature = "settings"
+	DaemonFeatureTaskDelete             DaemonFeature = "task_delete"
 )
 
 var AllDaemonFeatures = []DaemonFeature{
@@ -2288,12 +2293,14 @@ var AllDaemonFeatures = []DaemonFeature{
 	DaemonFeatureExecutionHosts,
 	DaemonFeatureDeviceTestNotification,
 	DaemonFeatureSettings,
+	DaemonFeatureTaskDelete,
 }
 
 func (f DaemonFeature) valid() bool {
 	switch f {
 	case DaemonFeatureParkedTaskMove, DaemonFeatureWorkHours, DaemonFeatureQuestionOptionAnswers,
-		DaemonFeatureExecutionHosts, DaemonFeatureDeviceTestNotification, DaemonFeatureSettings:
+		DaemonFeatureExecutionHosts, DaemonFeatureDeviceTestNotification, DaemonFeatureSettings,
+		DaemonFeatureTaskDelete:
 		return true
 	default:
 		return false

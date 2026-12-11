@@ -23,6 +23,43 @@ func rewindAdmittedAgentBases(t *testing.T, ctx context.Context, db *sql.DB) {
 func rewindAgentBaseBumpSchedule(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	execAll(t, ctx, db,
+		`DROP TABLE task_deletions`,
+		`DROP TABLE task_delete_commands`,
+		`CREATE TABLE intake_occurrences_rewound (
+		    repository_id        INTEGER NOT NULL CHECK (repository_id > 0),
+		    issue_number         INTEGER NOT NULL CHECK (issue_number > 0),
+		    label                TEXT NOT NULL CHECK (label <> ''),
+		    ordinal              INTEGER NOT NULL CHECK (ordinal >= 1),
+		    repo                 TEXT NOT NULL CHECK (repo <> ''),
+		    state                TEXT NOT NULL CHECK (state IN ('present', 'absent', 'closed')),
+		    admission_key        TEXT REFERENCES effect_proposal_instances (admission_key),
+		    proposal_instance_id TEXT REFERENCES effect_proposal_instances (instance_id),
+		    work_unit_id         TEXT REFERENCES work_unit_declarations (unit_id),
+		    policy_artifact_id   TEXT,
+		    refusal_reason       TEXT CHECK (
+		        refusal_reason IS NULL
+		        OR refusal_reason IN ('wip_cap_exhausted', 'mode_not_authorized',
+		                              'subject_input_missing', 'subject_input_stale')
+		    ),
+		    supersession_reason  TEXT CHECK (
+		        supersession_reason IS NULL
+		        OR supersession_reason IN ('label_removed', 'issue_closed')
+		    ),
+		    body                 TEXT NOT NULL CHECK (body <> ''),
+		    PRIMARY KEY (repository_id, issue_number, label, ordinal),
+		    CHECK (
+		        (admission_key IS NULL AND proposal_instance_id IS NULL
+		            AND work_unit_id IS NULL AND policy_artifact_id IS NULL)
+		        OR (admission_key IS NOT NULL AND proposal_instance_id IS NOT NULL
+		            AND work_unit_id IS NOT NULL AND policy_artifact_id IS NOT NULL)
+		    ),
+		    CHECK (refusal_reason IS NULL OR admission_key IS NOT NULL),
+		    CHECK (supersession_reason IS NULL OR admission_key IS NOT NULL)
+		) STRICT`,
+		`INSERT INTO intake_occurrences_rewound SELECT * FROM intake_occurrences`,
+		`DROP TABLE intake_occurrences`,
+		`ALTER TABLE intake_occurrences_rewound RENAME TO intake_occurrences`,
+		`DELETE FROM schema_migrations WHERE name = '0171_task_deletion.sql'`,
 		`DROP TABLE task_complete_commands`,
 		`DELETE FROM schema_migrations WHERE name = '0170_task_complete_commands.sql'`,
 		`DELETE FROM schema_migrations WHERE name = '0169_task_lifecycle_fact_kinds.sql'`,

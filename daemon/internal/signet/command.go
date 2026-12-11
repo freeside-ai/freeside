@@ -313,7 +313,7 @@ func kindedReceiptRecord(receipt domain.CommandReceipt) (any, error) {
 			wireTaskLines(move.Lines),
 		}, nil
 	case domain.CommandKindDecision, domain.CommandKindSubmitTask, domain.CommandKindStopTask,
-		domain.CommandKindCompleteTask, domain.CommandKindSendWriterMessage:
+		domain.CommandKindCompleteTask, domain.CommandKindDeleteTask, domain.CommandKindSendWriterMessage:
 	}
 	return nil, domain.ErrCommandReceiptArms
 }

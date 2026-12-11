@@ -250,7 +250,17 @@ func TestSubmitOnlyDeviceTransactionGateRefusesEveryOtherKind(t *testing.T) {
 			domain.ErrInvalidCommandKind,
 		},
 	}
-	covered := map[domain.CommandKind]bool{domain.CommandKindSubmitTask: true}
+	covered := map[domain.CommandKind]bool{domain.CommandKindSubmitTask: true, domain.CommandKindDeleteTask: true}
+	t.Run(string(domain.CommandKindDeleteTask), func(t *testing.T) {
+		before := serverRevision(t, st)
+		unserved := signet.ClientCommand{CommandID: "cmd-delete", DeviceID: submitOnlyDevice, Kind: domain.CommandKindDeleteTask}
+		if _, err := svc.Submit(t.Context(), unserved); !errors.Is(err, domain.ErrInvalidCommandKind) {
+			t.Fatalf("submit_only delete_task = %v, want ErrInvalidCommandKind while the daemon doesn't serve it", err)
+		}
+		if after := serverRevision(t, st); after != before {
+			t.Fatalf("revision %d after a refused delete_task, want %d", after, before)
+		}
+	})
 	for _, tc := range commands {
 		kind := tc.command.Kind
 		if kind == "" {

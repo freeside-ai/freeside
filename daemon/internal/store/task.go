@@ -42,6 +42,21 @@ func (tx *ReadTx) taskIntakeKey(ctx context.Context, source domain.Specification
 	return "", domain.ErrInvalidSpecificationSourceKind
 }
 
+const retiredIntakeKeyPrefix = "deleted:"
+
+func retiredIntakeKey(taskID domain.TaskID, key string) string {
+	return retiredIntakeKeyPrefix + string(taskID) + ":" + key
+}
+
+func parseRetiredIntakeKey(key string) (domain.TaskID, string, bool) {
+	rest, retired := strings.CutPrefix(key, retiredIntakeKeyPrefix)
+	if !retired {
+		return "", key, false
+	}
+	taskID, original, _ := strings.Cut(rest, ":")
+	return domain.TaskID(taskID), original, true
+}
+
 func (tx *WriteTx) getOrCreateTask(ctx context.Context, projectID domain.ProjectID, key string, source *domain.SpecificationSource, createdAt time.Time) (domain.Task, error) {
 	id := domain.TaskID("task-" + rand.Text())
 	result, err := tx.tx.ExecContext(ctx, `INSERT INTO task_intake_keys (project_id, intake_key, task_id)
@@ -174,6 +189,12 @@ func (tx *ReadTx) readTaskSnapshot(ctx context.Context, id domain.TaskID) (Snaps
 	var key string
 	if err := tx.tx.QueryRowContext(ctx, `SELECT intake_key FROM task_intake_keys WHERE task_id = ? AND project_id = ?`, id, projectID).Scan(&key); err != nil {
 		return Snapshotted[domain.Task]{}, notFoundOr(err)
+	}
+	if retiredFor, original, retired := parseRetiredIntakeKey(key); retired {
+		if err := tx.requireTaskDeletionForRetiredKey(ctx, id, retiredFor); err != nil {
+			return Snapshotted[domain.Task]{}, err
+		}
+		key = original
 	}
 	if task.Source != nil {
 		want, err := tx.taskIntakeKey(ctx, *task.Source)

@@ -58,8 +58,15 @@ enum MockContractValidation {
             if position.run_id != task.run_ids.last || task.lifecycle == nil { return "invalid task position" }
             if let stage = position.stage, stage.isEmpty { return "empty task stage" }
             if let round = position.round, round < 1 { return "non-positive task round" }
-        } else if !task.run_ids.isEmpty || (task.lifecycle != nil && task.lifecycle != .stopped) {
+        } else if !task.run_ids.isEmpty
+            || (task.lifecycle != nil && task.lifecycle != .stopped && task.lifecycle != .deleting)
+        {
             return "missing task position"
+        }
+        if task.lifecycle == .deleting {
+            guard let cancellation = task.cancellation?.value1, cancellation.state != .confirmed, task.wip else {
+                return "deleting task lacks a pending cancellation"
+            }
         }
         if task.lifecycle == .stopped {
             guard let cancellation = task.cancellation?.value1,
@@ -1577,6 +1584,10 @@ enum MockContractValidation {
             guard !payload.task_id.isEmpty, !payload.project_id.isEmpty, !payload.expected_sync_epoch.isEmpty,
                 let expected = command.expected_entity_version, expected >= 1, command.expected_bindings == nil
             else { throw malformed("invalid complete_task binding") }
+        case .delete_task(let payload):
+            guard !payload.task_id.isEmpty, !payload.project_id.isEmpty, !payload.expected_sync_epoch.isEmpty,
+                let expected = command.expected_entity_version, expected >= 1, command.expected_bindings == nil
+            else { throw malformed("invalid delete_task binding") }
         case .submit_task(let payload):
             guard !payload.project_id.isEmpty else { throw malformed("empty project_id") }
             guard !payload.source.isEmpty else { throw malformed("empty source") }
@@ -1623,7 +1634,7 @@ enum MockContractValidation {
                 guard !payload.run_id.isEmpty, !payload.invocation_id.isEmpty else {
                     throw malformed("empty run or invocation")
                 }
-            case .decision, .stop_task, .complete_task, .submit_task:
+            case .decision, .stop_task, .complete_task, .delete_task, .submit_task:
                 break
             }
         }

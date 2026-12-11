@@ -44,7 +44,9 @@ public protocol APIProtocol: Sendable {
     /// `last_full_snapshot_revision` and `highest_observed_server_revision`
     /// separately, and a revision gap triggers a new bootstrap or a refetch
     /// of all potentially affected resources. A changed `sync_epoch` (a
-    /// daemon restore) forces cache discard and a fresh bootstrap.
+    /// daemon restore) forces cache discard and a fresh bootstrap. A deleted
+    /// task, and the runs, attention items, deliveries, conversations, and
+    /// schedules it owns, are left out of the snapshot.
     ///
     ///
     /// - Remark: HTTP `GET /sync/bootstrap`.
@@ -361,6 +363,24 @@ public protocol APIProtocol: Sendable {
     /// operator_completed fact commits; on any other task the fact commits
     /// at acceptance. A daemon that does not serve complete_task yet answers
     /// 400 with reason unknown_command_kind.
+    /// A delete_task command soft-deletes a task: it records deletion state
+    /// and removes no record. It carries the same bindings as stop_task and
+    /// follows the same epoch, version, revocation, and replay rules. On a
+    /// task that holds no WIP the delete commits in the accepting
+    /// transaction and its receipt's cancellation_request_id is null. On a
+    /// task that holds WIP it requests a cancellation, or joins one already
+    /// requested or failed_to_stop, and its receipt names that
+    /// cancellation; the task shows lifecycle deleting until the
+    /// cancellation is confirmed, and the delete commits in that
+    /// transaction. A delete_task while an operator completion is pending,
+    /// or a completion while a delete is pending, is rejected with 409
+    /// carrying the current task (StaleTaskRejection). A deleted task, and
+    /// the runs, attention items, deliveries, conversations, and schedules
+    /// it owns, are left out of bootstrap and every list read; a command
+    /// that names a deleted task, another delete_task included, answers
+    /// 404. A daemon serves delete_task only when GET /health lists the
+    /// task_delete feature; one that does not answers it 400
+    /// unknown_command_kind.
     /// The operator commands refresh_usage, reassign_collector,
     /// change_task_line, set_routing_policy, move_parked_task, and
     /// set_workflow_policy carry neither envelope field
@@ -611,7 +631,9 @@ extension APIProtocol {
     /// `last_full_snapshot_revision` and `highest_observed_server_revision`
     /// separately, and a revision gap triggers a new bootstrap or a refetch
     /// of all potentially affected resources. A changed `sync_epoch` (a
-    /// daemon restore) forces cache discard and a fresh bootstrap.
+    /// daemon restore) forces cache discard and a fresh bootstrap. A deleted
+    /// task, and the runs, attention items, deliveries, conversations, and
+    /// schedules it owns, are left out of the snapshot.
     ///
     ///
     /// - Remark: HTTP `GET /sync/bootstrap`.
@@ -1056,6 +1078,24 @@ extension APIProtocol {
     /// operator_completed fact commits; on any other task the fact commits
     /// at acceptance. A daemon that does not serve complete_task yet answers
     /// 400 with reason unknown_command_kind.
+    /// A delete_task command soft-deletes a task: it records deletion state
+    /// and removes no record. It carries the same bindings as stop_task and
+    /// follows the same epoch, version, revocation, and replay rules. On a
+    /// task that holds no WIP the delete commits in the accepting
+    /// transaction and its receipt's cancellation_request_id is null. On a
+    /// task that holds WIP it requests a cancellation, or joins one already
+    /// requested or failed_to_stop, and its receipt names that
+    /// cancellation; the task shows lifecycle deleting until the
+    /// cancellation is confirmed, and the delete commits in that
+    /// transaction. A delete_task while an operator completion is pending,
+    /// or a completion while a delete is pending, is rejected with 409
+    /// carrying the current task (StaleTaskRejection). A deleted task, and
+    /// the runs, attention items, deliveries, conversations, and schedules
+    /// it owns, are left out of bootstrap and every list read; a command
+    /// that names a deleted task, another delete_task included, answers
+    /// 404. A daemon serves delete_task only when GET /health lists the
+    /// task_delete feature; one that does not answers it 400
+    /// unknown_command_kind.
     /// The operator commands refresh_usage, reassign_collector,
     /// change_task_line, set_routing_policy, move_parked_task, and
     /// set_workflow_policy carry neither envelope field
@@ -4327,7 +4367,7 @@ public enum Components {
                 case task
             }
         }
-        /// Stored work identity and name across specification revisions, campaigns, and retries. Lifecycle projects task completion, confirmed stopping or explicit abandonment, otherwise the newest run's display state. It never determines WIP membership; wip is the authoritative slot state, derived from lifecycle facts and bound confirmed cancellation. Source is null only for legacy or demo work without a recoverable intake reference.
+        /// Stored work identity and name across specification revisions, campaigns, and retries. Lifecycle projects task completion, confirmed stopping or explicit abandonment, otherwise the newest run's display state. It never determines WIP membership; wip is the authoritative slot state, derived from lifecycle facts and bound confirmed cancellation. Source is null only for legacy or demo work without a recoverable intake reference. A deleted task never appears in bootstrap or a list read, and a direct read of it answers 404.
         ///
         ///
         /// - Remark: Generated from `#/components/schemas/Task`.
@@ -4388,20 +4428,21 @@ public enum Components {
             public var created_at: Foundation.Date
             /// - Remark: Generated from `#/components/schemas/Task/last_activity_at`.
             public var last_activity_at: Foundation.Date
-            /// completing comes ahead of every other state while an accepted complete_task waits for its cancellation to confirm; a pending Stop leaves the lifecycle alone and shows only in cancellation. A completed current episode is finished, and so is one an operator_completed fact ends. Otherwise bound confirmed cancellation is stopped, explicit current-episode abandonment is abandoned, and unaffected tasks keep the newest run's display state. Null means no run or terminal decision. A stopped task may have no run or current_position. A finished run alone proves neither task completion nor execution quiescence. Pending or failed cancellation does not supply a terminal override.
+            /// completing comes ahead of every other state while an accepted complete_task waits for its cancellation to confirm, and deleting comes ahead of every other state while a delete_task waits for its cancellation to be confirmed; the two never hold together, because each command is rejected while the other is pending. A deleting task is neither finished nor hidden. A pending Stop leaves the lifecycle alone and shows only in cancellation. A completed current episode is finished, and so is one an operator_completed fact ends. Otherwise bound confirmed cancellation is stopped, explicit current-episode abandonment is abandoned, and unaffected tasks keep the newest run's display state. Null means no run or terminal decision. A stopped task may have no run or current_position. A finished run alone proves neither task completion nor execution quiescence. Pending or failed cancellation does not supply a terminal override.
             ///
             ///
             /// - Remark: Generated from `#/components/schemas/Task/lifecycle`.
             @frozen public enum lifecyclePayload: String, Codable, Hashable, Sendable, CaseIterable {
                 case active = "active"
                 case completing = "completing"
+                case deleting = "deleting"
                 case finished = "finished"
                 case stopped = "stopped"
                 case abandoned = "abandoned"
                 case _empty = ""
                 case unknown = "unknown"
             }
-            /// completing comes ahead of every other state while an accepted complete_task waits for its cancellation to confirm; a pending Stop leaves the lifecycle alone and shows only in cancellation. A completed current episode is finished, and so is one an operator_completed fact ends. Otherwise bound confirmed cancellation is stopped, explicit current-episode abandonment is abandoned, and unaffected tasks keep the newest run's display state. Null means no run or terminal decision. A stopped task may have no run or current_position. A finished run alone proves neither task completion nor execution quiescence. Pending or failed cancellation does not supply a terminal override.
+            /// completing comes ahead of every other state while an accepted complete_task waits for its cancellation to confirm, and deleting comes ahead of every other state while a delete_task waits for its cancellation to be confirmed; the two never hold together, because each command is rejected while the other is pending. A deleting task is neither finished nor hidden. A pending Stop leaves the lifecycle alone and shows only in cancellation. A completed current episode is finished, and so is one an operator_completed fact ends. Otherwise bound confirmed cancellation is stopped, explicit current-episode abandonment is abandoned, and unaffected tasks keep the newest run's display state. Null means no run or terminal decision. A stopped task may have no run or current_position. A finished run alone proves neither task completion nor execution quiescence. Pending or failed cancellation does not supply a terminal override.
             ///
             ///
             /// - Remark: Generated from `#/components/schemas/Task/lifecycle`.
@@ -4484,7 +4525,7 @@ public enum Components {
             ///   - issue: The issue the task works on: the intake issue for an issue_subject source, or, for a submitted task whose text was exactly one canonical issue URL in the project's managed repository, that issue. Null for any other task, including one submitted before the daemon recorded this field. Descriptive only; it grants nothing.
             ///   - created_at:
             ///   - last_activity_at:
-            ///   - lifecycle: completing comes ahead of every other state while an accepted complete_task waits for its cancellation to confirm; a pending Stop leaves the lifecycle alone and shows only in cancellation. A completed current episode is finished, and so is one an operator_completed fact ends. Otherwise bound confirmed cancellation is stopped, explicit current-episode abandonment is abandoned, and unaffected tasks keep the newest run's display state. Null means no run or terminal decision. A stopped task may have no run or current_position. A finished run alone proves neither task completion nor execution quiescence. Pending or failed cancellation does not supply a terminal override.
+            ///   - lifecycle: completing comes ahead of every other state while an accepted complete_task waits for its cancellation to confirm, and deleting comes ahead of every other state while a delete_task waits for its cancellation to be confirmed; the two never hold together, because each command is rejected while the other is pending. A deleting task is neither finished nor hidden. A pending Stop leaves the lifecycle alone and shows only in cancellation. A completed current episode is finished, and so is one an operator_completed fact ends. Otherwise bound confirmed cancellation is stopped, explicit current-episode abandonment is abandoned, and unaffected tasks keep the newest run's display state. Null means no run or terminal decision. A stopped task may have no run or current_position. A finished run alone proves neither task completion nor execution quiescence. Pending or failed cancellation does not supply a terminal override.
             ///   - current_position:
             ///   - campaign_ids:
             ///   - run_ids:
@@ -9794,7 +9835,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ClientCommand/device_id`.
             public var device_id: Swift.String
-            /// Required for decision, stop_task, and complete_task; absent for submit_task and the operator commands (refresh_usage, reassign_collector, change_task_line, set_routing_policy, move_parked_task, set_workflow_policy, send_writer_message). For a decision command this is the entity_version of the target entity the command was prepared against; a mismatch rejects the command with the replacement state. For Stop this is the observed TaskSnapshot.entity_version (the server revision), never the private task row version; it is accepted when between 1 and the current revision, and only a greater value (or a stale epoch) is rejected, so unrelated revision movement no longer rejects a Stop. complete_task binds it the same way.
+            /// Required for decision, stop_task, complete_task, and delete_task; absent for submit_task and the operator commands (refresh_usage, reassign_collector, change_task_line, set_routing_policy, move_parked_task, set_workflow_policy, send_writer_message). For a decision command this is the entity_version of the target entity the command was prepared against; a mismatch rejects the command with the replacement state. For Stop this is the observed TaskSnapshot.entity_version (the server revision), never the private task row version; it is accepted when between 1 and the current revision, and only a greater value (or a stale epoch) is rejected, so unrelated revision movement no longer rejects a Stop. complete_task and delete_task bind it the same way.
             ///
             ///
             /// - Remark: Generated from `#/components/schemas/ClientCommand/expected_entity_version`.
@@ -9833,6 +9874,8 @@ public enum Components {
                 case complete_task(Components.Schemas.CompleteTaskPayload)
                 /// - Remark: Generated from `#/components/schemas/ClientCommand/payload/DecisionPayload`.
                 case decision(Components.Schemas.DecisionPayload)
+                /// - Remark: Generated from `#/components/schemas/ClientCommand/payload/DeleteTaskPayload`.
+                case delete_task(Components.Schemas.DeleteTaskPayload)
                 /// - Remark: Generated from `#/components/schemas/ClientCommand/payload/MoveParkedTaskPayload`.
                 case move_parked_task(Components.Schemas.MoveParkedTaskPayload)
                 /// - Remark: Generated from `#/components/schemas/ClientCommand/payload/ReassignCollectorPayload`.
@@ -9865,6 +9908,8 @@ public enum Components {
                         self = .complete_task(try .init(from: decoder))
                     case "decision":
                         self = .decision(try .init(from: decoder))
+                    case "delete_task":
+                        self = .delete_task(try .init(from: decoder))
                     case "move_parked_task":
                         self = .move_parked_task(try .init(from: decoder))
                     case "reassign_collector":
@@ -9897,6 +9942,8 @@ public enum Components {
                         try value.encode(to: encoder)
                     case let .decision(value):
                         try value.encode(to: encoder)
+                    case let .delete_task(value):
+                        try value.encode(to: encoder)
                     case let .move_parked_task(value):
                         try value.encode(to: encoder)
                     case let .reassign_collector(value):
@@ -9923,7 +9970,7 @@ public enum Components {
             /// - Parameters:
             ///   - command_id: Client-generated idempotency key; a retry with the same command_id returns the original recorded result. A command_id is unique across command kinds.
             ///   - device_id: The paired device submitting the command.
-            ///   - expected_entity_version: Required for decision, stop_task, and complete_task; absent for submit_task and the operator commands (refresh_usage, reassign_collector, change_task_line, set_routing_policy, move_parked_task, set_workflow_policy, send_writer_message). For a decision command this is the entity_version of the target entity the command was prepared against; a mismatch rejects the command with the replacement state. For Stop this is the observed TaskSnapshot.entity_version (the server revision), never the private task row version; it is accepted when between 1 and the current revision, and only a greater value (or a stale epoch) is rejected, so unrelated revision movement no longer rejects a Stop. complete_task binds it the same way.
+            ///   - expected_entity_version: Required for decision, stop_task, complete_task, and delete_task; absent for submit_task and the operator commands (refresh_usage, reassign_collector, change_task_line, set_routing_policy, move_parked_task, set_workflow_policy, send_writer_message). For a decision command this is the entity_version of the target entity the command was prepared against; a mismatch rejects the command with the replacement state. For Stop this is the observed TaskSnapshot.entity_version (the server revision), never the private task row version; it is accepted when between 1 and the current revision, and only a greater value (or a stale epoch) is rejected, so unrelated revision movement no longer rejects a Stop. complete_task and delete_task bind it the same way.
             ///   - expected_bindings: Required for decision; forbidden for every other kind. The digest-bound inputs the command was prepared against, keyed by binding name; checked with expected_entity_version. For a decision command the authoritative binding set is the payload's item_version, pr_head_sha, and artifact_digests (the daemon cross-checks those against the live item); this map stays for command types that name individual bindings.
             ///   - payload:
             public init(
@@ -10022,6 +10069,73 @@ public enum Components {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
                 self.kind = try container.decode(
                     Components.Schemas.StopTaskPayload.kindPayload.self,
+                    forKey: .kind
+                )
+                self.task_id = try container.decode(
+                    Swift.String.self,
+                    forKey: .task_id
+                )
+                self.project_id = try container.decode(
+                    Swift.String.self,
+                    forKey: .project_id
+                )
+                self.expected_sync_epoch = try container.decode(
+                    Swift.String.self,
+                    forKey: .expected_sync_epoch
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "kind",
+                    "task_id",
+                    "project_id",
+                    "expected_sync_epoch"
+                ])
+            }
+        }
+        /// Soft-delete a task. Requires the envelope expected_entity_version and forbids expected_bindings, with the same acceptance rules as StopTaskPayload. A task that holds WIP is deleted only once the cancellation the delete requests or joins is confirmed.
+        ///
+        ///
+        /// - Remark: Generated from `#/components/schemas/DeleteTaskPayload`.
+        public struct DeleteTaskPayload: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/DeleteTaskPayload/kind`.
+            @frozen public enum kindPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case delete_task = "delete_task"
+            }
+            /// - Remark: Generated from `#/components/schemas/DeleteTaskPayload/kind`.
+            public var kind: Components.Schemas.DeleteTaskPayload.kindPayload
+            /// - Remark: Generated from `#/components/schemas/DeleteTaskPayload/task_id`.
+            public var task_id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/DeleteTaskPayload/project_id`.
+            public var project_id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/DeleteTaskPayload/expected_sync_epoch`.
+            public var expected_sync_epoch: Swift.String
+            /// Creates a new `DeleteTaskPayload`.
+            ///
+            /// - Parameters:
+            ///   - kind:
+            ///   - task_id:
+            ///   - project_id:
+            ///   - expected_sync_epoch:
+            public init(
+                kind: Components.Schemas.DeleteTaskPayload.kindPayload,
+                task_id: Swift.String,
+                project_id: Swift.String,
+                expected_sync_epoch: Swift.String
+            ) {
+                self.kind = kind
+                self.task_id = task_id
+                self.project_id = project_id
+                self.expected_sync_epoch = expected_sync_epoch
+            }
+            public enum CodingKeys: String, CodingKey {
+                case kind
+                case task_id
+                case project_id
+                case expected_sync_epoch
+            }
+            public init(from decoder: any Swift.Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.kind = try container.decode(
+                    Components.Schemas.DeleteTaskPayload.kindPayload.self,
                     forKey: .kind
                 )
                 self.task_id = try container.decode(
@@ -10284,6 +10398,77 @@ public enum Components {
                 case episode_ordinal
                 case accepted_at
                 case cancellation
+            }
+        }
+        /// Immutable decoded delete request. Exact replay returns this receipt and its original revision, whether the delete has committed since or is still pending.
+        ///
+        ///
+        /// - Remark: Generated from `#/components/schemas/DeleteTaskRecord`.
+        public struct DeleteTaskRecord: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/DeleteTaskRecord/kind`.
+            @frozen public enum kindPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case delete_task = "delete_task"
+            }
+            /// - Remark: Generated from `#/components/schemas/DeleteTaskRecord/kind`.
+            public var kind: Components.Schemas.DeleteTaskRecord.kindPayload
+            /// - Remark: Generated from `#/components/schemas/DeleteTaskRecord/command_id`.
+            public var command_id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/DeleteTaskRecord/device_id`.
+            public var device_id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/DeleteTaskRecord/task_id`.
+            public var task_id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/DeleteTaskRecord/project_id`.
+            public var project_id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/DeleteTaskRecord/expected_sync_epoch`.
+            public var expected_sync_epoch: Swift.String
+            /// The client's observed version, recorded unchanged.
+            ///
+            /// - Remark: Generated from `#/components/schemas/DeleteTaskRecord/expected_entity_version`.
+            public var expected_entity_version: Swift.Int64
+            /// Null when the task held no WIP and the delete committed in the accepting transaction. Otherwise the request_id of the TaskCancellation the delete waits on; the delete commits in the transaction that records it confirmed.
+            ///
+            ///
+            /// - Remark: Generated from `#/components/schemas/DeleteTaskRecord/cancellation_request_id`.
+            public var cancellation_request_id: Swift.String?
+            /// Creates a new `DeleteTaskRecord`.
+            ///
+            /// - Parameters:
+            ///   - kind:
+            ///   - command_id:
+            ///   - device_id:
+            ///   - task_id:
+            ///   - project_id:
+            ///   - expected_sync_epoch:
+            ///   - expected_entity_version: The client's observed version, recorded unchanged.
+            ///   - cancellation_request_id: Null when the task held no WIP and the delete committed in the accepting transaction. Otherwise the request_id of the TaskCancellation the delete waits on; the delete commits in the transaction that records it confirmed.
+            public init(
+                kind: Components.Schemas.DeleteTaskRecord.kindPayload,
+                command_id: Swift.String,
+                device_id: Swift.String,
+                task_id: Swift.String,
+                project_id: Swift.String,
+                expected_sync_epoch: Swift.String,
+                expected_entity_version: Swift.Int64,
+                cancellation_request_id: Swift.String? = nil
+            ) {
+                self.kind = kind
+                self.command_id = command_id
+                self.device_id = device_id
+                self.task_id = task_id
+                self.project_id = project_id
+                self.expected_sync_epoch = expected_sync_epoch
+                self.expected_entity_version = expected_entity_version
+                self.cancellation_request_id = cancellation_request_id
+            }
+            public enum CodingKeys: String, CodingKey {
+                case kind
+                case command_id
+                case device_id
+                case task_id
+                case project_id
+                case expected_sync_epoch
+                case expected_entity_version
+                case cancellation_request_id
             }
         }
         /// Ask the daemon to collect the pool's usage now. The receipt records the request; new readings arrive through the pool's usage record on the revision path, never in the command result.
@@ -11760,7 +11945,8 @@ public enum Components {
                 case current_workflow_policy
             }
         }
-        /// Current task projection and epoch for an obsolete prepared Stop.
+        /// Current task projection and epoch for an obsolete prepared Stop or delete_task, or for a delete_task refused while an operator completion is pending.
+        ///
         ///
         /// - Remark: Generated from `#/components/schemas/StaleTaskRejection`.
         public struct StaleTaskRejection: Codable, Hashable, Sendable {
@@ -12683,6 +12869,8 @@ public enum Components {
                 case complete_task(Components.Schemas.CompleteTaskRecord)
                 /// - Remark: Generated from `#/components/schemas/CommandResult/record/CommandRecord`.
                 case decision(Components.Schemas.CommandRecord)
+                /// - Remark: Generated from `#/components/schemas/CommandResult/record/DeleteTaskRecord`.
+                case delete_task(Components.Schemas.DeleteTaskRecord)
                 /// - Remark: Generated from `#/components/schemas/CommandResult/record/ParkedTaskMoveRecord`.
                 case move_parked_task(Components.Schemas.ParkedTaskMoveRecord)
                 /// - Remark: Generated from `#/components/schemas/CommandResult/record/CollectorReassignmentRecord`.
@@ -12715,6 +12903,8 @@ public enum Components {
                         self = .complete_task(try .init(from: decoder))
                     case "decision":
                         self = .decision(try .init(from: decoder))
+                    case "delete_task":
+                        self = .delete_task(try .init(from: decoder))
                     case "move_parked_task":
                         self = .move_parked_task(try .init(from: decoder))
                     case "reassign_collector":
@@ -12746,6 +12936,8 @@ public enum Components {
                     case let .complete_task(value):
                         try value.encode(to: encoder)
                     case let .decision(value):
+                        try value.encode(to: encoder)
+                    case let .delete_task(value):
                         try value.encode(to: encoder)
                     case let .move_parked_task(value):
                         try value.encode(to: encoder)
@@ -12897,7 +13089,7 @@ public enum Components {
                 case started_at
             }
         }
-        /// A feature a daemon build may serve, named in `/health`'s `features` so an app can turn off what an older daemon lacks. A name is registered here once, by the unit that adds an app-visible surface a newer app would otherwise send to a daemon that refuses it. `parked_task_move`: the `move_parked_task` command (plan §4, quota park). `work_hours`: the `GET /work-hours` read. `question_option_answers`: `question_answers` on an agent_question answer. `execution_hosts`: the `GET /execution-hosts` read. `device_test_notification`: `POST /devices/{device_id}/test-notification`. `settings`: the `GET /settings` read.
+        /// A feature a daemon build may serve, named in `/health`'s `features` so an app can turn off what an older daemon lacks. A name is registered here once, by the unit that adds an app-visible surface a newer app would otherwise send to a daemon that refuses it. `parked_task_move`: the `move_parked_task` command (plan §4, quota park). `work_hours`: the `GET /work-hours` read. `question_option_answers`: `question_answers` on an agent_question answer. `execution_hosts`: the `GET /execution-hosts` read. `device_test_notification`: `POST /devices/{device_id}/test-notification`. `settings`: the `GET /settings` read. `task_delete`: the `delete_task` command and the `deleting` task lifecycle.
         ///
         ///
         /// - Remark: Generated from `#/components/schemas/DaemonFeature`.
@@ -12908,6 +13100,7 @@ public enum Components {
             case execution_hosts = "execution_hosts"
             case device_test_notification = "device_test_notification"
             case settings = "settings"
+            case task_delete = "task_delete"
             case unknown = "unknown"
         }
         /// The pairing exchange's input: the short-lived code read off the daemon host and the human label the new device will carry.
@@ -20636,7 +20829,9 @@ public enum Operations {
     /// `last_full_snapshot_revision` and `highest_observed_server_revision`
     /// separately, and a revision gap triggers a new bootstrap or a refetch
     /// of all potentially affected resources. A changed `sync_epoch` (a
-    /// daemon restore) forces cache discard and a fresh bootstrap.
+    /// daemon restore) forces cache discard and a fresh bootstrap. A deleted
+    /// task, and the runs, attention items, deliveries, conversations, and
+    /// schedules it owns, are left out of the snapshot.
     ///
     ///
     /// - Remark: HTTP `GET /sync/bootstrap`.
@@ -21676,7 +21871,8 @@ public enum Operations {
                     }
                 }
             }
-            /// No entity exists under the identifier.
+            /// No entity exists under the identifier, or it is a deleted task or a run, attention item, delivery, conversation, transcript, review evidence, or schedule a deleted task owns.
+            ///
             ///
             /// - Remark: Generated from `#/paths//work-hours/get(getWorkHours)/responses/404`.
             ///
@@ -21993,7 +22189,8 @@ public enum Operations {
                     }
                 }
             }
-            /// No entity exists under the identifier.
+            /// No entity exists under the identifier, or it is a deleted task or a run, attention item, delivery, conversation, transcript, review evidence, or schedule a deleted task owns.
+            ///
             ///
             /// - Remark: Generated from `#/paths//attention/items/{item_id}/get(getAttentionItem)/responses/404`.
             ///
@@ -22173,7 +22370,8 @@ public enum Operations {
                     }
                 }
             }
-            /// No entity exists under the identifier.
+            /// No entity exists under the identifier, or it is a deleted task or a run, attention item, delivery, conversation, transcript, review evidence, or schedule a deleted task owns.
+            ///
             ///
             /// - Remark: Generated from `#/paths//attention/items/{item_id}/task-proposal/get(getTaskProposalFacts)/responses/404`.
             ///
@@ -22353,7 +22551,8 @@ public enum Operations {
                     }
                 }
             }
-            /// No entity exists under the identifier.
+            /// No entity exists under the identifier, or it is a deleted task or a run, attention item, delivery, conversation, transcript, review evidence, or schedule a deleted task owns.
+            ///
             ///
             /// - Remark: Generated from `#/paths//attention/items/{item_id}/effect-proposal/get(getEffectProposalFacts)/responses/404`.
             ///
@@ -22533,7 +22732,8 @@ public enum Operations {
                     }
                 }
             }
-            /// No entity exists under the identifier.
+            /// No entity exists under the identifier, or it is a deleted task or a run, attention item, delivery, conversation, transcript, review evidence, or schedule a deleted task owns.
+            ///
             ///
             /// - Remark: Generated from `#/paths//attention/items/{item_id}/deliveries/get(listAttentionItemDeliveries)/responses/404`.
             ///
@@ -22827,7 +23027,8 @@ public enum Operations {
                     }
                 }
             }
-            /// No entity exists under the identifier.
+            /// No entity exists under the identifier, or it is a deleted task or a run, attention item, delivery, conversation, transcript, review evidence, or schedule a deleted task owns.
+            ///
             ///
             /// - Remark: Generated from `#/paths//attention/items/{item_id}/deliveries/{channel}/{attempt}/opened/put(reportDeliveryOpened)/responses/404`.
             ///
@@ -23143,7 +23344,8 @@ public enum Operations {
                     }
                 }
             }
-            /// No entity exists under the identifier.
+            /// No entity exists under the identifier, or it is a deleted task or a run, attention item, delivery, conversation, transcript, review evidence, or schedule a deleted task owns.
+            ///
             ///
             /// - Remark: Generated from `#/paths//runs/{run_id}/get(getRun)/responses/404`.
             ///
@@ -23323,7 +23525,8 @@ public enum Operations {
                     }
                 }
             }
-            /// No entity exists under the identifier.
+            /// No entity exists under the identifier, or it is a deleted task or a run, attention item, delivery, conversation, transcript, review evidence, or schedule a deleted task owns.
+            ///
             ///
             /// - Remark: Generated from `#/paths//tasks/{task_id}/timeline/get(getTaskTimeline)/responses/404`.
             ///
@@ -23503,7 +23706,8 @@ public enum Operations {
                     }
                 }
             }
-            /// No entity exists under the identifier.
+            /// No entity exists under the identifier, or it is a deleted task or a run, attention item, delivery, conversation, transcript, review evidence, or schedule a deleted task owns.
+            ///
             ///
             /// - Remark: Generated from `#/paths//runs/{run_id}/timeline/get(getRunTimeline)/responses/404`.
             ///
@@ -23692,7 +23896,8 @@ public enum Operations {
                     }
                 }
             }
-            /// No entity exists under the identifier.
+            /// No entity exists under the identifier, or it is a deleted task or a run, attention item, delivery, conversation, transcript, review evidence, or schedule a deleted task owns.
+            ///
             ///
             /// - Remark: Generated from `#/paths//runs/{run_id}/review/{round}/evidence/get(getReviewEvidence)/responses/404`.
             ///
@@ -23962,7 +24167,8 @@ public enum Operations {
                     }
                 }
             }
-            /// No entity exists under the identifier.
+            /// No entity exists under the identifier, or it is a deleted task or a run, attention item, delivery, conversation, transcript, review evidence, or schedule a deleted task owns.
+            ///
             ///
             /// - Remark: Generated from `#/paths//runs/{run_id}/invocations/{invocation_id}/transcript/get(getInvocationTranscript)/responses/404`.
             ///
@@ -24279,7 +24485,8 @@ public enum Operations {
                     }
                 }
             }
-            /// No entity exists under the identifier.
+            /// No entity exists under the identifier, or it is a deleted task or a run, attention item, delivery, conversation, transcript, review evidence, or schedule a deleted task owns.
+            ///
             ///
             /// - Remark: Generated from `#/paths//conversations/{conversation_id}/get(getConversation)/responses/404`.
             ///
@@ -24518,7 +24725,8 @@ public enum Operations {
                     }
                 }
             }
-            /// No entity exists under the identifier.
+            /// No entity exists under the identifier, or it is a deleted task or a run, attention item, delivery, conversation, transcript, review evidence, or schedule a deleted task owns.
+            ///
             ///
             /// - Remark: Generated from `#/paths//attention/items/{item_id}/action-surface/get(getActionSurface)/responses/404`.
             ///
@@ -24617,6 +24825,24 @@ public enum Operations {
     /// operator_completed fact commits; on any other task the fact commits
     /// at acceptance. A daemon that does not serve complete_task yet answers
     /// 400 with reason unknown_command_kind.
+    /// A delete_task command soft-deletes a task: it records deletion state
+    /// and removes no record. It carries the same bindings as stop_task and
+    /// follows the same epoch, version, revocation, and replay rules. On a
+    /// task that holds no WIP the delete commits in the accepting
+    /// transaction and its receipt's cancellation_request_id is null. On a
+    /// task that holds WIP it requests a cancellation, or joins one already
+    /// requested or failed_to_stop, and its receipt names that
+    /// cancellation; the task shows lifecycle deleting until the
+    /// cancellation is confirmed, and the delete commits in that
+    /// transaction. A delete_task while an operator completion is pending,
+    /// or a completion while a delete is pending, is rejected with 409
+    /// carrying the current task (StaleTaskRejection). A deleted task, and
+    /// the runs, attention items, deliveries, conversations, and schedules
+    /// it owns, are left out of bootstrap and every list read; a command
+    /// that names a deleted task, another delete_task included, answers
+    /// 404. A daemon serves delete_task only when GET /health lists the
+    /// task_delete feature; one that does not answers it 400
+    /// unknown_command_kind.
     /// The operator commands refresh_usage, reassign_collector,
     /// change_task_line, set_routing_policy, move_parked_task, and
     /// set_workflow_policy carry neither envelope field
@@ -24939,7 +25165,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// An entity the command names does not exist, such as the decided attention item or the task or pool an operator command names; this operation's description lists each operator command's cases. The daemon applied no command effect and saved no command result.
+            /// An entity the command names does not exist, such as the decided attention item or the task or pool an operator command names; this operation's description lists each operator command's cases. A command that names a deleted task, or an entity a deleted task owns, answers 404 too. The daemon applied no command effect and saved no command result.
             ///
             ///
             /// - Remark: Generated from `#/paths//commands/post(submitCommand)/responses/404`.
@@ -24991,7 +25217,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// Optimistic-concurrency rejection: the command's expected_entity_version or expected_bindings no longer match canonical state. Carries the replacement item snapshot so the client can re-render without a refetch (sync test 2). A Stop carries the current task instead, a line change refused for a running role carries the current task, a stale routing policy change carries the current policy, and a stale workflow policy change carries the current workflow policy. A submit_task that set refuse_unfinished_duplicate, refused because an unfinished task in the project already holds its source, carries that task's id (UnfinishedDuplicateRejection). No side effect was applied.
+            /// Optimistic-concurrency rejection: the command's expected_entity_version or expected_bindings no longer match canonical state. Carries the replacement item snapshot so the client can re-render without a refetch (sync test 2). A Stop or a delete_task carries the current task instead, and so does a delete_task refused while an operator completion is pending and a line change refused for a running role; a stale routing policy change carries the current policy, and a stale workflow policy change carries the current workflow policy. A submit_task that set refuse_unfinished_duplicate, refused because an unfinished task in the project already holds its source, carries that task's id (UnfinishedDuplicateRejection). No side effect was applied.
             ///
             ///
             /// - Remark: Generated from `#/paths//commands/post(submitCommand)/responses/409`.
@@ -25798,7 +26024,8 @@ public enum Operations {
                     }
                 }
             }
-            /// No entity exists under the identifier.
+            /// No entity exists under the identifier, or it is a deleted task or a run, attention item, delivery, conversation, transcript, review evidence, or schedule a deleted task owns.
+            ///
             ///
             /// - Remark: Generated from `#/paths//devices/{device_id}/revoke/post(revokeDevice)/responses/404`.
             ///
@@ -26077,7 +26304,8 @@ public enum Operations {
                     }
                 }
             }
-            /// No entity exists under the identifier.
+            /// No entity exists under the identifier, or it is a deleted task or a run, attention item, delivery, conversation, transcript, review evidence, or schedule a deleted task owns.
+            ///
             ///
             /// - Remark: Generated from `#/paths//devices/{device_id}/notifications/put(setDeviceNotifications)/responses/404`.
             ///
@@ -26295,7 +26523,8 @@ public enum Operations {
                     }
                 }
             }
-            /// No entity exists under the identifier.
+            /// No entity exists under the identifier, or it is a deleted task or a run, attention item, delivery, conversation, transcript, review evidence, or schedule a deleted task owns.
+            ///
             ///
             /// - Remark: Generated from `#/paths//devices/{device_id}/test-notification/post(sendDeviceTestNotification)/responses/404`.
             ///
@@ -26616,7 +26845,8 @@ public enum Operations {
                     }
                 }
             }
-            /// No entity exists under the identifier.
+            /// No entity exists under the identifier, or it is a deleted task or a run, attention item, delivery, conversation, transcript, review evidence, or schedule a deleted task owns.
+            ///
             ///
             /// - Remark: Generated from `#/paths//devices/{device_id}/capability-contract/put(registerCapabilityContract)/responses/404`.
             ///
@@ -26796,7 +27026,8 @@ public enum Operations {
                     }
                 }
             }
-            /// No entity exists under the identifier.
+            /// No entity exists under the identifier, or it is a deleted task or a run, attention item, delivery, conversation, transcript, review evidence, or schedule a deleted task owns.
+            ///
             ///
             /// - Remark: Generated from `#/paths//attachments/{digest}/get(getAttachment)/responses/404`.
             ///
@@ -27359,7 +27590,8 @@ public enum Operations {
                     }
                 }
             }
-            /// No entity exists under the identifier.
+            /// No entity exists under the identifier, or it is a deleted task or a run, attention item, delivery, conversation, transcript, review evidence, or schedule a deleted task owns.
+            ///
             ///
             /// - Remark: Generated from `#/paths//telemetry/comprehension/{event_id}/put(recordComprehensionEvent)/responses/404`.
             ///

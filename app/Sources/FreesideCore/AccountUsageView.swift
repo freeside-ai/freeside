@@ -327,7 +327,7 @@ struct AccountUsageView: View {
         switch pending.command.payload {
         case .refresh_usage(let payload): "the refresh of \(payload.pool)"
         case .reassign_collector(let payload): "making \(payload.enrollment_id) the collector for \(payload.pool)"
-        case .decision, .stop_task, .complete_task, .submit_task, .change_task_line, .set_routing_policy,
+        case .decision, .stop_task, .complete_task, .delete_task, .submit_task, .change_task_line, .set_routing_policy,
             .move_parked_task, .set_workflow_policy, .send_writer_message:
             "the usage command"
         }

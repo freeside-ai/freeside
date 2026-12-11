@@ -155,6 +155,8 @@
 //   - task_cancellation.go stop-task requests, targets, and receipts
 //   - task_completion.go complete-task requests and receipts, and the source
 //     ID of the operator_completed fact a completion records
+//   - task_deletion.go delete-task requests, receipts, and the deletion
+//     record
 //   - operator_message.go an operator's message to a running cordoned writer
 //     and how it settles
 //   - task_triage.go the specifier triager's outcome (§5.13)
@@ -565,6 +567,18 @@
 // confirmed acknowledgement asserts that every owned execution is quiescent
 // and launches are fenced (assertable after restart only once ownership
 // reconciles). A failed acknowledgement leaves the fence in force.
+//
+// A DeleteTaskRequest binds the same observed version as a Stop
+// (plan §5.11). Its DeleteTaskReceipt names the cancellation the delete waits
+// on, or null when the task held no WIP and the delete committed at
+// acceptance; it keeps the cancellation's ID, not a copy, so its table stores
+// each fact once. TaskDeletion is the one record that a task is deleted. No
+// pending flag is stored: a delete is pending while its command's
+// cancellation is unconfirmed, the task has no TaskDeletion, and the task
+// still holds WIP. A released intake occurrence is one whose task was deleted
+// while its label was present; it is terminal, reached only from present, and
+// carries a task_deleted supersession only when the delete superseded the
+// occurrence's still-open admitted proposal.
 //
 // Task timeline events record daemon facts only. Task-line events are
 // task-scoped with no run. Pull-request events carry both PRNumber (for older

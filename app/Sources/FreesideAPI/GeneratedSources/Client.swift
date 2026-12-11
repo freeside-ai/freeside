@@ -163,7 +163,9 @@ public struct Client: APIProtocol {
     /// `last_full_snapshot_revision` and `highest_observed_server_revision`
     /// separately, and a revision gap triggers a new bootstrap or a refetch
     /// of all potentially affected resources. A changed `sync_epoch` (a
-    /// daemon restore) forces cache discard and a fresh bootstrap.
+    /// daemon restore) forces cache discard and a fresh bootstrap. A deleted
+    /// task, and the runs, attention items, deliveries, conversations, and
+    /// schedules it owns, are left out of the snapshot.
     ///
     ///
     /// - Remark: HTTP `GET /sync/bootstrap`.
@@ -2570,6 +2572,24 @@ public struct Client: APIProtocol {
     /// operator_completed fact commits; on any other task the fact commits
     /// at acceptance. A daemon that does not serve complete_task yet answers
     /// 400 with reason unknown_command_kind.
+    /// A delete_task command soft-deletes a task: it records deletion state
+    /// and removes no record. It carries the same bindings as stop_task and
+    /// follows the same epoch, version, revocation, and replay rules. On a
+    /// task that holds no WIP the delete commits in the accepting
+    /// transaction and its receipt's cancellation_request_id is null. On a
+    /// task that holds WIP it requests a cancellation, or joins one already
+    /// requested or failed_to_stop, and its receipt names that
+    /// cancellation; the task shows lifecycle deleting until the
+    /// cancellation is confirmed, and the delete commits in that
+    /// transaction. A delete_task while an operator completion is pending,
+    /// or a completion while a delete is pending, is rejected with 409
+    /// carrying the current task (StaleTaskRejection). A deleted task, and
+    /// the runs, attention items, deliveries, conversations, and schedules
+    /// it owns, are left out of bootstrap and every list read; a command
+    /// that names a deleted task, another delete_task included, answers
+    /// 404. A daemon serves delete_task only when GET /health lists the
+    /// task_delete feature; one that does not answers it 400
+    /// unknown_command_kind.
     /// The operator commands refresh_usage, reassign_collector,
     /// change_task_line, set_routing_policy, move_parked_task, and
     /// set_workflow_policy carry neither envelope field

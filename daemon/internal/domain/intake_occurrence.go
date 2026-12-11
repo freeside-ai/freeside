@@ -129,11 +129,15 @@ type IntakeOccurrence struct {
 func intakeOccurrenceSuccessors(s IntakeOccurrenceState) []IntakeOccurrenceState {
 	switch s {
 	case IntakeOccurrencePresent:
-		return []IntakeOccurrenceState{IntakeOccurrencePresent, IntakeOccurrenceAbsent, IntakeOccurrenceClosed}
+		return []IntakeOccurrenceState{
+			IntakeOccurrencePresent, IntakeOccurrenceAbsent, IntakeOccurrenceClosed, IntakeOccurrenceReleased,
+		}
 	case IntakeOccurrenceAbsent:
 		return []IntakeOccurrenceState{IntakeOccurrenceAbsent, IntakeOccurrenceClosed}
 	case IntakeOccurrenceClosed:
 		return []IntakeOccurrenceState{IntakeOccurrenceClosed}
+	case IntakeOccurrenceReleased:
+		return []IntakeOccurrenceState{IntakeOccurrenceReleased}
 	}
 	return nil
 }

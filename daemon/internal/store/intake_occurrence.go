@@ -181,6 +181,10 @@ func (tx *ReadTx) verifyIntakeAdmission(ctx context.Context, o domain.IntakeOccu
 			return fmt.Errorf(
 				"intake issue_closed supersession on a %s occurrence: %w", o.State, ErrIntakeAdmissionInconsistent)
 		}
+		if o.Supersession.Reason == domain.IntakeSupersededTaskDeleted && o.State != domain.IntakeOccurrenceReleased {
+			return fmt.Errorf(
+				"intake task_deleted supersession on a %s occurrence: %w", o.State, ErrIntakeAdmissionInconsistent)
+		}
 	}
 	return nil
 }
@@ -659,6 +663,8 @@ func intakeSupersessionConclusion(reason domain.IntakeSupersessionReason) string
 		return "Superseded because the intake label was removed from the issue."
 	case domain.IntakeSupersededIssueClosed:
 		return "Superseded because the issue was closed."
+	case domain.IntakeSupersededTaskDeleted:
+		return "Superseded because the task was deleted."
 	}
 	return "Superseded because intake withdrew the proposal."
 }
@@ -704,6 +710,8 @@ func intakeSupersessionReasonMatchesState(
 		return state == domain.IntakeOccurrenceAbsent
 	case domain.IntakeSupersededIssueClosed:
 		return state == domain.IntakeOccurrenceClosed
+	case domain.IntakeSupersededTaskDeleted:
+		return state == domain.IntakeOccurrenceReleased
 	}
 	return false
 }

@@ -1,0 +1,9 @@
+{
+  "command_id": "delete-1",
+  "device_id": "device-1",
+  "task_id": "task-1",
+  "project_id": "project-1",
+  "expected_sync_epoch": "epoch-1",
+  "expected_entity_version": 4,
+  "cancellation_request_id": "cancel-1"
+}

@@ -148,6 +148,13 @@ func TestIntakeOccurrenceTransitions(t *testing.T) {
 		{domain.IntakeOccurrenceAbsent, domain.IntakeOccurrencePresent, false},
 		{domain.IntakeOccurrenceClosed, domain.IntakeOccurrencePresent, false},
 		{domain.IntakeOccurrenceClosed, domain.IntakeOccurrenceAbsent, false},
+		{domain.IntakeOccurrencePresent, domain.IntakeOccurrenceReleased, true},
+		{domain.IntakeOccurrenceReleased, domain.IntakeOccurrenceReleased, true},
+		{domain.IntakeOccurrenceAbsent, domain.IntakeOccurrenceReleased, false},
+		{domain.IntakeOccurrenceClosed, domain.IntakeOccurrenceReleased, false},
+		{domain.IntakeOccurrenceReleased, domain.IntakeOccurrencePresent, false},
+		{domain.IntakeOccurrenceReleased, domain.IntakeOccurrenceAbsent, false},
+		{domain.IntakeOccurrenceReleased, domain.IntakeOccurrenceClosed, false},
 	} {
 		if got := tc.from.CanTransitionTo(tc.to); got != tc.want {
 			t.Errorf("%s -> %s = %v, want %v", tc.from, tc.to, got, tc.want)

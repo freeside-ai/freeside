@@ -101,6 +101,80 @@ import Testing
         #expect(current == rejection.replacement_item)
     }
 
+    @Test func deleteOfATaskWithoutWIPCommitsAtOnceAndHidesIt() async throws {
+        let server = MockServer()
+        let client = APIClientFactory.mock(server: server)
+        let before = try await client.getSyncBootstrap().ok.body.json
+        let target = try #require(before.tasks.first { !$0.task.wip && !$0.task.run_ids.isEmpty })
+        let command = Self.deleteCommand(id: "delete-1", of: target, epoch: before.sync_epoch)
+
+        let stale = try await client.submitCommand(
+            body: .json(Self.deleteCommand(id: "delete-stale", of: target, epoch: "other-epoch")))
+        guard case .StaleTaskRejection(let rejection) = try stale.conflict.body.json else {
+            Issue.record("expected a stale task rejection")
+            return
+        }
+        #expect(rejection.replacement_task.task.id == target.task.id)
+
+        let result = try await client.submitCommand(body: .json(command)).ok.body.json
+        guard case .delete_task(let record) = result.record else {
+            Issue.record("expected a delete_task record")
+            return
+        }
+        #expect(record.cancellation_request_id == nil)
+        #expect(CommandResultTrust.accepts(result, for: command))
+        #expect(try await client.submitCommand(body: .json(command)).ok.body.json == result)
+
+        let after = try await client.getSyncBootstrap().ok.body.json
+        #expect(!after.tasks.contains { $0.task.id == target.task.id })
+        #expect(!after.runs.contains { $0.run.task_id == target.task.id })
+        for runID in target.task.run_ids {
+            _ = try await client.getRunTimeline(path: .init(run_id: runID)).notFound
+        }
+        _ = try await client.getTaskTimeline(path: .init(task_id: target.task.id)).notFound
+        let again = Self.deleteCommand(id: "delete-2", of: target, epoch: before.sync_epoch)
+        _ = try await client.submitCommand(body: .json(again)).notFound
+    }
+
+    @Test func deleteOfATaskWithWIPWaitsForItsCancellation() async throws {
+        let server = MockServer()
+        let client = APIClientFactory.mock(server: server)
+        let before = try await client.getSyncBootstrap().ok.body.json
+        let target = try #require(before.tasks.first { $0.task.wip && $0.task.cancellation == nil })
+        let command = Self.deleteCommand(id: "delete-1", of: target, epoch: before.sync_epoch)
+
+        let result = try await client.submitCommand(body: .json(command)).ok.body.json
+        guard case .delete_task(let record) = result.record else {
+            Issue.record("expected a delete_task record")
+            return
+        }
+        #expect(CommandResultTrust.accepts(result, for: command))
+        let pending = try #require(
+            try await client.getSyncBootstrap().ok.body.json.tasks.first { $0.task.id == target.task.id })
+        #expect(pending.task.lifecycle == .deleting)
+        #expect(pending.task.wip)
+        #expect(pending.task.cancellation?.value1.state == .requested)
+        #expect(record.cancellation_request_id == pending.task.cancellation?.value1.request_id)
+        _ = try await client.getTaskTimeline(path: .init(task_id: target.task.id)).ok
+
+        await server.confirmPendingDelete(taskID: target.task.id)
+        let after = try await client.getSyncBootstrap().ok.body.json
+        #expect(!after.tasks.contains { $0.task.id == target.task.id })
+        #expect(after.revision > result.revision)
+        _ = try await client.getTaskTimeline(path: .init(task_id: target.task.id)).notFound
+    }
+
+    static func deleteCommand(
+        id: String, of snapshot: Components.Schemas.TaskSnapshot, epoch: String
+    ) -> Components.Schemas.ClientCommand {
+        .init(
+            command_id: id, device_id: "device-mock", expected_entity_version: snapshot.entity_version,
+            payload: .delete_task(
+                .init(
+                    kind: .delete_task, task_id: snapshot.task.id, project_id: snapshot.task.project_id,
+                    expected_sync_epoch: epoch)))
+    }
+
     static func command(
         id: String,
         against snapshot: Components.Schemas.AttentionItemSnapshot

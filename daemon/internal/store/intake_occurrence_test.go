@@ -414,6 +414,9 @@ func TestIntakeSupersedeReasonMatchesState(t *testing.T) {
 	}{
 		{"label removed to closed", domain.IntakeSupersededLabelRemoved, domain.IntakeOccurrenceClosed},
 		{"issue closed to absent", domain.IntakeSupersededIssueClosed, domain.IntakeOccurrenceAbsent},
+		{"label removed to released", domain.IntakeSupersededLabelRemoved, domain.IntakeOccurrenceReleased},
+		{"issue closed to released", domain.IntakeSupersededIssueClosed, domain.IntakeOccurrenceReleased},
+		{"task deleted to absent", domain.IntakeSupersededTaskDeleted, domain.IntakeOccurrenceAbsent},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
