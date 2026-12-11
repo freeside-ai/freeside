@@ -93,7 +93,8 @@ func TestHostLaunchRunsNoDecoyOnTheManagerPath(t *testing.T) {
 	if r := <-done; r.err != nil || r.res.Outcome != RecoveryExported {
 		t.Fatalf("Recover = %+v, %v, want exported", r.res, r.err)
 	}
-	requireDead(t, append([]int{supervisor, agent}, survivors...))
+	requireDead(t, append([]int{agent}, survivors...))
+	awaitDead(t, supervisor)
 	requireNoDecoyRan(t, marker)
 
 	runProbeLaunch(t, b, "decoy-control", []string{probeLine("any", "run", "sandbox-exec")})

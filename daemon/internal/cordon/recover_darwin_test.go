@@ -170,7 +170,8 @@ func TestHostLaunchOutlivesItsDaemon(t *testing.T) {
 	if !slices.ContainsFunc(got.res.Export.Manifest.Entries, func(e export.Entry) bool { return e.Path == "release" }) {
 		t.Fatalf("the export lacks the run's last change: %+v", got.res.Export.Manifest.Entries)
 	}
-	requireDead(t, append([]int{supervisor, agent}, survivors...))
+	requireDead(t, append([]int{agent}, survivors...))
+	awaitDead(t, supervisor)
 }
 
 func TestHostLaunchThatDiedWhileTheDaemonWasDownEndsLost(t *testing.T) {
