@@ -91,10 +91,12 @@ type CauseRows struct {
 }
 
 func (s *Store) ReadCauseRows(ctx context.Context, project domain.ProjectID) (CauseRows, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, finish, err := s.begin(ctx, TxKindDirectRead, &sql.TxOptions{ReadOnly: true}, 0)
 	if err != nil {
 		return CauseRows{}, fmt.Errorf("begin cause read: %w", err)
 	}
+	committed := false
+	defer func() { finish(committed) }()
 	defer func() { _ = tx.Rollback() }()
 
 	var rows CauseRows
@@ -160,6 +162,7 @@ func (s *Store) ReadCauseRows(ctx context.Context, project domain.ProjectID) (Ca
 	if err := tx.Commit(); err != nil {
 		return CauseRows{}, fmt.Errorf("commit cause read: %w", err)
 	}
+	committed = true
 	return rows, nil
 }
 

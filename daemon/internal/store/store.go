@@ -57,6 +57,7 @@ type Store struct {
 	waiverGrantApprovals                map[domain.WaiverGrantingAuthority]map[domain.Digest]bool
 	requirementSets                     map[domain.Digest]map[domain.RequirementKey]domain.RequirementDefinition
 	recommendationRules                 map[domain.Digest]domain.DaemonPolicyRule
+	txStats                             *txStatsRecorder
 }
 
 func Open(ctx context.Context, path string, opts Options) (*Store, error) {
@@ -195,6 +196,7 @@ func newStore(
 		waiverGrantApprovals:                cloneWaiverGrantApprovals(opts.WaiverGrantApprovals),
 		requirementSets:                     requirementSets,
 		recommendationRules:                 maps.Clone(opts.RecommendationRules),
+		txStats:                             newTxStatsRecorder(),
 	}
 }
 

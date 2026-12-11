@@ -59,10 +59,12 @@ type WriteTx struct {
 }
 
 func (s *Store) Write(ctx context.Context, fn func(*WriteTx) error) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, finish, err := s.begin(ctx, TxKindWrite, nil, 0)
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
 	}
+	committed := false
+	defer func() { finish(committed) }()
 	defer func() { _ = tx.Rollback() }()
 
 	var current int64
@@ -87,6 +89,7 @@ func (s *Store) Write(ctx context.Context, fn func(*WriteTx) error) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit: %w", err)
 	}
+	committed = true
 	s.signalRevisionChanged()
 	if wtx.readyItemCreated {
 		select {
@@ -98,10 +101,12 @@ func (s *Store) Write(ctx context.Context, fn func(*WriteTx) error) error {
 }
 
 func (s *Store) WriteInternal(ctx context.Context, fn func(*InternalTx) error) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, finish, err := s.begin(ctx, TxKindWriteInternal, nil, 0)
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
 	}
+	committed := false
+	defer func() { finish(committed) }()
 	defer func() { _ = tx.Rollback() }()
 
 	if err := fn(&InternalTx{ReadTx: s.newReadTx(tx)}); err != nil {
@@ -110,31 +115,16 @@ func (s *Store) WriteInternal(ctx context.Context, fn func(*InternalTx) error) e
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit: %w", err)
 	}
+	committed = true
 	return nil
 }
 
 func (s *Store) Read(ctx context.Context, fn func(*ReadTx) error) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	readTx := s.newReadTx(tx)
-	readTx.initialAttemptAuthorities = make(map[initialAttemptAuthorityKey]bool)
-	readTx.publicationSuccessorReads = make(map[string]domain.PublicationSuccessor)
-	readTx.taskReads = make(map[domain.TaskID]Snapshotted[domain.Task])
-	readTx.reviewValidation.marks = newReviewValidationMarks()
-	if err := fn(&readTx); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit: %w", err)
-	}
-	return nil
+	return s.read(ctx, TxKindRead, nil, fn)
 }
 
 func (s *Store) ReadWithRecipeScope(ctx context.Context, recipes []domain.Digest, fn func(*ReadTx) error) error {
-	return s.Read(ctx, func(tx *ReadTx) error {
+	setup := func(tx *ReadTx) {
 		approved := map[domain.Digest]bool{domain.EffectProposalRecipeDigest: true}
 		scope := map[domain.Digest]bool{}
 		for _, recipe := range recipes {
@@ -144,15 +134,43 @@ func (s *Store) ReadWithRecipeScope(ctx context.Context, recipes []domain.Digest
 			}
 		}
 		tx.approvedRecipes, tx.recipeScope = approved, scope
-		return fn(tx)
-	})
+	}
+	return s.read(ctx, TxKindReadWithRecipeScope, setup, fn)
+}
+
+func (s *Store) read(ctx context.Context, kind TxKind, setup func(*ReadTx), fn func(*ReadTx) error) error {
+	tx, finish, err := s.begin(ctx, kind, nil, 1)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	committed := false
+	defer func() { finish(committed) }()
+	defer func() { _ = tx.Rollback() }()
+	readTx := s.newReadTx(tx)
+	readTx.initialAttemptAuthorities = make(map[initialAttemptAuthorityKey]bool)
+	readTx.publicationSuccessorReads = make(map[string]domain.PublicationSuccessor)
+	readTx.taskReads = make(map[domain.TaskID]Snapshotted[domain.Task])
+	readTx.reviewValidation.marks = newReviewValidationMarks()
+	if setup != nil {
+		setup(&readTx)
+	}
+	if err := fn(&readTx); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
+	committed = true
+	return nil
 }
 
 func (s *Store) ReadUsage(ctx context.Context, fn func(*UsageReadTx) error) error {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, finish, err := s.begin(ctx, TxKindReadUsage, &sql.TxOptions{ReadOnly: true}, 0)
 	if err != nil {
 		return fmt.Errorf("begin usage read: %w", err)
 	}
+	committed := false
+	defer func() { finish(committed) }()
 	defer func() { _ = tx.Rollback() }()
 	if err := fn(&UsageReadTx{tx: tx}); err != nil {
 		return err
@@ -160,6 +178,7 @@ func (s *Store) ReadUsage(ctx context.Context, fn func(*UsageReadTx) error) erro
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit usage read: %w", err)
 	}
+	committed = true
 	return nil
 }
 
