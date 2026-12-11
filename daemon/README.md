@@ -10658,8 +10658,10 @@ at all.
   on its own. Each run is read with the timelines' own calls, and a run
   that fails the integrity check is skipped, logged, and counted in
   `skipped_run_count`; the read never converges the system-health item.
-  `domain.divideRunTime` and `domain.WorkHoursOf` are the definitions
-  (`devlog/2026-11-16-1722-work-hours-by-class.md`).
+  `domain.RunTimeSegmentsOf` and `domain.WorkHoursOf` are the definitions
+  (`devlog/2026-11-16-1722-work-hours-by-class.md`). Where active working
+  intervals overlap, the one that started latest owns the instant, with the
+  later milestone breaking ties.
 - **Liveness** is derived, never stored: `DeriveInvocationLiveness`
   classifies the last observation (status, live bit, daemon-clock instant)
   against a freshness window, so a stopped daemon or unobservable runtime

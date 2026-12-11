@@ -128,6 +128,7 @@ func TestUncalledEnumValidPredicates(t *testing.T) {
 	assertEnumValidPredicate(t, AllReviewEvidenceAvailabilities)
 	assertEnumValidPredicate(t, AllReviewContentKinds)
 	assertEnumValidPredicate(t, AllReviewSubjectKinds)
+	assertEnumValidPredicate(t, AllRunTimeClasses)
 	assertEnumValidPredicate(t, AllTaskLifecycles)
 	assertEnumValidPredicate(t, AllTaskRunRoles)
 	assertEnumValidPredicate(t, AllUnattendedAdmissions)
