@@ -576,10 +576,11 @@ failure message names that exact file. CI uploads the parent directory as the
 
 Freeside measures client performance with Apple's built-in tools and no extra
 SwiftPM dependencies: `OSSignposter` intervals in `FreesideModel` and
-`FreesideCore`, and an opt-in `XCTMetric` suite for headless model work. The
-`XCTMetric` suite doesn't run in `scripts/check.sh` or CI. See
-[`docs/performance.md`](../docs/performance.md) for the integrity guards and
-noise discipline.
+`FreesideCore`, an opt-in `XCTMetric` suite for headless model work, and a
+macOS `xctrace` wrapper that turns a trace into bounded JSON. Neither the
+`XCTMetric` suite nor the `xctrace` wrapper runs in `scripts/check.sh` or CI.
+See [`docs/performance.md`](../docs/performance.md) for the integrity guards
+and noise discipline.
 
 ### Signposts
 
@@ -624,7 +625,56 @@ Each case reports `XCTClockMetric`, `XCTCPUMetric`, and `XCTMemoryMetric`
 measurements and asserts only that the fixture completed its work, with no
 timing thresholds. `XCTOSSignpostMetric` is omitted: on a non-admin macOS
 account without log-store read access (where `log show` is refused), it
-printed nothing under either `swift test` or `xcodebuild test`.
+printed nothing under either `swift test` or `xcodebuild test`. Use `xctrace`
+below to collect `OSSignposter` intervals.
+
+### macOS `xctrace` Wrapper
+
+`app/scripts/perf-xctrace.sh` launches a built `FreesideMac.app` with existing
+`-FreesideMock YES` inputs under `xcrun xctrace record`, exports the signpost
+and hitch tables, and runs `python3 -I app/scripts/perf-xctrace-summary.py` to
+write `<out>/summary.json`. Build a Debug app with the command under
+[Capturing screenshots](#capturing-screenshots), then run from the repository
+root:
+
+```sh
+bash app/scripts/perf-xctrace.sh \
+  --app /tmp/freeside-dd/Build/Products/Debug/FreesideMac.app \
+  --scenario list \
+  --out /tmp/perf-list \
+  --duration 5 \
+  --top 20
+```
+
+- **Scenarios:** `list` (`-FreesideMock YES`), `task-page`
+  (`-FreesideMock YES -FreesideSelect task-campaign-freeside-ready`), and
+  `run-timeline` (`-FreesideMock YES -FreesideSelect run-freeside-657`). Every
+  launch also passes `-ApplePersistenceIgnoreState YES`.
+- **Output directory:** `--out` must be a new path; the wrapper writes
+  `trace.trace`, `record.log`, `toc.xml`, exported XML tables, and
+  `summary.json` inside it, and writes nothing outside it.
+- **Template and recording errors:** When `Animation Hitches` is available, the
+  wrapper records with `--template 'Animation Hitches' --instrument os_signpost`
+  (falling back to `--instrument os_signpost` otherwise). If `record.log`
+  reports `* [Error]` lines or `Recording failed with errors`, the wrapper
+  prints the issue lines to stderr, writes no `summary.json`, and exits
+  non-zero. On a non-admin macOS account without log-store read access (where
+  `log show` is refused), `xctrace record` with `os_signpost` was observed to
+  fail with `Fatal logging system error: The log archive is corrupt or
+  incomplete and cannot be read`.
+- **JSON schema (`freeside-perf-xctrace/v1`):** `summary.json` carries
+  `schema`, `subsystem` (`ai.freeside.app`), `top_limit` (default 20, capped at
+  100), `environment` (`git_sha`, `os_version`, `hardware_model`,
+  `build_config`, `scenario`; `git_sha` is `HEAD` of the checkout the wrapper
+  runs from, not read from the `--app` bundle), `intervals` (top-N groups
+  sorted by total duration with `category`, `name`, `count`, `total_ms`,
+  `mean_ms`, `p50_ms`, `p95_ms`, and `max_ms`), and `hitches`. When the trace
+  exposes a `hitches` table, `hitches` reports `available: true`, `count`,
+  `total_ms`, `max_ms`, and `top`; when no hitch table is available on macOS,
+  `hitches` reports `{"available": false, "reason": "..."}` instead of failing.
+- **Parser regression suite:** `scripts/test-perf-xctrace.sh` exercises
+  `perf-xctrace-summary.py` against embedded XML fixtures on both macOS and
+  Linux and runs under `bash scripts/check.sh scripts suites`.
 
 ## Structure
 
