@@ -287,7 +287,7 @@ func (b *Backend) readStateProof(
 	runID, id string,
 	st *runState,
 ) ([]byte, error) {
-	dir, err := os.MkdirTemp("", "freeside-handoff-"+runID+"-state-proof-")
+	dir, err := os.MkdirTemp(b.cfg.ScratchParent, "freeside-handoff-"+runID+"-state-proof-")
 	if err != nil {
 		return nil, failw(CheckControlPlaneIsolation, err, "create state proof directory: %v", err)
 	}

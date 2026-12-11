@@ -3,6 +3,7 @@ package ward
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/wardname"
@@ -27,7 +28,7 @@ func observeCredentialVolume(
 	authorize RuntimeResourceAuthorizer,
 ) (string, error) {
 	proof, _, err := observeCredentialVolumeProof(
-		ctx, runtime, exporterImage, volume, manifest, authorize, credObserverGate)
+		ctx, runtime, exporterImage, volume, manifest, authorize, credObserverGate, "")
 	return proof.tree, err
 }
 
@@ -42,12 +43,16 @@ func observeCredentialVolumeProof(
 	manifest CredentialManifestPolicy,
 	authorize RuntimeResourceAuthorizer,
 	observer credObserver,
+	scratchParent string,
 ) (credProof, SetupToken, error) {
 	fail := func(err error) (credProof, SetupToken, error) { return credProof{}, SetupToken{}, err }
 	if runtime == nil || exporterImage == "" || volume == "" || !manifest.valid() {
 		return fail(errors.New("credential manifest inspection requires a runtime, exporter image, volume, and policy"))
 	}
-	cfg := (Config{ExporterImage: exporterImage}).withDefaults()
+	if scratchParent != "" && !cleanAbs(scratchParent) {
+		return fail(fmt.Errorf("%w: ScratchParent %q is not a clean absolute non-root path", ErrInvalidConfig, scratchParent))
+	}
+	cfg := (Config{ExporterImage: exporterImage, ScratchParent: scratchParent}).withDefaults()
 	owner, err := newOwnershipLabel()
 	if err != nil {
 		return fail(err)

@@ -707,7 +707,7 @@ func (b *Backend) readCredProof(
 	observer credObserver,
 ) (proof credProof, token SetupToken, err error) {
 	fail := func(err error) (credProof, SetupToken, error) { return credProof{}, SetupToken{}, err }
-	dir, err := os.MkdirTemp("", "freeside-handoff-"+runID+"-cred-")
+	dir, err := os.MkdirTemp(b.cfg.ScratchParent, "freeside-handoff-"+runID+"-cred-")
 	if err != nil {
 		return fail(failw(CheckAuthStoreMutationLease, err, "create credential proof directory: %v", err))
 	}
@@ -802,7 +802,7 @@ func (b *Backend) materializeExport(ctx context.Context, hs HandoffSpec, names h
 		return "", err
 	}
 
-	st.archiveDir, err = os.MkdirTemp("", "freeside-handoff-"+hs.RunID+"-tar-")
+	st.archiveDir, err = os.MkdirTemp(b.cfg.ScratchParent, "freeside-handoff-"+hs.RunID+"-tar-")
 	if err != nil {
 		return "", fmt.Errorf("create export archive dir: %w", err)
 	}

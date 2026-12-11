@@ -14,6 +14,7 @@ type runtimeOpsConfig struct {
 	ExporterImage   string
 	WorkspaceTarget string
 	SeedRoot        string
+	ScratchParent   string
 	SeedStageDir    string
 	SeedReadyDir    string
 	BaseProofPath   string
@@ -24,7 +25,7 @@ type runtimeOpsConfig struct {
 	MaxSeedEntries  int
 	MaxArchiveBytes int64
 	Sleep           func(context.Context, time.Duration) error
-	checkWorkspace  func(context.Context, string, int) error
+	checkWorkspace  func(context.Context, string, int, string) error
 }
 
 func newRuntimeOps(rt Runtime, cfg Config) runtimeOps {
@@ -36,6 +37,7 @@ func newRuntimeOps(rt Runtime, cfg Config) runtimeOps {
 		ExporterImage:   cfg.ExporterImage,
 		WorkspaceTarget: cfg.WorkspaceTarget,
 		SeedRoot:        cfg.SeedRoot,
+		ScratchParent:   cfg.ScratchParent,
 		SeedStageDir:    cfg.SeedStageDir,
 		SeedReadyDir:    cfg.SeedReadyDir,
 		BaseProofPath:   cfg.BaseProofPath,

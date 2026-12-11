@@ -11,7 +11,7 @@ func (b *Backend) resolveBuildCache(ctx context.Context, hs *HandoffSpec, st *ru
 	if hs.BuildCache == nil {
 		return nil
 	}
-	tempDir, err := os.MkdirTemp("", "freeside-handoff-"+hs.RunID+"-gocache-")
+	tempDir, err := os.MkdirTemp(b.cfg.ScratchParent, "freeside-handoff-"+hs.RunID+"-gocache-")
 	if err != nil {
 		if b.cfg.Logger != nil {
 			b.cfg.Logger.Warn("create writer build-cache scratch failed; writer runs cold",
@@ -78,7 +78,7 @@ func (o runtimeOps) seedBuildCache(
 		return failw(CheckWorkspaceSeeding, err, "build-cache volume %q: %v", names.BuildCache, err)
 	}
 
-	readyDir, err := os.MkdirTemp("", "freeside-handoff-"+hs.RunID+"-gocache-ready-")
+	readyDir, err := os.MkdirTemp(o.cfg.ScratchParent, "freeside-handoff-"+hs.RunID+"-gocache-ready-")
 	if err != nil {
 		return failw(CheckWorkspaceSeeding, err, "create build-cache seed sentinel directory: %v", err)
 	}

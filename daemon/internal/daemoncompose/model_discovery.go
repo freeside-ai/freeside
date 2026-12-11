@@ -19,10 +19,10 @@ type ClaudeModelDiscoverer func(
 ) (ward.ModelReport, error)
 
 func ProductionClaudeModelDiscoverer(
-	runtime ward.Runtime, authorize ward.RuntimeResourceAuthorizer,
+	runtime ward.Runtime, authorize ward.RuntimeResourceAuthorizer, scratchParent string,
 ) ClaudeModelDiscoverer {
 	return func(ctx context.Context, image string, token ward.SetupToken) (ward.ModelReport, error) {
-		return ward.DiscoverClaudeModels(ctx, runtime, image, token, authorize)
+		return ward.DiscoverClaudeModels(ctx, runtime, image, token, authorize, scratchParent)
 	}
 }
 
@@ -31,10 +31,10 @@ type CodexModelDiscoverer func(
 ) (ward.ModelReport, error)
 
 func ProductionCodexModelDiscoverer(
-	runtime ward.Runtime, authorize ward.RuntimeResourceAuthorizer,
+	runtime ward.Runtime, authorize ward.RuntimeResourceAuthorizer, scratchParent string,
 ) CodexModelDiscoverer {
 	return func(ctx context.Context, image string, credential ward.LineupProbeCredential) (ward.ModelReport, error) {
-		return ward.DiscoverCodexModels(ctx, runtime, image, credential, authorize)
+		return ward.DiscoverCodexModels(ctx, runtime, image, credential, authorize, scratchParent)
 	}
 }
 
@@ -86,20 +86,20 @@ func (r modelCatalogRefresh) settle() {
 var probeSize = ward.DefaultLaunchSize(ward.LaunchConformance)
 
 func newModelCatalogRefresh(
-	st *store.Store, cfg ClaudeDriverConfig, containerBin string,
+	st *store.Store, cfg ClaudeDriverConfig, containerBin, scratchParent string,
 	discover ClaudeModelDiscoverer, discoverCodex CodexModelDiscoverer, logger *slog.Logger,
 ) modelCatalogRefresh {
 	runtime := ward.NewCLIRuntime(containerBin)
 	authorize := ProductionRigRuntimeAuthorizer(cfg.StateDir, cfg.RigTokenFile)
 	if discover == nil {
-		discover = ProductionClaudeModelDiscoverer(runtime, authorize)
+		discover = ProductionClaudeModelDiscoverer(runtime, authorize, scratchParent)
 	}
 	if discoverCodex == nil {
-		discoverCodex = ProductionCodexModelDiscoverer(runtime, authorize)
+		discoverCodex = ProductionCodexModelDiscoverer(runtime, authorize, scratchParent)
 	}
 	utcNow := func() time.Time { return time.Now().UTC() }
 	reader := wardstore.CredentialReader{
-		Store: st, ReadSetupToken: ProductionSetupTokenReader(runtime, cfg.ExporterImage, authorize), Now: utcNow,
+		Store: st, ReadSetupToken: productionSetupTokenReader(runtime, cfg.ExporterImage, authorize, scratchParent), Now: utcNow,
 	}
 	refresh := modelCatalogRefresh{
 		store: st, readToken: reader.Read, discover: discover, image: string(cfg.wardImage()),

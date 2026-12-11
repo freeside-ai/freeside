@@ -724,7 +724,7 @@ func TestReadVerificationContainerIDKeepsNotExistOnlyForAMissingFile(t *testing.
 func TestNewVerificationCIDPathCleanupRemovesTheCIDFileButKeepsADirectoryTheCLIFilled(t *testing.T) {
 	base := t.TempDir()
 	t.Setenv("TMPDIR", base)
-	path, cleanup, err := newVerificationCIDPath()
+	path, cleanup, err := newVerificationCIDPath("")
 	if err != nil {
 		t.Fatal(err)
 	}

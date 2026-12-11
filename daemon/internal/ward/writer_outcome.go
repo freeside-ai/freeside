@@ -77,7 +77,7 @@ func (b *Backend) readWriterOutcomeProof(
 	id, nonce string,
 	st *runState,
 ) (int, error) {
-	dir, err := os.MkdirTemp("", "freeside-handoff-"+hs.RunID+"-writer-")
+	dir, err := os.MkdirTemp(b.cfg.ScratchParent, "freeside-handoff-"+hs.RunID+"-writer-")
 	if err != nil {
 		return 0, failw(CheckWriterTermination, err, "create writer-outcome proof directory: %v", err)
 	}

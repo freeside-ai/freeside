@@ -43,7 +43,7 @@ type antigravityRegistryEntry struct {
 	Path string `json:"path"`
 }
 
-func antigravityReviewRemovalSet(ctx context.Context, checkoutDir, commit string) (_ []string, err error) {
+func antigravityReviewRemovalSet(ctx context.Context, checkoutDir, commit, scratchParent string) (_ []string, err error) {
 	defer func() {
 		switch {
 		case err == nil:
@@ -56,7 +56,7 @@ func antigravityReviewRemovalSet(ctx context.Context, checkoutDir, commit string
 	if !commitSHAPattern.MatchString(commit) {
 		return nil, fmt.Errorf("commit %q is not a full object name", commit)
 	}
-	scratch, err := os.MkdirTemp("", "freeside-antigravity-removal-")
+	scratch, err := os.MkdirTemp(scratchParent, "freeside-antigravity-removal-")
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errAntigravityRemovalSetUnread, err)
 	}

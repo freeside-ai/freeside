@@ -163,7 +163,7 @@ func TestDiscoverClaudeModelsRunsOneContainedCall(t *testing.T) {
 	var spec ContainerSpec
 	rt.onCreateContainer = func(s ContainerSpec) error { spec = s; return nil }
 
-	report, err := DiscoverClaudeModels(t.Context(), rt, lineupProbeTestAgentImage, token, nil)
+	report, err := DiscoverClaudeModels(t.Context(), rt, lineupProbeTestAgentImage, token, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +188,7 @@ func TestDiscoverClaudeModelsRefusesAnExportStillHoldingTheCredential(t *testing
 	files := append(lineupProbeOutputFiles("2.1.282 (Claude Code)\n", claudeInitializeAnswer, "", "0\n"),
 		tarFile{lineupProbeStageDir + "/" + lineupProbeCredName, []byte("token")})
 	rt := newLineupProbeFakeRuntime(t, files...)
-	_, err := DiscoverClaudeModels(t.Context(), rt, lineupProbeTestAgentImage, lineupProbeTestToken(t), nil)
+	_, err := DiscoverClaudeModels(t.Context(), rt, lineupProbeTestAgentImage, lineupProbeTestToken(t), nil, "")
 	if err == nil || !strings.Contains(err.Error(), "still holds the credential") {
 		t.Fatalf("err = %v", err)
 	}

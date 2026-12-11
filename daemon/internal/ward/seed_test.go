@@ -479,7 +479,7 @@ func TestCheckCanonicalSeedWorkspaceClean(t *testing.T) {
 			t.Fatal(err)
 		}
 		write(t, dir, filepath.Join("cache", ".DS_Store"))
-		if err := checkCanonicalSeedWorkspaceClean(context.Background(), dir, testConfig().MaxSeedEntries); err != nil {
+		if err := checkCanonicalSeedWorkspaceClean(context.Background(), dir, testConfig().MaxSeedEntries, ""); err != nil {
 			t.Fatalf("checkCanonicalSeedWorkspaceClean() = %v, want nil", err)
 		}
 	})
@@ -488,7 +488,7 @@ func TestCheckCanonicalSeedWorkspaceClean(t *testing.T) {
 		write(t, dir, ".DS_Store")
 		rungitLive(t, dir, "add", ".DS_Store")
 		rungitLive(t, dir, "commit", "-q", "-m", "track metadata")
-		err := checkCanonicalSeedWorkspaceClean(context.Background(), dir, testConfig().MaxSeedEntries)
+		err := checkCanonicalSeedWorkspaceClean(context.Background(), dir, testConfig().MaxSeedEntries, "")
 		wantCheckFailure(t, err, CheckWorkspaceSeeding)
 		if got := err.Error(); !strings.Contains(got, "workspace not clean: .DS_Store") {
 			t.Errorf("error = %q, want tracked metadata path", got)
@@ -498,7 +498,7 @@ func TestCheckCanonicalSeedWorkspaceClean(t *testing.T) {
 		dir := newCheckout(t)
 		rungitLive(t, dir, "update-index", "--assume-unchanged", "README.md")
 		write(t, dir, "README.md")
-		err := checkCanonicalSeedWorkspaceClean(context.Background(), dir, testConfig().MaxSeedEntries)
+		err := checkCanonicalSeedWorkspaceClean(context.Background(), dir, testConfig().MaxSeedEntries, "")
 		wantCheckFailure(t, err, CheckWorkspaceSeeding)
 		if got := err.Error(); !strings.Contains(got, "workspace not clean: README.md") {
 			t.Errorf("error = %q, want assume-unchanged path", got)
@@ -519,21 +519,21 @@ func TestCheckCanonicalSeedWorkspaceClean(t *testing.T) {
 			t.Skip("fixture filesystem is case-insensitive")
 		}
 		rungitLive(t, dir, "config", "core.ignorecase", "true")
-		err = checkCanonicalSeedWorkspaceClean(context.Background(), dir, testConfig().MaxSeedEntries)
+		err = checkCanonicalSeedWorkspaceClean(context.Background(), dir, testConfig().MaxSeedEntries, "")
 		wantCheckFailure(t, err, CheckWorkspaceSeeding)
 		if got := err.Error(); !strings.Contains(got, "workspace not clean: readme.md") {
 			t.Errorf("error = %q, want case-colliding path", got)
 		}
 	})
 	t.Run("status enumeration is entry bounded", func(t *testing.T) {
-		err := checkCanonicalSeedWorkspaceClean(context.Background(), newCheckout(t), 1)
+		err := checkCanonicalSeedWorkspaceClean(context.Background(), newCheckout(t), 1, "")
 		wantCheckFailure(t, err, CheckWorkspaceSeeding)
 		if got := err.Error(); !strings.Contains(got, "seed source exceeds the entry budget of 1") {
 			t.Errorf("error = %q, want entry-budget refusal", got)
 		}
 	})
 	t.Run("source without git metadata", func(t *testing.T) {
-		if err := checkCanonicalSeedWorkspaceClean(context.Background(), t.TempDir(), testConfig().MaxSeedEntries); err != nil {
+		if err := checkCanonicalSeedWorkspaceClean(context.Background(), t.TempDir(), testConfig().MaxSeedEntries, ""); err != nil {
 			t.Fatalf("checkCanonicalSeedWorkspaceClean() = %v, want nil", err)
 		}
 	})
@@ -552,7 +552,7 @@ func TestCheckCanonicalSeedWorkspaceClean(t *testing.T) {
 		); err != nil {
 			t.Fatal(err)
 		}
-		err := checkCanonicalSeedWorkspaceClean(context.Background(), dir, testConfig().MaxSeedEntries)
+		err := checkCanonicalSeedWorkspaceClean(context.Background(), dir, testConfig().MaxSeedEntries, "")
 		wantCheckFailure(t, err, CheckWorkspaceSeeding)
 		if got := err.Error(); !strings.Contains(got, "workspace not clean: deps/sub") {
 			t.Errorf("error = %q, want gitlink path", got)
@@ -572,7 +572,7 @@ func TestCheckCanonicalSeedWorkspaceClean(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := newCheckout(t)
 			write(t, dir, tc.path)
-			err := checkCanonicalSeedWorkspaceClean(context.Background(), dir, testConfig().MaxSeedEntries)
+			err := checkCanonicalSeedWorkspaceClean(context.Background(), dir, testConfig().MaxSeedEntries, "")
 			wantCheckFailure(t, err, CheckWorkspaceSeeding)
 			if got := err.Error(); !strings.Contains(got, "workspace not clean: "+tc.want) {
 				t.Errorf("error = %q, want named dirty path %q", got, tc.want)
@@ -1055,7 +1055,7 @@ func TestCheckCanonicalSeedWorkspaceCleanNamesASkipWorktreeEdit(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("dirty\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := checkCanonicalSeedWorkspaceClean(context.Background(), dir, testConfig().MaxSeedEntries)
+	err := checkCanonicalSeedWorkspaceClean(context.Background(), dir, testConfig().MaxSeedEntries, "")
 	if got := seedClaimsReason(t, err); got != "workspace not clean: README.md" {
 		t.Errorf("reason = %q, want the skip-worktree path named", got)
 	}

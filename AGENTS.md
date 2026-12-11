@@ -657,6 +657,9 @@ lists only the names resolved against it. All under `daemon/`:
   project-image rebuild and image-upkeep scratch directories under the seed
   root, and decides which entries match the name prefix, are real
   directories, and sit inside the seed root).
+- **Ward scratch cleanup:** `internal/daemoncompose/ward_scratch.go`
+  (chooses the ward scratch parent under the state directory whose leftover
+  entries the ward's start-up sweep deletes, and runs that sweep).
 - **Credential injection, admission, and runner capabilities:**
   `internal/engine/agent_admission.go` (choosing an agent chooses which
   credential runs), `internal/engine/admission.go` (the runner capability

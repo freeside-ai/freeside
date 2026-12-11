@@ -29,7 +29,19 @@ func ObserveSetupTokenIntegrity(
 	exporterImage, volume string,
 	authorize RuntimeResourceAuthorizer,
 ) (SetupTokenIntegrity, error) {
-	seen, _, err := observeSetupTokenStore(ctx, runtime, exporterImage, volume, authorize, credObserverIntegrity)
+	return ObserveSetupTokenIntegrityIn(ctx, runtime, exporterImage, volume, authorize, "")
+}
+
+func ObserveSetupTokenIntegrityIn(
+	ctx context.Context,
+	runtime Runtime,
+	exporterImage, volume string,
+	authorize RuntimeResourceAuthorizer,
+	scratchParent string,
+) (SetupTokenIntegrity, error) {
+	seen, _, err := observeSetupTokenStore(
+		ctx, runtime, exporterImage, volume, authorize, credObserverIntegrity, scratchParent,
+	)
 	return seen, err
 }
 
@@ -39,6 +51,7 @@ func observeSetupTokenStore(
 	exporterImage, volume string,
 	authorize RuntimeResourceAuthorizer,
 	observer credObserver,
+	scratchParent string,
 ) (SetupTokenIntegrity, SetupToken, error) {
 	fail := func(err error) (SetupTokenIntegrity, SetupToken, error) {
 		return SetupTokenIntegrity{}, SetupToken{}, err
@@ -64,7 +77,7 @@ func observeSetupTokenStore(
 		return fail(fmt.Errorf("credential volume %q: %w", volume, ErrCredentialStoreAbsent))
 	}
 	proof, stored, err := observeCredentialVolumeProof(
-		ctx, runtime, exporterImage, volume, CredentialManifestOpaque, authorize, observer,
+		ctx, runtime, exporterImage, volume, CredentialManifestOpaque, authorize, observer, scratchParent,
 	)
 	if err != nil {
 		return fail(err)

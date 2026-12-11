@@ -306,7 +306,7 @@ func (a *credentialVolumeAuthor) refuseExisting(ctx context.Context) error {
 }
 
 func (a *credentialVolumeAuthor) seed(ctx context.Context, token SetupToken) (retErr error) {
-	stage, err := os.MkdirTemp("", "freeside-credential-")
+	stage, err := os.MkdirTemp(a.backend.cfg.ScratchParent, "freeside-credential-")
 	if err != nil {
 		return errors.New("create credential staging directory")
 	}

@@ -13,11 +13,11 @@ import (
 var ErrModelReportIncomplete = errors.New("the CLI's model list is incomplete")
 
 func DiscoverCodexModels(
-	ctx context.Context, rt Runtime, image string, credential LineupProbeCredential, authorize RuntimeResourceAuthorizer,
+	ctx context.Context, rt Runtime, image string, credential LineupProbeCredential, authorize RuntimeResourceAuthorizer, scratchParent string,
 ) (ModelReport, error) {
 	out, err := ProbeLineupImage(ctx, rt, LineupProbe{
 		Harness: domain.HarnessClientCodexCLI, Image: image, Initialize: true, Shape: LineupProbeWord,
-		Credential: credential,
+		Credential: credential, ScratchParent: scratchParent,
 	}, authorize)
 	if err != nil {
 		return ModelReport{}, err

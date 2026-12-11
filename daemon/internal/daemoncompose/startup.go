@@ -174,9 +174,13 @@ func ComposeClaudeWorkflow(
 	if err := SweepImageScratch(cfg.Claude.SeedRoot, cfg.Logger); err != nil && cfg.Logger != nil {
 		cfg.Logger.Warn("sweep leftover image scratch", "seed_root", cfg.Claude.SeedRoot, "error", err)
 	}
+	wardScratch, err := prepareWardScratch(cfg.Claude.StateDir, cfg.Logger)
+	if err != nil {
+		return nil, err
+	}
 	work := daemonWorkRunner{store: st, running: running, memory: memory, containerPath: cfg.Claude.ContainerBin}
 	claudeWiring, err = composeClaudeDriver(
-		ctx, st, blobs, *cfg.Claude, work, claudeUsageCaptures, cfg.LiftUpdateDrain, cfg.Logger)
+		ctx, st, blobs, *cfg.Claude, wardScratch, work, claudeUsageCaptures, cfg.LiftUpdateDrain, cfg.Logger)
 	if err != nil {
 		var roleFailure *RoleAdmissionError
 		if errors.As(err, &roleFailure) {
@@ -253,7 +257,7 @@ func ComposeClaudeWorkflow(
 			Store: st, Tree: claudeWiring.env.Agents.Tree, Revision: claudeWiring.env.Agents.LineupRevision,
 			Runtime: judgmentRuntime,
 			Credentials: productionJudgmentCredentials(
-				st, *cfg.Claude, ward.NewCLIRuntime(claudeWiring.ContainerBin), claudeWiring.work, cfg.Logger),
+				st, *cfg.Claude, ward.NewCLIRuntime(claudeWiring.ContainerBin), claudeWiring.work, wardScratch, cfg.Logger),
 		},
 		Health:   judgmentHealth,
 		Sites:    sites,
@@ -392,10 +396,10 @@ func ComposeClaudeWorkflow(
 		ImageUpkeepPending:     upkeeps.pendingResolution,
 		OpenIssues:             claudeWiring.openIssues,
 		NewRoom: func(image domain.ProjectImage, size ward.ContainerSize) (engine.ProductionVerificationRoom, error) {
-			return ward.NewProjectImageRoom(claudeWiring.ContainerBin, image, size, cfg.Logger)
+			return ward.NewProjectImageRoom(claudeWiring.ContainerBin, image, size, wardScratch, cfg.Logger)
 		},
 		NewBoundRoom: func(image domain.ProjectImage, size ward.ContainerSize, run domain.Run, invocation domain.InvocationID) (engine.ProductionVerificationRoom, error) {
-			room, err := ward.NewProjectImageRoom(claudeWiring.ContainerBin, image, size, cfg.Logger)
+			room, err := ward.NewProjectImageRoom(claudeWiring.ContainerBin, image, size, wardScratch, cfg.Logger)
 			if err != nil {
 				return nil, err
 			}

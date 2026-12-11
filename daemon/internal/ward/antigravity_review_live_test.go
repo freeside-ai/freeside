@@ -188,7 +188,7 @@ func runLiveAntigravityReview(t *testing.T, host liveAntigravityHost, promptSuff
 
 	root := t.TempDir()
 	checkout, candidate := commitLiveAntigravityFixture(t, root)
-	removed, err := antigravityReviewRemovalSet(ctx, checkout, candidate.BaseSHA)
+	removed, err := antigravityReviewRemovalSet(ctx, checkout, candidate.BaseSHA, "")
 	if err != nil {
 		t.Fatalf("removal set: %v", err)
 	}

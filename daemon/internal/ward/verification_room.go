@@ -54,17 +54,21 @@ type ProjectImageRoom struct {
 	ownership     *VerificationOwnership
 	ownerBinding  verificationOwner
 	size          ContainerSize
+	scratchParent string
 	logger        *slog.Logger
 }
 
 func NewProjectImageRoom(
-	containerPath string, image domain.ProjectImage, size ContainerSize, logger *slog.Logger,
+	containerPath string, image domain.ProjectImage, size ContainerSize, scratchParent string, logger *slog.Logger,
 ) (*ProjectImageRoom, error) {
 	if err := image.Validate(); err != nil {
 		return nil, fmt.Errorf("project-image verification room: %w", err)
 	}
 	if err := size.validate(); err != nil {
 		return nil, fmt.Errorf("project-image verification room: %w", err)
+	}
+	if err := validScratchParent(scratchParent); err != nil {
+		return nil, fmt.Errorf("project-image verification room: scratch parent %w", err)
 	}
 	if containerPath == "" {
 		containerPath = "container"
@@ -77,6 +81,7 @@ func NewProjectImageRoom(
 		resolved, image, NewCLIRuntime(resolved), runVerificationCommand, runRecipeReadCommand,
 		verify.DefaultMaxRoomOutputBytes, size,
 	)
+	room.scratchParent = scratchParent
 	room.logger = logger
 	return room, nil
 }
@@ -93,7 +98,7 @@ func newProjectImageRoom(
 	return &ProjectImageRoom{
 		containerPath: containerPath, image: image, runtime: runtime,
 		runCommand: runCommand, readCommand: readCommand, maxOutput: maxOutput,
-		size: size,
+		size: size, scratchParent: filepath.Clean(os.TempDir()),
 	}
 }
 
@@ -201,7 +206,7 @@ func (r *ProjectImageRoom) runImageCommand(
 		ctx, cidPath, finish, err = r.ownership.begin(ctx, r.ownerBinding, owner)
 	} else {
 		var removeScratch func()
-		cidPath, removeScratch, err = newVerificationCIDPath()
+		cidPath, removeScratch, err = newVerificationCIDPath(r.scratchParent)
 		if removeScratch != nil {
 			defer removeScratch()
 		}
@@ -433,8 +438,8 @@ func validateVerificationArgv(argv []string) error {
 
 const maxVerificationCIDFileBytes = 4 << 10
 
-func newVerificationCIDPath() (string, func(), error) {
-	dir, err := os.MkdirTemp("", "freeside-verification-cid-*")
+func newVerificationCIDPath(scratchParent string) (string, func(), error) {
+	dir, err := os.MkdirTemp(scratchParent, "freeside-verification-cid-*")
 	if err != nil {
 		return "", nil, err
 	}

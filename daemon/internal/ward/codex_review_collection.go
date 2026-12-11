@@ -81,7 +81,7 @@ func (b *CodexReviewLifecycle) CollectCodexReview(
 func (b *CodexReviewLifecycle) readCodexReviewOutput(
 	ctx context.Context, report InspectReport, runID string,
 ) (CodexReviewCollection, error) {
-	dir, err := os.MkdirTemp("", "freeside-codex-review-"+runID+"-")
+	dir, err := os.MkdirTemp(b.cfg.ScratchParent, "freeside-codex-review-"+runID+"-")
 	if err != nil {
 		return CodexReviewCollection{}, fmt.Errorf("%w: create collection directory: %w",
 			ErrCodexReviewOperational, err)

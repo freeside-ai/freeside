@@ -26,7 +26,7 @@ func (b *Backend) prepareStagedVolume(ctx context.Context, hs HandoffSpec, sv st
 	if err := b.createStateVolume(ctx, hs.RunID, sv.volume, sv.sizeMB, sv.volumeClaim, st); err != nil {
 		return err
 	}
-	snapshot, err := os.MkdirTemp("", "freeside-"+sv.label+"-")
+	snapshot, err := os.MkdirTemp(b.cfg.ScratchParent, "freeside-"+sv.label+"-")
 	if err != nil {
 		return err
 	}

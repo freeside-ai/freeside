@@ -63,7 +63,7 @@ func TestAntigravityRemovalSetIsReadFromTheCommitNotTheWorktree(t *testing.T) {
 		".agents/skills.json": `{"entries":[{"path":"stats.py"}]}`,
 		"other/GEMINI.md":     "uncommitted\n",
 	})
-	got, err := antigravityReviewRemovalSet(t.Context(), dir, head)
+	got, err := antigravityReviewRemovalSet(t.Context(), dir, head, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestAntigravityRemovalSetIsReadFromTheCommitNotTheWorktree(t *testing.T) {
 func TestAntigravityRemovalSetAlwaysHoldsTheFixedRoots(t *testing.T) {
 	t.Parallel()
 	dir, head := commitTreeFixture(t, map[string]string{"stats.py": "print(1)\n"})
-	got, err := antigravityReviewRemovalSet(t.Context(), dir, head)
+	got, err := antigravityReviewRemovalSet(t.Context(), dir, head, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestAntigravityRemovalSetReadsNoRegistryUnderGemini(t *testing.T) {
 		".gemini/skills.json": `{"entries":[{"path":"../x"}]}`,
 		"stats.py":            "print(1)\n",
 	})
-	got, err := antigravityReviewRemovalSet(t.Context(), dir, head)
+	got, err := antigravityReviewRemovalSet(t.Context(), dir, head, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestAntigravityRemovalSetReadsNoRegistryUnderGemini(t *testing.T) {
 func TestAntigravityRemovalSetMatchesInstructionDirectoriesByBaseName(t *testing.T) {
 	t.Parallel()
 	dir, head := commitTreeFixture(t, map[string]string{"docs/AGENTS.md/readme": "x\n"})
-	got, err := antigravityReviewRemovalSet(t.Context(), dir, head)
+	got, err := antigravityReviewRemovalSet(t.Context(), dir, head, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestAntigravityRemovalSetRefusalsFailAsConfiguration(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			dir, head := commitTreeFixture(t, tc.files)
-			_, err := antigravityReviewRemovalSet(t.Context(), dir, head)
+			_, err := antigravityReviewRemovalSet(t.Context(), dir, head, "")
 			if !errors.Is(err, ErrAntigravityRemovalSet) || !errors.Is(err, ErrInvalidCodexReviewSpec) {
 				t.Fatalf("removal set error = %v, want a configuration refusal", err)
 			}
@@ -157,7 +157,7 @@ func TestAntigravityRemovalSetRefusesASymlinkedRegistry(t *testing.T) {
 	rungitLive(t, dir, "add", "--all")
 	rungitLive(t, dir, "commit", "-q", "-m", "fixture")
 	head := strings.TrimSpace(rungitLive(t, dir, "rev-parse", "HEAD"))
-	if _, err := antigravityReviewRemovalSet(t.Context(), dir, head); !errors.Is(err, ErrAntigravityRemovalSet) {
+	if _, err := antigravityReviewRemovalSet(t.Context(), dir, head, ""); !errors.Is(err, ErrAntigravityRemovalSet) {
 		t.Fatalf("removal set error = %v, want the symlinked registry refused", err)
 	}
 }
@@ -167,7 +167,7 @@ func TestAntigravityRemovalSetRefusesAnythingButAFullCommit(t *testing.T) {
 	dir, head := commitTreeFixture(t, map[string]string{"stats.py": "print(1)\n"})
 	tree := strings.TrimSpace(rungitLive(t, dir, "rev-parse", "HEAD^{tree}"))
 	for _, name := range []string{"HEAD", head[:12], tree, strings.Repeat("0", 40)} {
-		if _, err := antigravityReviewRemovalSet(t.Context(), dir, name); !errors.Is(err, ErrAntigravityRemovalSet) {
+		if _, err := antigravityReviewRemovalSet(t.Context(), dir, name, ""); !errors.Is(err, ErrAntigravityRemovalSet) {
 			t.Fatalf("removal set for %q = %v, want a refusal", name, err)
 		}
 	}
@@ -180,11 +180,11 @@ func TestAntigravityRemovalSetReadFailureIsTransientNotARefusal(t *testing.T) {
 	cancel()
 	for name, read := range map[string]func() error{
 		"missing checkout": func() error {
-			_, err := antigravityReviewRemovalSet(t.Context(), filepath.Join(t.TempDir(), "gone"), head)
+			_, err := antigravityReviewRemovalSet(t.Context(), filepath.Join(t.TempDir(), "gone"), head, "")
 			return err
 		},
 		"canceled": func() error {
-			_, err := antigravityReviewRemovalSet(canceled, dir, head)
+			_, err := antigravityReviewRemovalSet(canceled, dir, head, "")
 			return err
 		},
 	} {
@@ -193,7 +193,7 @@ func TestAntigravityRemovalSetReadFailureIsTransientNotARefusal(t *testing.T) {
 			t.Errorf("%s: error = %v, want a transient read failure, not a refusal", name, err)
 		}
 	}
-	if _, err := antigravityReviewRemovalSet(t.Context(), dir, strings.Repeat("0", 40)); removalSetFailureClass(err) != domain.ReviewFailureConfiguration {
+	if _, err := antigravityReviewRemovalSet(t.Context(), dir, strings.Repeat("0", 40), ""); removalSetFailureClass(err) != domain.ReviewFailureConfiguration {
 		t.Errorf("a commit missing from the checkout = %v, want a configuration refusal", err)
 	}
 }
@@ -265,7 +265,7 @@ func strippedObserverCheckout(t *testing.T) (string, string, []string) {
 	writeTreeFixture(t, checkout, spikeFixtureTree())
 	writeTreeFixture(t, checkout, map[string]string{"docs/AGENTS.md/readme": "x\n", "tab\tname.txt": "tab\n"})
 	base := commitLiveSeedCheckout(t, checkout)
-	removed, err := antigravityReviewRemovalSet(t.Context(), checkout, base.BaseSHA)
+	removed, err := antigravityReviewRemovalSet(t.Context(), checkout, base.BaseSHA, "")
 	if err != nil {
 		t.Fatal(err)
 	}

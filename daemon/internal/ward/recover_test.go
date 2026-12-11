@@ -1662,6 +1662,7 @@ func TestRecoverReapsAnUnleasedRunsTokenLabelledCredentialObserver(t *testing.T)
 func TestRecoverRemovesItsHostScratchWhenItErrorsRetryably(t *testing.T) {
 	fx := newRecoveryFixture(t)
 	scratch := t.TempDir()
+	fx.cfg.ScratchParent = scratch
 	t.Setenv("TMPDIR", scratch)
 	hs := testHandoffSpec()
 	fx.openRecord(t, hs)

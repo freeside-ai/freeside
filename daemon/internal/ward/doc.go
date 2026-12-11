@@ -423,6 +423,8 @@
 //     writer volume through a credential-free, network-free seeder
 //   - state.go per-launch state volumes (config root, continuity, scratch):
 //     creation, seeding, and the observed proof
+//   - scratch.go PrepareScratchParent, the start-up sweep of the ward scratch
+//     parent
 //   - prompt.go PromptFile, the bounded user prompt delivered as a file
 //   - input.go operator input files: the manifest rules, the staged archive
 //     with byte-for-byte digest checks, and the observed listing proof
