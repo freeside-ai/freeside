@@ -15,7 +15,11 @@
 #     ignores file modes);
 #   - every entry under .agents/skills/ has a source under .claude/skills/;
 #   - neither tree, nor .claude/ or .agents/ themselves, is or contains a
-#     symlink. Symlinks elsewhere in the repository are out of its scope.
+#     symlink;
+#   - skills/, the skills people install into another harness, is not and
+#     doesn't contain a symlink when it exists. It isn't mirrored.
+#
+# Symlinks elsewhere in the repository are out of its scope.
 #
 # It reads the filesystem, not git, so an untracked file can fail or satisfy
 # it locally; CI's clean checkout is authoritative. It performs no network
@@ -54,18 +58,14 @@ fi
 problems=()
 skills=0
 
-# A symlinked parent would make both trees one, so every check below would
-# compare a folder with itself and pass.
-for parent in .claude .agents; do
+for parent in .claude .agents skills; do
   if [ -L "$root/$parent" ]; then
     echo "$PROG: $parent is a symlink; Freeside's workspace seed refuses tracked symlinks (#339)" >&2
     exit 1
   fi
 done
 
-# A symlink is refused wherever it sits, including as a whole mirror entry,
-# so look before anything below follows one.
-for tree in "$source_dir" "$mirror_dir"; do
+for tree in "$source_dir" "$mirror_dir" "$root/skills"; do
   [ -e "$tree" ] || [ -L "$tree" ] || continue
   while IFS= read -r link; do
     problems+=("${link#"$root"/} is a symlink; Freeside's workspace seed refuses tracked symlinks (#339)")
