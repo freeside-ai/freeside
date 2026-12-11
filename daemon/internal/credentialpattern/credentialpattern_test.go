@@ -71,17 +71,71 @@ var ruleCases = map[string]struct {
 			"total1//2",
 		},
 	},
+	"openai_api_key": {
+		match: []string{
+			"sk-proj-" + strings.Repeat("A", 60),
+			"sk-svcacct-" + strings.Repeat("B", 60),
+			"sk-admin-" + strings.Repeat("C", 60),
+			"sk-None-" + strings.Repeat("D", 60),
+			"sk-" + strings.Repeat("a", 20) + "T3Blbk" + "FJ" + strings.Repeat("b", 20),
+			"OPENAI_API_KEY=" + "sk-proj-" + strings.Repeat("A", 60),
+			`"sk-proj-` + strings.Repeat("A", 60) + `"`,
+			"\\n" + "sk-proj-" + strings.Repeat("A", 60),
+			"\\t" + "sk-proj-" + strings.Repeat("A", 60),
+			"\\n" + "sk-" + strings.Repeat("a", 20) + "T3Blbk" + "FJ" + strings.Repeat("b", 20),
+		},
+		noMatch: []string{
+			"sk-proj-" + strings.Repeat("A", 39),
+			"task-proj-" + strings.Repeat("A", 60),
+			"risk-proj-" + strings.Repeat("A", 60),
+			"sk-" + strings.Repeat("a", 48),
+			"sk-" + strings.Repeat("a", 19) + "T3Blbk" + "FJ" + strings.Repeat("b", 20),
+			"sk_live_" + strings.Repeat("A", 40),
+		},
+	},
+	"openai_oauth_token": {
+		match: []string{
+			"eyJhbGciOiJSUzI1NiIs" + strings.Repeat("A", 20) + "." + "eyJodHRwczovL2Fwa" + "S5vcGVuYWkuY29t" + strings.Repeat("B", 40) + "." + strings.Repeat("C", 40),
+		},
+		noMatch: []string{
+			"eyJhbGciOiJSUzI1NiIs" + strings.Repeat("A", 20) + "." + "eyJzdWIiOi" + strings.Repeat("B", 40) + "." + strings.Repeat("C", 40),
+			"eyJhbGciOiJSUzI1NiIs" + strings.Repeat("A", 20) + "." + "eyJodHRwczovL2Fwa" + "S5vcGVuYWkuY29t" + strings.Repeat("B", 40),
+			"eyJodHRwczovL2Fwa" + "S5vcGVuYWkuY29t" + strings.Repeat("B", 40),
+			"eyJhbGciOiJSUzI1NiIs" + strings.Repeat("A", 20) + "." + "eyJodHRwczovL2Fwa" + "S5vcGVuYWkuY29t" + strings.Repeat("B", 40) + "." + strings.Repeat("C", 19),
+			"eyJ" + strings.Repeat("A", 9) + "." + "eyJodHRwczovL2Fwa" + "S5vcGVuYWkuY29t" + strings.Repeat("B", 40) + "." + strings.Repeat("C", 40),
+			"eyJhbGciOiJSUzI1NiIs" + strings.Repeat("A", 20) + "." + "eyJodHRwczovL2Fwa" + "S5vcGVuYWkuY29t" + strings.Repeat("B", 19) + "." + strings.Repeat("C", 40),
+		},
+	},
+	"openai_oauth_refresh_token": {
+		match: []string{
+			"rt." + "1." + strings.Repeat("D", 60),
+			`"rt.` + `1.` + strings.Repeat("D", 60) + `"`,
+			"\\n" + "rt." + "1." + strings.Repeat("D", 60),
+			"\\t" + "rt." + "1." + strings.Repeat("D", 60),
+		},
+		noMatch: []string{
+			"rt." + "1." + strings.Repeat("D", 39),
+			"part." + "1." + strings.Repeat("D", 60),
+			"rt.x." + strings.Repeat("D", 60),
+		},
+	},
 }
 
 func TestRules(t *testing.T) {
 	t.Parallel()
-	for _, rule := range credentialpattern.All() {
+	all := credentialpattern.All()
+	for _, rule := range all {
 		cases := ruleCases[rule.ID]
 		t.Run(rule.ID, func(t *testing.T) {
 			t.Parallel()
 			for _, s := range cases.match {
 				if !rule.Pattern.MatchString(s) {
 					t.Errorf("rule %s must match %q", rule.ID, s)
+				}
+				for _, other := range all {
+					if other.ID != rule.ID && other.Pattern.MatchString(s) {
+						t.Errorf("rule %s case %q must not match %s", rule.ID, s, other.ID)
+					}
 				}
 			}
 			for _, s := range cases.noMatch {
@@ -128,6 +182,9 @@ func TestRuleNames(t *testing.T) {
 		"gcp_service_account_key":    "a GCP service-account key id",
 		"google_oauth_access_token":  "a Google OAuth access token",
 		"google_oauth_refresh_token": "a Google OAuth refresh token",
+		"openai_api_key":             "an OpenAI API key",
+		"openai_oauth_token":         "an OpenAI sign-in token",
+		"openai_oauth_refresh_token": "an OpenAI refresh token",
 	}
 	got := make(map[string]string)
 	for _, rule := range credentialpattern.All() {

@@ -18,6 +18,9 @@ var rules = []Rule{
 	{"gcp_service_account_key", "a GCP service-account key id", regexp.MustCompile(`"private_key_id"\s*:\s*"[0-9a-f]{40}"`)},
 	{"google_oauth_access_token", "a Google OAuth access token", regexp.MustCompile(`ya29\.[0-9A-Za-z_.-]{20,}`)},
 	{"google_oauth_refresh_token", "a Google OAuth refresh token", regexp.MustCompile(`1//[0-9A-Za-z_-]{40,}(?:[^0-9A-Za-z_+/=-]|$)`)},
+	{"openai_api_key", "an OpenAI API key", regexp.MustCompile(`(?:\b|\\[bfnrt])sk-(?:proj|svcacct|admin|None)-[A-Za-z0-9_-]{40,}|(?:\b|\\[bfnrt])sk-[A-Za-z0-9]{20}T3BlbkFJ[A-Za-z0-9]{20}\b`)},
+	{"openai_oauth_token", "an OpenAI sign-in token", regexp.MustCompile(`eyJ[A-Za-z0-9_-]{10,}\.eyJodHRwczovL2FwaS5vcGVuYWkuY29t[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}`)},
+	{"openai_oauth_refresh_token", "an OpenAI refresh token", regexp.MustCompile(`(?:\b|\\[bfnrt])rt\.[0-9]{1,4}\.[A-Za-z0-9_-]{40,}`)},
 }
 
 func All() []Rule {
