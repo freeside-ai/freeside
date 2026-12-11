@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"sync"
 	"syscall"
 	"time"
 
@@ -59,6 +60,35 @@ type encryptedCheckpointAAD struct {
 	KeyID   domain.Digest `json:"key_id"`
 }
 
+type checkpointFileIdentity struct {
+	dev         string
+	ino         uint64
+	size        int64
+	modTimeUnix int64
+}
+
+type checkpointInspectionKey struct {
+	file          checkpointFileIdentity
+	contentDigest domain.Digest
+	keyID         domain.Digest
+	schemaVersion int
+}
+
+type checkpointInspection struct {
+	key        checkpointInspectionKey
+	snapshot   backupDatabaseSnapshot
+	checkpoint domain.BackupCheckpoint
+}
+
+type encryptedCheckpointBodyInspector func(
+	ctx context.Context,
+	expectedSchemaVersion int,
+	body, key []byte,
+	collectDigests bool,
+	approvedRecipes map[domain.Digest]bool,
+	payloadExtractors map[string]BackupPayloadDigestExtractor,
+) (backupDatabaseSnapshot, domain.BackupCheckpoint, bool, error)
+
 type encryptedCheckpointHealthSource struct {
 	files             *LocalBackupFiles
 	artifacts         BackupArtifactStore
@@ -67,6 +97,9 @@ type encryptedCheckpointHealthSource struct {
 	checkpointMaxAge  time.Duration
 	restoreTestMaxAge time.Duration
 	now               func() time.Time
+	inspectBody       encryptedCheckpointBodyInspector
+	memoMu            sync.Mutex
+	memo              *checkpointInspection
 }
 
 func newEncryptedCheckpointHealthSource(
@@ -103,7 +136,65 @@ func newEncryptedCheckpointHealthSource(
 		checkpointMaxAge:  opts.CheckpointMaxAge,
 		restoreTestMaxAge: opts.RestoreTestMaxAge,
 		now:               opts.Now,
+		inspectBody:       inspectEncryptedCheckpointBody,
 	}, nil
+}
+
+func (s *encryptedCheckpointHealthSource) clearMemo() {
+	s.memoMu.Lock()
+	s.memo = nil
+	s.memoMu.Unlock()
+}
+
+func (s *encryptedCheckpointHealthSource) inspectMemoized(
+	ctx context.Context, expectedSchemaVersion int,
+) (backupDatabaseSnapshot, domain.BackupCheckpoint, bool, error) {
+	found, err := statEncryptedCheckpointPath(s.files.checkpointPath)
+	if err != nil || !found {
+		s.clearMemo()
+		return backupDatabaseSnapshot{}, domain.BackupCheckpoint{}, false, err
+	}
+	body, identity, err := readEncryptedCheckpointFile(s.files.checkpointPath)
+	if err != nil {
+		s.clearMemo()
+		return backupDatabaseSnapshot{}, domain.BackupCheckpoint{}, false, err
+	}
+	key := checkpointInspectionKey{
+		file:          identity,
+		contentDigest: digestBytes(body),
+		keyID:         backupKeyID(s.files.encryptionKey),
+		schemaVersion: expectedSchemaVersion,
+	}
+
+	s.memoMu.Lock()
+	defer s.memoMu.Unlock()
+
+	if s.memo != nil && s.memo.key == key {
+		if err := ctx.Err(); err != nil {
+			return backupDatabaseSnapshot{}, domain.BackupCheckpoint{}, false, err
+		}
+		return s.memo.snapshot, s.memo.checkpoint, true, nil
+	}
+	s.memo = nil
+
+	snapshot, checkpoint, found, err := s.inspectBody(
+		ctx,
+		expectedSchemaVersion,
+		body,
+		s.files.encryptionKey,
+		true,
+		s.approvedRecipes,
+		s.payloadExtractors,
+	)
+	if err != nil || !found {
+		return backupDatabaseSnapshot{}, domain.BackupCheckpoint{}, false, err
+	}
+	s.memo = &checkpointInspection{
+		key:        key,
+		snapshot:   snapshot,
+		checkpoint: checkpoint,
+	}
+	return snapshot, checkpoint, true, nil
 }
 
 func (s *encryptedCheckpointHealthSource) BackupHealth(
@@ -113,14 +204,7 @@ func (s *encryptedCheckpointHealthSource) BackupHealth(
 	defer s.files.mu.RUnlock()
 
 	health := unhealthyBackupHealth()
-	snapshot, checkpoint, found, err := inspectEncryptedCheckpoint(
-		ctx,
-		current.SchemaVersion,
-		s.files,
-		true,
-		s.approvedRecipes,
-		s.payloadExtractors,
-	)
+	snapshot, checkpoint, found, err := s.inspectMemoized(ctx, current.SchemaVersion)
 	if err != nil {
 		if errors.Is(err, domain.ErrCheckpointAuthentication) ||
 			errors.Is(err, domain.ErrCheckpointDigestMismatch) ||
@@ -239,6 +323,20 @@ func (f *LocalBackupFiles) RestoreCheckpoint(
 	return checkpoint, state, nil
 }
 
+func statEncryptedCheckpointPath(path string) (bool, error) {
+	info, err := os.Lstat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("stat %s: %w", path, err)
+	case !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0:
+		return false, nil
+	default:
+		return true, nil
+	}
+}
+
 func inspectEncryptedCheckpoint(
 	ctx context.Context,
 	expectedSchemaVersion int,
@@ -247,18 +345,34 @@ func inspectEncryptedCheckpoint(
 	approvedRecipes map[domain.Digest]bool,
 	payloadExtractors map[string]BackupPayloadDigestExtractor,
 ) (backupDatabaseSnapshot, domain.BackupCheckpoint, bool, error) {
-	info, err := os.Lstat(files.checkpointPath)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return backupDatabaseSnapshot{}, domain.BackupCheckpoint{}, false, nil
-	case err != nil:
-		return backupDatabaseSnapshot{}, domain.BackupCheckpoint{}, false,
-			fmt.Errorf("stat %s: %w", files.checkpointPath, err)
-	case !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0:
-		return backupDatabaseSnapshot{}, domain.BackupCheckpoint{}, false, nil
+	found, err := statEncryptedCheckpointPath(files.checkpointPath)
+	if err != nil || !found {
+		return backupDatabaseSnapshot{}, domain.BackupCheckpoint{}, false, err
 	}
+	body, _, err := readEncryptedCheckpointFile(files.checkpointPath)
+	if err != nil {
+		return backupDatabaseSnapshot{}, domain.BackupCheckpoint{}, false, err
+	}
+	return inspectEncryptedCheckpointBody(
+		ctx,
+		expectedSchemaVersion,
+		body,
+		files.encryptionKey,
+		collectDigests,
+		approvedRecipes,
+		payloadExtractors,
+	)
+}
 
-	plaintext, checkpoint, err := openEncryptedCheckpoint(files.checkpointPath, files.encryptionKey)
+func inspectEncryptedCheckpointBody(
+	ctx context.Context,
+	expectedSchemaVersion int,
+	body, key []byte,
+	collectDigests bool,
+	approvedRecipes map[domain.Digest]bool,
+	payloadExtractors map[string]BackupPayloadDigestExtractor,
+) (backupDatabaseSnapshot, domain.BackupCheckpoint, bool, error) {
+	plaintext, checkpoint, err := decryptEncryptedCheckpoint(body, key)
 	if err != nil {
 		return backupDatabaseSnapshot{}, domain.BackupCheckpoint{}, false, err
 	}
@@ -361,6 +475,14 @@ func sealEncryptedCheckpoint(
 func openEncryptedCheckpoint(
 	path string, key []byte,
 ) ([]byte, domain.BackupCheckpoint, error) {
+	body, _, err := readEncryptedCheckpointFile(path)
+	if err != nil {
+		return nil, domain.BackupCheckpoint{}, err
+	}
+	return decryptEncryptedCheckpoint(body, key)
+}
+
+func readEncryptedCheckpointFile(path string) ([]byte, checkpointFileIdentity, error) {
 	file, err := os.OpenFile( //nolint:gosec // caller-owned path, opened without following links
 		path,
 		os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK,
@@ -368,22 +490,36 @@ func openEncryptedCheckpoint(
 	)
 	if err != nil {
 		if errors.Is(err, syscall.ELOOP) {
-			return nil, domain.BackupCheckpoint{}, domain.ErrCheckpointAuthentication
+			return nil, checkpointFileIdentity{}, domain.ErrCheckpointAuthentication
 		}
-		return nil, domain.BackupCheckpoint{}, fmt.Errorf("open encrypted checkpoint: %w", err)
+		return nil, checkpointFileIdentity{}, fmt.Errorf("open encrypted checkpoint: %w", err)
 	}
 	defer file.Close() //nolint:errcheck // read/authentication is the useful signal
 	info, err := file.Stat()
 	if err != nil {
-		return nil, domain.BackupCheckpoint{}, fmt.Errorf("stat encrypted checkpoint: %w", err)
+		return nil, checkpointFileIdentity{}, fmt.Errorf("stat encrypted checkpoint: %w", err)
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
-		return nil, domain.BackupCheckpoint{}, domain.ErrCheckpointAuthentication
+		return nil, checkpointFileIdentity{}, domain.ErrCheckpointAuthentication
 	}
 	body, err := io.ReadAll(file)
 	if err != nil {
-		return nil, domain.BackupCheckpoint{}, fmt.Errorf("read encrypted checkpoint: %w", err)
+		return nil, checkpointFileIdentity{}, fmt.Errorf("read encrypted checkpoint: %w", err)
 	}
+	identity := checkpointFileIdentity{
+		size:        info.Size(),
+		modTimeUnix: info.ModTime().UnixNano(),
+	}
+	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
+		identity.dev = fmt.Sprint(stat.Dev)
+		identity.ino = stat.Ino
+	}
+	return body, identity, nil
+}
+
+func decryptEncryptedCheckpoint(
+	body, key []byte,
+) ([]byte, domain.BackupCheckpoint, error) {
 	var envelope encryptedCheckpointEnvelope
 	if err := strictjson.Decode(body, &envelope, strictjson.TolerateInvalidUTF8, strictjson.NoLimit); err != nil {
 		if errors.Is(err, strictjson.ErrTrailingData) {
