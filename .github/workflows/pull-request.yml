@@ -124,8 +124,8 @@ jobs:
             app/Apps/iOS/Info.plist app/Freeside.xcodeproj/project.pbxproj \
             .claude/skills/ .agents/skills/ skills/ .github/workflows/
           select_component convergence app/ daemon/ api/openapi.yaml \
-            scripts/run-convergence.sh scripts/check.sh \
-            images/agent-claude/ images/agent-codex/ \
+            scripts/run-convergence.sh scripts/run-ephemeral-client.sh \
+            scripts/check.sh images/agent-claude/ images/agent-codex/ \
             scripts/swift-build-warm.sh scripts/swift-build-times.py \
             scripts/swift-fixed-env.sh '!daemon/README.md' '!app/README.md' \
             '!app/Sources/README.md' '!app/Tests/README.md' \
