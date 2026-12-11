@@ -917,11 +917,11 @@ public final class SyncCoordinator {
         let listedRunIDs = Set(snapshot.runs.map(\.run.id))
         timelinesByRunID = timelinesByRunID.filter { listedRunIDs.contains($0.key) }
         timelineLoadStates = timelineLoadStates.filter { listedRunIDs.contains($0.key) }
-        answeredRunTimelineIDs.formIntersection(listedRunIDs)
+        answeredRunTimelineIDs = answeredRunTimelineIDs.intersection(listedRunIDs)
         let listedTaskIDs = Set(snapshot.tasks.map(\.task.id))
         taskTimelinesByTaskID = taskTimelinesByTaskID.filter { listedTaskIDs.contains($0.key) }
         taskTimelineLoadStates = taskTimelineLoadStates.filter { listedTaskIDs.contains($0.key) }
-        answeredTaskTimelineIDs.formIntersection(listedTaskIDs)
+        answeredTaskTimelineIDs = answeredTaskTimelineIDs.intersection(listedTaskIDs)
         taskHistoryRequests = taskHistoryRequests.filter { listedTaskIDs.contains($0.key) }
         cursors = SyncCursors(
             syncEpoch: snapshot.sync_epoch,

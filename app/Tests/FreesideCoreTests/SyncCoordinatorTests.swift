@@ -1801,6 +1801,59 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         #expect(await operations.recorded == ["getHealth", "getSyncRevision", "listRuns"])
     }
 
+    @Test func adoptingAnUnchangedSnapshotDoesNotNotifyUnchangedProperties() async throws {
+        let server = MockServer()
+        let coordinator = makeCoordinator(server: server)
+        await coordinator.bootstrap()
+        let taskID = try #require(
+            coordinator.tasks.first { $0.task.run_ids.contains(RunFixtures.activeRunID) }
+        ).task.id
+        await coordinator.refreshTimeline(for: RunFixtures.activeRunID)
+        await coordinator.refreshTaskTimeline(for: taskID)
+        #expect(!coordinator.answeredRunTimelineIDs.isEmpty)
+        #expect(!coordinator.answeredTaskTimelineIDs.isEmpty)
+
+        final class NotificationFlag: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = false
+            var fired: Bool { lock.withLock { value } }
+            func mark() { lock.withLock { value = true } }
+        }
+
+        func track(_ name: String, read: () -> Void) -> (String, NotificationFlag) {
+            let flag = NotificationFlag()
+            withObservationTracking {
+                read()
+            } onChange: {
+                flag.mark()
+            }
+            return (name, flag)
+        }
+
+        let tracked: [(String, NotificationFlag)] = [
+            track("runs") { _ = coordinator.runs },
+            track("schedules") { _ = coordinator.schedules },
+            track("usagePools") { _ = coordinator.usagePools },
+            track("agentCatalog") { _ = coordinator.agentCatalog },
+            track("tasks") { _ = coordinator.tasks },
+            track("configuredProjects") { _ = coordinator.configuredProjects },
+            track("routingPolicy") { _ = coordinator.routingPolicy },
+            track("workflowPolicy") { _ = coordinator.workflowPolicy },
+            track("unattendedOperation") { _ = coordinator.unattendedOperation },
+            track("timelinesByRunID") { _ = coordinator.timelinesByRunID },
+            track("answeredRunTimelineIDs") { _ = coordinator.answeredRunTimelineIDs },
+            track("answeredTaskTimelineIDs") { _ = coordinator.answeredTaskTimelineIDs },
+            track("store.snapshotsByID") { _ = coordinator.store.snapshotsByID },
+            track("store.conversationsByID") { _ = coordinator.store.conversationsByID },
+            track("store.openSnapshots") { _ = coordinator.store.openSnapshots },
+        ]
+
+        await coordinator.bootstrap()
+
+        let notified = tracked.filter { $0.1.fired }.map(\.0)
+        #expect(notified.isEmpty, "Unexpected notifications: \(notified)")
+    }
+
     @Test func manualRefreshDuringALongPollDoesNotJoinIt() async throws {
         let server = MockServer()
         await server.setRevisionWaitBound(.seconds(3600))
