@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -48,31 +49,66 @@ func (e *Engine) enqueueTaskName(run domain.Run) {
 	if _, active := e.taskNamesActive[run.TaskID]; active {
 		return
 	}
-	select {
-	case e.taskNames <- run:
-		e.taskNamesActive[run.TaskID] = struct{}{}
-		e.taskNamesFullWarned = false
-	default:
-		if !e.taskNamesFullWarned {
-			e.logger.Warn("task naming queue full", "task_id", run.TaskID)
-			e.taskNamesFullWarned = true
+	if e.taskNamesOutstanding[run.ProjectID] < taskNameQueueCapacity {
+		select {
+		case e.taskNames <- run:
+			e.taskNamesActive[run.TaskID] = struct{}{}
+			e.taskNamesOutstanding[run.ProjectID]++
+			delete(e.taskNamesFullWarned, run.ProjectID)
+			return
+		default:
 		}
+	}
+	if _, warned := e.taskNamesFullWarned[run.ProjectID]; !warned {
+		e.logger.Warn("task naming queue full", "project_id", run.ProjectID, "task_id", run.TaskID)
+		e.taskNamesFullWarned[run.ProjectID] = struct{}{}
 	}
 }
 
 func (e *Engine) runTaskNames(ctx context.Context) {
+	var lanes sync.WaitGroup
+	defer lanes.Wait()
+	projectLanes := make(map[domain.ProjectID]chan domain.Run)
 	for ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
 			return
 		case run := <-e.taskNames:
-			if err := e.nameTaskIfUnnamed(ctx, run); err != nil {
-				e.logger.Warn("task naming unavailable", "task_id", run.TaskID, "error", err)
+			lane, ok := projectLanes[run.ProjectID]
+			if !ok {
+				lane = make(chan domain.Run, taskNameQueueCapacity)
+				projectLanes[run.ProjectID] = lane
+				lanes.Go(func() { e.runProjectTaskNames(ctx, lane) })
 			}
-			e.taskNamesMu.Lock()
-			delete(e.taskNamesActive, run.TaskID)
-			e.taskNamesMu.Unlock()
+			select {
+			case <-ctx.Done():
+				return
+			case lane <- run:
+			}
 		}
+	}
+}
+
+func (e *Engine) runProjectTaskNames(ctx context.Context, lane <-chan domain.Run) {
+	for ctx.Err() == nil {
+		select {
+		case <-ctx.Done():
+			return
+		case run := <-lane:
+			e.nameQueuedTask(ctx, run)
+		}
+	}
+}
+
+func (e *Engine) nameQueuedTask(ctx context.Context, run domain.Run) {
+	if err := e.nameTaskIfUnnamed(ctx, run); err != nil {
+		e.logger.Warn("task naming unavailable", "task_id", run.TaskID, "error", err)
+	}
+	e.taskNamesMu.Lock()
+	defer e.taskNamesMu.Unlock()
+	delete(e.taskNamesActive, run.TaskID)
+	if e.taskNamesOutstanding[run.ProjectID]--; e.taskNamesOutstanding[run.ProjectID] == 0 {
+		delete(e.taskNamesOutstanding, run.ProjectID)
 	}
 }
 

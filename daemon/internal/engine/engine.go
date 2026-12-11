@@ -45,9 +45,10 @@ type Engine struct {
 	taskExecutionMu             sync.Mutex
 	taskExecutions              map[domain.TaskID]*taskExecution
 
-	taskNamesMu         sync.Mutex
-	taskNamesActive     map[domain.TaskID]struct{}
-	taskNamesFullWarned bool
+	taskNamesMu          sync.Mutex
+	taskNamesActive      map[domain.TaskID]struct{}
+	taskNamesOutstanding map[domain.ProjectID]int
+	taskNamesFullWarned  map[domain.ProjectID]struct{}
 
 	triages            keyedrun.Group[domain.TaskID]
 	triageOutcomes     offPassOutcomes
@@ -194,9 +195,11 @@ func New(st *store.Store, attention *signet.Service, driver exec.StageDriver, op
 	}
 	e := &Engine{
 		store: st, signet: attention, driver: driver,
-		taskNames:       make(chan domain.Run, taskNameQueueCapacity),
-		taskNamesActive: make(map[domain.TaskID]struct{}),
-		logger:          slog.New(slog.DiscardHandler),
+		taskNames:            make(chan domain.Run, taskNameQueueCapacity),
+		taskNamesActive:      make(map[domain.TaskID]struct{}),
+		taskNamesOutstanding: make(map[domain.ProjectID]int),
+		taskNamesFullWarned:  make(map[domain.ProjectID]struct{}),
+		logger:               slog.New(slog.DiscardHandler),
 	}
 	e.research.wake = &e.wake
 	e.startChecks.wake = &e.wake
