@@ -23,17 +23,38 @@ type UpdateDrainResponse struct {
 }
 
 func (s *Service) RestartReadiness(ctx context.Context) (RestartReadinessResponse, error) {
-	var running map[domain.RestartBlockerKind]int
+	out, _, err := s.readRestartReadiness(ctx, func(tx *store.ReadTx, now time.Time, running runningCounts) (domain.RestartReadiness, int, error) {
+		readiness, err := tx.RestartReadiness(ctx, now, running)
+		return readiness, 0, err
+	})
+	return out, err
+}
+
+func (s *Service) UpdateRestartReadiness(ctx context.Context) (RestartReadinessResponse, int, error) {
+	return s.readRestartReadiness(ctx, func(tx *store.ReadTx, now time.Time, running runningCounts) (domain.RestartReadiness, int, error) {
+		return tx.UpdateRestartReadiness(ctx, now, running)
+	})
+}
+
+type runningCounts = map[domain.RestartBlockerKind]int
+
+type readinessRead func(*store.ReadTx, time.Time, runningCounts) (domain.RestartReadiness, int, error)
+
+func (s *Service) readRestartReadiness(ctx context.Context, read readinessRead) (RestartReadinessResponse, int, error) {
+	var running runningCounts
 	if s.runningWork != nil {
 		running = s.runningWork()
 	}
-	var readiness domain.RestartReadiness
+	var (
+		readiness domain.RestartReadiness
+		kept      int
+	)
 	if err := s.store.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
-		readiness, err = tx.RestartReadiness(ctx, s.now().UTC(), running)
+		readiness, kept, err = read(tx, s.now().UTC(), running)
 		return err
 	}); err != nil {
-		return RestartReadinessResponse{}, fmt.Errorf("restart readiness: %w", err)
+		return RestartReadinessResponse{}, 0, fmt.Errorf("restart readiness: %w", err)
 	}
 	out := RestartReadinessResponse{
 		Ready: readiness.Ready, Blockers: readiness.Blockers, AsOf: readiness.AsOf,
@@ -41,7 +62,7 @@ func (s *Service) RestartReadiness(ctx context.Context) (RestartReadinessRespons
 	if readiness.Drain != nil {
 		out.Drain = &UpdateDrainResponse{Since: readiness.Drain.OccurredAt, Forced: readiness.Drain.Forced}
 	}
-	return out, nil
+	return out, kept, nil
 }
 
 func (h httpHandler) getRestartReadiness(w http.ResponseWriter, r *http.Request, _ domain.DeviceID) {

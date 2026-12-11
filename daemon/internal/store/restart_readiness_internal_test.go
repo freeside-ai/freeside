@@ -37,6 +37,18 @@ func TestRestartReadinessCountsHeldReviewSlot(t *testing.T) {
 	if got := read(); got.Ready || !reflect.DeepEqual(got.Blockers, want) {
 		t.Fatalf("readiness = %+v, want not ready with blockers %+v", got, want)
 	}
+	if err := st.Read(ctx, func(tx *ReadTx) error {
+		got, kept, err := tx.UpdateRestartReadiness(ctx, slotAt.Add(time.Minute), nil)
+		if err != nil {
+			return err
+		}
+		if got.Ready || !reflect.DeepEqual(got.Blockers, want) || kept != 0 {
+			t.Errorf("update readiness = %+v, kept %d; want not ready with blockers %+v", got, kept, want)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.Write(ctx, func(tx *WriteTx) error {
 		return tx.ReleaseReviewSlot(ctx, admission.InvocationID, slotAt)
 	}); err != nil {
