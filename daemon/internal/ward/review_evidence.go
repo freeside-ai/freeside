@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/credentialpattern"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
@@ -52,6 +53,16 @@ func DecodeRetainedCodexReview(binding domain.ReviewRequestRecord, requestBody [
 		return outcome, errors.Join(domain.ErrInvalidReviewCompletionEvidence, err)
 	}
 	return outcome, nil
+}
+
+func (o CodexReviewSourceOutcome) ServableCollection() *CodexReviewRetainedCollection {
+	if o.Collection == nil {
+		return nil
+	}
+	if credentialpattern.Match(o.Collection.Events) || credentialpattern.Match(o.Collection.Result) {
+		return nil
+	}
+	return o.Collection
 }
 
 func retainedReviewProvider(invocationID domain.InvocationID, body []byte, digest string) (reviewProvider, error) {

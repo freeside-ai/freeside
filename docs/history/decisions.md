@@ -5313,3 +5313,32 @@ which would grant the kill to an owner who didn't ask for it.
 exit-run automation review; #4504; the owner accepts the revision by
 merging its pull request;
 [decision note](../../devlog/2026-12-10-1417-delegate-prod-crash-kill.md).)
+
+## Revision 157 ("Screen a Routed Reviewer's Kept Output on Read"):
+
+1. **A routed reviewer's kept output is screened on read** (Section
+   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Writer
+   Outcome Authority). When a client reads a routed reviewer's kept events
+   and result, or the run's review timeline checks their availability, the
+   daemon runs the same credential rules as the live view over both byte
+   fields and withholds the whole collection as `unavailable` on a match,
+   returning no match details. Existing rounds stored before this revision
+   are covered with no migration, and the stored outcome and its
+   collection-evidence digest stay unchanged.
+2. **The reviewer residuals narrow** (Section [14](../plan.md#14-risks), Live view of
+   a running writer or reviewer, and Antigravity's CLI-held sign-in). The
+   kept copy is screened whole by the same rules, with no stored link to
+   the live view, so a credential the rules match in the kept events or
+   result never reaches clients from it. The best-effort limits remain:
+   shapes no rule names, such as a Codex sign-in today, and raw-byte misses
+   such as JSON-escaped tokens still pass.
+
+Rejected: dropping the collection when the outcome is kept, which would
+invalidate stored collection-evidence digests and leave existing rows
+unscanned; storing a separate withheld flag beside the outcome, which adds
+state for a deterministic check over bytes already decoded and digested on
+read; and widening the credential rules to decode JSON escapes here.
+
+(Planned in #4412; the owner accepts the revision by merging its pull
+request;
+[decision note](../../devlog/2026-12-10-2041-screen-kept-reviewer-output.md).)

@@ -42,6 +42,69 @@ func TestDecodeRetainedCodexReviewPreservesInvalidUTF8(t *testing.T) {
 	}
 }
 
+func TestServableCollectionWithholdsCredential(t *testing.T) {
+	t.Parallel()
+	decode := func(t *testing.T, events string) CodexReviewSourceOutcome {
+		t.Helper()
+		outcome := codexGoldenReviewOutcome(events)
+		request := exec.ReviewRequest{
+			Admission: testRecordedReviewAdmission("run-golden"),
+			RunID:     "run-golden", Round: 1, Repo: "owner/repo", RepositoryID: 1, BaseRef: "main",
+			BaseSHA: outcome.Result.BaseSHA, HeadSHA: outcome.Result.HeadSHA, Workspace: "/workspace",
+			Verification: testReviewVerificationEvidence(), Instructions: testReviewInstructionBinding(), RequestedAt: codexReviewEpoch,
+		}
+		requestBody, err := json.Marshal(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := json.Marshal(outcome)
+		if err != nil {
+			t.Fatal(err)
+		}
+		binding := domain.ReviewRequestRecord{InvocationID: outcome.InvocationID, RunID: request.RunID, Round: 1, BaseSHA: request.BaseSHA, HeadSHA: request.HeadSHA}
+		journalBody, journalDigest := testReviewJournalBinding(t, codexReviewTopologyVersion, outcome.InvocationID)
+		got, err := DecodeRetainedCodexReview(binding, requestBody, contentaddr.Sum(requestBody), "ready", body, contentaddr.Sum(append([]byte("ready\x00"), body...)), journalBody, journalDigest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	t.Run("events carry a token", func(t *testing.T) {
+		t.Parallel()
+		got := decode(t, `{"type":"item","text":"`+"gh"+"p_"+strings.Repeat("A", 36)+`"}`)
+		if got.ServableCollection() != nil {
+			t.Fatal("retained collection with a credential in events was served")
+		}
+	})
+	t.Run("result carries a token", func(t *testing.T) {
+		t.Parallel()
+		got := decode(t, `{"type":"turn.completed"}`)
+		got.Collection.Result = []byte(`{"findings":[{"explanation":"` + "ya29." + strings.Repeat("R", 40) + `"}]}`)
+		if got.ServableCollection() != nil {
+			t.Fatal("retained collection with a credential in result was served")
+		}
+	})
+	t.Run("plain output", func(t *testing.T) {
+		t.Parallel()
+		got := decode(t, `{"type":"turn.completed"}`)
+		wantEvents := bytes.Clone(got.Collection.Events)
+		wantResult := bytes.Clone(got.Collection.Result)
+		served := got.ServableCollection()
+		if served != got.Collection {
+			t.Fatalf("ServableCollection() = %p, want %p", served, got.Collection)
+		}
+		if !bytes.Equal(served.Events, wantEvents) || !bytes.Equal(served.Result, wantResult) {
+			t.Fatal("plain retained collection bytes changed")
+		}
+	})
+	t.Run("nil collection", func(t *testing.T) {
+		t.Parallel()
+		if (CodexReviewSourceOutcome{}).ServableCollection() != nil {
+			t.Fatal("nil collection returned non-nil")
+		}
+	})
+}
+
 func TestDecodeRetainedCodexReview(t *testing.T) {
 	t.Parallel()
 	reads := map[string]bool{
