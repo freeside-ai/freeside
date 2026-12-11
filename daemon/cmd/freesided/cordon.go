@@ -102,6 +102,9 @@ func runCordonHolds(ctx context.Context, args []string, stdout, stderr io.Writer
 }
 
 func serveCordon(controlRoot, socket, plist string, backendConfig daemoncompose.CordonBackendConfig, logger *slog.Logger) error {
+	if backendConfig.CodexCLI != "" || backendConfig.CodexCLISHA256 != "" {
+		return errors.New("-cordon-codex-cli pins the Codex CLI on the daemon's host only; a host launcher takes none")
+	}
 	account, err := daemoncompose.LookupCordonAccount()
 	if err != nil {
 		return err
@@ -219,6 +222,10 @@ func cordonBackendFlags(flags *flag.FlagSet) func() daemoncompose.CordonBackendC
 		"with -driver claude: absolute path of the pinned agent CLI a cordoned launch runs; empty (default) configures no cordon")
 	agentCLISHA256 := flags.String("cordon-agent-cli-sha256", "",
 		"SHA-256 of -cordon-agent-cli in lowercase hex; required with it")
+	codexCLI := flags.String("cordon-codex-cli", "",
+		"with -cordon-agent-cli: absolute path of the pinned Codex CLI a cordoned Codex review runs on this host; empty (default) configures no cordoned Codex review")
+	codexCLISHA256 := flags.String("cordon-codex-cli-sha256", "",
+		"SHA-256 of -cordon-codex-cli in lowercase hex; required with it")
 	projects := flags.String("cordon-projects", "",
 		"directory holding the owner's other projects, whose .env files a launch can't read; required with -cordon-agent-cli")
 	var protectedRoots repeatedStringFlag
@@ -233,6 +240,7 @@ func cordonBackendFlags(flags *flag.FlagSet) func() daemoncompose.CordonBackendC
 	return func() daemoncompose.CordonBackendConfig {
 		return daemoncompose.CordonBackendConfig{
 			AgentCLI: *agentCLI, AgentCLISHA256: *agentCLISHA256, Projects: *projects,
+			CodexCLI: *codexCLI, CodexCLISHA256: *codexCLISHA256,
 			ProtectedRoots: protectedRoots,
 			StallLimit:     *stallLimit, EndGrace: *endGrace, EndProofTimeout: *endProofTimeout,
 		}

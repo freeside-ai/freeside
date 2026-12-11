@@ -21,6 +21,7 @@ import (
 
 type CordonBackendConfig struct {
 	AgentCLI, AgentCLISHA256              string
+	CodexCLI, CodexCLISHA256              string
 	Projects                              string
 	ProtectedRoots                        []string
 	StallLimit, EndGrace, EndProofTimeout time.Duration
@@ -104,6 +105,13 @@ func CordonConfig(
 	if err != nil {
 		return cordon.Config{}, err
 	}
+	var codexCLI string
+	if cfg.CodexCLI != "" {
+		codexCLI, err = resolveExisting("-cordon-codex-cli (cordon.codex_cli)", cfg.CodexCLI)
+		if err != nil {
+			return cordon.Config{}, err
+		}
+	}
 	roots := []string{state}
 	for _, dir := range daemonDirs {
 		resolved, err := resolveExisting(dir.Flag, dir.Path)
@@ -144,6 +152,8 @@ func CordonConfig(
 		ReservedPorts:     slices.Compact(ports),
 		AgentCLI:          cli,
 		AgentCLISHA256:    cfg.AgentCLISHA256,
+		CodexCLI:          codexCLI,
+		CodexCLISHA256:    cfg.CodexCLISHA256,
 		Path:              cordon.LaunchPath(filepath.Dir(cli), account.Home),
 		StallLimit:        cfg.StallLimit,
 		EndGrace:          cfg.EndGrace,

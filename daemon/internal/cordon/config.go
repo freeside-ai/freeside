@@ -24,6 +24,8 @@ type Config struct {
 	ReservedPorts     []int
 	AgentCLI          string
 	AgentCLISHA256    string
+	CodexCLI          string
+	CodexCLISHA256    string
 	Path              []string
 	StallLimit        time.Duration
 	EndGrace          time.Duration
@@ -47,6 +49,14 @@ func (c Config) validate() error {
 	}
 	if !sha256Hex.MatchString(c.AgentCLISHA256) {
 		return fmt.Errorf("%w: AgentCLISHA256 must be 64 lowercase hex digits", ErrInvalidConfig)
+	}
+	if c.CodexCLI != "" || c.CodexCLISHA256 != "" {
+		if err := resolvedPath(c.CodexCLI); err != nil {
+			return fmt.Errorf("%w: CodexCLI: %w", ErrInvalidConfig, err)
+		}
+		if !sha256Hex.MatchString(c.CodexCLISHA256) {
+			return fmt.Errorf("%w: CodexCLISHA256 must be 64 lowercase hex digits", ErrInvalidConfig)
+		}
 	}
 	if len(c.ProtectedRoots) == 0 {
 		return fmt.Errorf("%w: at least one protected root is required", ErrInvalidConfig)

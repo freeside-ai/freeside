@@ -844,6 +844,9 @@ func TestBackendIdentityEntersTheConfigurationDigest(t *testing.T) {
 		"StallLimit":        func(c *Config) { c.StallLimit++ },
 		"EndGrace":          func(c *Config) { c.EndGrace++ },
 		"EndProofTimeout":   func(c *Config) { c.EndProofTimeout++ },
+		"CodexCLI": func(c *Config) {
+			c.CodexCLI, c.CodexCLISHA256 = c.AgentCLI+"-codex", strings.Repeat("ab", 32)
+		},
 	}
 	for name, change := range changes {
 		other := cfg.clone()

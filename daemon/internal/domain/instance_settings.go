@@ -177,6 +177,8 @@ type CordonSettings struct {
 	AgentCLISHA256 string   `json:"agent_cli_sha256"`
 	Projects       string   `json:"projects"`
 	ProtectedRoots []string `json:"protected_roots,omitempty"`
+	CodexCLI       string   `json:"codex_cli,omitempty"`
+	CodexCLISHA256 string   `json:"codex_cli_sha256,omitempty"`
 }
 
 var cordonSHA256 = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -198,6 +200,15 @@ func (c CordonSettings) Validate() error {
 		if slices.Contains(c.ProtectedRoots[:i], root) {
 			return fmt.Errorf("cordon.protected_roots names %q twice", root)
 		}
+	}
+	if c.CodexCLI == "" && c.CodexCLISHA256 == "" {
+		return nil
+	}
+	if err := requireCleanAbsolutePath("cordon.codex_cli", c.CodexCLI); err != nil {
+		return err
+	}
+	if !cordonSHA256.MatchString(c.CodexCLISHA256) {
+		return errors.New("cordon.codex_cli_sha256 must be 64 lowercase hex digits")
 	}
 	return nil
 }

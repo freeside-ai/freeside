@@ -51,6 +51,7 @@ func instanceSettingsFixture() domain.InstanceSettings {
 		Cordon: &domain.CordonSettings{
 			AgentCLI: "/opt/claude/bin/claude", AgentCLISHA256: strings.Repeat("f", 64), Projects: "/Users/run/projects",
 			ProtectedRoots: []string{"/Users/owner/.freeside-deputy"},
+			CodexCLI:       "/opt/homebrew/bin/codex", CodexCLISHA256: strings.Repeat("e", 64),
 		},
 		ExecutionHostLauncher: &domain.ExecutionHostLauncherSettings{Socket: "/var/run/freeside/launcher.sock"},
 	}
@@ -377,6 +378,14 @@ func TestSettingsSectionRefusalsNameTheField(t *testing.T) {
 			"cordon.protected_roots must be an absolute path",
 		},
 		{domain.InstanceSectionCordon, settingsCordonValue(`"/c"`, settingsHex, `"/p"`, `,"extra":1`), "unknown"},
+		{
+			domain.InstanceSectionCordon, settingsCordonValue(`"/c"`, settingsHex, `"/p"`, `,"codex_cli":"/x"`),
+			"cordon.codex_cli_sha256 must be 64 lowercase hex digits",
+		},
+		{
+			domain.InstanceSectionCordon, settingsCordonValue(`"/c"`, settingsHex, `"/p"`, `,"codex_cli_sha256":`+settingsHex),
+			"cordon.codex_cli must be an absolute path",
+		},
 		{domain.InstanceSectionCordon, `{"agent_cli":"/c","agent_cli_sha256":` + settingsHex + `}`, "cordon: projects: required settings key is absent"},
 		{domain.InstanceSectionExecutionHostLauncher, `{"socket":"launcher.sock"}`, "execution_host_launcher.socket must be an absolute path"},
 		{domain.InstanceSectionExecutionHostLauncher, `{}`, "execution_host_launcher: socket: required settings key is absent"},

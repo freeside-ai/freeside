@@ -178,6 +178,7 @@ func newCordonBackendConfig(section *domain.CordonSettings) CordonBackendConfig 
 	}
 	return CordonBackendConfig{
 		AgentCLI: section.AgentCLI, AgentCLISHA256: section.AgentCLISHA256, Projects: section.Projects,
+		CodexCLI: section.CodexCLI, CodexCLISHA256: section.CodexCLISHA256,
 		ProtectedRoots: slices.Clone(section.ProtectedRoots),
 		StallLimit:     DefaultCordonStallLimit, EndGrace: DefaultCordonEndGrace, EndProofTimeout: DefaultCordonEndProofTimeout,
 	}
