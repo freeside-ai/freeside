@@ -166,28 +166,59 @@ func (tx *ReadTx) authenticateInitialAttemptSource(ctx context.Context, attempt 
 	return true, nil
 }
 
+const specificationMarkerKeysQuery = `
+SELECT idempotency_key FROM outbox
+WHERE +kind = ? AND idempotency_key >= ? AND idempotency_key < ?`
+
+func specificationMarkerKeyRange(specificationRunID domain.RunID) (string, string) {
+	lower := domain.SpecificationInvocationIDPrefix(specificationRunID)
+	upper := []byte(lower)
+	upper[len(upper)-1]++
+	return lower, string(upper)
+}
+
+func (tx *ReadTx) specificationMarkerKeys(
+	ctx context.Context, specificationRunID domain.RunID,
+) ([]string, error) {
+	lower, upper := specificationMarkerKeyRange(specificationRunID)
+	rows, err := tx.tx.QueryContext(ctx, specificationMarkerKeysQuery,
+		string(domain.SpecificationInvocationRequestedKind), lower, upper)
+	if err != nil {
+		return nil, err
+	}
+	var keys []string
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		keys = append(keys, key)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	return keys, nil
+}
+
 func (tx *ReadTx) FirstSpecificationMarkerKey(
 	ctx context.Context, specificationRunID domain.RunID,
 ) (string, bool, error) {
 	prefix := domain.SpecificationInvocationIDPrefix(specificationRunID)
-	rows, err := tx.tx.QueryContext(ctx, `
-SELECT idempotency_key FROM outbox
-WHERE kind = ? AND idempotency_key LIKE ?`,
-		string(domain.SpecificationInvocationRequestedKind), prefix+"%")
+	keys, err := tx.specificationMarkerKeys(ctx, specificationRunID)
 	if err != nil {
 		return "", false, err
 	}
-	defer func() { _ = rows.Close() }()
 	var (
 		bestKey       string
 		bestIteration int
 		found         bool
 	)
-	for rows.Next() {
-		var key string
-		if err := rows.Scan(&key); err != nil {
-			return "", false, err
-		}
+	for _, key := range keys {
 		suffix := strings.TrimPrefix(key, prefix)
 		if suffix == key {
 			continue
@@ -199,9 +230,6 @@ WHERE kind = ? AND idempotency_key LIKE ?`,
 		if !found || iteration < bestIteration {
 			bestKey, bestIteration, found = key, iteration, true
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return "", false, err
 	}
 	return bestKey, found, nil
 }
@@ -334,28 +362,8 @@ func (tx *ReadTx) authenticateInitialApprovedSpec(
 	if !foundGate {
 		return domain.ErrParentKeyMismatch
 	}
-	rows, err := tx.tx.QueryContext(ctx, `
-SELECT idempotency_key FROM outbox
-WHERE kind = ? AND idempotency_key LIKE ?`,
-		string(domain.SpecificationInvocationRequestedKind),
-		domain.SpecificationInvocationIDPrefix(attempt.SpecificationRunID)+"%")
+	keys, err := tx.specificationMarkerKeys(ctx, attempt.SpecificationRunID)
 	if err != nil {
-		return err
-	}
-	keys := []string{}
-	for rows.Next() {
-		var key string
-		if err := rows.Scan(&key); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		keys = append(keys, key)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return err
-	}
-	if err := rows.Close(); err != nil {
 		return err
 	}
 
