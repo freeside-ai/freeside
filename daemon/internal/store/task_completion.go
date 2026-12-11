@@ -3,10 +3,157 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
+
+var (
+	ErrTaskNotStarted         = errors.New("task has not started")
+	ErrTaskCompletionRecorded = errors.New("task completion is already recorded")
+)
+
+func (tx *WriteTx) CompleteTask(ctx context.Context, request domain.CompleteTaskRequest, now time.Time) (domain.CompleteTaskReceipt, Snapshot, error) {
+	var empty domain.CompleteTaskReceipt
+	if err := request.Validate(); err != nil {
+		return empty, Snapshot{}, err
+	}
+	if old, snap, err := tx.GetCompleteTaskReceipt(ctx, request.CommandID); err == nil {
+		if old.CompleteTaskRequest != request {
+			return empty, Snapshot{}, ErrImmutableConflict
+		}
+		return old, snap, nil
+	} else if !errors.Is(err, ErrNotFound) {
+		return empty, Snapshot{}, err
+	}
+	if err := tx.RequireCommandIDFree(ctx, request.CommandID); err != nil {
+		return empty, Snapshot{}, err
+	}
+	task, err := tx.GetTask(ctx, request.TaskID)
+	if err != nil {
+		return empty, Snapshot{}, err
+	}
+	if task.ProjectID != request.ProjectID {
+		return empty, Snapshot{}, domain.ErrParentKeyMismatch
+	}
+	state, err := tx.ServerState(ctx)
+	if err != nil {
+		return empty, Snapshot{}, err
+	}
+	if state.SyncEpoch != request.ExpectedSyncEpoch || request.ExpectedEntityVersion > state.Revision {
+		return empty, Snapshot{}, ErrCancellationBinding
+	}
+	start := task.CurrentStart()
+	if start == nil {
+		return empty, Snapshot{}, ErrTaskNotStarted
+	}
+	_, live, err := tx.completionForStart(ctx, task)
+	if err != nil {
+		return empty, Snapshot{}, err
+	}
+	if live {
+		return empty, Snapshot{}, ErrTaskCompletionRecorded
+	}
+	receipt := domain.CompleteTaskReceipt{
+		CompleteTaskRequest: request,
+		EpisodeOrdinal:      start.Ordinal,
+		AcceptedAt:          now,
+	}
+	if domain.TaskWIP(task) {
+		cancellation, err := tx.requestOrJoinTaskCancellation(ctx, task, state.SyncEpoch, now)
+		if err != nil {
+			return empty, Snapshot{}, err
+		}
+		receipt.Cancellation = &cancellation
+		snap, err := tx.RecordCompleteTaskCommand(ctx, receipt)
+		if err != nil {
+			return empty, Snapshot{}, err
+		}
+		if _, err := tx.tx.ExecContext(ctx, `UPDATE tasks SET entity_version = entity_version + 1, as_of_revision = ? WHERE id = ?`,
+			tx.asOfRevision, task.ID); err != nil {
+			return empty, Snapshot{}, fmt.Errorf("advance task after complete command: %w", err)
+		}
+		return receipt, snap, nil
+	}
+	snap, err := tx.RecordCompleteTaskCommand(ctx, receipt)
+	if err != nil {
+		return empty, Snapshot{}, err
+	}
+	if err := tx.recordOperatorCompletion(ctx, task, *start, now); err != nil {
+		return empty, Snapshot{}, err
+	}
+	return receipt, snap, nil
+}
+
+func (tx *WriteTx) recordOperatorCompletion(ctx context.Context, task domain.Task, start domain.TaskLifecycleFact, at time.Time) error {
+	return tx.RecordTaskLifecycleFact(ctx, task.ID, domain.TaskLifecycleFact{
+		Kind:       domain.TaskLifecycleOperatorCompleted,
+		RunID:      start.RunID,
+		CampaignID: start.CampaignID,
+		SourceID:   domain.OperatorCompleteSourceID(start),
+		RecordedAt: at.UTC(),
+	})
+}
+
+func sameCampaignID(a, b *domain.CampaignID) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}
+
+func operatorCompletedEpisode(fact, start domain.TaskLifecycleFact) bool {
+	return fact.Kind == domain.TaskLifecycleOperatorCompleted &&
+		fact.Ordinal > start.Ordinal &&
+		sameCampaignID(fact.CampaignID, start.CampaignID) &&
+		(fact.EpisodeOrdinal == 0 || fact.EpisodeOrdinal == start.Ordinal)
+}
+
+func taskOperatorCompleted(task domain.Task) bool {
+	start := task.CurrentStart()
+	if start == nil {
+		return false
+	}
+	for _, fact := range task.LifecycleFacts {
+		if operatorCompletedEpisode(fact, *start) {
+			return true
+		}
+	}
+	return false
+}
+
+func (tx *ReadTx) completionForStart(ctx context.Context, task domain.Task) (pending, live bool, err error) {
+	start := task.CurrentStart()
+	if start == nil {
+		return false, false, nil
+	}
+	if taskOperatorCompleted(task) {
+		return false, true, nil
+	}
+	for _, fact := range task.LifecycleFacts {
+		if fact.Ordinal > start.Ordinal && fact.Kind == domain.TaskLifecycleAbandoned {
+			return false, false, nil
+		}
+	}
+	var found int
+	err = tx.tx.QueryRowContext(ctx,
+		`SELECT 1 FROM task_complete_commands WHERE task_id = ? AND start_ordinal = ? LIMIT 1`,
+		task.ID, start.Ordinal).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	return true, true, nil
+}
+
+func (tx *ReadTx) TaskCompletionPending(ctx context.Context, task domain.Task) (bool, error) {
+	pending, _, err := tx.completionForStart(ctx, task)
+	return pending, err
+}
 
 func (tx *WriteTx) RecordCompleteTaskCommand(ctx context.Context, receipt domain.CompleteTaskReceipt) (Snapshot, error) {
 	if err := receipt.Validate(); err != nil {
