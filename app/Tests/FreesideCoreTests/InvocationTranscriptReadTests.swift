@@ -30,15 +30,62 @@ private struct RewrittenTranscriptTransport: ClientTransport {
     }
 }
 
+private actor HeldTranscriptTransport: ClientTransport {
+    private let base: MockServerTransport
+    private var arrived = false
+    private var released = false
+    private var arrivedWaiter: CheckedContinuation<Void, Never>?
+    private var releaseWaiter: CheckedContinuation<Void, Never>?
+
+    init(base: MockServerTransport) {
+        self.base = base
+    }
+
+    func waitUntilArrived() async {
+        if arrived { return }
+        await withCheckedContinuation { arrivedWaiter = $0 }
+    }
+
+    func release() {
+        released = true
+        releaseWaiter?.resume()
+        releaseWaiter = nil
+    }
+
+    private func holdOnce() async {
+        if arrived { return }
+        arrived = true
+        arrivedWaiter?.resume()
+        arrivedWaiter = nil
+        if released { return }
+        await withCheckedContinuation { releaseWaiter = $0 }
+    }
+
+    nonisolated func send(
+        _ request: HTTPRequest,
+        body: HTTPBody?,
+        baseURL: URL,
+        operationID: String
+    ) async throws -> (HTTPResponse, HTTPBody?) {
+        let answer = try await base.send(
+            request, body: body, baseURL: baseURL, operationID: operationID)
+        if operationID == "getInvocationTranscript" {
+            await holdOnce()
+        }
+        return answer
+    }
+}
+
 @Suite @MainActor struct InvocationTranscriptReadTests {
     private let server = MockServer(
         timelines: RunFixtures.defaultTimelines() + [RunFixtures.refreshedHistoryTimeline()])
 
     private func coordinator(
-        rewrite: (@Sendable (inout [String: Any]) -> Void)? = nil, status: Int? = nil
+        rewrite: (@Sendable (inout [String: Any]) -> Void)? = nil, status: Int? = nil,
+        transport overrideTransport: (any ClientTransport)? = nil
     ) -> SyncCoordinator {
         let base = MockServerTransport(server: server)
-        var transport: any ClientTransport = base
+        var transport: any ClientTransport = overrideTransport ?? base
         if let rewrite { transport = RewrittenTranscriptTransport(base: base, rewrite: rewrite) }
         if let status {
             transport = StatusOverrideTransport(
@@ -170,6 +217,51 @@ private struct RewrittenTranscriptTransport: ClientTransport {
                 try await coordinator(rewrite: rewrite).invocationTranscript(
                     runID: RunFixtures.completedRunID, invocationID: "inv-\(RunFixtures.completedRunID)-1")
             }
+        }
+    }
+
+    @Test func aSameEpochBootstrapMidReadKeepsTheTranscript() async throws {
+        let transport = HeldTranscriptTransport(base: MockServerTransport(server: server))
+        let coordinator = coordinator(transport: transport)
+        await coordinator.bootstrap()
+        let beforeGeneration = coordinator.cacheGeneration
+        let runID = RunFixtures.activeRunID
+        let invocationID = "inv-\(runID)-2"
+
+        let read = Task {
+            try await coordinator.invocationTranscript(runID: runID, invocationID: invocationID)
+        }
+        await transport.waitUntilArrived()
+        await server.requestUpdateDrain()
+        await coordinator.bootstrap()
+        #expect(coordinator.cacheGeneration > beforeGeneration)
+        await transport.release()
+
+        let answer = try await read.value
+        let live = try #require(answer.live?.value1)
+        #expect(answer.availability == .live)
+        #expect(Array(live.records.data) == Array(RunFixtures.runningTranscript.utf8))
+    }
+
+    @Test func anEpochChangeMidReadDiscardsTheTranscript() async throws {
+        let transport = HeldTranscriptTransport(base: MockServerTransport(server: server))
+        let coordinator = coordinator(transport: transport)
+        await coordinator.bootstrap()
+        let beforeEpoch = try #require(coordinator.cursors?.syncEpoch)
+        let runID = RunFixtures.activeRunID
+        let invocationID = "inv-\(runID)-2"
+
+        let read = Task {
+            try await coordinator.invocationTranscript(runID: runID, invocationID: invocationID)
+        }
+        await transport.waitUntilArrived()
+        await server.rotateEpoch(revision: 1)
+        await coordinator.bootstrap()
+        #expect(coordinator.cursors?.syncEpoch != beforeEpoch)
+        await transport.release()
+
+        await #expect(throws: CancellationError.self) {
+            _ = try await read.value
         }
     }
 }

@@ -69,6 +69,7 @@ public final class SyncCoordinator {
     private let submissionAttachments: any SubmissionAttachmentStore
     private var syncGeneration = 0
     package private(set) var cacheGeneration = 0
+    private var syncEpochGeneration = 0
     private var runListGeneration = 0
     private var adoptedSnapshotCount = 0
     private var timelineGenerations: [String: Int] = [:]
@@ -656,12 +657,12 @@ public final class SyncCoordinator {
     public func invocationTranscript(
         runID: String, invocationID: String, after: Int64 = 0
     ) async throws -> Components.Schemas.InvocationTranscript {
-        let generation = cacheGeneration
+        let epochGeneration = syncEpochGeneration
         let output = try await store.client.getInvocationTranscript(
             path: .init(run_id: runID, invocation_id: invocationID),
             query: .init(after: after == 0 ? nil : after))
         try Task.checkCancellation()
-        guard generation == cacheGeneration else { throw CancellationError() }
+        guard epochGeneration == syncEpochGeneration else { throw CancellationError() }
         switch output {
         case .ok(let ok):
             let transcript = try ok.body.json
@@ -935,6 +936,7 @@ public final class SyncCoordinator {
 
     private func discardCache() {
         cacheGeneration += 1
+        syncEpochGeneration += 1
         store.discardSnapshots()
         runs = []
         schedules = []
