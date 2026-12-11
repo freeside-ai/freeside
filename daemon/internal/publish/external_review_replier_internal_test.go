@@ -1119,7 +1119,7 @@ func TestExternalReviewReplierUnreadableDispositionRaisesOneSafeNotice(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = db.ExecContext(context.Background(), "UPDATE external_finding_dispositions SET reason = ? WHERE finding_id = ?", "reply-fixture-token", h.d.FindingID)
+	_, err = db.ExecContext(context.Background(), "UPDATE external_finding_dispositions SET body = json_set(body, '$.run_id', ?) WHERE finding_id = ?", "reply-fixture-token", h.d.FindingID)
 	closeErr := db.Close()
 	if err != nil || closeErr != nil {
 		t.Fatalf("corrupt fixture: %v, %v", err, closeErr)
