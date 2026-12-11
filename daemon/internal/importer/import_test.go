@@ -16,7 +16,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 )
 
-func exportWorkspace(t *testing.T, workspace string) string {
+func exportWorkspace(t testing.TB, workspace string) string {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "handoff")
 	if _, err := export.Export(os.DirFS(workspace), out, export.Options{}); err != nil {
@@ -25,7 +25,7 @@ func exportWorkspace(t *testing.T, workspace string) string {
 	return out
 }
 
-func cloneAtBase(t *testing.T, src string) string {
+func cloneAtBase(t testing.TB, src string) string {
 	t.Helper()
 	dst := filepath.Join(t.TempDir(), "clone")
 	rungit(t, src, "clone", "-q", "--no-hardlinks", ".", dst)
