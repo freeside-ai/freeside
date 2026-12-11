@@ -1,4 +1,5 @@
 import FreesideAPI
+import FreesideModel
 import SwiftUI
 
 struct TaskPageView: View {
@@ -486,6 +487,8 @@ struct TaskPageView: View {
 
     private func restorePlace() async {
         guard !place.restored else { return }
+        let signpost = FreesideSignposts.view.begin("taskPage.restorePlace")
+        defer { FreesideSignposts.view.end("taskPage.restorePlace", signpost) }
         defer { place.restored = true }
         guard let memory else { return }
         let target = memory.restore(taskID: snapshot.task.id, leadsWithCard: leadingCard != nil)

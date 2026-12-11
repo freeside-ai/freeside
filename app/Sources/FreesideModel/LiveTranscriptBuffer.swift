@@ -44,11 +44,13 @@ package struct LiveTranscriptBuffer: Sendable, Equatable {
             current = AgentTranscriptPresentation.Parser(format: format)
             parsedByteCount = 0
         }
-        if parsedByteCount < bytes.count {
-            current.append(bytes[parsedByteCount...])
-            parsedByteCount = bytes.count
+        let result = FreesideSignposts.transcript.interval("transcript.parse") {
+            if parsedByteCount < bytes.count {
+                current.append(bytes[parsedByteCount...])
+                parsedByteCount = bytes.count
+            }
+            return current.presentation(of: bytes, streamEnded: false)
         }
-        let result = current.presentation(of: bytes, streamEnded: false)
         parser = current
         presentedFormat = format
         return result

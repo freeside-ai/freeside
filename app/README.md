@@ -572,6 +572,36 @@ in the temporary directory unless `FREESIDE_SCREENSHOT_OUTPUT` is set, and the
 failure message names that exact file. CI uploads the parent directory as the
 `screenshot-mismatches` artifact, which holds one `<run-id>` folder per slice.
 
+## Measuring Performance
+
+Freeside measures client performance with Apple's built-in tools and no extra
+SwiftPM dependencies, starting with `OSSignposter` intervals in
+`FreesideModel` and `FreesideCore`. See
+[`docs/performance.md`](../docs/performance.md) for the integrity guards and
+noise discipline.
+
+### Signposts
+
+`FreesideSignposts` in `Sources/FreesideModel/Signposts.swift` emits intervals
+under subsystem `ai.freeside.app` when `os` is available, and compiles to a
+no-op on Linux. View signposts run only from `.task` and `.onChange` helpers,
+never inside a `var body` getter or `@ViewBuilder` function.
+
+| Category | Interval | Source |
+| --- | --- | --- |
+| `sync` | `bootstrap.fetch` | `SyncCoordinator.bootstrap()` (`getSyncBootstrap()`) |
+| `sync` | `bootstrap.validate` | `SyncCoordinator.bootstrap()` (`ConversationContractValidation.validate`) |
+| `sync` | `bootstrap.adopt` | `SyncCoordinator.bootstrap()` (`adopt(_:)`) |
+| `sync` | `heartbeat` | `SyncCoordinator.performHeartbeat(announced:)` |
+| `cache` | `cache.load` | `CoalescingCacheStore.load()` (wraps `queue.sync`, so it includes waiting behind an in-flight coalesced write) |
+| `cache` | `cache.write` | `CoalescingCacheStore.drainPendingSnapshots()` |
+| `transcript` | `transcript.parse` | `LiveTranscriptBuffer.presentation(format:)` |
+| `view` | `list.loadTimeline` | `UnifiedListView` row `.task(id:)` timeline load |
+| `view` | `list.repairSelection` | `UnifiedListView.repairSelection(previouslyOpen:)` |
+| `view` | `taskPage.restorePlace` | `TaskPageView.restorePlace()` |
+| `view` | `runTimeline.refresh` | `RunTimelineView` run-timeline `.task(id:)` refresh |
+| `view` | `runTimeline.refreshTask` | `RunTimelineView` task-timeline `.task(id:)` refresh |
+
 ## Structure
 
 - `Freeside.xcodeproj` contains the two application targets. Both consume the local `FreesideCore` Swift package product.

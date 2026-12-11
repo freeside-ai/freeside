@@ -364,14 +364,21 @@ public final class SyncCoordinator {
         syncGeneration += 1
         let generation = syncGeneration
         do {
-            let output = try await store.client.getSyncBootstrap()
+            let output = try await FreesideSignposts.sync.asyncInterval("bootstrap.fetch") {
+                try await store.client.getSyncBootstrap()
+            }
             guard generation == syncGeneration else { return }
             switch output {
             case .ok(let ok):
                 let snapshot = try ok.body.json
-                try ConversationContractValidation.validate(
-                    snapshot.conversations, maximumRevision: snapshot.revision)
-                if adopt(snapshot) {
+                try FreesideSignposts.sync.interval("bootstrap.validate") {
+                    try ConversationContractValidation.validate(
+                        snapshot.conversations, maximumRevision: snapshot.revision)
+                }
+                let adopted = FreesideSignposts.sync.interval("bootstrap.adopt") {
+                    adopt(snapshot)
+                }
+                if adopted {
                     await postRoundHousekeeping()
                 } else {
                     await bootstrap()
@@ -420,6 +427,8 @@ public final class SyncCoordinator {
     }
 
     private func performHeartbeat(announced: Components.Schemas.ServerRevision? = nil) async {
+        let signpost = FreesideSignposts.sync.begin("heartbeat")
+        defer { FreesideSignposts.sync.end("heartbeat", signpost) }
         syncGeneration += 1
         let generation = syncGeneration
         if let announced {

@@ -1,4 +1,5 @@
 import FreesideAPI
+import FreesideModel
 import SwiftUI
 
 struct RunTimelineView: View {
@@ -65,9 +66,21 @@ struct RunTimelineView: View {
         }
         .navigationTitle(snapshot.run.project_id)
         .task(id: requestKey) {
-            await coordinator.refreshTimeline(for: snapshot.run.id)
+            await refreshRunTimeline()
         }
         .task(id: taskRequestKey) {
+            await refreshTaskTimeline()
+        }
+    }
+
+    private func refreshRunTimeline() async {
+        await FreesideSignposts.view.asyncInterval("runTimeline.refresh") {
+            await coordinator.refreshTimeline(for: snapshot.run.id)
+        }
+    }
+
+    private func refreshTaskTimeline() async {
+        await FreesideSignposts.view.asyncInterval("runTimeline.refreshTask") {
             await coordinator.refreshTaskTimeline(for: snapshot.run.task_id)
         }
     }
