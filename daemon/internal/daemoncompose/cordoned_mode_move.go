@@ -15,6 +15,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
+	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 type cordonedModeMoves struct {
@@ -173,11 +174,12 @@ func (m *cordonedModeMove) record(ctx context.Context, mode domain.ProjectCordon
 }
 
 type cordonedRoleCheck struct {
-	store   *store.Store
-	agents  engine.AgentSelection
-	tree    agenttree.Tree
-	prompts map[domain.RoleName]domain.Digest
-	now     func() time.Time
+	store    *store.Store
+	agents   engine.AgentSelection
+	tree     agenttree.Tree
+	prompts  map[domain.RoleName]domain.Digest
+	codexCLI bool
+	now      func() time.Time
 }
 
 func (c cordonedRoleCheck) waits(ctx context.Context) []string {
@@ -199,9 +201,8 @@ func (c cordonedRoleCheck) reviewer(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if provider.Vendor != domain.AgentVendorClaude {
-		return fmt.Errorf("the reviewer line runs harness client %s, which has no cordoned review launch yet (#4422)",
-			provider.HarnessClient)
+	if err := reviewerHasCordonedLaunch(provider, c.codexCLI); err != nil {
+		return err
 	}
 	agent, err := composableReviewAgent(CheckReviewRoleAgent(
 		ctx, c.store, c.tree, ReviewRole(domain.RoleReviewer, provider, nil), c.now()))
@@ -209,6 +210,21 @@ func (c cordonedRoleCheck) reviewer(ctx context.Context) error {
 		return err
 	}
 	return engine.CheckCordonedReviewCoverage(ctx, c.store, agent)
+}
+
+func reviewerHasCordonedLaunch(provider ward.RoutedReviewProvider, codexCLI bool) error {
+	switch provider.Vendor {
+	case domain.AgentVendorClaude:
+		return nil
+	case domain.AgentVendorCodex:
+		if codexCLI {
+			return nil
+		}
+		return fmt.Errorf("the reviewer line runs harness client %s: %w", provider.HarnessClient, errNoCordonedCodexCLI)
+	case domain.AgentVendorAntigravity:
+	}
+	return fmt.Errorf("the reviewer line runs harness client %s, which has no cordoned review launch",
+		provider.HarnessClient)
 }
 
 type tipRecipeReader struct {
@@ -253,7 +269,8 @@ func composeCordonedModeMoves(
 			domain.RoleImplementer: wiring.env.PromptPackageDigest,
 			domain.RoleRemediator:  wiring.remediationPromptPackage,
 		},
-		now: utcNow,
+		codexCLI: wiring.cordon != nil && wiring.cordon.Backend.HasCodexCLI(),
+		now:      utcNow,
 	}
 	recipes := tipRecipeReader{observeTip: wiring.observeRepositoryTip, fetchTip: wiring.fetchTip}
 	moves := &cordonedModeMoves{}

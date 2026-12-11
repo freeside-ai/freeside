@@ -242,3 +242,40 @@ func TestCordonedModeMoveMovesANoImageProjectWithoutReadingTheRecipe(t *testing.
 		t.Fatalf("read the recipe of a no-image project %d times", f.recipeRead)
 	}
 }
+
+func TestCordonedModeMoveAcceptsOnlyAReviewerWithACordonedReviewLaunch(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		client   domain.HarnessClientKind
+		codexCLI bool
+		want     error
+		refused  bool
+	}{
+		{name: "claude without a Codex pin", client: domain.HarnessClientClaudeCode},
+		{name: "claude with a Codex pin", client: domain.HarnessClientClaudeCode, codexCLI: true},
+		{name: "codex with a pinned CLI", client: domain.HarnessClientCodexCLI, codexCLI: true},
+		{name: "codex without a pinned CLI", client: domain.HarnessClientCodexCLI, want: errNoCordonedCodexCLI, refused: true},
+		{name: "antigravity", client: domain.HarnessClientAntigravityCLI, codexCLI: true, refused: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := reviewerHasCordonedLaunch(mustRoutedReviewProvider(tc.client), tc.codexCLI)
+			if !tc.refused {
+				if err != nil {
+					t.Fatalf("refused a reviewer with a cordoned launch: %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("accepted a reviewer with no cordoned launch")
+			}
+			if !strings.Contains(err.Error(), string(tc.client)) || strings.Contains(err.Error(), "#4422") {
+				t.Fatalf("reason %q: want the harness client named and no #4422", err)
+			}
+			if tc.want != nil && !errors.Is(err, tc.want) {
+				t.Fatalf("reason %v: want %v", err, tc.want)
+			}
+		})
+	}
+}

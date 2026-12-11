@@ -3624,8 +3624,11 @@ for the move, and none that undoes it.
   where all of these hold: the daemon runs unattended and its host has a
   current proof of the `cordoned_host_process` class; the lineup's specifier, implementer, and
   remediator each have a passing conformance row for their cordoned
-  launch; and the reviewer runs on Claude and has a passing row for the
-  cordoned `review` launch. A project with a project image also needs the
+  launch; and the reviewer runs on Claude, or on Codex with the `cordon`
+  section pinning a Codex CLI (`codex_cli`; Cordoned Launches, A Cordoned
+  Codex Review), and has a passing row for its cordoned `review` launch.
+  A reviewer on a harness with no cordoned review launch (Antigravity)
+  holds the move. A project with a project image also needs the
   recipe at its base's tip to be the approved recipe with no `history`
   command (#4003); reading it fetches the tip and starts no ward. A
   project with no project image skips that condition. The shadow
