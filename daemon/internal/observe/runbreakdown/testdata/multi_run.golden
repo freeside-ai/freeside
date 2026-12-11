@@ -1,0 +1,166 @@
+{
+  "hold_history_since": "2026-11-16T08:50:00Z",
+  "skipped_run_count": 1,
+  "runs": [
+    {
+      "run_id": "run-complex",
+      "task_id": "task-1",
+      "project_id": "proj-1",
+      "started_at": "2026-11-16T09:00:00Z",
+      "ended_at": null,
+      "started_before_hold_history": false,
+      "elapsed_seconds": 600,
+      "agent_working_seconds": 200,
+      "waiting_on_you_seconds": 240,
+      "held_seconds": 50,
+      "other_seconds": 109,
+      "held_by_reason": [
+        {
+          "reason": "machine_capacity",
+          "seconds": 35
+        },
+        {
+          "reason": "update_drain",
+          "seconds": 15
+        }
+      ],
+      "agent_working_by_work": [
+        {
+          "kind": "invocation",
+          "role": "implementer",
+          "seconds": 60
+        },
+        {
+          "kind": "invocation",
+          "role": "reviewer",
+          "seconds": 50
+        },
+        {
+          "kind": "invocation",
+          "role": null,
+          "seconds": 30
+        },
+        {
+          "kind": "verification",
+          "role": null,
+          "seconds": 59
+        }
+      ],
+      "billable_cost": {
+        "currency": "USD",
+        "amount": "1.25",
+        "invocations": 2,
+        "complete": true
+      },
+      "segments": null
+    },
+    {
+      "run_id": "run-pre-hold-history",
+      "task_id": "task-2",
+      "project_id": "proj-2",
+      "started_at": "2026-11-16T08:45:00Z",
+      "ended_at": "2026-11-16T08:47:30Z",
+      "started_before_hold_history": true,
+      "elapsed_seconds": 150,
+      "agent_working_seconds": 60,
+      "waiting_on_you_seconds": 0,
+      "held_seconds": 0,
+      "other_seconds": 90,
+      "held_by_reason": [],
+      "agent_working_by_work": [
+        {
+          "kind": "invocation",
+          "role": "specifier",
+          "seconds": 60
+        }
+      ],
+      "billable_cost": null,
+      "segments": null
+    }
+  ],
+  "summary": {
+    "run_count": 2,
+    "elapsed": {
+      "p50_seconds": 150,
+      "p95_seconds": 600,
+      "total_seconds": 750
+    },
+    "by_class": [
+      {
+        "class": "agent_working",
+        "p50_seconds": 60,
+        "p95_seconds": 200,
+        "total_seconds": 260
+      },
+      {
+        "class": "waiting_on_you",
+        "p50_seconds": 0,
+        "p95_seconds": 240,
+        "total_seconds": 240
+      },
+      {
+        "class": "held",
+        "p50_seconds": 0,
+        "p95_seconds": 50,
+        "total_seconds": 50
+      },
+      {
+        "class": "other",
+        "p50_seconds": 90,
+        "p95_seconds": 109,
+        "total_seconds": 199
+      }
+    ],
+    "held_by_reason": [
+      {
+        "reason": "machine_capacity",
+        "p50_seconds": 0,
+        "p95_seconds": 35,
+        "total_seconds": 35
+      },
+      {
+        "reason": "update_drain",
+        "p50_seconds": 0,
+        "p95_seconds": 15,
+        "total_seconds": 15
+      }
+    ],
+    "agent_working_by_work": [
+      {
+        "kind": "invocation",
+        "role": "specifier",
+        "p50_seconds": 0,
+        "p95_seconds": 60,
+        "total_seconds": 60
+      },
+      {
+        "kind": "invocation",
+        "role": "implementer",
+        "p50_seconds": 0,
+        "p95_seconds": 60,
+        "total_seconds": 60
+      },
+      {
+        "kind": "invocation",
+        "role": "reviewer",
+        "p50_seconds": 0,
+        "p95_seconds": 50,
+        "total_seconds": 50
+      },
+      {
+        "kind": "invocation",
+        "role": null,
+        "p50_seconds": 0,
+        "p95_seconds": 30,
+        "total_seconds": 30
+      },
+      {
+        "kind": "verification",
+        "role": null,
+        "p50_seconds": 0,
+        "p95_seconds": 59,
+        "total_seconds": 59
+      }
+    ]
+  }
+}
