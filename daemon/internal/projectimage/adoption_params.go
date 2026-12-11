@@ -35,12 +35,13 @@ func DeriveUpkeepAdoption(
 		return UpkeepAdoption{}, false, fmt.Errorf("observe project-image inputs at tip %s: %w", tipSHA, err)
 	}
 	defer reader.Close()
-	measured, err := measuredForUpkeep(ctx, reader, image)
+	inputs := newCommitInputs(reader, image.InputLayout())
+	measured, err := measuredForUpkeep(ctx, inputs, image)
 	if err != nil {
 		return UpkeepAdoption{}, false, err
 	}
 	layout := image.InputLayout()
-	head, err := observeBaseInputs(ctx, reader, tipSHA, layout)
+	head, err := observeBaseInputs(ctx, inputs, tipSHA)
 	if errors.Is(err, verify.ErrCommitFileUnreadable) {
 		return UpkeepAdoption{}, false, nil
 	}
@@ -50,7 +51,7 @@ func DeriveUpkeepAdoption(
 	if len(head.UnsupportedInputs) != 0 {
 		return UpkeepAdoption{}, false, nil
 	}
-	base, err := observeBaseInputs(ctx, reader, image.CommitSHA, layout)
+	base, err := observeBaseInputs(ctx, inputs, image.CommitSHA)
 	if err != nil {
 		return UpkeepAdoption{}, false, fmt.Errorf(
 			"observe project-image inputs at build commit %s: %w", image.CommitSHA, err)
@@ -78,7 +79,7 @@ func DeriveUpkeepAdoption(
 	if err != nil {
 		return UpkeepAdoption{}, false, nil
 	}
-	delta, answerable, err := hostDelta(ctx, reader, layout, head, image.CommitSHA, tipSHA)
+	delta, answerable, err := hostDelta(ctx, inputs, head, image.CommitSHA, tipSHA)
 	if err != nil || !answerable {
 		return UpkeepAdoption{}, false, err
 	}
@@ -102,20 +103,21 @@ func splitSwiftInputs(layout domain.ProjectImageInputLayout, names []string) (ot
 }
 
 func hostDelta(
-	ctx context.Context, reader *verify.CommitReader, layout domain.ProjectImageInputLayout,
+	ctx context.Context, inputs *commitInputs,
 	head domain.ProjectImageBaseInputs, baseSHA, tipSHA string,
 ) (delta LockfileDelta, answerable bool, err error) {
+	layout := inputs.layout
 	var findings gateFindings
 	switch layout.Toolchain {
 	case domain.ProjectToolchainNPM:
-		delta, findings, err = readLockfileDelta(ctx, reader, baseSHA, tipSHA, nil)
+		delta, findings, err = readLockfileDelta(ctx, inputs, baseSHA, tipSHA, nil)
 		if err != nil {
 			return LockfileDelta{}, false, err
 		}
 		return delta, len(findings) == 0, nil
 	case domain.ProjectToolchainGo, domain.ProjectToolchainGoSwift:
 		read := func(commitSHA, name string) ([]byte, error) {
-			return readManifest(ctx, reader, commitSHA, name)
+			return readManifest(ctx, inputs, commitSHA, name)
 		}
 		base, tip, refusal, err := readGoModuleChange(read, layout.GoModuleDir, head, baseSHA)
 		if err != nil || refusal != nil {

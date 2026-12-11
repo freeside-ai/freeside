@@ -37,7 +37,8 @@ func EvaluateRebuild(
 			headSHA, unsupportedInputNames[0], err)
 	}
 	defer reader.Close()
-	return evaluateGate(ctx, reader, image, baseSHA, headSHA, policy, adoptedHosts, nil, false)
+	return evaluateGate(ctx, newCommitInputs(reader, image.InputLayout()),
+		image, baseSHA, headSHA, policy, adoptedHosts, nil, false)
 }
 
 func EvaluateUpkeep(
@@ -55,20 +56,21 @@ func EvaluateUpkeep(
 		return RebuildDecision{}, fmt.Errorf("observe project-image inputs at tip %s: %w", tipSHA, err)
 	}
 	defer reader.Close()
-	measured, err := measuredForUpkeep(ctx, reader, image)
+	inputs := newCommitInputs(reader, image.InputLayout())
+	measured, err := measuredForUpkeep(ctx, inputs, image)
 	if err != nil {
 		return RebuildDecision{}, err
 	}
-	return evaluateGate(ctx, reader, measured, image.CommitSHA, tipSHA, policy, adoptedHosts, adoptedSwift, true)
+	return evaluateGate(ctx, inputs, measured, image.CommitSHA, tipSHA, policy, adoptedHosts, adoptedSwift, true)
 }
 
 func measuredForUpkeep(
-	ctx context.Context, reader *verify.CommitReader, image domain.ProjectImage,
+	ctx context.Context, inputs *commitInputs, image domain.ProjectImage,
 ) (domain.ProjectImage, error) {
 	if image.Environment != nil {
 		return image, nil
 	}
-	built, err := observeBaseInputs(ctx, reader, image.CommitSHA, image.InputLayout())
+	built, err := observeBaseInputs(ctx, inputs, image.CommitSHA)
 	if err != nil {
 		return domain.ProjectImage{}, fmt.Errorf(
 			"observe project-image inputs at build commit %s: %w", image.CommitSHA, err)
@@ -81,7 +83,7 @@ func measuredForUpkeep(
 
 func evaluateGate(
 	ctx context.Context,
-	reader *verify.CommitReader,
+	inputs *commitInputs,
 	image domain.ProjectImage,
 	baseSHA string,
 	headSHA string,
@@ -104,7 +106,7 @@ func evaluateGate(
 		}
 		return decision
 	}
-	head, err := observeBaseInputs(ctx, reader, headSHA, image.InputLayout())
+	head, err := observeBaseInputs(ctx, inputs, headSHA)
 	if errors.Is(err, verify.ErrCommitFileUnreadable) {
 		if image.Environment == nil {
 			return RebuildDecision{Head: domain.ProjectImageBaseInputs{CommitSHA: headSHA}}, nil
@@ -129,7 +131,7 @@ func evaluateGate(
 	}
 	changed := image.Environment.ChangedManifests(head)
 	recipeClause := func() error {
-		base, err := observeBaseInputs(ctx, reader, baseSHA, image.InputLayout())
+		base, err := observeBaseInputs(ctx, inputs, baseSHA)
 		if err != nil {
 			return fmt.Errorf("observe project-image inputs at base %s: %w", baseSHA, err)
 		}
@@ -155,7 +157,7 @@ func evaluateGate(
 		return nil
 	}
 	read := func(commitSHA, name string) ([]byte, error) {
-		return readManifest(ctx, reader, commitSHA, name)
+		return readManifest(ctx, inputs, commitSHA, name)
 	}
 	swiftClauses := func(changed, unsupported []string) {
 		if len(unsupported) != 0 {
@@ -241,7 +243,7 @@ func evaluateGate(
 		return decide(head, LockfileDelta{}), nil
 	}
 	authority := registryClause()
-	delta, lockfileFindings, err := readLockfileDelta(ctx, reader, baseSHA, headSHA, authority)
+	delta, lockfileFindings, err := readLockfileDelta(ctx, inputs, baseSHA, headSHA, authority)
 	if err != nil {
 		return RebuildDecision{}, err
 	}
@@ -260,8 +262,8 @@ func headSwiftManifests(
 	}
 }
 
-func readManifest(ctx context.Context, reader *verify.CommitReader, commitSHA, name string) ([]byte, error) {
-	content, present, err := reader.ReadFile(ctx, commitSHA, name, maxManifestBytes)
+func readManifest(ctx context.Context, inputs *commitInputs, commitSHA, name string) ([]byte, error) {
+	content, present, err := inputs.read(ctx, commitSHA, name, maxManifestBytes)
 	if err != nil {
 		return nil, fmt.Errorf("read %s at %s: %w", name, commitSHA, err)
 	}
@@ -272,7 +274,7 @@ func readManifest(ctx context.Context, reader *verify.CommitReader, commitSHA, n
 }
 
 func readLockfileDelta(
-	ctx context.Context, reader *verify.CommitReader, baseSHA, headSHA string, registries *domain.RegistrySet,
+	ctx context.Context, inputs *commitInputs, baseSHA, headSHA string, registries *domain.RegistrySet,
 ) (LockfileDelta, gateFindings, error) {
 	var files [4][]byte
 	for index, file := range []struct{ commit, name string }{
@@ -281,7 +283,7 @@ func readLockfileDelta(
 		{headSHA, "package.json"},
 		{headSHA, "package-lock.json"},
 	} {
-		content, err := readManifest(ctx, reader, file.commit, file.name)
+		content, err := readManifest(ctx, inputs, file.commit, file.name)
 		if err != nil {
 			return LockfileDelta{}, nil, err
 		}

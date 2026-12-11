@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -84,6 +85,19 @@ func (g *gitRunner) treeAt(ctx context.Context, commitSHA, path string) (string,
 	return fields[2], blobPresent, nil
 }
 
+type listedEntry struct {
+	mode, objectType, oid, size string
+}
+
+func parseLongTreeRecord(rec string) (listedEntry, string, error) {
+	meta, name, ok := strings.Cut(rec, "\t")
+	fields := strings.Fields(meta)
+	if !ok || len(fields) != 4 {
+		return listedEntry{}, "", fmt.Errorf("unparseable ls-tree record %q: %w", rec, ErrGitPlumbing)
+	}
+	return listedEntry{mode: fields[0], objectType: fields[1], oid: fields[2], size: fields[3]}, name, nil
+}
+
 func (g *gitRunner) blobAt(ctx context.Context, commitSHA, path string, max int64) ([]byte, blobState, error) {
 	out, err := g.run(ctx, nil, "ls-tree", "-z", "-l", "--full-tree", commitSHA, "--", path)
 	if err != nil {
@@ -93,23 +107,58 @@ func (g *gitRunner) blobAt(ctx context.Context, commitSHA, path string, max int6
 	if rec == "" {
 		return nil, blobAbsent, nil
 	}
-	meta, _, ok := strings.Cut(rec, "\t")
-	fields := strings.Fields(meta)
-	if !ok || len(fields) != 4 {
-		return nil, blobAbsent, fmt.Errorf("unparseable ls-tree record %q: %w", rec, ErrGitPlumbing)
+	entry, _, err := parseLongTreeRecord(rec)
+	if err != nil {
+		return nil, blobAbsent, err
 	}
-	mode, objectType, oid, sizeField := fields[0], fields[1], fields[2], fields[3]
-	if objectType != "blob" || (mode != "100644" && mode != "100755") {
+	return g.readEntry(ctx, entry, path, max)
+}
+
+func (g *gitRunner) listAt(ctx context.Context, commitSHA string, paths []string) (map[string]listedEntry, error) {
+	args := append([]string{"ls-tree", "-z", "-l", "-t", "--full-tree", commitSHA, "--"}, paths...)
+	out, err := g.run(ctx, nil, args...)
+	if err != nil {
+		return nil, err
+	}
+	entries := map[string]listedEntry{}
+	if len(out) == 0 {
+		return entries, nil
+	}
+	for rec := range strings.SplitSeq(strings.TrimSuffix(string(out), "\x00"), "\x00") {
+		entry, name, err := parseLongTreeRecord(rec)
+		if err != nil {
+			return nil, err
+		}
+		if _, listed := entries[name]; listed || !slices.Contains(paths, name) {
+			continue
+		}
+		entries[name] = entry
+	}
+	return entries, nil
+}
+
+func (g *gitRunner) readListed(
+	ctx context.Context, entries map[string]listedEntry, path string, max int64,
+) ([]byte, blobState, error) {
+	entry, listed := entries[path]
+	if !listed {
+		return nil, blobAbsent, nil
+	}
+	return g.readEntry(ctx, entry, path, max)
+}
+
+func (g *gitRunner) readEntry(ctx context.Context, entry listedEntry, path string, max int64) ([]byte, blobState, error) {
+	if entry.objectType != "blob" || (entry.mode != "100644" && entry.mode != "100755") {
 		return nil, blobNotRegular, nil
 	}
-	size, err := strconv.ParseInt(sizeField, 10, 64)
+	size, err := strconv.ParseInt(entry.size, 10, 64)
 	if err != nil {
-		return nil, blobAbsent, fmt.Errorf("unparseable ls-tree size %q: %w", sizeField, ErrGitPlumbing)
+		return nil, blobAbsent, fmt.Errorf("unparseable ls-tree size %q: %w", entry.size, ErrGitPlumbing)
 	}
 	if size > max {
 		return nil, blobTooLarge, nil
 	}
-	info, body, err := g.objects.Open(ctx, oid)
+	info, body, err := g.objects.Open(ctx, entry.oid)
 	if err != nil {
 		return nil, blobAbsent, err
 	}

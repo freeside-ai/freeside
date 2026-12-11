@@ -825,7 +825,7 @@ func TestEvaluateRebuildPinsOnceAcrossBothCommitsAndClosesItsReader(t *testing.T
 	if err != nil || !decision.Needed || decision.Refusal != "" || decision.Delta.Changed != 1 {
 		t.Fatalf("decision = %+v, %v; want one admitted dependency", decision, err)
 	}
-	check(14, 1)
+	check(2, 1)
 	if _, err := EvaluateRebuild(t.Context(), "git", repo.dir, image, base, strings.Repeat("0", 40), domain.ResolvedPolicy{}, nil); !errors.Is(err, verify.ErrGitPlumbing) {
 		t.Fatalf("missing commit = %v, want plumbing fault", err)
 	}
@@ -1247,14 +1247,15 @@ func TestUpkeepMeasuresARecordWithoutEnvironmentAsNeverCurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reader.Close()
-	measured, err := measuredForUpkeep(t.Context(), reader, image)
+	commitInputs := newCommitInputs(reader, image.InputLayout())
+	measured, err := measuredForUpkeep(t.Context(), commitInputs, image)
 	if err != nil {
 		t.Fatalf("measuredForUpkeep: %v", err)
 	}
 	if measured.Environment == nil || measured.Environment.PreparationDigest != "" {
 		t.Fatalf("measured environment = %+v, want the build commit's manifests and no preparation digest", measured.Environment)
 	}
-	inputs, err := observeBaseInputs(t.Context(), reader, tip, image.InputLayout())
+	inputs, err := observeBaseInputs(t.Context(), commitInputs, tip)
 	if err != nil {
 		t.Fatal(err)
 	}
