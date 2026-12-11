@@ -12,9 +12,10 @@ import (
 )
 
 type TaskSnapshot struct {
-	AsOfRevision  int64 `json:"as_of_revision"`
-	EntityVersion int64 `json:"entity_version"`
-	Task          Task  `json:"task"`
+	AsOfRevision  int64          `json:"as_of_revision"`
+	EntityVersion int64          `json:"entity_version"`
+	ContentDigest *domain.Digest `json:"content_digest,omitempty"`
+	Task          Task           `json:"task"`
 }
 
 type Task struct {
@@ -76,13 +77,9 @@ func projectTaskSource(source *domain.SpecificationSource) *TaskSource {
 	return out
 }
 
-type projectedRun struct {
-	run         Run
-	observation domain.RunObservation
-}
-
 func projectTaskSnapshot(
-	ctx context.Context, tx *store.ReadTx, state store.ServerState, task domain.Task, runs map[domain.RunID]projectedRun,
+	ctx context.Context, tx *store.ReadTx, state store.ServerState, task domain.Task, runs map[domain.RunID]Run,
+	timelineCtx taskTimelineContext,
 ) (TaskSnapshot, error) {
 	ids, err := tx.TaskRunIDs(ctx, task.ID)
 	if err != nil {
@@ -130,11 +127,10 @@ func projectTaskSnapshot(
 	value.Attachments = append(make([]domain.TaskAttachment, 0, len(attachments)), attachments...)
 	campaigns := []domain.CampaignID{}
 	for _, id := range ids {
-		projected, ok := runs[id]
+		run, ok := runs[id]
 		if !ok {
 			return TaskSnapshot{}, fmt.Errorf("task %s run %s is unavailable: %w", task.ID, id, ErrRunObservationIntegrity)
 		}
-		run := projected.run
 		if run.TaskID != task.ID || run.ProjectID != task.ProjectID {
 			return TaskSnapshot{}, ErrRunObservationIntegrity
 		}
@@ -150,18 +146,19 @@ func projectTaskSnapshot(
 	}
 	if len(ids) > 0 {
 		newest := runs[ids[len(ids)-1]]
-		value.Lifecycle = task.DisplayLifecycle(&newest.run.Lifecycle)
-		position := &TaskPosition{RunID: newest.run.ID, HoldReason: newest.run.HoldReason}
-		if len(newest.run.Stages) > 0 {
-			position.Stage = &newest.run.Stages[len(newest.run.Stages)-1].Name
+		value.Lifecycle = task.DisplayLifecycle(&newest.Lifecycle)
+		position := &TaskPosition{RunID: newest.ID, HoldReason: newest.HoldReason}
+		if len(newest.Stages) > 0 {
+			position.Stage = &newest.Stages[len(newest.Stages)-1].Name
 		}
-		review, err := runReviewFacts(ctx, tx, newest.run.ID, newest.observation.Invocations)
-		if err != nil {
-			if errors.Is(err, store.ErrRowInconsistent) || errors.Is(err, domain.ErrParentKeyMismatch) {
-				return TaskSnapshot{}, fmt.Errorf("task %s review position: %w: %w", task.ID, ErrRunObservationIntegrity, err)
-			}
-			return TaskSnapshot{}, err
+		loaded, ok := timelineCtx.loadedRuns[newest.ID]
+		if !ok {
+			return TaskSnapshot{}, fmt.Errorf("task %s run %s is unavailable: %w", task.ID, newest.ID, ErrRunObservationIntegrity)
 		}
+		if loaded.reviewErr != nil {
+			return TaskSnapshot{}, fmt.Errorf("task %s review position: %w", task.ID, loaded.reviewErr)
+		}
+		review := loaded.facts.review
 		if review != nil && len(review.Rounds) > 0 {
 			position.Round = &review.Rounds[len(review.Rounds)-1].Round
 		}
@@ -177,5 +174,20 @@ func projectTaskSnapshot(
 	if c := task.Cancellation; c != nil && c.Acknowledgement != nil && c.Acknowledgement.RecordedAt.After(value.LastActivityAt) {
 		value.LastActivityAt = c.Acknowledgement.RecordedAt
 	}
-	return TaskSnapshot{AsOfRevision: state.Revision, EntityVersion: state.Revision, Task: value}, nil
+	snapshot := TaskSnapshot{AsOfRevision: state.Revision, EntityVersion: state.Revision, Task: value}
+	taskWithName := task
+	taskWithName.Name = names.Task
+	timeline, err := taskTimelineFor(ctx, tx, state, taskWithName, ids, timelineCtx, time.Time{})
+	if err != nil {
+		if !errors.Is(err, ErrRunObservationIntegrity) {
+			return TaskSnapshot{}, err
+		}
+		return snapshot, nil
+	}
+	digest, err := taskContentDigest(value, timeline)
+	if err != nil {
+		return TaskSnapshot{}, fmt.Errorf("task %s content digest: %w", task.ID, err)
+	}
+	snapshot.ContentDigest = &digest
+	return snapshot, nil
 }

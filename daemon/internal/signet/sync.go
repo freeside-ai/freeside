@@ -127,9 +127,10 @@ type AttentionDeliverySnapshot struct {
 }
 
 type RunSnapshot struct {
-	AsOfRevision  int64 `json:"as_of_revision"`
-	EntityVersion int64 `json:"entity_version"`
-	Run           Run   `json:"run"`
+	AsOfRevision  int64          `json:"as_of_revision"`
+	EntityVersion int64          `json:"entity_version"`
+	ContentDigest *domain.Digest `json:"content_digest,omitempty"`
+	Run           Run            `json:"run"`
 }
 
 type Run struct {
@@ -345,12 +346,26 @@ func (s *Service) Bootstrap(ctx context.Context) (BootstrapSnapshot, error) {
 		if err != nil {
 			return err
 		}
-		projectedRuns := make(map[domain.RunID]projectedRun, len(runs))
+		projectedRuns := make(map[domain.RunID]Run, len(runs))
+		runsByTask := make(map[domain.TaskID]map[domain.RunID]store.Snapshotted[domain.Run])
+		for _, run := range runs {
+			if run.Value.TaskID == "" {
+				continue
+			}
+			byID := runsByTask[run.Value.TaskID]
+			if byID == nil {
+				byID = make(map[domain.RunID]store.Snapshotted[domain.Run])
+				runsByTask[run.Value.TaskID] = byID
+			}
+			byID[run.Value.ID] = run
+		}
+		batch := loadRunBatchFacts(ctx, tx, runs)
+		loadedRuns := make(map[domain.RunID]loadedRun, len(runs))
 		for _, run := range runs {
 			if err := validateSnapshot(state, run.Snapshot); err != nil {
 				return fmt.Errorf("run %q: %w", run.Value.ID, err)
 			}
-			snapshot, observation, err := projectRunSnapshot(ctx, tx, state, run.Value, run.Snapshot, itemsByRun[run.Value.ID])
+			loaded, err := loadRun(ctx, tx, state, run, itemsByRun[run.Value.ID], batch)
 			if err != nil {
 				if errors.Is(err, ErrRunObservationIntegrity) {
 					excluded = append(excluded, excludedRun{
@@ -360,14 +375,29 @@ func (s *Service) Bootstrap(ctx context.Context) (BootstrapSnapshot, error) {
 				}
 				return err
 			}
+			snapshot, err := projectLoadedRunSnapshot(ctx, tx, state, loaded)
+			if err != nil {
+				if errors.Is(err, ErrRunObservationIntegrity) {
+					excluded = append(excluded, excludedRun{
+						id: run.Value.ID, projectID: run.Value.ProjectID, err: err,
+					})
+					continue
+				}
+				return err
+			}
+			loadedRuns[run.Value.ID] = loaded
 			out.Runs = append(out.Runs, snapshot)
-			projectedRuns[snapshot.Run.ID] = projectedRun{run: snapshot.Run, observation: observation}
+			projectedRuns[snapshot.Run.ID] = snapshot.Run
 		}
 		for _, task := range tasks {
 			if err := validateSnapshot(state, task.Snapshot); err != nil {
 				return err
 			}
-			snapshot, err := projectTaskSnapshot(ctx, tx, state, task.Value, projectedRuns)
+			snapshot, err := projectTaskSnapshot(ctx, tx, state, task.Value, projectedRuns, taskTimelineContext{
+				runsByID:   runsByTask[task.Value.ID],
+				loadedRuns: loadedRuns,
+				itemsByRun: itemsByRun,
+			})
 			if errors.Is(err, ErrRunObservationIntegrity) {
 				s.logger.Warn("task projection integrity failure; excluding task from bootstrap", "task_id", task.Value.ID, "error", err)
 				continue
@@ -904,12 +934,23 @@ func (s *Service) ListRuns(ctx context.Context) ([]RunSnapshot, error) {
 		if err != nil {
 			return err
 		}
+		batch := loadRunBatchFacts(ctx, tx, values)
 		out = make([]RunSnapshot, 0, len(values))
 		for _, value := range values {
 			if err := validateSnapshot(state, value.Snapshot); err != nil {
 				return fmt.Errorf("run %q: %w", value.Value.ID, err)
 			}
-			snapshot, _, err := projectRunSnapshot(ctx, tx, state, value.Value, value.Snapshot, itemsByRun[value.Value.ID])
+			loaded, err := loadRun(ctx, tx, state, value, itemsByRun[value.Value.ID], batch)
+			if err != nil {
+				if errors.Is(err, ErrRunObservationIntegrity) {
+					excluded = append(excluded, excludedRun{
+						id: value.Value.ID, projectID: value.Value.ProjectID, err: err,
+					})
+					continue
+				}
+				return err
+			}
+			snapshot, err := projectLoadedRunSnapshot(ctx, tx, state, loaded)
 			if err != nil {
 				if errors.Is(err, ErrRunObservationIntegrity) {
 					excluded = append(excluded, excludedRun{
@@ -952,32 +993,8 @@ func (s *Service) GetRun(ctx context.Context, id domain.RunID) (RunSnapshot, err
 		if err != nil {
 			return err
 		}
-		observation, err := observeAuthenticatedRun(ctx, tx, state, value.Value, items)
-		if err != nil {
-			return err
-		}
-		conclusion, err := AuthenticatedRunConclusion(
-			ctx, tx, value.Value, observation, publicationReadyMilestone(observation),
-		)
-		if err != nil {
-			return asRunObservationIntegrityError(err)
-		}
-		conclusion, err = SettledRunConclusion(ctx, tx, value.Value, observation, conclusion)
-		if err != nil {
-			return asRunObservationIntegrityError(err)
-		}
-		facts, err := runProjectionFactsFor(ctx, tx, value.Value, observation)
-		if err != nil {
-			return asRunObservationIntegrityError(err)
-		}
-		displayNames, err := tx.DisplayNamesFor(ctx, value.Value.ProjectID, domain.Subject{
-			Type: domain.SubjectRun, ID: domain.SubjectID(value.Value.ID), RunID: &value.Value.ID,
-		})
-		if err != nil {
-			return err
-		}
-		out = runSnapshot(value.Value, value.Snapshot, observation, conclusion, state.Revision, displayNames, facts)
-		return nil
+		out, err = projectRunSnapshot(ctx, tx, state, value.Value, value.Snapshot, items)
+		return err
 	})
 	if err != nil {
 		return RunSnapshot{}, fmt.Errorf("get run %q: %w", id, err)
@@ -1007,36 +1024,17 @@ func (s *Service) GetRunTimeline(ctx context.Context, id domain.RunID) (RunTimel
 		if err != nil {
 			return err
 		}
-		observation, err := observeAuthenticatedRun(ctx, tx, state, run.Value, items)
+		loaded, err := loadRun(ctx, tx, state, run, items, nil)
 		if err != nil {
 			return err
 		}
-		facts, err := runProjectionFactsFor(ctx, tx, run.Value, observation)
-		if err != nil {
-			return asRunObservationIntegrityError(err)
+		if loaded.timelineErr != nil {
+			return loaded.timelineErr
 		}
-		facts.review, err = runReviewFacts(ctx, tx, id, observation.Invocations)
-		if err != nil {
-			return asRunObservationIntegrityError(err)
-		}
-		facts.admissions, err = runAdmissionFacts(ctx, tx, id)
-		if err != nil {
-			return asRunObservationIntegrityError(err)
-		}
-		facts.verifications, err = runVerificationFacts(ctx, tx, id)
-		if err != nil {
-			return asRunObservationIntegrityError(err)
-		}
-		if err := readTimelineTimeFacts(ctx, tx, run.Value, observation, &facts); err != nil {
-			return err
-		}
-		var outcomes RunOutcomes
-		outcomes, faults, err = ReadRunOutcomes(ctx, tx, id)
-		if err != nil {
-			return err
-		}
+		faults = loaded.outcomeFaults
+		observation := loaded.observation
 		observation.Hold = renderHold(observation.Hold)
-		out = runTimeline(observation, state.Revision, time.Now().UTC(), facts, outcomes)
+		out = runTimeline(observation, state.Revision, time.Now().UTC(), loaded.facts, loaded.outcomes)
 		return nil
 	})
 	if err != nil {
@@ -1459,6 +1457,234 @@ func bucketAttentionItemsByRun(
 	return byRun, nil
 }
 
+type loadedRun struct {
+	run           domain.Run
+	snapshot      store.Snapshot
+	observation   domain.RunObservation
+	conclusion    domain.RunConclusion
+	facts         runProjectionFacts
+	outcomes      RunOutcomes
+	outcomeFaults []error
+	reviewErr     error
+	holdErr       error
+	timelineErr   error
+}
+
+type runBatchFacts struct {
+	reviewErr    error
+	reviewByRun  map[domain.RunID]preloadedReviewInputs
+	taskAdmErr   map[domain.TaskID]error
+	execAdmByRun map[domain.RunID][]domain.ExecutionAdmission
+}
+
+func loadRunBatchFacts(
+	ctx context.Context, tx *store.ReadTx, runs []store.Snapshotted[domain.Run],
+) *runBatchFacts {
+	batch := &runBatchFacts{
+		reviewByRun:  make(map[domain.RunID]preloadedReviewInputs),
+		taskAdmErr:   make(map[domain.TaskID]error),
+		execAdmByRun: make(map[domain.RunID][]domain.ExecutionAdmission),
+	}
+	if len(runs) == 0 {
+		return batch
+	}
+	if requests, err := tx.ListAllReviewRequests(ctx); err != nil {
+		batch.reviewErr = err
+	} else if records, err := tx.ListAllReviewRecords(ctx); err != nil {
+		batch.reviewErr = err
+	} else if failures, err := tx.ListAllReviewFailures(ctx); err != nil {
+		batch.reviewErr = err
+	} else if dispositions, err := tx.ListAllFindingDispositions(ctx); err != nil {
+		batch.reviewErr = err
+	} else {
+		for _, r := range requests {
+			entry := batch.reviewByRun[r.RunID]
+			entry.requests = append(entry.requests, r)
+			batch.reviewByRun[r.RunID] = entry
+		}
+		for _, r := range records {
+			entry := batch.reviewByRun[r.RunID]
+			entry.records = append(entry.records, r)
+			batch.reviewByRun[r.RunID] = entry
+		}
+		for _, f := range failures {
+			entry := batch.reviewByRun[f.RunID]
+			entry.failures = append(entry.failures, f)
+			batch.reviewByRun[f.RunID] = entry
+		}
+		for _, d := range dispositions {
+			entry := batch.reviewByRun[d.RunID]
+			entry.dispositions = append(entry.dispositions, d)
+			batch.reviewByRun[d.RunID] = entry
+		}
+	}
+
+	seenTasks := make(map[domain.TaskID]struct{})
+	for _, stored := range runs {
+		taskID := stored.Value.TaskID
+		if taskID == "" {
+			continue
+		}
+		if _, seen := seenTasks[taskID]; seen {
+			continue
+		}
+		seenTasks[taskID] = struct{}{}
+		admissions, err := tx.ListTaskExecutionAdmissionRecords(ctx, taskID)
+		if err != nil {
+			batch.taskAdmErr[taskID] = err
+			continue
+		}
+		for _, admission := range admissions {
+			batch.execAdmByRun[admission.RunID] = append(batch.execAdmByRun[admission.RunID], admission)
+		}
+	}
+	return batch
+}
+
+func asTimelineIntegrityError(err error) error {
+	if errors.Is(err, ErrRunObservationIntegrity) {
+		return err
+	}
+	if store.IsRowVerdict(err) {
+		return fmt.Errorf("%w: %w", ErrRunObservationIntegrity, err)
+	}
+	return err
+}
+
+func loadRun(
+	ctx context.Context,
+	tx *store.ReadTx,
+	state store.ServerState,
+	stored store.Snapshotted[domain.Run],
+	items []store.Snapshotted[domain.AttentionItem],
+	batch *runBatchFacts,
+) (loadedRun, error) {
+	run := stored.Value
+	observation, err := observeAuthenticatedRun(ctx, tx, state, run, items)
+	if err != nil {
+		return loadedRun{}, fmt.Errorf("run %q timeline: %w", run.ID, err)
+	}
+	conclusion, err := settledRunConclusion(ctx, tx, run, observation)
+	if err != nil {
+		return loadedRun{}, err
+	}
+	facts, err := runProjectionFactsFor(ctx, tx, run, observation)
+	if err != nil {
+		return loadedRun{}, fmt.Errorf("run %q facts: %w", run.ID, asRunObservationIntegrityError(err))
+	}
+	facts.finished = domain.LifecycleOf(conclusion, facts.supersededBy != nil) == domain.RunLifecycleFinished
+	loaded := loadedRun{
+		run:         run,
+		snapshot:    stored.Snapshot,
+		observation: observation,
+		conclusion:  conclusion,
+		facts:       facts,
+	}
+	var review *RunReviewFacts
+	if batch != nil {
+		if batch.reviewErr != nil {
+			err = batch.reviewErr
+		} else {
+			review, err = runReviewFactsFromInputs(ctx, tx, run.ID, observation.Invocations, batch.reviewByRun[run.ID])
+		}
+	} else {
+		review, err = runReviewFacts(ctx, tx, run.ID, observation.Invocations)
+	}
+	if err != nil {
+		wrapped := asTimelineIntegrityError(err)
+		if !errors.Is(wrapped, ErrRunObservationIntegrity) {
+			return loadedRun{}, err
+		}
+		loaded.reviewErr = wrapped
+		loaded.timelineErr = wrapped
+		return loaded, nil
+	}
+	loaded.facts.review = review
+
+	var admissions []domain.InvocationAdmissionFacts
+	if batch != nil && run.TaskID != "" {
+		if admErr := batch.taskAdmErr[run.TaskID]; admErr != nil {
+			err = admErr
+		} else {
+			admissions, err = runAdmissionFactsWithExecutions(ctx, tx, run.ID, batch.execAdmByRun[run.ID])
+		}
+	} else {
+		admissions, err = runAdmissionFacts(ctx, tx, run.ID)
+	}
+	if err != nil {
+		wrapped := asTimelineIntegrityError(err)
+		if !errors.Is(wrapped, ErrRunObservationIntegrity) {
+			return loadedRun{}, err
+		}
+		loaded.timelineErr = wrapped
+	} else {
+		loaded.facts.admissions = admissions
+	}
+
+	if loaded.timelineErr == nil {
+		verifications, err := runVerificationFacts(ctx, tx, run.ID)
+		if err != nil {
+			wrapped := asTimelineIntegrityError(err)
+			if !errors.Is(wrapped, ErrRunObservationIntegrity) {
+				return loadedRun{}, err
+			}
+			loaded.timelineErr = wrapped
+		} else {
+			loaded.facts.verifications = verifications
+		}
+	}
+
+	spans, err := tx.ListRunHoldSpans(ctx, run.ID)
+	if err != nil {
+		wrapped := asTimelineIntegrityError(err)
+		if !errors.Is(wrapped, ErrRunObservationIntegrity) {
+			return loadedRun{}, err
+		}
+		loaded.holdErr = wrapped
+		if loaded.timelineErr == nil {
+			loaded.timelineErr = wrapped
+		}
+	} else {
+		loaded.facts.holdHistory = spans
+	}
+
+	if loaded.timelineErr == nil {
+		outcomes, faults, err := ReadRunOutcomes(ctx, tx, run.ID)
+		if err != nil {
+			return loadedRun{}, err
+		}
+		loaded.outcomes = outcomes
+		loaded.outcomeFaults = faults
+	}
+	return loaded, nil
+}
+
+func projectLoadedRunSnapshot(
+	ctx context.Context,
+	tx *store.ReadTx,
+	state store.ServerState,
+	loaded loadedRun,
+) (RunSnapshot, error) {
+	displayNames, err := tx.DisplayNamesFor(ctx, loaded.run.ProjectID, domain.Subject{
+		Type: domain.SubjectRun, ID: domain.SubjectID(loaded.run.ID), RunID: &loaded.run.ID,
+	})
+	if err != nil {
+		return RunSnapshot{}, fmt.Errorf("run %q display names: %w", loaded.run.ID, err)
+	}
+	snapshot := runSnapshot(loaded.run, loaded.snapshot, loaded.observation, loaded.conclusion, state.Revision, displayNames, loaded.facts)
+	if loaded.timelineErr == nil {
+		observation := loaded.observation
+		observation.Hold = renderHold(observation.Hold)
+		timeline := runTimeline(observation, 0, time.Time{}, loaded.facts, loaded.outcomes)
+		digest, err := runContentDigest(snapshot.Run, timeline)
+		if err != nil {
+			return RunSnapshot{}, fmt.Errorf("run %q content digest: %w", loaded.run.ID, err)
+		}
+		snapshot.ContentDigest = &digest
+	}
+	return snapshot, nil
+}
+
 func projectRunSnapshot(
 	ctx context.Context,
 	tx *store.ReadTx,
@@ -1466,26 +1692,12 @@ func projectRunSnapshot(
 	run domain.Run,
 	snapshot store.Snapshot,
 	items []store.Snapshotted[domain.AttentionItem],
-) (RunSnapshot, domain.RunObservation, error) {
-	observation, err := observeAuthenticatedRun(ctx, tx, state, run, items)
+) (RunSnapshot, error) {
+	loaded, err := loadRun(ctx, tx, state, store.Snapshotted[domain.Run]{Value: run, Snapshot: snapshot}, items, nil)
 	if err != nil {
-		return RunSnapshot{}, domain.RunObservation{}, fmt.Errorf("run %q timeline: %w", run.ID, err)
+		return RunSnapshot{}, err
 	}
-	conclusion, err := settledRunConclusion(ctx, tx, run, observation)
-	if err != nil {
-		return RunSnapshot{}, domain.RunObservation{}, err
-	}
-	facts, err := runProjectionFactsFor(ctx, tx, run, observation)
-	if err != nil {
-		return RunSnapshot{}, domain.RunObservation{}, fmt.Errorf("run %q facts: %w", run.ID, asRunObservationIntegrityError(err))
-	}
-	displayNames, err := tx.DisplayNamesFor(ctx, run.ProjectID, domain.Subject{
-		Type: domain.SubjectRun, ID: domain.SubjectID(run.ID), RunID: &run.ID,
-	})
-	if err != nil {
-		return RunSnapshot{}, domain.RunObservation{}, fmt.Errorf("run %q display names: %w", run.ID, err)
-	}
-	return runSnapshot(run, snapshot, observation, conclusion, state.Revision, displayNames, facts), observation, nil
+	return projectLoadedRunSnapshot(ctx, tx, state, loaded)
 }
 
 func settledRunConclusion(

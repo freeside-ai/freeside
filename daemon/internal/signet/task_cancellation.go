@@ -89,21 +89,38 @@ func currentTaskSnapshot(
 	if err != nil {
 		return TaskSnapshot{}, err
 	}
-	items, err := tx.ListAttentionItems(ctx)
-	if err != nil {
-		return TaskSnapshot{}, err
-	}
-	runs := make(map[domain.RunID]projectedRun, len(ids))
+	taskRuns := make(map[domain.RunID]store.Snapshotted[domain.Run], len(ids))
+	itemsByRun := make(map[domain.RunID][]store.Snapshotted[domain.AttentionItem], len(ids))
+	runs := make(map[domain.RunID]Run, len(ids))
+	loadedRuns := make(map[domain.RunID]loadedRun, len(ids))
 	for _, id := range ids {
 		run, err := tx.GetRunSnapshot(ctx, id)
 		if err != nil {
 			return TaskSnapshot{}, err
 		}
-		projected, observation, err := projectRunSnapshot(ctx, tx, state, run.Value, run.Snapshot, items)
+		if err := validateSnapshot(state, run.Snapshot); err != nil {
+			return TaskSnapshot{}, err
+		}
+		items, err := tx.ListAttentionItemsForRun(ctx, id)
 		if err != nil {
 			return TaskSnapshot{}, err
 		}
-		runs[id] = projectedRun{run: projected.Run, observation: observation}
+		loaded, err := loadRun(ctx, tx, state, run, items, nil)
+		if err != nil {
+			return TaskSnapshot{}, err
+		}
+		projected, err := projectLoadedRunSnapshot(ctx, tx, state, loaded)
+		if err != nil {
+			return TaskSnapshot{}, err
+		}
+		taskRuns[id] = run
+		itemsByRun[id] = items
+		runs[id] = projected.Run
+		loadedRuns[id] = loaded
 	}
-	return projectTaskSnapshot(ctx, tx, state, task, runs)
+	return projectTaskSnapshot(ctx, tx, state, task, runs, taskTimelineContext{
+		runsByID:   taskRuns,
+		loadedRuns: loadedRuns,
+		itemsByRun: itemsByRun,
+	})
 }

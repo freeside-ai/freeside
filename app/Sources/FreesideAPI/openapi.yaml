@@ -3339,7 +3339,16 @@ components:
 
     TaskSnapshot:
       type: object
-      description: One task and its derived summary at a single server revision.
+      description: >
+        One task and its derived summary at a single server revision.
+        content_digest is equal across two snapshots of the same task exactly
+        when nothing this snapshot or GET /tasks/{task_id}/timeline serves has
+        changed. It leaves out as_of_revision, as_of, clocks,
+        current_verification_step, its runs' digests, and content served only
+        by other routes (such as transcripts and retained reviewer output). It
+        is absent from an older daemon and when the timeline cannot be read;
+        absent means unknown. Compare content_digest only for equality; it is
+        not ordered and not a revision.
       required: [as_of_revision, entity_version, task]
       properties:
         as_of_revision:
@@ -3350,6 +3359,8 @@ components:
           type: integer
           format: int64
           minimum: 1
+        content_digest:
+          $ref: "#/components/schemas/Digest"
         task:
           $ref: "#/components/schemas/Task"
 
@@ -3663,13 +3674,24 @@ components:
 
     RunSnapshot:
       type: object
-      description: A resource snapshot wrapping one run aggregate (plan §5.14).
+      description: >
+        A resource snapshot wrapping one run aggregate (plan §5.14).
+        content_digest is equal across two snapshots of the same run exactly
+        when nothing GET /runs/{run_id} or GET /runs/{run_id}/timeline serves
+        has changed. It leaves out as_of_revision, as_of, clocks,
+        current_verification_step, and content served only by other routes
+        (such as transcripts and retained reviewer output). It is absent from
+        an older daemon and when the timeline cannot be read; absent means
+        unknown. Compare content_digest only for equality; it is not ordered
+        and not a revision.
       required: [as_of_revision, entity_version, run]
       properties:
         as_of_revision:
           $ref: "#/components/schemas/AsOfRevision"
         entity_version:
           $ref: "#/components/schemas/EntityVersion"
+        content_digest:
+          $ref: "#/components/schemas/Digest"
         run:
           $ref: "#/components/schemas/Run"
 

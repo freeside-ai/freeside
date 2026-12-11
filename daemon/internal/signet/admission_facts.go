@@ -18,6 +18,12 @@ func runAdmissionFacts(
 	if err != nil {
 		return nil, err
 	}
+	return runAdmissionFactsWithExecutions(ctx, tx, runID, executions)
+}
+
+func runAdmissionFactsWithExecutions(
+	ctx context.Context, tx *store.ReadTx, runID domain.RunID, executions []domain.ExecutionAdmission,
+) ([]domain.InvocationAdmissionFacts, error) {
 	reviews, err := tx.ListRunReviewAdmissions(ctx, runID)
 	if err != nil {
 		return nil, err
