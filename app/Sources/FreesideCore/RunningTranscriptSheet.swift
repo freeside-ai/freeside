@@ -29,6 +29,13 @@ struct RunningTranscriptSheet: View {
     static let pollInterval: Duration = .seconds(3)
     static let endedMissLimit = 10
 
+    static func heldPrompt(_ held: String?, answered: String?, after: Int64) -> String? {
+        if after == 0 || answered != nil {
+            return answered
+        }
+        return held
+    }
+
     private struct Kept: Equatable {
         let digest: String
         let mediaType: String
@@ -101,10 +108,11 @@ struct RunningTranscriptSheet: View {
     }
 
     private func readOnce() async {
+        let after = buffer.end
         let answer: Components.Schemas.InvocationTranscript
         do {
             answer = try await coordinator.invocationTranscript(
-                runID: runID, invocationID: invocationID, after: buffer.end)
+                runID: runID, invocationID: invocationID, after: after)
         } catch SyncCoordinator.InvocationTranscriptReadError.offsetRefused {
             resetBuffer(notice: "Reconnecting to the agent’s transcript…")
             return
@@ -120,7 +128,7 @@ struct RunningTranscriptSheet: View {
             running.notice = "Couldn’t refresh the transcript; retrying…"
             return
         }
-        prompt = answer.prompt
+        prompt = Self.heldPrompt(prompt, answered: answer.prompt, after: after)
         operatorMessages = answer.operator_messages
         messages.settle(polled: answer.operator_messages)
         switch buffer.take(answer) {
@@ -209,6 +217,6 @@ struct RunningTranscriptSheet: View {
         guard !Task.isCancelled else { return }
         kept = Kept(
             digest: claim.digest, mediaType: claim.metadata.media_type.rawValue, bytes: held,
-            prompt: answer.prompt, outcome: outcome)
+            prompt: prompt, outcome: outcome)
     }
 }

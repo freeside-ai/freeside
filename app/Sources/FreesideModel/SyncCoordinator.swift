@@ -660,7 +660,7 @@ public final class SyncCoordinator {
         let epochGeneration = syncEpochGeneration
         let output = try await store.client.getInvocationTranscript(
             path: .init(run_id: runID, invocation_id: invocationID),
-            query: .init(after: after == 0 ? nil : after))
+            query: .init(after: after == 0 ? nil : after, omit_prompt: after > 0 ? true : nil))
         try Task.checkCancellation()
         guard epochGeneration == syncEpochGeneration else { throw CancellationError() }
         switch output {
