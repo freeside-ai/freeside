@@ -21,6 +21,52 @@ func ClaudeReviewPromptWithInputsAt(req exec.ReviewRequest, inputDir string) str
 	return reviewPromptWithInputsAt(req, inputDir)
 }
 
+func CodexReviewPromptWithInputsAt(req exec.ReviewRequest, inputDir string) string {
+	return reviewPromptWithInputsAt(req, inputDir)
+}
+
+func NormalizeCodexReview(
+	id domain.InvocationID, req exec.ReviewRequest, collection CodexReviewCollection, now func() time.Time,
+) CodexReviewSourceOutcome {
+	s := &CodexReviewSource{cfg: CodexReviewSourceConfig{provider: codexReviewProvider{}, Now: now}}
+	return s.normalizeCollection(id, req, collection)
+}
+
+func CodexReviewUsage(events []byte, observedAt time.Time) []exec.UsageMeasurement {
+	return codexUsageMeasurements(events, observedAt)
+}
+
+func CodexReviewTerminalFailure(events []byte) string {
+	return codexTerminalFailureMessage(events)
+}
+
+func (o CodexReviewSourceOutcome) VerifyCodexEvidence() error {
+	return errors.Join(o.Validate(), o.verifyCompletionEvidence(codexReviewProvider{}))
+}
+
+func CodexReviewFinalMessage(events []byte) []byte {
+	var found []byte
+	for line := range bytes.SplitSeq(events, []byte("\n")) {
+		var event struct {
+			Type string `json:"type"`
+			Item struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"item"`
+		}
+		if RejectDuplicateJSONKeys(line) != nil || json.Unmarshal(line, &event) != nil {
+			continue
+		}
+		switch {
+		case event.Type == "turn.started":
+			found = nil
+		case event.Type == "item.completed" && event.Item.Type == "agent_message":
+			found = []byte(event.Item.Text)
+		}
+	}
+	return found
+}
+
 func NormalizeClaudeReview(
 	id domain.InvocationID, req exec.ReviewRequest, collection CodexReviewCollection, now func() time.Time,
 ) CodexReviewSourceOutcome {
