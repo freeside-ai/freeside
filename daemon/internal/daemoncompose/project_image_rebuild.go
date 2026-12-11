@@ -132,20 +132,27 @@ func composeImageUpkeeps(
 	loops []repositoryLoop,
 	doctorLock *sync.Mutex,
 ) (imageUpkeeps, error) {
-	if cfg.Claude.noProjectImage() {
+	noImage := cfg.Claude.noImageRepositoryIDs()
+	var imaged []repositoryLoop
+	for _, loop := range loops {
+		if !noImage[loop.RepositoryID] {
+			imaged = append(imaged, loop)
+		}
+	}
+	if len(imaged) == 0 {
 		return nil, nil
 	}
 	workDir := filepath.Join(cfg.Claude.SeedRoot, imageUpkeepScratchDir)
 	if err := os.MkdirAll(workDir, 0o700); err != nil {
 		return nil, fmt.Errorf("create image upkeep scratch: %w", err)
 	}
-	keep := make([]domain.ProjectID, 0, len(loops))
-	for _, loop := range loops {
+	keep := make([]domain.ProjectID, 0, len(imaged))
+	for _, loop := range imaged {
 		keep = append(keep, loop.cardProject())
 	}
 	cards := &orphanUpkeepCards{store: st, attention: attention, cfg: cfg, keep: keep}
-	upkeeps := make(imageUpkeeps, 0, len(loops))
-	for _, loop := range loops {
+	upkeeps := make(imageUpkeeps, 0, len(imaged))
+	for _, loop := range imaged {
 		upkeeps = append(upkeeps, repositoryUpkeep{
 			loop: loop, upkeep: composeImageUpkeep(st, attention, blobs, cfg, wiring, rebuild, loop, workDir, doctorLock, cards),
 		})

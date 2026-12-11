@@ -124,12 +124,26 @@ func (w *productionPublicationWorkflow) loadRemediationSourceTree(
 	if task.Successor != nil && authorization.InvocationID == productionVerificationInvocationIDForProducer(task.RunID, task.Successor.FeedbackInvocationID) {
 		sourceVerificationValid = true
 	}
-	sourceRecipeValid := checkpoint.ProjectImage == "" &&
-		authorization.VerificationRecipeDigest == binding.boundRecipe()
-	if !noImage {
+	var sourceRecipeValid bool
+	if noImage {
+		wantRecipe, err := binding.boundRecipe()
+		if err != nil {
+			return "", err
+		}
+		sourceRecipeValid = checkpoint.ProjectImage == "" &&
+			authorization.VerificationRecipeDigest == wantRecipe
+	} else {
+		wantRecipe := sourceImage.RecipeDigest
+		if binding.checksOnly() {
+			var err error
+			wantRecipe, err = binding.boundRecipe()
+			if err != nil {
+				return "", err
+			}
+		}
 		sourceRecipeValid = sourceImage.ID == checkpoint.ProjectImage && sourceImage.Repository == authorization.Repo &&
 			sourceImage.RepositoryID == binding.admission.Base.RepositoryID &&
-			sourceImage.RecipeDigest == authorization.VerificationRecipeDigest
+			authorization.VerificationRecipeDigest == wantRecipe
 	}
 	if !versionMatches || checkpoint.TaskKey != sourceTaskKey ||
 		checkpoint.Imported.CommitSHA != request.HeadSHA ||
@@ -207,8 +221,12 @@ func (w *productionPublicationWorkflow) loadReentryRemediationSourceTree(
 		}
 		return "", remediationSourceReadError(ctx, err)
 	}
+	wantRecipe, err := binding.boundRecipe()
+	if err != nil {
+		return "", err
+	}
 	if checkpoint.ProjectImage != source.verificationImage().ID ||
-		checkpoint.RecipeDigest != binding.boundRecipe() {
+		checkpoint.RecipeDigest != wantRecipe {
 		return "", errors.Join(errRemediationSourceIdentity, domain.ErrParentKeyMismatch)
 	}
 	for _, artifact := range checkpoint.Artifacts {

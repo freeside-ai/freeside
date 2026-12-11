@@ -353,11 +353,14 @@ func TestNoImageUnparsableRecipeIsRefusedByItsOwnParse(t *testing.T) {
 	t.Parallel()
 	w := &productionPublicationWorkflow{}
 	commit := strings.Repeat("a", 40)
-	binding := productionBinding{recipeBinding: &domain.RecipeBinding{CommitSHA: commit}}
+	binding := productionBinding{
+		recipeBinding: &domain.RecipeBinding{CommitSHA: strings.Repeat("b", 40)},
+		admission:     domain.ExecutionAdmission{Base: domain.BaseRevision{BaseSHA: commit}},
+	}
 	_, err := w.verificationRooms(t.Context(), productionPublicationTask{}, binding, nil,
 		[]byte("not a recipe"), nil, commit)
 	if !errors.Is(err, verify.ErrRecipeInvalid) || !strings.Contains(err.Error(), commit) {
-		t.Fatalf("no-image unparsable recipe = %v, want the parse refusal at the binding commit", err)
+		t.Fatalf("no-image unparsable recipe = %v, want the parse refusal at the cycle base commit", err)
 	}
 }
 

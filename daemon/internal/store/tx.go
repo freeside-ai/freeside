@@ -23,6 +23,7 @@ type ReadTx struct {
 	reviewValidation                    reviewValidationState
 	readyItemPRBindingReads             int
 	approvedRecipes                     map[domain.Digest]bool
+	servedBranches                      map[ServedBranch]bool
 	recipeScope                         map[domain.Digest]bool
 	adoptions                           *[]domain.ImagePolicyAdoption
 	baseRecipes                         map[domain.Digest]bool
@@ -164,7 +165,7 @@ func (s *Store) ReadUsage(ctx context.Context, fn func(*UsageReadTx) error) erro
 
 func (s *Store) newReadTx(tx *sql.Tx) ReadTx {
 	return ReadTx{
-		tx: tx, approvedRecipes: s.approvedRecipes,
+		tx: tx, approvedRecipes: s.approvedRecipes, servedBranches: s.servedBranches,
 		admissionPolicy: s.admissionPolicy, backupHealthSource: s.backupHealthSource,
 		verificationFloorRegistryGeneration: s.verificationFloorRegistryGeneration,
 		waiverGrantApprovals:                s.waiverGrantApprovals,

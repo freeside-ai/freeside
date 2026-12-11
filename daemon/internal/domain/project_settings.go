@@ -428,6 +428,11 @@ func (r ProjectSettingsRecord) Enabled() (bool, error) {
 	return set && settings.Enabled.Enabled, err
 }
 
+func (r ProjectSettingsRecord) Repository() (_ ProjectRepositorySettings, ok bool, _ error) {
+	settings, set, err := r.sectionAlone(ProjectSectionRepository)
+	return settings.Repository, set, err
+}
+
 func (r ProjectSettingsRecord) ApprovedRecipe() (_ Digest, ok bool, _ error) {
 	settings, set, err := r.sectionAlone(ProjectSectionApprovedRecipe)
 	return settings.ApprovedRecipe, set, err

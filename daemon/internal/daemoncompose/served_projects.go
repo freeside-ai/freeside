@@ -21,6 +21,7 @@ type ServedProject struct {
 	RepositoryID      int64
 	BaseRef           string
 	AgentImage        domain.ImageRef
+	RecipeBinding     *domain.RecipeBinding
 	SettingsRevisions *domain.SettingsRevisions
 }
 
@@ -32,8 +33,14 @@ func (s RunSettings) servedProject() ServedProject {
 	if s.Project.AgentImage != nil {
 		project.AgentImage = *s.Project.AgentImage
 	}
+	if s.Project.RecipeBinding != nil {
+		binding := *s.Project.RecipeBinding
+		project.RecipeBinding = &binding
+	}
 	return project
 }
+
+func (p ServedProject) hasImage() bool { return p.RecipeBinding == nil }
 
 func (c ClaudeDriverConfig) served() []ServedProject {
 	if len(c.Served) != 0 {
@@ -41,7 +48,7 @@ func (c ClaudeDriverConfig) served() []ServedProject {
 	}
 	return []ServedProject{{
 		ProjectID: c.ProjectID, Repo: c.Repo, RepositoryID: c.RepositoryID, BaseRef: c.BaseRef,
-		AgentImage: c.AgentImage, SettingsRevisions: c.SettingsRevisions,
+		AgentImage: c.AgentImage, RecipeBinding: c.RecipeBinding, SettingsRevisions: c.SettingsRevisions,
 	}}
 }
 
@@ -49,7 +56,7 @@ func (c ClaudeDriverConfig) serving(projects []ServedProject) ClaudeDriverConfig
 	first := projects[0]
 	c.Served = projects
 	c.ProjectID, c.Repo, c.RepositoryID, c.BaseRef = first.ProjectID, first.Repo, first.RepositoryID, first.BaseRef
-	c.AgentImage, c.SettingsRevisions = first.AgentImage, first.SettingsRevisions
+	c.AgentImage, c.RecipeBinding, c.SettingsRevisions = first.AgentImage, first.RecipeBinding, first.SettingsRevisions
 	return c
 }
 
@@ -82,6 +89,56 @@ func (c ClaudeDriverConfig) servedRepositoryIDs() []int64 {
 	return ids
 }
 
+func (c ClaudeDriverConfig) hasNoImageProject() bool {
+	for _, project := range c.served() {
+		if !project.hasImage() {
+			return true
+		}
+	}
+	return false
+}
+
+func (c ClaudeDriverConfig) hasImageProject() bool {
+	for _, project := range c.served() {
+		if project.hasImage() {
+			return true
+		}
+	}
+	return false
+}
+
+func (c ClaudeDriverConfig) imageServedRepositories() []ServedProject {
+	var repositories []ServedProject
+	for _, repository := range c.servedRepositories() {
+		if repository.hasImage() {
+			repositories = append(repositories, repository)
+		}
+	}
+	return repositories
+}
+
+func (c ClaudeDriverConfig) noImageRepositoryIDs() map[int64]bool {
+	ids := map[int64]bool{}
+	for _, project := range c.served() {
+		if !project.hasImage() {
+			ids[project.RepositoryID] = true
+		}
+	}
+	return ids
+}
+
+func (c ClaudeDriverConfig) defaultWardImage() domain.ImageRef {
+	if c.AgentImage != "" {
+		return c.AgentImage
+	}
+	for _, project := range c.served() {
+		if project.AgentImage != "" {
+			return project.AgentImage
+		}
+	}
+	return c.AgentBaseImage
+}
+
 func sameRepositoryCheckout(a, b ServedProject) bool {
 	return a.Repo == b.Repo && a.BaseRef == b.BaseRef
 }
@@ -101,17 +158,23 @@ func (c ClaudeDriverConfig) validateServed() error {
 		switch {
 		case project.ProjectID == "" || projects[project.ProjectID]:
 			return fmt.Errorf("served project %q is unnamed or listed twice", project.ProjectID)
-		case project.AgentImage == "" && (c.RecipeBinding == nil || len(c.Served) != 1):
-			return fmt.Errorf("served project %q has no agent image: %w", project.ProjectID, ErrNoImageServedBeside)
 		case project.RepositoryID <= 0 || publish.ValidateRepository(project.Repo) != nil:
 			return fmt.Errorf("served project %q names no valid transport repository", project.ProjectID)
 		case publish.ValidateBranchName(project.BaseRef) != nil:
 			return fmt.Errorf("served project %q names no valid transport branch", project.ProjectID)
+		case project.AgentImage != "" && project.RecipeBinding != nil:
+			return fmt.Errorf("served project %q sets both an agent image and a recipe binding", project.ProjectID)
 		}
 		projects[project.ProjectID] = true
-		if other, ok := repositories[project.RepositoryID]; ok && !sameRepositoryCheckout(other, project) {
-			return fmt.Errorf("repository %d is served as %s@%s by %q and %s@%s by %q; one repository has one name and one branch",
-				project.RepositoryID, other.Repo, other.BaseRef, other.ProjectID, project.Repo, project.BaseRef, project.ProjectID)
+		if other, ok := repositories[project.RepositoryID]; ok {
+			if !sameRepositoryCheckout(other, project) {
+				return fmt.Errorf("repository %d is served as %s@%s by %q and %s@%s by %q; one repository has one name and one branch",
+					project.RepositoryID, other.Repo, other.BaseRef, other.ProjectID, project.Repo, project.BaseRef, project.ProjectID)
+			}
+			if other.hasImage() != project.hasImage() {
+				return fmt.Errorf("repository %d is served both with and without an agent image by %q and %q",
+					project.RepositoryID, other.ProjectID, project.ProjectID)
+			}
 		}
 		repositories[project.RepositoryID] = project
 		if project.SettingsRevisions != nil {
@@ -149,16 +212,15 @@ func leftOutForSettings(project domain.ProjectID, err error) LeftOutProject {
 	return out
 }
 
-func leftOutForNoImage(project domain.ProjectID) LeftOutProject {
-	named := &HostCheckError{
-		Check: "project_image",
-		Evidence: fmt.Sprintf("project %q binds its recipe with recipe_binding and has no agent_image, "+
-			"and a project with no project image is served only alone, while other projects are enabled", project),
-		Fix: "disable the other projects, or set this project's image with freesided settings set " +
-			"-section agent_image after clearing recipe_binding",
-		Err: ErrNoImageServedBeside,
+func leftOutForRecipeSource(project, first ServedProject) LeftOutProject {
+	cause := fmt.Sprintf("project %s already serves repository %d with a different image configuration than %s; "+
+		"one repository cannot be served both with and without an agent image",
+		first.ProjectID, first.RepositoryID, project.ProjectID)
+	return LeftOutProject{
+		ProjectID: project.ProjectID, Err: errors.New(cause), Cause: cause,
+		Fix: fmt.Sprintf("give both projects on repository %d the same image mode with freesided settings set -project %s, "+
+			"or turn one of them off", first.RepositoryID, project.ProjectID),
 	}
-	return LeftOutProject{ProjectID: project, Err: named, Cause: named.Evidence, Fix: named.Fix}
 }
 
 func leftOutForRepository(project, first ServedProject) LeftOutProject {
@@ -234,7 +296,7 @@ func (s startedProjects) without(leftOut []LeftOutProject) startedProjects {
 
 func (s startedProjects) seeds() map[int64]domain.ImageRef {
 	seeds := map[int64]domain.ImageRef{}
-	for _, repository := range s.cfg.servedRepositories() {
+	for _, repository := range s.cfg.imageServedRepositories() {
 		seeds[repository.RepositoryID] = s.images[repository.ProjectID].ImageRef
 	}
 	return seeds
@@ -242,11 +304,14 @@ func (s startedProjects) seeds() map[int64]domain.ImageRef {
 
 func prepareServedProjects(ctx context.Context, st *store.Store, cfg ClaudeDriverConfig) (startedProjects, error) {
 	started := startedProjects{cfg: cfg, images: map[domain.ProjectID]domain.ProjectImage{}}
-	if cfg.OperatingMode != domain.ModeUnattended || cfg.noProjectImage() {
+	if cfg.OperatingMode != domain.ModeUnattended || !cfg.hasImageProject() {
 		return started, nil
 	}
 	var refused []LeftOutProject
 	for _, project := range cfg.served() {
+		if len(cfg.Served) != 0 && !project.hasImage() {
+			continue
+		}
 		var (
 			image domain.ProjectImage
 			found bool
@@ -265,7 +330,7 @@ func prepareServedProjects(ctx context.Context, st *store.Store, cfg ClaudeDrive
 		}
 		started.preparation, started.images[project.ProjectID] = preparation, image
 	}
-	if len(started.images) == 0 {
+	if len(refused) == len(cfg.served()) {
 		return startedProjects{}, leftOutErrors(refused)
 	}
 	return started.without(refused), nil

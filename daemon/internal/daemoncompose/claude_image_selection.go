@@ -620,10 +620,12 @@ type provenImages interface {
 }
 
 type claudeImageSelector struct {
-	store    *store.Store
-	backend  provenImages
-	base     *baseInputsMemo
-	follower *conformanceFollower
+	store        *store.Store
+	backend      provenImages
+	base         *baseInputsMemo
+	follower     *conformanceFollower
+	agentBase    domain.ImageRef
+	noImageRepos map[int64]bool
 
 	pendingMu sync.Mutex
 	pending   func(context.Context, int64) (*domain.ImageUpkeepHold, error)
@@ -639,6 +641,9 @@ func (s *claudeImageSelector) selectImage(
 	ctx context.Context, _ domain.InvocationID, base domain.BaseRevision, repair *domain.ImageUpkeepRefusal,
 ) (domain.ImageRef, error) {
 	proven := s.backend.ProvenImages()
+	if s.noImageRepos[base.RepositoryID] {
+		return s.proveOrWait(s.agentBase, proven)
+	}
 	var (
 		selected domain.ProjectImage
 		found    bool
@@ -676,18 +681,22 @@ func (s *claudeImageSelector) selectImage(
 		}
 		return "", &engine.ImageUpkeepPendingError{Hold: *hold}
 	}
-	s.follower.noteSelected(selected.ImageRef)
+	return s.proveOrWait(selected.ImageRef, proven)
+}
+
+func (s *claudeImageSelector) proveOrWait(image domain.ImageRef, proven []string) (domain.ImageRef, error) {
+	s.follower.noteSelected(image)
 	switch {
-	case slices.Contains(proven, string(selected.ImageRef)):
-		return selected.ImageRef, nil
-	case s.follower.pendingFor(selected.ImageRef):
-		return "", fmt.Errorf("image %s waits on its conformance pass: %w", selected.ImageRef, errImageNotProved)
-	case s.follower.failedFor(selected.ImageRef):
-		s.follower.request(selected.ImageRef)
-		return "", fmt.Errorf("image %s has no published conformance proof: %w", selected.ImageRef, errImageNotProved)
+	case slices.Contains(proven, string(image)):
+		return image, nil
+	case s.follower.pendingFor(image):
+		return "", fmt.Errorf("image %s waits on its conformance pass: %w", image, errImageNotProved)
+	case s.follower.failedFor(image):
+		s.follower.request(image)
+		return "", fmt.Errorf("image %s has no published conformance proof: %w", image, errImageNotProved)
 	default:
-		s.follower.request(selected.ImageRef)
-		return "", fmt.Errorf("image %s waits on its conformance pass: %w", selected.ImageRef, errImageNotProved)
+		s.follower.request(image)
+		return "", fmt.Errorf("image %s waits on its conformance pass: %w", image, errImageNotProved)
 	}
 }
 

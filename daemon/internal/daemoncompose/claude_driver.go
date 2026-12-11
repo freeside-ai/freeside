@@ -187,19 +187,24 @@ func (c ClaudeDriverConfig) Validate() error {
 func (c ClaudeDriverConfig) validateWriterImage() error {
 	binding := c.RecipeBinding
 	switch {
-	case binding == nil && c.AgentImage == "":
-		return fmt.Errorf("-agent-image is required in claude driver mode")
-	case binding == nil:
-		return nil
-	case c.AgentImage != "":
+	case binding != nil && c.AgentImage != "":
 		return fmt.Errorf("a recipe binding and an agent image are both set: %w", domain.ErrProjectRecipeSourceAmbiguous)
-	case c.OperatingMode != domain.ModeUnattended:
-		return fmt.Errorf("a project with no project image runs only in unattended mode")
-	case c.AgentBaseImage == "":
-		return fmt.Errorf("a project with no project image needs the images.agent_base setting, which is unset")
+	case len(c.Served) == 0 && binding == nil && c.AgentImage == "":
+		return fmt.Errorf("-agent-image is required in claude driver mode")
 	}
-	if err := c.AgentBaseImage.Validate(); err != nil {
-		return fmt.Errorf("images.agent_base: %w", err)
+	if c.hasNoImageProject() {
+		if c.OperatingMode != domain.ModeUnattended {
+			return fmt.Errorf("a project with no project image runs only in unattended mode")
+		}
+		if c.AgentBaseImage == "" {
+			return fmt.Errorf("a project with no project image needs the images.agent_base setting, which is unset")
+		}
+		if err := c.AgentBaseImage.Validate(); err != nil {
+			return fmt.Errorf("images.agent_base: %w", err)
+		}
+	}
+	if binding == nil {
+		return nil
 	}
 	if err := binding.Validate(); err != nil {
 		return err
@@ -213,15 +218,6 @@ func (c ClaudeDriverConfig) validateWriterImage() error {
 			binding.RecipeDigest, c.ApprovedRecipe)
 	}
 	return nil
-}
-
-func (c ClaudeDriverConfig) noProjectImage() bool { return c.RecipeBinding != nil }
-
-func (c ClaudeDriverConfig) wardImage() domain.ImageRef {
-	if c.noProjectImage() {
-		return c.AgentBaseImage
-	}
-	return c.AgentImage
 }
 
 func AdmissionCapabilitySnapshot(mode domain.OperatingMode) domain.CapabilitySnapshot {
@@ -828,7 +824,7 @@ func composeClaudeDriver(
 	runtime := ward.NewCLIRuntime(cfg.ContainerBin)
 	conformanceLeaser := &AdapterConformanceLeaser{Leaser: adapters.Leaser, Store: st}
 	wardConfig := ward.Config{
-		AgentImage:              string(cfg.wardImage()),
+		AgentImage:              string(cfg.defaultWardImage()),
 		ExporterImage:           cfg.ExporterImage,
 		ExporterCommand:         export.HelperCommand(),
 		SeedRoot:                cfg.SeedRoot,
@@ -1224,7 +1220,7 @@ func composeClaudeDriver(
 		CredentialMode:            domain.CredentialSubscriptionContained,
 		EgressProfile:             domain.EgressProviderOnly,
 		EnforceableEgressProfiles: wardEnforceableEgressProfiles(),
-		ImageRef:                  cfg.wardImage(),
+		ImageRef:                  cfg.defaultWardImage(),
 		PromptPackageDigest:       promptPackage,
 		ReviewConfigurationDigest: reviewConfigurationDigest,
 		VendorInstructions: engine.VendorInstructionConfig{
@@ -1263,9 +1259,10 @@ func composeClaudeDriver(
 		selectImage     engine.ImageSelection
 		bindImageUpkeep func(func(context.Context, int64) (*domain.ImageUpkeepHold, error))
 	)
-	if cfg.OperatingMode == domain.ModeUnattended && !cfg.noProjectImage() {
+	if cfg.OperatingMode == domain.ModeUnattended && cfg.hasImageProject() {
 		selector := &claudeImageSelector{
 			store: st, backend: backend, base: baseInputs, follower: follower,
+			agentBase: cfg.AgentBaseImage, noImageRepos: cfg.noImageRepositoryIDs(),
 		}
 		selectImage, bindImageUpkeep = selector.selectImage, selector.bindImageUpkeep
 	}
@@ -1403,8 +1400,8 @@ func startClaudeConformance(
 	tips map[int64]domain.BaseRevision, base *baseInputsMemo, seeds map[int64]domain.ImageRef,
 	prove func(context.Context, domain.ImageRef) error, logger *slog.Logger,
 ) (startImage domain.ImageRef, overran bool, leftOut []LeftOutProject, err error) {
-	startImage = cfg.wardImage()
-	if cfg.OperatingMode == domain.ModeUnattended && !cfg.noProjectImage() {
+	startImage = cfg.defaultWardImage()
+	if cfg.OperatingMode == domain.ModeUnattended && cfg.hasImageProject() {
 		type recordedImages struct {
 			pointed     domain.ProjectImage
 			havePointer bool
@@ -1412,8 +1409,11 @@ func startClaudeConformance(
 		}
 		recorded := map[int64]recordedImages{}
 		var candidates []domain.ImageRef
+		if cfg.hasNoImageProject() && cfg.AgentBaseImage != "" {
+			candidates = append(candidates, cfg.AgentBaseImage)
+		}
 		if err := st.Read(ctx, func(tx *store.ReadTx) error {
-			for _, repository := range cfg.servedRepositories() {
+			for _, repository := range cfg.imageServedRepositories() {
 				var (
 					read recordedImages
 					err  error
@@ -1450,7 +1450,7 @@ func startClaudeConformance(
 				}
 			}
 		}
-		for _, repository := range cfg.servedRepositories() {
+		for _, repository := range cfg.imageServedRepositories() {
 			tipSHA, read := tips[repository.RepositoryID].BaseSHA, recorded[repository.RepositoryID]
 			if read.havePointer && read.pointed.Repository != repository.Repo {
 				leaveOut(repository, func(project ServedProject) LeftOutProject {
@@ -1483,6 +1483,10 @@ func startClaudeConformance(
 						"repository", repository.Repo, "tip_sha", tipSHA, "pointer_image_ref", read.pointed.ImageRef)
 				}
 			}
+			picked = true
+		}
+		if !picked && cfg.hasNoImageProject() && cfg.AgentBaseImage != "" {
+			startImage = cfg.AgentBaseImage
 			picked = true
 		}
 		if !picked {

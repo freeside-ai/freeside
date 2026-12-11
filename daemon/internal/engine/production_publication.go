@@ -405,7 +405,9 @@ func newProductionPublicationWorkflow(
 	}, nil
 }
 
-func (w *productionPublicationWorkflow) recipes(ctx context.Context, runID domain.RunID) (map[domain.Digest]bool, error) {
+func (w *productionPublicationWorkflow) recipes(
+	ctx context.Context, runID domain.RunID, checksOnly bool,
+) (map[domain.Digest]bool, error) {
 	if w.store == nil || w.projectAuthority == nil {
 		return mapsClone(w.operatorRecipes), nil
 	}
@@ -426,6 +428,13 @@ func (w *productionPublicationWorkflow) recipes(ctx context.Context, runID domai
 		if err != nil {
 			return fmt.Errorf("read the repository's adopted recipes: %w", err)
 		}
+		var defaultBranch []domain.DefaultBranchRecipe
+		if checksOnly {
+			defaultBranch, err = tx.ListDefaultBranchRecipes(ctx, project.RepositoryID, project.BaseRef)
+			if err != nil {
+				return fmt.Errorf("read the repository's default-branch recipes: %w", err)
+			}
+		}
 		recipes = mapsClone(w.operatorRecipes)
 		if project.ApprovedRecipe != "" {
 			recipes[project.ApprovedRecipe] = true
@@ -434,6 +443,9 @@ func (w *productionPublicationWorkflow) recipes(ctx context.Context, runID domai
 			if adoption.RecipeDigest != nil {
 				recipes[*adoption.RecipeDigest] = true
 			}
+		}
+		for _, record := range defaultBranch {
+			recipes[record.RecipeDigest] = true
 		}
 		return nil
 	})
@@ -894,6 +906,7 @@ type productionBinding struct {
 	image          domain.ProjectImage
 	recipeBinding  *domain.RecipeBinding
 	movedMode      domain.ExecutionMode
+	cordonedRecipe domain.Digest
 	rebuilt        *domain.ProjectImage
 	remediation    *authenticatedRemediationTransition
 	reentry        *reentryCycle
@@ -1075,11 +1088,15 @@ func (b productionBinding) recipeSourceIn(base domain.BaseRevision) bool {
 	return b.image.Repository == base.Repo && b.image.RepositoryID == base.RepositoryID
 }
 
-func (b productionBinding) boundRecipe() domain.Digest {
-	if b.recipeBinding != nil {
-		return b.recipeBinding.RecipeDigest
+func (b productionBinding) boundRecipe() (domain.Digest, error) {
+	if b.checksOnly() {
+		if b.cordonedRecipe == "" {
+			return "", fmt.Errorf("cordoned verification recipe at %s is unresolved: %w",
+				b.admission.Base.BaseSHA, domain.ErrParentKeyMismatch)
+		}
+		return b.cordonedRecipe, nil
 	}
-	return b.image.RecipeDigest
+	return b.image.RecipeDigest, nil
 }
 
 func requireProjectImageServesBase(
@@ -1229,7 +1246,7 @@ func (w *productionPublicationWorkflow) endUnreadableAdmittedProfile(
 ) (productionTaskOutcome, error) {
 	held := importer.Result{CommitSHA: task.HeadSHA}
 	if task.reentersInPlace() {
-		return w.stopReentryCycle(ctx, task, unreadableAdmittedProfileReentryReason, nil)
+		return w.stopReentryCycle(ctx, task, false, unreadableAdmittedProfileReentryReason, nil)
 	}
 	pending, err := w.hasPendingPublicationIntent(ctx, task.PublicationID)
 	if err != nil {
@@ -1258,7 +1275,7 @@ func (w *productionPublicationWorkflow) endUnreadableAdmittedProfile(
 		return w.holdBlockedTask(ctx, task, held, unreadableAdmittedProfileHoldReason, domain.HoldTrustBlocked)
 	}
 	outcome, err := w.completeBlockedTask(
-		ctx, task, run, held, nil, productionBlockTrust, productionRerunnableBlockActions, facts,
+		ctx, task, run, false, held, nil, productionBlockTrust, productionRerunnableBlockActions, facts,
 	)
 	if err != nil {
 		return productionTaskOutcome{}, errors.Join(cause, err)
@@ -1269,7 +1286,7 @@ func (w *productionPublicationWorkflow) endUnreadableAdmittedProfile(
 func (w *productionPublicationWorkflow) otherBlockStands(
 	ctx context.Context, task productionPublicationTask, held importer.Result, facts *domain.PublishBlockFacts,
 ) (bool, error) {
-	recipes, err := w.recipes(ctx, task.RunID)
+	recipes, err := w.recipes(ctx, task.RunID, false)
 	if err != nil {
 		return false, err
 	}
@@ -1428,6 +1445,20 @@ func (w *productionPublicationWorkflow) reconcileTask(
 		return w.startPublicationContinuation(ctx, task, checkoutDir)
 	case productionPublicationRouteForward:
 	}
+	resolved, err := w.resolveCordonedCycleRecipe(ctx, binding, checkoutDir)
+	if err != nil {
+		var unreadable *unreadableDefaultBranchRecipeError
+		if errors.As(err, &unreadable) {
+			return w.completeBlockedTask(
+				ctx, task, binding.run, binding.checksOnly(), imported, nil,
+				domain.PublicationBlockDefaultBranchRecipeUnreadable(unreadable.commit),
+				productionRerunnableBlockActions,
+				publishBlockTrustRule(domain.TrustRuleVerificationFailed),
+			)
+		}
+		return productionTaskOutcome{}, err
+	}
+	binding = resolved
 	if binding.remediation != nil {
 		sourceTree, err := w.loadRemediationSourceTree(ctx, task, binding, checkoutDir)
 		if err != nil {
@@ -1515,7 +1546,7 @@ func (w *productionPublicationWorkflow) reconcileTask(
 			return w.completePublishedTask(ctx, task, binding, checkpoint, published, reviewInstructions)
 		}
 		published, outcomeFound, err := w.loadPublicationOutcome(
-			ctx, task, candidate, w.outcomeConverger(task),
+			ctx, task, binding.checksOnly(), candidate, w.outcomeConverger(task, binding.checksOnly()),
 		)
 		if err != nil {
 			if isDurablePublicationConflict(err) {
@@ -1539,11 +1570,15 @@ func (w *productionPublicationWorkflow) reconcileTask(
 			return w.completePublishedTask(ctx, task, binding, checkpoint, published, reviewInstructions)
 		}
 	}
-	recipes, err := w.recipes(ctx, task.RunID)
+	recipes, err := w.recipes(ctx, task.RunID, binding.checksOnly())
 	if err != nil {
 		return productionTaskOutcome{}, err
 	}
-	if !recipes[binding.boundRecipe()] {
+	recipe, err := binding.boundRecipe()
+	if err != nil {
+		return productionTaskOutcome{}, err
+	}
+	if !recipes[recipe] {
 		pendingIntent, err := w.hasPendingPublicationIntent(ctx, task.PublicationID)
 		if err != nil {
 			return productionTaskOutcome{}, err
@@ -1556,7 +1591,7 @@ func (w *productionPublicationWorkflow) reconcileTask(
 			)
 		}
 		return w.completeBlockedTask(
-			ctx, task, binding.run, imported, nil,
+			ctx, task, binding.run, binding.checksOnly(), imported, nil,
 			productionBlockRecipeRevoked, productionRerunnableBlockActions,
 			publishBlockTrustRule(domain.TrustRuleRecipeUnapproved),
 		)
@@ -1569,7 +1604,7 @@ func (w *productionPublicationWorkflow) reconcileTask(
 				return productionTaskOutcome{}, err
 			}
 			return w.completeBlockedTask(
-				ctx, task, binding.run, imported, nil,
+				ctx, task, binding.run, binding.checksOnly(), imported, nil,
 				productionBlockMemoryLimit, productionRerunnableBlockActions,
 				publishBlockHoldReason(domain.HoldVerificationMemoryLimit),
 			)
@@ -1586,7 +1621,7 @@ func (w *productionPublicationWorkflow) reconcileTask(
 	}
 	if !checkpoint.Authorization.AuthorizesPublication {
 		return w.completeBlockedTask(
-			ctx, task, binding.run, checkpoint.Imported, checkpoint.Artifacts,
+			ctx, task, binding.run, binding.checksOnly(), checkpoint.Imported, checkpoint.Artifacts,
 			productionBlockVerification, productionRerunnableBlockActions,
 			publishBlockTrustRule(domain.TrustRuleVerificationFailed),
 		)
@@ -1612,7 +1647,7 @@ func (w *productionPublicationWorkflow) reconcileTask(
 	if err != nil {
 		if errors.Is(err, errShadowReviewStopped) {
 			return w.completeBlockedTask(
-				ctx, task, binding.run, checkpoint.Imported, checkpoint.Artifacts,
+				ctx, task, binding.run, binding.checksOnly(), checkpoint.Imported, checkpoint.Artifacts,
 				productionBlockTrust, productionShadowStopBlockActions, nil,
 			)
 		}
@@ -1663,7 +1698,7 @@ func (w *productionPublicationWorkflow) reconcileTask(
 		return derefOutcome(heldCandidate), err
 	}
 	if published, found, err := w.loadPublicationOutcome(
-		ctx, task, candidate, w.outcomeConverger(task),
+		ctx, task, binding.checksOnly(), candidate, w.outcomeConverger(task, binding.checksOnly()),
 	); err != nil {
 		if isDurablePublicationConflict(err) {
 			return w.holdBlockedTask(
@@ -1688,7 +1723,7 @@ func (w *productionPublicationWorkflow) reconcileTask(
 		DurableTransitionPublicationEffect, DurableTransitionBefore); err != nil {
 		return productionTaskOutcome{}, err
 	}
-	published, err := w.publishCandidate(ctx, task, candidate, checkout)
+	published, err := w.publishCandidate(ctx, task, binding.checksOnly(), candidate, checkout)
 	if err == nil || !productionPublicationRetryableFailure(err) {
 		w.endLaggingSuccessorObservation(task)
 	}
@@ -1723,7 +1758,7 @@ func (w *productionPublicationWorkflow) reconcileTask(
 				reason = productionBlockBaseAdvanced
 			}
 			outcome, blockErr := w.completeBlockedTask(
-				ctx, task, binding.run, checkpoint.Imported, checkpoint.Artifacts,
+				ctx, task, binding.run, binding.checksOnly(), checkpoint.Imported, checkpoint.Artifacts,
 				reason, productionRerunnableBlockActions,
 				publishBlockFacts(domain.HoldTrustBlocked, err),
 			)
@@ -1843,7 +1878,11 @@ func (w *productionPublicationWorkflow) currentReadinessVerdict(
 			BaseSHA: base.BaseSHA, HeadSHA: task.HeadSHA, MergeSHA: binding.evaluatedSHA,
 		}, base, recipe)
 	}
-	verificationProof, err := newProof(resolutions[0], binding.boundRecipe())
+	recipe, err := binding.boundRecipe()
+	if err != nil {
+		return productionReadiness{}, nil, err
+	}
+	verificationProof, err := newProof(resolutions[0], recipe)
 	if err != nil {
 		return productionReadiness{}, nil, err
 	}
@@ -1998,11 +2037,15 @@ func (w *productionPublicationWorkflow) completePublishedTask(
 		return productionTaskOutcome{}, err
 	}
 	if !readyExists {
-		recipes, err := w.recipes(ctx, task.RunID)
+		recipes, err := w.recipes(ctx, task.RunID, binding.checksOnly())
 		if err != nil {
 			return productionTaskOutcome{}, err
 		}
-		if !recipes[binding.boundRecipe()] {
+		recipe, err := binding.boundRecipe()
+		if err != nil {
+			return productionTaskOutcome{}, err
+		}
+		if !recipes[recipe] {
 			return w.holdBlockedTask(
 				ctx, task, checkpoint.Imported,
 				"Publication is durably held because current trust no longer approves the verification recipe that authorized the candidate. Restore that approval before creating readiness.",
@@ -2012,7 +2055,7 @@ func (w *productionPublicationWorkflow) completePublishedTask(
 		if err := persistReadiness(ctx); err != nil {
 			return productionTaskOutcome{}, err
 		}
-		ready, err := w.readyItem(ctx, task, checkpoint, published, readiness, yieldHistory)
+		ready, err := w.readyItem(ctx, task, binding.checksOnly(), checkpoint, published, readiness, yieldHistory)
 		if err != nil {
 			return productionTaskOutcome{}, err
 		}
@@ -2106,13 +2149,17 @@ func (w *productionPublicationWorkflow) hasCompatibleReadyItem(
 	readiness productionReadiness,
 	yieldHistory domain.ReviewYieldHistory,
 ) (bool, error) {
-	recipes, err := w.recipes(ctx, task.RunID)
+	recipes, err := w.recipes(ctx, task.RunID, binding.checksOnly())
 	if err != nil {
 		return false, err
 	}
-	approved := recipes[binding.boundRecipe()]
+	recipe, err := binding.boundRecipe()
+	if err != nil {
+		return false, err
+	}
+	approved := recipes[recipe]
 	historicalRecipes := recipes
-	historicalRecipes[binding.boundRecipe()] = true
+	historicalRecipes[recipe] = true
 	expectedReady, err := w.readyItemWithRecipes(
 		ctx, task, checkpoint, published, readiness, yieldHistory, historicalRecipes,
 	)
@@ -2603,7 +2650,10 @@ func (w *productionPublicationWorkflow) productionCandidate(
 	if err != nil {
 		return publish.Candidate{}, err
 	}
-	recipe := binding.boundRecipe()
+	recipe, err := binding.boundRecipe()
+	if err != nil {
+		return publish.Candidate{}, err
+	}
 	authorization := checkpoint.Authorization.ID
 	profile := binding.profile.ProfileDigest
 	candidate := publish.Candidate{
@@ -2639,12 +2689,13 @@ func (w *productionPublicationWorkflow) adoptedReviewProfileDigest(
 func (w *productionPublicationWorkflow) readyItem(
 	ctx context.Context,
 	task productionPublicationTask,
+	checksOnly bool,
 	checkpoint productionVerificationCheckpoint,
 	published publish.Result,
 	readiness productionReadiness,
 	yieldHistory domain.ReviewYieldHistory,
 ) (domain.AttentionItem, error) {
-	recipes, err := w.recipes(ctx, task.RunID)
+	recipes, err := w.recipes(ctx, task.RunID, checksOnly)
 	if err != nil {
 		return domain.AttentionItem{}, err
 	}
@@ -2727,11 +2778,12 @@ func (w *productionPublicationWorkflow) blockedItemWithActionsAndRecipes(
 func (w *productionPublicationWorkflow) blockedItem(
 	ctx context.Context,
 	task productionPublicationTask,
+	checksOnly bool,
 	imported importer.Result,
 	artifacts []domain.Artifact,
 	reason string,
 ) (domain.AttentionItem, error) {
-	recipes, err := w.recipes(ctx, task.RunID)
+	recipes, err := w.recipes(ctx, task.RunID, checksOnly)
 	if err != nil {
 		return domain.AttentionItem{}, err
 	}
@@ -2814,7 +2866,7 @@ func definitiveBlockDecisions(decisions []domain.Action) bool {
 }
 
 func recoverableBlockReason(reason string) bool {
-	return slices.Contains([]string{
+	return domain.IsDefaultBranchRecipeUnreadableBlock(reason) || slices.Contains([]string{
 		productionBlockRecipeRevoked,
 		productionBlockVerification,
 		productionBlockTrust,
@@ -2901,14 +2953,23 @@ func (w *productionPublicationWorkflow) recoverDefinitiveBlockedTask(
 			artifacts = checkpoint.Artifacts
 		}
 	default:
-		return nil, fmt.Errorf("production blocked item %q has no reason contract: %w",
-			current.ID, domain.ErrParentKeyMismatch)
+		if !domain.IsDefaultBranchRecipeUnreadableBlock(current.Reason) {
+			return nil, fmt.Errorf("production blocked item %q has no reason contract: %w",
+				current.ID, domain.ErrParentKeyMismatch)
+		}
+		if progress.hasCheckpoint() {
+			artifacts = checkpoint.Artifacts
+		}
 	}
-	historicalRecipes, err := w.recipes(ctx, task.RunID)
+	historicalRecipes, err := w.recipes(ctx, task.RunID, binding.checksOnly())
 	if err != nil {
 		return nil, err
 	}
-	historicalRecipes[binding.boundRecipe()] = true
+	recipe, err := binding.boundRecipe()
+	if err != nil {
+		return nil, err
+	}
+	historicalRecipes[recipe] = true
 	facts, err := definitivePublishBlockFacts(current.Reason)
 	if err != nil {
 		return nil, fmt.Errorf("production blocked item %q has no fact contract: %w", current.ID, err)
@@ -2967,13 +3028,14 @@ func (w *productionPublicationWorkflow) completeBlockedTask(
 	ctx context.Context,
 	task productionPublicationTask,
 	run domain.Run,
+	checksOnly bool,
 	imported importer.Result,
 	artifacts []domain.Artifact,
 	reason string,
 	actions []domain.Action,
 	facts *domain.PublishBlockFacts,
 ) (productionTaskOutcome, error) {
-	recipes, err := w.recipes(ctx, task.RunID)
+	recipes, err := w.recipes(ctx, task.RunID, checksOnly)
 	if err != nil {
 		return productionTaskOutcome{}, err
 	}

@@ -201,6 +201,15 @@ func (tx *ReadTx) recipeBase(ctx context.Context) (map[domain.Digest]bool, error
 			recipes[recipe] = true
 		}
 	}
+	defaultBranch, err := tx.servedDefaultBranchRecipes(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the default-branch recipes: %w", err)
+	}
+	for recipe := range defaultBranch {
+		if tx.recipeScope == nil || tx.recipeScope[recipe] {
+			recipes[recipe] = true
+		}
+	}
 	tx.baseRecipes = recipes
 	return recipes, nil
 }

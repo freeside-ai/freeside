@@ -60,7 +60,7 @@ func checkHost(ctx context.Context, cfg ClaudeDriverConfig, probes hostProbes) e
 		{"exporter_image", cfg.ExporterImage},
 		{"reviewer_image", cfg.ReviewImage},
 	}
-	if cfg.noProjectImage() {
+	if cfg.hasNoImageProject() {
 		images = append(images, struct{ check, ref string }{"agent_base_image", string(cfg.AgentBaseImage)})
 	}
 	if cfg.ShadowReviewImage != "" {

@@ -15,6 +15,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
+	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
@@ -508,13 +509,37 @@ func TestServedProjectsAreValidated(t *testing.T) {
 		"two projects":    {change: func(*ClaudeDriverConfig) {}, ok: true},
 		"another first":   {change: func(c *ClaudeDriverConfig) { c.ProjectID = "project-b" }},
 		"a project twice": {change: func(c *ClaudeDriverConfig) { c.Served[1].ProjectID = "project-a" }},
-		"no image":        {change: func(c *ClaudeDriverConfig) { c.Served[1].AgentImage = "" }},
-		"no image, bound, beside another": {change: func(c *ClaudeDriverConfig) {
-			c.Served[0].AgentImage, c.AgentImage, c.RecipeBinding = "", "", &domain.RecipeBinding{}
-		}},
+		"one without image": {
+			change: func(c *ClaudeDriverConfig) {
+				c.Served[1].AgentImage, c.Served[1].RecipeBinding = "", &domain.RecipeBinding{}
+			},
+			ok: true,
+		},
+		"first without image, second with image": {
+			change: func(c *ClaudeDriverConfig) {
+				c.Served[0].AgentImage, c.AgentImage = "", ""
+				c.Served[0].RecipeBinding, c.RecipeBinding = &domain.RecipeBinding{}, &domain.RecipeBinding{}
+			},
+			ok: true,
+		},
+		"two without image": {
+			change: func(c *ClaudeDriverConfig) {
+				c.Served[0].AgentImage, c.AgentImage = "", ""
+				c.Served[0].RecipeBinding, c.RecipeBinding = &domain.RecipeBinding{}, &domain.RecipeBinding{}
+				c.Served[1].AgentImage, c.Served[1].RecipeBinding = "", &domain.RecipeBinding{}
+			},
+			ok: true,
+		},
+		"one repository both with and without image": {
+			change: func(c *ClaudeDriverConfig) {
+				c.Served[1].RepositoryID, c.Served[1].Repo, c.Served[1].BaseRef = 1, "owner/a", "main"
+				c.Served[1].AgentImage, c.Served[1].RecipeBinding = "", &domain.RecipeBinding{}
+			},
+		},
 		"no image, bound, alone": {change: func(c *ClaudeDriverConfig) {
 			*c = c.serving(c.Served[:1])
-			c.Served[0].AgentImage, c.AgentImage, c.RecipeBinding = "", "", &domain.RecipeBinding{}
+			c.Served[0].AgentImage, c.AgentImage = "", ""
+			c.Served[0].RecipeBinding, c.RecipeBinding = &domain.RecipeBinding{}, &domain.RecipeBinding{}
 		}, ok: true},
 		"no repository":        {change: func(c *ClaudeDriverConfig) { c.Served[1].RepositoryID = 0 }},
 		"a malformed name":     {change: func(c *ClaudeDriverConfig) { c.Served[1].Repo = "owner" }},
@@ -541,40 +566,43 @@ func TestAStoreCompositionServesNoFixedAuthority(t *testing.T) {
 	}
 }
 
-func TestAStoreCompositionServesANoImageProjectOnlyAlone(t *testing.T) {
+func TestAStoreCompositionServesNoImageProjectsAlongsideImageProjects(t *testing.T) {
 	t.Parallel()
-	const noImage, imaged = domain.ProjectID("project-gadgets"), domain.ProjectID("project-widgets")
+	const noImageA, noImageB, imaged = domain.ProjectID("project-gadgets"), domain.ProjectID("project-tools"), domain.ProjectID("project-widgets")
 	st := storedDecisionStore(t, map[domain.ProjectID]map[domain.ProjectSettingsSection]string{
-		noImage: storedNoImageProject("acme/gadgets", 41), imaged: storedProject("acme/widgets", 42, "main"),
+		noImageA: storedNoImageProject("acme/gadgets", 41),
+		noImageB: storedNoImageProject("acme/tools", 43),
+		imaged:   storedProject("acme/widgets", 42, "main"),
 	})
 	revisions := &domain.SettingsRevisions{Instance: 1, Project: 1}
-	alone := ClaudeDriverConfig{OperatingMode: domain.ModeUnattended, RecipeBinding: &domain.RecipeBinding{}}.serving(
-		[]ServedProject{{ProjectID: noImage, Repo: "acme/gadgets", RepositoryID: 41, BaseRef: "main", SettingsRevisions: revisions}})
-	beside := ClaudeDriverConfig{OperatingMode: domain.ModeUnattended}.serving([]ServedProject{{
-		ProjectID: imaged, Repo: "acme/widgets", RepositoryID: 42, BaseRef: "main",
-		AgentImage: "registry.local/agent-42@" + storedTestDigest, SettingsRevisions: revisions,
-	}})
-	for _, tc := range []struct {
-		name    string
-		cfg     ClaudeDriverConfig
-		project domain.ProjectID
-		refused bool
-	}{
-		{name: "the no-image project served alone", cfg: alone, project: noImage},
-		{name: "the no-image project beside another", cfg: beside, project: noImage, refused: true},
-		{name: "an image project beside it", cfg: beside, project: imaged},
-	} {
+	mixed := ClaudeDriverConfig{OperatingMode: domain.ModeUnattended}.serving([]ServedProject{
+		{
+			ProjectID: noImageA, Repo: "acme/gadgets", RepositoryID: 41, BaseRef: "main",
+			RecipeBinding:     &domain.RecipeBinding{Repository: "acme/gadgets", RepositoryID: 41, CommitSHA: strings.Repeat("a", 40), RecipeDigest: domain.Digest(storedTestDigest)},
+			SettingsRevisions: revisions,
+		},
+		{
+			ProjectID: noImageB, Repo: "acme/tools", RepositoryID: 43, BaseRef: "main",
+			RecipeBinding:     &domain.RecipeBinding{Repository: "acme/tools", RepositoryID: 43, CommitSHA: strings.Repeat("a", 40), RecipeDigest: domain.Digest(storedTestDigest)},
+			SettingsRevisions: revisions,
+		},
+		{
+			ProjectID: imaged, Repo: "acme/widgets", RepositoryID: 42, BaseRef: "main",
+			AgentImage: "registry.local/agent-42@" + storedTestDigest, SettingsRevisions: revisions,
+		},
+	})
+	for _, project := range []domain.ProjectID{noImageA, noImageB, imaged} {
 		var authority engine.ProjectAuthority
 		err := st.Read(t.Context(), func(tx *store.ReadTx) error {
 			var err error
-			authority, err = projectAuthoritySource(tc.cfg)(t.Context(), tx, tc.project)
+			authority, err = projectAuthoritySource(mixed)(t.Context(), tx, project)
 			return err
 		})
-		switch {
-		case tc.refused && (!errors.Is(err, engine.ErrProjectSettingsRefused) || !errors.Is(err, ErrNoImageServedBeside)):
-			t.Errorf("%s: %v, want ErrNoImageServedBeside", tc.name, err)
-		case !tc.refused && (err != nil || authority.ProjectID != tc.project):
-			t.Errorf("%s: %+v, %v; want its stored authority", tc.name, authority, err)
+		if err != nil || authority.ProjectID != project {
+			t.Errorf("%s: %+v, %v; want its stored authority", project, authority, err)
+		}
+		if wantNoImage := project != imaged; (authority.RecipeBinding != nil) != wantNoImage {
+			t.Errorf("%s: recipe binding present = %t, want %t", project, authority.RecipeBinding != nil, wantNoImage)
 		}
 	}
 }
@@ -597,3 +625,112 @@ func TestPrepareChecksNoImageRecordForAnAttendedOrNoImageStart(t *testing.T) {
 		})
 	}
 }
+
+func TestMixedCompositionPreparesSelectsAndUpkeepsPerProject(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	imageRef := domain.ImageRef("registry.local/agent-b@sha256:" + strings.Repeat("b", 64))
+	baseImage := domain.ImageRef("registry.local/agent-base@sha256:" + strings.Repeat("f", 64))
+	revisions := &domain.SettingsRevisions{Instance: 1, Project: 1}
+	cfg := ClaudeDriverConfig{
+		OperatingMode: domain.ModeUnattended, SeedRoot: t.TempDir(),
+		AgentBaseImage: baseImage,
+		ApprovedRecipe: domain.Digest(storedTestDigest),
+	}.serving([]ServedProject{
+		{
+			ProjectID: "project-no-a", Repo: "owner/no-a", RepositoryID: 11, BaseRef: "main",
+			RecipeBinding: &domain.RecipeBinding{
+				Repository: "owner/no-a", RepositoryID: 11,
+				CommitSHA: strings.Repeat("a", 40), RecipeDigest: domain.Digest(storedTestDigest),
+			},
+			SettingsRevisions: revisions,
+		},
+		{
+			ProjectID: "project-no-b", Repo: "owner/no-b", RepositoryID: 13, BaseRef: "main",
+			RecipeBinding: &domain.RecipeBinding{
+				Repository: "owner/no-b", RepositoryID: 13,
+				CommitSHA: strings.Repeat("a", 40), RecipeDigest: domain.Digest(storedTestDigest),
+			},
+			SettingsRevisions: revisions,
+		},
+		{ProjectID: "project-img", Repo: "owner/img", RepositoryID: 12, BaseRef: "main", AgentImage: imageRef, SettingsRevisions: revisions},
+	})
+	if err := cfg.validateWriterImage(); err != nil {
+		t.Fatalf("validateWriterImage: %v", err)
+	}
+	if err := cfg.validateServed(); err != nil {
+		t.Fatalf("validateServed: %v", err)
+	}
+	imagedProject := ServedProject{
+		ProjectID: "project-img", Repo: "owner/img", RepositoryID: 12, BaseRef: "main", AgentImage: imageRef,
+	}
+	st := servedStore(t, imagedProject)
+	started, err := prepareServedProjects(ctx, st, cfg)
+	if err != nil {
+		t.Fatalf("prepareServedProjects: %v", err)
+	}
+	if len(started.leftOut) != 0 || len(started.images) != 1 || started.images["project-img"].ImageRef != imageRef {
+		t.Fatalf("prepared = %+v, want only project-img resolved and none left out", started)
+	}
+	seeds := started.seeds()
+	if len(seeds) != 1 || seeds[12] != imageRef {
+		t.Fatalf("seeds = %+v, want only repository 12", seeds)
+	}
+	startup := ClaudeStartupConfig{Claude: &cfg}
+	loops, err := servedLoops(ctx, st, startup, &ClaudeComposition{}, nil)
+	if err != nil {
+		t.Fatalf("servedLoops: %v", err)
+	}
+	upkeeps, err := composeImageUpkeeps(st, signet.NewService(st), nil, startup, &ClaudeComposition{}, nil, loops, nil)
+	if err != nil {
+		t.Fatalf("composeImageUpkeeps: %v", err)
+	}
+	if len(upkeeps) != 1 || upkeeps[0].upkeep.RepositoryID != 12 {
+		t.Fatalf("upkeeps = %+v, want one upkeep for repository 12 only", upkeeps)
+	}
+	trigger := newImageUpkeepTrigger(upkeeps.all()...)
+	advance := upkeepTipAdvance(cfg, trigger)
+	for _, repoID := range []int64{11, 13, 12} {
+		if err := advance(ctx, domain.RepositoryTipObservation{
+			RepositoryID: repoID, TipSHA: strings.Repeat("1", 40),
+		}); err != nil {
+			t.Fatalf("upkeepTipAdvance(%d): %v", repoID, err)
+		}
+	}
+	if err := seedAdmittedImagePointer(ctx, st, started.images["project-img"], servedNow, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	ward := fakeProvenImages{proven: []string{string(baseImage), string(imageRef)}}
+	follower := newConformanceFollower(followerConfig{Start: imageRef})
+	t.Cleanup(func() { _ = follower.Close(ctx) })
+	selector := &claudeImageSelector{
+		store: st, backend: ward, follower: follower,
+		base: newBaseInputsMemo(func(context.Context, int64, string, domain.ProjectImageInputLayout) (domain.ProjectImageBaseInputs, error) {
+			return domain.ProjectImageBaseInputs{}, nil
+		}, nil),
+		agentBase:    baseImage,
+		noImageRepos: cfg.noImageRepositoryIDs(),
+	}
+	for _, tc := range []struct {
+		repo   string
+		repoID int64
+		want   domain.ImageRef
+	}{
+		{"owner/no-a", 11, baseImage},
+		{"owner/no-b", 13, baseImage},
+		{"owner/img", 12, imageRef},
+	} {
+		got, err := selector.selectImage(ctx, "inv-1", domain.BaseRevision{
+			Repo: tc.repo, RepositoryID: tc.repoID, BaseRef: "main", BaseSHA: started.images["project-img"].CommitSHA,
+		}, nil)
+		if err != nil || got != tc.want {
+			t.Errorf("selectImage(%s) = %s, %v; want %s", tc.repo, got, err, tc.want)
+		}
+	}
+}
+
+type fakeProvenImages struct {
+	proven []string
+}
+
+func (f fakeProvenImages) ProvenImages() []string { return f.proven }

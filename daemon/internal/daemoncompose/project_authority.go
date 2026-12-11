@@ -3,7 +3,6 @@ package daemoncompose
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -55,24 +54,9 @@ func StoredProjectAuthority(ctx context.Context, tx *store.ReadTx, project domai
 
 func projectAuthoritySource(cfg ClaudeDriverConfig) engine.ProjectAuthoritySource {
 	if cfg.SettingsRevisions != nil {
-		return servingProjectAuthority(cfg)
+		return StoredProjectAuthority
 	}
 	return engine.FixedProjectAuthority(fixedProjectAuthority(cfg))
-}
-
-var ErrNoImageServedBeside = errors.New("a project with no project image is served only alone")
-
-func servingProjectAuthority(cfg ClaudeDriverConfig) engine.ProjectAuthoritySource {
-	alone := cfg.noProjectImage()
-	return func(ctx context.Context, tx *store.ReadTx, project domain.ProjectID) (engine.ProjectAuthority, error) {
-		authority, err := StoredProjectAuthority(ctx, tx, project)
-		if err != nil || authority.RecipeBinding == nil || (alone && project == cfg.ProjectID) {
-			return authority, err
-		}
-		return engine.ProjectAuthority{}, errors.Join(engine.ErrProjectSettingsRefused,
-			fmt.Errorf("project %q has no project image, and this start serves other projects: %w",
-				project, ErrNoImageServedBeside))
-	}
 }
 
 func fixedProjectAuthority(cfg ClaudeDriverConfig) engine.ProjectAuthority {

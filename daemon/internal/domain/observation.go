@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
@@ -127,7 +128,23 @@ const (
 	PublicationBlockBaseAdvancedVerification = "The target base advanced after admission, and the candidate merged into the new base did not pass verification; inspect the verification evidence and start a new run against the current base."
 	PublicationBlockBaseAdvancedRoundLimit   = "The target base advanced after admission, and the review hard round limit leaves no round to re-review the candidate against the new base; start a new run against the current base."
 	PublicationBlockVerificationMemoryLimit  = "The verification container was killed at its declared memory limit; raise execution.verification_memory_mib and start a new run."
+
+	PublicationBlockDefaultBranchRecipeUnreadablePrefix = "The default branch has no readable verification recipe at commit "
 )
+
+func PublicationBlockDefaultBranchRecipeUnreadable(commitSHA string) string {
+	return fmt.Sprintf("%s%s; add a readable .freeside/verify.json to the default branch and start a new run.",
+		PublicationBlockDefaultBranchRecipeUnreadablePrefix, commitSHA)
+}
+
+func IsDefaultBranchRecipeUnreadableBlock(reason string) bool {
+	rest, ok := strings.CutPrefix(reason, PublicationBlockDefaultBranchRecipeUnreadablePrefix)
+	if !ok {
+		return false
+	}
+	sha, _, ok := strings.Cut(rest, ";")
+	return ok && projectCommitPattern.MatchString(sha)
+}
 
 const (
 	HoldOperationStopped             RunHoldReason = "operation_stopped"
@@ -437,6 +454,9 @@ func DefinitivePublicationBlockReason(reason string) (RunHoldReason, bool) {
 		return HoldBaseAdvanced, true
 	case PublicationBlockVerificationMemoryLimit:
 		return HoldVerificationMemoryLimit, true
+	}
+	if IsDefaultBranchRecipeUnreadableBlock(reason) {
+		return HoldVerificationFindings, true
 	}
 	return "", false
 }

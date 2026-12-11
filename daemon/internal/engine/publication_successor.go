@@ -192,9 +192,11 @@ func (w *productionPublicationWorkflow) bindSuccessorCandidate(ctx context.Conte
 	})
 }
 
-func (w *productionPublicationWorkflow) publishCandidate(ctx context.Context, task productionPublicationTask, candidate publish.Candidate, checkout PublicationCheckout) (publish.Result, error) {
+func (w *productionPublicationWorkflow) publishCandidate(
+	ctx context.Context, task productionPublicationTask, checksOnly bool, candidate publish.Candidate, checkout PublicationCheckout,
+) (publish.Result, error) {
 	execution := publish.ExecutionCandidate{Candidate: candidate, ProducingInvocationID: task.ProducingInvocationID}
-	recipes, err := w.recipes(ctx, task.RunID)
+	recipes, err := w.recipes(ctx, task.RunID, checksOnly)
 	if err != nil {
 		return publish.Result{}, err
 	}

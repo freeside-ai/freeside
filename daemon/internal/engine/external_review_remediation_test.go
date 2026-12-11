@@ -399,9 +399,10 @@ func TestRemediationSourceReadsTheAdvisoryStanceFromTheBoundProfile(t *testing.T
 				admission: domain.ExecutionAdmission{Base: domain.BaseRevision{
 					Repo: repo, RepositoryID: 1, BaseRef: "main", BaseSHA: baseSHA,
 				}},
-				profile:       profile,
-				recipeBinding: &domain.RecipeBinding{RecipeDigest: recipe},
-				remediation:   &authenticatedRemediationTransition{request: request},
+				profile:        profile,
+				recipeBinding:  &domain.RecipeBinding{RecipeDigest: recipe},
+				cordonedRecipe: recipe,
+				remediation:    &authenticatedRemediationTransition{request: request},
 			}
 			w := &productionPublicationWorkflow{store: st}
 			tree, err := w.loadRemediationSourceTree(ctx, task, binding, t.TempDir())

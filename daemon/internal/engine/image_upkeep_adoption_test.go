@@ -216,7 +216,7 @@ func TestImageUpkeepAdoptsAChangedRecipe(t *testing.T) {
 			}),
 			operatorRecipes: map[domain.Digest]bool{verify.RecipeDigest([]byte(upkeepRecipe)): true},
 		}
-		recipes, err := w.recipes(context.Background(), run.ID)
+		recipes, err := w.recipes(context.Background(), run.ID, false)
 		if err != nil {
 			t.Fatal(err)
 		}

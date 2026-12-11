@@ -24,7 +24,7 @@ func (w *productionPublicationWorkflow) loadReadyPublicationOutcome(
 	if err != nil {
 		return publish.Result{}, err
 	}
-	published, found, err := w.loadPublicationOutcome(ctx, task, candidate, func(
+	published, found, err := w.loadPublicationOutcome(ctx, task, binding.checksOnly(), candidate, func(
 		ctx context.Context,
 		candidate publish.Candidate,
 		identity publish.Identity,
@@ -42,7 +42,7 @@ func (w *productionPublicationWorkflow) loadReadyPublicationOutcome(
 		if !compatible {
 			return fmt.Errorf("ready item disappeared during finalized recovery: %w", store.ErrNotFound)
 		}
-		return w.convergePublicationOutcome(ctx, task, candidate, identity, outcome)
+		return w.convergePublicationOutcome(ctx, task, binding.checksOnly(), candidate, identity, outcome)
 	})
 	if err != nil {
 		return publish.Result{}, err
@@ -56,20 +56,23 @@ func (w *productionPublicationWorkflow) loadReadyPublicationOutcome(
 	return published, nil
 }
 
-func (w *productionPublicationWorkflow) outcomeConverger(task productionPublicationTask) publish.OutcomeVerifier {
+func (w *productionPublicationWorkflow) outcomeConverger(
+	task productionPublicationTask, checksOnly bool,
+) publish.OutcomeVerifier {
 	return func(ctx context.Context, candidate publish.Candidate, identity publish.Identity, outcome publish.Outcome) error {
-		return w.convergePublicationOutcome(ctx, task, candidate, identity, outcome)
+		return w.convergePublicationOutcome(ctx, task, checksOnly, candidate, identity, outcome)
 	}
 }
 
 func (w *productionPublicationWorkflow) convergePublicationOutcome(
 	ctx context.Context,
 	task productionPublicationTask,
+	checksOnly bool,
 	candidate publish.Candidate,
 	identity publish.Identity,
 	outcome publish.Outcome,
 ) error {
-	recipes, err := w.recipes(ctx, task.RunID)
+	recipes, err := w.recipes(ctx, task.RunID, checksOnly)
 	if err != nil {
 		return err
 	}
@@ -131,6 +134,7 @@ func (w *productionPublicationWorkflow) hasReadyItemRecord(
 func (w *productionPublicationWorkflow) loadPublicationOutcome(
 	ctx context.Context,
 	task productionPublicationTask,
+	checksOnly bool,
 	candidate publish.Candidate,
 	verify publish.OutcomeVerifier,
 ) (publish.Result, bool, error) {
@@ -205,7 +209,7 @@ func (w *productionPublicationWorkflow) loadPublicationOutcome(
 	if err := w.validatePublicationOutcomeAuthorization(ctx, candidate, intent.AuthorizationID); err != nil {
 		return publish.Result{}, false, err
 	}
-	outcomeRecipes, err := w.recipes(ctx, task.RunID)
+	outcomeRecipes, err := w.recipes(ctx, task.RunID, checksOnly)
 	if err != nil {
 		return publish.Result{}, false, err
 	}

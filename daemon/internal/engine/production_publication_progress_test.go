@@ -125,9 +125,13 @@ func TestReadPublicationProgressRefusesACheckpointWhoseImportDisagreesWithTheRec
 	if err != nil {
 		t.Fatal(err)
 	}
+	recipe, err := binding.boundRecipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	authorization, err := domain.NewCandidateAuthorization(domain.CandidateAuthorizationInput{
 		Repo: profile.Repo, BaseSHA: binding.admission.Base.BaseSHA, HeadSHA: task.HeadSHA,
-		ImportResultDigest: importDigest, VerificationRecipeDigest: binding.boundRecipe(),
+		ImportResultDigest: importDigest, VerificationRecipeDigest: recipe,
 		EvidenceSnapshotDigest: evidence, VerificationOutcome: domain.VerificationPassed,
 		TrustProfileDigest: profile.ProfileDigest, InvocationID: task.verificationInvocationID(),
 		CreatedAt: time.Date(2026, 8, 24, 4, 0, 0, 0, time.UTC),

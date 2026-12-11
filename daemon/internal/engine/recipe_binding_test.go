@@ -22,20 +22,37 @@ func noImageBinding() productionBinding {
 		Repository: "acme/widgets", RepositoryID: 42,
 		CommitSHA: strings.Repeat("c", 40), RecipeDigest: domain.Digest("sha256:" + strings.Repeat("b", 64)),
 	}
-	binding.admission.Base = domain.BaseRevision{Repo: "acme/widgets", RepositoryID: 42, BaseSHA: strings.Repeat("a", 40)}
+	binding.admission.Base = domain.BaseRevision{
+		Repo: "acme/widgets", RepositoryID: 42, BaseRef: "main", BaseSHA: strings.Repeat("a", 40),
+	}
 	return binding
 }
 
-func TestBoundRecipeIsThePinnedBindingsDigest(t *testing.T) {
+func TestBoundRecipeUsesTheResolvedCordonedDigestForChecksOnly(t *testing.T) {
 	t.Parallel()
 	binding := noImageBinding()
 	binding.image.RecipeDigest = "sha256:image-recipe"
-	if got := binding.boundRecipe(); got != binding.recipeBinding.RecipeDigest {
-		t.Fatalf("boundRecipe = %s, want the binding's %s", got, binding.recipeBinding.RecipeDigest)
+	if got, err := binding.boundRecipe(); !errors.Is(err, domain.ErrParentKeyMismatch) || got != "" {
+		t.Fatalf("unresolved no-image boundRecipe = (%s, %v), want ErrParentKeyMismatch", got, err)
+	}
+	resolved := domain.Digest("sha256:" + strings.Repeat("9", 64))
+	binding.cordonedRecipe = resolved
+	if got, err := binding.boundRecipe(); err != nil || got != resolved {
+		t.Fatalf("resolved checks-only boundRecipe = (%s, %v), want %s", got, err, resolved)
 	}
 	binding.recipeBinding = nil
-	if got := binding.boundRecipe(); got != "sha256:image-recipe" {
-		t.Fatalf("boundRecipe = %s, want the image's", got)
+	binding.movedMode = domain.ExecutionModeCordoned
+	binding.cordonedRecipe = ""
+	if got, err := binding.boundRecipe(); !errors.Is(err, domain.ErrParentKeyMismatch) || got != "" {
+		t.Fatalf("unresolved moved cordoned boundRecipe = (%s, %v), want ErrParentKeyMismatch", got, err)
+	}
+	binding.cordonedRecipe = resolved
+	if got, err := binding.boundRecipe(); err != nil || got != resolved {
+		t.Fatalf("resolved moved cordoned boundRecipe = (%s, %v), want %s", got, err, resolved)
+	}
+	binding.movedMode = ""
+	if got, err := binding.boundRecipe(); err != nil || got != "sha256:image-recipe" {
+		t.Fatalf("ward boundRecipe = (%s, %v), want the image's", got, err)
 	}
 }
 
@@ -87,12 +104,13 @@ func TestReentryCheckpointLoaderBindsTheNoImageRecipe(t *testing.T) {
 	task := newReentryTask("project-reentry", successor)
 	binding := noImageBinding()
 	binding.admission.Base.BaseSHA = successor.Reentry.BaseSHA
+	binding.cordonedRecipe = domain.Digest("sha256:" + strings.Repeat("8", 64))
 	for name, tc := range map[string]struct {
 		recipe domain.Digest
 		want   error
 	}{
-		"the binding's digest": {binding.recipeBinding.RecipeDigest, nil},
-		"another digest":       {domain.Digest("sha256:" + strings.Repeat("e", 64)), domain.ErrParentKeyMismatch},
+		"the cycle base's digest": {binding.cordonedRecipe, nil},
+		"another digest":          {domain.Digest("sha256:" + strings.Repeat("e", 64)), domain.ErrParentKeyMismatch},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -144,46 +162,59 @@ func TestReentryCheckpointLoaderBindsTheNoImageRecipe(t *testing.T) {
 	}
 }
 
-func TestRecipeAtCommitReadsTheReviewedCommit(t *testing.T) {
+func TestReadDefaultBranchRecipeReadsAndRecordsTheCycleBase(t *testing.T) {
 	t.Parallel()
 	recipe := []byte(`{"commands":[["/usr/bin/true"]],"capture":"none"}` + "\n")
+	changedRecipe := []byte(`{"commands":[["/usr/bin/echo","updated"]],"capture":"none"}` + "\n")
 	repo := newUpkeepRepo(t)
 	reviewed := repo.commit(map[string]string{verify.DefaultRecipePath: string(recipe)})
-	bare := repo.commit(map[string]string{"README.md": "no recipe change\n"})
+	updated := repo.commit(map[string]string{verify.DefaultRecipePath: string(changedRecipe)})
 	repo.git("rm", "-q", verify.DefaultRecipePath)
 	repo.git("commit", "-q", "-m", "drop the recipe")
 	dropped := repo.git("rev-parse", "HEAD")
-	w := &productionPublicationWorkflow{recipeReadTimeout: time.Minute}
-	digest := verify.RecipeDigest(recipe)
 	for name, tc := range map[string]struct {
 		commit         string
-		digest         domain.Digest
+		wantBody       []byte
 		fails, retried bool
 		want           error
 	}{
-		"the reviewed commit":         {commit: reviewed, digest: digest},
-		"a later commit, same recipe": {commit: bare, digest: digest},
-		"another digest": {
-			commit: reviewed, digest: domain.Digest("sha256:" + strings.Repeat("e", 64)),
-			fails: true, want: domain.ErrParentKeyMismatch,
-		},
-		"a commit without the recipe": {commit: dropped, digest: digest, fails: true, want: verify.ErrRecipeUnreadable},
-		"a commit the checkout lacks": {commit: strings.Repeat("d", 40), digest: digest, fails: true, retried: true},
+		"the cycle base":              {commit: reviewed, wantBody: recipe},
+		"a newer cycle base recipe":   {commit: updated, wantBody: changedRecipe},
+		"a commit without the recipe": {commit: dropped, fails: true, want: verify.ErrRecipeUnreadable},
+		"a commit the checkout lacks": {commit: strings.Repeat("d", 40), fails: true, retried: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			st := storetest.Open(t, filepath.Join(t.TempDir(), "store.db"), store.Options{})
+			w := &productionPublicationWorkflow{
+				store:             st,
+				recipeReadTimeout: time.Minute,
+				now:               func() time.Time { return time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC) },
+			}
 			binding := noImageBinding()
-			binding.recipeBinding.CommitSHA, binding.recipeBinding.RecipeDigest = tc.commit, tc.digest
-			got, err := w.recipeAtCommit(t.Context(), binding, repo.dir)
+			binding.admission.Base.BaseSHA = tc.commit
+			got, err := w.readDefaultBranchRecipe(t.Context(), binding, repo.dir)
 			if !tc.fails {
-				if err != nil || string(got) != string(recipe) {
-					t.Fatalf("recipeAtCommit = %q, %v; want the reviewed recipe", got, err)
+				if err != nil || string(got) != string(tc.wantBody) {
+					t.Fatalf("readDefaultBranchRecipe = %q, %v; want %q", got, err, tc.wantBody)
+				}
+				var recorded []domain.DefaultBranchRecipe
+				if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
+					var err error
+					recorded, err = tx.ListDefaultBranchRecipes(t.Context(), binding.admission.Base.RepositoryID, binding.admission.Base.BaseRef)
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if len(recorded) != 1 || recorded[0].RecipeDigest != verify.RecipeDigest(tc.wantBody) || recorded[0].CommitSHA != tc.commit {
+					t.Fatalf("recorded default-branch recipes = %+v, want digest %s at %s",
+						recorded, verify.RecipeDigest(tc.wantBody), tc.commit)
 				}
 				return
 			}
 			if err == nil || (tc.want != nil && !errors.Is(err, tc.want)) ||
 				productionPublicationRetryableFailure(err) != tc.retried {
-				t.Fatalf("recipeAtCommit = %v, want %v (retried %t)", err, tc.want, tc.retried)
+				t.Fatalf("readDefaultBranchRecipe = %v, want %v (retried %t)", err, tc.want, tc.retried)
 			}
 		})
 	}

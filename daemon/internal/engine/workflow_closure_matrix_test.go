@@ -195,7 +195,7 @@ func closureMatrixItem(t *testing.T, kind domain.AttentionType) (*store.Store, d
 				}},
 			},
 		}
-		item, err := f.workflow.readyItem(ctx, f.task, checkpoint, publish.Result{PRNumber: 123}, readiness,
+		item, err := f.workflow.readyItem(ctx, f.task, false, checkpoint, publish.Result{PRNumber: 123}, readiness,
 			domain.ReviewYieldHistory{Rounds: []domain.ReviewYieldRound{{Round: 1, Outcome: domain.ReviewClean}}, TerminalOutcome: domain.ReviewClean})
 		if err != nil {
 			t.Fatal(err)

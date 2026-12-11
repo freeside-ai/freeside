@@ -232,7 +232,7 @@ func namesCardJobs(failure domain.RequiredCheckFailure, card []string) bool {
 }
 
 func (w *productionPublicationWorkflow) remediateCheckFailure(
-	ctx context.Context, task productionPublicationTask, checkoutDir string,
+	ctx context.Context, task productionPublicationTask, checksOnly bool, checkoutDir string,
 ) (productionTaskOutcome, error) {
 	successor := *task.Successor
 	invocationID := remediationInvocationID(task.RunID, successor.ReviewRound)
@@ -284,12 +284,12 @@ func (w *productionPublicationWorkflow) remediateCheckFailure(
 		return productionTaskOutcome{}, err
 	}
 	if review.Round+1 > limit {
-		return w.stopReentryCycle(ctx, task, checkFailureStopReason(record, fmt.Sprintf(
+		return w.stopReentryCycle(ctx, task, checksOnly, checkFailureStopReason(record, fmt.Sprintf(
 			"the resolved hard limit of %d review rounds leaves no round to review a fix", limit)), nil)
 	}
 	intent, err := w.prepareCheckFailureRemediation(ctx, task, initial, review, record, checkoutDir)
 	if errors.Is(err, ErrRemediationInputUndeliverable) {
-		return w.stopReentryCycle(ctx, task, checkFailureStopReason(record,
+		return w.stopReentryCycle(ctx, task, checksOnly, checkFailureStopReason(record,
 			"the failure's account is too large to deliver to a remediator"), nil)
 	}
 	if err != nil {

@@ -42,6 +42,9 @@ func definitivePublishBlockFacts(reason string) (*domain.PublishBlockFacts, erro
 	case productionBlockMemoryLimit:
 		return publishBlockHoldReason(domain.HoldVerificationMemoryLimit), nil
 	default:
+		if domain.IsDefaultBranchRecipeUnreadableBlock(reason) {
+			return publishBlockTrustRule(domain.TrustRuleVerificationFailed), nil
+		}
 		return nil, domain.ErrParentKeyMismatch
 	}
 }
