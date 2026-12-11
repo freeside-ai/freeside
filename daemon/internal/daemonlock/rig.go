@@ -501,8 +501,16 @@ func closeRigLocks(locks []rigLock) error {
 	return result
 }
 
+const (
+	rigLockRecordPayloadLimit = rigManifestLimit + 1024
+	rigLockRecordLineLimit    = len("18446744073709551615 ") + 2*sha256.Size + len(" ") +
+		rigLockRecordPayloadLimit + len("\n")
+	rigLockTailWindow = 3*rigLockRecordLineLimit + 1
+)
+
 type rigLockMetadataRecord struct {
 	Sequence  uint64      `json:"sequence"`
+	Offset    int64       `json:"offset,omitempty"`
 	Manifest  RigManifest `json:"manifest"`
 	Signature string      `json:"signature"`
 }
@@ -510,11 +518,19 @@ type rigLockMetadataRecord struct {
 type rigUnsignedLockMetadataRecord struct {
 	Domain   string      `json:"domain"`
 	Sequence uint64      `json:"sequence"`
+	Offset   int64       `json:"offset,omitempty"`
 	Manifest RigManifest `json:"manifest"`
 }
 
+type rigLockMetadataLog struct {
+	authority *RigManifest
+	sequence  uint64
+	partial   bool
+	end       int64
+}
+
 func writeRigLockMetadata(locks []rigLock, manifest RigManifest, token string) error {
-	body, err := encodeRigLockMetadataRecord(0, manifest, token)
+	body, err := encodeRigLockMetadataRecord(0, 0, manifest, token)
 	if err != nil {
 		return err
 	}
@@ -530,14 +546,14 @@ func writeRigLockMetadata(locks []rigLock, manifest RigManifest, token string) e
 }
 
 func appendRigLockMetadata(path string, manifest RigManifest, token string) error {
-	_, sequence, partial, err := readRigLockMetadataLog(path)
+	log, err := readRigLockMetadataLog(path)
 	if err != nil {
 		return err
 	}
-	if partial {
+	if log.partial {
 		return fmt.Errorf("rig lock metadata %s ends with an incomplete record", path)
 	}
-	body, err := encodeRigLockMetadataRecord(sequence+1, manifest, token)
+	body, err := encodeRigLockMetadataRecord(log.sequence+1, log.end, manifest, token)
 	if err != nil {
 		return err
 	}
@@ -572,7 +588,7 @@ func writeRigLockMetadataFile(f *os.File, path string, body []byte) error {
 	return nil
 }
 
-func encodeRigLockMetadataRecord(sequence uint64, manifest RigManifest, token string) ([]byte, error) {
+func encodeRigLockMetadataRecord(sequence uint64, offset int64, manifest RigManifest, token string) ([]byte, error) {
 	seed, err := hex.DecodeString(token)
 	if err != nil || len(seed) != ed25519.SeedSize {
 		return nil, ErrRigToken
@@ -585,14 +601,14 @@ func encodeRigLockMetadataRecord(sequence uint64, manifest RigManifest, token st
 		return nil, ErrRigToken
 	}
 	unsigned := rigUnsignedLockMetadataRecord{
-		Domain: rigAmendmentDomain, Sequence: sequence, Manifest: manifest,
+		Domain: rigAmendmentDomain, Sequence: sequence, Offset: offset, Manifest: manifest,
 	}
 	unsignedPayload, err := json.Marshal(unsigned)
 	if err != nil {
 		return nil, fmt.Errorf("encode rig lock metadata: %w", err)
 	}
 	record := rigLockMetadataRecord{
-		Sequence: sequence, Manifest: manifest,
+		Sequence: sequence, Offset: offset, Manifest: manifest,
 		Signature: hex.EncodeToString(ed25519.Sign(privateKey, unsignedPayload)),
 	}
 	payload, err := json.Marshal(record)
@@ -604,47 +620,183 @@ func encodeRigLockMetadataRecord(sequence uint64, manifest RigManifest, token st
 }
 
 func readRigLockMetadata(path string) (*RigManifest, error) {
-	manifest, _, _, err := readRigLockMetadataLog(path)
-	return manifest, err
+	log, err := readRigLockMetadataLog(path)
+	return log.authority, err
 }
 
-func readRigLockMetadataLog(path string) (*RigManifest, uint64, bool, error) {
+func readRigLockMetadataLog(path string) (rigLockMetadataLog, error) {
 	// #nosec G304 -- callers derive fixed lock paths from validated manifest roots.
-	body, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
-		return nil, 0, false, err
+		return rigLockMetadataLog{}, err
 	}
-	if len(body) == 0 {
-		return nil, 0, false, nil
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return rigLockMetadataLog{}, err
 	}
+	size := info.Size()
+	if size == 0 {
+		return rigLockMetadataLog{}, nil
+	}
+	windowStart := max(0, size-int64(rigLockTailWindow))
+	tail, err := readRigLockMetadataSpan(f, windowStart, size)
+	if err != nil {
+		return rigLockMetadataLog{}, err
+	}
+	head := tail[:min(len(tail), rigLockRecordLineLimit)]
+	if windowStart != 0 {
+		if head, err = readRigLockMetadataSpan(f, 0, int64(rigLockRecordLineLimit)); err != nil {
+			return rigLockMetadataLog{}, err
+		}
+	}
+	firstEnd := bytes.IndexByte(head, '\n')
+	if firstEnd < 0 {
+		if size > int64(len(head)) {
+			return rigLockMetadataLog{}, fmt.Errorf(
+				"rig lock metadata record at byte 0 exceeds the %d-byte record line limit", rigLockRecordLineLimit,
+			)
+		}
+		return rigLockMetadataLog{partial: true}, errors.New("rig lock metadata has no complete record")
+	}
+	first, err := decodeRigLockMetadataRecordAt(head[:firstEnd], 0)
+	if err != nil {
+		return rigLockMetadataLog{}, err
+	}
+	if first.Sequence != 0 || first.Offset != 0 {
+		return rigLockMetadataLog{}, fmt.Errorf(
+			"rig lock metadata acquisition record has sequence %d and offset %d", first.Sequence, first.Offset,
+		)
+	}
+	lastEnd := bytes.LastIndexByte(tail, '\n') + 1
+	if len(tail)-lastEnd >= rigLockRecordLineLimit || lastEnd == 0 {
+		return rigLockMetadataLog{}, fmt.Errorf(
+			"rig lock metadata ends with an incomplete record past the %d-byte record line limit",
+			rigLockRecordLineLimit,
+		)
+	}
+	log := rigLockMetadataLog{partial: lastEnd < len(tail), end: windowStart + int64(lastEnd)}
+	lastLine, lastIndex, err := rigLockMetadataLineEndingAt(tail, windowStart, lastEnd-1)
+	if err != nil {
+		return rigLockMetadataLog{}, err
+	}
+	lastStart := windowStart + int64(lastIndex)
+	if lastStart == 0 {
+		log.authority = &first.Manifest
+		return log, nil
+	}
+	previousLine, previousIndex, err := rigLockMetadataLineEndingAt(tail, windowStart, lastIndex-1)
+	if err != nil {
+		return rigLockMetadataLog{}, err
+	}
+	previousStart := windowStart + int64(previousIndex)
+	last, err := decodeRigLockMetadataRecordAt(lastLine, lastStart)
+	if err != nil {
+		return rigLockMetadataLog{}, err
+	}
+	previous := first
+	if previousStart != 0 {
+		if previous, err = decodeRigLockMetadataRecordAt(previousLine, previousStart); err != nil {
+			return rigLockMetadataLog{}, err
+		}
+	}
+	if last.Offset == 0 || (previous.Offset == 0 && previous.Sequence > 0) {
+		body, err := readRigLockMetadataSpan(f, 0, size)
+		if err != nil {
+			return rigLockMetadataLog{}, err
+		}
+		return readRigLockMetadataLogWhole(body)
+	}
+	for _, record := range []struct {
+		record rigLockMetadataRecord
+		start  int64
+	}{{previous, previousStart}, {last, lastStart}} {
+		if record.record.Offset != record.start {
+			return rigLockMetadataLog{}, fmt.Errorf(
+				"rig lock metadata record at byte %d is signed for byte %d", record.start, record.record.Offset,
+			)
+		}
+		if !rigManifestIdentityEqual(first.Manifest, record.record.Manifest) {
+			return rigLockMetadataLog{}, fmt.Errorf(
+				"rig lock metadata record %d changes the rig identity", record.record.Sequence,
+			)
+		}
+	}
+	if last.Sequence != previous.Sequence+1 {
+		return rigLockMetadataLog{}, fmt.Errorf(
+			"rig lock metadata record %d follows record %d", last.Sequence, previous.Sequence,
+		)
+	}
+	if !rigManifestResourceSubset(previous.Manifest, last.Manifest) &&
+		!rigManifestResourceSubset(last.Manifest, previous.Manifest) {
+		return rigLockMetadataLog{}, fmt.Errorf(
+			"rig lock metadata record %d both adds and drops runtime resources", last.Sequence,
+		)
+	}
+	log.authority = &last.Manifest
+	log.sequence = last.Sequence
+	return log, nil
+}
+
+func readRigLockMetadataSpan(f *os.File, start, end int64) ([]byte, error) {
+	span := make([]byte, end-start)
+	if _, err := f.ReadAt(span, start); err != nil {
+		return nil, fmt.Errorf("read rig lock metadata bytes %d to %d: %w", start, end, err)
+	}
+	return span, nil
+}
+
+func rigLockMetadataLineEndingAt(window []byte, windowStart int64, newline int) ([]byte, int, error) {
+	start := bytes.LastIndexByte(window[:newline], '\n') + 1
+	if (start == 0 && windowStart != 0) || newline+1-start > rigLockRecordLineLimit {
+		return nil, 0, fmt.Errorf(
+			"rig lock metadata record ending at byte %d exceeds the %d-byte record line limit",
+			windowStart+int64(newline)+1, rigLockRecordLineLimit,
+		)
+	}
+	return window[start:newline], start, nil
+}
+
+func decodeRigLockMetadataRecordAt(line []byte, start int64) (rigLockMetadataRecord, error) {
+	record, err := decodeRigLockMetadataRecord(line)
+	if err != nil {
+		return rigLockMetadataRecord{}, fmt.Errorf("decode rig lock metadata record at byte %d: %w", start, err)
+	}
+	return record, nil
+}
+
+func readRigLockMetadataLogWhole(body []byte) (rigLockMetadataLog, error) {
 	lines := bytes.Split(body, []byte{'\n'})
 	partial := len(lines[len(lines)-1]) != 0
 	complete := lines[:len(lines)-1]
 	if len(complete) == 0 {
-		return nil, 0, partial, errors.New("rig lock metadata has no complete record")
+		return rigLockMetadataLog{partial: partial}, errors.New("rig lock metadata has no complete record")
 	}
 	var first, previous, current RigManifest
 	var sequence uint64
 	for index, line := range complete {
 		record, err := decodeRigLockMetadataRecord(line)
 		if err != nil {
-			return nil, 0, partial, fmt.Errorf("decode rig lock metadata record %d: %w", index, err)
+			return rigLockMetadataLog{}, fmt.Errorf("decode rig lock metadata record %d: %w", index, err)
 		}
 		if record.Sequence != uint64(index) {
-			return nil, 0, partial, fmt.Errorf("rig lock metadata record %d has sequence %d", index, record.Sequence)
+			return rigLockMetadataLog{}, fmt.Errorf("rig lock metadata record %d has sequence %d", index, record.Sequence)
 		}
 		current = record.Manifest
 		sequence = record.Sequence
 		if index == 0 {
 			first = current
 		} else if !rigManifestIdentityEqual(first, current) {
-			return nil, 0, partial, fmt.Errorf("rig lock metadata record %d changes the rig identity", index)
+			return rigLockMetadataLog{}, fmt.Errorf("rig lock metadata record %d changes the rig identity", index)
 		} else if !rigManifestResourceSubset(previous, current) && !rigManifestResourceSubset(current, previous) {
-			return nil, 0, partial, fmt.Errorf("rig lock metadata record %d both adds and drops runtime resources", index)
+			return rigLockMetadataLog{}, fmt.Errorf("rig lock metadata record %d both adds and drops runtime resources", index)
 		}
 		previous = current
 	}
-	return &current, sequence, partial, nil
+	return rigLockMetadataLog{
+		authority: &current, sequence: sequence, partial: partial,
+		end: int64(len(body) - len(lines[len(lines)-1])),
+	}, nil
 }
 
 func decodeRigLockMetadataRecord(line []byte) (rigLockMetadataRecord, error) {
@@ -666,7 +818,7 @@ func decodeRigLockMetadataRecord(line []byte) (rigLockMetadataRecord, error) {
 	}
 	var record rigLockMetadataRecord
 	if err := strictjson.Decode(
-		payload, &record, strictjson.RejectInvalidUTF8, strictjson.Limit(rigManifestLimit+1024),
+		payload, &record, strictjson.RejectInvalidUTF8, strictjson.Limit(rigLockRecordPayloadLimit),
 	); err != nil {
 		return rigLockMetadataRecord{}, err
 	}
@@ -685,7 +837,7 @@ func decodeRigLockMetadataRecord(line []byte) (rigLockMetadataRecord, error) {
 		return rigLockMetadataRecord{}, errors.New("record signature is invalid")
 	}
 	unsignedPayload, err := json.Marshal(rigUnsignedLockMetadataRecord{
-		Domain: rigAmendmentDomain, Sequence: record.Sequence, Manifest: record.Manifest,
+		Domain: rigAmendmentDomain, Sequence: record.Sequence, Offset: record.Offset, Manifest: record.Manifest,
 	})
 	if err != nil {
 		return rigLockMetadataRecord{}, err
