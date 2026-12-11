@@ -97,10 +97,17 @@ struct AgentTranscriptSheet: View {
             .padding(.top, isCompact ? 14 : 16)
             .padding(.bottom, 8)
             Group {
-                if let notice = running?.notice {
+                if let presentation = running.map(\.presentation) ?? presentation {
+                    if let notice = running?.notice {
+                        VStack(alignment: .leading, spacing: 0) {
+                            noticeBanner(notice)
+                            scrolled(presentation)
+                        }
+                    } else {
+                        scrolled(presentation)
+                    }
+                } else if let notice = running?.notice {
                     noticed(notice)
-                } else if let presentation = running.map(\.presentation) ?? presentation {
-                    scrolled(presentation)
                 } else if !operatorMessages.isEmpty {
                     noticed("Reading the transcript…")
                 } else {
@@ -137,7 +144,7 @@ struct AgentTranscriptSheet: View {
     }
 
     private var showsRunningConversation: Bool {
-        outcome == .running && !showsRaw && running?.notice == nil && running?.presentation != nil
+        outcome == .running && !showsRaw && running?.presentation != nil
     }
 
     private func scrollFromKey(_ press: KeyPress) -> KeyPress.Result {
@@ -164,6 +171,20 @@ struct AgentTranscriptSheet: View {
             .buttonStyle(.plain)
             .font(FreesideFont.noticeAction)
             .foregroundStyle(Color.accentText)
+    }
+
+    private func noticeBanner(_ notice: String) -> some View {
+        Text(notice)
+            .font(FreesideFont.factLabel)
+            .foregroundStyle(Color.accentText)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, isCompact ? 16 : 20)
+            .padding(.vertical, 7)
+            .background(Color.noticeAccentWash)
+            .overlay(alignment: .top) { Hairline() }
+            .overlay(alignment: .bottom) { Hairline() }
     }
 
     @ViewBuilder

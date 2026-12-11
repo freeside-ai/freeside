@@ -37,7 +37,15 @@ struct RunningTranscriptSheet: View {
         let outcome: AgentTranscriptSheet.Outcome
     }
 
+    private struct ParsedState: Equatable {
+        let end: Int64
+        let byteCount: Int
+        let omittedBefore: Bool
+        let format: AgentTranscriptPresentation.Format
+    }
+
     @State private var buffer = LiveTranscriptBuffer()
+    @State private var parsedState: ParsedState?
     @State private var running = AgentTranscriptSheet.Running()
     @State private var prompt: String?
     @State private var operatorMessages: [Components.Schemas.OperatorMessage] = []
@@ -98,12 +106,18 @@ struct RunningTranscriptSheet: View {
             answer = try await coordinator.invocationTranscript(
                 runID: runID, invocationID: invocationID, after: buffer.end)
         } catch SyncCoordinator.InvocationTranscriptReadError.offsetRefused {
-            drop(notice: nil)
+            resetBuffer(notice: "Reconnecting to the agent’s transcript…")
             return
         } catch SyncCoordinator.InvocationTranscriptReadError.unavailable {
             missed()
             return
+        } catch is CancellationError {
+            if Task.isCancelled { return }
+            resetBuffer(notice: "Reconnecting to the agent’s transcript…")
+            return
         } catch {
+            if Task.isCancelled { return }
+            running.notice = "Couldn’t refresh the transcript; retrying…"
             return
         }
         prompt = answer.prompt
@@ -111,21 +125,29 @@ struct RunningTranscriptSheet: View {
         messages.settle(polled: answer.operator_messages)
         switch buffer.take(answer) {
         case .showLive:
-            let bytes = buffer.bytes
             let format = format
-            let parsed = await Task.detached(priority: .userInitiated) {
-                AgentTranscriptPresentation(bytes: bytes, streamEnded: false, format: format)
-            }.value
-            guard !Task.isCancelled else { return }
-            running.presentation = parsed
+            let current = ParsedState(
+                end: buffer.end, byteCount: buffer.bytes.count, omittedBefore: buffer.omittedBefore, format: format)
+            if parsedState != current {
+                if parsedState == nil, running.presentation != nil, buffer.bytes.isEmpty {
+                    return
+                }
+                let bytes = buffer.bytes
+                let parsed = await Task.detached(priority: .userInitiated) {
+                    AgentTranscriptPresentation(bytes: bytes, streamEnded: false, format: format)
+                }.value
+                guard !Task.isCancelled else { return }
+                running.presentation = parsed
+                parsedState = current
+            }
             running.omittedBefore = buffer.omittedBefore
             running.unreadableRecords = buffer.unreadableRecords
             running.notice = nil
         case .keep:
-            drop(notice: nil)
+            clear(notice: nil)
             await keep(answer)
         case .withheld:
-            drop(notice: "Freeside stopped showing this transcript")
+            clear(notice: "Freeside stopped showing this transcript")
         case .notKept:
             missed()
         }
@@ -133,20 +155,27 @@ struct RunningTranscriptSheet: View {
 
     private func missed() {
         guard endedOutcome != nil else {
-            drop(notice: "Waiting for the agent’s transcript")
+            running.notice = "Waiting for the agent’s transcript"
             return
         }
         endedMisses += 1
         guard endedMisses >= Self.endedMissLimit else {
-            drop(notice: "Waiting for the agent’s transcript")
+            running.notice = "Waiting for the agent’s transcript"
             return
         }
-        drop(notice: "No transcript was kept for this invocation")
+        clear(notice: "No transcript was kept for this invocation")
         stopped = true
     }
 
-    private func drop(notice: String?) {
+    private func resetBuffer(notice: String?) {
         buffer.drop()
+        parsedState = nil
+        running.notice = notice
+    }
+
+    private func clear(notice: String?) {
+        buffer.drop()
+        parsedState = nil
         running.presentation = nil
         running.omittedBefore = false
         running.unreadableRecords = 0
