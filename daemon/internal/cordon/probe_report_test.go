@@ -96,6 +96,11 @@ func TestRunProbeRefusesBadUsage(t *testing.T) {
 		{`{"unknown":1}`},
 		{`{"commands":[{"name":"x","argv":["launchctl"]}]}`},
 		{`{"preferences":[""]}`},
+		{`{"launchd_env":{"set":"PATH","unset":"FREESIDE_CORDON_PROBE_U","value":"v"}}`},
+		{`{"launchd_env":{"set":"FREESIDE_CORDON_PROBE_S","unset":"PATH","value":"v"}}`},
+		{`{"launchd_env":{"set":"FREESIDE_CORDON_PROBE_S","unset":"FREESIDE_CORDON_PROBE_S","value":"v"}}`},
+		{`{"launchd_env":{"set":"FREESIDE_CORDON_PROBE_S","unset":"FREESIDE_CORDON_PROBE_U","value":""}}`},
+		{`{"launchd_env":{"set":"FREESIDE_CORDON_PROBE_S","unset":"FREESIDE_CORDON_PROBE_U","value":"a\nb"}}`},
 		{`{} {}`},
 	} {
 		var out strings.Builder

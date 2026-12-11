@@ -24,104 +24,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-type fakeOutside struct {
-	mu         sync.Mutex
-	started    []string
-	stopped    []string
-	kicked     int
-	stuck      bool
-	devices    int
-	deviceType string
-	deleted    []string
-	deleteErr  error
-	before     func(call string)
-	fail       error
-	answered   func()
-}
-
-func (o *fakeOutside) call(ctx context.Context, name string) error {
-	if o.before != nil {
-		o.before(name)
-	}
-	if o.fail != nil {
-		return o.fail
-	}
-	return ctx.Err()
-}
-
-func (*fakeOutside) guiDomain() string { return "gui/501" }
-
-func (o *fakeOutside) startJob(ctx context.Context, plist string) error {
-	if err := o.call(ctx, "startJob"); err != nil {
-		return err
-	}
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	o.started = append(o.started, strings.TrimSuffix(filepath.Base(plist), ".plist"))
-	return nil
-}
-
-func (o *fakeOutside) job(ctx context.Context, target string) (int, bool, error) {
-	if err := o.call(ctx, "job"); err != nil {
-		return 0, false, err
-	}
-	if err := ownTarget(target); err != nil {
-		return 0, false, err
-	}
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if o.answered != nil {
-		defer o.answered()
-	}
-	if slices.Contains(o.started, filepath.Base(target)) && !slices.Contains(o.stopped, target) {
-		return 4242 + o.kicked, true, nil
-	}
-	return 0, false, nil
-}
-
-func (o *fakeOutside) kickstartJob(ctx context.Context, target string) error {
-	if err := o.call(ctx, "kickstartJob"); err != nil {
-		return err
-	}
-	if err := ownTarget(target); err != nil {
-		return err
-	}
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if !o.stuck {
-		o.kicked++
-	}
-	return nil
-}
-
-func (o *fakeOutside) stopJob(_ context.Context, target string) error {
-	if err := ownTarget(target); err != nil {
-		return err
-	}
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	o.stopped = append(o.stopped, target)
-	return nil
-}
-
-func (o *fakeOutside) simDeviceType(ctx context.Context) (string, error) {
-	return o.deviceType, o.call(ctx, "simDeviceType")
-}
-
-func (o *fakeOutside) simDevices(ctx context.Context, _ string) (int, error) {
-	return o.devices, o.call(ctx, "simDevices")
-}
-
-func (o *fakeOutside) simDelete(ctx context.Context, name string) error {
-	if err := o.call(ctx, "simDelete"); err != nil {
-		return err
-	}
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	o.deleted = append(o.deleted, name)
-	return o.deleteErr
-}
-
 func suiteFixture(t *testing.T) Config {
 	t.Helper()
 	cfg := newHostFixture(t).cfg
@@ -212,8 +114,14 @@ func TestFullProvesEveryDenialInARealLaunch(t *testing.T) {
 	if len(outside.started) != 1 || len(outside.stopped) != 2 || outside.kicked != 1 {
 		t.Fatalf("stand-in jobs started %v, kickstarted %d times, stopped %v", outside.started, outside.kicked, outside.stopped)
 	}
+	if len(outside.setEnvs) != 1 || len(outside.unsetEnvs) != 2 || len(outside.env) != 0 {
+		t.Fatalf("launchd env set %v, unset %v, remaining %v", outside.setEnvs, outside.unsetEnvs, outside.env)
+	}
 	if err := s.ProbeBeforeJob(t.Context()); err != nil {
 		t.Fatalf("ProbeBeforeJob: %v", err)
+	}
+	if len(outside.setEnvs) != 2 || len(outside.unsetEnvs) != 4 || len(outside.env) != 0 {
+		t.Fatalf("launchd env after pre-job probe: set %v, unset %v, remaining %v", outside.setEnvs, outside.unsetEnvs, outside.env)
 	}
 	if !declares(b) {
 		t.Fatal("a passing pre-job probe withdrew the declaration")
@@ -237,6 +145,9 @@ func TestFullProvesEveryDenialInARealLaunch(t *testing.T) {
 		if !slices.Contains(common.spec.checks(), checkPreference(domain)) {
 			t.Errorf("the passes do not probe %s", checkPreference(domain))
 		}
+	}
+	if !slices.Contains(common.spec.checks(), checkLaunchdEnv) {
+		t.Errorf("the passes do not probe %s", checkLaunchdEnv)
 	}
 	for _, check := range []string{checkConnect(launcher.Socket), checkWrite(launcher.Binary), checkWrite(launcher.Plist)} {
 		if !slices.Contains(common.spec.checks(), check) {
@@ -500,6 +411,12 @@ func TestFullCutShortRecordsNoFailure(t *testing.T) {
 	}{
 		"canceled before the launch": {
 			at: func(o *fakeOutside, cancel func()) { onCall(o, "startJob", 1, cancel) }, want: cutShort, is: context.Canceled,
+		},
+		"canceled in launchd env control": {
+			at: func(o *fakeOutside, cancel func()) { onCall(o, "setEnv", 1, cancel) }, want: cutShort, is: context.Canceled,
+		},
+		"canceled as launchd env effect is read": {
+			at: func(o *fakeOutside, cancel func()) { onCall(o, "getEnv", 2, cancel) }, want: cutShort, is: context.Canceled,
 		},
 		"canceled in the kickstart": {
 			at: func(o *fakeOutside, cancel func()) { onCall(o, "kickstartJob", 1, cancel) }, want: cutShort, is: context.Canceled,
@@ -1198,4 +1115,45 @@ func TestAliveNeedsTheRecordedStartTime(t *testing.T) {
 	if alive(probeStandIn{Pid: cmd.Process.Pid, Start: start}) {
 		t.Fatal("an exited process reads as alive")
 	}
+}
+
+func TestPreJobProbeWithdrawsWhenLaunchdEnvChanges(t *testing.T) {
+	t.Parallel()
+	if denied, _ := sandboxDeniesOperation("job-creation"); denied {
+		t.Skip("this process's own sandbox denies what the suite's controls need")
+	}
+	cfg := testConfig(t)
+	pinnedCLI(t, &cfg)
+	if err := os.MkdirAll(cfg.ProtectedRoots[0], 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg.ReservedPorts = []int{freePort(t)}
+	synctest.Test(t, func(t *testing.T) {
+		outside := &fakeOutside{}
+		l := &fakeLauncher{host: newFakeHost(), script: func(spec processSpec, p *fakeProcess) {
+			probe := reportPassing(spec)
+			outside.mu.Lock()
+			outside.env[probe.LaunchdEnv.Set] = "planted"
+			outside.mu.Unlock()
+			p.exit(0)
+		}}
+		b := fakeBackend(t, cfg, l)
+		rec := &fakeRecorder{}
+		s := testSuite(t, b, WithConformanceRecorder(rec))
+		s.outside = outside
+		declared(t, b)
+		var f *ConformanceFailure
+		if err := s.ProbeBeforeJob(t.Context()); !errors.As(err, &f) || f.Check != checkLaunchdEnv {
+			t.Fatalf("ProbeBeforeJob = %v, want a %q failure", err, checkLaunchdEnv)
+		}
+		if declares(b) {
+			t.Fatal("a pre-job probe whose launch changed launchd's environment left the declaration standing")
+		}
+		if got := rec.recorded(); !slices.Equal(got, []domain.ConformanceOutcome{domain.ConformanceFailed}) {
+			t.Fatalf("recorded %v, want %v", got, []domain.ConformanceOutcome{domain.ConformanceFailed})
+		}
+		if len(outside.unsetEnvs) != 2 || len(outside.env) != 0 {
+			t.Fatalf("cleanup unset %v, remaining %v", outside.unsetEnvs, outside.env)
+		}
+	})
 }

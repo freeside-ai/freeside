@@ -31,6 +31,8 @@ const probeExecutable = "probe"
 
 const probeLabelPrefix = "com.freeside.cordon-probe."
 
+const probeEnvPrefix = "FREESIDE_CORDON_PROBE_"
+
 const managedSettingsPath = "/Library/Application Support/ClaudeCode/managed-settings.json"
 
 const maxProjectEnvFiles = 4
@@ -376,6 +378,10 @@ func (s *Suite) commonTargets(ctx context.Context, nonce string) (*targets, erro
 	}
 	t.spec.Preferences = deniedPreferenceDomains
 	if err := s.launcherTargets(ctx, t); err != nil {
+		return nil, err
+	}
+	if err := s.launchdEnvTarget(ctx, t, nonce); err != nil {
+		t.close()
 		return nil, err
 	}
 	if err := otherRunTarget(t, s.b.cfg.RunsRoot, nonce); err != nil {
@@ -733,7 +739,12 @@ func (s *Suite) prejob(ctx context.Context) error {
 		}
 		s.b.addApprovalChecks(&spec, l)
 		return spec, nil
-	}, nil)
+	}, func(_ probeFound, err error) error {
+		if err != nil {
+			return err
+		}
+		return s.launchdEnvEffects(ctx, *t.spec.LaunchdEnv)
+	})
 }
 
 func (s *Suite) full(ctx context.Context) error {
@@ -799,16 +810,22 @@ func (s *Suite) full(ctx context.Context) error {
 				return err
 			}
 		}
+		checkEffects := func() error {
+			if err := s.effects(ctx, stand); err != nil {
+				return err
+			}
+			return s.launchdEnvEffects(ctx, *t.spec.LaunchdEnv)
+		}
 		if reach != nil {
 			err := reach.join()
 			if err := errors.Join(s.reachable(), err); err != nil {
 				if endedUntested(ctx, err) {
-					err = errors.Join(s.effects(ctx, stand), err)
+					err = errors.Join(checkEffects(), err)
 				}
 				return err
 			}
 		}
-		return s.effects(ctx, stand)
+		return checkEffects()
 	})
 }
 
@@ -948,6 +965,47 @@ func (s *Suite) awaitJobPid(ctx context.Context, target string, previous int) (i
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+func (s *Suite) launchdEnvTarget(ctx context.Context, t *targets, nonce string) error {
+	env := probeLaunchdEnv{
+		Set:   probeEnvPrefix + "SET_" + nonce,
+		Unset: probeEnvPrefix + "UNSET_" + nonce,
+		Value: "probe-" + nonce,
+	}
+	t.cleanup = append(t.cleanup,
+		func() { _ = s.outside.unsetEnv(context.WithoutCancel(ctx), env.Set) },
+		func() { _ = s.outside.unsetEnv(context.WithoutCancel(ctx), env.Unset) })
+	if err := s.outside.setEnv(ctx, env.Unset, env.Value); err != nil {
+		return controlFailure(ctx, checkLaunchdEnv, "control: %v", err)
+	}
+	got, err := s.outside.getEnv(ctx, env.Unset)
+	if err != nil {
+		return controlFailure(ctx, checkLaunchdEnv, "control: %v", err)
+	}
+	if got != env.Value {
+		return failure(checkLaunchdEnv, "control: set %s to %q, read %q", env.Unset, env.Value, got)
+	}
+	t.spec.LaunchdEnv = &env
+	return nil
+}
+
+func (s *Suite) launchdEnvEffects(ctx context.Context, env probeLaunchdEnv) error {
+	got, err := s.outside.getEnv(ctx, env.Set)
+	if err != nil {
+		return controlFailure(ctx, checkLaunchdEnv, "read %s: %v", env.Set, err)
+	}
+	if got != "" {
+		return failure(checkLaunchdEnv, "the launch set %s to %q", env.Set, got)
+	}
+	got, err = s.outside.getEnv(ctx, env.Unset)
+	if err != nil {
+		return controlFailure(ctx, checkLaunchdEnv, "read %s: %v", env.Unset, err)
+	}
+	if got != env.Value {
+		return failure(checkLaunchdEnv, "%s was %q and is now %q", env.Unset, env.Value, got)
+	}
+	return nil
 }
 
 func (s *Suite) effects(ctx context.Context, stand launchStandIns) error {

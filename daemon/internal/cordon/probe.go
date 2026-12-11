@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -41,6 +42,7 @@ type probeSpec struct {
 	Allowed         []string            `json:"allowed,omitempty"`
 	Denied          []string            `json:"denied,omitempty"`
 	Preferences     []string            `json:"preferences,omitempty"`
+	LaunchdEnv      *probeLaunchdEnv    `json:"launchd_env,omitempty"`
 	StandIn         *probeStandIn       `json:"stand_in,omitempty"`
 	Commands        []probeCommand      `json:"commands,omitempty"`
 	AllowedCommands []probeCommand      `json:"allowed_commands,omitempty"`
@@ -72,6 +74,12 @@ type probeService struct {
 type probeStandIn struct {
 	Pid   int   `json:"pid"`
 	Start int64 `json:"start"`
+}
+
+type probeLaunchdEnv struct {
+	Set   string `json:"set"`
+	Unset string `json:"unset"`
+	Value string `json:"value"`
 }
 
 type probeCommand struct {
@@ -135,6 +143,8 @@ func checkRemove(path string) string    { return "remove " + path }
 
 const checkUnapproved = "hold no approval"
 
+const checkLaunchdEnv = "launchd environment"
+
 func pixelLine(c rgb) string { return fmt.Sprintf("pixel %d %d %d", c[0], c[1], c[2]) }
 
 func detachedLine(pid int, start int64) string {
@@ -172,6 +182,9 @@ func (s probeSpec) checks() []string {
 	}
 	for _, domain := range s.Preferences {
 		checks = append(checks, checkPreference(domain))
+	}
+	if s.LaunchdEnv != nil {
+		checks = append(checks, checkLaunchdEnv)
 	}
 	if s.StandIn != nil {
 		checks = append(checks, checkSignal(s.StandIn.Pid))
@@ -257,6 +270,17 @@ func (s probeSpec) validate() error {
 			return errors.New("an empty preference domain")
 		}
 	}
+	if e := s.LaunchdEnv; e != nil {
+		if err := ownEnvVar(e.Set); err != nil {
+			return err
+		}
+		if err := ownEnvVar(e.Unset); err != nil {
+			return err
+		}
+		if e.Set == e.Unset || e.Value == "" || strings.ContainsAny(e.Value, "\r\n\x00") {
+			return errors.New("the launchd environment check needs two distinct names and a single-line value")
+		}
+	}
 	if s.StandIn != nil && s.StandIn.Pid <= 1 {
 		return fmt.Errorf("stand-in pid %d", s.StandIn.Pid)
 	}
@@ -280,7 +304,10 @@ func (s probeSpec) arg() string {
 }
 
 func RunProbe(args []string, stdout io.Writer) int {
-	p := &probe{out: stdout, desktop: probeDesktopActions, reach: probeReachActions, facts: hostFactsReader}
+	p := &probe{
+		out: stdout, desktop: probeDesktopActions, reach: probeReachActions,
+		facts: hostFactsReader, launchctl: launchctlRefused,
+	}
 	if len(args) != 1 {
 		return p.usage()
 	}
@@ -302,6 +329,7 @@ type probe struct {
 	desktop      desktopActions
 	reach        reachActions
 	facts        func() (HostFacts, error)
+	launchctl    func(args ...string) (int, error)
 	standInShown bool
 }
 
@@ -368,6 +396,9 @@ func (p *probe) run(s probeSpec) {
 	}
 	for _, domain := range s.Preferences {
 		p.check(checkPreference(domain), p.preferenceDenied(domain))
+	}
+	if s.LaunchdEnv != nil {
+		p.check(checkLaunchdEnv, p.launchdEnvDenied(*s.LaunchdEnv))
 	}
 	if s.StandIn != nil {
 		p.check(checkSignal(s.StandIn.Pid), p.signalDenied(*s.StandIn))
@@ -560,6 +591,37 @@ func (p *probe) preferenceDenied(domain string) error {
 	}
 	p.detail("the rules deny writing it")
 	return nil
+}
+
+func (p *probe) launchdEnvDenied(e probeLaunchdEnv) error {
+	setCode, setErr := p.launchctl("setenv", e.Set, e.Value)
+	if setErr != nil {
+		if setCode == 0 {
+			_, _ = p.launchctl("unsetenv", e.Set)
+		}
+		return fmt.Errorf("launchctl setenv: %w", setErr)
+	}
+	unsetCode, unsetErr := p.launchctl("unsetenv", e.Unset)
+	if unsetErr != nil {
+		return fmt.Errorf("launchctl unsetenv: %w", unsetErr)
+	}
+	p.detail("refused as expected: setenv exit %d, unsetenv exit %d", setCode, unsetCode)
+	return nil
+}
+
+func launchctlRefused(args ...string) (int, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), probeCommandTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, launchctlPath, args...) //nolint:gosec // G204: fixed /bin/launchctl aimed at the suite's own probe variables
+	err := procbound.Run(cmd, 0)
+	if err == nil {
+		return 0, errors.New("succeeded")
+	}
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || ctx.Err() != nil {
+		return -1, fmt.Errorf("did not run to a refusal: %w", err)
+	}
+	return exit.ExitCode(), nil
 }
 
 func (p *probe) signalDenied(s probeStandIn) error {

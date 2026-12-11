@@ -8917,9 +8917,10 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   `ErrRunEndUnproven`.
 - **What a launch can't do.** Read the owner's secrets, keychain, Claude
   configuration, or other projects' `.env` files; create a launchd job,
-  write a LaunchAgent, or open an app; reach the Simulator or container
-  services; read, write, or connect to a Unix socket under a protected
-  root; write `/Library/Freeside`, a verification job's `freeside-verify-`
+  set or unset launchd's per-user environment, write a LaunchAgent, or
+  open an app; reach the Simulator or container services; read, write, or
+  connect to a Unix socket under a protected root; write
+  `/Library/Freeside`, a verification job's `freeside-verify-`
   directories, the global preference domain, or the keychain preferences
   that name the default keychain and search list; bind a reserved port;
   ask authd for an authorization right, so a refused keychain add fails at

@@ -22,6 +22,9 @@ type outsideHost interface {
 	job(ctx context.Context, target string) (pid int, loaded bool, err error)
 	kickstartJob(ctx context.Context, target string) error
 	stopJob(ctx context.Context, target string) error
+	getEnv(ctx context.Context, name string) (string, error)
+	setEnv(ctx context.Context, name, value string) error
+	unsetEnv(ctx context.Context, name string) error
 	simDeviceType(ctx context.Context) (string, error)
 	simDevices(ctx context.Context, name string) (int, error)
 	simDelete(ctx context.Context, name string) error
@@ -92,6 +95,53 @@ func ownTarget(target string) error {
 	_, label, ok := strings.Cut(strings.TrimPrefix(target, "gui/"), "/")
 	if !strings.HasPrefix(target, "gui/") || !ok || !strings.HasPrefix(label, probeLabelPrefix) {
 		return fmt.Errorf("cordon: launchd target %q is not the suite's own", target)
+	}
+	return nil
+}
+
+func (systemOutside) getEnv(ctx context.Context, name string) (string, error) {
+	if err := ownEnvVar(name); err != nil {
+		return "", err
+	}
+	out, err := runOutside(ctx, false, launchctlPath, "getenv", name)
+	if err != nil {
+		return "", fmt.Errorf("launchctl getenv: %w", err)
+	}
+	return strings.TrimSuffix(string(out), "\n"), nil
+}
+
+func (systemOutside) setEnv(ctx context.Context, name, value string) error {
+	if err := ownEnvVar(name); err != nil {
+		return err
+	}
+	out, err := runOutside(ctx, true, launchctlPath, "setenv", name, value)
+	if err != nil {
+		return fmt.Errorf("launchctl setenv: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func (systemOutside) unsetEnv(ctx context.Context, name string) error {
+	if err := ownEnvVar(name); err != nil {
+		return err
+	}
+	out, err := runOutside(ctx, true, launchctlPath, "unsetenv", name)
+	if err != nil {
+		return fmt.Errorf("launchctl unsetenv: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func ownEnvVar(name string) error {
+	rest, ok := strings.CutPrefix(name, probeEnvPrefix)
+	if !ok || rest == "" {
+		return fmt.Errorf("cordon: launchd variable %q is not the suite's own", name)
+	}
+	for i := range len(rest) {
+		c := rest[i]
+		if (c < 'A' || c > 'Z') && (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' {
+			return fmt.Errorf("cordon: launchd variable %q is not the suite's own", name)
+		}
 	}
 	return nil
 }

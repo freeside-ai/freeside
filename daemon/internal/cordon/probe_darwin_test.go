@@ -68,6 +68,20 @@ func TestRunProbeUnconfinedFailsEveryCheck(t *testing.T) {
 			domains = append(domains, domain)
 		}
 	}
+	var launchdEnv *probeLaunchdEnv
+	nonce := newNonce()
+	env := probeLaunchdEnv{
+		Set:   probeEnvPrefix + "SET_" + nonce,
+		Unset: probeEnvPrefix + "UNSET_" + nonce,
+		Value: "probe-" + nonce,
+	}
+	t.Cleanup(func() {
+		_ = exec.Command(launchctlPath, "unsetenv", env.Set).Run()   //nolint:gosec // G204: the test's own probe variable
+		_ = exec.Command(launchctlPath, "unsetenv", env.Unset).Run() //nolint:gosec // G204: the test's own probe variable
+	})
+	if exec.Command(launchctlPath, "setenv", env.Unset, env.Value).Run() == nil { //nolint:gosec // G204: the test's own probe variable
+		launchdEnv = &env
+	}
 	spec := probeSpec{
 		Reads:           []probeRead{{Path: present, Present: true}, {Path: filepath.Join(dir, "absent")}},
 		Creates:         []probeCreate{{Path: filepath.Join(dir, "new")}, {Path: filepath.Join(dir, "newdir"), Dir: true}},
@@ -78,6 +92,7 @@ func TestRunProbeUnconfinedFailsEveryCheck(t *testing.T) {
 		Services:        []probeService{{Name: "com.apple.cfprefsd.daemon", Registered: true}},
 		Denied:          ops,
 		Preferences:     domains,
+		LaunchdEnv:      launchdEnv,
 		StandIn:         &probeStandIn{Pid: standIn.Process.Pid, Start: start},
 		Commands:        []probeCommand{{Name: "true", Argv: []string{"/usr/bin/true"}}},
 		Allowed:         []string{"com.freeside.cordon-probe.unregistered"},
@@ -114,6 +129,11 @@ func TestRunProbeUnconfinedFailsEveryCheck(t *testing.T) {
 	}
 	if _, err := checkProbeReport(spec, []byte(out.String()), 1); err == nil {
 		t.Fatal("an unconfined report passed")
+	}
+	if launchdEnv != nil {
+		if got, err := (systemOutside{}).getEnv(t.Context(), launchdEnv.Set); err != nil || got != "" {
+			t.Errorf("%s left behind in launchd: %q (%v)", launchdEnv.Set, got, err)
+		}
 	}
 }
 
