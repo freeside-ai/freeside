@@ -1637,7 +1637,7 @@ Revision 49 ("Operator-Declared Publication Branches"):
 Revision 50 ("Protected User-Prompt Delivery"):
 
 1. **New Claude invocations receive the complete user prompt through a
-   protected file** (Section [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes)):
+   protected file** (Section [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes)):
    Ward seeds at most 1 MiB of UTF-8 input into an owned volume, independently
    observes the root-owned, mode-0400 file and its digest, and journals the
    volume binding before writer creation. The writer mounts it read-only
@@ -2574,7 +2574,7 @@ The client work is #1732 and #1033.)
    was admissible only at the commit it was built from, so every base advance
    cost a rebuild and a re-pin even when nothing the image baked had changed.
    The image record now carries its environment inputs, and the image serves
-   any base that leaves them unchanged (Section [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Golden Agent and
+   any base that leaves them unchanged (Section [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), Golden Agent and
    Project Images). Rejected: keeping equality; and comparing package versions
    alone, which misses installation configuration, the toolchain, and the
    preparation implementation.
@@ -2939,7 +2939,7 @@ The client work is #1798 to #1803.)
    only the connector's target. The daemon host composes the runner in-process
    and runs no separate runner process; the control plane keeps the journal,
    seeding, export authentication, the gauntlet, and publication (Section
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Execution
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), Execution
    Hosts). Rejected: a second daemon per host; a Section
    [5.9](../plan.md#59-durability-effectively-once) standby, which serves no work; driving
    `container` over SSH, because the proxy, the gate's proofs, and the suite run
@@ -3012,7 +3012,7 @@ The client work is #1798 to #1803.)
    forwards over the runner session, and the control plane substitutes and
    originates the provider connection, revision 94's control-plane
    injection (Section
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Execution
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), Execution
    Hosts). Rejected: relaying the writer's opaque TLS bytes to the control
    plane's listener, which would make that token-holding listener admit
    remote connections.
@@ -3233,7 +3233,7 @@ The client work is #1798 to #1803.)
    records the card's exact recipe digest or registry hosts in its own
    trusted policy, for the card's repository only, and project-image upkeep
    then builds a new image at the tip under it, with the positive run and
-   masked-cache proof, as onboarding does (Section [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes)). Section [5.8](../plan.md#58-control-plane-trust)
+   masked-cache proof, as onboarding does (Section [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes)). Section [5.8](../plan.md#58-control-plane-trust)
    names the approved card as a reviewed change to recipe approval and the
    registry set, beside the operator's own edit; an adopted host still meets
    Section [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency)'s public-registry criterion. This returns to the
@@ -3259,7 +3259,7 @@ The client work is #1798 to #1803.)
    choose which module versions are fetched but never where from. The gate
    then admits a `go.mod` or `go.sum` change whose required modules
    `go.sum` pins, when the registry set declares the proxy (Section
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes)), lifting revision 92's refusal of every Go dependency change. A
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes)), lifting revision 92's refusal of every Go dependency change. A
    `go.sum` checksum mismatch, a module version the proxy answers 404 or
    410 for, or a `go.mod` Go refuses to read is a failed install the
    candidate caused. Rejected: a module
@@ -3303,7 +3303,7 @@ The client work is #1798 to #1803.)
    across plans; and an account manager outside Freeside, which would make
    the same selection and leave the terms question where it is.
 2. **`subscription_injected` and `api_key_isolated` are held, and nothing
-   schedules them.** Their design text stays in Sections [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency) and [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes),
+   schedules them.** Their design text stays in Sections [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency) and [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes),
    marked as held; lifting the hold is a later revision. #2175, #2173, and
    #2174 stay open and deferred. Hosts the owner does not physically hold,
    and host-run writers on either Mac, keep waiting; they never fall back to
@@ -3339,7 +3339,7 @@ The client work is #1798 to #1803.)
    overhead of the VM its containers run in, on the instance budget and on an
    execution host's budget alike, and every never-fits check and the runner's
    fail-closed refusal compare that sum with the budget, naming both parts
-   (Sections [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency), Machine Capacity, and [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Placement). On Apple
+   (Sections [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency), Machine Capacity, and [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), Placement). On Apple
    container 1.1.0 a VM that has run a build costs the host 137 to 155 MiB
    above its declared size and keeps it until delete
    ([ward density spike](../spikes/ward-density.md)), so reserving the
@@ -3584,7 +3584,7 @@ The client work is #1798 to #1803.)
    The project image verifies the Linux-clean checks and the macOS
    verification executor the Apple-only ones, both networkless; `images/`
    stays out because the agent bases stay operator-built, and control-plane
-   paths stay operator-authored as before (Sections [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes) and [11](../plan.md#11-roadmap-build-order-and-coordination)). This
+   paths stay operator-authored as before (Sections [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes) and [11](../plan.md#11-roadmap-build-order-and-coordination)). This
    overturns revision 92 item 2 (`daemon/` first, then `api/`, `scripts/`,
    and `docs/`, with `app/` out until a macOS execution class exists) and
    revision 99 item 6 (Freeside's `daemon/` onboarding as wave 9's exit
@@ -3715,7 +3715,7 @@ The client work is #1798 to #1803.)
 6. **Runner hosts need the control plane's runner protocol version, not its
    build.** A drain covers every host, a host on another version is awaiting
    update, and a runner host installs the control plane's build when idle
-   (Section [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes),
+   (Section [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes),
    Execution Hosts). This overturns two rules revision 94 set there: the same
    build on every host, and a runner whose build the control plane's protocol
    version does not accept treated as unreachable until upgraded. Rejected: updating runners before the control plane with
@@ -3781,7 +3781,7 @@ Nothing in this revision is built yet: tracker #3113 carries the work, and
    misses privileged jobs on other triggers.
 3. **Repository-specific protection is a profile-review choice, and
    Freeside's profile protects none** (Sections
-   [3.1](../plan.md#31-autonomy-inside-the-ward), [5.8](../plan.md#58-control-plane-trust),
+   [3.1](../plan.md#31-autonomy-inside-the-boundary), [5.8](../plan.md#58-control-plane-trust),
    and [11](../plan.md#11-roadmap-build-order-and-coordination)). A protected path
    still blocks with no per-run waiver. A Freeside candidate that edits a
    check script is graded by its own edit, and the plan's materiality gate
@@ -3848,7 +3848,7 @@ review of #3128's pull request;
 ## Revision 120 ("Tasks May Edit the Image Definitions; the Operator Still Builds Them"):
 
 1. **Freeside manages `images/`, and the agent bases stay operator-built**
-   (Sections [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes)
+   (Sections [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes)
    and [11](../plan.md#11-roadmap-build-order-and-coordination)). A task may edit the
    agent-base and exporter definitions under `images/`, and the edit
    publishes with no finding, like any unprotected path. Nothing in
@@ -3930,7 +3930,7 @@ settings pane and the layers, #3146 the duplicate search, #3147 the
 1. **A macOS verification job may bind and connect at its slot's reserved
    ports on the host's own addresses, and nowhere else** (Sections
    [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency),
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), and
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), and
    [14](../plan.md#14-risks)). The sandbox can't tell loopback from the host's other
    addresses, so the allowance covers them all, over TCP or UDP. A slot's
    reserved ports are a small fixed set, disjoint from every other slot's,
@@ -4044,7 +4044,7 @@ in place of a fixed one. Every container the daemon starts on its own
 reserves memory, and only a command the operator runs by hand stays outside
 the budget. One builder per daemon becomes a builder limit in the instance
 settings, starting at one (Section
-[5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes)). And
+[5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes)). And
 `freesided execution pause` and `execution resume` are a use of the durable
 operator stop, never the update drain, and a third sanctioned lifecycle path
 (Section [5.2](../plan.md#52-the-daemon-and-its-supervisor)).
@@ -4104,7 +4104,7 @@ Nothing in this revision is built yet: tracker #3231 builds it.
 ## Revision 127 ("Ward Holds a Proof per Configuration"):
 
 1. **A conformance declaration is per configuration** (Section
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes)). The ward
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes)). The ward
    backend yields one configuration per writer image and holds a proof for
    each image in use. Admission and its later re-checks judge an attempt
    by the newest record for the configuration its admission names, so
@@ -4151,7 +4151,7 @@ decision (revision 78).
 ## Revision 129 ("Exclude Ignored Hydration Output at Import"):
 
 1. **Base-ignored additions leave the candidate under every profile**
-   (Section [5.6](../plan.md#56-the-gauntlet-workspace-handoff-import-and-clean-verification)). An addition
+   (Section [5.6](../plan.md#56-the-gauntlet-workspace-handoff-import-and-verification)). An addition
    the exact base ignores and doesn't track, at or beneath its path, is
    excluded whether or not it is in scope, and under specification imports
    too. Nested repositories, such as Swift package checkouts, qualify. For an
@@ -4193,7 +4193,7 @@ produces those shapes and prod started on a fresh database (#3265).
 ## Revision 131 ("Exclude Ignored Symlinks at Import"):
 
 1. **A base-ignored symlink addition leaves the candidate**
-   (Section [5.6](../plan.md#56-the-gauntlet-workspace-handoff-import-and-clean-verification)).
+   (Section [5.6](../plan.md#56-the-gauntlet-workspace-handoff-import-and-verification)).
    A new symlink the exact base ignores and doesn't track at or beneath its
    path is excluded like an ignored regular file or nested repository, and
    its `non_regular_change` finding drops with it. Git judges it by its own
@@ -4215,7 +4215,7 @@ and depends on agent behavior.
 
 1. **The operator may watch a running stage's writer, under five
    conditions** (Section
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Writer
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), Writer
    Outcome Authority). The view is read-only; the daemon pulls only the
    transcript, as untrusted bytes, and the writer gains no outbound channel
    or egress; its content is checked with
@@ -4228,7 +4228,7 @@ and depends on agent behavior.
    covered.
 2. **The evidence channel stays the only route that keeps a writer's
    transcript** (Sections
-   [5.6](../plan.md#56-the-gauntlet-workspace-handoff-import-and-clean-verification)
+   [5.6](../plan.md#56-the-gauntlet-workspace-handoff-import-and-verification)
    and [12](../plan.md#12-exit-criteria-definitions)). The live view is neither
    gauntlet channel; content it shows without its scan, or anything it
    stores, counts as escaped output.
@@ -4282,7 +4282,7 @@ other trusts.
 ## Revision 134 ("Cordoned Runs Are the Default Writer Class"):
 
 1. **A writer runs cordoned on the daemon's host by default** (Section
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes),
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes),
    Cordoned Runs). The implementer and the remediator run as ordinary processes
    under the owner's account, with no VM, held by fixed denials: no reading the
    owner's credentials or the login keychain or using them through a key agent,
@@ -4294,13 +4294,13 @@ other trusts.
    review of each action is a second check, not a boundary.
 2. **The class is `cordoned_host_process`, with capabilities of its own**
    (Section
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes),
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes),
    Operating Modes). `unattended` admits it on its own conformance. The runner
    minimum is per class: a cordoned run needs none of the ward's handoff or
    enforced-egress capabilities, and a warded run none of the cordon's. Its
    handoff exports only after the daemon shows that no process of the run is
    alive (Section
-   [5.6](../plan.md#56-the-gauntlet-workspace-handoff-import-and-clean-verification)).
+   [5.6](../plan.md#56-the-gauntlet-workspace-handoff-import-and-verification)).
    It runs on the daemon's host only, in every instance tier (Section
    [10](../plan.md#10-operations-and-onboarding)).
 3. **Warded runs stay** for clean verification, which this revision leaves
@@ -4353,14 +4353,14 @@ Nothing in this revision is built yet: tracker #3462 builds it.
 ## Revision 135 ("A Cordoned Candidate Is Verified Cordoned"):
 
 1. **A cordoned candidate's macOS-host checks run cordoned** (Section
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), Cordoned
    Verification). They run on the daemon's host as the daemon's own account,
    under a verifier rule file, in every instance tier, and the verdict is
    recorded as cordoned. The job holds no credential and runs no agent, and
    it captures in-process renders only, never a Simulator, a window, or the
    screen. The recipe's Linux commands stay in the ward.
 2. **The candidate's writers pick the class** (Section
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), Cordoned
    Verification). A candidate is verified cordoned only when Freeside runs
    wrote every change in it and each ran cordoned, in every verification of
    it. A warded candidate, one a warded or uncordoned run helped write, and a
@@ -4369,14 +4369,14 @@ Nothing in this revision is built yet: tracker #3462 builds it.
    a project's or a task's cordoned candidates to the slot executor by an
    explicit setting, and the verdict is then the slot executor's.
 3. **The class is `cordoned_host_verification`, with four capabilities of its
-   own** (Section [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes)):
+   own** (Section [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes)):
    read denial, confinement, host protection, and a proven job end.
    `unattended` admits it on its own conformance, on the daemon's host only,
    and not before #3550 keeps secrets out of every process the daemon starts.
    It proves no teardown by uid, no packet filter, and no login session of
    its own.
 4. **The writer cordon widens to keep writers out of a job** (Section
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), Cordoned
    Runs): no read or write of a job's own directories, no write to the cordoned
    verifier's own toolchain and caches or to the preferences a job reads, and
    no bind of a job's ports. The owner's temporary directory and Clang module
@@ -4434,7 +4434,7 @@ which GitHub doesn't allow.
 ## Revision 137 ("Cordoned Runs on Several Hosts"):
 
 1. **Cordoned runs execute on any eligible host, as its run account** (Section
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned Runs
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), Cordoned Runs
    and Execution Hosts). One daemon, on the daemon's host, starts them. The
    run account is the owner's there and the standard account `agent` on an
    extra host. Cordoned is the first runner class and the ward the second.
@@ -4443,7 +4443,7 @@ which GitHub doesn't allow.
    review, import, publication, and every warded launch stay on the daemon's
    host.
 2. **An extra host holds no stored credential** (Section
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Execution
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), Execution
    Hosts). The token travels with each launch to the run's supervisor on an
    inherited pipe, never through a login shell. A host is trusted with each
    run's token while it runs, the task's inputs, and its report of a run's
@@ -4457,7 +4457,7 @@ which GitHub doesn't allow.
    launches stay on the daemon's host until a later revision. No execution
    host runs a self-hosted Actions runner.
 3. **A cordoned candidate gets a self-check on a host** (Section
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), Cordoned
    Verification). After import, on a fresh checkout of the imported commit,
    under the writer's cordon with no credential and no agent. It proves the
    recipe passed there for that commit, not a clean room; CI and the owner's
@@ -4465,7 +4465,7 @@ which GitHub doesn't allow.
    pull request. Revision 135's class and its walls go. A failed required
    command still blocks publication.
 4. **The Simulator and desktop control are standing project settings**
-   (Section [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes),
+   (Section [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes),
    Cordoned Runs), honored only on a host whose run account isn't the daemon
    owner's and recorded as uncordoned. Desktop control covers capture and
    input, needs the console approvals, runs only while the run account holds
@@ -4474,7 +4474,7 @@ which GitHub doesn't allow.
    projects with it. A Simulator run exports only after its devices are shut
    down and deleted. Revision 134's per-run grants go.
 5. **Hosts are fleet-managed and show trouble as states** (Section
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Execution
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), Execution
    Hosts). Freeside asks for no step per run and none of its own per host; the
    console steps macOS requires are fleet setup. No desktop session, no
    reach, a failed proof, or another build makes a host ineligible with one
@@ -4487,14 +4487,14 @@ which GitHub doesn't allow.
    [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency)); #3476 and
    #3477 are held until extra hosts run.
 8. **A project may onboard with no project image** (Section
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Golden Agent
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), Golden Agent
    and Project Images): its recipe is bound by its own digest, it runs
    cordoned only, and every candidate of it gets the self-check.
 9. **Each project's files pick tool versions** through native managers, on
    a fixed `PATH` list the same on every host; mise waits on #3599 and #3601.
    What Freeside itself runs on a host comes from paths no run can write.
 10. **The operator can steer a running writer** (Section
-    [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Writer
+    [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), Writer
     Outcome Authority), on a tracker started by fiat; ACP interactive
     attachment stays in Phase 3.
 11. **The owner accepts the residuals** (Section [14](../plan.md#14-risks)): a run
@@ -4644,7 +4644,7 @@ step.
 
 1. **A Simulator run's host deletes the devices the run marked and holds for
    the rest** (Section
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), Cordoned
    Runs and The First Ward Gate). Each run gets a prefix for its devices'
    names. At its end the host deletes each device that carries it and wasn't
    there before the run, and the export waits, with no timeout, while any
@@ -4652,12 +4652,12 @@ step.
    revision 134's "the devices the run created", which macOS gives no
    reliable way to tell.
 2. **The owner accepts two limits** (Sections
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes) and
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes) and
    [14](../plan.md#14-risks)): a stopped device without the prefix stays, with whatever
    the run put in it, so a run can stop one before it ends and avoid the
    hold; and a device already running when the run started isn't covered.
 3. **One Simulator run per host at a time** (Section
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), Cordoned
    Runs), held runs included. The plan left this to the unit that builds
    the device shutdown, if it couldn't tell one run's devices from another's.
 
@@ -4727,7 +4727,7 @@ memory.
 ## Revision 144 ("The New Build's Proof Reads an Old Build's Run"):
 
 1. **A started cordoned run's end is read on its host's current proof**
-   (Section [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes),
+   (Section [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes),
    Execution Hosts): once such a run has started, the passed proof of the
    configuration its host runs now authorizes reading its end. Its admitted
    configuration still authorizes its launch, and nothing else does.
@@ -4742,7 +4742,7 @@ host, and dropping the configuration check with no check before a relaunch.
 ## Revision 145 ("An Approved Host Runs Cordoned Work on Its Own Proof"):
 
 1. **The desktop fallback lifts per host** (Section
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), Cordoned
    Runs): a current cordoned pass, made under the approvals the host holds
    now, opens an approved host to cordoned writers and checks again. Without
    one, the host runs only projects with the desktop setting, in every
@@ -4750,7 +4750,7 @@ host, and dropping the configuration check with no check before a relaunch.
    started from a terminal, or holds only one approval can't have that pass.
    A Simulator-only run stays refused on an approved host.
 2. **The daemon's host keeps its rule** (Section
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Host states):
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), Host states):
    it runs no cordoned work while the program that starts runs there holds
    either approval, and no proof lifts that.
 3. **The owner accepts two risks** (Section [14](../plan.md#14-risks)): code a cordoned
@@ -4886,7 +4886,7 @@ run's setup doesn't need.
 ## Revision 148 ("A Person Adopts a Swift Manifest Change on a Card"):
 
 1. **Image upkeep answers a Swift manifest change with an adoption card**
-   (Section [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes),
+   (Section [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes),
    Project-image upkeep). The card is bound to its refusal record, the
    package directory, and the SHA-256 digests of the tip's `Package.swift`
    and `Package.resolved`. Approving it records that pair for the
@@ -4949,7 +4949,7 @@ request;
 
 1. **Two execution modes replace the role split, with cordoned mode as the
    default** (Section
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), Cordoned
    Runs, Operating Modes, and Execution Hosts; Sections
    [1](../plan.md#1-what-freeside-is), [2](../plan.md#2-goals-and-non-goals),
    [5.1](../plan.md#51-overview), [5.3](../plan.md#53-execution-stagedriver-and-reviewsource),
@@ -4978,10 +4978,10 @@ request;
    every role as later work. The Simulator and desktop-control settings stay
    limited to writers and checks only.
 2. **Cordoned mode starts no ward** (Section
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), Cordoned
    Verification and macOS Execution; Sections
    [5.5](../plan.md#55-the-ci-trust-boundary),
-   [5.6](../plan.md#56-the-gauntlet-workspace-handoff-import-and-clean-verification),
+   [5.6](../plan.md#56-the-gauntlet-workspace-handoff-import-and-verification),
    [5.15](../plan.md#515-evidence-and-images), [6](../plan.md#6-verification), and
    [7](../plan.md#7-review-policy)). Every candidate in cordoned mode gets cordoned
    checks for every recipe command (including commands naming the project
@@ -5012,7 +5012,7 @@ request;
    cordoned reviewers accept the shared-host residual** (Section
    [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency), Machine
    Capacity and Research for the Specifier; Section
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), Cordoned
    Runs; Section [7](../plan.md#7-review-policy); Section [14](../plan.md#14-risks)). Cordoned
    specifier, researcher, and reviewer launches run under `host_open` while
    keeping their existing launch shapes (no web tool on the specifier; search
@@ -5063,7 +5063,7 @@ request;
 
 1. **A running reviewer joins the live view, under the writer's five
    conditions** (Section
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Writer
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), Writer
    Outcome Authority). "Reviewer" covers the routed reviewer and the shadow
    reviewer. The view stays read-only, daemon-pulled, scanned before
    display with the same credential rules, granting nothing, and labeled
@@ -5074,7 +5074,7 @@ request;
 2. **The read, not where the output sits, makes it safe beside a review
    credential** (Sections
    [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency) and
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes)). The
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes)). The
    daemon runs its own fixed read of the reviewer's output, at the place
    it already reads that output once the reviewer ends. The read runs
    nothing the reviewer can change, takes only a regular file, follows no
@@ -5092,7 +5092,7 @@ request;
    view doesn't withhold it.
 4. **Discussion replies and every other judgment call stay unread while
    they run** (Sections
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes) and
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes) and
    [5.14](../plan.md#514-client-synchronization-and-conversations)).
 
 Rejected: reviewers staying unread while they run, which leaves the
@@ -5183,7 +5183,7 @@ the owner accepts the revision by merging its pull request; #4495;
 ## Revision 155 ("Every Role and Judgment Call on Any Eligible Host"):
 
 1. **Every role's cordoned launch goes to any eligible host** (Sections
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned Runs and Execution Hosts; [10](../plan.md#10-operations-and-onboarding); and [11](../plan.md#11-roadmap-build-order-and-coordination)).
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), Cordoned Runs and Execution Hosts; [10](../plan.md#10-operations-and-onboarding); and [11](../plan.md#11-roadmap-build-order-and-coordination)).
    The specifier, the researcher, the reviewer, and the shadow reviewer
    join the implementer, the remediator, and cordoned checks, with no
    preference for the daemon's host. This supersedes decision 14 of
@@ -5194,19 +5194,19 @@ the owner accepts the revision by merging its pull request; #4495;
    cordoned roles there until fleet placement was scheduled. Warded
    launches stay on the daemon's host.
 2. **Import, publication, credential probes, every forge credential, and
-   every durable record stay the daemon's** (Section [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Execution
+   every durable record stay the daemon's** (Section [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), Execution
    Hosts). None of them moves to a host, and none is ever placed. Item 7
    forces one exception, named below.
 3. **A judgment call may run on any eligible host** (Sections [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency), Roles
    and Launch Shapes, and [5.13](../plan.md#513-deterministic-components-judgment-calls-and-the-effect-registry)).
    Its answer is validated on the daemon's host, as every answer is.
 4. **What a host returns is untrusted input, validated on the daemon's
-   host** (Sections [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes) and [7](../plan.md#7-review-policy)): a specification, a research report,
+   host** (Sections [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes) and [7](../plan.md#7-review-policy)): a specification, a research report,
    review findings, and a judgment answer, each by the gate that checks it
    today. Validation can't tell an honest output from a well-formed
    dishonest one, so a host's output is trusted as far as the host is.
 5. **No placement rule separates a review from its candidate's writers**
-   (Sections [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), [7](../plan.md#7-review-policy), and [14](../plan.md#14-risks)). A reviewer may run on the host that
+   (Sections [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), [7](../plan.md#7-review-policy), and [14](../plan.md#14-risks)). A reviewer may run on the host that
    wrote its candidate. Section [14](../plan.md#14-risks) names this the shared-host review
    residual. The project's CI and the owner's review stay the independent
    checks. The decision weighed a poisoned shared cache. Review of this
@@ -5217,12 +5217,12 @@ the owner accepts the revision by merging its pull request; #4495;
    host. An uncordoned run can also reach another candidate's review that
    runs beside it.
 6. **Providers are swappable wherever a role runs** (Sections [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency) and
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes)). Placement names no provider. A Claude token and a Codex launch's
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes)). Placement names no provider. A Claude token and a Codex launch's
    access-only file travel with each launch, so Freeside stores no provider
    credential on an extra host. Each harness still runs cordoned only on
    its own conformance record.
 7. **The owner signs the one Antigravity account in on each host**
-   (Sections [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds, and [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Host
+   (Sections [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds, and [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), Host
    states), at its console, into a home Freeside owns there. The daemon
    still never reads, refreshes, copies, stages, or substitutes it. A
    missing or lapsed sign-in closes a host to Antigravity launches only.
@@ -5317,7 +5317,7 @@ merging its pull request;
 ## Revision 157 ("Screen a Routed Reviewer's Kept Output on Read"):
 
 1. **A routed reviewer's kept output is screened on read** (Section
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Writer
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), Writer
    Outcome Authority). When a client reads a routed reviewer's kept events
    and result, or the run's review timeline checks their availability, the
    daemon runs the same credential rules as the live view over both byte
@@ -5414,7 +5414,7 @@ accepts the revision by merging its pull request;
 ## Revision 159 ("Match Execution Hosts on Launcher Build"):
 
 1. **An execution host matches the daemon on `launcher_build`, not `daemon_build`**
-   (Section [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes),
+   (Section [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes),
    Execution Hosts, and Section [10](../plan.md#10-operations-and-onboarding),
    Environments; revising revision 137). `launcher_build` is a deterministic
    hash of the host launcher's source closure, stamped into `freesided` beside
@@ -5434,7 +5434,7 @@ boundary; and narrowing the closure further by splitting `internal/domain` or
 ## Revision 160 ("Anchor Cordoned Verification Recipes to the Default Branch"):
 
 1. **Cordoned verification reads its recipe from the default branch** (Sections
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), Cordoned
    Verification; [5.8](../plan.md#58-control-plane-trust); [6](../plan.md#6-verification);
    [7](../plan.md#7-review-policy); and [10](../plan.md#10-operations-and-onboarding)). Whether or
    not a project has a project image, cordoned checks read the verification
@@ -5449,7 +5449,7 @@ boundary; and narrowing the closure further by splitting `internal/domain` or
    cycle of that repository and branch. Ward-mode verification and explicit
    image-policy approvals stay unchanged.
 2. **Three edge cases and the hand-back base are fixed** (Sections
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes),
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes),
    [7](../plan.md#7-review-policy), and [14](../plan.md#14-risks)). When the default-branch recipe
    at the cycle commit is absent, not a regular file, or over the size limit,
    verification stops cleanly without retrying, running checks, or publishing,
@@ -5466,7 +5466,7 @@ boundary; and narrowing the closure further by splitting `internal/domain` or
    and in a private repository without branch protection, direct pushes to the
    default branch are accepted under the personal-leverage model.
 3. **No-image projects serve alongside other projects** (Section
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Golden Agent
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), Golden Agent
    and Project Images; absorbing #3825). A daemon may serve multiple no-image
    projects alongside image projects, refusing only to serve one repository
    both with and without a project image. The automatic move to cordoned mode
@@ -5488,7 +5488,7 @@ accepts the revision by merging its pull request;
 
 1. **A reviewer's live read meets "the daemon pulls" by running as root
    inside the reviewer's own container** (Section
-   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Writer
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), Writer
    Outcome Authority). The read takes only a regular file and checks for a
    link at the file itself, but because the reviewer also runs as root in
    that container, it could replace a program the read runs, link a
@@ -5505,7 +5505,7 @@ accepts the revision by merging its pull request;
 2. **The argument holds only while both the reviewer and its read run
    inside the reviewer's own container, with the reviewer as root and
    holding every privilege the read has**
-   (Section [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes),
+   (Section [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes),
    Writer Outcome Authority). Otherwise the read must run nothing the
    reviewer can change and follow no link at any path component.
 3. **The reviewer's residual is recorded and owner-accepted** (Section
@@ -5551,3 +5551,92 @@ uncordoned runs, which the collect check doesn't cover.
 
 (Planned in #4636; the owner accepts the revision by merging its pull request;
 [decision note](../../devlog/2026-12-11-0941-cordoned-runs-outlive-update.md).)
+
+## Revision 163 ("Retire Ward, Project Images, and `macverify`"):
+
+1. **Retire Ward, project images, and `macverify` (owner decision of
+   2026-12-10, superseding revision 150 decision 1)** (Sections
+   [1](../plan.md#1-what-freeside-is), [2](../plan.md#2-goals-and-non-goals)
+   Goal 9, [3.1](../plan.md#31-autonomy-inside-the-boundary),
+   [5.6](../plan.md#56-the-gauntlet-workspace-handoff-import-and-verification),
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes),
+   [5.8](../plan.md#58-control-plane-trust),
+   [6](../plan.md#6-verification),
+   [10](../plan.md#10-operations-and-onboarding),
+   [11](../plan.md#11-roadmap-build-order-and-coordination),
+   [14](../plan.md#14-risks), and
+   [15](../plan.md#15-naming-and-references)). The OS-native cordon is the
+   only built-in execution model; Ward VM execution, managed project images,
+   agent bases, image upkeep, trusted warm build caches, and the `macverify`
+   slot executor are retired. Verification is defined by cordoned host
+   checks, the repository's CI, and the owner's merge on GitHub, with no
+   local clean room. Enrolled Claude setup tokens move to a daemon-owned host
+   directory that #4621 adds to the cordon's rule file and conformance suite,
+   with the volume copy removed only after each generation's host copy matches
+   its recorded digest on `prod` (#4622). Freeside's own project drops its project image (#4003), drops `history: true` and
+   `app linux` from its local recipe with CI carrying them (#4616), and cuts
+   `prod` over to cordoned mode (#4617). Removal follows tracker #4634's
+   safety order; Ward-era code not yet deleted stays under revision
+   162 (`092614618`, the last revision before this retirement) and gains
+   nothing new.
+2. **Accept `host_open` explicitly for every role and check (owner decision
+   of 2026-12-10)** (Sections
+   [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency) and
+   [14](../plan.md#14-risks)). Every role and check of every task runs on the
+   host's open network (`host_open`), which the owner accepts together with
+   the repository's CI and the owner's GitHub merge gate under the
+   personal-leverage model. `#3476` and `#3477` stay fenced as optional later
+   hardening. Proving and enforcing `launchctl setenv` containment (`#3686`)
+   is required before the `prod` cutover (`#4617`).
+3. **Preserve six cheap structural VM seams (owner decision of 2026-12-10)**
+   (Section
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes),
+   Retired Mechanisms, Preserved Seams, and Removal Order). Retain the VM
+   runner class in the closed runner-class vocabulary (with stored records
+   under any retired class remaining readable), keep execution mode as a
+   decodable enum whose `ward` value still decodes for historical rows and
+   `#3110` while admission refuses `ward` mode, route stage execution by a
+   runner-class port map defaulting to the cordon, keep the verification room
+   interface and placement isolation class, keep the capability/conformance
+   vocabulary plus credential-mode and egress-profile fields on launch
+   specifications (with no built-in backend proving the VM class or enforced
+   egress), and keep image references nullable.
+4. **Accept Claude-only review temporarily and prioritize cordoned
+   Antigravity and Claude cross-review (owner decision of 2026-12-10)**
+   (Sections
+   [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency)
+   Admission and Antigravity, and [7](../plan.md#7-review-policy)).
+   Claude-only review is accepted temporarily so Ward deletion is not
+   blocked, visibly marked as a same-lineage pairing under revision 65 when
+   Claude also writes; Codex review stops being served once Ward's credential
+   store and review parsers are removed (`#4631`) until its deferred port off
+   Ward; and cordoned Antigravity (Neon) and Claude cross-review on `#3937`,
+   gated on `#4394`, comes first.
+5. **A reviewer's live read meets "the daemon pulls" only by the strict
+   rule (owner decision of 2026-12-11)** (Sections
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), Writer
+   Outcome Authority, and [14](../plan.md#14-risks)). Revision 161's argument, that a
+   reviewer's live read is safe because it runs as root inside the
+   reviewer's own container, holds only in a Ward review container. It
+   covers the Ward reviewer's read until that read's removal unit lands and
+   leaves the cordon-era text. Any other reviewer's read runs nothing the
+   reviewer can change, follows no link at any path component, and never
+   reads the run's credential or the reviewer's home, as revision 161's own
+   revisit condition requires once a reviewer leaves its container. No
+   cordoned reviewer has a live view yet.
+
+Rejected: keeping two per-project execution modes (`cordoned` and `ward`) and
+maintaining project images, agent bases, trusted build caches, and `macverify`
+slots (live runs in `#3475` showed remaining warded stages costing up to
+14.8 GB of ward VM memory and five specifier retries from concurrent ward
+handoff failures `#4357`, and `#4003` showed project-image builds costing
+about 27 minutes per input change and 61.1 minutes of build steps on `prod`
+across four attempts for one admitted image); blocking Ward retirement on
+host-side egress filtering (`#3477`); deleting every VM seam or keeping Ward
+as dormant code; and blocking Ward deletion on porting Codex review off
+Ward.
+
+(Owner decisions of 2026-12-10, #4620, tracker #4634, and of 2026-12-11 for
+decision 5, answering #4661's hand-back; the owner accepts the
+revision by merging its pull request;
+[decision note](../../devlog/2026-12-11-0129-retire-ward-and-images.md).)
