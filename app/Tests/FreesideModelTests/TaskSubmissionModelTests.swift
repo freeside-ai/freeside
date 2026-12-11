@@ -34,11 +34,11 @@ import Testing
         let committed = AsyncGate()
         await server.setBeforeRespond { operationID in
             guard operationID == "submitCommand" else { return }
-            let firstRunList = ScriptedResponses([.hold(reached: reached, release: release)])
+            let firstHeartbeat = ScriptedResponses([.hold(reached: reached, release: release)])
             await server.setAfterRespond { operationID in
                 switch operationID {
                 case "submitCommand": await committed.open()
-                case "listRuns": try await firstRunList.next()
+                case "getSyncRevision": try await firstHeartbeat.next()
                 default: break
                 }
             }

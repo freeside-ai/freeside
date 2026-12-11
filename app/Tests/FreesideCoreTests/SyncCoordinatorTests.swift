@@ -1882,6 +1882,46 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         #expect(await server.receivedRevisionAfters.prefix(4) == [nil, after, nil, after])
     }
 
+    @Test func anIdleLongPollTimeoutReadsNoRunList() async throws {
+        let server = MockServer()
+        await server.setRevisionWaitBound(.seconds(3600))
+        let coordinator = makeCoordinator(server: server)
+        let clock = ManualClock()
+        let revisionCalls = Counter()
+        let runCalls = Counter()
+        let secondLongPoll = AsyncGate()
+        await server.setBeforeRespond { operationID in
+            switch operationID {
+            case "getSyncRevision":
+                if await revisionCalls.incrementAndGet() == 4 { await secondLongPoll.open() }
+            case "listRuns":
+                await runCalls.increment()
+            default:
+                break
+            }
+        }
+
+        let interval = Duration.seconds(3600)
+        let waitLimit = Duration.seconds(35)
+        let loop = Task {
+            await coordinator.heartbeatLoop(every: interval, waitLimit: waitLimit, clock: clock)
+        }
+        defer { loop.cancel() }
+        await server.waitForHeldRevisionRequests(1)
+        let limit = await clock.sleepRequest(1)
+        try #require(limit == .init(offset: waitLimit))
+        clock.advance(to: limit)
+        let backoff = await clock.sleepRequest(2)
+        try #require(backoff == .init(offset: interval))
+        clock.advance(to: backoff)
+        await secondLongPoll.wait()
+        loop.cancel()
+        await loop.value
+
+        #expect(await runCalls.count == 0)
+        #expect(coordinator.store.freshness == .fresh)
+    }
+
     @Test func heartbeatLoopBacksOffAfterAFailedLongPoll() async throws {
         let server = MockServer()
         let coordinator = makeCoordinator(server: server)
@@ -1920,13 +1960,13 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         let bootstrapCalls = Counter()
         let reached = AsyncGate()
         let release = AsyncGate()
-        let firstRunList = ScriptedResponses([.hold(reached: reached, release: release)])
+        let firstHeartbeat = ScriptedResponses([.hold(reached: reached, release: release)])
         await server.setAfterRespond { operationID in
             switch operationID {
             case "getSyncBootstrap":
                 await bootstrapCalls.increment()
-            case "listRuns":
-                try await firstRunList.next()
+            case "getSyncRevision":
+                try await firstHeartbeat.next()
             default:
                 break
             }
@@ -1975,7 +2015,7 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         #expect(coordinator.lastUpdatedAt != nil)
     }
 
-    @Test func aRoundSkipsTheRunListOnlyAfterAdoptingABootstrap() async {
+    @Test func aRoundSkipsTheRunListWhenItsHeartbeatEndsFresh() async {
         let server = MockServer()
         let coordinator = makeCoordinator(server: server)
         let bootstrapCalls = Counter()
@@ -2002,7 +2042,7 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         await coordinator.refresh()
 
         #expect(await bootstrapCalls.count == 1)
-        #expect(await runCalls.count == 1)
+        #expect(await runCalls.count == 0)
         #expect(coordinator.store.freshness == .fresh)
     }
 
@@ -2048,8 +2088,12 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         let coordinator = makeCoordinator(server: server)
         await coordinator.bootstrap()
         let before = try #require(coordinator.cursors)
+        let failOpeningHeartbeat = OneShot()
         let mutation = OneShot()
         await server.setBeforeRespond { operationID in
+            if operationID == "getSyncRevision", await failOpeningHeartbeat.fire() {
+                throw MockServer.ForcedStatus(500)
+            }
             if operationID == "listRuns", await mutation.fire() {
                 await server.advanceRun(id: RunFixtures.activeRunID)
             }
@@ -2103,7 +2147,7 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         let coordinator = makeCoordinator(server: server)
         await coordinator.bootstrap()
         await server.setBeforeRespond { operationID in
-            if operationID == "listRuns" { throw MockOutage() }
+            if operationID == "getSyncRevision" { throw MockOutage() }
         }
 
         await coordinator.refresh()

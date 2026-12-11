@@ -542,7 +542,10 @@ public final class SyncCoordinator {
         let adoptionsBeforeHeartbeat = adoptedSnapshotCount
         await heartbeat(announced: announced)
         let observedBeforeRuns = cursors?.highestObservedServerRevision
-        if adoptedSnapshotCount == adoptionsBeforeHeartbeat {
+        let heartbeatEndedFresh =
+            store.freshness == .fresh
+            && cursors.map { $0.highestObservedServerRevision == $0.lastFullSnapshotRevision } == true
+        if adoptedSnapshotCount == adoptionsBeforeHeartbeat, !heartbeatEndedFresh {
             await refreshRuns()
         }
         if let cursors,
