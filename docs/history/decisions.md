@@ -5670,3 +5670,28 @@ changing image-project onboarding code scheduled for removal under #4634.
 
 (Planned in #4615; the owner accepts the revision by merging its pull request;
 [decision note](../../devlog/2026-12-11-2236-onboarding-authority-approval.md).)
+
+## Revision 165 ("Collapse Deputy Configuration Onto Stored Settings"):
+
+1. **The App-authority writer lock replaces the Ward rig lease as the deputy's
+   bound on `prod`'s App directories** (Section
+   [10](../plan.md#10-operations-and-onboarding), Environments: Prod, Dev, and
+   Ephemeral). `freesided deputy` uses `prod`'s publication authority state
+   and credentials directories only while it holds the App-authority
+   single-writer lock, only from an `ephemeral` root, only when the installed
+   `prod` daemon accepts every format this build writes, and only when a
+   running `prod` reports that it executes nothing. The deputy takes no Ward
+   rig lease, composes its driver from the root's stored instance and project
+   settings through the same stored-execution path `prod` uses, and drops its
+   start-time preflight, composition manifest, and `submit --require-composition`.
+   `prod`'s pause watcher counts a held writer lock alongside any rig lease
+   manifest as a running deputy, and `prod` keeps its rig-lease check until
+   `#4630` prunes `prelaunch` and `rig`.
+
+Rejected: keeping a rig-lease stub for App-authority exclusion, keeping the
+deputy's `settings.json` composition path beside stored settings, and pruning
+`prelaunch`, `rig`, and `-prod-app-authority` in the same change (`#4630`).
+
+(Owner-assigned #4618, unblocking #4630; the owner accepts the revision by
+merging its pull request;
+[decision note](../../devlog/2026-12-11-1615-deputy-stored-settings.md).)

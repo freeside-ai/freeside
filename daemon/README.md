@@ -2299,16 +2299,16 @@ Reading the record:
   `failed_to_stop`; the store holds no typed reason for it, so the record
   gives the acknowledgement's `evidence_digest` and no reason field.
 - **`-approved-recipe` applies only with no daemon.** A running daemon reads
-  with its own approved set. A direct read approves only the digests the
-  flag names, and the store refuses evidence that names any other recipe;
-  the record reports that item or section as `unapproved_recipe`, and the
-  message names the recipe. A stopped root therefore needs the digests its
-  daemon ran with: `approved_recipe` and each `retained_recipes` digest in
-  `<root>/daemon/settings.json` for a deputy root. On the installed
-  daemon's root every read, direct or served, also approves each project's
-  current `approved_recipe` and `retained_recipes` sections, enabled or
-  not, so a direct read there needs the flag only for a replaced recipe
-  the project didn't retain. A direct
+  with its own approved set. A direct read approves the digests the flag
+  names, and on any root with stored project settings (both the installed
+  `prod` daemon's root and a deputy root) every read, direct or served, also
+  approves each project's current stored `approved_recipe` and
+  `retained_recipes` sections, enabled or not. The store refuses evidence
+  that names any other recipe; the record reports that item or section as
+  `unapproved_recipe`, and the message names the recipe. A direct read on a
+  stopped `prod` or deputy root therefore needs `-approved-recipe` only for a
+  replaced recipe the project didn't retain (and on a flag-configured root
+  with no stored project settings, the digests its daemon ran with). A direct
   read that meets `unapproved_recipe` says so on stderr; stdout stays one
   JSON line.
 - **The timeline's and the card's shapes are part of the record's version.**
@@ -3337,7 +3337,7 @@ warded writer also reserves from the memory budget, and a cordoned or
 uncordoned writer takes a place in its host's cordoned count (Bound
 Container Memory).
 
-`freesided deputy` records the writer identity at 1 on a fresh state root and never rewrites a recorded identity. After a
+`freesided auth prepare` records the writer identity at 1 on a fresh state root and never rewrites a recorded identity. After a
 raise, watch the daemon log and the paired clients for auth, rate-limit, or
 credential failures. On any such failure, set the limit back to the last value
 that ran cleanly, or to 1. The
@@ -3350,7 +3350,9 @@ why this rollout check replaced the provider-overlap experiment.
 instance reserves (plan §5.4). `prod` without the flag takes half of physical
 memory. A `dev` or `ephemeral` instance with `-driver claude` refuses to start
 without it, before it opens its database, because only the operator knows what
-else the machine runs; `freesided deputy` reads it from `memory_budget_mib`.
+else the machine runs; `freesided deputy` takes `-memory-budget-mib` and, when
+omitted, defaults to half of physical memory, as `prod` does (`scripts/exit-root.sh`
+passes the settings file's `memory_budget_mib` as `-memory-budget-mib`).
 The `disabled`, `fake`, and `scenario` compositions run unbudgeted unless the
 flag is given, and with it they reserve and wait like a real one. A budget
 recorded with `freesided set-memory-budget` (below) overrides the flag and
@@ -3956,9 +3958,9 @@ record shows it as `slot_verification`.
 
 `freesided settings` stores the settings a run takes from configuration
 (#2082): the instance settings every project shares, and each project's
-own. A deputy root still runs from its `settings.json`; these records are
-what the installed daemon runs from (Run The Installed Daemon From Its
-Settings). Every
+own. Both the installed `prod` daemon and `freesided deputy` run from these
+stored records (Run The Installed Daemon From Its Settings; Run An Unreleased
+Build With The Deputy). Every
 command works with the daemon running or stopped: on a running daemon it
 goes through that daemon, which holds the store. Every command prints
 JSON.
@@ -3972,6 +3974,8 @@ freesided settings set -db "$DB" -project project-widgets \
   -section allowed_paths -value '["src/**","docs/**"]'
 freesided settings set -db "$DB" -section judgment -clear
 freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
+  -container-bin /usr/local/bin/container
+freesided settings import -update -db "$DB" -settings "$ROOT/daemon/settings.json" \
   -container-bin /usr/local/bin/container
 ```
 
@@ -4033,8 +4037,9 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   work and a task bound to an image under it still blocks at publication. A digest may also be `approved_recipe`, since the
   sections are written one at a time. Clearing the section, or dropping
   a digest from it, stops approving that recipe, and evidence that names
-  it fails to read again; drop one only once no stored card names it. It is the deputy's `retained_recipes` key for
-  the installed daemon, and `import` doesn't carry that key over. A build
+  it fails to read again; drop one only once no stored card names it. `settings import`
+  doesn't carry `retained_recipes` over; write it with `settings set` (as
+  `scripts/exit-root.sh` does for a deputy root). A build
   from before the section can't read a store that has a revision of it,
   set or cleared, as with any section added later than the build;
   `undo-update` is unaffected, since it restores the database from
@@ -4057,8 +4062,8 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   `cordon` holds what `-cordon-agent-cli`, `-cordon-agent-cli-sha256`,
   `-cordon-codex-cli`, `-cordon-codex-cli-sha256`, `-cordon-projects`,
   and the repeatable `-cordon-protected-root` hold,
-  so the installed daemon composes the cordon on its own host from it, as
-  a deputy does from its settings file's key of the same name (Cordoned
+  so the installed daemon and `freesided deputy` compose the cordon on their
+  own host from it (Cordoned
   Launches, Composition):
 
   ```sh
@@ -4128,7 +4133,7 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   `uncordoned_desktop_host_process` with `desktop_control` on, or
   `uncordoned_simulator_desktop_host_process` with both; a warded writer
   never moves (Cordoned Launches, Uncordoned Classes). `execution_mode`
-  can't name an uncordoned class. The deputy's `settings.json` has no key
+  can't name an uncordoned class. `freeside-deputy-settings-v1` has no key
   for either, so `import` sets neither.
 - **`slot_verification` sends cordoned candidates to the slot executor.** It
   takes `{"enabled": true}` or `{"enabled": false}`, and an unset section
@@ -4146,8 +4151,8 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   refuses a value and names `freesided execution-host-count`.
 - **`image_builds` caps concurrent project-image builds.** Its one field,
   `max_concurrent`, is at least 1; unset or cleared, it reads as one
-  (Keep Project Images Current, Build limit). The deputy's `settings.json`
-  has no key for it either, so the deputy builds one at a time.
+  (Keep Project Images Current, Build limit). `freeside-deputy-settings-v1`
+  has no key for it either, so `import` leaves it unset.
 - **Some project sections apply while the daemon runs.** Every `set`
   prints `takes_effect`. The path, publish, recipe, and hand-back gates
   read the task's project's current record at each gate (#3209), so
@@ -4195,25 +4200,30 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   client knows when to read again, and `GET /health` advertises the
   `settings` feature.
 
-**Import a deputy settings file once.** `settings import` turns a deputy
-`settings.json` into both scopes' records, one revision per set section,
-in one transaction. `-settings` must be absolute, because a running daemon
-reads the file, and the file must pass the deputy's own checks. The file
-names the container tool by its bare name and the installed daemon's
-launchd `PATH` need not resolve it, so the import stores an absolute path:
-`-container-bin`, or the lookup of `container` on the command's own
-`PATH`, which a running daemon receives, and it refuses a relative one. It refuses
-when the instance or the file's project already has a revision, other than
-an execution pause, a retired cordoned launch cap, or a switch, which the file
-doesn't carry;
-change sections with `set` after that. It prints both head revisions, the
-project, `takes_effect` (the instance sections', and each project
-section's as a `set` of it reports), and `not_imported`: the file's keys
-a run takes from its launch instead of the records, except
-`repository.base_sha`, which only preflight reads (`version`, `listen`,
-`repository.base_sha`, `repository.checkout`, the `agent_tree` adoption
-inputs, `writers`, the review and judgment models and efforts, `prod`, and
-`memory_budget_mib`).
+**Import a deputy settings file.** `settings import` turns a
+`freeside-deputy-settings-v1` `settings.json` into both scopes' records, one
+revision per set section, in one transaction. `-settings` must be absolute,
+because a running daemon reads the file, and the file must pass the file
+format's validation checks. The file names the container tool by its bare name
+and the installed daemon's launchd `PATH` need not resolve it, so the import
+stores an absolute path: `-container-bin`, or the lookup of `container` on the
+command's own `PATH`, which a running daemon receives, and it refuses a
+relative one. Without `-update`, it refuses when the instance or the file's
+project already has a revision, other than an execution pause, a retired
+cordoned launch cap, or a switch, which the file doesn't carry; change sections
+with `set` after that. With `-update`, it runs each mapped section through the
+same settings gate `settings set` uses, appends a revision only for sections
+whose canonical value differs from what is already stored, and never touches `execution`, `enabled`, `execution_pause`,
+`cordoned_launches`, or `image_builds`. It never clears a section, so one the
+file no longer carries, such as `macos_verification`, still applies until
+`settings set -clear` clears it. It prints both head revisions, the
+project, `changed` (which sections appended a revision), `takes_effect` (the
+instance sections', and each project section's as a `set` of it reports), and
+`not_imported`: the file's keys a run takes from its launch instead of the
+records, except `repository.base_sha`, which only preflight reads (`version`,
+`listen`, `repository.base_sha`, `repository.checkout`, the `agent_tree`
+adoption inputs, `writers`, the review and judgment models and efforts, `prod`,
+and `memory_budget_mib`).
 
 ### Run The Installed Daemon From Its Settings
 
@@ -4366,8 +4376,7 @@ By hand, the same steps are:
 6. **Submit work.** A paired client's `submit_task`, when
    `manual_submission_config` names the project (Configure Client Task
    Submission); `freesided submit -db "$DB" ...`, which goes through the
-   control socket, with the inputs a deputy submission takes less
-   `--require-composition`, which binds a deputy's launch manifest; or label
+   control socket, with the same inputs a deputy submission takes; or label
    intake. Each waits for the project's readiness checks to pass.
 7. **Read the run.** `freesided inspect task -db "$DB" -task <task-id>`
    prints its record (Read A Task's Record).
@@ -5007,11 +5016,14 @@ over the volume it already holds. An enrollment runs nothing until an agent in
 the admitted-agent tree names it and a lineup line selects that agent, or
 the routing policy orders the enrollment.
 
-**Prepare prod from a deputy settings file.** `freesided auth prepare -db
-"$DB" -settings <absolute settings.json> -out <absolute directory>` does for
-a stopped `prod` what a deputy start does before its preflight (#3711). It
+**Prepare a root from a deputy settings file.** `freesided auth prepare -db
+"$DB" [-create] -settings <absolute settings.json> -out <absolute directory>`
+prepares a stopped `prod` or deputy root from a `freeside-deputy-settings-v1`
+file (#3711, #4618). Pass `-create` only when initializing a fresh deputy root
+whose database does not exist yet; without `-create`, a missing database is
+refused as a typo guard. It
 records the writer identities, and a Codex reviewer's, over the volumes and
-store that already exist, with the deputy's checks: an identity whose fixed
+store that already exist: an identity whose fixed
 bindings differ from the settings refuses, as does an enabled Claude
 identity the settings don't name, and a Codex reviewer with no store at
 `review.auth_snapshot` names the `enroll-codex` command. It then adopts the
@@ -5019,15 +5031,14 @@ agent tree into `<out>/agent-tree.patch`, as `auth adopt` does, and compares
 it with `agent_tree.commit`. It prints one JSON line:
 `recorded_identities`, `agent_tree_matches`, the patch, the adoption report
 and log, and, once the tree matches, `review_configuration_digest`, the
-digest `prod`'s start requires for those settings, computed under `prod`'s
-own launch. On a mismatch, commit the patch, set `agent_tree.commit` to the
-new commit, and rerun. A rerun on a prepared store records nothing. It
-creates no volume, reads no credential, refuses a database a daemon holds,
-and uses `container` from `PATH`. A Claude reviewer on its own identity is
-enrolled by adoption and isn't listed. The digest is for the settings file
-as given; `settings import` stores that file only on a store with no
-settings yet. `scripts/prod-onboard.sh` runs it (Run The Installed Daemon
-From Its Settings).
+digest stored-execution startup requires for those settings. On a mismatch,
+commit the patch, set `agent_tree.commit` to the new commit, and rerun. A
+rerun on a prepared store records nothing. It creates no volume, reads no
+credential, refuses a database a daemon holds, and uses `container` from
+`PATH`. A Claude reviewer on its own identity is enrolled by adoption and
+isn't listed. The digest is for the settings file as given; `settings import`
+(or `settings import -update`) stores the settings in the database. Both
+`scripts/prod-onboard.sh` and `scripts/exit-root.sh` run it.
 
 **A second writer subscription.** Create its volume once, with `auth add
 -client claude_code` under its own identity, `-account`, and
@@ -5281,7 +5292,7 @@ revision that still holds a file under `policy/agents/` or
 `policy/fragments/offers/`, or an `agent` or `offer` line in `agents.lock`,
 is refused, naming the file or line and the fix: run `freesided auth
 migrate-tree` and commit its patch (Migrate a Tree That Carries Agents).
-The daemon, `preflight`, and `freesided deputy`'s self-check all refuse it.
+The daemon, `preflight`, and `freesided auth prepare` all refuse it.
 
 **A route may restrict its models.** `policy/models/<route-name>` holds one
 `allow <model-id>` or `deny <model-id>` line per model, every line the same
@@ -5296,8 +5307,9 @@ revision) does, so an edit to it changes the lineup revision.
 
 **Upgrade a lineup that names agents.** The new build refuses a lineup line
 in the earlier form, `<agent-name>@<agent-digest>/<prompt-name>@<prompt-digest>`,
-naming the line, so the daemon, `preflight`, and `freesided deputy` stop
-until the lineup changes. Such a tree also still holds its agent and offer
+naming the line, so the daemon, `preflight`, and `freesided auth prepare`
+refuse it until the lineup changes (a deputy serves driverless under
+`composition_failed` until the stored `agent_tree.commit` is updated). Such a tree also still holds its agent and offer
 documents, and the hand rewrite below reads them, so rewrite the lineup
 first and migrate the tree after. Stop the daemon and rewrite
 `policy/lineup`:
@@ -5598,7 +5610,7 @@ That Carries Agents). Before starting the new build:
    The judgment configuration digest no longer covers a model, so start the
    daemon with the digest this preflight records.
 
-`freesided deputy` runs this command on every start and checks the emitted
+`freesided auth prepare` runs this command and checks the emitted
 tree against `agent_tree.commit`; its sequence, and where to keep the
 checkout, are in
 [Enroll The Identities And Check The Agent Tree](../docs/production-walkthrough.md#enroll-the-identities-and-check-the-agent-tree).
@@ -5608,8 +5620,9 @@ checkout, are in
 A tree committed before #2599 holds agent documents under `policy/agents/`
 (and any `.attended` marks there), offers under `policy/fragments/offers/`,
 and `agent` and `offer` lines in `agents.lock`. The new build refuses such a
-revision, so the daemon and `preflight` fail and a deployed deputy stops at
-its self-check until `agent_tree.commit` names a migrated commit.
+revision, so the daemon, `preflight`, and `freesided auth prepare` refuse it
+(and a deputy serves driverless under `composition_failed`) until
+`agent_tree.commit` names a migrated commit.
 `freesided auth migrate-tree` prints the patch that deletes exactly those
 files and lines and changes nothing else. The lineup needs no rewrite: its
 lines have held selections since #2734. A lineup that still names agents
@@ -6936,27 +6949,26 @@ For a preflight-bound submission, choose one `--submission-id <identity>` and
 pass it to both `preflight` and `submit`. Reusing it with different input
 values is refused.
 
-`freesided preflight` is the pre-start production-composition gate;
-`freesided deputy` runs the same composition once per start (Run Real Work
-With The Deputy). Its deterministic JSON
-manifest binds the exact database schema, daemon build, listener, repository
-and base, active profile, review configuration, source identities, seed,
-image digests and tool capabilities, each agent image's CLI version against
-the harness build the daemon pins for that CLI, credential readiness, and
-build-egress posture. An image whose CLI reports another version fails its
+`freesided preflight` is the pre-start production-composition gate (and
+`freesided prelaunch` runs it under the `composition` group); `freesided
+deputy` no longer runs `preflight`, writes no `composition-manifest.json`, and
+publishes no composition evidence, composing instead from stored settings as
+`prod` does (Run An Unreleased Build With The Deputy). Preflight's deterministic
+JSON manifest binds the exact database schema, daemon build, listener,
+repository and base, active profile, review configuration, source identities,
+seed, image digests and tool capabilities, each agent image's CLI version
+against the harness build the daemon pins for that CLI, credential readiness,
+and build-egress posture. An image whose CLI reports another version fails its
 role's image check with both versions named. Every check reports `passed`,
 `failed`, or `not_run` with evidence; a failure also carries remediation and
-returns nonzero. The deputy accepts
-no new work after a failed composition and keeps a passing, secret-free
-manifest by content digest under `<state-root>/production-evidence/composition/`.
-Build-egress
-reachability is explicitly `not_run`: this gate validates that configuration
-without performing a live build-egress probe. Repository observation may mint
-one short-lived, repository-scoped read token and records the required
-credential audit row; every other observation is read-only. `freesided submit
---composition-manifest <path> --require-composition` then refuses any
-submission whose manifest is not a passing one bound to the exact submitted
-inputs and their deterministically derived run identity.
+returns nonzero. Build-egress reachability is explicitly `not_run`: this gate
+validates that configuration without performing a live build-egress probe.
+Repository observation may mint one short-lived, repository-scoped read token
+and records the required credential audit row; every other observation is
+read-only. `freesided submit` no longer takes `--composition-manifest` or
+`--require-composition`; admission and execution validate allowed paths,
+repository binding, and publication identity against the stored project
+settings.
 
 `freesided follow -db <path> -run <run-id>` follows one run's observed
 timeline: submission, admission or hold, invocation start, terminal
@@ -7029,11 +7041,16 @@ met` exits 0; `timed out` and `interrupted` exit 1, so a script never reads an
 interrupt as a met condition. A failed read exits 1 and a bad flag exits 2.
 `-until` requires a positive `-timeout`, so a wait always ends, and can't be
 combined with `-once` or `-snapshot`. The snapshot reconstructs every open
-item and approves only the recipes a request names, through a running
-daemon as on a stopped root, so an item whose evidence names a recipe
-fails the read and the wait exits 1: pass `-approved-recipe`, as for
-`-snapshot` (`approved_recipe` and each `retained_recipes` digest in
-`<root>/daemon/settings.json` for a deputy root). A timeout also ends a read still in flight.
+item and, through a running daemon, approves only the recipes the request
+names with `-approved-recipe` (intersected with the daemon's approved set),
+so an item whose evidence names a recipe fails the read and the wait exits 1:
+pass `-approved-recipe`, as for `-snapshot` (each project's stored
+`approved_recipe` and `retained_recipes` digests from `freesided settings
+show -db <db> -project <id>`). On a stopped root, a direct read also approves
+each project's current stored `approved_recipe` and `retained_recipes`
+sections, enabled or not, so `-approved-recipe` is needed there only for a
+replaced recipe the project didn't retain or on a root with no stored project
+settings. A timeout also ends a read still in flight.
 
 **Follow is the pull diagnostic, not the way a stall reaches an operator.**
 Freeside's premise is that nobody is watching: work that needs judgment
@@ -7154,8 +7171,9 @@ at the new head when nothing it covers changed there.
   (`freesided swift-cache populate` and `freesided go-cache populate`;
   `convergence run` builds the daemon's harness offline from the Go
   entry).
-  A deputy run names the executor in its `macos_verification` setting (Run
-  Real Work With The Deputy); without it the `macos_host` commands fail.
+  A deputy run names the executor in its stored `macos_verification` section
+  (imported from `macos_verification` in `settings.json`; Run An Unreleased
+  Build With The Deputy); without it the `macos_host` commands fail.
 - **Executor measurements:** all five `macos_host` commands pass as slots
   with networking denied. Measured on 2026-11-12 on the reference host
   (macOS 27.2 build 26B123, Xcode 27.2 build 27B52) at `main`
@@ -7282,12 +7300,15 @@ at the new head when nothing it covers changed there.
 
 ### Run An Unreleased Build With The Deputy
 
-`freesided deputy -root <state-root>` is the attended run of an unreleased
-build, which exit runs use. Real work otherwise runs on the installed
-daemon (Run The Installed Daemon From Its Settings). The deputy is one
-process: it takes the production rig lease, adopts the agent tree, runs the
-composition preflight, and serves an `ephemeral` daemon that uses `prod`'s
-App authority under that lease (#1583).
+`freesided deputy -root <state-root> -listen <host:port> -prod-daemon <path>`
+is the attended run of an unreleased build, which exit runs use. Real work
+otherwise runs on the installed daemon (Run The Installed Daemon From Its
+Settings). The deputy composes its driver from the instance and project
+settings stored in `<state-root>/daemon/freeside.db`, through the same
+stored-execution composition `prod` uses, and serves an `ephemeral` daemon
+that uses `prod`'s App authority while it holds the App-authority writer lock
+(#1583, #4618). It takes no Ward rig lease and never reads
+`<state-root>/daemon/settings.json` at start.
 
 A deputy, `freesided prelaunch`, and `freesided onboard` each take the App
 authority writer lock, which an executing `prod` holds, so each refuses
@@ -7295,21 +7316,33 @@ while `prod` executes and names `freesided execution pause`. Pause `prod`
 before the first of them and resume it after the last deputy ends (Pause
 Execution For A Deputy Run).
 
-The deputy's settings come from one file, not flags:
+Start the deputy from its prepared root, then submit work to its database once
+the deputy logs `ready for submissions`. On a root's first start, a task
+submitted before the deputy takes the database predates the runtime coverage
+record, so a Stop on it can't be proven:
 
 ```sh
-freesided deputy -root <state-root>
-freesided submit -db <state-root>/daemon/freeside.db --require-composition ...
+freesided deputy -root <state-root> -listen <host:port> -prod-daemon <path>
+freesided submit -db <state-root>/daemon/freeside.db ...
 ```
 
-**Settings.** `<state-root>/daemon/settings.json` is required, mode `0600`
-and owned by the running user, version `freeside-deputy-settings-v1`. Every
-key but `agent_tree.review_harness`, `agent_tree.second_writer`,
+Pass `-memory-budget-mib <MiB>` only to override the default memory budget;
+omitted, the deputy defaults to half of physical memory, the same as `prod`.
+
+**Settings file schema (`freeside-deputy-settings-v1`).** `freesided deputy`
+does not read `<state-root>/daemon/settings.json` at start; prepare a root's
+stored settings first with `freesided auth prepare`, `freesided settings
+import` (or `settings import -update`), and `freesided settings set` for the
+`execution` and `enabled` switches (as `scripts/exit-root.sh` and
+`scripts/prod-onboard.sh` do). The `freeside-deputy-settings-v1` file format
+stays the input to `settings import`, `auth prepare`, `prelaunch`,
+`probe-lineup`, `check-submission`, and `scripts/prod-onboard.sh`: mode
+`0600` and owned by the running user, version `freeside-deputy-settings-v1`.
+Every key but `agent_tree.review_harness`, `agent_tree.second_writer`,
 `writers.specifier_escalated`, and `macos_verification` is required (an
-unused one is `""`), an unknown or repeated key is
-refused, and each refusal is one line naming the field. The SHA-256 of the
-file bytes is the settings revision, printed at start and recorded in the
-composition manifest.
+unused one is `""`), an unknown or repeated key is refused, and each refusal
+is one line naming the field. The SHA-256 of the file bytes is the settings
+revision.
 
 `agent_tree.review_harness` may be absent: absent means
 `codex_cli`, so a settings file written before it keeps its revision.
@@ -7319,33 +7352,34 @@ the review identity's setup token.
 
 The reviewer's identity rule depends on the harness. A Codex reviewer's
 `agent_tree.review_auth_identity` must differ from `agent_tree.auth_identity`,
-since a Codex identity can't be a Claude writer's; the deputy records it
-itself. A Claude reviewer may share the writer's identity, and then
-`agent_tree.review_cost_owner` must equal `agent_tree.cost_owner`. The deputy
-records the shared identity as the writer, so it needs no `auth add`, and
-`review.auth_snapshot` holds a setup token for `agent_tree.claude_account`;
+since a Codex identity can't be a Claude writer's; `freesided auth prepare`
+records it. A Claude reviewer may share the writer's identity, and then
+`agent_tree.review_cost_owner` must equal `agent_tree.cost_owner`. `auth
+prepare` records the shared identity as the writer, so it needs no `auth add`,
+and `review.auth_snapshot` holds a setup token for `agent_tree.claude_account`;
 the daemon checks the token's shape, not its account. A Claude reviewer on its
-own identity is not recorded by the deputy: enroll
+own identity is not recorded by `auth prepare`: enroll
 `agent_tree.review_auth_identity` with `auth add -client claude_code` before
-the first run.
+running `auth prepare`.
 
 `agent_tree.second_writer` may be absent too, with the same effect on the
 revision. When present it is an object whose four keys are all required:
 `auth_identity`, `auth_volume`, `claude_account`, and `cost_owner`, the
 second writer subscription's identity, its existing volume, the account it
 attests, and its cost owner. Each must differ from the first writer's, and
-the identity from `review_auth_identity`. Create the volume once before the
-first run (Enroll An Agent Credential). The start records the identity over
-it, adopts it with `auth adopt -second-auth-identity` (Select Agents Through
-The Lineup), and preflight checks the volume as `second_claude_credentials`.
+the identity from `review_auth_identity`. Create the volume once before
+running `auth prepare` (Enroll An Agent Credential). `freesided auth prepare`
+records the identity over it, adopts it with `auth adopt -second-auth-identity`
+(Select Agents Through The Lineup), and `prelaunch` / `preflight` checks the
+volume as `second_claude_credentials`.
 
-The start refuses a root whose store holds an enabled Claude identity with a
-recorded volume that the settings name as neither writer nor the reviewer,
-naming the identity. A writer identity the settings changed or dropped
-keeps its enrollment. No agent runs on it, because the committed tree must
-match adoption's, but the scheduled usage collection still calls the provider
-under its credential. Name it in `agent_tree` again, or start on a fresh
-root.
+`freesided auth prepare` refuses a root whose store holds an enabled Claude
+identity with a recorded volume that the settings name as neither writer nor
+the reviewer, naming the identity. A writer identity the settings changed or
+dropped keeps its enrollment. No agent runs on it, because the committed tree
+must match adoption's, but the scheduled usage collection still calls the
+provider under its credential. Name it in `agent_tree` again, or start on a
+fresh root.
 
 `macos_verification` may be absent too, with the same effect on the
 revision; absent configures no macOS verification executor, as an empty
@@ -7355,13 +7389,14 @@ present it is an object whose four keys are all required and set: `root`,
 `-macverify-slots`, `-macverify-xcode-build`, and `-macverify-swift` (Prove
 the Executor). `slots` has no default, unlike the flag: list every slot the
 install created. An optional fifth key, `port_base`, is the value of
-`-macverify-port-base` and defaults to 47000 when omitted (Reserved Ports). An empty value, an empty or repeated slot, or a `root`
-that is not an absolute clean path is refused before the lease; a malformed
-toolchain token is refused at daemon start, as for the flags. A configured
-executor runs its full conformance pass at every start whose self-check
-passes, after the ward's, because the deputy always runs conformance, and a
-failed pass fails the start. Install the executor first (Install the macOS Verification
-Executor).
+`-macverify-port-base` and defaults to 47000 when omitted (Reserved Ports). An
+empty value, an empty or repeated slot, or a `root` that is not an absolute
+clean path is refused by `settings import`, `settings set`, and `prelaunch`; a
+malformed toolchain token is refused when composing from stored settings, as
+for the flags. A configured executor runs its full conformance pass at every
+stored-settings start, after the ward's, because stored execution runs
+conformance, and a failed pass serves driverless under `host_check_failed`.
+Install the executor first (Install the macOS Verification Executor).
 
 Configured filesystem paths must be absolute and clean: no `.` or `..`
 components, repeated separators, or trailing separator. `prompts.vendor_instructions` cannot be
@@ -7414,11 +7449,11 @@ the `fixture` its settings table fixes
 `repository.execution_mode` is the mode the project's tasks run in, as the
 stored `execution_mode` section holds it (Store Instance And Project
 Settings): `cordoned`, the default when it is absent, or
-`ward`. The deputy refuses any other value and
-`settings import` stores it. A deputy composes a cordon only from the
-file's `cordon` key, so for a run with writers either set `cordon` or set
-the mode to `ward`; otherwise a writer in the
-default mode waits under `backend_not_conformant`.
+`ward`. `settings import` and `prelaunch` refuse any other value, and
+`settings import` stores it. A deputy composes a cordon from its stored
+`cordon` section (imported from the file's `cordon` key), so for a run with
+writers either set `cordon` or set the mode to `ward`; otherwise a writer in
+the default mode waits under `backend_not_conformant`.
 
 `cordon` and `execution_host_launcher` are optional and take the values
 the instance sections of the same names hold (Store Instance And Project
@@ -7495,123 +7530,88 @@ cycle that ended on a person blocks the next until that item closes. A
 round limit with no room left, or an input too large to deliver, ends the
 cycle with a `publish_blocked` item that names the failed jobs.
 
-The deputy fixes, rather than reads from settings, the Claude driver, unattended
-mode, run conformance, provider-only egress to `api.anthropic.com:443`, and
-an 8 GiB review workspace. The supervision deadline stays a `submit` flag.
+The deputy composes the same Claude driver, unattended mode, run conformance,
+provider-only egress to `api.anthropic.com:443`, and 8 GiB review workspace
+that `prod` composes from stored settings. The supervision deadline stays a
+`submit` flag.
 
 **Start-up order.**
 
-1. Print the build, the settings digest, and the repository it publishes to.
-2. Validate the manual submission file, listener address policy, Claude
-   driver configuration, and all three prompt packages using the daemon's
-   own validators. Invalid settings exit with status 2 before the lease,
-   credential adoption, or composition evidence. This check binds no
-   listener and opens no database. Startup still revalidates files and
-   addresses when it uses them, since they can change after this check.
-3. Take the rig lease. A live holder refuses. A stale lease for this root is
-   recovered as `freesided rig recover -migrate` would (a database an older
-   build left migrates forward, as the start's own open would migrate it),
-   and a `system_health` card (`deputy_run_interrupted`) names the run it
-   interrupted. That recovery also deletes a recorded lineup probe network
-   a killed discovery left, once its labels bind it to its recorded name
-   (#3447). A stale lease for another root refuses and names the
-   `rig recover` command.
-4. Check `prod`'s App authority against `prod.installed_daemon`, under the
-   lease. Open the task runtime coverage record under the database daemon
-   lock, writing it on the root's first start, so it exists before this
-   start's composition manifest does: every task submitted for the run is
-   saved after it, and its Stop can be proven. A task with a run saved
-   before the root's first daemon or deputy start stays unprovable (Task
-   Cancellation Contract), and a daemon holding the database refuses the
-   start here.
-   Then record the two auth identities from the settings once (a later
-   file that names other ones is refused).
-5. Self-check: adopt the agent tree and compare the patch with
-   `agent_tree.commit`, then run the composition preflight. Both need the
-   database idle and the listener free, so they run before the daemon
-   serves.
-6. Serve. On a passing self-check the Claude driver is composed and
-   execution is enabled. On a failure the daemon serves without it, and one
-   blocking `system_health` card (`deputy_preflight_failed`) names the
-   failed checks and the manifest. Only the daemon closes it, with the
-   driverless card (`execution_not_configured`), at the next deputy start
-   whose start-up checks pass; Acknowledge leaves it open. A writer role's
-   `agent_selection_inactive` card closes the same way, at the next start
-   whose writer-role check passes, which reruns the adapter conformance
-   proof. A card for a failed adapter conformance check (launch coverage)
-   also closes without a start: when a later adapter proof passes, the
-   daemon reruns the writer-role check and lifts the hold if it passes. A
-   start whose adapter proof ran out its 3-minute budget on every
-   subscription still starts, and the daemon retries that proof alone,
-   under its own memory reservation, after 5, 10, and 20 minutes; after
-   that the hold stays until the next scheduled conformance pass or a
-   restart. A daemon with a cordon also proves the adapter's cordoned
-   writer launch at this start (Cordoned Launches). That proof's hold
-   covers cordoned and uncordoned writers only, raises no card, and is
-   retried on the same schedule. `scripts/exit-root.sh` starts the deputy once when these cards
-   are all that fails prelaunch.
+1. Validate `-root`, `-listen`, `-prod-daemon`, and optional
+   `-memory-budget-mib` (defaulting to half physical memory).
+2. Run the `ephemeral` tier guards against `prod`'s App directories
+   (`<prod-root>/daemon/` and `<prod-root>/credentials/`) and the supervised
+   ports (`7331` and `7332`). Refusal exits before opening the database or
+   taking any lock.
+3. Acquire the App-authority single-writer lock (`app-authority-writer.lock`
+   in `prod`'s App state directory) and verify against `-prod-daemon` that
+   this build is not the same binary as the installed `prod`, that `prod`
+   accepts every authority and janitor-journal format this build writes, and
+   that any running `prod` reports `disabled` (executes nothing). A held
+   lock or failing check exits immediately. Once acquired, the deputy holds
+   the writer lock until it exits, including when serving driverless.
+4. Under the database lock, check any stored `review.input_root` against the
+   `ephemeral` tier guard, open the task runtime coverage record (writing it
+   on the root's first start so Stop can be proven for every submitted task),
+   and conclude any legacy open `system-health-deputy-preflight-*` card.
+5. Compose from stored instance and project settings through
+   `daemoncompose`'s stored-execution path, the same path `prod` uses (Run
+   The Installed Daemon From Its Settings). Missing, refused, or switched-off
+   settings, or a host-check or composition failure, serve without a driver
+   under the corresponding blocking `system_health` card
+   (`execution_not_configured`, `settings_refused`, `no_enabled_project`,
+   `host_check_failed`, or `composition_failed`) while keeping the writer
+   lock held; the deputy does not exit and does not run on partial settings.
+   The execution-configuration card's text tells the operator to run
+   `freesided execution resume`; a deputy is not pausable, so on a deputy
+   fix the stored settings (with `freesided settings set` or `settings
+   import -update`) and restart `freesided deputy` instead.
+   No rig lease is taken, no `rig-acquisition.json` or
+   `composition-manifest.json` is written, no start-time preflight or
+   agent-tree adoption runs, and no `deputy_preflight_failed` or
+   `deputy_run_interrupted` card is raised. An interrupted deputy run
+   recovers through the same startup recovery `prod` uses.
 
 The readiness line goes to stdout once the daemon serves; progress lines go
 to stderr, including the startup code's expiry and the exact `pairing-code
--state-dir` command that mints a new one. A start whose self-check passed
-then watches its project's readiness gate, which refuses new work as not
-yet evaluated until the project's first readiness observation commits.
-While the gate refuses, it logs `freesided deputy: not ready for
+-state-dir` command that mints a new one. When the deputy composes a driver,
+it then watches its enabled projects' readiness gates, which refuse new work
+as not yet evaluated until each project's first readiness observation
+commits. While a gate refuses, it logs `freesided deputy: not ready for
 submissions on <db> yet: <reason>`, once for each distinct reason; once
 the gate admits new work, it logs one `freesided deputy: ready for
-submissions on <db>` line and stops watching. A start whose self-check
-failed logs neither. Neither serving, the readiness line, nor the control
-address waits on the watch. SIGINT or SIGTERM tears the daemon down. The lease is then
-released only after the containers its manifest records are deleted and
-every recorded container, volume, and network is proven absent, as `rig
-cleanup` proves. A failed proof, or a daemon that served with the Claude
-driver and ended in error, abandons the lease instead, so the next start
-recovers it and files `deputy_run_interrupted`. A daemon whose startup
-failed, or one without the driver (a failed self-check), takes the clean
-release even when it ended in error: the driverless daemon runs no agent,
-and startup starts its engine loops only in its last steps and tears down
-what they resumed before it returns the error.
+submissions on <db>` line and stops watching. A driverless start logs
+neither. Neither serving, the readiness line, nor the control address waits
+on the watch. SIGINT or SIGTERM tears the daemon down cleanly and releases
+the App-authority writer lock.
 
 **What it writes.** Under `<state-root>/daemon/`: `freeside.db`,
-`rig-acquisition.json` (the lease's acquisition record, `0600`) and
-`composition-manifest.json`, both removed when the deputy ends,
-`task-runtime-coverage.json` (written once per root), the
-adoption's `agent-tree.patch`,
-`auth-adopt.json`, and `auth-adopt.log`. A passing manifest is also kept by
-content digest under `<state-root>/production-evidence/composition/`.
-`lineup-probe.json` in the same directory is written only by `freesided
-probe-lineup` and `freesided prelaunch`, and `prelaunch.json` only by
-`freesided prelaunch` (both below); the deputy and preflight never read
-either.
+`readiness.json`, and `task-runtime-coverage.json` (written once per root).
+`freesided deputy` writes no `rig-acquisition.json`, no
+`composition-manifest.json`, and no composition evidence. `agent-tree.patch`,
+`auth-adopt.json`, and `auth-adopt.log` are written by `freesided auth
+prepare`; `lineup-probe.json` under `<state-root>/production-evidence/composition/`
+is written only by `freesided probe-lineup` and `freesided prelaunch`, and
+`prelaunch.json` only by `freesided prelaunch` (both below). The deputy
+never reads any of those files.
 
-**The launch manifest.** The deputy composes once per start, so its manifest
-(`freeside-production-composition-v2`) has no run identity; it binds the
-settings digest, the project, and the publication author instead. `submit
---require-composition` with no `--composition-manifest` reads the
-`composition-manifest.json` beside `-db`. It refuses a submission whose
-project, commit author, or allowed paths differ from the ones the launch
-composed, and a launch manifest with no daemon serving `-db`: the manifest
-attests a running deputy, not a database. A deputy still starting on `-db`
-(its `rig-acquisition.json` exists, but its control address doesn't yet)
-makes `--require-composition` wait for it, up to
-`-deputy-start-wait` (default `15m`; `0` doesn't wait), then fail as still
-starting; with no deputy starting, it doesn't wait. The wait ends at the
-control address, not at the deputy's ready line, so a submit sent before
-that line can be refused as not yet evaluated; retry it with
-`--retry-submission-id` under the same identity. The wait only delays
-the read: the manifest is checked as before. The deputy checks the same
-binding again when the submission reaches it, so new work submitted without
-`--require-composition`, or by any other control client, is refused unless it
-names this launch's passing manifest; a deputy whose start-up check failed
-accepts no new work. A paired client's `submit_task` names no manifest, so
-it binds this launch implicitly: the deputy creates the task only for a
-`manual_submission_config` project whose policy and commit author the launch
-admits, and answers any other project as unconfigured. Re-runs of an
-existing task (`freesided reattempt`, a capability retry, a revised
-specification) are not new work: each new attempt is checked again at
-admission against the deputy's allowed paths and the App bot it resolves
-for its repository. A per-submission manifest still binds its one
-submission, and a v1 one still replays.
+**Submitting to a deputy.** Submit work to a running deputy with `freesided
+submit -db <state-root>/daemon/freeside.db ...` (the same command `prod`
+uses; `--require-composition` and `--composition-manifest` are removed). A
+submission accepted with `--require-composition` before `#4618` cannot be
+retried (`--retry-submission-id`) or rerun (`--submission-id`) under its old
+submission id: its saved journal inputs and stored `ManualSubmission` request
+digest include the composition digest, so both are refused with an immutable
+conflict (`saved submission inputs changed` on rerun, `immutable conflict` on
+retry); submit again under a new submission id. A
+daemon still starting on `-db` (holding the database lock before its control
+file exists) makes `submit` wait for it, up to `-deputy-start-wait` (default
+`15m`; `0` doesn't wait), then fail as still starting; with no daemon
+starting, it doesn't wait. The wait ends at the control address, not at the
+deputy's ready line, so a submit sent before that line can be refused as not
+yet evaluated; retry it with `--retry-submission-id` under the same
+identity. Admission and execution validate allowed paths, repository binding,
+and publication identity against the stored project settings, as `prod` does.
 `submit` also refuses a second unfinished task for the same specification in
 the same project; the refusal names the first task and the commands that
 settle it (`freesided reattempt`, `freesided abandon`, or a replay with
@@ -7658,12 +7658,11 @@ before the run and resumed after it (Pause Execution For A Deputy Run). The
 App authority admits one writer at a time. Every process that opens `prod`'s
 App state directory first takes the App authority writer lock,
 `app-authority-writer.lock` in that directory; an executing `prod` holds it
-for its life, and the deputy takes it under the lease, before it opens the
-authority. A held lock refuses the deputy's start and names `freesided
-execution pause`. The deputy's composition preflight, run under the lease,
-also fails `prod_execution` unless `prod` is not running or reports
-`disabled` on its control socket, and the installed build must serve that
-read (#2080).
+for its life, and the deputy takes it before it opens the authority and holds
+it until exit. A held lock refuses the deputy's start and names `freesided
+execution pause`. The deputy also verifies against `-prod-daemon` that `prod`
+is not running or reports `disabled` on its control socket and accepts every
+authority and janitor-journal format this build writes (#2080, #4618).
 
 ### Pause Execution For A Deputy Run
 
@@ -7677,7 +7676,7 @@ root is `~/Library/Application Support/Freeside/`):
 DB="$HOME/Library/Application Support/Freeside/daemon/freeside.db"
 freesided execution status -db "$DB"
 freesided execution pause -db "$DB"
-freesided deputy -root <state-root>
+freesided deputy -root <state-root> -listen <host:port> -prod-daemon <path>
 # ... the deputy run, and any further passes ...
 freesided execution resume -db "$DB"
 freesided execution status -db "$DB"
@@ -7707,17 +7706,18 @@ Hand over in this order:
 3. **Run the deputy.** A gap of over an hour between deputy passes raises
    the advisory `execution_pause_unused` card (A forgotten pause, below),
    which is expected during an exit run.
-4. **Resume once the last deputy has ended and released its lease.**
+4. **Resume once the last deputy has ended.**
    Against a running `prod`, `execution resume` prints the status JSON with
    `"pause":null` and, from a `prod` without execution,
    `"restarting":true`. With no daemon running it prints `execution resume: cleared the
    pause; prod runs its gated order at its next start` or `execution
-   resume: no pause was in force`. While a rig lease manifest still exists
-   it warns on stderr that `prod` comes back without execution; resume
-   again once the deputy ends, or after `freesided rig recover` for a stale
-   lease. The following `execution status` reports `"executes":true` once
-   the restarted `prod` composed its driver, when its `execution` switch is
-   on (Run The Installed Daemon From Its Settings).
+   resume: no pause was in force`. While a rig lease manifest (such as one
+   left by `prelaunch`) still exists it warns on stderr that `prod` comes
+   back without execution; resume again once the holder ends, or after
+   `freesided rig recover` for a stale lease. The following `execution
+   status` reports `"executes":true` once the restarted `prod` composed its
+   driver, when its `execution` switch is on (Run The Installed Daemon From
+   Its Settings).
 
 - **`pause`** records the pause in the instance settings'
   `execution_pause` section and raises an advisory `execution_pause` card.
@@ -7751,16 +7751,17 @@ control route is served only by `prod`.
 
 **Why `prod` may run without execution.** A `prod` started with a driver
 runs a fixed order once its database is open: read the pause, take the
-writer lock, then look for a rig lease manifest. The deputy takes the lease,
-then the lock, so however their starts interleave one of them sees the
-other. When `prod` can't execute it releases any lock it took, serves
-without a driver, and raises one blocking `system_health` card naming why
-and how execution resumes:
+writer lock, then look for a rig lease manifest (kept until `#4630` removes
+`prelaunch`). The deputy takes the writer lock before opening the authority,
+so however their starts interleave one of them sees the other. When `prod`
+can't execute it releases any lock it took, serves without a driver, and
+raises one blocking `system_health` card naming why and how execution
+resumes:
 
 | Code | Why |
 | --- | --- |
 | `execution_paused` | The pause is released. |
-| `app_authority_in_use` | Another process held the writer lock. `prod` retries on its own once the lock is free and no rig lease exists; `freesided execution resume` retries at once. |
+| `app_authority_in_use` | Another process (such as a deputy) held the writer lock. `prod` retries on its own once the lock is free and no rig lease exists; `freesided execution resume` retries at once. |
 | `rig_lease_present` | A rig lease manifest existed, live or stale. A stale one needs `freesided rig recover` first. |
 
 **Retrying a freed authority lock.** Only a `prod` that started
@@ -7775,10 +7776,11 @@ restarted `prod` runs its full start order again, concluding the
 `execution_paused`, `rig_lease_present`, or any other driverless state never
 retries on its own.
 
-**A forgotten pause.** Once a released pause has gone an hour with no rig
-lease manifest, `prod` raises an advisory `execution_pause_unused` card
-naming `freesided execution resume`. It concludes when a lease appears or
-the pause clears.
+**A forgotten pause.** Once a released pause has gone an hour with neither a
+held App-authority writer lock nor a rig lease manifest, `prod` raises an
+advisory `execution_pause_unused` card naming `freesided execution resume`.
+It concludes when another process takes the writer lock, a rig lease appears,
+or the pause clears.
 
 ### Probe The Lineup Before A Run
 
@@ -7893,7 +7895,7 @@ an owner-only directory), `FREESIDE_JUDGMENT_CLI`, and
 ### Run The Pre-Spend Checks Before A Launch
 
 `freesided prelaunch` runs, in one command and before the deputy starts,
-every check a deputy start and the run's `submit` would make that spends
+the pre-spend launch, composition, and `submit` checks that spend
 nothing, and names the first onboarding step the root still lacks (#2222).
 Run it on the standing root with the files the run will submit:
 
@@ -7907,8 +7909,10 @@ freesided prelaunch -root <state-root> -task <file> -policy <file> -publication 
 the operator runs, or `not_run` with why. A check whose prerequisite failed
 is `not_run`, and the rest still run.
 
-- **`settings`**: `<state-root>/daemon/settings.json` loads and passes the
-  deputy's checks before its lease.
+- **`settings`**: `<state-root>/daemon/settings.json` loads and passes
+  prelaunch's configuration checks (manual-submission config, listen address,
+  writer backend, Claude driver configuration, prompt packages, and
+  `ephemeral` tier path and port guards).
 - **`images`**: the local container store holds each of `images.exporter`,
   `images.agent`, and `images.review` under its digest reference
   (`container image inspect`), before the lease and with `-no-live`. A
@@ -7931,30 +7935,33 @@ is `not_run`, and the rest still run.
   this build's schema; an older schema fails with both versions and the
   recovery text. `system_health` fails on every open item whose admission
   `holds`, listed in `health_items`; an item's `closes_on_deputy_start`
-  is true for `deputy_preflight_failed`, `execution_not_configured`, and a
+  is true for any execution-configuration card
+  (`system-health-execution-configuration-*`), `deputy_preflight_failed`, and a
   writer role's `agent_selection_inactive` card, which the next deputy
-  start whose start-up checks pass closes. Prelaunch reads the database
+  start whose stored composition passes closes. Prelaunch reads the database
   read-only and closes nothing, so when every held item closes that way
-  and no operator stop is in force, the fix names one deputy start;
-  otherwise it names a paired client. `identities` compares the recorded
-  identities with the settings' fixed bindings, and is `not_run` before
-  the first start records them. `routing_policy` copies the current
-  routing revision into the record's `routing_policy`, exactly as
+  and no operator stop is in force, the fix names the full `freesided deputy`
+  command; otherwise it names a paired client. `identities` compares the
+  recorded identities with the settings' fixed bindings, and is `not_run`
+  before `freesided auth prepare` records them. `routing_policy` copies the
+  current routing revision into the record's `routing_policy`, exactly as
   `freesided routing show` prints it, or null when none is set; its
   evidence names each role's order, and marks a role still in the
   pre-#2736 agents form as ordering nothing. It passes
   whether or not a revision is set, since prelaunch has no exit contract
   to compare the orders with, and fails only when the read fails. It is
   `not_run` on a fresh root, where the policy can't be set yet: `routing
-  set` refuses an enrollment the store lacks, and the deputy's start
+  set` refuses an enrollment the store lacks, and `freesided auth prepare`
   adopts them (Set The Routing Policy).
-- **`rig`**: the rig lease is acquirable and the rig idle, the App
-  authority writer lock is free under it (`app_authority_lock`), and
-  `prod`'s App authority is usable under both (`installed_daemon`). A live
-  holder fails, naming it; a stale lease fails, naming the `rig recover`
-  command for its root, or, for this root, that the deputy's start recovers
-  it. A held writer lock fails, naming `freesided execution pause` (Pause
-  Execution For A Deputy Run).
+- **`rig`**: the App authority writer lock is free (`app_authority_lock`),
+  the rig lease is acquirable and the rig idle under it (`rig_lease`), and
+  `prod`'s App authority is usable under both (`installed_daemon`). A held
+  writer lock fails `app_authority_lock` without taking a rig lease or writing
+  a rig manifest, naming `freesided execution pause` (Pause Execution For A
+  Deputy Run), and leaves `rig_lease` and everything after it `not_run`. A
+  live rig-lease holder fails, naming it; a stale lease for any root fails,
+  naming `freesided rig recover -state-root <state-root> -confirm` (a deputy
+  start no longer recovers a stale rig lease).
 - **`composition`**: every check of the deputy's launch composition,
   verbatim, under the lease.
 - **`live`**, unless `-no-live`, under the lease: `target_issue` and the
@@ -8030,8 +8037,9 @@ its lineup line when none resolves.
   the rest, reports an unhealthy piece, or when the latest conformance
   pass for exactly the configuration the settings build failed. No
   record, one for another configuration, or an unfinished pass passes
-  with a note, because the deputy's start runs the full pass and fails at
-  start on a broken slot. A slot the executor quarantines mid-window is
+  with a note, because the deputy's stored-settings start runs the full pass
+  and serves driverless under `host_check_failed` on a broken slot. A slot the
+  executor quarantines mid-window is
   held only in its memory, so no check sees it.
 
 **The walk.** `first_missing` names the first onboarding step the root
@@ -8166,8 +8174,8 @@ that serves both that base and the commit it verifies, holds under
 `image_upkeep_pending` while upkeep has a resolution pending, and stops
 as before otherwise. A publication rebuild that finds the builder busy
 also holds under `image_upkeep_pending` (`rebuild`). `freesided preflight`
-still checks the configured image against its own `-base-sha`, and the
-deputy passes it `repository.base_sha`. The daemon's runs start at the
+still checks the configured image against its own `-base-sha`, and
+`prelaunch` passes it `repository.base_sha`. The daemon's runs start at the
 observed tip, so that check predicts them only when `base_sha` is the tip,
 as it is at the start of a fixture pass, which resets `main` to
 `fixture-baseline`.
@@ -8183,15 +8191,18 @@ and `issue` (the target issue's `url`, `readable`, and `state`, null when
 `target_issue` did not read it). With live on it also writes
 `lineup-probe.json`, as `probe-lineup` does. It never writes, removes, or replaces
 `composition-manifest.json`, migrates the database, records identities, or
-recovers a stale lease. Its lease token sits in
+recovers a stale lease. It takes the App authority writer lock before the rig
+lease (releasing in reverse order), so a held writer lock writes no rig
+manifest; when the lease is taken, its lease token sits in
 `prelaunch-rig-acquisition.json` while it runs and is removed with the
 lease.
 
 **The mint-audit exception.** Its only store writes are the audit rows of
 the App tokens it mints: the one the composition's publication-authority
-check mints, as the deputy's does, and with live on the `issues: read`
-token `target_issue` mints. Both run under the rig lease, so no deputy uses
-the App authority meanwhile, and neither runs the installation janitor.
+check mints, and with live on the `issues: read` token `target_issue` mints.
+Both run under the App-authority writer lock (alongside prelaunch's rig
+lease), so no deputy or executing `prod` uses the App authority meanwhile,
+and neither runs the installation janitor.
 
 **Exit status.** 0 when no check failed and nothing is missing. Otherwise
 1, with one stderr line per failed check and one naming the first missing
@@ -9190,8 +9201,9 @@ stop startup: the daemon logs that the executor declares nothing. Under
 `unattended`, each `macos_host` job is then refused by name until a pass
 under `-run-conformance`; under `attended_dev`, jobs are still admitted.
 Since the digest names the daemon binary, a rebuilt `freesided` needs a fresh
-pass. `freesided deputy` takes the same five values from its
-`macos_verification` setting (Run An Unreleased Build With The Deputy).
+pass. `freesided deputy` takes the same five values from its stored
+`macos_verification` section (imported from the `macos_verification` key in
+`settings.json`; Run An Unreleased Build With The Deputy).
 
 **The pass.** Full refuses off macOS and records nothing there. Otherwise it
 first withdraws the declaration and records a `superseded` marker, so a pass
@@ -9963,9 +9975,9 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   `-cordon-end-proof-timeout`. The installed daemon and a deputy take the
   first four from the `cordon` section or key instead, and the three
   durations at the flags' defaults. A path that doesn't exist or can't
-  serve the cordon stops the installed daemon's start under the `cordon`
-  host check, and a deputy's start with the same error. The state directory is always protected and
-  holds the launches under `cordon-runs/`. The daemon's other configured
+  serve the cordon fails the `cordon` host check, so the installed daemon or
+  a deputy serves driverless under `host_check_failed`. The state directory
+  is always protected and holds the launches under `cordon-runs/`. The daemon's other configured
   directories (`-seed-root`, `-publication-state-dir`,
   `-publication-credentials-dir`, `-review-input-root`, and
   `-macverify-root`) are protected too, since the rules allow what they
@@ -11337,18 +11349,20 @@ manifest as `admitted`, `off`, or `unbound`. An unbound role fails preflight
 and is named in the check, so a run finds a missing line before it starts
 instead of running every site of that role on its fail-safe. The check reads
 each role's stored credential as the daemon will, so a missing or damaged
-credential volume fails preflight too. `freesided deputy` takes the
-`judgment` settings group together: `claude_bin` and `claude_sha256` become
-the daemon's and preflight's judgment flags, and `model`, `effort`, and
-`publication_author_prompt` go to `auth adopt` as `-judgment-model`,
-`-judgment-effort`, and `-judgment-publication-author-prompt`. The `writers`
-group goes to `auth adopt` the same way: each role's `model` and `effort`
-become its `-<role>-model` and `-<role>-effort`.
-At startup, enabled judgments also require `-judgment-configuration-digest`
-from successful preflight. The deputy supplies it from its launch manifest;
-a configuration change between preflight and startup is refused. The digest
-no longer covers a token (#1426) or a model (#1964), so one recorded before
-either change does not match: run preflight again after the upgrade.
+credential volume fails preflight too. `freesided settings import` imports `judgment.claude_bin`,
+`judgment.claude_sha256`, and `judgment.publication_author_prompt` into the
+stored `judgment` section, while `freesided auth prepare` passes `judgment`'s
+`model`, `effort`, and `publication_author_prompt` to `auth adopt` as
+`-judgment-model`, `-judgment-effort`, and
+`-judgment-publication-author-prompt` (and passes the `writers` group as
+`-<role>-model` and `-<role>-effort`). On a flag-configured `freesided`
+start, enabled judgments require `-judgment-configuration-digest` from
+successful preflight, and a configuration change between preflight and
+startup is refused. On a stored-settings start (`prod` and `freesided
+deputy`), the daemon composes judgments from the stored `judgment` section
+and computes the configuration digest at start with no launch manifest. The
+digest no longer covers a token (#1426) or a model (#1964), so one recorded
+before either change does not match: run preflight again after the upgrade.
 
 Before deploying a different native CLI pin, run the protocol probe from
 `daemon/` with `FREESIDE_JUDGMENT_CLI` and
@@ -11424,8 +11438,9 @@ A failed stop attempt is retried with exponential backoff, from one second up
 to 256, and its warning is logged again only when the error changes. The coverage
 record (`task-runtime-coverage.json`) is the ownership checkpoint: the daemon
 writes it on its root's first start, listing the tasks then saved, and
-`freesided deputy` writes it before its composition check (Run Real Work With
-The Deputy). So only a task saved before a root's first daemon or deputy start,
+`freesided deputy` writes it before stored-settings composition (Run An
+Unreleased Build With The Deputy). So only a task saved before a root's first
+daemon or deputy start,
 such as one `freesided submit` saved then, predates it. A stop the
 coverage record can never prove, because the task predates the ownership
 checkpoint or the database epoch differs from the record's, gets one attempt:
