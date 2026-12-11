@@ -58,6 +58,7 @@ case "${1:-}" in
         ;;
     CFBundleDisplayName | CFBundleName | CFBundleIconName | FreesideEnvironment | \
         FreesideBuildCommit | FreesideDaemonDigest | FreesideDaemonBuild | \
+        FreesideLauncherBuild | \
         'com\.apple\.application-identifier' | \
         'com\.apple\.developer\.team-identifier' | keychain-access-groups.* | \
         TeamIdentifier.0 | ApplicationIdentifierPrefix.0 | DeveloperCertificates.* | \
@@ -210,7 +211,7 @@ case "${1:-}" in
         exit 0
         ;;
     CFBundleDisplayName | CFBundleName | FreesideEnvironment | FreesideBuildCommit | \
-        FreesideDaemonDigest | FreesideDaemonBuild)
+        FreesideDaemonDigest | FreesideDaemonBuild | FreesideLauncherBuild)
         # The synthetic Info.plist is key=value lines; -replace inserts or
         # overwrites, as real plutil does.
         [[ "$3" == -string ]] || exit 1
@@ -364,8 +365,14 @@ STUB
 # fail as a compile error would.
 cat >"$STUB_BIN/go" <<'STUB'
 #!/usr/bin/env bash
+if [[ "${1:-}" == run && "${!#}" == ./cmd/freeside-launcher-build ]]; then
+    [[ "${GOFLAGS-unset}" == "" && "${GOWORK-unset}" == off ]] || exit 1
+    printf '%s\n' "sha256:6666666666666666666666666666666666666666666666666666666666666666"
+    exit 0
+fi
 printf '%s\n' "$@" >"${STUB_CASE_DIR:?}/go-args"
 printf '%s\n' "${GOFLAGS-unset}" >"$STUB_CASE_DIR/go-goflags"
+printf '%s\n' "${GOWORK-unset}" >"$STUB_CASE_DIR/go-gowork"
 printf 'go build\n' >>"$STUB_CASE_DIR/install-steps"
 if [[ -n "${STUB_GO_FAILS:-}" ]]; then
     echo 'stub compile error' >&2
@@ -1430,13 +1437,14 @@ export STUB_BUILD_SUCCEEDS=true
 export STUB_GIT_HEAD=2222222222222222222222222222222222222222
 export STUB_GIT_DAEMON_COMMIT=4444444444444444444444444444444444444444
 export GOFLAGS=-mod=mod
+export GOWORK=/tmp/example.work
 run_built_installer
-unset GOFLAGS
+unset GOFLAGS GOWORK
 assert_rc 0
 checkout_root=$(cd "$(dirname "$INSTALLER")/../.." && pwd)
 if [[ "$(cat "$CASE_DIR/go-args" 2>/dev/null)" == "$(printf '%s\n' \
     build -C "$checkout_root/daemon" -trimpath -buildvcs=false \
-    -ldflags "-X main.version=4444444444444444444444444444444444444444" \
+    -ldflags "-X main.version=4444444444444444444444444444444444444444 -X main.launcherBuild=sha256:6666666666666666666666666666666666666666666666666666666666666666" \
     -o "$CASE_DIR/Build/freesided" ./cmd/freesided)" ]]; then
     pass=$((pass + 1))
 else
@@ -1447,10 +1455,17 @@ if [[ "$(cat "$CASE_DIR/go-goflags" 2>/dev/null)" == "" ]]; then
 else
     report_failure "GOFLAGS reached the daemon build: $(cat "$CASE_DIR/go-goflags" 2>/dev/null)"
 fi
+if [[ "$(cat "$CASE_DIR/go-gowork" 2>/dev/null)" == "off" ]]; then
+    pass=$((pass + 1))
+else
+    report_failure "GOWORK reached the daemon build: $(cat "$CASE_DIR/go-gowork" 2>/dev/null)"
+fi
 assert_file_contains "$destination/Contents/Info.plist" \
     "FreesideBuildCommit=2222222222222222222222222222222222222222"
 assert_file_contains "$destination/Contents/Info.plist" \
     "FreesideDaemonBuild=4444444444444444444444444444444444444444"
+assert_file_contains "$destination/Contents/Info.plist" \
+    "FreesideLauncherBuild=sha256:6666666666666666666666666666666666666666666666666666666666666666"
 assert_file_omits "$destination/Contents/Info.plist" "-dirty"
 assert_file_contains "$destination/Contents/Info.plist" \
     "FreesideDaemonDigest=$(sha256_of "$CASE_DIR/freesided")"
@@ -1461,6 +1476,7 @@ else
 fi
 assert_contains "building commit 2222222222222222222222222222222222222222"
 assert_contains "daemon build 4444444444444444444444444444444444444444"
+assert_contains "launcher build sha256:6666666666666666666666666666666666666666666666666666666666666666"
 
 begin_case "uncommitted changes mark the recorded commit dirty" build-dirty
 destination=$CASE_DIR/Applications/Freeside.app
@@ -1684,6 +1700,7 @@ assert_file_contains "$CASE_DIR/xcodebuild-args" "FREESIDE_MAC_APP_ICON_NAME=App
 assert_file_contains "$destination/Contents/Resources/freesided" "#!/usr/bin/env bash"
 assert_absent "$CASE_DIR/go-args"
 assert_file_omits "$destination/Contents/Info.plist" "FreesideDaemonBuild"
+assert_file_omits "$destination/Contents/Info.plist" "FreesideLauncherBuild"
 assert_file_contains "$destination/Contents/Info.plist" \
     "FreesideDaemonDigest=$(sha256_of "$CASE_DIR/freesided")"
 assert_exists "$CASE_DIR/codesign-sign-called"
@@ -1773,7 +1790,8 @@ assert_file_omits "$CASE_DIR/install-steps" "drain"
 reset_case_records() {
     rm -rf "$CASE_DIR/Build"
     rm -f "$CASE_DIR/install-steps" "$CASE_DIR/defaults-calls" \
-        "$CASE_DIR/go-args" "$CASE_DIR/go-goflags" "$CASE_DIR/xcodebuild-called" \
+        "$CASE_DIR/go-args" "$CASE_DIR/go-goflags" "$CASE_DIR/go-gowork" \
+        "$CASE_DIR/xcodebuild-called" \
         "$CASE_DIR/codesign-verify-count" "$CASE_DIR/drain-calls" \
         "$CASE_DIR/drain-status-count" "$CASE_DIR/undo-calls" \
         "$CASE_DIR/new-daemon-started"
