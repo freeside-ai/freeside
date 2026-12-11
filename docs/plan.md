@@ -1,8 +1,8 @@
 ---
 title: Freeside Project Plan
-revision: 159
+revision: 160
 status: active
-updated: 2026-12-10
+updated: 2026-12-11
 ---
 
 # Freeside
@@ -3481,19 +3481,21 @@ copied dependency manifests do not live in the Freeside control-plane source,
 so a changed dependency manifest rebuilds the runtime artifact without a
 Freeside source change.
 
-**A project may have no project image** (revisions 137 and 150, tracker #3619;
-built in #3621 and #3627, served only as the daemon's one project until #3825).
-A project in cordoned mode needs no project image, and Python, bash, Rust,
-and Elixir projects have no builder path. A project with no project image is
-never in ward mode: ward mode and a per-task ward-mode setting are refused
-for it. Its recipe is read from the
-repository at the reviewed commit, approved as any recipe is (Section
-[5.8](#58-control-plane-trust), image policy), and bound by its own digest
+**A project may have no project image** (revisions 137, 150, and 160, tracker
+#3619; built in #3621 and #3627, served alongside other no-image and image
+projects in #4612, absorbing #3825). A project in cordoned mode needs no
+project image, and Python, bash, Rust, and Elixir projects have no builder
+path. A daemon may serve multiple no-image projects alongside image projects,
+refusing only to serve one repository both with and without a project image at
+the same time. A project with no project image is never in ward mode: ward mode
+and a per-task ward-mode setting are refused for it. Its recipe is read from
+the daemon-observed default-branch commit that anchors each cycle (Section
+[5.8](#58-control-plane-trust); revision 160), and bound by its own digest
 wherever a proof names the recipe, since no image carries it. Image upkeep
-doesn't apply to it, and every candidate
-of it gets cordoned checks (Cordoned Verification, below). Freeside's own agent
-and exporter images stay on the daemon's host, and an extra host needs no
-container runtime (Execution Hosts, below).
+doesn't apply to it, and every candidate of it gets cordoned checks (Cordoned
+Verification, below). Freeside's own agent and exporter images stay on the
+daemon's host, and an extra host needs no container runtime (Execution Hosts,
+below).
 
 **Toolchains (revision 92).** The builder supports two toolchains, selected by
 the manifests at the repository root or in one module directory the project
@@ -4221,10 +4223,33 @@ credential and no placeholder and runs no agent, so it sits outside the
 credential modes (Section
 [5.4](#54-credential-modes-egress-profiles-and-concurrency)). Its end is
 proven as a writer's is before the host reports a verdict. The verifier's
-shape doesn't change: the daemon binds the trusted recipe to the imported
-commit, the host runs each command in a fresh workspace made from that
-commit, and the verdict is bound to the commit. Recipe resolution, head
-binding, and evidence stamping stay with the verifier. A check uses the run's
+shape doesn't change: the daemon reads the trusted recipe from the
+daemon-observed default-branch commit that anchors the cycle (the cycle base,
+or the audited default-branch tip for a handoff merge check; revision 160),
+binds that recipe to the imported commit, the host runs each command in a fresh
+workspace made from that commit, and the verdict is bound to the commit and
+recipe digest. Each observed default-branch recipe digest is recorded once and counts while a
+stored project (enabled or not) or a flag-composed daemon's served project
+names that repository and branch: storage-level evidence and proof gates accept
+any such recorded digest (as they accept any stored project's explicitly
+approved recipe), while the engine accepts it only for a cordoned cycle of that
+repository and branch. When the default branch advances to a
+commit with a new recipe before handoff, the handoff check verifies the
+prospective merge under the audited tip's recipe without firing recipe
+divergence or a revoked-recipe hold: a re-entry cycle's in-place handoff
+publishes, while a first publication stops at the publication gate in a
+rerunnable base-advanced block without publishing. Three edge cases govern that
+anchor: when the verification recipe at the cycle commit is absent, not a
+regular file, or over the size limit, verification stops cleanly without
+retrying, running checks, or publishing, and names that commit (an unparseable
+default-branch recipe instead fails verification with a parse refusal without
+running checks or publishing); when a feature branch edits the verification
+recipe or repository instructions, verification and review still load them from
+the default-branch commit and flag the candidate's edits; and in a private
+repository without branch protection, direct pushes to the default branch carry
+merge authority already under the personal-leverage model (accepted residual,
+Section [14](#14-risks)). Recipe resolution, head binding, and evidence
+stamping stay with the verifier. A check uses the run's
 `PATH`, the tool and dependency caches every run shares, and the host's
 network (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)),
 which is why its verdict proves no clean room. Revision 135's walls are gone
@@ -4592,10 +4617,20 @@ The following are control-plane content:
 
 Freeside loads every class only from an approved default-branch commit,
 except host vendor instructions and image policy, the part of policy that
-holds recipe approval and the registry set, for a project with no project
-image too (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes),
-Golden Agent and Project Images; revision 137). Every running stage snapshots the
-trusted configuration digests. Copies inside an agent workspace are untrusted data.
+holds ward-mode recipe approval and the registry set (Section
+[5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Golden Agent and
+Project Images; revisions 137 and 160). For cordoned verification, whether or
+not a project has a project image, merging to the default branch is recipe
+approval: the daemon reads the recipe from the daemon-observed default-branch
+commit that anchors each cycle (the cycle base, or the audited default-branch
+tip for a handoff merge check); a recorded digest counts while a stored project
+(enabled or not) or a flag-composed daemon's served project names that
+repository and branch, satisfying storage-level evidence and proof gates across
+those projects (as any stored project's explicitly approved recipe does) and
+engine verification gates only for a cordoned cycle of that repository and
+branch (revision 160). Every
+running stage snapshots the trusted configuration digests. Copies inside an
+agent workspace are untrusted data.
 
 Host vendor instructions are the narrow second trust class. At admission,
 Freeside follows the configured operator-host path and snapshots the exact
@@ -4609,7 +4644,9 @@ empty overlay for admitted absence), read-only, at a fixed staging mount
 outside the workspace.
 
 Image policy is the other exception. It is trusted policy in the
-operator's host configuration, not in any repository. Two reviewed changes
+operator's host configuration, not in any repository, governing ward-mode
+recipe approval, project-image builds and caches, and registry allowlists
+(revision 160). Two reviewed changes
 may change it: the operator's own edit, and an approved image-policy
 adoption card (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), project-image upkeep). The card is narrow. It
 covers one repository, and it proposes only the exact recipe digest,
@@ -7086,8 +7123,8 @@ rules:
 
 - **Built only from merged code.** The daemon builds a cache only from a
   commit on the project's default branch, in a clean ward room that starts
-  cold, by running the approved recipe. No writer, candidate, or unmerged
-  commit builds one, and no cache is built from another.
+  cold, by running the ward-mode approved recipe. No writer, candidate, or
+  unmerged commit builds one, and no cache is built from another.
 - **Bound to what built it.** A cache is content-addressed and bound to the
   builder's toolchain digest and the project image digest. A room uses a
   cache only when its content matches its digest and both bindings match
@@ -7125,10 +7162,11 @@ policy, and any durable sampling decision. Both branches share that binding, so
 a proof cannot structurally occupy another requirement's state. A pass carries
 proof: the candidate head; the base or prospective-merge identity for any
 requirement whose evidence depends on one (integration checks, Section [7](#7-review-policy) review
-passes); the recipe digest, which for a project with no project image is the
-recipe's own (Section
-[5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Golden Agent
-and Project Images); the trusted build cache's digest, or that the run was
+passes); the recipe digest, which for cordoned verification is the digest of
+the recipe read from the cycle's default-branch commit (Section
+[5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned
+Verification; revision 160) and for ward mode is the project image's explicitly
+approved recipe; the trusted build cache's digest, or that the run was
 cold (Trusted Build Caches, above); and the resolution digest. The re-gate
 binds the candidate head and the requirement-set digest, never the current
 target tip. The base a proof names is evidence of what ran, so a later
@@ -7236,11 +7274,17 @@ every base-dependent proof of the head names; proofs that name different bases
 count as a moved tip. When the tip is the evidence base, the head's own proofs
 satisfy the handoff check and the daemon publishes. When it differs, the daemon
 builds the prospective merge of the unchanged head into that tip in its own
-checkout and never pushes it. It verifies the merge under the admitted recipe,
-on an eligible host in cordoned mode or in a clean room in ward mode (Section
+checkout and never pushes it. It verifies the merge in a clean room under the
+admitted recipe in ward mode, or on an eligible host under the audited tip's
+default-branch recipe in cordoned mode (Section
 [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned
-Verification), records the tip and merge it checked, and publishes the
-unchanged head. Review
+Verification; revision 160), and records the tip and merge it checked. When the
+recipe matches the run's verification recipe, or on a re-entry cycle's in-place
+handoff in cordoned mode when the tip changed the recipe, the daemon publishes
+the unchanged head; on a first publication in cordoned mode where the tip
+changed the recipe, the publication gate refuses the merge proof whose recipe
+differs from the run's and ends in a rerunnable base-advanced block without
+publishing. Review
 is not rerun, because it covers the head and the merge adds nothing Freeside
 wrote. The tip stays the one the audit resolved: an advance while the merge is
 verified, or before the publication lands, starts nothing. Every publication
@@ -7254,7 +7298,8 @@ current tip produces a new head, which is verified and reviewed again like any
 head Freeside changed, and then meets the handoff check again. It runs as any
 remediation does: its rounds count toward `hard_round_limit`, Finding
 Adjudication governs its findings and their dispositions, its repository
-instructions come from the trusted base at that tip, and an exhausted bound ends
+instructions and, in cordoned mode, its handoff verification recipe come from
+the trusted base at that tip (revision 160), and an exhausted bound ends
 it as any exhausted loop ends. Until that remediation exists, a conflict ends
 the run with the existing `publish_blocked` item, its reason naming the
 conflict.
@@ -7310,7 +7355,9 @@ advance makes none of its facts stale or false (Section
 The pass runs with fresh context independent of the implementing invocation, in
 a read-only workspace, with no publication credentials, in both cordoned mode
 and ward mode (revision 150). It receives repository instructions from the
-trusted base, verification evidence, and the task's attachments, never the
+trusted default-branch base that anchors the cycle (on a hand-back, the pull
+request's merge base once the daemon's fetch proves it on the default branch;
+revision 160), verification evidence, and the task's attachments, never the
 implementer's reasoning history or saved session. In cordoned mode, the
 reviewer may share a host with the writers it judges, the daemon's or an
 extra one, and no placement rule separates them (revision 155). A rule
@@ -8557,10 +8604,11 @@ still changes only through the path Section
 settings revisions it was admitted under, so a later edit changes only later
 tasks. One exception always wins: each gate re-checks stored authority
 against current policy, so an edit to authority, such as a project's path
-allowlist, approved recipe, or publication repository, can stop an in-flight
-task at its next gate (Stage 2 of tracker #3201). The gates read a
-project's path allowlist, approved recipe, and publication repository from
-its current settings, so such an edit applies with no restart; the
+allowlist, ward-mode approved recipe, or publication repository, can stop an
+in-flight task at its next gate (Stage 2 of tracker #3201; revision 160). The
+gates read a project's path allowlist, ward-mode approved recipe, and
+publication repository from its current settings, so such an edit applies with
+no restart; the
 per-repository loops a repository edit moves, and readiness, still follow
 at the daemon's next start. These
 scopes are not the Workflow settings layers of Section
@@ -8708,8 +8756,8 @@ scopes are not the Workflow settings layers of Section
   and the read-only `settings show`, `inspect`, `auth list`, and
   `execution-host list`. It never covers approving changed trusted content
   (`freesided onboard` and the onboarding approval, including a `settings
-  set` of a project's approved recipe or recipe binding, which approves a
-  recipe as onboarding does), merging real-work pull requests, exit
+set` of a project's ward-mode approved recipe or recipe binding, which approves
+a recipe as onboarding does; revision 160), merging real-work pull requests, exit
   dispositions, the go-ahead to change `prod` or to submit, or the choice
   of which issues to submit. Because the list is closed, it covers nothing
   it doesn't name: no kill by process ID; no other command against `prod`'s
@@ -9665,25 +9713,58 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 159 ("Match Execution Hosts on Launcher Build"):
+Revision 160 ("Anchor Cordoned Verification Recipes to the Default Branch"):
 
-1. **An execution host matches the daemon on `launcher_build`, not `daemon_build`**
-   (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes),
-   Execution Hosts, and Section [10](#10-operations-and-onboarding),
-   Environments; revising revision 137). `launcher_build` is a deterministic
-   hash of the host launcher's source closure, stamped into `freesided` beside
-   `daemon_build`. A host stays eligible across daemon changes outside that
-   closure, while any change inside it still closes the host to new launches as
-   `other_build` until the fleet updates it once no launch is alive there.
+1. **Cordoned verification reads its recipe from the default branch** (Sections
+   [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned
+   Verification; [5.8](#58-control-plane-trust); [6](#6-verification);
+   [7](#7-review-policy); and [10](#10-operations-and-onboarding)). Whether or
+   not a project has a project image, cordoned checks read the verification
+   recipe from the daemon-observed default-branch commit that anchors each
+   cycle (the cycle base, or the audited default-branch tip for a handoff merge
+   check), rather than matching a per-digest approval in image policy. Each
+   observed default-branch recipe digest is recorded once and counts while a
+   stored project (enabled or not) or a flag-composed daemon's served project
+   names that repository and branch: storage-level evidence and proof gates
+   accept any such recorded digest (as they accept any stored project's
+   explicitly approved recipe), while the engine accepts it only for a cordoned
+   cycle of that repository and branch. Ward-mode verification and explicit
+   image-policy approvals stay unchanged.
+2. **Three edge cases and the hand-back base are fixed** (Sections
+   [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes),
+   [7](#7-review-policy), and [14](#14-risks)). When the default-branch recipe
+   at the cycle commit is absent, not a regular file, or over the size limit,
+   verification stops cleanly without retrying, running checks, or publishing,
+   naming the commit (an unparseable default-branch recipe instead fails
+   verification with a parse refusal without running checks or publishing);
+   feature-branch edits to the recipe or repository instructions are ignored in
+   favor of the default-branch commit and flagged; a hand-back keeps the pull
+   request's merge base once proven on the default branch, and when the default
+   branch advances to a commit with a new recipe before handoff, the handoff
+   check verifies the prospective merge under the audited tip's recipe without
+   firing recipe divergence or a revoked-recipe hold, publishing on a re-entry
+   cycle's in-place handoff and stopping at the publication gate in a
+   rerunnable base-advanced block without publishing on a first publication;
+   and in a private repository without branch protection, direct pushes to the
+   default branch are accepted under the personal-leverage model.
+3. **No-image projects serve alongside other projects** (Section
+   [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Golden Agent
+   and Project Images; absorbing #3825). A daemon may serve multiple no-image
+   projects alongside image projects, refusing only to serve one repository
+   both with and without a project image. The automatic move to cordoned mode
+   still requires a parseable default-branch tip recipe with no `history`
+   command, without waiting for its digest to match an explicit approval.
 
-Rejected: keeping exact `daemon_build` matching, which invalidated every
-execution host on every daemon merge including test-only and non-launcher
-changes; two-version protocol skew tolerance, which weakens the fail-closed
-boundary; and narrowing the closure further by splitting `internal/domain` or
-`internal/ward` here.
+Rejected: keeping per-digest image-policy approval for cordoned checks, which
+forced manual re-approval on every default-branch recipe edit even though
+cordoned checks already run merged default-branch commands on the host;
+re-anchoring hand-back cycles to the current tip instead of the verified merge
+base; and bypassing the store's check-proof and artifact recipe gates for
+cordoned runs.
 
-(Planned in #4614; the owner accepts the revision by merging its pull request;
-[decision note](../devlog/2026-12-11-0003-launcher-build.md).)
+(Owner decision of 2026-12-10; planned in #4612, absorbing #3825; the owner
+accepts the revision by merging its pull request;
+[decision note](../devlog/2026-12-11-0618-default-branch-recipe-anchor.md).)
 
 ## 14. Risks
 
@@ -9694,14 +9775,14 @@ boundary; and narrowing the closure further by splitting `internal/domain` or
 | Registry egress under `subscription_contained` | Keep `provider_only` the default and the floor fixed. Admit `provider_registry` only per project policy through the per-authority proxy allowlist with TLS server-name pinning and no DNS, to public package registries consumed read-only, with any other authority routed to the `provider_web_read` record. Conformance-check the realized allowlist against the declared profile. Residual: the tunnel cannot constrain method or path. So a registry that co-hosts a write endpoint accepts an attacker-credentialed publish. Exclude such hosts per project where the residual is not acceptable; no wider escape is offered while `api_key_isolated` is held (revision 103). Under the held `subscription_injected` design the registry tunnel would be unchanged, but the writer would hold no provider token for such a publish to carry. |
 | Live view of a running writer or reviewer | Show a running writer's transcript, or a running reviewer's own output, only under the conditions in Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Writer Outcome Authority: the daemon pulls it with a fixed read of its own that runs nothing the agent can change, follows no link, and never reads the run's credential or a reviewer's home, scans it as it grows, ends it on a match, stores nothing it shows, and clients render it inertly as unverified agent output. Residual, accepted by the owner (revision 132 for a writer): content the credential rules miss, such as an encoded or partial token, reaches the operator's clients while the writer runs, and content displayed before a later match can't be taken back, though that match withholds the whole retained transcript. Residual for a reviewer, accepted by the owner (revision 152): the same reaches the operator's clients while the reviewer runs, and the reviewer's output can carry the review credential its run holds, an Antigravity sign-in included; a credential whose shape no rule names, such as a Codex sign-in today, passes the scan even in plain form. For a shadow reviewer, and for a routed one whose output isn't kept, such as one stopped or lost mid-run, no client would otherwise see that raw output, so the exposure is new. A routed reviewer's kept output is screened by the same credential rules on read and withheld whole on a match (revision 157), so a credential the rules match in the kept events or result never reaches clients from the kept copy; the same best-effort limits remain, so shapes no rule names and raw-byte misses such as JSON-escaped tokens still pass. Steering a running writer (revision 137) adds operator input to the transcript, never agent output, changes none of these conditions, and never reaches a reviewer. |
 | CI privilege crossing | Attest effective authority; block candidate automation changes by default; fail closed on drift, except a workflow change that a merged, surfaced Freeside pull request explains (Section [5.5](#55-the-ci-trust-boundary); not yet built, #3140); prohibit every execution host as a runner (revision 137). Residuals under an `advisory` profile: a candidate's workflow runs before review with whatever authority the repository's settings give a pull-request job, can merge a pull request where the branch rules let its token, and can rewrite the pull request's body, advisory section included. So the owner keeps secrets, environments, runners, and merging out of reach of pull-request jobs before opting in, and acceptance counts the advisory on the ready card, which no candidate can edit. And the profile's limits don't describe jobs on other triggers, so the advisory's job list and the owner's merge are the check on those. |
-| Reviewer-instruction poisoning | Compose agent and reviewer instructions from the trusted base, never the candidate; detect instruction-path edits mechanically and surface them as advisories that the human merge gate reads (Section [5.8](#58-control-plane-trust)). For Antigravity, whose CLI runs a workspace's hooks and MCP servers as well as reading its instructions, the review launch also removes the CLI's configuration files from the reviewed tree (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds). In cordoned mode, the reviewer requires fresh context, a checkout it can't write (not built yet), instructions from the trusted base, and isolation from its task's writer worktree and any writer run's saved session, and may share a host, the daemon's or an extra one, with the writers it judges (revisions 150 and 155); the owner accepts that shared-host review residual (as the owner accepted for cordoned checks, revision 137; Cordoned runs on a shared account, below), so code a writer planted on the host outside the cordon's denials (such as in shared tool caches or version-manager directories) can still influence a cordoned reviewer. |
+| Reviewer-instruction poisoning | Compose agent and reviewer instructions, and in cordoned mode the verification recipe, from the daemon-observed trusted default-branch base (on a hand-back, the pull request's merge base once proven on the default branch), never the candidate; detect control-path edits mechanically and surface them as advisories that the human merge gate reads (Section [5.8](#58-control-plane-trust); revision 160). In a private repository without branch protection, a person with direct push access to the default branch can change instructions or the cordoned verification recipe without a pull request review; under the personal-leverage model, writers hold no push authority to the default branch and direct pushers already hold merge authority (accepted by the owner on 2026-12-10, revision 160). For Antigravity, whose CLI runs a workspace's hooks and MCP servers as well as reading its instructions, the review launch also removes the CLI's configuration files from the reviewed tree (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds). In cordoned mode, the reviewer requires fresh context, a checkout it can't write (not built yet), instructions from the trusted base, and isolation from its task's writer worktree and any writer run's saved session, and may share a host, the daemon's or an extra one, with the writers it judges (revisions 150 and 155); the owner accepts that shared-host review residual (as the owner accepted for cordoned checks, revision 137; Cordoned runs on a shared account, below), so code a writer planted on the host outside the cordon's denials (such as in shared tool caches or version-manager directories) can still influence a cordoned reviewer. |
 | **Rendered agent Markdown in a public PR** | Recipes v2 and v3 (Section [5.15](#515-evidence-and-images)) render authored prose as live Markdown only through a screen at least as strict as v1's: it rejects closing and automation directives at the body source, rejects secrets and control characters, neutralizes cross-reference, bare-URL, commit-reference and mention autolinks, renders raw HTML inert, and resolves links and images only to existing publishable (`publish_eligible`) evidence artifacts. The author's evidence inputs are likewise restricted to policy-approved publishable evidence, so it cannot paraphrase sensitive evidence past the publication gate. On any screen or inference failure it falls back to frozen v1 escaped-text rendering, adding no new publication block. The author's control-plane inputs (the target repository's template and AGENTS.md) resolve from the trusted base, never the candidate head (Section [5.8](#58-control-plane-trust)). The publisher, not agent text, writes any close directive; the closure is an effect proposal whose digest-bound approval is recorded by the project's policy actor, or by the `effect_proposal` action when policy keeps the human gate on, before any `Closes` is written; a same-repository client-supplied source URL is approved as a recommendation whose provenance is recorded on the proposal and shown on the human-gate card. |
 | **Agent text in a public issue comment** | The specification comment (Section [5.11](#511-github-integration-reconciliation-plus-intake)) posts a digest-bound public plan inside a daemon-written frame, screened under `github-issue-comment/1`, which rejects directives, secrets, mentions, reserved Freeside markers, and command shapes. It posts when the daemon accepts the specification, so screened agent text reaches a public issue before a person reads it, and with `gates.spec_approval` off a person may never read it first; the screen, not a reader, is the check. One comment per task is edited in place, and a revision whose public plan the screen refuses shows the frame alone. Residual: an edit that is refused or hasn't landed leaves the earlier rendering, and an ambiguous create can leave a comment and claim the daemon cannot edit, which the `system_health` item asks a person to delete. The workflow audit gates it on `issue_comment` triggers, and only the daemon's publisher holds the `issues: write` token, which edits only the comment whose ID the daemon stored. The workflow set, with a content digest of each workflow and its local dependencies, is rechecked at the default-branch tip before each create and each edit. Residual: a remote action or reusable workflow named by a mutable ref, a script a listed workflow runs from the checkout, or a workflow chained by `workflow_run` can change unseen by the digests. Also residual: a webhook-driven App that reacts to any comment or to a plain phrase cannot be enumerated, and a comment, and possibly an edit, resets stale-issue timers; each sees one screened comment per task, and each state change is another `issue_comment` event with the `edited` action. |
 | **Maintenance tasks Freeside opens for itself** | Project-image upkeep submits a task only for a refusal that needs a repository repair, through the ordinary submission primitive with a daemon origin and the refusal record as its source (Section [5.12](#512-workflow-definition-initiators-and-artifacts)). It passes the ordinary specification approval and the full publication gate like any operator-submitted task, never files an issue, and opens at most one task per refusal record. Residual: operator attention on a task nobody asked for, bounded by the refusal classes that may open one (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes)). |
 | **Wardless roles on a host** | A judgment role runs outside the ward. On the daemon's host nothing sandboxes it; on an extra host the cordon holds it, as it holds every cordoned launch there (revision 155, not built yet); and on neither does an egress proxy sit in front of its harness. Its safety rests on the call launch, which an adapter proves per build against the real harness; Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Admission, holds the launch's clauses, the interim hand-audit exception, and credential handling on the host. The answer is schema-validated and bounded by its site's authority contract on the daemon's host, wherever the call ran, the model sees only the site's allowlisted, redacted fields, and a shadow's output reaches only the advisory store. The daemon's host stays able to run every call, so a call never waits for the fleet, though one lost with its host still fails and returns its site's fail-safe. Residual: a harness update can change what a launch flag means, which is why the proof is per pinned build and not per harness; a host administrator policy file that no launch flag switches off is outside that per-build proof, so an extra host takes a harness's call launches only while its own proof shows the file absent, which is as fresh as that proof and no fresher, so a file that appears between proofs governs calls until the next one, and the daemon's host keeps the residual until #1424 settles it (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)); a call on an extra host puts the site's allowlisted fields, the role's prompt, and the call's credential on that host, and the host supplies the answer, so a compromised host can return any answer inside the site's bounds (Execution host trust, below); and a shadow whose enrollment shares its primary's usage pool draws on a vendor quota that Freeside does not meter (Section [5.13](#513-deterministic-components-judgment-calls-and-the-effect-registry)). |
 | **Host-side macOS verification** | This row is the slot executor, which verifies the macOS-host commands of ward-mode candidates, and of a cordoned-mode task's candidates only by the operator's explicit setting in a project with a project image; cordoned checks have their own row below (revisions 137 and 150). The executor holds no credential and runs no agent; a sandbox profile that denies all network but the slot's own reserved ports on the host's own addresses, plus per-uid packet-filter rules for off-host traffic, write confinement to the job directory, a digest-keyed offline dependency cache, and a home reset confine each job, each conformance-proven and probed live before the recipe runs (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), macOS Execution). Residual: candidate test code runs as a pooled uid on the operator's host, so a sandbox or kernel escape reaches the host, with the operator's state behind uid separation and `0700` modes. A job's listener on a reserved port is reachable from other uids on the host, and from off-host only past the packet filter, a layer the probe can't exercise; and a host process that binds a reserved port during a job is reachable from it. |
 | **Cordoned runs on a shared account** | In cordoned mode, every agent role (specifier, researcher, implementer, remediator, reviewer, and shadow reviewer) runs on a host as that host's run account, held by fixed denials, each conformance-proven on its host and probed before every unattended job; every role runs on any eligible host, the daemon's or an extra one (revisions 134, 137, 150, and 155). The run account is the owner's on the daemon's host, and on an extra host `agent`, which the owner's own unconfined sessions share. The denials: no reading the run account's credentials or the login keychain or using them through a key agent; no reading or writing any instance's daemon state or the enrolled tokens, directly or through the container runtime; nothing started outside the cordon through launchd, Launch Services, or a Simulator; no signal, attach, or connection to a daemon's socket or to the program that starts runs on a host; no write to anything the daemon, import, clean verification, or publication trusts but the owner's temporary directory and Clang module cache, including the programs Freeside runs on any host; no read or write of another run's checkout or its CLI configuration and saved sessions (whether on the same task or another); and, as a requirement not built yet for a cordoned reviewer, a checkout it can't write and no read of its task's writer worktree or any writer run's saved session, shown by both the host's proof and the adapter build's conformance record before any cordoned review runs (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned Runs). The token reaches the CLI alone and travels to an extra host with each launch, stored on none; whether that holds for a Codex launch's access-only file, which sits on disk where a Claude token sits on a pipe, is unmeasured until #4394 reports; no process the daemon starts carries a secret in its arguments or environment; export waits until no process of the run is alive; import and publication are unchanged, and a cordoned specifier's, researcher's, and reviewer's outputs still cross to the daemon through the same gates. A project in ward mode, or a task put in ward mode in a project with a project image, runs every role in a ward on the daemon's host. The harness's review of each action is a second check, not a boundary. The owner accepts the residual (revisions 134, 137, and 150), the exposure hand-run sessions on the same account already carry. Residual: a missed rule or a sandbox bug exposes the run account; on the daemon's host the owner's credentials and Freeside's App key sit on the same account as the agent, behind the denials alone; the CLI process holds the provider token; the end-of-run proof rests on finding every process the run started, weaker than a VM's end; and the network is open on every host (`host_open`) while the network rule is held (#3477), so anything a tool can read, it can send. Specifier, researcher, and reviewer residuals on any host while #3477 is held (revisions 150 and 155): a cordoned specifier reads untrusted issue and task text while holding the repository and its token on a host with no network wall (its launch withholds web tools under #1657, but nothing keeps it off the web), so an injected specifier can reach the web through its shell or any other tool and send anything it reads outside the denials anywhere; a cordoned researcher reads untrusted open-web search results on a host with no VM and no network wall (only its launch shape keeps it to questions and search), so an injected researcher can likewise reach the web through any tool that sends traffic, read whatever the run account can read outside the denials, and send it anywhere; and a cordoned reviewer or shadow reviewer reads untrusted candidate code and attachments on a host under `host_open`, so an injected reviewer can read and send anything outside the denials. What sits outside the denials differs by host: on the daemon's host the App key and the owner's credentials are on the same account, behind the denials alone, and on an extra host the owner's unconfined sessions share `agent`, so such a run reads their environment and whatever else on `agent` the list doesn't name. The shared-host review residual: a reviewer may run on the host that wrote the candidate it judges, the daemon's or an extra one, and no placement rule separates them (owner decision of 2026-12-09, revision 155; as the owner accepted for cordoned checks, revision 137). It shares that host's caches and tools with the writers, so a writer, an earlier run, or an owner's session there could plant what a review's tools run. On a host that honors the Simulator or desktop-control setting the reach is wider: what an uncordoned run starts outside the rule file reaches everything `agent` can, under no denial, so an injected uncordoned writer can plant what the later review of its own candidate runs, or reach another candidate's review running beside it and the credential that review holds, with no host compromised. Before revision 155 every review ran on the daemon's host, which never honors those settings. A rule that kept each review off the hosts that wrote and checked its candidate would block those, and would keep one compromised host from supplying both a candidate's checks and its review (Execution host trust, below), but not a candidate steering its own reviewer through what it wrote, so the project's CI and the owner's review of the pull request stay the independent checks. In addition, what a cordoned specifier or reviewer reads outside the denials can also leave through text Freeside publishes for it, such as a specification or a review reply, whose screens catch credential shapes but not other private data, and this channel survives #3477. What the spikes measured and no rule closes: a tool reads the environment of any other process on the account, so a secret another session keeps in its environment, such as another agent's token, is exposed, and on an extra host the owner's unconfined sessions read a run's environment and a run reads theirs; a run can write outside the denied places, including files that run code later outside the cordon, such as other projects' source and Git hooks, shell startup files, Git configuration, and the version-manager directories and tool and dependency caches that every run and the owner's sessions share (#3596); the denials are a fixed list, so a run reads whatever the account can read and the list doesn't name, such as the second Claude configuration directory and the fleet's signing key the spike found on the Mac mini, which #3600 and #3603 have since denied; cordoned runs that share the account aren't isolated from each other beyond the denial of each other's run directories; the clipboard is open, and so are the screen and input to a run started plainly by a program that holds their approvals, which is why an approved host runs only projects with the setting until its own current proof shows that its cordoned runs are kept from them, and why the daemon's host runs no cordoned work while the program that starts runs there holds either, whatever a proof shows; a run's headless browser runs with its own sandbox off, so the cordon is the only wall around a page's content, and it writes two preference files outside the run; and the nested sandboxes of SwiftPM, Xcode, the CLI, and the browser are off, because the cordon's can't nest. The Simulator and desktop control, each a standing project setting covering writers and checks only and honored only on a host whose run account isn't the daemon owner's, record the run as uncordoned, and such a run reaches everything its run account can, other runs' worktrees and later runs' tokens included, because device processes and the commands it types run outside the rule file and the run-end proof. Measured by #3596: a desktop-control run can type into any app in the session, so it can run commands outside the cordon, and the owner's own keystrokes land in its window while it is frontmost; macOS charges the screen and input approvals to the program that starts runs, so they reach every run it starts plainly, and an approved host's cordoned pass shows only that the routes it tries, which rest on those approvals, are refused to its cordoned runs, not System Events, which acts with its own approvals and was refused when #3602 measured it; two Simulator launchd services outlive each Simulator run's device shutdown; a stopped Simulator device without its run's prefix stays, with whatever the run put in it, and a device already running when a run started isn't covered, so a run could use one of the owner's and leave its app there (revision 141); and the owner's unconfined sessions on `agent` reach the program that starts runs, and so does code a cordoned run plants for them, such as a shell startup file the fleet's automation sources (#3596 item 1), which then runs with the account's whole reach, other runs' checkouts, later runs' tokens, and the host's reports of run ends and verdicts included, so a host is trusted as far as those sessions are; the spike's stand-in also sat where they could replace it, and the fleet's install doesn't (#3623). Cordoned work on an approved host carries two more accepted risks, beside the limits the [#3602 note](../devlog/2026-11-29-1648-approval-reach-measurement.md) records, such as a desktop-control run that helps a cordoned one. First, a cordoned run there can leave code, in the version-manager directories for one, that a later desktop-control run on that host executes with the approvals, and no pass sees it; the owner accepted this on 2026-11-30, as that note records. Second, a cordoned run there is charged to its own program, so a screen-recording or accessibility approval given to the agent CLI, a shell, or another program a run can start, such as an older approved copy of the program that starts runs, would reach cordoned runs, and answering Allow to a prompt in such a program's name would give one. Allowing one to control System Events may open that route the same way. That is inferred from how macOS charges a program started this way, not measured. Neither the pass nor the probe before each unattended job is shown to find such an approval, the shell's included, since macOS charges the probe to itself, and no rule refuses it. So the operator approves none of those programs, and the owner accepts this risk by merging revision 145, while #3912 is open. #3912 is to measure it for the agent CLI, `sh`, `bash`, and `zsh`, and to refuse a launch while one of them holds an approval that reaches it; what it doesn't cover, such as any other program, an approval given during a run, or System Events, stays accepted after it. On any host, approved or not, a run can start a program charged to itself, which #3602's planning measured that the rules allow. Started that way by a run on an approved host, the program that starts runs gave the run its approvals when #3602 measured it, which is why cordoned runs there are denied it; what any other approved program would give a run, and what a run on an unapproved host would get, is unmeasured. Both risks assume that a host is approved while it runs nothing and that the program that starts runs is restarted after: a run already started plainly gains the approvals, and whether that program sees an approval given while it runs is unmeasured. |
-| **Cordoned checks on a host** | In cordoned mode, every candidate (whether a project has a project image or not, and including an adopted hand-back head that no Freeside run wrote) is checked after import on a host, and no ward starts: a fresh checkout of the imported commit, under the cordon as the run account, with no credential and no agent, a fresh workspace per command, and a verdict bound to that commit (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned Verification; revisions 137 and 150). Its verdict proves that the recipe's commands passed on that host for that commit, not a clean room: a check uses the run's `PATH`, the tool and dependency caches every run and the owner's sessions share, and the host's network, so a writer, an earlier run, or an owner's session could plant what a check runs. In cordoned mode, an adopted hand-back head carries code no Freeside run wrote and is checked on the host, not in a clean room. A failed required command still blocks publication at the re-gate. The project's CI and the owner's review of the pull request are the independent check; a project with no CI gets the same host checks, and its pull request says no independent check ran (Section [5.5](#55-the-ci-trust-boundary)). A ward-mode candidate (project or per-task ward mode, in a project with a project image) keeps clean-room verification in the project image's ward room and the slot executor's slots. The owner accepts the residual (revisions 137 and 150, replacing revision 135's cordoned verifier). Residual: a host supplies the verdict, so a compromised host, or code a run planted for an unconfined session there, can report a pass, with CI and the owner's review behind it; a check reads the environment of every process on the account and whatever the account can read beyond the denials, and can render it into an image text scanning can't inspect; and no check has run on an extra host yet, since #3596 used stand-ins. |
+| **Cordoned checks on a host** | In cordoned mode, every candidate (whether a project has a project image or not, and including an adopted hand-back head that no Freeside run wrote) is checked after import on a host, and no ward starts: a fresh checkout of the imported commit, under the cordon as the run account, with no credential and no agent, a fresh workspace per command, the recipe read from the daemon-observed default-branch commit that anchors the cycle (or the audited tip for a handoff merge check), and a verdict bound to that commit and recipe digest (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned Verification; revisions 137, 150, and 160). Its verdict proves that the recipe's commands passed on that host for that commit, not a clean room: a check uses the run's `PATH`, the tool and dependency caches every run and the owner's sessions share, and the host's network, so a writer, an earlier run, or an owner's session could plant what a check runs. In cordoned mode, an adopted hand-back head carries code no Freeside run wrote and is checked on the host, not in a clean room. A failed required command still blocks publication at the re-gate, and a default-branch commit whose recipe is absent, not a regular file, or over the size limit stops without retrying or publishing (an unparseable default-branch recipe instead fails verification with a parse refusal without running checks or publishing). The project's CI and the owner's review of the pull request are the independent check; a project with no CI gets the same host checks, and its pull request says no independent check ran (Section [5.5](#55-the-ci-trust-boundary)). A ward-mode candidate (project or per-task ward mode, in a project with a project image) keeps clean-room verification in the project image's ward room and the slot executor's slots under explicitly approved recipes. The owner accepts the residual (revisions 137, 150, and 160, replacing revision 135's cordoned verifier). Residual: a host supplies the verdict, so a compromised host, or code a run planted for an unconfined session there, can report a pass, with CI and the owner's review behind it; a check reads the environment of every process on the account and whatever the account can read beyond the denials, and can render it into an image text scanning can't inspect; in a private repository without branch protection, direct pushes to the default branch can alter the cordoned recipe without pull request review (accepted under the personal-leverage model, Reviewer-instruction poisoning above); and no check has run on an extra host yet, since #3596 used stand-ins. |
 | **Trusted build cache** | A ward room may start from a Go build and lint cache the daemon built (Section [6](#6-verification), Trusted Build Caches; revision 138). The daemon builds it only from a default-branch commit, in a clean ward room that starts cold, by the approved recipe, never from another cache. It is bound to the toolchain and image digests, reaches a room read-only as the source of the room's own copy, and is never written back from a writer, candidate, or verifier. A seeded run still executes every test it selects, its proof names the cache or that the run was cold, and a cache that can't be used means a cold run, never a verdict. Residual: building the cache runs the recipe's tests, so merged code runs in the room that writes it, and the cache is trusted as far as the owner's review of that code is; merged code that writes a bad entry under a valid key reaches every later room seeded from that cache. A seeded run also trusts Go's cache keys to reuse output only for identical inputs, so a toolchain defect there would let stale output stand in for a compile. |
 | **Workspace-handoff uncertainty** | Resolved by the workspace-handoff spike: the strong class is declared and conformance-gated (Section [5.7](#57-the-ward-runners-handoff-gate-and-operating-modes)); the same-VM fallback is refuted by execution, never implemented or declared. |
 | **Codex cloud review as a load-bearing dependency** | Realized 2026-07-31: the live-run trigger falsification (#427) showed no App-visible trigger path. The dependency is removed. Review is Freeside-invoked (Section [7](#7-review-policy)), and native review is best-effort extra evidence. |

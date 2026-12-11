@@ -698,9 +698,9 @@ lists only the names resolved against it. All under `daemon/`:
   `internal/store/cordoned_review.go` (re-checks the host's durable proof
   and the cordoned place count before a cordoned review is admitted),
   `internal/daemoncompose/cordoned_mode_move.go` (decides when a project's
-  cordoned launches and recipe are proved and records its move to
-  cordoned mode, after which no role or check of its cordoned-mode tasks
-  runs in a ward), `internal/domain/cordoned_mode.go` and
+  cordoned launches and default-branch tip recipe are proved and records its
+  move to cordoned mode, after which no role or check of its cordoned-mode
+  tasks runs in a ward), `internal/domain/cordoned_mode.go` and
   `internal/store/cordoned_mode.go` (the move's record, which a later
   write never undoes),
   `internal/daemoncompose/cordon_review.go` (sends each review to the
@@ -852,8 +852,9 @@ lists only the names resolved against it. All under `daemon/`:
   export and the task that replays it),
   `internal/engine/production_publication_outcome.go` (authorizes a
   committed publication outcome),
-  `internal/engine/production_verification.go` (binds the approved
-  recipe, runs verification, and stores its verdict),
+  `internal/engine/production_verification.go` (resolves the cycle's
+  default-branch recipe for cordoned checks or binds the approved image recipe
+  for ward mode, runs verification, and stores its verdict),
   `internal/engine/production_remediation_source.go` (authenticates the
   remediation source tree),
   `internal/engine/production_review_gate.go` (decides whether a reviewed
@@ -951,6 +952,12 @@ lists only the names resolved against it. All under `daemon/`:
   decides what reaches those gates).
 - **Verification verdicts, recipe approval, and trusted export:**
   `internal/verify/`, `internal/export/`, `cmd/freeside-export/`,
+  `internal/domain/default_branch_recipe.go` (validates the recorded
+  default-branch recipe observation that anchors cordoned verification),
+  `internal/store/default_branch_recipe.go` (records daemon-observed
+  default-branch recipes once and supplies their union to store recipe gates
+  while a stored project, enabled or disabled, or a flag-composed daemon's
+  served project names that repository and branch),
   `internal/store/entities.go`, `internal/store/readiness.go` (re-runs
   the check-proof recipe gate on write and read, and holds the decode-only
   read the pre-update database check walks proofs with),
@@ -1050,8 +1057,9 @@ lists only the names resolved against it. All under `daemon/`:
   repository a run uses: `internal/domain/instance_settings.go` and
   `internal/domain/project_settings.go` (each section's rules and the
   fold that names a missing section), `internal/domain/recipe_binding.go`
-  (the recipe binding a no-image project's proofs bind and its
-  admission pins), and
+  (the onboarding recipe binding a no-image project's admission pins, while
+  cordoned verification resolves its recipe from the cycle's default-branch
+  commit), and
   `internal/store/instance_settings.go` and
   `internal/store/project_settings.go` (the append-only revisions and the
   check of a project's repository against its `projects` binding), and
@@ -1070,8 +1078,9 @@ lists only the names resolved against it. All under `daemon/`:
   switches whether the installed daemon composes a driver, and which
   recipes and admission floor its store opens under),
   `internal/daemoncompose/served_projects.go` (chooses each served
-  project's repository, branch, and image, checks the record of that image,
-  and leaves out a project whose own checks fail), and
+  project's repository, branch, and image or no-image recipe source, checks
+  the record of each project image, refuses serving one repository both with
+  and without an image, and leaves out a project whose own checks fail), and
   `internal/daemoncompose/host_checks.go` (the start checks that stop that
   composition, including the review instructions kept apart from the
   credential snapshots).

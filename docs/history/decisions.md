@@ -5430,3 +5430,56 @@ boundary; and narrowing the closure further by splitting `internal/domain` or
 
 (Planned in #4614; the owner accepts the revision by merging its pull request;
 [decision note](../../devlog/2026-12-11-0003-launcher-build.md).)
+
+## Revision 160 ("Anchor Cordoned Verification Recipes to the Default Branch"):
+
+1. **Cordoned verification reads its recipe from the default branch** (Sections
+   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Cordoned
+   Verification; [5.8](../plan.md#58-control-plane-trust); [6](../plan.md#6-verification);
+   [7](../plan.md#7-review-policy); and [10](../plan.md#10-operations-and-onboarding)). Whether or
+   not a project has a project image, cordoned checks read the verification
+   recipe from the daemon-observed default-branch commit that anchors each
+   cycle (the cycle base, or the audited default-branch tip for a handoff merge
+   check), rather than matching a per-digest approval in image policy. Each
+   observed default-branch recipe digest is recorded once and counts while a
+   stored project (enabled or not) or a flag-composed daemon's served project
+   names that repository and branch: storage-level evidence and proof gates
+   accept any such recorded digest (as they accept any stored project's
+   explicitly approved recipe), while the engine accepts it only for a cordoned
+   cycle of that repository and branch. Ward-mode verification and explicit
+   image-policy approvals stay unchanged.
+2. **Three edge cases and the hand-back base are fixed** (Sections
+   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes),
+   [7](../plan.md#7-review-policy), and [14](../plan.md#14-risks)). When the default-branch recipe
+   at the cycle commit is absent, not a regular file, or over the size limit,
+   verification stops cleanly without retrying, running checks, or publishing,
+   naming the commit (an unparseable default-branch recipe instead fails
+   verification with a parse refusal without running checks or publishing);
+   feature-branch edits to the recipe or repository instructions are ignored in
+   favor of the default-branch commit and flagged; a hand-back keeps the pull
+   request's merge base once proven on the default branch, and when the default
+   branch advances to a commit with a new recipe before handoff, the handoff
+   check verifies the prospective merge under the audited tip's recipe without
+   firing recipe divergence or a revoked-recipe hold, publishing on a re-entry
+   cycle's in-place handoff and stopping at the publication gate in a
+   rerunnable base-advanced block without publishing on a first publication;
+   and in a private repository without branch protection, direct pushes to the
+   default branch are accepted under the personal-leverage model.
+3. **No-image projects serve alongside other projects** (Section
+   [5.7](../plan.md#57-the-ward-runners-handoff-gate-and-operating-modes), Golden Agent
+   and Project Images; absorbing #3825). A daemon may serve multiple no-image
+   projects alongside image projects, refusing only to serve one repository
+   both with and without a project image. The automatic move to cordoned mode
+   still requires a parseable default-branch tip recipe with no `history`
+   command, without waiting for its digest to match an explicit approval.
+
+Rejected: keeping per-digest image-policy approval for cordoned checks, which
+forced manual re-approval on every default-branch recipe edit even though
+cordoned checks already run merged default-branch commands on the host;
+re-anchoring hand-back cycles to the current tip instead of the verified merge
+base; and bypassing the store's check-proof and artifact recipe gates for
+cordoned runs.
+
+(Owner decision of 2026-12-10; planned in #4612, absorbing #3825; the owner
+accepts the revision by merging its pull request;
+[decision note](../../devlog/2026-12-11-0618-default-branch-recipe-anchor.md).)

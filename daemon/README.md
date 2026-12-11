@@ -3628,11 +3628,12 @@ for the move, and none that undoes it.
   section pinning a Codex CLI (`codex_cli`; Cordoned Launches, A Cordoned
   Codex Review), and has a passing row for its cordoned `review` launch.
   A reviewer on a harness with no cordoned review launch (Antigravity)
-  holds the move. A project with a project image also needs the
-  recipe at its base's tip to be the approved recipe with no `history`
-  command (#4003); reading it fetches the tip and starts no ward. A
-  project with no project image skips that condition. The shadow
-  reviewer isn't checked, so an uncovered one doesn't hold the move.
+  holds the move. A project with a project image also needs a
+  parseable recipe at its base's tip with no `history` command (#4003,
+  #4612); reading it fetches the tip and starts no ward, and no longer waits
+  for the tip's digest to equal `approved_recipe`. A project with no project
+  image skips that condition. The shadow reviewer isn't checked, so an
+  uncovered one doesn't hold the move.
 - **It is never undone.** The move is a row in `project_cordoned_modes`
   with its time, and the store keeps a move time against every later
   write. A launch whose proof lapses after the move (a new CLI build, a
@@ -3764,24 +3765,24 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   `projects` row, and a run also refuses a binding whose repository is not
   the `repository` section's or whose `recipe_digest` is not
   `approved_recipe`. An admission pins the binding by value, and every
-  proof binds its digest, re-checked against the approved recipes at each
-  use. A no-image project runs only when it is the one servable project:
-  then every candidate of it verifies as cordoned checks, its recipe read
-  at the binding's commit (Verify A Cordoned Candidate). With another
-  project enabled it is left out under a `project_image` host check, and
-  the project authority refuses its tasks with `ErrNoImageServedBeside`
-  under that composition, until a composition can serve projects with and
-  without an image together (#3825).
+  proof binds the digest of the recipe that verified it, re-checked against
+  approved recipes and recorded default-branch recipes at each use. Multiple
+  no-image projects may be served alongside image projects (#4612, absorbing
+  #3825); only serving the same repository both with and without a project
+  image is refused, leaving the conflicting projects out under a
+  `project_image` host check. Every candidate of a no-image project, and
+  every cordoned-mode candidate of a moved image project, verifies as
+  cordoned checks using `.freeside/verify.json` read from the daemon-observed
+  default-branch commit that anchors the cycle (Verify A Cordoned Candidate).
 - **`retained_recipes` keeps a replaced recipe's evidence readable.** It
   takes a list of sha256 digests the project approved before, none
   repeated, and refuses an empty list; `-clear` removes it. The store
   approves each digest beside `approved_recipe`, so cards and evidence
   recorded under an earlier recipe still read, back up, and can be
   written again. It approves evidence only: the writer-image check, the
-  recipe-binding check, and the publication lane, verification included,
-  still compare against `approved_recipe` alone, so a retained digest
-  admits no new work and a task bound to an image under it still blocks
-  at publication. A digest may also be `approved_recipe`, since the
+  recipe-binding check, and ward-mode publication and verification still
+  compare against `approved_recipe` alone, so a retained digest admits no new
+  work and a task bound to an image under it still blocks at publication. A digest may also be `approved_recipe`, since the
   sections are written one at a time. Clearing the section, or dropping
   a digest from it, stops approving that recipe, and evidence that names
   it fails to read again; drop one only once no stored card names it. It is the deputy's `retained_recipes` key for
@@ -5725,11 +5726,13 @@ admitted-image pointer.
   (to the bound recipe's digest) with `freesided settings set`, and the
   instance's `images.agent_base`.
 
-The installed daemon serves the project when it is the only servable one,
-and verifies its candidates as cordoned checks (Verify A Cordoned
-Candidate). With another project enabled it leaves this one out with a
-`project_left_out` card under the `project_image` host check; disable the
-others or give it an image (#3825). Its writers can run only on the cordon,
+The installed daemon serves the project alongside other no-image and image
+projects (#4612, absorbing #3825), and verifies its candidates as cordoned
+checks using `.freeside/verify.json` read from the cycle's default-branch
+commit (Verify A Cordoned Candidate). Only serving the same repository both
+with and without a project image is refused, leaving the conflicting projects
+out with a `project_left_out` card under the `project_image` host check. Its
+writers can run only on the cordon,
 which the installed daemon composes from the instance's `cordon` section
 (Store Instance And Project Settings); without it they wait under
 `backend_not_conformant`. A deputy can't serve such a project: its
@@ -9836,6 +9839,38 @@ Decision records: `devlog/2026-11-28-2153-cordoned-self-check.md`,
 `devlog/2026-11-29-1716-cordoned-check-named-hosts.md`, and
 `devlog/2026-11-29-2346-release-check-place-lost-proof.md`.
 
+- **Where the cordoned recipe comes from.** A cordoned check (for a no-image
+  project or a moved image project's cordoned-mode task) reads
+  `.freeside/verify.json` from the daemon-observed default-branch commit that
+  anchors its cycle: the cycle base for candidate and re-entry verification,
+  and the audited default-branch tip for a handoff merge check (#4612). It does
+  not compare that digest against `approved_recipe`, `recipe_binding`, or a
+  project image's digest. Each readable default-branch recipe is recorded once
+  in `default_branch_recipes` (keeping its first observed commit). A record
+  counts while a stored project (enabled or disabled) or a flag-composed
+  daemon's served project names that repository and branch: the store's
+  check-proof and artifact recipe gates accept any such recorded digest across
+  those projects (as they accept any stored project's `approved_recipe`), while
+  the engine accepts it only for a cordoned cycle of that repository and branch
+  (never for ward-mode tasks). When the default branch advances to a commit with
+  a new recipe before handoff, the handoff check verifies the prospective merge
+  under that tip's recipe without firing `recipe_divergence` or
+  `recipe_revoked`: a re-entry cycle's in-place handoff publishes (moves the
+  pull request to ready), while a first publication's publish gate refuses a
+  merge proof whose recipe differs from the run's verification recipe and ends
+  in a rerunnable base-advanced block without publishing (#4659). When the
+  recipe at that commit is absent, not a regular file, or over the size limit,
+  verification stops cleanly without retrying, running checks, or publishing,
+  naming the commit; an unparseable default-branch recipe fails verification
+  with a parse refusal without running checks or publishing. Ward-mode
+  verification keeps reading the project image's explicitly approved recipe
+  unchanged. Upgrade note: checkpoints written before this change carry the
+  `recipe_binding` or project-image recipe digest, while this change compares
+  loaded checkpoints and remediation sources against the cycle base's
+  default-branch recipe digest; cordoned tasks of no-image or moved projects
+  that are in flight when the daemon updates to this change may end with a
+  parent-key mismatch (`ErrParentKeyMismatch`), so drain or let them finish
+  before updating.
 - **Which room runs which command.** The engine picks from its own record
   of the runs that wrote the candidate, the run's execution admissions and
   its sealed successor chain, and, in a project moved to cordoned mode
@@ -9948,10 +9983,16 @@ Decision records: `devlog/2026-11-28-2153-cordoned-self-check.md`,
   its count (Set A Host's Cordoned Count) so other launches still run.
 - **A project with no project image, or a moved project in cordoned
   mode.** Its recipe is read on the daemon's host from the repository at
-  the recipe binding's commit, or, in a moved project, at the commit its
-  bound project image was built from, and must match that binding's or image's
-  recipe digest; a recipe missing there fails verification, and a commit
-  the checkout lacks is retried. No image room is built, bound, rebuilt,
+  the cycle's daemon-observed default-branch commit (the cycle base for
+  candidate or re-entry verification, or the audited default-branch tip for
+  a handoff merge check), recorded once in `default_branch_recipes`, and
+  never compared against a pinned `approved_recipe`, `recipe_binding`, or
+  project-image recipe digest. When the recipe at that commit is absent, not
+  a regular file, or over the size limit, the cycle stops cleanly without
+  retrying, running checks, or publishing, naming the commit; an unparseable
+  recipe fails verification with a parse refusal without running checks or
+  publishing; and a commit the checkout lacks is retried. No image room is
+  built, bound, rebuilt,
   reserved, or read, and no build cache is chosen. Every command runs as a
   check, except the `macos_host` commands the slot setting sends to the slot
   executor. A command that runs as a check and asks for git history can't:
