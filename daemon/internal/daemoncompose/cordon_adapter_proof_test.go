@@ -108,13 +108,150 @@ func TestTheCordonedAdapterProofTriesTheDaemonsHostFirst(t *testing.T) {
 	t.Parallel()
 	hosts := cordonProofHosts(map[domain.ExecutionHostID]*cordonGate{
 		"mini-b": {}, domain.DaemonHostID: {}, "builder-a": {},
-	})
+	}, nil)
 	var order []domain.ExecutionHostID
 	for _, host := range hosts {
 		order = append(order, host.ID)
 	}
 	if want := []domain.ExecutionHostID{domain.DaemonHostID, "builder-a", "mini-b"}; !slices.Equal(order, want) {
 		t.Fatalf("hosts = %v, want %v", order, want)
+	}
+}
+
+func TestAStandingCordonedProofAppliesAtStartOnlyOnItsUnchangedHost(t *testing.T) {
+	t.Parallel()
+	adapterDigest := domain.Digest("sha256:" + strings.Repeat("a", 64))
+	otherAdapterDigest := domain.Digest("sha256:" + strings.Repeat("d", 64))
+	configDigest := domain.Digest("sha256:" + strings.Repeat("b", 64))
+	changedDigest := domain.Digest("sha256:" + strings.Repeat("c", 64))
+	launch := domain.StageNameImplementation
+	key := cordonedProofKey{launch: launch, vendor: domain.AgentVendorClaude}
+	provable := domain.NewLaunchCapabilitySet(
+		domain.LaunchCapReadTools, domain.LaunchCapMutationTools, domain.LaunchCapInstructionDelivery,
+	)
+	provedAt := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+
+	newRow := func(t *testing.T, outcome domain.ConformanceOutcome, caps domain.LaunchCapabilitySet, generation uint64) domain.AdapterConformance {
+		t.Helper()
+		row, err := domain.NewAdapterConformance(domain.AdapterConformanceInput{
+			AdapterDigest:      adapterDigest,
+			RunnerClass:        domain.BackendCordonedHostProcess,
+			Launch:             &launch,
+			Outcome:            outcome,
+			ProvedCapabilities: caps,
+			ProvedAt:           provedAt,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		row.Generation = generation
+		return row
+	}
+
+	type state struct {
+		record  domain.AdapterConformance
+		found   bool
+		binding *cordonAdapterStandingBinding
+		hosts   map[domain.ExecutionHostID]domain.Digest
+	}
+
+	for name, tc := range map[string]struct {
+		mutate func(*testing.T, *state)
+		want   bool
+	}{
+		"standing row bound to an unchanged host reuses": {
+			mutate: func(*testing.T, *state) {},
+			want:   true,
+		},
+		"no row": {
+			mutate: func(_ *testing.T, s *state) {
+				s.record = domain.AdapterConformance{}
+				s.found = false
+			},
+		},
+		"failed row": {
+			mutate: func(t *testing.T, s *state) {
+				s.record = newRow(t, domain.ConformanceFailed, nil, 7)
+			},
+		},
+		"row short of provable capabilities": {
+			mutate: func(t *testing.T, s *state) {
+				s.record = newRow(t, domain.ConformancePassed,
+					domain.NewLaunchCapabilitySet(domain.LaunchCapReadTools, domain.LaunchCapInstructionDelivery), 7)
+			},
+		},
+		"no binding": {
+			mutate: func(_ *testing.T, s *state) {
+				s.binding = nil
+			},
+		},
+		"binding for another launch": {
+			mutate: func(_ *testing.T, s *state) {
+				s.binding.Launch = domain.StageNameSpecification
+			},
+		},
+		"binding for another vendor": {
+			mutate: func(_ *testing.T, s *state) {
+				s.binding.Vendor = domain.AgentVendorCodex
+			},
+		},
+		"binding for a stale generation": {
+			mutate: func(_ *testing.T, s *state) {
+				s.binding.Generation = 6
+			},
+		},
+		"binding for another adapter digest": {
+			mutate: func(_ *testing.T, s *state) {
+				s.binding.AdapterDigest = otherAdapterDigest
+			},
+		},
+		"binding for another proof time": {
+			mutate: func(_ *testing.T, s *state) {
+				s.binding.ProvedAt = provedAt.Add(time.Second)
+			},
+		},
+		"bound host is no longer a proof host": {
+			mutate: func(_ *testing.T, s *state) {
+				s.hosts = map[domain.ExecutionHostID]domain.Digest{"mini-a": configDigest}
+			},
+		},
+		"unknown host digest": {
+			mutate: func(_ *testing.T, s *state) {
+				s.hosts = map[domain.ExecutionHostID]domain.Digest{domain.DaemonHostID: ""}
+			},
+		},
+		"changed host digest": {
+			mutate: func(_ *testing.T, s *state) {
+				s.hosts = map[domain.ExecutionHostID]domain.Digest{domain.DaemonHostID: changedDigest}
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := state{
+				record: newRow(t, domain.ConformancePassed, provable, 7),
+				found:  true,
+				binding: &cordonAdapterStandingBinding{
+					Launch:              launch,
+					Vendor:              domain.AgentVendorClaude,
+					AdapterDigest:       adapterDigest,
+					Generation:          7,
+					ProvedAt:            provedAt,
+					Host:                domain.DaemonHostID,
+					ConfigurationDigest: configDigest,
+				},
+				hosts: map[domain.ExecutionHostID]domain.Digest{domain.DaemonHostID: configDigest},
+			}
+			tc.mutate(t, &s)
+			got := standingCordonedProofApplies(key, s.record, s.found, provable, s.binding,
+				func(id domain.ExecutionHostID) (domain.Digest, bool) {
+					d, ok := s.hosts[id]
+					return d, ok
+				})
+			if got != tc.want {
+				t.Fatalf("standingCordonedProofApplies = %t, want %t", got, tc.want)
+			}
+		})
 	}
 }
 

@@ -962,3 +962,61 @@ func TestAnInterruptedCordonedCodexProofFailsOnlyTheCodexRow(t *testing.T) {
 		}
 	})
 }
+
+func TestRestartReusesStandingCordonedProofsOnAnUnchangedHost(t *testing.T) {
+	t.Parallel()
+	withAdapterProof(t, func(env adapterProofEnv) {
+		ctx, at := t.Context(), time.Now().UTC()
+		digest := domain.Digest("sha256:" + strings.Repeat("a", 64))
+		daemonHost := newProofCordon(t)
+		host := daemoncompose.CordonProofHost{
+			ID:            domain.DaemonHostID,
+			Launcher:      daemonHost,
+			Configuration: func() domain.Digest { return digest },
+		}
+		first := newCordonProofFixture(t, env, host)
+
+		retry, err := first.proof.ProveAtStart(ctx)
+		if err != nil || retry {
+			t.Fatalf("first start proof = retry %t, %v, want a recorded pass", retry, err)
+		}
+		launches := []domain.StageName{domain.StageNameImplementation, domain.StageNameSpecification}
+		generations := make(map[domain.StageName]uint64, len(launches))
+		for _, launch := range launches {
+			record, found := first.cordonedRecordFor(t, launch)
+			if !found || record.Outcome != domain.ConformancePassed {
+				t.Fatalf("cordoned %s record after first start = %+v, found %t, want a pass", launch, record, found)
+			}
+			if got := len(daemonHost.launchesOf(launch)); got != 1 {
+				t.Fatalf("first start %s launches = %d, want 1", launch, got)
+			}
+			generations[launch] = record.Generation
+		}
+
+		restarted := newCordonProofFixture(t, env, host)
+		restarted.proof.StateDir = first.proof.StateDir
+		retry, err = restarted.proof.ProveAtStart(ctx)
+		if err != nil || retry {
+			t.Fatalf("restart proof = retry %t, %v, want reuse with no retry", retry, err)
+		}
+		for _, launch := range launches {
+			if got := len(daemonHost.launchesOf(launch)); got != 1 {
+				t.Fatalf("%s launches after restart = %d, want 1", launch, got)
+			}
+			record, found := restarted.cordonedRecordFor(t, launch)
+			if !found || record.Generation != generations[launch] {
+				t.Fatalf("cordoned %s record after restart = %+v, found %t, want generation %d unchanged",
+					launch, record, found, generations[launch])
+			}
+		}
+		if left := restarted.leftBehind(t); len(left) != 0 || len(daemonHost.runs) != 0 {
+			t.Fatalf("restart left %v and %d runs behind", left, len(daemonHost.runs))
+		}
+		for _, role := range []domain.RoleName{domain.RoleImplementer, domain.RoleRemediator, domain.RoleSpecifier} {
+			if _, err := env.selection.CheckRole(ctx, env.st, role, domain.BackendCordonedHostProcess,
+				env.prompts[role], at); err != nil {
+				t.Fatalf("%s under %s after restart reuse: %v", role, domain.BackendCordonedHostProcess, err)
+			}
+		}
+	})
+}

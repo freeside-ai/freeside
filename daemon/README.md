@@ -9248,8 +9248,14 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   capabilities holds under `agent_launch_coverage`, and a newer row of one
   class never changes what the other class's launches read. A cordoned
   launch doesn't need `route_store_contract`, which only the ward's store
-  volumes prove. A daemon that composes a cordon proves the launch at
-  every start with `-run-conformance`, before it admits work, on one
+  volumes prove. A daemon that composes a cordon checks each cordoned
+  launch at start with `-run-conformance`, before it admits work: it
+  reuses a launch's passing row when that row still stands, the daemon
+  bound its generation, adapter digest, and proof time to the host that
+  proved it, and that host is still present with the same cordon
+  configuration digest; otherwise it
+  proves the launch again (after a cordon setting change, a CLI or
+  daemon update, a new adapter build, or a failed or missing row) on one
   subscription its writer selection uses and on one host: its own when that cordon can launch,
   otherwise the first named host, in id order, that can. The proof takes
   no ward backend and no project image, reads the setup token as a
@@ -9268,7 +9274,13 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   retry. The cordoned proof's
   result never fails an image's pass or delays the recheck that follows a
   warded proof. Before each launch the daemon writes a recovery record
-  under `<state-dir>/cordon-adapter-conformance/`. The next start, with
+  under `<state-dir>/cordon-adapter-conformance/`. When a launch's proof
+  passes on a single host whose configuration digest is known and
+  unchanged across the run, the daemon records that row's generation,
+  adapter digest, proof time, host, and configuration digest in
+  `<state-dir>/cordon-adapter-standing.json` beside the recovery
+  directory; a missing, unreadable, or malformed binding file only
+  causes a proof and never skips one or stops the start. The next start, with
   or without `-run-conformance`, records a failure for a run a stopped
   daemon left, then ends and releases that run; a record whose seed isn't
   directly under the daemon's absolute seed root stops the start instead.
@@ -9277,7 +9289,8 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   its host answers, whether or not the launch is still held. Until then
   the proof doesn't launch on that host again, so a host that stays
   unreachable keeps one recovery record, not one per attempt. Decision
-  record: `devlog/2026-12-09-2151-cordoned-launch-conformance.md`.
+  records: `devlog/2026-12-09-2151-cordoned-launch-conformance.md`,
+  `devlog/2026-12-10-2258-reuse-standing-cordoned-proofs.md`.
 - **A moved project's specifier runs on the cordon** (#4419). In a project
   moved to cordoned mode (#4423), a task in cordoned mode admits its
   specifier as `cordoned_host_process` with `host_open`, offered only on
