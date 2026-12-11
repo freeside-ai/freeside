@@ -1741,6 +1741,10 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         #expect(await bootstrapCalls.count == 1)
         #expect(await clock.sleepRequest(1) == .init(offset: .seconds(35)))
 
+        let operations = OperationRecorder()
+        await server.setBeforeRespond { operationID in
+            await operations.append(operationID)
+        }
         await server.advance(itemID: "item-spec_approval")
         try #require(await clock.sleepRequest(2) == .init(offset: .zero))
         await server.waitForHeldRevisionRequests(1)
@@ -1748,9 +1752,53 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         #expect(await bootstrapCalls.count == 2)
         #expect(coordinator.cursors?.lastFullSnapshotRevision == start + 1)
         #expect(coordinator.store.freshness == .fresh)
-        #expect(await server.receivedRevisionAfters == [nil, start, nil, start + 1])
+        #expect(await server.receivedRevisionAfters == [nil, start, start + 1])
+        let recorded = await operations.recorded
+        #expect(Array(recorded.prefix(2)) == ["getHealth", "getSyncBootstrap"])
+        #expect(recorded.filter { $0 == "getSyncRevision" }.count == 1)
         loop.cancel()
         await loop.value
+    }
+
+    @Test func heartbeatLoopDropsAnnouncedRevisionWhenHealthFails() async throws {
+        let server = MockServer()
+        await server.setRevisionWaitBound(.seconds(3600))
+        let coordinator = makeCoordinator(server: server)
+        let clock = ManualClock()
+
+        let interval = Duration.seconds(3600)
+        let floor = Duration.seconds(1)
+        let loop = Task {
+            await coordinator.heartbeatLoop(every: interval, changeFloor: floor, clock: clock)
+        }
+        defer { loop.cancel() }
+        await server.waitForHeldRevisionRequests(1)
+        let start = try #require(coordinator.cursors).lastFullSnapshotRevision
+        #expect(await clock.sleepRequest(1) == .init(offset: .seconds(35)))
+
+        await server.advance(itemID: "item-spec_approval")
+        let held = await clock.sleepRequest(2)
+        try #require(held == .init(offset: floor))
+
+        await coordinator.refresh()
+        #expect(coordinator.cursors?.lastFullSnapshotRevision == start + 1)
+        #expect(coordinator.cursors?.highestObservedServerRevision == start + 1)
+        #expect(coordinator.store.freshness == .fresh)
+
+        let operations = OperationRecorder()
+        await server.setBeforeRespond { operationID in
+            await operations.append(operationID)
+            throw MockOutage()
+        }
+
+        clock.advance(to: held)
+        let backoff = await clock.sleepRequest(3)
+        loop.cancel()
+        await loop.value
+
+        #expect(backoff == held.advanced(by: interval))
+        #expect(coordinator.store.freshness == .unreachable)
+        #expect(await operations.recorded == ["getHealth", "getSyncRevision", "listRuns"])
     }
 
     @Test func manualRefreshDuringALongPollDoesNotJoinIt() async throws {

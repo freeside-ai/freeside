@@ -337,6 +337,10 @@ public final class SyncCoordinator {
     }
 
     public func heartbeat() async {
+        await heartbeat(announced: nil)
+    }
+
+    private func heartbeat(announced: Components.Schemas.ServerRevision?) async {
         if let heartbeatTask {
             await heartbeatTask.value
             return
@@ -345,7 +349,7 @@ public final class SyncCoordinator {
         let token = UUID()
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
-            await performHeartbeat()
+            await performHeartbeat(announced: announced)
         }
         heartbeatToken = token
         heartbeatTask = task
@@ -356,47 +360,20 @@ public final class SyncCoordinator {
         }
     }
 
-    private func performHeartbeat() async {
+    private func performHeartbeat(announced: Components.Schemas.ServerRevision? = nil) async {
         syncGeneration += 1
         let generation = syncGeneration
+        if let announced {
+            await applyHeartbeat(announced)
+            return
+        }
         do {
             let output = try await store.client.getSyncRevision()
             guard generation == syncGeneration else { return }
             switch output {
             case .ok(let ok):
                 let server = try ok.body.json
-                guard let cursors else {
-                    await bootstrap()
-                    return
-                }
-                if server.sync_epoch != cursors.syncEpoch {
-                    discardCache()
-                    await bootstrap()
-                } else {
-                    observe(revision: server.revision)
-                    guard let current = self.cursors else {
-                        await bootstrap()
-                        return
-                    }
-                    if current.highestObservedServerRevision > current.lastFullSnapshotRevision {
-                        await bootstrap()
-                    } else if server.unattended_operation != unattendedOperation {
-                        await bootstrap()
-                    } else if server.lineup_revision?.value1 != agentCatalog?.lineup_revision?.value1 {
-                        await bootstrap()
-                    } else if let serverProjects = server.projects, serverProjects != configuredProjects {
-                        await bootstrap()
-                    } else {
-                        publish(.fresh)
-                        lastUpdatedAt = .now
-                        settleTaskStops()
-                        settleRoutingPolicyChange()
-                        settleWorkflowPolicyChange()
-                        settleUsageCommand()
-                        settleParkedTaskMove()
-                        settleTaskLineChange()
-                    }
-                }
+                await applyHeartbeat(server)
             case .badRequest:
                 let diagnosed = failureFreshness(status: 400)
                 guard generation == syncGeneration else { return }
@@ -418,14 +395,52 @@ public final class SyncCoordinator {
         }
     }
 
+    private func applyHeartbeat(_ server: Components.Schemas.ServerRevision) async {
+        guard let cursors else {
+            await bootstrap()
+            return
+        }
+        if server.sync_epoch != cursors.syncEpoch {
+            discardCache()
+            await bootstrap()
+        } else {
+            observe(revision: server.revision)
+            guard let current = self.cursors else {
+                await bootstrap()
+                return
+            }
+            if current.highestObservedServerRevision > current.lastFullSnapshotRevision {
+                await bootstrap()
+            } else if server.unattended_operation != unattendedOperation {
+                await bootstrap()
+            } else if server.lineup_revision?.value1 != agentCatalog?.lineup_revision?.value1 {
+                await bootstrap()
+            } else if let serverProjects = server.projects, serverProjects != configuredProjects {
+                await bootstrap()
+            } else {
+                publish(.fresh)
+                lastUpdatedAt = .now
+                settleTaskStops()
+                settleRoutingPolicyChange()
+                settleWorkflowPolicyChange()
+                settleUsageCommand()
+                settleParkedTaskMove()
+                settleTaskLineChange()
+            }
+        }
+    }
+
     public func heartbeatLoop(
         every interval: Duration, waitLimit: Duration = .seconds(35), changeFloor: Duration = .seconds(1),
         clock: some Clock<Duration> = ContinuousClock()
     ) async {
+        var announced: Components.Schemas.ServerRevision?
         while !Task.isCancelled {
-            await periodicRefresh()
+            let pending = announced
+            announced = nil
+            await periodicRefresh(announced: pending)
             if store.freshness == .fresh, let cursors {
-                await awaitRevisionChange(
+                announced = await awaitRevisionChange(
                     after: cursors.highestObservedServerRevision, epoch: cursors.syncEpoch,
                     limit: waitLimit, changeFloor: changeFloor, unchangedFloor: interval, clock: clock)
             } else {
@@ -437,37 +452,45 @@ public final class SyncCoordinator {
     private func awaitRevisionChange(
         after: Int64, epoch: String, limit: Duration, changeFloor: Duration, unchangedFloor: Duration,
         clock: some Clock<Duration>
-    ) async {
+    ) async -> Components.Schemas.ServerRevision? {
         let start = clock.now
         let client = store.client
-        let changed = await withTaskGroup(of: Bool.self) { group in
+        let announced: Components.Schemas.ServerRevision? = await withTaskGroup(
+            of: Components.Schemas.ServerRevision?.self
+        ) { group in
             group.addTask {
                 guard let output = try? await client.getSyncRevision(query: .init(after: after)),
-                    case .ok(let ok) = output, let server = try? ok.body.json
-                else { return false }
-                return server.revision != after || server.sync_epoch != epoch
+                    case .ok(let ok) = output, let server = try? ok.body.json,
+                    server.revision != after || server.sync_epoch != epoch
+                else { return nil }
+                return server
             }
             group.addTask {
                 try? await clock.sleep(for: limit)
-                return false
+                return nil
             }
-            let first = await group.next() ?? false
+            let first = await group.next() ?? nil
             group.cancelAll()
             return first
         }
-        try? await Task.sleep(until: start.advanced(by: changed ? changeFloor : unchangedFloor), clock: clock)
+        try? await Task.sleep(until: start.advanced(by: announced != nil ? changeFloor : unchangedFloor), clock: clock)
+        return announced
     }
 
-    func periodicRefresh() async {
-        await refresh()
+    func periodicRefresh(announced: Components.Schemas.ServerRevision? = nil) async {
+        await refresh(announced: announced)
     }
 
     public func refresh() async {
+        await refresh(announced: nil)
+    }
+
+    private func refresh(announced: Components.Schemas.ServerRevision?) async {
         if let refreshTask {
             _ = await refreshTask.value
             return
         }
-        await startRefreshRound()
+        await startRefreshRound(announced: announced)
     }
 
     @discardableResult
@@ -479,11 +502,11 @@ public final class SyncCoordinator {
         if let refreshTask, refreshToken != entryToken {
             return await refreshTask.value
         }
-        return await startRefreshRound()
+        return await startRefreshRound(announced: nil)
     }
 
     @discardableResult
-    private func startRefreshRound() async -> Bool {
+    private func startRefreshRound(announced: Components.Schemas.ServerRevision?) async -> Bool {
         let token = UUID()
         let task = Task { @MainActor [weak self] in
             guard let self else { return false }
@@ -499,9 +522,9 @@ public final class SyncCoordinator {
             } else if case .incompatible = store.freshness {
                 return false
             }
-            await readSyncState()
+            await readSyncState(announced: health != nil ? announced : nil)
             if health != nil, store.freshness == .unreachable {
-                await readSyncState()
+                await readSyncState(announced: nil)
             }
             return store.freshness == .fresh
         }
@@ -515,9 +538,9 @@ public final class SyncCoordinator {
         return endedFresh
     }
 
-    private func readSyncState() async {
+    private func readSyncState(announced: Components.Schemas.ServerRevision?) async {
         let adoptionsBeforeHeartbeat = adoptedSnapshotCount
-        await heartbeat()
+        await heartbeat(announced: announced)
         let observedBeforeRuns = cursors?.highestObservedServerRevision
         if adoptedSnapshotCount == adoptionsBeforeHeartbeat {
             await refreshRuns()
@@ -527,7 +550,7 @@ public final class SyncCoordinator {
             store.freshness == .unvalidated
                 || cursors.highestObservedServerRevision != observedBeforeRuns
         {
-            await heartbeat()
+            await heartbeat(announced: nil)
         }
     }
 
