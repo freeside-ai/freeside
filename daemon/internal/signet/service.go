@@ -14,41 +14,42 @@ import (
 )
 
 type Service struct {
-	store                 *store.Store
-	pairingKey            []byte
-	blobs                 *BlobStore
-	ntfy                  *ntfyChannel
-	hostFacts             HostFacts
-	effectiveReviewConfig func() domain.Digest
-	agentCatalogFunc      func() *AgentCatalog
-	doctorSchedule        domain.ScheduleID
-	doctorAvailable       func() bool
-	now                   func() time.Time
-	logger                *slog.Logger
-	taskSubmitter         TaskSubmitter
-	taskStopGuard         func(context.Context, domain.TaskID, func() error) error
-	usageOperator         UsageOperator
-	taskLineChanger       TaskLineChanger
-	routingPolicySetter   RoutingPolicySetter
-	workflowPolicySetter  WorkflowPolicySetter
-	servedProjects        []domain.ProjectID
-	parkedTaskMover       ParkedTaskMover
-	alternateAgentRetrier AlternateAgentRetrier
-	usageRefreshAge       time.Duration
-	followUpFiler         func() FollowUpFiler
-	invocationPrompts     func() InvocationPromptReader
-	liveTranscripts       func() LiveTranscriptReader
-	writerMessages        func() WriterMessageSender
-	imageUpkeepWake       func()
-	runningWork           func() map[domain.RestartBlockerKind]int
-	verificationProgress  func(domain.RunID) *CurrentVerificationStep
-	closing               chan struct{}
-	closeOnce             sync.Once
-	unseenMu              sync.Mutex
-	unseenWarned          map[domain.ItemID]struct{}
-	testNoticeMu          sync.Mutex
-	testNoticeLastSent    map[domain.DeviceID]time.Time
-	deviceActivity        deviceActivityThrottle
+	store                    *store.Store
+	pairingKey               []byte
+	blobs                    *BlobStore
+	ntfy                     *ntfyChannel
+	hostFacts                HostFacts
+	effectiveReviewConfig    func() domain.Digest
+	agentCatalogFunc         func() *AgentCatalog
+	doctorSchedule           domain.ScheduleID
+	doctorAvailable          func() bool
+	now                      func() time.Time
+	logger                   *slog.Logger
+	taskSubmitter            TaskSubmitter
+	taskStopGuard            func(context.Context, domain.TaskID, func() error) error
+	taskCompletionRetirement func(context.Context, *store.WriteTx, domain.TaskID) error
+	usageOperator            UsageOperator
+	taskLineChanger          TaskLineChanger
+	routingPolicySetter      RoutingPolicySetter
+	workflowPolicySetter     WorkflowPolicySetter
+	servedProjects           []domain.ProjectID
+	parkedTaskMover          ParkedTaskMover
+	alternateAgentRetrier    AlternateAgentRetrier
+	usageRefreshAge          time.Duration
+	followUpFiler            func() FollowUpFiler
+	invocationPrompts        func() InvocationPromptReader
+	liveTranscripts          func() LiveTranscriptReader
+	writerMessages           func() WriterMessageSender
+	imageUpkeepWake          func()
+	runningWork              func() map[domain.RestartBlockerKind]int
+	verificationProgress     func(domain.RunID) *CurrentVerificationStep
+	closing                  chan struct{}
+	closeOnce                sync.Once
+	unseenMu                 sync.Mutex
+	unseenWarned             map[domain.ItemID]struct{}
+	testNoticeMu             sync.Mutex
+	testNoticeLastSent       map[domain.DeviceID]time.Time
+	deviceActivity           deviceActivityThrottle
 }
 
 type FollowUpFiler interface {
@@ -99,6 +100,10 @@ func WithVerificationProgress(current func(domain.RunID) *CurrentVerificationSte
 
 func WithTaskStopGuard(guard func(context.Context, domain.TaskID, func() error) error) Option {
 	return func(s *Service) { s.taskStopGuard = guard }
+}
+
+func WithTaskCompletionRetirement(retire func(context.Context, *store.WriteTx, domain.TaskID) error) Option {
+	return func(s *Service) { s.taskCompletionRetirement = retire }
 }
 
 type Option func(*Service)
@@ -223,6 +228,8 @@ func (s *Service) submit(ctx context.Context, in ClientCommand) (CommandResult, 
 	switch in.Kind {
 	case domain.CommandKindStopTask:
 		return s.stopTask(ctx, in)
+	case domain.CommandKindCompleteTask:
+		return s.completeTask(ctx, in)
 	case domain.CommandKindSubmitTask:
 		return s.submitTask(ctx, in)
 	case domain.CommandKindRefreshUsage:
@@ -241,7 +248,7 @@ func (s *Service) submit(ctx context.Context, in ClientCommand) (CommandResult, 
 		return s.sendWriterMessage(ctx, in)
 	case domain.CommandKindDecision, "":
 		return s.submitDecision(ctx, in)
-	case domain.CommandKindCompleteTask, domain.CommandKindDeleteTask:
+	case domain.CommandKindDeleteTask:
 	}
 	return CommandResult{}, fmt.Errorf("submit command %q: %w", in.CommandID, domain.ErrInvalidCommandKind)
 }

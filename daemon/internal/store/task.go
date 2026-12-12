@@ -446,6 +446,9 @@ func (tx *WriteTx) RecordTaskStartAfterRelease(ctx context.Context, runID domain
 	if task.Cancellation != nil {
 		return ErrTaskCancellationFenced
 	}
+	if taskOperatorCompleted(task) {
+		return fmt.Errorf("operator completed task: %w", ErrTaskCancellationFenced)
+	}
 	if err := tx.RequireRunWorkflowOpen(ctx, runID); err != nil {
 		return err
 	}
@@ -500,6 +503,9 @@ func (tx *WriteTx) recordTaskStart(ctx context.Context, runID domain.RunID, reco
 	}
 	if task.Cancellation != nil {
 		return ErrTaskCancellationFenced
+	}
+	if taskOperatorCompleted(task) {
+		return fmt.Errorf("operator completed task: %w", ErrTaskCancellationFenced)
 	}
 	if !admission {
 		if err := tx.RequireRunWorkflowOpen(ctx, runID); err != nil {
@@ -580,6 +586,17 @@ func (tx *WriteTx) AbandonTask(ctx context.Context, taskID domain.TaskID, record
 }
 
 func (tx *WriteTx) ReleaseTaskStart(ctx context.Context, taskID domain.TaskID, recordedAt time.Time) (bool, error) {
+	task, err := tx.GetTask(ctx, taskID)
+	if err != nil {
+		return false, err
+	}
+	pending, err := tx.TaskCompletionPending(ctx, task)
+	if err != nil {
+		return false, err
+	}
+	if pending {
+		return false, nil
+	}
 	return tx.endTaskStart(ctx, taskID, recordedAt, releaseSourceID)
 }
 

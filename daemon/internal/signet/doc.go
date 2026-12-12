@@ -27,7 +27,7 @@
 // FollowUpFiler.Wake, WithImageUpkeepWake, WithRunningWork, and
 // WithVerificationProgress. The WithTaskStopGuard guard must call commit
 // exactly once and must not wait for provider execution or teardown while
-// accepting a Stop.
+// accepting a Stop or Complete.
 //
 // The freeside:// notification links ntfy.go builds are parsed by
 // app/Sources/FreesideModel/NotificationLink.swift, which rejects every other

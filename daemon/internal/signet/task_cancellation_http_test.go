@@ -84,12 +84,10 @@ func TestStopTaskHTTPAuthenticationAndPayloads(t *testing.T) {
 	}
 }
 
-const notServedBeforeAcceptance = domain.CommandKindCompleteTask
-
 func TestStopCommandCrossKindCollisions(t *testing.T) {
 	t.Parallel()
 	served := slices.DeleteFunc(slices.Clone(domain.AllCommandKinds), func(k domain.CommandKind) bool {
-		return k == notServedBeforeAcceptance || k == domain.CommandKindDeleteTask
+		return k == domain.CommandKindDeleteTask
 	})
 	for _, firstKind := range served {
 		for _, secondKind := range served {
@@ -99,7 +97,7 @@ func TestStopCommandCrossKindCollisions(t *testing.T) {
 			t.Run(string(firstKind)+"/"+string(secondKind), func(t *testing.T) {
 				t.Parallel()
 				f := newFixture(t)
-				id := seedStopTask(t, f.store)
+				id := seedStartedTask(t, f.store)
 				seedUsageEnrollment(t, f.store, operatorAt.Add(-time.Hour))
 				seedLineEnrollments(t, f.store)
 				seedWriterPrerequisites(t, f.store)
@@ -121,6 +119,8 @@ func TestStopCommandCrossKindCollisions(t *testing.T) {
 						return submitTaskCommand("shared", "source", "")
 					case domain.CommandKindStopTask:
 						return stopCommand(t, f.store, id, "shared")
+					case domain.CommandKindCompleteTask:
+						return completeCommand(t, f.store, id, "shared")
 					case domain.CommandKindRefreshUsage:
 						return refreshCommand("shared", "pool-a")
 					case domain.CommandKindReassignCollector:
@@ -136,7 +136,7 @@ func TestStopCommandCrossKindCollisions(t *testing.T) {
 							domain.WorkflowGateIssueComment, new("true"), nil)
 					case domain.CommandKindSendWriterMessage:
 						return writerMessageCommand("shared", "run-writer", "writer-1", "hello")
-					case domain.CommandKindCompleteTask, domain.CommandKindDeleteTask:
+					case domain.CommandKindDeleteTask:
 					}
 					t.Fatal("unknown kind")
 					return signet.ClientCommand{}
@@ -153,7 +153,7 @@ func TestStopCommandCrossKindCollisions(t *testing.T) {
 				if before != after {
 					t.Fatal("collision committed effects")
 				}
-				if firstKind != domain.CommandKindStopTask {
+				if firstKind != domain.CommandKindStopTask && firstKind != domain.CommandKindCompleteTask {
 					again, err := svc.Submit(t.Context(), command(firstKind))
 					if err != nil || !reflect.DeepEqual(again, original) {
 						t.Fatalf("original receipt damaged: %v", err)

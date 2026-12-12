@@ -242,13 +242,9 @@ func TestSubmitOnlyDeviceTransactionGateRefusesEveryOtherKind(t *testing.T) {
 		{svc, st, workflowCommand("cmd-workflow", domain.WorkflowPolicyScopeGeneral, nil, domain.WorkflowGateIssueComment, new("true"), nil), nil},
 		{svc, st, moveCommand("cmd-move", taskID, "move-claude/claude_code"), nil},
 		{svc, st, stopCommand(t, st, taskID, "cmd-stop"), nil},
+		{svc, st, completeCommand(t, st, taskID, "cmd-complete"), nil},
 		{svc, st, writerMessageCommand("cmd-message", "run-1", "inv-1", "hello"), nil},
 		{decision.service, decision.store, commandOn(decision.item, "cmd-decision", domain.ActionDismiss), nil},
-		{
-			svc, st,
-			signet.ClientCommand{CommandID: "cmd-complete", Kind: notServedBeforeAcceptance, ExpectedEntityVersion: 1},
-			domain.ErrInvalidCommandKind,
-		},
 	}
 	covered := map[domain.CommandKind]bool{domain.CommandKindSubmitTask: true, domain.CommandKindDeleteTask: true}
 	t.Run(string(domain.CommandKindDeleteTask), func(t *testing.T) {

@@ -73,32 +73,9 @@ func (tx *WriteTx) StopTask(ctx context.Context, request domain.StopTaskRequest,
 	if state.SyncEpoch != request.ExpectedSyncEpoch || request.ExpectedEntityVersion > state.Revision {
 		return empty, Snapshot{}, ErrCancellationBinding
 	}
-	target, err := tx.cancellationTarget(ctx, task)
+	cancellation, err := tx.requestOrJoinTaskCancellation(ctx, task, state.SyncEpoch, now)
 	if err != nil {
 		return empty, Snapshot{}, err
-	}
-	var requestID string
-	err = tx.tx.QueryRowContext(ctx, `SELECT request_id FROM task_cancellations WHERE task_id = ? AND target_digest = ?`, task.ID, target.Digest(state.SyncEpoch)).Scan(&requestID)
-	var cancellation domain.TaskCancellation
-	if errors.Is(notFoundOr(err), ErrNotFound) {
-		cancellation = domain.TaskCancellation{RequestID: "cancel-" + rand.Text(), Target: target, TargetDigest: target.Digest(state.SyncEpoch), SyncEpoch: state.SyncEpoch, FenceRevision: tx.asOfRevision, RequestedAt: now, State: domain.TaskCancellationRequested}
-		if err := cancellation.Validate(); err != nil {
-			return empty, Snapshot{}, err
-		}
-		body, err := encode(cancellation)
-		if err != nil {
-			return empty, Snapshot{}, err
-		}
-		if _, err := tx.tx.ExecContext(ctx, `INSERT INTO task_cancellations VALUES (?, ?, ?, ?, ?)`, cancellation.RequestID, task.ID, cancellation.TargetDigest, tx.asOfRevision, body); err != nil {
-			return empty, Snapshot{}, err
-		}
-	} else if err != nil {
-		return empty, Snapshot{}, err
-	} else {
-		cancellation, err = tx.GetTaskCancellation(ctx, requestID)
-		if err != nil {
-			return empty, Snapshot{}, err
-		}
 	}
 	receipt := domain.StopTaskReceipt{StopTaskRequest: request, Cancellation: cancellation}
 	if err := receipt.Validate(); err != nil {
@@ -110,6 +87,40 @@ func (tx *WriteTx) StopTask(ctx context.Context, request domain.StopTaskRequest,
 	}
 	_, err = tx.tx.ExecContext(ctx, `INSERT INTO task_stop_commands VALUES (?, ?, ?, ?)`, request.CommandID, cancellation.RequestID, tx.asOfRevision, body)
 	return receipt, Snapshot{EntityVersion: 1, AsOfRevision: tx.asOfRevision}, err
+}
+
+func (tx *WriteTx) requestOrJoinTaskCancellation(
+	ctx context.Context, task domain.Task, syncEpoch string, now time.Time,
+) (domain.TaskCancellation, error) {
+	target, err := tx.cancellationTarget(ctx, task)
+	if err != nil {
+		return domain.TaskCancellation{}, err
+	}
+	var requestID string
+	err = tx.tx.QueryRowContext(ctx, `SELECT request_id FROM task_cancellations WHERE task_id = ? AND target_digest = ?`, task.ID, target.Digest(syncEpoch)).Scan(&requestID)
+	if errors.Is(notFoundOr(err), ErrNotFound) {
+		cancellation := domain.TaskCancellation{
+			RequestID: "cancel-" + rand.Text(), Target: target, TargetDigest: target.Digest(syncEpoch),
+			SyncEpoch: syncEpoch, FenceRevision: tx.asOfRevision, RequestedAt: now,
+			State: domain.TaskCancellationRequested,
+		}
+		if err := cancellation.Validate(); err != nil {
+			return domain.TaskCancellation{}, err
+		}
+		body, err := encode(cancellation)
+		if err != nil {
+			return domain.TaskCancellation{}, err
+		}
+		if _, err := tx.tx.ExecContext(ctx, `INSERT INTO task_cancellations VALUES (?, ?, ?, ?, ?)`,
+			cancellation.RequestID, task.ID, cancellation.TargetDigest, tx.asOfRevision, body); err != nil {
+			return domain.TaskCancellation{}, err
+		}
+		return cancellation, nil
+	}
+	if err != nil {
+		return domain.TaskCancellation{}, err
+	}
+	return tx.GetTaskCancellation(ctx, requestID)
 }
 
 func (tx *ReadTx) GetStopTaskReceipt(ctx context.Context, commandID string) (domain.StopTaskReceipt, Snapshot, error) {
@@ -227,12 +238,20 @@ func (tx *WriteTx) AcknowledgeTaskCancellation(ctx context.Context, ack domain.T
 	if err := c.Validate(); err != nil {
 		return false, err
 	}
-	if ack.State == domain.TaskCancellationConfirmed && domain.TaskWIP(task) {
-		if _, err := tx.AbandonTask(ctx, task.ID, ack.RecordedAt); err != nil {
+	if ack.State == domain.TaskCancellationConfirmed {
+		pending, err := tx.TaskCompletionPending(ctx, task)
+		if err != nil {
 			return false, err
 		}
-	}
-	if ack.State == domain.TaskCancellationConfirmed {
+		if pending {
+			if err := tx.recordOperatorCompletion(ctx, task, *task.CurrentStart(), ack.RecordedAt); err != nil {
+				return false, err
+			}
+		} else if domain.TaskWIP(task) {
+			if _, err := tx.AbandonTask(ctx, task.ID, ack.RecordedAt); err != nil {
+				return false, err
+			}
+		}
 		if _, err := tx.tx.ExecContext(ctx, releaseTaskVerificationReservationsSQL,
 			formatTime(ack.RecordedAt), task.ID); err != nil {
 			return false, err

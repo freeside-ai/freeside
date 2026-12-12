@@ -16,6 +16,7 @@ type ClientCommand struct {
 	ExpectedEntityVersion int64
 	Payload               DecisionPayload
 	StopTask              StopTaskPayload
+	CompleteTask          CompleteTaskPayload
 	SubmitTask            SubmitTaskPayload
 	RefreshUsage          RefreshUsagePayload
 	ReassignCollector     ReassignCollectorPayload

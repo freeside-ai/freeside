@@ -676,6 +676,10 @@ func newAttentionService(
 			}
 			return late.Workflow.CommitTaskStop(stopCtx, taskID, commit)
 		}),
+		signet.WithTaskCompletionRetirement(func(ctx context.Context, tx *store.WriteTx, taskID domain.TaskID) error {
+			_, err := engine.RetireCompletedTaskItems(ctx, tx, taskID)
+			return err
+		}),
 		signet.WithFollowUpFiler(func() signet.FollowUpFiler {
 			return FollowUpFilerBinding(late.ClaudeWiring)
 		}),
