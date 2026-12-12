@@ -237,8 +237,13 @@ func (r tipRecipeReader) read(ctx context.Context, authority engine.ProjectAutho
 		return nil, fmt.Errorf("create fetch scratch: %w", err)
 	}
 	defer os.RemoveAll(scratch) //nolint:errcheck // best-effort cleanup of an evaluator-owned checkout
-	checkout := filepath.Join(scratch, "checkout")
-	fetched, err := r.fetchTip(ctx, authority.Repo, authority.BaseRef, tip, checkout)
+	return r.checkout(ctx, authority, tip, filepath.Join(scratch, "checkout"))
+}
+
+func (r tipRecipeReader) checkout(
+	ctx context.Context, authority engine.ProjectAuthority, tip, dir string,
+) ([]byte, error) {
+	fetched, err := r.fetchTip(ctx, authority.Repo, authority.BaseRef, tip, dir)
 	if err != nil {
 		return nil, fmt.Errorf("fetch %s: %w", tip, err)
 	}
@@ -246,7 +251,7 @@ func (r tipRecipeReader) read(ctx context.Context, authority engine.ProjectAutho
 		return nil, fmt.Errorf("%s carries repository id %d, the settings name %d",
 			authority.Repo, fetched, authority.RepositoryID)
 	}
-	return verify.ReadRecipeAtCommit(ctx, "git", checkout, tip)
+	return verify.ReadRecipeAtCommit(ctx, "git", dir, tip)
 }
 
 func composeCordonedModeMoves(

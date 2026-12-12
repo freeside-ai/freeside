@@ -10480,6 +10480,53 @@ Decision records: `devlog/2026-11-28-2153-cordoned-self-check.md`,
   audit records the answer as `pull_request_checks`; an audit from before
   that field says nothing, and its pull request has no line.
 
+#### Check A Host With The Default Branch's Recipe
+
+A host update (a new Homebrew package, toolchain, or macOS build) can make a
+recipe command fail for every commit. Run this after each one, so the host
+fails here and not on a candidate:
+
+```sh
+freesided check-host -db <path> -host <id> [-project <id>]
+```
+
+The running daemon runs every command of the recipe at the project's
+default-branch tip on that host, each as a cordoned check on a clean tree of
+the tip. `-host daemon` names the daemon's own host. `-project` is required
+when the daemon serves more than one project. Decision record:
+`devlog/2026-12-12-1016-host-check-admission.md`.
+
+- **What it prints.** The tip's SHA, the recipe's digest, and then, as each
+  command ends, its position, argv, end, and wall time. The end is an exit
+  code, `stalled`, `timed out`, `lost`, or `not started`. A failed command's
+  line is followed by the last 16 KiB of its output, or by a line saying the
+  output is withheld when the check's output matches a known credential
+  pattern. A failure doesn't stop the later commands.
+- **What the exit status says.** It is 0 only when every command exited 0.
+  No command is skipped by path, and one marked `history` is reported as
+  refused and counts as failed, as it would in a candidate's checks.
+- **What it refuses.** It runs nothing, and says why, when no daemon is
+  running on the database, the daemon has no execution driver, the host is
+  unknown or has no check port, the project is unknown or missing, the
+  project's candidates don't verify as cordoned checks (no recipe binding,
+  and not moved to cordoned mode), or the tip or its recipe can't be read.
+  Under `unattended` it also needs the host's current proof.
+- **It waits its turn.** It starts only when the host has a free place and no
+  task's cordoned launch is waiting, and tries again every five seconds. It
+  holds no place and joins no launch order while it waits, so a waiting task
+  always goes first. Once it starts, it keeps one place until its last
+  command ends.
+- **It counts as a launch while it runs.** The host's cordoned count, the
+  Simulator and desktop-control holders, host removal, and restart readiness
+  all see it. An interrupt stops the running check and gives the place back
+  once the check's end is proven. When the host can't be reached, or the
+  daemon stops first, the check may run on past its time limit, and the place
+  stays held until a later pass of the daemon proves its end.
+- **It changes nothing else.** It leaves its admission record
+  (`cordoned_check_admissions`, with no run) and no verdict, evidence, or
+  hold. Every command runs as `cordoned_host_process`, whatever the project's
+  Simulator and desktop-control settings say.
+
 #### Serve Cordoned Launches From A Host
 
 `freesided cordon serve` is the host launcher (`internal/cordonhost`, #3623):

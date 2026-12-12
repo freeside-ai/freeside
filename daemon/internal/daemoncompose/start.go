@@ -107,6 +107,7 @@ type ControlRouteInputs struct {
 	RepositoryIDs             []int64
 	ProjectReadinessGate      engine.ProjectReadinessGate
 	Onboard                   *OnboardHost
+	HostChecks                *HostChecks
 	Shutdown                  <-chan struct{}
 }
 
@@ -476,6 +477,10 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 	onboardHost, sessions := composeOnboardSessions(
 		ctx, cfg.DBPath, st, execution, claudeWiring, claudeRebuild, claudeMemory, running, cfg.Now,
 	)
+	hostChecks := composeHostChecks(ctx, st, execution, claudeWiring, workflow)
+	if hostChecks != nil {
+		sessions = sessionGroup{hostChecks, sessions}
+	}
 	if sessions != nil {
 		startupSessionCloser = sessions
 	} else if scenarioWiring != nil {
@@ -506,7 +511,7 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 		IntegrityProbe: integrityProbe, Usage: d.Usage, Attention: attention,
 		UpdateDrain: updateDrain, Running: running, Execution: execution,
 		ProjectReadinessGate: late.ProjectReadinessGate, RepositoryIDs: servedIDs,
-		Onboard: onboardHost, Shutdown: ctx.Done(),
+		Onboard: onboardHost, HostChecks: hostChecks, Shutdown: ctx.Done(),
 		CommitWorkflowClosure: func(ctx context.Context, id domain.TaskID, commit func() error) error {
 			if workflow == nil {
 				return commit()
@@ -554,6 +559,9 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 		if onboardHost != nil {
 			onboardHost.SetScheduler(loops.ClaudeSched)
 			loops.ServeRepositories(onboardHost.AddServedRepository)
+		}
+		if hostChecks != nil {
+			loops.serveHostChecks(hostChecks)
 		}
 	}
 	if workflow != nil {

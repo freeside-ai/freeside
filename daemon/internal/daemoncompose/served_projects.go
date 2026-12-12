@@ -513,6 +513,16 @@ func (l *liveServedProjects) servingRepositories(add func(int64)) {
 	l.addServedRepository = add
 }
 
+func (l *liveServedProjects) projects() []domain.ProjectID {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	serving := maps.Clone(l.imageProjects)
+	for id := range l.served {
+		serving[id] = true
+	}
+	return slices.Sorted(maps.Keys(serving))
+}
+
 func (l *liveServedProjects) watches() []repositoryTipWatch {
 	l.mu.Lock()
 	defer l.mu.Unlock()
