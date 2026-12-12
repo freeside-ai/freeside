@@ -720,8 +720,12 @@ func TestDaemonSecretsCreatesTheSocketDirectory(t *testing.T) {
 	if info, err := os.Stat(sockets); err != nil || !info.IsDir() {
 		t.Fatalf("the socket directory = %v, want it made before any forward", err)
 	}
-	if !slices.Equal(secrets.SocketDirs, []string{sockets}) || !slices.Equal(secrets.Files, []string{daemonKeyPath(state)}) {
-		t.Fatalf("secrets = %+v, want the daemon's key and the socket directory", secrets)
+	probe := filepath.Join(ClaudeTokenStoreDir(state), ".probe")
+	if info, err := os.Lstat(probe); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("the token store probe file = %v, want a regular file present on disk", err)
+	}
+	if !slices.Equal(secrets.SocketDirs, []string{sockets}) || !slices.Equal(secrets.Files, []string{daemonKeyPath(state), probe}) {
+		t.Fatalf("secrets = %+v, want the daemon's key, the token store probe file, and the socket directory", secrets)
 	}
 }
 

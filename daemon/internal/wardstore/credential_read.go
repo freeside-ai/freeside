@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/claudetoken"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -34,8 +36,10 @@ var errCredentialReadNilDependency = errors.New("credential read: nil dependency
 type CredentialReader struct {
 	Store          *store.Store
 	ReadSetupToken func(ctx context.Context, volume string) (ward.SetupTokenRead, error)
+	HostTokens     *claudetoken.Store
 	Now            func() time.Time
 	HoldDuration   time.Duration
+	Logger         *slog.Logger
 }
 
 func (r CredentialReader) Read(
@@ -149,15 +153,62 @@ func (r CredentialReader) read(
 	if err != nil {
 		return runnerio.SetupToken{}, err
 	}
+	recorded := generation.StoreManifestDigest
+	if r.HostTokens != nil && recorded != nil {
+		token, reason, ok := r.readHostToken(generation.AuthStoreVolume, *recorded)
+		if ok {
+			return token, nil
+		}
+		if r.Logger != nil {
+			r.Logger.Info("claude token read from the credential volume",
+				"enrollment", enrollment, "generation", ordinal, "reason", reason)
+		}
+	}
 	seen, err := r.ReadSetupToken(ctx, generation.AuthStoreVolume)
 	if err != nil {
 		return runnerio.SetupToken{}, fmt.Errorf("credential read: %w", err)
 	}
-	recorded := generation.StoreManifestDigest
 	if recorded == nil || (*recorded != seen.TokenDigest && *recorded != seen.TreeDigest) {
 		return runnerio.SetupToken{}, ErrCredentialReadDigestMismatch
 	}
+	if r.HostTokens != nil {
+		if err := r.HostTokens.Write(
+			generation.AuthStoreVolume, seen.Token.Reveal(), []domain.Digest{seen.TokenDigest, seen.TreeDigest},
+		); err != nil {
+			if r.Logger != nil {
+				r.Logger.Warn("claude token not copied to the host store",
+					"enrollment", enrollment, "generation", ordinal, "error", err)
+			}
+		} else if r.Logger != nil {
+			r.Logger.Info("claude token copied to the host store",
+				"enrollment", enrollment, "generation", ordinal)
+		}
+	}
 	return seen.Token, nil
+}
+
+func (r CredentialReader) readHostToken(
+	volume string, recorded domain.Digest,
+) (runnerio.SetupToken, string, bool) {
+	entry, err := r.HostTokens.Read(volume)
+	if err != nil {
+		switch {
+		case errors.Is(err, claudetoken.ErrAbsent):
+			return runnerio.SetupToken{}, "absent", false
+		case errors.Is(err, claudetoken.ErrDamaged):
+			return runnerio.SetupToken{}, "damaged", false
+		default:
+			return runnerio.SetupToken{}, "unreadable", false
+		}
+	}
+	if !entry.Matches(recorded) {
+		return runnerio.SetupToken{}, "not_matching", false
+	}
+	token, err := runnerio.NewSetupToken(entry.Token)
+	if err != nil {
+		return runnerio.SetupToken{}, "damaged", false
+	}
+	return token, "", true
 }
 
 func (r CredentialReader) currentGeneration(

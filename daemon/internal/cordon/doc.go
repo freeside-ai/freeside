@@ -137,7 +137,11 @@
 // probe's prefix so Leftovers skips it, and prove the launch can neither read
 // a file in its worktree/, config/, or ctl/ nor create one there. No path
 // names a task, so one staged run stands for a run of the same task and of
-// another.
+// another. Both passes also include every daemon secret file passed through
+// WithDaemonSecrets in their read probes, covering the daemon's SSH key and
+// the .probe file inside the host Claude token store
+// (<state-dir>/claude-tokens/.probe), which sits inside the state-directory
+// protected root.
 //
 // macOS grants screen-recording and accessibility approvals to the launching
 // program (responsible process), which plain runs inherit (hostfacts.go;

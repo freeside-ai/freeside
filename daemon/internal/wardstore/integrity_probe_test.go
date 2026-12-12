@@ -3,11 +3,14 @@ package wardstore_test
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/claudetoken"
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -809,5 +812,100 @@ func TestIntegrityProbePassesOnOneIdentityEachTakeTheirOwnHold(t *testing.T) {
 	}
 	if result := r.run()[id]; result.Skipped != "" || !result.CorruptionChecked {
 		t.Errorf("a pass whose neighbour finished first = %+v, want it checked", result)
+	}
+}
+
+func TestIntegrityProbeChecksMatchingHostEntryWithoutVolumeObservation(t *testing.T) {
+	tokenBytes := []byte(readSentinelToken)
+	tokenHash := domain.Digest(contentaddr.Sum(tokenBytes))
+	tree := probeDigest("volume tree")
+	for name, recorded := range map[string]domain.Digest{"auth add": tokenHash, "auth adopt": tree} {
+		t.Run(name, func(t *testing.T) {
+			r := newProbeRig(t)
+			id := r.enrollClaude("claude-main", recorded)
+			hostTokens, err := claudetoken.Open(filepath.Join(t.TempDir(), "claude-tokens"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := hostTokens.Write("claude-main-auth", tokenBytes, []domain.Digest{tokenHash, tree}); err != nil {
+				t.Fatal(err)
+			}
+			probe := r.probe()
+			probe.HostTokens = hostTokens
+			results, err := probe.Run(context.Background())
+			if err != nil || len(results) != 1 {
+				t.Fatalf("probe pass = %+v, %v", results, err)
+			}
+			if result := results[0]; result.EnrollmentID != id || result.Skipped != "" ||
+				!result.CorruptionChecked || len(result.Marks) != 0 {
+				t.Errorf("result = %+v, want checked and unmarked", result)
+			}
+			if len(r.observed) != 0 {
+				t.Errorf("volume observations = %v, want none when host entry matches", r.observed)
+			}
+		})
+	}
+}
+
+func TestIntegrityProbeFallsBackToVolumeForNonMatchingAndDamagedHostEntries(t *testing.T) {
+	tokenBytes := []byte(readSentinelToken)
+	tokenHash := domain.Digest(contentaddr.Sum(tokenBytes))
+	tree := probeDigest("volume tree")
+	staleBytes := []byte("sk-ant-" + "oat-STALE-PROBE-0123456789abcdefghijklmnopqrstuv")
+
+	for _, tc := range []struct {
+		name    string
+		prepare func(t *testing.T, dir string, hostTokens *claudetoken.Store)
+	}{
+		{
+			name: "not matching",
+			prepare: func(t *testing.T, _ string, hostTokens *claudetoken.Store) {
+				if err := hostTokens.Write("claude-main-auth", staleBytes, []domain.Digest{probeDigest("other tree")}); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "damaged",
+			prepare: func(t *testing.T, dir string, hostTokens *claudetoken.Store) {
+				if err := hostTokens.Write("claude-main-auth", tokenBytes, []domain.Digest{tree}); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "claude-main-auth.token"), staleBytes, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newProbeRig(t)
+			id := r.enrollClaude("claude-main", tokenHash)
+			r.setupToken["claude-main-auth"] = func() (ward.SetupTokenIntegrity, error) {
+				return ward.SetupTokenIntegrity{TokenDigest: tokenHash, TreeDigest: tree}, nil
+			}
+			dir := filepath.Join(t.TempDir(), "claude-tokens")
+			hostTokens, err := claudetoken.Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.prepare(t, dir, hostTokens)
+
+			probe := r.probe()
+			probe.HostTokens = hostTokens
+			results, err := probe.Run(context.Background())
+			if err != nil || len(results) != 1 {
+				t.Fatalf("probe pass = %+v, %v", results, err)
+			}
+			if result := results[0]; result.EnrollmentID != id || result.Skipped != "" ||
+				!result.CorruptionChecked || len(result.Marks) != 0 {
+				t.Errorf("result = %+v, want checked via volume and unmarked", result)
+			}
+			if !slices.Equal(r.observed, []string{"claude-main-auth"}) {
+				t.Errorf("observed = %v, want volume fallback", r.observed)
+			}
+			if entry, err := hostTokens.Read("claude-main-auth"); err == nil && entry.Matches(tokenHash) {
+				t.Error("integrity probe wrote to the host store")
+			}
+		})
 	}
 }

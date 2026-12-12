@@ -9,7 +9,9 @@ import (
 	"slices"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/claudetoken"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
@@ -71,6 +73,7 @@ type IntegrityProbe struct {
 	ObserveSetupToken      func(ctx context.Context, volume string) (ward.SetupTokenIntegrity, error)
 	ObserveCodexStore      func(path string) (ward.CodexStoreIntegrity, error)
 	CheckAntigravitySignIn func(ctx context.Context, volume string) (ward.AntigravitySignIn, error)
+	HostTokens             *claudetoken.Store
 	Now                    func() time.Time
 	HoldDuration           time.Duration
 }
@@ -342,6 +345,16 @@ func (p IntegrityProbe) observe(
 ) (storeObservation, error) {
 	switch enrollment.HarnessClient {
 	case domain.HarnessClientClaudeCode:
+		if p.HostTokens != nil && generation.StoreManifestDigest != nil {
+			if entry, err := p.HostTokens.Read(generation.AuthStoreVolume); err == nil && entry.Matches(*generation.StoreManifestDigest) {
+				if _, err := runnerio.NewSetupToken(entry.Token); err == nil {
+					digests := make([]domain.Digest, 0, 1+len(entry.VolumeDigests))
+					digests = append(digests, entry.TokenDigest)
+					digests = append(digests, entry.VolumeDigests...)
+					return storeObservation{digests: digests}, nil
+				}
+			}
+		}
 		seen, err := p.ObserveSetupToken(ctx, generation.AuthStoreVolume)
 		if err != nil {
 			return storeObservation{}, err

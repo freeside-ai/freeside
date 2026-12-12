@@ -90,14 +90,19 @@ func TestFullProvesEveryDenialInARealLaunch(t *testing.T) {
 	}
 	launcher := Launcher{Socket: serveSocket(t, cfg), Binary: binary, Plist: "/etc/hosts"}
 	secrets := DaemonSecrets{
-		Files:      []string{filepath.Join(protected, "execution-hosts", "ssh", "id_ed25519")},
+		Files: []string{
+			filepath.Join(protected, "execution-hosts", "ssh", "id_ed25519"),
+			filepath.Join(protected, "claude-tokens", ".probe"),
+		},
 		SocketDirs: []string{filepath.Join(protected, "hosts")},
 	}
-	if err := os.MkdirAll(filepath.Dir(secrets.Files[0]), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(secrets.Files[0], []byte("stand-in"), 0o600); err != nil {
-		t.Fatal(err)
+	for _, file := range secrets.Files {
+		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte("stand-in"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	s := testSuite(t, b, WithConformanceRecorder(rec), WithLauncher(launcher), WithDaemonSecrets(secrets))
 	outside := &fakeOutside{}
@@ -154,8 +159,10 @@ func TestFullProvesEveryDenialInARealLaunch(t *testing.T) {
 			t.Errorf("the passes do not probe %s", check)
 		}
 	}
-	if !slices.Contains(common.spec.checks(), checkRead(secrets.Files[0])) {
-		t.Errorf("the passes do not probe %s", checkRead(secrets.Files[0]))
+	for _, file := range secrets.Files {
+		if !slices.Contains(common.spec.checks(), checkRead(file)) {
+			t.Errorf("the passes do not probe %s", checkRead(file))
+		}
 	}
 	if !slices.ContainsFunc(common.spec.Sockets, func(path string) bool {
 		return filepath.Dir(path) == secrets.SocketDirs[0]

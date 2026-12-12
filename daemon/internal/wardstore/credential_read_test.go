@@ -1,14 +1,20 @@
 package wardstore_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/claudetoken"
+	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -439,5 +445,171 @@ func TestCredentialReadsOnOneIdentityEachTakeTheirOwnHold(t *testing.T) {
 	}
 	if token, err := r.reader().Read(ctx, enrollment.ID, 1); err != nil || string(token.Reveal()) != readSentinelToken {
 		t.Errorf("a read whose neighbour finished first = %v, want its token", err)
+	}
+}
+
+func TestCredentialReaderUsesHostStoreAndCopiesForward(t *testing.T) {
+	tokenDigest := domain.Digest(contentaddr.Sum([]byte(readSentinelToken)))
+	treeDigest := probeDigest("volume tree")
+	for name, recorded := range map[string]domain.Digest{"auth add": tokenDigest, "auth adopt": treeDigest} {
+		t.Run(name, func(t *testing.T) {
+			r := newCredentialReadRig(t)
+			id := r.enrollClaude(readIdentity, recorded)
+			r.volumes[readVolume] = stored(t, tokenDigest, treeDigest)
+			hostTokens, err := claudetoken.Open(filepath.Join(t.TempDir(), "claude-tokens"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var logs bytes.Buffer
+			reader := r.reader()
+			reader.HostTokens = hostTokens
+			reader.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+
+			token, err := reader.Read(context.Background(), id, 1)
+			if err != nil || string(token.Reveal()) != readSentinelToken {
+				t.Fatalf("first read = %v, want the stored token", err)
+			}
+			if len(r.read) != 1 {
+				t.Fatalf("volumes read after copy-forward = %v, want 1", r.read)
+			}
+			if !strings.Contains(logs.String(), "claude token read from the credential volume") ||
+				!strings.Contains(logs.String(), "reason=absent") ||
+				!strings.Contains(logs.String(), "claude token copied to the host store") {
+				t.Errorf("logs = %s, want fallback and copy-forward entries", logs.String())
+			}
+			if strings.Contains(logs.String(), readSentinelToken) {
+				t.Error("logs leaked token bytes")
+			}
+
+			for how, read := range map[string]func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error){
+				"held": reader.Read, "unheld": reader.ReadUnheld,
+			} {
+				token, err := read(context.Background(), id, 1)
+				if err != nil || string(token.Reveal()) != readSentinelToken {
+					t.Errorf("host %s read = %v, want the copied token", how, err)
+				}
+			}
+			if len(r.read) != 1 {
+				t.Errorf("volumes read after host reads = %v, want still 1", r.read)
+			}
+		})
+	}
+}
+
+func TestCredentialReaderReplacesStaleAndDamagedHostEntries(t *testing.T) {
+	tokenDigest := domain.Digest(contentaddr.Sum([]byte(readSentinelToken)))
+	treeDigest := probeDigest("volume tree")
+	staleToken := "sk-ant-" + "oat-STALE-SENTINEL-0123456789abcdefghijklmnopqrstuv"
+
+	for _, tc := range []struct {
+		name       string
+		prepare    func(t *testing.T, dir string, hostTokens *claudetoken.Store)
+		wantReason string
+	}{
+		{
+			name: "not matching",
+			prepare: func(t *testing.T, _ string, hostTokens *claudetoken.Store) {
+				if err := hostTokens.Write(readVolume, []byte(staleToken), []domain.Digest{probeDigest("old tree")}); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantReason: "reason=not_matching",
+		},
+		{
+			name: "damaged",
+			prepare: func(t *testing.T, dir string, hostTokens *claudetoken.Store) {
+				if err := hostTokens.Write(readVolume, []byte(readSentinelToken), []domain.Digest{treeDigest}); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, readVolume+".token"), []byte(staleToken), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantReason: "reason=damaged",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newCredentialReadRig(t)
+			id := r.enrollClaude(readIdentity, tokenDigest)
+			r.volumes[readVolume] = stored(t, tokenDigest, treeDigest)
+			dir := filepath.Join(t.TempDir(), "claude-tokens")
+			hostTokens, err := claudetoken.Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.prepare(t, dir, hostTokens)
+
+			var logs bytes.Buffer
+			reader := r.reader()
+			reader.HostTokens = hostTokens
+			reader.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+
+			token, err := reader.Read(context.Background(), id, 1)
+			if err != nil || string(token.Reveal()) != readSentinelToken {
+				t.Fatalf("fallback read = %v, want volume token", err)
+			}
+			if len(r.read) != 1 {
+				t.Fatalf("volumes read = %v, want 1", r.read)
+			}
+			if !strings.Contains(logs.String(), tc.wantReason) {
+				t.Errorf("logs = %s, want %s", logs.String(), tc.wantReason)
+			}
+			if strings.Contains(logs.String(), readSentinelToken) || strings.Contains(logs.String(), staleToken) {
+				t.Error("logs leaked token bytes")
+			}
+
+			token, err = reader.Read(context.Background(), id, 1)
+			if err != nil || string(token.Reveal()) != readSentinelToken {
+				t.Fatalf("read after heal = %v, want healed host token", err)
+			}
+			if len(r.read) != 1 {
+				t.Errorf("volumes read after heal = %v, want still 1", r.read)
+			}
+		})
+	}
+}
+
+func TestCredentialReaderCopiesForwardOnlyAVerifiedVolumeRead(t *testing.T) {
+	r := newCredentialReadRig(t)
+	tokenDigest := domain.Digest(contentaddr.Sum([]byte(readSentinelToken)))
+	id := r.enrollClaude(readIdentity, probeDigest("different recorded digest"))
+	r.volumes[readVolume] = stored(t, tokenDigest, probeDigest("volume tree"))
+	hostTokens, err := claudetoken.Open(filepath.Join(t.TempDir(), "claude-tokens"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := r.reader()
+	reader.HostTokens = hostTokens
+
+	token, err := reader.Read(context.Background(), id, 1)
+	assertRefused(t, token, err, wardstore.ErrCredentialReadDigestMismatch)
+	if _, err := hostTokens.Read(readVolume); !errors.Is(err, claudetoken.ErrAbsent) {
+		t.Errorf("host store after failed digest check = %v, want ErrAbsent", err)
+	}
+}
+
+func TestCredentialReaderReturnsTokenWhenHostWriteFails(t *testing.T) {
+	r := newCredentialReadRig(t)
+	tokenDigest := domain.Digest(contentaddr.Sum([]byte(readSentinelToken)))
+	id := r.enrollClaude(readIdentity, tokenDigest)
+	r.volumes[readVolume] = stored(t, tokenDigest, probeDigest("volume tree"))
+	hostTokens, err := claudetoken.OpenReadOnly(filepath.Join(t.TempDir(), "claude-tokens"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	reader := r.reader()
+	reader.HostTokens = hostTokens
+	reader.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+
+	token, err := reader.Read(context.Background(), id, 1)
+	if err != nil || string(token.Reveal()) != readSentinelToken {
+		t.Fatalf("read when host write fails = %v, want verified volume token", err)
+	}
+	if !strings.Contains(logs.String(), "claude token not copied to the host store") {
+		t.Errorf("logs = %s, want copy failure warning", logs.String())
+	}
+	if strings.Contains(logs.String(), readSentinelToken) {
+		t.Error("logs leaked token bytes")
 	}
 }

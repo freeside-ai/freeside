@@ -416,7 +416,7 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 	if cfg.Claude != nil {
 		integrityProbe = NewCredentialIntegrityProbe(st,
 			productionCredentialIntegrityObservers(
-				*cfg.Claude, ward.NewCLIRuntime(claudeWiring.ContainerBin), claudeWiring.wardScratch),
+				*cfg.Claude, ward.NewCLIRuntime(claudeWiring.ContainerBin), claudeWiring.wardScratch, claudeWiring.hostTokens),
 			cfg.Now, cfg.Logger)
 	}
 	if err := newDoctorPass(cfg, st, attention, claudeWiring, &doctorConvergenceLock, running, nil)(parent); err != nil {
@@ -911,7 +911,7 @@ func (d *Daemon) startServing(
 	})
 	if claudeWiring != nil {
 		refresh := newModelCatalogRefresh(st, *cfg.Claude, claudeWiring.ContainerBin, claudeWiring.wardScratch,
-			cfg.ClaudeModelDiscoverer, cfg.CodexModelDiscoverer, logger)
+			claudeWiring.hostTokens, cfg.ClaudeModelDiscoverer, cfg.CodexModelDiscoverer, logger)
 		refresh.running = running
 		refresh.work = claudeWiring.work
 		refresh.settled = settleDiscovery

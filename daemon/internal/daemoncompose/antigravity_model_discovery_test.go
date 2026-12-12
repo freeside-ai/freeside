@@ -159,7 +159,7 @@ func TestModelCatalogRefreshDiscoversAntigravityOnlyForAnUnattendedCLIHeldReview
 		ReviewAuthMode: runnerio.CodexAuthCLIHeld,
 	}
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
-	configured := newModelCatalogRefresh(st, reviewer, "container", "", nil, nil, slog.New(slog.DiscardHandler))
+	configured := newModelCatalogRefresh(st, reviewer, "container", "", nil, nil, nil, slog.New(slog.DiscardHandler))
 	if configured.antigravityImage != reviewer.ReviewImage || configured.discoverAntigravity == nil {
 		t.Fatalf("an Antigravity reviewer's refresh = image %q, discoverer set %t; want the review image and a discoverer",
 			configured.antigravityImage, configured.discoverAntigravity != nil)
@@ -178,7 +178,7 @@ func TestModelCatalogRefreshDiscoversAntigravityOnlyForAnUnattendedCLIHeldReview
 			st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
 			seedAntigravityEnrollment(t, st, "auth-agy", "enroll-agy", time.Now().UTC().Add(-time.Hour))
 			var logs bytes.Buffer
-			refresh := newModelCatalogRefresh(st, cfg, "container", "", nil, nil, slog.New(slog.NewTextHandler(&logs, nil)))
+			refresh := newModelCatalogRefresh(st, cfg, "container", "", nil, nil, nil, slog.New(slog.NewTextHandler(&logs, nil)))
 			refresh.discoverAntigravity = func(context.Context, string, ward.ReviewHome, domain.AuthIdentityID) (ward.ModelReport, error) {
 				t.Error("Antigravity discovery ran")
 				return ward.ModelReport{}, nil

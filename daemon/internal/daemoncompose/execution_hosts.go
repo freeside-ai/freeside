@@ -45,7 +45,15 @@ func daemonSecrets(stateDir string) (cordon.DaemonSecrets, error) {
 	if err := os.MkdirAll(sockets, 0o700); err != nil {
 		return cordon.DaemonSecrets{}, fmt.Errorf("forward socket directory: %w", err)
 	}
-	return cordon.DaemonSecrets{Files: []string{daemonKeyPath(stateDir)}, SocketDirs: []string{sockets}}, nil
+	files := []string{daemonKeyPath(stateDir)}
+	tokens, err := openClaudeTokenStore(stateDir)
+	if err != nil {
+		return cordon.DaemonSecrets{}, fmt.Errorf("claude token store: %w", err)
+	}
+	if tokens != nil {
+		files = append(files, tokens.ProbeFile())
+	}
+	return cordon.DaemonSecrets{Files: files, SocketDirs: []string{sockets}}, nil
 }
 
 type namedHosts struct {
