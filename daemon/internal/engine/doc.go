@@ -53,6 +53,8 @@
 //   - cordoned_check_room.go room running each command as a check under its
 //     own ordinal, up to two at once, and releasing the verification's places
 //     only on proven ends
+//   - host_check.go operator-started run of a recipe on one host as cordoned
+//     checks, under an admission with no run
 //   - cordoned_review_admission.go a review's class from the project and
 //     the task, and the daemon host's cordon checked against the class's
 //     floor before a cordoned review is admitted
@@ -249,6 +251,11 @@
 // A daemon shares one RunningWork counter. BeginUnlessDraining increments the
 // count before checking for a drain so a readiness read between the check and
 // launch still sees the work.
+//
+// A host check's admission names no run, so no stored state says it is still
+// running. The engine keeps the running ones in memory, and the sweep that
+// releases ended checks passes over them. A restart empties that record, so
+// the sweep then releases what the last daemon left, on proven ends only.
 //
 // Observations are projections only and gate nothing. The pacer keeps stamps
 // in memory, so restart re-observes everything; a failed hold write drops its

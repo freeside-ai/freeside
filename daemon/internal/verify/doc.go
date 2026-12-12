@@ -66,8 +66,8 @@
 //     proofs (§6)
 //   - source.go          base/evaluated-commit bindings, trusted recipe loading
 //     (§5.8), and divergence detection
-//   - recipe_at_commit.go CommitReader and bounded recipe reads at one exact
-//     commit
+//   - recipe_at_commit.go CommitReader, bounded recipe reads, and
+//     MaterializeCommit, each at one exact commit
 //   - gitrunner.go       git plumbing over internal/gitrun with verifier-only
 //     pins
 //   - materialize.go     head binding and fresh, proven workspace

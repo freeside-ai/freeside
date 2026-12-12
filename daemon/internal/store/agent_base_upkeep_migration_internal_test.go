@@ -60,6 +60,7 @@ func rewindAgentBaseBumpSchedule(t *testing.T, ctx context.Context, db *sql.DB) 
 		`DROP TABLE intake_occurrences`,
 		`ALTER TABLE intake_occurrences_rewound RENAME TO intake_occurrences`,
 		`DELETE FROM schema_migrations WHERE name = '0171_task_deletion.sql'`,
+		`DELETE FROM schema_migrations WHERE name = '0173_host_check_admissions.sql'`,
 		`ALTER TABLE cordoned_check_admissions DROP COLUMN places`,
 		`DELETE FROM schema_migrations WHERE name = '0172_cordoned_check_places.sql'`,
 		`DROP TABLE task_complete_commands`,

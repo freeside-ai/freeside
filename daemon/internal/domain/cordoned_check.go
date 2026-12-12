@@ -26,10 +26,14 @@ type CordonedCheckAdmission struct {
 	EndedAt                    *time.Time
 }
 
+func (a CordonedCheckAdmission) HostCheck() bool { return a.RunID == "" }
+
 func (a CordonedCheckAdmission) Validate() error {
 	switch {
-	case a.InvocationID == "" || a.RunID == "" || a.ExecutionHostID == "":
-		return fmt.Errorf("cordoned check admission names no invocation, run, or host: %w", ErrEmptyID)
+	case a.InvocationID == "" || a.ExecutionHostID == "":
+		return fmt.Errorf("cordoned check admission names no invocation or host: %w", ErrEmptyID)
+	case a.HostCheck() && a.IsolationClass != BackendCordonedHostProcess:
+		return fmt.Errorf("host check admission %q class %q: %w", a.InvocationID, a.IsolationClass, ErrInvalidCordonedCheck)
 	case !a.IsolationClass.RunsUnderCordon():
 		return fmt.Errorf("cordoned check admission %q class %q: %w", a.InvocationID, a.IsolationClass, ErrInvalidCordonedCheck)
 	case a.IsolationClass.Uncordoned() && a.ExecutionHostID == DaemonHostID:
@@ -61,7 +65,7 @@ func (a CordonedCheckAdmission) Validate() error {
 }
 
 func (a CordonedCheckAdmission) maxPlaces() int {
-	if a.IsolationClass.Uncordoned() {
+	if a.IsolationClass.Uncordoned() || a.HostCheck() {
 		return 1
 	}
 	return min(a.Commands, MaxCordonedCheckPlaces)

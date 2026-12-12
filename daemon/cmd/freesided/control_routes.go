@@ -156,6 +156,7 @@ func (s pairingControlSocket) RegisterRoutes(in daemoncompose.ControlRouteInputs
 		in.ReleaseVerificationMemory, in.ReleaseDaemonMemory, in.UpdateDrain, in.CancelRootImplementations, in.Running,
 		in.ProjectReadinessGate)
 	s.pairing.registerPerfRoutes(s.pairing.mux, in.Store, in.Shutdown, s.flight)
+	s.pairing.registerCheckHostRoute(s.pairing.mux, hostCheckerFor(in.HostChecks))
 	if s.environment == environmentProd {
 		s.pairing.registerExecutionPauseRoute(s.pairing.mux, in.ExecutionPause)
 		s.pairing.registerOnboardRoute(s.pairing.mux, in.Onboard)

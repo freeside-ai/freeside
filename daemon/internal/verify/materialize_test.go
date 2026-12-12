@@ -527,3 +527,19 @@ func treeRecord(mode, name, hexOID string) []byte {
 	}
 	return append([]byte(mode+" "+name+"\x00"), raw...)
 }
+
+func TestMaterializeCommitRefusesAnExistingDirectory(t *testing.T) {
+	t.Parallel()
+	dir, base := initRepo(t, map[string]string{"README.md": "base readme"})
+	existing := t.TempDir()
+	kept := filepath.Join(existing, "kept")
+	if err := os.WriteFile(kept, []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := MaterializeCommit(t.Context(), "git", dir, base, existing); !errors.Is(err, ErrInvalidOptions) {
+		t.Fatalf("MaterializeCommit over an existing directory = %v, want ErrInvalidOptions", err)
+	}
+	if _, err := os.Stat(kept); err != nil {
+		t.Fatalf("a refused MaterializeCommit touched the directory: %v", err)
+	}
+}
