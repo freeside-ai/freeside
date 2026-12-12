@@ -272,7 +272,7 @@ func verificationCommands(
 func (w *productionPublicationWorkflow) releaseEndedCordonedChecks(
 	ctx context.Context, pendingRuns map[domain.RunID]bool, pendingKnown bool,
 ) ([]<-chan struct{}, error) {
-	if len(w.cordonedChecks) == 0 || !pendingKnown {
+	if len(w.cordonedChecks) == 0 {
 		return nil, nil
 	}
 	var ended []domain.CordonedCheckAdmission
@@ -284,6 +284,15 @@ func (w *productionPublicationWorkflow) releaseEndedCordonedChecks(
 		reported := map[domain.InvocationID]bool{}
 		read := map[domain.RunID]bool{}
 		for _, admission := range open {
+			if admission.HostCheck() {
+				if !w.hostChecks.running(admission.InvocationID) {
+					ended = append(ended, admission)
+				}
+				continue
+			}
+			if !pendingKnown {
+				continue
+			}
 			if pendingRuns[admission.RunID] && !read[admission.RunID] {
 				read[admission.RunID] = true
 				commands, err := tx.ListRunVerificationCommands(ctx, admission.RunID)
@@ -303,7 +312,9 @@ func (w *productionPublicationWorkflow) releaseEndedCordonedChecks(
 		return nil, err
 	}
 	var started []<-chan struct{}
-	for _, part := range keyedrun.Partition(ended, func(a domain.CordonedCheckAdmission) domain.RunID { return a.RunID }) {
+	for _, part := range keyedrun.Partition(ended, func(a domain.CordonedCheckAdmission) domain.RunID {
+		return cmp.Or(a.RunID, domain.RunID(a.InvocationID))
+	}) {
 		endRunning := w.running.Begin(domain.RestartBlockerPublication)
 		done := w.runs.Go(part.Key, func() {
 			defer endRunning()
