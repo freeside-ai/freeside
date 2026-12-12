@@ -12,6 +12,8 @@
 //     the engine. ComposeClaudeLoops builds the durable scheduler, the intake
 //     and active-resource reconcilers, and the image-upkeep trigger.
 //     ClaudeStartupConfig carries the StartOptions inputs both read.
+//     composeHostChecks builds the run behind freesided check-host, and only
+//     for this lane.
 //   - The scenario lane (-driver scenario, ComposeScenario): shares
 //     ProductionEngine with Claude. Start passes it a bare import authority
 //     and a bare export recorder in ScenarioParts, but reuses the Claude
@@ -35,7 +37,7 @@
 // # Host and Runtime Facts
 //
 // The agent-base bump reads npm's @anthropic-ai/claude-code package at /latest,
-// which names the latest dist-tag release. The host check looks up git on PATH
+// which names the latest dist-tag release. The start checks look up git on PATH
 // alone because launchd's default PATH includes /usr/bin, where macOS keeps
 // git once the command line tools are installed. CheckImageInStore runs
 // `container image inspect` against the local container store only, with no
@@ -53,6 +55,9 @@
 //
 // Claude startup carries several invariants:
 //
+//   - Close the host checks ahead of the sessions and wait for them. The stop
+//     also detaches the cordon gates, so a running check may outlive the daemon.
+//     Its place then stays held until a later daemon proves its end.
 //   - Register the session closer as soon as the driver exists, because
 //     Reconcile can resume credential-bearing sessions before startup ends.
 //   - Recover daemon memory reservations before any site reserves, and sweep

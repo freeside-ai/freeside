@@ -513,6 +513,12 @@ func (l *ClaudeLoops) ServeRepositories(add func(int64)) {
 	}
 }
 
+func (l *ClaudeLoops) serveHostChecks(checks *HostChecks) {
+	if l.servedProjects != nil {
+		checks.serving(l.servedProjects.projects)
+	}
+}
+
 func ComposeClaudeLoops(
 	parent context.Context, st *store.Store, attention *signet.Service, blobs *signet.BlobStore, cfg ClaudeStartupConfig,
 	claudeWiring *ClaudeComposition, workflow *engine.Engine, upkeeps imageUpkeeps,

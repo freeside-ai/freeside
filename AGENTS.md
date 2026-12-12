@@ -689,7 +689,13 @@ lists only the names resolved against it. All under `daemon/`:
   class, on a host that isn't the daemon's, while the project's settings
   allow it), `internal/engine/cordoned_check_room.go` (maps a check's
   end to its step's result and releases a check's place only on a proven
-  end), `internal/store/cordoned_check.go` (re-checks the host's durable
+  end), `internal/engine/host_check.go` (admits an operator's host check, on
+  the same floor and proof, and releases its place only on a proven end),
+  `internal/daemoncompose/host_check.go` (decides which project's
+  default-branch recipe a host check may run, and deletes the trees it
+  wrote), `cmd/freesided/check_host.go` (the operator command that asks for
+  one over the running daemon's control socket),
+  `internal/store/cordoned_check.go` (re-checks the host's durable
   proof before an unattended check is admitted),
   `internal/domain/review_admission.go` and
   `internal/store/review_admissions.go` (the review admission record and
