@@ -191,6 +191,12 @@ func (r *intakeReconciler) reconcilePresent(ctx context.Context, init IntakeInit
 	}); err != nil {
 		return fmt.Errorf("allocate occurrence: %w", err)
 	}
+	return r.unlessReleased(ctx, occurrence, r.advancePresent(ctx, init, occurrence))
+}
+
+func (r *intakeReconciler) advancePresent(
+	ctx context.Context, init IntakeInitiator, occurrence domain.IntakeOccurrence,
+) error {
 	if occurrence.Admission == nil {
 		var err error
 		occurrence, err = r.admit(ctx, init, occurrence)
@@ -199,6 +205,27 @@ func (r *intakeReconciler) reconcilePresent(ctx context.Context, init IntakeInit
 		}
 	}
 	return r.decide(ctx, init, occurrence)
+}
+
+func (r *intakeReconciler) unlessReleased(
+	ctx context.Context, occurrence domain.IntakeOccurrence, passErr error,
+) error {
+	if passErr == nil {
+		return nil
+	}
+	released := false
+	if err := r.store.Read(ctx, func(tx *store.ReadTx) error {
+		current, err := tx.GetIntakeOccurrence(ctx,
+			occurrence.RepositoryID, occurrence.IssueNumber, occurrence.Label, occurrence.Ordinal)
+		released = err == nil && current.State == domain.IntakeOccurrenceReleased
+		return err
+	}); err != nil {
+		return errors.Join(passErr, err)
+	}
+	if released {
+		return nil
+	}
+	return passErr
 }
 
 func (r *intakeReconciler) admit(
@@ -762,6 +789,9 @@ func (r *intakeReconciler) reconcileDepartures(
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
+			if r.unlessReleased(ctx, occurrence, err) == nil {
+				continue
+			}
 			logger.Error("label-intake departed start launch failed",
 				"repo", init.Repo, "label", init.Label, "issue", occurrence.IssueNumber, "error", err)
 			continue
@@ -769,7 +799,7 @@ func (r *intakeReconciler) reconcileDepartures(
 			logger.Info("label-intake launched a departed decided start before retiring",
 				"repo", init.Repo, "label", init.Label, "issue", occurrence.IssueNumber)
 		}
-		if err := r.advanceDeparture(ctx, occurrence); err != nil {
+		if err := r.unlessReleased(ctx, occurrence, r.advanceDeparture(ctx, occurrence)); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
