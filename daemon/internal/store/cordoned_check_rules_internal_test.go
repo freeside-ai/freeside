@@ -24,6 +24,7 @@ func TestCordonedCheckOffersDifferOnlyInTheirHostAndDigest(t *testing.T) {
 		}, ErrInvalidAdmissionOffers},
 		"another mode":          {func(a *domain.CordonedCheckAdmission) { a.OperatingMode = domain.ModeUnattended }, ErrInvalidAdmissionOffers},
 		"another command count": {func(a *domain.CordonedCheckAdmission) { a.Commands = 3 }, ErrInvalidAdmissionOffers},
+		"a second place":        {func(a *domain.CordonedCheckAdmission) { a.Places = 2 }, ErrInvalidAdmissionOffers},
 		"another admission time": {func(a *domain.CordonedCheckAdmission) {
 			a.AdmittedAt = cordonedCapAt.Add(time.Minute)
 		}, ErrInvalidAdmissionOffers},

@@ -104,7 +104,7 @@ func (tx *ReadTx) runningCordonedReviews(ctx context.Context) ([]runningCordoned
 		if err != nil {
 			return nil, fmt.Errorf("review admission %q: %w", id, err)
 		}
-		running = append(running, runningCordonedLaunch{invocation: id, host: admission.Host()})
+		running = append(running, runningCordonedLaunch{invocation: id, host: admission.Host(), places: 1})
 	}
 	return running, nil
 }

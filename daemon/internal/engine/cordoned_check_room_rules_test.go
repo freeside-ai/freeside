@@ -30,7 +30,7 @@ func newCordonedCheckRoomReleaseFixture(t *testing.T) cordonedCheckRoomReleaseFi
 	admission := domain.CordonedCheckAdmission{
 		InvocationID: "verify-release", RunID: f.run.ID, IsolationClass: class, ExecutionHostID: "studio",
 		BackendConfigurationDigest: domain.Digest("sha256:" + strings.Repeat("c", 64)),
-		OperatingMode:              domain.ModeAttendedDev, Commands: 1, AdmittedAt: agentTestAt,
+		OperatingMode:              domain.ModeAttendedDev, Commands: 1, Places: 1, AdmittedAt: agentTestAt,
 	}
 	if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
 		_, err := tx.AdmitCordonedCheck(t.Context(), admission, domain.UncordonedCapabilities(class))

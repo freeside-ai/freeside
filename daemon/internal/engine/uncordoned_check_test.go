@@ -225,7 +225,7 @@ func TestChecksOfAnotherClassEndFirst(t *testing.T) {
 		_, err := tx.AdmitCordonedCheck(t.Context(), domain.CordonedCheckAdmission{
 			InvocationID: invocation, RunID: c.run.ID, IsolationClass: domain.BackendCordonedHostProcess,
 			ExecutionHostID: domain.DaemonHostID, BackendConfigurationDigest: agentTestDigest("c"),
-			OperatingMode: domain.ModeAttendedDev, Commands: 2, AdmittedAt: agentTestAt,
+			OperatingMode: domain.ModeAttendedDev, Commands: 2, Places: 1, AdmittedAt: agentTestAt,
 		}, nil)
 		return err
 	}); err != nil {

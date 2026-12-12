@@ -123,7 +123,7 @@ func cordonedCheckAdmissionOffer(
 			InvocationID: c.task.verificationInvocationID(), RunID: c.task.RunID,
 			IsolationClass: class, ExecutionHostID: host,
 			BackendConfigurationDigest: domain.UnboundBackendConfigurationDigest,
-			OperatingMode:              domain.ModeAttendedDev, Commands: 1, AdmittedAt: agentTestAt,
+			OperatingMode:              domain.ModeAttendedDev, Commands: 1, Places: 1, AdmittedAt: agentTestAt,
 		},
 	}}}
 }

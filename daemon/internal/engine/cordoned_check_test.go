@@ -444,7 +444,7 @@ func TestChecksAreReleasedByTheirOwnHost(t *testing.T) {
 	admission := domain.CordonedCheckAdmission{
 		InvocationID: "verify-studio", RunID: f.run.ID, IsolationClass: class, ExecutionHostID: "studio",
 		BackendConfigurationDigest: domain.Digest("sha256:" + strings.Repeat("c", 64)),
-		OperatingMode:              domain.ModeAttendedDev, Commands: 1, AdmittedAt: agentTestAt,
+		OperatingMode:              domain.ModeAttendedDev, Commands: 1, Places: 1, AdmittedAt: agentTestAt,
 	}
 	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
 		_, err := tx.AdmitCordonedCheck(ctx, admission, domain.UncordonedCapabilities(class))
@@ -999,7 +999,7 @@ func TestARemovedHostHoldsTheCheck(t *testing.T) {
 				InvocationID: c.task.verificationInvocationID(), RunID: run,
 				IsolationClass: domain.BackendCordonedHostProcess, ExecutionHostID: host,
 				BackendConfigurationDigest: domain.UnboundBackendConfigurationDigest,
-				OperatingMode:              domain.ModeAttendedDev, Commands: 1, AdmittedAt: agentTestAt,
+				OperatingMode:              domain.ModeAttendedDev, Commands: 1, Places: 1, AdmittedAt: agentTestAt,
 			}})
 		}
 		return offers

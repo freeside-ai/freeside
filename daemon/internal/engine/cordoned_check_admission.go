@@ -129,7 +129,7 @@ func (e *Engine) admitCordonedCheck(
 				InvocationID: invocationID, RunID: task.RunID,
 				IsolationClass: domain.BackendCordonedHostProcess, ExecutionHostID: host.host,
 				BackendConfigurationDigest: cmp.Or(host.configurationDigest, domain.UnboundBackendConfigurationDigest),
-				OperatingMode:              mode, Commands: commands, AdmittedAt: admittedAt,
+				OperatingMode:              mode, Commands: commands, Places: 1, AdmittedAt: admittedAt,
 			},
 			Capabilities: host.snapshot.Declared.Snapshot(),
 		})

@@ -18,6 +18,7 @@ func validCordonedCheckAdmission() domain.CordonedCheckAdmission {
 		BackendConfigurationDigest: domain.Digest("sha256:" + strings.Repeat("a", 64)),
 		OperatingMode:              domain.ModeUnattended,
 		Commands:                   2,
+		Places:                     1,
 		AdmittedAt:                 time.Date(2026, 8, 3, 12, 0, 0, 0, time.UTC),
 		EndedAt:                    &ended,
 	}
@@ -38,12 +39,23 @@ func TestCordonedCheckAdmissionValidate(t *testing.T) {
 	if err := holding.Validate(); err != nil {
 		t.Fatalf("admission still holding its place: %v", err)
 	}
+	twoPlaces := validCordonedCheckAdmission()
+	twoPlaces.Places = 2
+	if err := twoPlaces.Validate(); err != nil {
+		t.Fatalf("cordoned admission of two commands holding two places: %v", err)
+	}
 	for name, test := range map[string]struct {
 		mutate  func(*domain.CordonedCheckAdmission)
 		wantErr error
 	}{
 		"unknown mode":              {func(a *domain.CordonedCheckAdmission) { a.OperatingMode = "" }, domain.ErrInvalidOperatingMode},
 		"no commands":               {func(a *domain.CordonedCheckAdmission) { a.Commands = 0 }, domain.ErrInvalidCordonedCheck},
+		"no place":                  {func(a *domain.CordonedCheckAdmission) { a.Places = 0 }, domain.ErrInvalidCordonedCheck},
+		"three places":              {func(a *domain.CordonedCheckAdmission) { a.Commands, a.Places = 3, 3 }, domain.ErrInvalidCordonedCheck},
+		"more places than commands": {func(a *domain.CordonedCheckAdmission) { a.Commands, a.Places = 1, 2 }, domain.ErrInvalidCordonedCheck},
+		"two uncordoned places": {func(a *domain.CordonedCheckAdmission) {
+			a.IsolationClass, a.ExecutionHostID, a.Places = domain.BackendUncordonedSimulatorHostProcess, "mini-1", 2
+		}, domain.ErrInvalidCordonedCheck},
 		"ward class":                {func(a *domain.CordonedCheckAdmission) { a.IsolationClass = domain.BackendFreshVMReadOnlyVolumeHandoff }, domain.ErrInvalidCordonedCheck},
 		"uncordoned on daemon host": {func(a *domain.CordonedCheckAdmission) { a.IsolationClass = domain.BackendUncordonedDesktopHostProcess }, domain.ErrUncordonedOnDaemonOwnerHost},
 		"unbound configuration":     {func(a *domain.CordonedCheckAdmission) { a.BackendConfigurationDigest = "sha256:short" }, domain.ErrConformanceConfigurationUnbound},

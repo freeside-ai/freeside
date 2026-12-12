@@ -234,7 +234,7 @@ func TestACordonedSpecifierWaitsForTheDaemonsHost(t *testing.T) {
 						InvocationID: "verify-other", RunID: "specification-run",
 						IsolationClass:  domain.BackendCordonedHostProcess,
 						ExecutionHostID: domain.DaemonHostID, BackendConfigurationDigest: cordon.ConfigurationDigest(),
-						OperatingMode: domain.ModeUnattended, Commands: 1, AdmittedAt: *f.now,
+						OperatingMode: domain.ModeUnattended, Commands: 1, Places: 1, AdmittedAt: *f.now,
 					}, domain.CordonedCapabilities())
 					return err
 				}); err != nil {

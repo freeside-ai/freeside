@@ -26,7 +26,7 @@ func checkAdmission(name string, host domain.ExecutionHostID) domain.CordonedChe
 		InvocationID: domain.InvocationID("verify-" + name), RunID: capacityRun(name),
 		IsolationClass: domain.BackendCordonedHostProcess, ExecutionHostID: host,
 		BackendConfigurationDigest: domain.Digest("sha256:cd" + strings.Repeat("0", 62)),
-		OperatingMode:              domain.ModeAttendedDev, Commands: 2, AdmittedAt: cordonedCapAt,
+		OperatingMode:              domain.ModeAttendedDev, Commands: 2, Places: 1, AdmittedAt: cordonedCapAt,
 	}
 }
 
@@ -102,6 +102,102 @@ func TestCordonedCheckSharesTheHostsCount(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func admitCheckWithSecondPlace(
+	t *testing.T, st *Store, admission domain.CordonedCheckAdmission,
+) (domain.CordonedCheckAdmission, error) {
+	t.Helper()
+	var got domain.CordonedCheckAdmission
+	err := st.Write(t.Context(), func(tx *WriteTx) error {
+		var err error
+		got, err = tx.AdmitCheckOffers(t.Context(), CordonedCheckOffers{
+			Offers: []CordonedCheckOffer{{
+				Admission: admission, Capabilities: domain.CordonedCapabilities(),
+			}},
+			SecondPlace: true,
+		})
+		return err
+	})
+	return got, err
+}
+
+func wantCheckPlaces(t *testing.T, st *Store, name, when string, want int) {
+	t.Helper()
+	got, err := admitCheckWithSecondPlace(t, st, checkAdmission(name, domain.DaemonHostID))
+	if err != nil || got.Places != want {
+		t.Fatalf("%s: admitted with %d places, %v; want %d", when, got.Places, err, want)
+	}
+	if err := st.Read(t.Context(), func(tx *ReadTx) error {
+		stored, found, err := tx.CordonedCheckAdmission(t.Context(), got.InvocationID)
+		if err != nil || !found || !reflect.DeepEqual(stored, got) {
+			t.Fatalf("%s: stored %+v, %t, %v; want %+v", when, stored, found, err, got)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestASecondCheckPlaceNeedsASparePlaceAndNoWaitingLaunch(t *testing.T) {
+	t.Parallel()
+	st := cordonedCapStore(t, "1-a", "2-b", "3-c", "4-d")
+	setCapHostCount(t, st, domain.DaemonHostID, 2)
+
+	wantCheckPlaces(t, st, "2-b", "an empty host", 2)
+	setCapHostCount(t, st, domain.DaemonHostID, 1)
+	wantCheckPlaces(t, st, "2-b", "the held admission under a lowered count", 2)
+	endCheck(t, st, "2-b")
+	wantCheckPlaces(t, st, "2-b", "the ended admission counted afresh", 1)
+	endCheck(t, st, "2-b")
+
+	setCapHostCount(t, st, domain.DaemonHostID, 2)
+	if err := admitCordonedCap(t, st, cordonedCapAdmission(t, "1-a", domain.BackendCordonedHostProcess)); err != nil {
+		t.Fatal(err)
+	}
+	wantCheckPlaces(t, st, "2-b", "a host with one place left", 1)
+	setCapHostCount(t, st, domain.DaemonHostID, 4)
+	wantCheckPlaces(t, st, "2-b", "the held admission once a place freed", 1)
+	endCheck(t, st, "2-b")
+
+	recordCordonedWait(t, st, "3-c")
+	wantCheckPlaces(t, st, "2-b", "a younger launch waiting", 1)
+	endCheck(t, st, "2-b")
+	if err := admitCordonedCap(t, st, cordonedCapAdmission(t, "3-c", domain.BackendCordonedHostProcess)); err != nil {
+		t.Fatal(err)
+	}
+	wantCheckPlaces(t, st, "2-b", "no launch waiting any more", 2)
+
+	if got, err := admitCheck(t, st, checkAdmission("2-b", domain.DaemonHostID)); err != nil || got.Places != 2 {
+		t.Fatalf("a restart that asks for one place = %+v, %v; want the two it holds", got, err)
+	}
+}
+
+func TestEveryCordonedLaunchCountsBothPlacesOfACheck(t *testing.T) {
+	t.Parallel()
+	st := cordonedCapStore(t, "1-a", "2-b", "3-c")
+	setCapHostCount(t, st, domain.DaemonHostID, 2)
+	replayed := cordonedCapAdmission(t, "3-c", domain.BackendCordonedHostProcess)
+	wantCheckPlaces(t, st, "1-a", "an empty host", 2)
+
+	err := admitCordonedCap(t, st, replayed)
+	wantCordonedCapRefusal(t, err, "a writer", fullDaemonHost(2, 2))
+	_, err = admitCheck(t, st, checkAdmission("2-b", domain.DaemonHostID))
+	wantCordonedCapRefusal(t, err, "another check", fullDaemonHost(2, 2))
+	err = st.Write(t.Context(), func(tx *WriteTx) error { return tx.RequireReplayPlace(t.Context(), replayed) })
+	wantCordonedCapRefusal(t, err, "a replayed writer", fullDaemonHost(2, 2))
+	review := domain.ReviewAdmission{
+		InvocationID: "review-3-c", RunID: capacityRun("3-c"), AdmittedAt: cordonedCapAt,
+		RunnerClass: domain.BackendCordonedHostProcess, ExecutionHostID: domain.DaemonHostID,
+	}
+	unproved := CordonedReviewProof{OperatingMode: domain.ModeAttendedDev}
+	err = st.Write(t.Context(), func(tx *WriteTx) error {
+		return tx.RequireCordonedReviewPlace(t.Context(), review, unproved)
+	})
+	wantCordonedCapRefusal(t, err, "a review", fullDaemonHost(2, 2))
+
+	endCheck(t, st, "1-a")
+	wantCheckPlaces(t, st, "2-b", "both places freed by one end", 2)
 }
 
 func TestCordonedCheckAdmissionGates(t *testing.T) {
