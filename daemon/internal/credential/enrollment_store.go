@@ -122,12 +122,26 @@ func (a *EnrollmentStore) Begin(
 	holder domain.InvocationID,
 	now, expiresAt time.Time,
 ) (domain.AuthStoreMutationLease, error) {
+	return a.begin(ctx, identity, bootstrap, holder, now, expiresAt, func(*store.ReadTx) error { return nil })
+}
+
+func (a *EnrollmentStore) begin(
+	ctx context.Context,
+	identity domain.AuthIdentity,
+	bootstrap runnerio.EnrollmentBootstrap,
+	holder domain.InvocationID,
+	now, expiresAt time.Time,
+	admitStore func(*store.ReadTx) error,
+) (domain.AuthStoreMutationLease, error) {
 	var lease domain.AuthStoreMutationLease
 	err := a.store.Write(ctx, func(tx *store.WriteTx) error {
 		if err := RecordEnrollingIdentity(ctx, tx, identity, bootstrap.EnableIdentity, now); err != nil {
 			return err
 		}
 		if err := RecordEnrollmentBootstrap(ctx, tx, bootstrap, now); err != nil {
+			return err
+		}
+		if err := admitStore(&tx.ReadTx); err != nil {
 			return err
 		}
 		binding := bootstrap.Binding

@@ -8,6 +8,14 @@
 //   - enrollment_store.go records an enrollment: its identity, its first
 //     generation's binding, and the mutation lease, in one transaction. Codex
 //     enrollment shares the identity and bootstrap checks.
+//   - claude_enrollment.go enrolls a setup token: it takes the lease, probes the
+//     token, writes the host store, and appends the generation, in that order.
+//     A refused or unconfirmed token writes nothing. An append that fails leaves
+//     its host entry, which a rerun replaces.
+//   - claude_probe.go judges the probe's answer and keeps a refusal that carries
+//     the token out of the error.
+//   - claude_model_discovery.go decodes the models the CLI lists and withholds a
+//     report that carries the token.
 //   - credential_read.go reads an enrollment's current token under a read hold
 //     and returns it only when its digest matches the generation's record.
 //   - integrity_probe.go checks every enrolled store against its record.
