@@ -23,6 +23,11 @@ var intakeIntTS = time.Date(2026, 8, 11, 12, 0, 0, 0, time.UTC)
 
 func seedBoundIntakeOccurrence(t *testing.T, ctx context.Context, tx *WriteTx) domain.IntakeOccurrence {
 	t.Helper()
+	return seedBoundIntakeOccurrenceOfTask(t, ctx, tx, "")
+}
+
+func seedBoundIntakeOccurrenceOfTask(t *testing.T, ctx context.Context, tx *WriteTx, taskID domain.TaskID) domain.IntakeOccurrence {
+	t.Helper()
 	policy, err := domain.NewResolvedPolicy("intake-internal-run", []domain.PolicyKey{{
 		Key: "paths", Value: "daemon/", Provenance: domain.KeyProvenance{
 			Source: domain.ProvenanceOverride,
@@ -41,7 +46,7 @@ func seedBoundIntakeOccurrence(t *testing.T, ctx context.Context, tx *WriteTx) d
 		t.Fatalf("proposal: %v", err)
 	}
 	if err := tx.PutRun(ctx, domain.Run{
-		ID: policy.RunID, ProjectID: "project-1", SpecDigest: "sha256:spec", PolicyDigest: policy.Digest,
+		ID: policy.RunID, TaskID: taskID, ProjectID: "project-1", SpecDigest: "sha256:spec", PolicyDigest: policy.Digest,
 	}); err != nil {
 		t.Fatalf("put run: %v", err)
 	}

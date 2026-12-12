@@ -443,6 +443,9 @@ func (tx *WriteTx) RecordTaskStartAfterRelease(ctx context.Context, runID domain
 	if err != nil {
 		return err
 	}
+	if err := tx.RequireTaskNotDeleted(ctx, task.ID); err != nil {
+		return err
+	}
 	if task.Cancellation != nil {
 		return ErrTaskCancellationFenced
 	}
@@ -499,6 +502,9 @@ func (tx *WriteTx) recordTaskStart(ctx context.Context, runID domain.RunID, reco
 	}
 	task, err := tx.GetTask(ctx, run.TaskID)
 	if err != nil {
+		return err
+	}
+	if err := tx.RequireTaskNotDeleted(ctx, task.ID); err != nil {
 		return err
 	}
 	if task.Cancellation != nil {
@@ -559,7 +565,7 @@ func (tx *ReadTx) CountProjectWIPTasks(ctx context.Context, projectID domain.Pro
 }
 
 func (tx *WriteTx) RecordTaskCompletion(ctx context.Context, runID domain.RunID, unitID domain.WorkUnitID, recordedAt time.Time) error {
-	if err := tx.RequireRunWorkflowOpen(ctx, runID); err != nil {
+	if err := tx.requireRunEpisodeOpen(ctx, runID); err != nil {
 		return err
 	}
 	run, err := tx.GetRun(ctx, runID)
@@ -590,11 +596,15 @@ func (tx *WriteTx) ReleaseTaskStart(ctx context.Context, taskID domain.TaskID, r
 	if err != nil {
 		return false, err
 	}
-	pending, err := tx.TaskCompletionPending(ctx, task)
+	completing, err := tx.TaskCompletionPending(ctx, task)
 	if err != nil {
 		return false, err
 	}
-	if pending {
+	deleting, err := tx.TaskDeletionPending(ctx, task)
+	if err != nil {
+		return false, err
+	}
+	if completing || deleting {
 		return false, nil
 	}
 	return tx.endTaskStart(ctx, taskID, recordedAt, releaseSourceID)
@@ -730,10 +740,20 @@ func (tx *WriteTx) AssignTask(ctx context.Context, run *domain.Run, source *doma
 }
 
 func (tx *WriteTx) recordTaskRun(ctx context.Context, run domain.Run) error {
-	if _, err := tx.tx.ExecContext(ctx, `INSERT INTO task_runs (task_id, ordinal, run_id)
+	result, err := tx.tx.ExecContext(ctx, `INSERT INTO task_runs (task_id, ordinal, run_id)
 		SELECT ?, COALESCE(MAX(ordinal), 0) + 1, ? FROM task_runs WHERE task_id = ?
-		ON CONFLICT (run_id) DO NOTHING`, run.TaskID, run.ID, run.TaskID); err != nil {
+		ON CONFLICT (run_id) DO NOTHING`, run.TaskID, run.ID, run.TaskID)
+	if err != nil {
 		return err
+	}
+	added, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if added != 0 {
+		if err := tx.RequireTaskNotDeleted(ctx, run.TaskID); err != nil {
+			return fmt.Errorf("add run %q: %w", run.ID, err)
+		}
 	}
 	task, err := tx.GetTask(ctx, run.TaskID)
 	if err != nil {

@@ -510,6 +510,10 @@ func (e *Engine) acknowledgeTaskStop(ctx context.Context, retry *taskStopRetry, 
 		retire = false
 		err = e.store.Write(ctx, acknowledge)
 	}
+	if errors.Is(err, store.ErrTaskDeletionIncomplete) && ctx.Err() == nil {
+		e.deferTaskStop(ctx, retry, c, err)
+		return nil
+	}
 	if errors.Is(err, store.ErrCancellationBinding) {
 		e.settleTaskStop(retry, "task stop acknowledgement refused; not retrying in this process",
 			"request", c.RequestID, "state", state)

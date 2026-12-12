@@ -31,7 +31,7 @@ func (tx *WriteTx) CompleteTask(ctx context.Context, request domain.CompleteTask
 	if err := tx.RequireCommandIDFree(ctx, request.CommandID); err != nil {
 		return empty, Snapshot{}, err
 	}
-	task, err := tx.GetTask(ctx, request.TaskID)
+	task, err := tx.undeletedTask(ctx, request.TaskID)
 	if err != nil {
 		return empty, Snapshot{}, err
 	}
@@ -44,6 +44,13 @@ func (tx *WriteTx) CompleteTask(ctx context.Context, request domain.CompleteTask
 	}
 	if state.SyncEpoch != request.ExpectedSyncEpoch || request.ExpectedEntityVersion > state.Revision {
 		return empty, Snapshot{}, ErrCancellationBinding
+	}
+	deleting, err := tx.TaskDeletionPending(ctx, task)
+	if err != nil {
+		return empty, Snapshot{}, err
+	}
+	if deleting {
+		return empty, Snapshot{}, fmt.Errorf("task %q has a pending delete: %w", task.ID, ErrCancellationBinding)
 	}
 	start := task.CurrentStart()
 	if start == nil {

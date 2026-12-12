@@ -311,7 +311,7 @@ func (tx *ReadTx) ListIssueStateFacts(ctx context.Context, repositoryID int64, i
 func (tx *InternalTx) RecordWorkUnitCompletion(ctx context.Context, c domain.WorkUnitCompletion) error {
 	declaration, err := tx.GetWorkUnitDeclaration(ctx, c.UnitID)
 	if err == nil {
-		if err := tx.RequireRunWorkflowOpen(ctx, declaration.RunID); err != nil {
+		if err := tx.requireRunEpisodeOpen(ctx, declaration.RunID); err != nil {
 			return err
 		}
 	} else if !errors.Is(err, ErrNotFound) {

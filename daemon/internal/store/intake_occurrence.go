@@ -353,34 +353,42 @@ func (tx *ReadTx) LatestIntakeOccurrence(
 func (tx *ReadTx) ListPresentIntakeOccurrences(
 	ctx context.Context, repositoryID int64, label string,
 ) ([]domain.IntakeOccurrence, error) {
-	rows, err := tx.tx.QueryContext(ctx,
-		`SELECT issue_number, ordinal FROM intake_occurrences
+	return tx.presentIntakeOccurrences(ctx, repositoryID,
+		`SELECT issue_number, label, ordinal FROM intake_occurrences
 			WHERE repository_id = ? AND label = ? AND state = ?
 			ORDER BY issue_number, ordinal`,
 		repositoryID, label, string(domain.IntakeOccurrencePresent))
-	if err != nil {
-		return nil, fmt.Errorf("list present intake occurrences: %w", err)
+}
+
+func (tx *ReadTx) listPresentIntakeOccurrencesForIssue(
+	ctx context.Context, repositoryID int64, issueNumber int,
+) ([]domain.IntakeOccurrence, error) {
+	return tx.presentIntakeOccurrences(ctx, repositoryID,
+		`SELECT issue_number, label, ordinal FROM intake_occurrences
+			WHERE repository_id = ? AND issue_number = ? AND state = ?
+			ORDER BY label, ordinal`,
+		repositoryID, issueNumber, string(domain.IntakeOccurrencePresent))
+}
+
+func (tx *ReadTx) presentIntakeOccurrences(
+	ctx context.Context, repositoryID int64, query string, args ...any,
+) ([]domain.IntakeOccurrence, error) {
+	type occurrenceKey struct {
+		issue   int
+		label   string
+		ordinal int
 	}
-	type occurrenceKey struct{ issue, ordinal int }
-	var keys []occurrenceKey
-	for rows.Next() {
+	keys, err := queryAll(ctx, tx.tx, func(sc scanner) (occurrenceKey, error) {
 		var k occurrenceKey
-		if err := rows.Scan(&k.issue, &k.ordinal); err != nil {
-			_ = rows.Close()
-			return nil, fmt.Errorf("list present intake occurrences: %w", err)
-		}
-		keys = append(keys, k)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return nil, fmt.Errorf("list present intake occurrences: %w", err)
-	}
-	if err := rows.Close(); err != nil {
+		err := sc.Scan(&k.issue, &k.label, &k.ordinal)
+		return k, err
+	}, query, args...)
+	if err != nil {
 		return nil, fmt.Errorf("list present intake occurrences: %w", err)
 	}
 	occurrences := make([]domain.IntakeOccurrence, 0, len(keys))
 	for _, k := range keys {
-		o, err := tx.GetIntakeOccurrence(ctx, repositoryID, k.issue, label, k.ordinal)
+		o, err := tx.GetIntakeOccurrence(ctx, repositoryID, k.issue, k.label, k.ordinal)
 		if err != nil {
 			return nil, fmt.Errorf("list present intake occurrences: %w", err)
 		}
