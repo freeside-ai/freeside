@@ -7231,9 +7231,10 @@ at the new head when nothing it covers changed there.
   files outside `daemon/` that daemon tests read: `api/openapi.yaml`,
   `prompts/`, and the `check-agent-image.sh`, `check-commit-messages.sh`,
   and `check-migration-history.sh` scripts. `run_all_on` holds the recipe itself,
-  `scripts/check.sh`, `.github/workflows/`, and the Go and Swift
-  dependency manifests (`daemon/go.mod`, `scripts/trackercollect/go.mod`,
-  and both `Package.resolved` files). `scripts/check-recipe-selectors.py`,
+  `scripts/check.sh`, `mise.toml` and `mise.lock` (Pinned Check Tools),
+  `.github/workflows/`, and the Go and Swift dependency manifests
+  (`daemon/go.mod`, `scripts/trackercollect/go.mod`, and both
+  `Package.resolved` files). `scripts/check-recipe-selectors.py`,
   the `recipe-selectors` step that the `required` check runs on every pull
   request, fails when a command's `paths` differ from its selector, so a
   selector change must change the recipe in the same pull request. The
