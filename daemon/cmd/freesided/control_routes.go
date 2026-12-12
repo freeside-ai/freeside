@@ -262,6 +262,7 @@ func (p *pairingControl) registerControlRoutes(
 	command(executionHostCountRoute, runExecutionHostCountCommand)
 	command(routingPolicyRoute, runRoutingCommand)
 	command(settingsRoute, runSettingsCommand)
+	command("/auth/host-tokens", runAuthHostTokensCommand)
 	command("/auth/list", runAuthListCommand)
 	command("/auth/usage/refresh", runAuthRefreshUsageCommand)
 	command("/auth/usage/seed-exhausted", runAuthSeedExhaustedCommand)

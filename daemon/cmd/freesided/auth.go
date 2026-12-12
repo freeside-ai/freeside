@@ -21,7 +21,7 @@ func runAuthMain(args []string) {
 
 func runAuthCommand(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: freesided auth add|adopt|check-volume|list|migrate-tree|prepare|re-enroll|refresh-usage|seed-exhausted|set-collector|withdraw-approval [flags]")
+		return errors.New("usage: freesided auth add|adopt|check-volume|host-tokens|list|migrate-tree|prepare|re-enroll|refresh-usage|seed-exhausted|set-collector|withdraw-approval [flags]")
 	}
 	switch args[0] {
 	case "add":
@@ -30,6 +30,8 @@ func runAuthCommand(ctx context.Context, args []string, stdin io.Reader, stdout,
 		return runAuthAdoptCommand(ctx, args[1:], stdout, stderr, productionAuthAdoptDeps())
 	case "check-volume":
 		return runAuthCheckVolumeCommand(ctx, args[1:], stdout, stderr, productionAuthCheckVolumeDeps())
+	case "host-tokens":
+		return runAuthHostTokensCommand(ctx, args[1:], stdout, stderr)
 	case "list":
 		return runAuthListCommand(ctx, args[1:], stdout, stderr)
 	case "migrate-tree":
@@ -47,5 +49,5 @@ func runAuthCommand(ctx context.Context, args []string, stdin io.Reader, stdout,
 	case "withdraw-approval":
 		return runAuthWithdrawApprovalCommand(ctx, args[1:], stdout, stderr)
 	}
-	return fmt.Errorf("unknown auth command %q (want add, adopt, check-volume, list, migrate-tree, prepare, re-enroll, refresh-usage, seed-exhausted, set-collector, or withdraw-approval)", args[0])
+	return fmt.Errorf("unknown auth command %q (want add, adopt, check-volume, host-tokens, list, migrate-tree, prepare, re-enroll, refresh-usage, seed-exhausted, set-collector, or withdraw-approval)", args[0])
 }
