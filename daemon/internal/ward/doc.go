@@ -527,9 +527,6 @@
 //     warded review's
 //   - codex_review_rig_recovery.go RecoverCodexReviewResources, journal
 //     reconciliation scoped to one runtime namespace
-//   - usage_collector.go, claude_usage_collector.go
-//     the UsageCollector port (§10) and the Claude collector that answers
-//     from writer-turn captures
 //   - antigravity_held_guest.go the read-hold sequence an Antigravity guest
 //     that answers the daemon runs under: the hold, the writable-mount
 //     refusal, the run-settings check, and the rechecks around the run
