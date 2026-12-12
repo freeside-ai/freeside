@@ -12,9 +12,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/claude"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 type conformanceRecoveryGate struct {
@@ -33,13 +33,13 @@ func (g *conformanceRecoveryGate) HandoffQuiescent(context.Context, string) erro
 	return nil
 }
 
-func (g *conformanceRecoveryGate) Recover(context.Context, string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
+func (g *conformanceRecoveryGate) Recover(context.Context, string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
 	g.recovered++
 	if g.fail {
 		return nil, errors.New("runtime cleanup unavailable")
 	}
 	g.quiet = true
-	return &ward.RecoveryResult{Outcome: ward.RecoveryLoss}, nil
+	return &runnerio.RecoveryResult{Outcome: runnerio.RecoveryLoss}, nil
 }
 
 func TestAdapterConformanceRecoveryRetainsInputsUntilQuiescent(t *testing.T) {
@@ -54,8 +54,8 @@ func TestAdapterConformanceRecoveryRetainsInputsUntilQuiescent(t *testing.T) {
 		t.Fatal(err)
 	}
 	const id domain.InvocationID = "adapter-conformance-recovery"
-	intent := adapterConformanceIntent{Version: 1, InvocationID: id, Spec: ward.HandoffSpec{
-		RunID: claude.RunIDFor(id), Seed: ward.WorkspaceSeed{SourceDir: seed},
+	intent := adapterConformanceIntent{Version: 1, InvocationID: id, Spec: runnerio.HandoffSpec{
+		RunID: claude.RunIDFor(id), Seed: runnerio.WorkspaceSeed{SourceDir: seed},
 	}}
 	path := filepath.Join(root, "adapter-conformance", string(id)+".json")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -113,8 +113,8 @@ func TestAdapterConformanceRecoveryRefusesSeedOutsideRoot(t *testing.T) {
 	t.Parallel()
 	root, unrelated := t.TempDir(), t.TempDir()
 	const id domain.InvocationID = "adapter-conformance-invalid"
-	intent := adapterConformanceIntent{Version: 1, InvocationID: id, Spec: ward.HandoffSpec{
-		RunID: claude.RunIDFor(id), Seed: ward.WorkspaceSeed{SourceDir: unrelated},
+	intent := adapterConformanceIntent{Version: 1, InvocationID: id, Spec: runnerio.HandoffSpec{
+		RunID: claude.RunIDFor(id), Seed: runnerio.WorkspaceSeed{SourceDir: unrelated},
 	}}
 	dir := filepath.Join(root, "adapter-conformance")
 	if err := os.Mkdir(dir, 0o700); err != nil {

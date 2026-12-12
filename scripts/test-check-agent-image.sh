@@ -6,10 +6,11 @@
 # response — create, inspect, list, delete — is a per-case fixture and no
 # real container runtime is needed. Covers the duplicate-key JSON defense
 # (#353: jq is last-value-wins, so a duplicated key must reject before any
-# field comparison or force-delete, mirroring ward.RejectDuplicateJSONKeys)
-# and the cidfile-less ownership recovery (#355: an interrupted create that
-# never produced the cidfile is recovered by listing containers and deleting
-# only an inspected ownership-token match).
+# field comparison or force-delete, mirroring
+# strictjson.RejectDuplicateJSONKeys) and the cidfile-less ownership
+# recovery (#355: an interrupted create that never produced the cidfile is
+# recovered by listing containers and deleting only an inspected
+# ownership-token match).
 #
 # Exit code: 0 when every assertion passes, 1 otherwise.
 set -euo pipefail

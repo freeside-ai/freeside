@@ -9,13 +9,14 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func (cfg StartOptions) startupLaunchBound(
 	ctx context.Context, st *store.Store, manualProjects map[domain.ProjectID]engine.ManualInitiator,
-) (ward.LaunchBound, error) {
+) (runnerio.LaunchBound, error) {
 	var (
 		recordedMiB int
 		recorded    bool
@@ -25,7 +26,7 @@ func (cfg StartOptions) startupLaunchBound(
 		recordedMiB, recorded, err = tx.MemoryBudget(ctx)
 		return err
 	}); err != nil {
-		return ward.LaunchBound{}, err
+		return runnerio.LaunchBound{}, err
 	}
 	source := "-memory-budget-mib"
 	if recorded {
@@ -42,40 +43,40 @@ func (cfg StartOptions) startupLaunchBound(
 		err = RequireManualProjectsFit(manualProjects, bound)
 	}
 	if errors.Is(err, domain.ErrLaunchNeverFits) {
-		return ward.LaunchBound{}, fmt.Errorf("%s %d MiB: %w", source, cfg.MemoryBudgetMiB, err)
+		return runnerio.LaunchBound{}, fmt.Errorf("%s %d MiB: %w", source, cfg.MemoryBudgetMiB, err)
 	}
 	return bound, err
 }
 
-func (cfg StartOptions) launchBound(ctx context.Context) (ward.LaunchBound, error) {
+func (cfg StartOptions) launchBound(ctx context.Context) (runnerio.LaunchBound, error) {
 	if cfg.MemoryBudgetMiB <= 0 {
 		if cfg.Claude != nil {
-			return ward.LaunchBound{}, nil
+			return runnerio.LaunchBound{}, nil
 		}
-		return ward.LaunchBound{RuntimeVersion: ward.RuntimeNone}, nil
+		return runnerio.LaunchBound{RuntimeVersion: runnerio.RuntimeNone}, nil
 	}
-	bound := ward.LaunchBound{BudgetMiB: cfg.MemoryBudgetMiB, RuntimeVersion: ward.RuntimeNone}
+	bound := runnerio.LaunchBound{BudgetMiB: cfg.MemoryBudgetMiB, RuntimeVersion: runnerio.RuntimeNone}
 	if cfg.Claude != nil {
 		version, err := ward.NewCLIRuntime(cfg.Claude.ContainerBin).Version(ctx)
 		if err != nil {
-			return ward.LaunchBound{}, err
+			return runnerio.LaunchBound{}, err
 		}
 		bound.RuntimeVersion = version
 	}
-	for _, class := range ward.AllLaunchClasses {
-		if _, err := policySizeBound(bound).Reservation(ward.DefaultLaunchSize(class)); err != nil {
-			return ward.LaunchBound{}, fmt.Errorf("a default %s launch: %w", class, err)
+	for _, class := range runnerio.AllLaunchClasses {
+		if _, err := policySizeBound(bound).Reservation(runnerio.DefaultLaunchSize(class)); err != nil {
+			return runnerio.LaunchBound{}, fmt.Errorf("a default %s launch: %w", class, err)
 		}
 	}
 	if cfg.Claude != nil {
 		if err := daemonWorkFits(policySizeBound(bound)); err != nil {
-			return ward.LaunchBound{}, err
+			return runnerio.LaunchBound{}, err
 		}
 	}
 	return bound, nil
 }
 
-func daemonWorkFits(bound ward.LaunchBound) error {
+func daemonWorkFits(bound runnerio.LaunchBound) error {
 	build, err := engine.BuildReservationSize(nil)
 	if err != nil {
 		return err
@@ -110,12 +111,12 @@ func daemonWorkFits(bound ward.LaunchBound) error {
 	return nil
 }
 
-func logLaunchBound(logger *slog.Logger, bound ward.LaunchBound) {
+func logLaunchBound(logger *slog.Logger, bound runnerio.LaunchBound) {
 	if logger == nil || !bound.Budgeted() {
 		return
 	}
 	attrs := []any{"budget_mib", bound.BudgetMiB, "runtime", bound.RuntimeVersion}
-	if overhead, ok := ward.VMOverheadMiB(bound.RuntimeVersion); ok {
+	if overhead, ok := runnerio.VMOverheadMiB(bound.RuntimeVersion); ok {
 		attrs = append(attrs, "vm_overhead_mib", overhead)
 	} else {
 		attrs = append(attrs, "vm_overhead_mib", "unrecorded")
@@ -123,9 +124,9 @@ func logLaunchBound(logger *slog.Logger, bound ward.LaunchBound) {
 	logger.Info("machine capacity", attrs...)
 }
 
-func policySizeBound(bound ward.LaunchBound) ward.LaunchBound {
-	if _, ok := ward.VMOverheadMiB(bound.RuntimeVersion); !ok {
-		return ward.LaunchBound{}
+func policySizeBound(bound runnerio.LaunchBound) runnerio.LaunchBound {
+	if _, ok := runnerio.VMOverheadMiB(bound.RuntimeVersion); !ok {
+		return runnerio.LaunchBound{}
 	}
 	return bound
 }

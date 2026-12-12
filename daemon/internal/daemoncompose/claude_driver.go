@@ -36,6 +36,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/macverify"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
@@ -82,7 +83,7 @@ type ClaudeDriverConfig struct {
 	OperatingMode                      domain.OperatingMode
 	ReviewImage                        string
 	ReviewInputRoot                    string
-	ReviewAuthMode                     ward.CodexAuthMode
+	ReviewAuthMode                     runnerio.CodexAuthMode
 	ReviewAuthSnapshot                 string
 	ReviewInstructions                 string
 	ReviewWorkspaceSizeMB              int64
@@ -151,7 +152,7 @@ func (c ClaudeDriverConfig) Validate() error {
 		return fmt.Errorf("-publication-state-dir and -publication-credentials-dir are required in claude driver mode")
 	case c.OperatingMode == domain.ModeUnattended &&
 		(c.ReviewImage == "" || c.ReviewInputRoot == "" ||
-			(c.ReviewAuthSnapshot == "") != (c.ReviewAuthMode == ward.CodexAuthCLIHeld) ||
+			(c.ReviewAuthSnapshot == "") != (c.ReviewAuthMode == runnerio.CodexAuthCLIHeld) ||
 			c.ReviewInstructions == "" || c.ReviewWorkspaceSizeMB <= 0):
 		return fmt.Errorf("review configuration is required in claude driver mode")
 	case c.OperatingMode == domain.ModeUnattended && domain.ImageRef(c.ReviewImage).Validate() != nil:
@@ -909,7 +910,7 @@ func composeClaudeDriver(
 	}
 	var (
 		shadowReviewSource exec.ReviewSource
-		codexAccess        func(context.Context, domain.RunID) (ward.CodexAccessSnapshot, error)
+		codexAccess        func(context.Context, domain.RunID) (runnerio.CodexAccessSnapshot, error)
 	)
 	reviewRoles := map[domain.RoleName]engine.ReviewRole{}
 	if cfg.ShadowReviewImage != "" {
@@ -928,7 +929,7 @@ func composeClaudeDriver(
 		shadowReviewSource, err = ward.NewClaudeReviewSource(ward.CodexReviewSourceConfig{
 			Lifecycle: claudeLifecycle, Review: shadowConfig, Journal: adapters.Journal,
 			WorkspaceSizeMB: cfg.ShadowReviewWorkspaceSizeMB,
-			AuthMode:        ward.CodexAuthSetupToken, AuthIdentityID: cfg.ShadowReviewAuthIdentityID,
+			AuthMode:        runnerio.CodexAuthSetupToken, AuthIdentityID: cfg.ShadowReviewAuthIdentityID,
 			AuthSnapshot: cfg.ShadowReviewAuthSnapshot, InstructionArtifacts: blobs,
 			ConfigurationDigest: shadowReviewDigests.Runtime,
 			CostOwner:           cfg.ShadowReviewCostOwner, Now: utcNow,
@@ -980,7 +981,7 @@ func composeClaudeDriver(
 			}.Read),
 		}
 		if cfg.ReviewProvider.Vendor == domain.AgentVendorCodex {
-			codexAccess = func(ctx context.Context, runID domain.RunID) (ward.CodexAccessSnapshot, error) {
+			codexAccess = func(ctx context.Context, runID domain.RunID) (runnerio.CodexAccessSnapshot, error) {
 				return reviewLifecycle.CordonedCodexAccessSnapshot(ctx, reviewConfig, ward.CordonedCodexAuth{
 					WorkflowRunID: runID, AuthMode: cfg.ReviewAuthMode,
 					AuthIdentityID: cfg.ReviewAuthIdentityID, AuthSnapshot: cfg.ReviewAuthSnapshot,
@@ -1134,11 +1135,11 @@ func composeClaudeDriver(
 			cordonProof.Reviewer = cordonBackend.Backend
 		}
 		if cordonBackend != nil && codexAccess != nil {
-			cordonProof.CodexAccess = func(ctx context.Context, identity domain.AuthIdentityID) (ward.CodexAccessSnapshot, error) {
+			cordonProof.CodexAccess = func(ctx context.Context, identity domain.AuthIdentityID) (runnerio.CodexAccessSnapshot, error) {
 				if identity != cfg.ReviewAuthIdentityID {
-					return ward.CodexAccessSnapshot{}, fmt.Errorf(
+					return runnerio.CodexAccessSnapshot{}, fmt.Errorf(
 						"%w: the reviewer line runs identity %s, and the daemon delivers only %s's credential",
-						ward.ErrInvalidCodexReviewSpec, identity, cfg.ReviewAuthIdentityID)
+						runnerio.ErrInvalidCodexReviewSpec, identity, cfg.ReviewAuthIdentityID)
 				}
 				return codexAccess(ctx, cordonAdapterProofRunID)
 			}
@@ -1647,7 +1648,7 @@ func ShadowReviewConfigurationDigests(cfg ClaudeDriverConfig) (shadowReviewDiges
 		ProviderEndpoints: []string{"api.anthropic.com:443"},
 		ApprovedImage:     cfg.ShadowReviewImage, ObserverImage: cfg.ExporterImage,
 		Model: cfg.ShadowReviewModel, ReasoningEffort: cfg.ShadowReviewReasoningEffort,
-	}, cfg.ShadowReviewWorkspaceSizeMB, ward.CodexAuthSetupToken,
+	}, cfg.ShadowReviewWorkspaceSizeMB, runnerio.CodexAuthSetupToken,
 		cfg.ShadowReviewAuthIdentityID, cfg.ShadowReviewCostOwner)
 	if err != nil {
 		return shadowReviewDigests{}, fmt.Errorf(
@@ -1858,8 +1859,8 @@ func conformanceSuiteFixture(
 		RunID:            runID,
 		RegistryRunID:    registryRunID,
 		WorkspaceSizeMB:  claude.WorkspaceSizeMB,
-		Seed: ward.WorkspaceSeed{
-			Mode:      ward.SeedBaseCheckout,
+		Seed: runnerio.WorkspaceSeed{
+			Mode:      runnerio.SeedBaseCheckout,
 			SourceDir: seedDir,
 			Base:      base,
 		},

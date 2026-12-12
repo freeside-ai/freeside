@@ -23,6 +23,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/specify"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
@@ -189,7 +190,7 @@ func runProbeLineupCommand(ctx context.Context, args []string, stdout, stderr io
 type reviewCredentialVerdict struct {
 	Checked       bool                     `json:"checked"`
 	Harness       domain.HarnessClientKind `json:"harness"`
-	AuthMode      ward.CodexAuthMode       `json:"auth_mode"`
+	AuthMode      runnerio.CodexAuthMode   `json:"auth_mode"`
 	ExpiresAt     *time.Time               `json:"expires_at"`
 	LifetimeFloor string                   `json:"lifetime_floor"`
 }
@@ -419,7 +420,7 @@ type productionLineupProber struct {
 	runtime   ward.Runtime
 	authorize ward.RuntimeResourceAuthorizer
 	now       func() time.Time
-	token     *ward.SetupToken
+	token     *runnerio.SetupToken
 }
 
 func newProductionLineupProber(
@@ -437,14 +438,14 @@ func newProductionLineupProber(
 	}, nil
 }
 
-func (p *productionLineupProber) setupToken(ctx context.Context) (ward.SetupToken, error) {
+func (p *productionLineupProber) setupToken(ctx context.Context) (runnerio.SetupToken, error) {
 	if p.token != nil {
 		return *p.token, nil
 	}
 	read, err := ward.ReadSetupToken(
 		ctx, p.runtime, p.settings.Images.Exporter, p.settings.AgentTree.AuthVolume, p.authorize)
 	if err != nil {
-		return ward.SetupToken{}, fmt.Errorf("read setup token from %s: %w", p.settings.AgentTree.AuthVolume, err)
+		return runnerio.SetupToken{}, fmt.Errorf("read setup token from %s: %w", p.settings.AgentTree.AuthVolume, err)
 	}
 	p.token = &read.Token
 	return read.Token, nil

@@ -14,6 +14,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
 	"github.com/freeside-ai/freeside/daemon/internal/keyedrun"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
@@ -196,7 +197,7 @@ func (r placedCacheRoom) RunWithBuildCache(
 }
 
 var wardPlacement = verify.Placement{
-	IsolationClass:  domain.RunnerBackendClass(ward.BackendName),
+	IsolationClass:  domain.RunnerBackendClass(runnerio.BackendName),
 	ExecutionHostID: domain.DaemonHostID,
 }
 

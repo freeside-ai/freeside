@@ -7,7 +7,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 func testAttachments() []domain.StageInputAttachment {
@@ -36,7 +36,7 @@ func TestPromptInputsCarryAdmittedAttachments(t *testing.T) {
 	if spec.StageInputs.Attachments[0].Name != "task/shot.png" {
 		t.Fatal("provider prompt inputs alias the admitted attachments")
 	}
-	if want := []ward.InputFile{
+	if want := []runnerio.InputFile{
 		{Name: "task/shot.png", Digest: list[0].Digest, SizeBytes: 3},
 		{Name: "discussion/2/1.bin", Digest: list[1].Digest, SizeBytes: 5},
 	}; !slices.Equal(InputFilesFor(spec), want) {
@@ -58,13 +58,13 @@ func TestProviderCannotChangeAdmittedInputFiles(t *testing.T) {
 				in = withAttachments(in, nil)
 			}
 			admitted := InputFilesFor(in.Spec)
-			d.provider = testProvider{handoffMutate: func(hs *ward.HandoffSpec) {
+			d.provider = testProvider{handoffMutate: func(hs *runnerio.HandoffSpec) {
 				files := slices.Clone(InputFilesFor(in.Spec))
 				switch change {
 				case "missing":
 					files = files[:1]
 				case "extra":
-					files = append(files, ward.InputFile{Name: "task/extra", Digest: files[0].Digest, SizeBytes: 3})
+					files = append(files, runnerio.InputFile{Name: "task/extra", Digest: files[0].Digest, SizeBytes: 3})
 				case "reordered":
 					files[0], files[1] = files[1], files[0]
 				case "renamed":
@@ -74,7 +74,7 @@ func TestProviderCannotChangeAdmittedInputFiles(t *testing.T) {
 				case "redigested":
 					files[0].Digest = files[1].Digest
 				case "without_attachments":
-					files = []ward.InputFile{{Name: "task/smuggled", Digest: digestOf([]byte("x")), SizeBytes: 1}}
+					files = []runnerio.InputFile{{Name: "task/smuggled", Digest: digestOf([]byte("x")), SizeBytes: 1}}
 				}
 				hs.Agent.Inputs = files
 			}}

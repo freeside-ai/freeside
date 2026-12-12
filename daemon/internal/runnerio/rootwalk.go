@@ -1,4 +1,4 @@
-package ward
+package runnerio
 
 import (
 	"fmt"
@@ -8,7 +8,7 @@ import (
 	"sort"
 )
 
-func walkRoot(root *os.Root, visit func(string, fs.DirEntry) (bool, error)) error {
+func WalkRoot(root *os.Root, visit func(string, fs.DirEntry) (bool, error)) error {
 	rootInfo, err := root.Stat(".")
 	if err != nil {
 		return err

@@ -9,11 +9,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 func (d *Driver) failedWriterResult(
-	ctx context.Context, in intent, recovered *ward.RecoveryResult, size ward.ContainerSize,
+	ctx context.Context, in intent, recovered *runnerio.RecoveryResult, size runnerio.ContainerSize,
 ) (exec.StageResult, error) {
 	result := exec.StageResult{
 		InvocationID: in.InvocationID, Status: exec.StatusFailed,
@@ -27,7 +27,7 @@ func (d *Driver) failedWriterResult(
 		result.Summary = truncateFailureSummary(fmt.Sprintf(
 			"Writer container was killed at its memory limit (%s). %s", size, result.Summary))
 	}
-	if recovered.FailureStatus < 1 || recovered.FailureStatus > 255 || recovered.Outcome != ward.RecoveryFailed ||
+	if recovered.FailureStatus < 1 || recovered.FailureStatus > 255 || recovered.Outcome != runnerio.RecoveryFailed ||
 		recovered.ExportDir != "" || len(recovered.Manifest.Entries) != 0 {
 		return result, fmt.Errorf("%w: invalid failed writer result", ErrRecoveryRetryable)
 	}
@@ -35,7 +35,7 @@ func (d *Driver) failedWriterResult(
 }
 
 func (d *Driver) retainFailureEvidence(
-	ctx context.Context, in intent, result exec.StageResult, evidence *ward.FailureEvidence,
+	ctx context.Context, in intent, result exec.StageResult, evidence *runnerio.FailureEvidence,
 ) (exec.StageResult, error) {
 	if evidence == nil {
 		return result, nil
@@ -47,7 +47,7 @@ func (d *Driver) retainFailureEvidence(
 		result.Summary += " Diagnostic transcript unavailable: capture was absent or refused."
 		return result, nil
 	}
-	if len(evidence.Body) > ward.MaxFailureTranscriptBytes || !utf8.Valid(evidence.Body) ||
+	if len(evidence.Body) > runnerio.MaxFailureTranscriptBytes || !utf8.Valid(evidence.Body) ||
 		contentaddr.Sum(evidence.Body) != evidence.Digest {
 		return result, fmt.Errorf("%w: invalid failure transcript", ErrRecoveryRetryable)
 	}

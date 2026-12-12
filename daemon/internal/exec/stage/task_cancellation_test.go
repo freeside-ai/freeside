@@ -10,6 +10,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
@@ -19,14 +20,14 @@ func TestTaskCancellationRunningRecoveryKeepsRegistration(t *testing.T) {
 			registered, cancellationRecorded := false, false
 			gate := &stubGate{
 				cancelFn: func(string) error { cancellationRecorded = true; return nil },
-				recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
+				recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
 					if stopped && !cancellationRecorded {
 						t.Fatal("fenced recovery entered ward without durable cancellation")
 					}
 					if !stopped && !registered {
 						t.Fatal("running recovery escaped its task registration")
 					}
-					return &ward.RecoveryResult{Outcome: ward.RecoveryCanceled}, nil
+					return &runnerio.RecoveryResult{Outcome: runnerio.RecoveryCanceled}, nil
 				},
 			}
 			d := newTestDriver(t, gate, newStubExports())
@@ -51,7 +52,7 @@ func TestTaskCancellationRunningRecoveryKeepsRegistration(t *testing.T) {
 func TestTaskCancellationEndsThePipelineButTheRequestContextDoesNot(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		handoffCtx := make(chan context.Context, 1)
-		gate := &stubGate{handoffCtxFn: func(ctx context.Context, _ ward.HandoffSpec) (*ward.HandoffResult, error) {
+		gate := &stubGate{handoffCtxFn: func(ctx context.Context, _ runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
 			handoffCtx <- ctx
 			<-ctx.Done()
 			return nil, ctx.Err()
@@ -83,7 +84,7 @@ func TestTaskCancellationEndsThePipelineButTheRequestContextDoesNot(t *testing.T
 func TestDriverLifetimeEndsThePipeline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		handoffCtx := make(chan context.Context, 1)
-		gate := &stubGate{handoffCtxFn: func(ctx context.Context, _ ward.HandoffSpec) (*ward.HandoffResult, error) {
+		gate := &stubGate{handoffCtxFn: func(ctx context.Context, _ runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
 			handoffCtx <- ctx
 			<-ctx.Done()
 			return nil, ctx.Err()
@@ -111,7 +112,7 @@ func TestTaskCancellationDuringRecoveryDoesNotRepeatStaleIntent(t *testing.T) {
 	calls := 0
 	gate := &stubGate{
 		cancelFn: func(string) error { t.Fatal("repeated entered recovery as a fresh cancellation"); return nil },
-		recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
+		recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
 			calls++
 			return nil, context.Canceled
 		},
@@ -136,7 +137,7 @@ func TestCancelOrphanDoesNotResumePreJournalWork(t *testing.T) {
 	for _, phase := range []phase{phaseSeeding, phaseRunning} {
 		t.Run(string(phase), func(t *testing.T) {
 			gate := &stubGate{
-				cancelFn:       func(string) error { return ward.ErrJournalRecordNotFound },
+				cancelFn:       func(string) error { return runnerio.ErrJournalRecordNotFound },
 				handoffStarted: func(string) (bool, error) { return false, nil },
 			}
 			d := newTestDriver(t, gate, newStubExports())
@@ -160,11 +161,11 @@ func TestCancelOrphanRecordsIntentBeforeWardRecovery(t *testing.T) {
 	cancelled := false
 	gate := &stubGate{
 		cancelFn: func(string) error { cancelled = true; return nil },
-		recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
+		recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
 			if !cancelled {
 				t.Fatal("recovery ran before durable cancellation")
 			}
-			return &ward.RecoveryResult{Outcome: ward.RecoveryCanceled}, nil
+			return &runnerio.RecoveryResult{Outcome: runnerio.RecoveryCanceled}, nil
 		},
 	}
 	d := newTestDriver(t, gate, newStubExports())
@@ -183,7 +184,7 @@ func TestCancelOfAReleasedExportAsksWardNothing(t *testing.T) {
 	asked := false
 	gate := &stubGate{
 		cancelFn: func(string) error { asked = true; return nil },
-		recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
+		recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
 			t.Error("cancel of a released export asked ward to recover it")
 			return nil, errors.New("unexpected recovery")
 		},
@@ -256,14 +257,14 @@ func TestCancelLiveHandoffCommitsBeforeReturning(t *testing.T) {
 			cancellationRecorded = true
 			return nil
 		},
-		handoffCtxFn: func(ctx context.Context, _ ward.HandoffSpec) (*ward.HandoffResult, error) {
+		handoffCtxFn: func(ctx context.Context, _ runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
 			close(entered)
 			<-ctx.Done()
 			return nil, ward.ErrHandoffCanceled
 		},
-		recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
+		recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
 			recoveryCalls++
-			return &ward.RecoveryResult{Outcome: ward.RecoveryCanceled}, nil
+			return &runnerio.RecoveryResult{Outcome: runnerio.RecoveryCanceled}, nil
 		},
 	}
 	d := newTestDriver(t, gate, newStubExports())
@@ -293,14 +294,14 @@ func TestCloseKeepsLiveHandoffRunningForRecovery(t *testing.T) {
 	entered := make(chan struct{})
 	recoveryCalls := 0
 	gate := &stubGate{
-		handoffCtxFn: func(ctx context.Context, _ ward.HandoffSpec) (*ward.HandoffResult, error) {
+		handoffCtxFn: func(ctx context.Context, _ runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
 			close(entered)
 			<-ctx.Done()
 			return nil, ward.ErrHandoffCanceled
 		},
-		recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
+		recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
 			recoveryCalls++
-			return &ward.RecoveryResult{Outcome: ward.RecoveryCanceled}, nil
+			return &runnerio.RecoveryResult{Outcome: runnerio.RecoveryCanceled}, nil
 		},
 	}
 	d := newTestDriver(t, gate, newStubExports())
@@ -334,7 +335,7 @@ func TestTaskCancellationLiveHandoffCommitsCanceledResult(t *testing.T) {
 			cancellationRecorded = true
 			return nil
 		},
-		handoffCtxFn: func(ctx context.Context, _ ward.HandoffSpec) (*ward.HandoffResult, error) {
+		handoffCtxFn: func(ctx context.Context, _ runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
 			close(entered)
 			<-ctx.Done()
 			if !cancellationRecorded {
@@ -349,12 +350,12 @@ func TestTaskCancellationLiveHandoffCommitsCanceledResult(t *testing.T) {
 			}
 			return absenceErr
 		},
-		recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
+		recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
 			recoveryCalls++
 			if !journalClosed {
 				t.Fatal("recovery preceded journal closure")
 			}
-			return &ward.RecoveryResult{Outcome: ward.RecoveryCanceled}, nil
+			return &runnerio.RecoveryResult{Outcome: runnerio.RecoveryCanceled}, nil
 		},
 	}
 	records := newStubExports()

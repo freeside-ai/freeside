@@ -1,4 +1,4 @@
-package ward
+package runnerio
 
 import (
 	"errors"
@@ -83,16 +83,16 @@ func (e *ConformanceFailure) Error() string {
 		e.Backend, e.Check, e.Reason)
 }
 
-var errContentEvidence = errors.New("content evidence")
+var ErrContentEvidence = errors.New("content evidence")
 
 func (e *ConformanceFailure) Unwrap() []error {
 	if e.ContentEvidence {
-		return []error{ErrConformance, errContentEvidence}
+		return []error{ErrConformance, ErrContentEvidence}
 	}
 	return []error{ErrConformance}
 }
 
-func failf(c Check, format string, args ...any) error {
+func Failf(c Check, format string, args ...any) error {
 	return &ConformanceFailure{
 		Backend: BackendName,
 		Check:   c,
@@ -100,7 +100,7 @@ func failf(c Check, format string, args ...any) error {
 	}
 }
 
-func failw(c Check, cause error, format string, args ...any) error {
+func Failw(c Check, cause error, format string, args ...any) error {
 	return &ConformanceFailure{
 		Backend: BackendName,
 		Check:   c,
@@ -109,7 +109,7 @@ func failw(c Check, cause error, format string, args ...any) error {
 	}
 }
 
-func evidencef(c Check, format string, args ...any) error {
+func Evidencef(c Check, format string, args ...any) error {
 	return &ConformanceFailure{
 		Backend:         BackendName,
 		Check:           c,

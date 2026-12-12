@@ -1,4 +1,4 @@
-package ward
+package runnerio
 
 import (
 	"bytes"
@@ -30,9 +30,9 @@ func TestComposeClaudeInstructionsBindsTrustedBaseScopes(t *testing.T) {
 		Body:    host,
 	}}}
 
-	body, binding, err := composeClaudeInstructions(
-		hs,
-		&runState{seedSnapshotDir: snapshot},
+	body, binding, err := ComposeClaudeBundle(
+		snapshot,
+		hs.Agent.VendorInstructions,
 	)
 	if err != nil {
 		t.Fatalf("composeClaudeInstructions: %v", err)
@@ -73,7 +73,7 @@ func TestComposeClaudeInstructionsBindsTrustedBaseScopes(t *testing.T) {
 	if string(body) != want {
 		t.Fatalf("bundle = %q, want %q", body, want)
 	}
-	if binding.CompositionVersion != instructionCompositionVersion ||
+	if binding.CompositionVersion != InstructionCompositionVersion ||
 		binding.HostDigest != hex.EncodeToString(hostSum[:]) {
 		t.Fatalf("binding = %+v", binding)
 	}
@@ -115,7 +115,7 @@ func TestComposeClaudeInstructionsUsesRootedPaths(t *testing.T) {
 		components[i] = strings.Repeat("x", 15)
 	}
 	components[0] = strings.Repeat("x", 21)
-	components[255] = instructionFileName
+	components[255] = InstructionFileName
 	rel := strings.Join(components, "/")
 	if len(rel) != 4095 {
 		t.Fatalf("fixture path bytes = %d, want 4095", len(rel))
@@ -126,7 +126,7 @@ func TestComposeClaudeInstructionsUsesRootedPaths(t *testing.T) {
 	if err := root.WriteFile(filepath.FromSlash(rel), []byte("deep instruction\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	body, _, err := composeClaudeInstructions(HandoffSpec{}, &runState{seedSnapshotDir: snapshot})
+	body, _, err := ComposeClaudeBundle(snapshot, VendorInstructions{})
 	if err != nil {
 		t.Fatalf("compose near-limit instruction: %v", err)
 	}
@@ -135,14 +135,14 @@ func TestComposeClaudeInstructionsUsesRootedPaths(t *testing.T) {
 	}
 	if runtime.GOOS == "linux" {
 		rawDir := string([]byte{'c', 'a', 'f', 0xe9})
-		rawPath := rawDir + "/" + instructionFileName
+		rawPath := rawDir + "/" + InstructionFileName
 		if err := root.Mkdir(rawDir, 0o700); err != nil {
 			t.Fatal(err)
 		}
 		if err := root.WriteFile(rawPath, []byte("raw instruction\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		body, _, err := composeClaudeInstructions(HandoffSpec{}, &runState{seedSnapshotDir: snapshot})
+		body, _, err := ComposeClaudeBundle(snapshot, VendorInstructions{})
 		if err != nil {
 			t.Fatalf("compose raw non-UTF-8 instruction: %v", err)
 		}
@@ -168,9 +168,9 @@ func TestComposeClaudeInstructionsExpandsTrustedSnapshotImports(t *testing.T) {
 		"Run the complete test suite.\n",
 	)
 
-	body, _, err := composeClaudeInstructions(
-		HandoffSpec{},
-		&runState{seedSnapshotDir: snapshot},
+	body, _, err := ComposeClaudeBundle(
+		snapshot,
+		VendorInstructions{},
 	)
 	if err != nil {
 		t.Fatalf("composeClaudeInstructions: %v", err)
@@ -213,7 +213,7 @@ func TestComposeClaudeInstructionsRefusesUnboundedOrIrregularSources(t *testing.
 				if err := os.WriteFile(target, []byte("poison"), 0o600); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Symlink(target, filepath.Join(root, instructionFileName)); err != nil {
+				if err := os.Symlink(target, filepath.Join(root, InstructionFileName)); err != nil {
 					t.Fatal(err)
 				}
 			},
@@ -271,9 +271,9 @@ func TestComposeClaudeInstructionsRefusesUnboundedOrIrregularSources(t *testing.
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			tc.stage(t, root)
-			_, _, err := composeClaudeInstructions(
-				HandoffSpec{},
-				&runState{seedSnapshotDir: root},
+			_, _, err := ComposeClaudeBundle(
+				root,
+				VendorInstructions{},
 			)
 			if !errors.Is(err, ErrConformance) {
 				t.Fatalf("composeClaudeInstructions = %v, want ErrConformance", err)
@@ -300,9 +300,9 @@ func TestComposeClaudeInstructionsKeepsUnresolvableAtLinesLiteral(t *testing.T) 
 		"# Rules\n\n"+strings.Join(lines, "\n")+"\n\n@AGENTS.md\n",
 	)
 
-	body, _, err := composeClaudeInstructions(
-		HandoffSpec{},
-		&runState{seedSnapshotDir: snapshot},
+	body, _, err := ComposeClaudeBundle(
+		snapshot,
+		VendorInstructions{},
 	)
 	if err != nil {
 		t.Fatalf("composeClaudeInstructions: %v", err)
@@ -337,8 +337,8 @@ func TestComposeClaudeInstructionsIsolatesMarkdownConstructs(t *testing.T) {
 		Body:    host,
 	}}}
 
-	body, binding, err := composeClaudeInstructions(
-		hs, &runState{seedSnapshotDir: snapshot},
+	body, binding, err := ComposeClaudeBundle(
+		snapshot, hs.Agent.VendorInstructions,
 	)
 	if err != nil {
 		t.Fatalf("composeClaudeInstructions: %v", err)
@@ -365,8 +365,8 @@ func TestComposeClaudeInstructionsIsolatesMarkdownConstructs(t *testing.T) {
 			binding.RepositoryManifestDigest)
 	}
 
-	again, againBinding, err := composeClaudeInstructions(
-		hs, &runState{seedSnapshotDir: snapshot},
+	again, againBinding, err := ComposeClaudeBundle(
+		snapshot, hs.Agent.VendorInstructions,
 	)
 	if err != nil {
 		t.Fatalf("composeClaudeInstructions (again): %v", err)
@@ -504,7 +504,7 @@ func TestComposeClaudeInstructionsRefusesAnImportIntoGitMetadataThatExists(t *te
 	snapshot := t.TempDir()
 	writeInstructionFixture(t, snapshot, ".git/config", "[core]\n")
 	writeInstructionFixture(t, snapshot, "CLAUDE.md", "@.git/config\n")
-	_, _, err := composeClaudeInstructions(HandoffSpec{}, &runState{seedSnapshotDir: snapshot})
+	_, _, err := ComposeClaudeBundle(snapshot, VendorInstructions{})
 	if !errors.Is(err, ErrConformance) || errors.Is(err, errInstructionImportUnresolved) {
 		t.Fatalf("composeClaudeInstructions = %v, want a fatal git-metadata refusal", err)
 	}

@@ -81,67 +81,6 @@ func writeGitConfig(t *testing.T, dir, contents string) {
 	}
 }
 
-func TestWorkspaceSeedValidate(t *testing.T) {
-	t.Parallel()
-	valid := WorkspaceSeed{Mode: SeedBaseCheckout, SourceDir: "/seeds/checkout", Base: testBaseRevision()}
-	if err := valid.validate(); err != nil {
-		t.Fatalf("valid base_checkout seed: validate() = %v, want nil", err)
-	}
-	if err := (WorkspaceSeed{Mode: SeedBlank}).validate(); err != nil {
-		t.Fatalf("valid blank seed: validate() = %v, want nil", err)
-	}
-
-	cases := []struct {
-		name string
-		seed WorkspaceSeed
-	}{
-		{"zero value", WorkspaceSeed{}},
-		{"unknown mode", WorkspaceSeed{Mode: SeedMode("base-checkout")}},
-		{"blank with source", WorkspaceSeed{Mode: SeedBlank, SourceDir: "/seeds/checkout"}},
-		{"blank with base", WorkspaceSeed{Mode: SeedBlank, Base: testBaseRevision()}},
-		{"missing source", WorkspaceSeed{Mode: SeedBaseCheckout, Base: testBaseRevision()}},
-		{"relative source", WorkspaceSeed{Mode: SeedBaseCheckout, SourceDir: "seeds/checkout", Base: testBaseRevision()}},
-		{"root source", WorkspaceSeed{Mode: SeedBaseCheckout, SourceDir: "/", Base: testBaseRevision()}},
-		{"uncleaned source", WorkspaceSeed{Mode: SeedBaseCheckout, SourceDir: "/seeds/../seeds/checkout", Base: testBaseRevision()}},
-		{"traversal source", WorkspaceSeed{Mode: SeedBaseCheckout, SourceDir: "/seeds/../../etc", Base: testBaseRevision()}},
-		{"source with container delimiter", WorkspaceSeed{Mode: SeedBaseCheckout, SourceDir: "/seeds/other:/etc", Base: testBaseRevision()}},
-		{"source with control character", WorkspaceSeed{Mode: SeedBaseCheckout, SourceDir: "/seeds/check\nout", Base: testBaseRevision()}},
-		{"missing base", WorkspaceSeed{Mode: SeedBaseCheckout, SourceDir: "/seeds/checkout"}},
-		{"base without repo", WorkspaceSeed{Mode: SeedBaseCheckout, SourceDir: "/seeds/checkout", Base: domain.BaseRevision{RepositoryID: 42, BaseRef: "main", BaseSHA: testBaseSHA}}},
-		{"base without repository id", WorkspaceSeed{Mode: SeedBaseCheckout, SourceDir: "/seeds/checkout", Base: domain.BaseRevision{Repo: "example/repo", BaseRef: "main", BaseSHA: testBaseSHA}}},
-		{"base without ref", WorkspaceSeed{Mode: SeedBaseCheckout, SourceDir: "/seeds/checkout", Base: domain.BaseRevision{Repo: "example/repo", RepositoryID: 42, BaseSHA: testBaseSHA}}},
-		{"abbreviated base sha", WorkspaceSeed{Mode: SeedBaseCheckout, SourceDir: "/seeds/checkout", Base: domain.BaseRevision{Repo: "example/repo", RepositoryID: 42, BaseRef: "main", BaseSHA: testBaseSHA[:12]}}},
-		{"uppercase base sha", WorkspaceSeed{Mode: SeedBaseCheckout, SourceDir: "/seeds/checkout", Base: domain.BaseRevision{Repo: "example/repo", RepositoryID: 42, BaseRef: "main", BaseSHA: strings.ToUpper(testBaseSHA)}}},
-		{"ref-shaped base sha", WorkspaceSeed{Mode: SeedBaseCheckout, SourceDir: "/seeds/checkout", Base: domain.BaseRevision{Repo: "example/repo", RepositoryID: 42, BaseRef: "main", BaseSHA: "refs/heads/main"}}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if err := tc.seed.validate(); !errors.Is(err, ErrInvalidHandoffSpec) {
-				t.Errorf("validate() = %v, want ErrInvalidHandoffSpec", err)
-			}
-		})
-	}
-}
-
-func TestAllSeedModesValid(t *testing.T) {
-	t.Parallel()
-	if SeedMode("").valid() {
-		t.Error("the zero SeedMode is valid; it must not be")
-	}
-	for _, m := range AllSeedModes {
-		if !m.valid() {
-			t.Errorf("AllSeedModes carries %q, which valid() rejects", m)
-		}
-	}
-	seen := map[SeedMode]bool{}
-	for _, m := range AllSeedModes {
-		if seen[m] {
-			t.Errorf("AllSeedModes repeats %q", m)
-		}
-		seen[m] = true
-	}
-}
-
 const dropField = "\x00drop"
 
 func TestVerifyBaseProof(t *testing.T) {

@@ -23,6 +23,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/operations"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/scheduler"
 	"github.com/freeside-ai/freeside/daemon/internal/seedfixture"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
@@ -799,7 +800,7 @@ func newAttentionService(
 
 func newScenarioParts(
 	st *store.Store, attention *signet.Service, blobs *signet.BlobStore,
-	lock *daemonlock.Lock, bound ward.LaunchBound, running *engine.RunningWork, cfg StartOptions,
+	lock *daemonlock.Lock, bound runnerio.LaunchBound, running *engine.RunningWork, cfg StartOptions,
 ) (ScenarioParts, error) {
 	materializer, err := ProductionMaterializer(blobs)
 	if err != nil {

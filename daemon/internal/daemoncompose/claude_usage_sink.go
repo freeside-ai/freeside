@@ -8,6 +8,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/usagecollect"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
@@ -34,7 +35,7 @@ func usageCollectorsFor(
 
 func antigravityReviewerConfigured(cfg ClaudeDriverConfig) bool {
 	return cfg.OperatingMode == domain.ModeUnattended && cfg.ReviewImage != "" &&
-		cfg.ReviewAuthMode == ward.CodexAuthCLIHeld
+		cfg.ReviewAuthMode == runnerio.CodexAuthCLIHeld
 }
 
 func newAntigravityUsageCollector(

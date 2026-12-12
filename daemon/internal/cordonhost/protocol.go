@@ -14,8 +14,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 var (
@@ -36,11 +36,11 @@ func (e *BuildMismatchError) Error() string {
 
 func (e *BuildMismatchError) Unwrap() error { return ErrBuildMismatch }
 
-const maxFrame = 3 * ward.MaxFailureTranscriptBytes
+const maxFrame = 3 * runnerio.MaxFailureTranscriptBytes
 
 const maxText = 4096
 
-const MaxCheckOutputBytes = ward.MaxFailureTranscriptBytes
+const MaxCheckOutputBytes = runnerio.MaxFailureTranscriptBytes
 
 const MaxLiveTranscriptReadBytes = 1 << 20
 
@@ -131,17 +131,17 @@ type factsBody struct {
 }
 
 type launchBody struct {
-	RunnerClass  domain.RunnerBackendClass `json:"runner_class,omitempty"`
-	RunID        string                    `json:"run_id"`
-	Repository   string                    `json:"repository"`
-	BaseRef      string                    `json:"base_ref"`
-	BaseSHA      string                    `json:"base_sha"`
-	Prompt       []byte                    `json:"prompt"`
-	Instructions ward.VendorInstructions   `json:"instructions"`
-	Args         []string                  `json:"args"`
-	Token        []byte                    `json:"token"`
-	RequireProof bool                      `json:"require_proof"`
-	Inputs       []inputBody               `json:"inputs,omitempty"`
+	RunnerClass  domain.RunnerBackendClass   `json:"runner_class,omitempty"`
+	RunID        string                      `json:"run_id"`
+	Repository   string                      `json:"repository"`
+	BaseRef      string                      `json:"base_ref"`
+	BaseSHA      string                      `json:"base_sha"`
+	Prompt       []byte                      `json:"prompt"`
+	Instructions runnerio.VendorInstructions `json:"instructions"`
+	Args         []string                    `json:"args"`
+	Token        []byte                      `json:"token"`
+	RequireProof bool                        `json:"require_proof"`
+	Inputs       []inputBody                 `json:"inputs,omitempty"`
 }
 
 type inputBody struct {

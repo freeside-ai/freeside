@@ -56,7 +56,7 @@ func claudeAuthRefusal(refusal string) bool {
 }
 
 func refusalCarriesToken(refusal string, token SetupToken) bool {
-	return carriesSecretRun([]byte(refusal), bytes.TrimPrefix(token.value, []byte(setupTokenPrefix)))
+	return carriesSecretRun([]byte(refusal), bytes.TrimPrefix(token.Reveal(), []byte(setupTokenPrefix)))
 }
 
 func carriesSecretRun(text, secret []byte) bool {

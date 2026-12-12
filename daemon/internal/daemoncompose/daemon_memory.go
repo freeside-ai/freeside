@@ -12,11 +12,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
-var proofPassSize = ward.DefaultLaunchSize(ward.LaunchConformance)
+var proofPassSize = runnerio.DefaultLaunchSize(runnerio.LaunchConformance)
 
 const proofPassVMs = 2
 

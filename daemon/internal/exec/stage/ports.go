@@ -9,11 +9,11 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 type Provider interface {
-	HandoffSpec(context.Context, ProviderHandoffInput) (ward.HandoffSpec, error)
+	HandoffSpec(context.Context, ProviderHandoffInput) (runnerio.HandoffSpec, error)
 	RenderPrompt(ProviderPromptInputs) (string, error)
 	PromptDelivery() PromptDelivery
 	RunID(domain.InvocationID) string
@@ -61,13 +61,13 @@ type ProviderHandoffInput struct {
 	Seed           string
 	Prompt         string
 	PromptDelivery PromptDelivery
-	Instructions   ward.VendorInstructions
+	Instructions   runnerio.VendorInstructions
 	Preparation    []string
 }
 
 type CredentialMountPolicy struct {
 	Target   string
-	Manifest ward.CredentialManifestPolicy
+	Manifest runnerio.CredentialManifestPolicy
 	Writable bool
 }
 
@@ -82,22 +82,22 @@ type ProviderPromptInputs struct {
 	ProtectedPaths []string
 }
 
-func InputFilesFor(spec exec.StartSpec) []ward.InputFile {
+func InputFilesFor(spec exec.StartSpec) []runnerio.InputFile {
 	if spec.StageInputs == nil || len(spec.StageInputs.Attachments) == 0 {
 		return nil
 	}
-	files := make([]ward.InputFile, len(spec.StageInputs.Attachments))
+	files := make([]runnerio.InputFile, len(spec.StageInputs.Attachments))
 	for i, a := range spec.StageInputs.Attachments {
-		files[i] = ward.InputFile{Name: a.Name, Digest: a.Digest, SizeBytes: a.SizeBytes}
+		files[i] = runnerio.InputFile{Name: a.Name, Digest: a.Digest, SizeBytes: a.SizeBytes}
 	}
 	return files
 }
 
 type Gate interface {
-	Handoff(ctx context.Context, hs ward.HandoffSpec) (*ward.HandoffResult, error)
+	Handoff(ctx context.Context, hs runnerio.HandoffSpec) (*runnerio.HandoffResult, error)
 	HandoffStarted(ctx context.Context, runID string) (bool, error)
 	RequestCancellation(ctx context.Context, runID string) error
-	Recover(ctx context.Context, runID string, hs ward.HandoffSpec) (*ward.RecoveryResult, error)
+	Recover(ctx context.Context, runID string, hs runnerio.HandoffSpec) (*runnerio.RecoveryResult, error)
 	AuthenticateReleasedExport(ctx context.Context, runID, exportDir string) error
 	ReleaseFinishedHandoffs(ctx context.Context, runIDs []string)
 	ReadLiveTranscript(ctx context.Context, runID string, offset int64, maxBytes int) ([]byte, error)
@@ -143,9 +143,9 @@ type CordonLaunch struct {
 	RunID        string
 	Base         domain.BaseRevision
 	Prompt       []byte
-	Instructions ward.VendorInstructions
+	Instructions runnerio.VendorInstructions
 	Args         []string
-	Inputs       []ward.InputFile
+	Inputs       []runnerio.InputFile
 }
 
 type CordonExportRequest struct {
@@ -188,7 +188,7 @@ func (e CordonEndedBy) valid() bool {
 type CordonEnd struct {
 	EndedBy  CordonEndedBy
 	ExitCode int
-	Failure  *ward.FailureEvidence
+	Failure  *runnerio.FailureEvidence
 }
 
 type CordonRecoveryOutcome string

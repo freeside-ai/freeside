@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
@@ -58,7 +59,7 @@ func JudgeCordonReviewConformance(events []byte, task ConformanceTask) (domain.L
 			IsError          *bool             `json:"is_error"`
 			StructuredOutput json.RawMessage   `json:"structured_output"`
 		}
-		if ward.RejectDuplicateJSONKeys(line) != nil || json.Unmarshal(line, &record) != nil {
+		if strictjson.RejectDuplicateJSONKeys(line) != nil || json.Unmarshal(line, &record) != nil {
 			return nil, errors.New("invalid Claude review conformance transcript")
 		}
 		switch record.Type {
@@ -106,7 +107,7 @@ func ReviewConformanceExplanation(findings []byte) ([]byte, bool) {
 			Explanation string `json:"explanation"`
 		} `json:"findings"`
 	}
-	if len(findings) == 0 || ward.RejectDuplicateJSONKeys(findings) != nil || json.Unmarshal(findings, &document) != nil ||
+	if len(findings) == 0 || strictjson.RejectDuplicateJSONKeys(findings) != nil || json.Unmarshal(findings, &document) != nil ||
 		len(document.Findings) != 1 {
 		return nil, false
 	}

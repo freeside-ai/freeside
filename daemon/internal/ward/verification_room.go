@@ -64,7 +64,7 @@ func NewProjectImageRoom(
 	if err := image.Validate(); err != nil {
 		return nil, fmt.Errorf("project-image verification room: %w", err)
 	}
-	if err := size.validate(); err != nil {
+	if err := size.Validate(); err != nil {
 		return nil, fmt.Errorf("project-image verification room: %w", err)
 	}
 	if err := validScratchParent(scratchParent); err != nil {

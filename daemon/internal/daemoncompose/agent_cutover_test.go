@@ -14,6 +14,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
@@ -27,7 +28,7 @@ func TestReviewCredentialReadsTheAdmittedGeneration(t *testing.T) {
 	admission.AgentBinding.EnrollmentID, admission.AgentBinding.EnrollmentGeneration = "claude-second/claude_code", 3
 	token := judgmentTestToken(t, judgmentSecondToken)
 	var reads []string
-	read := func(_ context.Context, id domain.ClientEnrollmentID, ordinal int) (ward.SetupToken, error) {
+	read := func(_ context.Context, id domain.ClientEnrollmentID, ordinal int) (runnerio.SetupToken, error) {
 		reads = append(reads, fmt.Sprintf("%s@%d", id, ordinal))
 		return token, nil
 	}
@@ -52,8 +53,8 @@ func TestReviewCredentialReadsTheAdmittedGeneration(t *testing.T) {
 		wardstore.ErrCredentialReadHoldEnded:         domain.ReviewFailureTransient,
 		errors.New("exporter container exited"):      domain.ReviewFailureTransient,
 	} {
-		refusing := func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error) {
-			return ward.SetupToken{}, cause
+		refusing := func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error) {
+			return runnerio.SetupToken{}, cause
 		}
 		_, err := reviewCredential(claude, refusing)(ctx, admission)
 		if !errors.Is(err, cause) {
@@ -214,12 +215,12 @@ func TestRoutedReviewEndpointsFollowTheVendorAndAuthMode(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		client domain.HarnessClientKind
-		mode   ward.CodexAuthMode
+		mode   runnerio.CodexAuthMode
 		want   []string
 	}{
-		"Claude":             {domain.HarnessClientClaudeCode, ward.CodexAuthSetupToken, []string{"api.anthropic.com:443"}},
-		"Codex subscription": {domain.HarnessClientCodexCLI, ward.CodexAuthSubscription, []string{"chatgpt.com:443"}},
-		"Codex API key":      {domain.HarnessClientCodexCLI, ward.CodexAuthAPIKey, []string{"api.openai.com:443"}},
+		"Claude":             {domain.HarnessClientClaudeCode, runnerio.CodexAuthSetupToken, []string{"api.anthropic.com:443"}},
+		"Codex subscription": {domain.HarnessClientCodexCLI, runnerio.CodexAuthSubscription, []string{"chatgpt.com:443"}},
+		"Codex API key":      {domain.HarnessClientCodexCLI, runnerio.CodexAuthAPIKey, []string{"api.openai.com:443"}},
 	} {
 		if got := RoutedReviewEndpoints(mustRoutedReviewProvider(tc.client), tc.mode); !slices.Equal(got, tc.want) {
 			t.Errorf("%s endpoints = %q, want %q", name, got, tc.want)

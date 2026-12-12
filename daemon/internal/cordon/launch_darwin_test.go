@@ -23,7 +23,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 type hostFixture struct {
@@ -442,7 +442,7 @@ func TestHostLaunchReadsItsInstructionsAndCantReplaceThem(t *testing.T) {
 	if got.ExitCode != 0 || strings.Count(string(transcript), "ok ") != 10 {
 		t.Fatalf("exit %d, probes:\n%s", got.ExitCode, transcript)
 	}
-	want, err := ward.ComposeClaudeInstructions(lay.worktree, req.HostInstructions)
+	want, err := runnerio.ComposeClaudeInstructions(lay.worktree, req.HostInstructions)
 	if err != nil {
 		t.Fatal(err)
 	}

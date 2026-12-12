@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
@@ -67,7 +68,7 @@ func (r CodexProbeCredentialReader) Read(
 	defer CredentialReader{Store: r.Store, Now: r.Now}.releaseHold(ctx, hold)
 
 	credential, err := ward.ReviewSnapshotProbeCredential(
-		domain.HarnessClientCodexCLI, ward.CodexAuthSubscription, r.InputRoot, generation.AuthStoreVolume, r.Now())
+		domain.HarnessClientCodexCLI, runnerio.CodexAuthSubscription, r.InputRoot, generation.AuthStoreVolume, r.Now())
 	if err != nil {
 		return ward.LineupProbeCredential{}, fmt.Errorf("codex probe credential read: %w", err)
 	}

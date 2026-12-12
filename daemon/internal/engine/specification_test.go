@@ -26,12 +26,12 @@ import (
 	execfake "github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/specify"
 	specifyfake "github.com/freeside-ai/freeside/daemon/internal/specify/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 type specificationRoundTripFunc func(*http.Request) (*http.Response, error)
@@ -208,7 +208,7 @@ func (d inspectRefusingDriver) Inspect(
 
 type specificationFixture struct {
 	store                *store.Store
-	launchBound          ward.LaunchBound
+	launchBound          runnerio.LaunchBound
 	dbPath               string
 	blobs                *signet.BlobStore
 	signet               *signet.Service

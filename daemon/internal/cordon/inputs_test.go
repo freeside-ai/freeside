@@ -13,7 +13,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 type memoryBlobs map[domain.Digest][]byte
@@ -26,8 +26,8 @@ func (m memoryBlobs) OpenContext(_ context.Context, digest domain.Digest) (io.Re
 	return io.NopCloser(bytes.NewReader(body)), nil
 }
 
-func inputFile(name, body string) ward.InputFile {
-	return ward.InputFile{
+func inputFile(name, body string) runnerio.InputFile {
+	return runnerio.InputFile{
 		Name: domain.TaskAttachmentName(name), Digest: domain.Digest(contentaddr.Sum([]byte(body))), SizeBytes: int64(len(body)),
 	}
 }
@@ -115,7 +115,7 @@ func TestLaunchRefusesInputBytesThatDontMatchTheAdmittedFile(t *testing.T) {
 				}
 				req := request("run-mismatch")
 				f := inputFile(name, body)
-				req.Inputs, req.InputBlobs = []ward.InputFile{f}, memoryBlobs{f.Digest: []byte(row.served)}
+				req.Inputs, req.InputBlobs = []runnerio.InputFile{f}, memoryBlobs{f.Digest: []byte(row.served)}
 				if _, err := b.Launch(t.Context(), req); !errors.Is(err, ErrInputMismatch) {
 					t.Fatalf("Launch = %v, want %v", err, ErrInputMismatch)
 				}
@@ -137,13 +137,13 @@ func TestLaunchRefusesInputFilesAdmissionWouldRefuse(t *testing.T) {
 	oversize.SizeBytes = domain.MaxTaskAttachmentsTotalBytes + 1
 	for _, row := range []struct {
 		name   string
-		inputs []ward.InputFile
-		blobs  ward.InputBlobSource
+		inputs []runnerio.InputFile
+		blobs  runnerio.InputBlobSource
 	}{
-		{"no source for the bytes", []ward.InputFile{good}, nil},
-		{"a name outside the directory", []ward.InputFile{outside}, source},
-		{"one name twice", []ward.InputFile{good, good}, source},
-		{"past the size limit", []ward.InputFile{oversize}, source},
+		{"no source for the bytes", []runnerio.InputFile{good}, nil},
+		{"a name outside the directory", []runnerio.InputFile{outside}, source},
+		{"one name twice", []runnerio.InputFile{good, good}, source},
+		{"past the size limit", []runnerio.InputFile{oversize}, source},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()

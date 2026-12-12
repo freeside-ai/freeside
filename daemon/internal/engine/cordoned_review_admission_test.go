@@ -11,9 +11,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 var cordonedReviewAt = time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
@@ -118,7 +118,7 @@ func newCordonedReviewGate(t *testing.T, project ProjectAuthority) cordonedRevie
 	w := &productionPublicationWorkflow{
 		store: st, workDir: t.TempDir(), reviewAdmitter: fake.AdmitReview,
 		now:              func() time.Time { return cordonedReviewAt },
-		launchBound:      ward.LaunchBound{BudgetMiB: 4096, RuntimeVersion: ward.RuntimeNone},
+		launchBound:      runnerio.LaunchBound{BudgetMiB: 4096, RuntimeVersion: runnerio.RuntimeNone},
 		projectAuthority: FixedProjectAuthority(project),
 		proveCordonedReview: func(context.Context) (store.CordonedReviewProof, error) {
 			return store.CordonedReviewProof{

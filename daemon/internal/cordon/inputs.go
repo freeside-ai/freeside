@@ -12,19 +12,19 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 var ErrInputMismatch = errors.New("cordon: input bytes do not match the admitted file")
 
-func validateInputs(files []ward.InputFile, blobs ward.InputBlobSource) error {
+func validateInputs(files []runnerio.InputFile, blobs runnerio.InputBlobSource) error {
 	if len(files) != 0 && blobs == nil {
 		return errors.New("cordon: a launch with input files needs the source of their bytes")
 	}
 	return ValidateInputs(files)
 }
 
-func ValidateInputs(files []ward.InputFile) error {
+func ValidateInputs(files []runnerio.InputFile) error {
 	list := make([]domain.TaskAttachment, len(files))
 	for i, f := range files {
 		list[i] = domain.TaskAttachment{
@@ -39,14 +39,14 @@ func ValidateInputs(files []ward.InputFile) error {
 	return nil
 }
 
-func StageInputs(ctx context.Context, dir string, files []ward.InputFile, blobs ward.InputBlobSource) error {
+func StageInputs(ctx context.Context, dir string, files []runnerio.InputFile, blobs runnerio.InputBlobSource) error {
 	if err := validateInputs(files, blobs); err != nil {
 		return err
 	}
 	return stageInputs(ctx, dir, files, blobs)
 }
 
-func stageInputs(ctx context.Context, dir string, files []ward.InputFile, blobs ward.InputBlobSource) error {
+func stageInputs(ctx context.Context, dir string, files []runnerio.InputFile, blobs runnerio.InputBlobSource) error {
 	if len(files) == 0 {
 		return nil
 	}
@@ -63,7 +63,7 @@ func stageInputs(ctx context.Context, dir string, files []ward.InputFile, blobs 
 	return nil
 }
 
-func stageInput(ctx context.Context, root *os.Root, f ward.InputFile, blobs ward.InputBlobSource) error {
+func stageInput(ctx context.Context, root *os.Root, f runnerio.InputFile, blobs runnerio.InputBlobSource) error {
 	name := filepath.FromSlash(string(f.Name))
 	if parent := filepath.Dir(name); parent != "." {
 		if err := root.MkdirAll(parent, 0o700); err != nil {
@@ -81,7 +81,7 @@ func stageInput(ctx context.Context, root *os.Root, f ward.InputFile, blobs ward
 	return err
 }
 
-func copyInput(ctx context.Context, w io.Writer, f ward.InputFile, blobs ward.InputBlobSource) (err error) {
+func copyInput(ctx context.Context, w io.Writer, f runnerio.InputFile, blobs runnerio.InputBlobSource) (err error) {
 	body, err := blobs.OpenContext(ctx, f.Digest)
 	if err != nil {
 		return err
@@ -116,8 +116,8 @@ const probeInputName domain.TaskAttachmentName = "task/conformance.txt"
 func stageProbeInput(ctx context.Context, dir, nonce string) (file, digest string, err error) {
 	body := probeInputBody("freeside conformance input " + nonce + "\n")
 	digest = contentaddr.Sum(body)
-	staged := ward.InputFile{Name: probeInputName, Digest: domain.Digest(digest), SizeBytes: int64(len(body))}
-	if err := stageInputs(ctx, dir, []ward.InputFile{staged}, body); err != nil {
+	staged := runnerio.InputFile{Name: probeInputName, Digest: domain.Digest(digest), SizeBytes: int64(len(body))}
+	if err := stageInputs(ctx, dir, []runnerio.InputFile{staged}, body); err != nil {
 		return "", "", err
 	}
 	return filepath.Join(dir, filepath.FromSlash(string(probeInputName))), digest, nil

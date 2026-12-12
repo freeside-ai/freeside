@@ -15,6 +15,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
@@ -74,7 +75,7 @@ func ReviewProviderFor(
 
 type ReviewProviderMismatch struct {
 	Harness  domain.HarnessClientKind
-	AuthMode ward.CodexAuthMode
+	AuthMode runnerio.CodexAuthMode
 }
 
 func (e *ReviewProviderMismatch) Error() string {
@@ -146,7 +147,7 @@ func composableReviewAgent(agent engine.ReviewRoleAgent, err error) (engine.Revi
 	return agent, err
 }
 
-func RequireReviewAuthMode(provider ward.RoutedReviewProvider, mode ward.CodexAuthMode) error {
+func RequireReviewAuthMode(provider ward.RoutedReviewProvider, mode runnerio.CodexAuthMode) error {
 	if !provider.AcceptsAuthMode(mode) {
 		return &RoleAdmissionError{Role: domain.RoleReviewer, Err: &ReviewProviderMismatch{
 			Harness: provider.HarnessClient, AuthMode: mode,
@@ -155,12 +156,12 @@ func RequireReviewAuthMode(provider ward.RoutedReviewProvider, mode ward.CodexAu
 	return nil
 }
 
-func RoutedReviewEndpoints(provider ward.RoutedReviewProvider, mode ward.CodexAuthMode) []string {
+func RoutedReviewEndpoints(provider ward.RoutedReviewProvider, mode runnerio.CodexAuthMode) []string {
 	switch provider.Vendor {
 	case domain.AgentVendorClaude:
 		return []string{"api.anthropic.com:443"}
 	case domain.AgentVendorCodex:
-		if mode == ward.CodexAuthAPIKey {
+		if mode == runnerio.CodexAuthAPIKey {
 			return []string{"api.openai.com:443"}
 		}
 		return []string{"chatgpt.com:443"}
@@ -213,7 +214,7 @@ func ReviewAdmission(
 
 func reviewCredential(
 	provider ward.RoutedReviewProvider,
-	read func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error),
+	read func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error),
 ) func(context.Context, domain.ReviewAdmission) (ward.ReviewCredential, error) {
 	return func(ctx context.Context, admission domain.ReviewAdmission) (ward.ReviewCredential, error) {
 		binding := admission.AgentBinding

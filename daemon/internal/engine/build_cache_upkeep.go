@@ -12,9 +12,9 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/buildcache"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 const buildCacheFailureOutputBytes = 8 << 10
@@ -133,10 +133,10 @@ func (b *BuildCacheUpkeep) reserve(ctx context.Context) (DaemonReservation, erro
 	return b.Memory.TryReserve(ctx, DaemonWork{Kind: domain.ReservationImageBuild, ID: id, Size: size, VMs: 1})
 }
 
-func (b *BuildCacheUpkeep) roomSize() (ward.ContainerSize, error) {
-	sizes, err := ward.ResolveLaunchSizes(b.Image.Policy.Keys, ward.LaunchBound{})
+func (b *BuildCacheUpkeep) roomSize() (runnerio.ContainerSize, error) {
+	sizes, err := runnerio.ResolveLaunchSizes(b.Image.Policy.Keys, runnerio.LaunchBound{})
 	if err != nil {
-		return ward.ContainerSize{}, fmt.Errorf("resolve verification size: %w", err)
+		return runnerio.ContainerSize{}, fmt.Errorf("resolve verification size: %w", err)
 	}
 	return sizes.Verification, nil
 }

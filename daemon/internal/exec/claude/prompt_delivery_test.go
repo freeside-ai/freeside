@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 func TestPromptFileCarriesTheCompletePrompt(t *testing.T) {
@@ -31,10 +31,10 @@ func TestPromptFileCarriesTheCompletePrompt(t *testing.T) {
 	}
 	command := strings.Join(hs.Agent.Command, " ")
 	if len(command) >= linuxMaxArgumentBytes || strings.Contains(command, string(inputs.PromptPackage)) ||
-		!strings.Contains(command, "claude -p < "+shellQuote(ward.PromptFilePath)) {
+		!strings.Contains(command, "claude -p < "+shellQuote(runnerio.PromptFilePath)) {
 		t.Fatal("transport is not bounded user stdin delivery")
 	}
-	inputs.PromptPackage = bytes.Repeat([]byte("x"), ward.MaxPromptFileBytes)
+	inputs.PromptPackage = bytes.Repeat([]byte("x"), runnerio.MaxPromptFileBytes)
 	if _, err := renderPromptParts(inputs); !errors.Is(err, ErrUnsupportedStart) {
 		t.Fatal("transport did not enforce its own finite limit")
 	}

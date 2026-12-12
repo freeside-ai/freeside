@@ -26,8 +26,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/specify"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 type testAuthStoreVolumes struct {
@@ -65,7 +65,7 @@ func testProviderHandoffInput() stage.ProviderHandoffInput {
 		Seed:           "/daemon/seeds/" + RunIDFor(id),
 		Prompt:         "do the work",
 		PromptDelivery: stage.PromptFileV8,
-		Instructions: ward.VendorInstructions{
+		Instructions: runnerio.VendorInstructions{
 			Vendor: domain.AgentVendorClaude,
 		},
 	}
@@ -90,18 +90,18 @@ func TestHandoffSpecBindsContainmentAndInstructions(t *testing.T) {
 	}
 	mount := hs.Agent.CredentialMounts[0]
 	if mount.Volume != volume || mount.Writable ||
-		mount.Manifest != ward.CredentialManifestSetupToken {
+		mount.Manifest != runnerio.CredentialManifestSetupToken {
 		t.Errorf("credential mount = %#v, want the trusted token volume read-only", mount)
 	}
 	if mount.Target == "/root/.claude" || strings.HasPrefix(mount.Target, "/root/.claude/") {
 		t.Errorf("credential mount target %q collides with the instruction mount", mount.Target)
 	}
-	if hs.Agent.LaunchState != ward.LaunchStateClaudeClean {
+	if hs.Agent.LaunchState != runnerio.LaunchStateClaudeClean {
 		t.Errorf("launch state = %q, want clean Claude state", hs.Agent.LaunchState)
 	}
 	command := strings.Join(hs.Agent.Command, " ")
 	for _, required := range []string{
-		"setpriv --reuid=" + ward.WriterAgentUID,
+		"setpriv --reuid=" + runnerio.WriterAgentUID,
 		"--bounding-set=-all --no-new-privs",
 		writerOutcomePath,
 	} {
@@ -211,7 +211,7 @@ const linuxMaxArgumentBytes = 128 << 10
 
 func deferredCommand(prepare []string) string {
 	return agentCommandWithInput(
-		"< "+shellQuote(ward.PromptFilePath), "session-1", "inv-1", prepare, "", "", "")[2]
+		"< "+shellQuote(runnerio.PromptFilePath), "session-1", "inv-1", prepare, "", "", "")[2]
 }
 
 func TestHandoffSpecCommandGolden(t *testing.T) {
@@ -367,7 +367,7 @@ func TestUsageDriverMatchesTheTranscriptReader(t *testing.T) {
 	if strings.HasPrefix(usageDriverPath, workspaceDir+"/") || strings.HasPrefix(usageDriverPath, launchDir+"/") {
 		t.Fatalf("driver path %s is in the workspace or launchDir", usageDriverPath)
 	}
-	if strings.Contains(usageDriverScript, ward.WriterNoncePlaceholder) {
+	if strings.Contains(usageDriverScript, runnerio.WriterNoncePlaceholder) {
 		t.Fatal("driver carries the writer nonce placeholder ward substitutes")
 	}
 }
@@ -375,7 +375,7 @@ func TestUsageDriverMatchesTheTranscriptReader(t *testing.T) {
 func TestLaunchCommandLeavesLinuxArgumentHeadroom(t *testing.T) {
 	t.Parallel()
 	longest := agentCommandWithSettings(
-		"< "+shellQuote(ward.PromptFilePath), "00000000-0000-4000-8000-000000000000", "inv-headroom",
+		"< "+shellQuote(runnerio.PromptFilePath), "00000000-0000-4000-8000-000000000000", "inv-headroom",
 		[]string{"/usr/local/bin/freeside-project-prepare"}, strings.Repeat("'", 256), strings.Repeat("'", 64),
 		specify.OutputJSONSchema, attributionOffSettings, true, true)[2]
 	if len(longest) >= linuxMaxArgumentBytes/4 {
@@ -404,8 +404,8 @@ func TestPhase1ASpecifierPromptLeavesEnvelopeHeadroom(t *testing.T) {
 		t.Fatalf("specifier prompt = %d bytes, want <= %d to preserve envelope headroom",
 			len(prompt), promptPackageBudget)
 	}
-	if len(prompt) >= ward.MaxPromptFileBytes {
-		t.Fatalf("specifier prompt consumes the %d-byte rendered prompt ceiling", ward.MaxPromptFileBytes)
+	if len(prompt) >= runnerio.MaxPromptFileBytes {
+		t.Fatalf("specifier prompt consumes the %d-byte rendered prompt ceiling", runnerio.MaxPromptFileBytes)
 	}
 	if !bytes.HasPrefix(prompt, []byte(textPriorPromptPackageDirective)) {
 		t.Fatal("specifier prompt does not enable authenticated prior-artifact rendering")
@@ -593,7 +593,7 @@ func TestOversizedPromptIsRejected(t *testing.T) {
 	t.Parallel()
 	_, err := renderPromptParts(stage.ProviderPromptInputs{
 		Delivery:      launchDelivery,
-		PromptPackage: bytes.Repeat([]byte("p"), ward.MaxPromptFileBytes),
+		PromptPackage: bytes.Repeat([]byte("p"), runnerio.MaxPromptFileBytes),
 		Specification: []byte("specification"),
 		Policy:        []byte("policy"),
 	})
@@ -616,8 +616,8 @@ func TestAgentCommandKeepsTheOutcomeMarkerOutOfWriterReach(t *testing.T) {
 			controlDir, evidenceDir)
 	}
 	for _, mount := range []string{
-		workspaceDir, credentialMountTarget, ward.ClaudeConfigRootTarget,
-		ward.PromptFileTarget, path.Dir(instructionBundlePath),
+		workspaceDir, credentialMountTarget, runnerio.ClaudeConfigRootTarget,
+		runnerio.PromptFileTarget, path.Dir(instructionBundlePath),
 	} {
 		if launchDir == mount || strings.HasPrefix(launchDir, mount+"/") || strings.HasPrefix(mount, launchDir+"/") {
 			t.Errorf("launch directory %q overlaps the mount at %q", launchDir, mount)
@@ -641,8 +641,8 @@ func TestAgentCommandKeepsTheOutcomeMarkerOutOfWriterReach(t *testing.T) {
 	privateLaunch := at("rm -rf '" + launchDir + "'; mkdir '" + launchDir + "'; chown 0:0 '" + launchDir +
 		"'; chmod 0700 '" + launchDir + "'")
 
-	dropWorkspace := at("chown -hR " + ward.WriterAgentUID + ":" + ward.WriterAgentGID)
-	drop := at("setpriv --reuid=" + ward.WriterAgentUID + " --regid=" + ward.WriterAgentGID)
+	dropWorkspace := at("chown -hR " + runnerio.WriterAgentUID + ":" + runnerio.WriterAgentGID)
+	drop := at("setpriv --reuid=" + runnerio.WriterAgentUID + " --regid=" + runnerio.WriterAgentGID)
 	for _, flag := range []string{
 		"--clear-groups", "--inh-caps=-all", "--ambient-caps=-all",
 		"--bounding-set=-all", "--no-new-privs",
@@ -654,7 +654,7 @@ func TestAgentCommandKeepsTheOutcomeMarkerOutOfWriterReach(t *testing.T) {
 
 	marker := at("> '" + writerOutcomePath + "'")
 	dependencyCleanup := at("rm -rf -- '" + workspaceDir + "/node_modules'")
-	if !strings.Contains(script, ward.WriterNoncePlaceholder) {
+	if !strings.Contains(script, runnerio.WriterNoncePlaceholder) {
 		t.Error("agent command carries no writer nonce placeholder for ward to substitute")
 	}
 
@@ -880,8 +880,8 @@ func TestAgentCommandHydratesBeforeTheOwnershipDrop(t *testing.T) {
 	hydrate := at("( cd '" + workspaceDir + "' && HOME='" + prepareHome +
 		"' LC_ALL=C '/usr/local/bin/freeside-project-prepare' )")
 	prepareStatus := at("prepare_status=$?")
-	sweep := at("chown -hR " + ward.WriterAgentUID + ":" + ward.WriterAgentGID)
-	drop := at("setpriv --reuid=" + ward.WriterAgentUID)
+	sweep := at("chown -hR " + runnerio.WriterAgentUID + ":" + runnerio.WriterAgentGID)
+	drop := at("setpriv --reuid=" + runnerio.WriterAgentUID)
 	marker := at("> '" + writerOutcomePath + "'")
 	cleanup := at("rm -rf -- '" + workspaceDir + "/node_modules'")
 
@@ -990,7 +990,7 @@ func newLaunchRig(t *testing.T) launchRig {
 		{filepath.Join(rig.workspace, "src", "main.js"), "seed\n", 0o644},
 		{filepath.Join(rig.workspace, ".git", "HEAD"), "ref: refs/heads/main\n", 0o644},
 		{filepath.Join(root, credentialTokenPath), "token\n", 0o600},
-		{filepath.Join(root, ward.PromptFilePath), "prompt\n", 0o600},
+		{filepath.Join(root, runnerio.PromptFilePath), "prompt\n", 0o600},
 		{rig.sentinel, "keep\n", 0o600},
 		{filepath.Join(rig.bin, "chown"), "#!/bin/sh\nexit 0\n", 0o755},
 		{filepath.Join(rig.bin, "setpriv"), "#!/bin/sh\nwhile [ \"${1#--}\" != \"$1\" ]; do shift; done\nexec \"$@\"\n", 0o755},
@@ -1002,7 +1002,7 @@ func newLaunchRig(t *testing.T) launchRig {
 	}
 	for _, dir := range []string{
 		rig.probe, filepath.Join(root, "root"),
-		filepath.Join(root, ward.ClaudeContinuityTarget), filepath.Join(root, ward.ClaudeSessionScratchTarget),
+		filepath.Join(root, runnerio.ClaudeContinuityTarget), filepath.Join(root, runnerio.ClaudeSessionScratchTarget),
 	} {
 		if err := os.MkdirAll(dir, 0o750); err != nil {
 			t.Fatal(err)
@@ -1045,7 +1045,7 @@ func (rig launchRig) script(t *testing.T) string {
 		"'"+prepareHome, "'"+filepath.Join(rig.root, prepareHome),
 		"'"+path.Dir(instructionBundlePath), "'"+filepath.Join(rig.root, path.Dir(instructionBundlePath)),
 		"chmod 0711 /root;", "chmod 0711 "+shellQuote(filepath.Join(rig.root, "root"))+";",
-		ward.WriterNoncePlaceholder, launchRigNonce,
+		runnerio.WriterNoncePlaceholder, launchRigNonce,
 	).Replace(script)
 	gitPatterns := []string{"'/" + export.EvidenceWorkspaceDir + "/'", "'/" + export.CommitPlanFilename + "'"}
 	for rest := script; ; {

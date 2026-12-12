@@ -13,7 +13,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 const (
@@ -44,7 +44,7 @@ var (
 	}
 )
 
-func inputRules(files []ward.InputFile) treeRules {
+func inputRules(files []runnerio.InputFile) treeRules {
 	only := make(map[string]byte, len(files))
 	var total int64
 	for _, f := range files {

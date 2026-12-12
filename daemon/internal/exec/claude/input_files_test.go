@@ -15,7 +15,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 func testDigest(body []byte) domain.Digest {
@@ -45,8 +45,8 @@ func TestRenderPromptListsInputFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first := strings.Index(with, "\n"+ward.InputFilesTarget+"/task/screens/home page.png (image/png, 2048 bytes)")
-	second := strings.Index(with, "\n"+ward.InputFilesTarget+"/discussion/4/1.bin (application/octet-stream, 7 bytes)\n")
+	first := strings.Index(with, "\n"+runnerio.InputFilesTarget+"/task/screens/home page.png (image/png, 2048 bytes)")
+	second := strings.Index(with, "\n"+runnerio.InputFilesTarget+"/discussion/4/1.bin (application/octet-stream, 7 bytes)\n")
 	spec := strings.Index(with, "specification\n\n--- Operator input files ---")
 	policy := strings.Index(with, "--- Resolved per-run policy ---")
 	if spec < 0 || first <= spec || second <= first || policy <= second {
@@ -148,7 +148,7 @@ func TestValidatePromptInputsCountsInputFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	specBody := bytes.Repeat([]byte("s"), ward.MaxPromptFileBytes-len(without))
+	specBody := bytes.Repeat([]byte("s"), runnerio.MaxPromptFileBytes-len(without))
 	if err := validate(t, specBody, false); err != nil {
 		t.Fatalf("specification at the limit refused: %v", err)
 	}

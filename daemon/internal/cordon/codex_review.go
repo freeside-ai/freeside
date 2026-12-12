@@ -10,7 +10,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 var ErrNoCodexCLI = errors.New("cordon: no Codex CLI is pinned on this host")
@@ -26,11 +27,11 @@ type CodexReviewRequest struct {
 	Prompt       []byte
 	Instructions []byte
 	Args         []string
-	Credential   ward.CodexAccessSnapshot
+	Credential   runnerio.CodexAccessSnapshot
 	RequireProof bool
 	Checkout     Seeder
-	Inputs       []ward.InputFile
-	InputBlobs   ward.InputBlobSource
+	Inputs       []runnerio.InputFile
+	InputBlobs   runnerio.InputBlobSource
 }
 
 type CodexReviewPaths struct {
@@ -108,7 +109,7 @@ func stageCodexHome(l layout, instructions []byte) error {
 	if _, err := stageInstructions(l, instructions); err != nil {
 		return err
 	}
-	if err := writeExclusive(l.codexSchema, []byte(ward.ReviewFindingsJSONSchema)); err != nil {
+	if err := writeExclusive(l.codexSchema, []byte(reviewjournal.ReviewFindingsJSONSchema)); err != nil {
 		return err
 	}
 	if err := os.Mkdir(l.codexHome, 0o700); err != nil {

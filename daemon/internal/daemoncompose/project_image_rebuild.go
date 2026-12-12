@@ -16,6 +16,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/operations"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
@@ -186,7 +187,7 @@ func composeImageUpkeep(
 		Checkout: func(ctx context.Context, tipSHA, dir string) (int64, error) {
 			return wiring.fetchTip(ctx, loop.Repo, loop.BaseRef, tipSHA, dir)
 		},
-		NewRoom: func(image domain.ProjectImage, size ward.ContainerSize) (engine.ProductionVerificationRoom, error) {
+		NewRoom: func(image domain.ProjectImage, size runnerio.ContainerSize) (engine.ProductionVerificationRoom, error) {
 			return ward.NewProjectImageRoom(wiring.ContainerBin, image, size, wiring.wardScratch, cfg.Logger)
 		},
 		Policy:            loop.Policy,

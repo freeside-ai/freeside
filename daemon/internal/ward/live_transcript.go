@@ -9,11 +9,7 @@ import (
 	"time"
 )
 
-const WriterTranscriptPath = "/var/lib/freeside-launch/agent-transcript.jsonl"
-
 const liveReadTimeout = 5 * time.Second
-
-var ErrNoLiveWriter = errors.New("no running writer is registered for this run")
 
 type liveWriter struct {
 	container string

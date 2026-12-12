@@ -11,20 +11,20 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/buildcache"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/gitrun"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func WriterBuildCache(
 	st *store.Store, caches *buildcache.Store, workDir string, logger *slog.Logger,
-) func(ctx context.Context, base domain.BaseRevision, image domain.ImageRef, checkoutDir string) ward.BuildCacheSource {
+) func(ctx context.Context, base domain.BaseRevision, image domain.ImageRef, checkoutDir string) runnerio.BuildCacheSource {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
 	return func(
 		ctx context.Context, base domain.BaseRevision, imageRef domain.ImageRef, checkoutDir string,
-	) ward.BuildCacheSource {
+	) runnerio.BuildCacheSource {
 		if st == nil || caches == nil {
 			return nil
 		}

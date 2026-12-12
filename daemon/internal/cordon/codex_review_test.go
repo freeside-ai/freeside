@@ -15,16 +15,16 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
-func codexAccessSnapshot(t *testing.T) (ward.CodexAccessSnapshot, []byte) {
+func codexAccessSnapshot(t *testing.T) (runnerio.CodexAccessSnapshot, []byte) {
 	t.Helper()
 	payload := base64.RawURLEncoding.EncodeToString(fmt.Appendf(nil, `{"exp":%d}`, time.Now().Add(4*time.Hour).Unix()))
 	body := fmt.Appendf(nil,
 		`{"auth_mode":"chatgpt","OPENAI_API_KEY":null,"tokens":{"id_token":"fixture-id","access_token":"h.%s.s","refresh_token":""}}`,
 		payload)
-	snapshot, err := ward.NewCodexAccessSnapshot(body)
+	snapshot, err := runnerio.NewCodexAccessSnapshot(body)
 	if err != nil {
 		t.Fatal(err)
 	}

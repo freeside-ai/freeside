@@ -14,12 +14,6 @@ const (
 	writerEndOutputCap           = 4 << 10
 )
 
-type MemoryPressure struct {
-	Size               ContainerSize
-	ReadBytesPerMinute uint64
-	Held               time.Duration
-}
-
 type memorySample struct {
 	at    time.Time
 	reads uint64

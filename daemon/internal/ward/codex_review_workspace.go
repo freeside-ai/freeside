@@ -39,7 +39,7 @@ func (b *CodexReviewLifecycle) prepareReviewWorkspace(
 		return CodexReviewWorkspaceBinding{}, fmt.Errorf("%w: invalid review workspace request", ErrInvalidCodexReviewSpec)
 	}
 	seed := WorkspaceSeed{Mode: SeedBaseCheckout, SourceDir: sourceDir, Base: candidate}
-	if err := seed.validate(); err != nil {
+	if err := seed.Validate(); err != nil {
 		return CodexReviewWorkspaceBinding{}, err
 	}
 	if err := checkReviewRemovedPaths(b.reviewProvider(), removedPaths); err != nil {

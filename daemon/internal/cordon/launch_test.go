@@ -21,7 +21,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 type fakeHost struct {
@@ -269,14 +269,14 @@ func fakeBackend(t *testing.T, cfg Config, l *fakeLauncher) *Backend {
 const fixtureToken = "sk-ant-" + "oat01-cordon-fixture-0123456789abcdefghijklmnopqrstuvwxyz"
 
 func request(id string) LaunchRequest {
-	token, err := ward.NewSetupToken([]byte(fixtureToken))
+	token, err := runnerio.NewSetupToken([]byte(fixtureToken))
 	if err != nil {
 		panic(err)
 	}
 	return LaunchRequest{
 		Class: domain.BackendCordonedHostProcess, RunID: id, Repository: "owner/repo", BaseRef: "main", BaseSHA: "0123456789abcdef0123456789abcdef01234567",
 		Prompt: []byte("the prompt"), Args: []string{"-p"}, Token: token,
-		HostInstructions: ward.VendorInstructions{Vendor: domain.AgentVendorClaude},
+		HostInstructions: runnerio.VendorInstructions{Vendor: domain.AgentVendorClaude},
 	}
 }
 
@@ -447,7 +447,7 @@ func TestLaunchRefusesAMissingTokenBeforeCreatingAnything(t *testing.T) {
 		}
 		useFakes(b, l)
 		req := request("run-notoken")
-		req.Token = ward.SetupToken{}
+		req.Token = runnerio.SetupToken{}
 		if _, err := b.Launch(t.Context(), req); err == nil {
 			t.Fatal("Launch without a token succeeded")
 		}

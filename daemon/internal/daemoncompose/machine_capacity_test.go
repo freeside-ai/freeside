@@ -12,22 +12,22 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func TestLaunchBoundOfAComposition(t *testing.T) {
 	t.Parallel()
 	bound, err := StartOptions{MemoryBudgetMiB: 4096}.launchBound(t.Context())
-	if err != nil || bound != (ward.LaunchBound{BudgetMiB: 4096, RuntimeVersion: ward.RuntimeNone}) {
+	if err != nil || bound != (runnerio.LaunchBound{BudgetMiB: 4096, RuntimeVersion: runnerio.RuntimeNone}) {
 		t.Fatalf("scenario bound = %+v, %v", bound, err)
 	}
 	if _, err := (StartOptions{MemoryBudgetMiB: 1024}).launchBound(t.Context()); !errors.Is(err, domain.ErrLaunchNeverFits) {
 		t.Fatalf("1024 MiB bound = %v, want a never-fits refusal", err)
 	}
 	bound, err = StartOptions{}.launchBound(t.Context())
-	if err != nil || bound != (ward.LaunchBound{RuntimeVersion: ward.RuntimeNone}) {
+	if err != nil || bound != (runnerio.LaunchBound{RuntimeVersion: runnerio.RuntimeNone}) {
 		t.Fatalf("unbudgeted scenario bound = %+v, %v", bound, err)
 	}
 	bound, err = StartOptions{Claude: &ClaudeDriverConfig{ContainerBin: "/nonexistent/container"}}.launchBound(t.Context())
@@ -38,11 +38,11 @@ func TestLaunchBoundOfAComposition(t *testing.T) {
 
 func TestPolicySizeBoundSkipsAnUnrecordedRuntime(t *testing.T) {
 	t.Parallel()
-	known := ward.LaunchBound{BudgetMiB: 4096, RuntimeVersion: "apple-container 1.1.0"}
+	known := runnerio.LaunchBound{BudgetMiB: 4096, RuntimeVersion: "apple-container 1.1.0"}
 	if got := policySizeBound(known); got != known {
 		t.Fatalf("known runtime bound = %+v", got)
 	}
-	if got := policySizeBound(ward.LaunchBound{BudgetMiB: 4096, RuntimeVersion: "apple-container 9.9.9"}); got.Budgeted() {
+	if got := policySizeBound(runnerio.LaunchBound{BudgetMiB: 4096, RuntimeVersion: "apple-container 9.9.9"}); got.Budgeted() {
 		t.Fatalf("unrecorded runtime bound = %+v, want none", got)
 	}
 }
@@ -67,7 +67,7 @@ func TestStartupLaunchBoundPrefersTheRecordedBudget(t *testing.T) {
 	var logs bytes.Buffer
 	declared.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 	bound, err = declared.startupLaunchBound(t.Context(), st, nil)
-	if err != nil || bound != (ward.LaunchBound{BudgetMiB: 8192, RuntimeVersion: ward.RuntimeNone}) {
+	if err != nil || bound != (runnerio.LaunchBound{BudgetMiB: 8192, RuntimeVersion: runnerio.RuntimeNone}) {
 		t.Fatalf("bound = %+v, %v; want the recorded 8192", bound, err)
 	}
 	if line := logs.String(); !strings.Contains(line, "recorded_budget_mib=8192") ||
@@ -85,7 +85,7 @@ func TestStartupLaunchBoundPrefersTheRecordedBudget(t *testing.T) {
 	}
 	recordBudget(4096)
 	projects := map[domain.ProjectID]engine.ManualInitiator{
-		"project-big": {PolicyKeys: []domain.PolicyKey{{Key: ward.PolicyWriterMemoryMiB, Value: "8192"}}},
+		"project-big": {PolicyKeys: []domain.PolicyKey{{Key: runnerio.PolicyWriterMemoryMiB, Value: "8192"}}},
 	}
 	_, err = (StartOptions{MemoryBudgetMiB: 16384}).startupLaunchBound(t.Context(), st, projects)
 	if !errors.Is(err, domain.ErrLaunchNeverFits) {
@@ -102,7 +102,7 @@ func TestDaemonWorkFitsRefusesABudgetTooSmallForTheDaemonsOwnWork(t *testing.T) 
 	}
 	need := max(pass, build.MemoryMiB+projectimage.RegistrySize.MemoryMiB)
 	for budget, fits := range map[int]bool{0: true, need - 1: false, need: true} {
-		err := daemonWorkFits(ward.LaunchBound{BudgetMiB: budget, RuntimeVersion: ward.RuntimeNone})
+		err := daemonWorkFits(runnerio.LaunchBound{BudgetMiB: budget, RuntimeVersion: runnerio.RuntimeNone})
 		if fits != (err == nil) || (!fits && !errors.Is(err, domain.ErrLaunchNeverFits)) {
 			t.Fatalf("budget %d MiB: %v, want fits %t", budget, err, fits)
 		}

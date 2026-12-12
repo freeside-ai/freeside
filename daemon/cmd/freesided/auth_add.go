@@ -14,6 +14,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
@@ -67,7 +68,7 @@ func runAuthAddCommand(
 	if err != nil {
 		return err
 	}
-	var token ward.SetupToken
+	var token runnerio.SetupToken
 	if cfg.Client == domain.HarnessClientClaudeCode {
 		if token, err = readSetupToken(stdin, stderr); err != nil {
 			return err
@@ -304,9 +305,9 @@ func parseAuthAddConfig(args []string, stderr io.Writer) (authAddConfig, error) 
 	return cfg, nil
 }
 
-func readSetupToken(stdin io.Reader, stderr io.Writer) (ward.SetupToken, error) {
+func readSetupToken(stdin io.Reader, stderr io.Writer) (runnerio.SetupToken, error) {
 	if stdin == nil {
-		return ward.SetupToken{}, errors.New("setup token standard input is unavailable")
+		return runnerio.SetupToken{}, errors.New("setup token standard input is unavailable")
 	}
 	var payload []byte
 	if file, ok := stdin.(*os.File); ok && term.IsTerminal(int(file.Fd())) {
@@ -314,13 +315,13 @@ func readSetupToken(stdin io.Reader, stderr io.Writer) (ward.SetupToken, error) 
 		line, err := term.ReadPassword(int(file.Fd()))
 		_, _ = fmt.Fprintln(stderr)
 		if err != nil {
-			return ward.SetupToken{}, errors.New("read setup token from the terminal")
+			return runnerio.SetupToken{}, errors.New("read setup token from the terminal")
 		}
 		payload = line
 	} else {
-		body, err := io.ReadAll(io.LimitReader(stdin, ward.MaxSetupTokenBytes+2))
+		body, err := io.ReadAll(io.LimitReader(stdin, runnerio.MaxSetupTokenBytes+2))
 		if err != nil {
-			return ward.SetupToken{}, errors.New("read setup token from standard input")
+			return runnerio.SetupToken{}, errors.New("read setup token from standard input")
 		}
 		payload = body
 		if n := len(payload); n > 0 && payload[n-1] == '\n' {
@@ -330,11 +331,11 @@ func readSetupToken(stdin io.Reader, stderr io.Writer) (ward.SetupToken, error) 
 			payload = payload[:n-1]
 		}
 	}
-	return ward.NewSetupToken(payload)
+	return runnerio.NewSetupToken(payload)
 }
 
 func discoverAfterEnrollment(
-	ctx context.Context, st *store.Store, discover daemoncompose.ClaudeModelDiscoverer, image string, token ward.SetupToken,
+	ctx context.Context, st *store.Store, discover daemoncompose.ClaudeModelDiscoverer, image string, token runnerio.SetupToken,
 	enrollment domain.ClientEnrollmentID, stderr io.Writer,
 ) {
 	if _, err := daemoncompose.RecordClaudeModelCatalog(ctx, st, discover, image, token, enrollment,
@@ -360,7 +361,7 @@ func discoverCodexAfterAuthChange(
 	now := func() time.Time { return time.Now().UTC() }
 	err := func() error {
 		credential, err := ward.ReviewSnapshotProbeCredential(
-			domain.HarnessClientCodexCLI, ward.CodexAuthSubscription, storeRoot, storePath, now())
+			domain.HarnessClientCodexCLI, runnerio.CodexAuthSubscription, storeRoot, storePath, now())
 		if err != nil {
 			return err
 		}

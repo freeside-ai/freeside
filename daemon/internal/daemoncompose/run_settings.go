@@ -10,8 +10,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/macverify"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 type RunSettings struct {
@@ -160,7 +160,7 @@ func NewClaudeDriverConfig(settings RunSettings, launch RunLaunch) ClaudeDriverC
 		StateRoot:      launch.AppStateDir, CredentialsDir: launch.AppCredentialsDir,
 		OperatingMode: launch.OperatingMode,
 		ReviewImage:   string(instance.Images.Review), ReviewInputRoot: instance.Review.InputRoot,
-		ReviewAuthMode:     ward.CodexAuthMode(instance.Review.AuthMode),
+		ReviewAuthMode:     runnerio.CodexAuthMode(instance.Review.AuthMode),
 		ReviewAuthSnapshot: instance.Review.AuthSnapshot, ReviewInstructions: instance.Review.Instructions,
 		ReviewWorkspaceSizeMB: launch.ReviewWorkspaceSizeMB,
 		HostVerification:      NewMacverifyExecutorConfig(instance.MacosVerification, launch.ListenPort),

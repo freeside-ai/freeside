@@ -17,7 +17,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 var ErrUncordonedClass = errors.New("cordon: the backend has no rule file for an uncordoned class")
@@ -55,13 +55,13 @@ type LaunchRequest struct {
 	BaseRef          string
 	BaseSHA          string
 	Prompt           []byte
-	HostInstructions ward.VendorInstructions
+	HostInstructions runnerio.VendorInstructions
 	Args             []string
-	Token            ward.SetupToken
+	Token            runnerio.SetupToken
 	RequireProof     bool
 	Seeder           Seeder
-	Inputs           []ward.InputFile
-	InputBlobs       ward.InputBlobSource
+	Inputs           []runnerio.InputFile
+	InputBlobs       runnerio.InputBlobSource
 }
 
 type LaunchResult struct {
@@ -260,7 +260,7 @@ func (r LaunchRequest) validate() error {
 	if err := validateAgentArgs(r.Args); err != nil {
 		return err
 	}
-	if err := ward.ValidateClaudeHostInstructions(r.HostInstructions); err != nil {
+	if err := runnerio.ValidateClaudeHostInstructions(r.HostInstructions); err != nil {
 		return fmt.Errorf("cordon: a launch's host instructions: %w", err)
 	}
 	if !utf8.Valid(r.Prompt) {

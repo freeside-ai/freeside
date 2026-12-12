@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 func TestPromptDeliveryModes(t *testing.T) {
@@ -46,12 +46,12 @@ func TestProviderCannotSubstitutePromptFile(t *testing.T) {
 				d := newTestDriver(t, &stubGate{}, newStubExports())
 				in := testHandoffIntent(t, d)
 				in.PromptDelivery = mode
-				d.provider = testProvider{handoffMutate: func(hs *ward.HandoffSpec) {
+				d.provider = testProvider{handoffMutate: func(hs *runnerio.HandoffSpec) {
 					switch change {
 					case "missing":
 						hs.Agent.PromptFile = nil
 					case "wrong_bytes":
-						hs.Agent.PromptFile = ward.NewPromptFile([]byte("other prompt"))
+						hs.Agent.PromptFile = runnerio.NewPromptFile([]byte("other prompt"))
 					case "wrong_digest":
 						hs.Agent.PromptFile.Digest = "sha256:bad"
 					}

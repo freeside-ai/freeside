@@ -28,15 +28,11 @@ var structuralTokenWalkers = map[string]map[string]bool{
 		"rejectBackupDuplicateJSONKeys": true,
 		"checkBackupJSONValue":          true,
 	},
-	"internal/ward/runtime_cli.go": {
-		"RejectDuplicateJSONKeys": true,
-		"checkJSONValue":          true,
-	},
 }
 
 var nonJSONDecodeMethods = map[string]map[string]bool{
-	"internal/ward/codex_review.go": {
-		"jwtExpiry": true,
+	"internal/runnerio/codex_auth.go": {
+		"JWTExpiry": true,
 	},
 }
 

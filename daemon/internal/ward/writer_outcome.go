@@ -10,8 +10,6 @@ import (
 	"strings"
 )
 
-var ErrWriterFailed = errors.New("writer process failed")
-
 const maxWriterOutcomeProofBytes = 256
 
 func (b *Backend) observeWriterOutcome(

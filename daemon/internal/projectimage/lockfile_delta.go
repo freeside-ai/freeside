@@ -14,7 +14,6 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 type RebuildRefusal = domain.RebuildRefusal
@@ -99,7 +98,7 @@ func decodeObject(raw []byte) (map[string]json.RawMessage, error) {
 	if !bytes.HasPrefix(bytes.TrimLeft(raw, " \t\r\n"), []byte("{")) {
 		return nil, errors.New("is not a JSON object")
 	}
-	if err := ward.RejectDuplicateJSONKeys(raw); err != nil {
+	if err := strictjson.RejectDuplicateJSONKeys(raw); err != nil {
 		return nil, errors.New("is not one JSON object with distinct keys")
 	}
 	var members map[string]json.RawMessage

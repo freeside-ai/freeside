@@ -15,7 +15,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 func TestPinnedClaudeInputReadLive(t *testing.T) {
@@ -47,7 +47,7 @@ func TestPinnedClaudeInputReadLive(t *testing.T) {
 			command = "setpriv --reuid=" + strings.NewReplacer(
 				shellQuote(instructionBundlePath), "'/probe/instructions.txt'",
 				shellQuote(usageDriverPath), "'/probe/usage-driver.cjs'",
-				shellQuote(ward.PromptFilePath), "'/probe/prompt.txt'",
+				shellQuote(runnerio.PromptFilePath), "'/probe/prompt.txt'",
 			).Replace(command)
 			config, err := json.Marshal(struct {
 				Digest        string `json:"digest"`
@@ -57,7 +57,7 @@ func TestPinnedClaudeInputReadLive(t *testing.T) {
 				Specification bool   `json:"specification"`
 			}{
 				hex.EncodeToString(sum[:]), strings.TrimPrefix(agentbaseline.ClaudeCodeHarnessBuild, "claude-code "),
-				command, ward.InputFilesTarget + "/discussion/1/1.png", specification,
+				command, runnerio.InputFilesTarget + "/discussion/1/1.png", specification,
 			})
 			if err != nil {
 				t.Fatal(err)

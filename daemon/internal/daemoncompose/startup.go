@@ -17,6 +17,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	"github.com/freeside-ai/freeside/daemon/internal/operations"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/scheduler"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/specify"
@@ -31,8 +32,8 @@ const (
 	DefaultJanitorRemovalBound = 10
 )
 
-var ReviewAuthModes = []ward.CodexAuthMode{
-	ward.CodexAuthSubscription, ward.CodexAuthAPIKey, ward.CodexAuthSetupToken, ward.CodexAuthCLIHeld,
+var ReviewAuthModes = []runnerio.CodexAuthMode{
+	runnerio.CodexAuthSubscription, runnerio.CodexAuthAPIKey, runnerio.CodexAuthSetupToken, runnerio.CodexAuthCLIHeld,
 }
 
 func LogEffectiveReviewConfiguration(logger *slog.Logger, digest domain.Digest) {
@@ -153,7 +154,7 @@ type ClaudeWorkflow struct {
 
 func ComposeClaudeWorkflow(
 	ctx context.Context, st *store.Store, attention *signet.Service, blobs *signet.BlobStore,
-	lock *daemonlock.Lock, bound ward.LaunchBound, cfg ClaudeStartupConfig,
+	lock *daemonlock.Lock, bound runnerio.LaunchBound, cfg ClaudeStartupConfig,
 	manualProjects map[domain.ProjectID]engine.ManualInitiator, claudeUsageCaptures engine.ClaudeUsageSink,
 	doctorConvergenceLock *sync.Mutex, startupSessionCloser *SessionCloser, late *StartupBindings,
 	running *engine.RunningWork, verificationProgress *engine.VerificationProgress,
@@ -396,10 +397,10 @@ func ComposeClaudeWorkflow(
 		RebuildProjectImage:    rebuild,
 		ImageUpkeepPending:     upkeeps.pendingResolution,
 		OpenIssues:             claudeWiring.openIssues,
-		NewRoom: func(image domain.ProjectImage, size ward.ContainerSize) (engine.ProductionVerificationRoom, error) {
+		NewRoom: func(image domain.ProjectImage, size runnerio.ContainerSize) (engine.ProductionVerificationRoom, error) {
 			return ward.NewProjectImageRoom(claudeWiring.ContainerBin, image, size, wardScratch, cfg.Logger)
 		},
-		NewBoundRoom: func(image domain.ProjectImage, size ward.ContainerSize, run domain.Run, invocation domain.InvocationID) (engine.ProductionVerificationRoom, error) {
+		NewBoundRoom: func(image domain.ProjectImage, size runnerio.ContainerSize, run domain.Run, invocation domain.InvocationID) (engine.ProductionVerificationRoom, error) {
 			room, err := ward.NewProjectImageRoom(claudeWiring.ContainerBin, image, size, wardScratch, cfg.Logger)
 			if err != nil {
 				return nil, err

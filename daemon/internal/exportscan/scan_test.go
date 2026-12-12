@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/exportscan"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 func TestCredentialScannerBlocksLeakedMaterial(t *testing.T) {
@@ -43,7 +43,7 @@ func TestCredentialScannerBlocksLeakedMaterial(t *testing.T) {
 				t.Fatalf("write: %v", err)
 			}
 			err := (exportscan.Scanner{}).Scan(context.Background(), dir)
-			if !errors.Is(err, ward.ErrOutputScanRefused) {
+			if !errors.Is(err, runnerio.ErrOutputScanRefused) {
 				t.Fatalf("scanner did not classify credential material as a policy refusal: %v", err)
 			}
 			if strings.Contains(err.Error(), tc.body) {
@@ -52,7 +52,7 @@ func TestCredentialScannerBlocksLeakedMaterial(t *testing.T) {
 			if !strings.Contains(err.Error(), "leaked.txt") {
 				t.Fatalf("scanner error does not name the file: %v", err)
 			}
-			var refusal *ward.OutputScanRefusal
+			var refusal *runnerio.OutputScanRefusal
 			if !errors.As(err, &refusal) {
 				t.Fatalf("scanner refusal is not a typed OutputScanRefusal: %v", err)
 			}
@@ -66,7 +66,7 @@ func TestCredentialScannerBlocksLeakedMaterial(t *testing.T) {
 func TestCredentialScannerIOFailureIsNotPolicyRefusal(t *testing.T) {
 	t.Parallel()
 	err := (exportscan.Scanner{}).Scan(t.Context(), filepath.Join(t.TempDir(), "missing"))
-	if !errors.Is(err, os.ErrNotExist) || errors.Is(err, ward.ErrOutputScanRefused) {
+	if !errors.Is(err, os.ErrNotExist) || errors.Is(err, runnerio.ErrOutputScanRefused) {
 		t.Fatalf("operational scan failure classified incorrectly: %v", err)
 	}
 }

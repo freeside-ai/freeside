@@ -21,6 +21,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
@@ -45,9 +46,9 @@ type Config struct {
 	CordonRunsRoot       string
 	HostLost             func(context.Context, domain.ExecutionHostID) (bool, error)
 	PreJob               func(context.Context, domain.InvocationID, domain.ImageRef) error
-	Stall                func(ctx context.Context, id domain.InvocationID, report ward.StallReport) error
+	Stall                func(ctx context.Context, id domain.InvocationID, report runnerio.StallReport) error
 	AdoptedRegistryHosts func(ctx context.Context, repositoryID int64) ([]string, error)
-	BuildCache           func(ctx context.Context, base domain.BaseRevision, image domain.ImageRef, checkoutDir string) ward.BuildCacheSource
+	BuildCache           func(ctx context.Context, base domain.BaseRevision, image domain.ImageRef, checkoutDir string) runnerio.BuildCacheSource
 	Import               importer.Options
 	Preparation          []string
 	Now                  func() time.Time
@@ -80,10 +81,10 @@ type Driver struct {
 	provider            Provider
 	credentialMount     CredentialMountPolicy
 	preJob              func(context.Context, domain.InvocationID, domain.ImageRef) error
-	stall               func(context.Context, domain.InvocationID, ward.StallReport) error
+	stall               func(context.Context, domain.InvocationID, runnerio.StallReport) error
 	recoveryStall       func(context.Context, RecoveryStall) error
 	adoptedHosts        func(context.Context, int64) ([]string, error)
-	buildCache          func(context.Context, domain.BaseRevision, domain.ImageRef, string) ward.BuildCacheSource
+	buildCache          func(context.Context, domain.BaseRevision, domain.ImageRef, string) runnerio.BuildCacheSource
 	imports             importer.Options
 	prepare             []string
 	now                 func() time.Time
@@ -203,10 +204,10 @@ func (d *Driver) validatedProviderRunID(id domain.InvocationID) (string, error) 
 	return runID, nil
 }
 
-func (d *Driver) handoffSpec(ctx context.Context, in intent) (ward.HandoffSpec, error) {
+func (d *Driver) handoffSpec(ctx context.Context, in intent) (runnerio.HandoffSpec, error) {
 	hs, err := d.handoffSpecWithoutBuildCache(ctx, in)
 	if err != nil {
-		return ward.HandoffSpec{}, err
+		return runnerio.HandoffSpec{}, err
 	}
 	if d.buildCache != nil && in.Spec.StageID != domain.SpecificationStageID(in.Spec.RunID) {
 		hs.BuildCache = d.buildCache(ctx, in.Spec.Base, in.Spec.ImageRef, in.Seed)
@@ -214,90 +215,90 @@ func (d *Driver) handoffSpec(ctx context.Context, in intent) (ward.HandoffSpec, 
 	return hs, nil
 }
 
-func (d *Driver) handoffSpecWithoutBuildCache(ctx context.Context, in intent) (ward.HandoffSpec, error) {
+func (d *Driver) handoffSpecWithoutBuildCache(ctx context.Context, in intent) (runnerio.HandoffSpec, error) {
 	providerInput := providerHandoffInputFrom(in)
 	hs, err := d.provider.HandoffSpec(ctx, providerInput)
 	if err != nil {
-		return ward.HandoffSpec{}, err
+		return runnerio.HandoffSpec{}, err
 	}
 	hs = detachProviderHandoffSpec(hs)
 	if hs.Agent.PromptFile == nil ||
 		!bytes.Equal(hs.Agent.PromptFile.Body, []byte(in.Prompt)) ||
 		hs.Agent.PromptFile.Validate() != nil {
-		return ward.HandoffSpec{}, fmt.Errorf("%w: provider prompt file differs from durable input", ErrUnsupportedStart)
+		return runnerio.HandoffSpec{}, fmt.Errorf("%w: provider prompt file differs from durable input", ErrUnsupportedStart)
 	}
 	if want := InputFilesFor(in.Spec); !slices.Equal(hs.Agent.Inputs, want) {
-		return ward.HandoffSpec{}, fmt.Errorf("%w: provider input files differ from admitted attachments", ErrUnsupportedStart)
+		return runnerio.HandoffSpec{}, fmt.Errorf("%w: provider input files differ from admitted attachments", ErrUnsupportedStart)
 	}
 	switch {
 	case hs.RunID != providerInput.RunID:
-		return ward.HandoffSpec{}, fmt.Errorf(
+		return runnerio.HandoffSpec{}, fmt.Errorf(
 			"%w: provider handoff run ID differs from the durable input",
 			ErrUnsupportedStart,
 		)
 	case providerInput.Spec.Workspace != ward.WorkspaceRef(hs.RunID):
-		return ward.HandoffSpec{}, fmt.Errorf(
+		return runnerio.HandoffSpec{}, fmt.Errorf(
 			"%w: provider handoff workspace differs from the ward run identity",
 			ErrUnsupportedStart,
 		)
-	case hs.Seed.Mode != ward.SeedBaseCheckout:
-		return ward.HandoffSpec{}, fmt.Errorf(
+	case hs.Seed.Mode != runnerio.SeedBaseCheckout:
+		return runnerio.HandoffSpec{}, fmt.Errorf(
 			"%w: provider handoff seed mode differs from the durable input",
 			ErrUnsupportedStart,
 		)
 	case hs.Seed.SourceDir != providerInput.Seed:
-		return ward.HandoffSpec{}, fmt.Errorf(
+		return runnerio.HandoffSpec{}, fmt.Errorf(
 			"%w: provider handoff seed source differs from the durable input",
 			ErrUnsupportedStart,
 		)
 	case hs.Seed.Base != providerInput.Spec.Base:
-		return ward.HandoffSpec{}, fmt.Errorf(
+		return runnerio.HandoffSpec{}, fmt.Errorf(
 			"%w: provider handoff base differs from the durable input",
 			ErrUnsupportedStart,
 		)
 	case hs.Agent.Image != string(providerInput.Spec.ImageRef):
-		return ward.HandoffSpec{}, fmt.Errorf(
+		return runnerio.HandoffSpec{}, fmt.Errorf(
 			"%w: provider handoff image differs from the durable input",
 			ErrUnsupportedStart,
 		)
 	case hs.Agent.EgressProfile != providerInput.Spec.EgressProfile:
-		return ward.HandoffSpec{}, fmt.Errorf(
+		return runnerio.HandoffSpec{}, fmt.Errorf(
 			"%w: provider handoff egress profile differs from the durable input",
 			ErrUnsupportedStart,
 		)
 	case len(hs.RegistryHosts) != 0:
-		return ward.HandoffSpec{}, fmt.Errorf(
+		return runnerio.HandoffSpec{}, fmt.Errorf(
 			"%w: provider handoff chose a registry set; it comes from the run's policy",
 			ErrUnsupportedStart,
 		)
 	case hs.BuildCache != nil:
-		return ward.HandoffSpec{}, fmt.Errorf(
+		return runnerio.HandoffSpec{}, fmt.Errorf(
 			"%w: provider handoff chose a build cache; it comes from the daemon",
 			ErrUnsupportedStart,
 		)
 	case !vendorInstructionsEqual(hs.Agent.VendorInstructions, in.Instructions):
-		return ward.HandoffSpec{}, fmt.Errorf(
+		return runnerio.HandoffSpec{}, fmt.Errorf(
 			"%w: provider handoff vendor instructions differ from the durable input",
 			ErrUnsupportedStart,
 		)
 	case len(hs.Agent.CredentialMounts) != 1:
-		return ward.HandoffSpec{}, fmt.Errorf(
+		return runnerio.HandoffSpec{}, fmt.Errorf(
 			"%w: provider handoff must carry exactly one identity-bound credential mount",
 			ErrUnsupportedStart,
 		)
 	case (providerInput.Spec.AuthIdentityID == "") != (hs.AuthStoreLease == nil):
-		return ward.HandoffSpec{}, fmt.Errorf(
+		return runnerio.HandoffSpec{}, fmt.Errorf(
 			"%w: provider handoff auth-store lease presence differs from the durable input",
 			ErrUnsupportedStart,
 		)
 	case hs.AuthStoreLease != nil &&
 		hs.AuthStoreLease.AuthIdentityID != providerInput.Spec.AuthIdentityID:
-		return ward.HandoffSpec{}, fmt.Errorf(
+		return runnerio.HandoffSpec{}, fmt.Errorf(
 			"%w: provider handoff auth identity differs from the durable input",
 			ErrUnsupportedStart,
 		)
 	case hs.AuthStoreLease != nil && hs.AuthStoreLease.Holder != providerInput.InvocationID:
-		return ward.HandoffSpec{}, fmt.Errorf(
+		return runnerio.HandoffSpec{}, fmt.Errorf(
 			"%w: provider handoff lease holder differs from the durable input",
 			ErrUnsupportedStart,
 		)
@@ -305,34 +306,34 @@ func (d *Driver) handoffSpecWithoutBuildCache(ctx context.Context, in intent) (w
 	mount := hs.Agent.CredentialMounts[0]
 	switch {
 	case mount.Target != d.credentialMount.Target:
-		return ward.HandoffSpec{}, fmt.Errorf(
+		return runnerio.HandoffSpec{}, fmt.Errorf(
 			"%w: provider handoff credential target differs from the configured topology",
 			ErrUnsupportedStart,
 		)
 	case mount.Manifest != d.credentialMount.Manifest:
-		return ward.HandoffSpec{}, fmt.Errorf(
+		return runnerio.HandoffSpec{}, fmt.Errorf(
 			"%w: provider handoff credential manifest differs from the configured topology",
 			ErrUnsupportedStart,
 		)
 	case mount.Writable != d.credentialMount.Writable:
-		return ward.HandoffSpec{}, fmt.Errorf(
+		return runnerio.HandoffSpec{}, fmt.Errorf(
 			"%w: provider handoff credential writability differs from the configured topology",
 			ErrUnsupportedStart,
 		)
 	}
 	var keys []domain.PolicyKey
 	if err := json.Unmarshal(in.Inputs.Policy, &keys); err != nil {
-		return ward.HandoffSpec{}, fmt.Errorf("%w: decode durable policy: %w", ErrUnsupportedStart, err)
+		return runnerio.HandoffSpec{}, fmt.Errorf("%w: decode durable policy: %w", ErrUnsupportedStart, err)
 	}
-	sizes, err := ward.ResolveLaunchSizes(keys, ward.LaunchBound{})
+	sizes, err := runnerio.ResolveLaunchSizes(keys, runnerio.LaunchBound{})
 	if err != nil {
-		return ward.HandoffSpec{}, fmt.Errorf("%w: %w", ErrUnsupportedStart, err)
+		return runnerio.HandoffSpec{}, fmt.Errorf("%w: %w", ErrUnsupportedStart, err)
 	}
-	hs.Class, hs.Size = ward.LaunchWriter, sizes.Writer
+	hs.Class, hs.Size = runnerio.LaunchWriter, sizes.Writer
 	if providerInput.Spec.EgressProfile == domain.EgressProviderRegistry {
 		hosts, err := d.handoffRegistryHosts(ctx, in, keys)
 		if err != nil {
-			return ward.HandoffSpec{}, err
+			return runnerio.HandoffSpec{}, err
 		}
 		hs.RegistryHosts = hosts
 	}
@@ -408,7 +409,7 @@ func (d *Driver) startRegistryHosts(ctx context.Context, spec exec.StartSpec, po
 	return set.Hosts, nil
 }
 
-func detachProviderHandoffSpec(hs ward.HandoffSpec) ward.HandoffSpec {
+func detachProviderHandoffSpec(hs runnerio.HandoffSpec) runnerio.HandoffSpec {
 	hs.Agent.PromptFile = hs.Agent.PromptFile.Clone()
 	hs.Agent.Inputs = slices.Clone(hs.Agent.Inputs)
 	hs.Agent.Command = slices.Clone(hs.Agent.Command)
@@ -423,7 +424,7 @@ func detachProviderHandoffSpec(hs ward.HandoffSpec) ward.HandoffSpec {
 	return hs
 }
 
-func vendorInstructionsEqual(a, b ward.VendorInstructions) bool {
+func vendorInstructionsEqual(a, b runnerio.VendorInstructions) bool {
 	return a.Vendor == b.Vendor && a.Delivery == b.Delivery &&
 		a.Present == b.Present && a.Digest == b.Digest && slices.Equal(a.Body, b.Body)
 }
@@ -443,7 +444,7 @@ func New(cfg Config) (*Driver, error) {
 		return nil, newError("credential mount target carries a CLI delimiter")
 	case !cleanAbsoluteRoot(cfg.CredentialMount.Target):
 		return nil, newError("credential mount target must be a clean absolute path")
-	case !slices.Contains(ward.AllCredentialManifestPolicies, cfg.CredentialMount.Manifest):
+	case !slices.Contains(runnerio.AllCredentialManifestPolicies, cfg.CredentialMount.Manifest):
 		return nil, newError("credential mount manifest is invalid")
 	case cfg.CredentialMount.Writable:
 		return nil, newError("credential mount must be read-only under subscription_contained")
@@ -645,7 +646,7 @@ func (d *Driver) StartWithInputs(
 	if err != nil {
 		return err
 	}
-	instructions, err := ward.VendorInstructionsFromStageInputs(inputs)
+	instructions, err := runnerio.VendorInstructionsFromStageInputs(inputs)
 	if err != nil {
 		return err
 	}
@@ -760,7 +761,7 @@ func (d *Driver) SetRecoveryObserver(observe func(context.Context, domain.RunID,
 }
 
 func (d *Driver) SetBuildCache(
-	choose func(ctx context.Context, base domain.BaseRevision, image domain.ImageRef, checkoutDir string) ward.BuildCacheSource,
+	choose func(ctx context.Context, base domain.BaseRevision, image domain.ImageRef, checkoutDir string) runnerio.BuildCacheSource,
 ) {
 	d.buildCache = choose
 }
@@ -802,7 +803,7 @@ func (d *Driver) Close(ctx context.Context) error {
 	for _, ref := range sessions {
 		if ref.phase == phaseRunning && !ref.cordoned {
 			if err := d.gate.RequestCancellation(ctx, ref.runID); err != nil &&
-				!errors.Is(err, ward.ErrJournalRecordNotFound) {
+				!errors.Is(err, runnerio.ErrJournalRecordNotFound) {
 				closeErrs = append(closeErrs, fmt.Errorf(
 					"close %s: cancellation intent for %s: %w",
 					d.errorPrefix, ref.runID, err,
@@ -1205,7 +1206,7 @@ func (d *Driver) cancel(ctx context.Context, id domain.InvocationID, commitLive 
 		}
 	}
 	cancelErr := d.requestCancellation(ctx, in)
-	preJournal := errors.Is(cancelErr, ward.ErrJournalRecordNotFound) || errors.Is(cancelErr, ErrCordonNoRun)
+	preJournal := errors.Is(cancelErr, runnerio.ErrJournalRecordNotFound) || errors.Is(cancelErr, ErrCordonNoRun)
 	if cancelErr != nil && !preJournal {
 		return fmt.Errorf("invocation %s cancellation intent: %w", id, cancelErr)
 	}

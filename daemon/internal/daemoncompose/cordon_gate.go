@@ -19,8 +19,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/exportscan"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 type cordonLauncher interface {
@@ -50,8 +50,8 @@ type cordonGate struct {
 	facts      func() *cordon.HostFacts
 	lost       func(context.Context) (bool, error)
 	admission  func(context.Context, domain.InvocationID) (domain.ExecutionAdmission, error)
-	readToken  func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error)
-	inputBlobs ward.InputBlobSource
+	readToken  func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error)
+	inputBlobs runnerio.InputBlobSource
 	unattended bool
 	scanRoot   string
 	logger     *slog.Logger
@@ -66,8 +66,8 @@ var (
 
 type cordonGateConfig struct {
 	store        *store.Store
-	readToken    func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error)
-	inputBlobs   ward.InputBlobSource
+	readToken    func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error)
+	inputBlobs   runnerio.InputBlobSource
 	unattended   bool
 	scanRoot     string
 	logger       *slog.Logger
@@ -230,23 +230,23 @@ func (g *cordonGate) takeDesktop(ctx context.Context) (done func(), err error) {
 
 func (g *cordonGate) launchCredential(
 	ctx context.Context, id domain.InvocationID,
-) (domain.RunnerBackendClass, ward.SetupToken, bool, error) {
+) (domain.RunnerBackendClass, runnerio.SetupToken, bool, error) {
 	admission, err := g.admission(ctx, id)
 	if err != nil {
-		return "", ward.SetupToken{}, false, fmt.Errorf("read the admission of %s: %w", id, err)
+		return "", runnerio.SetupToken{}, false, fmt.Errorf("read the admission of %s: %w", id, err)
 	}
 	class := domain.RunnerBackendClass(admission.Backend)
 	if !launchable(class, g.host) {
-		return "", ward.SetupToken{}, false, fmt.Errorf(
+		return "", runnerio.SetupToken{}, false, fmt.Errorf(
 			"admission %s names backend %q, which this host's cordon doesn't launch", id, admission.Backend)
 	}
 	binding := admission.AgentBinding
 	if binding == nil {
-		return "", ward.SetupToken{}, false, fmt.Errorf("admission %s binds no enrollment generation", id)
+		return "", runnerio.SetupToken{}, false, fmt.Errorf("admission %s binds no enrollment generation", id)
 	}
 	token, err := g.readToken(ctx, binding.EnrollmentID, binding.EnrollmentGeneration)
 	if err != nil {
-		return "", ward.SetupToken{}, false, fmt.Errorf("enrollment %s generation %d: %w",
+		return "", runnerio.SetupToken{}, false, fmt.Errorf("enrollment %s generation %d: %w",
 			binding.EnrollmentID, binding.EnrollmentGeneration, err)
 	}
 	return class, token, g.requiresProof(admission), nil
@@ -392,8 +392,8 @@ func (g *cordonGate) end(
 	return out, nil
 }
 
-func (g *cordonGate) failureEvidence(ctx context.Context, transcriptPath, stderrPath string) (*ward.FailureEvidence, error) {
-	unavailable := &ward.FailureEvidence{Unavailable: true}
+func (g *cordonGate) failureEvidence(ctx context.Context, transcriptPath, stderrPath string) (*runnerio.FailureEvidence, error) {
+	unavailable := &runnerio.FailureEvidence{Unavailable: true}
 	transcript, ok, err := readBounded(transcriptPath)
 	if err != nil {
 		return nil, err
@@ -409,7 +409,7 @@ func (g *cordonGate) failureEvidence(ctx context.Context, transcriptPath, stderr
 	if ok {
 		body = append(body, stderr...)
 	}
-	if len(body) > ward.MaxFailureTranscriptBytes || !utf8.Valid(body) {
+	if len(body) > runnerio.MaxFailureTranscriptBytes || !utf8.Valid(body) {
 		return unavailable, nil
 	}
 	refused, err := g.scanRefuses(ctx, body)
@@ -419,7 +419,7 @@ func (g *cordonGate) failureEvidence(ctx context.Context, transcriptPath, stderr
 	if refused {
 		return unavailable, nil
 	}
-	return &ward.FailureEvidence{Body: body, Digest: contentaddr.Sum(body)}, nil
+	return &runnerio.FailureEvidence{Body: body, Digest: contentaddr.Sum(body)}, nil
 }
 
 func readBounded(path string) ([]byte, bool, error) {
@@ -430,7 +430,7 @@ func readBounded(path string) ([]byte, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	if !info.Mode().IsRegular() || info.Size() > ward.MaxFailureTranscriptBytes {
+	if !info.Mode().IsRegular() || info.Size() > runnerio.MaxFailureTranscriptBytes {
 		return nil, false, nil
 	}
 	f, err := os.Open(path) //nolint:gosec // G304: a path the cordon derived from its runs root
@@ -438,11 +438,11 @@ func readBounded(path string) ([]byte, bool, error) {
 		return nil, false, err
 	}
 	defer f.Close() //nolint:errcheck // read-only
-	body, err := io.ReadAll(io.LimitReader(f, ward.MaxFailureTranscriptBytes+1))
+	body, err := io.ReadAll(io.LimitReader(f, runnerio.MaxFailureTranscriptBytes+1))
 	if err != nil {
 		return nil, false, err
 	}
-	return body, len(body) <= ward.MaxFailureTranscriptBytes, nil
+	return body, len(body) <= runnerio.MaxFailureTranscriptBytes, nil
 }
 
 func (g *cordonGate) scanRefuses(ctx context.Context, body []byte) (bool, error) {
@@ -461,7 +461,7 @@ func (g *cordonGate) scanRefuses(ctx context.Context, body []byte) (bool, error)
 	switch {
 	case err == nil:
 		return false, nil
-	case errors.Is(err, ward.ErrOutputScanRefused):
+	case errors.Is(err, runnerio.ErrOutputScanRefused):
 		return true, nil
 	case ctx.Err() != nil:
 		return false, ctx.Err()

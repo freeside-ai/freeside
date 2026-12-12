@@ -21,6 +21,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/contract"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
@@ -283,7 +284,7 @@ func (h *cordonedReviewHarness) Restart(t *testing.T) exec.ReviewSource {
 		h.kill()
 	}
 	h.gone = make(chan struct{})
-	token, err := ward.NewSetupToken([]byte("sk-ant-oat-" + strings.Repeat("x", 40)))
+	token, err := runnerio.NewSetupToken([]byte("sk-ant-oat-" + strings.Repeat("x", 40)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,11 +295,11 @@ func (h *cordonedReviewHarness) Restart(t *testing.T) exec.ReviewSource {
 	access := testCodexAccessSnapshot(t)
 	source, err := newCordonedReviewSource(cordonedReviewConfig{
 		vendor: vendor, codexIdentity: fake.ReviewAdmission(domain.RoleReviewer, "run-1", "review-0").AuthIdentityID,
-		codexAccess: func(context.Context, domain.RunID) (ward.CodexAccessSnapshot, error) { return access, nil },
+		codexAccess: func(context.Context, domain.RunID) (runnerio.CodexAccessSnapshot, error) { return access, nil },
 		backend:     &fakeReviewCordonView{cordon: h.cordon, gone: h.gone},
 		journal:     mortalReviewJournal{CodexReviewJournal: h.journal, gone: h.gone},
 		artifacts:   h.blobs,
-		readToken: func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error) {
+		readToken: func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error) {
 			return token, nil
 		},
 		prove:               func(context.Context) error { return nil },
@@ -427,8 +428,8 @@ func TestCordonedReviewStartFailureEndsTheReviewUnlessItIsTransient(t *testing.T
 	}
 
 	tokenless := domain.InvocationID("review-tokenless")
-	h.source.cfg.readToken = func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error) {
-		return ward.SetupToken{}, errors.New("the generation's setup token is gone")
+	h.source.cfg.readToken = func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error) {
+		return runnerio.SetupToken{}, errors.New("the generation's setup token is gone")
 	}
 	req := h.Prepare(t, tokenless, contract.Scenario{})
 	if err := h.source.RequestReview(ctx, tokenless, req); exec.ClassifyReviewSourceFailure(err) != domain.ReviewFailureConfiguration {
@@ -544,10 +545,10 @@ func TestReviewSourceByClassFailsClosedOnAnUnreadAdmission(t *testing.T) {
 	}
 }
 
-func testCodexAccessSnapshot(t *testing.T) ward.CodexAccessSnapshot {
+func testCodexAccessSnapshot(t *testing.T) runnerio.CodexAccessSnapshot {
 	t.Helper()
 	payload := base64.RawURLEncoding.EncodeToString(fmt.Appendf(nil, `{"exp":%d}`, time.Now().Add(4*time.Hour).Unix()))
-	snapshot, err := ward.NewCodexAccessSnapshot(fmt.Appendf(nil,
+	snapshot, err := runnerio.NewCodexAccessSnapshot(fmt.Appendf(nil,
 		`{"auth_mode":"chatgpt","OPENAI_API_KEY":null,"tokens":{"id_token":"fixture-id","access_token":"h.%s.s","refresh_token":""}}`,
 		payload))
 	if err != nil {
@@ -572,16 +573,16 @@ func TestCordonedCodexReviewRefusesBeforeItLaunches(t *testing.T) {
 		},
 		"a snapshot that won't cover the review": {
 			setup: func(h *cordonedReviewHarness) {
-				h.source.cfg.codexAccess = func(context.Context, domain.RunID) (ward.CodexAccessSnapshot, error) {
-					return ward.CodexAccessSnapshot{}, fmt.Errorf("%w: the access token expires too soon", ward.ErrInvalidCodexReviewSpec)
+				h.source.cfg.codexAccess = func(context.Context, domain.RunID) (runnerio.CodexAccessSnapshot, error) {
+					return runnerio.CodexAccessSnapshot{}, fmt.Errorf("%w: the access token expires too soon", runnerio.ErrInvalidCodexReviewSpec)
 				}
 			},
 			want: domain.ReviewFailureConfiguration,
 		},
 		"a refresh that didn't finish": {
 			setup: func(h *cordonedReviewHarness) {
-				h.source.cfg.codexAccess = func(context.Context, domain.RunID) (ward.CodexAccessSnapshot, error) {
-					return ward.CodexAccessSnapshot{}, errors.New("the identity lease is held")
+				h.source.cfg.codexAccess = func(context.Context, domain.RunID) (runnerio.CodexAccessSnapshot, error) {
+					return runnerio.CodexAccessSnapshot{}, errors.New("the identity lease is held")
 				}
 			},
 			want: domain.ReviewFailureTransient,

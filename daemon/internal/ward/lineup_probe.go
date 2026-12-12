@@ -379,7 +379,7 @@ func (r *lineupProbeRun) probe(ctx context.Context, p LineupProbe) (LineupProbeO
 	if err != nil {
 		return LineupProbeOutput{}, err
 	}
-	if err := r.openEgress(ctx, p.Credential.mode.providerEndpoints()); err != nil {
+	if err := r.openEgress(ctx, codexAuthProviderEndpoints(p.Credential.mode)); err != nil {
 		return LineupProbeOutput{}, err
 	}
 	spec := ContainerSpec{

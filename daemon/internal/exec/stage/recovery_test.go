@@ -21,7 +21,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/gitenv"
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 type blockingSeeder struct {
@@ -101,7 +101,7 @@ func orphanInvocation(
 ) intent {
 	t.Helper()
 	inputs := stageInputs(t, &spec)
-	instructions, err := ward.VendorInstructionsFromStageInputs(inputs)
+	instructions, err := runnerio.VendorInstructionsFromStageInputs(inputs)
 	if err != nil {
 		t.Fatalf("vendor instructions: %v", err)
 	}
@@ -174,7 +174,7 @@ func TestRecoveryErrorPreservesTheRunningIntent(t *testing.T) {
 	ctx := context.Background()
 	recoveryErr := errors.New("temporary journal read failure")
 	gate := &stubGate{
-		recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
+		recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
 			return nil, recoveryErr
 		},
 	}
@@ -203,8 +203,8 @@ func TestRecoveredLossLogsItsCause(t *testing.T) {
 	const cause = "adoption failed at the export verification: output scan refused the export: " +
 		`workspace file "key.pem" matched credential rule pem_private_key`
 	gate := &stubGate{
-		recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
-			return &ward.RecoveryResult{Outcome: ward.RecoveryLoss, LossCause: cause}, nil
+		recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
+			return &runnerio.RecoveryResult{Outcome: runnerio.RecoveryLoss, LossCause: cause}, nil
 		},
 	}
 	d := newTestDriver(t, gate, newStubExports())
@@ -230,9 +230,9 @@ func TestRecoveredWriterFailureCommitsCanonicalOutcome(t *testing.T) {
 	ctx := context.Background()
 	outcomes := newStubExports()
 	gate := &stubGate{
-		recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
-			return &ward.RecoveryResult{
-				Outcome: ward.RecoveryFailed, FailureStatus: 7,
+		recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
+			return &runnerio.RecoveryResult{
+				Outcome: runnerio.RecoveryFailed, FailureStatus: 7,
 			}, nil
 		},
 	}
@@ -261,9 +261,9 @@ func TestRecoveredPreparationFailureNamesTheEnvironmentFault(t *testing.T) {
 	ctx := context.Background()
 	outcomes := newStubExports()
 	gate := &stubGate{
-		recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
-			return &ward.RecoveryResult{
-				Outcome: ward.RecoveryFailed, FailureStatus: testPrepareFailedStatus,
+		recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
+			return &runnerio.RecoveryResult{
+				Outcome: runnerio.RecoveryFailed, FailureStatus: testPrepareFailedStatus,
 			}, nil
 		},
 	}
@@ -286,8 +286,8 @@ func TestRecoveredCancellationCommitsCanonicalOutcome(t *testing.T) {
 	ctx := context.Background()
 	outcomes := newStubExports()
 	gate := &stubGate{
-		recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
-			return &ward.RecoveryResult{Outcome: ward.RecoveryCanceled}, nil
+		recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
+			return &runnerio.RecoveryResult{Outcome: runnerio.RecoveryCanceled}, nil
 		},
 	}
 	d := newTestDriver(t, gate, outcomes)
@@ -383,15 +383,15 @@ func TestLiveHandoffErrorRetriesRecoveryWithoutRestart(t *testing.T) {
 	ctx := context.Background()
 	recoveryCalls := 0
 	gate := &stubGate{
-		handoffFn: func(ward.HandoffSpec) (*ward.HandoffResult, error) {
+		handoffFn: func(runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
 			return nil, errors.New("handoff returned before teardown was proven")
 		},
-		recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
+		recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
 			recoveryCalls++
 			if recoveryCalls == 1 {
 				return nil, errors.New("temporary journal read failure")
 			}
-			return &ward.RecoveryResult{Outcome: ward.RecoveryLoss}, nil
+			return &runnerio.RecoveryResult{Outcome: runnerio.RecoveryLoss}, nil
 		},
 	}
 	d := newTestDriver(t, gate, newStubExports())
@@ -431,7 +431,7 @@ func TestHandoffReturnPersistenceRetriesBeforeClosedJournalRecovery(t *testing.T
 		release func() error
 	)
 	gate := &stubGate{
-		handoffFn: func(ward.HandoffSpec) (*ward.HandoffResult, error) {
+		handoffFn: func(runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
 			manifest := export.Manifest{Version: export.ManifestVersion, Entries: []export.Entry{}}
 			body, err := manifest.Encode()
 			if err != nil {
@@ -448,12 +448,12 @@ func TestHandoffReturnPersistenceRetriesBeforeClosedJournalRecovery(t *testing.T
 				return nil, err
 			}
 			now = completedAt
-			return &ward.HandoffResult{
+			return &runnerio.HandoffResult{
 				ExportDir: outDir, Manifest: manifest,
-				Workspace: ward.WorkspaceObservation{ObservedBaseSHA: testBase.BaseSHA},
+				Workspace: runnerio.WorkspaceObservation{ObservedBaseSHA: testBase.BaseSHA},
 			}, nil
 		},
-		recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
+		recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
 			recovered = true
 			return nil, errors.New("closed journal must not be recovered")
 		},
@@ -524,7 +524,7 @@ func TestRecoveryReturnPersistenceRetriesBeforeClosedJournalRecovery(t *testing.
 		release func() error
 	)
 	gate := &stubGate{
-		recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
+		recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
 			recoveryCalls++
 			manifest := export.Manifest{Version: export.ManifestVersion, Entries: []export.Entry{}}
 			body, err := manifest.Encode()
@@ -542,9 +542,9 @@ func TestRecoveryReturnPersistenceRetriesBeforeClosedJournalRecovery(t *testing.
 				return nil, err
 			}
 			now = completedAt
-			return &ward.RecoveryResult{
-				Outcome: ward.RecoveryExported, ExportDir: outDir, Manifest: manifest,
-				Workspace: ward.WorkspaceObservation{ObservedBaseSHA: testBase.BaseSHA},
+			return &runnerio.RecoveryResult{
+				Outcome: runnerio.RecoveryExported, ExportDir: outDir, Manifest: manifest,
+				Workspace: runnerio.WorkspaceObservation{ObservedBaseSHA: testBase.BaseSHA},
 			}, nil
 		},
 		authenticateFn: func(string, string) error { return authErr },
@@ -607,7 +607,7 @@ func TestLiveImportPhasePersistenceRetriesBeforeCurrentPolicy(t *testing.T) {
 		release   func() error
 	)
 	gate := &stubGate{
-		handoffFn: func(ward.HandoffSpec) (*ward.HandoffResult, error) {
+		handoffFn: func(runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
 			manifest := export.Manifest{Version: export.ManifestVersion, Entries: []export.Entry{}}
 			body, err := manifest.Encode()
 			if err != nil {
@@ -620,9 +620,9 @@ func TestLiveImportPhasePersistenceRetriesBeforeCurrentPolicy(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(outDir, export.ManifestFilename), body, 0o600); err != nil {
 				return nil, err
 			}
-			return &ward.HandoffResult{
+			return &runnerio.HandoffResult{
 				ExportDir: outDir, Manifest: manifest,
-				Workspace: ward.WorkspaceObservation{ObservedBaseSHA: testBase.BaseSHA},
+				Workspace: runnerio.WorkspaceObservation{ObservedBaseSHA: testBase.BaseSHA},
 			}, nil
 		},
 		authenticateFn: func(string, string) error {
@@ -703,7 +703,7 @@ func TestRecoveredImportPhasePersistenceRetriesBeforeCurrentPolicy(t *testing.T)
 		release   func() error
 	)
 	gate := &stubGate{
-		recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
+		recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
 			manifest := export.Manifest{Version: export.ManifestVersion, Entries: []export.Entry{}}
 			body, err := manifest.Encode()
 			if err != nil {
@@ -716,9 +716,9 @@ func TestRecoveredImportPhasePersistenceRetriesBeforeCurrentPolicy(t *testing.T)
 			if err := os.WriteFile(filepath.Join(outDir, export.ManifestFilename), body, 0o600); err != nil {
 				return nil, err
 			}
-			return &ward.RecoveryResult{
-				Outcome: ward.RecoveryExported, ExportDir: outDir, Manifest: manifest,
-				Workspace: ward.WorkspaceObservation{ObservedBaseSHA: testBase.BaseSHA},
+			return &runnerio.RecoveryResult{
+				Outcome: runnerio.RecoveryExported, ExportDir: outDir, Manifest: manifest,
+				Workspace: runnerio.WorkspaceObservation{ObservedBaseSHA: testBase.BaseSHA},
 			}, nil
 		},
 		authenticateFn: func(string, string) error {
@@ -776,11 +776,11 @@ func TestPreHandoffCrashRerunsInsteadOfRecovering(t *testing.T) {
 		handoffStarted: func(string) (bool, error) {
 			return false, nil
 		},
-		recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
+		recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
 			recovered = true
 			return nil, errors.New("no journal record")
 		},
-		handoffFn: func(ward.HandoffSpec) (*ward.HandoffResult, error) {
+		handoffFn: func(runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
 			return nil, errors.New("handoff refused in this test")
 		},
 	}
@@ -946,7 +946,7 @@ func TestMarkedImportRequiresAuthenticatedRelease(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	gate := &stubGate{authenticateFn: func(string, string) error {
-		return ward.ErrInvalidJournalRecord
+		return runnerio.ErrInvalidJournalRecord
 	}}
 	exports := newStubExports()
 	d := newTestDriver(t, gate, exports)
@@ -958,7 +958,7 @@ func TestMarkedImportRequiresAuthenticatedRelease(t *testing.T) {
 	if err := d.recordCurrentImportStart(ctx, in); err != nil {
 		t.Fatal(err)
 	}
-	if failure := reconcileQuarantined(t, ctx, d); !errors.Is(failure.Err, ward.ErrInvalidJournalRecord) {
+	if failure := reconcileQuarantined(t, ctx, d); !errors.Is(failure.Err, runnerio.ErrInvalidJournalRecord) {
 		t.Fatalf("unproven released output accepted: %v", failure.Err)
 	}
 	if len(exports.records) != 0 || len(gate.specs) != 0 {
@@ -1068,10 +1068,10 @@ func TestLiveImportRefusalRemainsBoundToCurrentPolicy(t *testing.T) {
 		t.Fatalf("write manifest: %v", err)
 	}
 
-	gate := &stubGate{handoffFn: func(ward.HandoffSpec) (*ward.HandoffResult, error) {
-		return &ward.HandoffResult{
+	gate := &stubGate{handoffFn: func(runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
+		return &runnerio.HandoffResult{
 			ExportDir: outDir, Manifest: manifest,
-			Workspace: ward.WorkspaceObservation{ObservedBaseSHA: testBase.BaseSHA},
+			Workspace: runnerio.WorkspaceObservation{ObservedBaseSHA: testBase.BaseSHA},
 		}, nil
 	}}
 	d := newTestDriver(t, gate, newStubExports())
@@ -1468,11 +1468,11 @@ func testRecoveredExportCompletionTime(t *testing.T, completedAt time.Time) {
 	repo, base := emptyBaseRepo(t)
 	released := timestampTestExport(t, base)
 	now := fixedNow
-	gate := &stubGate{recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
+	gate := &stubGate{recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
 		now = completedAt
-		return &ward.RecoveryResult{
-			Outcome: ward.RecoveryExported, ExportDir: released.Dir, Manifest: released.Manifest,
-			Workspace: ward.WorkspaceObservation{ObservedBaseSHA: base},
+		return &runnerio.RecoveryResult{
+			Outcome: runnerio.RecoveryExported, ExportDir: released.Dir, Manifest: released.Manifest,
+			Workspace: runnerio.WorkspaceObservation{ObservedBaseSHA: base},
 		}, nil
 	}}
 	exports := newStubExports()
@@ -1552,7 +1552,7 @@ func TestRecoveredExportPhaseIsDurableBeforeImportResumes(t *testing.T) {
 	ctx := context.Background()
 	in := intent{}
 	var outDir string
-	gate := &stubGate{recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
+	gate := &stubGate{recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
 		manifest := export.Manifest{Version: export.ManifestVersion, Entries: []export.Entry{}}
 		body, err := manifest.Encode()
 		if err != nil {
@@ -1565,9 +1565,9 @@ func TestRecoveredExportPhaseIsDurableBeforeImportResumes(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(outDir, export.ManifestFilename), body, 0o600); err != nil {
 			return nil, err
 		}
-		return &ward.RecoveryResult{
-			Outcome: ward.RecoveryExported, ExportDir: outDir, Manifest: manifest,
-			Workspace: ward.WorkspaceObservation{ObservedBaseSHA: testBase.BaseSHA},
+		return &runnerio.RecoveryResult{
+			Outcome: runnerio.RecoveryExported, ExportDir: outDir, Manifest: manifest,
+			Workspace: runnerio.WorkspaceObservation{ObservedBaseSHA: testBase.BaseSHA},
 		}, nil
 	}}
 	d := newTestDriver(t, gate, newStubExports())
@@ -2198,7 +2198,7 @@ func TestRunningRecoveryIsNeverTerminalizedByGrace(t *testing.T) {
 	ctx := context.Background()
 	recoveryErr := errors.New("temporary journal read failure")
 	gate := &stubGate{
-		recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
+		recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
 			return nil, recoveryErr
 		},
 	}
@@ -2343,11 +2343,11 @@ func TestRecoveryEndedByShutdownRecordsCanceledNotFailed(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(outDir) })
-	gate := &stubGate{recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
+	gate := &stubGate{recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
 		cancel()
-		return &ward.RecoveryResult{
-			Outcome: ward.RecoveryExported, ExportDir: outDir, Manifest: manifest,
-			Workspace: ward.WorkspaceObservation{ObservedBaseSHA: testBase.BaseSHA},
+		return &runnerio.RecoveryResult{
+			Outcome: runnerio.RecoveryExported, ExportDir: outDir, Manifest: manifest,
+			Workspace: runnerio.WorkspaceObservation{ObservedBaseSHA: testBase.BaseSHA},
 		}, nil
 	}}
 	exports := newStubExports()
@@ -2375,10 +2375,10 @@ func TestRecoveryAuthorityConflictIsReportedByTheNextInspect(t *testing.T) {
 	ctx := context.Background()
 	repo, base := emptyBaseRepo(t)
 	released := timestampTestExport(t, base)
-	gate := &stubGate{recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
-		return &ward.RecoveryResult{
-			Outcome: ward.RecoveryExported, ExportDir: released.Dir, Manifest: released.Manifest,
-			Workspace: ward.WorkspaceObservation{ObservedBaseSHA: base},
+	gate := &stubGate{recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
+		return &runnerio.RecoveryResult{
+			Outcome: runnerio.RecoveryExported, ExportDir: released.Dir, Manifest: released.Manifest,
+			Workspace: runnerio.WorkspaceObservation{ObservedBaseSHA: base},
 		}, nil
 	}}
 	exports := newStubExports()

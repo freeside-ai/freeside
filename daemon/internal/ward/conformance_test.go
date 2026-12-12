@@ -260,7 +260,7 @@ func TestValidateAgentSpecLeasedViolations(t *testing.T) {
 	cfg := testConfig()
 	hs := testLeasedHandoffSpec()
 	names := namesFor(hs.RunID)
-	target := hs.leasedCredentialTarget()
+	target := leasedCredentialTarget(hs)
 
 	cases := []struct {
 		name   string
@@ -288,7 +288,7 @@ func TestValidateAgentSpecLeasedViolations(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			spec := buildAgentSpec(cfg, hs, names, testOwnershipLabel(), "http://127.0.0.1:12345", false)
 			tc.mutate(&spec)
-			err := validateAgentSpec(cfg, spec, names, target, hs.leasedCredentialWritable(), hs.Agent.LaunchState, false, false, false)
+			err := validateAgentSpec(cfg, spec, names, target, leasedCredentialWritable(hs), hs.Agent.LaunchState, false, false, false)
 			if !errors.Is(err, ErrConformance) {
 				t.Fatalf("validateAgentSpec = %v, want ErrConformance", err)
 			}

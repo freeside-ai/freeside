@@ -17,10 +17,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 type immediateShadowSource struct {
@@ -927,12 +927,12 @@ func TestShadowReviewRefusedForGoodLeavesItsMemoryWait(t *testing.T) {
 	completedAt := time.Date(2026, 11, 3, 10, 0, 0, 0, time.UTC)
 	current := completedAt.Add(time.Minute)
 	abandoned := 0
-	size := ward.DefaultLaunchSize(ward.LaunchReview).MemoryMiB
+	size := runnerio.DefaultLaunchSize(runnerio.LaunchReview).MemoryMiB
 	budget := size + 512
 	w := &productionPublicationWorkflow{
 		store: st, workDir: t.TempDir(), reviewAdmitter: fake.AdmitReview,
 		now:                 func() time.Time { return current },
-		launchBound:         ward.LaunchBound{BudgetMiB: budget, RuntimeVersion: ward.RuntimeNone},
+		launchBound:         runnerio.LaunchBound{BudgetMiB: budget, RuntimeVersion: runnerio.RuntimeNone},
 		shadowReviewFailure: func(domain.RunID, int, domain.ReviewFailureClass, error) { abandoned++ },
 	}
 	task := productionPublicationTask{RunID: runID, ProjectID: run.ProjectID}

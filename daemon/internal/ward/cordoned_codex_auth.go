@@ -1,48 +1,13 @@
 package ward
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
-
-type CodexAccessSnapshot struct {
-	body    []byte
-	expires time.Time
-}
-
-func NewCodexAccessSnapshot(body []byte) (CodexAccessSnapshot, error) {
-	expires, err := inspectCodexAuthSnapshot(CodexAuthSubscription, body)
-	if err != nil {
-		return CodexAccessSnapshot{}, fmt.Errorf("%w: access-only snapshot: %w", ErrInvalidCodexReviewSpec, err)
-	}
-	if expires == nil {
-		return CodexAccessSnapshot{}, fmt.Errorf("%w: access-only snapshot names no access token expiry", ErrInvalidCodexReviewSpec)
-	}
-	return CodexAccessSnapshot{body: bytes.Clone(body), expires: *expires}, nil
-}
-
-func (s CodexAccessSnapshot) Reveal() []byte     { return bytes.Clone(s.body) }
-func (s CodexAccessSnapshot) Expires() time.Time { return s.expires }
-func (s CodexAccessSnapshot) IsZero() bool       { return len(s.body) == 0 }
-
-const redactedCodexAccessSnapshot = "[Codex access snapshot]"
-
-func (CodexAccessSnapshot) String() string   { return redactedCodexAccessSnapshot }
-func (CodexAccessSnapshot) GoString() string { return redactedCodexAccessSnapshot }
-
-func (CodexAccessSnapshot) Format(f fmt.State, _ rune) {
-	io.WriteString(f, redactedCodexAccessSnapshot) //nolint:errcheck,gosec // fmt.State writes cannot be usefully handled
-}
-
-func (CodexAccessSnapshot) MarshalText() ([]byte, error) {
-	return []byte(redactedCodexAccessSnapshot), nil
-}
 
 type CordonedCodexAuth struct {
 	WorkflowRunID  domain.RunID
@@ -89,7 +54,7 @@ func (b *CodexReviewLifecycle) CordonedCodexAccessSnapshot(
 	if err != nil {
 		return CodexAccessSnapshot{}, err
 	}
-	if err := codexAccessCoversDeadline(ctx, cfg, launch.AuthIdentityID, snapshot.expires); err != nil {
+	if err := codexAccessCoversDeadline(ctx, cfg, launch.AuthIdentityID, snapshot.Expires()); err != nil {
 		return CodexAccessSnapshot{}, err
 	}
 	return snapshot, nil

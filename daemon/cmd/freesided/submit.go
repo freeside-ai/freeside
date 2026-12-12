@@ -23,6 +23,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/specify"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -427,7 +428,7 @@ func runSubmitCommand(ctx context.Context, cfg submitCommandConfig) (submitResul
 	if err != nil {
 		return submitResult{}, fmt.Errorf("submit: read publication metadata: %w", err)
 	}
-	if err := ward.RejectDuplicateJSONKeys(publicationFile.body); err != nil {
+	if err := strictjson.RejectDuplicateJSONKeys(publicationFile.body); err != nil {
 		return submitResult{}, fmt.Errorf("submit: decode publication metadata: %w", err)
 	}
 	var publication engine.ProductionPublication
@@ -454,7 +455,7 @@ func runSubmitCommand(ctx context.Context, cfg submitCommandConfig) (submitResul
 	publicationFile = submissionBytes(publicationBody)
 	publicationDigest := publicationFile.digest
 
-	if err := ward.RejectDuplicateJSONKeys(policyFile.body); err != nil {
+	if err := strictjson.RejectDuplicateJSONKeys(policyFile.body); err != nil {
 		return submitResult{}, fmt.Errorf("submit: decode resolved policy keys: %w", err)
 	}
 	var keys []domain.PolicyKey
@@ -480,7 +481,7 @@ func runSubmitCommand(ctx context.Context, cfg submitCommandConfig) (submitResul
 		if err != nil {
 			return submitResult{}, fmt.Errorf("submit: read work-unit declaration: %w", err)
 		}
-		if err := ward.RejectDuplicateJSONKeys(workUnitFile.body); err != nil {
+		if err := strictjson.RejectDuplicateJSONKeys(workUnitFile.body); err != nil {
 			return submitResult{}, fmt.Errorf("submit: decode work-unit declaration: %w", err)
 		}
 		var declared submittedWorkUnit
@@ -550,7 +551,7 @@ func runSubmitCommand(ctx context.Context, cfg submitCommandConfig) (submitResul
 			return submitResult{}, fmt.Errorf("submit: %w", err)
 		}
 	}
-	if _, err := ward.ResolveLaunchSizes(resolvedPolicy.Keys, ward.LaunchBound{}); err != nil {
+	if _, err := runnerio.ResolveLaunchSizes(resolvedPolicy.Keys, runnerio.LaunchBound{}); err != nil {
 		return submitResult{}, fmt.Errorf("submit: %w", err)
 	}
 	policyBody, err := json.Marshal(resolvedPolicy.Keys)
@@ -1028,7 +1029,7 @@ func validateSubmissionComposition(
 	body []byte, runID domain.RunID, identity compositionIdentity,
 	project domain.ProjectID, policy domain.ResolvedPolicy,
 ) (launch bool, err error) {
-	if err := ward.RejectDuplicateJSONKeys(body); err != nil {
+	if err := strictjson.RejectDuplicateJSONKeys(body); err != nil {
 		return false, err
 	}
 	var manifest compositionManifest

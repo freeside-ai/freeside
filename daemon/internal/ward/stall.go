@@ -8,17 +8,6 @@ import (
 	"time"
 )
 
-type StallReport struct {
-	Stalled        bool
-	MemoryPressure *MemoryPressure
-	Silence        *WriterSilence
-}
-
-type WriterSilence struct {
-	CPU  time.Duration
-	Over time.Duration
-}
-
 const maxCPUUsec = uint64(math.MaxInt64 / int64(time.Microsecond))
 
 func (base *cpuSample) silenceUntil(latest *cpuSample) *WriterSilence {
@@ -35,7 +24,7 @@ func (base *cpuSample) silenceUntil(latest *cpuSample) *WriterSilence {
 	}
 }
 
-func (r StallReport) sameState(other StallReport) bool {
+func sameStallState(r, other StallReport) bool {
 	return r.Stalled == other.Stalled && (r.MemoryPressure == nil) == (other.MemoryPressure == nil)
 }
 
@@ -98,7 +87,7 @@ func (w *stallWatch) poll(pressure *MemoryPressure, cpu *cpuSample) {
 	if silent && pressure == nil {
 		next.Silence = w.cpuBase.silenceUntil(cpu)
 	}
-	if next.sameState(w.reported) {
+	if sameStallState(next, w.reported) {
 		return
 	}
 	w.inFlight = true

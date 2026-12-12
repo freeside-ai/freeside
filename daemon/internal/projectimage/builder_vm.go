@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
@@ -18,7 +19,7 @@ const builderContainerID = "buildkit"
 
 var BuilderSize = proofSize
 
-var RegistrySize = ward.ContainerSize{CPUs: 4, MemoryMiB: 1024}
+var RegistrySize = runnerio.ContainerSize{CPUs: 4, MemoryMiB: 1024}
 
 var ErrContainerAbsenceUnproven = errors.New("project-image container absence is unproven")
 

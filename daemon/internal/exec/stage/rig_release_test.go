@@ -9,7 +9,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 func requireReleasedRuns(t *testing.T, gate *stubGate, want ...string) {
@@ -158,7 +158,7 @@ func TestPreJournalCancellationReleasesHandoffNamesOnceCommitted(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			gate := &stubGate{
-				cancelFn:       func(string) error { return ward.ErrJournalRecordNotFound },
+				cancelFn:       func(string) error { return runnerio.ErrJournalRecordNotFound },
 				handoffStarted: func(string) (bool, error) { return test.started, nil },
 			}
 			d := newTestDriver(t, gate, newStubExports())
@@ -217,7 +217,7 @@ func TestReconcileIntentSkipsACopyThatBecameTerminal(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	gate := &stubGate{
-		cancelFn:       func(string) error { return ward.ErrJournalRecordNotFound },
+		cancelFn:       func(string) error { return runnerio.ErrJournalRecordNotFound },
 		handoffStarted: func(string) (bool, error) { return false, nil },
 	}
 	d := newTestDriver(t, gate, newStubExports())

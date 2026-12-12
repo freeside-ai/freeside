@@ -21,7 +21,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/cordonhost"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 type fakeCordonLauncher struct {
@@ -159,9 +159,9 @@ func newTestCordonGate(t *testing.T, backend *fakeCordonLauncher, unattended boo
 			}
 			return testCordonAdmission(), nil
 		},
-		readToken: func(_ context.Context, id domain.ClientEnrollmentID, generation int) (ward.SetupToken, error) {
+		readToken: func(_ context.Context, id domain.ClientEnrollmentID, generation int) (runnerio.SetupToken, error) {
 			reads = append(reads, tokenRead{id, generation})
-			return ward.NewSetupToken([]byte(authAddTestToken))
+			return runnerio.NewSetupToken([]byte(authAddTestToken))
 		},
 		inputBlobs: testGateInputBlobs{},
 		unattended: unattended,
@@ -191,11 +191,11 @@ func testGateLaunch() stage.CordonLaunch {
 			Repo: "freeside-ai/candidate", BaseRef: "refs/heads/main", BaseSHA: strings.Repeat("a", 40),
 		},
 		Prompt: []byte("do the work"), Args: []string{"-p"},
-		Instructions: ward.VendorInstructions{
+		Instructions: runnerio.VendorInstructions{
 			Vendor: domain.AgentVendorClaude, Delivery: domain.VendorInstructionDeliveryAppendFile,
 			Present: true, Digest: domain.Digest(contentaddr.Sum([]byte(testGateInstruction))), Body: []byte(testGateInstruction),
 		},
-		Inputs: []ward.InputFile{
+		Inputs: []runnerio.InputFile{
 			{Name: "task/shot.png", Digest: domain.Digest(contentaddr.Sum([]byte("png"))), SizeBytes: 3},
 			{Name: "discussion/2/1.bin", Digest: domain.Digest(contentaddr.Sum([]byte("notes"))), SizeBytes: 5},
 		},
@@ -398,9 +398,9 @@ func TestCordonGateShutdownDuringTheTokenRead(t *testing.T) {
 	t.Parallel()
 	backend := newFakeCordonLauncher()
 	gate, _ := newTestCordonGate(t, backend, false)
-	gate.readToken = func(context.Context, domain.ClientEnrollmentID, int) (ward.SetupToken, error) {
+	gate.readToken = func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error) {
 		gate.Detach()
-		return ward.SetupToken{}, context.Canceled
+		return runnerio.SetupToken{}, context.Canceled
 	}
 	if _, err := gate.Launch(context.Background(), testGateLaunch()); !errors.Is(err, stage.ErrCordonDetached) {
 		t.Fatalf("Launch = %v, want detached", err)
@@ -448,7 +448,7 @@ func TestCordonGateFailureEvidence(t *testing.T) {
 		{"a Google refresh token withholds it", ptr(googleRefresh), "", cordon.EndedByExited, 1, "", true},
 		{"invalid UTF-8", ptr("\xff\xfe"), "", cordon.EndedByExited, 1, "", true},
 		{
-			"transcript and stderr past the bound together", ptr(strings.Repeat("a", ward.MaxFailureTranscriptBytes)), "boom\n",
+			"transcript and stderr past the bound together", ptr(strings.Repeat("a", runnerio.MaxFailureTranscriptBytes)), "boom\n",
 			cordon.EndedByExited, 1, "", true,
 		},
 	} {
@@ -513,7 +513,7 @@ func TestCordonPortError(t *testing.T) {
 		{"detached", fmt.Errorf("%w: run", cordon.ErrDetached), stage.ErrCordonDetached, false},
 		{"end unproven", &cordon.BlockedError{RunID: "r", Err: cordon.ErrRunEndUnproven}, stage.ErrCordonEndUnproven, false},
 		{"no run", fmt.Errorf("%w: r", cordon.ErrNoRun), stage.ErrCordonNoRun, false},
-		{"scan", &cordon.ScanRefusalError{Reason: "github_token in candidate.txt"}, ward.ErrOutputScanRefused, true},
+		{"scan", &cordon.ScanRefusalError{Reason: "github_token in candidate.txt"}, runnerio.ErrOutputScanRefused, true},
 		{"worktree replaced", cordon.ErrWorktreeReplaced, cordon.ErrWorktreeReplaced, true},
 		{"not exportable", fmt.Errorf("%w: r stalled", cordon.ErrNotExportable), cordon.ErrNotExportable, true},
 		{"canceled", fmt.Errorf("%w: %w: r", cordon.ErrCanceled, cordon.ErrNotExportable), stage.ErrCordonCanceled, false},
@@ -683,7 +683,7 @@ func TestCordonGateReadBoundedRefusesALinkAndAnOversizedFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	large := filepath.Join(dir, "large")
-	writeFixture(t, large, strings.Repeat("a", ward.MaxFailureTranscriptBytes+1))
+	writeFixture(t, large, strings.Repeat("a", runnerio.MaxFailureTranscriptBytes+1))
 	for name, path := range map[string]string{
 		"a link": link, "a file past the bound": large, "a directory": dir, "an absent file": filepath.Join(dir, "absent"),
 	} {

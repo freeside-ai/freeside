@@ -13,6 +13,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
@@ -694,7 +695,7 @@ func TestRebuildWithNoRecoveryComposedKeepsEveryBuildReservation(t *testing.T) {
 	earlier := &DaemonMemory{Store: memory.Store, Bound: memory.Bound, Now: time.Now}
 	left, err := earlier.TryReserve(t.Context(), DaemonWork{
 		Kind: domain.ReservationImageBuild, ID: "image-build-left",
-		Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1,
+		Size: runnerio.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -807,7 +808,7 @@ func TestLaneRebuildProvesAnEarlierPassesBuildGoneUnderItsOwnSlot(t *testing.T) 
 		input.RecipeDigest = verify.RecipeDigest(recipe)
 	})
 	rf.w.recipeReadTimeout = time.Minute
-	rf.w.newRoom = func(domain.ProjectImage, ward.ContainerSize) (ProductionVerificationRoom, error) {
+	rf.w.newRoom = func(domain.ProjectImage, runnerio.ContainerSize) (ProductionVerificationRoom, error) {
 		return upkeepRoom{recipe: recipe}, nil
 	}
 	var recovered []domain.InvocationID
@@ -859,7 +860,7 @@ func TestLaneRebuildLeavesItsTaskQueuedWhileTheBuilderTurnIsHeld(t *testing.T) {
 			})
 			rf.w.recipeReadTimeout = time.Minute
 			rooms := 0
-			rf.w.newRoom = func(domain.ProjectImage, ward.ContainerSize) (ProductionVerificationRoom, error) {
+			rf.w.newRoom = func(domain.ProjectImage, runnerio.ContainerSize) (ProductionVerificationRoom, error) {
 				rooms++
 				return upkeepRoom{recipe: recipe}, nil
 			}
@@ -918,7 +919,7 @@ func TestLaneRebuildGatesTheRecordedImageNotTheBuildersReturn(t *testing.T) {
 	}
 	rf.w.preparationDigest = projectimage.PreparationDigest()
 	rf.w.recipeReadTimeout = time.Minute
-	rf.w.newRoom = func(domain.ProjectImage, ward.ContainerSize) (ProductionVerificationRoom, error) {
+	rf.w.newRoom = func(domain.ProjectImage, runnerio.ContainerSize) (ProductionVerificationRoom, error) {
 		return upkeepRoom{recipe: recipe}, nil
 	}
 	rf.w.rebuild = &ProjectImageRebuild{

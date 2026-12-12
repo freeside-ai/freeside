@@ -14,7 +14,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 var testIntentEntry = testRunIDFor(testInvoke) + ".json"
@@ -89,11 +89,11 @@ func specFor(id domain.InvocationID) exec.StartSpec {
 }
 
 func lostRecoveryGate(failRun string, failErr error) *stubGate {
-	return &stubGate{recoverFn: func(runID string, _ ward.HandoffSpec) (*ward.RecoveryResult, error) {
+	return &stubGate{recoverFn: func(runID string, _ runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
 		if runID == failRun {
 			return nil, failErr
 		}
-		return &ward.RecoveryResult{Outcome: ward.RecoveryLoss}, nil
+		return &runnerio.RecoveryResult{Outcome: runnerio.RecoveryLoss}, nil
 	}}
 }
 

@@ -13,7 +13,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 var instructionBase = map[string]string{
@@ -62,9 +62,9 @@ func (s instructionSeeder) FetchBaseWorktree(_ context.Context, _, _, _, dir str
 	return nil
 }
 
-func hostInstructions(body string) ward.VendorInstructions {
+func hostInstructions(body string) runnerio.VendorInstructions {
 	sum := sha256.Sum256([]byte(body))
-	return ward.VendorInstructions{
+	return runnerio.VendorInstructions{
 		Vendor: domain.AgentVendorClaude, Present: true,
 		Digest: domain.Digest(contentaddr.Format(sum[:])), Body: []byte(body),
 	}
@@ -80,10 +80,10 @@ func TestLaunchGivesTheAgentTheBundleWardComposes(t *testing.T) {
 	if err := writeInstructionTree(base, instructionBase); err != nil {
 		t.Fatal(err)
 	}
-	absent := ward.VendorInstructions{Vendor: domain.AgentVendorClaude}
+	absent := runnerio.VendorInstructions{Vendor: domain.AgentVendorClaude}
 	for name, tc := range map[string]struct {
 		class domain.RunnerBackendClass
-		host  ward.VendorInstructions
+		host  runnerio.VendorInstructions
 	}{
 		"a host instruction":  {domain.BackendCordonedHostProcess, hostInstructions(hostInstructionBody)},
 		"no host instruction": {domain.BackendCordonedHostProcess, absent},
@@ -92,9 +92,9 @@ func TestLaunchGivesTheAgentTheBundleWardComposes(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			cfg := testConfig(t)
-			want, err := ward.ComposeClaudeInstructions(base, tc.host)
+			want, err := runnerio.ComposeClaudeInstructions(base, tc.host)
 			if err != nil {
-				t.Fatalf("ward.ComposeClaudeInstructions: %v", err)
+				t.Fatalf("runnerio.ComposeClaudeInstructions: %v", err)
 			}
 			if tc.class.NeedsSimulator() {
 				want = []byte(string(want) + "\n" + simulatorInstructions)
@@ -145,10 +145,10 @@ func TestLaunchRefusesInstructionsItCantVouchFor(t *testing.T) {
 	t.Parallel()
 	wrongDigest := hostInstructions(hostInstructionBody)
 	wrongDigest.Body = []byte("# Host\nSomething else.\n")
-	undeclared := ward.VendorInstructions{Vendor: domain.AgentVendorClaude, Body: []byte(hostInstructionBody)}
+	undeclared := runnerio.VendorInstructions{Vendor: domain.AgentVendorClaude, Body: []byte(hostInstructionBody)}
 	codex := hostInstructions(hostInstructionBody)
 	codex.Vendor = domain.AgentVendorCodex
-	for name, host := range map[string]ward.VendorInstructions{
+	for name, host := range map[string]runnerio.VendorInstructions{
 		"no stated instruction or absence": {},
 		"another vendor's":                 codex,
 		"a body its digest doesn't name":   wrongDigest,

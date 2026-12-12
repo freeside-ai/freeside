@@ -18,8 +18,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec/claude"
 	execfake "github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func TestRefusedStartedAttemptKeepsOneHold(t *testing.T) {
@@ -250,14 +250,14 @@ func (g *refusalHoldGate) park() {
 	<-g.stopped
 }
 
-func (g *refusalHoldGate) Handoff(context.Context, ward.HandoffSpec) (*ward.HandoffResult, error) {
+func (g *refusalHoldGate) Handoff(context.Context, runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
 	g.park()
 	return nil, errors.New("the gate stopped")
 }
 
 func (*refusalHoldGate) HandoffStarted(context.Context, string) (bool, error) { return true, nil }
 
-func (*refusalHoldGate) Recover(context.Context, string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
+func (*refusalHoldGate) Recover(context.Context, string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
 	return nil, errors.New("the gate can't see the run yet")
 }
 
@@ -266,7 +266,7 @@ func (*refusalHoldGate) RequestCancellation(context.Context, string) error { ret
 func (*refusalHoldGate) ReleaseFinishedHandoffs(context.Context, []string) {}
 
 func (*refusalHoldGate) ReadLiveTranscript(context.Context, string, int64, int) ([]byte, error) {
-	return nil, ward.ErrNoLiveWriter
+	return nil, runnerio.ErrNoLiveWriter
 }
 
 type refusalHoldCordon struct {

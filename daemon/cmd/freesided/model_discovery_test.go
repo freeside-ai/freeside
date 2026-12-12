@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
@@ -33,7 +34,7 @@ func TestDiscoverAfterEnrollment(t *testing.T) {
 	if listed := runAuthListForTest(t, dbPath); listed.Identities[0].Enrollments[0].ModelCatalog != nil {
 		t.Fatalf("an undiscovered enrollment lists a catalog: %+v", listed.Identities[0].Enrollments[0].ModelCatalog)
 	}
-	token, err := ward.NewSetupToken([]byte(authAddTestToken))
+	token, err := runnerio.NewSetupToken([]byte(authAddTestToken))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,13 +42,13 @@ func TestDiscoverAfterEnrollment(t *testing.T) {
 
 	st := storetest.Open(t, dbPath, store.Options{})
 	var stderr bytes.Buffer
-	discoverAfterEnrollment(t.Context(), st, func(context.Context, string, ward.SetupToken) (ward.ModelReport, error) {
+	discoverAfterEnrollment(t.Context(), st, func(context.Context, string, runnerio.SetupToken) (ward.ModelReport, error) {
 		return ward.ModelReport{}, errors.New("probe failed")
 	}, modelDiscoveryTestImage, token, enrollment, &stderr)
 	if !strings.Contains(stderr.String(), "warning: model discovery for "+string(enrollment)) {
 		t.Fatalf("stderr = %q", stderr.String())
 	}
-	discoverAfterEnrollment(t.Context(), st, func(context.Context, string, ward.SetupToken) (ward.ModelReport, error) {
+	discoverAfterEnrollment(t.Context(), st, func(context.Context, string, runnerio.SetupToken) (ward.ModelReport, error) {
 		return discoveredReport("opus"), nil
 	}, modelDiscoveryTestImage, token, enrollment, &stderr)
 	if err := st.Close(); err != nil {

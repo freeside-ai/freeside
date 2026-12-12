@@ -46,7 +46,7 @@ func observeCredentialVolumeProof(
 	scratchParent string,
 ) (credProof, SetupToken, error) {
 	fail := func(err error) (credProof, SetupToken, error) { return credProof{}, SetupToken{}, err }
-	if runtime == nil || exporterImage == "" || volume == "" || !manifest.valid() {
+	if runtime == nil || exporterImage == "" || volume == "" || !manifest.Valid() {
 		return fail(errors.New("credential manifest inspection requires a runtime, exporter image, volume, and policy"))
 	}
 	if scratchParent != "" && !cleanAbs(scratchParent) {

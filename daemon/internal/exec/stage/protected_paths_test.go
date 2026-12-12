@@ -14,7 +14,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 func protectingTrustProfile(t *testing.T) domain.AutomationTrustProfile {
@@ -129,7 +129,7 @@ func TestStartRecordsProtectedPathsAndReconstructs(t *testing.T) {
 	t.Run("new intent", func(t *testing.T) {
 		t.Parallel()
 		entered := make(chan struct{})
-		gate := &stubGate{handoffCtxFn: func(ctx context.Context, _ ward.HandoffSpec) (*ward.HandoffResult, error) {
+		gate := &stubGate{handoffCtxFn: func(ctx context.Context, _ runnerio.HandoffSpec) (*runnerio.HandoffResult, error) {
 			close(entered)
 			<-ctx.Done()
 			return nil, ctx.Err()
@@ -239,10 +239,10 @@ func TestRunningRecoveryRejectionKeepsItsCauseAndDetail(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	d, records, released, spec := protectedEditRecoveryDriver(t)
-	d.gate = &stubGate{recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
-		return &ward.RecoveryResult{
-			Outcome: ward.RecoveryExported, ExportDir: released.Dir, Manifest: released.Manifest,
-			Workspace: ward.WorkspaceObservation{ObservedBaseSHA: released.ObservedBaseSHA},
+	d.gate = &stubGate{recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
+		return &runnerio.RecoveryResult{
+			Outcome: runnerio.RecoveryExported, ExportDir: released.Dir, Manifest: released.Manifest,
+			Workspace: runnerio.WorkspaceObservation{ObservedBaseSHA: released.ObservedBaseSHA},
 		}, nil
 	}}
 	orphanWithSpec(t, d, phaseRunning, nil, spec)

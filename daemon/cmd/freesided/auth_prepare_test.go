@@ -17,8 +17,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 type authPrepareFixture struct {
@@ -56,7 +56,7 @@ func newAuthPrepareFixture(t *testing.T) *authPrepareFixture {
 	review := f.settings["review"].(map[string]any)
 	review["input_root"] = filepath.Join(base, "review")
 	review["auth_snapshot"] = filepath.Join(base, "review", "setup-token")
-	review["auth_mode"], review["model"] = string(ward.CodexAuthSetupToken), "claude-review-fixture-1"
+	review["auth_mode"], review["model"] = string(runnerio.CodexAuthSetupToken), "claude-review-fixture-1"
 	if err := os.WriteFile(review["auth_snapshot"].(string), []byte("fixture-token"), 0o600); err != nil {
 		t.Fatal(err)
 	}

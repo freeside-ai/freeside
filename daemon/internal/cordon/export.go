@@ -19,7 +19,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 	"github.com/freeside-ai/freeside/daemon/internal/exportscan"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 var (
@@ -34,7 +34,7 @@ type ScanRefusalError struct{ Reason string }
 
 func (e *ScanRefusalError) Error() string { return "cordon: " + e.Reason }
 
-func (e *ScanRefusalError) Unwrap() error { return ward.ErrOutputScanRefused }
+func (e *ScanRefusalError) Unwrap() error { return runnerio.ErrOutputScanRefused }
 
 type ExportRequest struct {
 	RunID      string
@@ -136,7 +136,7 @@ func (b *Backend) Export(ctx context.Context, req ExportRequest) (ExportResult, 
 
 func ScanExportDir(ctx context.Context, res ExportResult) error {
 	if err := (exportscan.Scanner{}).Scan(ctx, res.Dir); err != nil {
-		var refusal *ward.OutputScanRefusal
+		var refusal *runnerio.OutputScanRefusal
 		if errors.As(err, &refusal) {
 			return &ScanRefusalError{Reason: scanRefusalReason(refusal, res)}
 		}
@@ -281,7 +281,7 @@ func SyncTree(dir string) error {
 	return atomicfile.SyncDir(filepath.Dir(dir))
 }
 
-func scanRefusalReason(refusal *ward.OutputScanRefusal, res ExportResult) string {
+func scanRefusalReason(refusal *runnerio.OutputScanRefusal, res ExportResult) string {
 	rule := "an unnamed credential rule"
 	for _, known := range credentialpattern.All() {
 		if refusal.Rule == known.ID {

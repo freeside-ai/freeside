@@ -19,6 +19,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/claude"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
@@ -126,7 +127,7 @@ func RecordObservedAdapterConformance(
 }
 
 type adapterConformanceGate interface {
-	Handoff(context.Context, ward.HandoffSpec) (*ward.HandoffResult, error)
+	Handoff(context.Context, runnerio.HandoffSpec) (*runnerio.HandoffResult, error)
 }
 
 const adapterProofBudget = 3 * time.Minute
@@ -446,7 +447,7 @@ type adapterConformanceIntent struct {
 	Version      int
 	InvocationID domain.InvocationID
 	Agent        engine.RoleAgent
-	Spec         ward.HandoffSpec
+	Spec         runnerio.HandoffSpec
 }
 
 type adapterRecoveryPending struct{ error }
@@ -454,7 +455,7 @@ type adapterRecoveryPending struct{ error }
 type adapterRecoveryGate interface {
 	HandoffStarted(context.Context, string) (bool, error)
 	HandoffQuiescent(context.Context, string) error
-	Recover(context.Context, string, ward.HandoffSpec) (*ward.RecoveryResult, error)
+	Recover(context.Context, string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error)
 }
 
 func retireAdapterConformance(ctx context.Context, backend adapterRecoveryGate, intent adapterConformanceIntent, path string) error {

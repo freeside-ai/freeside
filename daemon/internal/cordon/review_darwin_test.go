@@ -9,12 +9,12 @@ import (
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 func hostReview(t *testing.T, id string, prompt string) ReviewRequest {
 	t.Helper()
-	token, err := ward.NewSetupToken([]byte(fixtureToken))
+	token, err := runnerio.NewSetupToken([]byte(fixtureToken))
 	if err != nil {
 		t.Fatal(err)
 	}

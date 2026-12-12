@@ -14,7 +14,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func prepareSubmission(cfg submitCommandConfig) (submitCommandConfig, error) {
@@ -200,7 +199,7 @@ func decodedSubmissionInput(role string, body []byte) (any, error) {
 	default:
 		return nil, errors.New("unknown submission input")
 	}
-	if err := ward.RejectDuplicateJSONKeys(body); err != nil {
+	if err := strictjson.RejectDuplicateJSONKeys(body); err != nil {
 		return nil, err
 	}
 	err := strictjson.Decode(body, value, utf8Policy, maxSubmissionFileBytes)

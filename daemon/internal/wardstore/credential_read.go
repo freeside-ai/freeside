@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
@@ -39,24 +40,24 @@ type CredentialReader struct {
 
 func (r CredentialReader) Read(
 	ctx context.Context, id domain.ClientEnrollmentID, ordinal int,
-) (ward.SetupToken, error) {
+) (runnerio.SetupToken, error) {
 	if r.Now == nil {
-		return ward.SetupToken{}, errCredentialReadNilDependency
+		return runnerio.SetupToken{}, errCredentialReadNilDependency
 	}
 	enrollment, err := r.enrollment(ctx, id)
 	if err != nil {
-		return ward.SetupToken{}, err
+		return runnerio.SetupToken{}, err
 	}
 	holdFor := r.HoldDuration
 	if holdFor == 0 {
 		holdFor = DefaultCredentialReadHold
 	}
 	if holdFor < 0 {
-		return ward.SetupToken{}, errors.New("credential read: negative hold duration")
+		return runnerio.SetupToken{}, errors.New("credential read: negative hold duration")
 	}
 	holder, err := newCredentialReadHolder()
 	if err != nil {
-		return ward.SetupToken{}, err
+		return runnerio.SetupToken{}, err
 	}
 	readCtx, cancel := context.WithTimeout(ctx, holdFor)
 	defer cancel()
@@ -69,16 +70,16 @@ func (r CredentialReader) Read(
 		return err
 	})
 	if errors.Is(err, store.ErrLeaseHeld) {
-		return ward.SetupToken{}, ErrCredentialReadMutationLeaseLive
+		return runnerio.SetupToken{}, ErrCredentialReadMutationLeaseLive
 	}
 	if err != nil {
-		return ward.SetupToken{}, fmt.Errorf("credential read: %w", err)
+		return runnerio.SetupToken{}, fmt.Errorf("credential read: %w", err)
 	}
 	defer r.releaseHold(ctx, hold)
 
 	token, err := r.read(readCtx, enrollment.ID, ordinal)
 	if err != nil {
-		return ward.SetupToken{}, err
+		return runnerio.SetupToken{}, err
 	}
 	err = r.Store.WriteInternal(readCtx, func(tx *store.InternalTx) error {
 		held, err := tx.GetAuthStoreReadHold(readCtx, enrollment.AuthIdentityID, holder)
@@ -98,24 +99,24 @@ func (r CredentialReader) Read(
 		return nil
 	})
 	if err != nil {
-		return ward.SetupToken{}, wrapCredentialRead(err)
+		return runnerio.SetupToken{}, wrapCredentialRead(err)
 	}
 	return token, nil
 }
 
 func (r CredentialReader) ReadUnheld(
 	ctx context.Context, id domain.ClientEnrollmentID, ordinal int,
-) (ward.SetupToken, error) {
+) (runnerio.SetupToken, error) {
 	enrollment, err := r.enrollment(ctx, id)
 	if err != nil {
-		return ward.SetupToken{}, err
+		return runnerio.SetupToken{}, err
 	}
 	token, err := r.read(ctx, enrollment.ID, ordinal)
 	if err != nil {
-		return ward.SetupToken{}, err
+		return runnerio.SetupToken{}, err
 	}
 	if _, err := r.currentGeneration(ctx, enrollment.ID, ordinal); err != nil {
-		return ward.SetupToken{}, err
+		return runnerio.SetupToken{}, err
 	}
 	return token, nil
 }
@@ -143,18 +144,18 @@ func (r CredentialReader) enrollment(
 
 func (r CredentialReader) read(
 	ctx context.Context, enrollment domain.ClientEnrollmentID, ordinal int,
-) (ward.SetupToken, error) {
+) (runnerio.SetupToken, error) {
 	generation, err := r.currentGeneration(ctx, enrollment, ordinal)
 	if err != nil {
-		return ward.SetupToken{}, err
+		return runnerio.SetupToken{}, err
 	}
 	seen, err := r.ReadSetupToken(ctx, generation.AuthStoreVolume)
 	if err != nil {
-		return ward.SetupToken{}, fmt.Errorf("credential read: %w", err)
+		return runnerio.SetupToken{}, fmt.Errorf("credential read: %w", err)
 	}
 	recorded := generation.StoreManifestDigest
 	if recorded == nil || (*recorded != seen.TokenDigest && *recorded != seen.TreeDigest) {
-		return ward.SetupToken{}, ErrCredentialReadDigestMismatch
+		return runnerio.SetupToken{}, ErrCredentialReadDigestMismatch
 	}
 	return seen.Token, nil
 }

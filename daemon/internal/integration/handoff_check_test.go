@@ -17,6 +17,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	inferencefake "github.com/freeside-ai/freeside/daemon/internal/inference/fake"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
@@ -472,7 +473,7 @@ func TestHandoffVerificationMemoryLimitBlocks(t *testing.T) {
 	p.advanceBaseBeforePublication(t, "UPSTREAM.md", "upstream change\n")
 	p.failHandoffVerification(t, func(room *productionRoom) {
 		room.runErr = &ward.MemoryLimitError{
-			Class: ward.LaunchVerification, Size: ward.DefaultLaunchSize(ward.LaunchVerification),
+			Class: runnerio.LaunchVerification, Size: runnerio.DefaultLaunchSize(runnerio.LaunchVerification),
 			Cause: errors.New("verification container exited 137"),
 		}
 	})

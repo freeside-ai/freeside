@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
@@ -23,7 +24,7 @@ func newDaemonMemory(t *testing.T, budgetMiB int) *DaemonMemory {
 	t.Helper()
 	return &DaemonMemory{
 		Store: storetest.Open(t, filepath.Join(t.TempDir(), "state.db"), store.Options{}),
-		Bound: ward.LaunchBound{BudgetMiB: budgetMiB, RuntimeVersion: ward.RuntimeNone},
+		Bound: runnerio.LaunchBound{BudgetMiB: budgetMiB, RuntimeVersion: runnerio.RuntimeNone},
 		Now:   time.Now,
 	}
 }
@@ -31,7 +32,7 @@ func newDaemonMemory(t *testing.T, budgetMiB int) *DaemonMemory {
 func daemonWork(id domain.InvocationID, memoryMiB int) DaemonWork {
 	return DaemonWork{
 		Kind: domain.ReservationProofPass, ID: id,
-		Size: ward.ContainerSize{CPUs: 1, MemoryMiB: memoryMiB}, VMs: 1,
+		Size: runnerio.ContainerSize{CPUs: 1, MemoryMiB: memoryMiB}, VMs: 1,
 	}
 }
 
@@ -235,7 +236,7 @@ func TestDaemonMemoryHeldAlertLifecycle(t *testing.T) {
 	now := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
 	m := &DaemonMemory{
 		Store: storetest.Open(t, filepath.Join(t.TempDir(), "state.db"), store.Options{}),
-		Bound: ward.LaunchBound{BudgetMiB: 8192, RuntimeVersion: "apple-container 1.1.0"},
+		Bound: runnerio.LaunchBound{BudgetMiB: 8192, RuntimeVersion: "apple-container 1.1.0"},
 		Now:   func() time.Time { return now },
 	}
 	if err := m.Recovered("unknown-probe").Release(t.Context(), errors.New("still running")); err != nil {
@@ -247,7 +248,7 @@ func TestDaemonMemoryHeldAlertLifecycle(t *testing.T) {
 
 	probe, err := m.TryReserve(t.Context(), DaemonWork{
 		Kind: domain.ReservationProbe, ID: "probe-kept",
-		Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1,
+		Size: runnerio.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -317,7 +318,7 @@ func TestDaemonMemoryHeldAlertLifecycle(t *testing.T) {
 
 	pass, err := m.TryReserve(t.Context(), DaemonWork{
 		Kind: domain.ReservationProofPass, ID: "proof-pass-1",
-		Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 2,
+		Size: runnerio.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 2,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -343,7 +344,7 @@ func TestDaemonMemoryHeldAlertLifecycle(t *testing.T) {
 	regID := domain.InvocationID("image-registry-5000")
 	regWork := DaemonWork{
 		Kind: domain.ReservationImageRegistry, ID: regID,
-		Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1,
+		Size: runnerio.ContainerSize{CPUs: 1, MemoryMiB: 1024}, VMs: 1,
 	}
 	now = now.Add(time.Minute)
 	reg1, err := m.TryReserve(t.Context(), regWork)
@@ -464,8 +465,8 @@ func TestDaemonMemoryListReleasableAddsOnlyHeldRegistries(t *testing.T) {
 	m := newDaemonMemory(t, daemonMemoryBudgetMiB)
 	for _, work := range []DaemonWork{
 		daemonWork("proof-pass-live", 512),
-		{Kind: domain.ReservationImageBuild, ID: "image-build-live", Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 512}, VMs: 1},
-		{Kind: domain.ReservationImageRegistry, ID: "image-registry-5000", Size: ward.ContainerSize{CPUs: 1, MemoryMiB: 512}, VMs: 1},
+		{Kind: domain.ReservationImageBuild, ID: "image-build-live", Size: runnerio.ContainerSize{CPUs: 1, MemoryMiB: 512}, VMs: 1},
+		{Kind: domain.ReservationImageRegistry, ID: "image-registry-5000", Size: runnerio.ContainerSize{CPUs: 1, MemoryMiB: 512}, VMs: 1},
 	} {
 		if _, err := m.TryReserve(t.Context(), work); err != nil {
 			t.Fatal(err)

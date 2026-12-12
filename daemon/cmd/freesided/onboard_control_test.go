@@ -37,12 +37,12 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/repotemplate"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/scheduler"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 const (
@@ -463,7 +463,7 @@ func newDaemonOnboardFixture(t *testing.T, opts daemonOnboardOptions) *daemonOnb
 	running := engine.NewRunningWork()
 	memory := &engine.DaemonMemory{
 		Store: st,
-		Bound: ward.LaunchBound{BudgetMiB: 16384, RuntimeVersion: ward.RuntimeNone},
+		Bound: runnerio.LaunchBound{BudgetMiB: 16384, RuntimeVersion: runnerio.RuntimeNone},
 		Now:   time.Now,
 	}
 	var rebuild *engine.ProjectImageRebuild
@@ -2833,7 +2833,7 @@ func newSynctestOnboardHarness(
 	running := engine.NewRunningWork()
 	memory := &engine.DaemonMemory{
 		Store: f.st,
-		Bound: ward.LaunchBound{BudgetMiB: 16384, RuntimeVersion: ward.RuntimeNone},
+		Bound: runnerio.LaunchBound{BudgetMiB: 16384, RuntimeVersion: runnerio.RuntimeNone},
 		Now:   time.Now,
 	}
 	rebuild := &engine.ProjectImageRebuild{

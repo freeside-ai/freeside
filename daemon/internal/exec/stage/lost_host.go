@@ -8,7 +8,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 func (d *Driver) onLostHost(ctx context.Context, spec exec.StartSpec) (bool, error) {
@@ -99,7 +99,7 @@ func (d *Driver) refuseLostHostStart(
 	if err != nil {
 		return err
 	}
-	instructions, err := ward.VendorInstructionsFromStageInputs(inputs)
+	instructions, err := runnerio.VendorInstructionsFromStageInputs(inputs)
 	if err != nil {
 		return err
 	}

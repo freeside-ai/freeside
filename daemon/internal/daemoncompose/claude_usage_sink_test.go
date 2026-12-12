@@ -10,6 +10,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/usagecollect"
@@ -35,7 +36,7 @@ func TestUsageCollectorsForProduction(t *testing.T) {
 func TestUsageCollectorsForAddsAntigravityOnlyForAnUnattendedCLIHeldReviewer(t *testing.T) {
 	t.Parallel()
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
-	reviewer := func(mode domain.OperatingMode, auth ward.CodexAuthMode) *ClaudeDriverConfig {
+	reviewer := func(mode domain.OperatingMode, auth runnerio.CodexAuthMode) *ClaudeDriverConfig {
 		return &ClaudeDriverConfig{
 			OperatingMode: mode, ReviewAuthMode: auth, ContainerBin: "/usr/local/bin/container",
 			ReviewImage: "registry.example/agent-agy@sha256:" + strings.Repeat("3", 64),
@@ -46,9 +47,9 @@ func TestUsageCollectorsForAddsAntigravityOnlyForAnUnattendedCLIHeldReviewer(t *
 		claude *ClaudeDriverConfig
 		want   bool
 	}{
-		{"unattended CLI-held reviewer", reviewer(domain.ModeUnattended, ward.CodexAuthCLIHeld), true},
-		{"unattended subscription reviewer", reviewer(domain.ModeUnattended, ward.CodexAuthSubscription), false},
-		{"attended CLI-held reviewer", reviewer(domain.ModeAttendedDev, ward.CodexAuthCLIHeld), false},
+		{"unattended CLI-held reviewer", reviewer(domain.ModeUnattended, runnerio.CodexAuthCLIHeld), true},
+		{"unattended subscription reviewer", reviewer(domain.ModeUnattended, runnerio.CodexAuthSubscription), false},
+		{"attended CLI-held reviewer", reviewer(domain.ModeAttendedDev, runnerio.CodexAuthCLIHeld), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

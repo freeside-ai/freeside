@@ -11,7 +11,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 func CheckInstanceSettingsSection(settings domain.InstanceSettings, section domain.InstanceSettingsSection) error {
@@ -20,7 +20,7 @@ func CheckInstanceSettingsSection(settings domain.InstanceSettings, section doma
 	}
 	switch section {
 	case domain.InstanceSectionReview:
-		if !slices.Contains(ReviewAuthModes, ward.CodexAuthMode(settings.Review.AuthMode)) {
+		if !slices.Contains(ReviewAuthModes, runnerio.CodexAuthMode(settings.Review.AuthMode)) {
 			return fmt.Errorf("review.auth_mode %q is not one of %v", settings.Review.AuthMode, ReviewAuthModes)
 		}
 	case domain.InstanceSectionBuild:

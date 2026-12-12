@@ -11,7 +11,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 func TestRecordOutcomeCarriesFailureCause(t *testing.T) {
@@ -171,9 +171,9 @@ func TestPipelineFailureCauseClassification(t *testing.T) {
 	}
 	writerExit := func(d *Driver, _ context.CancelFunc) {
 		d.gate = &stubGate{
-			handoffFn: func(ward.HandoffSpec) (*ward.HandoffResult, error) { return nil, ward.ErrWriterFailed },
-			recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) {
-				return &ward.RecoveryResult{Outcome: ward.RecoveryFailed, FailureStatus: 1}, nil
+			handoffFn: func(runnerio.HandoffSpec) (*runnerio.HandoffResult, error) { return nil, runnerio.ErrWriterFailed },
+			recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) {
+				return &runnerio.RecoveryResult{Outcome: runnerio.RecoveryFailed, FailureStatus: 1}, nil
 			},
 		}
 	}

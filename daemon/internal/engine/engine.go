@@ -13,10 +13,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	"github.com/freeside-ai/freeside/daemon/internal/keyedrun"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 var ErrInvocationLost = errors.New("invocation ended without an accepted result")
@@ -70,7 +70,7 @@ type Engine struct {
 	selectImage             ImageSelection
 	refreshUnattendedHealth func(context.Context) error
 	readinessGate           ProjectReadinessGate
-	launchBound             ward.LaunchBound
+	launchBound             runnerio.LaunchBound
 	pace                    observationPace
 	claudeUsage             ClaudeUsageSink
 	logger                  *slog.Logger

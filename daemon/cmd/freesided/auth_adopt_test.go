@@ -26,6 +26,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/gitenv"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	"github.com/freeside-ai/freeside/daemon/internal/repotemplate"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
@@ -1191,7 +1192,7 @@ func TestAuthAdoptClaudeReviewer(t *testing.T) {
 	}
 	f.withStore(t, func(st *store.Store) {
 		now := time.Now().UTC()
-		got, err := resolvePreflightAgents(ctx, st, tree, revision, ward.CodexAuthSetupToken, false, now)
+		got, err := resolvePreflightAgents(ctx, st, tree, revision, runnerio.CodexAuthSetupToken, false, now)
 		if err != nil {
 			t.Fatalf("resolve the Claude reviewer: %v", err)
 		}
@@ -1200,13 +1201,13 @@ func TestAuthAdoptClaudeReviewer(t *testing.T) {
 			got.ReviewModel != adoptClaudeReviewModel || got.ReviewReasoningEffort != "high" {
 			t.Fatalf("Claude reviewer selection = %+v", got)
 		}
-		cfg := daemoncompose.ClaudeDriverConfig{OperatingMode: domain.ModeUnattended, ReviewAuthMode: ward.CodexAuthSetupToken}
+		cfg := daemoncompose.ClaudeDriverConfig{OperatingMode: domain.ModeUnattended, ReviewAuthMode: runnerio.CodexAuthSetupToken}
 		daemon, err := daemoncompose.ResolveReviewSelection(ctx, st, tree, cfg, now)
 		if err != nil || daemon.ReviewProvider != got.ReviewProvider ||
 			daemon.ReviewAuthIdentityID != "claude-review" || daemon.ReviewModel != adoptClaudeReviewModel {
 			t.Fatalf("daemon review selection = %+v, %v", daemon, err)
 		}
-		for _, mode := range []ward.CodexAuthMode{ward.CodexAuthSubscription, ward.CodexAuthAPIKey} {
+		for _, mode := range []runnerio.CodexAuthMode{runnerio.CodexAuthSubscription, runnerio.CodexAuthAPIKey} {
 			_, err := resolvePreflightAgents(ctx, st, tree, revision, mode, false, now)
 			var mismatch *daemoncompose.ReviewProviderMismatch
 			if !errors.As(err, &mismatch) || !errors.Is(err, engine.ErrAgentNotAdmissible) {

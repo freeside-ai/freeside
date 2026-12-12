@@ -11,10 +11,10 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func memoryRefusal(ahead int) error {
@@ -119,7 +119,7 @@ func TestLaunchMemoryNoticeClearsAMachineCapacityHold(t *testing.T) {
 
 func TestExecutionMemoryReservesOnlyAnIdentity(t *testing.T) {
 	t.Parallel()
-	e := &Engine{launchBound: ward.LaunchBound{BudgetMiB: 4096, RuntimeVersion: "9.9.9"}}
+	e := &Engine{launchBound: runnerio.LaunchBound{BudgetMiB: 4096, RuntimeVersion: "9.9.9"}}
 	memory, err := e.executionMemory(t.Context(), nil, domain.Run{ID: "run-1"},
 		domain.ExecutionAdmission{InvocationID: "inv-1", RunID: "run-1"})
 	if err != nil || memory != nil {
@@ -129,7 +129,7 @@ func TestExecutionMemoryReservesOnlyAnIdentity(t *testing.T) {
 
 func TestCordonedExecutionReservesNoMemory(t *testing.T) {
 	t.Parallel()
-	e := &Engine{launchBound: ward.LaunchBound{BudgetMiB: 4096, RuntimeVersion: "9.9.9"}}
+	e := &Engine{launchBound: runnerio.LaunchBound{BudgetMiB: 4096, RuntimeVersion: "9.9.9"}}
 	identity := domain.AuthIdentityID("auth-1")
 	memory, err := e.executionMemory(t.Context(), nil, domain.Run{ID: "run-1"}, domain.ExecutionAdmission{
 		InvocationID: "inv-1", RunID: "run-1", AuthIdentityID: &identity,
@@ -153,7 +153,7 @@ func TestReviewUnderAnUnrecordedRuntimeIsRefusedForGood(t *testing.T) {
 	w := &productionPublicationWorkflow{
 		store: st, reviewAdmitter: fake.AdmitReview,
 		now:         func() time.Time { return time.Date(2026, 11, 3, 10, 0, 0, 0, time.UTC) },
-		launchBound: ward.LaunchBound{BudgetMiB: 4096, RuntimeVersion: "9.9.9"},
+		launchBound: runnerio.LaunchBound{BudgetMiB: 4096, RuntimeVersion: "9.9.9"},
 	}
 	id := ProductionReviewInvocationID(runID, 1)
 	_, err := w.ensureReviewAdmission(ctx, domain.RoleReviewer, runID, id)
@@ -216,7 +216,7 @@ func newKeptWaitFixture(t *testing.T) *keptWaitFixture {
 		store: st,
 		lane: &productionPublicationWorkflow{
 			store: st, attention: signet.NewService(st), now: time.Now,
-			launchBound: ward.LaunchBound{BudgetMiB: keptWaitBudgetMiB, RuntimeVersion: ward.RuntimeNone},
+			launchBound: runnerio.LaunchBound{BudgetMiB: keptWaitBudgetMiB, RuntimeVersion: runnerio.RuntimeNone},
 		},
 		older:    productionPublicationTask{RunID: "run-older", ProjectID: closureStoreProject, VerificationID: "inv-verification"},
 		newerRun: "run-newer",

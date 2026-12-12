@@ -18,17 +18,10 @@ import (
 )
 
 const (
-	MaxFailureTranscriptBytes = 4 << 20
-	failureDescriptorBytes    = 1 << 20
-	failureDescriptorProof    = "/freeside-failure-descriptor.json"
-	failureTranscriptProof    = "/freeside-failure-transcript.txt"
+	failureDescriptorBytes = 1 << 20
+	failureDescriptorProof = "/freeside-failure-descriptor.json"
+	failureTranscriptProof = "/freeside-failure-transcript.txt"
 )
-
-type FailureEvidence struct {
-	Body        []byte
-	Digest      string
-	Unavailable bool
-}
 
 func writerOutcomeObserverCommand(workspace string, hs HandoffSpec) string {
 	script := "set -eu; cat " + shellQuote(hs.Agent.OutcomeMarkerPath) +

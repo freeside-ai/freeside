@@ -9,19 +9,19 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 func TestFailedWriterEvidenceCommitsLiveAndRecovers(t *testing.T) {
 	body := []byte("Provider returned a diagnostic before any edit.\n")
-	recovered := &ward.RecoveryResult{
-		Outcome: ward.RecoveryFailed, FailureStatus: 1,
-		FailureEvidence: &ward.FailureEvidence{Body: body, Digest: contentaddr.Sum(body)},
+	recovered := &runnerio.RecoveryResult{
+		Outcome: runnerio.RecoveryFailed, FailureStatus: 1,
+		FailureEvidence: &runnerio.FailureEvidence{Body: body, Digest: contentaddr.Sum(body)},
 	}
 	outcomes := newStubExports()
 	gate := &stubGate{
-		handoffFn: func(ward.HandoffSpec) (*ward.HandoffResult, error) { return nil, ward.ErrWriterFailed },
-		recoverFn: func(string, ward.HandoffSpec) (*ward.RecoveryResult, error) { return recovered, nil },
+		handoffFn: func(runnerio.HandoffSpec) (*runnerio.HandoffResult, error) { return nil, runnerio.ErrWriterFailed },
+		recoverFn: func(string, runnerio.HandoffSpec) (*runnerio.RecoveryResult, error) { return recovered, nil },
 	}
 	d := newTestDriver(t, gate, outcomes)
 	d.seeder = &recordingSeeder{}
@@ -43,7 +43,7 @@ func TestFailedWriterEvidenceCommitsLiveAndRecovers(t *testing.T) {
 	if err != nil || !ok || len(restored.Result.Artifacts) != 1 || restored.Result.Artifacts[0] != got.Artifacts[0] {
 		t.Fatalf("restored: %+v, %v, %v", restored, ok, err)
 	}
-	if _, err := d.failedWriterResult(context.Background(), in, recovered, ward.ContainerSize{}); err != nil {
+	if _, err := d.failedWriterResult(context.Background(), in, recovered, runnerio.ContainerSize{}); err != nil {
 		t.Fatalf("idempotent evidence persistence: %v", err)
 	}
 }
@@ -53,10 +53,10 @@ func TestFailedWriterEvidencePersistenceFailureRemainsRetryable(t *testing.T) {
 	in := orphan(t, d, phaseRunning, nil)
 	d.artifacts.(*stubArtifacts).err = errors.New("temporary blob storage failure")
 	body := []byte("diagnostic")
-	_, err := d.failedWriterResult(context.Background(), in, &ward.RecoveryResult{
-		Outcome: ward.RecoveryFailed, FailureStatus: 1,
-		FailureEvidence: &ward.FailureEvidence{Body: body, Digest: contentaddr.Sum(body)},
-	}, ward.ContainerSize{})
+	_, err := d.failedWriterResult(context.Background(), in, &runnerio.RecoveryResult{
+		Outcome: runnerio.RecoveryFailed, FailureStatus: 1,
+		FailureEvidence: &runnerio.FailureEvidence{Body: body, Digest: contentaddr.Sum(body)},
+	}, runnerio.ContainerSize{})
 	if !errors.Is(err, ErrRecoveryRetryable) {
 		t.Fatalf("error: %v", err)
 	}
@@ -68,12 +68,12 @@ func TestFailedWriterEvidencePersistenceFailureRemainsRetryable(t *testing.T) {
 func TestFailedWriterRejectsConflictingEvidence(t *testing.T) {
 	d := newTestDriver(t, &stubGate{}, newStubExports())
 	in := orphan(t, d, phaseRunning, nil)
-	for _, evidence := range []*ward.FailureEvidence{
+	for _, evidence := range []*runnerio.FailureEvidence{
 		{Body: []byte("changed"), Digest: contentaddr.Sum([]byte("original"))},
 		{Body: []byte("hidden"), Unavailable: true},
 		{Body: []byte{0xff}, Digest: contentaddr.Sum([]byte{0xff})},
 	} {
-		if _, err := d.failedWriterResult(context.Background(), in, &ward.RecoveryResult{Outcome: ward.RecoveryFailed, FailureStatus: 1, FailureEvidence: evidence}, ward.ContainerSize{}); err == nil {
+		if _, err := d.failedWriterResult(context.Background(), in, &runnerio.RecoveryResult{Outcome: runnerio.RecoveryFailed, FailureStatus: 1, FailureEvidence: evidence}, runnerio.ContainerSize{}); err == nil {
 			t.Fatal("accepted invalid evidence")
 		}
 	}

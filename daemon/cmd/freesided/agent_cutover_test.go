@@ -21,6 +21,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
@@ -31,7 +32,7 @@ func flagEraReviewConfig() daemoncompose.ClaudeDriverConfig {
 		ExporterImage:  "ghcr.io/x/exporter@sha256:" + strings.Repeat("b", 64),
 		OperatingMode:  domain.ModeUnattended,
 		ReviewImage:    "ghcr.io/x/codex@sha256:" + strings.Repeat("c", 64),
-		ReviewAuthMode: ward.CodexAuthSubscription, ReviewAuthIdentityID: "codex-review",
+		ReviewAuthMode: runnerio.CodexAuthSubscription, ReviewAuthIdentityID: "codex-review",
 		ReviewModel: "gpt-fixture-1", ReviewReasoningEffort: "high",
 		ReviewCostOwner: "review-operator", ReviewWorkspaceSizeMB: 8192,
 		ShadowReviewImage:          "ghcr.io/x/claude@sha256:" + strings.Repeat("e", 64),
@@ -103,7 +104,7 @@ func TestPreflightResolvesTheAdoptedLineup(t *testing.T) {
 	revision := domain.Digest("sha256:" + strings.Repeat("4", 64))
 	f.withStore(t, func(st *store.Store) {
 		now := time.Now().UTC()
-		got, err := resolvePreflightAgents(ctx, st, tree, revision, ward.CodexAuthSubscription, false, now)
+		got, err := resolvePreflightAgents(ctx, st, tree, revision, runnerio.CodexAuthSubscription, false, now)
 		want := preflightAgentSelection{
 			LineupRevision: revision, AuthIdentityID: "claude-main", AuthVolume: adoptClaudeVolume,
 			ReviewProvider:       mustRoutedReviewProvider(domain.HarnessClientCodexCLI),
@@ -113,12 +114,12 @@ func TestPreflightResolvesTheAdoptedLineup(t *testing.T) {
 		if err != nil || got != want {
 			t.Fatalf("preflight agents = %+v, %v; want %+v", got, err, want)
 		}
-		_, err = resolvePreflightAgents(ctx, st, tree, revision, ward.CodexAuthSetupToken, false, now)
+		_, err = resolvePreflightAgents(ctx, st, tree, revision, runnerio.CodexAuthSetupToken, false, now)
 		var mismatch *daemoncompose.ReviewProviderMismatch
 		if !errors.As(err, &mismatch) || !errors.Is(err, engine.ErrAgentNotAdmissible) {
 			t.Fatalf("Codex reviewer under setup_token = %v", err)
 		}
-		_, err = resolvePreflightAgents(ctx, st, tree, revision, ward.CodexAuthSubscription, true, now)
+		_, err = resolvePreflightAgents(ctx, st, tree, revision, runnerio.CodexAuthSubscription, true, now)
 		var failure *daemoncompose.RoleAdmissionError
 		if !errors.As(err, &failure) || failure.Role != domain.RoleShadowReviewer {
 			t.Fatalf("preflight agents with the shadow arm on = %v", err)
@@ -147,7 +148,7 @@ func TestReviewLaunchSendsTheHarnessNativeEffort(t *testing.T) {
 		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Fatalf("lineup-resolved configuration = %+v, %v; want %+v", got, err, want)
 		}
-		agents, err := resolvePreflightAgents(ctx, st, tree, domain.Digest("sha256:"+strings.Repeat("4", 64)), ward.CodexAuthSubscription, true, now)
+		agents, err := resolvePreflightAgents(ctx, st, tree, domain.Digest("sha256:"+strings.Repeat("4", 64)), runnerio.CodexAuthSubscription, true, now)
 		if err != nil || agents.ReviewModel != want.ReviewModel || agents.ReviewReasoningEffort != "xhigh" ||
 			agents.ShadowReviewModel != want.ShadowReviewModel || agents.ShadowReviewReasoningEffort != "max" {
 			t.Fatalf("preflight agents = %+v, %v", agents, err)
@@ -202,7 +203,7 @@ func TestReviewRoleNeedsAModelAndAnEffort(t *testing.T) {
 			failure.Role != domain.RoleReviewer {
 			t.Fatalf("startup selection on the edited tree = %v", err)
 		}
-		_, err := resolvePreflightAgents(ctx, st, old, domain.Digest("sha256:"+strings.Repeat("4", 64)), ward.CodexAuthSubscription, true, now)
+		_, err := resolvePreflightAgents(ctx, st, old, domain.Digest("sha256:"+strings.Repeat("4", 64)), runnerio.CodexAuthSubscription, true, now)
 		if !errors.As(err, &failure) || failure.Role != domain.RoleReviewer {
 			t.Fatalf("preflight agents on the edited tree = %v", err)
 		}
@@ -226,7 +227,7 @@ func TestPreflightResolvesAWriterLinesSelection(t *testing.T) {
 	}
 	f.withStore(t, func(st *store.Store) {
 		_, err := resolvePreflightAgents(ctx, st, tree, domain.Digest("sha256:"+strings.Repeat("4", 64)),
-			ward.CodexAuthSubscription, false, time.Now().UTC())
+			runnerio.CodexAuthSubscription, false, time.Now().UTC())
 		var failure *daemoncompose.RoleAdmissionError
 		if !errors.As(err, &failure) || failure.Role != domain.RoleRemediator || !strings.Contains(err.Error(), "no-such-effort") {
 			t.Fatalf("preflight agents with an unsendable remediator effort = %v", err)
@@ -985,7 +986,7 @@ func TestReviewSelectionOnAMarkedGeneration(t *testing.T) {
 				if !errors.Is(err, domain.ErrGenerationIntegrityMarked) || !reflect.DeepEqual(refused, domain.ReviewAdmission{}) {
 					t.Fatalf("marked review admission = %+v, %v", refused, err)
 				}
-				_, err = resolvePreflightAgents(ctx, st, tree, req.Admission.AgentBinding.LineupRevision, ward.CodexAuthSubscription, true, at)
+				_, err = resolvePreflightAgents(ctx, st, tree, req.Admission.AgentBinding.LineupRevision, runnerio.CodexAuthSubscription, true, at)
 				if !errors.As(err, &marked) || marked.Mark != mark {
 					t.Fatalf("marked preflight resolution = %v", err)
 				}

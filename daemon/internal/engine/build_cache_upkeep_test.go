@@ -15,6 +15,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/buildcache"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
@@ -128,7 +129,7 @@ func newCacheBuildFixture(t *testing.T) *cacheBuildFixture {
 		input.RecipeDigest = verify.RecipeDigest([]byte(cacheRecipe))
 	})
 	f.seed(f.image)
-	f.upkeep.NewRoom = func(domain.ProjectImage, ward.ContainerSize) (ProductionVerificationRoom, error) {
+	f.upkeep.NewRoom = func(domain.ProjectImage, runnerio.ContainerSize) (ProductionVerificationRoom, error) {
 		return f.room, nil
 	}
 	caches, err := buildcache.Open(filepath.Join(t.TempDir(), "build-caches"), nil)
@@ -370,7 +371,7 @@ func TestBuildCacheUpkeepHoldsItsMemory(t *testing.T) {
 			t.Parallel()
 			f := newCacheBuildFixture(t)
 			f.build.Memory = &DaemonMemory{
-				Store: f.st, Bound: ward.LaunchBound{BudgetMiB: daemonMemoryBudgetMiB, RuntimeVersion: ward.RuntimeNone},
+				Store: f.st, Bound: runnerio.LaunchBound{BudgetMiB: daemonMemoryBudgetMiB, RuntimeVersion: runnerio.RuntimeNone},
 			}
 			f.room.fail = func([]string) (verify.StepResult, error) { return verify.StepResult{}, test.err }
 			if err := f.build.Build(t.Context(), f.tip); !errors.Is(err, test.err) {
@@ -392,7 +393,7 @@ func TestBuildCacheUpkeepSkipsAFullBudget(t *testing.T) {
 	t.Parallel()
 	f := newCacheBuildFixture(t)
 	f.build.Memory = &DaemonMemory{
-		Store: f.st, Bound: ward.LaunchBound{BudgetMiB: daemonMemoryBudgetMiB, RuntimeVersion: ward.RuntimeNone},
+		Store: f.st, Bound: runnerio.LaunchBound{BudgetMiB: daemonMemoryBudgetMiB, RuntimeVersion: runnerio.RuntimeNone},
 	}
 	holder, err := f.build.Memory.TryReserve(t.Context(), daemonWork("holder", daemonMemoryBudgetMiB))
 	if err != nil {
@@ -413,7 +414,7 @@ func TestBuildCacheUpkeepRecoversWhatABuildLeft(t *testing.T) {
 	t.Parallel()
 	f := newCacheBuildFixture(t)
 	memory := &DaemonMemory{
-		Store: f.st, Bound: ward.LaunchBound{BudgetMiB: daemonMemoryBudgetMiB, RuntimeVersion: ward.RuntimeNone},
+		Store: f.st, Bound: runnerio.LaunchBound{BudgetMiB: daemonMemoryBudgetMiB, RuntimeVersion: runnerio.RuntimeNone},
 	}
 	f.build.Memory, f.upkeep.Rebuild.Memory = memory, memory
 	var recovered []domain.InvocationID
@@ -534,9 +535,9 @@ func TestBuildCacheUpkeepSkipsARefusedProjectForOneThatApproves(t *testing.T) {
 func TestBuildCacheUpkeepReservesTheVerificationSize(t *testing.T) {
 	t.Parallel()
 	f := newCacheBuildFixture(t)
-	f.upkeep.Policy.Keys = []domain.PolicyKey{{Key: ward.PolicyVerificationMemoryMiB, Value: "3072"}}
+	f.upkeep.Policy.Keys = []domain.PolicyKey{{Key: runnerio.PolicyVerificationMemoryMiB, Value: "3072"}}
 	f.build.Memory = &DaemonMemory{
-		Store: f.st, Bound: ward.LaunchBound{BudgetMiB: daemonMemoryBudgetMiB, RuntimeVersion: ward.RuntimeNone},
+		Store: f.st, Bound: runnerio.LaunchBound{BudgetMiB: daemonMemoryBudgetMiB, RuntimeVersion: runnerio.RuntimeNone},
 	}
 	f.room.fail = func([]string) (verify.StepResult, error) {
 		return verify.StepResult{}, ward.ErrVerificationAbsenceUnproven
@@ -544,7 +545,7 @@ func TestBuildCacheUpkeepReservesTheVerificationSize(t *testing.T) {
 	if err := f.build.Build(t.Context(), f.tip); !errors.Is(err, ward.ErrVerificationAbsenceUnproven) {
 		t.Fatalf("build = %v, want the unproven absence", err)
 	}
-	sizes, err := ward.ResolveLaunchSizes(f.upkeep.Policy.Keys, ward.LaunchBound{})
+	sizes, err := runnerio.ResolveLaunchSizes(f.upkeep.Policy.Keys, runnerio.LaunchBound{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -563,7 +564,7 @@ func TestBuildCacheUpkeepBuildsUnderAnAdoptedRecipe(t *testing.T) {
 		t.Fatal(err)
 	}
 	room := &cacheRoom{t: t, recipe: adoptionOtherRecipe}
-	h.upkeep.NewRoom = func(domain.ProjectImage, ward.ContainerSize) (ProductionVerificationRoom, error) {
+	h.upkeep.NewRoom = func(domain.ProjectImage, runnerio.ContainerSize) (ProductionVerificationRoom, error) {
 		return room, nil
 	}
 	caches, err := buildcache.Open(filepath.Join(t.TempDir(), "build-caches"), nil)

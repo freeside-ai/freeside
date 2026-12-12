@@ -11,6 +11,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
@@ -22,7 +23,7 @@ var ErrJudgmentCredentialUnavailable = errors.New(
 
 type judgmentCredentialRead func(
 	ctx context.Context, enrollment domain.ClientEnrollmentID, ordinal int,
-) (ward.SetupToken, error)
+) (runnerio.SetupToken, error)
 
 type JudgmentCredentials struct {
 	read   judgmentCredentialRead
@@ -116,12 +117,12 @@ func productionJudgmentCredentials(
 			runtime, cfg.ExporterImage, ProductionRigRuntimeAuthorizer(cfg.StateDir, cfg.RigTokenFile), scratchParent),
 		Now: func() time.Time { return time.Now().UTC() },
 	}
-	read := func(ctx context.Context, enrollment domain.ClientEnrollmentID, ordinal int) (ward.SetupToken, error) {
+	read := func(ctx context.Context, enrollment domain.ClientEnrollmentID, ordinal int) (runnerio.SetupToken, error) {
 		id, err := engine.NewDaemonWorkID("judgment-credential")
 		if err != nil {
-			return ward.SetupToken{}, err
+			return runnerio.SetupToken{}, err
 		}
-		var token ward.SetupToken
+		var token runnerio.SetupToken
 		err = work.reserved(ctx, engine.DaemonWork{
 			Kind: domain.ReservationProbe, ID: id, Size: probeSize, VMs: 1,
 		}, false, func(ctx context.Context) error {

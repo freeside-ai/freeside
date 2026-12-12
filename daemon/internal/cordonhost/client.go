@@ -16,7 +16,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 type ClientConfig struct {
@@ -482,8 +482,8 @@ func checkEnd(reply *replyBody, recovery bool) (*endBody, error) {
 		return nil, fmt.Errorf("%w: a transcript with an end that did not fail", ErrProtocol)
 	}
 	for _, body := range []*failureBody{end.Transcript, end.Stderr} {
-		if body != nil && len(body.Bytes) > ward.MaxFailureTranscriptBytes {
-			return nil, fmt.Errorf("%w: a transcript over %d bytes", ErrProtocol, ward.MaxFailureTranscriptBytes)
+		if body != nil && len(body.Bytes) > runnerio.MaxFailureTranscriptBytes {
+			return nil, fmt.Errorf("%w: a transcript over %d bytes", ErrProtocol, runnerio.MaxFailureTranscriptBytes)
 		}
 	}
 	return end, nil

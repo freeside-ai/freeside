@@ -16,7 +16,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 const recordTimeout = 2 * time.Minute
@@ -334,8 +334,8 @@ func (s *Server) handle(c *connection, req frame) (*replyBody, string) {
 	defer cancel()
 	starts := req.Kind == kindLaunch || req.Kind == kindCheck
 	var staged, runID string
-	var token ward.SetupToken
-	var inputs []ward.InputFile
+	var token runnerio.SetupToken
+	var inputs []runnerio.InputFile
 	var refusal *replyBody
 	switch req.Kind {
 	case kindLaunch:
@@ -532,28 +532,28 @@ func (s *Server) leftovers(ctx context.Context) *replyBody {
 	return &replyBody{Leftovers: &leftoversBody{Complete: left.Complete, Runs: left.Runs, Marked: left.Marked, Running: left.Running}}
 }
 
-func (s *Server) receiveLaunch(r io.Reader, req *launchBody) (string, ward.SetupToken, []ward.InputFile, *replyBody) {
-	token, err := ward.NewSetupToken(req.Token)
+func (s *Server) receiveLaunch(r io.Reader, req *launchBody) (string, runnerio.SetupToken, []runnerio.InputFile, *replyBody) {
+	token, err := runnerio.NewSetupToken(req.Token)
 	clear(req.Token)
 	if err != nil {
-		return "", ward.SetupToken{}, nil, refuse(fmt.Errorf("cordonhost: the launch's token: %w", err))
+		return "", runnerio.SetupToken{}, nil, refuse(fmt.Errorf("cordonhost: the launch's token: %w", err))
 	}
-	inputs := make([]ward.InputFile, len(req.Inputs))
+	inputs := make([]runnerio.InputFile, len(req.Inputs))
 	for i, f := range req.Inputs {
-		inputs[i] = ward.InputFile{Name: f.Name, Digest: f.Digest, SizeBytes: f.SizeBytes}
+		inputs[i] = runnerio.InputFile{Name: f.Name, Digest: f.Digest, SizeBytes: f.SizeBytes}
 	}
 	if err := cordon.ValidateInputs(inputs); err != nil {
-		return "", ward.SetupToken{}, nil, refuse(fmt.Errorf("%w: %w", ErrProtocol, err))
+		return "", runnerio.SetupToken{}, nil, refuse(fmt.Errorf("%w: %w", ErrProtocol, err))
 	}
 	staged, refusal := s.stageSeed(r, req.RunID)
 	if refusal != nil {
-		return "", ward.SetupToken{}, nil, refusal
+		return "", runnerio.SetupToken{}, nil, refusal
 	}
 	if err := readTree(r, filepath.Join(staged, stagedInputsDir), inputRules(inputs)); err != nil {
 		if rmErr := os.RemoveAll(staged); rmErr != nil {
 			s.logger.Warn("cordon host: remove a staged seed", "run", req.RunID, "error", rmErr)
 		}
-		return "", ward.SetupToken{}, nil, refuse(fmt.Errorf("cordonhost: receive %s's input files: %w", req.RunID, err))
+		return "", runnerio.SetupToken{}, nil, refuse(fmt.Errorf("cordonhost: receive %s's input files: %w", req.RunID, err))
 	}
 	return staged, token, inputs, nil
 }
@@ -585,7 +585,7 @@ func (s *Server) stageSeed(r io.Reader, runID string) (string, *replyBody) {
 	return staged, nil
 }
 
-func (s *Server) launch(ctx context.Context, req *launchBody, staged string, token ward.SetupToken, inputs []ward.InputFile) *replyBody {
+func (s *Server) launch(ctx context.Context, req *launchBody, staged string, token runnerio.SetupToken, inputs []runnerio.InputFile) *replyBody {
 	release := s.awake.hold()
 	defer release()
 	class := requestClass(req.RunnerClass)
@@ -771,11 +771,11 @@ func readFailureBody(path string) *failureBody {
 	}
 	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > ward.MaxFailureTranscriptBytes {
+	if err != nil || !info.Mode().IsRegular() || info.Size() > runnerio.MaxFailureTranscriptBytes {
 		return nil
 	}
-	body, err := io.ReadAll(io.LimitReader(f, ward.MaxFailureTranscriptBytes+1))
-	if err != nil || len(body) > ward.MaxFailureTranscriptBytes {
+	body, err := io.ReadAll(io.LimitReader(f, runnerio.MaxFailureTranscriptBytes+1))
+	if err != nil || len(body) > runnerio.MaxFailureTranscriptBytes {
 		return nil
 	}
 	return &failureBody{Bytes: body}
@@ -795,7 +795,7 @@ type stagedInputs struct {
 	names map[domain.Digest]string
 }
 
-func stagedInputsOf(dir string, files []ward.InputFile) ward.InputBlobSource {
+func stagedInputsOf(dir string, files []runnerio.InputFile) runnerio.InputBlobSource {
 	if len(files) == 0 {
 		return nil
 	}

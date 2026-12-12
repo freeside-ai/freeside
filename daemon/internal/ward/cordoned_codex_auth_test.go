@@ -9,16 +9,6 @@ import (
 	"time"
 )
 
-func TestNewCodexAccessSnapshotRefusesARefreshToken(t *testing.T) {
-	t.Parallel()
-	body := fmt.Appendf(nil,
-		`{"auth_mode":"chatgpt","OPENAI_API_KEY":null,"tokens":{"id_token":"fixture-id","access_token":%q,"refresh_token":"still-here"}}`,
-		codexReviewJWT(t, codexReviewEpoch.Add(4*time.Hour)))
-	if _, err := NewCodexAccessSnapshot(body); !errors.Is(err, ErrInvalidCodexReviewSpec) {
-		t.Fatalf("NewCodexAccessSnapshot = %v, want a refusal", err)
-	}
-}
-
 func TestCordonedCodexAccessSnapshotRefreshesUnderTheLeaseAndHandsOutNoRefreshToken(t *testing.T) {
 	t.Parallel()
 	lifecycle, rt, cfg, launch, _ := testCodexReviewLifecycle(t)

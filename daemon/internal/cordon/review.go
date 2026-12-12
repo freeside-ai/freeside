@@ -8,7 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 type ReviewRequest struct {
@@ -20,11 +20,11 @@ type ReviewRequest struct {
 	Prompt       []byte
 	Instructions []byte
 	Args         []string
-	Token        ward.SetupToken
+	Token        runnerio.SetupToken
 	RequireProof bool
 	Checkout     Seeder
-	Inputs       []ward.InputFile
-	InputBlobs   ward.InputBlobSource
+	Inputs       []runnerio.InputFile
+	InputBlobs   runnerio.InputBlobSource
 }
 
 func (b *Backend) ReviewInputDir(runID string) string {

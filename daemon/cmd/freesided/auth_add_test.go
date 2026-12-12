@@ -16,6 +16,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
@@ -408,7 +409,7 @@ func TestReadSetupTokenFromAPipe(t *testing.T) {
 	}
 	for name, input := range map[string]string{
 		"two lines": authAddTestToken + "\n" + authAddTestToken + "\n",
-		"oversize":  "sk-ant-oat01-" + strings.Repeat("z", ward.MaxSetupTokenBytes+8),
+		"oversize":  "sk-ant-oat01-" + strings.Repeat("z", runnerio.MaxSetupTokenBytes+8),
 		"empty":     "",
 	} {
 		t.Run(name, func(t *testing.T) {
