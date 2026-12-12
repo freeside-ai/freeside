@@ -5,6 +5,11 @@
 // that still runs in the ward hands its checks in as functions, so nothing
 // here starts a container.
 //
+// Two facts about the Claude CLI shape model discovery. It answers a
+// stream-json initialize control_request with its models without running a
+// turn, though it still contacts the provider on startup. Its stream's
+// system/init record carries no model list.
+//
 //   - enrollment_store.go records an enrollment: its identity, its first
 //     generation's binding, and the mutation lease, in one transaction. Codex
 //     enrollment shares the identity and bootstrap checks.

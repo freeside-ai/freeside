@@ -12,8 +12,22 @@ import (
 
 var ErrUnadoptable = errors.New("auth identity cannot be adopted")
 
+const (
+	defaultAuthEnrollmentLeaseDuration = 30 * time.Minute
+	defaultAuthEnrollmentTeardown      = 30 * time.Second
+)
+
 type AuthAdoptionStore interface {
-	ClaudeAuthEnrollmentStore
+	Begin(
+		ctx context.Context,
+		identity domain.AuthIdentity,
+		bootstrap EnrollmentBootstrap,
+		holder domain.InvocationID,
+		now, expiresAt time.Time,
+	) (domain.AuthStoreMutationLease, error)
+	AppendGeneration(
+		ctx context.Context, generation domain.EnrollmentGeneration, now time.Time,
+	) (domain.EnrollmentGeneration, error)
 	Enrolled(
 		ctx context.Context, identity domain.AuthIdentityID, client domain.HarnessClientKind,
 	) (enrollment domain.ClientEnrollment, generation domain.EnrollmentGeneration, found bool, err error)
@@ -266,10 +280,10 @@ func normalizeAuthAdoptionConfig(cfg *AuthAdoptionConfig) error {
 		cfg.Now = func() time.Time { return time.Now().UTC() }
 	}
 	if cfg.LeaseDuration == 0 {
-		cfg.LeaseDuration = defaultClaudeAuthEnrollmentLeaseDuration
+		cfg.LeaseDuration = defaultAuthEnrollmentLeaseDuration
 	}
 	if cfg.TeardownTimeout == 0 {
-		cfg.TeardownTimeout = defaultClaudeAuthEnrollmentTeardown
+		cfg.TeardownTimeout = defaultAuthEnrollmentTeardown
 	}
 	if cfg.LeaseDuration <= 0 || cfg.TeardownTimeout <= 0 {
 		return errors.New("auth adoption durations are invalid")

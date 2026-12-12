@@ -46,16 +46,14 @@ const (
 		"builds the whole archive before it writes, and a heavily loaded host slows that down; " +
 		"run the command again once the host is less busy, and if it fails again, " +
 		"run `container system stop`, then `container system start`, which stops every container on this host"
-	lineupProbeReapAttempts      = 3
-	lineupProbeReapRetryDelay    = 5 * time.Second
-	lineupProbeCodexExpiryFloor  = 10 * time.Minute
-	LineupProbePrompt            = "Reply with the single word OK."
-	lineupProbeInitializeRequest = `{"type":"control_request","request_id":"` + lineupProbeInitializeRequestID +
-		`","request":{"subtype":"initialize"}}`
-	lineupProbeInitializeRequestID    = "freeside-model-discovery"
+	lineupProbeReapAttempts           = 3
+	lineupProbeReapRetryDelay         = 5 * time.Second
+	lineupProbeCodexExpiryFloor       = 10 * time.Minute
+	LineupProbePrompt                 = "Reply with the single word OK."
 	lineupProbeInput                  = lineupProbeRoot + "/input"
+	lineupProbeCodexClientName        = "freeside-model-discovery"
 	lineupProbeCodexInitializeRequest = `{"id":1,"method":"initialize","params":{"clientInfo":` +
-		`{"name":"` + lineupProbeInitializeRequestID + `","version":"1"}}}`
+		`{"name":"` + lineupProbeCodexClientName + `","version":"1"}}}`
 	lineupProbeCodexInitialized = `{"method":"initialized"}`
 	lineupProbeCodexPageLimit   = 100
 	lineupProbeCodexMaxPages    = 8
@@ -161,6 +159,8 @@ func (p LineupProbe) validate() error {
 		return fmt.Errorf("lineup probe shape %q is not one this probe runs", p.Shape)
 	case p.Initialize && p.Shape != LineupProbeWord:
 		return errors.New("an initialize probe asks for no structured answer")
+	case p.Initialize && p.Harness != domain.HarnessClientCodexCLI:
+		return fmt.Errorf("no container initialize probe for harness %q", p.Harness)
 	case p.Shape == LineupProbeWriterAnswer && p.Harness != domain.HarnessClientClaudeCode:
 		return fmt.Errorf("no writer lineup probe for harness %q", p.Harness)
 	case p.Harness == domain.HarnessClientCodexCLI && !p.Initialize && p.Model == "":
@@ -217,12 +217,6 @@ func lineupProbeCommand(p LineupProbe, homeTarget, configTarget string) []string
 		}
 		invocation := "CLAUDE_CODE_OAUTH_TOKEN=\"$token\" claude -p \"$1\"" + format +
 			lineupProbeOption("--model", p.Model) + lineupProbeOption("--effort", p.NativeEffort)
-		stdio := outputs
-		if p.Initialize {
-			invocation = "printf '%s\\n' " + shellQuote(lineupProbeInitializeRequest) + " | " +
-				"CLAUDE_CODE_OAUTH_TOKEN=\"$token\" claude -p --input-format stream-json --output-format stream-json --verbose"
-			stdio = strings.TrimPrefix(outputs, " < /dev/null")
-		}
 		extract := ""
 		if p.Shape == LineupProbeReviewFindings {
 			extract = "jq -n -e " + shellQuote(claudeReviewSingleTerminalAnswer) + " " + shellQuote(lineupProbeStdout) +
@@ -231,7 +225,7 @@ func lineupProbeCommand(p LineupProbe, homeTarget, configTarget string) []string
 		call = "token=\"$(cat " + stagedCredential + ")\"; rm -rf " + shellQuote(lineupProbeStageDir) + "; set +e; " +
 			"claude --version > " + shellQuote(lineupProbeVersion) + " 2>&1; " + invocation +
 			" --safe-mode --tools '' --strict-mcp-config --mcp-config " + shellQuote(`{"mcpServers":{}}`) +
-			" --no-session-persistence --max-turns 1" + stdio +
+			" --no-session-persistence --max-turns 1" + outputs +
 			"status=$?; unset token; " + extract
 	case domain.HarnessClientCodexCLI:
 		auth := shellQuote(CodexAuthFileTarget)

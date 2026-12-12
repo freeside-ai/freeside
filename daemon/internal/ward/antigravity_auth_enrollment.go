@@ -15,6 +15,8 @@ const antigravityHomeVolumeSizeMB = 512
 var ErrAntigravitySignInIncomplete = errors.New(
 	"the Antigravity sign-in did not complete: the CLI reports it is not signed in")
 
+var ErrCredentialVolumeExists = errors.New("credential volume already exists")
+
 type AntigravitySignInRecorder interface {
 	AppendSignedInGeneration(
 		ctx context.Context, generation domain.EnrollmentGeneration, kinds []domain.AntigravityCallKind, now time.Time,
@@ -335,10 +337,10 @@ func normalizeAntigravityFlow(
 		*now = func() time.Time { return time.Now().UTC() }
 	}
 	if *lease == 0 {
-		*lease = defaultClaudeAuthEnrollmentLeaseDuration
+		*lease = defaultAuthEnrollmentLeaseDuration
 	}
 	if *teardown == 0 {
-		*teardown = defaultClaudeAuthEnrollmentTeardown
+		*teardown = defaultAuthEnrollmentTeardown
 	}
 	if *lease <= 0 || *teardown <= 0 {
 		return errors.New("antigravity auth durations are invalid")

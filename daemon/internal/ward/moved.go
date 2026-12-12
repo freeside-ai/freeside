@@ -374,8 +374,6 @@ func copyPathSafe(p string) bool { return runnerio.CopyPathSafe(p) }
 
 func cliSafe(s string) bool { return runnerio.CLISafe(s) }
 
-func carriesSecretRun(text, secret []byte) bool { return runnerio.CarriesSecretRun(text, secret) }
-
 func carriesAnySecretRun(text []byte, secrets [][]byte) bool {
 	return runnerio.CarriesAnySecretRun(text, secrets)
 }

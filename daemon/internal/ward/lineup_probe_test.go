@@ -31,6 +31,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/wardname"
 )
 
+const setupTokenFixture = "sk-ant-" + "oat01-fixture-token-value-0123456789abcdef"
+
 const (
 	lineupProbeTestAgentImage  = "registry.example/agent@sha256:" + "1111111111111111111111111111111111111111111111111111111111111111"
 	lineupProbeTestReviewImage = "registry.example/review@sha256:" + "2222222222222222222222222222222222222222222222222222222222222222"
@@ -38,7 +40,7 @@ const (
 
 func lineupProbeTestToken(t *testing.T) SetupToken {
 	t.Helper()
-	token, err := NewSetupToken([]byte(claudeEnrollmentTestToken))
+	token, err := NewSetupToken([]byte(setupTokenFixture))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,14 +53,6 @@ func claudeWriterProbe(t *testing.T) LineupProbe {
 		Harness: domain.HarnessClientClaudeCode, Image: lineupProbeTestAgentImage,
 		Model: "claude-fable-5-1", NativeEffort: "high", Shape: LineupProbeWord,
 		Credential: SetupTokenProbeCredential(lineupProbeTestToken(t)),
-	}
-}
-
-func claudeInitializeProbe(t *testing.T) LineupProbe {
-	t.Helper()
-	return LineupProbe{
-		Harness: domain.HarnessClientClaudeCode, Image: lineupProbeTestAgentImage, Initialize: true,
-		Shape: LineupProbeWord, Credential: SetupTokenProbeCredential(lineupProbeTestToken(t)),
 	}
 }
 
@@ -82,9 +76,7 @@ func TestLineupProbeCommandGolden(t *testing.T) {
 	codex := codexReviewerProbe()
 	commands := map[string][]string{
 		"claude_code": lineupProbeCommand(claude, claudeReviewProvider{}.homeTarget(), claudeReviewProvider{}.configHomeTarget()),
-		"claude_code_initialize": lineupProbeCommand(claudeInitializeProbe(t),
-			claudeReviewProvider{}.homeTarget(), claudeReviewProvider{}.configHomeTarget()),
-		"codex_cli": lineupProbeCommand(codex, codexReviewProvider{}.homeTarget(), codexReviewProvider{}.configHomeTarget()),
+		"codex_cli":   lineupProbeCommand(codex, codexReviewProvider{}.homeTarget(), codexReviewProvider{}.configHomeTarget()),
 		"codex_cli_model_list": lineupProbeCommand(codexModelListProbe(),
 			codexReviewProvider{}.homeTarget(), codexReviewProvider{}.configHomeTarget()),
 	}
@@ -674,14 +666,11 @@ func TestProbeLineupImageRefusesBeforeCreatingAnything(t *testing.T) {
 			home := testCLIHeldHome
 			p.Credential = LineupProbeCredential{mode: CodexAuthCLIHeld, home: &home}
 		},
-		"unknown harness":         func(p *LineupProbe) { p.Harness = "gemini_cli" },
-		"codex without a model":   func(p *LineupProbe) { *p = codexReviewerProbe(); p.Model = "" },
-		"initialize with a model": func(p *LineupProbe) { p.Initialize = true; p.NativeEffort = "" },
-		"initialize with an effort": func(p *LineupProbe) {
-			*p = claudeInitializeProbe(t)
-			p.NativeEffort = "high"
-		},
-		"codex initialize with a model": func(p *LineupProbe) { *p = codexModelListProbe(); p.Model = "gpt-6.1-sol" },
+		"unknown harness":                 func(p *LineupProbe) { p.Harness = "gemini_cli" },
+		"codex without a model":           func(p *LineupProbe) { *p = codexReviewerProbe(); p.Model = "" },
+		"claude initialize":               func(p *LineupProbe) { p.Model, p.NativeEffort, p.Initialize = "", "", true },
+		"codex initialize with an effort": func(p *LineupProbe) { *p = codexModelListProbe(); p.NativeEffort = "high" },
+		"codex initialize with a model":   func(p *LineupProbe) { *p = codexModelListProbe(); p.Model = "gpt-6.1-sol" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := claudeWriterProbe(t)
@@ -778,9 +767,9 @@ func TestReviewSnapshotProbeCredential(t *testing.T) {
 		t.Fatalf("near-expiry token: err = %v", err)
 	}
 
-	token := write("token", []byte(claudeEnrollmentTestToken+"\n"))
+	token := write("token", []byte(setupTokenFixture+"\n"))
 	cred, err = ReviewSnapshotProbeCredential(domain.HarnessClientClaudeCode, CodexAuthSetupToken, root, token, now)
-	if err != nil || string(cred.body) != claudeEnrollmentTestToken {
+	if err != nil || string(cred.body) != setupTokenFixture {
 		t.Fatalf("claude snapshot: %q, %v", cred.body, err)
 	}
 	if _, err := ReviewSnapshotProbeCredential(domain.HarnessClientClaudeCode, CodexAuthSubscription, root, token, now); err == nil {
@@ -1025,8 +1014,8 @@ func TestLineupProbeRefusesAShapeItCannotRun(t *testing.T) {
 	}
 	unshaped := claudeWriterProbe(t)
 	unshaped.Shape = ""
-	structuredInitialize := claudeInitializeProbe(t)
-	structuredInitialize.Shape = LineupProbeWriterAnswer
+	structuredInitialize := codexModelListProbe()
+	structuredInitialize.Shape = LineupProbeReviewFindings
 	codexWriter := codexReviewerProbe()
 	codexWriter.Shape = LineupProbeWriterAnswer
 	for name, p := range map[string]LineupProbe{
@@ -1303,5 +1292,15 @@ func TestLineupProbeReapRetriesWaitTheirDelayApart(t *testing.T) {
 	want := []string{"delete", delay, "delete", delay, "delete"}
 	if strings.Join(events, " ") != strings.Join(want, " ") {
 		t.Fatalf("teardown = %v, want %v", events, want)
+	}
+}
+
+func TestLineupProbeKeepsItsOutputCap(t *testing.T) {
+	t.Parallel()
+	big := strings.Repeat("x", lineupProbeOutputCap+1)
+	rt := newLineupProbeFakeRuntime(t, lineupProbeOutputFiles("v\n", big, "", "0\n")...)
+	if _, err := probeLineupImageNoWait(t.Context(), rt, claudeWriterProbe(t), nil); err == nil ||
+		!strings.Contains(err.Error(), "within the cap") {
+		t.Fatalf("err = %v", err)
 	}
 }

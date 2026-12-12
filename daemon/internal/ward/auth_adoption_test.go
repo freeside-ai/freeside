@@ -15,7 +15,7 @@ import (
 )
 
 type scriptedAdoptionStore struct {
-	fakeClaudeEnrollmentStore
+	fakeEnrollmentStore
 	enrolled   bool
 	enrollment domain.ClientEnrollment
 	generation domain.EnrollmentGeneration
@@ -27,7 +27,7 @@ func (s *scriptedAdoptionStore) Begin(
 	holder domain.InvocationID, now, expiresAt time.Time,
 ) (domain.AuthStoreMutationLease, error) {
 	s.begins++
-	return s.fakeClaudeEnrollmentStore.Begin(ctx, identity, bootstrap, holder, now, expiresAt)
+	return s.fakeEnrollmentStore.Begin(ctx, identity, bootstrap, holder, now, expiresAt)
 }
 
 func (s *scriptedAdoptionStore) Enrolled(
@@ -48,7 +48,7 @@ func newClaudeAdoptionFixture(t *testing.T) *claudeAdoptionFixture {
 	t.Helper()
 	leaser := &fakeLeaser{}
 	fx := &claudeAdoptionFixture{
-		store:  &scriptedAdoptionStore{fakeClaudeEnrollmentStore: fakeClaudeEnrollmentStore{leaser: leaser}},
+		store:  &scriptedAdoptionStore{fakeEnrollmentStore: fakeEnrollmentStore{leaser: leaser}},
 		leaser: leaser,
 		tree:   domain.Digest(contentaddr.Sum([]byte("setup-token tree"))),
 	}
@@ -156,7 +156,7 @@ func codexAdoptionFixture(t *testing.T, body []byte) (CodexAuthAdoptionConfig, *
 		t.Fatal(err)
 	}
 	leaser := &fakeLeaser{}
-	store := &scriptedAdoptionStore{fakeClaudeEnrollmentStore: fakeClaudeEnrollmentStore{leaser: leaser}}
+	store := &scriptedAdoptionStore{fakeEnrollmentStore: fakeEnrollmentStore{leaser: leaser}}
 	return CodexAuthAdoptionConfig{
 		AuthAdoptionConfig: AuthAdoptionConfig{
 			Identity: domain.AuthIdentity{
@@ -213,4 +213,40 @@ func TestAdoptCodexAuthKeepsStoreDetailOutOfTheUnadoptableError(t *testing.T) {
 			t.Errorf("%s: adopt = %v, want exactly %q with nothing begun", tc.name, err, want)
 		}
 	}
+}
+
+type fakeEnrollmentStore struct {
+	leaser      *fakeLeaser
+	identity    domain.AuthIdentity
+	bootstrap   EnrollmentBootstrap
+	generations []domain.EnrollmentGeneration
+	beginErr    error
+	appendErr   error
+}
+
+func (s *fakeEnrollmentStore) Begin(
+	_ context.Context, identity domain.AuthIdentity, bootstrap EnrollmentBootstrap,
+	holder domain.InvocationID, now, expiresAt time.Time,
+) (domain.AuthStoreMutationLease, error) {
+	if s.beginErr != nil {
+		return domain.AuthStoreMutationLease{}, s.beginErr
+	}
+	s.identity, s.bootstrap = identity, bootstrap
+	binding := bootstrap.Binding
+	s.leaser.lease = domain.AuthStoreMutationLease{
+		AuthIdentityID: identity.ID, Holder: holder, Fence: 7,
+		AcquiredAt: now, ExpiresAt: expiresAt, GenerationBinding: &binding,
+	}
+	return s.leaser.lease, nil
+}
+
+func (s *fakeEnrollmentStore) AppendGeneration(
+	_ context.Context, generation domain.EnrollmentGeneration, _ time.Time,
+) (domain.EnrollmentGeneration, error) {
+	if s.appendErr != nil {
+		return domain.EnrollmentGeneration{}, s.appendErr
+	}
+	generation.Ordinal = len(s.generations) + 1
+	s.generations = append(s.generations, generation)
+	return generation, nil
 }
