@@ -73,6 +73,9 @@ func (o CordonedCheckOffers) validate() error {
 		}
 		hosts[admission.ExecutionHostID] = true
 	}
+	if first.HostCheck() && o.SecondPlace {
+		return fmt.Errorf("host check %q offered a second place: %w", first.InvocationID, ErrInvalidAdmissionOffers)
+	}
 	for host, conditions := range o.Closed {
 		if host == "" || hosts[host] || len(conditions) == 0 {
 			return fmt.Errorf("closed host %q empty, offered, or closed for no condition: %w",
@@ -179,7 +182,7 @@ func (tx *WriteTx) AdmitCheckOffers(
 		return fail(fmt.Errorf("end its wait: %w", err))
 	}
 	if _, err := tx.tx.ExecContext(ctx, putCordonedCheckSQL,
-		admission.InvocationID, admission.RunID, admission.IsolationClass, admission.ExecutionHostID,
+		admission.InvocationID, nullableRun(admission.RunID), admission.IsolationClass, admission.ExecutionHostID,
 		admission.BackendConfigurationDigest, admission.OperatingMode, admission.Commands, admission.Places,
 		formatTime(admission.AdmittedAt),
 	); err != nil {
@@ -266,13 +269,14 @@ func scanCordonedCheck(row interface{ Scan(...any) error }) (domain.CordonedChec
 	var (
 		admission         domain.CordonedCheckAdmission
 		admittedAt        string
-		endedAt           sql.NullString
+		endedAt, run      sql.NullString
 		class, host, mode string
 	)
-	if err := row.Scan(&admission.InvocationID, &admission.RunID, &class, &host,
+	if err := row.Scan(&admission.InvocationID, &run, &class, &host,
 		&admission.BackendConfigurationDigest, &mode, &admission.Commands, &admission.Places, &admittedAt, &endedAt); err != nil {
 		return domain.CordonedCheckAdmission{}, err
 	}
+	admission.RunID = domain.RunID(run.String)
 	admission.IsolationClass = domain.RunnerBackendClass(class)
 	admission.ExecutionHostID = domain.ExecutionHostID(host)
 	admission.OperatingMode = domain.OperatingMode(mode)

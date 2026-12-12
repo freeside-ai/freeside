@@ -130,6 +130,8 @@ type hostCandidates struct {
 	daemonHostOnly bool
 }
 
+func (c hostCandidates) hostCheck() bool { return c.run == "" }
+
 type hostChoice struct {
 	host        domain.ExecutionHostID
 	refusal     error
@@ -167,8 +169,12 @@ func (tx *WriteTx) chooseLaunchHost(ctx context.Context, launch hostCandidates) 
 			return hostChoice{}, fmt.Errorf("host %q: %w", offered, ErrNotFound)
 		}
 	}
-	worktree, err := tx.taskWorktreeHost(ctx, launch.run)
-	if err != nil {
+	var worktree domain.ExecutionHostID
+	if launch.hostCheck() {
+		hosts = slices.DeleteFunc(hosts, func(host domain.ExecutionHost) bool {
+			return !slices.Contains(launch.hosts, host.ID)
+		})
+	} else if worktree, err = tx.taskWorktreeHost(ctx, launch.run); err != nil {
 		return hostChoice{}, err
 	}
 	var (
@@ -255,19 +261,20 @@ func (tx *WriteTx) chooseLaunchHost(ctx context.Context, launch hostCandidates) 
 	if proven == "" {
 		return hostChoice{}, nil
 	}
-	createdAt, err := tx.runTaskCreatedAt(ctx, launch.run)
-	if err != nil {
-		return hostChoice{}, err
-	}
-	self := launchWait{
-		invocation: launch.invocation, resource: LaunchWaitCordonedLaunch,
-		run: launch.run, taskCreatedAt: createdAt,
+	self := launchWait{invocation: launch.invocation, resource: LaunchWaitCordonedLaunch, run: launch.run}
+	if !launch.hostCheck() {
+		if self.taskCreatedAt, err = tx.runTaskCreatedAt(ctx, launch.run); err != nil {
+			return hostChoice{}, err
+		}
 	}
 	waiting, err := tx.liveLaunchWaits(ctx, LaunchWaitCordonedLaunch, self, holders, launch.admittedAt)
 	if err != nil {
 		return hostChoice{}, err
 	}
-	ahead := waitsAhead(waiting, self)
+	ahead := len(waiting)
+	if !launch.hostCheck() {
+		ahead = waitsAhead(waiting, self)
+	}
 	if ahead > 0 || len(open) == 0 {
 		var refusal error = &domain.CordonedLaunchCapError{
 			Hold: domain.CordonedLaunchHold{Hosts: considered, Ahead: ahead},
@@ -276,7 +283,7 @@ func (tx *WriteTx) chooseLaunchHost(ctx context.Context, launch hostCandidates) 
 			refusal = errors.Join(ErrUncordonedUnplaced, refusal)
 		}
 		return hostChoice{host: proven, refusal: fmt.Errorf(
-			"cordoned launch %q: %d of %d hosts open, %d older cordoned launches wait ahead: %w",
+			"cordoned launch %q: %d of %d hosts open, %d cordoned launches wait ahead: %w",
 			launch.invocation, len(open), len(hosts), ahead, refusal)}, nil
 	}
 	chosen := open[0]
