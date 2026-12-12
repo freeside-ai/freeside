@@ -30,9 +30,15 @@ type fakeCheckPort struct {
 	recovered     []string
 	released      []string
 	events        []string
+	inFlight      chan string
+	finish        chan struct{}
 }
 
 func (p *fakeCheckPort) Check(_ context.Context, check CordonedCheck) (CordonedCheckEnd, error) {
+	if p.inFlight != nil {
+		p.inFlight <- check.RunID
+		<-p.finish
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.checks = append(p.checks, check)
@@ -252,9 +258,12 @@ func TestCordonedSelfCheckAdmitsRunsAndReleases(t *testing.T) {
 		t.Fatalf("admission = %+v (present %t), set.checks = %+v", admission, present, set.checks)
 	}
 
-	result, err := room.Run(ctx, "/work/step", []string{"/usr/bin/make", "test"})
+	if err := room.Settle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	result, err := room.RunCommand(ctx, 1, "/work/step", []string{"/usr/bin/make", "test"})
 	if err != nil || result.ExitCode != 3 || string(result.Output) != "fail\n" {
-		t.Fatalf("Run = %+v, %v; want the check's exit 3", result, err)
+		t.Fatalf("RunCommand = %+v, %v; want the check's exit 3", result, err)
 	}
 	runID := cordonedCheckRunID(invocation, 1)
 	settled := []string{cordonedCheckRunID(invocation, 0), runID}
@@ -269,8 +278,13 @@ func TestCordonedSelfCheckAdmitsRunsAndReleases(t *testing.T) {
 	if !slices.Equal(recovered, settled) || !slices.Equal(released, []string{runID}) {
 		t.Fatalf("recovered %v and released %v, want %v settled first and %s released after", recovered, released, settled, runID)
 	}
+	for name, ordinal := range map[string]int{"routed to the ward": 0, "already run": 1, "past the recipe": 2} {
+		if _, err := room.RunCommand(ctx, ordinal, "/work/step", []string{"/usr/bin/true"}); !errors.Is(err, verify.ErrInvalidOptions) {
+			t.Fatalf("a command %s = %v, want the room's recipe bound", name, err)
+		}
+	}
 	if _, err := room.Run(ctx, "/work/step", []string{"/usr/bin/true"}); !errors.Is(err, verify.ErrInvalidOptions) {
-		t.Fatalf("a second Run = %v, want the room's recipe bound", err)
+		t.Fatalf("a Run that names no ordinal = %v, want a refusal", err)
 	}
 
 	port.mu.Lock()
@@ -563,18 +577,24 @@ func TestCordonedCandidateIsCheckedOnANamedHost(t *testing.T) {
 	}
 
 	port := c.ports["studio"]
+	if err := room.Settle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	port.checkErr = errors.Join(ErrCordonNotConformant, store.ErrBackendNotConformant)
-	if _, err := room.Run(t.Context(), "/work/step", []string{"/usr/bin/make", "test"}); err == nil ||
+	if _, err := room.RunCommand(t.Context(), 1, "/work/step", []string{"/usr/bin/make", "test"}); err == nil ||
 		!productionPublicationRetryableFailure(productionPublicationRetryableError(err)) {
 		t.Fatalf("a check the host refused to start = %v, want a retryable refusal", err)
 	}
 	port.checkErr = nil
-	other, err := c.engine.admitCordonedCheck(t.Context(), c.otherTask(t), 1)
+	other, err := c.engine.admitCordonedCheck(t.Context(), c.otherTask(t), 1, false)
 	if err != nil {
 		t.Fatalf("another task's check after the refusal = %v", err)
 	}
-	otherRoom := &cordonedCheckRoom{port: port, admission: other, ordinals: []int{0}}
-	if _, err := otherRoom.Run(t.Context(), "/work/step", []string{"/usr/bin/true"}); err != nil {
+	otherRoom := &cordonedCheckRoom{port: port, admission: other, unstarted: map[int]bool{0: true}}
+	if err := otherRoom.Settle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := otherRoom.RunCommand(t.Context(), 0, "/work/step", []string{"/usr/bin/true"}); err != nil {
 		t.Fatalf("another task's check on the host = %v", err)
 	}
 }
@@ -584,7 +604,7 @@ func TestCordonedCheckTakesTheWorktreeHostThenTheLeastLoaded(t *testing.T) {
 	c := newCordonedCandidate(t, "attic", "loft", "studio")
 	admit := func(task productionPublicationTask, want domain.ExecutionHostID) {
 		t.Helper()
-		admission, err := c.engine.admitCordonedCheck(t.Context(), task, 1)
+		admission, err := c.engine.admitCordonedCheck(t.Context(), task, 1, false)
 		if err != nil || admission.ExecutionHostID != want {
 			t.Fatalf("admitted on %q, %v; want %s", admission.ExecutionHostID, err, want)
 		}
@@ -1076,14 +1096,17 @@ func TestCordonedCheckRoomEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	room, err := newCordonedCheckRoom(CordonedCheckPorts{domain.DaemonHostID: port},
-		domain.CordonedCheckAdmission{InvocationID: invocation, ExecutionHostID: domain.DaemonHostID, Commands: 2},
+		domain.CordonedCheckAdmission{InvocationID: invocation, ExecutionHostID: domain.DaemonHostID, Commands: 2, Places: 1},
 		productionBinding{}, "sha", recipe, nil, verify.ClassMacOSHost)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := room.Run(context.Background(), "/work", []string{"/usr/bin/true"})
+	if err := room.Settle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := room.RunCommand(context.Background(), 0, "/work", []string{"/usr/bin/true"})
 	if err != nil || got.ExitCode != 1 {
-		t.Fatalf("Run = %+v, %v; want the new check's exit 1, not the left run's 0", got, err)
+		t.Fatalf("RunCommand = %+v, %v; want the new check's exit 1, not the left run's 0", got, err)
 	}
 	port.mu.Lock()
 	events := slices.Clone(port.events)

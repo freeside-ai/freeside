@@ -121,7 +121,10 @@ func TestUncordonedCandidateIsCheckedOnAnotherHost(t *testing.T) {
 	if placed, ok := set.rooms[verify.ClassProjectImage].(verify.PlacedRoom); !ok || placed.Placement() != wardPlacement {
 		t.Fatalf("project_image room = %T, want the ward's", set.rooms[verify.ClassProjectImage])
 	}
-	if _, err := room.Run(t.Context(), "/work/step", []string{"/usr/bin/make", "test"}); err != nil {
+	if err := room.Settle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := room.RunCommand(t.Context(), 1, "/work/step", []string{"/usr/bin/make", "test"}); err != nil {
 		t.Fatal(err)
 	}
 	checks, _, _ := c.studio.snapshot()

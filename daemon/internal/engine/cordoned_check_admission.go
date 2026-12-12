@@ -68,7 +68,7 @@ func WithCordonedChecks(ports CordonedCheckPorts) Option {
 var errCordonedCheckUnavailable = errors.New("the verification's checks can't be admitted")
 
 func (e *Engine) admitCordonedCheck(
-	ctx context.Context, task productionPublicationTask, commands int,
+	ctx context.Context, task productionPublicationTask, commands int, secondPlace bool,
 ) (domain.CordonedCheckAdmission, error) {
 	invocationID := task.verificationInvocationID()
 	ported := e.cordonedChecks[domain.DaemonHostID] != nil
@@ -121,7 +121,7 @@ func (e *Engine) admitCordonedCheck(
 				invocationID, errors.Join(errHostsClosed, &domain.CordonedLaunchCapError{Hold: hold}))
 		}
 	}
-	offers := store.CordonedCheckOffers{Closed: closed}
+	offers := store.CordonedCheckOffers{Closed: closed, SecondPlace: secondPlace}
 	admittedAt := e.admission.now().UTC()
 	for _, host := range hosts {
 		offers.Offers = append(offers.Offers, store.CordonedCheckOffer{

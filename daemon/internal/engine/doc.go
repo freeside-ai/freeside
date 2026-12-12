@@ -44,14 +44,15 @@
 //   - lost_host.go dispatch of attempts recorded on a host declared lost,
 //     which the driver ends without launching
 //   - cordoned_check_admission.go port running verification commands as
-//     cordoned check launches and holding their cordoned-count slot
+//     cordoned check launches and holding their cordoned-count places
 //   - uncordoned_check_admission.go host admission for an uncordoned
 //     candidate's checks and the notice when its settings are off
 //   - candidate_writers.go room selection for verifying a candidate's
 //     commands, derived from the runs that wrote it and, in a project moved
 //     to cordoned mode, the task's mode
-//   - cordoned_check_room.go room running each command as a check and
-//     releasing its slot only on a proven end
+//   - cordoned_check_room.go room running each command as a check under its
+//     own ordinal, up to two at once, and releasing the verification's places
+//     only on proven ends
 //   - cordoned_review_admission.go a review's class from the project and
 //     the task, and the daemon host's cordon checked against the class's
 //     floor before a cordoned review is admitted
