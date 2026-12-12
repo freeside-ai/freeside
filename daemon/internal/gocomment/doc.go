@@ -35,8 +35,8 @@
 // the output passes the lint step's format check. Reprinting a pruned syntax
 // tree instead would leave a blank line wherever removed comment lines left
 // a gap in positions. The gofumpt version in go.mod must be the one the
-// golangci-lint release pinned by GOLANGCI_LINT_PIN in scripts/check.sh
-// bundles (go version -m on that binary shows it); bump the two together.
+// golangci-lint release pinned in mise.toml bundles (go version -m on that
+// binary shows it); bump the two together.
 //
 // Compare accepts a change when both versions parse, their token streams
 // (skipping comments) match including automatic and explicit semicolons, and

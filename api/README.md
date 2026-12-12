@@ -15,10 +15,10 @@ The task's `wip` field supplies admission membership independently of display.
 - **Validate:** from the repo root:
 
   ```sh
-  go run github.com/daveshanley/vacuum@v0.29.9 lint -r api/vacuum.ruleset.yaml -f api/functions --details --fail-severity warn api/openapi.yaml
+  bash scripts/check.sh api lint
   ```
 
-  `api/vacuum.ruleset.yaml` documents the two deliberately disabled rules and the custom rules that `-f api/functions` loads (Response Tolerance below). `scripts/check.sh api policy` lints each fixture under `api/testdata/policy/` and fails unless the fixture fails the rule its first line names, so a custom rule that stops matching fails CI. CI runs the same lint invocation (`.github/workflows/api-ci.yml`), but via a pinned prebuilt vacuum binary rather than `go run` (compiling it from source cost ~7min per run); keep the pinned **version** in step across this command, the workflow, and `scripts/check.sh`, and update the workflow's binary **sha256** whenever the version changes.
+  `api/vacuum.ruleset.yaml` documents the two deliberately disabled rules and the custom rules that `-f api/functions` loads (Response Tolerance below). `scripts/check.sh api policy` lints each fixture under `api/testdata/policy/` and fails unless the fixture fails the rule its first line names, so a custom rule that stops matching fails CI. `mise.toml` pins the vacuum version, and `scripts/check.sh` runs that version from `PATH` or through mise. CI runs the same step with its own checksum-verified copy of the binary (`.github/workflows/api-ci.yml`). To change the version, follow Pinned Check Tools in `daemon/README.md`.
 
 ## Response Tolerance
 

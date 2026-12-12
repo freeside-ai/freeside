@@ -20,23 +20,25 @@
 #   convergence  run
 #   docs         plan-links
 #
+# Pinned tools: `scripts shellcheck` needs shellcheck, `daemon lint` needs
+# golangci-lint, and `api lint` and `api policy` need vacuum. mise.toml pins
+# each one's release and mise.lock its checksums. Before any step runs,
+# check.sh takes the PATH binary when it reports the pinned version. Otherwise
+# it has mise install the pinned release under the lockfile and takes that
+# binary by its absolute path. golangci-lint must also be built with a Go whose
+# major.minor is at least daemon/go.mod's `go` line. When neither binary
+# serves, check.sh exits 1 and says why. PATH comes first because project image
+# rooms bake the pinned releases and have neither mise nor a network.
+# CI (.github/workflows/) and the project image (daemon/internal/projectimage/
+# go_toolchain.go) install their own copies; scripts/test-check.sh fails when
+# their pins differ from mise.toml's.
+#
 # Tool overrides, for CI runners that install pinned binaries and for
-# local machines with a tool outside PATH:
-#   GOLANGCI_LINT  command for golangci-lint. Unset or empty, a daemon run
-#                  that includes `lint` first checks the PATH golangci-lint
-#                  before any daemon step: its --version must report the
-#                  pinned release (GOLANGCI_LINT_PIN below) built with a Go
-#                  whose major.minor is at least daemon/go.mod's `go` line,
-#                  or check.sh exits 1 and prints the install command. Set,
-#                  it runs as given, unchecked. CI pins the same release
-#                  through golangci-lint-action (.github/workflows/
-#                  daemon-ci.yml) and the project image bakes it
-#                  (daemon/internal/projectimage/go_toolchain.go); the three
-#                  pins must match, which scripts/test-check.sh enforces
-#   SHELLCHECK     command for shellcheck (default: shellcheck; CI pins a
-#                  checksum-verified binary in .github/workflows/scripts-ci.yml)
-#   VACUUM         command for the OpenAPI linter (default: `go run`
-#                  of the pinned vacuum module, ~7 minutes cold)
+# local machines with a tool outside PATH. The three pinned tools' overrides
+# run as given, unchecked, from inside the checkout:
+#   GOLANGCI_LINT  command for golangci-lint
+#   SHELLCHECK     command for shellcheck
+#   VACUUM         command for vacuum
 #   OASDIFF        command for the breaking-change differ the `api compat`
 #                  step runs (default: `go run` of the oasdiff module that
 #                  scripts/api-compatibility-check.sh pins; CI installs a
@@ -280,8 +282,8 @@
 #
 # Exit codes:
 #   0  every requested step passed
-#   1  a step failed (its command's output says which), or the daemon lint
-#      check refused the PATH golangci-lint
+#   1  a step failed (its command's output says which), or no binary
+#      of a pinned tool the steps need could be found
 #   2  usage error: unknown component or step, malformed daemon test limit,
 #      partition count, sandbox setting, or Go cache limit, a malformed
 #      SCRIPTS_SUITE_SHARD, or a misplaced `--` (anywhere but after
@@ -291,13 +293,6 @@ set -euo pipefail
 PROG=$(basename "$0")
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 
-# Recorded before the default fills it in: only the PATH binary is checked.
-golangci_lint_overridden=${GOLANGCI_LINT:+yes}
-GOLANGCI_LINT=${GOLANGCI_LINT:-golangci-lint}
-# Fixed, not read from the environment; see GOLANGCI_LINT in the header.
-GOLANGCI_LINT_PIN=2.15.0
-SHELLCHECK=${SHELLCHECK:-shellcheck}
-VACUUM=${VACUUM:-go run github.com/daveshanley/vacuum@v0.29.9}
 APP_MACVERIFY=${APP_MACVERIFY:-}
 SCRIPTS_SUITE_SECONDS='test-install-ios-app.sh:53 test-exit-root.sh:52 test-install-mac-app.sh:42 test-check.sh:33 test-check-agent-image.sh:32 test-dev-instance.sh:24 test-exit-run-watchdog.sh:17 test-prod-onboard.sh:14 test-daemon-liveness-probe.sh:7 test-daemon-test-shards.sh:5'
 scripts_suite_shard=''
@@ -337,6 +332,92 @@ in_dir() { # <dir> <command...>; runs the command inside <dir>
   shift
   printf '+ (cd %s && %s)\n' "$dir" "$*" >&2
   (cd "$dir" && "$@")
+}
+
+# --- pinned tools ----------------------------------------------------------
+
+pinned_tool=()
+
+pinned_tool_fault() {
+  local tool=$1 pin=$2 bin=$3 ask=--version dir=$ROOT out version='' built='' go_line=''
+  case $tool in
+    vacuum) ask=version ;;
+    golangci-lint) dir=$ROOT/daemon ;;
+  esac
+  if ! out=$(cd "$dir" && MISE_AUTO_INSTALL=0 "$bin" "$ask"); then
+    echo "its $ask failed"
+    return
+  fi
+  case $tool in
+    shellcheck) version=$(sed -n 's/^version: //p' <<<"$out") ;;
+    vacuum) version=$out ;;
+    golangci-lint)
+      read -r version built <<<"$(sed -nE 's/^.*has version v?([^ ]+) built with go([0-9]+\.[0-9]+).*$/\1 \2/p' <<<"$out")"
+      ;;
+  esac
+  if [[ -z $version ]]; then
+    echo "its $ask names no version"
+  elif [[ $version != "$pin" ]]; then
+    echo "it is version $version"
+  elif [[ $tool == golangci-lint ]]; then
+    go_line=$(awk '$1 == "go" { print $2 }' "$ROOT/daemon/go.mod")
+    if [[ ! $go_line =~ ^([0-9]+)\.([0-9]+)(\.[0-9]+)?$ ]]; then
+      echo "$PROG: expected one 'go <major>.<minor>[.<patch>]' line in $ROOT/daemon/go.mod, found: ${go_line:-none}" >&2
+      exit 1
+    fi
+    if ((${built%.*} < BASH_REMATCH[1] || (${built%.*} == BASH_REMATCH[1] && ${built#*.} < BASH_REMATCH[2]))); then
+      echo "it was built with Go $built, and daemon/go.mod needs ${BASH_REMATCH[1]}.${BASH_REMATCH[2]} or later"
+    fi
+  fi
+}
+
+use_pinned_tool() {
+  local tool=$1 override=$2 pin bin path_fault mise_fault
+  if [[ -n ${!override:-} ]]; then
+    # shellcheck disable=SC2206 # an override may carry arguments
+    pinned_tool=(${!override})
+    return
+  fi
+  pin=$(sed -n "s/^$tool = \"\([^\"]*\)\"$/\1/p" "$ROOT/mise.toml")
+  if [[ -z $pin ]]; then
+    echo "$PROG: $ROOT/mise.toml pins no $tool version" >&2
+    exit 1
+  fi
+
+  if ! bin=$(command -v "$tool"); then
+    path_fault="no $tool on PATH"
+  else
+    path_fault=$(pinned_tool_fault "$tool" "$pin" "$bin")
+    if [[ -z $path_fault ]]; then
+      pinned_tool=("$bin")
+      return
+    fi
+    path_fault="$bin: $path_fault"
+  fi
+
+  if ! command -v mise >/dev/null; then
+    mise_fault='no mise on PATH'
+  elif ! (cd "$ROOT" && MISE_LOCKED=1 mise install "$tool") >&2; then
+    mise_fault="mise install $tool failed"
+  elif ! bin=$(cd "$ROOT" && mise which "$tool"); then
+    mise_fault="mise which $tool failed"
+  else
+    mise_fault=$(pinned_tool_fault "$tool" "$pin" "$bin")
+    if [[ -z $mise_fault ]]; then
+      pinned_tool=("$bin")
+      return
+    fi
+    mise_fault="$bin: $mise_fault"
+  fi
+
+  {
+    echo "$PROG: this needs $tool $pin, the version mise.toml pins."
+    echo "  PATH: $path_fault"
+    echo "  mise: $mise_fault"
+    echo "Install mise (https://mise.jdx.dev) and run this again, put $tool $pin first on PATH,"
+    echo "or set $override=<command> to run another binary unchecked."
+  } >&2
+  exit 1
 }
 
 # --- daemon ---------------------------------------------------------------
@@ -889,60 +970,11 @@ daemon_vet() {
   cppflags=$(daemon_checkout_cppflags)
   in_dir "$ROOT/daemon" env CGO_CPPFLAGS="$cppflags" go vet ./...
 }
-# Refuses a PATH golangci-lint that can't lint the daemon, before any daemon
-# step runs, so a wrong binary never fails lint after a long build and test
-# run. The Go rule is golangci-lint's own: it lints a module whose `go` line
-# has a major.minor no higher than the Go it was built with. A release build
-# prints its version bare and a `go install` build prints a leading v.
-daemon_lint_preflight() {
-  [[ -z $golangci_lint_overridden ]] || return 0
-  local go_line mod_major mod_minor toolchain bin='' version_line='' reason
-  local lint_version lint_major lint_minor
-  local version_re='has version v?([^ ]+) built with go([0-9]+)\.([0-9]+)'
-  go_line=$(awk '$1 == "go" { print $2 }' "$ROOT/daemon/go.mod" 2>/dev/null || true)
-  if [[ ! $go_line =~ ^([0-9]+)\.([0-9]+)(\.[0-9]+)?$ ]]; then
-    echo "$PROG: expected one 'go <major>.<minor>[.<patch>]' line in $ROOT/daemon/go.mod, found: ${go_line:-none}" >&2
-    exit 1
-  fi
-  mod_major=${BASH_REMATCH[1]} mod_minor=${BASH_REMATCH[2]}
-  # GOTOOLCHAIN needs a patch number, which a two-part `go` line leaves out.
-  toolchain=go$go_line
-  [[ -n ${BASH_REMATCH[3]} ]] || toolchain+=.0
-
-  if ! bin=$(command -v golangci-lint); then
-    reason='no golangci-lint on PATH'
-  elif ! version_line=$("$bin" --version 2>&1); then
-    reason='its --version failed'
-  elif [[ ! $version_line =~ $version_re ]]; then
-    reason='its --version names no version and Go'
-  else
-    lint_version=${BASH_REMATCH[1]} lint_major=${BASH_REMATCH[2]} lint_minor=${BASH_REMATCH[3]}
-    if [[ $lint_version != "$GOLANGCI_LINT_PIN" ]]; then
-      reason="it is version $lint_version"
-    elif ((lint_major < mod_major || (lint_major == mod_major && lint_minor < mod_minor))); then
-      reason="it was built with Go $lint_major.$lint_minor"
-    else
-      return 0
-    fi
-  fi
-  {
-    echo "$PROG: daemon lint needs golangci-lint $GOLANGCI_LINT_PIN built with Go $mod_major.$mod_minor or later (daemon/go.mod: go $go_line); $reason."
-    echo "  binary:    ${bin:-none}"
-    echo "  --version: ${version_line%%$'\n'*}"
-    echo "Install the pinned release and put it first on PATH:"
-    echo "  GOTOOLCHAIN=$toolchain go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v$GOLANGCI_LINT_PIN"
-    # shellcheck disable=SC2016 # printed for the reader to run
-    echo '  export PATH="$(go env GOPATH)/bin:$PATH"    # or $GOBIN, when set'
-    echo "or set GOLANGCI_LINT=<command> to run another binary unchecked."
-  } >&2
-  exit 1
-}
 daemon_lint() {
   local cppflags cache=${GOLANGCI_LINT_CACHE-${XDG_CACHE_HOME:-$HOME/.cache}/freeside/golangci-lint$ROOT}
   cppflags=$(daemon_checkout_cppflags)
-  # shellcheck disable=SC2086 # GOLANGCI_LINT may carry arguments
   in_dir "$ROOT/daemon" env GOLANGCI_LINT_CACHE="$cache" CGO_CPPFLAGS="$cppflags" \
-    $GOLANGCI_LINT run
+    "${pinned_tool[@]}" run
 }
 
 # --- app -------------------------------------------------------------------
@@ -1011,8 +1043,7 @@ app_build_ios() {
 # --- api -------------------------------------------------------------------
 
 api_lint() {
-  # shellcheck disable=SC2086 # VACUUM may carry arguments (the go run form)
-  in_dir "$ROOT" $VACUUM lint -r api/vacuum.ruleset.yaml -f api/functions \
+  in_dir "$ROOT" "${pinned_tool[@]}" lint -r api/vacuum.ruleset.yaml -f api/functions \
     --details --fail-severity warn api/openapi.yaml
 }
 api_digest() { in_dir "$ROOT" bash scripts/api-contract-digest.sh --check; }
@@ -1035,8 +1066,7 @@ api_policy() {
       printf 'policy fixture %s has no expects-rule line\n' "$fixture" >&2
       return 1
     fi
-    # shellcheck disable=SC2086 # VACUUM may carry arguments (the go run form)
-    if out=$(in_dir "$ROOT" $VACUUM lint -r api/vacuum.ruleset.yaml \
+    if out=$(in_dir "$ROOT" "${pinned_tool[@]}" lint -r api/vacuum.ruleset.yaml \
       -f api/functions --details --fail-severity warn \
       "${fixture#"$ROOT"/}" 2>&1); then
       printf 'policy fixture %s passed the lint; it must fail rule %s\n' \
@@ -1071,8 +1101,7 @@ scripts_syntax() {
 scripts_shellcheck() {
   local files=()
   while IFS= read -r f; do files+=("$f"); done < <(shell_files)
-  # shellcheck disable=SC2086 # SHELLCHECK may carry arguments
-  run $SHELLCHECK "${files[@]}"
+  in_dir "$ROOT" "${pinned_tool[@]}" "${files[@]}"
 }
 scripts_suite_read_shard() {
   if [[ ! $SCRIPTS_SUITE_SHARD =~ ^([1-9][0-9]{0,2})/([1-9][0-9]{0,2})$ ]] ||
@@ -1201,9 +1230,8 @@ if [ "$component" = daemon ]; then
     *' test '*) daemon_test_read_partitions; daemon_test_read_heartbeat; daemon_test_read_sandbox ;;
   esac
   daemon_gocache_read_limit
-  # After the usage checks, so a usage error still exits 2.
   case " $* " in
-    *' lint '*) daemon_lint_preflight ;;
+    *' lint '*) use_pinned_tool golangci-lint GOLANGCI_LINT ;;
   esac
   daemon_trim_go_cache
 fi
@@ -1212,6 +1240,10 @@ if [ "$component" = scripts ] && [ -n "${SCRIPTS_SUITE_SHARD+x}" ]; then
     *' suites '*) scripts_suite_read_shard ;;
   esac
 fi
+case "$component $* " in
+  scripts*' shellcheck '*) use_pinned_tool shellcheck SHELLCHECK ;;
+  api*' lint '* | api*' policy '*) use_pinned_tool vacuum VACUUM ;;
+esac
 
 for step in "$@"; do
   echo "== $component $step" >&2
