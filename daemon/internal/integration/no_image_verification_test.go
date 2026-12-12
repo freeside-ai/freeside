@@ -25,11 +25,19 @@ type checkPort struct {
 	checks   []engine.CordonedCheck
 	exitCode int
 	refuse   error
+
+	baseChecks []engine.CordonedCheck
+	baseExit   int
+	baseRefuse error
 }
 
 func (p *checkPort) Check(_ context.Context, check engine.CordonedCheck) (engine.CordonedCheckEnd, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if strings.HasSuffix(check.RunID, "-base") {
+		p.baseChecks = append(p.baseChecks, check)
+		return engine.CordonedCheckEnd{EndedBy: stage.CordonEndedByExited, ExitCode: p.baseExit}, p.baseRefuse
+	}
 	if p.refuse != nil {
 		return engine.CordonedCheckEnd{}, p.refuse
 	}
