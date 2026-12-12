@@ -233,30 +233,20 @@ func TestSubmitOnlyDeviceTransactionGateRefusesEveryOtherKind(t *testing.T) {
 		service *signet.Service
 		st      *store.Store
 		command signet.ClientCommand
-		want    error
 	}{
-		{svc, st, refreshCommand("cmd-refresh", "pool-a"), nil},
-		{svc, st, reassignCommand("cmd-reassign", "pool-a", "enrollment-usage-1"), nil},
-		{svc, st, lineCommand("cmd-line", taskID, new("codex-primary")), nil},
-		{svc, st, policyCommand("cmd-policy", nil, codexPrimary), nil},
-		{svc, st, workflowCommand("cmd-workflow", domain.WorkflowPolicyScopeGeneral, nil, domain.WorkflowGateIssueComment, new("true"), nil), nil},
-		{svc, st, moveCommand("cmd-move", taskID, "move-claude/claude_code"), nil},
-		{svc, st, stopCommand(t, st, taskID, "cmd-stop"), nil},
-		{svc, st, completeCommand(t, st, taskID, "cmd-complete"), nil},
-		{svc, st, writerMessageCommand("cmd-message", "run-1", "inv-1", "hello"), nil},
-		{decision.service, decision.store, commandOn(decision.item, "cmd-decision", domain.ActionDismiss), nil},
+		{svc, st, refreshCommand("cmd-refresh", "pool-a")},
+		{svc, st, reassignCommand("cmd-reassign", "pool-a", "enrollment-usage-1")},
+		{svc, st, lineCommand("cmd-line", taskID, new("codex-primary"))},
+		{svc, st, policyCommand("cmd-policy", nil, codexPrimary)},
+		{svc, st, workflowCommand("cmd-workflow", domain.WorkflowPolicyScopeGeneral, nil, domain.WorkflowGateIssueComment, new("true"), nil)},
+		{svc, st, moveCommand("cmd-move", taskID, "move-claude/claude_code")},
+		{svc, st, stopCommand(t, st, taskID, "cmd-stop")},
+		{svc, st, completeCommand(t, st, taskID, "cmd-complete")},
+		{svc, st, deleteCommand(t, st, taskID, "cmd-delete")},
+		{svc, st, writerMessageCommand("cmd-message", "run-1", "inv-1", "hello")},
+		{decision.service, decision.store, commandOn(decision.item, "cmd-decision", domain.ActionDismiss)},
 	}
-	covered := map[domain.CommandKind]bool{domain.CommandKindSubmitTask: true, domain.CommandKindDeleteTask: true}
-	t.Run(string(domain.CommandKindDeleteTask), func(t *testing.T) {
-		before := serverRevision(t, st)
-		unserved := signet.ClientCommand{CommandID: "cmd-delete", DeviceID: submitOnlyDevice, Kind: domain.CommandKindDeleteTask}
-		if _, err := svc.Submit(t.Context(), unserved); !errors.Is(err, domain.ErrInvalidCommandKind) {
-			t.Fatalf("submit_only delete_task = %v, want ErrInvalidCommandKind while the daemon doesn't serve it", err)
-		}
-		if after := serverRevision(t, st); after != before {
-			t.Fatalf("revision %d after a refused delete_task, want %d", after, before)
-		}
-	})
+	covered := map[domain.CommandKind]bool{domain.CommandKindSubmitTask: true}
 	for _, tc := range commands {
 		kind := tc.command.Kind
 		if kind == "" {
@@ -267,12 +257,8 @@ func TestSubmitOnlyDeviceTransactionGateRefusesEveryOtherKind(t *testing.T) {
 			command := tc.command
 			command.DeviceID = submitOnlyDevice
 			before := serverRevision(t, tc.st)
-			want := tc.want
-			if want == nil {
-				want = signet.ErrDeviceScopeRefused
-			}
-			if _, err := tc.service.Submit(t.Context(), command); !errors.Is(err, want) {
-				t.Fatalf("submit_only %s = %v, want %v", kind, err, want)
+			if _, err := tc.service.Submit(t.Context(), command); !errors.Is(err, signet.ErrDeviceScopeRefused) {
+				t.Fatalf("submit_only %s = %v, want ErrDeviceScopeRefused", kind, err)
 			}
 			if after := serverRevision(t, tc.st); after != before {
 				t.Fatalf("revision %d after a refused %s, want %d", after, kind, before)

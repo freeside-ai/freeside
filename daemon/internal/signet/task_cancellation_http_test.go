@@ -7,7 +7,6 @@ import (
 	"errors"
 	"net/http"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -86,11 +85,8 @@ func TestStopTaskHTTPAuthenticationAndPayloads(t *testing.T) {
 
 func TestStopCommandCrossKindCollisions(t *testing.T) {
 	t.Parallel()
-	served := slices.DeleteFunc(slices.Clone(domain.AllCommandKinds), func(k domain.CommandKind) bool {
-		return k == domain.CommandKindDeleteTask
-	})
-	for _, firstKind := range served {
-		for _, secondKind := range served {
+	for _, firstKind := range domain.AllCommandKinds {
+		for _, secondKind := range domain.AllCommandKinds {
 			if firstKind == secondKind {
 				continue
 			}
@@ -137,6 +133,7 @@ func TestStopCommandCrossKindCollisions(t *testing.T) {
 					case domain.CommandKindSendWriterMessage:
 						return writerMessageCommand("shared", "run-writer", "writer-1", "hello")
 					case domain.CommandKindDeleteTask:
+						return deleteCommand(t, f.store, id, "shared")
 					}
 					t.Fatal("unknown kind")
 					return signet.ClientCommand{}
@@ -153,7 +150,8 @@ func TestStopCommandCrossKindCollisions(t *testing.T) {
 				if before != after {
 					t.Fatal("collision committed effects")
 				}
-				if firstKind != domain.CommandKindStopTask && firstKind != domain.CommandKindCompleteTask {
+				if firstKind != domain.CommandKindStopTask && firstKind != domain.CommandKindCompleteTask &&
+					firstKind != domain.CommandKindDeleteTask {
 					again, err := svc.Submit(t.Context(), command(firstKind))
 					if err != nil || !reflect.DeepEqual(again, original) {
 						t.Fatalf("original receipt damaged: %v", err)

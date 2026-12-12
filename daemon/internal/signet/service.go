@@ -230,6 +230,8 @@ func (s *Service) submit(ctx context.Context, in ClientCommand) (CommandResult, 
 		return s.stopTask(ctx, in)
 	case domain.CommandKindCompleteTask:
 		return s.completeTask(ctx, in)
+	case domain.CommandKindDeleteTask:
+		return s.deleteTask(ctx, in)
 	case domain.CommandKindSubmitTask:
 		return s.submitTask(ctx, in)
 	case domain.CommandKindRefreshUsage:
@@ -248,7 +250,6 @@ func (s *Service) submit(ctx context.Context, in ClientCommand) (CommandResult, 
 		return s.sendWriterMessage(ctx, in)
 	case domain.CommandKindDecision, "":
 		return s.submitDecision(ctx, in)
-	case domain.CommandKindDeleteTask:
 	}
 	return CommandResult{}, fmt.Errorf("submit command %q: %w", in.CommandID, domain.ErrInvalidCommandKind)
 }

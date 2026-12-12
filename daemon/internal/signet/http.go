@@ -42,14 +42,6 @@ func (a routeAccess) admits(scope domain.DeviceScope) bool {
 	return false
 }
 
-const featureNotYetServed = domain.DaemonFeatureTaskDelete
-
-func advertisedDaemonFeatures() []domain.DaemonFeature {
-	return slices.DeleteFunc(slices.Clone(domain.AllDaemonFeatures), func(f domain.DaemonFeature) bool {
-		return f == featureNotYetServed
-	})
-}
-
 func NewHTTPHandler(service *Service, authorize RequestAuthorizer, configuredHealth ...HealthResponse) http.Handler {
 	health := HealthResponse{Status: "ok", Version: "devel", StartedAt: time.Now().UTC()}
 	if len(configuredHealth) > 0 {
@@ -59,7 +51,7 @@ func NewHTTPHandler(service *Service, authorize RequestAuthorizer, configuredHea
 	health.ContractDigest = APIContractDigest
 	health.CompatibilityLevel = APIContractCompatibilityLevel
 	health.CompatibilityFloor = APIContractCompatibilityFloor
-	health.Features = advertisedDaemonFeatures()
+	health.Features = slices.Clone(domain.AllDaemonFeatures)
 	h := httpHandler{service: service, authorize: authorize, health: health}
 	mux := http.NewServeMux()
 	for _, route := range h.routes() {
@@ -493,6 +485,9 @@ func (h httpHandler) submitCommand(w http.ResponseWriter, r *http.Request, authe
 	case domain.CommandKindCompleteTask:
 		h.completeTaskCommand(w, r, request)
 		return
+	case domain.CommandKindDeleteTask:
+		h.deleteTaskCommand(w, r, request)
+		return
 	case domain.CommandKindSubmitTask:
 		h.submitTaskCommand(w, r, request, authenticatedDevice.Scope)
 		return
@@ -504,7 +499,6 @@ func (h httpHandler) submitCommand(w http.ResponseWriter, r *http.Request, authe
 	case domain.CommandKindDecision, "":
 		h.submitDecisionCommand(w, r, request)
 		return
-	case domain.CommandKindDeleteTask:
 	}
 	writeJSON(w, http.StatusBadRequest, commandRequestRejection{
 		Message: "payload.kind is not a command kind this daemon serves",
@@ -652,6 +646,30 @@ func (h httpHandler) completeTaskCommand(w http.ResponseWriter, r *http.Request,
 	result, err := h.service.Submit(r.Context(), ClientCommand{
 		CommandID: request.CommandID, DeviceID: request.DeviceID, Kind: domain.CommandKindCompleteTask,
 		ExpectedEntityVersion: *request.ExpectedEntityVersion, CompleteTask: arm.CompleteTaskPayload,
+	})
+	if err != nil {
+		writeCommandError(w, h.service, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (h httpHandler) deleteTaskCommand(w http.ResponseWriter, r *http.Request, request clientCommandRequest) {
+	if request.ExpectedEntityVersion == nil || request.ExpectedBindings != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Message: "delete_task requires expected_entity_version and forbids expected_bindings"})
+		return
+	}
+	var arm struct {
+		Kind domain.CommandKind `json:"kind"`
+		DeleteTaskPayload
+	}
+	if err := strictjson.Decode(request.Payload, &arm, strictjson.RejectInvalidUTF8, strictjson.Limit(maxCommandBodyBytes)); err != nil {
+		writeJSON(w, http.StatusBadRequest, errorResponse{Message: err.Error()})
+		return
+	}
+	result, err := h.service.Submit(r.Context(), ClientCommand{
+		CommandID: request.CommandID, DeviceID: request.DeviceID, Kind: domain.CommandKindDeleteTask,
+		ExpectedEntityVersion: *request.ExpectedEntityVersion, DeleteTask: arm.DeleteTaskPayload,
 	})
 	if err != nil {
 		writeCommandError(w, h.service, err)
@@ -1089,7 +1107,7 @@ func isCommandRequestError(err error) bool {
 		domain.ErrClaimTextTooLarge,
 		ErrInvalidDigest,
 		store.ErrActionNotOffered, store.ErrImmutableConflict,
-		ErrInvalidSubmitTaskPayload, ErrInvalidStopTaskPayload, ErrInvalidCompleteTaskPayload, ErrInvalidOperatorCommandPayload,
+		ErrInvalidSubmitTaskPayload, ErrInvalidStopTaskPayload, ErrInvalidCompleteTaskPayload, ErrInvalidDeleteTaskPayload, ErrInvalidOperatorCommandPayload,
 		store.ErrTaskNotStarted, store.ErrTaskCompletionRecorded,
 		store.ErrEnrollmentNotOnPool, domain.ErrRoutingPolicyAgentUnknown, ErrTaskLineSelectionUnserved,
 		domain.ErrRoutingPolicyDrainFirstUnknown, domain.ErrRoutingPolicyEnrollmentUnknown,

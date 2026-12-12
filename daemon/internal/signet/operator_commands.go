@@ -129,7 +129,7 @@ func (*RoutingPolicyRejectionError) Error() string { return "the routing policy 
 func (in ClientCommand) operatorArmOnly() bool {
 	set := 0
 	for _, arm := range []any{
-		in.Payload, in.StopTask, in.SubmitTask,
+		in.Payload, in.StopTask, in.CompleteTask, in.DeleteTask, in.SubmitTask,
 		in.RefreshUsage, in.ReassignCollector, in.ChangeTaskLine, in.SetRoutingPolicy, in.MoveParkedTask,
 		in.SetWorkflowPolicy, in.SendWriterMessage,
 	} {
