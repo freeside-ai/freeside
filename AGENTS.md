@@ -941,10 +941,13 @@ lists only the names resolved against it. All under `daemon/`:
   `internal/signet/invocation_transcript.go` decides which invocations it
   serves live (a writer, or a reviewer admitted for the run) and that a
   kept claim wins.
+- **Review results:** `internal/reviewjournal/` (turns a reviewer's
+  untrusted output into findings, binds each outcome to its request by
+  evidence it recomputes on read, and composes the review prompt).
 - **Kept reviewer output:** `internal/signet/review_evidence.go`, which
   serves a routed reviewer's kept output only when the credential screen
-  in `internal/ward/review_evidence.go` passes, and otherwise withholds it
-  whole.
+  in `internal/reviewjournal/review_evidence.go` passes, and otherwise
+  withholds it whole.
 - **Batch object reads:** `internal/gitrun/objects.go` (carries untrusted
   object bytes into agent-tree admission and the import and verification
   gates).

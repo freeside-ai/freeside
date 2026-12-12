@@ -1,4 +1,4 @@
-package ward
+package reviewjournal
 
 import (
 	"bytes"
@@ -9,11 +9,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
-)
-
-const (
-	MaxReviewEventsBytes = maxCodexReviewEventsBytes
-	MaxReviewResultBytes = maxCodexReviewResultBytes
+	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
 func ClaudeReviewPromptWithInputsAt(req exec.ReviewRequest, inputDir string) string {
@@ -27,8 +23,7 @@ func CodexReviewPromptWithInputsAt(req exec.ReviewRequest, inputDir string) stri
 func NormalizeCodexReview(
 	id domain.InvocationID, req exec.ReviewRequest, collection CodexReviewCollection, now func() time.Time,
 ) CodexReviewSourceOutcome {
-	s := &CodexReviewSource{cfg: CodexReviewSourceConfig{provider: codexReviewProvider{}, Now: now}}
-	return s.normalizeCollection(id, req, collection)
+	return NormalizeCollection(CodexReviewReading{}, now, id, req, collection)
 }
 
 func CodexReviewUsage(events []byte, observedAt time.Time) []exec.UsageMeasurement {
@@ -40,7 +35,7 @@ func CodexReviewTerminalFailure(events []byte) string {
 }
 
 func (o CodexReviewSourceOutcome) VerifyCodexEvidence() error {
-	return errors.Join(o.Validate(), o.verifyCompletionEvidence(codexReviewProvider{}))
+	return errors.Join(o.Validate(), o.VerifyCompletionEvidence(CodexReviewReading{}))
 }
 
 func CodexReviewFinalMessage(events []byte) []byte {
@@ -53,7 +48,7 @@ func CodexReviewFinalMessage(events []byte) []byte {
 				Text string `json:"text"`
 			} `json:"item"`
 		}
-		if RejectDuplicateJSONKeys(line) != nil || json.Unmarshal(line, &event) != nil {
+		if strictjson.RejectDuplicateJSONKeys(line) != nil || json.Unmarshal(line, &event) != nil {
 			continue
 		}
 		switch {
@@ -69,16 +64,15 @@ func CodexReviewFinalMessage(events []byte) []byte {
 func NormalizeClaudeReview(
 	id domain.InvocationID, req exec.ReviewRequest, collection CodexReviewCollection, now func() time.Time,
 ) CodexReviewSourceOutcome {
-	s := &CodexReviewSource{cfg: CodexReviewSourceConfig{provider: claudeReviewProvider{}, Now: now}}
-	return s.normalizeCollection(id, req, collection)
+	return NormalizeCollection(ClaudeReviewReading{}, now, id, req, collection)
 }
 
 func ClaudeReviewUsage(events []byte, observedAt time.Time) []exec.UsageMeasurement {
-	return claudeReviewProvider{}.usageMeasurements(events, observedAt)
+	return ClaudeReviewReading{}.UsageMeasurements(events, observedAt)
 }
 
 func (o CodexReviewSourceOutcome) VerifyClaudeEvidence() error {
-	return errors.Join(o.Validate(), o.verifyCompletionEvidence(claudeReviewProvider{}))
+	return errors.Join(o.Validate(), o.VerifyCompletionEvidence(ClaudeReviewReading{}))
 }
 
 func (o CodexReviewSourceOutcome) VerifyReturnedAdmission(request exec.ReviewRequest) error {
@@ -88,10 +82,9 @@ func (o CodexReviewSourceOutcome) VerifyReturnedAdmission(request exec.ReviewReq
 func ReconstructReviewInstructions(
 	ctx context.Context, artifacts CodexReviewInstructionArtifacts, binding exec.ReviewInstructionBinding,
 ) ([]byte, domain.ReviewFailureClass, error) {
-	s := &CodexReviewSource{cfg: CodexReviewSourceConfig{InstructionArtifacts: artifacts}}
-	body, err := s.reconstructReviewInstructions(ctx, binding)
+	body, err := reconstructReviewInstructions(ctx, artifacts, binding)
 	if err != nil {
-		return nil, classifyCodexInstructionMaterializationFailure(err), err
+		return nil, ClassifyCodexInstructionMaterializationFailure(err), err
 	}
 	return body, "", nil
 }
@@ -107,7 +100,7 @@ func ClaudeReviewStructuredOutput(events []byte) []byte {
 			Type             string          `json:"type"`
 			StructuredOutput json.RawMessage `json:"structured_output"`
 		}
-		if RejectDuplicateJSONKeys(line) != nil || json.Unmarshal(line, &result) != nil || result.Type != "result" {
+		if strictjson.RejectDuplicateJSONKeys(line) != nil || json.Unmarshal(line, &result) != nil || result.Type != "result" {
 			continue
 		}
 		found = nil

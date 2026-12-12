@@ -183,7 +183,7 @@ func liveCodexReviewAccessCollection(t *testing.T, lc *CodexReviewLifecycle, ima
 	if err != nil || !ready || outcome.Collection == nil {
 		t.Fatalf("missing authenticated collection: ready=%t err=%v", ready, err)
 	}
-	if err := outcome.verifyCompletionEvidence(codexReviewProvider{}); err != nil {
+	if err := outcome.VerifyCompletionEvidence(codexReviewProvider{}); err != nil {
 		t.Fatal(err)
 	}
 	if evidenceDir := os.Getenv("FREESIDE_WARD_CODEX_REVIEW_EVIDENCE_DIR"); evidenceDir != "" {

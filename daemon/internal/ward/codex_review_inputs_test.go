@@ -531,7 +531,7 @@ func TestReviewProviderContainerEnvNamesNoCredentialVariable(t *testing.T) {
 			name, _, _ := strings.Cut(entry, "=")
 			for _, marker := range []string{"TOKEN", "KEY", "SECRET", "AUTH", "PASSWORD"} {
 				if strings.Contains(name, marker) {
-					t.Errorf("%s review container env carries credential-shaped %q", p.sourceLabel(), entry)
+					t.Errorf("%s review container env carries credential-shaped %q", p.SourceLabel(), entry)
 				}
 			}
 		}

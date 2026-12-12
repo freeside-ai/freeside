@@ -7,21 +7,17 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/wardname"
 )
 
 type reviewProvider interface {
-	sourceLabel() string
-	topologyVersion() string
-	completionEvidenceVersion() string
-	resultEvidenceVersion() string
+	reviewjournal.ReviewReading
 	configurationVersion() string
 	promptProtocol() string
 	reviewCommand(workspaceTarget, model, reasoningEffort, prompt, baseSHA, headSHA string) []string
 	vendor() domain.AgentVendor
 	reviewPrompt(req exec.ReviewRequest) string
-	terminalFailureMessage(result, events []byte) string
-	usageMeasurements(events []byte, observedAt time.Time) []exec.UsageMeasurement
 	reviewContainerSuffix() string
 	homeTarget() string
 	configHomeTarget() string
@@ -35,12 +31,6 @@ type reviewProvider interface {
 	credentialDelivery() reviewCredentialDelivery
 	requiresReasoningEffort() bool
 	stripsRepositoryConfig() bool
-	reviewFindingsDocument(result, events []byte) ([]byte, *reviewDocumentFailure)
-}
-
-type reviewDocumentFailure struct {
-	class   domain.ReviewFailureClass
-	message string
 }
 
 type reviewCredentialDelivery string
@@ -65,17 +55,13 @@ func allReviewProviders() []reviewProvider {
 	return []reviewProvider{codexReviewProvider{}, claudeReviewProvider{}, antigravityReviewProvider{}}
 }
 
-type codexReviewProvider struct{}
+type codexReviewProvider struct {
+	reviewjournal.CodexReviewReading
+}
 
 var _ reviewProvider = codexReviewProvider{}
 
-func (codexReviewProvider) sourceLabel() string { return "codex_local" }
-
-func (codexReviewProvider) topologyVersion() string { return codexReviewTopologyVersion }
-
-func (codexReviewProvider) completionEvidenceVersion() string { return "codex-review-completion-v1" }
-func (codexReviewProvider) resultEvidenceVersion() string     { return "codex-review-result-v5" }
-func (codexReviewProvider) configurationVersion() string      { return "codex-review-configuration-v4" }
+func (codexReviewProvider) configurationVersion() string { return "codex-review-configuration-v4" }
 
 func (codexReviewProvider) promptProtocol() string { return codexProductionReviewPromptVersion }
 
@@ -89,16 +75,6 @@ func (codexReviewProvider) vendor() domain.AgentVendor { return domain.AgentVend
 
 func (codexReviewProvider) reviewPrompt(req exec.ReviewRequest) string {
 	return codexProductionReviewPrompt(req)
-}
-
-func (codexReviewProvider) terminalFailureMessage(_, events []byte) string {
-	return codexTerminalFailureMessage(events)
-}
-
-func (codexReviewProvider) usageMeasurements(
-	events []byte, observedAt time.Time,
-) []exec.UsageMeasurement {
-	return codexUsageMeasurements(events, observedAt)
 }
 
 func (codexReviewProvider) reviewContainerSuffix() string { return "-" + wardname.Codex }
@@ -134,10 +110,6 @@ func (codexReviewProvider) credentialDelivery() reviewCredentialDelivery { retur
 func (codexReviewProvider) requiresReasoningEffort() bool { return true }
 
 func (codexReviewProvider) stripsRepositoryConfig() bool { return false }
-
-func (codexReviewProvider) reviewFindingsDocument(result, _ []byte) ([]byte, *reviewDocumentFailure) {
-	return result, nil
-}
 
 type codexCredentialStrategy struct {
 	lc *CodexReviewLifecycle

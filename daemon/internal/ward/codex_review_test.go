@@ -24,6 +24,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/wardname"
 )
@@ -3641,10 +3642,10 @@ func TestCodexReviewProviderConstants(t *testing.T) {
 	t.Parallel()
 	p := codexReviewProvider{}
 	for _, tc := range []struct{ name, got, want string }{
-		{"sourceLabel", p.sourceLabel(), "codex_local"},
-		{"topologyVersion", p.topologyVersion(), "codex_review_read_only_v3"},
-		{"completionEvidenceVersion", p.completionEvidenceVersion(), "codex-review-completion-v1"},
-		{"resultEvidenceVersion", p.resultEvidenceVersion(), "codex-review-result-v5"},
+		{"sourceLabel", p.SourceLabel(), "codex_local"},
+		{"topologyVersion", p.TopologyVersion(), "codex_review_read_only_v3"},
+		{"completionEvidenceVersion", p.CompletionEvidenceVersion(), "codex-review-completion-v1"},
+		{"resultEvidenceVersion", p.ResultEvidenceVersion(), "codex-review-result-v5"},
 		{"configurationVersion", p.configurationVersion(), "codex-review-configuration-v4"},
 		{"promptProtocol", p.promptProtocol(), "codex-production-review-prompt-v6"},
 	} {
@@ -3652,36 +3653,29 @@ func TestCodexReviewProviderConstants(t *testing.T) {
 			t.Errorf("%s = %q, want %q", tc.name, tc.got, tc.want)
 		}
 	}
-	if p.topologyVersion() != codexReviewTopologyVersion {
+	if p.TopologyVersion() != reviewjournal.CodexReviewTopologyVersion {
 		t.Errorf("provider topologyVersion %q != package constant %q",
-			p.topologyVersion(), codexReviewTopologyVersion)
-	}
-}
-
-func TestValidateCodexReviewModelConfiguration(t *testing.T) {
-	t.Parallel()
-	for _, tt := range []struct {
-		name      string
-		model     string
-		reasoning string
-		wantError bool
-	}{
-		{"valid", "gpt-5.6-codex", "high", false},
-		{"model comma", "gpt-5.6-codex,readonly", "high", true},
-		{"reasoning control", "gpt-5.6-codex", "high\nlow", true},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			err := ValidateCodexReviewModelConfiguration(tt.model, tt.reasoning)
-			if (err != nil) != tt.wantError {
-				t.Fatalf("ValidateCodexReviewModelConfiguration() error = %v, wantError %t", err, tt.wantError)
-			}
-		})
+			p.TopologyVersion(), reviewjournal.CodexReviewTopologyVersion)
 	}
 }
 
 func digestBody(body []byte) domain.Digest {
 	sum := sha256.Sum256(body)
 	return domain.Digest(fmt.Sprintf("sha256:%x", sum))
+}
+
+func TestReviewProvidersMatchReviewReadings(t *testing.T) {
+	t.Parallel()
+	var providers, readings []string
+	for _, provider := range allReviewProviders() {
+		providers = append(providers, provider.SourceLabel())
+	}
+	for _, reading := range reviewjournal.AllReviewReadings() {
+		readings = append(readings, reading.SourceLabel())
+	}
+	if !slices.Equal(providers, readings) {
+		t.Fatalf("review providers = %q, want the readings %q", providers, readings)
+	}
 }
 
 func TestCollectCodexReviewReadsNothingFromAContainerItCannotAuthenticate(t *testing.T) {
@@ -4007,20 +4001,15 @@ func TestCodexReviewRecoveryLeavesACordonedReviewsOutcomeToItsSource(t *testing.
 	const runID = "review-cordoned"
 	admission := testReviewAdmission("run-cordoned")
 	admission.RunnerClass, admission.ExecutionHostID = domain.BackendCordonedHostProcess, domain.DaemonHostID
-	result := exec.ReviewResult{
-		InvocationID: runID, BaseSHA: strings.Repeat("a", 40), HeadSHA: strings.Repeat("b", 40),
-		Admission:           admission,
+	outcome := NormalizeClaudeReview(runID, exec.ReviewRequest{
+		Admission: admission, BaseSHA: strings.Repeat("a", 40), HeadSHA: strings.Repeat("b", 40),
+		Instructions: testReviewInstructionBinding(),
+	}, CodexReviewCollection{
+		Result: []byte(`{"findings":[]}`), Events: []byte("ev\n"),
 		ConfigurationDigest: domain.Digest("sha256:" + strings.Repeat("c", 64)),
-		InstructionDigest:   domain.Digest("sha256:" + strings.Repeat("d", 64)),
-		CompletedAt:         codexReviewEpoch,
-	}
-	retained := CodexReviewRetainedCollection{Result: []byte(`{"findings":[]}`), Events: []byte("ev\n")}
-	evidence := collectionEvidence(claudeReviewProvider{}, retained)
-	if result.CompletionEvidence, err = reviewResultEvidence(claudeReviewProvider{}, result, evidence); err != nil {
-		t.Fatal(err)
-	}
-	outcome := CodexReviewSourceOutcome{
-		InvocationID: runID, Result: &result, CollectionEvidence: evidence, Collection: &retained,
+	}, func() time.Time { return codexReviewEpoch })
+	if outcome.Result == nil {
+		t.Fatalf("cordoned outcome = %+v, want a result", outcome)
 	}
 	journal := &fakeCodexReviewJournal{
 		requests: map[string]exec.ReviewRequest{runID: {Admission: admission}},
@@ -4046,7 +4035,7 @@ func TestClosedReviewReleaseCoversEveryProvidersNames(t *testing.T) {
 	for _, provider := range allReviewProviders() {
 		for _, container := range reviewRuntimeResourceNamesFor(provider, runID).Containers {
 			if !slices.Contains(released.Containers, container) {
-				t.Errorf("closed release omits %s container %q", provider.sourceLabel(), container)
+				t.Errorf("closed release omits %s container %q", provider.SourceLabel(), container)
 			}
 		}
 	}

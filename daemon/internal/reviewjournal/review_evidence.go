@@ -1,4 +1,4 @@
-package ward
+package reviewjournal
 
 import (
 	"errors"
@@ -47,7 +47,7 @@ func DecodeRetainedCodexReview(binding domain.ReviewRequestRecord, requestBody [
 		if err != nil {
 			return outcome, err
 		}
-		evidenceErr = outcome.verifyCompletionEvidence(provider)
+		evidenceErr = outcome.VerifyCompletionEvidence(provider)
 	}
 	if err := errors.Join(evidenceErr, outcome.verifyReturnedAdmission(request)); err != nil {
 		return outcome, errors.Join(domain.ErrInvalidReviewCompletionEvidence, err)
@@ -65,7 +65,7 @@ func (o CodexReviewSourceOutcome) ServableCollection() *CodexReviewRetainedColle
 	return o.Collection
 }
 
-func retainedReviewProvider(invocationID domain.InvocationID, body []byte, digest string) (reviewProvider, error) {
+func retainedReviewProvider(invocationID domain.InvocationID, body []byte, digest string) (ReviewReading, error) {
 	if len(body) == 0 || contentaddr.Sum(body) != digest {
 		return nil, domain.ErrInvalidReviewCompletionEvidence
 	}
@@ -79,9 +79,9 @@ func retainedReviewProvider(invocationID domain.InvocationID, body []byte, diges
 	if binding.RunID != string(invocationID) {
 		return nil, domain.ErrInvalidReviewCompletionEvidence
 	}
-	var matched reviewProvider
-	for _, provider := range allReviewProviders() {
-		if binding.TopologyVersion != provider.topologyVersion() {
+	var matched ReviewReading
+	for _, provider := range AllReviewReadings() {
+		if binding.TopologyVersion != provider.TopologyVersion() {
 			continue
 		}
 		if matched != nil {

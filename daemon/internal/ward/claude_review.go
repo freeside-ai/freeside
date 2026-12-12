@@ -3,18 +3,16 @@ package ward
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/wardname"
 )
 
 const (
-	claudeReviewTopologyVersion = "claude_review_read_only_v1"
-
 	claudeReviewConfigTarget = "/var/lib/freeside/claude-review-config"
 	claudeReviewHome         = "/var/lib/freeside/claude-review-home"
 
@@ -29,17 +27,13 @@ const (
 	claudeReviewSingleTerminalAnswer = `[inputs | select(.type == "result")] | if length == 1 then .[0].structured_output else empty end`
 )
 
-type claudeReviewProvider struct{}
+type claudeReviewProvider struct {
+	reviewjournal.ClaudeReviewReading
+}
 
 var _ reviewProvider = claudeReviewProvider{}
 
-func (claudeReviewProvider) sourceLabel() string { return "claude_local" }
-
-func (claudeReviewProvider) topologyVersion() string { return claudeReviewTopologyVersion }
-
-func (claudeReviewProvider) completionEvidenceVersion() string { return "claude-review-completion-v1" }
-func (claudeReviewProvider) resultEvidenceVersion() string     { return "claude-review-result-v2" }
-func (claudeReviewProvider) configurationVersion() string      { return "claude-review-configuration-v1" }
+func (claudeReviewProvider) configurationVersion() string { return "claude-review-configuration-v1" }
 
 func (claudeReviewProvider) promptProtocol() string { return "claude-production-review-prompt-v4" }
 
@@ -53,34 +47,6 @@ func (claudeReviewProvider) vendor() domain.AgentVendor { return domain.AgentVen
 
 func (claudeReviewProvider) reviewPrompt(req exec.ReviewRequest) string {
 	return codexProductionReviewPrompt(req)
-}
-
-func (claudeReviewProvider) terminalFailureMessage(_, events []byte) string {
-	var message string
-	for line := range bytes.SplitSeq(events, []byte("\n")) {
-		var terminal struct {
-			Type    string `json:"type"`
-			IsError bool   `json:"is_error"`
-			Result  string `json:"result"`
-		}
-		if err := RejectDuplicateJSONKeys(line); err != nil {
-			continue
-		}
-		if err := json.Unmarshal(line, &terminal); err != nil ||
-			terminal.Type != "result" || !terminal.IsError {
-			continue
-		}
-		message = terminal.Result
-	}
-	return message
-}
-
-func (claudeReviewProvider) usageMeasurements(
-	events []byte, observedAt time.Time,
-) []exec.UsageMeasurement {
-	return exec.ExtractClaudeUsage(
-		events, observedAt, domain.UsageSourceReviewSource, RejectDuplicateJSONKeys,
-	)
 }
 
 func (claudeReviewProvider) reviewContainerSuffix() string { return "-" + wardname.Claude }
@@ -132,10 +98,6 @@ func (claudeReviewProvider) credentialDelivery() reviewCredentialDelivery { retu
 func (claudeReviewProvider) requiresReasoningEffort() bool { return true }
 
 func (claudeReviewProvider) stripsRepositoryConfig() bool { return false }
-
-func (claudeReviewProvider) reviewFindingsDocument(result, _ []byte) ([]byte, *reviewDocumentFailure) {
-	return result, nil
-}
 
 func inspectClaudeSetupToken(body []byte) ([]byte, error) {
 	token := body

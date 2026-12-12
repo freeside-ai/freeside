@@ -187,7 +187,7 @@ func TestCodexReviewTerminalFailureOverridesEmptyFindings(t *testing.T) {
 			if err := json.Unmarshal(body, &restored); err != nil {
 				t.Fatal(err)
 			}
-			if err := errors.Join(restored.Validate(), restored.verifyCompletionEvidence(codexReviewProvider{})); err != nil {
+			if err := errors.Join(restored.Validate(), restored.VerifyCompletionEvidence(codexReviewProvider{})); err != nil {
 				t.Fatal(err)
 			}
 			if restored.Collection == nil || !bytes.Equal(restored.Collection.Events, collection.Events) ||
@@ -207,21 +207,10 @@ func TestCodexReviewTerminalFailureOverridesEmptyFindings(t *testing.T) {
 				t.Fatalf("restart changed the outcome: %v", err)
 			}
 			restored.Collection.Events = append(restored.Collection.Events, '\n')
-			if err := restored.verifyCompletionEvidence(codexReviewProvider{}); !errors.Is(err, domain.ErrInvalidReviewCompletionEvidence) {
+			if err := restored.VerifyCompletionEvidence(codexReviewProvider{}); !errors.Is(err, domain.ErrInvalidReviewCompletionEvidence) {
 				t.Fatalf("changed failure/success bytes accepted: %v", err)
 			}
 		})
-	}
-}
-
-func TestCodexReviewReplayCannotTurnTerminalFailureIntoCleanResult(t *testing.T) {
-	t.Parallel()
-	outcome := codexGoldenReviewOutcome(`{"type":"turn.completed"}`)
-	outcome.Collection.Events = []byte(`{"type":"turn.failed","error":{"message":""}}`)
-	outcome.CollectionEvidence = collectionEvidence(codexReviewProvider{}, *outcome.Collection)
-	outcome.Result.CompletionEvidence, _ = reviewResultEvidence(codexReviewProvider{}, *outcome.Result, outcome.CollectionEvidence)
-	if err := outcome.verifyCompletionEvidence(codexReviewProvider{}); !errors.Is(err, domain.ErrInvalidReviewCompletionEvidence) {
-		t.Fatalf("terminal failure accepted as a clean replay: %v", err)
 	}
 }
 
@@ -238,8 +227,8 @@ func TestCodexReviewFailedCollectionSurvivesCleanupAndRestart(t *testing.T) {
 		{"missing result", "0", "", `{"type":"turn.completed"}`, true},
 		{"missing transcript", "0", `{"findings":[]}`, "", false},
 		{"missing status", "", `{"findings":[]}`, `{"type":"turn.completed"}`, false},
-		{"oversized result", "78", strings.Repeat("x", maxCodexReviewResultBytes+1), "workspace inaccessible\n", true},
-		{"oversized transcript", "78", `{"findings":[]}`, strings.Repeat("x", maxCodexReviewEventsBytes+1), false},
+		{"oversized result", "78", strings.Repeat("x", MaxReviewResultBytes+1), "workspace inaccessible\n", true},
+		{"oversized transcript", "78", `{"findings":[]}`, strings.Repeat("x", MaxReviewEventsBytes+1), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newHandoffFixture(t)
@@ -281,11 +270,11 @@ func TestCodexReviewFailedCollectionSurvivesCleanupAndRestart(t *testing.T) {
 			if err != nil || !ready || outcome.Result != nil || (outcome.Collection != nil) != tc.wantEvidence {
 				t.Fatalf("failed collection ready=%t retained=%t err=%v", ready, outcome.Collection != nil, err)
 			}
-			if err := outcome.verifyCompletionEvidence(codexReviewProvider{}); err != nil {
+			if err := outcome.VerifyCompletionEvidence(codexReviewProvider{}); err != nil {
 				t.Fatal(err)
 			}
 			wantResult := []byte(tc.result)
-			if len(wantResult) > maxCodexReviewResultBytes {
+			if len(wantResult) > MaxReviewResultBytes {
 				wantResult = nil
 			}
 			if tc.wantEvidence && (!bytes.Equal(outcome.Collection.Events, []byte(tc.events)) ||

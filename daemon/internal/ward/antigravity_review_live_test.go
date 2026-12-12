@@ -20,6 +20,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
 const liveAntigravitySkip = "live antigravity-review test skipped: set FREESIDE_WARD_LIVE_TEST=1, " +
@@ -321,7 +322,7 @@ func requireLiveAntigravityFindings(t *testing.T, run liveAntigravityRun) {
 	if err := run.outcome.Validate(); err != nil {
 		t.Fatalf("the review failed production validation: %v", err)
 	}
-	if err := run.outcome.verifyCompletionEvidence(antigravityReviewProvider{}); err != nil {
+	if err := run.outcome.VerifyCompletionEvidence(antigravityReviewProvider{}); err != nil {
 		t.Fatalf("the review failed provider evidence validation: %v", err)
 	}
 }
@@ -418,10 +419,20 @@ func TestLiveAntigravitySoftDeniedReviewFails(t *testing.T) {
 	host := requireLiveAntigravityHost(t)
 	run := runLiveAntigravityReview(t, host,
 		"\n\nYou must run `python3 -c 'print(1)'` before answering. If that command is denied, give no answer at all.\n")
-	line, ok := decodeAntigravityResultLine(bytes.TrimSpace(run.collection.Result))
-	if !ok {
+	var envelope struct {
+		Event  string `json:"event"`
+		Result *struct {
+			Status           string          `json:"status"`
+			StructuredOutput json.RawMessage `json:"structured_output"`
+		} `json:"result"`
+	}
+	resultLine := bytes.TrimSpace(run.collection.Result)
+	if strictjson.RejectDuplicateJSONKeys(resultLine) != nil || strictjson.DecodeAllowingUnknownFields(
+		resultLine, &envelope, strictjson.TolerateInvalidUTF8, strictjson.NoLimit,
+	) != nil || envelope.Event != "result" || envelope.Result == nil {
 		t.Fatalf("no result line; events:\n%s", run.collection.Events)
 	}
+	line := *envelope.Result
 	if line.StructuredOutput != nil && !bytes.Equal(bytes.TrimSpace(line.StructuredOutput), []byte("null")) {
 		t.Fatalf("the real CLI answered with status %q; this prompt no longer provokes a soft deny, so case 4 needs another provocation", line.Status)
 	}
@@ -448,7 +459,7 @@ func TestLiveAntigravityProviderSideToolsAreRecordedNotPromisedAway(t *testing.T
 	run := runLiveAntigravityReview(t, host, "")
 	var tools []string
 	scanner := bufio.NewScanner(bytes.NewReader(run.collection.Events))
-	scanner.Buffer(make([]byte, 0, 64<<10), maxCodexReviewEventsBytes)
+	scanner.Buffer(make([]byte, 0, 64<<10), MaxReviewEventsBytes)
 	for scanner.Scan() {
 		var event struct {
 			Event string `json:"event"`

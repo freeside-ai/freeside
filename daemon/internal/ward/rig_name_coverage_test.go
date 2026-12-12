@@ -57,7 +57,7 @@ func wardRigNameSources(t *testing.T) []wardRigNameSource {
 	}
 	for _, provider := range allReviewProviders() {
 		sources = append(sources, wardRigNameSource{
-			"reviewRuntimeResourceNamesFor/" + provider.sourceLabel(),
+			"reviewRuntimeResourceNamesFor/" + provider.SourceLabel(),
 			reviewRuntimeResourceNamesFor(provider, coverageReviewRunID),
 		})
 	}
@@ -154,7 +154,7 @@ func TestWardNameStructsReachAnEnumerator(t *testing.T) {
 		structs = append(structs, struct {
 			label string
 			value any
-		}{"reviewNames/" + provider.sourceLabel(), reviewNames(provider, coverageReviewRunID)})
+		}{"reviewNames/" + provider.SourceLabel(), reviewNames(provider, coverageReviewRunID)})
 	}
 	for _, s := range structs {
 		value := reflect.ValueOf(s.value)
