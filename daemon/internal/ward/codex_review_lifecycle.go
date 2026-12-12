@@ -17,6 +17,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 )
 
 const codexReviewShadowVolumeSizeMB int64 = 2
@@ -24,12 +25,8 @@ const codexReviewShadowVolumeSizeMB int64 = 2
 const codexReviewSnapshotVolumeSizeMB int64 = 8
 
 type CodexReviewJournal interface {
-	PutCodexReviewRequest(context.Context, string, exec.ReviewRequest) error
-	GetCodexReviewRequest(context.Context, string) (exec.ReviewRequest, error)
-	PutCodexReviewOutcome(context.Context, string, CodexReviewSourceOutcome) error
-	GetCodexReviewOutcome(context.Context, string) (CodexReviewSourceOutcome, bool, error)
+	reviewjournal.Journal
 	ListCodexReviewOutcomeIDs(context.Context) ([]string, error)
-	MarkCodexReviewOutcomeReady(context.Context, string) error
 	PutCodexReviewWorkspaceBinding(context.Context, CodexReviewWorkspaceBinding) error
 	DeleteCodexReviewWorkspaceBinding(context.Context, CodexReviewWorkspaceBinding) error
 	ListCodexReviewWorkspaceIDs(context.Context) ([]string, error)
