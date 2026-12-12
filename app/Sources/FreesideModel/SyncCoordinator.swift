@@ -826,15 +826,24 @@ public final class SyncCoordinator {
             },
             binds: { $0.run_id == runID },
             adopt: { timelinesByRunID[runID] = $0 },
+            drop: { timelinesByRunID[runID] = nil },
             revision: \.as_of_revision)
     }
 
     public func pollTimeline(for runID: String) async {
         let generation = timelineGenerations[runID]
         let requestCacheGeneration = cacheGeneration
-        guard case .ok(let ok)? = try? await store.client.getRunTimeline(path: .init(run_id: runID)),
-            let timeline = try? ok.body.json, !Task.isCancelled,
-            timelineGenerations[runID] == generation, requestCacheGeneration == cacheGeneration,
+        guard let output = try? await store.client.getRunTimeline(path: .init(run_id: runID)),
+            !Task.isCancelled,
+            timelineGenerations[runID] == generation, requestCacheGeneration == cacheGeneration
+        else { return }
+        if case .notFound = output, timelineLoadStates[runID] != .unavailable {
+            await settleMissingTimeline(
+                id: runID, generations: \.timelineGenerations, loadStates: \.timelineLoadStates,
+                answered: \.answeredRunTimelineIDs, drop: { timelinesByRunID[runID] = nil })
+            return
+        }
+        guard case .ok(let ok) = output, let timeline = try? ok.body.json,
             timeline.run_id == runID,
             timeline.as_of_revision >= timelinesByRunID[runID]?.as_of_revision ?? .min
         else { return }
@@ -888,6 +897,7 @@ public final class SyncCoordinator {
                     } != false
             },
             adopt: { taskTimelinesByTaskID[taskID] = $0 },
+            drop: { taskTimelinesByTaskID[taskID] = nil },
             revision: \.as_of_revision)
     }
 
@@ -906,6 +916,7 @@ public final class SyncCoordinator {
         read: () async throws -> TimelineRead<Timeline>,
         binds: (Timeline) -> Bool,
         adopt: (Timeline) -> Void,
+        drop: () -> Void,
         revision: KeyPath<Timeline, Int64>
     ) async {
         let requestGeneration = (self[keyPath: generations][id] ?? 0) + 1
@@ -941,7 +952,8 @@ public final class SyncCoordinator {
                 observe(revision: timeline[keyPath: revision])
                 persistSnapshot()
             case .notFound:
-                fail()
+                await settleMissingTimeline(
+                    id: id, generations: generations, loadStates: loadStates, answered: answered, drop: drop)
             case .undocumented(let statusCode):
                 fail()
                 let diagnosed = failureFreshness(status: statusCode)
@@ -967,6 +979,24 @@ public final class SyncCoordinator {
                 publish(diagnosed)
             }
         }
+    }
+
+    private func settleMissingTimeline(
+        id: String,
+        generations: ReferenceWritableKeyPath<SyncCoordinator, [String: Int]>,
+        loadStates: ReferenceWritableKeyPath<SyncCoordinator, [String: TimelineLoadState]>,
+        answered: ReferenceWritableKeyPath<SyncCoordinator, Set<String>>,
+        drop: () -> Void
+    ) async {
+        let generation = (self[keyPath: generations][id] ?? 0) + 1
+        self[keyPath: generations][id] = generation
+        drop()
+        self[keyPath: answered].remove(id)
+        self[keyPath: loadStates][id] = .loading
+        persistSnapshot()
+        await refreshAfterCommit()
+        guard self[keyPath: generations][id] == generation, self[keyPath: loadStates][id] == .loading else { return }
+        self[keyPath: loadStates][id] = .unavailable
     }
 
     private func adopt(_ snapshot: Components.Schemas.BootstrapSnapshot) -> Bool {
@@ -1255,9 +1285,13 @@ public final class SyncCoordinator {
     func settleTaskStops() {
         guard store.freshness == .fresh, let cursors else { return }
         for entry in pendingTaskStops.values {
-            guard let receipt = entry.receipt, case .stop_task(let payload) = entry.command.payload,
-                let task = tasks.first(where: { $0.task.id == entry.taskID })
-            else { continue }
+            guard let task = tasks.first(where: { $0.task.id == entry.taskID }) else {
+                finishTaskStop(entry.command.command_id)
+                continue
+            }
+            guard let receipt = entry.receipt, case .stop_task(let payload) = entry.command.payload else {
+                continue
+            }
             if cursors.syncEpoch != payload.expected_sync_epoch
                 || (task.as_of_revision >= receipt.revision && task.task.cancellation != nil)
             {

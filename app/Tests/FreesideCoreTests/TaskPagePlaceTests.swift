@@ -306,7 +306,13 @@ import Testing
                 server = MockServer(
                     items: [Self.approval, Self.question, Self.sibling, Self.discussed], conversations: [], runs: runs,
                     tasks: [task],
-                    schedules: [], timelines: [],
+                    schedules: [],
+                    timelines: history.sections.flatMap(\.runs).map { run in
+                        .init(
+                            as_of_revision: history.as_of_revision, as_of: history.as_of, run_id: run.run_id,
+                            milestones: run.milestones, invocations: [], admissions: [],
+                            outcomes: RunFixtures.noOutcomes)
+                    },
                     taskTimelines: [history])
                 await server.setBootstrapTransform { snapshot in
                     var snapshot = snapshot
