@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
@@ -152,4 +153,84 @@ func TestReadinessReentryStopCardCarriesTheBaseComparison(t *testing.T) {
 		t.Fatalf("failed re-entry = %#v, %v", result, err)
 	}
 	p.assertBaseComparison(t, p.reentryStopItem(t), base, p.baseSHA)
+}
+
+func (p *productionPublicationHarness) failHandoffCheck(t *testing.T, port *checkPort, base baseResult) {
+	t.Helper()
+	p.workflow = p.newEngine(t, productionCrashSeams{
+		afterVerification: func() error {
+			port.failWith(base)
+			return nil
+		},
+	}, true)
+}
+
+func TestHandoffFailureTheTipAloneReproducesBlocksAndRecovers(t *testing.T) {
+	t.Parallel()
+	lost := errors.New("process lost")
+	for _, crash := range []string{"after the comparison row", "after the item"} {
+		t.Run(crash, func(t *testing.T) {
+			t.Parallel()
+			p, port := newNoImageHarness(t, oneCheckRecipe)
+			p.startAndRecordExport(t)
+			tip, _ := p.advanceBaseBeforePublication(t, "UPSTREAM.md", "upstream change\n")
+			base := baseResults["the base fails"]
+			seams := productionCrashSeams{afterVerification: func() error {
+				port.failWith(base)
+				return nil
+			}}
+			if crash == "after the item" {
+				seams.afterBlocked = func() error { return lost }
+			} else {
+				seams.transitionHook = func(transition engine.DurableTransition, side engine.DurableTransitionSide) error {
+					if transition == engine.DurableTransitionVerificationEvidence &&
+						side == engine.DurableTransitionAfter && len(port.baseChecks) == 1 {
+						return lost
+					}
+					return nil
+				}
+			}
+			p.workflow = p.newEngine(t, seams, true)
+			var err error
+			for pass := 0; pass < 3 && err == nil; pass++ {
+				_, err = p.reconcileLanes()
+			}
+			if !errors.Is(err, lost) {
+				t.Fatalf("the crash seam did not interrupt the handoff block: %v", err)
+			}
+			p.workflow = p.newEngine(t, productionCrashSeams{}, true)
+			for range 2 {
+				if _, err := p.reconcileLanes(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			p.assertHandoffBlocked(t, domain.PublicationBlockHandoffVerification)
+			card := p.attentionItem(t, domain.ProductionBlockedItemID(p.runID))
+			p.assertBaseComparison(t, card, base, tip)
+			if card.ItemVersion != 1 {
+				t.Fatalf("recovered card version = %d, want 1", card.ItemVersion)
+			}
+		})
+	}
+}
+
+func TestHandoffFailureTheTipDoesNotReproduceStillRemediates(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"the base passes", "the base check can't start"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p, port := newNoImageHarness(t, oneCheckRecipe)
+			p.startAndRecordExport(t)
+			tip, _ := p.advanceBaseBeforePublication(t, "UPSTREAM.md", "upstream change\n")
+			p.failHandoffCheck(t, port, baseResults[name])
+			r := p.startHandoffConflictRemediation(t, 1)
+			if r.authority.HandoffConflictCause != domain.HandoffConflictMergeVerificationFailed ||
+				r.authority.Reentry.BaseSHA != tip || len(port.baseChecks) != 1 {
+				t.Fatalf("authority = %#v after %d base checks, want a remediation at %s", r.authority, len(port.baseChecks), tip)
+			}
+			if strings.Contains(string(*r.input.HandoffConflict), "on the base") {
+				t.Fatalf("the remediator's input carries the comparison: %s", *r.input.HandoffConflict)
+			}
+		})
+	}
 }
