@@ -39,6 +39,13 @@ type EnvRoom interface {
 	RunEnv(ctx context.Context, workdir string, argv, env []string) (StepResult, error)
 }
 
+type LanedRoom interface {
+	PlacedRoom
+	Lanes() int
+	Settle(ctx context.Context) error
+	RunCommand(ctx context.Context, ordinal int, workdir string, argv []string) (StepResult, error)
+}
+
 func CheckRoomEnv(env []string, fixed ...string) error {
 	seen := make(map[string]bool, len(env))
 	for _, entry := range env {

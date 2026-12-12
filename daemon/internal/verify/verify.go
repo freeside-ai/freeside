@@ -5,14 +5,11 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/procbound"
 )
 
 type Result struct {
@@ -165,79 +162,6 @@ func (g *gitRunner) isTreeSymlink(ctx context.Context, commitSHA, path string) (
 	meta, _, _ := strings.Cut(rec, "\t")
 	fields := strings.Fields(meta)
 	return len(fields) >= 1 && fields[0] == "120000", nil
-}
-
-func runRecipe(ctx context.Context, g *gitRunner, opts Options, recipe Recipe, skips []*NotApplicableProof, hist *history, scratch string) ([]Step, *procbound.TailBuffer, Outcome, error) {
-	steps := make([]Step, 0, len(recipe.Commands))
-	transcript := procbound.NewTailBuffer(opts.Policy.MaxTranscriptBytes)
-	outcome := OutcomePassed
-	for i, cmd := range recipe.Commands {
-		if skips[i] != nil {
-			steps = append(steps, Step{Argv: cmd.Argv, Room: cmd.Class, NotApplicable: skips[i]})
-			writeTranscriptSkip(transcript, cmd.Argv)
-			continue
-		}
-		if opts.Progress != nil {
-			opts.Progress(StepProgress{Ordinal: i, StepCount: len(recipe.Commands), Argv: slices.Clone(cmd.Argv)})
-		}
-		workspace := filepath.Join(scratch, fmt.Sprintf("workspace-%d", i))
-		if err := g.materialize(ctx, opts.treeSHA(), workspace); err != nil {
-			return nil, nil, "", err
-		}
-		room := opts.Rooms[cmd.Class]
-		run := func(ctx context.Context) (StepResult, error) { return room.Run(ctx, workspace, cmd.Argv) }
-		if cmd.History {
-			if err := hist.install(workspace); err != nil {
-				return nil, nil, "", err
-			}
-			envRoom := room.(EnvRoom)
-			run = func(ctx context.Context) (StepResult, error) {
-				return envRoom.RunEnv(ctx, workspace, cmd.Argv, hist.env)
-			}
-		}
-		var seeded *StepBuildCache
-		cacheDir := buildCacheDir(scratch, i)
-		if cacheRoom, ok := room.(BuildCacheRoom); ok {
-			cache, err := seedBuildCache(ctx, opts, cacheDir)
-			if err != nil {
-				return nil, nil, "", err
-			}
-			if seeded = &cache; !cache.Cold {
-				var env []string
-				if cmd.History {
-					env = hist.env
-				}
-				run = func(ctx context.Context) (StepResult, error) {
-					return cacheRoom.RunWithBuildCache(ctx, workspace, cacheDir, cmd.Argv, env)
-				}
-			}
-		}
-		res, err := runStep(ctx, opts.Policy.CommandTimeout, run)
-		if err != nil {
-			return nil, nil, "", fmt.Errorf("recipe command %q: %w", cmd.Argv[0], err)
-		}
-		step := Step{
-			Argv: cmd.Argv, Room: cmd.Class, History: cmd.History, BuildCache: seeded,
-			ExitCode: res.ExitCode, OutputTruncated: res.Truncated,
-		}
-		if placed, ok := room.(PlacedRoom); ok {
-			placement := placed.Placement()
-			if !placement.valid() {
-				return nil, nil, "", fmt.Errorf("recipe command %q ran in a room with placement %+v: %w",
-					cmd.Argv[0], placement, ErrInvalidOptions)
-			}
-			step.IsolationClass, step.ExecutionHostID = placement.IsolationClass, placement.ExecutionHostID
-		}
-		steps = append(steps, step)
-		writeTranscriptStep(transcript, cmd.Argv, res)
-		_ = RemoveScratch(workspace)
-		_ = RemoveScratch(cacheDir)
-		if res.ExitCode != 0 {
-			outcome = OutcomeFailed
-			break
-		}
-	}
-	return steps, transcript, outcome, nil
 }
 
 func runStep(ctx context.Context, timeout time.Duration, run func(context.Context) (StepResult, error)) (StepResult, error) {
