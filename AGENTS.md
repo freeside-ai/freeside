@@ -1124,6 +1124,8 @@ lists only the names resolved against it. All under `daemon/`:
   `internal/domain/device.go`, `internal/domain/pairing_code.go`,
   `internal/domain/client_enrollment.go`, `cmd/freesided/pairing_*.go`.
 - **Provider credentials and mint records:**
+  `internal/claudetoken/` (the daemon-owned host store for enrolled Claude
+  setup tokens and its cordon probe file),
   `internal/store/auth_identity.go`,
   `internal/store/codex_reenrollment*.go`, `internal/store/mint_audit.go`,
   `internal/store/installation_mint_audit.go`,
@@ -1133,8 +1135,10 @@ lists only the names resolved against it. All under `daemon/`:
   `internal/domain/generation_integrity.go`,
   `internal/signet/codex_reenrollment_recovery.go`,
   `internal/operations/credential_integrity.go`,
+  `internal/daemoncompose/claude_token_store.go` (opens the host Claude
+  token store under the daemon's state directory),
   `internal/daemoncompose/credential_integrity.go` (the live probe that
-  reads setup-token volumes and Codex stores),
+  reads host Claude token entries, setup-token volumes, and Codex stores),
   `internal/daemoncompose/judgment_credential.go`, and in
   `cmd/freesided/` the files `auth*.go`, `credential_*.go`,
   `enroll_codex.go`, and `renew_codex.go`.

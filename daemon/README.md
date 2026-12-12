@@ -5738,6 +5738,41 @@ token, store content, or full account binding. A stored identity or enrollment
 that fails its account-binding re-check refuses the whole listing rather than
 showing a credential the store would not create.
 
+### Host Claude Token Store
+
+Enrolled Claude setup tokens are stored on the host under
+`<state-dir>/claude-tokens/` in an owner-only (`0700`) directory with
+owner-only (`0600`) files. Because cordoned runs share the daemon's user
+account, protection comes from `<state-dir>` being a cordon protected root
+that the Seatbelt rule file denies; the store maintains a non-secret `.probe`
+file inside `<state-dir>/claude-tokens/` so `cordon.Suite` proves that denial
+on every pass. A cordon denies its own daemon's state directory, the default
+Freeside roots, and the roots named in `cordon.protected_roots`. Because every
+daemon root on the Mac, a deputy's included, now holds tokens in files, name
+every other instance root in `cordon.protected_roots` (Store Instance And
+Project Settings) so another daemon's cordoned runs cannot read it.
+
+Each entry is named by the enrollment generation's recorded `AuthStoreVolume`
+and consists of `<name>.token` (the raw token bytes) and `<name>.json` (the
+token's SHA-256 digest plus the verified volume digests observed during
+copy-forward, so both `auth add` token digests and `auth adopt` tree digests
+match). When reading a Claude setup token, `wardstore.CredentialReader` checks
+the host store first and returns the host copy only when it matches the
+generation's recorded digest. Otherwise it logs the fallback reason, reads and
+verifies the credential volume, copies the verified token forward to the host
+store, and returns it; an unverified volume read is never copied, and a failed
+host write logs a warning without failing the read. Startup model discovery
+reads every enabled Claude setup-token enrollment's current generation, so all
+enabled generations copy forward at daemon start even when discovery fails.
+
+`freesided auth host-tokens -db /path/to/freeside.db -state-dir /path/to/state`
+checks each enabled Claude setup-token enrollment's current generation against
+the host store without writing to disk or printing token bytes. It works
+whether the daemon is stopped or running, prints one JSON row per generation
+with its `state` (`matching`, `absent`, `not_matching`, `damaged`, or
+`unreadable`) and `matched_by` (`token_digest` or `volume_digest` when
+matching), and exits nonzero unless every row matches.
+
 ### Enroll A Codex Subscription Identity
 
 `freesided enroll-codex` bootstraps a Codex subscription identity and repairs
@@ -6785,7 +6820,15 @@ observe (a missing volume or file, a runtime failure, a live mutation lease, a
 generation that changed during the observation, two observations that disagree
 on the token's length) is listed in the detail as not checked, with a fixed
 reason code, and the pass continues; the cause goes to the daemon log. The
-probe takes no mutation lease, triggers no refresh, and writes to no store.
+probe takes no mutation lease, triggers no refresh, and writes to no store;
+for a Claude setup-token generation whose host store entry matches its
+recorded digest, it checks the host entry and starts no container, and falls
+back to observing the credential volume otherwise. Once a generation's host
+entry matches, the pass no longer observes its credential volume, so damage to
+that volume isn't marked even though a warded launch still mounts it; run
+`freesided auth check-volume` to check that the volume still holds a valid
+setup token (it checks readability and token format, not the generation's
+recorded digest).
 
 Unlike the other findings, a marked generation files an `advisory`
 `system_health` item (diagnostic code `credential_integrity`, impairing
