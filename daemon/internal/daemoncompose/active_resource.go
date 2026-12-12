@@ -126,6 +126,7 @@ type activeResourceObservation struct {
 	foreclosure          *completionForeclosure
 	held                 bool
 	bindingAbsent        bool
+	taskDeleted          bool
 }
 
 type completionForeclosure struct {
@@ -412,19 +413,68 @@ func (r *ActiveResourceReconciler) noteReactionsRefusal(
 
 func (r *ActiveResourceReconciler) listAttentionItems(
 	ctx context.Context,
-) ([]store.Snapshotted[domain.AttentionItem], error) {
-	var snapshots []store.Snapshotted[domain.AttentionItem]
+) (snapshots []store.Snapshotted[domain.AttentionItem], observed []domain.AttentionItem, err error) {
 	if err := r.Store.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
-		snapshots, err = tx.ListAttentionItems(ctx)
-		return err
+		if snapshots, err = tx.ListAttentionItems(ctx); err != nil {
+			return err
+		}
+		deletedHolds, err := deletedTaskHolds(ctx, tx, snapshots)
+		if err != nil {
+			return err
+		}
+		observed = activeResourceItems(snapshots, deletedHolds)
+		return nil
 	}); err != nil {
-		return nil, fmt.Errorf("list active ready resources: %w", err)
+		return nil, nil, fmt.Errorf("list active ready resources: %w", err)
 	}
-	return snapshots, nil
+	return snapshots, observed, nil
 }
 
-func activeResourceItems(snapshots []store.Snapshotted[domain.AttentionItem]) []domain.AttentionItem {
+func heldPullRequestItem(item domain.AttentionItem) bool {
+	return item.Type == domain.AttentionPublishBlocked && item.PRReference != nil && item.Subject.RunID != nil
+}
+
+func deletedTaskHolds(
+	ctx context.Context, tx *store.ReadTx, snapshots []store.Snapshotted[domain.AttentionItem],
+) (map[domain.ItemID]bool, error) {
+	deleted, err := tx.DeletedTaskIDs(ctx)
+	if err != nil || len(deleted) == 0 {
+		return nil, err
+	}
+	latest := make(map[domain.RunID]domain.HeldItemPRBinding)
+	for _, snapshot := range snapshots {
+		item := snapshot.Value
+		if item.Status == domain.StatusOpen || !heldPullRequestItem(item) {
+			continue
+		}
+		taskID, err := tx.AttentionItemTask(ctx, item)
+		if err != nil {
+			return nil, err
+		}
+		if !deleted[taskID] {
+			continue
+		}
+		binding, err := tx.GetHeldItemPRBinding(ctx, item.ID)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("deleted task's held item %s: %w", item.ID, err)
+		}
+		if current, found := latest[binding.RunID]; !found || binding.RecordedAt.After(current.RecordedAt) {
+			latest[binding.RunID] = binding
+		}
+	}
+	holds := make(map[domain.ItemID]bool, len(latest))
+	for _, binding := range latest {
+		holds[binding.ItemID] = true
+	}
+	return holds, nil
+}
+
+func activeResourceItems(
+	snapshots []store.Snapshotted[domain.AttentionItem], deletedHolds map[domain.ItemID]bool,
+) []domain.AttentionItem {
 	readyRuns := make(map[domain.RunID]bool)
 	for _, snapshot := range snapshots {
 		if item := snapshot.Value; item.Type == domain.AttentionReadyForFinalReview && item.Subject.RunID != nil {
@@ -436,8 +486,8 @@ func activeResourceItems(snapshots []store.Snapshotted[domain.AttentionItem]) []
 		item := snapshot.Value
 		switch {
 		case item.Type == domain.AttentionReadyForFinalReview:
-		case item.Type == domain.AttentionPublishBlocked && item.Status == domain.StatusOpen &&
-			item.PRReference != nil && item.Subject.RunID != nil && !readyRuns[*item.Subject.RunID]:
+		case heldPullRequestItem(item) && !readyRuns[*item.Subject.RunID] &&
+			(item.Status == domain.StatusOpen || deletedHolds[item.ID]):
 		default:
 			continue
 		}
@@ -463,12 +513,11 @@ func (r *ActiveResourceReconciler) Reconcile(
 	if r.projects == nil {
 		r.projects = &activeResourceProjects{}
 	}
-	snapshots, err := r.listAttentionItems(ctx)
+	_, observed, err := r.listAttentionItems(ctx)
 	if err != nil {
 		return result, err
 	}
 	result.Failures = make([]error, 0)
-	observed := activeResourceItems(snapshots)
 	var (
 		mu    sync.Mutex
 		fatal []error
@@ -513,11 +562,11 @@ func (r *ActiveResourceReconciler) reconcileProject(
 	ctx context.Context, project domain.ProjectID,
 ) (activeResourceReconcileResult, error) {
 	result := activeResourceReconcileResult{}
-	snapshots, err := r.listAttentionItems(ctx)
+	snapshots, items, err := r.listAttentionItems(ctx)
 	if err != nil {
 		return result, err
 	}
-	items := slices.DeleteFunc(activeResourceItems(snapshots), func(item domain.AttentionItem) bool {
+	items = slices.DeleteFunc(items, func(item domain.AttentionItem) bool {
 		return item.ProjectID != project
 	})
 	pulls := make(observedPulls)
@@ -556,7 +605,7 @@ func (r *ActiveResourceReconciler) reconcileProject(
 							fmt.Errorf("converge hand-back notice %s: %w", item.ID, err))
 					}
 				}
-				if observation.foreclosure != nil {
+				if observation.foreclosure != nil && !observation.taskDeleted {
 					if err := r.convergeCompletionForeclosure(ctx, item, *observation.foreclosure); err != nil {
 						return result, fmt.Errorf("surface ready resource completion foreclosure %s: %w", item.ID, err)
 					}
@@ -1005,7 +1054,7 @@ func (r *ActiveResourceReconciler) reconcileHeldResource(
 			return fmt.Errorf("commit held resource %s: %w", item.ID, err)
 		}
 	}
-	if observation.foreclosure != nil {
+	if observation.foreclosure != nil && !observation.taskDeleted {
 		if err := r.convergeCompletionForeclosure(ctx, item, *observation.foreclosure); err != nil {
 			return fmt.Errorf("surface held resource completion foreclosure %s: %w", item.ID, err)
 		}
@@ -1325,6 +1374,7 @@ func (r ActiveResourceReconciler) observeReadyResource(
 		foreclosure   *completionForeclosure
 		bindingAbsent bool
 		mergeRecorded bool
+		taskDeleted   bool
 		reviewFetched bool
 		handBackWatch bool
 		handBackLabel string
@@ -1348,11 +1398,14 @@ func (r ActiveResourceReconciler) observeReadyResource(
 		if err != nil {
 			return err
 		}
-		if !held && r.handBackLabels != nil {
-			run, err := tx.GetRun(ctx, binding.RunID)
-			if err != nil {
-				return err
-			}
+		run, err := tx.GetRun(ctx, binding.RunID)
+		if err != nil {
+			return err
+		}
+		if taskDeleted, err = tx.TaskDeleted(ctx, run.TaskID); err != nil {
+			return err
+		}
+		if !held && !taskDeleted && r.handBackLabels != nil {
 			if handBackLabel, err = r.handBackLabels(ctx, tx, run.ProjectID); err != nil {
 				return err
 			}
@@ -1416,7 +1469,7 @@ func (r ActiveResourceReconciler) observeReadyResource(
 	observation := activeResourceObservation{
 		itemID: item.ID, binding: binding, completionOnly: completionOnly,
 		completed: completed, foreclosure: foreclosure,
-		held: held, bindingAbsent: bindingAbsent,
+		held: held, bindingAbsent: bindingAbsent, taskDeleted: taskDeleted,
 	}
 	if bindingAbsent {
 		return observation, nil
