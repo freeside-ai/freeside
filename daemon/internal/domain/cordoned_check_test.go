@@ -44,6 +44,11 @@ func TestCordonedCheckAdmissionValidate(t *testing.T) {
 	if err := twoPlaces.Validate(); err != nil {
 		t.Fatalf("cordoned admission of two commands holding two places: %v", err)
 	}
+	hostCheck := validCordonedCheckAdmission()
+	hostCheck.RunID = ""
+	if err := hostCheck.Validate(); err != nil || !hostCheck.HostCheck() {
+		t.Fatalf("cordoned admission of no run: %v, host check %t", err, hostCheck.HostCheck())
+	}
 	for name, test := range map[string]struct {
 		mutate  func(*domain.CordonedCheckAdmission)
 		wantErr error
@@ -56,6 +61,10 @@ func TestCordonedCheckAdmissionValidate(t *testing.T) {
 		"two uncordoned places": {func(a *domain.CordonedCheckAdmission) {
 			a.IsolationClass, a.ExecutionHostID, a.Places = domain.BackendUncordonedSimulatorHostProcess, "mini-1", 2
 		}, domain.ErrInvalidCordonedCheck},
+		"uncordoned host check": {func(a *domain.CordonedCheckAdmission) {
+			a.RunID, a.IsolationClass, a.ExecutionHostID = "", domain.BackendUncordonedSimulatorHostProcess, "mini-1"
+		}, domain.ErrInvalidCordonedCheck},
+		"two host check places":     {func(a *domain.CordonedCheckAdmission) { a.RunID, a.Places = "", 2 }, domain.ErrInvalidCordonedCheck},
 		"ward class":                {func(a *domain.CordonedCheckAdmission) { a.IsolationClass = domain.BackendFreshVMReadOnlyVolumeHandoff }, domain.ErrInvalidCordonedCheck},
 		"uncordoned on daemon host": {func(a *domain.CordonedCheckAdmission) { a.IsolationClass = domain.BackendUncordonedDesktopHostProcess }, domain.ErrUncordonedOnDaemonOwnerHost},
 		"unbound configuration":     {func(a *domain.CordonedCheckAdmission) { a.BackendConfigurationDigest = "sha256:short" }, domain.ErrConformanceConfigurationUnbound},
