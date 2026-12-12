@@ -1,0 +1,4 @@
+[tools]
+shellcheck = "0.11.0"
+golangci-lint = "2.15.0"
+vacuum = "0.29.9"

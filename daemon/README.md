@@ -1460,6 +1460,41 @@ If a local run fails on another stray request, log its method, path,
 which only works while the connection is open, so hold the handler for a
 moment first.
 
+## Pinned Check Tools
+
+`mise.toml` at the repository root pins the golangci-lint, shellcheck, and
+vacuum releases that `scripts/check.sh` runs, and `mise.lock` holds their
+checksums for macOS arm64, Linux x64, and Linux arm64. Before any step runs,
+`check.sh` picks the binary for each tool the steps need:
+
+1. The command in `GOLANGCI_LINT`, `SHELLCHECK`, or `VACUUM`, when set. It
+   runs as given, with no version check. CI uses these for the binaries it
+   downloads.
+2. The binary on `PATH`, when it reports the pinned version. Project-image
+   rooms use this one, because they have the tools but no mise.
+3. The pinned release from mise, which installs it on first use
+   (`MISE_LOCKED=1 mise install <tool>`). That needs the network once per
+   host.
+
+Otherwise `check.sh` exits 1 and names the tool, the version it found, the
+pin, and why mise didn't supply it. golangci-lint must also be built with a Go
+at least as new as `daemon/go.mod`'s `go` line, compared by major and minor
+version.
+
+Keep `mise.toml` to a `[tools]` table. A `[settings]` table makes mise ask for
+trust in every new checkout.
+
+To move a tool to another release:
+
+1. Change its version in `mise.toml`, then run
+   `mise lock --platform macos-arm64,linux-x64,linux-arm64`.
+2. Change the same version, and its checksum where one is recorded, in its CI
+   workflow (`scripts-ci.yml`, `api-ci.yml`, or `daemon-ci.yml`) and in
+   `internal/projectimage/go_toolchain.go`. `scripts/test-check.sh` fails
+   while any of them disagree.
+3. For golangci-lint, also move `go.mod`'s gofumpt to the version that release
+   bundles (`internal/gocomment/doc.go`).
+
 ## Measuring Local Test Time
 
 Run the operator report from the repository root:
@@ -6455,14 +6490,15 @@ from scratch. For Freeside's `api/` and `scripts/` checks it also bakes:
 Each archive is checksum-verified at build, labeled, and rehashed by the
 host-side provenance check. `python3` and `ps` sit in `/usr/bin`, where
 Debian puts them, because some scripts suites cut `PATH` to `/usr/bin:/bin`.
-`ps` runs against the base's `libsystemd0`. All seven launchers are one
-script. Each extracts its archives once per room into
-`/tmp/freeside-project-<tool>` (`/tmp/freeside-project-go` for `go`,
-`gofmt`, and `golangci-lint`, which share one tree) and execs the tool, so it
-keeps the launcher's PID. Concurrent first calls each unpack into their own
-staging directory, and the first rename wins. A non-empty tree already at
-that path that lacks the tool's files makes the launcher exit 126. The
-reasons are in `devlog/2026-10-27-1345-go-image-script-tools.md`.
+`ps` runs against the base's `libsystemd0`. The golangci-lint, vacuum, and
+shellcheck pins must match `mise.toml` (Pinned Check Tools). All seven
+launchers are one script. Each extracts its archives once per room into
+`/tmp/freeside-project-<tool>` (`/tmp/freeside-project-go` for `go`, `gofmt`,
+and `golangci-lint`, which share one tree) and execs the tool, so it keeps the
+launcher's PID. Concurrent first calls each unpack into their own staging
+directory, and the first rename wins. A non-empty tree already at that path
+that lacks the tool's files makes the launcher exit 126. The reasons are in
+`devlog/2026-10-27-1345-go-image-script-tools.md`.
 
 `go`, `gofmt`, and `golangci-lint` also set:
 
@@ -7196,9 +7232,10 @@ at the new head when nothing it covers changed there.
   files outside `daemon/` that daemon tests read: `api/openapi.yaml`,
   `prompts/`, and the `check-agent-image.sh`, `check-commit-messages.sh`,
   and `check-migration-history.sh` scripts. `run_all_on` holds the recipe itself,
-  `scripts/check.sh`, `.github/workflows/`, and the Go and Swift
-  dependency manifests (`daemon/go.mod`, `scripts/trackercollect/go.mod`,
-  and both `Package.resolved` files). `scripts/check-recipe-selectors.py`,
+  `scripts/check.sh`, `mise.toml` and `mise.lock` (Pinned Check Tools),
+  `.github/workflows/`, and the Go and Swift dependency manifests
+  (`daemon/go.mod`, `scripts/trackercollect/go.mod`, and both
+  `Package.resolved` files). `scripts/check-recipe-selectors.py`,
   the `recipe-selectors` step that the `required` check runs on every pull
   request, fails when a command's `paths` differ from its selector, so a
   selector change must change the recipe in the same pull request. The

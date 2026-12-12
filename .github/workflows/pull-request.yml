@@ -122,7 +122,9 @@ jobs:
             .github/workflows/docs-ci.yml
           select_component scripts scripts/ app/scripts/ .githooks/ \
             app/Apps/iOS/Info.plist app/Freeside.xcodeproj/project.pbxproj \
-            .claude/skills/ .agents/skills/ skills/ .github/workflows/
+            .claude/skills/ .agents/skills/ skills/ mise.toml mise.lock \
+            daemon/internal/projectimage/go_toolchain.go \
+            .github/workflows/
           select_component convergence app/ daemon/ api/openapi.yaml \
             scripts/run-convergence.sh scripts/run-ephemeral-client.sh \
             scripts/check.sh images/agent-claude/ images/agent-codex/ \
@@ -135,7 +137,9 @@ jobs:
           scripts_mac_installer=false
           if [[ $select_all == true ]] || changed_under scripts/ app/scripts/ \
             .githooks/ app/Apps/iOS/Info.plist app/Freeside.xcodeproj/project.pbxproj \
-            .claude/skills/ .agents/skills/ skills/ .github/workflows/scripts-ci.yml; then
+            .claude/skills/ .agents/skills/ skills/ mise.toml mise.lock \
+            daemon/internal/projectimage/go_toolchain.go \
+            .github/workflows/scripts-ci.yml; then
             scripts_mac_installer=true
           fi
           echo "scripts_mac_installer=$scripts_mac_installer" | tee -a "$GITHUB_OUTPUT"

@@ -30,6 +30,9 @@ on:
       - ".claude/skills/**"
       - ".agents/skills/**"
       - "skills/**"
+      - "mise.toml"
+      - "mise.lock"
+      - "daemon/internal/projectimage/go_toolchain.go"
       - ".github/workflows/scripts-ci.yml"
   # Pull requests run this through pull-request.yml, which selects it
   # from the changed paths and reports the required check.
