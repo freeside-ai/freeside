@@ -556,7 +556,7 @@ func TestDesktopChecksRunsAreTheHostsLaunches(t *testing.T) {
 	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
 		_, err := tx.AdmitCordonedCheck(t.Context(), domain.CordonedCheckAdmission{
 			InvocationID: invocation, RunID: "run-desktop", IsolationClass: class, ExecutionHostID: namedTestHost,
-			BackendConfigurationDigest: proofsDigest, OperatingMode: domain.ModeAttendedDev, Commands: 2,
+			BackendConfigurationDigest: proofsDigest, OperatingMode: domain.ModeAttendedDev, Commands: 2, Places: 1,
 			AdmittedAt: time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC),
 		}, domain.UncordonedCapabilities(class))
 		return err

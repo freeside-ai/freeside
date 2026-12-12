@@ -13,18 +13,19 @@ import (
 const (
 	selectCordonedCheckSQL = `
 SELECT invocation_id, run_id, isolation_class, execution_host_id, backend_configuration_digest,
-       operating_mode, commands, admitted_at, ended_at
+       operating_mode, commands, places, admitted_at, ended_at
 FROM cordoned_check_admissions`
 	putCordonedCheckSQL = `
 INSERT INTO cordoned_check_admissions
     (invocation_id, run_id, isolation_class, execution_host_id, backend_configuration_digest,
-     operating_mode, commands, admitted_at, ended_at)
-VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL)
+     operating_mode, commands, places, admitted_at, ended_at)
+VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, NULL)
 ON CONFLICT (invocation_id) DO UPDATE SET
     run_id = excluded.run_id, isolation_class = excluded.isolation_class,
     execution_host_id = excluded.execution_host_id,
     backend_configuration_digest = excluded.backend_configuration_digest,
     operating_mode = excluded.operating_mode, commands = excluded.commands,
+    places = excluded.places,
     admitted_at = excluded.admitted_at, ended_at = NULL`
 	endCordonedCheckSQL = `
 UPDATE cordoned_check_admissions SET ended_at = ?2 WHERE invocation_id = ?1 AND ended_at IS NULL`
@@ -43,8 +44,9 @@ type CordonedCheckOffer struct {
 }
 
 type CordonedCheckOffers struct {
-	Offers []CordonedCheckOffer
-	Closed map[domain.ExecutionHostID][]domain.ExecutionHostCondition
+	Offers      []CordonedCheckOffer
+	Closed      map[domain.ExecutionHostID][]domain.ExecutionHostCondition
+	SecondPlace bool
 }
 
 func (o CordonedCheckOffers) validate() error {
@@ -60,6 +62,9 @@ func (o CordonedCheckOffers) validate() error {
 		}
 		if admission.EndedAt != nil {
 			return fmt.Errorf("%q names an end: %w", admission.InvocationID, domain.ErrInvalidCordonedCheck)
+		}
+		if admission.Places != 1 {
+			return fmt.Errorf("%q offered with %d places: %w", admission.InvocationID, admission.Places, ErrInvalidAdmissionOffers)
 		}
 		if admission.InvocationID != first.InvocationID || admission.RunID != first.RunID ||
 			admission.IsolationClass != first.IsolationClass || admission.OperatingMode != first.OperatingMode || admission.Commands != first.Commands ||
@@ -175,7 +180,7 @@ func (tx *WriteTx) AdmitCheckOffers(
 	}
 	if _, err := tx.tx.ExecContext(ctx, putCordonedCheckSQL,
 		admission.InvocationID, admission.RunID, admission.IsolationClass, admission.ExecutionHostID,
-		admission.BackendConfigurationDigest, admission.OperatingMode, admission.Commands,
+		admission.BackendConfigurationDigest, admission.OperatingMode, admission.Commands, admission.Places,
 		formatTime(admission.AdmittedAt),
 	); err != nil {
 		return fail(err)
@@ -206,7 +211,11 @@ func (tx *WriteTx) placeCheck(
 		return first, nil, nil
 	}
 	offer, _ := offers.offerOn(choice.host)
-	return offer.Admission, choice.refusal, nil
+	admission := offer.Admission
+	if offers.SecondPlace && choice.secondPlace {
+		admission.Places = 2
+	}
+	return admission, choice.refusal, nil
 }
 
 func (tx *WriteTx) EndCordonedCheck(ctx context.Context, invocation domain.InvocationID, at time.Time) error {
@@ -261,7 +270,7 @@ func scanCordonedCheck(row interface{ Scan(...any) error }) (domain.CordonedChec
 		class, host, mode string
 	)
 	if err := row.Scan(&admission.InvocationID, &admission.RunID, &class, &host,
-		&admission.BackendConfigurationDigest, &mode, &admission.Commands, &admittedAt, &endedAt); err != nil {
+		&admission.BackendConfigurationDigest, &mode, &admission.Commands, &admission.Places, &admittedAt, &endedAt); err != nil {
 		return domain.CordonedCheckAdmission{}, err
 	}
 	admission.IsolationClass = domain.RunnerBackendClass(class)

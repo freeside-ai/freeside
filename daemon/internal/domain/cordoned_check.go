@@ -11,6 +11,8 @@ import (
 
 var ErrInvalidCordonedCheck = errors.New("invalid cordoned check record")
 
+const MaxCordonedCheckPlaces = 2
+
 type CordonedCheckAdmission struct {
 	InvocationID               InvocationID
 	RunID                      RunID
@@ -19,6 +21,7 @@ type CordonedCheckAdmission struct {
 	BackendConfigurationDigest Digest
 	OperatingMode              OperatingMode
 	Commands                   int
+	Places                     int
 	AdmittedAt                 time.Time
 	EndedAt                    *time.Time
 }
@@ -39,6 +42,9 @@ func (a CordonedCheckAdmission) Validate() error {
 		return fmt.Errorf("cordoned check admission %q mode %q: %w", a.InvocationID, a.OperatingMode, ErrInvalidOperatingMode)
 	case a.Commands <= 0:
 		return fmt.Errorf("cordoned check admission %q has %d commands: %w", a.InvocationID, a.Commands, ErrInvalidCordonedCheck)
+	case a.Places < 1 || a.Places > a.maxPlaces():
+		return fmt.Errorf("cordoned check admission %q of %d %s commands holds %d places: %w",
+			a.InvocationID, a.Commands, a.IsolationClass, a.Places, ErrInvalidCordonedCheck)
 	}
 	if err := requireUTC(a.AdmittedAt, "cordoned check admitted_at"); err != nil {
 		return err
@@ -52,6 +58,13 @@ func (a CordonedCheckAdmission) Validate() error {
 		}
 	}
 	return nil
+}
+
+func (a CordonedCheckAdmission) maxPlaces() int {
+	if a.IsolationClass.Uncordoned() {
+		return 1
+	}
+	return min(a.Commands, MaxCordonedCheckPlaces)
 }
 
 type VerificationCommand struct {

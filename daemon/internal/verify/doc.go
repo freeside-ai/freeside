@@ -25,10 +25,21 @@
 //     entrypoints, lint config, or the recipe path are risk-flagged from the
 //     importer's audited change account; gating stays downstream.
 //
+// Lanes: commands run one at a time unless every applicable command goes to one
+// room that allows two at once (LanedRoom) and none asks for history; then up
+// to two run, started in recipe order, each in its own workspace. The Result is
+// the serial run's. Once a command fails, none after it starts, those before it
+// finish, and one after it is canceled, waited for, and left out of the report,
+// so the lowest failing ordinal decides. The room settles the runs an earlier
+// pass left before any command's time starts. One goroutine does all the work but
+// the room call, so the git runner and the progress callback are never shared.
+//
 // Progress: an optional Options.Progress callback hears each recipe command
 // just before the verifier prepares and runs it, with its index, the recipe's
-// command count, and its argv from the trusted recipe. It is display only: it returns nothing, carries no
-// command output and no time, and a run's Result is the same without it.
+// command count, and its argv from the trusted recipe. With two lanes an
+// earlier command may still be running then. It is display only: it returns
+// nothing, carries no command output and no time, and a run's Result is the
+// same without it.
 //
 // Outcome split, matching the importer: integrity violations (invalid options,
 // unreadable trusted recipe, head mismatch, room failure) fail closed with
@@ -65,7 +76,10 @@
 //     requesting history
 //   - exact.go           MaterializeExact, writing a commit tree as exact
 //     object bytes
-//   - room.go            Room and EnvRoom seams and observed step results
+//   - room.go            Room, EnvRoom, and LanedRoom seams and observed step
+//     results
+//   - lanes.go           the recipe's run: lane choice, command order, and the
+//     failure rule
 //   - procroom.go        ProcRoom, weaker process-level room for tests and
 //     bring-up
 //   - finding.go         FindingKind and risk-flag findings

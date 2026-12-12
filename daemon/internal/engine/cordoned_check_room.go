@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"sync"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
@@ -39,12 +40,13 @@ type cordonedCheckRoom struct {
 	repository   string
 	baseRef      string
 	workspaceSHA string
-	ordinals     []int
-	next         int
-	settled      bool
+
+	mu        sync.Mutex
+	unstarted map[int]bool
+	settled   bool
 }
 
-var _ verify.PlacedRoom = (*cordonedCheckRoom)(nil)
+var _ verify.LanedRoom = (*cordonedCheckRoom)(nil)
 
 func newCordonedCheckRoom(
 	ports CordonedCheckPorts, admission domain.CordonedCheckAdmission, binding productionBinding,
@@ -55,16 +57,16 @@ func newCordonedCheckRoom(
 		return nil, err
 	}
 	skips := recipe.Skips(changes)
-	var ordinals []int
+	unstarted := make(map[int]bool, len(recipe.Commands))
 	for i, command := range recipe.Commands {
 		if skips[i] == nil && slices.Contains(routed, command.Class) {
-			ordinals = append(ordinals, i)
+			unstarted[i] = true
 		}
 	}
 	return &cordonedCheckRoom{
 		port: port, admission: admission,
 		repository: binding.admission.Base.Repo, baseRef: binding.admission.Base.BaseRef,
-		workspaceSHA: workspaceSHA, ordinals: ordinals,
+		workspaceSHA: workspaceSHA, unstarted: unstarted,
 	}, nil
 }
 
@@ -72,21 +74,20 @@ func (r *cordonedCheckRoom) Placement() verify.Placement {
 	return verify.Placement{IsolationClass: r.admission.IsolationClass, ExecutionHostID: r.admission.ExecutionHostID}
 }
 
-func (r *cordonedCheckRoom) Run(ctx context.Context, workdir string, argv []string) (verify.StepResult, error) {
-	if r.next >= len(r.ordinals) {
-		return verify.StepResult{}, fmt.Errorf("cordoned check room ran %d commands, its recipe routes %d to it: %w",
-			r.next+1, len(r.ordinals), verify.ErrInvalidOptions)
+func (r *cordonedCheckRoom) Lanes() int { return r.admission.Places }
+
+func (r *cordonedCheckRoom) Run(context.Context, string, []string) (verify.StepResult, error) {
+	return verify.StepResult{}, fmt.Errorf("a cordoned check room runs a command only by its ordinal: %w",
+		verify.ErrInvalidOptions)
+}
+
+func (r *cordonedCheckRoom) RunCommand(
+	ctx context.Context, ordinal int, workdir string, argv []string,
+) (verify.StepResult, error) {
+	if err := r.claim(ordinal); err != nil {
+		return verify.StepResult{}, err
 	}
-	if !r.settled {
-		for _, runID := range CordonedCheckRunIDs(r.admission.InvocationID, r.admission.Commands) {
-			if err := r.settle(ctx, runID); err != nil {
-				return verify.StepResult{}, err
-			}
-		}
-		r.settled = true
-	}
-	runID := cordonedCheckRunID(r.admission.InvocationID, r.ordinals[r.next])
-	r.next++
+	runID := cordonedCheckRunID(r.admission.InvocationID, ordinal)
 	end, err := r.port.Check(ctx, CordonedCheck{
 		Class: r.admission.IsolationClass, RunID: runID, Workspace: workdir,
 		Repository: r.repository, BaseRef: r.baseRef, BaseSHA: r.workspaceSHA,
@@ -99,7 +100,36 @@ func (r *cordonedCheckRoom) Run(ctx context.Context, workdir string, argv []stri
 	return checkStepResult(ctx, runID, end)
 }
 
-func (r *cordonedCheckRoom) settle(ctx context.Context, runID string) error {
+func (r *cordonedCheckRoom) claim(ordinal int) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.settled {
+		return fmt.Errorf("cordoned check room runs command %d before its earlier runs are settled: %w",
+			ordinal, verify.ErrInvalidOptions)
+	}
+	if !r.unstarted[ordinal] {
+		return fmt.Errorf("cordoned check room has no command %d left to run: %w", ordinal, verify.ErrInvalidOptions)
+	}
+	delete(r.unstarted, ordinal)
+	return nil
+}
+
+func (r *cordonedCheckRoom) Settle(ctx context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.settled {
+		return nil
+	}
+	for _, runID := range CordonedCheckRunIDs(r.admission.InvocationID, r.admission.Commands) {
+		if err := r.settleRun(ctx, runID); err != nil {
+			return err
+		}
+	}
+	r.settled = true
+	return nil
+}
+
+func (r *cordonedCheckRoom) settleRun(ctx context.Context, runID string) error {
 	_, err := r.port.RecoverCheck(ctx, runID)
 	if errors.Is(err, stage.ErrCordonNoRun) {
 		return nil

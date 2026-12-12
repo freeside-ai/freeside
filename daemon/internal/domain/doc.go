@@ -138,7 +138,8 @@
 //   - cordoned_launch_hold.go the hosts a cordoned_launch_cap hold waits on
 //     and what closes each
 //   - cordoned_check.go a verification's admission to run its commands as
-//     cordoned checks, and where each recorded command ran
+//     cordoned checks, the places it holds, and where each recorded command
+//     ran
 //   - wardless_admission.go wardless admission and its interim launch audit
 //   - failure.go the failure cause and disposition axes, and the pure
 //     disposition rule (§4)

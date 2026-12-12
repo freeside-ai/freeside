@@ -245,7 +245,7 @@ func (w *productionPublicationWorkflow) verificationRooms(
 			return verificationRoomSet{}, err
 		}
 		if class != "" {
-			admission, err := w.admitChecks(ctx, task, class, len(parsed.Commands))
+			admission, err := w.admitChecks(ctx, task, class, len(parsed.Commands), checksFillTwoLanes(parsed, changes, checked))
 			if err != nil {
 				return verificationRoomSet{}, err
 			}
@@ -281,6 +281,21 @@ func (w *productionPublicationWorkflow) verificationRooms(
 		}
 	}
 	return verificationRoomSet{}, fmt.Errorf("verification route %q", route)
+}
+
+func checksFillTwoLanes(recipe verify.Recipe, changes []importer.Change, checked []verify.ExecutionClass) bool {
+	skips := recipe.Skips(changes)
+	applicable := 0
+	for i, command := range recipe.Commands {
+		if skips[i] != nil {
+			continue
+		}
+		if !slices.Contains(checked, command.Class) {
+			return false
+		}
+		applicable++
+	}
+	return applicable >= 2
 }
 
 func verificationGateError(ctx context.Context, err error) error {
@@ -389,6 +404,7 @@ func (w *productionPublicationWorkflow) openChecks(
 
 func (w *productionPublicationWorkflow) admitChecks(
 	ctx context.Context, task productionPublicationTask, class domain.RunnerBackendClass, commands int,
+	secondPlace bool,
 ) (domain.CordonedCheckAdmission, error) {
 	invocation := task.verificationInvocationID()
 	if w.admitCordonedCheck == nil || w.admitUncordonedCheck == nil {
@@ -404,7 +420,7 @@ func (w *productionPublicationWorkflow) admitChecks(
 	if class.Uncordoned() {
 		admission, err = w.admitUncordonedCheck(ctx, task, class, commands)
 	} else {
-		admission, err = w.admitCordonedCheck(ctx, task, commands)
+		admission, err = w.admitCordonedCheck(ctx, task, commands, secondPlace)
 	}
 	var refusal *uncordonedCheckRefused
 	if class.Uncordoned() && !errors.As(err, &refusal) {
@@ -418,7 +434,7 @@ func (w *productionPublicationWorkflow) admitChecks(
 			w.logger.Info("verification checks admitted",
 				"run_id", admission.RunID, "invocation_id", admission.InvocationID, "class", admission.IsolationClass,
 				"host", admission.ExecutionHostID, "configuration_digest", admission.BackendConfigurationDigest,
-				"operating_mode", admission.OperatingMode)
+				"operating_mode", admission.OperatingMode, "places", admission.Places)
 		}
 		return admission, nil
 	}

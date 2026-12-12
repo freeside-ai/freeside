@@ -30,7 +30,7 @@ func newCordonedCheckRoomReleaseFixture(t *testing.T) cordonedCheckRoomReleaseFi
 	admission := domain.CordonedCheckAdmission{
 		InvocationID: "verify-release", RunID: f.run.ID, IsolationClass: class, ExecutionHostID: "studio",
 		BackendConfigurationDigest: domain.Digest("sha256:" + strings.Repeat("c", 64)),
-		OperatingMode:              domain.ModeAttendedDev, Commands: 1, AdmittedAt: agentTestAt,
+		OperatingMode:              domain.ModeAttendedDev, Commands: 1, Places: 1, AdmittedAt: agentTestAt,
 	}
 	if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
 		_, err := tx.AdmitCordonedCheck(t.Context(), admission, domain.UncordonedCapabilities(class))
@@ -194,20 +194,23 @@ func TestACheckRoomRunsOnlyTheCommandsTheChangeSetDoesNotSkip(t *testing.T) {
 	port := &fakeCheckPort{end: CordonedCheckEnd{EndedBy: stage.CordonEndedByExited}}
 	changes := []importer.Change{{Path: "src/main.go", Kind: importer.ChangeModified}}
 	room, err := newCordonedCheckRoom(CordonedCheckPorts{domain.DaemonHostID: port},
-		domain.CordonedCheckAdmission{InvocationID: invocation, ExecutionHostID: domain.DaemonHostID, Commands: 2},
+		domain.CordonedCheckAdmission{InvocationID: invocation, ExecutionHostID: domain.DaemonHostID, Commands: 2, Places: 1},
 		productionBinding{}, "sha", recipe, changes, verify.ClassMacOSHost)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := room.Run(t.Context(), "/work", []string{"/usr/bin/true"}); err != nil {
+	if err := room.Settle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := room.RunCommand(t.Context(), 1, "/work", []string{"/usr/bin/true"}); err != nil {
 		t.Fatal(err)
 	}
 	checks, _, _ := port.snapshot()
 	if want := cordonedCheckRunID(invocation, 1); len(checks) != 1 || checks[0].RunID != want {
 		t.Fatalf("checks = %+v, want the one the change set doesn't skip, %s", checks, want)
 	}
-	if _, err := room.Run(t.Context(), "/work", []string{"/usr/bin/docs"}); !errors.Is(err, verify.ErrInvalidOptions) {
-		t.Fatalf("a Run for the skipped command = %v, want the room's recipe bound", err)
+	if _, err := room.RunCommand(t.Context(), 0, "/work", []string{"/usr/bin/docs"}); !errors.Is(err, verify.ErrInvalidOptions) {
+		t.Fatalf("a run of the skipped command = %v, want the room's recipe bound", err)
 	}
 }
 

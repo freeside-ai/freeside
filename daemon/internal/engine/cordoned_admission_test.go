@@ -791,7 +791,7 @@ func TestCordonedWriterStartsOnANamedHostWhenTheDaemonsHostCant(t *testing.T) {
 						InvocationID: "verify-other", RunID: "specification-run",
 						IsolationClass:  domain.BackendCordonedHostProcess,
 						ExecutionHostID: domain.DaemonHostID, BackendConfigurationDigest: c.cordon.ConfigurationDigest(),
-						OperatingMode: domain.ModeUnattended, Commands: 1, AdmittedAt: *c.now,
+						OperatingMode: domain.ModeUnattended, Commands: 1, Places: 1, AdmittedAt: *c.now,
 					}, domain.CordonedCapabilities())
 					return err
 				}); err != nil {

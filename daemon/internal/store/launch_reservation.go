@@ -88,10 +88,11 @@ func (tx *WriteTx) RequireMachineCapacity(
 		if err != nil {
 			return fmt.Errorf("reserve launch %q memory: %w", reservation.InvocationID, err)
 		}
-		ahead, err := tx.launchesAhead(ctx, LaunchWaitMemory, self, holders, at)
+		waiting, err := tx.liveLaunchWaits(ctx, LaunchWaitMemory, self, holders, at)
 		if err != nil {
 			return fmt.Errorf("reserve launch %q memory: %w", reservation.InvocationID, err)
 		}
+		ahead := waitsAhead(waiting, self)
 		if ahead > 0 || reserved+reservation.TotalMiB() > budgetMiB {
 			return &domain.MachineCapacityError{Hold: domain.MachineCapacityHold{
 				ReservationMiB: reservation.TotalMiB(), ReservedMiB: reserved,
@@ -333,14 +334,24 @@ func (w launchWait) before(other launchWait) bool {
 	return w.invocation < other.invocation
 }
 
-func (tx *WriteTx) launchesAhead(
+func waitsAhead(waiting []launchWait, self launchWait) int {
+	ahead := 0
+	for _, wait := range waiting {
+		if wait.before(self) {
+			ahead++
+		}
+	}
+	return ahead
+}
+
+func (tx *WriteTx) liveLaunchWaits(
 	ctx context.Context, resource LaunchWaitResource, self launchWait, holders []domain.InvocationID, at time.Time,
-) (int, error) {
+) ([]launchWait, error) {
 	waits, err := tx.listLaunchWaits(ctx)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	ahead := 0
+	var waiting []launchWait
 	for _, wait := range waits {
 		if wait.resource != resource || wait.invocation == self.invocation {
 			continue
@@ -348,20 +359,18 @@ func (tx *WriteTx) launchesAhead(
 		live := !slices.Contains(holders, wait.invocation) && at.Sub(wait.refreshedAt()) < launchWaitLease
 		if live && !wait.daemon() {
 			if live, err = tx.reviewRunCanLaunch(ctx, wait.run); err != nil {
-				return 0, err
+				return nil, err
 			}
 		}
 		if !live {
 			if _, err := tx.tx.ExecContext(ctx, deleteLaunchWaitSQL, wait.invocation); err != nil {
-				return 0, fmt.Errorf("drop ended launch wait %q: %w", wait.invocation, err)
+				return nil, fmt.Errorf("drop ended launch wait %q: %w", wait.invocation, err)
 			}
 			continue
 		}
-		if wait.before(self) {
-			ahead++
-		}
+		waiting = append(waiting, wait)
 	}
-	return ahead, nil
+	return waiting, nil
 }
 
 func (tx *WriteTx) selfWait(

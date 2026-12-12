@@ -3398,10 +3398,11 @@ for good, leaves it five minutes after its last refusal.
 (#3471, #2166). A cordoned writer has no VM, so its execution admission
 reserves no memory. Each execution host runs at most its cordoned count
 of cordoned launches at once: 4 by default, or the host's override (Set A
-Host's Cordoned Count). A launch holds its host's place from its admission
-until its export or outcome is recorded, which the cordon records only
-once the run's end is proven on that host, so a place stays held while its
-host is unreachable.
+Host's Cordoned Count). A verification whose checks run two at once counts
+as two (Verify A Cordoned Candidate). A launch holds its host's place from
+its admission until its export or outcome is recorded, which the cordon
+records only once the run's end is proven on that host, so a place stays
+held while its host is unreachable.
 
 Admission places each cordoned launch on one host, in the transaction that
 records it. A host is eligible when the daemon composes a cordon for it
@@ -3944,8 +3945,8 @@ It refuses a host the store doesn't hold and a count below 1, and records
 nothing then. Placement reads the count when it admits, so a change applies
 at the next admission. Lowering it stops no launch already running: those
 keep their places until each one's export or outcome is recorded. A
-verification's cordoned checks count against the same number (Verify A
-Cordoned Candidate).
+verification's cordoned checks count against the same number, as one place or
+two (Verify A Cordoned Candidate).
 
 The count is a ceiling, not a target: a host whose memory pressure isn't
 normal takes no new launch however few it runs, and a normal reading never
@@ -6364,9 +6365,9 @@ verification.
 cycle, remediation round, readiness re-entry, or handoff merge check) takes
 one verification memory reservation (the project's verification size plus
 one VM overhead) before it reads the recipe, and holds it across every
-command, whichever room runs it; recipe commands run one at a time, so a
-container and a slot command are never live together. The executor reserves
-nothing of its own, and its host processes have no memory cap, so the
+command, whichever room runs it; commands in these two rooms run one at a
+time, so a container and a slot command are never live together. The
+executor reserves nothing of its own, and its host processes have no memory cap, so the
 reservation is a budget figure for them, not a limit. Release needs both
 rooms' proofs. The image room's is ward's, over every container of every pass
 of the invocation. The executor writes no records for that proof to read, so
@@ -10360,9 +10361,9 @@ Decision records: `devlog/2026-11-28-2153-cordoned-self-check.md`,
   every host that can take it, the daemon's and named ones, and an
   uncordoned one every named host open to it. The admission records the
   class, the host, the configuration digest (none for an attended check on a
-  named host), the operating mode, and how many commands it covers, and it
-  holds one place in the host's cordoned count beside the cordoned writers
-  there. A grant clears the hold an earlier refusal recorded. `unattended`
+  named host), the operating mode, how many commands it covers, and its
+  places in the host's cordoned count, one or two, beside the cordoned
+  writers there. A grant clears the hold an earlier refusal recorded. `unattended`
   admits only on the host's current proof, and every check of such an
   admission runs the pre-job probe first. A place keeps its host until it is
   released: while that host isn't offered, the verification waits for it
@@ -10378,6 +10379,22 @@ Decision records: `devlog/2026-11-28-2153-cordoned-self-check.md`,
   checks ended. Once every end is proven the place frees, and the next pass
   admits the verification afresh under the ordinary rules, on a host's
   current proof.
+- **Two checks run at once when the host has a place to spare.** A cordoned
+  verification asks for a second place when at least two of its commands
+  apply and all of them run as its checks. The write that admits it grants
+  one only if the chosen host still has a free place after the first and no
+  other live launch waits in the cordoned launch order. An uncordoned launch
+  joins no such order, so one that is waiting doesn't stop the grant. With
+  two places, up to two commands run at once, started in recipe order;
+  without, they run one at a time. The verification never waits for a second
+  place, takes one later, or gives one back early: a restart keeps the stored
+  number, and both free together. The report reads as a serial run's. Once a
+  command fails, no later one starts, earlier ones finish, and a later one
+  still running is canceled and left out, so the report and transcript stay
+  in recipe order and end at the first failing command. Verifications that
+  also use a ward room or the slot executor, and uncordoned ones, keep one
+  place. Two commands that use the same fixed path or port outside their
+  workspaces can now collide.
 - **What closes a host to a cordoned check.** Each host is judged alone, so
   one that is closed never holds a check another can take, and the task's
   worktree host, then the least loaded, takes it.
@@ -10408,7 +10425,7 @@ Decision records: `devlog/2026-11-28-2153-cordoned-self-check.md`,
   result. A recipe with a long, silent command needs a higher stall limit.
 - **A place is released only on a proven end.** Once every check the
   admission covers has an end the cordon proves, the admission ends and
-  its place frees. A check whose end can't be proven keeps the place, the
+  its places free. A check whose end can't be proven keeps them all, the
   safe direction, since it may still run. The verification's next pass
   settles every check an earlier pass left before it runs one. A release is
   tried when the verification ends, when it moves to another class, when an
@@ -10442,9 +10459,10 @@ Decision records: `devlog/2026-11-28-2153-cordoned-self-check.md`,
   when any command ran as a check. The command a running verification
   started most recently is kept in memory only and served as
   `current_verification_step`: its ordinal, the recipe's command count, its
-  argv, and when it started. It stays until the next command starts, is
-  null once `Verify` returns and after a restart, and nothing reads it but
-  the app, which never saves it to its cache.
+  argv, and when it started. With two checks at once it names the one
+  started last, which can finish while the other still runs. It stays until
+  the next command starts, is null once `Verify` returns and after a restart,
+  and nothing reads it but the app, which never saves it to its cache.
 - **A project with no CI.** The project's CI is the independent check, so
   the pull request's Verification section says `Not run: an independent
   check; Freeside found no CI for this repository` when the audit taken at

@@ -91,7 +91,7 @@ func (e *Engine) admitUncordonedCheck(
 				InvocationID: invocationID, RunID: task.RunID,
 				IsolationClass: class, ExecutionHostID: placement.host,
 				BackendConfigurationDigest: cmp.Or(placement.digest, domain.UnboundBackendConfigurationDigest),
-				OperatingMode:              mode, Commands: commands, AdmittedAt: admittedAt,
+				OperatingMode:              mode, Commands: commands, Places: 1, AdmittedAt: admittedAt,
 			},
 			Capabilities: declared.Declared.Snapshot(),
 		})

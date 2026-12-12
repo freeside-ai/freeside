@@ -212,7 +212,7 @@ type productionPublicationWorkflow struct {
 	hostVerificationRoom              func(context.Context, productionPublicationTask) (verify.Room, HostVerificationAdmission, error)
 	cordonedChecks                    CordonedCheckPorts
 	admitUncordonedCheck              func(context.Context, productionPublicationTask, domain.RunnerBackendClass, int) (domain.CordonedCheckAdmission, error)
-	admitCordonedCheck                func(context.Context, productionPublicationTask, int) (domain.CordonedCheckAdmission, error)
+	admitCordonedCheck                func(context.Context, productionPublicationTask, int, bool) (domain.CordonedCheckAdmission, error)
 	proveCordonedReview               func(context.Context) (store.CordonedReviewProof, error)
 	beginTaskWork                     func(context.Context, domain.RunID) (context.Context, func(), error)
 	claimDispatch                     func(context.Context, domain.RunID) error

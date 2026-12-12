@@ -131,8 +131,9 @@ type hostCandidates struct {
 }
 
 type hostChoice struct {
-	host    domain.ExecutionHostID
-	refusal error
+	host        domain.ExecutionHostID
+	refusal     error
+	secondPlace bool
 }
 
 func (tx *WriteTx) chooseLaunchHost(ctx context.Context, launch hostCandidates) (hostChoice, error) {
@@ -148,7 +149,7 @@ func (tx *WriteTx) chooseLaunchHost(ctx context.Context, launch hostCandidates) 
 			held = other.host
 			continue
 		}
-		counts[other.host]++
+		counts[other.host] += other.places
 		holders = append(holders, other.invocation)
 	}
 	hosts, err := tx.ListExecutionHosts(ctx)
@@ -262,10 +263,11 @@ func (tx *WriteTx) chooseLaunchHost(ctx context.Context, launch hostCandidates) 
 		invocation: launch.invocation, resource: LaunchWaitCordonedLaunch,
 		run: launch.run, taskCreatedAt: createdAt,
 	}
-	ahead, err := tx.launchesAhead(ctx, LaunchWaitCordonedLaunch, self, holders, launch.admittedAt)
+	waiting, err := tx.liveLaunchWaits(ctx, LaunchWaitCordonedLaunch, self, holders, launch.admittedAt)
 	if err != nil {
 		return hostChoice{}, err
 	}
+	ahead := waitsAhead(waiting, self)
 	if ahead > 0 || len(open) == 0 {
 		var refusal error = &domain.CordonedLaunchCapError{
 			Hold: domain.CordonedLaunchHold{Hosts: considered, Ahead: ahead},
@@ -286,7 +288,10 @@ func (tx *WriteTx) chooseLaunchHost(ctx context.Context, launch hostCandidates) 
 	if slices.Contains(open, worktree) {
 		chosen = worktree
 	}
-	return hostChoice{host: chosen}, nil
+	at := slices.IndexFunc(hosts, func(host domain.ExecutionHost) bool { return host.ID == chosen })
+	return hostChoice{
+		host: chosen, secondPlace: len(waiting) == 0 && counts[chosen]+2 <= hosts[at].CordonedCount(),
+	}, nil
 }
 
 func underMemoryPressure(host domain.ExecutionHost) bool {
@@ -316,7 +321,7 @@ func (tx *WriteTx) RequireReplayPlace(ctx context.Context, admission domain.Exec
 			return nil
 		}
 		if launch.host == admission.Host() {
-			count++
+			count += launch.places
 		}
 	}
 	host, err := tx.ExecutionHost(ctx, admission.Host())
@@ -391,6 +396,7 @@ func (tx *ReadTx) taskWorktreeHost(ctx context.Context, runID domain.RunID) (dom
 type runningCordonedLaunch struct {
 	invocation domain.InvocationID
 	host       domain.ExecutionHostID
+	places     int
 }
 
 func (tx *ReadTx) runningCordonedLaunches(ctx context.Context) ([]runningCordonedLaunch, error) {
@@ -400,7 +406,9 @@ func (tx *ReadTx) runningCordonedLaunches(ctx context.Context) ([]runningCordone
 	}
 	running := make([]runningCordonedLaunch, 0, len(checks))
 	for _, check := range checks {
-		running = append(running, runningCordonedLaunch{invocation: check.InvocationID, host: check.ExecutionHostID})
+		running = append(running, runningCordonedLaunch{
+			invocation: check.InvocationID, host: check.ExecutionHostID, places: check.Places,
+		})
 	}
 	writers, err := tx.runningCordonedWriters(ctx)
 	if err != nil {
@@ -432,7 +440,7 @@ func (tx *ReadTx) runningCordonedWriters(ctx context.Context) ([]runningCordoned
 			return nil, err
 		}
 		if domain.RunnerBackendClass(admission.Backend).RunsUnderCordon() {
-			running = append(running, runningCordonedLaunch{invocation: id, host: admission.Host()})
+			running = append(running, runningCordonedLaunch{invocation: id, host: admission.Host(), places: 1})
 		}
 	}
 	return running, nil

@@ -51,7 +51,7 @@ func TestACheckOnTheDaemonsHostAloneNeedsAComposedCordonAtItsFloor(t *testing.T)
 			if !tc.compose {
 				c.engine.admission.cordons = nil
 			}
-			admission, err := c.engine.admitCordonedCheck(t.Context(), c.task, 1)
+			admission, err := c.engine.admitCordonedCheck(t.Context(), c.task, 1, false)
 			if tc.admits {
 				if err != nil || admission.ExecutionHostID != domain.DaemonHostID {
 					t.Fatalf("admitCordonedCheck = %+v, %v; want the daemon's host", admission, err)
@@ -110,7 +110,7 @@ func TestACheckGateWithNoAdmissionConfiguredIsUnavailable(t *testing.T) {
 	t.Parallel()
 	engine := &Engine{cordonedChecks: CordonedCheckPorts{domain.DaemonHostID: exitedPort()}}
 	task := verificationTask("run-1", productionInvocationID("run-1"))
-	if _, err := engine.admitCordonedCheck(t.Context(), task, 1); !errors.Is(err, errCordonedCheckUnavailable) {
+	if _, err := engine.admitCordonedCheck(t.Context(), task, 1, false); !errors.Is(err, errCordonedCheckUnavailable) {
 		t.Fatalf("admitCordonedCheck = %v, want errCordonedCheckUnavailable", err)
 	}
 }
@@ -123,7 +123,7 @@ func cordonedCheckAdmissionOffer(
 			InvocationID: c.task.verificationInvocationID(), RunID: c.task.RunID,
 			IsolationClass: class, ExecutionHostID: host,
 			BackendConfigurationDigest: domain.UnboundBackendConfigurationDigest,
-			OperatingMode:              domain.ModeAttendedDev, Commands: 1, AdmittedAt: agentTestAt,
+			OperatingMode:              domain.ModeAttendedDev, Commands: 1, Places: 1, AdmittedAt: agentTestAt,
 		},
 	}}}
 }
@@ -144,7 +144,7 @@ func TestCheckOffersTheStoreRefusesForTheirHostOrClassAreUnavailable(t *testing.
 		"a place held under another class": {
 			offer: func(t *testing.T, c checkCandidate) store.CordonedCheckOffers {
 				addRunnerHost(t, c.store, "studio")
-				if _, err := c.engine.admitCordonedCheck(t.Context(), c.task, 1); err != nil {
+				if _, err := c.engine.admitCordonedCheck(t.Context(), c.task, 1, false); err != nil {
 					t.Fatal(err)
 				}
 				return cordonedCheckAdmissionOffer(c, simulator, "studio")
@@ -180,7 +180,7 @@ func TestACheckIsNeverAdmittedOnceItsTaskIsStopped(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.engine.admitCordonedCheck(t.Context(), c.task, 1); !errors.Is(err, store.ErrTaskCancellationFenced) {
+	if _, err := c.engine.admitCordonedCheck(t.Context(), c.task, 1, false); !errors.Is(err, store.ErrTaskCancellationFenced) {
 		t.Fatalf("admitCordonedCheck = %v, want ErrTaskCancellationFenced", err)
 	}
 	if held := c.held(t); held != nil {
@@ -192,7 +192,7 @@ func TestACheckGateRefusesAModeOutsideAttendedAndUnattended(t *testing.T) {
 	t.Parallel()
 	c := newCordonedCheckAdmissionDaemonOnly(t, cordonedCheckAdmissionCordon(domain.CordonedCapabilities()...))
 	c.engine.admission.environment.OperatingMode = "Unattended"
-	if _, err := c.engine.admitCordonedCheck(t.Context(), c.task, 1); !errors.Is(err, domain.ErrInvalidOperatingMode) {
+	if _, err := c.engine.admitCordonedCheck(t.Context(), c.task, 1, false); !errors.Is(err, domain.ErrInvalidOperatingMode) {
 		t.Fatalf("admitCordonedCheck = %v, want ErrInvalidOperatingMode", err)
 	}
 	if held := c.held(t); held != nil {
@@ -209,7 +209,7 @@ func TestACheckGateRefusesEveryWardRolesInvocation(t *testing.T) {
 	} {
 		task := c.task
 		task.VerificationID = invocation
-		if _, err := c.engine.admitCordonedCheck(t.Context(), task, 1); !errors.Is(err, domain.ErrParentKeyMismatch) {
+		if _, err := c.engine.admitCordonedCheck(t.Context(), task, 1, false); !errors.Is(err, domain.ErrParentKeyMismatch) {
 			t.Fatalf("admitCordonedCheck under %q = %v, want ErrParentKeyMismatch", invocation, err)
 		}
 	}
@@ -243,7 +243,7 @@ func TestAGrantedCheckClearsOnlyTheLaunchHoldItsOwnInvocationRecorded(t *testing
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := c.engine.admitCordonedCheck(t.Context(), c.task, 1); err != nil {
+			if _, err := c.engine.admitCordonedCheck(t.Context(), c.task, 1, false); err != nil {
 				t.Fatal(err)
 			}
 			if hold := storedRunHold(t, c.store, c.task.RunID); (hold == nil) != tc.cleared {
