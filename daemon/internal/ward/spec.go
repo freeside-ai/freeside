@@ -809,18 +809,6 @@ func cloneContainerSpec(spec ContainerSpec) ContainerSpec {
 	return spec
 }
 
-func cliSafe(s string) bool {
-	if s == "" {
-		return false
-	}
-	for _, r := range s {
-		if r == ',' || r < 0x20 || r == 0x7f {
-			return false
-		}
-	}
-	return true
-}
-
 func envInherits(entry string) bool {
 	k, _, ok := strings.Cut(entry, "=")
 	return !ok || k == ""

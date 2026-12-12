@@ -32,7 +32,7 @@ const (
 	MaxSetupTokenBytes            = runnerio.MaxSetupTokenBytes
 	setupTokenPrefix              = runnerio.SetupTokenPrefix
 	maxCodexAuthSnapshotBytes     = runnerio.MaxCodexAuthSnapshotBytes
-	codexAuthRefreshIssuer        = runnerio.CodexAuthRefreshIssuer
+	codexAuthRefreshEndpoint      = runnerio.CodexAuthRefreshEndpoint
 	codexAuthRefreshClientID      = runnerio.CodexAuthRefreshClientID
 	redactedCodexAccessSnapshot   = runnerio.RedactedCodexAccessSnapshot
 	MaxFailureTranscriptBytes     = runnerio.MaxFailureTranscriptBytes
@@ -246,3 +246,5 @@ func VMOverheadMiB(runtimeVersion string) (int, bool) { return runnerio.VMOverhe
 func cleanAbs(p string) bool { return runnerio.CleanAbs(p) }
 
 func copyPathSafe(p string) bool { return runnerio.CopyPathSafe(p) }
+
+func cliSafe(s string) bool { return runnerio.CLISafe(s) }
