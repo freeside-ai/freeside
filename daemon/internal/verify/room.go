@@ -46,6 +46,11 @@ type LanedRoom interface {
 	RunCommand(ctx context.Context, ordinal int, workdir string, argv []string) (StepResult, error)
 }
 
+type BaseRoom interface {
+	PlacedRoom
+	RunBaseCommand(ctx context.Context, ordinal int, baseSHA, workdir string, argv []string) (StepResult, error)
+}
+
 func CheckRoomEnv(env []string, fixed ...string) error {
 	seen := make(map[string]bool, len(env))
 	for _, entry := range env {
