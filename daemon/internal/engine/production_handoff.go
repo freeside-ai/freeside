@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -179,8 +180,20 @@ func (w *productionPublicationWorkflow) reconcileHandoff(
 		}
 	}
 	if stored.Outcome == domain.VerificationFailed {
-		return w.remediateHandoffConflict(ctx, task, binding, checkpoint, check, checkoutDir,
-			handoffConflict{cause: domain.HandoffConflictMergeVerificationFailed, verification: stored.Artifacts})
+		conflict := handoffConflict{
+			cause: domain.HandoffConflictMergeVerificationFailed, verification: stored.Artifacts,
+		}
+		comparison, compared, err := w.loadBaseComparison(ctx, key, task, check.TipSHA)
+		if err != nil {
+			return domain.HandoffCheck{}, nil, err
+		}
+		if compared {
+			conflict.comparison = &comparison
+		}
+		if conflict.tipAloneFails() {
+			return block(conflict.blockReason(), conflict.blockArtifacts(checkpoint))
+		}
+		return w.remediateHandoffConflict(ctx, task, binding, checkpoint, check, checkoutDir, conflict)
 	}
 	if !stored.clean() {
 		return block(productionBlockHandoffVerification, stored.Artifacts)
@@ -536,7 +549,7 @@ func (w *productionPublicationWorkflow) handoffBlockArtifacts(
 		return nil, fmt.Errorf("handoff verification block of %s has no failed verification: %w",
 			task.handoffID(), domain.ErrParentKeyMismatch)
 	}
-	return stored.Artifacts, nil
+	return w.withBaseComparison(ctx, handoffCheckpointKey(task), task, check.TipSHA, stored.Artifacts)
 }
 
 func (w *productionPublicationWorkflow) loadHandoffCheckpointMerge(
@@ -599,6 +612,11 @@ type handoffConflict struct {
 	cause        domain.HandoffConflictCause
 	merge        *publish.MergeConflictError
 	verification []domain.Artifact
+	comparison   *productionBaseComparison
+}
+
+func (c handoffConflict) tipAloneFails() bool {
+	return c.comparison != nil && c.comparison.Outcome == verify.BaseOutcomeFailed
 }
 
 func (c handoffConflict) blockReason() string {
@@ -612,7 +630,10 @@ func (c handoffConflict) blockArtifacts(checkpoint productionVerificationCheckpo
 	if c.cause == domain.HandoffConflictTextual {
 		return checkpoint.Artifacts
 	}
-	return c.verification
+	if c.comparison == nil {
+		return c.verification
+	}
+	return append(slices.Clone(c.verification), c.comparison.Artifact)
 }
 
 func (w *productionPublicationWorkflow) remediateHandoffConflict(

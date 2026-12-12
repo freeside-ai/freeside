@@ -66,7 +66,8 @@ func TestTwoCheckLanesSettleOnceAndKeepBothPlacesUntilEveryEndIsProven(t *testin
 	port.inFlight, port.finish = make(chan string), make(chan struct{})
 	set := c.laneRooms(t, domain.ExecutionModeCordoned, checkedCommand+","+docsCommand+","+checkedCommand)
 	room := set.rooms[verify.ClassMacOSHost].(*cordonedCheckRoom)
-	ids := CordonedCheckRunIDs(c.task.verificationInvocationID(), 3)
+	invocation := c.task.verificationInvocationID()
+	ids := []string{cordonedCheckRunID(invocation, 0), cordonedCheckRunID(invocation, 1), cordonedCheckRunID(invocation, 2)}
 	port.ends = map[string]CordonedCheckEnd{ids[2]: {EndedBy: stage.CordonEndedByExited}}
 
 	if err := room.Settle(t.Context()); err != nil {
@@ -91,7 +92,9 @@ func TestTwoCheckLanesSettleOnceAndKeepBothPlacesUntilEveryEndIsProven(t *testin
 	events := slices.Clone(port.events)
 	port.mu.Unlock()
 	if want := []string{
-		"recover " + ids[0], "recover " + ids[1], "recover " + ids[2], "release " + ids[2],
+		"recover " + ids[0], "recover " + ids[0] + "-base",
+		"recover " + ids[1], "recover " + ids[1] + "-base",
+		"recover " + ids[2], "release " + ids[2], "recover " + ids[2] + "-base",
 	}; !slices.Equal(events, want) {
 		t.Fatalf("before either check ran: %v, want every earlier run settled once: %v", events, want)
 	}
@@ -135,7 +138,7 @@ func TestNeitherLaneStartsWhenAnEarlierCheckCannotBeSettled(t *testing.T) {
 			t.Fatalf("command %d beside a run left unproven = %v, want a refusal", ordinal, err)
 		}
 	}
-	if checks, recovered, _ := port.snapshot(); len(checks) != 0 || len(recovered) != 2 {
-		t.Fatalf("started %v after %d recoveries, want none after one pass over both", checks, len(recovered))
+	if checks, recovered, _ := port.snapshot(); len(checks) != 0 || len(recovered) != 3 {
+		t.Fatalf("started %v after %d recoveries, want none after one pass that stops at the unproven run", checks, len(recovered))
 	}
 }

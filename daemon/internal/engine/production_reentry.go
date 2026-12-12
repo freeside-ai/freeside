@@ -389,9 +389,14 @@ func (w *productionPublicationWorkflow) reconcileReentryTask(
 		}
 	}
 	if !stored.clean() {
+		artifacts, err := w.withBaseComparison(
+			ctx, task.reentryCheckpointKey(), task, base.BaseSHA, stored.Artifacts)
+		if err != nil {
+			return productionTaskOutcome{}, err
+		}
 		return w.stopReentryCycle(ctx, task, binding.checksOnly(), fmt.Sprintf(
 			"Readiness re-entry stopped because verification of pull request head %s against base %s did not pass cleanly. Inspect the verification evidence.",
-			task.HeadSHA, base.BaseSHA), stored.Artifacts)
+			task.HeadSHA, base.BaseSHA), artifacts)
 	}
 	checkpoint := stored.view(base.Repo)
 	reviewState, err := w.reconcileReviewGate(
@@ -808,11 +813,16 @@ func (w *productionPublicationWorkflow) verifyReentry(
 		Findings:               verificationCandidateFindings(verified.Findings),
 		Artifacts:              artifacts, DiffStats: diffStats,
 	}
+	comparison, err := w.prepareBaseComparison(checkpointKey, task, verified.BaseComparison,
+		verified.RecipeDigest, recipes, binding.reentry.createdAt)
+	if err != nil {
+		return productionReentryCheckpoint{}, err
+	}
 	if err := runDurableTransitionHook(w.transitionHook,
 		DurableTransitionVerificationEvidence, DurableTransitionBefore); err != nil {
 		return productionReentryCheckpoint{}, err
 	}
-	if err := w.persistReentryCheckpoint(ctx, checkpointKey, task, checkpoint, commands); err != nil {
+	if err := w.persistReentryCheckpoint(ctx, checkpointKey, task, checkpoint, commands, comparison); err != nil {
 		return productionReentryCheckpoint{}, err
 	}
 	if err := runDurableTransitionHook(w.transitionHook,
@@ -916,7 +926,7 @@ func (w *productionPublicationWorkflow) reuseReentryVerification(
 		DurableTransitionVerificationEvidence, DurableTransitionBefore); err != nil {
 		return productionReentryCheckpoint{}, false, err
 	}
-	if err := w.persistReentryCheckpoint(ctx, task.reentryCheckpointKey(), task, checkpoint, nil); err != nil {
+	if err := w.persistReentryCheckpoint(ctx, task.reentryCheckpointKey(), task, checkpoint, nil, nil); err != nil {
 		return productionReentryCheckpoint{}, false, err
 	}
 	if err := runDurableTransitionHook(w.transitionHook,
@@ -1117,6 +1127,7 @@ func (w *productionPublicationWorkflow) persistReentryCheckpoint(
 	task productionPublicationTask,
 	checkpoint productionReentryCheckpoint,
 	commands []domain.VerificationCommand,
+	comparison *preparedBaseComparison,
 ) error {
 	payload, err := json.Marshal(checkpoint)
 	if err != nil {
@@ -1139,6 +1150,9 @@ func (w *productionPublicationWorkflow) persistReentryCheckpoint(
 		if entry.Kind != productionReentryCheckpointKind || !bytes.Equal(entry.Payload, payload) {
 			return fmt.Errorf("production re-entry checkpoint disagrees with stored row: %w",
 				domain.ErrImmutableTransition)
+		}
+		if err := comparison.persist(ctx, tx); err != nil {
+			return err
 		}
 		if checkpoint.ReusedInvocationID != "" {
 			return nil

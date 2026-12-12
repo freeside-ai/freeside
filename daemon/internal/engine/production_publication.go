@@ -1620,8 +1620,13 @@ func (w *productionPublicationWorkflow) reconcileTask(
 		return productionTaskOutcome{}, fmt.Errorf("publication progress %q reached verification", progress)
 	}
 	if !checkpoint.Authorization.AuthorizesPublication {
+		artifacts, err := w.withBaseComparison(ctx, task.verificationCheckpointKey(), task,
+			checkpoint.Authorization.BaseSHA, checkpoint.Artifacts)
+		if err != nil {
+			return productionTaskOutcome{}, err
+		}
 		return w.completeBlockedTask(
-			ctx, task, binding.run, binding.checksOnly(), checkpoint.Imported, checkpoint.Artifacts,
+			ctx, task, binding.run, binding.checksOnly(), checkpoint.Imported, artifacts,
 			productionBlockVerification, productionRerunnableBlockActions,
 			publishBlockTrustRule(domain.TrustRuleVerificationFailed),
 		)
@@ -2926,7 +2931,12 @@ func (w *productionPublicationWorkflow) recoverDefinitiveBlockedTask(
 			return nil, fmt.Errorf("production blocked item %q has an impossible verification reason: %w",
 				current.ID, domain.ErrParentKeyMismatch)
 		}
-		artifacts = checkpoint.Artifacts
+		compared, err := w.withBaseComparison(ctx, task.verificationCheckpointKey(), task,
+			checkpoint.Authorization.BaseSHA, checkpoint.Artifacts)
+		if err != nil {
+			return nil, err
+		}
+		artifacts = compared
 	case productionBlockHandoffVerification:
 		if !progress.hasCheckpoint() || !checkpoint.Authorization.AuthorizesPublication {
 			return nil, fmt.Errorf("production blocked item %q has an impossible handoff reason: %w",

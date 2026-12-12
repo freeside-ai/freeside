@@ -901,11 +901,16 @@ func (w *productionPublicationWorkflow) verifyAndCheckpoint(
 		Imported:     imported, Authorization: authorization, Artifacts: artifacts,
 		DiffStats: diffStats, ReviewGuide: reviewGuide,
 	}
+	comparison, err := w.prepareBaseComparison(task.verificationCheckpointKey(), task, verified.BaseComparison,
+		verified.RecipeDigest, recipes, binding.export.RecordedAt)
+	if err != nil {
+		return productionVerificationCheckpoint{}, err
+	}
 	if err := runDurableTransitionHook(w.transitionHook,
 		DurableTransitionVerificationEvidence, DurableTransitionBefore); err != nil {
 		return productionVerificationCheckpoint{}, err
 	}
-	if err := w.persistCheckpoint(ctx, task, checkpoint, commands); err != nil {
+	if err := w.persistCheckpoint(ctx, task, checkpoint, commands, comparison); err != nil {
 		return productionVerificationCheckpoint{}, err
 	}
 	if err := runDurableTransitionHook(w.transitionHook,
@@ -1008,6 +1013,7 @@ func (w *productionPublicationWorkflow) persistCheckpoint(
 	task productionPublicationTask,
 	checkpoint productionVerificationCheckpoint,
 	commands []domain.VerificationCommand,
+	comparison *preparedBaseComparison,
 ) error {
 	payload, err := json.Marshal(checkpoint)
 	if err != nil {
@@ -1035,6 +1041,9 @@ func (w *productionPublicationWorkflow) persistCheckpoint(
 		if entry.Kind != productionVerificationCheckpointKind || !bytes.Equal(entry.Payload, payload) {
 			return fmt.Errorf("production verification checkpoint disagrees with stored row: %w",
 				domain.ErrImmutableTransition)
+		}
+		if err := comparison.persist(ctx, tx); err != nil {
+			return err
 		}
 		return tx.AppendRunMilestone(ctx, verificationResultMilestone(
 			task, checkpoint.Authorization.VerificationOutcome, w.now().UTC()))
