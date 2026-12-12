@@ -12,11 +12,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/claudetoken"
+	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
 const modelDiscoveryTestImage = "example.test/agent-claude@sha256:1111111111111111111111111111111111111111111111111111111111111111"
@@ -171,5 +174,84 @@ func TestModelCatalogRefreshSettlesTheDispatchHold(t *testing.T) {
 				t.Fatalf("probe ran = %v, want %v", discovered, wantProbe)
 			}
 		})
+	}
+}
+
+func TestModelCatalogRefreshMigratesEnabledClaudeTokensEvenWhenDiscoveryFails(t *testing.T) {
+	t.Parallel()
+	if none, err := openClaudeTokenStore(""); err != nil || none != nil {
+		t.Fatalf("openClaudeTokenStore(\"\") = %v, %v; want nil, nil", none, err)
+	}
+	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+	at := time.Now().UTC().Add(-time.Hour)
+	seedUsageEnrollment(t, st, "auth-claude-a", "enroll-claude-a", "pool-a", domain.HarnessClientClaudeCode, at)
+	seedUsageEnrollment(t, st, "auth-claude-b", "enroll-claude-b", "pool-b", domain.HarnessClientClaudeCode, at)
+	seedUsageEnrollment(t, st, "auth-claude-off", "enroll-claude-off", "pool-off", domain.HarnessClientClaudeCode, at)
+	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
+		identity, err := tx.GetAuthIdentity(t.Context(), "auth-claude-off")
+		if err != nil {
+			return err
+		}
+		identity.Enabled = false
+		return tx.RecordAuthIdentity(t.Context(), identity, at.Add(time.Minute))
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	hostTokens, err := openClaudeTokenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := runnerio.NewSetupToken([]byte(authAddTestToken))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokenDigest := domain.Digest(contentaddr.Sum([]byte(authAddTestToken)))
+	var volumeReads []string
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	reader := wardstore.CredentialReader{
+		Store: st,
+		ReadSetupToken: func(_ context.Context, volume string) (ward.SetupTokenRead, error) {
+			volumeReads = append(volumeReads, volume)
+			return ward.SetupTokenRead{Token: token, TokenDigest: tokenDigest, TreeDigest: usageManifest}, nil
+		},
+		HostTokens: hostTokens,
+		Now:        func() time.Time { return at.Add(2 * time.Hour) },
+		Logger:     logger,
+	}
+	refresh := modelCatalogRefresh{
+		store:     st,
+		readToken: reader.Read,
+		discover: func(context.Context, string, runnerio.SetupToken) (ward.ModelReport, error) {
+			return ward.ModelReport{}, errors.New("discovery unavailable")
+		},
+		now:    func() time.Time { return at.Add(2 * time.Hour) },
+		logger: logger,
+	}
+	refresh.run(t.Context())
+
+	for _, name := range []string{"store-enroll-claude-a", "store-enroll-claude-b"} {
+		entry, err := hostTokens.Read(name)
+		if err != nil {
+			t.Fatalf("hostTokens.Read(%q) = %v, want copied entry", name, err)
+		}
+		if !entry.Matches(usageManifest) {
+			t.Errorf("host entry %q does not match recorded digest", name)
+		}
+	}
+	if _, err := hostTokens.Read("store-enroll-claude-off"); !errors.Is(err, claudetoken.ErrAbsent) {
+		t.Errorf("disabled enrollment host entry = %v, want ErrAbsent", err)
+	}
+	if len(volumeReads) != 2 {
+		t.Fatalf("volume reads = %v, want 2", volumeReads)
+	}
+
+	refresh.run(t.Context())
+	if len(volumeReads) != 2 {
+		t.Errorf("volume reads after second pass = %v, want still 2", volumeReads)
+	}
+	if strings.Contains(logs.String(), authAddTestToken) {
+		t.Error("logs leaked token bytes")
 	}
 }

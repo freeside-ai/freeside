@@ -23,6 +23,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
 	"github.com/freeside-ai/freeside/daemon/internal/agenttree"
 	"github.com/freeside-ai/freeside/daemon/internal/buildcache"
+	"github.com/freeside-ai/freeside/daemon/internal/claudetoken"
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
@@ -632,6 +633,7 @@ type ClaudeComposition struct {
 	reviewHostInstructions          engine.ReviewHostInstructions
 	ContainerBin                    string
 	wardScratch                     string
+	hostTokens                      *claudetoken.Store
 	env                             engine.AdmissionEnvironment
 	specificationPromptPackage      domain.Digest
 	remediationPromptPackage        domain.Digest
@@ -748,6 +750,10 @@ func composeClaudeDriver(
 ) (_ *ClaudeComposition, err error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
+	}
+	hostTokens, err := openClaudeTokenStore(cfg.StateDir)
+	if err != nil {
+		return nil, fmt.Errorf("open claude token store: %w", err)
 	}
 	agents, err := LoadAgentSelection(ctx, cfg)
 	if err != nil {
@@ -977,7 +983,9 @@ func composeClaudeDriver(
 				Store: st,
 				ReadSetupToken: productionSetupTokenReader(
 					runtime, cfg.ExporterImage, ProductionRigRuntimeAuthorizer(cfg.StateDir, cfg.RigTokenFile), wardScratch),
-				Now: utcNow,
+				HostTokens: hostTokens,
+				Now:        utcNow,
+				Logger:     logger,
 			}.Read),
 		}
 		if cfg.ReviewProvider.Vendor == domain.AgentVendorCodex {
@@ -1028,7 +1036,9 @@ func composeClaudeDriver(
 			Store: st,
 			ReadSetupToken: productionSetupTokenReader(
 				runtime, cfg.ExporterImage, ProductionRigRuntimeAuthorizer(cfg.StateDir, cfg.RigTokenFile), wardScratch),
-			Now: utcNow,
+			HostTokens: hostTokens,
+			Now:        utcNow,
+			Logger:     logger,
 		}.Read,
 		inputBlobs: blobs,
 		unattended: cfg.OperatingMode == domain.ModeUnattended,
@@ -1272,8 +1282,9 @@ func composeClaudeDriver(
 	observeRefTip := refTipObserver(reconciler)
 	composition := &ClaudeComposition{
 		served: cfg, leftOut: started.leftOut, noImageRepos: noImageRepos,
-		work:   work,
-		driver: driver, Backend: backend, authority: authority,
+		work:       work,
+		hostTokens: hostTokens,
+		driver:     driver, Backend: backend, authority: authority,
 		keystore: onboardAuth.keystore, rawJanitor: onboardAuth.janitor,
 		hostVerification:       hostVerification,
 		selectionGate:          selectionGate,

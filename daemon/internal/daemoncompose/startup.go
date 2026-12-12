@@ -259,7 +259,7 @@ func ComposeClaudeWorkflow(
 			Store: st, Tree: claudeWiring.env.Agents.Tree, Revision: claudeWiring.env.Agents.LineupRevision,
 			Runtime: judgmentRuntime,
 			Credentials: productionJudgmentCredentials(
-				st, *cfg.Claude, ward.NewCLIRuntime(claudeWiring.ContainerBin), claudeWiring.work, wardScratch, cfg.Logger),
+				st, *cfg.Claude, ward.NewCLIRuntime(claudeWiring.ContainerBin), claudeWiring.work, wardScratch, claudeWiring.hostTokens, cfg.Logger),
 		},
 		Health:   judgmentHealth,
 		Sites:    sites,

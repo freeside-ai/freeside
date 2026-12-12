@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/claudetoken"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
@@ -88,6 +89,7 @@ var probeSize = runnerio.DefaultLaunchSize(runnerio.LaunchConformance)
 
 func newModelCatalogRefresh(
 	st *store.Store, cfg ClaudeDriverConfig, containerBin, scratchParent string,
+	hostTokens *claudetoken.Store,
 	discover ClaudeModelDiscoverer, discoverCodex CodexModelDiscoverer, logger *slog.Logger,
 ) modelCatalogRefresh {
 	runtime := ward.NewCLIRuntime(containerBin)
@@ -100,7 +102,11 @@ func newModelCatalogRefresh(
 	}
 	utcNow := func() time.Time { return time.Now().UTC() }
 	reader := wardstore.CredentialReader{
-		Store: st, ReadSetupToken: productionSetupTokenReader(runtime, cfg.ExporterImage, authorize, scratchParent), Now: utcNow,
+		Store:          st,
+		ReadSetupToken: productionSetupTokenReader(runtime, cfg.ExporterImage, authorize, scratchParent),
+		HostTokens:     hostTokens,
+		Now:            utcNow,
+		Logger:         logger,
 	}
 	refresh := modelCatalogRefresh{
 		store: st, readToken: reader.Read, discover: discover, image: string(cfg.defaultWardImage()),

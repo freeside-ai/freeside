@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/claudetoken"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
@@ -109,13 +110,15 @@ func productionSetupTokenReader(
 
 func productionJudgmentCredentials(
 	st *store.Store, cfg ClaudeDriverConfig, runtime ward.Runtime, work daemonWorkRunner,
-	scratchParent string, logger *slog.Logger,
+	scratchParent string, hostTokens *claudetoken.Store, logger *slog.Logger,
 ) *JudgmentCredentials {
 	reader := wardstore.CredentialReader{
 		Store: st,
 		ReadSetupToken: productionSetupTokenReader(
 			runtime, cfg.ExporterImage, ProductionRigRuntimeAuthorizer(cfg.StateDir, cfg.RigTokenFile), scratchParent),
-		Now: func() time.Time { return time.Now().UTC() },
+		HostTokens: hostTokens,
+		Now:        func() time.Time { return time.Now().UTC() },
+		Logger:     logger,
 	}
 	read := func(ctx context.Context, enrollment domain.ClientEnrollmentID, ordinal int) (runnerio.SetupToken, error) {
 		id, err := engine.NewDaemonWorkID("judgment-credential")
