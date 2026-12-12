@@ -7107,22 +7107,22 @@ origin main && freesided onboard ... -approve <digest>`), and it applies
 at the new head when nothing it covers changed there.
 
 - **Recipe:** `.freeside/verify.json`, detected with `-source`. It runs
-  up to fifteen commands. Ten run in the project image. The first two are the
-  history commands, `bash scripts/verify-range-check.sh
-  scripts/check-commit-messages.sh` and the same wrapper over
-  `scripts/check-migration-history.sh`, each with `"history": true` (A
-  command can ask for the candidate's git history, above). They come
-  first so a candidate that `required` would refuse on either check
-  fails verification in seconds. They need a daemon at or after #3170,
-  which added the field; an older daemon refuses the whole recipe. The
-  operator approves the new recipe digest before it runs. Then come
+  up to twelve commands. Seven run in the project image: first
   `check.sh scripts tier-a-paths credential-literals recipe-selectors`,
   then `docs`, `api lint digest policy`, `daemon vet lint build test`,
   `scripts vocabulary`, `scripts syntax shellcheck
   suites skill-mirrors trackercollect` (the Go and scripts commands sized
-  above), then `app generate` and `app linux`, both run as
-  `env APP_MACVERIFY=1 bash scripts/check.sh app <step>`. There the
-  switch adds `--disable-sandbox` to their SwiftPM calls: in a cordoned
+  above), then `app generate`, run as
+  `env APP_MACVERIFY=1 bash scripts/check.sh app generate`. The recipe has
+  no history command (`"history": true`, A command can ask for the
+  candidate's git history, above): a project with no project image runs
+  every command as a check launch, which can't give git history, so
+  verification refuses a history command there (`History refused`). CI's
+  `required` check runs `check-commit-messages.sh` and
+  `check-migration-history.sh` on every pull request instead. `app linux`
+  is gone for the same reason: no Linux room is left to run it, and
+  `app-ci.yml` runs it in CI. For `app generate` the switch
+  adds `--disable-sandbox` to its SwiftPM calls: in a cordoned
   check SwiftPM's own `sandbox-exec` can't nest inside the cordon's
   sandbox and fails with `sandbox_apply: Operation not permitted`. The
   `api` command names its steps,
@@ -7143,7 +7143,7 @@ at the new head when nothing it covers changed there.
   without `.git` it compares the generated outputs with a snapshot it takes
   before regenerating, so it fails a schema change whose committed client is
   stale, which `api digest` misses when the digest constants were refreshed.
-  The first three commands always run. Every other command carries the
+  The first command always runs. Every other command carries the
   `paths` of the `select_component` call in `pull-request.yml` that runs
   the same check, without that call's `!` README exclusions or
   `.github/workflows/` entries, so it runs whenever CI would and also on
@@ -7297,6 +7297,140 @@ at the new head when nothing it covers changed there.
   bump task opens only for a cordoned writer, which the deputy composes
   from its settings file's `cordon` key and the installed daemon from its
   stored `cordon` section (Store Instance And Project Settings).
+
+### Cut Freeside Over To No Project Image
+
+This is the owner's checklist for #4617. It moves `freeside-ai/freeside`
+on `prod` from its project image to a recipe binding, after which its
+candidates verify as cordoned checks using the default branch's recipe
+(Verify A Cordoned Candidate). `<id>` is Freeside's project ID, and `DB` is
+`prod`'s database (Pause Execution For A Deputy Run). Onboarding refuses a
+repository the running daemon serves, so the steps follow the
+Stop-And-Start Procedure under Onboard A Second Project.
+
+1. **Check before you start.** `main` carries the recipe above, with no
+   history command and no `app linux`, and `prod` runs a build at or after
+   #4697, whose no-image approval these steps follow. The daemon offers a
+   cordoned check to its own host and to each named execution host, so every
+   one of them passes the recipe. Each needs `vacuum` v0.29.9 on the
+   cordon's `PATH` (#4455), or the `api` command fails. Read Freeside's
+   resolved `mode` with `freesided inspect modes -db "$DB"` (Read A
+   Project's Move To Cordoned Mode), and note the current settings of the
+   project (`freesided settings show -db "$DB" -project <id>`),
+   `approved_recipe` and `retained_recipes` included, and of the instance
+   (`freesided settings show -db "$DB"`).
+
+   Freeside has no unfinished task, including one that waits on you or on
+   an open pull request: let each finish, or stop it (Stop A Task) while
+   `prod` still runs. The pause in step 2 waits only for running work.
+   After the cutover a task first admitted in ward mode can't be admitted
+   again without a project image, and a candidate bound to the old image
+   is blocked under `recipe_revoked`, because publication doesn't read
+   `retained_recipes`.
+
+   Pick the digest-pinned Claude agent base for step 6, and check that
+   `container image inspect <agent base ref>` finds it. Without it in the
+   local store, `prod` starts in step 7 without execution for every
+   project.
+2. **Pause and stop.** `freesided execution pause -db "$DB"` finishes
+   running work and returns after `execution pause: released; prod runs
+   without execution`. Check again that Freeside has no unfinished task,
+   since one could have arrived after step 1; if it has, run `freesided
+   execution resume -db "$DB"` and finish or stop it first. Then
+   `FreesideMac daemon stop`.
+3. **Clear the image.** A project sets exactly one of `agent_image` and
+   `recipe_binding`, and onboarding refuses a project that has an
+   `agent_image` or whose `execution_mode` is `ward`; a recipe binding also
+   refuses `slot_verification` on (Store Instance And Project Settings):
+
+   ```sh
+   freesided settings set -db "$DB" -project <id> -section agent_image -clear
+   freesided settings set -db "$DB" -project <id> -section execution_mode \
+     -value '"cordoned"'
+   freesided settings set -db "$DB" -project <id> -section slot_verification -clear
+   ```
+
+4. **Approve the new recipe.** Onboarding never overwrites a stored
+   `approved_recipe`, and its approval refuses a recipe whose digest
+   differs from it, so set it first. The digest is `sha256:` and the
+   SHA-256 of the file at `main`'s head:
+
+   ```sh
+   git -C <checkout> fetch origin main
+   git -C <checkout> show FETCH_HEAD:.freeside/verify.json | shasum -a 256
+   ```
+
+   Put the old `approved_recipe` in `retained_recipes` beside any digest
+   already there, so earlier evidence still reads (#4353):
+
+   ```sh
+   freesided settings set -db "$DB" -project <id> -section retained_recipes \
+     -value '["<old approved_recipe>", ...]'
+   freesided settings set -db "$DB" -project <id> -section approved_recipe \
+     -value '"sha256:<digest>"'
+   ```
+
+5. **Review and approve the project.** Onboard it with `-no-image` (A
+   project with no project image onboards with `-no-image`) and the
+   external-reviewer and automation-control flags Onboard Freeside lists.
+   `-repository-id`, `-base-ref`, and `-allowed-path` default to the stored
+   settings, but a stopped `prod` needs `-state-dir`, the `daemon` folder
+   that holds `$DB`:
+
+   ```sh
+   freesided onboard freeside-ai/freeside -db "$DB" -no-image -project <id> \
+     -state-dir "$(dirname "$DB")" -review-config-digest <sha256:...> \
+     -external-reviewer github:53575454:bennelsonweiss=drive_round \
+     -candidate-automation-changes advisory
+   ```
+
+   Read the printed `project` and `changes`. A change to a profile field you
+   didn't intend means a flag is missing, such as `-commit-plan
+   plan_preferred`, which defaults to `single_commit`. Then run the same
+   command with `-approve <approval_digest>`. The approval reads the recipe from GitHub
+   at `main`'s head and writes `recipe_binding`. If it reports a recipe
+   digest that differs from `approved_recipe`, `main`'s recipe changed
+   after step 4: read the change, set `approved_recipe` to the new digest,
+   and approve again. To back out before step 7, clear `recipe_binding` if
+   it is set, then restore the `agent_image`, `execution_mode`,
+   `slot_verification`, and `approved_recipe` that step 1 printed, and the
+   `images` and `cordon` sections if step 6 changed them. That doesn't undo
+   a trust profile change the approval activated.
+6. **Set the instance's sections.** Add `agent_base`, the digest-pinned
+   Claude agent base, to `images`; a `set` replaces the whole value, so
+   repeat `exporter` and `review` as step 1 printed them:
+
+   ```sh
+   freesided settings set -db "$DB" -section images \
+     -value '{"exporter":"<as shown>","review":"<as shown>","agent_base":"<agent base ref>"}'
+   ```
+
+   If `cordon` is unset, set it too (Store Instance And Project Settings).
+   It needs `codex_cli` and `codex_cli_sha256` when the reviewer runs on
+   Codex, so add them if a `cordon` already set lacks them.
+   Freeside moves to cordoned mode only while the daemon's own host has a
+   current proof of the `cordoned_host_process` class; a named host's proof
+   doesn't count. Until the move, its specifier and reviewers still run in
+   the ward. With `cordon` set, the daemon's own host takes cordoned
+   launches too, under the account `prod` runs as.
+7. **Start and resume.** `FreesideMac daemon start --timeout 30` starts
+   `prod` without execution while the pause holds; then
+   `freesided execution resume -db "$DB"` clears it and restarts `prod` on
+   the stored settings. A cleared `agent_image` and changed `images` and
+   `cordon` sections take effect only at a start.
+8. **Confirm.** `freesided execution status -db "$DB"` prints
+   `"executes":true`, `freesided inspect health -db "$DB"` lists no
+   blocking item, no `project_left_out` card is open (Projects Left Out
+   And The Seed Root), and
+   `freesided inspect modes -db "$DB"` shows Freeside with `mode`
+   `cordoned` and `moved_at` set. The daemon evaluates the project as it
+   starts and about once a minute after, so read it again until `moved_at`
+   is set. `waiting_on` names what the move still waits on; a proof still
+   running clears by itself, and anything that stays is yours to fix. Then
+   record `container ls -a`, submit one task, and confirm it reaches a pull
+   request whose verification ran as cordoned checks
+   (`freesided inspect task -db "$DB" -task <task-id>`), and that
+   `container ls -a` lists no new ward container for that task.
 
 ### Run An Unreleased Build With The Deputy
 
