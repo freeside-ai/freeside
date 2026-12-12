@@ -14,12 +14,12 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/claudetoken"
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
-	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
 const modelDiscoveryTestImage = "example.test/agent-claude@sha256:1111111111111111111111111111111111111111111111111111111111111111"
@@ -210,7 +210,7 @@ func TestModelCatalogRefreshMigratesEnabledClaudeTokensEvenWhenDiscoveryFails(t 
 	var volumeReads []string
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
-	reader := wardstore.CredentialReader{
+	reader := credential.CredentialReader{
 		Store: st,
 		ReadSetupToken: func(_ context.Context, volume string) (ward.SetupTokenRead, error) {
 			volumeReads = append(volumeReads, volume)

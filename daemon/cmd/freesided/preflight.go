@@ -26,6 +26,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
 	"github.com/freeside-ai/freeside/daemon/internal/agenttree"
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -1644,7 +1645,7 @@ func (productionPreflightEnvironment) CheckJudgmentRoles(
 		return nil, err
 	}
 	defer st.Close() //nolint:errcheck // the check result is reported independently
-	reader := wardstore.CredentialReader{
+	reader := credential.CredentialReader{
 		Store:          st,
 		ReadSetupToken: daemoncompose.ProductionSetupTokenReader(ward.NewCLIRuntime(cfg.ContainerBin), cfg.ExporterImage, authorize),
 	}

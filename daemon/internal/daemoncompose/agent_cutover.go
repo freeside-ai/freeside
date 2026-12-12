@@ -12,6 +12,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
 	"github.com/freeside-ai/freeside/daemon/internal/agenttree"
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
@@ -19,7 +20,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
-	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
 const (
@@ -227,9 +227,9 @@ func reviewCredential(
 		token, err := read(ctx, binding.EnrollmentID, binding.EnrollmentGeneration)
 		if err != nil {
 			err = fmt.Errorf("enrollment %s generation %d: %w", binding.EnrollmentID, binding.EnrollmentGeneration, err)
-			if errors.Is(err, wardstore.ErrCredentialReadUnsupported) ||
-				errors.Is(err, wardstore.ErrCredentialReadGenerationChanged) ||
-				errors.Is(err, wardstore.ErrCredentialReadDigestMismatch) {
+			if errors.Is(err, credential.ErrCredentialReadUnsupported) ||
+				errors.Is(err, credential.ErrCredentialReadGenerationChanged) ||
+				errors.Is(err, credential.ErrCredentialReadDigestMismatch) {
 				return ward.ReviewCredential{}, errors.Join(engine.ErrAgentNotAdmissible, err)
 			}
 			return ward.ReviewCredential{}, &exec.ReviewSourceFailure{Class: domain.ReviewFailureTransient, Err: err}

@@ -26,6 +26,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/claudetoken"
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
@@ -979,7 +980,7 @@ func composeClaudeDriver(
 			ConfigurationDigest:  reviewConfigurationDigest,
 			CostOwner:            cfg.ReviewCostOwner, Now: utcNow,
 			Admit: ReviewAdmission(st, agents.Tree, routedRole, utcNow),
-			Credential: reviewCredential(cfg.ReviewProvider, wardstore.CredentialReader{
+			Credential: reviewCredential(cfg.ReviewProvider, credential.CredentialReader{
 				Store: st,
 				ReadSetupToken: productionSetupTokenReader(
 					runtime, cfg.ExporterImage, ProductionRigRuntimeAuthorizer(cfg.StateDir, cfg.RigTokenFile), wardScratch),
@@ -1032,7 +1033,7 @@ func composeClaudeDriver(
 	}
 	gateConfig := cordonGateConfig{
 		store: st,
-		readToken: wardstore.CredentialReader{
+		readToken: credential.CredentialReader{
 			Store: st,
 			ReadSetupToken: productionSetupTokenReader(
 				runtime, cfg.ExporterImage, ProductionRigRuntimeAuthorizer(cfg.StateDir, cfg.RigTokenFile), wardScratch),

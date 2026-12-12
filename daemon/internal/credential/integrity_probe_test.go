@@ -1,4 +1,4 @@
-package wardstore_test
+package credential_test
 
 import (
 	"context"
@@ -12,10 +12,10 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/claudetoken"
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
-	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
 func probeDigest(seed string) domain.Digest {
@@ -25,10 +25,10 @@ func probeDigest(seed string) domain.Digest {
 type probeRig struct {
 	t          *testing.T
 	st         *store.Store
-	adapters   *wardstore.Adapters
+	adapters   *enrollmentAdapters
 	clock      time.Time
-	setupToken map[string]func() (ward.SetupTokenIntegrity, error)
-	codex      map[string]func() (ward.CodexStoreIntegrity, error)
+	setupToken map[string]func() (runnerio.SetupTokenIntegrity, error)
+	codex      map[string]func() (credential.CodexStoreIntegrity, error)
 	observed   []string
 }
 
@@ -37,15 +37,15 @@ func newProbeRig(t *testing.T) *probeRig {
 	st, adapters := openEnrollmentStore(t)
 	return &probeRig{
 		t: t, st: st, adapters: adapters, clock: enrollmentTestAt.Add(time.Hour),
-		setupToken: map[string]func() (ward.SetupTokenIntegrity, error){},
-		codex:      map[string]func() (ward.CodexStoreIntegrity, error){},
+		setupToken: map[string]func() (runnerio.SetupTokenIntegrity, error){},
+		codex:      map[string]func() (credential.CodexStoreIntegrity, error){},
 	}
 }
 
-func (r *probeRig) probe() wardstore.IntegrityProbe {
-	return wardstore.IntegrityProbe{
+func (r *probeRig) probe() credential.IntegrityProbe {
+	return credential.IntegrityProbe{
 		Store: r.st,
-		ObserveSetupToken: func(_ context.Context, volume string) (ward.SetupTokenIntegrity, error) {
+		ObserveSetupToken: func(_ context.Context, volume string) (runnerio.SetupTokenIntegrity, error) {
 			r.observed = append(r.observed, volume)
 			answer, ok := r.setupToken[volume]
 			if !ok {
@@ -53,7 +53,7 @@ func (r *probeRig) probe() wardstore.IntegrityProbe {
 			}
 			return answer()
 		},
-		ObserveCodexStore: func(path string) (ward.CodexStoreIntegrity, error) {
+		ObserveCodexStore: func(path string) (credential.CodexStoreIntegrity, error) {
 			r.observed = append(r.observed, path)
 			answer, ok := r.codex[path]
 			if !ok {
@@ -65,13 +65,13 @@ func (r *probeRig) probe() wardstore.IntegrityProbe {
 	}
 }
 
-func (r *probeRig) run() map[domain.ClientEnrollmentID]wardstore.IntegrityProbeResult {
+func (r *probeRig) run() map[domain.ClientEnrollmentID]credential.IntegrityProbeResult {
 	r.t.Helper()
 	results, err := r.probe().Run(context.Background())
 	if err != nil {
 		r.t.Fatalf("probe pass = %v", err)
 	}
-	byEnrollment := map[domain.ClientEnrollmentID]wardstore.IntegrityProbeResult{}
+	byEnrollment := map[domain.ClientEnrollmentID]credential.IntegrityProbeResult{}
 	for _, result := range results {
 		if _, dup := byEnrollment[result.EnrollmentID]; dup {
 			r.t.Fatalf("enrollment %s reported twice", result.EnrollmentID)
@@ -104,7 +104,7 @@ func (r *probeRig) enrollCodex(id domain.AuthIdentityID, path string, recorded d
 		},
 	}
 	expiry := enrollmentTestAt.Add(24 * time.Hour)
-	r.bootstrap(identity, ward.EnrollmentBootstrap{
+	r.bootstrap(identity, runnerio.EnrollmentBootstrap{
 		Enrollment: domain.ClientEnrollment{
 			ID: enrollmentID, AuthIdentityID: id, HarnessClient: domain.HarnessClientCodexCLI,
 			Route: "openai-subscription", AuthMethod: domain.AuthMethodOAuth,
@@ -119,7 +119,7 @@ func (r *probeRig) enrollCodex(id domain.AuthIdentityID, path string, recorded d
 	return enrollmentID
 }
 
-func (r *probeRig) bootstrap(identity domain.AuthIdentity, bootstrap ward.EnrollmentBootstrap, expiry *time.Time) {
+func (r *probeRig) bootstrap(identity domain.AuthIdentity, bootstrap runnerio.EnrollmentBootstrap, expiry *time.Time) {
 	r.t.Helper()
 	ctx := context.Background()
 	holder := domain.InvocationID("enroll-" + string(identity.ID))
@@ -203,18 +203,19 @@ func sameFindings(got []domain.GenerationIntegrityMark, want ...domain.Credentia
 }
 
 func TestIntegrityProbeLeavesIntactStoresUnmarked(t *testing.T) {
+	t.Parallel()
 	r := newProbeRig(t)
 	tokenHash, tree := probeDigest("token bytes"), probeDigest("volume tree")
 	added := r.enrollClaude("claude-added", tokenHash)
 	adopted := r.enrollClaude("claude-adopted", tree)
 	refreshed := r.enrollCodex("codex-main", "/codex/auth.json", probeDigest("before the refresh"))
-	intact := func() (ward.SetupTokenIntegrity, error) {
-		return ward.SetupTokenIntegrity{TokenDigest: tokenHash, TreeDigest: tree}, nil
+	intact := func() (runnerio.SetupTokenIntegrity, error) {
+		return runnerio.SetupTokenIntegrity{TokenDigest: tokenHash, TreeDigest: tree}, nil
 	}
 	r.setupToken["claude-added-auth"] = intact
 	r.setupToken["claude-adopted-auth"] = intact
-	r.codex["/codex/auth.json"] = func() (ward.CodexStoreIntegrity, error) {
-		return ward.CodexStoreIntegrity{ContentDigest: probeDigest("after the refresh")}, nil
+	r.codex["/codex/auth.json"] = func() (credential.CodexStoreIntegrity, error) {
+		return credential.CodexStoreIntegrity{ContentDigest: probeDigest("after the refresh")}, nil
 	}
 
 	results := r.run()
@@ -237,21 +238,22 @@ func TestIntegrityProbeLeavesIntactStoresUnmarked(t *testing.T) {
 }
 
 func TestIntegrityProbeMarksEachFinding(t *testing.T) {
+	t.Parallel()
 	r := newProbeRig(t)
 	tokenHash, tree := probeDigest("token bytes"), probeDigest("volume tree")
 	short := r.enrollClaude("claude-short", tokenHash)
 	changed := r.enrollClaude("claude-changed", tree)
 	cutOff := r.enrollCodex("codex-main", "/codex/auth.json", probeDigest("auth.json"))
-	r.setupToken["claude-short-auth"] = func() (ward.SetupTokenIntegrity, error) {
-		return ward.SetupTokenIntegrity{TokenDigest: tokenHash, TreeDigest: tree, Truncated: true}, nil
+	r.setupToken["claude-short-auth"] = func() (runnerio.SetupTokenIntegrity, error) {
+		return runnerio.SetupTokenIntegrity{TokenDigest: tokenHash, TreeDigest: tree, Truncated: true}, nil
 	}
-	r.setupToken["claude-changed-auth"] = func() (ward.SetupTokenIntegrity, error) {
-		return ward.SetupTokenIntegrity{
+	r.setupToken["claude-changed-auth"] = func() (runnerio.SetupTokenIntegrity, error) {
+		return runnerio.SetupTokenIntegrity{
 			TokenDigest: probeDigest("other bytes"), TreeDigest: probeDigest("other tree"),
 		}, nil
 	}
-	r.codex["/codex/auth.json"] = func() (ward.CodexStoreIntegrity, error) {
-		return ward.CodexStoreIntegrity{ContentDigest: probeDigest("auth.js"), Truncated: true}, nil
+	r.codex["/codex/auth.json"] = func() (credential.CodexStoreIntegrity, error) {
+		return credential.CodexStoreIntegrity{ContentDigest: probeDigest("auth.js"), Truncated: true}, nil
 	}
 
 	firstPass := r.clock
@@ -283,26 +285,27 @@ func TestIntegrityProbeMarksEachFinding(t *testing.T) {
 }
 
 func TestIntegrityProbeConfirmsCorruptionBeforeMarking(t *testing.T) {
-	type observation = func() (ward.SetupTokenIntegrity, error)
+	t.Parallel()
+	type observation = func() (runnerio.SetupTokenIntegrity, error)
 	recorded := probeDigest("volume tree")
 	seen := func(tree string, truncated bool) observation {
-		return func() (ward.SetupTokenIntegrity, error) {
-			return ward.SetupTokenIntegrity{
+		return func() (runnerio.SetupTokenIntegrity, error) {
+			return runnerio.SetupTokenIntegrity{
 				TokenDigest: probeDigest("token bytes"), TreeDigest: probeDigest(tree), Truncated: truncated,
 			}, nil
 		}
 	}
-	failure := func() (ward.SetupTokenIntegrity, error) {
-		return ward.SetupTokenIntegrity{}, errors.New("observer failed")
+	failure := func() (runnerio.SetupTokenIntegrity, error) {
+		return runnerio.SetupTokenIntegrity{}, errors.New("observer failed")
 	}
-	absent := func() (ward.SetupTokenIntegrity, error) {
-		return ward.SetupTokenIntegrity{}, ward.ErrCredentialStoreAbsent
+	absent := func() (runnerio.SetupTokenIntegrity, error) {
+		return runnerio.SetupTokenIntegrity{}, runnerio.ErrCredentialStoreAbsent
 	}
 	const truncation, corruption = domain.CredentialIntegrityTruncation, domain.CredentialIntegrityCorruption
 	cases := []struct {
 		name         string
 		observations []observation
-		skipped      wardstore.IntegritySkipReason
+		skipped      credential.IntegritySkipReason
 		unconfirmed  bool
 		marks        []domain.CredentialIntegrityFinding
 	}{
@@ -334,17 +337,17 @@ func TestIntegrityProbeConfirmsCorruptionBeforeMarking(t *testing.T) {
 		{
 			name:         "length verdicts disagree",
 			observations: []observation{seen("other tree", true), seen("other tree", false)},
-			skipped:      wardstore.IntegritySkipObservationUnstable,
+			skipped:      credential.IntegritySkipObservationUnstable,
 		},
 		{
 			name:         "second observation fails",
 			observations: []observation{seen("other tree", true), failure},
-			skipped:      wardstore.IntegritySkipObservationFailed,
+			skipped:      credential.IntegritySkipObservationFailed,
 		},
 		{
 			name:         "store gone by the second observation",
 			observations: []observation{seen("other tree", true), absent},
-			skipped:      wardstore.IntegritySkipStoreAbsent,
+			skipped:      credential.IntegritySkipStoreAbsent,
 		},
 		{
 			name:         "reproduced change",
@@ -362,7 +365,7 @@ func TestIntegrityProbeConfirmsCorruptionBeforeMarking(t *testing.T) {
 			r := newProbeRig(t)
 			id := r.enrollClaude("claude-main", recorded)
 			calls := 0
-			r.setupToken["claude-main-auth"] = func() (ward.SetupTokenIntegrity, error) {
+			r.setupToken["claude-main-auth"] = func() (runnerio.SetupTokenIntegrity, error) {
 				if calls >= len(tc.observations) {
 					t.Fatalf("observation %d, want at most %d", calls+1, len(tc.observations))
 				}
@@ -391,10 +394,11 @@ func TestIntegrityProbeConfirmsCorruptionBeforeMarking(t *testing.T) {
 }
 
 func TestIntegrityProbeMarksBothFindingsOnOneGeneration(t *testing.T) {
+	t.Parallel()
 	r := newProbeRig(t)
 	id := r.enrollClaude("claude-main", probeDigest("token bytes"))
-	r.setupToken["claude-main-auth"] = func() (ward.SetupTokenIntegrity, error) {
-		return ward.SetupTokenIntegrity{
+	r.setupToken["claude-main-auth"] = func() (runnerio.SetupTokenIntegrity, error) {
+		return runnerio.SetupTokenIntegrity{
 			TokenDigest: probeDigest("tok"), TreeDigest: probeDigest("other tree"), Truncated: true,
 		}, nil
 	}
@@ -406,8 +410,9 @@ func TestIntegrityProbeMarksBothFindingsOnOneGeneration(t *testing.T) {
 }
 
 func TestIntegrityProbeNeverMarksAnUnobservedStore(t *testing.T) {
-	damaged := func() (ward.SetupTokenIntegrity, error) {
-		return ward.SetupTokenIntegrity{
+	t.Parallel()
+	damaged := func() (runnerio.SetupTokenIntegrity, error) {
+		return runnerio.SetupTokenIntegrity{
 			TokenDigest: probeDigest("other bytes"), TreeDigest: probeDigest("other tree"), Truncated: true,
 		}, nil
 	}
@@ -421,9 +426,9 @@ func TestIntegrityProbeNeverMarksAnUnobservedStore(t *testing.T) {
 		r := newProbeRig(t)
 		id := r.enrollClaude(identity, recorded)
 		cause := errors.New("runtime unavailable")
-		r.setupToken[volume] = func() (ward.SetupTokenIntegrity, error) { return ward.SetupTokenIntegrity{}, cause }
+		r.setupToken[volume] = func() (runnerio.SetupTokenIntegrity, error) { return runnerio.SetupTokenIntegrity{}, cause }
 		result := r.run()[id]
-		if result.Skipped != wardstore.IntegritySkipObservationFailed || !errors.Is(result.Err, cause) {
+		if result.Skipped != credential.IntegritySkipObservationFailed || !errors.Is(result.Err, cause) {
 			t.Errorf("result = %+v, want an observation_failed skip carrying its cause", result)
 		}
 		if marks := r.marks(id, 1); len(marks) != 0 {
@@ -434,10 +439,10 @@ func TestIntegrityProbeNeverMarksAnUnobservedStore(t *testing.T) {
 	t.Run("absent store", func(t *testing.T) {
 		r := newProbeRig(t)
 		id := r.enrollClaude(identity, recorded)
-		r.setupToken[volume] = func() (ward.SetupTokenIntegrity, error) {
-			return ward.SetupTokenIntegrity{}, ward.ErrCredentialStoreAbsent
+		r.setupToken[volume] = func() (runnerio.SetupTokenIntegrity, error) {
+			return runnerio.SetupTokenIntegrity{}, runnerio.ErrCredentialStoreAbsent
 		}
-		if result := r.run()[id]; result.Skipped != wardstore.IntegritySkipStoreAbsent || len(result.Marks) != 0 {
+		if result := r.run()[id]; result.Skipped != credential.IntegritySkipStoreAbsent || len(result.Marks) != 0 {
 			t.Errorf("result = %+v, want a store_absent skip", result)
 		}
 		if marks := r.marks(id, 1); len(marks) != 0 {
@@ -455,7 +460,7 @@ func TestIntegrityProbeNeverMarksAnUnobservedStore(t *testing.T) {
 			t.Fatal(err)
 		}
 		result := r.run()[id]
-		if result.Skipped != wardstore.IntegritySkipMutationLeaseLive || len(r.observed) != 0 {
+		if result.Skipped != credential.IntegritySkipMutationLeaseLive || len(r.observed) != 0 {
 			t.Errorf("result = %+v after %d observations, want a mutation_lease_live skip and no read",
 				result, len(r.observed))
 		}
@@ -471,11 +476,11 @@ func TestIntegrityProbeNeverMarksAnUnobservedStore(t *testing.T) {
 	t.Run("read hold ended during the observation", func(t *testing.T) {
 		r := newProbeRig(t)
 		id := r.enrollClaude(identity, recorded)
-		r.setupToken[volume] = func() (ward.SetupTokenIntegrity, error) {
-			r.clock = r.clock.Add(wardstore.DefaultIntegrityProbeHold)
+		r.setupToken[volume] = func() (runnerio.SetupTokenIntegrity, error) {
+			r.clock = r.clock.Add(credential.DefaultIntegrityProbeHold)
 			return damaged()
 		}
-		if result := r.run()[id]; result.Skipped != wardstore.IntegritySkipReadHoldEnded {
+		if result := r.run()[id]; result.Skipped != credential.IntegritySkipReadHoldEnded {
 			t.Errorf("result = %+v, want a read_hold_ended skip", result)
 		}
 		if marks := r.marks(id, 1); len(marks) != 0 {
@@ -486,15 +491,15 @@ func TestIntegrityProbeNeverMarksAnUnobservedStore(t *testing.T) {
 	t.Run("generation changed during the observation", func(t *testing.T) {
 		r := newProbeRig(t)
 		id := r.enrollClaude(identity, recorded)
-		r.setupToken[volume] = func() (ward.SetupTokenIntegrity, error) {
-			ahead := r.clock.Add(2 * wardstore.DefaultIntegrityProbeHold)
+		r.setupToken[volume] = func() (runnerio.SetupTokenIntegrity, error) {
+			ahead := r.clock.Add(2 * credential.DefaultIntegrityProbeHold)
 			if err := r.appendGeneration(identity, id, probeDigest("re-enrolled"), ahead); err != nil {
 				t.Fatal(err)
 			}
 			return damaged()
 		}
 		result := r.run()[id]
-		if result.Skipped != wardstore.IntegritySkipGenerationChanged || result.Ordinal != 1 {
+		if result.Skipped != credential.IntegritySkipGenerationChanged || result.Ordinal != 1 {
 			t.Errorf("result = %+v, want a generation_changed skip of generation 1", result)
 		}
 		for ordinal := 1; ordinal <= 2; ordinal++ {
@@ -508,12 +513,12 @@ func TestIntegrityProbeNeverMarksAnUnobservedStore(t *testing.T) {
 		r := newProbeRig(t)
 		broken := r.enrollClaude("claude-a", recorded)
 		checked := r.enrollClaude("claude-b", recorded)
-		r.setupToken["claude-a-auth"] = func() (ward.SetupTokenIntegrity, error) {
-			return ward.SetupTokenIntegrity{}, errors.New("runtime unavailable")
+		r.setupToken["claude-a-auth"] = func() (runnerio.SetupTokenIntegrity, error) {
+			return runnerio.SetupTokenIntegrity{}, errors.New("runtime unavailable")
 		}
 		r.setupToken["claude-b-auth"] = damaged
 		results := r.run()
-		if results[broken].Skipped != wardstore.IntegritySkipObservationFailed {
+		if results[broken].Skipped != credential.IntegritySkipObservationFailed {
 			t.Errorf("unobservable store = %+v, want a skip", results[broken])
 		}
 		if results[checked].Skipped != "" || len(results[checked].Marks) != 2 {
@@ -523,6 +528,7 @@ func TestIntegrityProbeNeverMarksAnUnobservedStore(t *testing.T) {
 }
 
 func TestIntegrityProbeReadsOnlyUnderTheReadHold(t *testing.T) {
+	t.Parallel()
 	r := newProbeRig(t)
 	const identity = domain.AuthIdentityID("claude-main")
 	recorded := probeDigest("token bytes")
@@ -532,7 +538,7 @@ func TestIntegrityProbeReadsOnlyUnderTheReadHold(t *testing.T) {
 		_, err := r.adapters.Leaser.Acquire(ctx, identity, "mutator", r.clock, r.clock.Add(time.Minute))
 		return err
 	}
-	r.setupToken["claude-main-auth"] = func() (ward.SetupTokenIntegrity, error) {
+	r.setupToken["claude-main-auth"] = func() (runnerio.SetupTokenIntegrity, error) {
 		var held *store.ReadHeldError
 		if err := acquireMutation(); !errors.As(err, &held) {
 			t.Errorf("a mutation started during the observation: %v", err)
@@ -540,7 +546,7 @@ func TestIntegrityProbeReadsOnlyUnderTheReadHold(t *testing.T) {
 		if lease, err := r.adapters.Leaser.Get(ctx, identity); err != nil || lease.HeldAt(r.clock) {
 			t.Errorf("mutation lease during the observation = %+v, %v; want none live", lease, err)
 		}
-		return ward.SetupTokenIntegrity{TokenDigest: recorded}, nil
+		return runnerio.SetupTokenIntegrity{TokenDigest: recorded}, nil
 	}
 	r.run()
 	if len(r.observed) != 1 {
@@ -552,6 +558,7 @@ func TestIntegrityProbeReadsOnlyUnderTheReadHold(t *testing.T) {
 }
 
 func TestIntegrityProbeSkipsAnEnrollmentWithNoGeneration(t *testing.T) {
+	t.Parallel()
 	r := newProbeRig(t)
 	identity, bootstrap := claudeEnrollmentFixture("claude-main", "acct-claude-main")
 	ctx := context.Background()
@@ -568,6 +575,7 @@ func TestIntegrityProbeSkipsAnEnrollmentWithNoGeneration(t *testing.T) {
 }
 
 func TestIntegrityProbeCancelsAnObserverThatOutlivesTheHold(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		r := newProbeRig(t)
 		id := r.enrollClaude("claude-main", probeDigest("token bytes"))
@@ -575,15 +583,15 @@ func TestIntegrityProbeCancelsAnObserverThatOutlivesTheHold(t *testing.T) {
 		probe.HoldDuration = 30 * time.Second
 		start := time.Now()
 		probe.Now = func() time.Time { return r.clock.Add(time.Since(start)) }
-		probe.ObserveSetupToken = func(ctx context.Context, _ string) (ward.SetupTokenIntegrity, error) {
+		probe.ObserveSetupToken = func(ctx context.Context, _ string) (runnerio.SetupTokenIntegrity, error) {
 			<-ctx.Done()
-			return ward.SetupTokenIntegrity{}, ctx.Err()
+			return runnerio.SetupTokenIntegrity{}, ctx.Err()
 		}
 		results, err := probe.Run(context.Background())
 		if err != nil || len(results) != 1 {
 			t.Fatalf("pass = %+v, %v", results, err)
 		}
-		if results[0].Skipped != wardstore.IntegritySkipObservationFailed ||
+		if results[0].Skipped != credential.IntegritySkipObservationFailed ||
 			!errors.Is(results[0].Err, context.DeadlineExceeded) {
 			t.Errorf("result = %+v, want the observation cancelled at the deadline", results[0])
 		}
@@ -597,6 +605,7 @@ func TestIntegrityProbeCancelsAnObserverThatOutlivesTheHold(t *testing.T) {
 }
 
 func TestIntegrityProbeRequiresItsDependencies(t *testing.T) {
+	t.Parallel()
 	r := newProbeRig(t)
 	probe := r.probe()
 	probe.ObserveCodexStore = nil
@@ -611,44 +620,46 @@ func TestIntegrityProbeRequiresItsDependencies(t *testing.T) {
 }
 
 func TestIntegrityProbeChecksAntigravitySignIn(t *testing.T) {
+	t.Parallel()
 	const (
 		identity = domain.AuthIdentityID("agy-main")
 		volume   = "agy-main-home"
 	)
+	inconclusive := errors.New("sign-in check inconclusive")
 	cause := errors.New("runtime unavailable")
 	tests := []struct {
 		name          string
-		hook          func() (ward.AntigravitySignIn, error)
-		wantSkip      wardstore.IntegritySkipReason
+		hook          func() (credential.AntigravitySignIn, error)
+		wantSkip      credential.IntegritySkipReason
 		wantErr       error
 		wantChecked   bool
 		wantSignedOut bool
 	}{
-		{name: "check off", wantSkip: wardstore.IntegritySkipSignInCheckOff},
+		{name: "check off", wantSkip: credential.IntegritySkipSignInCheckOff},
 		{
 			name:        "signed in",
-			hook:        func() (ward.AntigravitySignIn, error) { return ward.AntigravitySignedIn, nil },
+			hook:        func() (credential.AntigravitySignIn, error) { return credential.AntigravitySignedIn, nil },
 			wantChecked: true,
 		},
 		{
 			name:        "signed out",
-			hook:        func() (ward.AntigravitySignIn, error) { return ward.AntigravitySignedOut, nil },
+			hook:        func() (credential.AntigravitySignIn, error) { return credential.AntigravitySignedOut, nil },
 			wantChecked: true, wantSignedOut: true,
 		},
 		{
 			name:     "inconclusive",
-			hook:     func() (ward.AntigravitySignIn, error) { return "", ward.ErrAntigravityCheckInconclusive },
-			wantSkip: wardstore.IntegritySkipObservationFailed, wantErr: ward.ErrAntigravityCheckInconclusive,
+			hook:     func() (credential.AntigravitySignIn, error) { return "", inconclusive },
+			wantSkip: credential.IntegritySkipObservationFailed, wantErr: inconclusive,
 		},
 		{
 			name:     "check error",
-			hook:     func() (ward.AntigravitySignIn, error) { return "", cause },
-			wantSkip: wardstore.IntegritySkipObservationFailed, wantErr: cause,
+			hook:     func() (credential.AntigravitySignIn, error) { return "", cause },
+			wantSkip: credential.IntegritySkipObservationFailed, wantErr: cause,
 		},
 		{
 			name:     "zero answer",
-			hook:     func() (ward.AntigravitySignIn, error) { return "", nil },
-			wantSkip: wardstore.IntegritySkipObservationFailed,
+			hook:     func() (credential.AntigravitySignIn, error) { return "", nil },
+			wantSkip: credential.IntegritySkipObservationFailed,
 		},
 	}
 	for _, tt := range tests {
@@ -657,7 +668,7 @@ func TestIntegrityProbeChecksAntigravitySignIn(t *testing.T) {
 			id := r.enrollAntigravity(identity, volume)
 			probe := r.probe()
 			if tt.hook != nil {
-				probe.CheckAntigravitySignIn = func(_ context.Context, got string) (ward.AntigravitySignIn, error) {
+				probe.CheckAntigravitySignIn = func(_ context.Context, got string) (credential.AntigravitySignIn, error) {
 					r.observed = append(r.observed, got)
 					return tt.hook()
 				}
@@ -693,16 +704,16 @@ func TestIntegrityProbeChecksAntigravitySignIn(t *testing.T) {
 			t.Fatal(err)
 		}
 		probe := r.probe()
-		probe.CheckAntigravitySignIn = func(context.Context, string) (ward.AntigravitySignIn, error) {
+		probe.CheckAntigravitySignIn = func(context.Context, string) (credential.AntigravitySignIn, error) {
 			t.Error("the sign-in check ran under a live mutation lease")
-			return ward.AntigravitySignedIn, nil
+			return credential.AntigravitySignedIn, nil
 		}
 		results, err := probe.Run(context.Background())
 		if err != nil {
 			t.Fatalf("probe pass = %v", err)
 		}
 		if len(results) != 1 || results[0].EnrollmentID != id ||
-			results[0].Skipped != wardstore.IntegritySkipMutationLeaseLive {
+			results[0].Skipped != credential.IntegritySkipMutationLeaseLive {
 			t.Errorf("results = %+v, want a mutation_lease_live skip", results)
 		}
 	})
@@ -733,36 +744,37 @@ func integrityProbeAppendSignIn(r *probeRig, identity domain.AuthIdentityID, enr
 }
 
 func TestIntegrityProbeDiscardsASignInAnswerNoLongerUnderItsHold(t *testing.T) {
+	t.Parallel()
 	const (
 		identity = domain.AuthIdentityID("agy-main")
 		volume   = "agy-main-home"
 	)
 	for name, tc := range map[string]struct {
 		during func(*probeRig, domain.ClientEnrollmentID)
-		want   wardstore.IntegritySkipReason
+		want   credential.IntegritySkipReason
 	}{
 		"hold ended": {
 			during: func(r *probeRig, _ domain.ClientEnrollmentID) {
-				r.clock = r.clock.Add(wardstore.DefaultIntegrityProbeHold)
+				r.clock = r.clock.Add(credential.DefaultIntegrityProbeHold)
 			},
-			want: wardstore.IntegritySkipReadHoldEnded,
+			want: credential.IntegritySkipReadHoldEnded,
 		},
 		"generation changed": {
 			during: func(r *probeRig, id domain.ClientEnrollmentID) {
-				if err := integrityProbeAppendSignIn(r, identity, id, r.clock.Add(2*wardstore.DefaultIntegrityProbeHold)); err != nil {
+				if err := integrityProbeAppendSignIn(r, identity, id, r.clock.Add(2*credential.DefaultIntegrityProbeHold)); err != nil {
 					t.Fatal(err)
 				}
 			},
-			want: wardstore.IntegritySkipGenerationChanged,
+			want: credential.IntegritySkipGenerationChanged,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newProbeRig(t)
 			id := r.enrollAntigravity(identity, volume)
 			probe := r.probe()
-			probe.CheckAntigravitySignIn = func(context.Context, string) (ward.AntigravitySignIn, error) {
+			probe.CheckAntigravitySignIn = func(context.Context, string) (credential.AntigravitySignIn, error) {
 				tc.during(r, id)
-				return ward.AntigravitySignedOut, nil
+				return credential.AntigravitySignedOut, nil
 			}
 			results, err := probe.Run(context.Background())
 			if err != nil || len(results) != 1 {
@@ -776,12 +788,13 @@ func TestIntegrityProbeDiscardsASignInAnswerNoLongerUnderItsHold(t *testing.T) {
 }
 
 func TestIntegrityProbeReleasesItsHoldWhenTheCallerCancels(t *testing.T) {
+	t.Parallel()
 	r := newProbeRig(t)
 	r.enrollClaude("claude-main", probeDigest("token bytes"))
 	ctx, cancel := context.WithCancel(context.Background())
-	r.setupToken["claude-main-auth"] = func() (ward.SetupTokenIntegrity, error) {
+	r.setupToken["claude-main-auth"] = func() (runnerio.SetupTokenIntegrity, error) {
 		cancel()
-		return ward.SetupTokenIntegrity{TokenDigest: probeDigest("token bytes")}, nil
+		return runnerio.SetupTokenIntegrity{TokenDigest: probeDigest("token bytes")}, nil
 	}
 	if _, err := r.probe().Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		t.Fatalf("pass = %v", err)
@@ -794,14 +807,15 @@ func TestIntegrityProbeReleasesItsHoldWhenTheCallerCancels(t *testing.T) {
 }
 
 func TestIntegrityProbePassesOnOneIdentityEachTakeTheirOwnHold(t *testing.T) {
+	t.Parallel()
 	r := newProbeRig(t)
 	tokenHash := probeDigest("token bytes")
 	id := r.enrollClaude("claude-main", tokenHash)
-	intact := func() (ward.SetupTokenIntegrity, error) {
-		return ward.SetupTokenIntegrity{TokenDigest: tokenHash}, nil
+	intact := func() (runnerio.SetupTokenIntegrity, error) {
+		return runnerio.SetupTokenIntegrity{TokenDigest: tokenHash}, nil
 	}
 	nested := false
-	r.setupToken["claude-main-auth"] = func() (ward.SetupTokenIntegrity, error) {
+	r.setupToken["claude-main-auth"] = func() (runnerio.SetupTokenIntegrity, error) {
 		if !nested {
 			nested = true
 			if result := r.run()[id]; result.Skipped != "" || !result.CorruptionChecked {
@@ -816,6 +830,7 @@ func TestIntegrityProbePassesOnOneIdentityEachTakeTheirOwnHold(t *testing.T) {
 }
 
 func TestIntegrityProbeChecksMatchingHostEntryWithoutVolumeObservation(t *testing.T) {
+	t.Parallel()
 	tokenBytes := []byte(readSentinelToken)
 	tokenHash := domain.Digest(contentaddr.Sum(tokenBytes))
 	tree := probeDigest("volume tree")
@@ -848,6 +863,7 @@ func TestIntegrityProbeChecksMatchingHostEntryWithoutVolumeObservation(t *testin
 }
 
 func TestIntegrityProbeFallsBackToVolumeForNonMatchingAndDamagedHostEntries(t *testing.T) {
+	t.Parallel()
 	tokenBytes := []byte(readSentinelToken)
 	tokenHash := domain.Digest(contentaddr.Sum(tokenBytes))
 	tree := probeDigest("volume tree")
@@ -880,8 +896,8 @@ func TestIntegrityProbeFallsBackToVolumeForNonMatchingAndDamagedHostEntries(t *t
 		t.Run(tc.name, func(t *testing.T) {
 			r := newProbeRig(t)
 			id := r.enrollClaude("claude-main", tokenHash)
-			r.setupToken["claude-main-auth"] = func() (ward.SetupTokenIntegrity, error) {
-				return ward.SetupTokenIntegrity{TokenDigest: tokenHash, TreeDigest: tree}, nil
+			r.setupToken["claude-main-auth"] = func() (runnerio.SetupTokenIntegrity, error) {
+				return runnerio.SetupTokenIntegrity{TokenDigest: tokenHash, TreeDigest: tree}, nil
 			}
 			dir := filepath.Join(t.TempDir(), "claude-tokens")
 			hostTokens, err := claudetoken.Open(dir)
@@ -907,5 +923,30 @@ func TestIntegrityProbeFallsBackToVolumeForNonMatchingAndDamagedHostEntries(t *t
 				t.Error("integrity probe wrote to the host store")
 			}
 		})
+	}
+}
+
+func (r *probeRig) enrollAntigravity(id domain.AuthIdentityID, volume string) domain.ClientEnrollmentID {
+	r.t.Helper()
+	identity, bootstrap := antigravityEnrollmentFixture(id, volume)
+	r.bootstrap(identity, bootstrap, nil)
+	return bootstrap.Enrollment.ID
+}
+
+func antigravityEnrollmentFixture(id domain.AuthIdentityID, volume string) (domain.AuthIdentity, runnerio.EnrollmentBootstrap) {
+	enrollmentID := domain.ClientEnrollmentID(string(id) + "/antigravity_cli")
+	account := "acct-" + string(id)
+	return domain.AuthIdentity{
+		ID: id, Provider: domain.AuthProviderGoogle, AccountBinding: account,
+		AuthStoreMutationLease: true, Enabled: true, CostOwner: "operator",
+	}, runnerio.EnrollmentBootstrap{
+		Enrollment: domain.ClientEnrollment{
+			ID: enrollmentID, AuthIdentityID: id, HarnessClient: domain.HarnessClientAntigravityCLI,
+			Route: "google_antigravity", AuthMethod: domain.AuthMethodCLIHeld,
+			CredentialMode:  domain.CredentialSubscriptionContained,
+			RefreshStrategy: domain.RefreshExternal, SupportsReadOnlyAuthSnapshot: true,
+			AccountBinding: account,
+		},
+		Binding: domain.LeaseGenerationBinding{EnrollmentID: enrollmentID, AuthStoreVolume: volume},
 	}
 }

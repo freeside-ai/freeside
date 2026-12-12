@@ -53,7 +53,7 @@ func enrollApprovedAntigravity(t *testing.T, dbPath string) domain.ClientEnrollm
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := adapters.Claude.AppendSignedInGeneration(ctx, domain.EnrollmentGeneration{
+	if _, err := adapters.Antigravity.AppendSignedInGeneration(ctx, domain.EnrollmentGeneration{
 		EnrollmentID: id, AuthStoreVolume: "freeside-google-main-home", LeaseFence: lease.Fence,
 		AccountBinding: "acct-fixture-0003", RecordedAt: at,
 	}, []domain.AntigravityCallKind{domain.AntigravityCallReview}, at); err != nil {

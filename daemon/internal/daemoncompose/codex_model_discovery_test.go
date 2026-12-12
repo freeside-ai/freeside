@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
-	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
 const codexModelDiscoveryTestImage = "example.test/agent-codex@sha256:" +
@@ -80,7 +80,7 @@ func TestModelCatalogRefreshDiscoversCodexEnrollmentsForACodexReviewer(t *testin
 		t.Fatalf("catalog = %+v", catalog)
 	}
 
-	readErr = wardstore.ErrCredentialReadMutationLeaseLive
+	readErr = credential.ErrCredentialReadMutationLeaseLive
 	refresh.now = func() time.Time { return observedAt.Add(time.Hour) }
 	refresh.run(t.Context())
 	kept, err := readModelCatalog(t, st, "enroll-codex")

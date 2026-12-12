@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/claudetoken"
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
@@ -101,7 +102,7 @@ func newModelCatalogRefresh(
 		discoverCodex = ProductionCodexModelDiscoverer(runtime, authorize, scratchParent)
 	}
 	utcNow := func() time.Time { return time.Now().UTC() }
-	reader := wardstore.CredentialReader{
+	reader := credential.CredentialReader{
 		Store:          st,
 		ReadSetupToken: productionSetupTokenReader(runtime, cfg.ExporterImage, authorize, scratchParent),
 		HostTokens:     hostTokens,

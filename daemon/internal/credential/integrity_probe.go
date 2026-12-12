@@ -1,4 +1,4 @@
-package wardstore
+package credential
 
 import (
 	"context"
@@ -13,7 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 const DefaultIntegrityProbeHold = 2 * time.Minute
@@ -55,6 +54,18 @@ func (r IntegritySkipReason) valid() bool {
 	}
 }
 
+type CodexStoreIntegrity struct {
+	ContentDigest domain.Digest
+	Truncated     bool
+}
+
+type AntigravitySignIn string
+
+const (
+	AntigravitySignedIn  AntigravitySignIn = "signed_in"
+	AntigravitySignedOut AntigravitySignIn = "signed_out"
+)
+
 type IntegrityProbeResult struct {
 	AuthIdentityID        domain.AuthIdentityID
 	EnrollmentID          domain.ClientEnrollmentID
@@ -70,9 +81,9 @@ type IntegrityProbeResult struct {
 
 type IntegrityProbe struct {
 	Store                  *store.Store
-	ObserveSetupToken      func(ctx context.Context, volume string) (ward.SetupTokenIntegrity, error)
-	ObserveCodexStore      func(path string) (ward.CodexStoreIntegrity, error)
-	CheckAntigravitySignIn func(ctx context.Context, volume string) (ward.AntigravitySignIn, error)
+	ObserveSetupToken      func(ctx context.Context, volume string) (runnerio.SetupTokenIntegrity, error)
+	ObserveCodexStore      func(path string) (CodexStoreIntegrity, error)
+	CheckAntigravitySignIn func(ctx context.Context, volume string) (AntigravitySignIn, error)
 	HostTokens             *claudetoken.Store
 	Now                    func() time.Time
 	HoldDuration           time.Duration
@@ -212,7 +223,7 @@ func (p IntegrityProbe) probeEnrollment(
 	observe := func() (storeObservation, IntegritySkipReason, error) {
 		seen, err := p.observe(ctx, enrollment, generation)
 		switch {
-		case errors.Is(err, ward.ErrCredentialStoreAbsent):
+		case errors.Is(err, runnerio.ErrCredentialStoreAbsent):
 			return seen, IntegritySkipStoreAbsent, err
 		case err != nil:
 			return seen, IntegritySkipObservationFailed, err
@@ -330,11 +341,11 @@ func (p IntegrityProbe) checkSignIn(
 	return result
 }
 
-func signedOutOf(answer ward.AntigravitySignIn) (signedOut, ok bool) {
+func signedOutOf(answer AntigravitySignIn) (signedOut, ok bool) {
 	switch answer {
-	case ward.AntigravitySignedIn:
+	case AntigravitySignedIn:
 		return false, true
-	case ward.AntigravitySignedOut:
+	case AntigravitySignedOut:
 		return true, true
 	}
 	return false, false

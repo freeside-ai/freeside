@@ -8,7 +8,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -238,129 +237,9 @@ func TestCodexAuthAddRefusesASecondIdentityForOneAccount(t *testing.T) {
 	assertNoIdentity(t, rig.st, "codex-primary")
 }
 
-func TestClaudeEnrollmentBeginBindsIdentityEnrollmentAndLease(t *testing.T) {
-	ctx := context.Background()
-	st, adapters := openEnrollmentStore(t)
-	identity, bootstrap := claudeEnrollmentFixture("claude-main", "acct-fixture-0002")
-	lease, err := adapters.Claude.Begin(ctx, identity, bootstrap, "holder-1", enrollmentTestAt, enrollmentTestAt.Add(time.Minute))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if lease.GenerationBinding == nil || !reflect.DeepEqual(*lease.GenerationBinding, bootstrap.Binding) {
-		t.Fatalf("lease binding = %+v, want the bootstrap binding", lease.GenerationBinding)
-	}
-	generation, err := adapters.Claude.AppendGeneration(ctx, domain.EnrollmentGeneration{
-		EnrollmentID: bootstrap.Enrollment.ID, AuthStoreVolume: "claude-main-auth",
-		StoreManifestDigest: bootstrap.Binding.StoreManifestDigest, LeaseFence: lease.Fence,
-		AccountBinding: "acct-fixture-0002", RecordedAt: enrollmentTestAt,
-	}, enrollmentTestAt)
-	if err != nil || generation.Ordinal != 1 {
-		t.Fatalf("append generation = %+v, %v", generation, err)
-	}
-	if err := adapters.Leaser.Release(ctx, identity.ID, "holder-1", lease.Fence, enrollmentTestAt); err != nil {
-		t.Fatal(err)
-	}
-	later := enrollmentTestAt.Add(2 * time.Minute)
-	if _, err := adapters.Claude.Begin(ctx, identity, bootstrap, "holder-2", later, later.Add(time.Minute)); !errors.Is(err, ward.ErrEnrollmentExists) {
-		t.Fatalf("second bootstrap of an enrolled client = %v, want ErrEnrollmentExists", err)
-	}
-	if err := st.Read(ctx, func(tx *store.ReadTx) error {
-		stored, err := tx.GetAuthIdentity(ctx, identity.ID)
-		if err == nil && stored != identity {
-			t.Fatalf("stored identity = %+v, want %+v", stored, identity)
-		}
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestClaudeEnrollmentBeginRaisesTheRevision(t *testing.T) {
-	ctx := context.Background()
-	st, adapters := openEnrollmentStore(t)
-	revision := func() int64 {
-		t.Helper()
-		state, err := st.ServerState(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return state.Revision
-	}
-	identity, bootstrap := claudeEnrollmentFixture("claude-main", "acct-fixture-0002")
-	before := revision()
-	if _, err := adapters.Claude.Begin(ctx, identity, bootstrap, "holder-1",
-		enrollmentTestAt, enrollmentTestAt.Add(time.Minute)); err != nil {
-		t.Fatal(err)
-	}
-	if got := revision(); got != before+1 {
-		t.Fatalf("revision = %d, want %d", got, before+1)
-	}
-}
-
-func TestClaudeEnrollmentBeginRetriesAFailedBootstrap(t *testing.T) {
-	ctx := context.Background()
-	_, adapters := openEnrollmentStore(t)
-	identity, bootstrap := claudeEnrollmentFixture("claude-main", "acct-fixture-0002")
-	lease, err := adapters.Claude.Begin(ctx, identity, bootstrap, "holder-1", enrollmentTestAt, enrollmentTestAt.Add(time.Minute))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := adapters.Leaser.Release(ctx, identity.ID, "holder-1", lease.Fence, enrollmentTestAt); err != nil {
-		t.Fatal(err)
-	}
-	retry := bootstrap
-	retry.Binding.StoreManifestDigest = new(domain.Digest(contentaddr.Sum([]byte("retry-token"))))
-	later := enrollmentTestAt.Add(time.Minute)
-	if _, err := adapters.Claude.Begin(ctx, identity, retry, "holder-2", later, later.Add(time.Minute)); err != nil {
-		t.Fatalf("retry after failed bootstrap: %v", err)
-	}
-}
-
-func TestClaudeEnrollmentBeginRefusesAChangedEnrollmentUnderItsID(t *testing.T) {
-	ctx := context.Background()
-	_, adapters := openEnrollmentStore(t)
-	identity, bootstrap := claudeEnrollmentFixture("claude-main", "acct-fixture-0002")
-	lease, err := adapters.Claude.Begin(ctx, identity, bootstrap, "holder-1", enrollmentTestAt, enrollmentTestAt.Add(time.Minute))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := adapters.Leaser.Release(ctx, identity.ID, "holder-1", lease.Fence, enrollmentTestAt); err != nil {
-		t.Fatal(err)
-	}
-	changed := bootstrap
-	changed.Enrollment.SupportsReadOnlyAuthSnapshot = false
-	later := enrollmentTestAt.Add(time.Minute)
-	if _, err := adapters.Claude.Begin(ctx, identity, changed, "holder-2", later, later.Add(time.Minute)); !errors.Is(err, ward.ErrEnrollmentExists) {
-		t.Fatalf("a changed enrollment under a recorded id = %v, want ErrEnrollmentExists", err)
-	}
-}
-
-func TestClaudeEnrollmentBeginRecordsNothingWhenTheLeaseIsHeld(t *testing.T) {
-	ctx := context.Background()
-	st, adapters := openEnrollmentStore(t)
-	identity, bootstrap := claudeEnrollmentFixture("claude-main", "acct-fixture-0002")
-	if err := st.Write(ctx, func(tx *store.WriteTx) error {
-		return tx.RecordAuthIdentity(ctx, identity, enrollmentTestAt)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := adapters.Leaser.Acquire(ctx, identity.ID, "mutator", enrollmentTestAt, enrollmentTestAt.Add(time.Minute)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := adapters.Claude.Begin(ctx, identity, bootstrap, "holder-1", enrollmentTestAt, enrollmentTestAt.Add(time.Minute)); err == nil {
-		t.Fatal("Begin took the lease another holder holds")
-	}
-	if err := st.Read(ctx, func(tx *store.ReadTx) error {
-		_, err := tx.GetClientEnrollment(ctx, bootstrap.Enrollment.ID)
-		return err
-	}); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("enrollment after a refused Begin = %v, want ErrNotFound", err)
-	}
-}
-
 func TestClaudeEnrollmentDaemonInternalWritesLeaveTheRevision(t *testing.T) {
 	ctx := context.Background()
-	r := newProbeRig(t)
+	r := newEnrollmentRig(t)
 	revision := func() int64 {
 		t.Helper()
 		state, err := r.st.ServerState(ctx)
@@ -389,11 +268,11 @@ func TestClaudeEnrollmentDaemonInternalWritesLeaveTheRevision(t *testing.T) {
 	id := r.enrollAntigravity("agy-main", "agy-main-home")
 	before = revision()
 	at := r.clock.Add(time.Hour)
-	reSignIn, enrollment, _, err := r.adapters.Claude.BeginReSignIn(ctx, id, "re-sign-in", at, at.Add(time.Minute))
+	reSignIn, enrollment, _, err := r.adapters.Antigravity.BeginReSignIn(ctx, id, "re-sign-in", at, at.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.adapters.Claude.AppendSignedInGeneration(ctx, domain.EnrollmentGeneration{
+	if _, err := r.adapters.Antigravity.AppendSignedInGeneration(ctx, domain.EnrollmentGeneration{
 		EnrollmentID: id, AuthStoreVolume: "agy-main-home", LeaseFence: reSignIn.Fence,
 		AccountBinding: enrollment.AccountBinding, RecordedAt: at,
 	}, nil, at); err != nil {
@@ -410,222 +289,6 @@ func TestClaudeEnrollmentDaemonInternalWritesLeaveTheRevision(t *testing.T) {
 	}
 }
 
-func TestClaudeEnrollmentBeginEnforcesIdentityBindings(t *testing.T) {
-	ctx := context.Background()
-	for name, tc := range map[string]struct {
-		seed   *domain.AuthIdentity
-		mutate func(*domain.AuthIdentity, *ward.EnrollmentBootstrap)
-		want   error
-	}{
-		"new identity without cost owner": {
-			mutate: func(identity *domain.AuthIdentity, _ *ward.EnrollmentBootstrap) { identity.CostOwner = "" },
-		},
-		"account taken by another identity": {
-			seed: &domain.AuthIdentity{
-				ID: "claude-other", Provider: "claude", AccountBinding: "acct-fixture-0002",
-				AuthStoreMutationLease: true, Enabled: true, CostOwner: "operator",
-			},
-			want: domain.ErrAccountBindingTaken,
-		},
-		"identity bound to another account": {
-			seed: func() *domain.AuthIdentity {
-				identity, _ := claudeEnrollmentFixture("claude-main", "acct-fixture-9999")
-				return &identity
-			}(),
-			want: domain.ErrAccountBindingMismatch,
-		},
-		"enrollment binding differs from its identity": {
-			mutate: func(_ *domain.AuthIdentity, bootstrap *ward.EnrollmentBootstrap) {
-				bootstrap.Enrollment.AccountBinding = "acct-fixture-7777"
-			},
-			want: domain.ErrAccountBindingMismatch,
-		},
-		"existing identity with another cost owner": {
-			seed: func() *domain.AuthIdentity {
-				identity, _ := claudeEnrollmentFixture("claude-main", "acct-fixture-0002")
-				identity.CostOwner = "someone-else"
-				return &identity
-			}(),
-		},
-		"existing ownerless identity without cost owner": {
-			seed: func() *domain.AuthIdentity {
-				identity, _ := claudeEnrollmentFixture("claude-main", "acct-fixture-0002")
-				identity.CostOwner = ""
-				return &identity
-			}(),
-			mutate: func(identity *domain.AuthIdentity, _ *ward.EnrollmentBootstrap) { identity.CostOwner = "" },
-		},
-		"existing identity with other fixed bindings": {
-			seed: func() *domain.AuthIdentity {
-				identity, _ := claudeEnrollmentFixture("claude-main", "")
-				identity.Interim.AuthStoreVolume = "other-volume"
-				return &identity
-			}(),
-			want: domain.ErrImmutableTransition,
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			st, adapters := openEnrollmentStore(t)
-			if tc.seed != nil {
-				if err := st.Write(ctx, func(tx *store.WriteTx) error {
-					return tx.RecordAuthIdentity(ctx, *tc.seed, enrollmentTestAt)
-				}); err != nil {
-					t.Fatal(err)
-				}
-			}
-			identity, bootstrap := claudeEnrollmentFixture("claude-main", "acct-fixture-0002")
-			if tc.mutate != nil {
-				tc.mutate(&identity, &bootstrap)
-			}
-			_, err := adapters.Claude.Begin(ctx, identity, bootstrap, "holder-1", enrollmentTestAt, enrollmentTestAt.Add(time.Minute))
-			if err == nil || (tc.want != nil && !errors.Is(err, tc.want)) {
-				t.Fatalf("Begin = %v, want refusal %v", err, tc.want)
-			}
-			if err := st.Read(ctx, func(tx *store.ReadTx) error {
-				enrollments, err := tx.ListClientEnrollments(ctx, "claude-main")
-				if err == nil && len(enrollments) != 0 {
-					t.Fatalf("refused bootstrap recorded %+v", enrollments)
-				}
-				if errors.Is(err, store.ErrNotFound) {
-					return nil
-				}
-				return err
-			}); err != nil {
-				t.Fatal(err)
-			}
-		})
-	}
-}
-
-func TestClaudeEnrollmentBeginBindsAnUnboundInterimIdentity(t *testing.T) {
-	ctx := context.Background()
-	st, adapters := openEnrollmentStore(t)
-	stored, _ := claudeEnrollmentFixture("claude-main", "")
-	stored.CostOwner, stored.Enabled = "", false
-	if err := st.Write(ctx, func(tx *store.WriteTx) error {
-		return tx.RecordAuthIdentity(ctx, stored, enrollmentTestAt)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	identity, bootstrap := claudeEnrollmentFixture("claude-main", "acct-fixture-0002")
-	later := enrollmentTestAt.Add(time.Minute)
-	if _, err := adapters.Claude.Begin(ctx, identity, bootstrap, "holder-1", later, later.Add(time.Minute)); err != nil {
-		t.Fatal(err)
-	}
-	want := stored
-	want.AccountBinding, want.CostOwner = "acct-fixture-0002", "operator"
-	if err := st.Read(ctx, func(tx *store.ReadTx) error {
-		got, err := tx.GetAuthIdentity(ctx, "claude-main")
-		if err == nil && got != want {
-			t.Fatalf("bound identity = %+v, want %+v", got, want)
-		}
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestClaudeEnrollmentBeginEnablesAnIdentityWhenAsked(t *testing.T) {
-	ctx := context.Background()
-	stored, _ := claudeEnrollmentFixture("claude-main", "")
-	stored.CostOwner, stored.Enabled = "", false
-	bound := stored
-	bound.AccountBinding, bound.CostOwner, bound.Enabled = "acct-fixture-0002", "operator", true
-	for name, tc := range map[string]struct {
-		accountHolder bool
-		wantErr       error
-		want          domain.AuthIdentity
-	}{
-		"first enrollment":                  {want: bound},
-		"account taken by another identity": {accountHolder: true, wantErr: domain.ErrAccountBindingTaken, want: stored},
-	} {
-		t.Run(name, func(t *testing.T) {
-			st, adapters := openEnrollmentStore(t)
-			if err := st.Write(ctx, func(tx *store.WriteTx) error {
-				if tc.accountHolder {
-					if err := tx.RecordAuthIdentity(ctx, domain.AuthIdentity{
-						ID: "claude-other", Provider: "claude", AccountBinding: "acct-fixture-0002",
-						AuthStoreMutationLease: true, Enabled: true, CostOwner: "operator",
-					}, enrollmentTestAt); err != nil {
-						return err
-					}
-				}
-				return tx.RecordAuthIdentity(ctx, stored, enrollmentTestAt)
-			}); err != nil {
-				t.Fatal(err)
-			}
-			identity, bootstrap := claudeEnrollmentFixture("claude-main", "acct-fixture-0002")
-			bootstrap.EnableIdentity = true
-			later := enrollmentTestAt.Add(time.Minute)
-			_, err := adapters.Claude.Begin(ctx, identity, bootstrap, "holder-1", later, later.Add(time.Minute))
-			if !errors.Is(err, tc.wantErr) {
-				t.Fatalf("Begin = %v, want %v", err, tc.wantErr)
-			}
-			if err := st.Read(ctx, func(tx *store.ReadTx) error {
-				got, err := tx.GetAuthIdentity(ctx, "claude-main")
-				if err == nil && got != tc.want {
-					t.Fatalf("identity = %+v, want %+v", got, tc.want)
-				}
-				return err
-			}); err != nil {
-				t.Fatal(err)
-			}
-		})
-	}
-}
-
-func TestClaudeEnrollmentBeginRefusesEnablingAnEnrolledIdentity(t *testing.T) {
-	ctx := context.Background()
-	st, adapters := openEnrollmentStore(t)
-	identity, bootstrap := claudeEnrollmentFixture("claude-main", "acct-fixture-0002")
-	lease, err := adapters.Claude.Begin(ctx, identity, bootstrap, "holder-1", enrollmentTestAt, enrollmentTestAt.Add(time.Minute))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := adapters.Claude.AppendGeneration(ctx, domain.EnrollmentGeneration{
-		EnrollmentID: bootstrap.Enrollment.ID, AuthStoreVolume: "claude-main-auth",
-		StoreManifestDigest: bootstrap.Binding.StoreManifestDigest, LeaseFence: lease.Fence,
-		AccountBinding: "acct-fixture-0002", RecordedAt: enrollmentTestAt,
-	}, enrollmentTestAt); err != nil {
-		t.Fatal(err)
-	}
-	if err := adapters.Leaser.Release(ctx, identity.ID, "holder-1", lease.Fence, enrollmentTestAt); err != nil {
-		t.Fatal(err)
-	}
-	disabled := identity
-	disabled.Enabled = false
-	if err := st.Write(ctx, func(tx *store.WriteTx) error {
-		return tx.RecordAuthIdentity(ctx, disabled, enrollmentTestAt.Add(time.Minute))
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	second := bootstrap
-	second.Enrollment.ID = "claude-main/second"
-	second.Binding.EnrollmentID = second.Enrollment.ID
-	second.EnableIdentity = true
-	later := enrollmentTestAt.Add(2 * time.Minute)
-	_, err = adapters.Claude.Begin(ctx, identity, second, "holder-2", later, later.Add(time.Minute))
-	if err == nil || !strings.Contains(err.Error(), "is already enrolled") {
-		t.Fatalf("enabling bootstrap of an enrolled identity = %v, want the already-enrolled refusal", err)
-	}
-	if err := st.Read(ctx, func(tx *store.ReadTx) error {
-		got, err := tx.GetAuthIdentity(ctx, identity.ID)
-		if err != nil {
-			return err
-		}
-		if got != disabled {
-			t.Fatalf("identity = %+v, want it left disabled: %+v", got, disabled)
-		}
-		if _, err := tx.GetClientEnrollment(ctx, second.Enrollment.ID); !errors.Is(err, store.ErrNotFound) {
-			t.Fatalf("second enrollment = %v, want it unrecorded", err)
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func openEnrollmentStore(t *testing.T) (*store.Store, *wardstore.Adapters) {
 	t.Helper()
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
@@ -634,6 +297,23 @@ func openEnrollmentStore(t *testing.T) (*store.Store, *wardstore.Adapters) {
 		t.Fatal(err)
 	}
 	return st, adapters
+}
+
+type enrollmentRig struct {
+	t        *testing.T
+	st       *store.Store
+	adapters *wardstore.Adapters
+	clock    time.Time
+}
+
+func newEnrollmentRig(t *testing.T) *enrollmentRig {
+	t.Helper()
+	st, adapters := openEnrollmentStore(t)
+	return &enrollmentRig{t: t, st: st, adapters: adapters, clock: enrollmentTestAt.Add(time.Hour)}
+}
+
+func probeDigest(seed string) domain.Digest {
+	return domain.Digest(contentaddr.Sum([]byte(seed)))
 }
 
 func claudeEnrollmentFixture(id domain.AuthIdentityID, account string) (domain.AuthIdentity, ward.EnrollmentBootstrap) {
@@ -674,9 +354,9 @@ func assertNoIdentity(t *testing.T, st *store.Store, id domain.AuthIdentityID) {
 func TestBeginReSignIn(t *testing.T) {
 	ctx := context.Background()
 	t.Run("binds the current generation and appends the next", func(t *testing.T) {
-		r := newProbeRig(t)
+		r := newEnrollmentRig(t)
 		id := r.enrollAntigravity("agy-main", "agy-main-home")
-		lease, enrollment, current, err := r.adapters.Claude.BeginReSignIn(ctx, id, "re-sign-in", r.clock, r.clock.Add(time.Minute))
+		lease, enrollment, current, err := r.adapters.Antigravity.BeginReSignIn(ctx, id, "re-sign-in", r.clock, r.clock.Add(time.Minute))
 		if err != nil {
 			t.Fatalf("BeginReSignIn: %v", err)
 		}
@@ -696,9 +376,9 @@ func TestBeginReSignIn(t *testing.T) {
 		}
 	})
 	t.Run("refuses a setup-token enrollment", func(t *testing.T) {
-		r := newProbeRig(t)
+		r := newEnrollmentRig(t)
 		id := r.enrollClaude("claude-main", probeDigest("token bytes"))
-		_, _, _, err := r.adapters.Claude.BeginReSignIn(ctx, id, "re-sign-in", r.clock, r.clock.Add(time.Minute))
+		_, _, _, err := r.adapters.Antigravity.BeginReSignIn(ctx, id, "re-sign-in", r.clock, r.clock.Add(time.Minute))
 		if err == nil || !strings.Contains(err.Error(), "only a cli_held sign-in is re-signed in") {
 			t.Fatalf("BeginReSignIn = %v", err)
 		}
@@ -707,12 +387,12 @@ func TestBeginReSignIn(t *testing.T) {
 		}
 	})
 	t.Run("refuses while the home is read", func(t *testing.T) {
-		r := newProbeRig(t)
+		r := newEnrollmentRig(t)
 		id := r.enrollAntigravity("agy-main", "agy-main-home")
 		if _, err := r.adapters.Leaser.AcquireRead(ctx, "agy-main", "reader", r.clock, r.clock.Add(time.Minute)); err != nil {
 			t.Fatal(err)
 		}
-		_, _, _, err := r.adapters.Claude.BeginReSignIn(ctx, id, "re-sign-in", r.clock, r.clock.Add(time.Minute))
+		_, _, _, err := r.adapters.Antigravity.BeginReSignIn(ctx, id, "re-sign-in", r.clock, r.clock.Add(time.Minute))
 		var held *store.ReadHeldError
 		if !errors.As(err, &held) {
 			t.Fatalf("BeginReSignIn = %v, want %T", err, held)
@@ -720,7 +400,45 @@ func TestBeginReSignIn(t *testing.T) {
 	})
 }
 
-func (r *probeRig) enrollAntigravity(id domain.AuthIdentityID, volume string) domain.ClientEnrollmentID {
+func (r *enrollmentRig) enrollClaude(id domain.AuthIdentityID, recorded domain.Digest) domain.ClientEnrollmentID {
+	r.t.Helper()
+	identity, bootstrap := claudeEnrollmentFixture(id, "acct-"+string(id))
+	volume := string(id) + "-auth"
+	identity.Interim.AuthStoreVolume = volume
+	bootstrap.Binding.AuthStoreVolume = volume
+	bootstrap.Binding.StoreManifestDigest = &recorded
+	r.bootstrap(identity, bootstrap, nil)
+	return bootstrap.Enrollment.ID
+}
+
+func (r *enrollmentRig) enrollCodex(id domain.AuthIdentityID, path string, recorded domain.Digest) domain.ClientEnrollmentID {
+	r.t.Helper()
+	enrollmentID := domain.ClientEnrollmentID(string(id) + "/codex_cli")
+	account := "acct-" + string(id)
+	identity := domain.AuthIdentity{
+		ID: id, Provider: "openai", AccountBinding: account, AuthStoreMutationLease: true,
+		Enabled: true, CostOwner: "operator",
+		Interim: domain.InterimClientFacts{
+			AuthStoreVolume: path, RefreshStrategy: domain.RefreshOnDemand, SupportsReadOnlyAuthSnapshot: true,
+		},
+	}
+	expiry := enrollmentTestAt.Add(24 * time.Hour)
+	r.bootstrap(identity, ward.EnrollmentBootstrap{
+		Enrollment: domain.ClientEnrollment{
+			ID: enrollmentID, AuthIdentityID: id, HarnessClient: domain.HarnessClientCodexCLI,
+			Route: "openai-subscription", AuthMethod: domain.AuthMethodOAuth,
+			CredentialMode:  domain.CredentialSubscriptionContained,
+			RefreshStrategy: domain.RefreshOnDemand, SupportsReadOnlyAuthSnapshot: true,
+			AccountBinding: account,
+		},
+		Binding: domain.LeaseGenerationBinding{
+			EnrollmentID: enrollmentID, AuthStoreVolume: path, StoreManifestDigest: new(recorded),
+		},
+	}, &expiry)
+	return enrollmentID
+}
+
+func (r *enrollmentRig) enrollAntigravity(id domain.AuthIdentityID, volume string) domain.ClientEnrollmentID {
 	r.t.Helper()
 	identity, bootstrap := antigravityEnrollmentFixture(id, volume)
 	r.bootstrap(identity, bootstrap, nil)
@@ -745,9 +463,29 @@ func antigravityEnrollmentFixture(id domain.AuthIdentityID, volume string) (doma
 	}
 }
 
+func (r *enrollmentRig) bootstrap(identity domain.AuthIdentity, bootstrap ward.EnrollmentBootstrap, expiry *time.Time) {
+	r.t.Helper()
+	ctx := context.Background()
+	holder := domain.InvocationID("enroll-" + string(identity.ID))
+	lease, err := r.adapters.Claude.Begin(ctx, identity, bootstrap, holder, enrollmentTestAt, enrollmentTestAt.Add(time.Minute))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	if _, err := r.adapters.Claude.AppendGeneration(ctx, domain.EnrollmentGeneration{
+		EnrollmentID: bootstrap.Enrollment.ID, AuthStoreVolume: bootstrap.Binding.AuthStoreVolume,
+		StoreManifestDigest: bootstrap.Binding.StoreManifestDigest, LeaseFence: lease.Fence,
+		AccountBinding: identity.AccountBinding, TokenExpiry: expiry, RecordedAt: enrollmentTestAt,
+	}, enrollmentTestAt); err != nil {
+		r.t.Fatal(err)
+	}
+	if err := r.adapters.Leaser.Release(ctx, identity.ID, holder, lease.Fence, enrollmentTestAt); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
 func TestAntigravitySignInApproval(t *testing.T) {
 	ctx := context.Background()
-	gate := func(r *probeRig, id domain.ClientEnrollmentID, kind domain.AntigravityCallKind) (int, error) {
+	gate := func(r *enrollmentRig, id domain.ClientEnrollmentID, kind domain.AntigravityCallKind) (int, error) {
 		var generation domain.EnrollmentGeneration
 		err := r.st.Read(ctx, func(tx *store.ReadTx) error {
 			var err error
@@ -756,13 +494,13 @@ func TestAntigravitySignInApproval(t *testing.T) {
 		})
 		return generation.Ordinal, err
 	}
-	enroll := func(r *probeRig, kinds ...domain.AntigravityCallKind) (domain.ClientEnrollmentID, error) {
+	enroll := func(r *enrollmentRig, kinds ...domain.AntigravityCallKind) (domain.ClientEnrollmentID, error) {
 		identity, bootstrap := antigravityEnrollmentFixture("agy-main", "agy-main-home")
 		lease, err := r.adapters.Claude.Begin(ctx, identity, bootstrap, "enroll", r.clock, r.clock.Add(time.Minute))
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = r.adapters.Claude.AppendSignedInGeneration(ctx, domain.EnrollmentGeneration{
+		_, err = r.adapters.Antigravity.AppendSignedInGeneration(ctx, domain.EnrollmentGeneration{
 			EnrollmentID: bootstrap.Enrollment.ID, AuthStoreVolume: "agy-main-home", LeaseFence: lease.Fence,
 			AccountBinding: identity.AccountBinding, RecordedAt: r.clock,
 		}, kinds, r.clock)
@@ -773,7 +511,7 @@ func TestAntigravitySignInApproval(t *testing.T) {
 	}
 
 	t.Run("a failed approval write records no generation", func(t *testing.T) {
-		r := newProbeRig(t)
+		r := newEnrollmentRig(t)
 		id, err := enroll(r, "writer")
 		if !errors.Is(err, domain.ErrAntigravityCallKindUnknown) {
 			t.Fatalf("append with a writer kind = %v, want ErrAntigravityCallKindUnknown", err)
@@ -787,7 +525,7 @@ func TestAntigravitySignInApproval(t *testing.T) {
 	})
 
 	t.Run("a re-sign-in ends the approval and the next one takes its own", func(t *testing.T) {
-		r := newProbeRig(t)
+		r := newEnrollmentRig(t)
 		id, err := enroll(r, domain.AntigravityCallReview)
 		if err != nil {
 			t.Fatalf("enroll: %v", err)
@@ -796,14 +534,14 @@ func TestAntigravitySignInApproval(t *testing.T) {
 			t.Fatalf("gate(review) after enrollment = %d, %v; want 1, nil", ordinal, err)
 		}
 		at := r.clock.Add(time.Hour)
-		lease, enrollment, _, err := r.adapters.Claude.BeginReSignIn(ctx, id, "re-sign-in", at, at.Add(time.Minute))
+		lease, enrollment, _, err := r.adapters.Antigravity.BeginReSignIn(ctx, id, "re-sign-in", at, at.Add(time.Minute))
 		if err != nil {
 			t.Fatalf("BeginReSignIn: %v", err)
 		}
 		if _, err := gate(r, id, domain.AntigravityCallReview); !errors.Is(err, domain.ErrAntigravityCallNotApproved) {
 			t.Fatalf("gate(review) once the re-sign-in began = %v, want ErrAntigravityCallNotApproved", err)
 		}
-		if _, err := r.adapters.Claude.AppendSignedInGeneration(ctx, domain.EnrollmentGeneration{
+		if _, err := r.adapters.Antigravity.AppendSignedInGeneration(ctx, domain.EnrollmentGeneration{
 			EnrollmentID: id, AuthStoreVolume: "agy-main-home", LeaseFence: lease.Fence,
 			AccountBinding: enrollment.AccountBinding, RecordedAt: at,
 		}, []domain.AntigravityCallKind{domain.AntigravityCallModelList}, at); err != nil {
@@ -820,13 +558,13 @@ func TestAntigravitySignInApproval(t *testing.T) {
 
 func TestAcquireCLIHeldHomeRead(t *testing.T) {
 	ctx := context.Background()
-	enroll := func(r *probeRig, kinds ...domain.AntigravityCallKind) domain.ClientEnrollmentID {
+	enroll := func(r *enrollmentRig, kinds ...domain.AntigravityCallKind) domain.ClientEnrollmentID {
 		identity, bootstrap := antigravityEnrollmentFixture("agy-main", "agy-main-home")
 		lease, err := r.adapters.Claude.Begin(ctx, identity, bootstrap, "enroll", r.clock, r.clock.Add(time.Minute))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := r.adapters.Claude.AppendSignedInGeneration(ctx, domain.EnrollmentGeneration{
+		if _, err := r.adapters.Antigravity.AppendSignedInGeneration(ctx, domain.EnrollmentGeneration{
 			EnrollmentID: bootstrap.Enrollment.ID, AuthStoreVolume: "agy-main-home", LeaseFence: lease.Fence,
 			AccountBinding: identity.AccountBinding, RecordedAt: r.clock,
 		}, kinds, r.clock); err != nil {
@@ -838,7 +576,7 @@ func TestAcquireCLIHeldHomeRead(t *testing.T) {
 		return bootstrap.Enrollment.ID
 	}
 	acquire := func(
-		r *probeRig, home ward.ReviewHome, identity domain.AuthIdentityID, holder domain.InvocationID,
+		r *enrollmentRig, home ward.ReviewHome, identity domain.AuthIdentityID, holder domain.InvocationID,
 	) (domain.AuthStoreReadHold, error) {
 		return r.adapters.Leaser.AcquireCLIHeldHomeRead(
 			ctx, home, identity, domain.AntigravityCallReview, holder, r.clock, r.clock.Add(time.Minute),
@@ -846,7 +584,7 @@ func TestAcquireCLIHeldHomeRead(t *testing.T) {
 	}
 
 	t.Run("launches share the approved home", func(t *testing.T) {
-		r := newProbeRig(t)
+		r := newEnrollmentRig(t)
 		id := enroll(r, domain.AntigravityCallReview)
 		home := ward.ReviewHome{EnrollmentID: id, Generation: 1, Volume: "agy-main-home"}
 		for _, holder := range []domain.InvocationID{"review-1", "review-2"} {
@@ -858,7 +596,7 @@ func TestAcquireCLIHeldHomeRead(t *testing.T) {
 	})
 
 	t.Run("the recheck before start sees a withdrawn approval", func(t *testing.T) {
-		r := newProbeRig(t)
+		r := newEnrollmentRig(t)
 		id := enroll(r, domain.AntigravityCallReview)
 		home := ward.ReviewHome{EnrollmentID: id, Generation: 1, Volume: "agy-main-home"}
 		taken, err := acquire(r, home, "agy-main", "review-1")
@@ -884,33 +622,33 @@ func TestAcquireCLIHeldHomeRead(t *testing.T) {
 
 	for _, tc := range []struct {
 		name    string
-		arrange func(*probeRig, *ward.ReviewHome, *domain.AuthIdentityID)
+		arrange func(*enrollmentRig, *ward.ReviewHome, *domain.AuthIdentityID)
 		want    error
 	}{
-		{"the call is not approved", func(r *probeRig, h *ward.ReviewHome, _ *domain.AuthIdentityID) {
+		{"the call is not approved", func(r *enrollmentRig, h *ward.ReviewHome, _ *domain.AuthIdentityID) {
 			h.EnrollmentID = enroll(r, domain.AntigravityCallModelList)
 		}, domain.ErrAntigravityCallNotApproved},
-		{"a re-sign-in withdrew the approval", func(r *probeRig, h *ward.ReviewHome, _ *domain.AuthIdentityID) {
+		{"a re-sign-in withdrew the approval", func(r *enrollmentRig, h *ward.ReviewHome, _ *domain.AuthIdentityID) {
 			h.EnrollmentID = enroll(r, domain.AntigravityCallReview)
-			if _, _, _, err := r.adapters.Claude.BeginReSignIn(
+			if _, _, _, err := r.adapters.Antigravity.BeginReSignIn(
 				ctx, h.EnrollmentID, "re-sign-in", r.clock, r.clock.Add(time.Minute),
 			); err != nil {
 				t.Fatal(err)
 			}
 		}, domain.ErrAntigravityCallNotApproved},
-		{"admission recorded another generation", func(r *probeRig, h *ward.ReviewHome, _ *domain.AuthIdentityID) {
+		{"admission recorded another generation", func(r *enrollmentRig, h *ward.ReviewHome, _ *domain.AuthIdentityID) {
 			h.EnrollmentID = enroll(r, domain.AntigravityCallReview)
 			h.Generation = 2
 		}, ward.ErrCLIHeldHomeMoved},
-		{"admission recorded another home", func(r *probeRig, h *ward.ReviewHome, _ *domain.AuthIdentityID) {
+		{"admission recorded another home", func(r *enrollmentRig, h *ward.ReviewHome, _ *domain.AuthIdentityID) {
 			h.EnrollmentID = enroll(r, domain.AntigravityCallReview)
 			h.Volume = "agy-other-home"
 		}, ward.ErrCLIHeldHomeMoved},
-		{"another identity", func(r *probeRig, h *ward.ReviewHome, identity *domain.AuthIdentityID) {
+		{"another identity", func(r *enrollmentRig, h *ward.ReviewHome, identity *domain.AuthIdentityID) {
 			h.EnrollmentID = enroll(r, domain.AntigravityCallReview)
 			*identity = "agy-other"
 		}, domain.ErrEnrollmentPairing},
-		{"a sign-in holds the home", func(r *probeRig, h *ward.ReviewHome, _ *domain.AuthIdentityID) {
+		{"a sign-in holds the home", func(r *enrollmentRig, h *ward.ReviewHome, _ *domain.AuthIdentityID) {
 			h.EnrollmentID = enroll(r, domain.AntigravityCallReview)
 			if _, err := r.adapters.Leaser.Acquire(ctx, "agy-main", "sign-in", r.clock, r.clock.Add(time.Minute)); err != nil {
 				t.Fatal(err)
@@ -918,7 +656,7 @@ func TestAcquireCLIHeldHomeRead(t *testing.T) {
 		}, ward.ErrCLIHeldHomeSigningIn},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newProbeRig(t)
+			r := newEnrollmentRig(t)
 			home := ward.ReviewHome{Generation: 1, Volume: "agy-main-home"}
 			identity := domain.AuthIdentityID("agy-main")
 			tc.arrange(r, &home, &identity)

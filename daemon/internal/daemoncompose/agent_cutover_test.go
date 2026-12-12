@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
@@ -18,7 +19,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
-	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
 func TestReviewCredentialReadsTheAdmittedGeneration(t *testing.T) {
@@ -34,24 +34,24 @@ func TestReviewCredentialReadsTheAdmittedGeneration(t *testing.T) {
 	}
 	claude := mustRoutedReviewProvider(domain.HarnessClientClaudeCode)
 
-	credential, err := reviewCredential(claude, read)(ctx, admission)
+	admitted, err := reviewCredential(claude, read)(ctx, admission)
 	if err != nil {
 		t.Fatalf("read the admitted generation: %v", err)
 	}
 	if !slices.Equal(reads, []string{"claude-second/claude_code@3"}) {
 		t.Fatalf("reads = %v, want the admitted generation", reads)
 	}
-	if printed := fmt.Sprintf("%v %+v %#v %s", credential, credential, credential, credential); strings.Contains(printed, judgmentSecondToken) {
+	if printed := fmt.Sprintf("%v %+v %#v %s", admitted, admitted, admitted, admitted); strings.Contains(printed, judgmentSecondToken) {
 		t.Fatalf("a formatted credential prints the token: %s", printed)
 	}
 
 	for cause, want := range map[error]domain.ReviewFailureClass{
-		wardstore.ErrCredentialReadDigestMismatch:    domain.ReviewFailureConfiguration,
-		wardstore.ErrCredentialReadGenerationChanged: domain.ReviewFailureConfiguration,
-		wardstore.ErrCredentialReadUnsupported:       domain.ReviewFailureConfiguration,
-		wardstore.ErrCredentialReadMutationLeaseLive: domain.ReviewFailureTransient,
-		wardstore.ErrCredentialReadHoldEnded:         domain.ReviewFailureTransient,
-		errors.New("exporter container exited"):      domain.ReviewFailureTransient,
+		credential.ErrCredentialReadDigestMismatch:    domain.ReviewFailureConfiguration,
+		credential.ErrCredentialReadGenerationChanged: domain.ReviewFailureConfiguration,
+		credential.ErrCredentialReadUnsupported:       domain.ReviewFailureConfiguration,
+		credential.ErrCredentialReadMutationLeaseLive: domain.ReviewFailureTransient,
+		credential.ErrCredentialReadHoldEnded:         domain.ReviewFailureTransient,
+		errors.New("exporter container exited"):       domain.ReviewFailureTransient,
 	} {
 		refusing := func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error) {
 			return runnerio.SetupToken{}, cause
