@@ -1545,6 +1545,67 @@ The full reports are in [PR #1878](https://github.com/freeside-ai/freeside/pull/
 These are one pair of observations; timing varies with machine and run
 conditions, and five-second sampling can miss brief competing test activity.
 
+## Benchmarks
+
+Run the hot-path package and hermetic integration benchmarks offline from the
+repository root:
+
+```sh
+bash scripts/check.sh daemon test -- -run '^$' -bench . -benchtime 1x -benchmem ./internal/store/ ./internal/engine/ ./internal/importer/ ./internal/integration/
+```
+
+Compare runs with `scripts/perf-bench.sh` (Benchmarking With perf-bench).
+
+### `internal/store`
+
+- `BenchmarkStoreRead/{200,800}`: one `Store.Read` calling `GetRun` and
+  `ListRuns` over 200 or 800 seeded runs; reports `runs/op`.
+- `BenchmarkStoreWrite/{200,800}`: one `Store.Write` inserting a new run over
+  200 or 800 seeded runs; reports `tx/op`.
+- `BenchmarkStoreContention/{200,800}`: parallel callers running one `Read`
+  followed by one `Write` per op across the store's single connection; reports
+  `wait-ns/op` and `p99-ns` as whole-call latencies (queueing plus execution)
+  per `Read` or `Write` call. Callers only contend when `b.N` is larger than
+  the parallelism, so `-benchtime 1x` exercises the paths without contention;
+  use a fixed count such as `-benchtime 200x` to measure contention.
+
+### `internal/engine`
+
+- `BenchmarkReconcileSteadyState/{50,200}`: one steady-state
+  `Engine.Reconcile` pass over 50 or 200 fake runs waiting on their open
+  approval items, where a pass finds nothing to do; reports `runs/op`.
+- `BenchmarkReconcileActiveWork/{50,200}`: one `Engine.Reconcile` pass
+  advancing 50 or 200 approved fake runs to open feedback items; reports
+  `runs/op`.
+
+### `internal/importer`
+
+- `BenchmarkImportWorkspace/{100,1000}`: one `Import` of a workspace modifying
+  10%, deleting 5%, and adding 5% over a 100-file or 1000-file base; reports
+  `files/op` as the base file count.
+- `BenchmarkMatchesAllowlist`: `MatchesAllowlist` across 10,000 generated
+  paths against a realistic pattern list; reports `paths/op` and `matches/op`.
+- `BenchmarkContainsSecret/{4KiB,256KiB}/{clean,planted}`: `ContainsSecret`
+  over clean and planted-token buffers; reports throughput via `b.SetBytes`
+  (`MB/s`).
+- `BenchmarkIgnoreRulesDeepPaths`: existing deep-path ignore-rule selection
+  and spelling validation benchmark.
+
+### `internal/integration`
+
+- `BenchmarkFakeWorkflowLifecycle`: starts a fake run, approves it, opens
+  feedback, discusses, completes the scripted invocation, and reconciles to
+  steady state; reports `reconciles/op` and `tx/op`.
+- `BenchmarkSeededSteadyState`: loads `seedfixture.Representative` and runs
+  `signet.Service.Bootstrap` per op; reports `entities/op`. It runs
+  `Bootstrap` alone without `Engine.Reconcile` because the fixture marks
+  dispatches as dispatched for stage names no fake driver runs, so `Reconcile`
+  fails inspecting those invocations.
+- `BenchmarkCheckpointBackupHealth`: produces one encrypted checkpoint over 50
+  seeded fake runs and verifies `BackupHealth`; reports `checkpoints/op` and
+  `bytes/op`. `bytes/op` can move by a few bytes between runs because the
+  checkpoint records wall-clock times.
+
 ## Benchmarking With perf-bench
 
 Run reproducible, noise-gated Go benchmarks from the repository root with

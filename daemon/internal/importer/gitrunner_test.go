@@ -13,7 +13,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/repotemplate"
 )
 
-func rungit(t *testing.T, dir string, args ...string) string {
+func rungit(t testing.TB, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...) //nolint:gosec // G204: test fixture running git over test-owned repos with test-chosen arguments
 	cmd.Env = append(gitenv.Scrubbed(),
@@ -61,7 +61,7 @@ func TestRungitIgnoresAmbientGitDir(t *testing.T) {
 
 var baseRepoTemplates repotemplate.Cache[string]
 
-func initBaseRepo(t *testing.T, files map[string]string) (dir, baseSHA string) {
+func initBaseRepo(t testing.TB, files map[string]string) (dir, baseSHA string) {
 	t.Helper()
 	return baseRepoTemplates.Copy(t, repotemplate.FilesKey(files), func() (string, string) {
 		dir := t.TempDir()

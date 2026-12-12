@@ -12,7 +12,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 )
 
-func writeWorkspaceFiles(t *testing.T, files map[string]string) string {
+func writeWorkspaceFiles(t testing.TB, files map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
 	for name, content := range files {
