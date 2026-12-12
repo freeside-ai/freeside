@@ -775,16 +775,17 @@ lists only the names resolved against it. All under `daemon/`:
   `internal/daemoncompose/auth_adopt.go` (`ValidReviewLaunchModel`, the
   model shape a review admission accepts),
   `internal/daemoncompose/model_discovery.go` (reads setup tokens and
-  Codex probe credentials and hands them to the probe containers that
-  discover each enrollment's models),
+  Codex probe credentials and hands them to the host CLI or the probe
+  containers that discover each enrollment's models),
   `internal/exec/claude/spec.go` (the credential mount and a cordoned
   launch's arguments), `internal/exec/claude/conformance.go` (the proof
   launch for each cordoned launch and the judge whose verdict decides
   which capabilities its row proves),
   `internal/exec/claude/driver.go` (`AuthStoreVolumes`),
-  `internal/claudeinference/driver.go` and
+  `internal/claudeinference/driver.go`,
+  `internal/claudeinference/launch.go`, and
   `internal/claudeinference/probe.go` (hand the setup token to the host
-  judgment CLI on its own pipe, never its environment),
+  Claude CLI on its own pipe, never its environment),
   `internal/exec/capability.go`, and the `CredentialMode`,
   `EgressProfile`, `RunnerClass`, and `ExecutionHostID` fields in
   `internal/exec/driver.go` (`RunnerClass` decides whether a start runs in
@@ -1129,6 +1130,9 @@ lists only the names resolved against it. All under `daemon/`:
 - **Provider credentials and mint records:**
   `internal/claudetoken/` (the daemon-owned host store for enrolled Claude
   setup tokens and its cordon probe file),
+  `internal/credential/` (enrolls a Claude setup token on the host, reads
+  enrolled tokens for every launch and probe, and decides which stored
+  credentials are marked damaged),
   `internal/store/auth_identity.go`,
   `internal/store/codex_reenrollment*.go`, `internal/store/mint_audit.go`,
   `internal/store/installation_mint_audit.go`,
@@ -1179,8 +1183,10 @@ lists only the names resolved against it. All under `daemon/`:
   routing policy's body, not its columns, so the column comparison in
   `scanRoutingPolicy` goes when a unit next changes it.
 - **Usage collector: credential handling Tier A, readings Tier C.**
-  `internal/ward/usage_collector.go` calls the provider under an
-  enrollment's credential, so it is Tier A.
+  `internal/ward/antigravity_usage_collector.go` calls the provider under an
+  enrollment's credential, so it is Tier A. So is
+  `internal/credential/claude_usage_collector.go`, by its path, though it
+  makes no request and serves only what writer turns reported.
   The readings it produces, in `internal/usagecollect/`,
   `internal/store/usage_observation.go`, and
   `internal/store/pool_usage_observation.go`, are Tier C.
