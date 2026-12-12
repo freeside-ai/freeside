@@ -35,6 +35,10 @@ func TestTransportArgvGolden(t *testing.T) {
 		RangeDiff      []string `json:"range_diff"`
 		RebasedMerges  []string `json:"rebased_merges"`
 		RawTreeDiff    []string `json:"raw_tree_diff"`
+		MirrorFetch    []string `json:"mirror_fetch"`
+		MirrorCopy     []string `json:"mirror_copy"`
+		MirrorClear    []string `json:"mirror_clear_interrupted"`
+		MirrorRepack   []string `json:"mirror_repack"`
 	}{
 		HardenedConfig: transportConfig("https"),
 		Fetch:          fetchArgs("https://github.com/freeasinbird/example.git", "main"),
@@ -62,7 +66,11 @@ func TestTransportArgvGolden(t *testing.T) {
 			"89abcdef0123456789abcdef0123456789abcdef",
 			"76543210fedcba9876543210fedcba9876543210",
 		),
-		RawTreeDiff: rawTreeDiffArgs("76543210fedcba9876543210fedcba9876543210"),
+		RawTreeDiff:  rawTreeDiffArgs("76543210fedcba9876543210fedcba9876543210"),
+		MirrorFetch:  mirrorFetchArgs("https://github.com/freeasinbird/example.git", "main"),
+		MirrorCopy:   mirrorCopyArgs("/state dir/git-mirrors/42", "main"),
+		MirrorClear:  mirrorClearInterruptedArgs(),
+		MirrorRepack: mirrorRepackArgs(),
 	}
 	b, err := json.MarshalIndent(fixture, "", "  ")
 	if err != nil {
@@ -101,6 +109,9 @@ func TestNewTransportValidates(t *testing.T) {
 	}
 	if _, err := NewTransport(staticTokenSource{}, TransportOptions{CredentialDir: link}); err == nil {
 		t.Error("linked credential directory accepted")
+	}
+	if _, err := NewTransport(staticTokenSource{}, TransportOptions{CredentialDir: t.TempDir(), MirrorDir: shared}); err == nil {
+		t.Error("mirror directory another user can enter accepted")
 	}
 	dir := filepath.Join(t.TempDir(), "state", "git-credentials")
 	tr, err := NewTransport(staticTokenSource{}, TransportOptions{CredentialDir: dir})
