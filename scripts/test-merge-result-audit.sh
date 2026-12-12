@@ -621,7 +621,8 @@ if [ -n "${MERGE_RESULT_AUDIT_CASES+x}" ]; then
     fi
   done
 else
-  mapfile -t selected_cases < <(declare -F | awk '$3 ~ /^case_[0-9][0-9]$/ { print substr($3, 6) }' | LC_ALL=C sort)
+  selected_cases=()
+  while IFS= read -r n; do selected_cases+=("$n"); done < <(declare -F | awk '$3 ~ /^case_[0-9][0-9]$/ { print substr($3, 6) }' | LC_ALL=C sort)
 fi
 
 for n in "${selected_cases[@]}"; do

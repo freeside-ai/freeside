@@ -30,7 +30,8 @@ DEADLINE_SECONDS=180
 pass=0
 fail=0
 
-mapfile -t DELETING_CASES < <(awk '
+DELETING_CASES=()
+while IFS= read -r name; do DELETING_CASES+=("$name"); done < <(awk '
   /^case_[0-9][0-9]\(\) \{$/ { name = substr($0, 6, 2); next }
   /^\}$/ { name = ""; next }
   name != "" && !/^[[:space:]]*#/ && /(^|[[:space:]])rm[[:space:]]/ && !(name in seen) {
