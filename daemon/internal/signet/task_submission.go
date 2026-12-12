@@ -298,7 +298,10 @@ func OpenAgentBaseBumpTask(
 		return domain.TaskSubmission{}, false, err
 	}
 	for _, submission := range submissions {
-		task, err := tx.GetTask(ctx, submission.TaskID)
+		task, err := visibleTask(ctx, tx, submission.TaskID)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
 		if err != nil {
 			return domain.TaskSubmission{}, false, err
 		}
@@ -339,7 +342,10 @@ func OpenImageRepairTask(
 		if submission.Origin != domain.TaskSubmissionOriginDaemon || submission.SourceDigest != candidate.ID {
 			continue
 		}
-		task, err := tx.GetTask(ctx, submission.TaskID)
+		task, err := visibleTask(ctx, tx, submission.TaskID)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
 		if err != nil {
 			return ImageRepairTask{}, false, err
 		}

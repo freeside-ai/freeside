@@ -44,7 +44,7 @@ func (s *Service) stopTask(ctx context.Context, in ClientCommand) (CommandResult
 			} else if !errors.Is(err, store.ErrNotFound) {
 				return err
 			}
-			task, err := tx.GetTask(ctx, request.TaskID)
+			task, err := visibleTask(ctx, &tx.ReadTx, request.TaskID)
 			if err != nil {
 				return err
 			}

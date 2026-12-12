@@ -302,7 +302,7 @@ func (s *Service) submitDecisionTransaction(ctx context.Context, in ClientComman
 			if err := validateLineSelections(ctx, &tx.ReadTx, in.Payload.TaskLines); err != nil {
 				return fmt.Errorf("submit command %q: %w", command.CommandID, err)
 			}
-			item, snap, err := tx.GetAttentionItemSnapshot(ctx, command.ItemID)
+			item, snap, err := visibleItem(ctx, &tx.ReadTx, command.ItemID)
 			if err != nil {
 				return fmt.Errorf("submit command %q: %w", command.CommandID, err)
 			}

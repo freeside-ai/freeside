@@ -62,6 +62,9 @@ type taskTimelineExternalReentry struct {
 func (s *Service) GetTaskTimeline(ctx context.Context, id domain.TaskID) (TaskTimeline, error) {
 	var out TaskTimeline
 	err := s.store.Read(ctx, func(tx *store.ReadTx) error {
+		if err := requireVisibleTask(ctx, tx, id); err != nil {
+			return err
+		}
 		var err error
 		out, err = ReadTaskTimeline(ctx, tx, id, time.Now().UTC())
 		return err
