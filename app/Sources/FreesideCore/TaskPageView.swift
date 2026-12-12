@@ -47,6 +47,7 @@ struct TaskPageView: View {
     @State private var disclosures: TaskTimelineDisclosurePreferences
     @State private var stopConfirmation: TaskStopModel.Confirmation?
     @State private var completionConfirmation: TaskCompletionModel.Confirmation?
+    @State private var deletionConfirmation: TaskDeletionModel.Confirmation?
     @State private var lineChangeRequest: TaskLineChangeRequest?
     @State private var showsStopExplanation = false
     @State private var documentRequest: TaskDocumentRequest?
@@ -243,6 +244,9 @@ struct TaskPageView: View {
             .taskCompletionConfirmation(
                 $completionConfirmation, model: coordinator.taskCompletion, dynamicTypeSize: dynamicTypeSize
             )
+            .taskDeletionConfirmation(
+                $deletionConfirmation, model: coordinator.taskDeletion, dynamicTypeSize: dynamicTypeSize
+            )
             #if os(iOS)
                 .taskLineChangePicker(
                     $lineChangeRequest, coordinator: coordinator, dynamicTypeSize: dynamicTypeSize)
@@ -300,6 +304,8 @@ struct TaskPageView: View {
                     .background(alignment: .top) { bodyMarker("stop") }
                 completionStates
                     .background(alignment: .top) { bodyMarker("completion") }
+                deletionStates
+                    .background(alignment: .top) { bodyMarker("deletion") }
                 lineChangeStates
                     .background(alignment: .top) { bodyMarker("line-change") }
                 if let timeline, let current = currentRun(timeline) {
@@ -686,7 +692,8 @@ struct TaskPageView: View {
         TaskActionsMenu(
             coordinator: coordinator, taskID: snapshot.task.id,
             actions: Self.taskActions(timeline, task: taskIdentifiers(timeline), decision: decisionIdentifiers),
-            confirmation: $stopConfirmation, completion: $completionConfirmation, lineChange: $lineChangeRequest,
+            confirmation: $stopConfirmation, completion: $completionConfirmation,
+            deletion: $deletionConfirmation, lineChange: $lineChangeRequest,
             rendersInteractiveControls: screenshotTimeline == nil, outlined: outlined)
     }
 
@@ -1007,6 +1014,11 @@ struct TaskPageView: View {
     @ViewBuilder private var completionStates: some View {
         let completion = TaskCompletionView(coordinator: coordinator, taskID: snapshot.task.id)
         if !completion.isQuiet { completion }
+    }
+
+    @ViewBuilder private var deletionStates: some View {
+        let deletion = TaskDeletionView(coordinator: coordinator, taskID: snapshot.task.id)
+        if !deletion.isQuiet { deletion }
     }
 
     @ViewBuilder private var lineChangeStates: some View {

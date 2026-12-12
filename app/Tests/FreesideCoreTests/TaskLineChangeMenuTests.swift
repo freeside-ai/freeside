@@ -133,6 +133,7 @@ import Testing
         let control = TaskLineChangeMenu(coordinator: coordinator, task: task, request: .constant(nil))
         let menu = TaskActionsMenu(
             coordinator: coordinator, taskID: task.id, confirmation: .constant(nil), completion: .constant(nil),
+            deletion: .constant(nil),
             lineChange: .constant(nil))
         #expect(control.blockedReason == nil)
         #expect(menu.offersLineChange && menu.drawsMenu && !menu.isDisabled)

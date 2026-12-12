@@ -22,6 +22,8 @@ public final class SyncCoordinator {
     @ObservationIgnored package lazy var taskStop = TaskStopModel(coordinator: self)
     public private(set) var pendingTaskCompletions: [String: PendingTaskCompletion] = [:]
     @ObservationIgnored package lazy var taskCompletion = TaskCompletionModel(coordinator: self)
+    public private(set) var pendingTaskDeletions: [String: PendingTaskDeletion] = [:]
+    @ObservationIgnored package lazy var taskDeletion = TaskDeletionModel(coordinator: self)
     public private(set) var pendingRoutingPolicyChange: PendingRoutingPolicyChange?
     public private(set) var confirmedRoutingPolicyChange: Components.Schemas.RoutingPolicyChangeRecord?
     package internal(set) var routingPolicySending = false
@@ -250,6 +252,11 @@ public final class SyncCoordinator {
             }
             if cached.completionDaemonID == submissionDaemonID {
                 pendingTaskCompletions = (cached.pendingTaskCompletions ?? [:]).filter { id, entry in
+                    entry.isValid(commandID: id, deviceID: device.deviceID)
+                }
+            }
+            if cached.deletionDaemonID == submissionDaemonID {
+                pendingTaskDeletions = (cached.pendingTaskDeletions ?? [:]).filter { id, entry in
                     entry.isValid(commandID: id, deviceID: device.deviceID)
                 }
             }
@@ -490,6 +497,7 @@ public final class SyncCoordinator {
                 lastUpdatedAt = .now
                 settleTaskStops()
                 settleTaskCompletions()
+                settleTaskDeletions()
                 settleRoutingPolicyChange()
                 settleWorkflowPolicyChange()
                 settleUsageCommand()
@@ -1019,6 +1027,7 @@ public final class SyncCoordinator {
         lastUpdatedAt = .now
         settleTaskStops()
         settleTaskCompletions()
+        settleTaskDeletions()
         settleRoutingPolicyChange()
         settleWorkflowPolicyChange()
         settleUsageCommand()
@@ -1097,6 +1106,7 @@ public final class SyncCoordinator {
         guard
             cursors != nil || !pending.isEmpty || !pendingTaskSubmissions.isEmpty || !pendingTaskStops.isEmpty
                 || !pendingTaskCompletions.isEmpty
+                || !pendingTaskDeletions.isEmpty
                 || pendingRoutingPolicyChange != nil || pendingWorkflowPolicyChange != nil
                 || pendingUsageCommand != nil
                 || pendingParkedTaskMove != nil || pendingTaskLineChange != nil
@@ -1131,6 +1141,8 @@ public final class SyncCoordinator {
             stopDaemonID: submissionDaemonID,
             pendingTaskCompletions: pendingTaskCompletions,
             completionDaemonID: submissionDaemonID,
+            pendingTaskDeletions: pendingTaskDeletions,
+            deletionDaemonID: submissionDaemonID,
             pendingRoutingPolicyChange: pendingRoutingPolicyChange,
             routingDaemonID: submissionDaemonID,
             pendingWorkflowPolicyChange: pendingWorkflowPolicyChange,
@@ -1287,6 +1299,43 @@ public final class SyncCoordinator {
             }
             if cursors.syncEpoch != payload.expected_sync_epoch || task.as_of_revision >= receipt.revision {
                 finishTaskCompletion(entry.command.command_id)
+            }
+        }
+    }
+
+    func retainTaskDeletion(_ entry: PendingTaskDeletion) -> Bool {
+        let id = entry.command.command_id
+        guard entry.isValid(commandID: id, deviceID: store.device.deviceID),
+            !pendingTaskDeletions.values.contains(where: { $0.taskID == entry.taskID && $0.command.command_id != id }
+            ),
+            pendingTaskDeletions[id] == nil || pendingTaskDeletions[id]?.command == entry.command
+        else { return false }
+        let previous = pendingTaskDeletions[id]
+        pendingTaskDeletions[id] = entry
+        guard persist() else {
+            pendingTaskDeletions[id] = previous
+            return false
+        }
+        return true
+    }
+
+    func finishTaskDeletion(_ commandID: String) {
+        let previous = pendingTaskDeletions.removeValue(forKey: commandID)
+        if !persist() { pendingTaskDeletions[commandID] = previous }
+    }
+
+    func settleTaskDeletions() {
+        guard store.freshness == .fresh, let cursors else { return }
+        for entry in pendingTaskDeletions.values {
+            guard let task = tasks.first(where: { $0.task.id == entry.taskID }) else {
+                finishTaskDeletion(entry.command.command_id)
+                continue
+            }
+            guard let receipt = entry.receipt, case .delete_task(let payload) = entry.command.payload else {
+                continue
+            }
+            if cursors.syncEpoch != payload.expected_sync_epoch || task.as_of_revision >= receipt.revision {
+                finishTaskDeletion(entry.command.command_id)
             }
         }
     }

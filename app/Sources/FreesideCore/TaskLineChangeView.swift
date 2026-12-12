@@ -85,7 +85,7 @@ struct TaskLineChangePicker: View {
     var unavailableReason: String? {
         let menu = TaskActionsMenu(
             coordinator: coordinator, taskID: request.taskID, confirmation: .constant(nil), completion: .constant(nil),
-            lineChange: .constant(nil))
+            deletion: .constant(nil), lineChange: .constant(nil))
         guard menu.offersLineChange else { return Self.endedReason }
         return TaskLineChangeMenu.blockedReason(taskID: request.taskID, coordinator: coordinator)
     }

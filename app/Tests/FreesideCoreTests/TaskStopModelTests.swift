@@ -324,6 +324,7 @@ import Testing
         #expect(
             !TaskActionsMenu(
                 coordinator: coordinator, taskID: taskID, confirmation: .constant(nil), completion: .constant(nil),
+                deletion: .constant(nil),
                 lineChange: .constant(nil)
             ).offersLineChange)
         await release.open()
@@ -332,6 +333,7 @@ import Testing
         #expect(!TaskStopView(coordinator: coordinator, taskID: taskID).isQuiet)
         let stoppedMenu = TaskActionsMenu(
             coordinator: coordinator, taskID: taskID, confirmation: .constant(nil), completion: .constant(nil),
+            deletion: .constant(nil),
             lineChange: .constant(nil))
         #expect(!stoppedMenu.offersStop)
         #expect(!stoppedMenu.offersLineChange)
@@ -339,7 +341,7 @@ import Testing
         #expect(stoppedMenu.drawsMenu)
         let copying = TaskActionsMenu(
             coordinator: coordinator, taskID: taskID, actions: [.init(title: "Copy") {}], confirmation: .constant(nil),
-            completion: .constant(nil), lineChange: .constant(nil))
+            completion: .constant(nil), deletion: .constant(nil), lineChange: .constant(nil))
         #expect(!copying.offersStop)
         #expect(copying.drawsMenu)
         #expect(!copying.isDisabled)
@@ -349,13 +351,15 @@ import Testing
         let coordinator = await coordinator(MockServer())
         let stopOnly = TaskActionsMenu(
             coordinator: coordinator, taskID: "task-missing", confirmation: .constant(nil), completion: .constant(nil),
+            deletion: .constant(nil),
             lineChange: .constant(nil))
         #expect(stopOnly.drawsMenu)
         #expect(stopOnly.isDisabled)
         #expect(stopOnly.stopIsUnavailable)
         let copying = TaskActionsMenu(
             coordinator: coordinator, taskID: "task-missing", actions: [.init(title: "Copy") {}],
-            confirmation: .constant(nil), completion: .constant(nil), lineChange: .constant(nil))
+            confirmation: .constant(nil), completion: .constant(nil), deletion: .constant(nil),
+            lineChange: .constant(nil))
         #expect(copying.offersStop)
         #expect(!copying.isDisabled)
     }

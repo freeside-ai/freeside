@@ -27,7 +27,7 @@ struct TaskStopView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let cancellation = snapshot?.task.cancellation?.value1 {
-                Self.cancellationNotice(cancellation.state, completing: snapshot?.task.lifecycle == .completing)
+                Self.cancellationNotice(cancellation.state, lifecycle: snapshot?.task.lifecycle)
                 if cancellationMayBeOutdated {
                     note("Last synced status. Refresh to check current task state.")
                 }
@@ -117,7 +117,7 @@ struct TaskStopView: View {
     }
 
     private static func cancellationNotice(
-        _ state: Components.Schemas.TaskCancellationState, completing: Bool = false
+        _ state: Components.Schemas.TaskCancellationState, lifecycle: Components.Schemas.Task.lifecyclePayload? = nil
     ) -> some View {
         let (tone, keyword): (Notice.Tone, String) =
             switch state {
@@ -126,18 +126,21 @@ struct TaskStopView: View {
             case .confirmed: (.neutral, "Recorded")
             case .unknown: (.wax, "Unrecognized")
             }
-        return Notice(tone: tone, keyword: keyword, sentence: cancellationText(state, completing: completing))
+        return Notice(tone: tone, keyword: keyword, sentence: cancellationText(state, lifecycle: lifecycle))
             .accessibilityElement(children: .combine)
     }
 
     static func cancellationText(
-        _ state: Components.Schemas.TaskCancellationState, completing: Bool = false
+        _ state: Components.Schemas.TaskCancellationState, lifecycle: Components.Schemas.Task.lifecyclePayload? = nil
     ) -> String {
         switch state {
         case .requested:
-            completing
-                ? "Stopping this task's work before marking it finished."
-                : "Stop sent; waiting for the daemon to confirm."
+            switch lifecycle {
+            case .completing: "Stopping this task's work before marking it finished."
+            case .deleting: "Stopping this task's work before deleting it."
+            case .active, .finished, .stopped, .abandoned, ._empty, .unknown, nil:
+                "Stop sent; waiting for the daemon to confirm."
+            }
         case .failed_to_stop:
             "Freeside starts no new work for this task but hasn't confirmed that work already running has ended."
         case .confirmed: "Stop confirmed by the daemon. Existing history and PRs remain available."
@@ -157,12 +160,14 @@ struct TaskActionsMenu: View {
     var actions: [Action] = []
     let confirmation: Binding<TaskStopModel.Confirmation?>
     let completion: Binding<TaskCompletionModel.Confirmation?>
+    let deletion: Binding<TaskDeletionModel.Confirmation?>
     let lineChange: Binding<TaskLineChangeRequest?>
     var rendersInteractiveControls = true
     var outlined = false
 
     private var model: TaskStopModel { coordinator.taskStop }
     private var completionModel: TaskCompletionModel { coordinator.taskCompletion }
+    private var deletionModel: TaskDeletionModel { coordinator.taskDeletion }
     private var snapshot: Components.Schemas.TaskSnapshot? {
         coordinator.tasks.first { $0.task.id == taskID }
     }
@@ -182,14 +187,25 @@ struct TaskActionsMenu: View {
 
     var completionIsUnavailable: Bool { completionModel.unavailableReason != nil || snapshot == nil }
 
+    var offersDeletion: Bool {
+        guard deletionModel.isServed, let task = snapshot?.task else { return false }
+        return TaskDisplay.offersDeletion(task) && !deletionModel.sending.contains(taskID)
+            && !deletionModel.confirming.contains(taskID) && deletionModel.pending(for: taskID) == nil
+    }
+
+    var deletionIsUnavailable: Bool { deletionModel.unavailableReason != nil }
+
     var offersLineChange: Bool { offersStop && TaskLineChangeMenu.offers(snapshot?.task) }
 
-    var drawsMenu: Bool { offersStop || offersCompletion || !actions.isEmpty || offersLineChange }
+    var drawsMenu: Bool {
+        offersStop || offersCompletion || offersDeletion || !actions.isEmpty || offersLineChange
+    }
 
     var isDisabled: Bool {
         actions.isEmpty && !offersLineChange
             && (!offersStop || stopIsUnavailable)
             && (!offersCompletion || completionIsUnavailable)
+            && (!offersDeletion || deletionIsUnavailable)
     }
 
     func requestStop() {
@@ -198,6 +214,10 @@ struct TaskActionsMenu: View {
 
     func requestCompletion() {
         completion.wrappedValue = completionModel.prepare(taskID: taskID)
+    }
+
+    func requestDeletion() {
+        deletion.wrappedValue = deletionModel.prepare(taskID: taskID)
     }
 
     @ViewBuilder var body: some View {
@@ -211,7 +231,7 @@ struct TaskActionsMenu: View {
                     ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
                         Button(action.title, action: action.perform)
                     }
-                    if offersCompletion || offersStop {
+                    if offersCompletion || offersStop || offersDeletion {
                         if !actions.isEmpty || offersLineChange { Divider() }
                         if offersCompletion {
                             Button("Mark Complete…", action: requestCompletion)
@@ -220,6 +240,10 @@ struct TaskActionsMenu: View {
                         if offersStop {
                             Button("Stop Task…", role: .destructive, action: requestStop)
                                 .disabled(stopIsUnavailable)
+                        }
+                        if offersDeletion {
+                            Button("Delete Task…", role: .destructive, action: requestDeletion)
+                                .disabled(deletionIsUnavailable)
                         }
                     }
                 } label: {
@@ -263,6 +287,7 @@ struct TaskActionsMenu: View {
             + (offersCompletion
                 ? ["Mark Complete, which reviews what marking this task complete will do"] : [])
             + (offersStop ? ["Stop Task, which reviews what stopping this task will do"] : [])
+            + (offersDeletion ? ["Delete Task, which reviews what deleting this task will do"] : [])
         return "Holds \(items.formatted(.list(type: .and)))"
     }
 }

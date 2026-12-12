@@ -77,21 +77,34 @@ import Testing
         var acceptedCompletion = preparedCompletion.entry
         acceptedCompletion.receipt = try completionOutput.ok.body.json
 
+        let deletionTask = try #require(coordinator.tasks.first { $0.task.lifecycle == .finished })
+        let preparedDeletion = try #require(coordinator.taskDeletion.prepare(taskID: deletionTask.task.id))
+        let unsentDeletion = preparedDeletion.entry
+        let deletionOutput = try await coordinator.store.client.submitCommand(
+            body: .json(preparedDeletion.entry.command))
+        var acceptedDeletion = preparedDeletion.entry
+        acceptedDeletion.receipt = try deletionOutput.ok.body.json
+
         #expect(
             FreesideRootView.unsentActionCount(
                 pendingCommands: 0, pendingTaskSubmissions: 0, taskStops: [accepted],
-                taskCompletions: [acceptedCompletion]) == 0)
+                taskCompletions: [acceptedCompletion], taskDeletions: [acceptedDeletion]) == 0)
         #expect(
             FreesideRootView.unsentActionCount(
                 pendingCommands: 0, pendingTaskSubmissions: 0, taskStops: [unsent],
-                taskCompletions: []) == 1)
+                taskCompletions: [], taskDeletions: []) == 1)
         #expect(
             FreesideRootView.unsentActionCount(
                 pendingCommands: 0, pendingTaskSubmissions: 0, taskStops: [],
-                taskCompletions: [unsentCompletion]) == 1)
+                taskCompletions: [unsentCompletion], taskDeletions: []) == 1)
+        #expect(
+            FreesideRootView.unsentActionCount(
+                pendingCommands: 0, pendingTaskSubmissions: 0, taskStops: [],
+                taskCompletions: [], taskDeletions: [unsentDeletion]) == 1)
         #expect(
             FreesideRootView.unsentActionCount(
                 pendingCommands: 2, pendingTaskSubmissions: 1, taskStops: [accepted, unsent],
-                taskCompletions: [acceptedCompletion, unsentCompletion]) == 5)
+                taskCompletions: [acceptedCompletion, unsentCompletion],
+                taskDeletions: [acceptedDeletion, unsentDeletion]) == 6)
     }
 }
