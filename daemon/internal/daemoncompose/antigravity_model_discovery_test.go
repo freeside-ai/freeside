@@ -87,14 +87,13 @@ func TestModelCatalogRefreshDiscoversAntigravityEnrollmentsForAnAntigravityRevie
 	observedAt := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
 	refresh := modelCatalogRefresh{
 		store: st,
-		readToken: func(_ context.Context, id domain.ClientEnrollmentID, _ int) (runnerio.SetupToken, error) {
+		readHostToken: func(_ context.Context, id domain.ClientEnrollmentID, _ int) (runnerio.SetupToken, error) {
 			order = append(order, string(id))
 			return token, nil
 		},
-		discover: func(context.Context, string, runnerio.SetupToken) (ward.ModelReport, error) {
+		discoverClaude: func(context.Context, runnerio.SetupToken) (ward.ModelReport, error) {
 			return discoveredReport("opus"), nil
 		},
-		image:            modelDiscoveryTestImage,
 		antigravityImage: antigravityModelDiscoveryTestImage,
 		discoverAntigravity: func(
 			_ context.Context, image string, home ward.ReviewHome, identity domain.AuthIdentityID,

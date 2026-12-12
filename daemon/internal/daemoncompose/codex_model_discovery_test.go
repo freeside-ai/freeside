@@ -47,14 +47,13 @@ func TestModelCatalogRefreshDiscoversCodexEnrollmentsForACodexReviewer(t *testin
 	observedAt := time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC)
 	refresh := modelCatalogRefresh{
 		store: st,
-		readToken: func(_ context.Context, id domain.ClientEnrollmentID, _ int) (runnerio.SetupToken, error) {
+		readHostToken: func(_ context.Context, id domain.ClientEnrollmentID, _ int) (runnerio.SetupToken, error) {
 			order = append(order, string(id))
 			return token, nil
 		},
-		discover: func(context.Context, string, runnerio.SetupToken) (ward.ModelReport, error) {
+		discoverClaude: func(context.Context, runnerio.SetupToken) (ward.ModelReport, error) {
 			return discoveredReport("opus"), nil
 		},
-		image:      modelDiscoveryTestImage,
 		codexImage: codexModelDiscoveryTestImage,
 		readCodex: func(_ context.Context, id domain.ClientEnrollmentID) (ward.LineupProbeCredential, error) {
 			order = append(order, string(id))
@@ -103,15 +102,14 @@ func TestModelCatalogRefreshSkipsCodexEnrollmentsNotOnOAuth(t *testing.T) {
 	discovered := 0
 	refresh := modelCatalogRefresh{
 		store: st,
-		readToken: func(_ context.Context, id domain.ClientEnrollmentID, _ int) (runnerio.SetupToken, error) {
+		readHostToken: func(_ context.Context, id domain.ClientEnrollmentID, _ int) (runnerio.SetupToken, error) {
 			t.Errorf("read setup token for %s; no enrollment is a Claude target", id)
 			return runnerio.SetupToken{}, errors.New("unexpected setup-token read")
 		},
-		discover: func(context.Context, string, runnerio.SetupToken) (ward.ModelReport, error) {
+		discoverClaude: func(context.Context, runnerio.SetupToken) (ward.ModelReport, error) {
 			t.Error("Claude discovery ran; no enrollment is a Claude target")
 			return ward.ModelReport{}, errors.New("unexpected Claude discovery")
 		},
-		image:      modelDiscoveryTestImage,
 		codexImage: codexModelDiscoveryTestImage,
 		readCodex: func(_ context.Context, id domain.ClientEnrollmentID) (ward.LineupProbeCredential, error) {
 			read = append(read, string(id))

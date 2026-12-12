@@ -23,7 +23,6 @@ import (
 type authAddDeps struct {
 	codexRefresher      ward.CodexAuthRefresher
 	runtime             func(containerBin string) ward.Runtime
-	modelDiscovery      func(runtime ward.Runtime) daemoncompose.ClaudeModelDiscoverer
 	codexModelDiscovery func(runtime ward.Runtime) daemoncompose.CodexModelDiscoverer
 	attachedRuntime     func(containerBin string) ward.AttachedRuntime
 	terminal            antigravityTerminalFunc
@@ -33,9 +32,6 @@ func productionAuthAddDeps() authAddDeps {
 	return authAddDeps{
 		codexRefresher: ward.NewCodexAuthHTTPRefresher(),
 		runtime:        func(bin string) ward.Runtime { return ward.NewCLIRuntime(bin) },
-		modelDiscovery: func(runtime ward.Runtime) daemoncompose.ClaudeModelDiscoverer {
-			return daemoncompose.ProductionClaudeModelDiscoverer(runtime, nil, "")
-		},
 		codexModelDiscovery: func(runtime ward.Runtime) daemoncompose.CodexModelDiscoverer {
 			return daemoncompose.ProductionCodexModelDiscoverer(runtime, nil, "")
 		},
@@ -55,10 +51,16 @@ type authAddConfig struct {
 
 	InputRoot, InputFile, AuthStoreRoot, AuthStorePath string
 
-	Account, AuthVolume, ContainerBin, ExporterImage, AgentImage string
+	Account, AuthVolume, ContainerBin, AgentImage string
+
+	StateDir, AgentCLI, AgentCLISHA256 string
 
 	HomeVolume   string
 	CallApproval []domain.AntigravityCallKind
+}
+
+func (cfg authAddConfig) enrollmentID() domain.ClientEnrollmentID {
+	return domain.ClientEnrollmentID(cfg.AuthIdentityID + "/" + string(cfg.Client))
 }
 
 func runAuthAddCommand(
@@ -68,11 +70,8 @@ func runAuthAddCommand(
 	if err != nil {
 		return err
 	}
-	var token runnerio.SetupToken
 	if cfg.Client == domain.HarnessClientClaudeCode {
-		if token, err = readSetupToken(stdin, stderr); err != nil {
-			return err
-		}
+		return runAuthAddClaude(ctx, cfg, stdin, stdout, stderr)
 	}
 	var terminal ward.AntigravityTerminal
 	if cfg.Client == domain.HarnessClientAntigravityCLI {
@@ -97,9 +96,11 @@ func runAuthAddCommand(
 		return err
 	}
 	identityID := domain.AuthIdentityID(cfg.AuthIdentityID)
-	enrollmentID := domain.ClientEnrollmentID(cfg.AuthIdentityID + "/" + string(cfg.Client))
+	enrollmentID := cfg.enrollmentID()
 	var result any
 	switch cfg.Client {
+	case domain.HarnessClientClaudeCode:
+		return errors.New("claude_code enrolls on the host, not through the container runtime")
 	case domain.HarnessClientCodexCLI:
 		result, err = ward.EnrollCodexAuth(ctx, ward.CodexAuthEnrollmentConfig{
 			InputRoot: cfg.InputRoot, InputFile: cfg.InputFile,
@@ -118,18 +119,6 @@ func runAuthAddCommand(
 			discoverCodexAfterAuthChange(ctx, st, deps.runtime, deps.codexModelDiscovery, cfg.ContainerBin, cfg.AgentImage,
 				cfg.AuthStoreRoot, cfg.AuthStorePath, []domain.ClientEnrollmentID{enrollmentID}, stderr)
 		}
-	case domain.HarnessClientClaudeCode:
-		runtime := deps.runtime(cfg.ContainerBin)
-		result, err = ward.EnrollClaudeSetupToken(ctx, ward.ClaudeAuthEnrollmentConfig{
-			Token: token, AuthIdentityID: identityID, EnrollmentID: enrollmentID,
-			Route: cfg.Route, CostOwner: cfg.CostOwner, AccountBinding: cfg.Account,
-			Volume: cfg.AuthVolume, Runtime: runtime,
-			ExporterImage: cfg.ExporterImage, AgentImage: cfg.AgentImage,
-			Store: adapters.Claude, AuthStoreLeaser: adapters.Leaser,
-		})
-		if err == nil {
-			discoverAfterEnrollment(ctx, st, deps.modelDiscovery(runtime), cfg.AgentImage, token, enrollmentID, stderr)
-		}
 	case domain.HarnessClientAntigravityCLI:
 		_, _ = fmt.Fprint(stderr, antigravitySignInGuidance)
 		var enrolled ward.AntigravityEnrollmentResult
@@ -145,13 +134,21 @@ func runAuthAddCommand(
 		}
 	}
 	if err != nil {
-		if errors.Is(err, domain.ErrUnapprovedRecipe) {
-			return fmt.Errorf(
-				"the store contains recipe-gated evidence; pass each approved "+
-					"verification-recipe digest with -approved-recipe: %w", err)
-		}
-		return err
+		return explainEnrollmentFailure(err)
 	}
+	return writeEnrollmentResult(stdout, result)
+}
+
+func explainEnrollmentFailure(err error) error {
+	if errors.Is(err, domain.ErrUnapprovedRecipe) {
+		return fmt.Errorf(
+			"the store contains recipe-gated evidence; pass each approved "+
+				"verification-recipe digest with -approved-recipe: %w", err)
+	}
+	return err
+}
+
+func writeEnrollmentResult(stdout io.Writer, result any) error {
 	if err := json.NewEncoder(stdout).Encode(result); err != nil {
 		return fmt.Errorf("write enrollment result: %w", err)
 	}
@@ -238,14 +235,17 @@ func parseAuthAddConfig(args []string, stderr io.Writer) (authAddConfig, error) 
 	flags.StringVar(&cfg.Account, "account", "",
 		"claude_code: operator-attested subscription account the token belongs to; "+
 			"antigravity_cli: operator's label for the Google account that signs in")
-	flags.StringVar(&cfg.AuthVolume, "auth-volume", "", "claude_code: credential volume to create")
+	flags.StringVar(&cfg.AuthVolume, "auth-volume", "", "claude_code: name of the host token entry to write")
 	flags.StringVar(&cfg.HomeVolume, "home-volume", "", "antigravity_cli: home volume to create for the CLI's sign-in")
 	flags.StringVar(&approveCalls, "approve-calls", "", approveCallsUsage)
 	flags.StringVar(&cfg.ContainerBin, "container-bin", "container", "Apple container CLI path")
-	flags.StringVar(&cfg.ExporterImage, "exporter-image", "", "claude_code: digest-pinned exporter image")
+	flags.StringVar(&cfg.StateDir, "state-dir", "",
+		"claude_code: existing daemon state directory whose host token store holds the token")
+	flags.StringVar(&cfg.AgentCLI, "agent-cli", "",
+		"claude_code: absolute path of the Claude CLI that probes the token on this host")
+	flags.StringVar(&cfg.AgentCLISHA256, "agent-cli-sha256", "", "claude_code: SHA-256 digest -agent-cli must match")
 	flags.StringVar(&cfg.AgentImage, "agent-image", "",
-		"claude_code: digest-pinned Claude agent image the provider probe runs; "+
-			"codex_cli: optional digest-pinned Codex image model discovery runs in; "+
+		"codex_cli: optional digest-pinned Codex image model discovery runs in; "+
 			"antigravity_cli: digest-pinned agy image the sign-in and its checks run in")
 	if err := flags.Parse(args); err != nil {
 		return authAddConfig{}, err
@@ -270,8 +270,9 @@ func parseAuthAddConfig(args []string, stderr io.Writer) (authAddConfig, error) 
 		required = append(required, []struct{ name, value string }{
 			{"account", cfg.Account},
 			{"auth-volume", cfg.AuthVolume},
-			{"exporter-image", cfg.ExporterImage},
-			{"agent-image", cfg.AgentImage},
+			{"state-dir", cfg.StateDir},
+			{"agent-cli", cfg.AgentCLI},
+			{"agent-cli-sha256", cfg.AgentCLISHA256},
 		}...)
 	case domain.HarnessClientAntigravityCLI:
 		required = append(required, []struct{ name, value string }{
@@ -287,6 +288,11 @@ func parseAuthAddConfig(args []string, stderr io.Writer) (authAddConfig, error) 
 	for _, flag := range required {
 		if flag.value == "" {
 			return authAddConfig{}, fmt.Errorf("-%s is required", flag.name)
+		}
+	}
+	if cfg.Client == domain.HarnessClientClaudeCode {
+		if err := cfg.resolveClaudeFlags(); err != nil {
+			return authAddConfig{}, err
 		}
 	}
 	if cfg.AgentImage != "" && domain.ImageRef(cfg.AgentImage).Validate() != nil {
@@ -332,17 +338,6 @@ func readSetupToken(stdin io.Reader, stderr io.Writer) (runnerio.SetupToken, err
 		}
 	}
 	return runnerio.NewSetupToken(payload)
-}
-
-func discoverAfterEnrollment(
-	ctx context.Context, st *store.Store, discover daemoncompose.ClaudeModelDiscoverer, image string, token runnerio.SetupToken,
-	enrollment domain.ClientEnrollmentID, stderr io.Writer,
-) {
-	if _, err := daemoncompose.RecordClaudeModelCatalog(ctx, st, discover, image, token, enrollment,
-		func() time.Time { return time.Now().UTC() }); err != nil {
-		_, _ = fmt.Fprintf(stderr, "warning: model discovery for %s failed; the next daemon start retries it: %v\n",
-			enrollment, err)
-	}
 }
 
 func discoverCodexAfterAuthChange(
