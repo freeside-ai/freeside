@@ -1,8 +1,8 @@
 ---
 title: Freeside Project Plan
-revision: 165
+revision: 166
 status: active
-updated: 2026-12-11
+updated: 2026-12-12
 ---
 
 # Freeside
@@ -3539,7 +3539,10 @@ host's run account, with every writer denial, and holds no provider or GitHub
 credential and no placeholder and runs no agent, so it sits outside the
 credential modes (Section
 [5.4](#54-credential-modes-egress-profiles-and-concurrency)). Its end is
-proven as a writer's is before the host reports a verdict. The verifier's
+proven as a writer's is before the host reports a verdict. After a check's
+command exits with a failure, the host runs that command once on the cycle's
+base commit, and the result is evidence only: it never changes the verdict or
+reaches the publication gate (revision 166). The verifier's
 shape doesn't change: the daemon reads the trusted recipe from the
 daemon-observed default-branch commit that anchors the cycle (the cycle base,
 or the audited default-branch tip for a handoff merge check; revision 160),
@@ -6523,7 +6526,12 @@ that tip, so an approval bound to an earlier base no longer matches and fails
 closed.
 
 A conflict found at handoff is resolved before handoff. A conflict is a
-textual conflict or a verification failure on the merge. A remediation at the
+textual conflict or a verification failure on the merge. A verification
+failure that the tip alone reproduces is not a conflict: when the failed
+command also fails on the tip without the candidate (Section
+[5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Cordoned
+Verification), no remediation starts, and the run ends in the
+`publish_blocked` item (revision 166). For a conflict, a remediation at the
 current tip produces a new head, which is verified and reviewed again like any
 head Freeside changed, and then meets the handoff check again. It runs as any
 remediation does: its rounds count toward `hard_round_limit`, Finding
@@ -8950,30 +8958,28 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 165 ("Collapse Deputy Configuration Onto Stored Settings"):
+Revision 166 ("Compare A Failed Check With Its Base"):
 
-1. **The App-authority writer lock replaces the Ward rig lease as the deputy's
-   bound on `prod`'s App directories** (Section
-   [10](#10-operations-and-onboarding), Environments: Prod, Dev, and
-   Ephemeral). `freesided deputy` uses `prod`'s publication authority state
-   and credentials directories only while it holds the App-authority
-   single-writer lock, only from an `ephemeral` root, only when the installed
-   `prod` daemon accepts every format this build writes, and only when a
-   running `prod` reports that it executes nothing. The deputy takes no Ward
-   rig lease, composes its driver from the root's stored instance and project
-   settings through the same stored-execution path `prod` uses, and drops its
-   start-time preflight, composition manifest, and `submit --require-composition`.
-   `prod`'s pause watcher counts a held writer lock alongside any rig lease
-   manifest as a running deputy, and `prod` keeps its rig-lease check until
-   `#4630` prunes `prelaunch` and `rig`.
+1. **A merge verification failure that the target tip alone reproduces is not
+   a handoff conflict** (Sections [7](#7-review-policy) and
+   [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes),
+   Cordoned Verification). After a cordoned check's command exits with a
+   failure, the host runs that command once more on the cycle's base commit,
+   in the place it already holds, and the card says what that run showed. The
+   result is evidence only: the candidate still fails, and the publication
+   gate never sees it. At the handoff check it also decides one thing: when
+   the same command fails on the tip without the candidate, no remediation
+   starts and the run ends in `publish_blocked`, because an agent can't fix
+   there what its change didn't break. When the tip passes, or there is no
+   comparison, the remediation starts as before.
 
-Rejected: keeping a rig-lease stub for App-authority exclusion, keeping the
-deputy's `settings.json` composition path beside stored settings, and pruning
-`prelaunch`, `rig`, and `-prod-app-authority` in the same change (`#4630`).
+Rejected: letting a base failure excuse the candidate's, which would publish
+a head no check passed; comparing a stall, a timeout, or a lost check, which
+reruns the slowest failures for the weakest evidence; and naming the host or
+the default branch as the cause, which one run on one host can't tell apart.
 
-(Owner-assigned #4618, unblocking #4630; the owner accepts the revision by
-merging its pull request;
-[decision note](../devlog/2026-12-11-1615-deputy-stored-settings.md).)
+(Planned in #4713; the owner accepts the revision by merging its pull request;
+[decision note](../devlog/2026-12-12-1008-base-commit-comparison.md).)
 
 ## 14. Risks
 
