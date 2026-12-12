@@ -161,7 +161,7 @@ case "$1 ${2:-}" in
 'auth check-volume')
   volume=$(flag -auth-volume "$@")
   if [[ "$volume" == "$(cat "$FAKE/empty-volume" 2>/dev/null)" ]]; then
-    echo "freesided auth: credential volume \"$volume\" is absent or holds no token file; freesided auth add creates the volume" >&2
+    echo "freesided auth: credential volume \"$volume\" is absent or holds no token file; freesided auth add stores the token" >&2
     exit 1
   fi
   jq -nc --arg v "$volume" '{volume: $v, ok: true}'
@@ -515,7 +515,7 @@ begin_case 'an empty writer credential volume stops before auth prepare'
 jq -r .settings.agent_tree.auth_volume "$CONFIG" >"$FAKE/empty-volume"
 onboard_run
 assert_rc 1
-assert_contains 'auth add creates the volume'
+assert_contains 'auth add stores the token'
 assert_contains 'Enroll An Agent Credential'
 assert_eq "$(calls '^auth prepare')" 0 'auth prepare runs'
 assert_eq "$(calls '^onboard')" 0 'onboard runs'
@@ -526,10 +526,11 @@ edit_config '.settings.agent_tree.second_writer.auth_volume = "freeside-second-w
 echo freeside-second-writer >"$FAKE/empty-volume"
 onboard_run
 assert_rc 1
-assert_contains 'refused the second-writer credential volume freeside-second-writer'
+assert_contains 'refused the second-writer credential freeside-second-writer'
 writer_volume=$(jq -r .settings.agent_tree.auth_volume "$CONFIG")
-assert_eq "$(calls "^auth check-volume -exporter-image .* -auth-volume $writer_volume\$")" 1 'writer volume checks'
-assert_eq "$(calls '^auth check-volume .* -auth-volume freeside-second-writer$')" 1 'second writer volume checks'
+state_dir=$(jq -r .settings.prod.app_state_dir "$CONFIG")
+assert_eq "$(calls "^auth check-volume -state-dir $state_dir -exporter-image .* -auth-volume $writer_volume\$")" 1 'writer volume checks'
+assert_eq "$(calls "^auth check-volume -state-dir $state_dir .* -auth-volume freeside-second-writer\$")" 1 'second writer volume checks'
 assert_eq "$(calls '^auth prepare')" 0 'auth prepare runs'
 
 begin_case 'a failure no step names exits 1'
