@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 var applyAt = time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
@@ -56,7 +56,7 @@ func TestFreshnessShowsAStaleReadingAsObserved(t *testing.T) {
 func TestApplyCollectionAnswers(t *testing.T) {
 	t.Parallel()
 	at := applyAt.Add(time.Hour)
-	unsupported := applyCollection(heldRecord(), ward.UsageCollection{
+	unsupported := applyCollection(heldRecord(), runnerio.UsageCollection{
 		Availability: domain.AvailabilityUnsupported, Detail: "no usage endpoint",
 	}, nil, at)
 	if unsupported.Windows != nil || unsupported.LastAttempt.Status != domain.CollectionAttemptUnsupported ||
@@ -64,7 +64,7 @@ func TestApplyCollectionAnswers(t *testing.T) {
 		t.Errorf("unsupported = %+v", unsupported)
 	}
 
-	failed := applyCollection(heldRecord(), ward.UsageCollection{}, errors.New("boom"), at)
+	failed := applyCollection(heldRecord(), runnerio.UsageCollection{}, errors.New("boom"), at)
 	want := heldRecord()
 	want.LastAttempt = &domain.CollectionAttempt{Status: domain.CollectionAttemptFailed, At: at, Detail: "boom"}
 	want.Enrollments = []domain.EnrollmentAvailability{

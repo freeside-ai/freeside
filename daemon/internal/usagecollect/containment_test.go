@@ -20,12 +20,12 @@ var permittedImports = map[string]bool{
 	"slices":   true,
 	"sync":     true,
 	"time":     true,
-	"github.com/freeside-ai/freeside/daemon/internal/domain": true,
-	"github.com/freeside-ai/freeside/daemon/internal/store":  true,
-	"github.com/freeside-ai/freeside/daemon/internal/ward":   true,
+	"github.com/freeside-ai/freeside/daemon/internal/domain":   true,
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio": true,
+	"github.com/freeside-ai/freeside/daemon/internal/store":    true,
 }
 
-var permittedWardNames = map[string]bool{
+var permittedRunnerNames = map[string]bool{
 	"UsageCollector":         true,
 	"UsageCollectionRequest": true,
 	"UsageCollection":        true,
@@ -64,8 +64,8 @@ func TestCollectionReachesNoCredentialSurface(t *testing.T) {
 			if !ok {
 				return true
 			}
-			if pkg, ok := selector.X.(*ast.Ident); ok && pkg.Name == "ward" && !permittedWardNames[selector.Sel.Name] {
-				t.Errorf("%s names ward.%s, outside the collector interface", name, selector.Sel.Name)
+			if pkg, ok := selector.X.(*ast.Ident); ok && pkg.Name == "runnerio" && !permittedRunnerNames[selector.Sel.Name] {
+				t.Errorf("%s names runnerio.%s, outside the collector interface", name, selector.Sel.Name)
 			}
 			return true
 		})

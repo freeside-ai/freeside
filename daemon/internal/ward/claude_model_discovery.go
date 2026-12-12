@@ -4,40 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"strings"
-	"time"
-	"unicode"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
-var (
-	ErrNoModelReport                = errors.New("the CLI did not answer the initialize request")
-	ErrModelReportRefused           = errors.New("the CLI refused the model discovery request")
-	ErrModelReportMalformed         = errors.New("the CLI's model discovery answer is malformed")
-	ErrModelReportCarriesCredential = errors.New("the CLI's model discovery output carries the credential")
-)
-
 const claudeDefaultModelValue = "default"
-
-type ModelReport struct {
-	CLIBuild string
-	Models   []domain.DiscoveredModel
-}
-
-func (r ModelReport) Catalog(
-	enrollment domain.ClientEnrollmentID, observedAt time.Time,
-) (domain.DiscoveredModelCatalog, error) {
-	catalog := domain.DiscoveredModelCatalog{
-		EnrollmentID: enrollment, HarnessBuild: r.CLIBuild, ObservedAt: observedAt.UTC(), Models: r.Models,
-	}
-	if err := catalog.Validate(); err != nil {
-		return domain.DiscoveredModelCatalog{}, err
-	}
-	return catalog, nil
-}
 
 func DiscoverClaudeModels(
 	ctx context.Context, rt Runtime, image string, token SetupToken, authorize RuntimeResourceAuthorizer, scratchParent string,
@@ -135,33 +107,4 @@ func DecodeClaudeModelReport(out LineupProbeOutput, token SetupToken) (ModelRepo
 		return ModelReport{}, err
 	}
 	return report, nil
-}
-
-func reportCarriesSecret(report ModelReport, secrets [][]byte) bool {
-	fields := []string{report.CLIBuild}
-	for _, model := range report.Models {
-		fields = append(fields, model.ID, model.DisplayName)
-		if model.ResolvedModel != nil {
-			fields = append(fields, *model.ResolvedModel)
-		}
-		fields = append(fields, model.EffortLevels...)
-	}
-	for _, field := range fields {
-		if carriesAnySecretRun([]byte(field), secrets) {
-			return true
-		}
-	}
-	return false
-}
-
-func launchableModelStrings(id, resolvedModel, displayName string, efforts []string) bool {
-	if !lineupProbeValue(id) || !lineupProbeValue(resolvedModel) {
-		return false
-	}
-	for _, level := range efforts {
-		if !lineupProbeValue(level) {
-			return false
-		}
-	}
-	return len(displayName) <= 256 && !strings.ContainsFunc(displayName, func(r rune) bool { return !unicode.IsGraphic(r) })
 }

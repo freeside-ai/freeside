@@ -6,14 +6,7 @@ import (
 	"io"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
-	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
-
-type SetupTokenRead struct {
-	Token       SetupToken
-	TreeDigest  domain.Digest
-	TokenDigest domain.Digest
-}
 
 func ReadSetupToken(
 	ctx context.Context,

@@ -26,6 +26,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/strayrequest"
 	"github.com/freeside-ai/freeside/daemon/internal/wardname"
 )
@@ -237,9 +238,9 @@ func TestJudgeLineupProbeReportsUsage(t *testing.T) {
 
 func TestJudgeLineupProbeBoundsRefusalText(t *testing.T) {
 	t.Parallel()
-	long := strings.Repeat("é", lineupProbeRefusalCap)
+	long := strings.Repeat("é", runnerio.ProbeRefusalCap)
 	got := JudgeLineupProbe(domain.HarnessClientCodexCLI, "m", LineupProbeOutput{Stderr: []byte(long), ExitStatus: 1})
-	if len(got.Refusal) > lineupProbeRefusalCap || !strings.HasPrefix(got.Refusal, "é") || strings.ContainsRune(got.Refusal, '�') {
+	if len(got.Refusal) > runnerio.ProbeRefusalCap || !strings.HasPrefix(got.Refusal, "é") || strings.ContainsRune(got.Refusal, '�') {
 		t.Fatalf("refusal is %d bytes: %q...", len(got.Refusal), got.Refusal[:8])
 	}
 }
@@ -1100,10 +1101,10 @@ func TestLineupProbeProxyRefusesAHostOutsideTheCredentialsProvider(t *testing.T)
 
 func TestLineupProbeRefusalTruncatesOnARuneBoundary(t *testing.T) {
 	t.Parallel()
-	result := "a" + strings.Repeat("é", lineupProbeRefusalCap)
+	result := "a" + strings.Repeat("é", runnerio.ProbeRefusalCap)
 	envelope := `{"type":"result","is_error":true,"result":"` + result + `"}`
 	got := JudgeLineupProbe(domain.HarnessClientClaudeCode, "m", LineupProbeOutput{Stdout: []byte(envelope), ExitStatus: 1})
-	if len(got.Refusal) > lineupProbeRefusalCap || !utf8.ValidString(got.Refusal) ||
+	if len(got.Refusal) > runnerio.ProbeRefusalCap || !utf8.ValidString(got.Refusal) ||
 		strings.ContainsRune(got.Refusal, utf8.RuneError) || !strings.HasPrefix(got.Refusal, "aé") {
 		t.Fatalf("refusal is %d bytes, valid %t", len(got.Refusal), utf8.ValidString(got.Refusal))
 	}

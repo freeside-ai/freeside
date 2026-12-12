@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func TestScheduledPassCollectsEveryPool(t *testing.T) {
@@ -115,8 +115,8 @@ func TestFailedRefreshKeepsReadingsAndBacksOff(t *testing.T) {
 		f := newFixture(t)
 		collected := f.refresh(sharedPool).Observation
 		f.tick()
-		f.collector.set(func(ward.UsageCollectionRequest) (ward.UsageCollection, error) {
-			return ward.UsageCollection{}, &ward.UsageThrottleError{RetryAfter: DefaultBackoffBase, Detail: "provider unavailable"}
+		f.collector.set(func(runnerio.UsageCollectionRequest) (runnerio.UsageCollection, error) {
+			return runnerio.UsageCollection{}, &runnerio.UsageThrottleError{RetryAfter: DefaultBackoffBase, Detail: "provider unavailable"}
 		})
 
 		failed := f.refresh(sharedPool)
@@ -147,7 +147,7 @@ func TestPartialUpdateTouchesOneWindow(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newFixture(t)
-		request := ward.UsageCollectionRequest{Enrollment: domain.ClientEnrollment{ID: enrollFirst}, Generation: 1}
+		request := runnerio.UsageCollectionRequest{Enrollment: domain.ClientEnrollment{ID: enrollFirst}, Generation: 1}
 		f.collector.set(reports("five_hour", "seven_day"))
 		before := f.refresh(sharedPool).Observation
 		f.tick()
@@ -172,7 +172,7 @@ func TestReplacedGenerationDiscardsTheReading(t *testing.T) {
 		before := f.record(sharedPool)
 		f.tick()
 
-		f.collector.set(func(request ward.UsageCollectionRequest) (ward.UsageCollection, error) {
+		f.collector.set(func(request runnerio.UsageCollectionRequest) (runnerio.UsageCollection, error) {
 			f.appendGeneration(enrollFirst)
 			return reports("five_hour", "seven_day")(request)
 		})
@@ -231,8 +231,8 @@ func (f *fixture) generations() map[domain.ClientEnrollmentID]int {
 	return generations
 }
 
-func resetting(request ward.UsageCollectionRequest) (ward.UsageCollection, error) {
+func resetting(request runnerio.UsageCollectionRequest) (runnerio.UsageCollection, error) {
 	window := reading(request, "five_hour")
 	window.ResetsAt = new(time.Now().UTC().Add(time.Hour))
-	return ward.UsageCollection{Availability: domain.AvailabilitySupported, Windows: []domain.WindowReading{window}}, nil
+	return runnerio.UsageCollection{Availability: domain.AvailabilitySupported, Windows: []domain.WindowReading{window}}, nil
 }

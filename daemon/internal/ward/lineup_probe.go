@@ -17,11 +17,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 	"github.com/freeside-ai/freeside/daemon/internal/wardname"
 )
@@ -178,11 +177,6 @@ func (p LineupProbe) validate() error {
 		return fmt.Errorf("lineup probe scratch parent %q is not a clean absolute non-root path", p.ScratchParent)
 	}
 	return nil
-}
-
-func lineupProbeValue(v string) bool {
-	return len(v) <= 256 && !strings.HasPrefix(v, "-") &&
-		!strings.ContainsFunc(v, func(r rune) bool { return unicode.IsSpace(r) || !unicode.IsGraphic(r) })
 }
 
 func lineupProbeProvider(harness domain.HarnessClientKind) (reviewProvider, error) {
@@ -674,12 +668,6 @@ func lineupProbeNetworkOwner(network NetworkSummary, slice string) (Label, error
 
 var ownershipTokenFormat = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
-type LineupProbeUsage struct {
-	InputTokens  *int64  `json:"input_tokens"`
-	OutputTokens *int64  `json:"output_tokens"`
-	CostUSD      *string `json:"cost_usd"`
-}
-
 type LineupProbeVerdict struct {
 	Passed   bool
 	Refusal  string
@@ -687,10 +675,8 @@ type LineupProbeVerdict struct {
 	Usage    LineupProbeUsage
 }
 
-const lineupProbeRefusalCap = 1024
-
 func TruncateLineupProbeRefusal(refusal string) string {
-	return truncateText(refusal, lineupProbeRefusalCap)
+	return runnerio.TruncateProbeRefusal(refusal)
 }
 
 func JudgeLineupProbe(harness domain.HarnessClientKind, model string, out LineupProbeOutput) LineupProbeVerdict {
@@ -699,7 +685,7 @@ func JudgeLineupProbe(harness domain.HarnessClientKind, model string, out Lineup
 	var refusal string
 	switch harness {
 	case domain.HarnessClientClaudeCode:
-		passed, refusal, verdict.Usage = judgeClaudeProbe(model, out)
+		passed, refusal, verdict.Usage = runnerio.JudgeClaudeAnswer(model, out.Stdout, out.ExitStatus)
 	case domain.HarnessClientCodexCLI:
 		passed, refusal, verdict.Usage = judgeCodexProbe(out)
 	default:
@@ -709,16 +695,7 @@ func JudgeLineupProbe(harness domain.HarnessClientKind, model string, out Lineup
 		verdict.Passed = true
 		return verdict
 	}
-	if refusal == "" {
-		refusal = lastLines(out.Stderr)
-	}
-	if refusal == "" {
-		refusal = lastLines(out.Stdout)
-	}
-	if refusal == "" {
-		refusal = fmt.Sprintf("the CLI exited %d with no error message", out.ExitStatus)
-	}
-	verdict.Refusal = truncateText(refusal, lineupProbeRefusalCap)
+	verdict.Refusal = runnerio.ProbeRefusal(refusal, out.Stdout, out.Stderr, out.ExitStatus)
 	return verdict
 }
 
@@ -748,62 +725,6 @@ func DecodeLineupProbeReview(harness domain.HarnessClientKind, out LineupProbeOu
 		return errors.New(malformed)
 	}
 	return nil
-}
-
-type claudeProbeEnvelope struct {
-	Type         string       `json:"type"`
-	IsError      *bool        `json:"is_error"`
-	Result       string       `json:"result"`
-	TotalCostUSD *json.Number `json:"total_cost_usd"`
-	Usage        *struct {
-		InputTokens  *int64 `json:"input_tokens"`
-		OutputTokens *int64 `json:"output_tokens"`
-	} `json:"usage"`
-	ModelUsage map[string]json.RawMessage `json:"modelUsage"`
-}
-
-func judgeClaudeProbe(model string, out LineupProbeOutput) (bool, string, LineupProbeUsage) {
-	var envelope claudeProbeEnvelope
-	found := false
-	for line := range bytes.SplitSeq(out.Stdout, []byte("\n")) {
-		line = bytes.TrimSpace(line)
-		if len(line) == 0 || RejectDuplicateJSONKeys(line) != nil {
-			continue
-		}
-		var candidate claudeProbeEnvelope
-		if json.Unmarshal(line, &candidate) != nil || candidate.Type != "result" {
-			continue
-		}
-		envelope, found = candidate, true
-	}
-	if !found {
-		return false, "", LineupProbeUsage{}
-	}
-	var usage LineupProbeUsage
-	if envelope.Usage != nil {
-		usage.InputTokens, usage.OutputTokens = envelope.Usage.InputTokens, envelope.Usage.OutputTokens
-	}
-	if envelope.TotalCostUSD != nil {
-		cost := envelope.TotalCostUSD.String()
-		usage.CostUSD = &cost
-	}
-	if envelope.IsError == nil || *envelope.IsError {
-		return false, envelope.Result, usage
-	}
-	if out.ExitStatus != 0 {
-		return false, fmt.Sprintf("the CLI exited %d after a result that is not an error", out.ExitStatus), usage
-	}
-	if model == "" {
-		return true, "", usage
-	}
-	answered := make([]string, 0, len(envelope.ModelUsage))
-	for key := range envelope.ModelUsage {
-		if key == model || strings.HasPrefix(key, model+"[") {
-			return true, "", usage
-		}
-		answered = append(answered, key)
-	}
-	return false, fmt.Sprintf("the CLI answered with %q, not %q", answered, model), usage
 }
 
 func judgeCodexProbe(out LineupProbeOutput) (bool, string, LineupProbeUsage) {
@@ -846,32 +767,4 @@ func judgeCodexProbe(out LineupProbeOutput) (bool, string, LineupProbeUsage) {
 		return false, message, usage
 	}
 	return false, errorMessage, usage
-}
-
-func firstLine(b []byte) string {
-	line, _, _ := bytes.Cut(bytes.TrimSpace(b), []byte("\n"))
-	return truncateText(strings.TrimSpace(string(line)), 256)
-}
-
-func lastLines(b []byte) string {
-	b = bytes.TrimSpace(b)
-	if len(b) > lineupProbeRefusalCap {
-		b = b[len(b)-lineupProbeRefusalCap:]
-		for len(b) > 0 && !utf8.RuneStart(b[0]) {
-			b = b[1:]
-		}
-	}
-	return strings.ToValidUTF8(string(b), "\uFFFD")
-}
-
-func truncateText(s string, limit int) string {
-	s = strings.ToValidUTF8(s, "\uFFFD")
-	if len(s) <= limit {
-		return s
-	}
-	cut := limit
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return s[:cut]
 }

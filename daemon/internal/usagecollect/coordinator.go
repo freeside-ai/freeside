@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 const (
@@ -67,7 +67,7 @@ type Config struct {
 
 type Coordinator struct {
 	store      *store.Store
-	collectors map[domain.HarnessClientKind]ward.UsageCollector
+	collectors map[domain.HarnessClientKind]runnerio.UsageCollector
 	cfg        Config
 
 	mu       sync.Mutex
@@ -94,7 +94,7 @@ type backoff struct {
 }
 
 func New(
-	st *store.Store, collectors map[domain.HarnessClientKind]ward.UsageCollector, cfg Config,
+	st *store.Store, collectors map[domain.HarnessClientKind]runnerio.UsageCollector, cfg Config,
 ) *Coordinator {
 	if cfg.RefreshAge <= 0 {
 		cfg.RefreshAge = DefaultRefreshAge
@@ -511,13 +511,13 @@ func (c *Coordinator) collect(ctx context.Context, pool domain.UsagePoolID) (Rep
 			pool, enrollment.ID, enrollment.HarnessClient, ErrNoCollector)
 	}
 	var (
-		result  ward.UsageCollection
+		result  runnerio.UsageCollection
 		callErr error
 	)
 	if generation == 0 {
 		callErr = fmt.Errorf("collector %s has no enrollment generation", enrollment.ID)
 	} else {
-		result, callErr = collector.CollectUsage(ctx, ward.UsageCollectionRequest{
+		result, callErr = collector.CollectUsage(ctx, runnerio.UsageCollectionRequest{
 			Enrollment: enrollment, Generation: generation,
 		})
 	}
@@ -528,7 +528,7 @@ func (c *Coordinator) collect(ctx context.Context, pool domain.UsagePoolID) (Rep
 		callErr = requireStamped(result.Windows, enrollment.ID, generation)
 	}
 	var retryAfter time.Duration
-	var throttle *ward.UsageThrottleError
+	var throttle *runnerio.UsageThrottleError
 	if errors.As(callErr, &throttle) {
 		retryAfter = throttle.RetryAfter
 	}
@@ -558,7 +558,7 @@ func (c *Coordinator) collect(ctx context.Context, pool domain.UsagePoolID) (Rep
 			return errDiscarded
 		case err != nil && callErr == nil:
 			callErr = err
-			written = applyCollection(stored, ward.UsageCollection{}, err, at)
+			written = applyCollection(stored, runnerio.UsageCollection{}, err, at)
 			return tx.RecordPoolUsageObservation(ctx, written, at)
 		}
 		return err

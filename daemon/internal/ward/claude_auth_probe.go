@@ -21,8 +21,6 @@ var claudeAuthRefusalPhrases = []string{
 
 const claudeProbeRefusalWithheld = "[refusal withheld: it carries the setup token]"
 
-const claudeProbeTokenWindow = 12
-
 func classifyEnrollmentProbe(out LineupProbeOutput, token SetupToken) error {
 	verdict := JudgeLineupProbe(domain.HarnessClientClaudeCode, "", out)
 	if verdict.Passed {
@@ -57,22 +55,4 @@ func claudeAuthRefusal(refusal string) bool {
 
 func refusalCarriesToken(refusal string, token SetupToken) bool {
 	return carriesSecretRun([]byte(refusal), bytes.TrimPrefix(token.Reveal(), []byte(setupTokenPrefix)))
-}
-
-func carriesSecretRun(text, secret []byte) bool {
-	for i := 0; i+claudeProbeTokenWindow <= len(secret); i++ {
-		if bytes.Contains(text, secret[i:i+claudeProbeTokenWindow]) {
-			return true
-		}
-	}
-	return false
-}
-
-func carriesAnySecretRun(text []byte, secrets [][]byte) bool {
-	for _, secret := range secrets {
-		if carriesSecretRun(text, secret) {
-			return true
-		}
-	}
-	return false
 }
