@@ -15,6 +15,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
@@ -41,7 +42,7 @@ func (e *RoleAdmissionError) Error() string {
 func (e *RoleAdmissionError) Unwrap() error { return e.Err }
 
 func ReviewRole(role domain.RoleName, provider ward.RoutedReviewProvider, egress []string) engine.ReviewRole {
-	name, digest := ward.ProductionReviewPromptIdentity()
+	name, digest := reviewjournal.ProductionReviewPromptIdentity()
 	return engine.ReviewRole{
 		Role: role, PromptName: name, PromptDigest: digest,
 		HarnessClient: provider.HarnessClient, Vendor: provider.Vendor,

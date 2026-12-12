@@ -21,10 +21,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/contract"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
@@ -182,7 +182,7 @@ func (v *fakeReviewCordonView) ReviewInputDir(runID string) string {
 }
 
 type mortalReviewJournal struct {
-	ward.CodexReviewJournal
+	reviewjournal.Journal
 	gone chan struct{}
 }
 
@@ -195,18 +195,18 @@ func (j mortalReviewJournal) alive() error {
 	}
 }
 
-func (j mortalReviewJournal) PutCodexReviewOutcome(ctx context.Context, id string, outcome ward.CodexReviewSourceOutcome) error {
+func (j mortalReviewJournal) PutCodexReviewOutcome(ctx context.Context, id string, outcome reviewjournal.CodexReviewSourceOutcome) error {
 	if err := j.alive(); err != nil {
 		return err
 	}
-	return j.CodexReviewJournal.PutCodexReviewOutcome(ctx, id, outcome)
+	return j.Journal.PutCodexReviewOutcome(ctx, id, outcome)
 }
 
 func (j mortalReviewJournal) MarkCodexReviewOutcomeReady(ctx context.Context, id string) error {
 	if err := j.alive(); err != nil {
 		return err
 	}
-	return j.CodexReviewJournal.MarkCodexReviewOutcomeReady(ctx, id)
+	return j.Journal.MarkCodexReviewOutcomeReady(ctx, id)
 }
 
 type reviewInstructionBlobs map[domain.Digest][]byte
@@ -222,7 +222,7 @@ func (b reviewInstructionBlobs) Open(digest domain.Digest) (io.ReadCloser, error
 type cordonedReviewHarness struct {
 	codex     bool
 	cordon    *fakeReviewCordon
-	journal   ward.CodexReviewJournal
+	journal   reviewjournal.Journal
 	blobs     reviewInstructionBlobs
 	gone      chan struct{}
 	source    *cordonedReviewSource
@@ -297,7 +297,7 @@ func (h *cordonedReviewHarness) Restart(t *testing.T) exec.ReviewSource {
 		vendor: vendor, codexIdentity: fake.ReviewAdmission(domain.RoleReviewer, "run-1", "review-0").AuthIdentityID,
 		codexAccess: func(context.Context, domain.RunID) (runnerio.CodexAccessSnapshot, error) { return access, nil },
 		backend:     &fakeReviewCordonView{cordon: h.cordon, gone: h.gone},
-		journal:     mortalReviewJournal{CodexReviewJournal: h.journal, gone: h.gone},
+		journal:     mortalReviewJournal{Journal: h.journal, gone: h.gone},
 		artifacts:   h.blobs,
 		readToken: func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error) {
 			return token, nil
@@ -447,7 +447,7 @@ func TestCordonedReviewStartFailureEndsTheReviewUnlessItIsTransient(t *testing.T
 	if err := h.source.RequestReview(ctx, unproven, h.Prepare(t, unproven, contract.Scenario{})); exec.ClassifyReviewSourceFailure(err) != domain.ReviewFailureTransient {
 		t.Fatalf("request = %v, want a transient failure", err)
 	}
-	if _, _, err := h.journal.GetCodexReviewOutcome(ctx, string(unproven)); !errors.Is(err, ward.ErrCodexReviewOutcomeNotFound) {
+	if _, _, err := h.journal.GetCodexReviewOutcome(ctx, string(unproven)); !errors.Is(err, reviewjournal.ErrCodexReviewOutcomeNotFound) {
 		t.Fatalf("a transient start failure recorded an outcome: %v", err)
 	}
 	h.source.cfg.prove = func(context.Context) error { return nil }
@@ -603,7 +603,7 @@ func TestCordonedCodexReviewRefusesBeforeItLaunches(t *testing.T) {
 			}
 			outcome, ready, err := h.journal.GetCodexReviewOutcome(ctx, string(id))
 			if tc.want == domain.ReviewFailureTransient {
-				if !errors.Is(err, ward.ErrCodexReviewOutcomeNotFound) {
+				if !errors.Is(err, reviewjournal.ErrCodexReviewOutcomeNotFound) {
 					t.Fatalf("a transient refusal recorded an outcome: %+v, %v", outcome, err)
 				}
 				return

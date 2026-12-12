@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"syscall"
 	"testing"
+
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
 
 func TestFailwCauseDoesNotReclassify(t *testing.T) {
@@ -51,9 +54,17 @@ func TestFailwCauseDoesNotReclassify(t *testing.T) {
 				classifyCodexInstructionMaterializationFailure(without); got != want {
 				t.Errorf("classifyCodexInstructionMaterializationFailure = %q, want %q", got, want)
 			}
-			if got, want := codexReviewInstructionOpenIsOperational(withCause),
-				codexReviewInstructionOpenIsOperational(without); got != want {
-				t.Errorf("codexReviewInstructionOpenIsOperational = %t, want %t", got, want)
+			openFailureClass := func(openErr error) domain.ReviewFailureClass {
+				_, class, err := ReconstructReviewInstructions(t.Context(), testReviewInstructionArtifactsFunc(
+					func(domain.Digest) (io.ReadCloser, error) { return nil, openErr },
+				), testReviewInstructionBinding())
+				if err == nil {
+					t.Fatal("a failed instruction open reconstructed instructions")
+				}
+				return class
+			}
+			if got, want := openFailureClass(withCause), openFailureClass(without); got != want {
+				t.Errorf("instruction open failure class = %q, want %q", got, want)
 			}
 		})
 	}

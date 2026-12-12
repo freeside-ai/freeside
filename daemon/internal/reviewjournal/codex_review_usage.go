@@ -1,4 +1,4 @@
-package ward
+package reviewjournal
 
 import (
 	"bytes"
@@ -13,7 +13,7 @@ func codexUsageMeasurements(events []byte, observedAt time.Time) []exec.UsageMea
 	var latest []exec.UsageMeasurement
 	for line := range bytes.SplitSeq(events, []byte("\n")) {
 		line = bytes.TrimSpace(line)
-		if len(line) == 0 || RejectDuplicateJSONKeys(line) != nil {
+		if len(line) == 0 || strictjson.RejectDuplicateJSONKeys(line) != nil {
 			continue
 		}
 		var envelopeType struct {

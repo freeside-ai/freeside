@@ -17,6 +17,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 )
 
 const codexReviewShadowVolumeSizeMB int64 = 2
@@ -24,12 +25,8 @@ const codexReviewShadowVolumeSizeMB int64 = 2
 const codexReviewSnapshotVolumeSizeMB int64 = 8
 
 type CodexReviewJournal interface {
-	PutCodexReviewRequest(context.Context, string, exec.ReviewRequest) error
-	GetCodexReviewRequest(context.Context, string) (exec.ReviewRequest, error)
-	PutCodexReviewOutcome(context.Context, string, CodexReviewSourceOutcome) error
-	GetCodexReviewOutcome(context.Context, string) (CodexReviewSourceOutcome, bool, error)
+	reviewjournal.Journal
 	ListCodexReviewOutcomeIDs(context.Context) ([]string, error)
-	MarkCodexReviewOutcomeReady(context.Context, string) error
 	PutCodexReviewWorkspaceBinding(context.Context, CodexReviewWorkspaceBinding) error
 	DeleteCodexReviewWorkspaceBinding(context.Context, CodexReviewWorkspaceBinding) error
 	ListCodexReviewWorkspaceIDs(context.Context) ([]string, error)
@@ -51,12 +48,6 @@ var ErrCodexReviewIntentNotFound = errors.New("codex review launch intent not fo
 var ErrCodexReviewBindingNotFound = errors.New("codex review durable binding not found")
 
 var ErrCodexReviewWorkspaceNotFound = errors.New("codex review workspace preparation not found")
-
-var ErrCodexReviewOperational = errors.New("codex review operational failure")
-
-var ErrCodexReviewRequestRejected = errors.New("codex review persisted request rejected")
-
-var ErrCodexReviewOutcomeRejected = errors.New("codex review persisted outcome rejected")
 
 var ErrCodexReviewOutputInvalid = errors.New("codex review output is invalid")
 
@@ -694,7 +685,7 @@ func codexReviewOutcomeFence(ctx context.Context, provider reviewProvider, journ
 		return codexReviewOperationalCheckf(
 			CheckControlPlaneIsolation, "load Codex review outcome fence: %v", err)
 	}
-	if validateErr := errors.Join(outcome.Validate(), outcome.verifyCompletionEvidence(provider)); validateErr != nil || string(outcome.InvocationID) != runID {
+	if validateErr := errors.Join(outcome.Validate(), outcome.VerifyCompletionEvidence(provider)); validateErr != nil || string(outcome.InvocationID) != runID {
 		return failf(CheckControlPlaneIsolation, "Codex review outcome fence is invalid: %v",
 			errors.Join(validateErr, domain.ErrParentKeyMismatch))
 	}
@@ -751,7 +742,7 @@ func validateCodexReviewLaunchShape(provider reviewProvider, cfg CodexReviewConf
 		return fmt.Errorf("%w: WorkspaceVolume is invalid", ErrInvalidCodexReviewSpec)
 	case !commitSHAPattern.MatchString(launch.ExpectedHead):
 		return fmt.Errorf("%w: ExpectedHead is invalid", ErrInvalidCodexReviewSpec)
-	case provider.sourceLabel() == (codexReviewProvider{}).sourceLabel() && !commitSHAPattern.MatchString(launch.ExpectedBase):
+	case provider.SourceLabel() == (codexReviewProvider{}).SourceLabel() && !commitSHAPattern.MatchString(launch.ExpectedBase):
 		return fmt.Errorf("%w: ExpectedBase is invalid", ErrInvalidCodexReviewSpec)
 	case !cleanAbs(cfg.WorkspaceTarget) || !cliSafe(cfg.WorkspaceTarget) ||
 		codexReviewWorkspaceOverlapsControlPath(provider, cfg.WorkspaceTarget):
@@ -819,13 +810,6 @@ func validateReviewModelConfiguration(provider reviewProvider, model, reasoningE
 		return nil
 	}
 	return ValidateCodexReviewModelConfiguration(model, reasoningEffort)
-}
-
-func ValidateCodexReviewModelConfiguration(model, reasoningEffort string) error {
-	if model == "" || !cliSafe(model) || reasoningEffort == "" || !cliSafe(reasoningEffort) {
-		return fmt.Errorf("%w: model configuration is invalid", ErrInvalidCodexReviewSpec)
-	}
-	return nil
 }
 
 func validateCodexReviewLaunchStructure(provider reviewProvider, cfg CodexReviewConfig, launch CodexReviewLaunchSpec) error {

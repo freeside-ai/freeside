@@ -15,6 +15,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 )
 
 //nolint:paralleltest // Serial: live suite on the shared Apple container runtime; not run in parallel
@@ -131,8 +132,8 @@ func TestLiveClaudeReviewLifecycleCrossesReconstructionStartBoundary(t *testing.
 	if journal.intent == nil || journal.intent.State != CodexReviewIntentStarted {
 		t.Fatalf("intent = %+v, want started handoff", journal.intent)
 	}
-	if launch.Binding.TopologyVersion != claudeReviewTopologyVersion {
-		t.Errorf("durable binding topology = %q, want %q", launch.Binding.TopologyVersion, claudeReviewTopologyVersion)
+	if launch.Binding.TopologyVersion != reviewjournal.ClaudeReviewTopologyVersion {
+		t.Errorf("durable binding topology = %q, want %q", launch.Binding.TopologyVersion, reviewjournal.ClaudeReviewTopologyVersion)
 	}
 	if launch.Binding.ReviewContainer != names.reviewContainer {
 		t.Errorf("durable binding review container = %q, want %q", launch.Binding.ReviewContainer, names.reviewContainer)
@@ -216,7 +217,7 @@ func TestLiveClaudeReviewLifecycleCrossesReconstructionStartBoundary(t *testing.
 	if err := outcome.Validate(); err != nil {
 		t.Fatalf("Claude structured-output envelope failed production validation: %v", err)
 	}
-	if err := outcome.verifyCompletionEvidence(claudeReviewProvider{}); err != nil {
+	if err := outcome.VerifyCompletionEvidence(claudeReviewProvider{}); err != nil {
 		t.Fatalf("Claude structured-output envelope failed provider evidence validation: %v", err)
 	}
 	for _, finding := range outcome.Result.Findings {

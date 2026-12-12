@@ -16,6 +16,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
@@ -119,7 +120,7 @@ func TestCodexReviewJournalClassifiesRejectedPersistedRows(t *testing.T) {
 			body, "review-run-1"); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := adapters.Journal.GetCodexReviewRequest(ctx, "review-run-1"); !errors.Is(err, ward.ErrCodexReviewRequestRejected) {
+		if _, err := adapters.Journal.GetCodexReviewRequest(ctx, "review-run-1"); !errors.Is(err, reviewjournal.ErrCodexReviewRequestRejected) {
 			t.Fatalf("invalid persisted request %q = %v, want ErrCodexReviewRequestRejected", body, err)
 		}
 	}
@@ -151,11 +152,11 @@ func TestCodexReviewJournalClassifiesRejectedPersistedRows(t *testing.T) {
 			string(body), fmt.Sprintf("sha256:%x", sha256.Sum256(body)), "review-run-1"); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := adapters.Journal.GetCodexReviewRequest(ctx, "review-run-1"); !errors.Is(err, ward.ErrCodexReviewRequestRejected) {
+		if _, err := adapters.Journal.GetCodexReviewRequest(ctx, "review-run-1"); !errors.Is(err, reviewjournal.ErrCodexReviewRequestRejected) {
 			t.Fatalf("persisted request with %s = %v, want ErrCodexReviewRequestRejected", name, err)
 		}
 	}
-	outcome := ward.CodexReviewSourceOutcome{
+	outcome := reviewjournal.CodexReviewSourceOutcome{
 		InvocationID: "review-run-1", FailureClass: domain.ReviewFailureContradiction,
 		Failure: "invalid reviewer result",
 	}
@@ -168,7 +169,7 @@ func TestCodexReviewJournalClassifiesRejectedPersistedRows(t *testing.T) {
 			body, "review-run-1"); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := adapters.Journal.GetCodexReviewOutcome(ctx, "review-run-1"); !errors.Is(err, ward.ErrCodexReviewOutcomeRejected) {
+		if _, _, err := adapters.Journal.GetCodexReviewOutcome(ctx, "review-run-1"); !errors.Is(err, reviewjournal.ErrCodexReviewOutcomeRejected) {
 			t.Fatalf("invalid persisted outcome %q = %v, want ErrCodexReviewOutcomeRejected", body, err)
 		}
 	}
@@ -339,13 +340,13 @@ func TestCodexReviewJournalRejectsRewrittenOutcomeAuthority(t *testing.T) {
 				Location: &domain.FindingLocation{Path: "main.go", StartLine: 1, EndLine: 1}, Message: "unsafe", RawText: "unsafe", CreatedAt: when,
 			}},
 		}
-		result.CompletionEvidence, err = ward.CodexReviewResultEvidence(result, collectionEvidence)
+		result.CompletionEvidence, err = reviewjournal.CodexReviewResultEvidence(result, collectionEvidence)
 		if err != nil {
 			t.Fatal(err)
 		}
-		outcome := ward.CodexReviewSourceOutcome{
+		outcome := reviewjournal.CodexReviewSourceOutcome{
 			InvocationID: domain.InvocationID(id), Result: &result, CollectionEvidence: collectionEvidence,
-			Collection: &ward.CodexReviewRetainedCollection{Result: []byte("{}"), Events: []byte("ev\n")},
+			Collection: &reviewjournal.CodexReviewRetainedCollection{Result: []byte("{}"), Events: []byte("ev\n")},
 		}
 		if err := adapters.Journal.PutCodexReviewOutcome(ctx, id, outcome); err != nil {
 			t.Fatal(err)
@@ -355,7 +356,7 @@ func TestCodexReviewJournalRejectsRewrittenOutcomeAuthority(t *testing.T) {
 				`UPDATE codex_review_outcomes SET state = 'ready' WHERE invocation_id = ?`, id); err != nil {
 				t.Fatal(err)
 			}
-			if _, _, err := adapters.Journal.GetCodexReviewOutcome(ctx, id); !errors.Is(err, ward.ErrCodexReviewOutcomeRejected) {
+			if _, _, err := adapters.Journal.GetCodexReviewOutcome(ctx, id); !errors.Is(err, reviewjournal.ErrCodexReviewOutcomeRejected) {
 				t.Fatalf("rewritten outcome state = %v, want ErrCodexReviewOutcomeRejected", err)
 			}
 			if err := adapters.Journal.MarkCodexReviewOutcomeReady(ctx, id); !errors.Is(err, runnerio.ErrConformance) {
@@ -375,13 +376,13 @@ func TestCodexReviewJournalRejectsRewrittenOutcomeAuthority(t *testing.T) {
 			}
 		}
 		result.Findings = nil
-		result.CompletionEvidence, err = ward.CodexReviewResultEvidence(result, collectionEvidence)
+		result.CompletionEvidence, err = reviewjournal.CodexReviewResultEvidence(result, collectionEvidence)
 		if err != nil {
 			t.Fatal(err)
 		}
-		body, err := marshalCodexReview(ward.CodexReviewSourceOutcome{
+		body, err := marshalCodexReview(reviewjournal.CodexReviewSourceOutcome{
 			InvocationID: domain.InvocationID(id), Result: &result, CollectionEvidence: collectionEvidence,
-			Collection: &ward.CodexReviewRetainedCollection{Result: []byte("{}"), Events: []byte("ev\n")},
+			Collection: &reviewjournal.CodexReviewRetainedCollection{Result: []byte("{}"), Events: []byte("ev\n")},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -390,7 +391,7 @@ func TestCodexReviewJournalRejectsRewrittenOutcomeAuthority(t *testing.T) {
 			`UPDATE codex_review_outcomes SET body = ? WHERE invocation_id = ?`, string(body), id); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := adapters.Journal.GetCodexReviewOutcome(ctx, id); !errors.Is(err, ward.ErrCodexReviewOutcomeRejected) {
+		if _, _, err := adapters.Journal.GetCodexReviewOutcome(ctx, id); !errors.Is(err, reviewjournal.ErrCodexReviewOutcomeRejected) {
 			t.Fatalf("rewritten outcome ready=%v = %v, want ErrCodexReviewOutcomeRejected", ready, err)
 		}
 	}

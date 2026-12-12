@@ -1,6 +1,7 @@
 package ward
 
 import (
+	"context"
 	"io/fs"
 	"os"
 	"time"
@@ -15,7 +16,114 @@ import (
 const (
 	ReviewFindingsJSONSchema = reviewjournal.ReviewFindingsJSONSchema
 	reviewFindingsJSONSchema = reviewjournal.ReviewFindingsJSONSchema
+
+	MaxReviewEventsBytes = reviewjournal.MaxReviewEventsBytes
+	MaxReviewResultBytes = reviewjournal.MaxReviewResultBytes
+
+	codexProductionReviewPromptVersion = reviewjournal.CodexProductionReviewPromptVersion
+	maxCodexReviewPromptBytes          = reviewjournal.MaxCodexReviewPromptBytes
+	codexReviewAccessFailureExitStatus = reviewjournal.CodexReviewAccessFailureExitStatus
 )
+
+var (
+	ErrCodexReviewOutcomeNotFound = reviewjournal.ErrCodexReviewOutcomeNotFound
+	ErrCodexReviewRequestRejected = reviewjournal.ErrCodexReviewRequestRejected
+	ErrCodexReviewOutcomeRejected = reviewjournal.ErrCodexReviewOutcomeRejected
+	ErrCodexReviewOperational     = reviewjournal.ErrCodexReviewOperational
+)
+
+type (
+	CodexReviewCollection           = reviewjournal.CodexReviewCollection
+	CodexReviewRetainedCollection   = reviewjournal.CodexReviewRetainedCollection
+	CodexReviewInstructionArtifacts = reviewjournal.CodexReviewInstructionArtifacts
+	CodexReviewSourceOutcome        = reviewjournal.CodexReviewSourceOutcome
+)
+
+func ProductionReviewPromptIdentity() (name string, digest domain.Digest) {
+	return reviewjournal.ProductionReviewPromptIdentity()
+}
+
+func ValidateCodexReviewModelConfiguration(model, reasoningEffort string) error {
+	return reviewjournal.ValidateCodexReviewModelConfiguration(model, reasoningEffort)
+}
+
+func CodexReviewResultEvidence(
+	result exec.ReviewResult, collectionEvidence domain.Digest,
+) (domain.Digest, error) {
+	return reviewjournal.CodexReviewResultEvidence(result, collectionEvidence)
+}
+
+func ClaudeReviewPromptWithInputsAt(req exec.ReviewRequest, inputDir string) string {
+	return reviewjournal.ClaudeReviewPromptWithInputsAt(req, inputDir)
+}
+
+func CodexReviewPromptWithInputsAt(req exec.ReviewRequest, inputDir string) string {
+	return reviewjournal.CodexReviewPromptWithInputsAt(req, inputDir)
+}
+
+func NormalizeCodexReview(
+	id domain.InvocationID, req exec.ReviewRequest, collection CodexReviewCollection, now func() time.Time,
+) CodexReviewSourceOutcome {
+	return reviewjournal.NormalizeCodexReview(id, req, collection, now)
+}
+
+func NormalizeClaudeReview(
+	id domain.InvocationID, req exec.ReviewRequest, collection CodexReviewCollection, now func() time.Time,
+) CodexReviewSourceOutcome {
+	return reviewjournal.NormalizeClaudeReview(id, req, collection, now)
+}
+
+func CodexReviewUsage(events []byte, observedAt time.Time) []exec.UsageMeasurement {
+	return reviewjournal.CodexReviewUsage(events, observedAt)
+}
+
+func ClaudeReviewUsage(events []byte, observedAt time.Time) []exec.UsageMeasurement {
+	return reviewjournal.ClaudeReviewUsage(events, observedAt)
+}
+
+func CodexReviewTerminalFailure(events []byte) string {
+	return reviewjournal.CodexReviewTerminalFailure(events)
+}
+
+func CodexReviewFinalMessage(events []byte) []byte {
+	return reviewjournal.CodexReviewFinalMessage(events)
+}
+
+func ClaudeReviewStructuredOutput(events []byte) []byte {
+	return reviewjournal.ClaudeReviewStructuredOutput(events)
+}
+
+func ReconstructReviewInstructions(
+	ctx context.Context, artifacts CodexReviewInstructionArtifacts, binding exec.ReviewInstructionBinding,
+) ([]byte, domain.ReviewFailureClass, error) {
+	return reviewjournal.ReconstructReviewInstructions(ctx, artifacts, binding)
+}
+
+func SameReviewInstructionBinding(a, b exec.ReviewInstructionBinding) bool {
+	return reviewjournal.SameReviewInstructionBinding(a, b)
+}
+
+func DecodeRetainedCodexReview(binding domain.ReviewRequestRecord, requestBody []byte, requestDigest, state string, body []byte, bodyDigest string, journalBindingBody []byte, journalBindingDigest string) (CodexReviewSourceOutcome, error) {
+	return reviewjournal.DecodeRetainedCodexReview(binding, requestBody, requestDigest, state, body, bodyDigest, journalBindingBody, journalBindingDigest)
+}
+
+func DecodeRetainedCodexReviewRequestFacts(binding domain.ReviewRequestRecord, body []byte, digest string) (domain.ReviewRequestRecord, error) {
+	return reviewjournal.DecodeRetainedCodexReviewRequestFacts(binding, body, digest)
+}
+
+func collectionEvidence(provider reviewProvider, c CodexReviewRetainedCollection) domain.Digest {
+	return reviewjournal.CollectionEvidence(provider, c)
+}
+
+func classifyCodexInstructionMaterializationFailure(err error) domain.ReviewFailureClass {
+	return reviewjournal.ClassifyCodexInstructionMaterializationFailure(err)
+}
+
+func classifyReviewTerminalFailure(
+	provider reviewProvider, result, events []byte,
+) (domain.ReviewFailureClass, string) {
+	return reviewjournal.ClassifyReviewTerminalFailure(provider, result, events)
+}
 
 func RejectDuplicateJSONKeys(out []byte) error { return strictjson.RejectDuplicateJSONKeys(out) }
 
@@ -32,7 +140,7 @@ const (
 	MaxSetupTokenBytes            = runnerio.MaxSetupTokenBytes
 	setupTokenPrefix              = runnerio.SetupTokenPrefix
 	maxCodexAuthSnapshotBytes     = runnerio.MaxCodexAuthSnapshotBytes
-	codexAuthRefreshIssuer        = runnerio.CodexAuthRefreshIssuer
+	codexAuthRefreshEndpoint      = runnerio.CodexAuthRefreshEndpoint
 	codexAuthRefreshClientID      = runnerio.CodexAuthRefreshClientID
 	redactedCodexAccessSnapshot   = runnerio.RedactedCodexAccessSnapshot
 	MaxFailureTranscriptBytes     = runnerio.MaxFailureTranscriptBytes
@@ -246,3 +354,5 @@ func VMOverheadMiB(runtimeVersion string) (int, bool) { return runnerio.VMOverhe
 func cleanAbs(p string) bool { return runnerio.CleanAbs(p) }
 
 func copyPathSafe(p string) bool { return runnerio.CopyPathSafe(p) }
+
+func cliSafe(s string) bool { return runnerio.CLISafe(s) }

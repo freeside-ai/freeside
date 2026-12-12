@@ -47,9 +47,7 @@ const (
 	codexReviewStatusPath             = codexReviewOutputDir + "/status"
 	codexReviewSchemaPath             = codexReviewOutputDir + "/schema.json"
 
-	codexReviewTopologyVersion = "codex_review_read_only_v3"
-	maxCodexReviewPromptBytes  = 120 << 10
-	emptyCodexShadowDigest     = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	emptyCodexShadowDigest = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
 	codexWorkspaceAgentsKey    = "workspace_agents"
 	codexWorkspaceAgentsDir    = "dir"
@@ -989,7 +987,7 @@ func buildReviewAgentSpec(
 		Network: codexReviewNetworkName(req.RunID),
 	}
 	binding := CodexReviewJournalBinding{
-		TopologyVersion:                 provider.topologyVersion(),
+		TopologyVersion:                 provider.TopologyVersion(),
 		RunID:                           req.RunID,
 		Boundary:                        req.Boundary,
 		WorkspaceSourceRunID:            req.WorkspaceSourceRunID,
@@ -1081,7 +1079,7 @@ func (b CodexReviewJournalBinding) validatePrepared(provider reviewProvider) err
 func (b CodexReviewJournalBinding) validate(
 	provider reviewProvider, requirePreStartObservation bool,
 ) error {
-	if b.TopologyVersion != provider.topologyVersion() ||
+	if b.TopologyVersion != provider.TopologyVersion() ||
 		!runIDPattern.MatchString(b.RunID) ||
 		b.Boundary != CodexReviewFreshStart || !b.FreshContext || b.ContinuityMounted ||
 		!b.WorkspaceReadOnly || !b.AuthReadOnly ||
@@ -1232,7 +1230,7 @@ func validateCodexReviewRequest(provider reviewProvider, cfg CodexReviewConfig, 
 	case !req.Workspace.valid() || req.Workspace.volume != req.WorkspaceVolume ||
 		req.Workspace.observerImage != cfg.ObserverImage:
 		return fmt.Errorf("%w: runtime-backed workspace observation is required", ErrInvalidCodexReviewSpec)
-	case provider.sourceLabel() == (codexReviewProvider{}).sourceLabel() && !commitSHAPattern.MatchString(req.BaseSHA):
+	case provider.SourceLabel() == (codexReviewProvider{}).SourceLabel() && !commitSHAPattern.MatchString(req.BaseSHA):
 		return fmt.Errorf("%w: BaseSHA is invalid", ErrInvalidCodexReviewSpec)
 	case !req.Network.valid() || req.Network.name != codexReviewNetworkName(req.RunID):
 		return fmt.Errorf("%w: runtime-backed provider network observation is required", ErrInvalidCodexReviewSpec)
@@ -1854,7 +1852,7 @@ func validateReviewAgentSpec(
 	if err := binding.validatePrepared(provider); err != nil {
 		return failf(CheckControlPlaneIsolation, "Codex review journal binding is invalid")
 	}
-	if binding.TopologyVersion != provider.topologyVersion() ||
+	if binding.TopologyVersion != provider.TopologyVersion() ||
 		binding.RunID != req.RunID ||
 		binding.WorkspaceSourceRunID != req.WorkspaceSourceRunID ||
 		binding.Boundary != CodexReviewFreshStart || !binding.FreshContext || binding.ContinuityMounted ||
@@ -1874,7 +1872,7 @@ func validateReviewAgentSpec(
 		binding.AuthMode != req.AuthMode || binding.AuthIdentityID != req.AuthIdentityID ||
 		binding.AuthSnapshotDigest != wantAuthDigest || !sameOptionalTime(binding.AccessTokenExpiresAt, expires) ||
 		binding.InstructionDigest != req.Instructions.Digest ||
-		!sameReviewInstructionBinding(binding.instructionBinding(), req.InstructionBinding) ||
+		!SameReviewInstructionBinding(binding.instructionBinding(), req.InstructionBinding) ||
 		binding.SnapshotVolume != req.Snapshot.volume || binding.SnapshotTarget != codexReviewSnapshotTarget ||
 		binding.SnapshotFingerprint != req.Snapshot.fingerprint ||
 		binding.SnapshotObserverImage != req.Snapshot.observerImage ||

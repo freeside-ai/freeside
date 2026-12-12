@@ -10,8 +10,8 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/claude"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 const (
@@ -55,7 +55,7 @@ func JudgeCordonReviewConformance(events []byte, task claude.ConformanceTask) (d
 	var threads, turns, completions int
 	instructionsReadByCommand := false
 	scanner := bufio.NewScanner(bytes.NewReader(events))
-	scanner.Buffer(make([]byte, 4096), ward.MaxReviewEventsBytes)
+	scanner.Buffer(make([]byte, 4096), reviewjournal.MaxReviewEventsBytes)
 	for scanner.Scan() {
 		line := scanner.Bytes()
 		if len(bytes.TrimSpace(line)) == 0 {
@@ -85,10 +85,10 @@ func JudgeCordonReviewConformance(events []byte, task claude.ConformanceTask) (d
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("read the Codex review conformance transcript: %w", err)
 	}
-	if completions == 0 || ward.CodexReviewTerminalFailure(events) != "" {
+	if completions == 0 || reviewjournal.CodexReviewTerminalFailure(events) != "" {
 		return nil, errors.New("codex review conformance session did not complete")
 	}
-	explanation, structured := claude.ReviewConformanceExplanation(ward.CodexReviewFinalMessage(events))
+	explanation, structured := claude.ReviewConformanceExplanation(reviewjournal.CodexReviewFinalMessage(events))
 	if !structured {
 		return domain.NewLaunchCapabilitySet(), nil
 	}

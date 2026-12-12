@@ -7,8 +7,8 @@ import (
 	"strconv"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 type ReviewEvidence struct {
@@ -53,7 +53,7 @@ func retainedReviewEvidence(ctx context.Context, tx *store.ReadTx, runID domain.
 		return evidence, err
 	}
 	binding := domain.ReviewRequestRecord{InvocationID: round.InvocationID, RunID: runID, Round: round.Round, BaseSHA: round.BaseSHA, HeadSHA: round.HeadSHA}
-	outcome, err := ward.DecodeRetainedCodexReview(binding, request.Body, request.BodyDigest, row.State, row.Body, row.BodyDigest,
+	outcome, err := reviewjournal.DecodeRetainedCodexReview(binding, request.Body, request.BodyDigest, row.State, row.Body, row.BodyDigest,
 		journalBinding.Body, journalBinding.BodyDigest)
 	if err != nil {
 		return evidence, err

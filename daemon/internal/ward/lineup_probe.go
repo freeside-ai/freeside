@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 	"github.com/freeside-ai/freeside/daemon/internal/wardname"
 )
@@ -739,11 +740,11 @@ func DecodeLineupProbeReview(harness domain.HarnessClientKind, out LineupProbeOu
 	if err != nil {
 		return err
 	}
-	document, failure := provider.reviewFindingsDocument(out.Result, out.Stdout)
+	document, failure := provider.ReviewFindingsDocument(out.Result, out.Stdout)
 	if failure != nil {
-		return errors.New(failure.message)
+		return errors.New(failure.Message)
 	}
-	if _, malformed := decodeReviewFindingsDocument(document); malformed != "" {
+	if _, malformed := reviewjournal.DecodeReviewFindingsDocument(document); malformed != "" {
 		return errors.New(malformed)
 	}
 	return nil
@@ -811,7 +812,7 @@ func judgeCodexProbe(out LineupProbeOutput) (bool, string, LineupProbeUsage) {
 	var errorMessage string
 	for line := range bytes.SplitSeq(out.Stdout, []byte("\n")) {
 		line = bytes.TrimSpace(line)
-		eventType, _, ok := codexTurnEvent(line)
+		eventType, _, ok := reviewjournal.CodexTurnEvent(line)
 		if !ok {
 			continue
 		}
@@ -841,7 +842,7 @@ func judgeCodexProbe(out LineupProbeOutput) (bool, string, LineupProbeUsage) {
 	if completed && out.ExitStatus == 0 {
 		return true, "", usage
 	}
-	if message, failed := codexTerminalFailure(out.Stdout); failed && message != "" {
+	if message, failed := reviewjournal.CodexTerminalFailure(out.Stdout); failed && message != "" {
 		return false, message, usage
 	}
 	return false, errorMessage, usage

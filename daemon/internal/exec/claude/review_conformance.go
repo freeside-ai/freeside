@@ -9,8 +9,8 @@ import (
 	"slices"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 const reviewConformancePrompt = "Perform only this small conformance task. Read conformance/input.txt. " +
@@ -45,7 +45,7 @@ func JudgeCordonReviewConformance(events []byte, task ConformanceTask) (domain.L
 		findings           []byte
 	)
 	scanner := bufio.NewScanner(bytes.NewReader(events))
-	scanner.Buffer(make([]byte, 4096), ward.MaxReviewEventsBytes)
+	scanner.Buffer(make([]byte, 4096), reviewjournal.MaxReviewEventsBytes)
 	for scanner.Scan() {
 		line := scanner.Bytes()
 		if len(bytes.TrimSpace(line)) == 0 {

@@ -11,9 +11,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func (w *productionPublicationWorkflow) requireWorkflowOpen(ctx context.Context, runID domain.RunID) error {
@@ -161,7 +161,7 @@ func (w *productionPublicationWorkflow) observeClosedReview(
 		}
 		retained = true
 		binding.InvocationID = id
-		if _, err := ward.DecodeRetainedCodexReviewRequestFacts(binding, row.Body, row.BodyDigest); err != nil {
+		if _, err := reviewjournal.DecodeRetainedCodexReviewRequestFacts(binding, row.Body, row.BodyDigest); err != nil {
 			return err
 		}
 		if err := strictjson.Decode(row.Body, &request, strictjson.RejectInvalidUTF8, strictjson.NoLimit); err != nil {

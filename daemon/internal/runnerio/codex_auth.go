@@ -16,6 +16,7 @@ import (
 const (
 	MaxCodexAuthSnapshotBytes   = 1 << 20
 	CodexAuthRefreshIssuer      = "https://auth.openai.com"
+	CodexAuthRefreshEndpoint    = CodexAuthRefreshIssuer + "/oauth/token"
 	CodexAuthRefreshClientID    = "app_EMoamEEZ73f0CkXaXp7hrann"
 	RedactedCodexAccessSnapshot = "[Codex access snapshot]"
 )

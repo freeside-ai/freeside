@@ -26,6 +26,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/gitenv"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	"github.com/freeside-ai/freeside/daemon/internal/repotemplate"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
@@ -1666,7 +1667,7 @@ func TestAuthAdoptLinesNameThePromptsTheDaemonRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reviewName, reviewDigest := ward.ProductionReviewPromptIdentity()
+	reviewName, reviewDigest := reviewjournal.ProductionReviewPromptIdentity()
 	want := map[domain.RoleName][2]string{
 		domain.RoleReviewer:       {reviewName, string(reviewDigest)},
 		domain.RoleShadowReviewer: {reviewName, string(reviewDigest)},

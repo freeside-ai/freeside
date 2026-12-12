@@ -519,6 +519,18 @@ func CleanAbs(p string) bool {
 	return strings.HasPrefix(p, "/") && p != "/" && path.Clean(p) == p
 }
 
+func CLISafe(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r == ',' || r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
 func CopyPathSafe(p string) bool {
 	if p == "" {
 		return false

@@ -5,8 +5,6 @@ import (
 	"net/url"
 )
 
-const codexReviewAccessFailureExitStatus = 78
-
 func codexReviewAccessCommand(workspace, base, head string) string {
 	cwd, _ := json.Marshal((&url.URL{Scheme: "file", Path: workspace}).String())
 	state := `{"permissionProfile":{"type":"managed","file_system":{"type":"restricted","entries":[{"path":{"type":"special","value":{"kind":"root"}},"access":"read"}]},"network":"restricted"},"codexLinuxSandboxExe":null,"sandboxCwd":` + string(cwd) + `,"useLegacyLandlock":false}`

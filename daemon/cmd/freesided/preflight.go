@@ -35,6 +35,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/procbound"
 	"github.com/freeside-ai/freeside/daemon/internal/projectimage"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
@@ -1405,7 +1406,7 @@ func inspectLocalRepositoryBase(ctx context.Context, cfg preflightConfig) error 
 }
 
 func reviewConfigurationDigest(cfg preflightConfig) (domain.Digest, error) {
-	if err := ward.ValidateCodexReviewModelConfiguration(
+	if err := reviewjournal.ValidateCodexReviewModelConfiguration(
 		cfg.Agents.ReviewModel, cfg.Agents.ReviewReasoningEffort,
 	); err != nil {
 		return "", err

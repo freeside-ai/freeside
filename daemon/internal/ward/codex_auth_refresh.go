@@ -21,7 +21,6 @@ import (
 )
 
 const (
-	codexAuthRefreshEndpoint      = codexAuthRefreshIssuer + "/oauth/token"
 	codexAuthRefreshLeaseDuration = 2 * time.Minute
 	codexAuthRefreshResponseLimit = 1 << 20
 	codexAuthStartTimeout         = 30 * time.Second

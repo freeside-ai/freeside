@@ -495,14 +495,14 @@
 //   - review_credential.go ReviewCredential, a redacting holder of the
 //     credential one review launch delivers
 //   - review_provider.go the reviewProvider and credentialStrategy seams, and
-//     the Codex provider
+//     the Codex provider; a provider embeds the reviewjournal reading that
+//     interprets its output
 //   - claude_review.go the Claude review provider and its setup-token
 //     credential strategy
 //   - cli_held_review.go the CLI-held credential strategy: the home gate,
 //     the read hold a launch takes, and the checks it runs under it
 //   - antigravity_review.go the Antigravity review provider: the agy -p
-//     command and its settings, and the result line a review's findings
-//     come from
+//     command and its settings
 //   - antigravity_review_tree.go the paths an Antigravity review removes
 //     from its workspace, derived from the reviewed commit's git objects
 //   - codex_review.go, codex_review_lifecycle.go,
@@ -519,19 +519,14 @@
 //   - codex_review_volume_lease.go serialized review-volume attachment leases
 //   - codex_review_collection.go inspect, collect, clean up, and abort a
 //     stopped review
-//   - codex_review_source.go the review source's configuration, instruction
-//     artifacts, and the persisted outcome and its re-gates
-//   - cordoned_review.go the warded Claude and Codex reviews' prompt, result
-//     parsing, usage, and outcome re-gates, exported for a cordoned review's
-//     source
+//   - codex_review_source.go the review source: its configuration, the
+//     instruction files it stages, and when it stores, returns, or rejects
+//     an outcome
 //   - cordoned_codex_auth.go reading a refreshed access-only Codex store for
 //     a cordoned Codex review under the same lease and lifetime gates as the
 //     warded review's
-//   - codex_review_usage.go usage measurements from a Codex transcript
 //   - codex_review_rig_recovery.go RecoverCodexReviewResources, journal
 //     reconciliation scoped to one runtime namespace
-//   - review_evidence.go decoding a retained review journal at the read-only
-//     client boundary
 //   - usage_collector.go, claude_usage_collector.go
 //     the UsageCollector port (§10) and the Claude collector that answers
 //     from writer-turn captures

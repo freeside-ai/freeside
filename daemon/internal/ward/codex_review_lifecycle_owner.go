@@ -119,7 +119,7 @@ func (l *CodexReviewLifecycle) seedWorkspace(
 	ctx context.Context, hs HandoffSpec, names handoffNames, st *runState,
 ) error {
 	hooks := runtimeSeedHooks{}
-	if l.reviewProvider().sourceLabel() == (codexReviewProvider{}).sourceLabel() {
+	if l.reviewProvider().SourceLabel() == (codexReviewProvider{}).SourceLabel() {
 		hooks.seederCommand = codexReviewSeederCommand
 	}
 	return l.runtimeOps.seedWorkspace(ctx, hs, names, st, hooks)

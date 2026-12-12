@@ -1,4 +1,4 @@
-package ward
+package reviewjournal
 
 import (
 	"bytes"
@@ -32,12 +32,12 @@ func TestDecodeRetainedCodexReviewPreservesInvalidUTF8(t *testing.T) {
 		t.Fatal(err)
 	}
 	binding := domain.ReviewRequestRecord{InvocationID: outcome.InvocationID, RunID: request.RunID, Round: 1, BaseSHA: request.BaseSHA, HeadSHA: request.HeadSHA}
-	journalBody, journalDigest := testReviewJournalBinding(t, codexReviewTopologyVersion, outcome.InvocationID)
+	journalBody, journalDigest := testReviewJournalBinding(t, CodexReviewTopologyVersion, outcome.InvocationID)
 	got, err := DecodeRetainedCodexReview(binding, requestBody, contentaddr.Sum(requestBody), "ready", body, contentaddr.Sum(append([]byte("ready\x00"), body...)), journalBody, journalDigest)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(got.Collection.Events, append(events, '\n')) || collectionEvidence(codexReviewProvider{}, *got.Collection) != outcome.CollectionEvidence {
+	if !bytes.Equal(got.Collection.Events, append(events, '\n')) || CollectionEvidence(CodexReviewReading{}, *got.Collection) != outcome.CollectionEvidence {
 		t.Fatal("retained bytes no longer match their authenticated collection evidence")
 	}
 }
@@ -62,7 +62,7 @@ func TestServableCollectionWithholdsCredential(t *testing.T) {
 			t.Fatal(err)
 		}
 		binding := domain.ReviewRequestRecord{InvocationID: outcome.InvocationID, RunID: request.RunID, Round: 1, BaseSHA: request.BaseSHA, HeadSHA: request.HeadSHA}
-		journalBody, journalDigest := testReviewJournalBinding(t, codexReviewTopologyVersion, outcome.InvocationID)
+		journalBody, journalDigest := testReviewJournalBinding(t, CodexReviewTopologyVersion, outcome.InvocationID)
 		got, err := DecodeRetainedCodexReview(binding, requestBody, contentaddr.Sum(requestBody), "ready", body, contentaddr.Sum(append([]byte("ready\x00"), body...)), journalBody, journalDigest)
 		if err != nil {
 			t.Fatal(err)
@@ -122,18 +122,18 @@ func TestDecodeRetainedCodexReview(t *testing.T) {
 		t.Run(corruption, func(t *testing.T) {
 			outcome := codexGoldenReviewOutcome("{}")
 			admission := testRecordedReviewAdmission("run-golden")
-			topology := codexReviewTopologyVersion
+			topology := CodexReviewTopologyVersion
 			switch corruption {
 			case "claude", "codex binding over claude evidence":
 				outcome = claudeGoldenReviewOutcome(`{"type":"result","is_error":false,"result":"reviewed"}`)
 				admission = testClaudeReviewAdmission("run-golden")
 				if corruption == "claude" {
-					topology = claudeReviewTopologyVersion
+					topology = ClaudeReviewTopologyVersion
 				}
 			case "codex v2 topology":
 				topology = "codex_review_read_only_v2"
 			case "claude binding over codex evidence":
-				topology = claudeReviewTopologyVersion
+				topology = ClaudeReviewTopologyVersion
 			case "binding unknown topology":
 				topology = "unknown_review_read_only_v1"
 			case "failure evidence without binding":
@@ -180,11 +180,11 @@ func TestDecodeRetainedCodexReview(t *testing.T) {
 				outcome.Collection.Events = []byte("tampered")
 			case "provider":
 				outcome.Result.CompletionEvidence, _ = reviewResultEvidence(
-					claudeReviewProvider{}, *outcome.Result, outcome.CollectionEvidence)
+					ClaudeReviewReading{}, *outcome.Result, outcome.CollectionEvidence)
 			case "returned admission":
 				outcome.Result.Admission.LineageGroup = "another-lineage"
 				outcome.Result.CompletionEvidence, _ = reviewResultEvidence(
-					codexReviewProvider{}, *outcome.Result, outcome.CollectionEvidence)
+					CodexReviewReading{}, *outcome.Result, outcome.CollectionEvidence)
 			case "state":
 				state = "unknown"
 			}
@@ -242,7 +242,7 @@ func TestDecodeRetainedCodexReview(t *testing.T) {
 
 func claudeGoldenReviewOutcome(events string) CodexReviewSourceOutcome {
 	source := newFixedReviewSource()
-	source.cfg.provider = claudeReviewProvider{}
+	source.provider = ClaudeReviewReading{}
 	req := exec.ReviewRequest{
 		Admission:    testClaudeReviewAdmission("run-golden"),
 		RunID:        "run-golden",
@@ -257,7 +257,7 @@ func claudeGoldenReviewOutcome(events string) CodexReviewSourceOutcome {
 
 func testReviewJournalBinding(t *testing.T, topologyVersion string, runID domain.InvocationID) ([]byte, string) {
 	t.Helper()
-	body, err := json.Marshal(CodexReviewJournalBinding{TopologyVersion: topologyVersion, RunID: string(runID)})
+	body, err := json.Marshal(map[string]string{"topology_version": topologyVersion, "run_id": string(runID)})
 	if err != nil {
 		t.Fatal(err)
 	}

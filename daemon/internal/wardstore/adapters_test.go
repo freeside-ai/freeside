@@ -13,6 +13,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/domain/domaintest"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -323,13 +324,13 @@ func TestCodexReviewJournalRoundTripsLifecycleAcrossStoreReopen(t *testing.T) {
 		CompletedAt:         when,
 	}
 	collectionEvidence := domain.Digest("sha256:" + strings.Repeat("c", 64))
-	result.CompletionEvidence, err = ward.CodexReviewResultEvidence(result, collectionEvidence)
+	result.CompletionEvidence, err = reviewjournal.CodexReviewResultEvidence(result, collectionEvidence)
 	if err != nil {
 		t.Fatal(err)
 	}
-	outcome := ward.CodexReviewSourceOutcome{
+	outcome := reviewjournal.CodexReviewSourceOutcome{
 		InvocationID: domain.InvocationID(runID), Result: &result, CollectionEvidence: collectionEvidence,
-		Collection: &ward.CodexReviewRetainedCollection{Result: []byte("{}"), Events: []byte("ev\n")},
+		Collection: &reviewjournal.CodexReviewRetainedCollection{Result: []byte("{}"), Events: []byte("ev\n")},
 	}
 	if err := adapters.Journal.PutCodexReviewOutcome(ctx, runID, outcome); err != nil {
 		t.Fatal(err)
@@ -397,17 +398,17 @@ func TestPutCodexReviewOutcomeRefusesUnresolvableEvidence(t *testing.T) {
 		InstructionDigest:   domain.Digest("sha256:" + strings.Repeat("d", 64)),
 		CompletedAt:         time.Date(2026, 8, 3, 12, 0, 0, 0, time.UTC),
 	}
-	result.CompletionEvidence, err = ward.CodexReviewResultEvidence(result, collectionEvidence)
+	result.CompletionEvidence, err = reviewjournal.CodexReviewResultEvidence(result, collectionEvidence)
 	if err != nil {
 		t.Fatal(err)
 	}
-	outcome := ward.CodexReviewSourceOutcome{
+	outcome := reviewjournal.CodexReviewSourceOutcome{
 		InvocationID: domain.InvocationID(runID), Result: &result, CollectionEvidence: collectionEvidence,
 	}
 	if err := adapters.Journal.PutCodexReviewOutcome(ctx, runID, outcome); !errors.Is(err, domain.ErrInvalidReviewCompletionEvidence) {
 		t.Fatalf("put outcome without retained collection = %v, want ErrInvalidReviewCompletionEvidence", err)
 	}
-	if _, _, err := adapters.Journal.GetCodexReviewOutcome(ctx, runID); !errors.Is(err, ward.ErrCodexReviewOutcomeNotFound) {
+	if _, _, err := adapters.Journal.GetCodexReviewOutcome(ctx, runID); !errors.Is(err, reviewjournal.ErrCodexReviewOutcomeNotFound) {
 		t.Fatalf("refused outcome reached the store: %v", err)
 	}
 }

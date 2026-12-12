@@ -10,31 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
-	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
-
-const (
-	maxCodexReviewResultBytes = 1 << 20
-	maxCodexReviewEventsBytes = 8 << 20
-)
-
-type CodexReviewCollection struct {
-	ExitStatus          int
-	Result              []byte
-	Events              []byte
-	ConfigurationDigest domain.Digest
-}
-
-func (c CodexReviewCollection) retained() CodexReviewRetainedCollection {
-	return CodexReviewRetainedCollection{ExitStatus: c.ExitStatus, Result: c.Result, Events: c.Events}
-}
-
-type CodexReviewRetainedCollection struct {
-	ExitStatus int    `json:"exit_status"`
-	Result     []byte `json:"result"`
-	Events     []byte `json:"events"`
-}
 
 func (b *CodexReviewLifecycle) InspectCodexReview(
 	ctx context.Context, cfg CodexReviewConfig, runID string,
@@ -129,12 +105,12 @@ func (b *CodexReviewLifecycle) readCodexReviewOutput(
 		return CodexReviewCollection{}, errors.Join(ErrCodexReviewOutputInvalid,
 			failf(CheckControlPlaneIsolation, "Codex review status is invalid"))
 	}
-	events, err := read(codexReviewEventsPath, maxCodexReviewEventsBytes)
+	events, err := read(codexReviewEventsPath, MaxReviewEventsBytes)
 	if err != nil {
 		return CodexReviewCollection{}, err
 	}
 	collection := CodexReviewCollection{ExitStatus: status, Events: events}
-	result, found, err := readOptional(codexReviewResultPath, maxCodexReviewResultBytes)
+	result, found, err := readOptional(codexReviewResultPath, MaxReviewResultBytes)
 	if err != nil {
 		return collection, err
 	}

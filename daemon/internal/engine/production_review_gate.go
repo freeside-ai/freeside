@@ -17,9 +17,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/gitrun"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 type productionReviewGateState uint8
@@ -2058,7 +2058,7 @@ func (w *productionPublicationWorkflow) recordReviewRequest(ctx context.Context,
 			return err
 		}
 		binding := domain.ReviewRequestRecord{InvocationID: id, RunID: req.RunID, Round: req.Round, BaseSHA: req.BaseSHA, HeadSHA: req.HeadSHA}
-		original, err := ward.DecodeRetainedCodexReviewRequestFacts(binding, row.Body, row.BodyDigest)
+		original, err := reviewjournal.DecodeRetainedCodexReviewRequestFacts(binding, row.Body, row.BodyDigest)
 		if err != nil {
 			return err
 		}

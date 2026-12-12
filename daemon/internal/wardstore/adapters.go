@@ -10,6 +10,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
@@ -179,20 +180,20 @@ func (a *Journal) GetCodexReviewRequest(
 		return exec.ReviewRequest{}, err
 	}
 	if err := verifyCodexReviewBody(record); err != nil {
-		return exec.ReviewRequest{}, errors.Join(ward.ErrCodexReviewRequestRejected, err)
+		return exec.ReviewRequest{}, errors.Join(reviewjournal.ErrCodexReviewRequestRejected, err)
 	}
 	request, err := decodeCodexReview[exec.ReviewRequest](record.Body)
 	if err != nil {
-		return exec.ReviewRequest{}, errors.Join(ward.ErrCodexReviewRequestRejected, err)
+		return exec.ReviewRequest{}, errors.Join(reviewjournal.ErrCodexReviewRequestRejected, err)
 	}
 	if err := request.Validate(); err != nil {
-		return exec.ReviewRequest{}, errors.Join(ward.ErrCodexReviewRequestRejected, err)
+		return exec.ReviewRequest{}, errors.Join(reviewjournal.ErrCodexReviewRequestRejected, err)
 	}
 	return request, nil
 }
 
 func (a *Journal) PutCodexReviewOutcome(
-	ctx context.Context, id string, outcome ward.CodexReviewSourceOutcome,
+	ctx context.Context, id string, outcome reviewjournal.CodexReviewSourceOutcome,
 ) error {
 	if err := outcome.Validate(); err != nil {
 		return err
@@ -211,7 +212,7 @@ func (a *Journal) PutCodexReviewOutcome(
 
 func (a *Journal) GetCodexReviewOutcome(
 	ctx context.Context, id string,
-) (ward.CodexReviewSourceOutcome, bool, error) {
+) (reviewjournal.CodexReviewSourceOutcome, bool, error) {
 	var record store.CodexReviewOpaqueRecord
 	err := a.store.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
@@ -220,26 +221,26 @@ func (a *Journal) GetCodexReviewOutcome(
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return ward.CodexReviewSourceOutcome{}, false, ward.ErrCodexReviewOutcomeNotFound
+			return reviewjournal.CodexReviewSourceOutcome{}, false, reviewjournal.ErrCodexReviewOutcomeNotFound
 		}
-		return ward.CodexReviewSourceOutcome{}, false, err
+		return reviewjournal.CodexReviewSourceOutcome{}, false, err
 	}
 	if err := verifyCodexReviewStateBody(record); err != nil {
-		return ward.CodexReviewSourceOutcome{}, false, errors.Join(
-			ward.ErrCodexReviewOutcomeRejected, err)
+		return reviewjournal.CodexReviewSourceOutcome{}, false, errors.Join(
+			reviewjournal.ErrCodexReviewOutcomeRejected, err)
 	}
-	outcome, err := decodeCodexReview[ward.CodexReviewSourceOutcome](record.Body)
+	outcome, err := decodeCodexReview[reviewjournal.CodexReviewSourceOutcome](record.Body)
 	if err != nil {
-		return ward.CodexReviewSourceOutcome{}, false,
-			errors.Join(ward.ErrCodexReviewOutcomeRejected, err)
+		return reviewjournal.CodexReviewSourceOutcome{}, false,
+			errors.Join(reviewjournal.ErrCodexReviewOutcomeRejected, err)
 	}
 	if err := outcome.Validate(); err != nil {
-		return ward.CodexReviewSourceOutcome{}, false,
-			errors.Join(ward.ErrCodexReviewOutcomeRejected, err)
+		return reviewjournal.CodexReviewSourceOutcome{}, false,
+			errors.Join(reviewjournal.ErrCodexReviewOutcomeRejected, err)
 	}
 	if outcome.InvocationID != domain.InvocationID(id) {
-		return ward.CodexReviewSourceOutcome{}, false,
-			errors.Join(ward.ErrCodexReviewOutcomeRejected, domain.ErrParentKeyMismatch)
+		return reviewjournal.CodexReviewSourceOutcome{}, false,
+			errors.Join(reviewjournal.ErrCodexReviewOutcomeRejected, domain.ErrParentKeyMismatch)
 	}
 	return outcome, record.State == "ready", nil
 }
