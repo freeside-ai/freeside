@@ -26,7 +26,7 @@ func (s *Service) completeTask(ctx context.Context, in ClientCommand) (CommandRe
 		ExpectedSyncEpoch:     in.CompleteTask.ExpectedSyncEpoch,
 		ExpectedEntityVersion: in.ExpectedEntityVersion,
 	}
-	if request.Validate() != nil || !reflect.ValueOf(in.SubmitTask).IsZero() || !reflect.ValueOf(in.Payload).IsZero() || !reflect.ValueOf(in.StopTask).IsZero() {
+	if request.Validate() != nil || !reflect.ValueOf(in.SubmitTask).IsZero() || !reflect.ValueOf(in.Payload).IsZero() || !reflect.ValueOf(in.StopTask).IsZero() || !reflect.ValueOf(in.DeleteTask).IsZero() {
 		return CommandResult{}, ErrInvalidCompleteTaskPayload
 	}
 	var result CommandResult
@@ -44,7 +44,7 @@ func (s *Service) completeTask(ctx context.Context, in ClientCommand) (CommandRe
 			} else if !errors.Is(err, store.ErrNotFound) {
 				return err
 			}
-			task, err := tx.GetTask(ctx, request.TaskID)
+			task, err := visibleTask(ctx, &tx.ReadTx, request.TaskID)
 			if err != nil {
 				return err
 			}

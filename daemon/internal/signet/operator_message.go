@@ -122,7 +122,7 @@ func (s *Service) withRevision(ctx context.Context, m domain.OperatorMessage) (d
 }
 
 func requireCordonedWriter(ctx context.Context, tx *store.ReadTx, runID domain.RunID, id domain.InvocationID) error {
-	run, err := tx.GetRun(ctx, runID)
+	run, err := visibleRun(ctx, tx, runID)
 	if err != nil {
 		return err
 	}

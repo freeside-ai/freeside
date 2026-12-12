@@ -17,6 +17,7 @@ type ClientCommand struct {
 	Payload               DecisionPayload
 	StopTask              StopTaskPayload
 	CompleteTask          CompleteTaskPayload
+	DeleteTask            DeleteTaskPayload
 	SubmitTask            SubmitTaskPayload
 	RefreshUsage          RefreshUsagePayload
 	ReassignCollector     ReassignCollectorPayload
@@ -207,6 +208,7 @@ type CommandResult struct {
 	Record          domain.Command
 	Stop            *domain.StopTaskReceipt
 	Complete        *domain.CompleteTaskReceipt
+	Delete          *domain.DeleteTaskReceipt
 	Submission      *domain.TaskSubmission
 	Receipt         *domain.CommandReceipt
 	OperatorMessage *domain.OperatorMessage
@@ -239,6 +241,11 @@ func (r CommandResult) MarshalJSON() ([]byte, error) {
 			Kind domain.CommandKind `json:"kind"`
 			domain.CompleteTaskReceipt
 		}{domain.CommandKindCompleteTask, *r.Complete}
+	} else if r.Delete != nil {
+		wire.Record = struct {
+			Kind domain.CommandKind `json:"kind"`
+			domain.DeleteTaskReceipt
+		}{domain.CommandKindDeleteTask, *r.Delete}
 	} else if r.Receipt != nil {
 		record, err := kindedReceiptRecord(*r.Receipt)
 		if err != nil {

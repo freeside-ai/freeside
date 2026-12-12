@@ -166,6 +166,10 @@ func projectTaskSnapshot(
 	} else {
 		value.Lifecycle = task.DisplayLifecycle(nil)
 	}
+	pendingDeletion, err := tx.TaskDeletionPending(ctx, task)
+	if err != nil {
+		return TaskSnapshot{}, err
+	}
 	pendingCompletion, err := tx.TaskCompletionPending(ctx, task)
 	if err != nil {
 		return TaskSnapshot{}, err
@@ -173,6 +177,10 @@ func projectTaskSnapshot(
 	if pendingCompletion {
 		completing := domain.TaskCompleting
 		value.Lifecycle = &completing
+	}
+	if pendingDeletion {
+		deleting := domain.TaskDeleting
+		value.Lifecycle = &deleting
 	}
 	for _, fact := range task.LifecycleFacts {
 		if fact.RecordedAt.After(value.LastActivityAt) {

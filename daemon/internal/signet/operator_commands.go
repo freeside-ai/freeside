@@ -129,7 +129,7 @@ func (*RoutingPolicyRejectionError) Error() string { return "the routing policy 
 func (in ClientCommand) operatorArmOnly() bool {
 	set := 0
 	for _, arm := range []any{
-		in.Payload, in.StopTask, in.SubmitTask,
+		in.Payload, in.StopTask, in.CompleteTask, in.DeleteTask, in.SubmitTask,
 		in.RefreshUsage, in.ReassignCollector, in.ChangeTaskLine, in.SetRoutingPolicy, in.MoveParkedTask,
 		in.SetWorkflowPolicy, in.SendWriterMessage,
 	} {
@@ -281,6 +281,9 @@ func (s *Service) changeTaskLine(ctx context.Context, in ClientCommand) (Command
 			if s.taskLineChanger == nil {
 				return domain.CommandReceipt{}, ErrOperatorSettingUnavailable
 			}
+			if err := requireVisibleTask(ctx, &tx.ReadTx, p.TaskID); err != nil {
+				return domain.CommandReceipt{}, err
+			}
 			if p.Selection != nil {
 				if err := validateLineSelection(ctx, &tx.ReadTx, *p.Selection, "selection"); err != nil {
 					return domain.CommandReceipt{}, err
@@ -401,7 +404,7 @@ func (s *Service) moveParkedTask(ctx context.Context, in ClientCommand) (Command
 			if s.parkedTaskMover == nil {
 				return domain.CommandReceipt{}, ErrOperatorSettingUnavailable
 			}
-			if _, err := tx.GetTask(ctx, request.TaskID); err != nil {
+			if _, err := visibleTask(ctx, &tx.ReadTx, request.TaskID); err != nil {
 				return domain.CommandReceipt{}, err
 			}
 			receipt, err := s.parkedTaskMover(ctx, tx, request, now)

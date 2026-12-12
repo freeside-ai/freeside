@@ -248,6 +248,9 @@ func reattemptProductionRunTx(
 		if task.Cancellation != nil {
 			return store.ErrTaskCancellationFenced
 		}
+		if err := tx.RequireTaskNotDeleted(ctx, task.ID); err != nil {
+			return err
+		}
 
 		resolved, err := domain.NewResolvedPolicy(attempt.ImplementationRunID, parentPolicy.Keys)
 		if err != nil {

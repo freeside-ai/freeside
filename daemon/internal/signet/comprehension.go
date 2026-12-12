@@ -81,7 +81,7 @@ func (s *Service) recordComprehensionEvent(
 	if device.Status != domain.DeviceActive {
 		return domain.ComprehensionEvent{}, fmt.Errorf("device %q: %w", in.DeviceID, ErrDeviceNotActive)
 	}
-	if _, err := tx.GetAttentionItem(ctx, in.ItemID); err != nil {
+	if _, _, err := visibleItem(ctx, &tx.ReadTx, in.ItemID); err != nil {
 		return domain.ComprehensionEvent{}, err
 	}
 	event, err := domain.NewComprehensionEvent(in, s.now().UTC())

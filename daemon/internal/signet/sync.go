@@ -300,6 +300,33 @@ func (s *Service) Bootstrap(ctx context.Context) (BootstrapSnapshot, error) {
 		if err != nil {
 			return fmt.Errorf("configured projects: %w", err)
 		}
+		deleted, err := loadDeletedTasks(ctx, tx)
+		if err != nil {
+			return err
+		}
+		runs = deleted.visibleRuns(runs)
+		tasks = slices.DeleteFunc(tasks, func(task store.Snapshotted[domain.Task]) bool { return deleted[task.Value.ID] })
+		items, hiddenItems, err := deleted.visibleItems(ctx, tx, items)
+		if err != nil {
+			return err
+		}
+		if schedules, err = deleted.visibleSchedules(ctx, tx, schedules); err != nil {
+			return err
+		}
+		hidden := make(map[domain.ItemID]bool, len(hiddenItems))
+		hiddenConversations := make(map[domain.ConversationID]bool)
+		for _, item := range hiddenItems {
+			hidden[item.ID] = true
+			if item.ConversationID != nil {
+				hiddenConversations[*item.ConversationID] = true
+			}
+		}
+		deliveries = slices.DeleteFunc(deliveries, func(delivery store.Snapshotted[domain.AttentionDelivery]) bool {
+			return hidden[delivery.Value.ItemID]
+		})
+		conversations = slices.DeleteFunc(conversations, func(conversation store.Snapshotted[domain.Conversation]) bool {
+			return hiddenConversations[conversation.Value.ID]
+		})
 
 		out = BootstrapSnapshot{
 			SyncEpoch: state.SyncEpoch, Revision: state.Revision,
@@ -519,6 +546,13 @@ func (s *Service) ListAttentionItems(ctx context.Context) ([]AttentionItemSnapsh
 		if err != nil {
 			return err
 		}
+		deleted, err := loadDeletedTasks(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if values, _, err = deleted.visibleItems(ctx, tx, values); err != nil {
+			return err
+		}
 		out = make([]AttentionItemSnapshot, 0, len(values))
 		for _, value := range values {
 			if err := validateSnapshot(state, value.Snapshot); err != nil {
@@ -551,7 +585,7 @@ func (s *Service) GetAttentionItem(ctx context.Context, id domain.ItemID) (Atten
 		if err != nil {
 			return err
 		}
-		item, snapshot, err := tx.GetAttentionItemSnapshot(ctx, id)
+		item, snapshot, err := visibleItem(ctx, tx, id)
 		if err != nil {
 			return err
 		}
@@ -585,7 +619,7 @@ func (s *Service) GetTaskProposalFacts(ctx context.Context, id domain.ItemID) (T
 		if err != nil {
 			return err
 		}
-		item, snapshot, err := tx.GetAttentionItemSnapshot(ctx, id)
+		item, snapshot, err := visibleItem(ctx, tx, id)
 		if err != nil {
 			return err
 		}
@@ -645,7 +679,7 @@ func (s *Service) GetEffectProposalFacts(ctx context.Context, id domain.ItemID) 
 		if err != nil {
 			return err
 		}
-		item, snapshot, err := tx.GetAttentionItemSnapshot(ctx, id)
+		item, snapshot, err := visibleItem(ctx, tx, id)
 		if err != nil {
 			return err
 		}
@@ -870,7 +904,7 @@ func (s *Service) ListAttentionItemDeliveries(ctx context.Context, id domain.Ite
 		if err != nil {
 			return err
 		}
-		_, itemState, err := tx.GetAttentionItemSnapshot(ctx, id)
+		_, itemState, err := visibleItem(ctx, tx, id)
 		if err != nil {
 			return err
 		}
@@ -897,7 +931,17 @@ func (s *Service) ListAttentionItemDeliveries(ctx context.Context, id domain.Ite
 }
 
 func (s *Service) ListSchedules(ctx context.Context) ([]ScheduleSnapshot, error) {
-	state, values, err := readSnapshots(ctx, s.store, (*store.ReadTx).ListSchedules)
+	state, values, err := readSnapshots(ctx, s.store, func(tx *store.ReadTx, ctx context.Context) ([]store.Snapshotted[domain.Schedule], error) {
+		schedules, err := tx.ListSchedules(ctx)
+		if err != nil {
+			return nil, err
+		}
+		deleted, err := loadDeletedTasks(ctx, tx)
+		if err != nil {
+			return nil, err
+		}
+		return deleted.visibleSchedules(ctx, tx, schedules)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("list schedules: %w", err)
 	}
@@ -926,6 +970,11 @@ func (s *Service) ListRuns(ctx context.Context) ([]RunSnapshot, error) {
 		if err != nil {
 			return err
 		}
+		deleted, err := loadDeletedTasks(ctx, tx)
+		if err != nil {
+			return err
+		}
+		values = deleted.visibleRuns(values)
 		items, err := tx.ListAttentionItems(ctx)
 		if err != nil {
 			return err
@@ -982,7 +1031,7 @@ func (s *Service) GetRun(ctx context.Context, id domain.RunID) (RunSnapshot, err
 		if err := validateServerState(state); err != nil {
 			return err
 		}
-		value, err := tx.GetRunSnapshot(ctx, id)
+		value, err := visibleRunSnapshot(ctx, tx, id)
 		if err != nil {
 			return err
 		}
@@ -1013,7 +1062,7 @@ func (s *Service) GetRunTimeline(ctx context.Context, id domain.RunID) (RunTimel
 		if err := validateServerState(state); err != nil {
 			return err
 		}
-		run, err := tx.GetRunSnapshot(ctx, id)
+		run, err := visibleRunSnapshot(ctx, tx, id)
 		if err != nil {
 			return err
 		}
@@ -1057,6 +1106,9 @@ func (s *Service) GetConversation(ctx context.Context, id domain.ConversationID)
 			return err
 		}
 		if err := validateServerState(state); err != nil {
+			return err
+		}
+		if err := requireVisibleConversation(ctx, tx, id); err != nil {
 			return err
 		}
 		value, err := tx.GetConversationSnapshot(ctx, id)

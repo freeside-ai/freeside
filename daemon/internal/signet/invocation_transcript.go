@@ -64,7 +64,7 @@ func (s *Service) GetInvocationTranscript(
 	var servedLive bool
 	var messages []domain.OperatorMessage
 	err := s.store.Read(ctx, func(tx *store.ReadTx) error {
-		run, err := tx.GetRun(ctx, runID)
+		run, err := visibleRun(ctx, tx, runID)
 		if err != nil {
 			return err
 		}

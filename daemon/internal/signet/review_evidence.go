@@ -77,7 +77,7 @@ func retainedReviewEvidence(ctx context.Context, tx *store.ReadTx, runID domain.
 func (s *Service) GetReviewEvidence(ctx context.Context, runID domain.RunID, roundNumber int) (ReviewEvidence, error) {
 	var evidence ReviewEvidence
 	err := s.store.Read(ctx, func(tx *store.ReadTx) error {
-		if _, err := tx.GetRun(ctx, runID); err != nil {
+		if _, err := visibleRun(ctx, tx, runID); err != nil {
 			return err
 		}
 		facts, err := runReviewFacts(ctx, tx, runID, nil)

@@ -45,7 +45,7 @@ func (s *Service) submitDelivery(
 		if err := gateActiveOperator(ctx, tx, deviceID); err != nil {
 			return err
 		}
-		item, _, err := tx.GetAttentionItemSnapshot(ctx, itemID)
+		item, _, err := visibleItem(ctx, &tx.ReadTx, itemID)
 		if err != nil {
 			return err
 		}
@@ -144,6 +144,9 @@ func (s *Service) RecordDeliveryOpened(ctx context.Context, itemID domain.ItemID
 		if err := gateActiveOperator(ctx, tx, deviceID); err != nil {
 			return err
 		}
+		if _, _, err := visibleItem(ctx, &tx.ReadTx, itemID); err != nil {
+			return err
+		}
 		row, err := tx.GetAttentionDelivery(ctx, itemID, deviceID, channel, attempt)
 		if err != nil {
 			return err
@@ -181,7 +184,7 @@ func (s *Service) ReportDeliveryOpened(ctx context.Context, itemID domain.ItemID
 		if err != nil {
 			return err
 		}
-		_, itemState, err := tx.GetAttentionItemSnapshot(ctx, itemID)
+		_, itemState, err := visibleItem(ctx, tx, itemID)
 		if err != nil {
 			return err
 		}

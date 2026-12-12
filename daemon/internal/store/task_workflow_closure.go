@@ -189,6 +189,13 @@ func (tx *WriteTx) CloseTaskWorkflow(ctx context.Context, taskID domain.TaskID, 
 }
 
 func (tx *ReadTx) RequireRunWorkflowOpen(ctx context.Context, runID domain.RunID) error {
+	if err := tx.requireRunTaskNotDeleted(ctx, runID); err != nil {
+		return err
+	}
+	return tx.requireRunEpisodeOpen(ctx, runID)
+}
+
+func (tx *ReadTx) requireRunEpisodeOpen(ctx context.Context, runID domain.RunID) error {
 	closures, err := tx.ListTaskWorkflowClosures(ctx)
 	if err != nil || len(closures) == 0 {
 		return err
@@ -319,6 +326,13 @@ func (tx *ReadTx) AttentionItemWorkflowEpisode(ctx context.Context, item domain.
 }
 
 func (tx *ReadTx) RequireItemWorkflowOpen(ctx context.Context, item domain.AttentionItem) error {
+	if err := tx.requireItemTaskNotDeleted(ctx, item); err != nil {
+		return err
+	}
+	return tx.requireItemEpisodeOpen(ctx, item)
+}
+
+func (tx *ReadTx) requireItemEpisodeOpen(ctx context.Context, item domain.AttentionItem) error {
 	closures, err := tx.ListTaskWorkflowClosures(ctx)
 	if err != nil || len(closures) == 0 {
 		return err

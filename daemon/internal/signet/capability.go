@@ -56,7 +56,7 @@ func (s *Service) DeriveActionSurface(
 		if err != nil {
 			return err
 		}
-		if _, err := tx.GetAttentionItem(ctx, itemID); err != nil {
+		if _, _, err := visibleItem(ctx, &tx.ReadTx, itemID); err != nil {
 			return err
 		}
 		surface, err := tx.DecisionSurface(ctx, itemID)

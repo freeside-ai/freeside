@@ -59,7 +59,7 @@ func (tx *WriteTx) StopTask(ctx context.Context, request domain.StopTaskRequest,
 	if err := tx.rejectTaskCommandID(ctx, request.CommandID); err != nil {
 		return empty, Snapshot{}, err
 	}
-	task, err := tx.GetTask(ctx, request.TaskID)
+	task, err := tx.undeletedTask(ctx, request.TaskID)
 	if err != nil {
 		return empty, Snapshot{}, err
 	}
@@ -239,17 +239,26 @@ func (tx *WriteTx) AcknowledgeTaskCancellation(ctx context.Context, ack domain.T
 		return false, err
 	}
 	if ack.State == domain.TaskCancellationConfirmed {
-		pending, err := tx.TaskCompletionPending(ctx, task)
+		deleteCommand, err := tx.pendingTaskDeleteCommand(ctx, task)
 		if err != nil {
 			return false, err
 		}
-		if pending {
+		completing, err := tx.TaskCompletionPending(ctx, task)
+		if err != nil {
+			return false, err
+		}
+		if completing {
 			if err := tx.recordOperatorCompletion(ctx, task, *task.CurrentStart(), ack.RecordedAt); err != nil {
 				return false, err
 			}
 		} else if domain.TaskWIP(task) {
 			if _, err := tx.AbandonTask(ctx, task.ID, ack.RecordedAt); err != nil {
 				return false, err
+			}
+		}
+		if deleteCommand != "" {
+			if err := tx.commitTaskDeletion(ctx, task, deleteCommand, ack.RecordedAt); err != nil {
+				return false, fmt.Errorf("%w: %w", ErrTaskDeletionIncomplete, err)
 			}
 		}
 		if _, err := tx.tx.ExecContext(ctx, releaseTaskVerificationReservationsSQL,
