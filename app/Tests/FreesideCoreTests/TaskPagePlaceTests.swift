@@ -389,6 +389,16 @@ import Testing
                     """
             }
 
+            var movement: Comment {
+                let path = samples.reduce(into: [CGFloat]()) { path, offset in
+                    if path.last != offset { path.append(offset) }
+                }
+                return """
+                    \(geometry)
+                    offsets since the move began: \(path.map { "\($0)" }.joined(separator: ", "))
+                    """
+            }
+
             func settle(_ seconds: Double = 0.5) async throws {
                 let end = Date().addingTimeInterval(seconds)
                 while Date() < end {
@@ -411,6 +421,12 @@ import Testing
                     try await settle(0.05)
                 }
                 try await settle(0.3)
+            }
+
+            func settleUntilGliding(from start: CGFloat) async throws {
+                let deadline = Date().addingTimeInterval(30)
+                while abs(offset - start) <= 0.5, Date() < deadline { try await settle(0.005) }
+                try #require(abs(offset - start) > 0.5, "the glide began\n\(geometry)")
             }
 
             func scroll(by distance: CGFloat) async throws {
@@ -802,15 +818,67 @@ import Testing
             #expect(page.memory.cardOpenings == openings)
 
             try await page.scrollIntoTheRail()
+            page.samples = []
             page.navigation.route(toLinkedItem: Page.question.item.id)
             try await page.settle(until: { page.memory.anchor == .section(.decisions) })
-            #expect(page.memory.anchor == .section(.decisions))
+            #expect(page.memory.anchor == .section(.decisions), page.movement)
 
             let beforeReveal = page.offset
             page.reveal.request = .init(itemID: Page.question.item.id, nonce: UUID())
             try await page.settle(until: { page.reveal.request == nil && page.offset > beforeReveal })
             #expect(page.disclosures.isExpanded(.identifiers, taskID: page.task.task.id))
             #expect(page.offset > beforeReveal)
+        }
+
+        @Test func contentArrivingDuringTheMoveStillLandsOnTheCard() async throws {
+            let page = try await Page()
+            defer { page.close() }
+            try await page.refresh { $0.items.append(Page.question) }
+            page.navigation.route(to: .attentionItem(Page.question.item.id))
+            try await page.settle(until: { page.memory.anchor == .section(.decisions) })
+            let cardOffset = page.offset
+
+            try await page.scrollIntoTheRail()
+            let readingOffset = page.offset
+            page.samples = []
+            page.navigation.route(toLinkedItem: Page.question.item.id)
+            try await page.settleUntilGliding(from: readingOffset)
+            try await page.refresh { $0.items.append(Page.sibling) }
+            try await page.settle(until: {
+                page.memory.anchor == .section(.decisions)
+                    && page.probe.oneLineItemIDs == [Page.sibling.item.id]
+            })
+            #expect(page.probe.oneLineItemIDs == [Page.sibling.item.id])
+            #expect(page.memory.anchor == .section(.decisions), page.movement)
+            #expect(abs(page.offset - cardOffset) <= 1, page.movement)
+        }
+
+        @Test func aMoveAskedForDuringAnotherStillRuns() async throws {
+            let page = try await Page()
+            defer { page.close() }
+            try await page.refresh { $0.items += [Page.question, Page.sibling] }
+
+            try await page.scrollIntoTheRail()
+            var readingOffset = page.offset
+            page.samples = []
+            page.navigation.route(to: .attentionItem(Page.sibling.item.id))
+            try await page.settleUntilGliding(from: readingOffset)
+            page.navigation.route(to: .attentionItem(Page.question.item.id))
+            try await page.settle(until: { page.memory.anchor == .section(.decisions) })
+            #expect(page.lead == Page.question.item.id)
+            #expect(page.memory.anchor == .section(.decisions), page.movement)
+
+            try await page.scrollIntoTheRail()
+            readingOffset = page.offset
+            page.samples = []
+            page.navigation.route(toLinkedItem: Page.question.item.id)
+            try await page.settleUntilGliding(from: readingOffset)
+            page.reveal.request = .init(itemID: Page.question.item.id, nonce: UUID())
+            try await page.settle(until: { page.reveal.request == nil })
+            try await page.settle(1)
+            let footer = try #require(page.probe.holdTops["page:identifiers"])
+            #expect(page.disclosures.isExpanded(.identifiers, taskID: page.task.task.id))
+            #expect(abs(page.offset - min(footer, page.maxOffset)) <= 1, page.movement)
         }
 
         @Test func backToTaskFromAnEarlierCardReturnsToTheReadersPlace() async throws {

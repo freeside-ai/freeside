@@ -35,6 +35,7 @@ struct TaskPageView: View {
     private let scrollProxy: ScrollViewProxy?
     private let scrollBy: ((CGFloat) -> Void)?
     private let forgetCorrections: () -> Void
+    private let glide: TaskPageGlide?
     private let probe: TaskPagePlaceProbe?
     var screenshotTimeline: Components.Schemas.TaskTimeline?
     private let topMargin: CGFloat?
@@ -104,6 +105,7 @@ struct TaskPageView: View {
         onOpenTimelineItem: ((String) -> Void)? = nil, onReturnToTask: (() -> Void)? = nil,
         leadingItemID: String? = nil, leadingCard: AnyView? = nil, scrollProxy: ScrollViewProxy? = nil,
         scrollBy: ((CGFloat) -> Void)? = nil, forgetCorrections: @escaping () -> Void = {},
+        glide: TaskPageGlide? = nil,
         probe: TaskPagePlaceProbe? = nil,
         decisionIdentifiers: [AttentionDisplay.BindingRow] = [], identifiersReveals: Int = 0,
         identifiersOpenAtLaunch: Bool = false,
@@ -126,6 +128,7 @@ struct TaskPageView: View {
         self.scrollProxy = scrollProxy
         self.scrollBy = scrollBy
         self.forgetCorrections = forgetCorrections
+        self.glide = glide
         self.probe = probe
         self.topMargin = topMargin
         self.screenshotTimeline = screenshotTimeline
@@ -372,20 +375,51 @@ struct TaskPageView: View {
         return { key in holdMarker("card:" + key) }
     }
 
-    private func land(_ move: PendingMove, _ scroll: () -> Void) {
+    private func beginMove(_ move: PendingMove, _ scroll: @escaping () -> Void) {
         place.pendingMove = move
         place.moveCount += 1
         let count = place.moveCount
+        Task { @MainActor [place] in
+            try? await Task.sleep(for: .milliseconds(120))
+            guard place.moveCount == count else { return }
+            place.anchor = nil
+            land(move, count: count, scroll)
+        }
+    }
+
+    private func land(_ move: PendingMove, count: Int, _ scroll: @escaping () -> Void) {
         place.correctedPageTops = []
         forgetCorrections()
         withAnimation(.default, completionCriteria: .logicallyComplete) {
             scroll()
-        } completion: { [place] in
-            guard place.moveCount == count else { return }
-            place.pendingMove = nil
-            recordPlace()
-            scheduleReselect()
+        } completion: {
+            Task { @MainActor in
+                guard place.moveCount == count else { return }
+                guard let glide, drawsTarget(of: move) else { return finishMove() }
+                glide.whenOver { phase in
+                    guard place.moveCount == count else { return }
+                    if phase == .idle {
+                        var transaction = Transaction()
+                        transaction.disablesAnimations = true
+                        withTransaction(transaction, scroll)
+                    }
+                    finishMove()
+                }
+            }
         }
+    }
+
+    private func drawsTarget(of move: PendingMove) -> Bool {
+        switch move {
+        case .toCard: place.targetTops[.section(.decisions)] != nil
+        case .toIdentifiers: place.holdTops[.marker("page:identifiers")] != nil
+        }
+    }
+
+    private func finishMove() {
+        place.pendingMove = nil
+        recordWhereThePageRests()
+        scheduleReselect()
     }
 
     private var held: TaskPageMemory? {
@@ -395,7 +429,12 @@ struct TaskPageView: View {
     private var openItemIDs: Set<String> { Set(openItems.map(\.item.id)) }
 
     private func recordPlace() {
-        guard place.restored, !moveAwaited else { return }
+        guard !moveAwaited else { return }
+        recordWhereThePageRests()
+    }
+
+    private func recordWhereThePageRests() {
+        guard place.restored else { return }
         let anchor = TaskPageAnchor.reading(offsets: place.targetTops.mapValues { $0 - place.rowTop })
         guard anchor != place.anchor else { return }
         place.anchor = anchor
@@ -471,24 +510,12 @@ struct TaskPageView: View {
     }
 
     private func moveToOpenedCard() {
-        place.pendingMove = .toCard
-        Task { @MainActor [place] in
-            try? await Task.sleep(for: .milliseconds(120))
-            guard place.pendingMove == .toCard else { return }
-            place.anchor = nil
-            land(.toCard) { scrollProxy?.scrollTo(TaskPageAnchor.section(.decisions), anchor: .top) }
-        }
+        beginMove(.toCard) { scrollProxy?.scrollTo(TaskPageAnchor.section(.decisions), anchor: .top) }
     }
 
     private func revealIdentifiers() {
         identifiersFold.wrappedValue = true
-        place.pendingMove = .toIdentifiers
-        Task { @MainActor [place] in
-            try? await Task.sleep(for: .milliseconds(120))
-            guard place.pendingMove == .toIdentifiers else { return }
-            place.anchor = nil
-            land(.toIdentifiers) { scrollProxy?.scrollTo(IdentifiersFooter.top, anchor: .top) }
-        }
+        beginMove(.toIdentifiers) { scrollProxy?.scrollTo(IdentifiersFooter.top, anchor: .top) }
     }
 
     private func restorePlace() async {
@@ -1557,6 +1584,22 @@ private struct HoldMarker: ViewModifier {
     }
 }
 
+@MainActor final class TaskPageGlide {
+    private var phase = ScrollPhase.idle
+    private var onOver: ((ScrollPhase) -> Void)?
+
+    func enter(_ phase: ScrollPhase) {
+        self.phase = phase
+        guard phase != .animating, let onOver else { return }
+        self.onOver = nil
+        onOver(phase)
+    }
+
+    func whenOver(_ action: @escaping (ScrollPhase) -> Void) {
+        if phase == .animating { onOver = action } else { action(phase) }
+    }
+}
+
 struct TaskPageHost: View {
     @MainActor private final class Offset {
         var y: CGFloat = 0
@@ -1590,6 +1633,7 @@ struct TaskPageHost: View {
     @State private var identifiersReveals = 0
     @State private var position = ScrollPosition()
     @State private var offset = Offset()
+    @State private var glide = TaskPageGlide()
     #if os(iOS)
         @State private var footerHeight: CGFloat = 0
     #endif
@@ -1605,7 +1649,7 @@ struct TaskPageHost: View {
                     leadingItemID: leadingItemID,
                     leadingCard: leadingItemID.map { AnyView(card($0, seat(proxy)).id($0)) },
                     scrollProxy: proxy,
-                    scrollBy: scroll(by:), forgetCorrections: { offset.asked = nil }, probe: probe,
+                    scrollBy: scroll(by:), forgetCorrections: { offset.asked = nil }, glide: glide, probe: probe,
                     decisionIdentifiers: leadingItemID.flatMap { seatedIdentifiers[$0] } ?? [],
                     identifiersReveals: identifiersReveals,
                     identifiersOpenAtLaunch: identifiersOpenAtLaunch && leadingItemID != nil,
@@ -1613,6 +1657,7 @@ struct TaskPageHost: View {
             }
             .coordinateSpace(name: DecisionDetailView.scrollSpace)
             .scrollPosition($position)
+            .onScrollPhaseChange { _, phase in glide.enter(phase) }
             .onScrollGeometryChange(
                 for: ScrollReading.self,
                 of: { geometry in
