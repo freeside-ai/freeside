@@ -553,6 +553,81 @@ private final class CountingCacheStore: CacheStore, @unchecked Sendable {
         #expect(coordinator.taskTimelineLoadStates[taskID] == .unavailable)
     }
 
+    enum TimelineRead: CaseIterable {
+        case task, run, runPoll
+    }
+
+    @Test(arguments: TimelineRead.allCases)
+    func aTimelineNotFoundRemovesATaskDeletedElsewhere(_ read: TimelineRead) async throws {
+        let server = MockServer()
+        let cache = InMemoryCacheStore()
+        let earlier = makeCoordinator(server: server, cache: cache)
+        await earlier.refresh()
+        let runID = RunFixtures.activeRunID
+        let taskID = try #require(earlier.tasks.first { $0.task.run_ids.contains(runID) }).task.id
+        await earlier.refreshTaskTimeline(for: taskID)
+        await earlier.refreshTimeline(for: runID)
+        let coordinator = makeCoordinator(server: server, cache: cache)
+        await coordinator.refresh()
+        #expect(coordinator.taskTimelinesByTaskID[taskID] != nil)
+        #expect(coordinator.timelinesByRunID[runID] != nil)
+        let stop = try #require(coordinator.taskStop.prepare(taskID: taskID))
+        let completion = try #require(coordinator.taskCompletion.prepare(taskID: taskID))
+        let deletion = try #require(coordinator.taskDeletion.prepare(taskID: taskID))
+        #expect(coordinator.retainTaskStop(stop.entry))
+        #expect(coordinator.retainTaskCompletion(completion.entry))
+        #expect(coordinator.retainTaskDeletion(deletion.entry))
+
+        let other = makeCoordinator(server: server)
+        await other.refresh()
+        let elsewhere = try #require(other.taskDeletion.prepare(taskID: taskID))
+        await other.taskDeletion.confirm(elsewhere)
+        await server.confirmPendingDelete(taskID: taskID)
+
+        let operations = OperationRecorder()
+        await server.setBeforeRespond { await operations.append($0) }
+        switch read {
+        case .task: await coordinator.refreshTaskTimeline(for: taskID)
+        case .run: await coordinator.refreshTimeline(for: runID)
+        case .runPoll: await coordinator.pollTimeline(for: runID)
+        }
+
+        #expect(!coordinator.tasks.contains { $0.task.id == taskID })
+        #expect(!coordinator.runs.contains { $0.run.id == runID })
+        #expect(coordinator.taskTimelinesByTaskID[taskID] == nil)
+        #expect(coordinator.timelinesByRunID[runID] == nil)
+        #expect(coordinator.taskTimelineLoadStates[taskID] == nil)
+        #expect(coordinator.timelineLoadStates[runID] == nil)
+        #expect(coordinator.pendingTaskStops.isEmpty)
+        #expect(coordinator.pendingTaskCompletions.isEmpty)
+        #expect(coordinator.pendingTaskDeletions.isEmpty)
+        #expect(coordinator.store.freshness == .fresh)
+        #expect(cache.load()?.taskTimelines.isEmpty == true)
+        let recorded = await operations.recorded
+        #expect(recorded.filter { $0 == "getSyncBootstrap" }.count == 1)
+        #expect(recorded.filter { $0.hasSuffix("Timeline") }.count == 1)
+    }
+
+    @Test func aPollNotFoundForAListedRunChecksTheDaemonOnce() async throws {
+        let server = MockServer()
+        let coordinator = makeCoordinator(server: server)
+        await coordinator.refresh()
+        let runID = RunFixtures.activeRunID
+        await coordinator.refreshTimeline(for: runID)
+        let operations = OperationRecorder()
+        await server.setBeforeRespond { operation in
+            await operations.append(operation)
+            if operation == "getRunTimeline" { throw MockServer.ForcedStatus(404) }
+        }
+        await coordinator.pollTimeline(for: runID)
+        #expect(coordinator.timelinesByRunID[runID] == nil)
+        #expect(coordinator.timelineLoadStates[runID] == .unavailable)
+        #expect(coordinator.store.freshness == .fresh)
+
+        await coordinator.pollTimeline(for: runID)
+        #expect(await operations.recorded.filter { $0 == "getSyncRevision" }.count == 1)
+    }
+
     @Test func aTimelineResponseDroppedByABootstrapIsNotLeftLoading() async throws {
         let server = MockServer()
         let coordinator = makeCoordinator(server: server)

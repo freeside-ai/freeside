@@ -355,6 +355,39 @@ import Testing
         #expect(navigation.path.isEmpty)
     }
 
+    @Test func aLinkedCardClosesOnceTheListThatHeldItLosesItsTask() {
+        let (store, task) = task()
+        let navigation = NavigationModel(launchInputs: .standard())
+
+        navigation.route(toLinkedItem: "item-a")
+        navigation.noteLinkedItem(in: list(store, tasks: [task]))
+        navigation.repairSelection(in: list(store, tasks: [task]))
+        #expect(navigation.path == [.attentionItem("item-a")])
+
+        navigation.repairSelection(in: list(store))
+        #expect(navigation.path.isEmpty)
+
+        navigation.route(toLinkedItem: "item-a")
+        navigation.repairSelection(in: list(store))
+        #expect(navigation.path == [.attentionItem("item-a")])
+    }
+
+    @Test func aLinkedCardWithoutATaskSurvivesAFilterThatHidesIt() throws {
+        let store = InboxStore(client: APIClientFactory.mock(server: MockServer()))
+        var card = AttentionFixtures.fixture(type: .agent_question)
+        card.item.subject = .project(.init(subject_type: .project, subject_id: card.item.project_id))
+        store.replaceAll(with: [card])
+        let navigation = NavigationModel(launchInputs: .standard())
+
+        navigation.route(toLinkedItem: card.item.id)
+        navigation.noteLinkedItem(in: list(store))
+        #expect(list(store).holds(.item(card.item.id)))
+        store.projectID = "another-project"
+        #expect(!list(store).holds(.item(card.item.id)))
+        navigation.repairSelection(in: list(store))
+        #expect(navigation.path == [.attentionItem(card.item.id)])
+    }
+
     @Test func aFindingOpenedFromTheStoppedNoticeStaysRouted() {
         let store = InboxStore(client: APIClientFactory.mock(server: MockServer()))
         let finding = AttentionFixtures.blockingSystemHealth()

@@ -250,6 +250,7 @@ import Testing
         #expect(coordinator.cursors?.lastFullSnapshotRevision == revision)
         #expect(coordinator.cursors?.highestObservedServerRevision == fixture.history.as_of_revision)
         #expect(coordinator.store.freshness == .unvalidated)
+        await server.advanceTask(id: fixture.task.task.id)
         for _ in 0..<2 { await coordinator.refreshTaskTimeline(for: "missing-task") }
         #expect(coordinator.taskTimelinesByTaskID["missing-task"] == nil)
         #expect(coordinator.taskTimelineLoadStates["missing-task"] == .unavailable)

@@ -121,11 +121,16 @@ struct UnifiedListView: View {
         .task {
             if let launchProjectID { store.applyLaunchProjectFilter(launchProjectID) }
         }
-        .onAppear { revealSelection() }
+        .onAppear {
+            revealSelection()
+            navigation.noteLinkedItem(in: list)
+        }
         .onChange(of: navigation.path) {
             revealSelection()
+            navigation.noteLinkedItem(in: list)
             finishedLimit = max(finishedLimit, finishedPage(list).rows.count)
         }
+        .onChange(of: navigation.linkOpenings) { navigation.noteLinkedItem(in: list) }
         .onChange(of: store.projectID) { repairSelection() }
         .onChange(of: store.narrowing) { repairSelection() }
         .onChange(of: preferences.finishedExpanded) { _, expanded in

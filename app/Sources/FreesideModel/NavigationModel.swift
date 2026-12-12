@@ -34,7 +34,12 @@ public final class NavigationModel {
             if path.last != linkedItemID.map(Destination.attentionItem) { linkedItemID = nil }
         }
     }
-    public private(set) var linkedItemID: String?
+    public private(set) var linkedItemID: String? {
+        didSet {
+            if linkedItemID != oldValue { listHasHeldLinkedItemTask = false }
+        }
+    }
+    @ObservationIgnored private var listHasHeldLinkedItemTask = false
     public private(set) var linkOpenings = 0
     public var newTaskComposerPresented = false
     public var submissionRecoveryPresented = false
@@ -344,10 +349,20 @@ public final class NavigationModel {
         moveAttentionSelection(by: offset, list: coordinator.unifiedList)
     }
 
+    package func noteLinkedItem(in list: UnifiedList) {
+        guard let linkedItemID, list.taskID(ofItem: linkedItemID) != nil else { return }
+        listHasHeldLinkedItemTask = true
+    }
+
     package func repairSelection(in list: UnifiedList, previouslyOpen: Set<String> = []) {
+        noteLinkedItem(in: list)
         switch path.first {
         case .attentionItem(let itemID):
-            guard itemID != linkedItemID, !list.isFinding(itemID: itemID) else { return }
+            guard !list.isFinding(itemID: itemID) else { return }
+            if itemID == linkedItemID {
+                if listHasHeldLinkedItemTask, list.taskID(ofItem: itemID) == nil { path = [] }
+                return
+            }
             guard let row = list.selection(attentionItemID: itemID, taskID: nil), list.holds(row) else {
                 path = []
                 return

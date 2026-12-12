@@ -153,7 +153,8 @@ public struct FreesideRootView: View {
             pendingCommands: coordinator.store.pendingCommandsByItemID.count,
             pendingTaskSubmissions: coordinator.pendingTaskSubmissions.count,
             taskStops: coordinator.pendingTaskStops.values,
-            taskCompletions: coordinator.pendingTaskCompletions.values)
+            taskCompletions: coordinator.pendingTaskCompletions.values,
+            taskDeletions: coordinator.pendingTaskDeletions.values)
         return VStack(spacing: 0) {
             if case .incompatible(let incompatibility) = coordinator.store.freshness {
                 CompatibilityRefusalView(incompatibility: incompatibility)
@@ -246,11 +247,13 @@ public struct FreesideRootView: View {
         pendingCommands: Int,
         pendingTaskSubmissions: Int,
         taskStops: some Sequence<PendingTaskStop>,
-        taskCompletions: some Sequence<PendingTaskCompletion>
+        taskCompletions: some Sequence<PendingTaskCompletion>,
+        taskDeletions: some Sequence<PendingTaskDeletion>
     ) -> Int {
         pendingCommands + pendingTaskSubmissions
             + taskStops.filter { $0.receipt == nil }.count
             + taskCompletions.filter { $0.receipt == nil }.count
+            + taskDeletions.filter { $0.receipt == nil }.count
     }
 
     private var phoneNotificationSubscription: DeviceNtfySubscription? {
@@ -543,7 +546,8 @@ public struct FreesideRootView: View {
                     pendingCommands: coordinator.store.pendingCommandsByItemID.count,
                     pendingTaskSubmissions: coordinator.pendingTaskSubmissions.count,
                     taskStops: coordinator.pendingTaskStops.values,
-                    taskCompletions: coordinator.pendingTaskCompletions.values),
+                    taskCompletions: coordinator.pendingTaskCompletions.values,
+                    taskDeletions: coordinator.pendingTaskDeletions.values),
                 store: coordinator.store, unattendedOperation: coordinator.unattendedOperation)
         }
 

@@ -54,7 +54,7 @@
                 prefixes: ["task-page"]),
             ScreenshotFamily(
                 name: "task-holds-stops",
-                prefixes: ["task-hold", "task-holds", "task-stop", "task-complete"]),
+                prefixes: ["task-hold", "task-holds", "task-stop", "task-complete", "task-delete"]),
             ScreenshotFamily(
                 name: "task-stages",
                 prefixes: [

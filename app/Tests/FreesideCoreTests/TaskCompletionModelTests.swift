@@ -88,14 +88,16 @@ import Testing
         #expect(unstartedCoordinator.taskCompletion.prepare(taskID: unstarted.task.id) == nil)
         let unstartedMenu = TaskActionsMenu(
             coordinator: unstartedCoordinator, taskID: unstarted.task.id,
-            confirmation: .constant(nil), completion: .constant(nil), lineChange: .constant(nil))
+            confirmation: .constant(nil), completion: .constant(nil), deletion: .constant(nil),
+            lineChange: .constant(nil))
         #expect(!unstartedMenu.offersCompletion)
 
         let finishedCoordinator = await coordinator(MockServer(tasks: [finished]))
         #expect(finishedCoordinator.taskCompletion.prepare(taskID: finished.task.id) == nil)
         let finishedMenu = TaskActionsMenu(
             coordinator: finishedCoordinator, taskID: finished.task.id,
-            confirmation: .constant(nil), completion: .constant(nil), lineChange: .constant(nil))
+            confirmation: .constant(nil), completion: .constant(nil), deletion: .constant(nil),
+            lineChange: .constant(nil))
         #expect(!finishedMenu.offersCompletion)
         #expect(!TaskCompletionView(coordinator: finishedCoordinator, taskID: finished.task.id).showsSyncedCompletion)
 
@@ -103,7 +105,8 @@ import Testing
         #expect(stoppedCoordinator.taskCompletion.prepare(taskID: stopped.task.id) != nil)
         let stoppedMenu = TaskActionsMenu(
             coordinator: stoppedCoordinator, taskID: stopped.task.id,
-            confirmation: .constant(nil), completion: .constant(nil), lineChange: .constant(nil))
+            confirmation: .constant(nil), completion: .constant(nil), deletion: .constant(nil),
+            lineChange: .constant(nil))
         #expect(stoppedMenu.offersCompletion)
         #expect(!stoppedMenu.offersStop)
         #expect(stoppedMenu.drawsMenu)
@@ -113,7 +116,8 @@ import Testing
         #expect(abandonedCoordinator.taskCompletion.prepare(taskID: abandoned.task.id) != nil)
         let abandonedMenu = TaskActionsMenu(
             coordinator: abandonedCoordinator, taskID: abandoned.task.id,
-            confirmation: .constant(nil), completion: .constant(nil), lineChange: .constant(nil))
+            confirmation: .constant(nil), completion: .constant(nil), deletion: .constant(nil),
+            lineChange: .constant(nil))
         #expect(abandonedMenu.offersCompletion)
     }
 
@@ -212,7 +216,7 @@ import Testing
         #expect(
             FreesideRootView.unsentActionCount(
                 pendingCommands: 0, pendingTaskSubmissions: 0, taskStops: [],
-                taskCompletions: coordinator.pendingTaskCompletions.values) == 1)
+                taskCompletions: coordinator.pendingTaskCompletions.values, taskDeletions: []) == 1)
 
         let deleteCommand = Components.Schemas.ClientCommand(
             command_id: "delete-\(target.task.id)", device_id: coordinator.store.device.deviceID,
@@ -230,6 +234,6 @@ import Testing
         #expect(
             FreesideRootView.unsentActionCount(
                 pendingCommands: 0, pendingTaskSubmissions: 0, taskStops: [],
-                taskCompletions: coordinator.pendingTaskCompletions.values) == 0)
+                taskCompletions: coordinator.pendingTaskCompletions.values, taskDeletions: []) == 0)
     }
 }

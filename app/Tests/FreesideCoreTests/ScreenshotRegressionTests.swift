@@ -5926,6 +5926,7 @@
                                     TaskActionsMenu(
                                         coordinator: coordinator, taskID: snapshot.task.id,
                                         confirmation: .constant(nil), completion: .constant(nil),
+                                        deletion: .constant(nil),
                                         lineChange: .constant(nil), rendersInteractiveControls: false)
                                     TaskStopView(coordinator: coordinator, taskID: snapshot.task.id)
                                 }.padding(24).foregroundStyle(Color.ink).background(Color.ground))))
@@ -5960,6 +5961,25 @@
                                 TaskCompletionConfirmationView(entry: confirmation.entry, onConfirm: {}).content)))
                 }
             }
+            let deletion = TaskDeletionModel.Confirmation(
+                entry: PendingTaskDeletion(
+                    command: .init(
+                        command_id: "fixture-delete", device_id: "fixture-device",
+                        expected_entity_version: completable.entity_version,
+                        payload: .delete_task(
+                            .init(
+                                kind: .delete_task, task_id: completable.task.id,
+                                project_id: completable.task.project_id, expected_sync_epoch: "fixture-epoch"))),
+                    taskName: completable.task.display_names.task.text,
+                    projectName: TaskDisplay.projectName(completable.task)),
+                isFromLabelIntake: true)
+            for scheme in [ColorScheme.light, .dark] {
+                surfaces.append(
+                    Surface(
+                        name: "task-delete-confirmation-\(scheme)", width: 390, colorScheme: scheme,
+                        view: AnyView(
+                            TaskDeletionConfirmationView(confirmation: deletion, onConfirm: {}).content)))
+            }
             var completing = TaskFixtures.confirmedStopped(completable)
             completing.task.lifecycle = .completing
             completing.task.wip = completable.task.wip
@@ -5984,9 +6004,39 @@
                                 Text(TaskDisplay.projectName(completing.task)).font(FreesideFont.callout)
                                 TaskActionsMenu(
                                     coordinator: completingCoordinator, taskID: completing.task.id,
-                                    confirmation: .constant(nil), completion: .constant(nil),
+                                    confirmation: .constant(nil), completion: .constant(nil), deletion: .constant(nil),
                                     lineChange: .constant(nil), rendersInteractiveControls: false)
                                 TaskStopView(coordinator: completingCoordinator, taskID: completing.task.id)
+                            }.padding(24).foregroundStyle(Color.ink).background(Color.ground))))
+            }
+            var deleting = completing
+            deleting.task.lifecycle = .deleting
+            let deletingCache = InMemoryCacheStore()
+            try deletingCache.save(
+                .init(
+                    cursors: .init(
+                        syncEpoch: "fixture-epoch", lastFullSnapshotRevision: deleting.as_of_revision,
+                        highestObservedServerRevision: deleting.as_of_revision), attentionItems: [],
+                    tasks: [deleting]))
+            let deletingCoordinator = SyncCoordinator(client: APIClientFactory.mock(), cache: deletingCache)
+            deletingCoordinator.store.freshness = .fresh
+            let deletingRow = try #require(deletingCoordinator.unifiedList.rows.first?.taskSnapshot?.task)
+            for scheme in [ColorScheme.light, .dark] {
+                surfaces.append(
+                    Surface(
+                        name: "task-delete-deleting-\(scheme)", width: 390, colorScheme: scheme,
+                        view: AnyView(
+                            VStack(alignment: .leading, spacing: 16) {
+                                TaskRowView(
+                                    task: deletingRow, position: nil, now: RunFixtures.screenshotInstant,
+                                    sectionRow: TaskDisplay.isActive(deletingRow)
+                                        ? TaskDisplay.workingRow(deletingRow, position: nil, stage: nil)
+                                        : TaskDisplay.finishedRow(deletingRow, position: nil))
+                                TaskActionsMenu(
+                                    coordinator: deletingCoordinator, taskID: deletingRow.id,
+                                    confirmation: .constant(nil), completion: .constant(nil), deletion: .constant(nil),
+                                    lineChange: .constant(nil), rendersInteractiveControls: false)
+                                TaskStopView(coordinator: deletingCoordinator, taskID: deletingRow.id)
                             }.padding(24).foregroundStyle(Color.ink).background(Color.ground))))
             }
             return surfaces
