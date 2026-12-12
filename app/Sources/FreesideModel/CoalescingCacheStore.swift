@@ -40,8 +40,10 @@ public final class CoalescingCacheStore: CacheStore, @unchecked Sendable {
     }
 
     public func load() -> CachedState? {
-        queue.sync {
-            wrapped.load()
+        FreesideSignposts.cache.interval("cache.load") {
+            queue.sync {
+                wrapped.load()
+            }
         }
     }
 
@@ -137,7 +139,10 @@ public final class CoalescingCacheStore: CacheStore, @unchecked Sendable {
                 return candidate
             }
             guard let (sequence, state) = next else { return }
-            if (try? wrapped.save(state)) != nil {
+            let saved = FreesideSignposts.cache.interval("cache.write") {
+                (try? wrapped.save(state)) != nil
+            }
+            if saved {
                 stateLock.withLock {
                     if sequence > writtenSequence {
                         writtenSequence = sequence

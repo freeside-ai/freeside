@@ -1,5 +1,6 @@
 import Foundation
 import FreesideAPI
+import FreesideModel
 import SwiftUI
 
 struct UnifiedListView: View {
@@ -157,7 +158,9 @@ struct UnifiedListView: View {
 
     private func repairSelection(previouslyOpen: Set<String> = []) {
         guard store.loadState == .loaded else { return }
-        navigation.repairSelection(in: list, previouslyOpen: previouslyOpen)
+        FreesideSignposts.view.interval("list.repairSelection") {
+            navigation.repairSelection(in: list, previouslyOpen: previouslyOpen)
+        }
     }
 
     @ViewBuilder
@@ -498,8 +501,14 @@ struct UnifiedListView: View {
     private func loadingTimeline(of row: UnifiedRow?, _ content: some View) -> some View {
         content.task(id: row.flatMap(timelineKey)) {
             if let taskID = row?.taskSnapshot?.task.id {
-                await onLoadTimeline(taskID)
+                await loadTimeline(for: taskID)
             }
+        }
+    }
+
+    private func loadTimeline(for taskID: String) async {
+        await FreesideSignposts.view.asyncInterval("list.loadTimeline") {
+            await onLoadTimeline(taskID)
         }
     }
 

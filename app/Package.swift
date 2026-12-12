@@ -73,6 +73,12 @@ var targets: [Target] = [
             ]
         )
     )
+    targets.append(
+        .testTarget(
+            name: "FreesidePerformanceTests",
+            dependencies: ["FreesideModel", "FreesideAPI", "FreesideTestSupport"]
+        )
+    )
 #endif
 
 let skipLLVMVerification = SwiftSetting.unsafeFlags(["-Xfrontend", "-disable-llvm-verify"])
