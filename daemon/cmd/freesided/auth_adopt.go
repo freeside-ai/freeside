@@ -19,6 +19,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
@@ -547,7 +548,7 @@ func readAdoptPrompts(cfg authAdoptConfig) (map[domain.RoleName]agentbaseline.Pr
 }
 
 func reviewPrompt() agentbaseline.Prompt {
-	name, digest := ward.ProductionReviewPromptIdentity()
+	name, digest := reviewjournal.ProductionReviewPromptIdentity()
 	return agentbaseline.Prompt{Name: name, Digest: digest}
 }
 

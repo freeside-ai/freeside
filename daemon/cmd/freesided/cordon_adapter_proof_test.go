@@ -25,6 +25,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/claude"
 	"github.com/freeside-ai/freeside/daemon/internal/export"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
@@ -824,7 +825,7 @@ func TestACordonedCodexReviewProofKeepsItsOwnRow(t *testing.T) {
 		"a Codex identity that needs re-enrollment": {
 			set: func(*proofReviewer) {},
 			accessErr: errors.Join(fmt.Errorf("%w: %w", runnerio.ErrInvalidCodexReviewSpec, ward.ErrCodexAuthNeedsReenrollment),
-				fmt.Errorf("%w: the proof's run has no row to mark", ward.ErrCodexReviewOperational)),
+				fmt.Errorf("%w: the proof's run has no row to mark", reviewjournal.ErrCodexReviewOperational)),
 			wantCodex:        domain.ConformanceFailed,
 			wantClaudeReview: domain.ConformancePassed, wantClaudeReviewCapsProved: reviewCapabilities,
 		},

@@ -14,10 +14,10 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 func TestReviewEvidenceJSONPreservesRetainedBytes(t *testing.T) {
@@ -239,7 +239,7 @@ func TestReviewEvidenceFailedRoundWithoutJournalBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fence, err := json.Marshal(ward.CodexReviewSourceOutcome{
+	fence, err := json.Marshal(reviewjournal.CodexReviewSourceOutcome{
 		InvocationID: request.InvocationID, FailureClass: domain.ReviewFailureTransient, Failure: "review stopped",
 	})
 	if err != nil {

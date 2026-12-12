@@ -4,13 +4,13 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 )
 
 const sandboxOff = "danger-full-access"
 
 func CordonReviewArgs(model, effort, checkout, schema string) ([]string, error) {
-	if err := ward.ValidateCodexReviewModelConfiguration(model, effort); err != nil {
+	if err := reviewjournal.ValidateCodexReviewModelConfiguration(model, effort); err != nil {
 		return nil, err
 	}
 	for _, path := range []string{checkout, schema} {

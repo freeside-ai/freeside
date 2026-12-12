@@ -14,9 +14,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/claude"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 type cordonReviewer interface {
@@ -34,8 +34,8 @@ type cordonReviewer interface {
 type cordonedReviewConfig struct {
 	vendor              cordonedReviewVendor
 	backend             cordonReviewer
-	journal             ward.CodexReviewJournal
-	artifacts           ward.CodexReviewInstructionArtifacts
+	journal             reviewjournal.Journal
+	artifacts           reviewjournal.CodexReviewInstructionArtifacts
 	inputBlobs          runnerio.InputBlobSource
 	admit               func(context.Context, exec.ReviewRequest) error
 	readToken           func(context.Context, domain.ClientEnrollmentID, int) (runnerio.SetupToken, error)
@@ -125,9 +125,9 @@ func (s *cordonedReviewSource) start(ctx context.Context, id domain.InvocationID
 		stopLaunch()
 		return nil
 	}
-	if _, _, err := s.cfg.journal.GetCodexReviewOutcome(ctx, string(id)); !errors.Is(err, ward.ErrCodexReviewOutcomeNotFound) {
+	if _, _, err := s.cfg.journal.GetCodexReviewOutcome(ctx, string(id)); !errors.Is(err, reviewjournal.ErrCodexReviewOutcomeNotFound) {
 		s.unclaim(id)
-		if err == nil || errors.Is(err, ward.ErrCodexReviewOutcomeRejected) {
+		if err == nil || errors.Is(err, reviewjournal.ErrCodexReviewOutcomeRejected) {
 			return nil
 		}
 		return transientReviewFailure(err)
@@ -153,7 +153,7 @@ func (s *cordonedReviewSource) refuseStart(ctx context.Context, id domain.Invoca
 	if exec.ClassifyReviewSourceFailure(cause) == domain.ReviewFailureTransient {
 		return cause
 	}
-	outcome := ward.CodexReviewSourceOutcome{
+	outcome := reviewjournal.CodexReviewSourceOutcome{
 		InvocationID: id, FailureClass: exec.ClassifyReviewSourceFailure(cause),
 		Failure: fmt.Sprintf("the cordoned review didn't start: %v", cause),
 	}
@@ -179,8 +179,8 @@ type cordonedReviewVendor struct {
 	launch       func(context.Context, *cordonedReviewSource, cordonedReviewStart) (cordonedReviewLaunch, error)
 	usage        func([]byte, time.Time) []exec.UsageMeasurement
 	result       func([]byte) []byte
-	normalize    func(domain.InvocationID, exec.ReviewRequest, ward.CodexReviewCollection, func() time.Time) ward.CodexReviewSourceOutcome
-	verify       func(ward.CodexReviewSourceOutcome) error
+	normalize    func(domain.InvocationID, exec.ReviewRequest, reviewjournal.CodexReviewCollection, func() time.Time) reviewjournal.CodexReviewSourceOutcome
+	verify       func(reviewjournal.CodexReviewSourceOutcome) error
 }
 
 var claudeCordonedReview = cordonedReviewVendor{
@@ -189,16 +189,16 @@ var claudeCordonedReview = cordonedReviewVendor{
 		return claude.CordonReviewArgs(req.Admission.AgentBinding.RouteModelID, req.Admission.AgentBinding.NativeEffort)
 	},
 	launch:    launchClaudeCordonedReview,
-	usage:     ward.ClaudeReviewUsage,
-	result:    ward.ClaudeReviewStructuredOutput,
-	normalize: ward.NormalizeClaudeReview,
-	verify:    ward.CodexReviewSourceOutcome.VerifyClaudeEvidence,
+	usage:     reviewjournal.ClaudeReviewUsage,
+	result:    reviewjournal.ClaudeReviewStructuredOutput,
+	normalize: reviewjournal.NormalizeClaudeReview,
+	verify:    reviewjournal.CodexReviewSourceOutcome.VerifyClaudeEvidence,
 }
 
 func (s *cordonedReviewSource) launchRequest(
 	ctx context.Context, id domain.InvocationID, req exec.ReviewRequest,
 ) (cordonedReviewLaunch, error) {
-	instructions, class, err := ward.ReconstructReviewInstructions(ctx, s.cfg.artifacts, req.Instructions)
+	instructions, class, err := reviewjournal.ReconstructReviewInstructions(ctx, s.cfg.artifacts, req.Instructions)
 	if err != nil {
 		return nil, &exec.ReviewSourceFailure{
 			Class: class, Err: fmt.Errorf("reconstruct the review's instructions: %w", err),
@@ -237,7 +237,7 @@ func launchClaudeCordonedReview(
 	launch := cordon.ReviewRequest{
 		Class: domain.BackendCordonedHostProcess, RunID: start.runID,
 		Repository: req.Repo, BaseRef: req.BaseRef, HeadSHA: req.HeadSHA,
-		Prompt:       []byte(ward.ClaudeReviewPromptWithInputsAt(req, s.cfg.backend.ReviewInputDir(start.runID))),
+		Prompt:       []byte(reviewjournal.ClaudeReviewPromptWithInputsAt(req, s.cfg.backend.ReviewInputDir(start.runID))),
 		Instructions: start.instructions, Args: start.args, Token: token, RequireProof: true,
 		Checkout: workspaceSeeder{workspace: req.Workspace},
 		Inputs:   start.inputs, InputBlobs: s.cfg.inputBlobs,
@@ -294,9 +294,9 @@ func (s *cordonedReviewSource) run(
 
 func (s *cordonedReviewSource) outcome(
 	ctx context.Context, id domain.InvocationID, req exec.ReviewRequest, res cordon.LaunchResult, launchErr error,
-) ward.CodexReviewSourceOutcome {
-	failed := func(class domain.ReviewFailureClass, format string, args ...any) ward.CodexReviewSourceOutcome {
-		return ward.CodexReviewSourceOutcome{InvocationID: id, FailureClass: class, Failure: fmt.Sprintf(format, args...)}
+) reviewjournal.CodexReviewSourceOutcome {
+	failed := func(class domain.ReviewFailureClass, format string, args ...any) reviewjournal.CodexReviewSourceOutcome {
+		return reviewjournal.CodexReviewSourceOutcome{InvocationID: id, FailureClass: class, Failure: fmt.Sprintf(format, args...)}
 	}
 	if launchErr != nil {
 		started, startedErr := s.cfg.backend.Started(ctx, cordonedReviewRunID(id))
@@ -318,19 +318,19 @@ func (s *cordonedReviewSource) outcome(
 		return outcome
 	}
 	result := s.cfg.vendor.result(events)
-	if len(result) > ward.MaxReviewResultBytes || res.ExitCode < 0 || res.ExitCode > 255 {
+	if len(result) > reviewjournal.MaxReviewResultBytes || res.ExitCode < 0 || res.ExitCode > 255 {
 		outcome := failed(domain.ReviewFailureContradiction, "the cordoned review returned an out-of-bounds result")
 		outcome.Usage = usage
 		return outcome
 	}
-	outcome := s.cfg.vendor.normalize(id, req, ward.CodexReviewCollection{
+	outcome := s.cfg.vendor.normalize(id, req, reviewjournal.CodexReviewCollection{
 		ExitStatus: res.ExitCode, Result: result, Events: events, ConfigurationDigest: s.cfg.configurationDigest,
 	}, s.cfg.now)
 	if err := errors.Join(s.cfg.vendor.verify(outcome), outcome.VerifyReturnedAdmission(req)); err != nil || outcome.InvocationID != id {
 		if outcome.Result != nil {
 			usage = outcome.Result.Usage
 		}
-		return ward.CodexReviewSourceOutcome{
+		return reviewjournal.CodexReviewSourceOutcome{
 			InvocationID: id, FailureClass: domain.ReviewFailureContradiction,
 			Failure: fmt.Sprintf("the cordoned review returned an invalid collected result: %v", err),
 			Usage:   usage,
@@ -347,26 +347,26 @@ func readReviewTranscript(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Size() > ward.MaxReviewEventsBytes {
-		return nil, fmt.Errorf("the transcript isn't a regular file within %d bytes", ward.MaxReviewEventsBytes)
+	if !info.Mode().IsRegular() || info.Size() > reviewjournal.MaxReviewEventsBytes {
+		return nil, fmt.Errorf("the transcript isn't a regular file within %d bytes", reviewjournal.MaxReviewEventsBytes)
 	}
 	f, err := os.Open(path) //nolint:gosec // G304: a path the cordon derived from its runs root
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close() //nolint:errcheck // read-only
-	body, err := io.ReadAll(io.LimitReader(f, ward.MaxReviewEventsBytes+1))
+	body, err := io.ReadAll(io.LimitReader(f, reviewjournal.MaxReviewEventsBytes+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(body) > ward.MaxReviewEventsBytes {
-		return nil, fmt.Errorf("the transcript grew past %d bytes", ward.MaxReviewEventsBytes)
+	if len(body) > reviewjournal.MaxReviewEventsBytes {
+		return nil, fmt.Errorf("the transcript grew past %d bytes", reviewjournal.MaxReviewEventsBytes)
 	}
 	return body, nil
 }
 
-func (s *cordonedReviewSource) finish(ctx context.Context, id domain.InvocationID, outcome ward.CodexReviewSourceOutcome) error {
-	if _, _, err := s.cfg.journal.GetCodexReviewOutcome(ctx, string(id)); errors.Is(err, ward.ErrCodexReviewOutcomeNotFound) {
+func (s *cordonedReviewSource) finish(ctx context.Context, id domain.InvocationID, outcome reviewjournal.CodexReviewSourceOutcome) error {
+	if _, _, err := s.cfg.journal.GetCodexReviewOutcome(ctx, string(id)); errors.Is(err, reviewjournal.ErrCodexReviewOutcomeNotFound) {
 		if err := s.cfg.journal.PutCodexReviewOutcome(ctx, string(id), outcome); err != nil {
 			return fmt.Errorf("persist the cordoned review's outcome: %w", err)
 		}
@@ -410,10 +410,10 @@ func (s *cordonedReviewSource) Inspect(ctx context.Context, id domain.Invocation
 		}
 		return exec.StatusFailed, nil
 	}
-	if errors.Is(err, ward.ErrCodexReviewOutcomeRejected) {
+	if errors.Is(err, reviewjournal.ErrCodexReviewOutcomeRejected) {
 		return "", s.rejectedOutcome(ctx, id, err)
 	}
-	if !errors.Is(err, ward.ErrCodexReviewOutcomeNotFound) {
+	if !errors.Is(err, reviewjournal.ErrCodexReviewOutcomeNotFound) {
 		return "", transientReviewFailure(err)
 	}
 	request, err := s.request(ctx, id)
@@ -472,7 +472,7 @@ func (s *cordonedReviewSource) awaitEndAndRelease(ctx context.Context, id domain
 	}
 }
 
-func (s *cordonedReviewSource) validOutcome(id domain.InvocationID, outcome ward.CodexReviewSourceOutcome) error {
+func (s *cordonedReviewSource) validOutcome(id domain.InvocationID, outcome reviewjournal.CodexReviewSourceOutcome) error {
 	if err := s.cfg.vendor.verify(outcome); err != nil {
 		return &exec.ReviewSourceFailure{Class: domain.ReviewFailureContradiction, Err: err}
 	}
@@ -488,7 +488,7 @@ func (s *cordonedReviewSource) request(ctx context.Context, id domain.Invocation
 		if errors.Is(err, exec.ErrUnknownInvocation) {
 			return exec.ReviewRequest{}, err
 		}
-		if errors.Is(err, ward.ErrCodexReviewRequestRejected) {
+		if errors.Is(err, reviewjournal.ErrCodexReviewRequestRejected) {
 			return exec.ReviewRequest{}, s.reject(ctx, id, err)
 		}
 		return exec.ReviewRequest{}, transientReviewFailure(err)
@@ -503,7 +503,7 @@ func (s *cordonedReviewSource) request(ctx context.Context, id domain.Invocation
 }
 
 func (s *cordonedReviewSource) reject(ctx context.Context, id domain.InvocationID, cause error) error {
-	if err := s.stop(ctx, id, ward.CodexReviewSourceOutcome{
+	if err := s.stop(ctx, id, reviewjournal.CodexReviewSourceOutcome{
 		InvocationID: id, FailureClass: domain.ReviewFailureContradiction,
 		Failure:       "persisted cordoned review request was rejected; its run is canceled",
 		AbortRequired: true,
@@ -511,11 +511,11 @@ func (s *cordonedReviewSource) reject(ctx context.Context, id domain.InvocationI
 		return errors.Join(err, cause)
 	}
 	return &exec.ReviewSourceFailure{
-		Class: domain.ReviewFailureContradiction, Err: errors.Join(ward.ErrCodexReviewRequestRejected, cause),
+		Class: domain.ReviewFailureContradiction, Err: errors.Join(reviewjournal.ErrCodexReviewRequestRejected, cause),
 	}
 }
 
-func (s *cordonedReviewSource) stop(ctx context.Context, id domain.InvocationID, stopped ward.CodexReviewSourceOutcome) error {
+func (s *cordonedReviewSource) stop(ctx context.Context, id domain.InvocationID, stopped reviewjournal.CodexReviewSourceOutcome) error {
 	outcome, ready, err := s.cfg.journal.GetCodexReviewOutcome(ctx, string(id))
 	switch {
 	case err == nil:
@@ -525,9 +525,9 @@ func (s *cordonedReviewSource) stop(ctx context.Context, id domain.InvocationID,
 		if ready {
 			return nil
 		}
-	case errors.Is(err, ward.ErrCodexReviewOutcomeRejected):
+	case errors.Is(err, reviewjournal.ErrCodexReviewOutcomeRejected):
 		return s.rejectedOutcome(ctx, id, err)
-	case errors.Is(err, ward.ErrCodexReviewOutcomeNotFound):
+	case errors.Is(err, reviewjournal.ErrCodexReviewOutcomeNotFound):
 		if err := s.cfg.journal.PutCodexReviewOutcome(ctx, string(id), stopped); err != nil {
 			return transientReviewFailure(fmt.Errorf("persist the cordoned review's outcome: %w", err))
 		}
@@ -548,13 +548,13 @@ func (s *cordonedReviewSource) rejectedOutcome(ctx context.Context, id domain.In
 		return transientReviewFailure(errors.Join(err, cause))
 	}
 	return &exec.ReviewSourceFailure{
-		Class: domain.ReviewFailureContradiction, Err: errors.Join(ward.ErrCodexReviewOutcomeRejected, cause),
+		Class: domain.ReviewFailureContradiction, Err: errors.Join(reviewjournal.ErrCodexReviewOutcomeRejected, cause),
 	}
 }
 
 func (s *cordonedReviewSource) Poll(ctx context.Context, id domain.InvocationID) (exec.ReviewResult, error) {
 	outcome, ready, err := s.cfg.journal.GetCodexReviewOutcome(ctx, string(id))
-	if errors.Is(err, ward.ErrCodexReviewOutcomeNotFound) {
+	if errors.Is(err, reviewjournal.ErrCodexReviewOutcomeNotFound) {
 		if _, err := s.request(ctx, id); err != nil {
 			if errors.Is(err, exec.ErrUnknownInvocation) {
 				return exec.ReviewResult{}, err
@@ -563,7 +563,7 @@ func (s *cordonedReviewSource) Poll(ctx context.Context, id domain.InvocationID)
 		}
 		return exec.ReviewResult{}, exec.ErrResultNotReady
 	}
-	if errors.Is(err, ward.ErrCodexReviewOutcomeRejected) {
+	if errors.Is(err, reviewjournal.ErrCodexReviewOutcomeRejected) {
 		return exec.ReviewResult{}, s.rejectedOutcome(ctx, id, err)
 	}
 	if err != nil {
@@ -611,7 +611,7 @@ func (s *cordonedReviewSource) VerifyRequestAuthority(ctx context.Context, id do
 	if err != nil || authority != expected {
 		return s.reject(ctx, id, errors.Join(err, domain.ErrParentKeyMismatch))
 	}
-	if _, class, err := ward.ReconstructReviewInstructions(ctx, s.cfg.artifacts, request.Instructions); err != nil {
+	if _, class, err := reviewjournal.ReconstructReviewInstructions(ctx, s.cfg.artifacts, request.Instructions); err != nil {
 		if class == domain.ReviewFailureContradiction {
 			return s.reject(ctx, id, err)
 		}
@@ -632,10 +632,10 @@ func (s *cordonedReviewSource) VerifyReviewRequestSupersession(
 	currentAuthority, err := withCurrent.AuthorityDigest()
 	expectedAuthority, expectedErr := expected.AuthorityDigest()
 	if err != nil || expectedErr != nil || currentAuthority != expectedAuthority ||
-		ward.SameReviewInstructionBinding(request.Instructions, expected.Instructions) {
+		reviewjournal.SameReviewInstructionBinding(request.Instructions, expected.Instructions) {
 		return nil
 	}
-	if err := s.stop(ctx, id, ward.CodexReviewSourceOutcome{
+	if err := s.stop(ctx, id, reviewjournal.CodexReviewSourceOutcome{
 		InvocationID: id, FailureClass: domain.ReviewFailureContradiction,
 		Failure:       "persisted cordoned review request was superseded; its run is canceled",
 		AbortRequired: true,
@@ -649,7 +649,7 @@ func (s *cordonedReviewSource) CancelReview(ctx context.Context, id domain.Invoc
 	if _, err := s.cfg.journal.GetCodexReviewRequest(ctx, string(id)); err != nil {
 		return err
 	}
-	return s.stop(ctx, id, ward.CodexReviewSourceOutcome{
+	return s.stop(ctx, id, reviewjournal.CodexReviewSourceOutcome{
 		InvocationID: id, FailureClass: domain.ReviewFailureTransient,
 		Failure: "review stopped by task cancellation", AbortRequired: true,
 	})
@@ -658,10 +658,10 @@ func (s *cordonedReviewSource) CancelReview(ctx context.Context, id domain.Invoc
 func (s *cordonedReviewSource) AbortRecoveredReview(ctx context.Context, id domain.InvocationID) error {
 	if _, err := s.cfg.journal.GetCodexReviewRequest(ctx, string(id)); errors.Is(err, exec.ErrUnknownInvocation) {
 		return err
-	} else if err != nil && !errors.Is(err, ward.ErrCodexReviewRequestRejected) {
+	} else if err != nil && !errors.Is(err, reviewjournal.ErrCodexReviewRequestRejected) {
 		return transientReviewFailure(err)
 	}
-	return s.stop(ctx, id, ward.CodexReviewSourceOutcome{
+	return s.stop(ctx, id, reviewjournal.CodexReviewSourceOutcome{
 		InvocationID: id, FailureClass: domain.ReviewFailureContradiction,
 		Failure:       "review contradiction recovered by the operator; its cordoned run was canceled",
 		AbortRequired: true,

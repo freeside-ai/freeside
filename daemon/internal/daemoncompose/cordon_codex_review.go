@@ -9,6 +9,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/codex"
+	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
@@ -18,10 +19,10 @@ var codexCordonedReview = cordonedReviewVendor{
 	credentialed: func(cfg cordonedReviewConfig) bool { return cfg.codexAccess != nil && cfg.codexIdentity != "" },
 	args:         codexCordonedReviewArgs,
 	launch:       launchCodexCordonedReview,
-	usage:        ward.CodexReviewUsage,
-	result:       ward.CodexReviewFinalMessage,
-	normalize:    ward.NormalizeCodexReview,
-	verify:       ward.CodexReviewSourceOutcome.VerifyCodexEvidence,
+	usage:        reviewjournal.CodexReviewUsage,
+	result:       reviewjournal.CodexReviewFinalMessage,
+	normalize:    reviewjournal.NormalizeCodexReview,
+	verify:       reviewjournal.CodexReviewSourceOutcome.VerifyCodexEvidence,
 }
 
 func codexCordonedReviewArgs(s *cordonedReviewSource, req exec.ReviewRequest, runID string) ([]string, error) {
@@ -51,7 +52,7 @@ func launchCodexCordonedReview(
 	launch := cordon.CodexReviewRequest{
 		Class: domain.BackendCordonedHostProcess, RunID: start.runID,
 		Repository: req.Repo, BaseRef: req.BaseRef, HeadSHA: req.HeadSHA,
-		Prompt:       []byte(ward.CodexReviewPromptWithInputsAt(req, s.cfg.backend.ReviewInputDir(start.runID))),
+		Prompt:       []byte(reviewjournal.CodexReviewPromptWithInputsAt(req, s.cfg.backend.ReviewInputDir(start.runID))),
 		Instructions: start.instructions, Args: start.args, Credential: snapshot, RequireProof: true,
 		Checkout: workspaceSeeder{workspace: req.Workspace},
 		Inputs:   start.inputs, InputBlobs: s.cfg.inputBlobs,
