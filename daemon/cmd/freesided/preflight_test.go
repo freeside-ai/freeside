@@ -74,7 +74,8 @@ type fakePreflightEnvironment struct {
 }
 
 func (e *fakePreflightEnvironment) CheckJudgmentRoles(
-	context.Context, preflightConfig, daemoncompose.JudgmentRuntime, ward.RuntimeResourceAuthorizer, time.Time,
+	context.Context, preflightConfig, daemoncompose.JudgmentRuntime, string,
+	ward.RuntimeResourceAuthorizer, time.Time,
 ) ([]inference.RoleCheck, error) {
 	e.judgmentRolesCalls++
 	return e.judgmentRoles, e.judgmentRolesError
@@ -183,8 +184,8 @@ func (e *fakePreflightEnvironment) InspectRepositoryAuthority(
 	return inspection
 }
 
-func (e *fakePreflightEnvironment) CheckAuthVolume(
-	_ context.Context, _, volume, _ string, authorize ward.RuntimeResourceAuthorizer,
+func (e *fakePreflightEnvironment) CheckWriterCredential(
+	_ context.Context, _, volume, _, _ string, authorize ward.RuntimeResourceAuthorizer,
 ) error {
 	e.authVolumeCalls++
 	e.authVolumes = append(e.authVolumes, volume)

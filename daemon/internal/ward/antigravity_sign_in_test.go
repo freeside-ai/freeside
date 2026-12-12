@@ -226,7 +226,7 @@ type agyEnrollFixture struct {
 func newAgyEnrollFixture(t *testing.T) *agyEnrollFixture {
 	t.Helper()
 	fx := &agyEnrollFixture{rt: newAgyStandIn(t), leaser: &fakeLeaser{}}
-	fx.store = &fakeAgyEnrollmentStore{fakeClaudeEnrollmentStore: &fakeClaudeEnrollmentStore{leaser: fx.leaser}}
+	fx.store = &fakeAgyEnrollmentStore{fakeEnrollmentStore: &fakeEnrollmentStore{leaser: fx.leaser}}
 	fx.rt.seedHome(agyTestVolume, nil)
 	base := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 	fx.cfg = AntigravityEnrollmentConfig{
@@ -247,7 +247,7 @@ func (fx *agyEnrollFixture) enroll(t *testing.T) (AntigravityEnrollmentResult, e
 }
 
 type fakeAgyEnrollmentStore struct {
-	*fakeClaudeEnrollmentStore
+	*fakeEnrollmentStore
 	approvals [][]domain.AntigravityCallKind
 }
 
@@ -417,7 +417,7 @@ func TestAntigravityHomeBytesReachNoFreesideSurface(t *testing.T) {
 				Enabled: true, CostOwner: "operator",
 			},
 			EnrollmentID: "agy-main/antigravity_cli", Route: "google_antigravity", CostOwner: "operator",
-			Store:           &fakeAdoptionStore{fakeClaudeEnrollmentStore: fakeClaudeEnrollmentStore{leaser: adoptLeaser}},
+			Store:           &fakeAdoptionStore{fakeEnrollmentStore: fakeEnrollmentStore{leaser: adoptLeaser}},
 			AuthStoreLeaser: adoptLeaser,
 		},
 		AccountBinding: "operator@example.test", Volume: agyTestVolume, Runtime: adoptRT,
@@ -726,7 +726,7 @@ func TestValidateHomeVolumeNameRefusesRigNamespaces(t *testing.T) {
 }
 
 type fakeAdoptionStore struct {
-	fakeClaudeEnrollmentStore
+	fakeEnrollmentStore
 }
 
 func (*fakeAdoptionStore) Enrolled(

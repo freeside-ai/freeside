@@ -19,6 +19,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
 	"github.com/freeside-ai/freeside/daemon/internal/agenttree"
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
@@ -142,8 +143,8 @@ func (r *judgmentCredentialRig) logger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(r.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 }
 
-func (r *judgmentCredentialRig) reader() wardstore.CredentialReader {
-	return wardstore.CredentialReader{
+func (r *judgmentCredentialRig) reader() credential.CredentialReader {
+	return credential.CredentialReader{
 		Store: r.st, ReadSetupToken: r.volumes.read, Now: func() time.Time { return time.Now().UTC() },
 	}
 }
@@ -504,7 +505,7 @@ func TestJudgmentCredentialReadRefusesAStoreInMotion(t *testing.T) {
 		if r.volumes.count(volume) != 0 {
 			t.Fatal("a volume under a live mutation lease was read")
 		}
-		for _, cause := range []error{wardstore.ErrCredentialReadGenerationChanged, wardstore.ErrCredentialReadMutationLeaseLive} {
+		for _, cause := range []error{credential.ErrCredentialReadGenerationChanged, credential.ErrCredentialReadMutationLeaseLive} {
 			if !strings.Contains(r.logs.String(), cause.Error()) {
 				t.Errorf("the log does not name %q: %s", cause, r.logs)
 			}
@@ -617,7 +618,7 @@ func TestJudgmentCredentialStaysOutOfEveryOutput(t *testing.T) {
 				}
 			}
 		}
-		if !strings.Contains(r.logs.String(), wardstore.ErrCredentialReadDigestMismatch.Error()) {
+		if !strings.Contains(r.logs.String(), credential.ErrCredentialReadDigestMismatch.Error()) {
 			t.Errorf("the failing paths did not run: %s", r.logs)
 		}
 	})

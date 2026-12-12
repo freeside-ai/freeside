@@ -5,9 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
@@ -23,6 +27,14 @@ func TestAuthCheckVolume(t *testing.T) {
 	const image = "registry.example/exporter@sha256:" +
 		"0000000000000000000000000000000000000000000000000000000000000000"
 	valid := []string{"-exporter-image", image, "-auth-volume", "v"}
+	hostState, damagedState, emptyState := t.TempDir(), t.TempDir(), t.TempDir()
+	writeHostSetupToken(t, hostState, "v", []byte(token.Reveal()))
+	writeHostSetupToken(t, damagedState, "v", []byte(token.Reveal()))
+	damagedFile := filepath.Join(daemoncompose.ClaudeTokenStoreDir(damagedState), "v.token")
+	if err := os.WriteFile(damagedFile, []byte("other bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	withState := func(dir string) []string { return append(slices.Clone(valid), "-state-dir", dir) }
 
 	cases := []struct {
 		name      string
@@ -34,6 +46,24 @@ func TestAuthCheckVolume(t *testing.T) {
 		wantInErr []string
 	}{
 		{name: "valid token", args: valid, wantRead: true, wantOut: `{"volume":"v","ok":true}` + "\n"},
+		{
+			name: "valid host entry needs no container", args: withState(hostState),
+			lookErr: errors.New("not found"), wantOut: `{"volume":"v","ok":true}` + "\n",
+		},
+		{
+			name: "damaged host entry falls back to the volume", args: withState(damagedState),
+			wantRead: true, wantOut: `{"volume":"v","ok":true}` + "\n",
+		},
+		{
+			name: "neither host entry nor volume", args: withState(emptyState), wantRead: true,
+			readErr:   fmt.Errorf("credential volume %q: %w", "v", ward.ErrCredentialStoreAbsent),
+			wantInErr: []string{"entry is absent", "credential store is absent", "auth add"},
+		},
+		{
+			name: "damaged host entry and no volume", args: withState(damagedState), wantRead: true,
+			readErr:   fmt.Errorf("credential volume %q: %w", "v", ward.ErrCredentialStoreAbsent),
+			wantInErr: []string{"entry is damaged", "credential store is absent"},
+		},
 		{
 			name: "absent volume", args: valid, wantRead: true,
 			readErr:   fmt.Errorf("credential volume %q: %w", "v", ward.ErrCredentialStoreAbsent),

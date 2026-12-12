@@ -3469,7 +3469,7 @@ launches in the order, even one whose run is busy with another task.
 The daemon's own containers reserve too: an image upkeep build with its
 recipe read and probes, the builder VM, a loopback registry a build starts,
 each ward proof pass (two VMs at the conformance size), each model discovery
-target, the scheduled credential-integrity probe, and the judgment
+that runs in a container or reads a Claude token from its volume, the scheduled credential-integrity probe, and the judgment
 credential read. Operator commands, such as `freesided onboard` and a
 hand-run image build, reserve nothing. The daemon's waiting work starts ahead
 of every task launch, oldest first, and a task launch never passes it. Work
@@ -4278,15 +4278,15 @@ the decision record is `devlog/2026-11-28-1037-prod-onboard-command.md`.
 | `FreesideMac daemon start --timeout 30`, or `freesided execution resume -db "$DB"` when `prod` runs | The settings and switches are stored | Nothing |
 
 **Until the settings are imported, each run first checks the writer's
-Claude credential volume**, `settings.agent_tree.auth_volume` and
+Claude credential**, `settings.agent_tree.auth_volume` and
 `settings.agent_tree.second_writer.auth_volume` when set, with `freesided
 auth check-volume` (Enroll An Agent Credential), before it fetches the base
-ref or runs `auth prepare`. A volume that is absent or holds no valid setup
-token exits 1 with the command's error; its output is under `<dir>/logs`.
-`auth prepare` reuses an existing enrollment without reading its volume, so
-an empty one would otherwise surface late in onboarding. `freesided auth
-add` creates the volume and refuses one that already exists, so an existing
-unusable volume is yours to resolve before you enroll.
+ref or runs `auth prepare`. The check reads `prod`'s host token entry first
+and the credential volume only when that entry can't be used. When neither
+holds a valid setup token, the run exits 1 with the command's error; its
+output is under `<dir>/logs`. `auth prepare` reuses an existing enrollment
+without reading its token, so a bad one would otherwise surface late in
+onboarding. `freesided auth add` stores the token in the host entry.
 
 The config is `scripts/prod-onboard/config.example.json` filled in:
 
@@ -4891,53 +4891,68 @@ input, never as an argument: at a terminal the command prompts without echo,
 and from a pipe it reads one line. The token must be a setup token
 (`sk-ant-oat…`); an API key refuses. `-account` is your attestation of the
 subscription account the token belongs to, since the pinned CLI exposes no
-account identity to read. The command creates `-auth-volume`, which must not
-exist yet, writes the token as the single root-owned `0400` file the
-`setup_token` manifest policy requires, and proves that shape with the same
-observer preflight runs before it records the generation. Any failure after
-the volume is created deletes it; the recorded enrollment stays, and rerunning
-the same command retries it.
+account identity to read. It starts no container: it runs the Claude CLI
+on this host and stores the token in the state directory's
+[host token store](#host-claude-token-store).
 
 ```sh
 claude setup-token   # copy the printed token
 freesided auth add \
-  -db /path/to/freeside.db -client claude_code \
+  -db <state-dir>/freeside.db -state-dir <state-dir> -client claude_code \
   -auth-identity claude-main -route anthropic-subscription -cost-owner <owner> \
   -account <subscription-account> -auth-volume freeside-claude-main-auth \
-  -exporter-image <digest-pinned-exporter-image> \
-  -agent-image <digest-pinned-agent-claude-image>
+  -agent-cli /absolute/path/to/claude -agent-cli-sha256 <64 hex digits>
 ```
 
-Before recording the generation, the command reads the token back from the
-volume, checks its digest, and probes it in the required digest-pinned
-`-agent-image`. The probe spends one one-turn `claude -p` call with no tools,
-model, or effort override. Its host-only network admits only
-`api.anthropic.com:443` through the ward proxy. A rejected token tells you to
-mint a new one with `claude setup-token`; an unreachable provider or another
-provider error tells you to rerun. Both refuse enrollment and delete the
-new volume, as does a runtime failure that prevents the probe from running.
+- **`-state-dir`** is the directory that holds the `-db` database. Any other
+  directory refuses: the daemon would not find the token there, and in
+  another root's directory the command could replace that root's token.
+- **`-auth-volume`** names the host entry; no volume is created. A name that
+  another identity or any recorded generation already uses refuses, whatever
+  its letter case. The command doesn't look for a credential volume of that
+  name, and a launch in the ward would mount one and run on the token it
+  holds, so pick a name no volume on this host has.
+- **`-agent-cli` and `-agent-cli-sha256`** pin the CLI that makes the probe.
+  Use the pair the `cordon` or `judgment` setting names, so a build already
+  audited runs it (Subscription-Backed Daemon Judgments).
+- **`-agent-image`** is refused for this client.
 
-**Check a Claude volume.** `freesided auth check-volume` checks, read-only,
-that a Claude credential volume exists and holds a token file that passes
-the same setup-token validation `auth add` applies. It reads the token
-through the same digest-pinned exporter observer a judgment call uses, then
-discards it; it calls no provider API, so a token that passes may still be
-revoked (the probe above, and `probe-lineup`, test that). It takes no `-db`
-and no daemon lock, so it runs beside a running daemon. On success it prints
-`{"volume":"<name>","ok":true}` and exits 0; otherwise it exits 1 with an
-error naming the volume and whether it is absent or holds no valid token.
-`auth add` creates the volume and refuses one that exists, so an existing
-unusable volume is yours to replace before you enroll again.
+Before it stores the token, the command probes it with one one-turn
+`claude -p` call with no tools, model, or effort override. The call runs the
+way a judgment call does: a private copy of the CLI checked against its
+digest, a scratch home removed afterward, the token on its own descriptor,
+a fixed environment, no MCP servers, and at most two minutes. Nothing limits
+which hosts that process may reach; the pinned CLI and the fixed input are
+the safeguard.
+
+A rejected token tells you to mint a new one with `claude setup-token`. Any
+other failure, whether the provider was unreachable or answered with an
+error, tells you to rerun. Neither stores the token or records a generation.
+The identity and enrollment stay recorded, and rerunning the same command
+retries them.
+
+**Check a Claude credential.** `freesided auth check-volume` checks, read-only,
+that a Claude credential passes the same setup-token validation `auth add`
+applies. Given `-state-dir`, it reads the host entry named by `-auth-volume`
+first, and a valid one passes with no container. Otherwise it reads the
+credential volume of that name through the digest-pinned exporter. It
+discards the token and calls no provider API, so a token that passes may
+still be revoked (the probe above, and `probe-lineup`, test that). It takes
+no `-db` and no daemon lock, so it runs beside a running daemon. On success
+it prints `{"volume":"<name>","ok":true}` and exits 0; otherwise it exits 1
+with an error that says what was wrong with the host entry and the volume.
 
 ```sh
 freesided auth check-volume \
-  -auth-volume freeside-claude-main-auth \
+  [-state-dir <state-dir>] -auth-volume freeside-claude-main-auth \
   -exporter-image <digest-pinned-exporter-image> \
   [-container-bin /path/to/container]
 ```
 
-**When the probe's export runs out of time.** The probe reads its answer by
-exporting its stopped container, within an eight-minute budget. Apple
+**When a container probe's export runs out of time.** `probe-lineup`'s writer
+and reviewer calls and Codex model discovery run in a probe container. Each
+reads its answer by exporting the stopped container, within an eight-minute
+budget. Apple
 `container` 1.1.0 builds the whole archive before it writes, and on a
 heavily loaded host that took up to three and a half minutes, against about
 ten seconds on a quiet one; while it runs, `container ls` and `container
@@ -4946,8 +4961,7 @@ command with `the lineup probe's export ran out of its 8-minute budget`.
 Rerun the command once the host is less busy. If it fails again, restart
 the API server with `container system stop`, then `container system
 start`; the restart stops every container on the host, including a running
-daemon's, so do it while nothing else runs. The same probe runs in
-`probe-lineup` and in model discovery, and the same advice holds there.
+daemon's, so do it while nothing else runs.
 
 Teardown removes the probe's container and its `-egress` network and checks
 from a fresh listing that the container is gone. When it can't prove that,
@@ -4965,12 +4979,14 @@ An earlier failed attempt can have left the same pair behind. Find them with
 `container ls -a` and `container network ls`, and remove each pair with the
 same two commands.
 
-After a Claude enrollment succeeds, the command asks the enrollment's CLI
-which models and effort levels it can run: one more contained call in
-`-agent-image` that sends the control protocol's `initialize` request instead
+After a Claude enrollment succeeds, the command asks the pinned CLI
+which models and effort levels it can run: one more host call, contained as
+the probe is, that sends the control protocol's `initialize` request instead
 of a prompt, so no turn runs. Every daemon start repeats the discovery for
-each enabled Claude setup-token enrollment, one container at a time in the
-background. A driver's engine starts no invocation until that pass ends, or
+each enabled Claude setup-token enrollment, one at a time in the
+background, with the `cordon` setting's CLI, or the `judgment` setting's when
+there is no cordon. A daemon with neither logs one line and keeps the last
+catalogs. A driver's engine starts no invocation until that pass ends, or
 until it first waits on an update drain or an execution pause, which hold
 launches too, so a discovery probe never runs beside a task's first launch
 (#3447); the daemon logs `invocation dispatch waits for startup model
@@ -5029,9 +5045,8 @@ with no Google model logs a warning and keeps it too, and the signed-out
 warning says to sign in again with `freesided auth re-enroll`. The daemon
 logs one line when it skips Antigravity discovery.
 
-`auth add` cannot enroll a Claude identity whose volume already exists;
-`auth adopt` (below) enrolls an identity
-over the volume it already holds. An enrollment runs nothing until an agent in
+To keep using a Claude credential volume that already exists, enroll its
+identity with `auth adopt` (below), which records the volume it holds. An enrollment runs nothing until an agent in
 the admitted-agent tree names it and a lineup line selects that agent, or
 the routing policy orders the enrollment.
 
@@ -5059,15 +5074,14 @@ isn't listed. The digest is for the settings file as given; `settings import`
 (or `settings import -update`) stores the settings in the database. Both
 `scripts/prod-onboard.sh` and `scripts/exit-root.sh` run it.
 
-**A second writer subscription.** Create its volume once, with `auth add
--client claude_code` under its own identity, `-account`, and
-`-auth-volume`. Any database works, including a scratch one: the volume
-outlives it. Every deputy root after that names the identity and volume in
-`agent_tree.second_writer` (Run An Unreleased Build With The Deputy),
-records the identity over that volume at start, and adopts it with no new
-token. Running
-`auth add` on the deputy's own root before its first start works too, since
-it records the same interim facts the deputy checks.
+**A second writer subscription.** Enroll it with `auth add -client
+claude_code` under its own identity, `-account`, and `-auth-volume`, in each
+root that runs it: the token is stored in one root's state directory, so a
+deputy or second root needs its own `auth add`, with its own `-db` and
+`-state-dir`, before its first start. A root names the identity and that name
+in `agent_tree.second_writer` (Run An Unreleased Build With The Deputy). A
+credential volume an earlier build created still serves every root on the
+host, which records the identity over it at start with no new token.
 
 **Antigravity.** The Antigravity CLI (`agy`) holds its own Google sign-in in
 a home volume Freeside creates and mounts at the guest's `HOME`. Freeside
@@ -5788,14 +5802,23 @@ Each entry is named by the enrollment generation's recorded `AuthStoreVolume`
 and consists of `<name>.token` (the raw token bytes) and `<name>.json` (the
 token's SHA-256 digest plus the verified volume digests observed during
 copy-forward, so both `auth add` token digests and `auth adopt` tree digests
-match). When reading a Claude setup token, `wardstore.CredentialReader` checks
+match). When reading a Claude setup token, `credential.CredentialReader` checks
 the host store first and returns the host copy only when it matches the
 generation's recorded digest. Otherwise it logs the fallback reason, reads and
 verifies the credential volume, copies the verified token forward to the host
 store, and returns it; an unverified volume read is never copied, and a failed
 host write logs a warning without failing the read. Startup model discovery
 reads every enabled Claude setup-token enrollment's current generation, so all
-enabled generations copy forward at daemon start even when discovery fails.
+enabled generations copy forward at daemon start even when discovery fails. A
+daemon with neither a `cordon` nor a `judgment` CLI skips that discovery, so
+its tokens copy forward at their first launch instead.
+
+`auth add` writes only the host entry. A launch in the ward mounts the
+credential volume, so it refuses an enrollment that has none, before the
+agent's container starts. Preflight, `probe-lineup`, `auth check-volume`, and
+the credential-integrity probe read the host entry first and need no volume.
+They therefore don't notice a deleted or damaged volume that a launch in the
+ward would still mount; `auth check-volume` without `-state-dir` does.
 
 `freesided auth host-tokens -db /path/to/freeside.db -state-dir /path/to/state`
 checks each enabled Claude setup-token enrollment's current generation against
@@ -6705,8 +6728,7 @@ FREESIDE_WARD_EXPORTER_IMAGE='<registry>/freeside-exporter@sha256:<digest>' \
 go -C daemon test ./internal/exec/claude -run '^TestLiveClaudeAdapterConformance$' -v
 ```
 
-The test enrolls a disposable credential volume, including the ordinary
-enrollment provider probe, then runs one conformance launch and checks all six
+The test writes the token to a disposable credential volume, then runs one conformance launch and checks all six
 capabilities. It removes its credential volume after verifying ownership.
 The default test run skips it.
 
@@ -6855,12 +6877,14 @@ reason code, and the pass continues; the cause goes to the daemon log. The
 probe takes no mutation lease, triggers no refresh, and writes to no store;
 for a Claude setup-token generation whose host store entry matches its
 recorded digest, it checks the host entry and starts no container, and falls
-back to observing the credential volume otherwise. Once a generation's host
-entry matches, the pass no longer observes its credential volume, so damage to
-that volume isn't marked even though a warded launch still mounts it; run
-`freesided auth check-volume` to check that the volume still holds a valid
-setup token (it checks readability and token format, not the generation's
-recorded digest).
+back to observing the credential volume otherwise. When there is no volume, a
+host entry that is damaged or doesn't match is marked corrupt, and a missing
+one is listed as `store_absent`. Once a generation's host entry matches, the
+pass no longer observes its credential volume, so damage to that volume isn't
+marked even though a warded launch still mounts it; run `freesided auth
+check-volume` without `-state-dir`, which would read the host entry instead,
+to check that the volume still holds a valid setup token (it checks
+readability and token format, not the generation's recorded digest).
 
 Unlike the other findings, a marked generation files an `advisory`
 `system_health` item (diagnostic code `credential_integrity`, impairing
@@ -7384,13 +7408,14 @@ running `auth prepare`.
 `agent_tree.second_writer` may be absent too, with the same effect on the
 revision. When present it is an object whose four keys are all required:
 `auth_identity`, `auth_volume`, `claude_account`, and `cost_owner`, the
-second writer subscription's identity, its existing volume, the account it
+second writer subscription's identity, its credential's name, the account it
 attests, and its cost owner. Each must differ from the first writer's, and
-the identity from `review_auth_identity`. Create the volume once before
-running `auth prepare` (Enroll An Agent Credential). `freesided auth prepare`
-records the identity over it, adopts it with `auth adopt -second-auth-identity`
+the identity from `review_auth_identity`. Enroll it on this root before
+running `auth prepare` (Enroll An Agent Credential), unless an earlier build
+left its credential volume. `freesided auth prepare` records the identity
+when the root has none, adopts it with `auth adopt -second-auth-identity`
 (Select Agents Through The Lineup), and `prelaunch` / `preflight` checks the
-volume as `second_claude_credentials`.
+credential as `second_claude_credentials`.
 
 `freesided auth prepare` refuses a root whose store holds an enabled Claude
 identity with a recorded volume that the settings name as neither writer nor
@@ -7420,8 +7445,8 @@ Install the executor first (Install the macOS Verification Executor).
 Configured filesystem paths must be absolute and clean: no `.` or `..`
 components, repeated separators, or trailing separator. `prompts.vendor_instructions` cannot be
 `/`. Optional judgment paths are checked when configured;
-`manual_submission_config` may be empty. `agent_tree.auth_volume` is a named
-container volume, not a host path.
+`manual_submission_config` may be empty. `agent_tree.auth_volume` is the name
+of the host token entry or container volume, not a host path.
 
 | Group | Keys |
 | --- | --- |
@@ -7825,8 +7850,9 @@ instead of mid-run (#4505):
 
 - **Writers** (specifier, implementer, remediator, and the escalated
   specifier when `writers.specifier_escalated` is set) run Claude Code on
-  `images.agent`, with the setup token read once from
-  `agent_tree.auth_volume` through `images.exporter`. The escalated
+  `images.agent`, with the setup token read once: from the root's host entry
+  named by `agent_tree.auth_volume`, or, when that can't be used, from the
+  volume of that name through `images.exporter`. The escalated
   specifier's call records the role `specifier`, like the plain
   specifier's; its model and effort tell the two apart, so check them
   before editing `writers.specifier` for a failed call. The call asks, as
@@ -11195,7 +11221,11 @@ send (`devlog/2026-10-11-0927-judgment-call-model-effort.md`): each made one
 request with an empty tool list and thinking disabled, carrying the effort
 passed. The probe is `TestPinnedClaudeCLIProtocol`
 (`internal/claudeinference/cli_live_test.go`), opt-in through
-`FREESIDE_JUDGMENT_CLI` and `FREESIDE_JUDGMENT_CLI_SHA256`. The audits cover
+`FREESIDE_JUDGMENT_CLI` and `FREESIDE_JUDGMENT_CLI_SHA256`. It also covers
+the two launches that check a Claude enrollment on the host, the credential
+probe and model discovery's `initialize`: run on Claude CLI 2.1.346 on
+2026-12-12, the probe made one request with an empty tool list, and discovery
+made no model request. The audits cover
 that build and no other, so
 a different pin runs unaudited until it is audited again. The deterministic
 fake driver and the site budgets do not stand in for it: they cover output
@@ -11270,20 +11300,22 @@ through the one driver:
   process.
 
 The lineup also decides which credential the call carries. It is the setup
-token of the line's enrollment: the daemon reads it from the credential
-volume that enrollment's current generation names, the one `auth add` or
-`auth adopt` recorded, and the call record's `credential_source` is
+token of the line's enrollment: the daemon reads it from the host entry that
+enrollment's current generation names, or from the credential volume of that
+name when no entry matches, and the call record's `credential_source` is
 `enrollment`. A record written before #1426 says `interim_flag`, for a token
 file a flag named then, and still loads. The judgment flags below still
 decide the executable. Nothing compares the `-judgment-claude-sha256` pin
 with the audited build; the operator keeps them the same.
 
-The daemon reads a stored credential the way the credential-integrity probe
-observes one: the digest-pinned exporter image with no network and the volume
-mounted read-only, under the identity's shared read hold, and the container
-is removed afterwards. It reads once for each enrollment generation, keeps
+The daemon reads the host entry first (Host Claude Token Store). It reads a
+volume the way the credential-integrity probe observes one: the digest-pinned
+exporter image with no network and the volume mounted read-only, under the
+identity's shared read hold, and the container is removed afterwards. It
+reads once for each enrollment generation, keeps
 the token in memory, and reads again after a re-enrollment. A read hands back
-no token when the volume or its token file is absent, when the bytes are not
+no token when there is neither a matching host entry nor a volume with a token
+file, when the bytes are not
 a setup token, when the store matches neither digest the generation could
 have recorded, when another generation became current, or while a refresh or
 enrollment holds the identity. The role is then unbound, as it is with no
@@ -11294,10 +11326,10 @@ The role's next call reads again, so a repaired store binds a role that is
 still called without a restart. The drift auditor's item holds unattended
 admission, so nothing may call that role again: restart the daemon after
 repairing its store. A role is also unbound while its enrollment's identity
-is disabled, which admission refuses before any read. While a read runs the
-token is in a private archive under the daemon user's temporary directory;
-`devlog/2026-10-11-0954-judgment-enrollment-credential.md` records how long
-it stays there and what a killed daemon leaves behind.
+is disabled, which admission refuses before any read. While a volume read
+runs the token is in a private archive under the daemon user's temporary
+directory; `devlog/2026-10-11-0954-judgment-enrollment-credential.md` records
+how long it stays there and what a killed daemon leaves behind.
 
 A role with no admissible line does not run. Each of its sites returns its
 declared fail-safe with the fixed reason `judgment role has no admissible
@@ -11367,8 +11399,9 @@ judgment role as the daemon's startup check will and lists each role in the
 manifest as `admitted`, `off`, or `unbound`. An unbound role fails preflight
 and is named in the check, so a run finds a missing line before it starts
 instead of running every site of that role on its fail-safe. The check reads
-each role's stored credential as the daemon will, so a missing or damaged
-credential volume fails preflight too. `freesided settings import` imports `judgment.claude_bin`,
+each role's stored credential as the daemon will, so an enrollment with
+neither a matching host entry nor a sound credential volume fails preflight
+too. `freesided settings import` imports `judgment.claude_bin`,
 `judgment.claude_sha256`, and `judgment.publication_author_prompt` into the
 stored `judgment` section, while `freesided auth prepare` passes `judgment`'s
 `model`, `effort`, and `publication_author_prompt` to `auth adopt` as
@@ -11394,6 +11427,20 @@ go test ./internal/claudeinference -run TestPinnedClaudeCLIProtocol -count=1 -v
 It uses a synthetic token and a localhost mock provider to check the actual
 CLI's model, zero-tool input, output bound, and terminal response format.
 It does not perform a real provider call or establish live review acceptance.
+
+`TestLiveClaudeHostCredential`
+(`internal/credential/claude_host_live_test.go`) checks `auth add`'s host
+probe and model discovery against the provider. It sends a random token,
+which must be refused as rejected. With `CLAUDE_CODE_OAUTH_TOKEN` set to a
+setup token the owner supplies, it also checks that the token passes and
+that discovery lists its models with the CLI's nonessential traffic both off
+and on. Run it from `daemon/`:
+
+```sh
+FREESIDE_CLAUDE_HOST_LIVE_TEST=1 \
+FREESIDE_JUDGMENT_CLI=<claude_bin> FREESIDE_JUDGMENT_CLI_SHA256=<claude_sha256> \
+go test ./internal/credential -run TestLiveClaudeHostCredential -count=1 -v
+```
 
 `TestProposeSiteLive` (`internal/claudeinference/propose_live_test.go`) is
 the one live check that does make real provider calls. It asks the

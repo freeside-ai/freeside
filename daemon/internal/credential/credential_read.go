@@ -1,4 +1,4 @@
-package wardstore
+package credential
 
 import (
 	"context"
@@ -13,7 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 const DefaultCredentialReadHold = 2 * time.Minute
@@ -35,7 +34,7 @@ var errCredentialReadNilDependency = errors.New("credential read: nil dependency
 
 type CredentialReader struct {
 	Store          *store.Store
-	ReadSetupToken func(ctx context.Context, volume string) (ward.SetupTokenRead, error)
+	ReadSetupToken func(ctx context.Context, volume string) (runnerio.SetupTokenRead, error)
 	HostTokens     *claudetoken.Store
 	Now            func() time.Time
 	HoldDuration   time.Duration
@@ -59,7 +58,7 @@ func (r CredentialReader) Read(
 	if holdFor < 0 {
 		return runnerio.SetupToken{}, errors.New("credential read: negative hold duration")
 	}
-	holder, err := newCredentialReadHolder()
+	holder, err := NewCredentialReadHolder()
 	if err != nil {
 		return runnerio.SetupToken{}, err
 	}
@@ -79,7 +78,7 @@ func (r CredentialReader) Read(
 	if err != nil {
 		return runnerio.SetupToken{}, fmt.Errorf("credential read: %w", err)
 	}
-	defer r.releaseHold(ctx, hold)
+	defer r.ReleaseHold(ctx, hold)
 
 	token, err := r.read(readCtx, enrollment.ID, ordinal)
 	if err != nil {
@@ -228,7 +227,7 @@ func (r CredentialReader) currentGeneration(
 	return generation, nil
 }
 
-func (r CredentialReader) releaseHold(ctx context.Context, hold domain.AuthStoreReadHold) {
+func (r CredentialReader) ReleaseHold(ctx context.Context, hold domain.AuthStoreReadHold) {
 	releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	_ = r.Store.WriteInternal(releaseCtx, func(tx *store.InternalTx) error {
@@ -244,7 +243,7 @@ func wrapCredentialRead(err error) error {
 	return fmt.Errorf("credential read: %w", err)
 }
 
-func newCredentialReadHolder() (domain.InvocationID, error) {
+func NewCredentialReadHolder() (domain.InvocationID, error) {
 	var token [16]byte
 	if _, err := rand.Read(token[:]); err != nil {
 		return "", errors.New("credential read: mint the read hold's holder")

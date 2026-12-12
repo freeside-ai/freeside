@@ -210,6 +210,14 @@ const (
 )
 
 var (
+	ErrCredentialStoreAbsent        = runnerio.ErrCredentialStoreAbsent
+	ErrEnrollmentExists             = runnerio.ErrEnrollmentExists
+	ErrLeaseWindowEnded             = runnerio.ErrLeaseWindowEnded
+	ErrNoModelReport                = runnerio.ErrNoModelReport
+	ErrModelReportRefused           = runnerio.ErrModelReportRefused
+	ErrModelReportMalformed         = runnerio.ErrModelReportMalformed
+	ErrModelReportCarriesCredential = runnerio.ErrModelReportCarriesCredential
+
 	ErrInputBlobMismatch      = runnerio.ErrInputBlobMismatch
 	ErrInvalidCodexReviewSpec = runnerio.ErrInvalidCodexReviewSpec
 	ErrOutputScanRefused      = runnerio.ErrOutputScanRefused
@@ -279,6 +287,15 @@ type (
 	ContainerSize               = runnerio.ContainerSize
 	LaunchSizes                 = runnerio.LaunchSizes
 	LaunchBound                 = runnerio.LaunchBound
+	ModelReport                 = runnerio.ModelReport
+	LineupProbeUsage            = runnerio.ProbeUsage
+	UsageCollector              = runnerio.UsageCollector
+	UsageCollectionRequest      = runnerio.UsageCollectionRequest
+	UsageCollection             = runnerio.UsageCollection
+	UsageThrottleError          = runnerio.UsageThrottleError
+	EnrollmentBootstrap         = runnerio.EnrollmentBootstrap
+	SetupTokenRead              = runnerio.SetupTokenRead
+	SetupTokenIntegrity         = runnerio.SetupTokenIntegrity
 )
 
 func validateInputFiles(files []InputFile) error { return runnerio.ValidateInputFiles(files) }
@@ -356,3 +373,21 @@ func cleanAbs(p string) bool { return runnerio.CleanAbs(p) }
 func copyPathSafe(p string) bool { return runnerio.CopyPathSafe(p) }
 
 func cliSafe(s string) bool { return runnerio.CLISafe(s) }
+
+func carriesAnySecretRun(text []byte, secrets [][]byte) bool {
+	return runnerio.CarriesAnySecretRun(text, secrets)
+}
+
+func reportCarriesSecret(report ModelReport, secrets [][]byte) bool {
+	return runnerio.ReportCarriesSecret(report, secrets)
+}
+
+func launchableModelStrings(id, resolvedModel, displayName string, efforts []string) bool {
+	return runnerio.LaunchableModelStrings(id, resolvedModel, displayName, efforts)
+}
+
+func lineupProbeValue(v string) bool { return runnerio.LaunchOptionValue(v) }
+
+func firstLine(b []byte) string { return runnerio.FirstLine(b) }
+
+func lastLines(b []byte) string { return runnerio.LastLines(b) }

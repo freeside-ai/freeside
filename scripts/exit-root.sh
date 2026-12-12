@@ -180,7 +180,8 @@
 #      project's recipe is proven at onboarding instead.
 #   d. Renders the settings again with images.agent set to the built image
 #      and runs `freesided probe-lineup` with no rig token, whose writer
-#      calls take the probe path `auth add` takes, and whose reviewer call
+#      calls read the token from the writer's credential volume, since
+#      nothing here enrolls it on the new root, and whose reviewer call
 #      still refuses a token that aged under its ten-minute floor during
 #      the build.
 # It never runs onboard, prelaunch, deputy, submit, routing, set-pool-limit,

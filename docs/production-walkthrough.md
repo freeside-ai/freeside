@@ -560,8 +560,11 @@ recipe's `project_image` commands that don't ask for history in the image
 as root. It then renders the root's settings
 with that image as `images.agent` and runs `freesided probe-lineup` with
 the real writer, reviewer, and judgment lineup and no rig token. A writer
-call copies the setup token into a probe container and exports it, the
-path `auth add` probes a new token on. Stdout carries `root=`, `image=`,
+call copies the setup token into a probe container and exports it. The
+rehearsal's root is new and has no host token entry, so the token comes from
+the writer's credential volume; a writer enrolled only on the host
+(`auth add -client claude_code`) has no volume, and the probe refuses it.
+Stdout carries `root=`, `image=`,
 `image_source=reused` or `image_source=built` (see **Image reuse**),
 `probe=` (the path of `lineup-probe.json`), and `rehearsal=passed` last;
 it exits 0 only when the build and the probe both pass, and 1 when either

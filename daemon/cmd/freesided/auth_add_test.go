@@ -13,9 +13,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/claudetoken"
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
+	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
@@ -71,15 +75,42 @@ func antigravityAuthAddArgs(dbPath string) []string {
 	}
 }
 
-func claudeAuthAddArgs(dbPath string) []string {
+const (
+	enrollingClaudeCLI = `case "$*" in
+*--input-format*)
+	cat >/dev/null
+	echo '{"type":"control_response","response":{"subtype":"success","request_id":"freeside-model-discovery","response":{"models":[{"value":"opus","displayName":"Opus 5.5"}]}}}'
+	;;
+*)
+	echo '{"type":"result","subtype":"success","is_error":false,"result":"ok"}'
+	;;
+esac
+`
+	enrollingClaudeCLIWithoutModels = `case "$*" in
+*--input-format*) exit 1 ;;
+*) echo '{"type":"result","subtype":"success","is_error":false,"result":"ok"}' ;;
+esac
+`
+	unavailableClaudeCLI = `echo '{"type":"result","subtype":"success","is_error":true,"result":"API Error: 529 Overloaded"}'
+exit 1
+`
+)
+
+func claudeAuthAddArgs(t *testing.T, dbPath, cliBody string) []string {
+	t.Helper()
+	cli := filepath.Join(t.TempDir(), "claude")
+	script := []byte("#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.346 (Claude Code)'; exit 0; fi\n" + cliBody)
+	execfixture.Write(t, cli, script, 0o700)
 	return []string{
 		"-db", dbPath, "-client", "claude_code", "-auth-identity", "claude-main",
 		"-route", "anthropic-subscription", "-cost-owner", "operator",
 		"-account", "acct-fixture-0002", "-auth-volume", "freeside-claude-main-auth",
-		"-exporter-image", "example.test/exporter@sha256:" + strings.Repeat("0", 64),
-		"-agent-image", "example.test/agent-claude@sha256:" + strings.Repeat("1", 64),
+		"-state-dir", filepath.Dir(dbPath), "-agent-cli", cli,
+		"-agent-cli-sha256", contentaddr.Sum(script)[len("sha256:"):],
 	}
 }
+
+func flagValue(args []string, flag string) string { return args[slices.Index(args, flag)+1] }
 
 func TestAuthAddCodexEnrollsAndListsTheEnrollment(t *testing.T) {
 	t.Parallel()
@@ -256,15 +287,108 @@ func TestAuthAddAdoptsTheStoreEnrollCodexEnrolled(t *testing.T) {
 	}
 }
 
+func TestAuthAddClaudeEnrollsOnTheHost(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		cli       string
+		catalogue bool
+	}{
+		"with its models":    {enrollingClaudeCLI, true},
+		"without its models": {enrollingClaudeCLIWithoutModels, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dbPath := filepath.Join(t.TempDir(), "freeside.db")
+			seedTemplateStore(t, dbPath)
+			args := claudeAuthAddArgs(t, dbPath, tc.cli)
+			deps := authAddTestDeps()
+			deps.runtime = func(string) ward.Runtime {
+				t.Error("auth add used the container runtime for a Claude enrollment")
+				return unavailableRuntime{}
+			}
+			var stdout, stderr bytes.Buffer
+			if err := runAuthAddCommand(t.Context(), args, strings.NewReader(authAddTestToken+"\n"),
+				&stdout, &stderr, deps); err != nil {
+				t.Fatalf("auth add: %v; stderr = %s", err, stderr.String())
+			}
+			var result credential.ClaudeEnrollmentResult
+			if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+				t.Fatalf("decode %q: %v", stdout.String(), err)
+			}
+			if result.EnrollmentID != "claude-main/claude_code" {
+				t.Fatalf("result = %+v", result)
+			}
+			tokens, err := claudetoken.OpenReadOnly(daemoncompose.ClaudeTokenStoreDir(flagValue(args, "-state-dir")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tokens.Read("freeside-claude-main-auth"); err != nil {
+				t.Fatalf("host entry = %v, want the enrolled token", err)
+			}
+			enrollment := runAuthListForTest(t, dbPath).Identities[0].Enrollments[0]
+			if enrollment.Generation == nil || *enrollment.Generation != 1 {
+				t.Fatalf("listed enrollment = %+v", enrollment)
+			}
+			if (enrollment.ModelCatalog != nil) != tc.catalogue ||
+				strings.Contains(stderr.String(), "warning: model discovery") == tc.catalogue {
+				t.Fatalf("catalog = %+v, stderr = %q", enrollment.ModelCatalog, stderr.String())
+			}
+			for _, text := range []string{stdout.String(), stderr.String(), runAuthListRawForTest(t, dbPath)} {
+				if strings.Contains(text, authAddTestToken) {
+					t.Fatal("auth add leaked the token")
+				}
+			}
+		})
+	}
+}
+
+func TestAuthAddClaudeRefusesAStateDirWithoutTheDatabase(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	stateDir, otherRoot := filepath.Join(root, "daemon"), t.TempDir()
+	if err := os.Mkdir(stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(stateDir, "freeside.db")
+	seedTemplateStore(t, dbPath)
+	seedTemplateStore(t, filepath.Join(otherRoot, "freeside.db"))
+	othersToken := strings.Repeat("o", 40)
+	tokens, err := claudetoken.Open(daemoncompose.ClaudeTokenStoreDir(otherRoot))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tokens.Write("freeside-claude-main-auth", []byte(othersToken), nil); err != nil {
+		t.Fatal(err)
+	}
+	for name, wrong := range map[string]string{"another root's": otherRoot, "the parent": root} {
+		args := claudeAuthAddArgs(t, dbPath, enrollingClaudeCLI)
+		args[slices.Index(args, "-state-dir")+1] = wrong
+		err := runAuthAddCommand(t.Context(), args, strings.NewReader(authAddTestToken+"\n"),
+			io.Discard, io.Discard, authAddTestDeps())
+		if err == nil || !strings.Contains(err.Error(), "is not the directory that holds the -db database") {
+			t.Errorf("auth add with %s state directory = %v, want it refused", name, err)
+		}
+	}
+	if entry, err := tokens.Read("freeside-claude-main-auth"); err != nil || string(entry.Token) != othersToken {
+		t.Errorf("the other root's entry changed: %v", err)
+	}
+	if _, err := os.Stat(daemoncompose.ClaudeTokenStoreDir(root)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a refused enrollment made a token store: %v", err)
+	}
+	if listed := runAuthListForTest(t, dbPath); len(listed.Identities) != 0 {
+		t.Errorf("a refused enrollment recorded %+v", listed.Identities)
+	}
+}
+
 func TestAuthAddClaudeFailureLeavesARetryableEnrollment(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
 	var stdout, stderr bytes.Buffer
 	seedTemplateStore(t, dbPath)
-	err := runAuthAddCommand(context.Background(), claudeAuthAddArgs(dbPath),
+	err := runAuthAddCommand(context.Background(), claudeAuthAddArgs(t, dbPath, unavailableClaudeCLI),
 		strings.NewReader(authAddTestToken+"\n"), &stdout, &stderr, authAddTestDeps())
-	if err == nil || !strings.Contains(err.Error(), "runtime unavailable") {
-		t.Fatalf("auth add = %v, want the runtime failure", err)
+	if !errors.Is(err, credential.ErrClaudeProviderUnavailable) {
+		t.Fatalf("auth add = %v, want the provider failure", err)
 	}
 	for _, text := range []string{err.Error(), stdout.String(), stderr.String()} {
 		if strings.Contains(text, authAddTestToken) {
@@ -332,7 +456,7 @@ func TestAuthAddClaudeRefusesABadTokenBeforeTouchingTheStore(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
 	apiKey := "sk-ant-api03-" + strings.Repeat("k", 40)
-	err := runAuthAddCommand(context.Background(), claudeAuthAddArgs(dbPath),
+	err := runAuthAddCommand(context.Background(), claudeAuthAddArgs(t, dbPath, enrollingClaudeCLI),
 		strings.NewReader(apiKey), io.Discard, io.Discard, authAddTestDeps())
 	if err == nil || strings.Contains(err.Error(), apiKey) {
 		t.Fatalf("auth add = %v, want a refusal that does not echo the input", err)
@@ -347,9 +471,9 @@ func TestAuthAddRequiresEachClientsFlags(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
 	without := func(args []string, flag string) []string {
 		i := slices.Index(args, flag)
-		return append(append([]string{}, args[:i]...), args[i+2:]...)
+		return slices.Concat(args[:i], args[i+2:])
 	}
-	claude := claudeAuthAddArgs(dbPath)
+	claude := claudeAuthAddArgs(t, dbPath, enrollingClaudeCLI)
 	antigravity := antigravityAuthAddArgs(dbPath)
 	for name, tc := range map[string]struct {
 		args []string
@@ -369,9 +493,30 @@ func TestAuthAddRequiresEachClientsFlags(t *testing.T) {
 		"no route":        {without(claude, "-route"), "-route is required"},
 		"claude account":  {without(claude, "-account"), "-account is required"},
 		"claude volume":   {without(claude, "-auth-volume"), "-auth-volume is required"},
-		"claude agent":    {without(claude, "-agent-image"), "-agent-image is required"},
-		"tag-only claude agent": {
-			append(without(claude, "-agent-image"), "-agent-image", "example.test/agent-claude:latest"),
+		"claude state":    {without(claude, "-state-dir"), "-state-dir is required"},
+		"claude state absent": {
+			append(without(claude, "-state-dir"), "-state-dir", filepath.Join(t.TempDir(), "absent")),
+			"state directory",
+		},
+		"claude cli":     {without(claude, "-agent-cli"), "-agent-cli is required"},
+		"claude cli pin": {without(claude, "-agent-cli-sha256"), "-agent-cli-sha256 is required"},
+		"claude relative cli": {
+			append(without(claude, "-agent-cli"), "-agent-cli", "bin/claude"), "-agent-cli must be an absolute path",
+		},
+		"claude short pin": {
+			append(without(claude, "-agent-cli-sha256"), "-agent-cli-sha256", "abcd"),
+			"-agent-cli-sha256 must be 64 hexadecimal digits",
+		},
+		"claude wrong pin": {
+			append(without(claude, "-agent-cli-sha256"), "-agent-cli-sha256", strings.Repeat("0", 64)),
+			"-agent-cli:",
+		},
+		"claude agent image": {
+			append(slices.Clone(claude), "-agent-image", "example.test/agent-claude@sha256:"+strings.Repeat("1", 64)),
+			"-agent-image doesn't apply to claude_code",
+		},
+		"antigravity tag-only agent": {
+			append(without(antigravity, "-agent-image"), "-agent-image", "example.test/agy:latest"),
 			"-agent-image must be digest-pinned",
 		},
 		"codex input": {
@@ -511,7 +656,7 @@ func TestAuthAddRefusesADatabaseADaemonHolds(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = lock.Close() }()
-	err = runAuthAddCommand(context.Background(), claudeAuthAddArgs(dbPath),
+	err = runAuthAddCommand(context.Background(), claudeAuthAddArgs(t, dbPath, enrollingClaudeCLI),
 		strings.NewReader(authAddTestToken+"\n"), io.Discard, io.Discard, authAddTestDeps())
 	if err == nil || !strings.Contains(err.Error(), "stop the daemon first") {
 		t.Fatalf("held database: %v, want the stop-the-daemon refusal", err)

@@ -201,8 +201,8 @@ func judgmentRoleCause(role domain.RoleName, reason string) healthCause {
 			"Judgment role %s has no admissible lineup line (%s). Its sites return their fail-safe until "+
 				"it does. For a missing or inadmissible line, add or fix the %s line in the lineup (auth "+
 				"adopt -judgment-model writes the baseline lines) and restart. For a stored credential that could not be "+
-				"read, restore the credential volume of the line's enrollment; the role binds at its next "+
-				"call, or at a restart when nothing calls it.",
+				"read, restore the host token entry or credential volume of the line's enrollment; the role "+
+				"binds at its next call, or at a restart when nothing calls it.",
 			role, reason, role),
 		Posture: domain.HealthPostureAdvisory, Impairs: domain.ImpairedCapabilityNone,
 	}

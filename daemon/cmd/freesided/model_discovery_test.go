@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,8 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
-
-const modelDiscoveryTestImage = "example.test/agent-claude@sha256:1111111111111111111111111111111111111111111111111111111111111111"
 
 func discoveredReport(ids ...string) ward.ModelReport {
 	report := ward.ModelReport{CLIBuild: "2.1.282 (Claude Code)"}
@@ -29,8 +28,10 @@ func TestDiscoverAfterEnrollment(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
 	seedTemplateStore(t, dbPath)
-	_ = runAuthAddCommand(context.Background(), claudeAuthAddArgs(dbPath),
-		strings.NewReader(authAddTestToken+"\n"), &bytes.Buffer{}, &bytes.Buffer{}, authAddTestDeps())
+	if err := runAuthAddCommand(context.Background(), claudeAuthAddArgs(t, dbPath, unavailableClaudeCLI),
+		strings.NewReader(authAddTestToken+"\n"), io.Discard, io.Discard, authAddTestDeps()); err == nil {
+		t.Fatal("auth add enrolled through an unavailable provider")
+	}
 	if listed := runAuthListForTest(t, dbPath); listed.Identities[0].Enrollments[0].ModelCatalog != nil {
 		t.Fatalf("an undiscovered enrollment lists a catalog: %+v", listed.Identities[0].Enrollments[0].ModelCatalog)
 	}
@@ -42,15 +43,15 @@ func TestDiscoverAfterEnrollment(t *testing.T) {
 
 	st := storetest.Open(t, dbPath, store.Options{})
 	var stderr bytes.Buffer
-	discoverAfterEnrollment(t.Context(), st, func(context.Context, string, runnerio.SetupToken) (ward.ModelReport, error) {
+	discoverAfterEnrollment(t.Context(), st, func(context.Context, runnerio.SetupToken) (ward.ModelReport, error) {
 		return ward.ModelReport{}, errors.New("probe failed")
-	}, modelDiscoveryTestImage, token, enrollment, &stderr)
+	}, token, enrollment, &stderr)
 	if !strings.Contains(stderr.String(), "warning: model discovery for "+string(enrollment)) {
 		t.Fatalf("stderr = %q", stderr.String())
 	}
-	discoverAfterEnrollment(t.Context(), st, func(context.Context, string, runnerio.SetupToken) (ward.ModelReport, error) {
+	discoverAfterEnrollment(t.Context(), st, func(context.Context, runnerio.SetupToken) (ward.ModelReport, error) {
 		return discoveredReport("opus"), nil
-	}, modelDiscoveryTestImage, token, enrollment, &stderr)
+	}, token, enrollment, &stderr)
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}

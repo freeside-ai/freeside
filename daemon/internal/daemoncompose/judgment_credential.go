@@ -9,13 +9,13 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/claudetoken"
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
-	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
 var ErrJudgmentCredentialUnavailable = errors.New(
@@ -112,7 +112,7 @@ func productionJudgmentCredentials(
 	st *store.Store, cfg ClaudeDriverConfig, runtime ward.Runtime, work daemonWorkRunner,
 	scratchParent string, hostTokens *claudetoken.Store, logger *slog.Logger,
 ) *JudgmentCredentials {
-	reader := wardstore.CredentialReader{
+	reader := credential.CredentialReader{
 		Store: st,
 		ReadSetupToken: productionSetupTokenReader(
 			runtime, cfg.ExporterImage, ProductionRigRuntimeAuthorizer(cfg.StateDir, cfg.RigTokenFile), scratchParent),

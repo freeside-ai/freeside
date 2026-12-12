@@ -25,7 +25,9 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/admissionauth"
 	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
 	"github.com/freeside-ai/freeside/daemon/internal/agenttree"
+	"github.com/freeside-ai/freeside/daemon/internal/claudetoken"
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -278,7 +280,8 @@ type preflightEnvironment interface {
 	AuthenticateRig(string, string) (daemonlock.RigManifest, error)
 	ResolveAgentSelection(context.Context, preflightConfig, time.Time) (preflightAgentSelection, error)
 	CheckJudgmentRoles(
-		context.Context, preflightConfig, daemoncompose.JudgmentRuntime, ward.RuntimeResourceAuthorizer, time.Time,
+		ctx context.Context, cfg preflightConfig, runtime daemoncompose.JudgmentRuntime, stateRoot string,
+		authorize ward.RuntimeResourceAuthorizer, now time.Time,
 	) ([]inference.RoleCheck, error)
 	InspectDatabase(context.Context, preflightConfig, domain.Digest) databaseInspection
 	InspectImage(context.Context, string, string, []string, string) imageInspection
@@ -286,7 +289,10 @@ type preflightEnvironment interface {
 	CheckTopicKey(string) error
 	CheckSeed(context.Context, string) error
 	InspectRepositoryAuthority(context.Context, preflightConfig, time.Time) repositoryAuthorityInspection
-	CheckAuthVolume(context.Context, string, string, string, ward.RuntimeResourceAuthorizer) error
+	CheckWriterCredential(
+		ctx context.Context, containerBin, name, exporterImage, stateRoot string,
+		authorize ward.RuntimeResourceAuthorizer,
+	) error
 	DatabaseIdle(string) error
 	ProbeDaemon(context.Context, string) (string, bool, error)
 	ProdExecution(context.Context, string) (executionMode, bool, error)
@@ -404,7 +410,7 @@ func composePreflight(
 			} else {
 				rolesCfg := cfg
 				rolesCfg.DBPath = manifest.Rig.Resources.DatabasePath
-				checks, err := environment.CheckJudgmentRoles(ctx, rolesCfg, runtime,
+				checks, err := environment.CheckJudgmentRoles(ctx, rolesCfg, runtime, manifest.Rig.Resources.StateRoot,
 					daemoncompose.ProductionRigRuntimeAuthorizer(manifest.Rig.Resources.StateRoot, cfg.RigTokenFile), now)
 				evaluateJudgmentRoles(&manifest, checks, err)
 			}
@@ -439,7 +445,7 @@ func parsePreflightConfig(args []string, stderr io.Writer) (preflightConfig, err
 	})
 	flags.StringVar(&cfg.AgentTreeCheckout, "agent-tree", "", "local checkout holding the admitted-agent tree under policy/ (required)")
 	flags.StringVar(&cfg.AgentTreeCommit, "agent-tree-commit", "", "exact commit of -agent-tree whose tree is read (required)")
-	flags.StringVar(&cfg.AuthVolume, "auth-volume", "", "Claude credential volume the writer roles' enrollment mounts (required)")
+	flags.StringVar(&cfg.AuthVolume, "auth-volume", "", "host token entry or credential volume the writer roles' enrollment names (required)")
 	flags.StringVar((*string)(&cfg.SecondAuthIdentityID), "second-auth-identity", "",
 		"a second Claude writer identity whose agents the tree carries (optional; set with -second-auth-volume)")
 	flags.StringVar(&cfg.SecondAuthVolume, "second-auth-volume", "",
@@ -890,11 +896,11 @@ func evaluateComposition(
 		notRunCheck(manifest, "claude_credentials", "approved shadow review configuration is required before credential probing")
 	} else if cfg.DBPath == "" || database.OpenError != nil {
 		notRunCheck(manifest, "claude_credentials", "database inspection did not complete")
-	} else if database.CredentialError != nil || environment.CheckAuthVolume(
-		ctx, cfg.ContainerBin, cfg.AuthVolume, cfg.ExporterImage,
+	} else if database.CredentialError != nil || environment.CheckWriterCredential(
+		ctx, cfg.ContainerBin, cfg.AuthVolume, cfg.ExporterImage, manifest.Rig.Resources.StateRoot,
 		daemoncompose.ProductionRigRuntimeAuthorizer(manifest.Rig.Resources.StateRoot, cfg.RigTokenFile),
 	) != nil {
-		failCheck(manifest, "claude_credentials", "Claude auth identity or setup-token credential manifest is absent or invalid", "record a lease-enabled Claude identity and restore its setup-token volume before production submission")
+		failCheck(manifest, "claude_credentials", "Claude auth identity or setup-token credential manifest is absent or invalid", "record a lease-enabled Claude identity and restore its setup token with freesided auth add -client claude_code before production submission; see daemon/README.md, Enroll An Agent Credential")
 	} else {
 		passCheck(manifest, "claude_credentials", "Claude auth identity and setup-token credential manifest are ready")
 	}
@@ -971,14 +977,16 @@ func evaluateSecondClaudeCredentials(
 		failCheck(manifest, secondClaudeCredentialCheck, fmt.Sprintf(
 			"second writer identity %s is not a lease-enabled Claude identity whose agents mount volume %s",
 			cfg.SecondAuthIdentityID, cfg.SecondAuthVolume), adopt)
-	case environment.CheckAuthVolume(ctx, cfg.ContainerBin, cfg.SecondAuthVolume, cfg.ExporterImage,
-		daemoncompose.ProductionRigRuntimeAuthorizer(manifest.Rig.Resources.StateRoot, cfg.RigTokenFile)) != nil:
+	case environment.CheckWriterCredential(
+		ctx, cfg.ContainerBin, cfg.SecondAuthVolume, cfg.ExporterImage, manifest.Rig.Resources.StateRoot,
+		daemoncompose.ProductionRigRuntimeAuthorizer(manifest.Rig.Resources.StateRoot, cfg.RigTokenFile),
+	) != nil:
 		failCheck(manifest, secondClaudeCredentialCheck, fmt.Sprintf(
-			"second writer setup-token volume %s is absent or its credential manifest is invalid", cfg.SecondAuthVolume),
-			"create the volume once with freesided auth add -client claude_code; see daemon/README.md, Enroll An Agent Credential")
+			"second writer setup token %s is in neither the host token store nor a valid credential volume", cfg.SecondAuthVolume),
+			"enroll it once with freesided auth add -client claude_code; see daemon/README.md, Enroll An Agent Credential")
 	default:
 		passCheck(manifest, secondClaudeCredentialCheck, fmt.Sprintf(
-			"second writer identity %s and setup-token volume %s are ready", cfg.SecondAuthIdentityID, cfg.SecondAuthVolume))
+			"second writer identity %s and setup token %s are ready", cfg.SecondAuthIdentityID, cfg.SecondAuthVolume))
 	}
 }
 
@@ -1623,7 +1631,7 @@ func resolvePreflightSecondWriter(
 }
 
 func (productionPreflightEnvironment) CheckJudgmentRoles(
-	ctx context.Context, cfg preflightConfig, runtime daemoncompose.JudgmentRuntime,
+	ctx context.Context, cfg preflightConfig, runtime daemoncompose.JudgmentRuntime, stateRoot string,
 	authorize ward.RuntimeResourceAuthorizer, now time.Time,
 ) ([]inference.RoleCheck, error) {
 	agents, err := daemoncompose.LoadAgentSelection(ctx, daemoncompose.ClaudeDriverConfig{
@@ -1644,14 +1652,28 @@ func (productionPreflightEnvironment) CheckJudgmentRoles(
 		return nil, err
 	}
 	defer st.Close() //nolint:errcheck // the check result is reported independently
-	reader := wardstore.CredentialReader{
-		Store:          st,
-		ReadSetupToken: daemoncompose.ProductionSetupTokenReader(ward.NewCLIRuntime(cfg.ContainerBin), cfg.ExporterImage, authorize),
+	reader, err := preflightCredentialReader(st, cfg, stateRoot, authorize)
+	if err != nil {
+		return nil, err
 	}
 	return inference.CheckRoles(ctx, daemoncompose.JudgmentRoles{
 		Store: st, Tree: agents.Tree, Revision: agents.LineupRevision, Runtime: runtime,
 		Credentials: daemoncompose.NewJudgmentCredentials(reader.ReadUnheld, slog.New(slog.NewTextHandler(os.Stderr, nil))),
 	}, daemoncompose.JudgmentSites(inference.Budget{}), now)
+}
+
+func preflightCredentialReader(
+	st *store.Store, cfg preflightConfig, stateRoot string, authorize ward.RuntimeResourceAuthorizer,
+) (credential.CredentialReader, error) {
+	hostTokens, err := claudetoken.OpenReadOnly(daemoncompose.ClaudeTokenStoreDir(stateRoot))
+	if err != nil {
+		return credential.CredentialReader{}, err
+	}
+	return credential.CredentialReader{
+		Store:          st,
+		HostTokens:     hostTokens,
+		ReadSetupToken: daemoncompose.ProductionSetupTokenReader(ward.NewCLIRuntime(cfg.ContainerBin), cfg.ExporterImage, authorize),
+	}, nil
 }
 
 func evaluateJudgmentRoles(manifest *compositionManifest, checks []inference.RoleCheck, err error) {
@@ -1679,7 +1701,7 @@ func evaluateJudgmentRoles(manifest *compositionManifest, checks []inference.Rol
 	if len(unbound) > 0 {
 		failCheck(manifest, "judgment_roles",
 			fmt.Sprintf("judgment roles with no admissible lineup line: %s", strings.Join(unbound, ", ")),
-			"each role's reason says which: add or fix its line in the lineup (freesided auth adopt -judgment-model emits the baseline lines), commit, and pass that commit as -agent-tree-commit; or restore the credential volume of the enrollment its line names")
+			"each role's reason says which: add or fix its line in the lineup (freesided auth adopt -judgment-model emits the baseline lines), commit, and pass that commit as -agent-tree-commit; or restore the host token entry or credential volume of the enrollment its line names")
 		return
 	}
 	evidence := fmt.Sprintf("the lineup admits %d judgment roles", admitted)
@@ -2001,10 +2023,14 @@ func githubHost(host string) bool {
 	return host == "github.com" || strings.HasSuffix(host, ".github.com")
 }
 
-func (productionPreflightEnvironment) CheckAuthVolume(
-	ctx context.Context, containerBin, name, exporterImage string,
+func (productionPreflightEnvironment) CheckWriterCredential(
+	ctx context.Context, containerBin, name, exporterImage, stateRoot string,
 	authorize ward.RuntimeResourceAuthorizer,
 ) error {
+	_, hostErr := readHostSetupToken(stateRoot, name)
+	if hostErr == nil {
+		return nil
+	}
 	runtime := ward.NewCLIRuntime(containerBin)
 	volumes, err := runtime.ListVolumes(ctx)
 	if err != nil {
@@ -2017,7 +2043,7 @@ func (productionPreflightEnvironment) CheckAuthVolume(
 			)
 		}
 	}
-	return errors.New("credential volume is absent")
+	return errors.Join(hostErr, errors.New("credential volume is absent"))
 }
 
 func (productionPreflightEnvironment) DatabaseIdle(dbPath string) error {

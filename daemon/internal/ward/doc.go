@@ -279,8 +279,7 @@
 // or answers for another enrollment. The lifecycle in internal/usagecollect
 // calls it outside any store transaction.
 //
-//   - The Claude collector makes no request of its own: it answers from the
-//     writer turn's capture, reads no credential, and starts no process.
+//   - The Claude collector is in internal/credential, not here.
 //   - A collector over a CLI-held store, the Antigravity one, reads only
 //     through the usage guest above (the CLI's own account call, never ACP)
 //     and writes nothing to that store; any token renewal stays in the CLI's
@@ -290,10 +289,6 @@
 //
 // # Harness Facts
 //
-//   - Model discovery asks an enrollment's pinned Claude CLI which models and
-//     effort levels it can run, reading the control protocol's initialize
-//     response (see External Facts) because the stream's system/init record
-//     carries no model list.
 //   - The Claude CLI's --safe-mode makes it ignore the workspace's .claude
 //     settings, commands, hooks, and MCP config, so the review launch passes
 //     it and a reviewed repository cannot configure its own review.
@@ -358,9 +353,6 @@
 //     sticky directory. The writer-outcome marker relies on that, not its
 //     nonce, which a writer sharing the launcher's PID namespace can read from
 //     the launcher's cmdline.
-//   - Claude Code: answers a stream-json initialize control_request with its
-//     models, commands, and agents without running a turn, while still
-//     contacting the provider on startup.
 //   - Project image Go and lint caches: the image's Go launcher keeps a
 //     caller-set GOCACHE, and scripts/check.sh passes a set
 //     GOLANGCI_LINT_CACHE through, so the verification room's build-cache
@@ -469,23 +461,16 @@
 //     credentials a probe container reads
 //   - lineup_probe_home.go a lineup probe on a CLI-held home, mounted
 //     read-only under a read hold
-//   - claude_model_discovery.go the initialize probe's model report, decoded
-//     into an enrollment's discovered model catalog, and the report checks
-//     both harnesses share
 //   - codex_model_discovery.go the Codex model/list probe's pages, decoded
-//     into the same report
+//     into an enrollment's model report
 //   - antigravity_model_discovery.go the agy models guest, run under a read
 //     hold, and its list decoded into the same report, Google's models only
-//   - auth_enrollment.go EnrollmentBootstrap, a harness client's first
-//     enrollment (§5.4)
 //   - auth_adoption.go adopting a flag-era identity's existing store as an
 //     enrollment
 //   - antigravity_sign_in.go, antigravity_auth_enrollment.go
 //     the Antigravity guests (sign-in, trust, sign-in check, tier, run
 //     settings) that run the CLI on its home volume without the daemon reading
 //     it, and enrollment and re-sign-in over them
-//   - claude_auth_enrollment.go, claude_auth_probe.go
-//     Claude setup-token volume enrollment and the enrollment probe's verdict
 //   - codex_auth_enrollment.go, codex_auth_refresh.go, codex_auth_renewal.go
 //     Codex login enrollment, the host-only refresh transaction and
 //     re-enrollment marker, and operator renewal under the same lifetime gates
@@ -527,9 +512,6 @@
 //     warded review's
 //   - codex_review_rig_recovery.go RecoverCodexReviewResources, journal
 //     reconciliation scoped to one runtime namespace
-//   - usage_collector.go, claude_usage_collector.go
-//     the UsageCollector port (§10) and the Claude collector that answers
-//     from writer-turn captures
 //   - antigravity_held_guest.go the read-hold sequence an Antigravity guest
 //     that answers the daemon runs under: the hold, the writable-mount
 //     refusal, the run-settings check, and the rechecks around the run

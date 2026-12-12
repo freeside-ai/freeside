@@ -19,6 +19,13 @@
 //   - setup_token.go the redacting Claude SetupToken
 //   - codex_auth.go CodexAuthMode and CodexAccessSnapshot, the refreshed
 //     access-only Codex store and its inspection
+//   - credential.go the enrollment bootstrap, the setup-token read and
+//     integrity results, and the lease and store errors they share
+//   - secret_run.go the check that text carries a run of a secret
+//   - claude_answer.go the pass or refusal a Claude CLI answer carries, and
+//     the bounds on the text quoted from one
+//   - model_report.go the models a CLI reports and the checks on them
+//   - usage_collector.go the usage collector interface and its answers
 //   - reports.go output scan refusals, failure evidence, stall reports, and
 //     writer/journal sentinel errors
 //   - recovery.go RecoveryOutcome and RecoveryResult

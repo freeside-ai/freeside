@@ -1,11 +1,27 @@
-package ward
+package credential
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/freeside-ai/freeside/daemon/internal/claudeinference"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
+
+const setupTokenFixture = "sk-ant-" + "oat01-fixture-token-value-0123456789abcdef"
+
+func fixtureToken(t *testing.T) runnerio.SetupToken {
+	t.Helper()
+	token, err := runnerio.NewSetupToken([]byte(setupTokenFixture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return token
+}
 
 func claudeResultLine(isError bool, result string) []byte {
 	body, err := json.Marshal(map[string]any{"type": "result", "is_error": isError, "result": result})
@@ -15,21 +31,21 @@ func claudeResultLine(isError bool, result string) []byte {
 	return body
 }
 
-func TestClassifyEnrollmentProbe(t *testing.T) {
+func TestClassifySetupTokenProbe(t *testing.T) {
 	t.Parallel()
-	token := lineupProbeTestToken(t)
-	failed := func(result string) LineupProbeOutput {
-		return LineupProbeOutput{Stdout: claudeResultLine(true, result), ExitStatus: 1, ProviderReached: true}
+	token := fixtureToken(t)
+	failed := func(result string) claudeinference.ProbeOutput {
+		return claudeinference.ProbeOutput{Stdout: claudeResultLine(true, result), ExitStatus: 1}
 	}
 	for _, tc := range []struct {
 		name string
-		out  LineupProbeOutput
+		out  claudeinference.ProbeOutput
 		want error
 		says string
 	}{
 		{
 			name: "pass",
-			out:  LineupProbeOutput{Stdout: claudeResultLine(false, "OK"), ProviderReached: true},
+			out:  claudeinference.ProbeOutput{Stdout: claudeResultLine(false, "OK")},
 		},
 		{
 			name: "401 authentication error", out: failed(`Failed to authenticate. API Error: 401 ` +
@@ -54,19 +70,19 @@ func TestClassifyEnrollmentProbe(t *testing.T) {
 		{name: "rate limit", out: failed("API Error: 429 rate_limit_error"), want: ErrClaudeProviderUnavailable},
 		{
 			name: "no result envelope",
-			out:  LineupProbeOutput{Stderr: []byte("Segmentation fault\n"), ExitStatus: 139, ProviderReached: true},
+			out:  claudeinference.ProbeOutput{Stderr: []byte("Segmentation fault\n"), ExitStatus: 139},
 			want: ErrClaudeProviderUnavailable, says: "Segmentation fault",
 		},
 		{
 			name: "provider never reached",
-			out: LineupProbeOutput{
+			out: claudeinference.ProbeOutput{
 				Stdout: claudeResultLine(true, "API Error: Connection error. Please run /login"), ExitStatus: 1,
 			},
-			want: ErrClaudeProviderUnavailable, says: "never reached the provider",
+			want: ErrClaudeProviderUnavailable, says: "didn't reach the provider",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := classifyEnrollmentProbe(tc.out, token)
+			err := classifySetupTokenProbe(tc.out, token)
 			if tc.want == nil {
 				if err != nil {
 					t.Fatalf("classify = %v, want a pass", err)
@@ -91,18 +107,18 @@ func TestClassifyEnrollmentProbe(t *testing.T) {
 	}
 }
 
-func TestClassifyEnrollmentProbeWithholdsARefusalCarryingTheToken(t *testing.T) {
+func TestClassifySetupTokenProbeWithholdsARefusalCarryingTheToken(t *testing.T) {
 	t.Parallel()
-	token := lineupProbeTestToken(t)
-	cut := claudeEnrollmentTestToken[:len(claudeEnrollmentTestToken)-20]
+	token := fixtureToken(t)
+	cut := setupTokenFixture[:len(setupTokenFixture)-20]
 	for name, result := range map[string]string{
-		"whole token":   "API Error: 401 authentication_error for token " + claudeEnrollmentTestToken,
+		"whole token":   "API Error: 401 authentication_error for token " + setupTokenFixture,
 		"token cut off": "API Error: 401 authentication_error for token " + cut,
-		"token tail":    "API Error: 401 authentication_error for ..." + claudeEnrollmentTestToken[20:],
+		"token tail":    "API Error: 401 authentication_error for ..." + setupTokenFixture[20:],
 	} {
 		t.Run(name, func(t *testing.T) {
-			err := classifyEnrollmentProbe(LineupProbeOutput{
-				Stdout: claudeResultLine(true, result), ExitStatus: 1, ProviderReached: true,
+			err := classifySetupTokenProbe(claudeinference.ProbeOutput{
+				Stdout: claudeResultLine(true, result), ExitStatus: 1,
 			}, token)
 			if !errors.Is(err, ErrSetupTokenRejected) {
 				t.Fatalf("classify = %v, want a rejection", err)
@@ -115,13 +131,29 @@ func TestClassifyEnrollmentProbeWithholdsARefusalCarryingTheToken(t *testing.T) 
 	}
 }
 
-func TestClassifyEnrollmentProbeQuotesARefusalNamingOnlyTheTokenPrefix(t *testing.T) {
+func TestClassifySetupTokenProbeQuotesARefusalNamingOnlyTheTokenPrefix(t *testing.T) {
 	t.Parallel()
-	refusal := "API Error: 401 authentication_error: an " + setupTokenPrefix + "01- token was refused"
-	err := classifyEnrollmentProbe(LineupProbeOutput{
-		Stdout: claudeResultLine(true, refusal), ExitStatus: 1, ProviderReached: true,
-	}, lineupProbeTestToken(t))
+	refusal := "API Error: 401 authentication_error: an " + runnerio.SetupTokenPrefix + "01- token was refused"
+	err := classifySetupTokenProbe(claudeinference.ProbeOutput{
+		Stdout: claudeResultLine(true, refusal), ExitStatus: 1,
+	}, fixtureToken(t))
 	if !errors.Is(err, ErrSetupTokenRejected) || !strings.Contains(err.Error(), refusal) {
 		t.Fatalf("classify = %v, want the rejection to quote %q", err, refusal)
+	}
+}
+
+func assertNoSetupToken(t *testing.T, text string) {
+	t.Helper()
+	for _, needle := range []string{
+		setupTokenFixture,
+		fmt.Sprintf("%x", setupTokenFixture),
+		setupTokenFixture[len(setupTokenFixture)-16:],
+	} {
+		if strings.Contains(text, needle) {
+			t.Fatalf("setup token leaked into %q", text)
+		}
+	}
+	if bytes.Contains([]byte(text), []byte("fixture-token")) {
+		t.Fatalf("setup token leaked into %q", text)
 	}
 }

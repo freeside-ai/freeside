@@ -1,4 +1,4 @@
-package wardstore_test
+package credential_test
 
 import (
 	"bytes"
@@ -15,11 +15,10 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/claudetoken"
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
-	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
 const (
@@ -30,7 +29,7 @@ const (
 
 type credentialReadRig struct {
 	*probeRig
-	volumes map[string]func() (ward.SetupTokenRead, error)
+	volumes map[string]func() (runnerio.SetupTokenRead, error)
 	read    []string
 }
 
@@ -38,14 +37,14 @@ func newCredentialReadRig(t *testing.T) *credentialReadRig {
 	t.Helper()
 	return &credentialReadRig{
 		probeRig: newProbeRig(t),
-		volumes:  map[string]func() (ward.SetupTokenRead, error){},
+		volumes:  map[string]func() (runnerio.SetupTokenRead, error){},
 	}
 }
 
-func (r *credentialReadRig) reader() wardstore.CredentialReader {
-	return wardstore.CredentialReader{
+func (r *credentialReadRig) reader() credential.CredentialReader {
+	return credential.CredentialReader{
 		Store: r.st,
-		ReadSetupToken: func(_ context.Context, volume string) (ward.SetupTokenRead, error) {
+		ReadSetupToken: func(_ context.Context, volume string) (runnerio.SetupTokenRead, error) {
 			r.read = append(r.read, volume)
 			answer, ok := r.volumes[volume]
 			if !ok {
@@ -71,14 +70,14 @@ func (r *credentialReadRig) enrollment(id domain.ClientEnrollmentID) domain.Clie
 	return enrollment
 }
 
-func stored(t *testing.T, tokenDigest, treeDigest domain.Digest) func() (ward.SetupTokenRead, error) {
+func stored(t *testing.T, tokenDigest, treeDigest domain.Digest) func() (runnerio.SetupTokenRead, error) {
 	t.Helper()
 	token, err := runnerio.NewSetupToken([]byte(readSentinelToken))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return func() (ward.SetupTokenRead, error) {
-		return ward.SetupTokenRead{Token: token, TokenDigest: tokenDigest, TreeDigest: treeDigest}, nil
+	return func() (runnerio.SetupTokenRead, error) {
+		return runnerio.SetupTokenRead{Token: token, TokenDigest: tokenDigest, TreeDigest: treeDigest}, nil
 	}
 }
 
@@ -96,6 +95,7 @@ func assertRefused(t *testing.T, token runnerio.SetupToken, err, want error) {
 }
 
 func TestCredentialReaderReturnsTheRecordedStore(t *testing.T) {
+	t.Parallel()
 	tokenHash, tree := probeDigest("token bytes"), probeDigest("volume tree")
 	for name, recorded := range map[string]domain.Digest{"auth add": tokenHash, "auth adopt": tree} {
 		t.Run(name, func(t *testing.T) {
@@ -119,6 +119,7 @@ func TestCredentialReaderReturnsTheRecordedStore(t *testing.T) {
 }
 
 func TestCredentialReaderRefuses(t *testing.T) {
+	t.Parallel()
 	tokenHash, tree := probeDigest("token bytes"), probeDigest("volume tree")
 	ctx := context.Background()
 
@@ -126,9 +127,9 @@ func TestCredentialReaderRefuses(t *testing.T) {
 		r := newCredentialReadRig(t)
 		codex := r.enrollCodex("codex-main", "/codex/auth.json", tokenHash)
 		token, err := r.reader().Read(ctx, codex, 1)
-		assertRefused(t, token, err, wardstore.ErrCredentialReadUnsupported)
+		assertRefused(t, token, err, credential.ErrCredentialReadUnsupported)
 		token, err = r.reader().ReadUnheld(ctx, codex, 1)
-		assertRefused(t, token, err, wardstore.ErrCredentialReadUnsupported)
+		assertRefused(t, token, err, credential.ErrCredentialReadUnsupported)
 		if len(r.read) != 0 {
 			t.Errorf("volumes read = %v, want none", r.read)
 		}
@@ -159,7 +160,7 @@ func TestCredentialReaderRefuses(t *testing.T) {
 			t.Fatal(err)
 		}
 		token, err := r.reader().Read(ctx, enrollment.ID, 1)
-		assertRefused(t, token, err, wardstore.ErrCredentialReadMutationLeaseLive)
+		assertRefused(t, token, err, credential.ErrCredentialReadMutationLeaseLive)
 		if len(r.read) != 0 {
 			t.Errorf("volumes read = %v, want none under a live mutation lease", r.read)
 		}
@@ -179,9 +180,9 @@ func TestCredentialReaderRefuses(t *testing.T) {
 		}
 		r.clock = r.clock.Add(time.Hour)
 		token, err := r.reader().Read(ctx, enrollment.ID, 1)
-		assertRefused(t, token, err, wardstore.ErrCredentialReadGenerationChanged)
+		assertRefused(t, token, err, credential.ErrCredentialReadGenerationChanged)
 		token, err = r.reader().ReadUnheld(ctx, enrollment.ID, 1)
-		assertRefused(t, token, err, wardstore.ErrCredentialReadGenerationChanged)
+		assertRefused(t, token, err, credential.ErrCredentialReadGenerationChanged)
 		if len(r.read) != 0 {
 			t.Errorf("volumes read = %v, want none for a superseded generation", r.read)
 		}
@@ -195,15 +196,15 @@ func TestCredentialReaderRefuses(t *testing.T) {
 		id := r.enrollClaude(readIdentity, tokenHash)
 		enrollment := r.enrollment(id)
 		answer := stored(t, tokenHash, tree)
-		r.volumes[readVolume] = func() (ward.SetupTokenRead, error) {
-			ahead := r.clock.Add(2 * wardstore.DefaultCredentialReadHold)
+		r.volumes[readVolume] = func() (runnerio.SetupTokenRead, error) {
+			ahead := r.clock.Add(2 * credential.DefaultCredentialReadHold)
 			if err := r.appendGeneration(readIdentity, id, tokenHash, ahead); err != nil {
 				t.Fatal(err)
 			}
 			return answer()
 		}
 		token, err := r.reader().Read(ctx, enrollment.ID, 1)
-		assertRefused(t, token, err, wardstore.ErrCredentialReadGenerationChanged)
+		assertRefused(t, token, err, credential.ErrCredentialReadGenerationChanged)
 	})
 
 	t.Run("generation changed during an unheld read", func(t *testing.T) {
@@ -211,26 +212,26 @@ func TestCredentialReaderRefuses(t *testing.T) {
 		id := r.enrollClaude(readIdentity, tokenHash)
 		enrollment := r.enrollment(id)
 		answer := stored(t, tokenHash, tree)
-		r.volumes[readVolume] = func() (ward.SetupTokenRead, error) {
+		r.volumes[readVolume] = func() (runnerio.SetupTokenRead, error) {
 			if err := r.appendGeneration(readIdentity, id, tokenHash, r.clock); err != nil {
 				t.Fatal(err)
 			}
 			return answer()
 		}
 		token, err := r.reader().ReadUnheld(ctx, enrollment.ID, 1)
-		assertRefused(t, token, err, wardstore.ErrCredentialReadGenerationChanged)
+		assertRefused(t, token, err, credential.ErrCredentialReadGenerationChanged)
 	})
 
 	t.Run("read hold ended during the read", func(t *testing.T) {
 		r := newCredentialReadRig(t)
 		enrollment := r.enrollment(r.enrollClaude(readIdentity, tokenHash))
 		answer := stored(t, tokenHash, tree)
-		r.volumes[readVolume] = func() (ward.SetupTokenRead, error) {
-			r.clock = r.clock.Add(wardstore.DefaultCredentialReadHold)
+		r.volumes[readVolume] = func() (runnerio.SetupTokenRead, error) {
+			r.clock = r.clock.Add(credential.DefaultCredentialReadHold)
 			return answer()
 		}
 		token, err := r.reader().Read(ctx, enrollment.ID, 1)
-		assertRefused(t, token, err, wardstore.ErrCredentialReadHoldEnded)
+		assertRefused(t, token, err, credential.ErrCredentialReadHoldEnded)
 	})
 
 	t.Run("store matches neither recorded digest", func(t *testing.T) {
@@ -238,9 +239,9 @@ func TestCredentialReaderRefuses(t *testing.T) {
 		enrollment := r.enrollment(r.enrollClaude(readIdentity, probeDigest("recorded")))
 		r.volumes[readVolume] = stored(t, tokenHash, tree)
 		token, err := r.reader().Read(ctx, enrollment.ID, 1)
-		assertRefused(t, token, err, wardstore.ErrCredentialReadDigestMismatch)
+		assertRefused(t, token, err, credential.ErrCredentialReadDigestMismatch)
 		token, err = r.reader().ReadUnheld(ctx, enrollment.ID, 1)
-		assertRefused(t, token, err, wardstore.ErrCredentialReadDigestMismatch)
+		assertRefused(t, token, err, credential.ErrCredentialReadDigestMismatch)
 		if marks := r.marks(enrollment.ID, 1); len(marks) != 0 {
 			t.Errorf("a credential read recorded marks: %+v", marks)
 		}
@@ -249,17 +250,18 @@ func TestCredentialReaderRefuses(t *testing.T) {
 	t.Run("volume read failed", func(t *testing.T) {
 		r := newCredentialReadRig(t)
 		enrollment := r.enrollment(r.enrollClaude(readIdentity, tokenHash))
-		r.volumes[readVolume] = func() (ward.SetupTokenRead, error) {
-			return ward.SetupTokenRead{}, ward.ErrCredentialStoreAbsent
+		r.volumes[readVolume] = func() (runnerio.SetupTokenRead, error) {
+			return runnerio.SetupTokenRead{}, runnerio.ErrCredentialStoreAbsent
 		}
 		token, err := r.reader().Read(ctx, enrollment.ID, 1)
-		assertRefused(t, token, err, ward.ErrCredentialStoreAbsent)
+		assertRefused(t, token, err, runnerio.ErrCredentialStoreAbsent)
 		token, err = r.reader().ReadUnheld(ctx, enrollment.ID, 1)
-		assertRefused(t, token, err, ward.ErrCredentialStoreAbsent)
+		assertRefused(t, token, err, runnerio.ErrCredentialStoreAbsent)
 	})
 }
 
 func TestCredentialReaderReadsOnlyUnderTheReadHold(t *testing.T) {
+	t.Parallel()
 	tokenHash, tree := probeDigest("token bytes"), probeDigest("volume tree")
 	ctx := context.Background()
 	for name, recorded := range map[string]domain.Digest{"success": tokenHash, "refusal": probeDigest("recorded")} {
@@ -271,7 +273,7 @@ func TestCredentialReaderReadsOnlyUnderTheReadHold(t *testing.T) {
 				return err
 			}
 			answer := stored(t, tokenHash, tree)
-			r.volumes[readVolume] = func() (ward.SetupTokenRead, error) {
+			r.volumes[readVolume] = func() (runnerio.SetupTokenRead, error) {
 				var held *store.ReadHeldError
 				if err := acquireMutation(); !errors.As(err, &held) {
 					t.Errorf("a mutation started during the read: %v", err)
@@ -293,12 +295,13 @@ func TestCredentialReaderReadsOnlyUnderTheReadHold(t *testing.T) {
 }
 
 func TestCredentialReaderUnheldTakesNoHold(t *testing.T) {
+	t.Parallel()
 	r := newCredentialReadRig(t)
 	tokenHash := probeDigest("token bytes")
 	enrollment := r.enrollment(r.enrollClaude(readIdentity, tokenHash))
 	ctx := context.Background()
 	answer := stored(t, tokenHash, probeDigest("volume tree"))
-	r.volumes[readVolume] = func() (ward.SetupTokenRead, error) {
+	r.volumes[readVolume] = func() (runnerio.SetupTokenRead, error) {
 		if _, err := r.adapters.Leaser.Acquire(ctx, readIdentity, "mutator", r.clock, r.clock.Add(time.Minute)); err != nil {
 			t.Errorf("an unheld read blocked a mutation, so it took a hold: %v", err)
 		}
@@ -310,6 +313,7 @@ func TestCredentialReaderUnheldTakesNoHold(t *testing.T) {
 }
 
 func TestCredentialReaderCancelsAReadThatOutlivesTheHold(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		r := newCredentialReadRig(t)
 		enrollment := r.enrollment(r.enrollClaude(readIdentity, probeDigest("token bytes")))
@@ -317,9 +321,9 @@ func TestCredentialReaderCancelsAReadThatOutlivesTheHold(t *testing.T) {
 		reader.HoldDuration = 30 * time.Second
 		start := time.Now()
 		reader.Now = func() time.Time { return r.clock.Add(time.Since(start)) }
-		reader.ReadSetupToken = func(ctx context.Context, _ string) (ward.SetupTokenRead, error) {
+		reader.ReadSetupToken = func(ctx context.Context, _ string) (runnerio.SetupTokenRead, error) {
 			<-ctx.Done()
-			return ward.SetupTokenRead{}, ctx.Err()
+			return runnerio.SetupTokenRead{}, ctx.Err()
 		}
 		token, err := reader.Read(context.Background(), enrollment.ID, 1)
 		assertRefused(t, token, err, context.DeadlineExceeded)
@@ -330,15 +334,16 @@ func TestCredentialReaderCancelsAReadThatOutlivesTheHold(t *testing.T) {
 }
 
 func TestCredentialReaderRequiresItsDependencies(t *testing.T) {
+	t.Parallel()
 	r := newCredentialReadRig(t)
 	enrollment := r.enrollment(r.enrollClaude(readIdentity, probeDigest("token bytes")))
 	r.volumes[readVolume] = stored(t, probeDigest("token bytes"), "")
 	ctx := context.Background()
-	for name, mutate := range map[string]func(*wardstore.CredentialReader){
-		"store":         func(c *wardstore.CredentialReader) { c.Store = nil },
-		"volume reader": func(c *wardstore.CredentialReader) { c.ReadSetupToken = nil },
-		"clock":         func(c *wardstore.CredentialReader) { c.Now = nil },
-		"negative hold": func(c *wardstore.CredentialReader) { c.HoldDuration = -time.Second },
+	for name, mutate := range map[string]func(*credential.CredentialReader){
+		"store":         func(c *credential.CredentialReader) { c.Store = nil },
+		"volume reader": func(c *credential.CredentialReader) { c.ReadSetupToken = nil },
+		"clock":         func(c *credential.CredentialReader) { c.Now = nil },
+		"negative hold": func(c *credential.CredentialReader) { c.HoldDuration = -time.Second },
 	} {
 		reader := r.reader()
 		mutate(&reader)
@@ -352,6 +357,7 @@ func TestCredentialReaderRequiresItsDependencies(t *testing.T) {
 }
 
 func TestCredentialReaderRefusesAClaudeCodeEnrollmentThatIsNotSetupToken(t *testing.T) {
+	t.Parallel()
 	r := newCredentialReadRig(t)
 	identity, bootstrap := claudeEnrollmentFixture(readIdentity, "acct-claude-main")
 	identity.Interim.AuthStoreVolume = readVolume
@@ -361,21 +367,22 @@ func TestCredentialReaderRefusesAClaudeCodeEnrollmentThatIsNotSetupToken(t *test
 	r.bootstrap(identity, bootstrap, &expiry)
 	ctx := context.Background()
 	token, err := r.reader().Read(ctx, bootstrap.Enrollment.ID, 1)
-	assertRefused(t, token, err, wardstore.ErrCredentialReadUnsupported)
+	assertRefused(t, token, err, credential.ErrCredentialReadUnsupported)
 	token, err = r.reader().ReadUnheld(ctx, bootstrap.Enrollment.ID, 1)
-	assertRefused(t, token, err, wardstore.ErrCredentialReadUnsupported)
+	assertRefused(t, token, err, credential.ErrCredentialReadUnsupported)
 	if len(r.read) != 0 {
 		t.Errorf("volumes read = %v, want none", r.read)
 	}
 }
 
 func TestCredentialReaderReleasesItsHoldWhenTheCallerCancels(t *testing.T) {
+	t.Parallel()
 	r := newCredentialReadRig(t)
 	tokenHash := probeDigest("token bytes")
 	enrollment := r.enrollment(r.enrollClaude(readIdentity, tokenHash))
 	ctx, cancel := context.WithCancel(context.Background())
 	answer := stored(t, tokenHash, probeDigest("volume tree"))
-	r.volumes[readVolume] = func() (ward.SetupTokenRead, error) {
+	r.volumes[readVolume] = func() (runnerio.SetupTokenRead, error) {
 		cancel()
 		return answer()
 	}
@@ -390,6 +397,7 @@ func TestCredentialReaderReleasesItsHoldWhenTheCallerCancels(t *testing.T) {
 }
 
 func TestCredentialReaderRefusalIsItsFixedSentence(t *testing.T) {
+	t.Parallel()
 	tokenHash := probeDigest("token bytes")
 	for name, tc := range map[string]struct {
 		during func(*credentialReadRig, domain.ClientEnrollmentID)
@@ -397,25 +405,25 @@ func TestCredentialReaderRefusalIsItsFixedSentence(t *testing.T) {
 	}{
 		"hold ended": {
 			during: func(r *credentialReadRig, _ domain.ClientEnrollmentID) {
-				r.clock = r.clock.Add(wardstore.DefaultCredentialReadHold)
+				r.clock = r.clock.Add(credential.DefaultCredentialReadHold)
 			},
-			want: wardstore.ErrCredentialReadHoldEnded,
+			want: credential.ErrCredentialReadHoldEnded,
 		},
 		"generation changed": {
 			during: func(r *credentialReadRig, id domain.ClientEnrollmentID) {
-				ahead := r.clock.Add(2 * wardstore.DefaultCredentialReadHold)
+				ahead := r.clock.Add(2 * credential.DefaultCredentialReadHold)
 				if err := r.appendGeneration(readIdentity, id, tokenHash, ahead); err != nil {
 					t.Fatal(err)
 				}
 			},
-			want: wardstore.ErrCredentialReadGenerationChanged,
+			want: credential.ErrCredentialReadGenerationChanged,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newCredentialReadRig(t)
 			id := r.enrollClaude(readIdentity, tokenHash)
 			answer := stored(t, tokenHash, probeDigest("volume tree"))
-			r.volumes[readVolume] = func() (ward.SetupTokenRead, error) {
+			r.volumes[readVolume] = func() (runnerio.SetupTokenRead, error) {
 				tc.during(r, id)
 				return answer()
 			}
@@ -428,13 +436,14 @@ func TestCredentialReaderRefusalIsItsFixedSentence(t *testing.T) {
 }
 
 func TestCredentialReadsOnOneIdentityEachTakeTheirOwnHold(t *testing.T) {
+	t.Parallel()
 	r := newCredentialReadRig(t)
 	tokenHash := probeDigest("token bytes")
 	enrollment := r.enrollment(r.enrollClaude(readIdentity, tokenHash))
 	ctx := context.Background()
 	answer := stored(t, tokenHash, probeDigest("volume tree"))
 	nested := false
-	r.volumes[readVolume] = func() (ward.SetupTokenRead, error) {
+	r.volumes[readVolume] = func() (runnerio.SetupTokenRead, error) {
 		if !nested {
 			nested = true
 			if token, err := r.reader().Read(ctx, enrollment.ID, 1); err != nil || string(token.Reveal()) != readSentinelToken {
@@ -449,6 +458,7 @@ func TestCredentialReadsOnOneIdentityEachTakeTheirOwnHold(t *testing.T) {
 }
 
 func TestCredentialReaderUsesHostStoreAndCopiesForward(t *testing.T) {
+	t.Parallel()
 	tokenDigest := domain.Digest(contentaddr.Sum([]byte(readSentinelToken)))
 	treeDigest := probeDigest("volume tree")
 	for name, recorded := range map[string]domain.Digest{"auth add": tokenDigest, "auth adopt": treeDigest} {
@@ -497,6 +507,7 @@ func TestCredentialReaderUsesHostStoreAndCopiesForward(t *testing.T) {
 }
 
 func TestCredentialReaderReplacesStaleAndDamagedHostEntries(t *testing.T) {
+	t.Parallel()
 	tokenDigest := domain.Digest(contentaddr.Sum([]byte(readSentinelToken)))
 	treeDigest := probeDigest("volume tree")
 	staleToken := "sk-ant-" + "oat-STALE-SENTINEL-0123456789abcdefghijklmnopqrstuv"
@@ -570,6 +581,7 @@ func TestCredentialReaderReplacesStaleAndDamagedHostEntries(t *testing.T) {
 }
 
 func TestCredentialReaderCopiesForwardOnlyAVerifiedVolumeRead(t *testing.T) {
+	t.Parallel()
 	r := newCredentialReadRig(t)
 	tokenDigest := domain.Digest(contentaddr.Sum([]byte(readSentinelToken)))
 	id := r.enrollClaude(readIdentity, probeDigest("different recorded digest"))
@@ -582,13 +594,14 @@ func TestCredentialReaderCopiesForwardOnlyAVerifiedVolumeRead(t *testing.T) {
 	reader.HostTokens = hostTokens
 
 	token, err := reader.Read(context.Background(), id, 1)
-	assertRefused(t, token, err, wardstore.ErrCredentialReadDigestMismatch)
+	assertRefused(t, token, err, credential.ErrCredentialReadDigestMismatch)
 	if _, err := hostTokens.Read(readVolume); !errors.Is(err, claudetoken.ErrAbsent) {
 		t.Errorf("host store after failed digest check = %v, want ErrAbsent", err)
 	}
 }
 
 func TestCredentialReaderReturnsTokenWhenHostWriteFails(t *testing.T) {
+	t.Parallel()
 	r := newCredentialReadRig(t)
 	tokenDigest := domain.Digest(contentaddr.Sum([]byte(readSentinelToken)))
 	id := r.enrollClaude(readIdentity, tokenDigest)

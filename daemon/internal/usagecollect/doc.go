@@ -1,6 +1,6 @@
 // Package usagecollect schedules usage collection and refreshes each usage
 // pool's observation record (plan §10, usage collection rules). It decides
-// when to call the pool's ward.UsageCollector and what of its result enters
+// when to call the pool's runnerio.UsageCollector and what of its result enters
 // the record.
 //
 // Collection is observe-only: it calls the pool's collector (never another

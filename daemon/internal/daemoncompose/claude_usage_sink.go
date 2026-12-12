@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
@@ -17,11 +18,11 @@ import (
 
 func usageCollectorsFor(
 	st *store.Store, cfg StartOptions,
-) (map[domain.HarnessClientKind]ward.UsageCollector, *ward.ClaudeUsageCollector, error) {
+) (map[domain.HarnessClientKind]ward.UsageCollector, *credential.ClaudeUsageCollector, error) {
 	if cfg.UsageCollectors != nil {
 		return cfg.UsageCollectors, nil, nil
 	}
-	claude := ward.NewClaudeUsageCollector()
+	claude := credential.NewClaudeUsageCollector()
 	collectors := map[domain.HarnessClientKind]ward.UsageCollector{domain.HarnessClientClaudeCode: claude}
 	if cfg.Claude != nil && antigravityReviewerConfigured(*cfg.Claude) {
 		antigravity, err := newAntigravityUsageCollector(st, *cfg.Claude, cfg.Logger)
@@ -77,7 +78,7 @@ func currentHomeVolume(
 }
 
 type claudeUsageSink struct {
-	collector *ward.ClaudeUsageCollector
+	collector *credential.ClaudeUsageCollector
 	usage     *usagecollect.Coordinator
 }
 

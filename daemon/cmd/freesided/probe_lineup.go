@@ -417,6 +417,7 @@ func decodeLineupAnswer(call lineupCall, out ward.LineupProbeOutput) error {
 
 type productionLineupProber struct {
 	settings  *loadedDeputySettings
+	stateRoot string
 	runtime   ward.Runtime
 	authorize ward.RuntimeResourceAuthorizer
 	now       func() time.Time
@@ -432,6 +433,7 @@ func newProductionLineupProber(
 	}
 	return &productionLineupProber{
 		settings:  settings,
+		stateRoot: stateRoot,
 		runtime:   ward.NewCLIRuntime(resolved),
 		authorize: daemoncompose.ProductionRigRuntimeAuthorizer(stateRoot, rigTokenFile),
 		now:       time.Now,
@@ -442,10 +444,15 @@ func (p *productionLineupProber) setupToken(ctx context.Context) (runnerio.Setup
 	if p.token != nil {
 		return *p.token, nil
 	}
-	read, err := ward.ReadSetupToken(
-		ctx, p.runtime, p.settings.Images.Exporter, p.settings.AgentTree.AuthVolume, p.authorize)
+	name := p.settings.AgentTree.AuthVolume
+	token, hostErr := readHostSetupToken(p.stateRoot, name)
+	if hostErr == nil {
+		p.token = &token
+		return token, nil
+	}
+	read, err := ward.ReadSetupToken(ctx, p.runtime, p.settings.Images.Exporter, name, p.authorize)
 	if err != nil {
-		return runnerio.SetupToken{}, fmt.Errorf("read setup token from %s: %w", p.settings.AgentTree.AuthVolume, err)
+		return runnerio.SetupToken{}, fmt.Errorf("read setup token from %s: %w", name, errors.Join(hostErr, err))
 	}
 	p.token = &read.Token
 	return read.Token, nil

@@ -31,13 +31,13 @@
 #      commit is refused unless prod_onboard.prompt_commit names one) into
 #      DIR/prompts/<commit>, with `git archive` from this script's checkout.
 #   3. Until the settings are imported, first check that the writer's
-#      Claude credential volume (agent_tree.auth_volume, and
-#      agent_tree.second_writer.auth_volume when set) holds a valid setup
-#      token with `freesided auth check-volume`, exiting 1 when one is absent
-#      or holds none. Then fetch repository.base_ref from
-#      origin in repository.checkout and render DIR/settings.json, mode
-#      0600: the config's settings plus the keys this script computes, every
-#      computed path under DIR. images.agent and approved_recipe are the
+#      Claude credential (agent_tree.auth_volume, and
+#      agent_tree.second_writer.auth_volume when set) has a valid setup
+#      token in prod's host token store or its credential volume with
+#      `freesided auth check-volume`, exiting 1 when one has none. Then
+#      fetch repository.base_ref from origin in repository.checkout and
+#      render DIR/settings.json, mode 0600: the config's settings plus the
+#      keys this script computes, every computed path under DIR. images.agent and approved_recipe are the
 #      config's placeholders until the onboarding approval names the real
 #      ones; build.base_build_ref and build.dns are the config's, the same
 #      values `onboard` gets. Settings that differ from the ones auth prepare
@@ -447,17 +447,12 @@ require_review_store() {
   exit 3
 }
 
-# check_volume <label> <volume>: refuses a writer credential volume that is
-# absent or holds no valid Claude setup token, before auth prepare, whose
-# adoption reuses an enrollment without looking at its volume. The command
-# reads the token and prints only the volume's name; auth add, not this
-# script, creates a volume.
 check_volume() {
-  local args=(auth check-volume -exporter-image "$exporter" -auth-volume "$2")
+  local args=(auth check-volume -state-dir "$app_state_dir" -exporter-image "$exporter" -auth-volume "$2")
   [[ -z "$container_bin" ]] || args+=(-container-bin "$container_bin")
   "$freesided" "${args[@]}" >"$logs/auth-check-volume-$1.json" 2>"$logs/auth-check-volume-$1.err" || {
     tail -n 20 "$logs/auth-check-volume-$1.err" >&2
-    die "auth check-volume refused the $1 credential volume $2: it is absent, holds no valid setup token, or could not be read (the error above says which; daemon/README.md, Enroll An Agent Credential); fix it, then rerun this command"
+    die "auth check-volume refused the $1 credential $2: neither the host token store nor the volume holds a valid setup token, or it could not be read (the error above says which; daemon/README.md, Enroll An Agent Credential); fix it, then rerun this command"
   }
 }
 

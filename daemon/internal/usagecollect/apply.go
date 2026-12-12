@@ -7,11 +7,11 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 func applyCollection(
-	record domain.PoolUsageObservation, result ward.UsageCollection, callErr error, at time.Time,
+	record domain.PoolUsageObservation, result runnerio.UsageCollection, callErr error, at time.Time,
 ) domain.PoolUsageObservation {
 	answer, detail := result.Availability, result.Detail
 	switch {

@@ -8,11 +8,11 @@ import (
 	"testing/synctest"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
-func failing(ward.UsageCollectionRequest) (ward.UsageCollection, error) {
-	return ward.UsageCollection{}, errors.New("no writer turn has reported usage")
+func failing(runnerio.UsageCollectionRequest) (runnerio.UsageCollection, error) {
+	return runnerio.UsageCollection{}, errors.New("no writer turn has reported usage")
 }
 
 func (f *fixture) captureArrived(pool domain.UsagePoolID, enrollment domain.ClientEnrollmentID, generation int) {

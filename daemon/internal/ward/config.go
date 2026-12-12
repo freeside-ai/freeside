@@ -15,8 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/export"
 )
 
-var ErrLeaseWindowEnded = errors.New("auth store mutation lease window already ended")
-
 type AuthStoreLeaser interface {
 	GetIdentity(ctx context.Context, id domain.AuthIdentityID) (domain.AuthIdentity, error)
 	AuthStoreVolume(ctx context.Context, id domain.AuthIdentityID, holder domain.InvocationID) (string, error)

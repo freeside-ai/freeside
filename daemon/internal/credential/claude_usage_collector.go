@@ -1,4 +1,4 @@
-package ward
+package credential
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 type ClaudeUsageCollector struct {
@@ -55,12 +56,12 @@ func (c *ClaudeUsageCollector) Record(
 	return true
 }
 
-func (c *ClaudeUsageCollector) CollectUsage(_ context.Context, request UsageCollectionRequest) (UsageCollection, error) {
+func (c *ClaudeUsageCollector) CollectUsage(_ context.Context, request runnerio.UsageCollectionRequest) (runnerio.UsageCollection, error) {
 	c.mu.Lock()
 	held, ok := c.held[request.Enrollment.ID]
 	c.mu.Unlock()
 	if !ok || held.generation != request.Generation {
-		return UsageCollection{}, fmt.Errorf(
+		return runnerio.UsageCollection{}, fmt.Errorf(
 			"no writer turn has reported usage under enrollment %s generation %d since the daemon started",
 			request.Enrollment.ID, request.Generation)
 	}
@@ -69,7 +70,7 @@ func (c *ClaudeUsageCollector) CollectUsage(_ context.Context, request UsageColl
 
 func claudeUsageCollection(
 	capture exec.ClaudeUsageCapture, enrollment domain.ClientEnrollmentID, generation int,
-) (UsageCollection, error) {
+) (runnerio.UsageCollection, error) {
 	readings := map[string]*domain.WindowReading{}
 	reading := func(window string) *domain.WindowReading {
 		if held := readings[window]; held != nil {
@@ -120,7 +121,7 @@ func claudeUsageCollection(
 		notes = append(notes, "ignored rate-limit events "+strings.Join(ignoredEvents, ", "))
 	}
 	if len(readings) == 0 {
-		return UsageCollection{}, fmt.Errorf("writer turn's usage answer named no known window: %s",
+		return runnerio.UsageCollection{}, fmt.Errorf("writer turn's usage answer named no known window: %s",
 			strings.Join(notes, "; "))
 	}
 	windows := make([]domain.WindowReading, 0, len(readings))
@@ -135,7 +136,7 @@ func claudeUsageCollection(
 	if len(notes) > 0 {
 		detail += "; " + strings.Join(notes, "; ")
 	}
-	return UsageCollection{
+	return runnerio.UsageCollection{
 		Availability: domain.AvailabilitySupported, Windows: windows, ModelWindows: modelWindows, Detail: detail,
 	}, nil
 }

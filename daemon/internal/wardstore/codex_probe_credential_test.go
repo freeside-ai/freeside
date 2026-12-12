@@ -9,12 +9,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
-func codexProbeAuthStore(t *testing.T, r *credentialReadRig) (root, path string) {
+func codexProbeAuthStore(t *testing.T, r *enrollmentRig) (root, path string) {
 	t.Helper()
 	root = t.TempDir()
 	if err := os.Chmod(root, 0o700); err != nil { //nolint:gosec // fixture is a private directory
@@ -37,13 +38,13 @@ func codexProbeAuthStore(t *testing.T, r *credentialReadRig) (root, path string)
 	return root, path
 }
 
-func codexProbeReader(r *credentialReadRig, root string) wardstore.CodexProbeCredentialReader {
+func codexProbeReader(r *enrollmentRig, root string) wardstore.CodexProbeCredentialReader {
 	return wardstore.CodexProbeCredentialReader{Store: r.st, InputRoot: root, Now: func() time.Time { return r.clock }}
 }
 
 func TestCodexProbeCredentialReaderReadsTheCurrentStoreUnderAHold(t *testing.T) {
 	ctx := context.Background()
-	r := newCredentialReadRig(t)
+	r := newEnrollmentRig(t)
 	root, path := codexProbeAuthStore(t, r)
 	enrollment := r.enrollCodex("codex-main", path, probeDigest("store"))
 	credential, err := codexProbeReader(r, root).Read(ctx, enrollment)
@@ -64,28 +65,28 @@ func TestCodexProbeCredentialReaderRefuses(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("not a Codex OAuth enrollment", func(t *testing.T) {
-		r := newCredentialReadRig(t)
+		r := newEnrollmentRig(t)
 		root, _ := codexProbeAuthStore(t, r)
-		claude := r.enrollClaude(readIdentity, probeDigest("token"))
+		claude := r.enrollClaude("claude-main", probeDigest("token"))
 		if _, err := codexProbeReader(r, root).Read(ctx, claude); !errors.Is(err, wardstore.ErrCodexProbeCredentialUnsupported) {
 			t.Fatalf("err = %v", err)
 		}
 	})
 
 	t.Run("live mutation lease", func(t *testing.T) {
-		r := newCredentialReadRig(t)
+		r := newEnrollmentRig(t)
 		root, path := codexProbeAuthStore(t, r)
 		enrollment := r.enrollCodex("codex-main", path, probeDigest("store"))
 		if _, err := r.adapters.Leaser.Acquire(ctx, "codex-main", "refresh", r.clock, r.clock.Add(time.Minute)); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := codexProbeReader(r, root).Read(ctx, enrollment); !errors.Is(err, wardstore.ErrCredentialReadMutationLeaseLive) {
+		if _, err := codexProbeReader(r, root).Read(ctx, enrollment); !errors.Is(err, credential.ErrCredentialReadMutationLeaseLive) {
 			t.Fatalf("err = %v", err)
 		}
 	})
 
 	t.Run("a store outside the input root", func(t *testing.T) {
-		r := newCredentialReadRig(t)
+		r := newEnrollmentRig(t)
 		_, path := codexProbeAuthStore(t, r)
 		other, _ := codexProbeAuthStore(t, r)
 		enrollment := r.enrollCodex("codex-main", path, probeDigest("store"))
@@ -98,7 +99,7 @@ func TestCodexProbeCredentialReaderRefuses(t *testing.T) {
 	})
 
 	t.Run("an access token near expiry", func(t *testing.T) {
-		r := newCredentialReadRig(t)
+		r := newEnrollmentRig(t)
 		root, path := codexProbeAuthStore(t, r)
 		enrollment := r.enrollCodex("codex-main", path, probeDigest("store"))
 		r.clock = r.clock.Add(2*time.Hour - 5*time.Minute)
@@ -111,7 +112,7 @@ func TestCodexProbeCredentialReaderRefuses(t *testing.T) {
 	})
 
 	t.Run("a read that outlives its hold", func(t *testing.T) {
-		r := newCredentialReadRig(t)
+		r := newEnrollmentRig(t)
 		root, path := codexProbeAuthStore(t, r)
 		enrollment := r.enrollCodex("codex-main", path, probeDigest("store"))
 		reader := codexProbeReader(r, root)
@@ -120,7 +121,7 @@ func TestCodexProbeCredentialReaderRefuses(t *testing.T) {
 			at = at.Add(20 * time.Second)
 			return at
 		}
-		if _, err := reader.Read(ctx, enrollment); !errors.Is(err, wardstore.ErrCredentialReadHoldEnded) {
+		if _, err := reader.Read(ctx, enrollment); !errors.Is(err, credential.ErrCredentialReadHoldEnded) {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -134,7 +135,7 @@ func TestCodexProbeCredentialReaderRefuses(t *testing.T) {
 
 func TestCodexProbeCredentialReaderRefusesACodexEnrollmentThatIsNotOAuth(t *testing.T) {
 	ctx := context.Background()
-	r := newCredentialReadRig(t)
+	r := newEnrollmentRig(t)
 	root, path := codexProbeAuthStore(t, r)
 	enrollment := domain.ClientEnrollmentID("codex-main/codex_cli")
 	r.bootstrap(domain.AuthIdentity{

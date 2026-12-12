@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/reviewjournal"
@@ -66,12 +67,13 @@ func verifyCodexReviewStateBody(record store.CodexReviewOpaqueRecord) error {
 }
 
 type Adapters struct {
-	Journal    *Journal
-	Leaser     *Leaser
-	AuthState  *AuthState
-	Enrollment *Enrollment
-	Claude     *ClaudeEnrollment
-	Adoption   *Adoption
+	Journal     *Journal
+	Leaser      *Leaser
+	AuthState   *AuthState
+	Enrollment  *Enrollment
+	Claude      *credential.EnrollmentStore
+	Antigravity *AntigravityEnrollment
+	Adoption    *Adoption
 }
 
 type Journal struct {
@@ -97,14 +99,15 @@ func New(st *store.Store) (*Adapters, error) {
 		return nil, errors.New("ward store adapters: nil store")
 	}
 	authState := &AuthState{store: st, now: time.Now}
-	claude := &ClaudeEnrollment{store: st}
+	claude := credential.NewEnrollmentStore(st)
 	return &Adapters{
-		Journal:    &Journal{store: st},
-		Leaser:     &Leaser{store: st},
-		AuthState:  authState,
-		Enrollment: &Enrollment{store: st, authState: authState},
-		Claude:     claude,
-		Adoption:   &Adoption{ClaudeEnrollment: claude},
+		Journal:     &Journal{store: st},
+		Leaser:      &Leaser{store: st},
+		AuthState:   authState,
+		Enrollment:  &Enrollment{store: st, authState: authState},
+		Claude:      claude,
+		Antigravity: &AntigravityEnrollment{EnrollmentStore: claude, store: st},
+		Adoption:    &Adoption{EnrollmentStore: claude, store: st},
 	}, nil
 }
 
@@ -867,10 +870,10 @@ func (a *Enrollment) Begin(
 	err := a.store.Write(ctx, func(tx *store.WriteTx) error {
 		var binding *domain.LeaseGenerationBinding
 		if bootstrap != nil {
-			if err := recordEnrollingIdentity(ctx, tx, identity, bootstrap.EnableIdentity, now); err != nil {
+			if err := credential.RecordEnrollingIdentity(ctx, tx, identity, bootstrap.EnableIdentity, now); err != nil {
 				return err
 			}
-			if err := recordEnrollmentBootstrap(ctx, tx, *bootstrap, now); err != nil {
+			if err := credential.RecordEnrollmentBootstrap(ctx, tx, *bootstrap, now); err != nil {
 				return err
 			}
 			binding = &bootstrap.Binding
@@ -1617,7 +1620,7 @@ var (
 	_ ward.LeasedHandoffOpener   = (*Journal)(nil)
 	_ ward.ReadHeldHandoffOpener = (*Journal)(nil)
 
-	_ ward.ClaudeAuthEnrollmentStore  = (*ClaudeEnrollment)(nil)
-	_ ward.AntigravityReSignInStore   = (*ClaudeEnrollment)(nil)
-	_ ward.AntigravityEnrollmentStore = (*ClaudeEnrollment)(nil)
+	_ ward.AntigravityReSignInStore   = (*AntigravityEnrollment)(nil)
+	_ ward.AntigravityEnrollmentStore = (*AntigravityEnrollment)(nil)
+	_ ward.AuthAdoptionStore          = (*Adoption)(nil)
 )

@@ -6,10 +6,10 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/claudetoken"
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/operations"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
-	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
 type CredentialIntegrityProbe func(context.Context) ([]operations.CredentialIntegrityOutcome, error)
@@ -26,7 +26,7 @@ func (p CredentialIntegrityProbe) runOnce(ctx context.Context) CredentialIntegri
 
 type credentialIntegrityObservers struct {
 	SetupToken func(ctx context.Context, volume string) (ward.SetupTokenIntegrity, error)
-	codexStore func(path string) (ward.CodexStoreIntegrity, error)
+	codexStore func(path string) (credential.CodexStoreIntegrity, error)
 	hostTokens *claudetoken.Store
 }
 
@@ -44,8 +44,9 @@ func productionCredentialIntegrityObservers(
 		SetupToken: func(ctx context.Context, volume string) (ward.SetupTokenIntegrity, error) {
 			return ward.ObserveSetupTokenIntegrityIn(ctx, runtime, cfg.ExporterImage, volume, authorize, scratchParent)
 		},
-		codexStore: func(path string) (ward.CodexStoreIntegrity, error) {
-			return ward.ObserveCodexStoreIntegrity(cfg.ReviewInputRoot, path)
+		codexStore: func(path string) (credential.CodexStoreIntegrity, error) {
+			seen, err := ward.ObserveCodexStoreIntegrity(cfg.ReviewInputRoot, path)
+			return credential.CodexStoreIntegrity(seen), err
 		},
 		hostTokens: hostTokens,
 	}
@@ -54,7 +55,7 @@ func productionCredentialIntegrityObservers(
 func NewCredentialIntegrityProbe(
 	st *store.Store, observers credentialIntegrityObservers, now func() time.Time, logger *slog.Logger,
 ) CredentialIntegrityProbe {
-	probe := wardstore.IntegrityProbe{
+	probe := credential.IntegrityProbe{
 		Store:             st,
 		ObserveSetupToken: observers.SetupToken,
 		ObserveCodexStore: observers.codexStore,

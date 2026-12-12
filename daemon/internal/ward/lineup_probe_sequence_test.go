@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -47,7 +48,7 @@ func TestLineupProbeContainerSequence(t *testing.T) {
 	if err := run.teardown(t.Context()); err != nil {
 		t.Fatalf("teardown = %v, want success", err)
 	}
-	normalize := claudeEnrollmentCallNormalizer()
+	normalize := numberedNameSuffixes()
 	for _, call := range rt.calls {
 		out.WriteString(normalize(normalizeHelperRoleCall(call)) + "\n")
 	}
@@ -143,5 +144,19 @@ func TestProbeLineupImageReportsAMemoryLimitKill(t *testing.T) {
 	rt.mu.Unlock()
 	if left := rt.leftovers(); left != "reaped" {
 		t.Fatalf("runtime after the probe: %s, want nothing left", left)
+	}
+}
+
+var mintedNameSuffix = regexp.MustCompile(`-[0-9a-f]{12}\b`)
+
+func numberedNameSuffixes() func(string) string {
+	seen := map[string]string{}
+	return func(call string) string {
+		return mintedNameSuffix.ReplaceAllStringFunc(call, func(suffix string) string {
+			if _, ok := seen[suffix]; !ok {
+				seen[suffix] = fmt.Sprintf("-<id%d>", len(seen)+1)
+			}
+			return seen[suffix]
+		})
 	}
 }

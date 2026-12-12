@@ -70,7 +70,7 @@ func runAuthReEnrollCommand(
 		AccountBinding: cfg.Account,
 		Runtime:        deps.attachedRuntime(cfg.ContainerBin), AgentImage: cfg.AgentImage, Terminal: terminal,
 		CallApproval: cfg.CallApproval,
-		Store:        adapters.Claude, AuthStoreLeaser: adapters.Leaser,
+		Store:        adapters.Antigravity, AuthStoreLeaser: adapters.Leaser,
 	})
 	if err != nil {
 		if errors.Is(err, domain.ErrUnapprovedRecipe) {

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/claude"
@@ -174,7 +175,7 @@ func TestExportOnlyRecordReportsNoClaudeUsage(t *testing.T) {
 }
 
 type chainClaudeUsageSink struct {
-	collector *ward.ClaudeUsageCollector
+	collector *credential.ClaudeUsageCollector
 	coord     *usagecollect.Coordinator
 }
 
@@ -193,7 +194,7 @@ func TestClaudeUsageReachesWeeklyRouting(t *testing.T) {
 	capture := loopbackClaudeUsage(t)
 	engine, run, attempt := usageEngineFixtureWith(t, usageFixtureConfig{bound: true, claude: true, claudeUsage: capture})
 	now := claudeUsageObservedAt.Add(time.Minute)
-	collector := ward.NewClaudeUsageCollector()
+	collector := credential.NewClaudeUsageCollector()
 	coord := usagecollect.New(engine.store, map[domain.HarnessClientKind]ward.UsageCollector{
 		domain.HarnessClientClaudeCode: collector,
 	}, usagecollect.Config{Now: func() time.Time { return now }})

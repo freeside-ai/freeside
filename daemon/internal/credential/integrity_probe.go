@@ -1,4 +1,4 @@
-package wardstore
+package credential
 
 import (
 	"context"
@@ -13,7 +13,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 const DefaultIntegrityProbeHold = 2 * time.Minute
@@ -55,6 +54,18 @@ func (r IntegritySkipReason) valid() bool {
 	}
 }
 
+type CodexStoreIntegrity struct {
+	ContentDigest domain.Digest
+	Truncated     bool
+}
+
+type AntigravitySignIn string
+
+const (
+	AntigravitySignedIn  AntigravitySignIn = "signed_in"
+	AntigravitySignedOut AntigravitySignIn = "signed_out"
+)
+
 type IntegrityProbeResult struct {
 	AuthIdentityID        domain.AuthIdentityID
 	EnrollmentID          domain.ClientEnrollmentID
@@ -70,9 +81,9 @@ type IntegrityProbeResult struct {
 
 type IntegrityProbe struct {
 	Store                  *store.Store
-	ObserveSetupToken      func(ctx context.Context, volume string) (ward.SetupTokenIntegrity, error)
-	ObserveCodexStore      func(path string) (ward.CodexStoreIntegrity, error)
-	CheckAntigravitySignIn func(ctx context.Context, volume string) (ward.AntigravitySignIn, error)
+	ObserveSetupToken      func(ctx context.Context, volume string) (runnerio.SetupTokenIntegrity, error)
+	ObserveCodexStore      func(path string) (CodexStoreIntegrity, error)
+	CheckAntigravitySignIn func(ctx context.Context, volume string) (AntigravitySignIn, error)
 	HostTokens             *claudetoken.Store
 	Now                    func() time.Time
 	HoldDuration           time.Duration
@@ -212,7 +223,7 @@ func (p IntegrityProbe) probeEnrollment(
 	observe := func() (storeObservation, IntegritySkipReason, error) {
 		seen, err := p.observe(ctx, enrollment, generation)
 		switch {
-		case errors.Is(err, ward.ErrCredentialStoreAbsent):
+		case errors.Is(err, runnerio.ErrCredentialStoreAbsent):
 			return seen, IntegritySkipStoreAbsent, err
 		case err != nil:
 			return seen, IntegritySkipObservationFailed, err
@@ -330,11 +341,11 @@ func (p IntegrityProbe) checkSignIn(
 	return result
 }
 
-func signedOutOf(answer ward.AntigravitySignIn) (signedOut, ok bool) {
+func signedOutOf(answer AntigravitySignIn) (signedOut, ok bool) {
 	switch answer {
-	case ward.AntigravitySignedIn:
+	case AntigravitySignedIn:
 		return false, true
-	case ward.AntigravitySignedOut:
+	case AntigravitySignedOut:
 		return true, true
 	}
 	return false, false
@@ -345,17 +356,14 @@ func (p IntegrityProbe) observe(
 ) (storeObservation, error) {
 	switch enrollment.HarnessClient {
 	case domain.HarnessClientClaudeCode:
-		if p.HostTokens != nil && generation.StoreManifestDigest != nil {
-			if entry, err := p.HostTokens.Read(generation.AuthStoreVolume); err == nil && entry.Matches(*generation.StoreManifestDigest) {
-				if _, err := runnerio.NewSetupToken(entry.Token); err == nil {
-					digests := make([]domain.Digest, 0, 1+len(entry.VolumeDigests))
-					digests = append(digests, entry.TokenDigest)
-					digests = append(digests, entry.VolumeDigests...)
-					return storeObservation{digests: digests}, nil
-				}
-			}
+		digests, hostErr := p.observeHostToken(generation)
+		if hostErr == nil {
+			return storeObservation{digests: digests}, nil
 		}
 		seen, err := p.ObserveSetupToken(ctx, generation.AuthStoreVolume)
+		if errors.Is(err, runnerio.ErrCredentialStoreAbsent) {
+			return observeHostTokenAlone(hostErr, err)
+		}
 		if err != nil {
 			return storeObservation{}, err
 		}
@@ -372,6 +380,43 @@ func (p IntegrityProbe) observe(
 	case domain.HarnessClientAntigravityCLI:
 	}
 	return storeObservation{}, fmt.Errorf("harness client %q has no integrity observation", enrollment.HarnessClient)
+}
+
+var (
+	errHostTokenAbsent  = errors.New("host token entry is absent")
+	errHostTokenCorrupt = errors.New("host token entry is damaged or does not match its generation")
+)
+
+func (p IntegrityProbe) observeHostToken(generation domain.EnrollmentGeneration) ([]domain.Digest, error) {
+	if p.HostTokens == nil {
+		return nil, errHostTokenAbsent
+	}
+	entry, err := p.HostTokens.Read(generation.AuthStoreVolume)
+	switch {
+	case errors.Is(err, claudetoken.ErrAbsent), errors.Is(err, claudetoken.ErrInvalidName):
+		return nil, errHostTokenAbsent
+	case errors.Is(err, claudetoken.ErrDamaged):
+		return nil, errHostTokenCorrupt
+	case err != nil:
+		return nil, err
+	}
+	if generation.StoreManifestDigest == nil || !entry.Matches(*generation.StoreManifestDigest) {
+		return nil, errHostTokenCorrupt
+	}
+	if _, err := runnerio.NewSetupToken(entry.Token); err != nil {
+		return nil, errHostTokenCorrupt
+	}
+	return append([]domain.Digest{entry.TokenDigest}, entry.VolumeDigests...), nil
+}
+
+func observeHostTokenAlone(hostErr, volumeAbsent error) (storeObservation, error) {
+	switch {
+	case errors.Is(hostErr, errHostTokenAbsent):
+		return storeObservation{}, volumeAbsent
+	case errors.Is(hostErr, errHostTokenCorrupt):
+		return storeObservation{}, nil
+	}
+	return storeObservation{}, hostErr
 }
 
 func classifyIntegrity(

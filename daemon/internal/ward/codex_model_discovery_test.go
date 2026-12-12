@@ -2,6 +2,7 @@ package ward
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -237,4 +238,12 @@ func TestDecodeCodexModelReportRefusesTheAPIKeyOfEitherCredentialMode(t *testing
 	if _, err := DecodeCodexModelReport(codexModelListOutput(codexModelListTranscript, 0), keyless); err == nil {
 		t.Fatal("decoded under an API key credential with no key to scan for")
 	}
+}
+
+func jsonEscaped(s string) string {
+	var b strings.Builder
+	for i := range len(s) {
+		fmt.Fprintf(&b, "\\u%04x", s[i])
+	}
+	return b.String()
 }

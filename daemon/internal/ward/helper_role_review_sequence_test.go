@@ -4,10 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
-	"regexp"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/golden"
@@ -144,64 +141,6 @@ func codexReviewHelperRoleFailureRow(t *testing.T, name, step string) string {
 	}
 	return helperRoleErrorClass(err) + " " + operational + " " + helperRoleEvidence(err) + " " +
 		journal.journalState(name) + " " + rt.leftovers()
-}
-
-func TestClaudeCredentialSeederSequence(t *testing.T) {
-	t.Parallel()
-	var out bytes.Buffer
-	out.WriteString("# Successful Claude enrollment: runtime calls in order.\n")
-	fx := newClaudeEnrollmentFixture(t)
-	if _, err := enrollClaudeInBubble(t, fx.cfg); err != nil {
-		t.Fatalf("EnrollClaudeSetupToken = %v, want success", err)
-	}
-	normalize := claudeEnrollmentCallNormalizer()
-	for _, call := range fx.rt.calls {
-		out.WriteString(normalize(normalizeHelperRoleCall(call)) + "\n")
-	}
-	rows := make([]string, len(helperRoleSteps))
-	t.Run("failures", func(t *testing.T) {
-		for i, step := range helperRoleSteps {
-			t.Run(step, func(t *testing.T) {
-				t.Parallel()
-				rows[i] = "credential-seeder " + step + " " + claudeCredentialSeederFailureRow(t, step)
-			})
-		}
-	})
-	out.WriteString("\n# Injected failures: role, step, error class, content evidence, runtime.\n")
-	for _, row := range rows {
-		out.WriteString(row + "\n")
-	}
-	golden.Assert(t, "claude-credential-seeder-sequence", out.Bytes())
-}
-
-const claudeCredentialSeederPrefix = "freeside-enroll-credential-"
-
-var enrollmentNameSuffix = regexp.MustCompile(`-[0-9a-f]{12}\b`)
-
-func claudeEnrollmentCallNormalizer() func(string) string {
-	seen := map[string]string{}
-	return func(call string) string {
-		return enrollmentNameSuffix.ReplaceAllStringFunc(call, func(suffix string) string {
-			if _, ok := seen[suffix]; !ok {
-				seen[suffix] = fmt.Sprintf("-<id%d>", len(seen)+1)
-			}
-			return seen[suffix]
-		})
-	}
-}
-
-func claudeCredentialSeederFailureRow(t *testing.T, step string) string {
-	t.Helper()
-	fx := newClaudeEnrollmentFixture(t)
-	injectHelperRoleFailure(t, fx.rt.fakeRuntime, "", step, func(id string) bool {
-		return strings.HasPrefix(id, claudeCredentialSeederPrefix)
-	})
-	_, err := enrollClaudeInBubble(t, fx.cfg)
-	if err == nil {
-		t.Errorf("credential seeder %s: enrollment succeeded, want an error", step)
-		return "succeeded"
-	}
-	return helperRoleErrorClass(err) + " " + helperRoleEvidence(err) + " " + fx.rt.leftovers()
 }
 
 func injectHelperRoleFailure(t *testing.T, rt *fakeRuntime, name, step string, isRole func(string) bool) {

@@ -15,14 +15,6 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
 
-var ErrCredentialStoreAbsent = errors.New("credential store is absent")
-
-type SetupTokenIntegrity struct {
-	TreeDigest  domain.Digest
-	TokenDigest domain.Digest
-	Truncated   bool
-}
-
 func ObserveSetupTokenIntegrity(
 	ctx context.Context,
 	runtime Runtime,

@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 const (
@@ -27,14 +27,14 @@ const (
 
 type fakeCollector struct {
 	mu     sync.Mutex
-	calls  []ward.UsageCollectionRequest
-	answer func(ward.UsageCollectionRequest) (ward.UsageCollection, error)
+	calls  []runnerio.UsageCollectionRequest
+	answer func(runnerio.UsageCollectionRequest) (runnerio.UsageCollection, error)
 	gate   chan struct{}
 }
 
 func (f *fakeCollector) CollectUsage(
-	ctx context.Context, request ward.UsageCollectionRequest,
-) (ward.UsageCollection, error) {
+	ctx context.Context, request runnerio.UsageCollectionRequest,
+) (runnerio.UsageCollection, error) {
 	f.mu.Lock()
 	f.calls = append(f.calls, request)
 	gate, answer := f.gate, f.answer
@@ -43,13 +43,13 @@ func (f *fakeCollector) CollectUsage(
 		select {
 		case <-gate:
 		case <-ctx.Done():
-			return ward.UsageCollection{}, ctx.Err()
+			return runnerio.UsageCollection{}, ctx.Err()
 		}
 	}
 	return answer(request)
 }
 
-func (f *fakeCollector) set(answer func(ward.UsageCollectionRequest) (ward.UsageCollection, error)) {
+func (f *fakeCollector) set(answer func(runnerio.UsageCollectionRequest) (runnerio.UsageCollection, error)) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.answer = answer
@@ -62,15 +62,15 @@ func (f *fakeCollector) block() chan struct{} {
 	return f.gate
 }
 
-func (f *fakeCollector) requests() []ward.UsageCollectionRequest {
+func (f *fakeCollector) requests() []runnerio.UsageCollectionRequest {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]ward.UsageCollectionRequest(nil), f.calls...)
+	return append([]runnerio.UsageCollectionRequest(nil), f.calls...)
 }
 
-func reports(windows ...string) func(ward.UsageCollectionRequest) (ward.UsageCollection, error) {
-	return func(request ward.UsageCollectionRequest) (ward.UsageCollection, error) {
-		result := ward.UsageCollection{Availability: domain.AvailabilitySupported}
+func reports(windows ...string) func(runnerio.UsageCollectionRequest) (runnerio.UsageCollection, error) {
+	return func(request runnerio.UsageCollectionRequest) (runnerio.UsageCollection, error) {
+		result := runnerio.UsageCollection{Availability: domain.AvailabilitySupported}
 		for _, window := range windows {
 			result.Windows = append(result.Windows, reading(request, window))
 		}
@@ -78,7 +78,7 @@ func reports(windows ...string) func(ward.UsageCollectionRequest) (ward.UsageCol
 	}
 }
 
-func reading(request ward.UsageCollectionRequest, window string) domain.WindowReading {
+func reading(request runnerio.UsageCollectionRequest, window string) domain.WindowReading {
 	return domain.WindowReading{
 		Window: window, EnrollmentID: request.Enrollment.ID, Generation: request.Generation,
 		Status: domain.WindowStatusAllowed, UsedPercent: new(10), ObservedAt: time.Now().UTC(),
@@ -109,7 +109,7 @@ func newFixture(t *testing.T) *fixture {
 
 func (f *fixture) start() {
 	f.t.Helper()
-	f.coord = New(f.st, map[domain.HarnessClientKind]ward.UsageCollector{
+	f.coord = New(f.st, map[domain.HarnessClientKind]runnerio.UsageCollector{
 		domain.HarnessClientCodexCLI: f.collector,
 	}, Config{RefreshAge: 24 * time.Hour})
 	ctx, cancel := context.WithCancel(context.Background())
