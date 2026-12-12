@@ -137,7 +137,7 @@ func TestScanTreeForTokenFormsRejectsMissingRoot(t *testing.T) {
 
 func TestTransportLeavesNoTokenOnDisk(t *testing.T) {
 	t.Parallel()
-	remote := newLocalRemote(t)
+	remote := newMirroredRemote(t)
 	co, err := remote.transport.FetchBase(t.Context(), remote.repo, "main", remote.baseSHA, checkoutDir(t))
 	if err != nil {
 		t.Fatal(err)
@@ -148,6 +148,7 @@ func TestTransportLeavesNoTokenOnDisk(t *testing.T) {
 	}
 	scanTreeForTokenForms(t, co.Dir())
 	scanTreeForTokenForms(t, remote.bare)
+	scanTreeForTokenForms(t, remote.mirrorPath())
 	scanTreeForTokenForms(t, remote.transport.credentialDir)
 	if left, err := os.ReadDir(remote.transport.credentialDir); err != nil || len(left) != 0 {
 		t.Errorf("credential directory after the push = %v, %v; want empty", left, err)

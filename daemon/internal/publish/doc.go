@@ -60,6 +60,21 @@
 //     streams. The installation token crosses only as a per-invocation header
 //     config file in a cordon-denied credentials directory, removed on
 //     return, never in argv or any process environment.
+//   - The git mirror: with TransportOptions.MirrorDir set, FetchBase downloads
+//     base branches into one bare mirror per canonical repository ID and
+//     copies each checkout out of it. Only Transport writes a mirror, and one
+//     process owns the directory. Every checkout still asks the remote for the
+//     branch's tip first, because the handoff merge needs that tip in the
+//     checkout and because a mirror alone would keep accepting a commit a
+//     rewrite dropped. Equal tips download nothing. The copy is a git fetch
+//     over file://, so git verifies it, it holds only what the base branch
+//     reaches, and it shares no file with the mirror: a writer on the daemon's
+//     account could change the mirror through a hardlink or an alternate. A
+//     mirror that can't be opened, updated, or copied is replaced by a fresh
+//     download, never repaired, and stays in place until that download is
+//     complete. Downloads of one repository wait for each other, so each takes
+//     its token when it starts, and one that receives nothing for two minutes
+//     is dropped.
 //
 // The workflow audit (GitHubWorkflowAuditor) records each workflow and local
 // action file in its evidence in one of two forms, named by the entry's form.

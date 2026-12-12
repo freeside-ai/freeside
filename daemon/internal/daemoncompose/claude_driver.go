@@ -2027,6 +2027,14 @@ func GitCredentialDir(publicationCredentialsDir string) string {
 	return filepath.Join(publicationCredentialsDir, "git-credentials")
 }
 
+func claudeTransportOptions(cfg ClaudeDriverConfig) publish.TransportOptions {
+	return publish.TransportOptions{
+		RemoteBase:    DefaultGitHubRemoteBase,
+		CredentialDir: GitCredentialDir(cfg.CredentialsDir),
+		MirrorDir:     filepath.Join(cfg.StateDir, "git-mirrors"),
+	}
+}
+
 type claudeOnboardAuthority struct {
 	keystore *publish.Keystore
 	janitor  *publish.InstallationJanitor
@@ -2084,10 +2092,7 @@ func claudeTransport(
 	if err != nil {
 		return nil, nil, nil, followUpPosters{}, nil, claudeOnboardAuthority{}, nil, nil, forgeSweepers{}, nil, err
 	}
-	transport, err := publish.NewTransport(
-		tokens,
-		publish.TransportOptions{RemoteBase: DefaultGitHubRemoteBase, CredentialDir: GitCredentialDir(cfg.CredentialsDir)},
-	)
+	transport, err := publish.NewTransport(tokens, claudeTransportOptions(cfg))
 	if err != nil {
 		return nil, nil, nil, followUpPosters{}, nil, claudeOnboardAuthority{}, nil, nil, forgeSweepers{}, nil, err
 	}

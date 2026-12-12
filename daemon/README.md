@@ -3138,6 +3138,25 @@ Operator commands that run with the daemon stopped (`freesided auth add`,
 `<state dir>/ward-scratch`, because the daemon's start sweep does not run while
 they hold the daemon lock.
 
+### Local Git Mirrors
+
+The daemon keeps one bare git mirror per repository at
+`<state dir>/git-mirrors/<repository ID>/.git` and builds every task checkout
+from it. Each checkout asks GitHub for the base branch's tip and downloads
+commits only when the mirror lacks it, so a held task's retry downloads
+nothing while the branch is unchanged. A checkout is a full copy on local disk
+and shares no file with the mirror.
+
+The mirror is a cache. The daemon replaces a damaged one itself, building the
+new one in `<repository ID>.new` and moving the old one to
+`<repository ID>.old` while it swaps them. To reset a mirror, stop the daemon
+and delete its directory or all of `git-mirrors`; the next checkout downloads
+the base branch again. The mirror of a repository the daemon no longer serves
+stays until you delete it. `freesided preflight` never uses a mirror, because
+it checks live access.
+
+The mirrors assume one daemon per state directory, as the sweep above does.
+
 ### Configure Client Task Submission
 
 Pass `-manual-submission-config /absolute/manual-submission.json` to the

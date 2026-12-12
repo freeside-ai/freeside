@@ -435,3 +435,15 @@ func TestReviewConfigurationApprovalBindsExporterBeforeComposition(t *testing.T)
 		t.Fatalf("unapproved exporter error = %v, want %v", err, domain.ErrReviewConfigurationUnapproved)
 	}
 }
+
+func TestClaudeTransportMirrorsUnderTheStateDirectory(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	cfg := ClaudeDriverConfig{
+		StateDir: filepath.Join(root, "state"), CredentialsDir: filepath.Join(root, "credentials"),
+	}
+	within, err := filepath.Rel(cfg.StateDir, claudeTransportOptions(cfg).MirrorDir)
+	if err != nil || !filepath.IsLocal(within) || within == "." {
+		t.Errorf("git mirror directory is %q relative to the state directory (%v), want a path inside it", within, err)
+	}
+}

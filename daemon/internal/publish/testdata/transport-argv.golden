@@ -91,5 +91,34 @@
     "--no-renames",
     "--no-commit-id",
     "76543210fedcba9876543210fedcba9876543210"
+  ],
+  "mirror_fetch": [
+    "-c",
+    "fetch.unpackLimit=1",
+    "-c",
+    "http.lowSpeedLimit=1",
+    "-c",
+    "http.lowSpeedTime=120",
+    "fetch",
+    "--no-tags",
+    "--no-write-fetch-head",
+    "https://github.com/freeasinbird/example.git",
+    "+refs/heads/main:refs/freeside/mirror/0d6e4079e36703ebd37c00722f5891d28b0e2811dc114b129215123adcce3605"
+  ],
+  "mirror_copy": [
+    "fetch",
+    "--no-tags",
+    "--no-write-fetch-head",
+    "file:///state%20dir/git-mirrors/42/.git",
+    "refs/freeside/mirror/0d6e4079e36703ebd37c00722f5891d28b0e2811dc114b129215123adcce3605:refs/freeside/base"
+  ],
+  "mirror_clear_interrupted": [
+    "prune"
+  ],
+  "mirror_repack": [
+    "repack",
+    "-a",
+    "-d",
+    "-q"
   ]
 }

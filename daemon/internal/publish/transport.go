@@ -27,6 +27,7 @@ type Transport struct {
 	remoteBase    string
 	scheme        string
 	credentialDir string
+	mirrors       *gitMirrors
 	publisher     *Publisher
 }
 
@@ -34,6 +35,7 @@ type TransportOptions struct {
 	GitPath       string
 	RemoteBase    string
 	CredentialDir string
+	MirrorDir     string
 }
 
 func NewTransport(ts TokenSource, opts TransportOptions) (*Transport, error) {
@@ -51,8 +53,18 @@ func NewTransport(ts TokenSource, opts TransportOptions) (*Transport, error) {
 	if err := validRemoteBase(remoteBase); err != nil {
 		return nil, err
 	}
-	if err := privateCredentialDir(opts.CredentialDir); err != nil {
+	if opts.CredentialDir == "" {
+		return nil, errors.New("transport: credential directory is required")
+	}
+	if err := privateDir("credential", opts.CredentialDir); err != nil {
 		return nil, err
+	}
+	var mirrors *gitMirrors
+	if opts.MirrorDir != "" {
+		var err error
+		if mirrors, err = newGitMirrors(opts.MirrorDir); err != nil {
+			return nil, err
+		}
 	}
 	return &Transport{
 		tokens:        ts,
@@ -60,22 +72,20 @@ func NewTransport(ts TokenSource, opts TransportOptions) (*Transport, error) {
 		remoteBase:    strings.TrimSuffix(remoteBase, "/"),
 		scheme:        "https",
 		credentialDir: opts.CredentialDir,
+		mirrors:       mirrors,
 	}, nil
 }
 
-func privateCredentialDir(dir string) error {
-	if dir == "" {
-		return errors.New("transport: credential directory is required")
-	}
+func privateDir(purpose, dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("transport: create credential directory: %w", err)
+		return fmt.Errorf("transport: create %s directory: %w", purpose, err)
 	}
 	info, err := os.Lstat(dir)
 	if err != nil {
-		return fmt.Errorf("transport: inspect credential directory: %w", err)
+		return fmt.Errorf("transport: inspect %s directory: %w", purpose, err)
 	}
 	if !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
-		return fmt.Errorf("transport: credential directory %s is not a private directory", dir)
+		return fmt.Errorf("transport: %s directory %s is not a private directory", purpose, dir)
 	}
 	return nil
 }
@@ -436,13 +446,12 @@ func (t *Transport) fetchBase(
 	if tok.RepositoryID <= 0 {
 		return Checkout{}, fmt.Errorf("trusted binding for %s carries no canonical repository id: %w", repo, ErrGitTransport)
 	}
-	url := t.repoURL(ref)
-	remoteRef := "refs/heads/" + baseRef
-	if _, _, err := r.runAuthed(ctx, tok, fetchArgs(url, baseRef)...); err != nil {
-		head, lsErr := lsRemoteHead(ctx, r, tok, url, remoteRef)
-		if lsErr == nil && head == "" {
-			return Checkout{}, fmt.Errorf("remote %s has no branch %s: %w: %w", repo, baseRef, ErrRemoteMissingBase, err)
-		}
+	if t.mirrors == nil {
+		err = fetchBaseDirectly(ctx, r, tok, repo, t.repoURL(ref), baseRef)
+	} else {
+		err = t.fetchBaseThroughMirror(ctx, r, tok, repo, t.repoURL(ref), baseRef, dir)
+	}
+	if err != nil {
 		return Checkout{}, err
 	}
 	out, _, err := r.run(ctx, nil, "rev-parse", "--verify", baseSHA+"^{commit}")
@@ -474,6 +483,35 @@ func (t *Transport) fetchBase(
 	}
 	materialized = true
 	return Checkout{dir: dir, baseSHA: baseSHA, baseRef: baseRef, repo: repo, repositoryID: tok.RepositoryID, owner: t}, nil
+}
+
+func fetchBaseDirectly(
+	ctx context.Context, r *netRunner, tok InstallationToken, repo, url, baseRef string,
+) error {
+	_, _, err := r.runAuthed(ctx, tok, fetchArgs(url, baseRef)...)
+	if err == nil {
+		return nil
+	}
+	head, lsErr := lsRemoteHead(ctx, r, tok, url, "refs/heads/"+baseRef)
+	if lsErr == nil && head == "" {
+		return fmt.Errorf("remote %s has no branch %s: %w: %w", repo, baseRef, ErrRemoteMissingBase, err)
+	}
+	return err
+}
+
+func (t *Transport) fetchBaseThroughMirror(
+	ctx context.Context, r *netRunner, tok InstallationToken, repo, url, baseRef, dir string,
+) error {
+	tip, err := lsRemoteHead(ctx, r, tok, url, "refs/heads/"+baseRef)
+	if err != nil {
+		return err
+	}
+	if tip == "" {
+		return fmt.Errorf("remote %s has no branch %s: %w", repo, baseRef, ErrRemoteMissingBase)
+	}
+	return t.mirrors.repository(tok.RepositoryID).copyBase(ctx, baseFetch{
+		checkout: r, checkoutDir: dir, tokens: t.tokens, repo: repo, remoteURL: url, baseRef: baseRef, tip: tip,
+	})
 }
 
 func (t *Transport) PushHead(ctx context.Context, co Checkout, gh GatedHead) (PushResult, error) {
