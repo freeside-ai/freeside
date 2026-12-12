@@ -12,6 +12,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
+	"github.com/freeside-ai/freeside/daemon/internal/publish"
 )
 
 type environment string
@@ -378,6 +379,34 @@ func requireProdAppDirectories(prodRoot string, paths environmentPaths) error {
 		}
 	}
 	return nil
+}
+
+func checkDeputyProdAppAuthority(
+	ctx context.Context,
+	env environment,
+	home, accountHome, appStateDir, prodDaemon string,
+	authority *publish.AuthorityWriterLock,
+	probe func(context.Context, string) (executionMode, bool, error),
+) error {
+	if env != environmentEphemeral {
+		return fmt.Errorf("deputy requires -environment ephemeral, not %s", env)
+	}
+	if prodDaemon == "" {
+		return errors.New("deputy requires -prod-daemon naming the installed prod daemon")
+	}
+	if err := requireOtherDaemon(prodDaemon); err != nil {
+		return err
+	}
+	if err := requireOneProdRoot(home, accountHome); err != nil {
+		return err
+	}
+	if err := authority.Covers(appStateDir); err != nil {
+		return fmt.Errorf("deputy requires the App authority writer lock on %q: %w", appStateDir, err)
+	}
+	if err := checkProdPublicationFormats(ctx, prodDaemon); err != nil {
+		return err
+	}
+	return checkProdDriverless(ctx, probe, appStateDir)
 }
 
 func checkProdAppAuthority(ctx context.Context, env environment, home, accountHome, rigTokenFile, leaseRoot, prodDaemon string) error {

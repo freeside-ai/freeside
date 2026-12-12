@@ -266,14 +266,46 @@ func TestPrelaunchPassesOnAReadyRoot(t *testing.T) {
 	}
 }
 
+func putLegacyDeputyPreflightCard(t *testing.T, st *store.Store) {
+	t.Helper()
+	ctx := t.Context()
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
+		state, err := tx.ServerState(ctx)
+		if err != nil {
+			return err
+		}
+		subject := domain.Subject{Type: domain.SubjectSystem, ID: "daemon"}
+		names, err := tx.DisplayNamesFor(ctx, "project-system", subject)
+		if err != nil {
+			return err
+		}
+		createdAt := deputyTestNow().UTC()
+		posture := domain.HealthPostureBlocking
+		item, err := domain.NewAttentionItem(domain.AttentionItemInput{
+			ID:        domain.ItemID(fmt.Sprintf("%s%d", deputyPreflightItemPrefix, state.Revision+1)),
+			ProjectID: "project-system", Subject: subject,
+			Type: domain.AttentionSystemHealth, Priority: domain.PriorityNormal,
+			Reason:            "The deputy's start-up checks failed, so agent execution stays disabled: images. pull the images. This card closes on the next deputy start whose start-up checks pass; Acknowledge leaves it open.",
+			RequestedDecision: []domain.Action{domain.ActionAcknowledge},
+			HealthDiagnostic:  &domain.HealthDiagnostic{Code: deputyPreflightFailedCode, Impairs: domain.ImpairedCapabilityUnattendedAdmission},
+			DisplayNames:      names, ItemVersion: 1,
+			InterruptionClass: domain.InterruptionExceptional,
+			CreatedAt:         &createdAt, Posture: &posture, Status: domain.StatusOpen,
+		}, nil)
+		if err != nil {
+			return err
+		}
+		return tx.PutAttentionItem(ctx, item)
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPrelaunchRecordGolden(t *testing.T) {
 	t.Parallel()
 	f := newPrelaunchFixture(t)
 	st := storetest.Open(t, f.paths.DB, store.Options{})
-	failed := deputySelfCheckResult{Failed: []string{"images"}, Remediation: "pull the images"}
-	if err := convergeDeputyPreflightCard(t.Context(), st, failed, deputyTestNow); err != nil {
-		t.Fatal(err)
-	}
+	putLegacyDeputyPreflightCard(t, st)
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -294,10 +326,7 @@ func TestPrelaunchSaysWhichHealthItemsADeputyStartCloses(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	st := openDeputyTestStore(t)
-	failed := deputySelfCheckResult{Failed: []string{"images"}, Remediation: "pull the images"}
-	if err := convergeDeputyPreflightCard(ctx, st, failed, deputyTestNow); err != nil {
-		t.Fatal(err)
-	}
+	putLegacyDeputyPreflightCard(t, st)
 	role := &daemoncompose.RoleAdmissionError{Role: domain.RoleSpecifier, Err: errors.New("adapter proof timed out")}
 	if err := daemoncompose.ReportRoleFailure(ctx, st, role, deputyTestNow()); err != nil {
 		t.Fatal(err)
@@ -324,20 +353,56 @@ func TestPrelaunchSaysWhichHealthItemsADeputyStartCloses(t *testing.T) {
 		}
 	}
 
-	if err := daemoncompose.ConvergeStoredState(ctx, st, daemoncompose.ExecutionNotConfigured, "", nil, deputyTestNow, logger); err != nil {
-		t.Fatal(err)
+	for _, state := range []daemoncompose.ExecutionState{
+		daemoncompose.ExecutionNotConfigured,
+		daemoncompose.ExecutionSettingsRefused,
+		daemoncompose.ExecutionCompositionFailed,
+		daemoncompose.ExecutionHostCheckFailed,
+		daemoncompose.ExecutionNoEnabledProject,
+	} {
+		if err := daemoncompose.ConvergeStoredState(ctx, st, state, "detail", nil, deputyTestNow, logger); err != nil {
+			t.Fatal(err)
+		}
+		check("every item deputy-owned ("+string(state)+")",
+			"start `freesided deputy -root <root> -listen <host:port> -prod-daemon <path>` once on this root",
+			map[string]bool{
+				deputyPreflightItemPrefix:                                              true,
+				daemoncompose.ExecutionConfigurationItemPrefix:                         true,
+				daemoncompose.AgentSelectionItemPrefix + daemoncompose.RoleCausePrefix: true,
+			})
 	}
-	check("every item deputy-owned", "start `freesided deputy -root` once on this root", map[string]bool{
-		deputyPreflightItemPrefix: true, "system-health-execution-configuration-": true,
-		daemoncompose.AgentSelectionItemPrefix + daemoncompose.RoleCausePrefix: true,
-	})
 
-	if err := daemoncompose.ConvergeStoredState(ctx, st, daemoncompose.ExecutionAuthorityInUse, "", nil, deputyTestNow, logger); err != nil {
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
+		subject := domain.Subject{Type: domain.SubjectSystem, ID: "daemon"}
+		names, err := tx.DisplayNamesFor(ctx, "project-system", subject)
+		if err != nil {
+			return err
+		}
+		createdAt := deputyTestNow().UTC()
+		posture := domain.HealthPostureBlocking
+		item, err := domain.NewAttentionItem(domain.AttentionItemInput{
+			ID:        domain.ItemID(daemoncompose.AgentSelectionItemPrefix + "retired-claude-main"),
+			ProjectID: "project-system", Subject: subject,
+			Type: domain.AttentionSystemHealth, Priority: domain.PriorityNormal,
+			Reason:            "Retired identity still has open tasks.",
+			RequestedDecision: []domain.Action{domain.ActionAcknowledge},
+			HealthDiagnostic:  &domain.HealthDiagnostic{Code: "agent_selection_inactive", Impairs: domain.ImpairedCapabilityUnattendedAdmission},
+			DisplayNames:      names, ItemVersion: 1,
+			InterruptionClass: domain.InterruptionExceptional,
+			CreatedAt:         &createdAt, Posture: &posture, Status: domain.StatusOpen,
+		}, nil)
+		if err != nil {
+			return err
+		}
+		return tx.PutAttentionItem(ctx, item)
+	}); err != nil {
 		t.Fatal(err)
 	}
 	check("one item client-resolved", "resolve it in a paired client", map[string]bool{
-		deputyPreflightItemPrefix: true, "system-health-execution-configuration-": false,
+		deputyPreflightItemPrefix:                                              true,
+		daemoncompose.ExecutionConfigurationItemPrefix:                         true,
 		daemoncompose.AgentSelectionItemPrefix + daemoncompose.RoleCausePrefix: true,
+		daemoncompose.AgentSelectionItemPrefix + "retired-":                    false,
 	})
 }
 
@@ -523,7 +588,7 @@ func TestPrelaunchLeavesTheRootAsItFound(t *testing.T) {
 	t.Parallel()
 	f := newPrelaunchFixture(t)
 	manifest := []byte("{\"earlier\":\"manifest\"}\n")
-	if err := os.WriteFile(f.paths.Manifest, manifest, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(f.paths.StateRoot, "composition-manifest.json"), manifest, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	before := prelaunchStoreSnapshot(t, f.paths.DB)
@@ -545,7 +610,7 @@ func TestPrelaunchLeavesTheRootAsItFound(t *testing.T) {
 	if findPrelaunchCheck(live, prelaunchGroupLive, "target_issue").Status != compositionPassed || live.Issue == nil {
 		t.Fatalf("the live run did not read the target issue: %+v", live.Issue)
 	}
-	if got, err := os.ReadFile(f.paths.Manifest); err != nil || !bytes.Equal(got, manifest) {
+	if got, err := os.ReadFile(filepath.Join(f.paths.StateRoot, "composition-manifest.json")); err != nil || !bytes.Equal(got, manifest) {
 		t.Fatalf("composition manifest %q, %v; want it untouched", got, err)
 	}
 	for _, path := range []string{f.paths.Acquisition, filepath.Join(f.paths.StateRoot, prelaunchAcquisitionName)} {
@@ -624,7 +689,9 @@ func TestPrelaunchReportsTheRigHolder(t *testing.T) {
 				t.Fatal(err)
 			}
 			return func() {}
-		}, func(f *prelaunchFixture) string { return "this root's deputy start recovers" }},
+		}, func(f *prelaunchFixture) string {
+			return "freesided rig recover -state-root " + f.paths.StateRoot + " -confirm"
+		}},
 		"another root's stale lease": {func(t *testing.T, f *prelaunchFixture) func() {
 			other := filepath.Join(filepath.Dir(f.root), "other", "daemon")
 			if err := os.MkdirAll(other, 0o700); err != nil {
@@ -1071,7 +1138,7 @@ func TestPrelaunchAbandonsALeaseItCannotRelease(t *testing.T) {
 	}
 	lease := findPrelaunchCheck(record, prelaunchGroupRig, "rig_lease")
 	if lease.Status != compositionFailed || !strings.Contains(lease.Evidence, "could not be released cleanly") ||
-		!strings.Contains(lease.Fix, "recovers it") {
+		!strings.Contains(lease.Fix, "freesided rig recover -state-root "+f.paths.StateRoot+" -confirm") {
 		t.Fatalf("rig_lease %+v, want the release failure", lease)
 	}
 	if _, err := os.Stat(filepath.Join(f.paths.StateRoot, prelaunchAcquisitionName)); !errors.Is(err, os.ErrNotExist) {
@@ -1499,12 +1566,81 @@ func TestPrelaunchLeavesTheManifestDigestNullWithoutAComposition(t *testing.T) {
 
 func TestClosesOnDeputyStartLeavesARetiredIdentitysCard(t *testing.T) {
 	t.Parallel()
-	for id, want := range map[domain.ItemID]bool{
-		domain.ItemID(daemoncompose.AgentSelectionItemPrefix + daemoncompose.RoleCausePrefix + "implementer"): true,
-		domain.ItemID(daemoncompose.AgentSelectionItemPrefix + "retired-claude-main"):                         false,
-	} {
-		if got := closesOnDeputyStart(systemHealthItem{ID: id}); got != want {
-			t.Errorf("closesOnDeputyStart(%s) = %v, want %v", id, got, want)
+	cases := []struct {
+		name string
+		item systemHealthItem
+		want bool
+	}{
+		{
+			name: "writer role item",
+			item: systemHealthItem{ID: domain.ItemID(daemoncompose.AgentSelectionItemPrefix + daemoncompose.RoleCausePrefix + "implementer")},
+			want: true,
+		},
+		{
+			name: "retired identity item",
+			item: systemHealthItem{ID: domain.ItemID(daemoncompose.AgentSelectionItemPrefix + "retired-claude-main")},
+			want: false,
+		},
+		{
+			name: "execution_not_configured card",
+			item: systemHealthItem{
+				ID:               domain.ItemID(daemoncompose.ExecutionConfigurationItemPrefix + "1"),
+				HealthDiagnostic: &domain.HealthDiagnostic{Code: daemoncompose.ExecutionNotConfiguredCode},
+			},
+			want: true,
+		},
+		{
+			name: "settings_refused card",
+			item: systemHealthItem{
+				ID:               domain.ItemID(daemoncompose.ExecutionConfigurationItemPrefix + "2"),
+				HealthDiagnostic: &domain.HealthDiagnostic{Code: string(daemoncompose.ExecutionSettingsRefused)},
+			},
+			want: true,
+		},
+		{
+			name: "composition_failed card",
+			item: systemHealthItem{
+				ID:               domain.ItemID(daemoncompose.ExecutionConfigurationItemPrefix + "3"),
+				HealthDiagnostic: &domain.HealthDiagnostic{Code: string(daemoncompose.ExecutionCompositionFailed)},
+			},
+			want: true,
+		},
+		{
+			name: "host_check_failed card",
+			item: systemHealthItem{
+				ID:               domain.ItemID(daemoncompose.ExecutionConfigurationItemPrefix + "4"),
+				HealthDiagnostic: &domain.HealthDiagnostic{Code: string(daemoncompose.ExecutionHostCheckFailed)},
+			},
+			want: true,
+		},
+		{
+			name: "no_enabled_project card",
+			item: systemHealthItem{
+				ID:               domain.ItemID(daemoncompose.ExecutionConfigurationItemPrefix + "5"),
+				HealthDiagnostic: &domain.HealthDiagnostic{Code: string(daemoncompose.ExecutionNoEnabledProject)},
+			},
+			want: true,
+		},
+		{
+			name: "legacy deputy_preflight_failed card",
+			item: systemHealthItem{
+				ID:               domain.ItemID(deputyPreflightItemPrefix + "6"),
+				HealthDiagnostic: &domain.HealthDiagnostic{Code: deputyPreflightFailedCode},
+			},
+			want: true,
+		},
+		{
+			name: "unrelated card with settings_refused code",
+			item: systemHealthItem{
+				ID:               "system-health-other-7",
+				HealthDiagnostic: &domain.HealthDiagnostic{Code: string(daemoncompose.ExecutionSettingsRefused)},
+			},
+			want: false,
+		},
+	}
+	for _, tc := range cases {
+		if got := closesOnDeputyStart(tc.item); got != tc.want {
+			t.Errorf("%s: closesOnDeputyStart(%s) = %v, want %v", tc.name, tc.item.ID, got, tc.want)
 		}
 	}
 }
@@ -1551,13 +1687,12 @@ func TestPrelaunchRunsTheLeaseBoundChecksUnderTheLease(t *testing.T) {
 	rig := &authorityObservingRig{fakeRigHost: &fakeRigHost{}, stateDir: lockDir}
 	f.host.rig = rig
 	var lockedDir string
+	var authorityBeforeLease bool
 	var underLease []string
 	f.host.authorityLock = func(stateDir string) (*publish.AuthorityWriterLock, error) {
 		lockedDir = stateDir
 		rig.lockTaken = true
-		if prelaunchRigLeaseHeld(t, f) {
-			underLease = append(underLease, "authority lock")
-		}
+		authorityBeforeLease = !prelaunchRigLeaseHeld(t, f)
 		return publish.AcquireAuthorityWriterLock(lockDir)
 	}
 	f.host.prodAuthority = func(context.Context, deputyHomes, loadedDeputySettings, string, string) error {
@@ -1573,7 +1708,10 @@ func TestPrelaunchRunsTheLeaseBoundChecksUnderTheLease(t *testing.T) {
 		return prelaunchIssueObservation{Status: http.StatusOK, State: "open"}, nil
 	}
 	_, body, _, err := f.run(t, f.args())
-	if want := []string{"authority lock", "prod authority", "issue read"}; !slices.Equal(underLease, want) {
+	if !authorityBeforeLease {
+		t.Fatalf("rig lease was already held when authorityLock ran")
+	}
+	if want := []string{"prod authority", "issue read"}; !slices.Equal(underLease, want) {
 		t.Fatalf("ran under the lease: %v, want %v", underLease, want)
 	}
 	if err != nil {
@@ -1582,9 +1720,14 @@ func TestPrelaunchRunsTheLeaseBoundChecksUnderTheLease(t *testing.T) {
 	if lockedDir != settings.Prod.AppStateDir {
 		t.Fatalf("authority lock on %q, want prod's App state directory %q", lockedDir, settings.Prod.AppStateDir)
 	}
-	if len(rig.authorityFree) == 0 || slices.Contains(rig.authorityFree, false) {
-		t.Fatalf("authority lock free at the release's runtime checks: %v, want it closed before the release proves the rig clear", rig.authorityFree)
+	if len(rig.authorityFree) == 0 || slices.Contains(rig.authorityFree, true) {
+		t.Fatalf("authority lock free at the rig's runtime checks: %v, want it held across rig acquire and release", rig.authorityFree)
 	}
+	lock, err := publish.AcquireAuthorityWriterLock(lockDir)
+	if err != nil {
+		t.Fatalf("authority lock still held after prelaunch returned: %v", err)
+	}
+	_ = lock.Close()
 }
 
 func TestPrelaunchRecordsTheWindowEndInUTC(t *testing.T) {
@@ -1644,6 +1787,7 @@ func TestPrelaunchSkipsWhatTheAuthorityLockGuardsWhenItIsHeld(t *testing.T) {
 		group prelaunchGroup
 		name  string
 	}{
+		{prelaunchGroupRig, "rig_lease"},
 		{prelaunchGroupRig, "installed_daemon"},
 		{prelaunchGroupComposition, "composition"},
 		{prelaunchGroupInputs, "launch_binding"},
@@ -1653,6 +1797,11 @@ func TestPrelaunchSkipsWhatTheAuthorityLockGuardsWhenItIsHeld(t *testing.T) {
 		if got := findPrelaunchCheck(record, check.group, check.name).Status; got != compositionNotRun {
 			t.Errorf("%s %s = %q without the authority lock, want not_run", check.group, check.name, got)
 		}
+	}
+	if entries, err := os.ReadDir(f.host.leaseRoot); err == nil && len(entries) != 0 {
+		t.Fatalf("held authority lock wrote under lease root %s: %v", f.host.leaseRoot, entries)
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("read lease root %s: %v", f.host.leaseRoot, err)
 	}
 }
 

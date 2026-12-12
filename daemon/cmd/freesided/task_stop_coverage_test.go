@@ -48,20 +48,26 @@ func saveCoverageTestTask(t *testing.T, dbPath string, issue int, run domain.Run
 	return id
 }
 
-//nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
 func TestDeputyTaskCoverageCoversTasksSavedAfterIt(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	for _, savedBefore := range []bool{false, true} {
-		_, paths, settings := deputyLeaseFixture(t)
-		seedTemplateStore(t, paths.DB)
-		var before domain.TaskID
-		if savedBefore {
-			before = saveCoverageTestTask(t, paths.DB, 1, "")
-		}
-		if err := openDeputyTaskCoverage(ctx, paths, settings); err != nil {
+		base := t.TempDir()
+		home := filepath.Join(base, "home")
+		stateRoot := filepath.Join(base, "root", "daemon")
+		if err := os.MkdirAll(stateRoot, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		recordPath := filepath.Join(paths.StateRoot, daemoncompose.TaskRuntimeCoverageFile)
+		dbPath := filepath.Join(stateRoot, "freeside.db")
+		seedTemplateStore(t, dbPath)
+		var before domain.TaskID
+		if savedBefore {
+			before = saveCoverageTestTask(t, dbPath, 1, "")
+		}
+		if err := prepareDeputyStore(ctx, dbPath, stateRoot, home, home, "127.0.0.1:0", deputyTestNow); err != nil {
+			t.Fatal(err)
+		}
+		recordPath := filepath.Join(stateRoot, daemoncompose.TaskRuntimeCoverageFile)
 		written, err := os.ReadFile(recordPath) //nolint:gosec // G304: test-owned path
 		if err != nil {
 			t.Fatal(err)
@@ -77,7 +83,7 @@ func TestDeputyTaskCoverageCoversTasksSavedAfterIt(t *testing.T) {
 		if !slices.Equal(record.UncoveredTasks, wantUncovered) {
 			t.Fatalf("savedBefore=%v: uncovered tasks %v, want %v", savedBefore, record.UncoveredTasks, wantUncovered)
 		}
-		lock, err := daemonlock.Acquire(paths.DB)
+		lock, err := daemonlock.Acquire(dbPath)
 		if err != nil {
 			t.Fatalf("savedBefore=%v: lock still held: %v", savedBefore, err)
 		}
@@ -85,12 +91,12 @@ func TestDeputyTaskCoverageCoversTasksSavedAfterIt(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		after := saveCoverageTestTask(t, paths.DB, 2, "run-after-record")
-		if err := openDeputyTaskCoverage(ctx, paths, settings); err != nil {
+		after := saveCoverageTestTask(t, dbPath, 2, "run-after-record")
+		if err := prepareDeputyStore(ctx, dbPath, stateRoot, home, home, "127.0.0.1:0", deputyTestNow); err != nil {
 			t.Fatalf("savedBefore=%v: second start: %v", savedBefore, err)
 		}
-		cfg := deputyDaemonConfig(settings, paths, deputyLaunch{}, nil)
-		if err := withDeputyTestStore(ctx, paths.DB, func(st *store.Store) error {
+		cfg := deputyDaemonConfig(dbPath, stateRoot, supervisedRoots(home)[environmentProd], "127.0.0.1:0", 8192, nil, nil)
+		if err := withDeputyTestStore(ctx, dbPath, func(st *store.Store) error {
 			coverage, err := daemoncompose.OpenTaskRuntimeCoverage(ctx, st, cfg.StateDir)
 			if err != nil {
 				return err
@@ -115,23 +121,29 @@ func TestDeputyTaskCoverageCoversTasksSavedAfterIt(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
 func TestDeputyTaskCoverageRefusesAHeldLock(t *testing.T) {
-	_, paths, settings := deputyLeaseFixture(t)
-	lock, err := daemonlock.Acquire(paths.DB)
+	t.Parallel()
+	base := t.TempDir()
+	home := filepath.Join(base, "home")
+	stateRoot := filepath.Join(base, "root", "daemon")
+	if err := os.MkdirAll(stateRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(stateRoot, "freeside.db")
+	lock, err := daemonlock.Acquire(dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = lock.Close() }()
-	if err := openDeputyTaskCoverage(t.Context(), paths, settings); !errors.Is(err, daemonlock.ErrAlreadyRunning) {
+	if err := prepareDeputyStore(t.Context(), dbPath, stateRoot, home, home, "127.0.0.1:0", deputyTestNow); !errors.Is(err, daemonlock.ErrAlreadyRunning) {
 		t.Fatalf("held lock: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(paths.StateRoot, daemoncompose.TaskRuntimeCoverageFile)); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(stateRoot, daemoncompose.TaskRuntimeCoverageFile)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("held lock wrote a record: %v", err)
 	}
 }
 
-func TestRunDeputyOpensCoverageBeforeTheSelfCheck(t *testing.T) {
+func TestRunDeputyPreparesStoreBeforeStarting(t *testing.T) {
 	t.Parallel()
 	file, err := parser.ParseFile(token.NewFileSet(), "deputy.go", nil, 0)
 	if err != nil {
@@ -147,7 +159,7 @@ func TestRunDeputyOpensCoverageBeforeTheSelfCheck(t *testing.T) {
 			if call, ok := node.(*ast.CallExpr); ok {
 				if ident, ok := call.Fun.(*ast.Ident); ok {
 					switch ident.Name {
-					case "removeIfPresent", "openDeputyTaskCoverage", "deputySelfCheck":
+					case "acquireAppAuthority", "checkDeputyProdAppAuthority", "prepareDeputyStore", "runWithDriverlessRetry":
 						calls = append(calls, ident.Name)
 					}
 				}
@@ -155,7 +167,8 @@ func TestRunDeputyOpensCoverageBeforeTheSelfCheck(t *testing.T) {
 			return true
 		})
 	}
-	if want := []string{"removeIfPresent", "openDeputyTaskCoverage", "deputySelfCheck"}; !slices.Equal(calls, want) {
+	want := []string{"acquireAppAuthority", "checkDeputyProdAppAuthority", "prepareDeputyStore", "runWithDriverlessRetry"}
+	if !slices.Equal(calls, want) {
 		t.Fatalf("runDeputy calls %v, want %v in that order", calls, want)
 	}
 }

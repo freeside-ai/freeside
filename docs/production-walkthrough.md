@@ -3,10 +3,12 @@
 Real work runs on the installed `prod` daemon, from its stored settings
 ([Run The Installed Daemon From Its Settings](../daemon/README.md#run-the-installed-daemon-from-its-settings)).
 This runbook covers the deputy, the attended run of an unreleased build that
-exit runs use. `freesided deputy -root <root>` is one process that takes the
-production rig lease, adopts the agent tree, runs the composition preflight,
-and serves the run's daemon until you stop it. Its settings, start-up order,
-and what it writes are in the daemon guide,
+exit runs use. `freesided deputy -root <root> -listen <host:port> -prod-daemon <path>`
+is one process that composes its driver from the root's stored instance and
+project settings and serves the run's daemon under `prod`'s App-authority
+writer lock until you stop it (taking no rig lease and reading no
+`settings.json` at start). Its flags, stored-settings preparation, start-up
+order, and what it writes are in the daemon guide,
 [Run An Unreleased Build With The Deputy](../daemon/README.md#run-an-unreleased-build-with-the-deputy).
 This runbook covers operating one: pausing `prod`, starting the deputy,
 submitting work, reading the proof, ending it, resuming `prod`, and
@@ -68,8 +70,8 @@ section it links.
    the iPhone's notifications when a gate names one, and resolve a retained
    root's health items
    ([Start And Verify](#start-and-verify)). When the exit contract routes,
-   set the routing policy and read it back once the deputy's self-check
-   has passed, before the submit (same section).
+   set the routing policy and read it back once the root is prepared
+   (`auth prepare` and `settings import`), before the submit (same section).
 7. Submit the target from the CLI ([Start And Verify](#start-and-verify)),
    or, in client-target mode, the visibility seed and then the composer's
    task ([Submit A New Task From A Client](#submit-a-new-task-from-a-client)).
@@ -84,15 +86,17 @@ section it links.
 11. Apply the record checks to the final task record
     ([Start And Verify](#start-and-verify)).
 12. End the deputy ([Complete Deliberately](#complete-deliberately)).
-13. Resume `prod` once the last deputy pass has ended and released its lease
+13. Resume `prod` once the last deputy pass has ended
     ([Pause Execution For A Deputy Run](../daemon/README.md#pause-execution-for-a-deputy-run)).
 
 ## Start And Verify
 
 Write `<root>/daemon/settings.json`, mode `0600`, with every key the daemon
-guide's settings table lists. Every path in it is absolute and clean, and JSON
-expands neither `~` nor `$HOME`, so write each one out in full; the deputy
-refuses a relative path before it takes the lease. The three trusted prompt
+guide's `freeside-deputy-settings-v1` settings table lists (used as input to
+`freesided auth prepare`, `freesided settings import`, and `freesided
+prelaunch`; `freesided deputy` itself composes from the stored settings in
+`<root>/daemon/freeside.db`). Every path in it is absolute and clean, and JSON
+expands neither `~` nor `$HOME`, so write each one out in full. The three trusted prompt
 packages ship in the repository, so no operator authors one: in a checkout of
 the approved default-branch commit, set `prompts.prompt_package` to
 `<checkout>/prompts/phase-1a/implementer.md`,
@@ -112,28 +116,29 @@ A paused `prod` serves without a driver and never opens the App authority's
 files, so the run stays their only writer
 ([plan §10](plan.md#environments-prod-dev-and-ephemeral)). Both sides check
 this. Beside an executing `prod`, the deputy's start refuses on the App
-authority writer lock and names `freesided execution pause`. Preflight's
-`prod_execution` check reads `prod`'s execution mode over
-its control socket and fails when `prod` reports a driver or advertises a
-socket that does not report its mode, so the installed app must include
-#2080; an older installed build fails the check. A stopped `prod` passes it,
-so confirm `prod` is running before the start:
+authority writer lock and names `freesided execution pause`. Before opening
+the authority, the deputy also reads `prod`'s execution mode over its control
+socket and fails when `prod` reports a driver or advertises a socket that does
+not report its mode, so the installed app must include #2080; an older
+installed build fails the check. A stopped `prod` passes it, so confirm `prod`
+is running before the start:
 `"$HOME/Applications/Freeside.app/Contents/MacOS/FreesideMac" daemon status`
 must exit 0 and print `health=reachable` (app/README.md, Control The
-Supervised Daemon From A Command). And while a production rig lease exists,
-live or stale, `freesided -environment prod` refuses `-driver fake` and
-`-driver claude`. Choosing **Stop** or **Start**
-mid-run changes nothing for the run, and the deputy never stops or restarts
-`prod`.
+Supervised Daemon From A Command). While the deputy holds the writer lock (or
+while a production rig lease manifest from `prelaunch` exists, live or stale),
+`freesided -environment prod` runs without a driver. Choosing **Stop** or
+**Start** mid-run changes nothing for the run, and the deputy never stops or
+restarts `prod`.
 
 The run uses `prod`'s own App authority, where the App's single authority
-lives ([plan §10](plan.md#environments-prod-dev-and-ephemeral)). Set
-`prod.app_state_dir` to `<home>/Library/Application Support/Freeside/daemon`
-and `prod.app_credentials_dir` to
-`<home>/Library/Application Support/Freeside/credentials`, where `<home>` is
-your home directory written out; the deputy refuses any other directory,
-including a copy. Under the lease it asks the installed `freesided`
-(`prod.installed_daemon`, normally
+lives ([plan §10](plan.md#environments-prod-dev-and-ephemeral)). `freesided
+deputy` derives `prod`'s App state and credentials directories from the
+`prod` state root (`<home>/Library/Application Support/Freeside/daemon` and
+`<home>/Library/Application Support/Freeside/credentials`); in
+`settings.json` for `prelaunch` and `settings import`, set `prod.app_state_dir`
+and `prod.app_credentials_dir` to those exact paths with `<home>` written out.
+While holding the writer lock, the deputy asks the installed `freesided`
+(`-prod-daemon`, normally
 `<home>/Applications/Freeside.app/Contents/Resources/freesided`) which App
 authority formats it reads, and refuses to start if that build predates #1583
 or can't read what this build writes. Install the current app before the
@@ -190,22 +195,22 @@ A failed `images` check names the pinned reference the local container store
 no longer holds; [Reseed A Pinned Image That Stopped Resolving](#reseed-a-pinned-image-that-stopped-resolving)
 restores it.
 
-Then start the deputy and keep its shell open:
+Then start the deputy and keep its shell open (using the exact `ready:` line
+`exit-root.sh` printed):
 
 ```sh
-freesided deputy -root <root>
+freesided deputy -root <root> -listen <host:port> -prod-daemon <installed-prod-freesided> -memory-budget-mib <MiB>
 ```
 
-It prints its build, the settings digest, and the repository it publishes to
-on stderr, then the self-check's result: `composition passed; manifest <path>`,
-or the failed checks and their remediation with execution left disabled. Once
-the daemon serves, its readiness line on stdout gives the `api_url`, a
+Once the daemon serves, its readiness line on stdout gives the `api_url`, a
 pairing code, and the code's `expires_at`, and stderr names the
-`pairing-code` command that mints a new one. After a passing self-check it
-logs `freesided deputy: not ready for submissions on <db> yet: <reason>`
-while the project's readiness gate still refuses new work, once for each
-distinct reason, then `freesided deputy: ready for submissions on <db>`
-once the gate admits it; a failed self-check logs neither. Everything under `<root>/daemon`
+`pairing-code` command that mints a new one. When its stored settings compose
+a driver, it logs `freesided deputy: not ready for submissions on <db> yet:
+<reason>` while an enabled project's readiness gate still refuses new work,
+once for each distinct reason, then `freesided deputy: ready for submissions
+on <db>` once the gate admits it; a driverless start (missing, refused, or
+switched-off settings, or a host-check or composition failure) raises the
+blocking `system_health` card and logs neither. Everything under `<root>/daemon`
 is private: the database, the adoption report and log, the agent-tree patch,
 and the attached app's credential. Do not upload it.
 
@@ -230,8 +235,8 @@ from a second terminal, and read it back before the submit. The router
 reads the current revision at a task's first admission, so a task
 submitted first runs on the lineup and keeps no routing proof (#2386). On
 a fresh root this is the earliest the policy can be set: `routing set`
-refuses an enrollment the store lacks, and the deputy's start adopts the
-enrollments. On a retained root `prelaunch.json`'s `routing_policy`
+refuses an enrollment the store lacks, and `auth prepare` adopts the
+enrollments before the start. On a retained root `prelaunch.json`'s `routing_policy`
 already shows what is set; setting the same orders again records nothing.
 With the deputy running, both commands go through it
 ([Set The Routing Policy](../daemon/README.md#set-the-routing-policy)):
@@ -253,11 +258,10 @@ without it clears one. Compare `show`'s orders, and its
 before the submit.
 
 Submit the task from a second terminal once the deputy logs `ready for
-submissions`. `--require-composition` binds it to
-this launch's passing manifest, `<root>/daemon/composition-manifest.json`:
+submissions`:
 
 ```sh
-freesided submit -db <root>/daemon/freeside.db --require-composition \
+freesided submit -db <root>/daemon/freeside.db \
   -project <project> -task /absolute/spec.md -policy /absolute/policy.json \
   -publication /absolute/publication.json -work-unit /absolute/work-unit.json
 ```
@@ -427,7 +431,7 @@ with the deputy still serving:
 7. **The record checks** above, on the final task record.
 8. **The end.** [Complete Deliberately](#complete-deliberately). If the
    deputy died first, start it again on the same root rather than a fresh
-   one: it recovers the stale lease
+   one: it runs startup recovery on that root
    ([Recover An Interrupted Deputy](#recover-an-interrupted-deputy)), and a
    fresh root would not hold this run's evidence.
 
@@ -448,8 +452,8 @@ the real template's files with `freesided check-submission`
 
 | Input | Where it lives | What refuses it |
 | --- | --- | --- |
-| Settings, every key | `<root>/daemon/settings.json`, mode `0600`: prompt packages from the approved default-branch commit, the approved recipe digest | The deputy, before it takes the lease: a missing, unknown, or repeated key (`requireEveryKey`, `daemon/cmd/freesided/deputy_settings.go`), a relative path, an invalid prompt package. A stale package passes every check; only the person preparing the run catches it (run-70 lost its publication to one). |
-| Execution mode backend | The settings' `repository.execution_mode`, `cordon`, and `execution_host_launcher` | The deputy, before it takes the lease, and `freesided prelaunch`'s `settings` check, when the mode is unset or `cordoned` and neither `cordon` nor `execution_host_launcher` is set. Set `execution_mode` to `ward` or configure a backend; a configured backend's conformance proof is still checked at start. |
+| Settings, every key | `<root>/daemon/settings.json`, mode `0600`: prompt packages from the approved default-branch commit, the approved recipe digest | `freesided settings import`, `freesided auth prepare`, and `freesided prelaunch`: a missing, unknown, or repeated key (`requireEveryKey`, `daemon/cmd/freesided/deputy_settings.go`), a relative path, an invalid prompt package. A stale package passes every check; only the person preparing the run catches it (run-70 lost its publication to one). |
+| Execution mode backend | The settings' `repository.execution_mode`, `cordon`, and `execution_host_launcher` | `freesided prelaunch`'s `settings` check and `freesided settings import` / stored-execution host checks when the mode is unset or `cordoned` and neither `cordon` nor `execution_host_launcher` is set. Set `execution_mode` to `ward` or configure a backend; a configured backend's conformance proof is still checked at start. |
 | Project | `submit -project`: the settings' `repository.project`, the managed repository's name with no run suffix | `freesided submit`, which requires it; composition preflight refuses a project the launch does not admit |
 | Specification | `submit -task`: a file holding exactly the target's bare canonical issue URL, or a specification file | `freesided submit`, which requires it |
 | Policy | `submit -policy`: the base policy keys, including `paths`, `research.allowlist`, and `gates.spec_approval` (the Workflow pane's six keys resolve from the store's layers) | `freesided submit`, which validates the keys and the specification policy (`specify.ParsePolicy`, `daemon/internal/specify/policy.go`) |
@@ -466,7 +470,7 @@ CLI-mode rows, for the visibility seed on a fresh root
 
 | Input | Where it lives | What refuses it |
 | --- | --- | --- |
-| Manual-submission file | `manual_submission_config` in the settings, the JSON in the daemon guide ([Configure Client Task Submission](../daemon/README.md#configure-client-task-submission)) | The deputy at start, before the lease. A file with an empty `projects` array starts but accepts no client submission. |
+| Manual-submission file | `manual_submission_config` in the settings, the JSON in the daemon guide ([Configure Client Task Submission](../daemon/README.md#configure-client-task-submission)) | `freesided settings import` and the deputy's stored-settings loader. A file with an empty `projects` array starts but accepts no client submission. |
 | Composer source text | The pairing checkpoint list, which the exit run writes and the operator types | Nothing: `Please handle <URL>.` creates valid work with no saved source reference (#1928). When the contract requires source-issue closure, write the bare canonical issue URL, with no prose or trailing punctuation. |
 
 ### Choose The Real Run's Writers
@@ -834,11 +838,12 @@ that file and the pass both set. Keep
 comparable with the last.
 
 The fixture's models and efforts make a tree of its own. The command adopts
-it through [The First Start](#the-first-start) and commits it on branch
-`exit-root/fixture` of the agent-tree checkout, leaving the checkout's own
-branch and working tree alone; later passes reuse that commit until an
-adoption input changes, such as a build whose prompt packages changed, which
-the deputy's self-check refuses. Then the command adopts it again.
+it through `freesided auth prepare` ([The First Start](#the-first-start)) and
+commits it on branch `exit-root/fixture` of the agent-tree checkout, leaving
+the checkout's own branch and working tree alone; later passes reuse that
+commit until an adoption input changes, such as a build whose prompt packages
+changed, which `auth prepare` detects and re-emits. Then the command commits
+the new patch.
 
 **Onboard the fixture.** The fresh root starts with an empty database, so
 every pass onboards the fixture, and the onboarding takes the fixture's own
@@ -920,39 +925,41 @@ one; it resumes where it stopped. In order:
    prelaunch -no-live` to pass. Before the routing and the probe, while
    prelaunch says no recorded image serves the rendered tip, it stops with
    exit 1 and no `submit=` line, because a submit would hold under
-   `image_upkeep_pending`: start the deputy, let its image upkeep record
+   `image_upkeep_pending`: start the deputy (`freesided deputy -root <root>
+   -listen <host:port> -prod-daemon <path> -memory-budget-mib <MiB>`), let its image upkeep record
    the tip's image, stop it, and rerun. Otherwise it exits 0 and prints
-   `root=`, `api_url=`, `client=`, and a `submit=` line, the exact
-   `freesided submit ...
-   -require-composition` command for the pass's inputs. Start the deputy,
-   attach the client, then run that command from a second terminal once the
+   `root=`, `api_url=`, `client=`, `submit=` (the exact `freesided submit`
+   command for the pass's inputs), and `ready:` (the exact `freesided deputy`
+   command). Start the deputy,
+   attach the client, then run that `submit=` command from a second terminal once the
    deputy logs `ready for submissions`. The command waits only while the
    deputy is still starting, until it serves, not until its project's
    readiness is evaluated, so one sent earlier can be refused as not yet
    evaluated; retry it with `--retry-submission-id` under the same identity.
 
-The first start writes `<root>/daemon/composition-manifest.json`, whose
-`review_configuration_digest` the onboarding takes; until onboarding
-completes, settings carry the machine file's placeholder image and recipe.
-A rerun with a new `--build` rebuilds and re-adopts on the same root,
-database, and port, which suits iterating on a build, but a pass counts only
-on a fresh root: give each counted pass a new `<name>`. Reruns also keep the
-root current on their own: one after an enrollment (such as `freesided
-enroll-codex`) starts the deputy again to re-adopt the tree, one after the
-review configuration digest or the template's `repository.base_sha` moves
-runs the onboarding review again at the base ref's tip and stops for its
+`freesided auth prepare` (with `-create` on a fresh root) records the
+identities, adopts the agent tree, and emits the `review_configuration_digest`
+that onboarding takes, and `freesided settings import -update` plus
+`settings set` for `execution` and `enabled` populates the root's stored
+settings without starting a deputy; until
+onboarding completes, settings carry the machine file's placeholder image and
+recipe.
+A rerun with a new `--build` rebuilds, re-adopts, and updates stored settings
+on the same root, database, and port, which suits iterating on a build, but a
+pass counts only on a fresh root: give each counted pass a new `<name>`.
+Reruns also keep the root current on their own: one after an enrollment (such
+as `freesided enroll-codex`) reruns `auth prepare` to re-adopt the tree, one
+after the review configuration digest or the template's `repository.base_sha`
+moves runs the onboarding review again at the base ref's tip and stops for its
 approval unless that review carried the approval forward, and one after a newer
-approval pins that approval's image and recipe. One after `main` moved
-renders the new tip with no review and no deputy start. A root onboarded
-before the script recorded what its review bound reviews again once. A
-setup start waits as long as the deputy's log keeps growing and gives up
-only once it has stayed still for 900 s. Exit 2 is a refusal (a supervised
-path, a root another pass made, a setting both files set, a fetched tip
-other than the template's required `repository.base_sha`) and exit 1 any
-other failure, including a failed fetch and a tip no recorded image serves
-yet; the script's header lists every step and refusal.
-A setup start that exits nonzero says so with the `freesided rig recover`
-command for its lease.
+approval pins that approval's image and recipe and updates stored settings.
+One after `main` moved renders the new tip with no review and no deputy start.
+A root onboarded before the script recorded what its review bound reviews
+again once. Exit 2 is a refusal (a supervised path, a root another pass made,
+a setting both files set, a fetched tip other than the template's required
+`repository.base_sha`) and exit 1 any other failure, including a failed fetch
+and a tip no recorded image serves yet; the script's header lists every step
+and refusal.
 
 **Inputs.** The task file holds the canonical issue's bare URL, and the
 publication file names that URL in `source_issue`
@@ -997,11 +1004,8 @@ expected and doesn't fail the pass.
 
 **End it before the real run.** Apply the four record checks above, then end
 the deputy with Ctrl-C ([Complete Deliberately](#complete-deliberately)). It
-must exit 0. A nonzero exit, or a line saying it left the rig lease for the
-next start to recover, means the lease was abandoned; `rig-acquisition.json`
-is removed either way, so its absence proves nothing. Recover an abandoned
-lease with `freesided rig recover -state-root <fixture-root>/daemon -confirm`
-before the real run, which needs the rig lease and starts on its own root.
+must exit 0, releasing the App-authority writer lock before the real run starts
+on its own root.
 
 **A seeded pass.** A gate whose real condition would spend real allowance,
 or can't be produced on demand, is proved on a pass that seeds or injects
@@ -1101,15 +1105,17 @@ proof session runs the ones the delegation covers
 
 The daemon selects every identity through the admitted-agent tree
 ([Select Agents Through The Lineup](../daemon/README.md#select-agents-through-the-lineup)),
-and a fresh state root holds no enrollment for the tree to name. The deputy
-closes that gap on every start, after it takes the lease and before the
-composition preflight:
+and a fresh state root holds no enrollment for the tree to name. `freesided
+auth prepare` (with `-create` on a fresh deputy root whose database doesn't
+exist yet) closes that gap before the first start, for both a deputy root and
+a stopped `prod` (`scripts/exit-root.sh` and `scripts/prod-onboard.sh` run it
+automatically):
 
 1. **Record.** It records the two identities `agent_tree.auth_identity` and
    `agent_tree.review_auth_identity` name, once. A later settings file that
    names other ones is refused. A Codex reviewer's `review.auth_snapshot`
-   must already exist; when it doesn't, the start refuses before recording
-   anything and names the path and the `enroll-codex` step
+   must already exist; when it doesn't, `auth prepare` refuses before
+   recording anything and names the path and the `enroll-codex` step
    ([Enroll The Reviewer Before The First Start](#enroll-the-reviewer-before-the-first-start)).
 2. **Adopt.** It runs `freesided auth adopt` on that root, writing
    `<root>/daemon/auth-adopt.json` and `auth-adopt.log`. A root that was
@@ -1118,39 +1124,26 @@ composition preflight:
    `<root>/daemon/agent-tree.patch`, with the tree at `agent_tree.commit` in
    `agent_tree.checkout`: the mode and content of every file under
    `policy/agents` and `policy/fragments`, and of `policy/lineup` and
-   `policy/agents.lock`. On a match it goes on to the composition preflight.
+   `policy/agents.lock`. On a match it emits `review_configuration_digest`.
    Adoption writes nothing under `policy/agents` since #2599, so a tree
    committed before then fails the check, and the daemon refuses it too:
    migrate it first (`daemon/README.md`, Migrate a Tree That Carries
    Agents). Files under `policy/models` are not compared, so a route model
    list the operator adds survives the check.
 
-The deputy never writes to the agent-tree checkout. It applies the patch only
-in a scratch repository under its root.
-
-For the installed `prod` daemon, `freesided auth prepare` runs these three
-steps on a stopped `prod` from the same settings file, and
-`scripts/prod-onboard.sh` runs it as part of onboarding prod with one command
-([Run The Installed Daemon From Its Settings](../daemon/README.md#run-the-installed-daemon-from-its-settings)).
+`auth prepare` never writes to the agent-tree checkout. It applies the patch
+only in a scratch repository under its root.
 
 ### The Stop On A Tree Mismatch
 
-When the trees differ, or the checkout doesn't hold the configured commit, the
-self-check fails `agent_tree`. The deputy still serves, with execution
-disabled, and prints:
-
-```text
-freesided deputy: agent_tree failed; execution stays disabled (the agent tree at <commit> in <agent-tree-checkout> is not the tree auth adopt emitted: review and commit <root>/daemon/agent-tree.patch in that checkout, set agent_tree.commit to the new commit, and restart; ...)
-```
-
-A blocking `system_health` card (`deputy_preflight_failed`) says the same in
-the paired clients, and the deputy accepts no new work. Nothing was
-submitted. The identities stay adopted on that root. The adoption report and
-log name the identities, and the log can quote a cost owner, so keep them out
-of shared logs.
-
-When adoption itself fails or writes no patch, the check fails the same way
-and names those two files instead.
+When the trees differ, or the checkout doesn't hold the configured commit,
+`auth prepare` returns `"agent_tree_matches": false` and writes
+`<root>/daemon/agent-tree.patch` (together with `auth-adopt.json` and
+`auth-adopt.log`). Nothing was submitted, and the identities stay adopted on
+that root. The adoption report and log name the identities, and the log can
+quote a cost owner, so keep them out of shared logs. Review and commit the
+patch in the agent-tree checkout, update `agent_tree.commit`, and rerun `auth
+prepare` and `settings import -update`.
 
 ### Enroll The Reviewer Before The First Start
 
@@ -1189,10 +1182,11 @@ first enrollment verifies its store and the daemon closes its recovery item,
 so no paired client is needed. Remove the login root then; its refresh token
 is spent.
 
-The first start then records the reviewer identity, adopts the store, and
-passes `agent_selection`, and preflight's `codex_credentials` finds no hold.
-`bash scripts/exit-root.sh` stops before its first start with these commands
-filled in ([Rehearse Before The Real Run](#rehearse-before-the-real-run)).
+`freesided auth prepare` then records the reviewer identity and adopts the
+store, so stored-settings composition passes `agent_selection` and `prelaunch`'s
+`codex_credentials` finds no hold. `bash scripts/exit-root.sh` stops before
+`auth prepare` with these commands filled in ([Rehearse Before The Real
+Run](#rehearse-before-the-real-run)).
 
 Running `enroll-codex` again while the store is as enrollment left it
 reports the same result and spends nothing. Once a refresh has rotated the
@@ -1201,15 +1195,14 @@ store, or after a revocation, it replaces the store and leaves a hold
 
 ### The First Start
 
-The first start always stops this way, because no commit holds the tree yet:
+The first preparation always stops this way, because no commit holds the tree yet:
 
 1. Create the agent-tree checkout (below) and set `agent_tree.checkout` to
    it and `agent_tree.commit` to its current commit.
 2. Choose the cost owners and the account
    ([Name The Cost Owner And The Account](../daemon/README.md#name-the-cost-owner-and-the-account))
-   and the three dated inputs, and start the deputy. It reports the mismatch
-   above.
-3. Stop the deputy, read the patch, then commit it in the checkout:
+   and the three dated inputs, and run `freesided auth prepare -db <root>/daemon/freeside.db -create -settings <root>/daemon/settings.json -out <root>/daemon`. It reports `"agent_tree_matches": false` and writes `<root>/daemon/agent-tree.patch`.
+3. Read the patch, then commit it in the checkout:
 
    ```sh
    git -C <agent-tree-checkout> apply --index <root>/daemon/agent-tree.patch
@@ -1217,7 +1210,7 @@ The first start always stops this way, because no commit holds the tree yet:
    git -C <agent-tree-checkout> rev-parse HEAD
    ```
 
-4. Set `agent_tree.commit` to the printed commit and start the deputy again.
+4. Set `agent_tree.commit` to the printed commit, rerun `auth prepare`, and run `freesided settings import` (or `settings import -update`) and `settings set` for `execution` and `enabled` before starting the deputy.
 
 Later fresh roots reuse that commit. The emitted tree depends on the identity
 ids, the route names, each writer role's model and effort (`writers.<role>`;
@@ -1264,49 +1257,47 @@ git -C <agent-tree-checkout> commit --allow-empty -m "Start the agent tree"
 
 ## Replace The Runtime
 
-The deputy composes once per start, so a new build or a settings change takes
-effect at the next start on the same root. End the running deputy
-([Complete Deliberately](#complete-deliberately)), build the reviewed
-replacement from a clean checkout, and start `freesided deputy -root <root>`
-again. The start prints the new settings digest, adopts the agent tree, and
-reruns the composition preflight; the root's tasks resume or fail on their own
-records. Pairing, signing material, approvals, and attempts stay where they
-are. A new build opens the existing database and never rolls it back, so
-keep the root's encrypted checkpoints until the new build has served a run.
+The deputy composes once per start from its stored settings, so a new build or
+a stored-settings change takes effect at the next start on the same root. End
+the running deputy ([Complete Deliberately](#complete-deliberately)), build
+the reviewed replacement from a clean checkout, sync any changed settings with
+`freesided settings import -update` (or `settings set`), and start `freesided
+deputy -root <root> -listen <host:port> -prod-daemon <path>` again. The root's
+tasks resume or fail on their own records. Pairing, signing material,
+approvals, and attempts stay where they are. A new build opens the existing
+database and never rolls it back, so keep the root's encrypted checkpoints until
+the new build has served a run.
 
-The deputy has no retained-session resume and keeps no copy of earlier
-inputs: the settings file and the files it names are the inputs, read at each
-start.
+The deputy has no retained-session resume: its stored settings and the files
+they name are the inputs, read at each start.
 
 ## Complete Deliberately
 
 End the run with SIGINT (Ctrl-C in the deputy's shell) or SIGTERM. The deputy
-stops its daemon, deletes the containers its manifest records, and proves
-every recorded container, volume, and network absent before it releases the
-lease and removes `rig-acquisition.json` and `composition-manifest.json`. A
-failed proof, or a daemon that ended in error, abandons the lease instead, so
-the next start recovers it. The database, the adoption files, and the kept
-manifests under `<root>/production-evidence/composition/` remain.
+stops its daemon cleanly and releases the App-authority writer lock. The
+database and the adoption files written by `auth prepare` remain.
 
 ## Recover An Interrupted Deputy
 
-A deputy that dies without releasing its lease (a crash, SIGKILL, a reboot)
-leaves a stale lease. The next `freesided deputy -root <root>` on the same root
-recovers it as `freesided rig recover -migrate` would, then files an advisory
-`system_health` card (`deputy_run_interrupted`) naming the run it
-interrupted; the root's tasks resume or fail on their own records. A stale
-lease for another root refuses the start and names the command that recovers
-it:
+A deputy takes no Ward rig lease, so a crash, SIGKILL, or reboot releases the
+App-authority writer lock automatically when the process dies. The next
+`freesided deputy -root <root> -listen <host:port> -prod-daemon <path>` on the
+same root runs the same startup recovery `prod` uses (recovering daemon
+reservations, scratch directories, adapter conformance, driver reconciliation,
+unnamed exports, and review recovery); the root's tasks resume or fail on
+their own records.
+
+`freesided prelaunch` still takes a Ward rig lease until `#4630` prunes it. A
+stale rig lease left by an interrupted `prelaunch` (or an older deputy build)
+keeps `prod` from executing under the blocking `rig_lease_present` card.
+Recover a stale rig lease with:
 
 ```sh
 freesided rig recover -state-root <that-root>/daemon -confirm
 ```
 
-A stale lease also keeps `prod` from executing: a `prod` that starts while
-the manifest exists serves without a driver under the blocking
-`rig_lease_present` card, and recovery does not need it stopped. After
-`rig recover`, and once no deputy runs, `freesided execution resume -db
-<prod-db>` restarts it on its settings
+After `rig recover`, and once no deputy runs, `freesided execution resume -db
+<prod-db>` restarts `prod` on its settings
 ([Pause Execution For A Deputy Run](../daemon/README.md#pause-execution-for-a-deputy-run)).
 `rig recover` rejects a live holder, a locked database, a live listener,
 or resources that cannot be cleaned, and it never kills a stored PID.
@@ -1419,8 +1410,8 @@ loses its entry under the digest. The cause is not known (#2309). The digest
 is unchanged, so a reseed from a registry that still holds it restores the
 entry without a rebuild.
 
-**The symptom.** `freesided prelaunch` fails an `images` check, the deputy's
-self-check fails `exporter_image`, or the composition preflight reports that
+**The symptom.** `freesided prelaunch` fails an `images` check, `freesided auth
+prepare` fails `exporter_image`, or `prelaunch`'s composition group reports that
 an image is not in the local container store; each names the reference. A
 container create that fails on it names the image too, in `auth-adopt.log`
 or the deputy log. To confirm, `container image inspect <ref>` reports
@@ -1620,10 +1611,10 @@ running:
 ```sh
 freesided prelaunch -root <root> -task /absolute/seed-spec.md -policy /absolute/policy.json \
   -publication /absolute/publication.json -work-unit /absolute/work-unit.json
-freesided deputy -root <root>
+freesided deputy -root <root> -listen <host:port> -prod-daemon <installed-prod-freesided>
 # in a second terminal, the visibility seed for a fresh root (it waits while
 # the deputy is still starting):
-freesided submit -db <root>/daemon/freeside.db --require-composition \
+freesided submit -db <root>/daemon/freeside.db \
   -project <project> -task /absolute/seed-spec.md -policy /absolute/policy.json \
   -publication /absolute/publication.json -work-unit /absolute/work-unit.json
 # once the client composer has created the target task, with the task id from

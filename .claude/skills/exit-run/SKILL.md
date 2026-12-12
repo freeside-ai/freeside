@@ -36,8 +36,9 @@ Three parties share it:
   only then do you record them as decided. The owner merges every real-work
   pull request: never merge one, and don't ask who will.
 
-Stop and report when a precondition fails, when the deputy's self-check
-fails before its daemon serves, when a fix would need a production store mutation, or
+Stop and report when a precondition fails, when the deputy serves without
+a driver (missing, refused, or switched-off stored settings, or a failed host
+check or composition), when a fix would need a production store mutation, or
 when an exit disposition needs a call only the owner can make, and send a
 blocked notice when you do (When The Run Waits On A Person), except while
 preparation is still running (Prepare Without The Owner, Stops). A partial
@@ -976,12 +977,11 @@ with a partial run.
   retained root keeps every system-health item its earlier runs left open,
   and the record's `health_items` lists the ones that hold admission.
   Record each one's `id` and `requested_decision`, and the record's
-  `operator_stop`. An item with `closes_on_deputy_start: true` (a failed
-  deputy self-check, the driverless card, or a writer role's agent
-  selection) closes on the next deputy start whose start-up checks pass,
-  never from a client: exit-root starts the deputy once when such items
-  are all that fails, and stops naming them if that start doesn't clear
-  them. Plan to resolve every other item at the pairing checkpoint (Run
+  `operator_stop`. An item with `closes_on_deputy_start: true` (any
+  execution-configuration card, a legacy failed deputy preflight card, or a
+  writer role's agent selection) closes on the next deputy start whose stored
+  composition passes, never from a client. Plan to resolve every other item at
+  the pairing checkpoint (Run
   the Deputy, step 2) or record why it stays open. With no daemon running
   the record can't waive a superseded item; the served read at the
   checkpoint decides it (daemon/README.md, Read A Task's Record).
@@ -989,13 +989,13 @@ with a partial run.
   With a routing gate, on a retained root compare a non-null revision's
   orders and drain-first account with the contract; on a fresh root
   `null` is expected and isn't a failure, because the policy can only be
-  set once the deputy's start has adopted the enrollments (Run the
+  set once `auth prepare` has adopted the enrollments (Run the
   Deputy, step 1). With no routing gate, still record a non-null
   revision on a retained root: it will route the real task.
 - **Nothing else holds the rig** or an execution slot: no stranded
   dispatched invocation, no orphaned cleanup reservation (#1181, #1465).
   The record's `rig_lease` check passed; a live holder fails it, and a
-  stale lease for another root fails it with the recovery in its `fix`
+  stale lease for any root fails it with the `rig recover` command in its `fix`
   (docs/production-walkthrough.md, Recover An Interrupted Deputy).
 
 ### The Environment Checkpoint
@@ -1067,14 +1067,12 @@ bold; this section says what makes a pass count. Decision record:
 2. **The fixture reset** (**The fixture**) ran before onboarding. Before
    the reset's force-push or the issue's reopen, run `python3 -I
    scripts/read-host.py` and read its `rig_lease`. Stop without resetting
-   when it reads `not read: ...`, or when `present` is true and its
-   `state_root` isn't this pass's `<roots_dir>/<NAME>/daemon` with
-   symlinks resolved (`realpath` the deepest part that exists), since the
-   daemon records it that way: the stop
+   when it reads `not read: ...`, or when `present` is true (for any root,
+   including this pass's own, because `prelaunch` refuses a stale lease and
+   neither `exit-root` nor `freesided deputy` recovers it): the stop
    names the holder (`owner` and `acquired_at`) and asks the operator to
-   run `freesided rig recover -state-root <state_root>`, which stays
-   theirs (Close Out). A lease on this pass's own root goes on, since the
-   deputy recovers it. exit-root refuses the same foreign lease before its
+   run `freesided rig recover -state-root <state_root> -confirm`, which stays
+   theirs (Close Out). `exit-root` refuses the same rig lease before its
    fetch, but by then the fixture would already be reset. A pass
    from another base or issue is not comparable with the last one and
    doesn't count. exit-root checks the base: the fixture's
@@ -1093,9 +1091,11 @@ bold; this section says what makes a pass count. Decision record:
    the table and the settings file move up one tier with the fix.
 4. **Unattended inputs** (**Inputs**): neither a specification nor a
    closure card waits for a person, and the submit carries no
-   `--task-line`. Start the deputy as a tracked background task, submit
-   with `--require-composition`, and record the build, the settings digest,
-   and the composition result.
+   `--task-line`. Start the deputy as a tracked background task using
+   exit-root's `ready:` command (`freesided deputy -root ... -listen ...
+   -prod-daemon ... -memory-budget-mib ...`), submit using exit-root's `submit=` command (no
+   `--require-composition`) once the deputy logs `ready for submissions`,
+   and record the build and settings digest.
 5. **Read, never ask** (**Run it**). Follow the task record until the
    run's `publication.outcome` is set, waiting on each checkpoint with
    `freesided follow -until` rather than a polling loop. A card that needs a person (a
@@ -1112,16 +1112,15 @@ bold; this section says what makes a pass count. Decision record:
    run-bound item's ID and `status` from the task record, and the `stall`
    item's ID from `inspect health`, where a listed item is an open one.
 7. **End it** (**End it before the real run**). The four record checks
-   pass and the deputy exits 0 with the lease released. An abandoned lease
-   is recovered with `rig recover` before the real run starts, and the
-   abandonment is a pass finding.
+   pass and the deputy exits 0, releasing the App-authority writer lock. A
+   nonzero exit is a pass finding.
 
 The pass counts as complete only when every step above passed. Record it as
 the Rehearsal row of the run record (`references/tracker-comment.md`):
 build SHA (and, when the real run starts from a newer tip, that SHA and
 the `runtime-diff` verdict), root, settings digest, canonical issue, task
 and run ids, `billable_cost`, and the result of the record checks, the
-alerts, and the lease release. A pass that fails is an Exit Preparation
+alerts, and the clean shutdown. A pass that fails is an Exit Preparation
 comment on the tracker with the defect filed, and no operator step happens
 until a later pass completes.
 
@@ -1283,12 +1282,14 @@ Through on Both Clients), never from the operator.
 1. Check the gate first (Prepare Without The Owner). Start only after a
    fixture pass completed on the same build, or on
    an older SHA that `runtime-diff` carries to this one (Rehearse Before
-   The Operator, step 1), and its lease is released. Start the deputy on
-   the real run's own root, from a build of the run's SHA, as a tracked
-   background task (docs/production-walkthrough.md, Start And Verify).
-   Record the root, the build, the settings digest, and the
-   composition-preflight result it prints; a failed self-check leaves
-   execution disabled and stops the run. When the contract names a routing
+   The Operator, step 1), and has exited cleanly (releasing the App-authority
+   writer lock). Start the deputy on the real run's own root, from a build of
+   the run's SHA, as a tracked background task using exit-root's `ready:`
+   command (`freesided deputy -root ... -listen ... -prod-daemon ...
+   -memory-budget-mib ...`;
+   docs/production-walkthrough.md, Start And Verify).
+   Record the root, the build, and the settings digest; a deputy that serves
+   driverless leaves execution disabled and stops the run. When the contract names a routing
    gate, set the policy next, before any submit
    (docs/production-walkthrough.md, Start And Verify): run `freesided
    routing set` with the contract's orders unless the current revision
@@ -1532,7 +1533,7 @@ never one question at a time. So:
   Verify) to the final task record while the deputy still serves. A record
   that fails one is a finding, not proof. Then end the deputy deliberately
   (docs/production-walkthrough.md, Complete Deliberately) and record that
-  its cleanup proof passed. If the deputy died first, start it again on the
+  it exited 0 and released the App-authority writer lock. If the deputy died first, start it again on the
   same root, never a fresh one: a fresh root would not be this run's
   evidence.
 - Every checkpoint list asks for screenshots of anything visually wrong;
@@ -1719,8 +1720,8 @@ unit stays open.
 ## Close Out
 
 - **Hand back to `prod`** when the run paused it or found it paused (Hand
-  Over From `prod`). Once the last deputy pass has ended and released its
-  lease, send the Hand Back To `prod` list in `references/checkpoints.md`
+  Over From `prod`). Once the last deputy pass has ended, send the Hand Back
+  To `prod` list in `references/checkpoints.md`
   with a blocked notice.
   Check that `execution resume` printed the status JSON with
   `"pause":null` (or, with no daemon running, `execution resume: cleared
@@ -1729,9 +1730,10 @@ unit stays open.
   `prod` executed before the run. The daemon that answers right after a
   resume can be the one about to restart, which reports
   `"executes":false`; ask for the status once more a minute later before
-  you treat it as a failed hand-back. A rig-lease warning means a deputy still holds
-  or left its lease: end it, or have the operator run `freesided rig
-  recover` for a stale one, then ask for the list again. When the
+  you treat it as a failed hand-back. A rig-lease warning means a rig lease
+  manifest (for example from an interrupted `prelaunch`) still exists: have
+  the operator run `freesided rig recover` for a stale one, then ask for the
+  list again. When the
   run never paused `prod` and didn't find it paused, skip this.
 - **Under a delegation, hand back yourself.** Run the Hand Back To `prod`
   rows 1 and 2 instead of sending the list, with the same checks, when you

@@ -60,7 +60,7 @@
       "name": "system_health",
       "status": "failed",
       "evidence": "open items hold unattended admission: system-health-deputy-preflight-2",
-      "fix": "these items close on the next deputy start whose start-up checks pass: start `freesided deputy -root` once on this root (exit-root does this), then rerun prelaunch"
+      "fix": "these items close on the next deputy start whose stored composition passes: start `freesided deputy -root \u003croot\u003e -listen \u003chost:port\u003e -prod-daemon \u003cpath\u003e` once on this root, then rerun prelaunch"
     },
     {
       "group": "state",
@@ -82,15 +82,15 @@
     },
     {
       "group": "rig",
-      "name": "rig_lease",
-      "status": "passed",
-      "evidence": "acquired and idle; released when the checks end"
-    },
-    {
-      "group": "rig",
       "name": "app_authority_lock",
       "status": "passed",
       "evidence": "held; released when the checks end"
+    },
+    {
+      "group": "rig",
+      "name": "rig_lease",
+      "status": "passed",
+      "evidence": "acquired and idle; released when the checks end"
     },
     {
       "group": "rig",

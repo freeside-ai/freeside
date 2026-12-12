@@ -42,20 +42,20 @@
 #   1. Refuse a root under a supervised state root (supervised-paths.sh), a
 #      root another pass made, and settings that a template and the machine
 #      file both set, or that set a key this script computes, all before
-#      anything is created. Refuse (exit 2) a production rig lease another
-#      root holds, before the fetch: a manifest at
+#      anything is created. Refuse (exit 2) any existing production rig lease,
+#      before the fetch: a manifest at
 #      <passwd home>/.freeside/rig-locks/production-rig.json (the lease
-#      directory EXIT_ROOT_RIG_LEASE_ROOT replaces, for tests) whose
-#      resources.state_root isn't this root's daemon directory, or one that
-#      can't be read. This root's own lease goes on, since the deputy
-#      recovers an interrupted run's lease on its own root. Fetch
-#      repository.base_ref from origin into the
-#      repository checkout the machine file names; a failed fetch stops the
-#      run (exit 1) before anything is created. A template or machine file
-#      that sets repository.base_sha names the base the pass requires, and
-#      a fetched tip other than that commit is refused (exit 2), on a new
-#      root and a rerun alike, and again at each review's fetch; a real
-#      run's template leaves it out.
+#      directory EXIT_ROOT_RIG_LEASE_ROOT replaces, for tests), whether it
+#      belongs to this root or another, or one that can't be read, because
+#      prelaunch refuses a stale lease and neither exit-root nor freesided
+#      deputy recovers it.
+#      Fetch repository.base_ref from origin into the repository checkout
+#      the machine file names; a failed fetch stops the run (exit 1) before
+#      anything is created. A template or machine file that sets
+#      repository.base_sha names the base the pass requires, and a fetched
+#      tip other than that commit is refused (exit 2), on a new root and a
+#      rerun alike, and again at each review's fetch; a real run's template
+#      leaves it out.
 #   2. Pick the lowest free port from port_base that no other root under
 #      roots_dir claims, and keep it on every rerun.
 #   3. Build <root>/builds/<sha>/freesided from `git archive`, stamped with
@@ -63,8 +63,8 @@
 #   4. Render <root>/daemon/settings.json, mode 0600, from the machine file,
 #      the template, and the state file, on every run. The rendered
 #      repository.base_sha is the tip step 1 fetched, or the tip a later
-#      onboarding review in the same run fetched, so the deputy follows the
-#      base ref with no fetch or re-pin by hand.
+#      onboarding review in the same run fetched, so prelaunch and onboarding
+#      follow the base ref with no fetch or re-pin by hand.
 #   5. Pin images.agent and approved_recipe from
 #      <root>/daemon/onboard-approved.json whenever it holds a completed
 #      approval the script hasn't pinned from yet. An approval that applied
@@ -74,63 +74,55 @@
 #      to retained_recipes, so evidence stored under it still reads
 #      (#3556). When the settings, apart from repository.base_sha, or the
 #      root's enrollments (from `freesided auth list`) differ from the last
-#      start that composed (a new root, a new build's prompt packages, a
-#      changed machine file, a new image, an enrollment from enroll-codex),
-#      start the deputy once and stop it; a moved tip alone starts none,
-#      since no adoption input reads the base. Before that start, a Codex
-#      reviewer whose review.auth_snapshot doesn't exist stops the run with
-#      approval=codex_enrollment: the login and enroll-codex commands that
-#      create it; a rerun once it exists goes on. On a tree mismatch, commit
-#      its patch on branch exit-root/<pass> of the agent-tree checkout, never
-#      touching the checkout's current branch or working tree, and start
-#      again. Prelaunch can't see such a change, since it compares the tree
-#      only with the last start's patch. The start's composition manifest
-#      is copied to <root>/logs while the deputy serves, since its stop
-#      removes the original, and the copy's review_configuration_digest
-#      goes to the state file. A start that composes enables execution
-#      until it is stopped, so on a root that already ran tasks a rerun may
-#      resume one; reruns are for iterating, and a counted pass uses a
-#      fresh root. The start waits as long as the deputy's log grows, and
-#      gives up once the log stays still for EXIT_ROOT_SERVE_STALL_SECONDS
-#      (default 900).
+#      prepared inputs (a new root, a new build's prompt packages, a changed
+#      machine file, a new image, an enrollment from enroll-codex), run
+#      `freesided auth prepare -db ... -create -settings ... -out ...`; a
+#      moved tip alone runs none, since no adoption input reads the base.
+#      Before auth prepare, a Codex reviewer whose review.auth_snapshot
+#      doesn't exist stops the run with approval=codex_enrollment: the login
+#      and enroll-codex commands that create it; a rerun once it exists goes
+#      on. On a tree mismatch, commit its patch on branch exit-root/<pass>
+#      of the agent-tree checkout, never touching the checkout's current
+#      branch or working tree, re-render settings.json, and run auth prepare
+#      again. Record auth prepare's review_configuration_digest in the state
+#      file. No deputy is started to do setup.
 #   6. Every onboarding review runs at the base ref's tip, fetched from the
 #      repository checkout's origin just before `freesided onboard` runs
-#      (which refuses any other -commit), with no deputy start in between;
-#      the state file records that tip, and step 4 renders the deputy at it.
-#      A review refused because the tip moved in those seconds keeps the
-#      completed approval in place, and a rerun reviews the new tip with no
-#      start first. Once onboarded, run the review again when the review
-#      configuration digest or the template's repository.base_sha differs
-#      from the ones the last review answered, since prelaunch keeps passing
-#      the old trust profile; the base ref moving on its own asks for none.
-#      A root whose state file predates that record but holds a completed
-#      approval reviews again once, to record what its review binds.
-#      Before that review's approval, stop with its approval command, which
-#      fetches the base ref into the repository checkout first: an approval
-#      after the tip moved applies at the new tip when nothing it covers
-#      changed there, and reads that tip's recipe and image inputs. A
-#      review that changes nothing the active approval trusts completes on
-#      its own (`freesided onboard` carries the approval forward): its
-#      output becomes the completed approval, step 5 pins its image, and the
-#      run goes on with no stop. Then run `freesided prelaunch -no-live` and
-#      act on its first_missing:
+#      (which refuses any other -commit); the state file records that tip,
+#      and step 4 renders at it. A review refused because the tip moved in
+#      those seconds keeps the completed approval in place, and a rerun
+#      reviews the new tip with no auth prepare first. Once onboarded, run
+#      the review again when the review configuration digest or the
+#      template's repository.base_sha differs from the ones the last review
+#      answered, since prelaunch keeps passing the old trust profile; the
+#      base ref moving on its own asks for none. A root whose state file
+#      predates that record but holds a completed approval reviews again
+#      once, to record what its review binds. Before that review's approval,
+#      stop with its approval command, which fetches the base ref into the
+#      repository checkout first: an approval after the tip moved applies at
+#      the new tip when nothing it covers changed there, and reads that tip's
+#      recipe and image inputs. A review that changes nothing the active
+#      approval trusts completes on its own (`freesided onboard` carries the
+#      approval forward): its output becomes the completed approval, step 5
+#      pins its image, and the run goes on with no stop. Then run
+#      `freesided prelaunch -no-live` and act on its first_missing:
 #      trust_profile: run the onboarding review (never -approve) with the
 #        state file's review digest and stop with the approval command,
 #        unless it carried the approval forward;
 #      project_image, approved_recipe: stop with the approval command when
 #        the approving run's output, <root>/daemon/onboard-approved.json,
 #        is missing or incomplete.
-#      With nothing left to onboard, when prelaunch's only failure is
-#      system_health items that all close on a deputy start, start the
-#      deputy once to rerun its start-up checks and prelaunch again; a second
-#      such failure stops with the items' ids.
-#   7. Stop (exit 1) while the passing prelaunch says no recorded image
-#      serves the rendered base: a submit then would hold under
-#      image_upkeep_pending until image upkeep builds the tip's image, so
-#      the operator reruns once it has. Then apply the pass's routing
-#      order and pool limits, run
-#      `freesided probe-lineup` (one short call per role), and require
-#      `prelaunch -no-live` to pass.
+#   7. Import the rendered settings into <root>/daemon/freeside.db with
+#      `freesided settings import -update`, persist any retained_recipes, and
+#      turn on the instance `execution` switch and project `enabled` switch
+#      with `freesided settings set`. Stop (exit 1) while the passing
+#      prelaunch says no recorded image serves the rendered base: a submit
+#      then would hold under image_upkeep_pending until image upkeep builds
+#      the tip's image, so the operator reruns once it has. Then apply the
+#      pass's routing order and pool limits, run `freesided probe-lineup`
+#      (one short call per role), and require `prelaunch -no-live` to pass
+#      (or fail only on `state/system_health` items that close on the deputy
+#      start this script prints, with no operator stop).
 #
 # A scenario pass extracts the build's source tree and execs its
 # scripts/dev-instance.sh --daemon-only --scenario <name> --root
@@ -272,8 +264,6 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 [[ -n "$pass" && -n "$build" && -n "$name" ]] || usage
-serve_stall=${EXIT_ROOT_SERVE_STALL_SECONDS:-900}
-[[ "$serve_stall" =~ ^[1-9][0-9]*$ ]] || refuse "EXIT_ROOT_SERVE_STALL_SECONDS must be a positive number of seconds"
 
 repo_root="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 passes_dir="$repo_root/scripts/exit-root/passes"
@@ -495,10 +485,11 @@ if [[ -z "$scenario" ]]; then
   fi
 
   if [[ "$rehearse" == false ]]; then
-    # A deputy start on this root would refuse a lease another root holds,
-    # so refuse it here, before the fetch and anything this run creates.
-    # The lease directory is the passwd home's, as the daemon's is, not
-    # $HOME's.
+    # Prelaunch takes the production rig lease and refuses any existing lease,
+    # whether for this root or another; neither exit-root nor freesided deputy
+    # recovers a rig lease. Refuse it here, before the fetch and anything this
+    # run creates. The lease directory is the passwd home's, as the daemon's
+    # is, not $HOME's.
     if [[ -n "${EXIT_ROOT_RIG_LEASE_ROOT:-}" ]]; then
       rig_lease_root=$EXIT_ROOT_RIG_LEASE_ROOT
     else
@@ -510,16 +501,9 @@ if [[ -z "$scenario" ]]; then
     if [[ -e "$rig_manifest" || -L "$rig_manifest" ]]; then
       rig_holder=$(jq -er '.resources.state_root | strings' "$rig_manifest" 2>/dev/null) ||
         refuse "the production rig manifest at $rig_manifest can't be read; inspect it before running a deputy pass"
-      # The daemon records the state root with symlinks resolved.
-      own_state_root=$(supervised_physical_path "$root/daemon") ||
-        refuse "can't resolve $root/daemon to compare with the production rig lease at $rig_manifest"
-      if [[ "$rig_holder" == "$own_state_root" ]]; then
-        say "this root holds the production rig lease at $rig_manifest; going on, since this root's next deputy start recovers it"
-      else
-        rig_owner=$(jq -r '"\(.owner.user // "?")@\(.owner.host // "?") pid=\(.owner.pid // "?") since \(.acquired_at // "?")"' \
-          "$rig_manifest" 2>/dev/null || echo 'an unreadable owner')
-        refuse "the production rig lease at $rig_manifest belongs to $rig_holder, not this root: held by $rig_owner. If that run is over, recover it with \`freesided rig recover -state-root $rig_holder\`, then rerun"
-      fi
+      rig_owner=$(jq -r '"\(.owner.user // "?")@\(.owner.host // "?") pid=\(.owner.pid // "?") since \(.acquired_at // "?")"' \
+        "$rig_manifest" 2>/dev/null || echo 'an unreadable owner')
+      refuse "the production rig lease at $rig_manifest belongs to $rig_holder: held by $rig_owner. Prelaunch takes that lease and neither exit-root nor freesided deputy recovers it; if nothing holds it, recover it with \`freesided rig recover -state-root $rig_holder -confirm\`, then rerun"
     fi
   fi
 
@@ -626,8 +610,8 @@ fi
 # -------------------------------------------------------- render settings
 settings="$root/daemon/settings.json"
 if [[ -z "$(state_get .tree_commit)" ]]; then
-  # Start from the pass's last adopted tree, else the checkout's HEAD; the
-  # deputy's self-check says whether it matches.
+  # Start from the pass's last adopted tree, else the checkout's HEAD; auth
+  # prepare says whether it matches.
   tree_start=$(git -C "$tree_checkout" rev-parse --verify --quiet "refs/heads/exit-root/$pass") ||
     tree_start=$(git -C "$tree_checkout" rev-parse --verify --quiet HEAD) ||
     die "the agent-tree checkout $tree_checkout has no commit (docs/production-walkthrough.md, Where The Agent Tree Lives)"
@@ -695,97 +679,76 @@ prelaunch_failures() {
   jq -r '.checks[] | select(.status == "failed") | "  \(.group) \(.name): \(.evidence)"' "$root/daemon/prelaunch.json" >&2
 }
 
-# deputy_owned_items: prints the held system_health items' ids, comma
-# separated, when they are prelaunch's only failure, each closes on a deputy
-# start, and no operator stop is in force; fails otherwise. Prelaunch reads
-# the database read-only, so a deputy start is what reruns the checks that
-# close these items.
-deputy_owned_items() {
+# deputy_closes_prelaunch_failures: prints the comma-separated item IDs and
+# succeeds only when prelaunch's single failed check is state/system_health,
+# health_items is non-empty, and every entry has closes_on_deputy_start true
+# and operator_stop false.
+deputy_closes_prelaunch_failures() {
   jq -er '
-    select([.checks[] | select(.status == "failed") | "\(.group) \(.name)"] == ["state system_health"]
-      and (.health_items | length > 0)
-      and all(.health_items[]; .closes_on_deputy_start == true and .operator_stop == false))
-    | [.health_items[].id] | join(", ")' "$root/daemon/prelaunch.json"
+    select(
+      ([.checks[] | select(.status == "failed")] | length == 1 and .[0].group == "state" and .[0].name == "system_health")
+      and ((.health_items // []) | length > 0 and all(.[]; .closes_on_deputy_start == true and .operator_stop == false))
+    ) | .health_items | map(.id) | join(", ")
+  ' "$root/daemon/prelaunch.json"
 }
 
-# setup_start: one deputy start, stopped once it serves. It adopts the
-# identities and the tree and, when the tree matches, writes the composition
-# manifest. Sets start_result to tree_mismatch or composed (the manifest was
-# written, whatever composition checks failed); a failure before the tree
-# comparison, such as exporter_image, ends the script. The deputy writes the
-# manifest before it prints api_url and removes it on every stop, so the
-# manifest is copied to the logs while the deputy serves; a composed start
-# records the copy's review_configuration_digest in the state file.
-start_result=''
-setup_start() {
-  local out="$logs/deputy-setup.out" err="$logs/deputy-setup.err" manifest="$root/daemon/composition-manifest.json"
-  local copy="$logs/composition-manifest.json" pid rc=0 _ line size=-1 now_size started=$SECONDS still_since=$SECONDS
-  say "starting the deputy once on $root (log: $err)"
-  # The deputy removes an earlier manifest itself; removing it and the
-  # copy here too keeps a stale one from passing for this start's.
-  rm -f "$manifest" "$copy"
-  # Created here so the wait below never reads the log before the
-  # background job's redirect makes it.
-  : >"$out"
-  : >"$err"
-  "$freesided" deputy -root "$root" >"$out" 2>"$err" &
-  pid=$!
-  # A cold base can take longer than any fixed deadline to build and check,
-  # so the wait lasts while the deputy's log grows and ends only once it
-  # has stayed still for the stall limit.
-  while ! grep -q '"api_url"' "$out" 2>/dev/null; do
-    if ! kill -0 "$pid" 2>/dev/null; then
-      # It may have served just before it exited.
-      grep -q '"api_url"' "$out" 2>/dev/null && break
-      wait "$pid" 2>/dev/null || rc=$?
-      tail -n 20 "$err" >&2
-      die "the deputy exited before it served (status $rc)"
+prepare_root() {
+  local db="$root/daemon/freeside.db" result="$logs/auth-prepare.json" attempt matches
+  for attempt in 1 2; do
+    say "running auth prepare (log: $logs/auth-prepare.err)"
+    "$freesided" auth prepare -db "$db" -create -settings "$settings" -out "$root/daemon" \
+      >"$result" 2>"$logs/auth-prepare.err" || {
+      tail -n 20 "$logs/auth-prepare.err" >&2
+      die "auth prepare failed; see $logs/auth-prepare.err"
+    }
+    matches=$(jq -r '.agent_tree_matches' "$result")
+    if [[ "$matches" == true ]]; then
+      state_set review_configuration_digest "$(jq -c '.review_configuration_digest // null' "$result")"
+      [[ -n "$(state_get .review_configuration_digest)" ]] ||
+        die "auth prepare matched but printed no review_configuration_digest; see $result"
+      return 0
     fi
-    now_size=$(wc -c <"$err" | tr -d ' ')
-    if [[ "$now_size" != "$size" ]]; then
-      size=$now_size
-      still_since=$SECONDS
-    elif ((SECONDS - still_since >= serve_stall)); then
-      kill -TERM "$pid" 2>/dev/null || true
-      wait "$pid" 2>/dev/null || true
-      tail -n 20 "$err" >&2
-      die "the deputy timed out after $((SECONDS - started)) s; its log $err stayed still for $serve_stall s"
-    fi
-    sleep 0.2
+    [[ "$attempt" == 1 ]] ||
+      die "the tree auth prepare emitted still differs from the committed one; see $result"
+    commit_tree "$(jq -r '.patch' "$result")"
+    render_settings
   done
-  # Kept at the deputy's own mode, and outside daemon/, where
-  # submit --require-composition would read it as this run's manifest.
-  [[ ! -f "$manifest" ]] || (umask 077 && cp "$manifest" "$copy")
-  # TERM ends the deputy as Ctrl-C does (its signal context takes both), and
-  # unlike INT a background job can receive it.
-  kill -TERM "$pid"
-  for _ in $(seq 1 300); do
-    kill -0 "$pid" 2>/dev/null || break
-    sleep 0.2
-  done
-  ! kill -0 "$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
-  wait "$pid" || rc=$?
-  ((rc == 0)) || {
-    tail -n 20 "$err" >&2
-    die "the deputy exited $rc; it may have left the rig lease: $freesided rig recover -state-root $root/daemon -confirm"
+}
+
+settings_set() {
+  local name=$1
+  shift
+  "$freesided" settings set -db "$root/daemon/freeside.db" "$@" \
+    >"$logs/settings-set-$name.json" 2>"$logs/settings-set-$name.err" || {
+    tail -n 20 "$logs/settings-set-$name.err" >&2
+    die "settings set $name failed; see $logs/settings-set-$name.err"
   }
-  state_set api_url "$(head -n 1 "$out" | jq -c '.api_url')"
-  if [[ -f "$copy" ]]; then
-    state_set review_configuration_digest "$(jq -c '.review_configuration_digest // null' "$copy")"
-    start_result=composed
-  elif grep -q '^freesided deputy: agent_tree failed;' "$err"; then
-    start_result=tree_mismatch
-  else
-    line=$(grep -m 1 '^freesided deputy: .* failed; execution stays disabled' "$err" || true)
-    die "the deputy's start stopped before its tree comparison: ${line:-no self-check result}; see $err"
+}
+
+sync_stored_settings() {
+  local db="$root/daemon/freeside.db" project retained
+  say "importing settings into $db (log: $logs/settings-import.json)"
+  "$freesided" settings import -update -db "$db" -settings "$settings" \
+    >"$logs/settings-import.json" 2>"$logs/settings-import.err" || {
+    tail -n 20 "$logs/settings-import.err" >&2
+    die "settings import failed; see $logs/settings-import.err"
+  }
+  project=$(setting .repository.project)
+  retained=$(jq -c '.retained_recipes // []' "$state")
+  if [[ "$retained" != '[]' && "$(jq -c --arg p "$project" --argjson r "$retained" '.stored_retained_recipes == {project: $p, recipes: $r}' "$state")" != true ]]; then
+    settings_set retained-recipes -project "$project" -section retained_recipes -value "$retained"
+    state_set stored_retained_recipes "$(jq -cn --arg p "$project" --argjson r "$retained" '{project: $p, recipes: $r}')"
+  fi
+  if [[ "$(state_get .switched_on_project)" != "$project" ]]; then
+    settings_set execution -section execution -value '{"enabled":true}'
+    settings_set enabled -project "$project" -section enabled -value '{"enabled":true}'
+    state_set switched_on_project "$(jq -cn --arg p "$project" '$p')"
   fi
 }
 
-# commit_tree: commits the deputy's patch on exit-root/<pass> with a scratch
-# index, so the checkout's HEAD, index, and working tree never change.
 commit_tree() {
-  local patch="$root/daemon/agent-tree.patch" ref="refs/heads/exit-root/$pass" old base index tree commit
-  [[ -s "$patch" ]] || die "the deputy wrote no tree patch; see $root/daemon/auth-adopt.log"
+  local patch=$1 ref="refs/heads/exit-root/$pass" old base index tree commit
+  [[ -s "$patch" ]] || die "auth prepare wrote no tree patch at $patch; see $root/daemon/auth-adopt.log"
   # Moving a branch some worktree has checked out would change its files
   # under it, so that is the operator's to resolve.
   [[ -z "$(git -C "$tree_checkout" for-each-ref --format='%(worktreepath)' "$ref")" ]] ||
@@ -816,9 +779,7 @@ emit_head() {
   # to attach.
   [[ "$rehearse" == false ]] || return 0
   printf 'root=%s\n' "$root"
-  local url
-  url=$(state_get .api_url)
-  [[ -z "$url" ]] || printf 'api_url=%s\n' "$url"
+  printf 'api_url=http://%s\n' "$listen"
   # The deputy's first question reaches no one until a client pairs, so
   # every stop names the command that attaches one from the same tree.
   printf 'client=bash %s --attach %s\n' "$(printf '%q' "$src/scripts/dev-instance.sh")" "$(printf '%q' "$root")"
@@ -827,16 +788,16 @@ emit_head() {
 # onboard_review: the one-time review, never -approve; stops with exit 3
 # unless the review carried the active approval forward, which it records
 # as the completed approval and returns. The digest comes from the state
-# file, so a rerun that starts no deputy (the installation resume) still
+# file, so a rerun that skips auth prepare (the installation resume) still
 # has it. `freesided onboard` refuses a -commit that isn't the base ref's
-# live tip, so the review runs at the tip fetched just before it, with no
-# deputy start in between, and the run then renders the deputy there.
+# live tip, so the review runs at the tip fetched just before it, and the
+# run then renders the settings there.
 onboard_review() {
   local digest tip bound args=() arg status review="$root/daemon/onboard-review.json" approved="$root/daemon/onboard-approved.json"
   digest=$(state_get .review_configuration_digest)
-  [[ -n "$digest" ]] || die "the last composed start's manifest names no review_configuration_digest; see $logs/composition-manifest.json"
+  [[ -n "$digest" ]] || die "auth prepare recorded no review_configuration_digest; see $logs/auth-prepare.json"
   tip=$(resolve_tip "$base_ref") || exit 1
-  # The tip can move during a deputy start; a required base still binds.
+  # The tip can move during auth prepare; a required base still binds.
   [[ -z "$template_base" || "$template_base" == "$tip" ]] ||
     refuse "the template requires repository.base_sha $template_base, but $base_ref moved to $tip before the onboarding review; reset $base_ref to $template_base and rerun"
   base_tip=$tip
@@ -1080,14 +1041,14 @@ check_onboarding() {
   approved_complete || stop_for_approval
 }
 
-# start_key: the inputs a deputy start adopts from, the rendered settings
+# start_key: the inputs auth prepare adopts from, the rendered settings
 # and the root's enrollments, as one digest. The settings part leaves out
 # repository.base_sha, which no adoption input reads and which follows the
-# base ref, so a moved tip alone starts no deputy; prelaunch reads the base
+# base ref, so a moved tip alone skips auth prepare; prelaunch reads the base
 # from the settings itself. The enrollment part keeps only what adoption
 # reads, leaving out generations, expiries, timestamps, pools, and model
 # catalogs, which change without changing the adopted tree. Prints nothing
-# when the enrollments can't be read, which forces a start.
+# when the enrollments can't be read, which forces auth prepare.
 start_key() {
   local settings_key enrollments db="$root/daemon/freeside.db"
   settings_key=$(jq -S 'del(.repository.base_sha)' "$settings" | git -C "$repo_root" hash-object --stdin)
@@ -1096,7 +1057,7 @@ start_key() {
   elif ! enrollments=$("$freesided" auth list -db "$db" 2>"$logs/auth-list.err" | jq -cS '
     [.identities | sort_by(.id)[] | {id, enabled, enrollments: (.enrollments | sort_by(.id)
       | map({id, harness_client, route, auth_method, credential_mode}))}]'); then
-    say "could not read the enrollments in $db (log: $logs/auth-list.err); starting the deputy"
+    say "could not read the enrollments in $db (log: $logs/auth-list.err); running auth prepare"
     return 0
   fi
   printf '%s\n%s\n' "$settings_key" "$enrollments" | git -C "$repo_root" hash-object --stdin
@@ -1180,29 +1141,22 @@ if [[ "$rehearse" == true ]]; then
   exit 0
 fi
 
-# Prelaunch compares agent_tree.commit only with the patch the last start
-# wrote, and a new build's prompt packages, a changed machine file, or a new
-# enrollment alter what adoption emits without changing that patch. So any
-# change to the start's inputs since the last start that composed gets a
-# start of its own, before prelaunch is trusted; the state file keeps the
-# inputs' digest as that start left them, since the start itself records
-# the settings' identities.
-committed=false
-rechecked=false
+# Prelaunch compares agent_tree.commit only with the patch the last auth
+# prepare wrote, and a new build's prompt packages, a changed machine file,
+# or a new enrollment alter what adoption emits without changing that patch.
+# So any change to auth prepare's inputs since the last match runs auth
+# prepare before prelaunch is trusted; the state file keeps the inputs'
+# digest as that pass left them, since auth prepare itself records the
+# settings' identities.
 onboard_carried=false
+converged=false
 for _ in 1 2 3 4 5 6 7 8; do
   pin_approved_image
   render_settings
   key=$(start_key)
   if [[ -z "$key" || "$key" != "$(state_get .composed_inputs)" ]]; then
     require_review_store
-    setup_start
-    if [[ "$start_result" == tree_mismatch ]]; then
-      [[ "$committed" == false ]] || die "the deputy still reports a tree mismatch after the commit; see $logs/deputy-setup.err"
-      commit_tree
-      committed=true
-      continue
-    fi
+    prepare_root
     key=$(start_key)
     [[ -z "$key" ]] || state_set composed_inputs "\"$key\""
   fi
@@ -1215,7 +1169,7 @@ for _ in 1 2 3 4 5 6 7 8; do
   run_prelaunch
   case $missing in
   agent_tree)
-    die "prelaunch still reports agent_tree after a start whose tree matched: $(jq -r '.first_missing.evidence' "$root/daemon/prelaunch.json")"
+    die "prelaunch still reports agent_tree after auth prepare matched: $(jq -r '.first_missing.evidence' "$root/daemon/prelaunch.json")"
     ;;
   trust_profile)
     onboard_review
@@ -1223,17 +1177,14 @@ for _ in 1 2 3 4 5 6 7 8; do
     ;;
   project_image | approved_recipe) take_onboarding_image ;;
   '')
-    [[ "$passed" != true ]] || break
-    if items=$(deputy_owned_items); then
-      [[ "$rechecked" == false ]] || {
-        prelaunch_failures
-        die "one deputy start did not clear $items; see $logs/deputy-setup.err"
-      }
-      say "$items close on the next deputy start whose start-up checks pass; starting it once to recheck"
-      setup_start
-      [[ "$start_result" == composed ]] || die "the recheck start reported a tree mismatch; see $logs/deputy-setup.err"
-      rechecked=true
-      continue
+    if [[ "$passed" == true ]]; then
+      converged=true
+      break
+    fi
+    if deputy_items=$(deputy_closes_prelaunch_failures); then
+      say "open system-health items ($deputy_items) close on the deputy start this script prints; going on"
+      converged=true
+      break
     fi
     prelaunch_failures
     die "prelaunch failed with nothing left to onboard; see $root/daemon/prelaunch.json"
@@ -1241,7 +1192,9 @@ for _ in 1 2 3 4 5 6 7 8; do
   *) die "prelaunch reports an unknown first_missing \"$missing\"" ;;
   esac
 done
-[[ -z "$missing" && "$passed" == true ]] || die 'the root did not converge; see the steps above'
+[[ "$converged" == true ]] || die 'the root did not converge; see the steps above'
+
+sync_stored_settings
 
 # Readiness passes a base no recorded image serves, since attempts hold on
 # it, so a submit now would wait under image_upkeep_pending. The match is on
@@ -1255,7 +1208,7 @@ if jq -e --arg e "no recorded image serves base $rendered_base" \
   "$root/daemon/prelaunch.json" >/dev/null; then
   emit_head
   say "no recorded image serves $base_ref's tip $rendered_base yet, so a submit now would hold under image_upkeep_pending"
-  say "image upkeep builds it in a running deputy: start $freesided deputy -root $root, wait for its image upkeep to record the tip's image, stop it, and rerun this command"
+  say "image upkeep builds it in a running deputy: start $freesided deputy -root $root -listen $listen -prod-daemon $(setting .prod.installed_daemon) -memory-budget-mib $(setting .memory_budget_mib), wait for its image upkeep to record the tip's image, stop it, and rerun this command"
   say "if upkeep refuses the tip instead, as its gate may for a changed recipe, this stop stays until that change is approved and an image serves the tip"
   exit 1
 fi
@@ -1294,10 +1247,14 @@ say "probing the lineup (one short call per role; log: $logs/probe-lineup.err)"
   die 'probe-lineup failed'
 }
 run_prelaunch
-[[ "$passed" == true ]] || {
-  prelaunch_failures
-  die "the final prelaunch failed; see $root/daemon/prelaunch.json"
-}
+if [[ "$passed" != true ]]; then
+  if [[ -z "$missing" ]] && deputy_items=$(deputy_closes_prelaunch_failures); then
+    say "open system-health items ($deputy_items) close on the deputy start printed below; going on"
+  else
+    prelaunch_failures
+    die "the final prelaunch failed; see $root/daemon/prelaunch.json"
+  fi
+fi
 
 emit_head
 seed=$(jq -r '.seed_exhausted // empty' <<<"$pass_json")
@@ -1309,7 +1266,7 @@ if [[ -n "$seed" ]]; then
     "$(printf '%q ' "$freesided" auth seed-exhausted -db "$root/daemon/freeside.db" -pool "identity:$seed_identity" \
       -window five_hour -model "$(setting .writers.specifier.model)")"
 fi
-printf 'submit=%s\n' "$(printf '%q ' "$freesided" submit -db "$root/daemon/freeside.db" -require-composition \
+printf 'submit=%s\n' "$(printf '%q ' "$freesided" submit -db "$root/daemon/freeside.db" \
   -project "$(setting .repository.project)" -task "$root/inputs/task.md" -policy "$root/inputs/policy.json" \
   -publication "$root/inputs/publication.json" -work-unit "$root/inputs/work-unit.json" | sed 's/ $//')"
-say "ready: start the deputy with $freesided deputy -root $root, attach a client with the client= command, then run the submit= command, which waits for the deputy to finish starting"
+say "ready: start the deputy with $freesided deputy -root $root -listen $listen -prod-daemon $(setting .prod.installed_daemon) -memory-budget-mib $(setting .memory_budget_mib), attach a client with the client= command, then run the submit= command once the deputy logs 'ready for submissions'"

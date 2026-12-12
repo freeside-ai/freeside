@@ -70,7 +70,7 @@ output.>
 | Step | Result |
 | --- | --- |
 | Configuration rehearsal | <link to the Ready For Owner Record this run started from (SKILL.md, Prepare Without The Owner); its build SHA and the base ref's tip it built; when the run's build SHA differs from a surface's, that SHA and the `image` and `macos` lines of `scripts/runtime-diff.sh --surfaces` from the surface's SHA> |
-| Rehearsal | <fixture pass: the pass's build SHA, and when the real run started from a newer tip, that SHA and the `scripts/runtime-diff.sh` verdict line; root; settings digest; canonical issue; task and run ids; `billable_cost`; record checks, alerts raised, lease released: passed or the finding> |
+| Rehearsal | <fixture pass: the pass's build SHA, and when the real run started from a newer tip, that SHA and the `scripts/runtime-diff.sh` verdict line; root; settings digest; canonical issue; task and run ids; `billable_cost`; record checks, alerts raised, clean shutdown: passed or the finding> |
 | Seeded pass, <gate> | <the mechanism and its command; build SHA; root and each difference from the rehearsal, or the scenario's name; task and run ids; the record fields that show the response; `billable_cost`> |
 | State root | <fresh or retained; onboarding profile; anything the current daemon refused; if retained, the system-health items resolved at the pairing checkpoint (id and action) and any advisory ones left open, with why> |
 | Clients | <each client in the run, its build commit only, and the clause that names it or the condition that brought it in, or "none: no clause names a device"; no addresses, device names, or pairing codes; the iPhone's notifications switch: off, or on from `<time>` for <gate>> |

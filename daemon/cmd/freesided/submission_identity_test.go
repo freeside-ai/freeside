@@ -42,9 +42,9 @@ func TestSubmissionIdentityNewWorkAndSavedManualRetry(t *testing.T) {
 		t.Fatal("saved manual retry changed original result")
 	}
 	if _, err := runSubmitCommand(t.Context(), submitCommandConfig{
-		DBPath: cfg.DBPath, RetrySubmissionID: first.SubmissionID, RequireComposition: true,
+		DBPath: cfg.DBPath, RetrySubmissionID: first.SubmissionID, ProjectID: "project-submit",
 	}); err == nil {
-		t.Fatal("retry ignored a new composition requirement")
+		t.Fatal("retry ignored an extra input flag")
 	}
 }
 

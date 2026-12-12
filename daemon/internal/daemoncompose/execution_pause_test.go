@@ -212,7 +212,7 @@ func TestExecutionPauseWaiterRaisesTheUnusedCard(t *testing.T) {
 		if released, err := releaseExecutionPause(ctx, st, time.Now()); err != nil || !released {
 			t.Fatalf("release = %t, %v", released, err)
 		}
-		leaseRoot := t.TempDir()
+		stateDir, leaseRoot := gateDirs(t)
 		manifest := filepath.Join(leaseRoot, "production-rig.json")
 		var restarts atomic.Int32
 		waiter := executionPauseWaiter{
@@ -221,7 +221,7 @@ func TestExecutionPauseWaiterRaisesTheUnusedCard(t *testing.T) {
 				return signet.RestartReadinessResponse{}, nil
 			},
 			restart:   func() { restarts.Add(1) },
-			leaseRoot: leaseRoot, now: time.Now, logger: slog.New(slog.DiscardHandler),
+			leaseRoot: leaseRoot, stateDir: stateDir, now: time.Now, logger: slog.New(slog.DiscardHandler),
 		}
 		done := make(chan error, 1)
 		go func() { done <- waiter.run(ctx) }()
@@ -253,11 +253,27 @@ func TestExecutionPauseWaiterRaisesTheUnusedCard(t *testing.T) {
 		synctest.Sleep(executionPauseInterval)
 		requireUnused("an hour after the lease was last seen", 1, 1)
 
+		deputyLock, err := publish.AcquireAuthorityWriterLock(stateDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		synctest.Sleep(executionPauseInterval)
+		requireUnused("with a deputy holding the App authority writer lock", 0, 2)
+		synctest.Sleep(2 * executionPauseUnusedAfter)
+		requireUnused("while the deputy still holds the writer lock past an hour", 0, 2)
+		if err := deputyLock.Close(); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Sleep(executionPauseUnusedAfter - executionPauseInterval)
+		requireUnused("an hour after the writer lock was released, less a tick", 0, 2)
+		synctest.Sleep(executionPauseInterval)
+		requireUnused("an hour after the writer lock was released", 1, 2)
+
 		if _, err := ResumeExecution(ctx, st, "cli:operator", time.Now()); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Sleep(executionPauseUnusedAfter + executionPauseInterval)
-		requireUnused("after resume", 0, 2)
+		requireUnused("after resume", 0, 3)
 		if got := restarts.Load(); got != 0 {
 			t.Fatalf("restarts = %d, want none", got)
 		}
@@ -283,6 +299,7 @@ func TestExecutionPauseWaiterRetriesFreedAuthority(t *testing.T) {
 			},
 			restart:       func() { restarts.Add(1) },
 			leaseRoot:     leaseRoot,
+			stateDir:      retryStateDir,
 			retryStateDir: retryStateDir,
 			now:           time.Now,
 			logger:        logger,
@@ -614,6 +631,7 @@ func TestExecutionPauseWaiterServesOnWhenTheLeaseRootIsUnreadable(t *testing.T) 
 	var log bytes.Buffer
 	waiter := executionPauseWaiter{
 		store:     st,
+		stateDir:  t.TempDir(),
 		leaseRoot: filepath.Join(file, "below"),
 		now:       func() time.Time { return pauseEpoch.Add(2 * executionPauseUnusedAfter) },
 		logger:    slog.New(slog.NewTextHandler(&log, nil)),
@@ -622,8 +640,8 @@ func TestExecutionPauseWaiterServesOnWhenTheLeaseRootIsUnreadable(t *testing.T) 
 	if message, err := waiter.step(t.Context(), &leaseSeen); err != nil || message != "" {
 		t.Fatalf("step = %q, %v; want no restart and no error", message, err)
 	}
-	if !strings.Contains(log.String(), "cannot check for a rig lease") {
-		t.Fatalf("log = %q, want the lease root warning", log.String())
+	if !strings.Contains(log.String(), "cannot check whether the App authority is in use") {
+		t.Fatalf("log = %q, want the authority-check warning", log.String())
 	}
 	if open, _ := pauseCards(t, st, unusedExecutionPauseItemPrefix, unusedExecutionPauseCode); open != 0 {
 		t.Fatalf("unused-pause cards = %d, want the card left as it was", open)

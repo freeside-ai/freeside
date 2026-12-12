@@ -1,19 +1,19 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
-	"maps"
 	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,183 +21,80 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/daemonshell"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
-	"github.com/freeside-ai/freeside/daemon/internal/exec/claude"
 	"github.com/freeside-ai/freeside/daemon/internal/gitenv"
+	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
 var deputyTestNow = func() time.Time { return time.Date(2026, 10, 14, 12, 0, 0, 0, time.UTC) }
 
-func deputyLeaseFixture(t *testing.T) (deputyHost, deputyPaths, loadedDeputySettings) {
+type deputyRunFixture struct {
+	base, home, appState, root, stateRoot, dbPath, prodDaemon string
+	host                                                      deputyHost
+}
+
+func newDeputyRunFixture(t *testing.T) deputyRunFixture {
 	t.Helper()
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HOME", filepath.Join(base, "home"))
-	leaseRoot := filepath.Join(base, "rig-locks")
-	stateRoot := filepath.Join(base, "root", "daemon")
-	for _, dir := range []string{leaseRoot, stateRoot} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var settings loadedDeputySettings
-	settings.Listen = "127.0.0.1:8677"
-	settings.SeedRoot = filepath.Join(base, "seed")
-	host := deputyHost{
-		rig: &fakeRigHost{}, leaseRoot: leaseRoot, now: deputyTestNow,
-		tailscaleIPs: func() ([]netip.Addr, error) { return nil, nil },
-	}
-	return host, newDeputyPaths(stateRoot), settings
-}
-
-//nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
-func TestAcquireDeputyLeaseRefusesLiveHolder(t *testing.T) {
-	host, paths, settings := deputyLeaseFixture(t)
-	holder, err := daemonlock.AcquireRig(daemonlock.RigAcquireConfig{
-		Owner:     daemonlock.RigOwner{User: "other", Host: "host", PID: 1},
-		StateRoot: paths.StateRoot, DatabasePath: paths.DB,
-		ListenAddress: settings.Listen, SeedRoot: settings.SeedRoot, LeaseRoot: host.leaseRoot,
-	})
-	if err != nil {
+	home := filepath.Join(base, "home")
+	t.Setenv("HOME", home)
+	appState, _ := prodAppDirs(t, home)
+	root := filepath.Join(base, "deputy")
+	stateRoot := filepath.Join(root, "daemon")
+	if err := os.MkdirAll(stateRoot, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = holder.Close() }()
-	_, _, err = acquireDeputyLease(context.Background(), host, paths, settings, io.Discard)
-	if conflict := (*daemonlock.RigConflictError)(nil); !errors.As(err, &conflict) {
-		t.Fatalf("live holder: %v, want a rig conflict naming the holder", err)
+	prodDaemon := fakeProdDaemon(t, `echo '{"installation_authority":{"writes":1,"accepts":[1]},"installation_janitor_journal":{"writes":1,"accepts":[1]}}'`)
+	return deputyRunFixture{
+		base: base, home: home, appState: appState, root: root, stateRoot: stateRoot,
+		dbPath: filepath.Join(stateRoot, "freeside.db"), prodDaemon: prodDaemon,
+		host: deputyHost{
+			now:            deputyTestNow,
+			tailscaleIPs:   func() ([]netip.Addr, error) { return nil, nil },
+			accountHome:    func() (string, error) { return home, nil },
+			physicalMemory: func() (uint64, error) { return 32 << 30, nil },
+			prodExecution:  func(context.Context, string) (executionMode, bool, error) { return executionDisabled, false, nil },
+		},
 	}
 }
 
-//nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
-func TestAcquireDeputyLeaseLeavesProdFreeToStart(t *testing.T) {
-	host, paths, settings := deputyLeaseFixture(t)
-	lease, _, err := acquireDeputyLease(context.Background(), host, paths, settings, io.Discard)
+func (f deputyRunFixture) start(t *testing.T, extraArgs ...string) (ready daemonshell.Readiness, stop func() error) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	r, w := io.Pipe()
+	var stderr bytes.Buffer
+	args := append([]string{"-root", f.root, "-listen", "127.0.0.1:0", "-prod-daemon", f.prodDaemon}, extraArgs...)
+	done := make(chan error, 1)
+	go func() {
+		err := runDeputy(ctx, cancel, args, w, &stderr, f.host)
+		_ = w.Close()
+		done <- err
+	}()
+	line, err := bufio.NewReader(r).ReadBytes('\n')
 	if err != nil {
-		t.Fatal(err)
+		cancel()
+		runErr := <-done
+		t.Fatalf("deputy did not publish readiness: read=%v run=%v\nstderr=%s", err, runErr, stderr.String())
 	}
-	defer func() { _ = lease.Close() }()
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatal(err)
+	if err := json.Unmarshal(line, &ready); err != nil {
+		cancel()
+		runErr := <-done
+		t.Fatalf("readiness JSON %q: %v (run=%v)", line, err, runErr)
 	}
-	prodDaemon := filepath.Join(supervisedRoots(home)[environmentProd], "daemon")
-	if err := os.MkdirAll(prodDaemon, 0o700); err != nil {
-		t.Fatal(err)
+	var once sync.Once
+	var runErr error
+	stop = func() error {
+		once.Do(func() {
+			cancel()
+			runErr = <-done
+		})
+		return runErr
 	}
-	prodLock, err := daemonlock.Acquire(filepath.Join(prodDaemon, "freeside.db"))
-	if err != nil {
-		t.Fatalf("prod's database lock under a held deputy lease: %v", err)
-	}
-	if err := prodLock.Close(); err != nil {
-		t.Fatal(err)
-	}
-}
-
-//nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
-func TestAcquireDeputyLeaseRecoversItsOwnStaleLease(t *testing.T) {
-	host, paths, settings := deputyLeaseFixture(t)
-	prior, err := daemonlock.AcquireRig(daemonlock.RigAcquireConfig{
-		Owner:     daemonlock.RigOwner{User: "operator", Host: "host", PID: 4242, Note: deputyOwnerNote},
-		StateRoot: paths.StateRoot, DatabasePath: paths.DB,
-		ListenAddress: settings.Listen, SeedRoot: settings.SeedRoot, LeaseRoot: host.leaseRoot,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := prior.Abandon(); err != nil {
-		t.Fatal(err)
-	}
-	lease, interrupted, err := acquireDeputyLease(context.Background(), host, paths, settings, io.Discard)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = lease.Close() }()
-	if interrupted == nil || interrupted.Owner.PID != 4242 {
-		t.Fatalf("interrupted run %+v, want the abandoned lease's manifest", interrupted)
-	}
-	if lease.Manifest().Owner.Note != deputyOwnerNote || lease.Manifest().Owner.PID != os.Getpid() {
-		t.Fatalf("new lease owner %+v", lease.Manifest().Owner)
-	}
-}
-
-//nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
-func TestAcquireDeputyLeaseMigratesItsOwnRootsReviewJournal(t *testing.T) {
-	host, paths, settings := deputyLeaseFixture(t)
-	prior, err := daemonlock.AcquireRig(daemonlock.RigAcquireConfig{
-		Owner:     daemonlock.RigOwner{User: "operator", Host: "host", PID: 4242, Note: deputyOwnerNote},
-		StateRoot: paths.StateRoot, DatabasePath: paths.DB,
-		ListenAddress: settings.Listen, SeedRoot: settings.SeedRoot, LeaseRoot: host.leaseRoot,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	volume := ward.RuntimeResourceNamesFor(claude.RunIDFor("review-interrupted")).Volumes[0]
-	if _, err := daemonlock.BindRigRuntimeResources(
-		paths.StateRoot, prior.Token(), nil, []string{volume}, nil,
-	); err != nil {
-		t.Fatal(err)
-	}
-	if err := prior.Abandon(); err != nil {
-		t.Fatal(err)
-	}
-	rig := &fakeRigHost{volumes: map[string]bool{volume: true}}
-	rig.recoverReviews = func(context.Context, string, daemonlock.RigManifest) error {
-		delete(rig.volumes, volume)
-		return nil
-	}
-	host.rig = rig
-	lease, _, err := acquireDeputyLease(context.Background(), host, paths, settings, io.Discard)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = lease.Close() }()
-	if !slices.Equal(rig.migrates, []bool{true}) {
-		t.Fatalf("review recovery migrate arguments = %v, want [true]", rig.migrates)
-	}
-}
-
-//nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
-func TestAcquireDeputyLeaseRefusesAnotherRootsStaleLease(t *testing.T) {
-	host, paths, settings := deputyLeaseFixture(t)
-	otherState := filepath.Join(filepath.Dir(filepath.Dir(paths.StateRoot)), "other", "daemon")
-	if err := os.MkdirAll(otherState, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	prior, err := daemonlock.AcquireRig(daemonlock.RigAcquireConfig{
-		Owner:     daemonlock.RigOwner{User: "operator", Host: "host", PID: 4242},
-		StateRoot: otherState, DatabasePath: filepath.Join(otherState, "freeside.db"),
-		ListenAddress: "127.0.0.1:8678", SeedRoot: filepath.Join(filepath.Dir(otherState), "seed"),
-		LeaseRoot: host.leaseRoot,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := prior.Abandon(); err != nil {
-		t.Fatal(err)
-	}
-	_, _, err = acquireDeputyLease(context.Background(), host, paths, settings, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "freesided rig recover -state-root "+otherState) {
-		t.Fatalf("another root's stale lease: %v, want a refusal naming rig recover for %s", err, otherState)
-	}
-}
-
-//nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
-func TestAcquireDeputyLeaseRefusesBusyListenerAndReleases(t *testing.T) {
-	host, paths, settings := deputyLeaseFixture(t)
-	host.rig = &fakeRigHost{live: true, description: "freesided version=test"}
-	if _, _, err := acquireDeputyLease(context.Background(), host, paths, settings, io.Discard); err == nil ||
-		!strings.Contains(err.Error(), "already occupied") {
-		t.Fatalf("busy listener: %v", err)
-	}
-	host.rig = &fakeRigHost{}
-	lease, interrupted, err := acquireDeputyLease(context.Background(), host, paths, settings, io.Discard)
-	if err != nil || interrupted != nil {
-		t.Fatalf("after a refused start the lease must be free and clean: %v, %+v", err, interrupted)
-	}
-	_ = lease.Close()
+	t.Cleanup(func() { _ = stop() })
+	return ready, stop
 }
 
 func openDeputyTestStore(t *testing.T) *store.Store {
@@ -212,55 +109,6 @@ func openDeputyTestStore(t *testing.T) *store.Store {
 	return st
 }
 
-func TestRecordDeputyIdentitiesRecordsOnceAndRefusesDrift(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	st := openDeputyTestStore(t)
-	snapshot := filepath.Join(t.TempDir(), "auth.json")
-	if err := os.WriteFile(snapshot, []byte("{}"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	var settings loadedDeputySettings
-	settings.AgentTree.AuthIdentity, settings.AgentTree.ReviewAuthIdentity = "claude-1", "codex-1"
-	settings.AgentTree.AuthVolume = "claude-auth"
-	settings.Review.AuthSnapshot = snapshot
-	for range 2 {
-		if err := recordDeputyIdentities(ctx, st, settings, deputyTestNow); err != nil {
-			t.Fatal(err)
-		}
-	}
-	settings.AgentTree.AuthVolume = "another-volume"
-	if err := recordDeputyIdentities(ctx, st, settings, deputyTestNow); err == nil ||
-		!strings.Contains(err.Error(), "recorded auth identity claude-1 differs from the settings") {
-		t.Fatalf("drifted settings: %v", err)
-	}
-}
-
-//nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
-//nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
-//nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
-//nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
-//nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
-func TestDeputyConfigsApproveTheRetainedRecipes(t *testing.T) {
-	host, paths, settings := deputyLeaseFixture(t)
-	settings.RetainedRecipes = []domain.Digest{domain.Digest("sha256:" + strings.Repeat("e", 64))}
-	want := settings.storeRecipes()
-	if len(want) != 2 {
-		t.Fatalf("store recipes = %v, want approved_recipe and the retained one", want)
-	}
-	lease, interrupted, err := acquireDeputyLease(t.Context(), host, paths, settings, io.Discard)
-	if err != nil || interrupted != nil {
-		t.Fatalf("acquire lease: %v, %+v", err, interrupted)
-	}
-	defer func() { _ = lease.Close() }()
-	if got := deputyPreflightConfig(settings, paths, lease, nil).storeRecipes(); !maps.Equal(got, want) {
-		t.Fatalf("preflight approves %v, want %v", got, want)
-	}
-	if got := deputyDaemonConfig(settings, paths, deputyLaunch{}, nil).ApprovedRecipes; !maps.Equal(got, want) {
-		t.Fatalf("daemon approves %v, want %v", got, want)
-	}
-}
-
 func withDeputyTestStore(ctx context.Context, dbPath string, fn func(*store.Store) error) error {
 	st, _, err := openStoreWithTopicKey(ctx, dbPath, store.Options{})
 	if err != nil {
@@ -268,6 +116,34 @@ func withDeputyTestStore(ctx context.Context, dbPath string, fn func(*store.Stor
 	}
 	defer func() { _ = st.Close() }()
 	return fn(st)
+}
+
+func deputyTestGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	command := exec.Command("git", append([]string{"-C", dir}, args...)...) //nolint:gosec // G204: fixed test arguments
+	command.Env = append(gitenv.Scrubbed(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.test", "GIT_COMMITTER_NAME=t",
+		"GIT_COMMITTER_EMAIL=t@example.test")
+	out, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func deputyDaemonSettingsFixture(t *testing.T) loadedDeputySettings {
+	t.Helper()
+	path, _ := writeDeputySettings(t, deputySettingsFixture(t), 0o600)
+	settings, err := loadDeputySettings(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.Repository.ExecutionMode = domain.ExecutionModeWard
+	prompts, _ := promptPackagesFixture(t)
+	settings.Prompts.PromptPackage = prompts.PromptPackageFile
+	settings.Prompts.SpecificationPromptPackage = prompts.SpecificationPromptPackageFile
+	settings.Prompts.RemediationPromptPackage = prompts.RemediationPromptPackageFile
+	return settings
 }
 
 func secondWriterDeputySettings(t *testing.T) loadedDeputySettings {
@@ -299,6 +175,248 @@ func secondWriterDeputySettings(t *testing.T) loadedDeputySettings {
 		ClaudeAccount: "second@example.test", CostOwner: "owner",
 	}
 	return settings
+}
+
+//nolint:paralleltest // Serial: newDeputyRunFixture sets HOME with t.Setenv.
+func TestRunDeputyStartsWithoutSettingsJSONHoldsLockAndServesDriverless(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		seed     func(*testing.T, deputyRunFixture)
+		wantCode string
+		wantText string
+	}{
+		{name: "no settings", seed: func(*testing.T, deputyRunFixture) {}, wantCode: daemoncompose.ExecutionNotConfiguredCode},
+		{name: "execution switch off", seed: func(t *testing.T, f deputyRunFixture) {
+			seedTemplateStore(t, f.dbPath)
+			settingsPath, _ := writeDeputySettings(t, deputySettingsFixture(t), 0o600)
+			if _, err := runSettings(t, t.Context(), "import", "-db", f.dbPath, "-settings", settingsPath,
+				"-container-bin", settingsTestContainer); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := runSettings(t, t.Context(), "set", "-db", f.dbPath, "-section", "execution", "-value", `{"enabled":false}`); err != nil {
+				t.Fatal(err)
+			}
+		}, wantCode: daemoncompose.ExecutionNotConfiguredCode},
+		{name: "refused settings", seed: func(t *testing.T, f deputyRunFixture) {
+			seedTemplateStore(t, f.dbPath)
+			if _, err := runSettings(t, t.Context(), "set", "-db", f.dbPath, "-section", "execution", "-value", `{"enabled":true}`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := runSettings(t, t.Context(), "set", "-db", f.dbPath, "-project", "project-widgets", "-section", "enabled", "-value", `{"enabled":true}`); err != nil {
+				t.Fatal(err)
+			}
+		}, wantCode: string(daemoncompose.ExecutionSettingsRefused), wantText: "host_tools"},
+		{name: "stored composition reaches host check and retries driverless", seed: func(t *testing.T, f deputyRunFixture) {
+			seedTemplateStore(t, f.dbPath)
+			settingsPath, _ := writeDeputySettings(t, deputySettingsFixture(t), 0o600)
+			if _, err := runSettings(t, t.Context(), "import", "-db", f.dbPath, "-settings", settingsPath,
+				"-container-bin", settingsTestContainer); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := runSettings(t, t.Context(), "set", "-db", f.dbPath, "-section", "execution", "-value", `{"enabled":true}`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := runSettings(t, t.Context(), "set", "-db", f.dbPath, "-project", "project-widgets", "-section", "enabled", "-value", `{"enabled":true}`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := runSettings(t, t.Context(), "set", "-db", f.dbPath, "-section", "host_tools", "-value", `{"container":"/nonexistent/freeside-test/container"}`); err != nil {
+				t.Fatal(err)
+			}
+		}, wantCode: string(daemoncompose.ExecutionHostCheckFailed), wantText: "host_tools.container"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDeputyRunFixture(t)
+			tc.seed(t, f)
+			if _, err := os.Stat(filepath.Join(f.stateRoot, "settings.json")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("settings.json should be absent: %v", err)
+			}
+			ready, stop := f.start(t)
+			if ready.APIURL == "" {
+				t.Fatal("empty api_url")
+			}
+			if _, err := publish.AcquireAuthorityWriterLock(f.appState); !errors.Is(err, publish.ErrAuthorityWriterLockHeld) {
+				t.Fatalf("second holder while deputy runs: %v, want ErrAuthorityWriterLockHeld", err)
+			}
+			for _, absent := range []string{
+				filepath.Join(f.stateRoot, "rig-acquisition.json"),
+				filepath.Join(f.stateRoot, "composition-manifest.json"),
+			} {
+				if _, err := os.Stat(absent); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("%s was created: %v", absent, err)
+				}
+			}
+			leaseRoot := filepath.Join(f.home, ".freeside", "rig-locks")
+			if present, err := daemonlock.RigManifestPresent(leaseRoot); err != nil || present {
+				t.Fatalf("rig manifest present = %v, %v; deputy must take no rig lease", present, err)
+			}
+			var health systemHealth
+			client, err := newControlClient(f.dbPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			if err := client.get(t.Context(), "/system-health", nil, &health); err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, item := range health.Items {
+				if item.HealthDiagnostic != nil && item.HealthDiagnostic.Code == tc.wantCode {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("health items %+v lack %s", health.Items, tc.wantCode)
+			}
+			if err := stop(); err != nil {
+				t.Fatalf("deputy stop: %v", err)
+			}
+			requireLockFree(t, f.appState)
+			if tc.wantText != "" {
+				if err := withDeputyTestStore(t.Context(), f.dbPath, func(st *store.Store) error {
+					return st.Read(t.Context(), func(tx *store.ReadTx) error {
+						items, err := tx.ListOpenAttentionItems(t.Context(), domain.AttentionSystemHealth)
+						if err != nil {
+							return err
+						}
+						for _, item := range items {
+							if item.HealthDiagnostic != nil && item.HealthDiagnostic.Code == tc.wantCode {
+								if !strings.Contains(item.Reason, tc.wantText) {
+									t.Errorf("card %q lacks %q", item.Reason, tc.wantText)
+								}
+							}
+						}
+						return nil
+					})
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+//nolint:paralleltest // Serial: newDeputyRunFixture sets HOME with t.Setenv.
+func TestRunDeputyConcludesLegacyPreflightCardsAtStart(t *testing.T) {
+	f := newDeputyRunFixture(t)
+	seedTemplateStore(t, f.dbPath)
+	if err := withDeputyTestStore(t.Context(), f.dbPath, func(st *store.Store) error {
+		putLegacyDeputyPreflightCard(t, st)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, stop := f.start(t)
+	if err := stop(); err != nil {
+		t.Fatalf("deputy stop: %v", err)
+	}
+	if err := withDeputyTestStore(t.Context(), f.dbPath, func(st *store.Store) error {
+		return st.Read(t.Context(), func(tx *store.ReadTx) error {
+			open, err := tx.ListOpenAttentionItems(t.Context(), domain.AttentionSystemHealth)
+			if err != nil {
+				return err
+			}
+			for _, item := range open {
+				if strings.HasPrefix(string(item.ID), deputyPreflightItemPrefix) {
+					t.Fatalf("legacy preflight card %s stayed open", item.ID)
+				}
+			}
+			return nil
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+//nolint:paralleltest // Serial: newDeputyRunFixture sets HOME with t.Setenv.
+func TestRunDeputyRefusesTierAndAuthorityViolations(t *testing.T) {
+	t.Run("prod root", func(t *testing.T) {
+		f := newDeputyRunFixture(t)
+		prodRoot := supervisedRoots(f.home)[environmentProd]
+		var stdout, stderr bytes.Buffer
+		err := runDeputy(t.Context(), func() {}, []string{
+			"-root", prodRoot, "-listen", "127.0.0.1:0", "-prod-daemon", f.prodDaemon,
+		}, &stdout, &stderr, f.host)
+		if err == nil || !strings.Contains(err.Error(), "prod state root") {
+			t.Fatalf("prod root: %v, want prod state root refusal", err)
+		}
+	})
+
+	t.Run("prod port", func(t *testing.T) {
+		f := newDeputyRunFixture(t)
+		var stdout, stderr bytes.Buffer
+		err := runDeputy(t.Context(), func() {}, []string{
+			"-root", f.root, "-listen", "127.0.0.1:7331", "-prod-daemon", f.prodDaemon,
+		}, &stdout, &stderr, f.host)
+		if err == nil || !strings.Contains(err.Error(), "7331") {
+			t.Fatalf("prod port: %v, want port 7331 refusal", err)
+		}
+	})
+
+	t.Run("stored review input root under prod", func(t *testing.T) {
+		f := newDeputyRunFixture(t)
+		seedTemplateStore(t, f.dbPath)
+		prodReview := filepath.Join(supervisedRoots(f.home)[environmentProd], "review")
+		if err := os.MkdirAll(prodReview, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		reviewJSON, err := json.Marshal(domain.InstanceReviewSettings{
+			InputRoot: prodReview, AuthMode: "subscription",
+			AuthSnapshot: filepath.Join(prodReview, "auth.json"), Instructions: "/review/AGENTS.md",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runSettings(t, t.Context(), "set", "-db", f.dbPath, "-section", "review", "-value", string(reviewJSON)); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		err = runDeputy(t.Context(), func() {}, []string{
+			"-root", f.root, "-listen", "127.0.0.1:0", "-prod-daemon", f.prodDaemon,
+		}, &stdout, &stderr, f.host)
+		if err == nil || !strings.Contains(err.Error(), "-review-input-root") {
+			t.Fatalf("stored review input root under prod: %v, want -review-input-root refusal", err)
+		}
+		requireLockFree(t, f.appState)
+	})
+
+	t.Run("running executing prod", func(t *testing.T) {
+		f := newDeputyRunFixture(t)
+		f.host.prodExecution = func(context.Context, string) (executionMode, bool, error) {
+			return executionClaude, true, nil
+		}
+		var stdout, stderr bytes.Buffer
+		err := runDeputy(t.Context(), func() {}, []string{
+			"-root", f.root, "-listen", "127.0.0.1:0", "-prod-daemon", f.prodDaemon,
+		}, &stdout, &stderr, f.host)
+		if err == nil || !strings.Contains(err.Error(), "-driver claude") {
+			t.Fatalf("executing prod: %v, want -driver claude refusal", err)
+		}
+		requireLockFree(t, f.appState)
+	})
+}
+
+func TestRecordDeputyIdentitiesRecordsOnceAndRefusesDrift(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st := openDeputyTestStore(t)
+	snapshot := filepath.Join(t.TempDir(), "auth.json")
+	if err := os.WriteFile(snapshot, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var settings loadedDeputySettings
+	settings.AgentTree.AuthIdentity, settings.AgentTree.ReviewAuthIdentity = "claude-1", "codex-1"
+	settings.AgentTree.AuthVolume = "claude-auth"
+	settings.Review.AuthSnapshot = snapshot
+	for range 2 {
+		if err := recordDeputyIdentities(ctx, st, settings, deputyTestNow); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settings.AgentTree.AuthVolume = "another-volume"
+	if err := recordDeputyIdentities(ctx, st, settings, deputyTestNow); err == nil ||
+		!strings.Contains(err.Error(), "recorded auth identity claude-1 differs from the settings") {
+		t.Fatalf("drifted settings: %v", err)
+	}
 }
 
 func TestRecordDeputyIdentitiesRefusesAStrayClaudeIdentity(t *testing.T) {
@@ -358,85 +476,6 @@ func TestRecordDeputyIdentitiesRefusesAStrayClaudeIdentity(t *testing.T) {
 			t.Fatalf("a Claude reviewer the settings name: %v", err)
 		}
 	})
-}
-
-func deputyTestGit(t *testing.T, dir string, args ...string) string {
-	t.Helper()
-	command := exec.Command("git", append([]string{"-C", dir}, args...)...) //nolint:gosec // G204: fixed test arguments
-	command.Env = append(gitenv.Scrubbed(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null",
-		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.test", "GIT_COMMITTER_NAME=t",
-		"GIT_COMMITTER_EMAIL=t@example.test")
-	out, err := command.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, out)
-	}
-	return strings.TrimSpace(string(out))
-}
-
-func TestDeputyDaemonConfigRunsAgentsOnlyAfterAPassingCheck(t *testing.T) {
-	t.Parallel()
-	path, _ := writeDeputySettings(t, deputySettingsFixture(t), 0o600)
-	settings, err := loadDeputySettings(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	paths := newDeputyPaths("/deputy/daemon")
-	disabled := deputyDaemonConfig(settings, paths, deputyLaunch{}, nil)
-	if disabled.Claude != nil || disabled.Environment != environmentEphemeral || disabled.DBPath != paths.DB ||
-		disabled.DeputyLaunch == nil || disabled.MemoryBudgetMiB != 8192 {
-		t.Fatalf("failed check: %+v", disabled)
-	}
-	passing := deputyDaemonConfig(settings, paths, deputyLaunch{
-		ManifestDigest: "sha256:m", Manifest: compositionManifest{JudgmentConfigurationDigest: "sha256:j"},
-	}, nil)
-	if passing.DeputyLaunch == nil || passing.DeputyLaunch.ManifestDigest != "sha256:m" {
-		t.Fatalf("passing check binds launch %+v", passing.DeputyLaunch)
-	}
-	enabled := passing.Claude
-	if enabled == nil || enabled.RigTokenFile != paths.Acquisition || !enabled.RunConformance ||
-		enabled.OperatingMode != domain.ModeUnattended || enabled.StateRoot != "/prod/daemon" ||
-		enabled.WriterStopTimeout != 20*time.Minute || enabled.Judgments != (daemoncompose.JudgmentConfig{}) ||
-		!reflect.DeepEqual(enabled.HostVerification, daemoncompose.MacverifyExecutorConfig{}) {
-		t.Fatalf("passing check: %+v", enabled)
-	}
-	settings.Judgment.ClaudeBin = "/bin/claude"
-	settings.Judgment.ClaudeSHA256 = strings.Repeat("e", 64)
-	settings.Judgment.Model = "claude-opus"
-	settings.Judgment.Effort = domain.EffortMedium
-	settings.Judgment.PublicationAuthorPrompt = "/prompts/author.md"
-	settings.MacosVerification = &deputyMacverify{
-		Root: "/Library/Freeside/macverify", Slots: []string{"fvslot1", "fvslot2"},
-		XcodeBuild: "17F42", Swift: "swiftlang-6.1.2.1.2",
-	}
-	prospective := deputyClaudeDriverConfig(settings, paths, "")
-	if prospective.HostVerification.Root != "/Library/Freeside/macverify" {
-		t.Fatalf("prospective driver lost the executor: %+v", prospective.HostVerification)
-	}
-	passing = deputyDaemonConfig(settings, paths, deputyLaunch{
-		ManifestDigest: "sha256:m", Manifest: compositionManifest{JudgmentConfigurationDigest: "sha256:j"},
-	}, nil)
-	if passing.Claude.Judgments.ExpectedDigest != "sha256:j" {
-		t.Fatal("enabled driver lost the launch's judgment digest")
-	}
-	passing.Claude.Judgments.ExpectedDigest = ""
-	if !reflect.DeepEqual(prospective, *passing.Claude) {
-		t.Fatal("early validation and enabled driver configurations differ")
-	}
-}
-
-func deputyDaemonSettingsFixture(t *testing.T) loadedDeputySettings {
-	t.Helper()
-	path, _ := writeDeputySettings(t, deputySettingsFixture(t), 0o600)
-	settings, err := loadDeputySettings(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	settings.Repository.ExecutionMode = domain.ExecutionModeWard
-	prompts, _ := promptPackagesFixture(t)
-	settings.Prompts.PromptPackage = prompts.PromptPackageFile
-	settings.Prompts.SpecificationPromptPackage = prompts.SpecificationPromptPackageFile
-	settings.Prompts.RemediationPromptPackage = prompts.RemediationPromptPackageFile
-	return settings
 }
 
 func TestDeputyDaemonSettingsMatchesDownstreamRefusals(t *testing.T) {
@@ -614,116 +653,26 @@ func TestDeputyDaemonSettingsRefusesAnUnbackedExecutionMode(t *testing.T) {
 	}
 }
 
-type deputyForbiddenLeaseHost struct {
-	fakeRigHost
-	t *testing.T
-}
-
-func (h *deputyForbiddenLeaseHost) ProbeDaemon(context.Context, string) (string, bool, error) {
-	h.t.Fatal("settings refusal reached the lease host")
-	return "", false, errors.New("unexpected lease probe")
-}
-
-//nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
-func TestRunDeputyRefusesBeforeTheLease(t *testing.T) {
-	host, paths, _ := deputyLeaseFixture(t)
-	host.rig = &deputyForbiddenLeaseHost{t: t}
-	settings := deputyDaemonSettingsFixture(t)
-	settings.ManualSubmissionConfig = filepath.Join(t.TempDir(), "manual.json")
-	if err := os.WriteFile(settings.ManualSubmissionConfig, []byte("{"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	body, err := json.Marshal(settings.deputySettings)
+func TestDeputyDaemonConfigUsesStoredExecutionAndHeldLock(t *testing.T) {
+	t.Parallel()
+	stateDir := t.TempDir()
+	lock, err := publish.AcquireAuthorityWriterLock(stateDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(paths.Settings, body, 0o600); err != nil {
-		t.Fatal(err)
+	defer func() { _ = lock.Close() }()
+	cfg := deputyDaemonConfig("/deputy/daemon/freeside.db", "/deputy/daemon", "/prod", "127.0.0.1:7340", 8192, lock, nil)
+	if cfg.Environment != environmentEphemeral || cfg.Claude != nil || cfg.ProdAuthority != nil ||
+		cfg.AuthorityLock != lock || cfg.StoredExecution == nil || cfg.MemoryBudgetMiB != 8192 {
+		t.Fatalf("deputy config = %+v", cfg)
 	}
-	var stdout, stderr bytes.Buffer
-	err = runDeputy(t.Context(), func() {}, []string{"-root", filepath.Dir(paths.StateRoot)}, &stdout, &stderr, host)
-	if !errors.Is(err, errDeputyUsage) || !strings.Contains(err.Error(), "manual_submission_config") {
-		t.Fatalf("got %v, want a manual_submission_config usage refusal", err)
+	launch := cfg.StoredExecution.Launch
+	if launch.StateDir != "/deputy/daemon" || launch.RigTokenFile != "" ||
+		launch.AppStateDir != "/prod/daemon" || launch.AppCredentialsDir != "/prod/credentials" ||
+		launch.ListenPort != 7340 || launch.OperatingMode != domain.ModeUnattended || !launch.RunConformance {
+		t.Fatalf("deputy stored launch = %+v", launch)
 	}
-	for _, path := range []string{paths.Acquisition, paths.Manifest, paths.EvidenceDir, paths.DB, paths.DB + ".blobs"} {
-		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("early refusal left %s: %v", path, err)
-		}
-	}
-	entries, err := os.ReadDir(host.leaseRoot)
-	if err != nil || len(entries) != 0 {
-		t.Fatalf("early refusal touched lease root: %v, %v", entries, err)
-	}
-}
-
-//nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
-//nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
-func TestReleaseDeputyLeaseProvesTheRigClear(t *testing.T) {
-	cases := map[string]struct {
-		clean      bool
-		leftVolume bool
-		wantStale  bool
-		wantErr    string
-	}{
-		"clean end, resources gone":   {clean: true},
-		"clean end, a volume remains": {clean: true, leftVolume: true, wantStale: true, wantErr: "left the rig lease"},
-		"unclean end":                 {clean: false, wantStale: true},
-	}
-	writer := "freeside-handoff-c" + strings.Repeat("a", 31) + "-agent"
-	workspace := "freeside-handoff-c" + strings.Repeat("a", 31) + "-ws"
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			host, paths, settings := deputyLeaseFixture(t)
-			rig := &fakeRigHost{
-				containers: map[string]bool{writer: true},
-				volumes:    map[string]bool{workspace: tc.leftVolume},
-			}
-			lease, err := daemonlock.AcquireRig(daemonlock.RigAcquireConfig{
-				Owner:     daemonlock.RigOwner{User: "operator", Host: "host", PID: os.Getpid(), Note: deputyOwnerNote},
-				StateRoot: paths.StateRoot, DatabasePath: paths.DB,
-				ListenAddress: settings.Listen, SeedRoot: settings.SeedRoot, LeaseRoot: host.leaseRoot,
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := daemonlock.BindRigRuntimeResources(paths.StateRoot, lease.Token(),
-				[]string{writer}, []string{workspace}, nil); err != nil {
-				t.Fatal(err)
-			}
-			for _, path := range []string{paths.Manifest, paths.Acquisition} {
-				if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			ctx, cancel := context.WithCancel(context.Background())
-			cancel()
-			err = releaseDeputyLease(ctx, rig, paths, lease, tc.clean)
-			if tc.wantErr == "" && err != nil || tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
-				t.Fatalf("release: %v, want error %q", err, tc.wantErr)
-			}
-			if clear := "`freesided rig recover -state-root " + paths.StateRoot + " -confirm`"; tc.leftVolume &&
-				!strings.Contains(err.Error(), clear) {
-				t.Fatalf("release refusal %v names no %s", err, clear)
-			}
-			for _, path := range []string{paths.Manifest, paths.Acquisition} {
-				if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-					t.Fatalf("%s survives the release: %v", path, err)
-				}
-			}
-			if tc.clean != slices.Contains(rig.deleted, writer) {
-				t.Fatalf("deleted %q on a clean=%v end", rig.deleted, tc.clean)
-			}
-			next, err := daemonlock.AcquireRig(daemonlock.RigAcquireConfig{
-				Owner:     daemonlock.RigOwner{User: "operator", Host: "host", PID: os.Getpid()},
-				StateRoot: paths.StateRoot, DatabasePath: paths.DB,
-				ListenAddress: settings.Listen, SeedRoot: settings.SeedRoot, LeaseRoot: host.leaseRoot,
-			})
-			if stale := (*daemonlock.RigStaleError)(nil); errors.As(err, &stale) != tc.wantStale {
-				t.Fatalf("next acquire: %v, want stale=%v", err, tc.wantStale)
-			}
-			if err == nil {
-				_ = next.Close()
-			}
-		})
+	if !slices.Equal(launch.ProviderEndpoints, []string{unattendedProviderEndpoints}) {
+		t.Fatalf("provider endpoints = %v", launch.ProviderEndpoints)
 	}
 }

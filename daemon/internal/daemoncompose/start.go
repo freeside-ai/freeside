@@ -23,6 +23,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/operations"
+	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/scheduler"
 	"github.com/freeside-ai/freeside/daemon/internal/seedfixture"
@@ -125,9 +126,13 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	if cfg.StoredExecution != nil && (cfg.Claude != nil || cfg.AppAuthority.Prod == nil || len(cfg.ManualProjects) > 0) {
-		return nil, errors.New("stored execution: needs prod's gated order and excludes a configured driver " +
-			"and a manual-submission file, which it reads from the settings")
+	if cfg.AppAuthority.Prod != nil && cfg.AppAuthority.Lock != nil {
+		return nil, errors.New("app authority: a held lock and prod's gated order are exclusive")
+	}
+	if cfg.StoredExecution != nil && (cfg.Claude != nil ||
+		(cfg.AppAuthority.Prod == nil && cfg.AppAuthority.Lock == nil) || len(cfg.ManualProjects) > 0) {
+		return nil, errors.New("stored execution: needs prod's gated order or a held App authority lock " +
+			"and excludes a configured driver and a manual-submission file, which it reads from the settings")
 	}
 	lock, err := daemonlock.Acquire(cfg.DBPath)
 	if err != nil {
@@ -235,9 +240,10 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 		}
 	}()
 	authorityLock := cfg.AppAuthority.Lock
+	var acquiredAuthorityLock *publish.AuthorityWriterLock
 	defer func() {
 		if !success {
-			_ = authorityLock.Close()
+			_ = acquiredAuthorityLock.Close()
 		}
 	}()
 	var (
@@ -254,6 +260,10 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 	}
 	storedProceeds := cfg.StoredExecution != nil && gated == ""
 	pausable := cfg.AppAuthority.Prod != nil && (cfg.Claude != nil || cfg.StoredExecution != nil)
+	var authorityStateDir string
+	if pausable {
+		authorityStateDir = appStateRoot(cfg)
+	}
 	if cfg.AppAuthority.Prod != nil && (cfg.Claude != nil || storedProceeds) {
 		if authorityLock != nil {
 			return nil, errors.New("app authority: a held lock and prod's gated order are exclusive")
@@ -270,6 +280,7 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 			if err != nil {
 				return nil, err
 			}
+			acquiredAuthorityLock = authorityLock
 			if gated == ExecutionAuthorityInUse {
 				retryStateDir = stateDir
 			}
@@ -277,6 +288,8 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 		if !gated.Runs() {
 			cfg.Claude = nil
 		}
+	} else if storedProceeds && authorityLock != nil {
+		gated = ExecutionConfigured
 	}
 	composeErr := func(err error) error { return err }
 	if storedProceeds && gated.Runs() {
@@ -575,7 +588,7 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 	if pausable {
 		waiter := executionPauseWaiter{
 			store: st, readiness: attention.RestartReadiness, restart: d.RequestRestart,
-			leaseRoot: cfg.AppAuthority.Prod.LeaseRoot, retryStateDir: retryStateDir,
+			leaseRoot: cfg.AppAuthority.Prod.LeaseRoot, stateDir: authorityStateDir, retryStateDir: retryStateDir,
 			now: nowOrWallClock(cfg.Now), logger: logger,
 		}
 		d.Go(func() {

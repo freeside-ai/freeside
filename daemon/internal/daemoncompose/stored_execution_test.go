@@ -12,11 +12,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
+	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
+	"github.com/freeside-ai/freeside/daemon/internal/topicstore"
 )
 
 func TestStoredStoreOptionsCarryTheUnattendedPolicy(t *testing.T) {
@@ -141,12 +144,8 @@ func storedProject(repo string, id int64, baseRef string) map[domain.ProjectSett
 	}
 }
 
-func storedDecisionStore(
-	t *testing.T, projects map[domain.ProjectID]map[domain.ProjectSettingsSection]string,
-) *store.Store {
-	t.Helper()
-	ctx := t.Context()
-	instance := map[domain.InstanceSettingsSection]string{
+func storedInstance() map[domain.InstanceSettingsSection]string {
+	return map[domain.InstanceSettingsSection]string{
 		domain.InstanceSectionHostTools: `{"container":"/usr/local/bin/container"}`,
 		domain.InstanceSectionImages: `{"exporter":"registry.local/exporter@` + storedTestDigest +
 			`","review":"registry.local/review@` + storedTestDigest + `"}`,
@@ -159,6 +158,14 @@ func storedDecisionStore(
 		domain.InstanceSectionTimeouts: `{"writer_stop":"20m","writer_stall":"0s"}`,
 		domain.InstanceSectionBuild:    `{"proxy":"","base_build_ref":"","dns":[]}`,
 	}
+}
+
+func storedDecisionStore(
+	t *testing.T, projects map[domain.ProjectID]map[domain.ProjectSettingsSection]string,
+) *store.Store {
+	t.Helper()
+	ctx := t.Context()
+	instance := storedInstance()
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
 	if err := st.Write(ctx, func(tx *store.WriteTx) error {
 		for section, value := range instance {
@@ -479,4 +486,191 @@ func TestManualInitiatorLookupHandsEachCallerItsOwnPolicyKeys(t *testing.T) {
 	if again, ok := lookup("project-a"); !ok || again.PolicyKeys[0].Value != "daemon/**" {
 		t.Fatalf("after a caller edited its keys: %+v, want the configured value", again.PolicyKeys)
 	}
+}
+
+type noopControlSocket struct{}
+
+func (noopControlSocket) Serve() error { return nil }
+func (noopControlSocket) Close() error { return nil }
+func (noopControlSocket) Configure(string, func(context.Context, domain.DeviceScope) (string, domain.PairingCode, error)) {
+}
+func (noopControlSocket) RegisterRoutes(ControlRouteInputs) {}
+func (noopControlSocket) Publish() error                    { return nil }
+
+func openStoredStartDB(t *testing.T, instance map[domain.InstanceSettingsSection]string, projects map[domain.ProjectID]map[domain.ProjectSettingsSection]string) string {
+	t.Helper()
+	dbPath := filepath.Join(t.TempDir(), "freeside.db")
+	st, _, err := topicstore.Open(t.Context(), dbPath, store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
+		for _, section := range domain.AllInstanceSettingsSections {
+			raw, ok := instance[section]
+			if !ok {
+				continue
+			}
+			if _, err := tx.AppendInstanceSettingsRevision(t.Context(), domain.InstanceSettingsInput{
+				Section: section, Value: json.RawMessage(raw), SetBy: "cli:test",
+			}, now); err != nil {
+				return err
+			}
+		}
+		for _, id := range slices.Sorted(maps.Keys(projects)) {
+			for _, section := range domain.AllProjectSettingsSections {
+				raw, ok := projects[id][section]
+				if !ok {
+					continue
+				}
+				if _, err := tx.AppendProjectSettingsRevision(t.Context(), domain.ProjectSettingsInput{
+					ProjectID: id, Section: section, Value: json.RawMessage(raw), SetBy: "cli:test",
+				}, now); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return dbPath
+}
+
+func TestStartStoredExecutionUnderHeldAuthorityLock(t *testing.T) {
+	t.Parallel()
+	openControl := func(string, string) (ControlSocket, error) { return noopControlSocket{}, nil }
+	baseOptions := func(t *testing.T, dbPath string, auth AppAuthority) StartOptions {
+		t.Helper()
+		return StartOptions{
+			DBPath: dbPath, StateDir: filepath.Dir(dbPath), ListenAddr: "127.0.0.1:0",
+			DoctorInterval: time.Second, ReconcileInterval: time.Second, ReconcileIdleInterval: time.Second,
+			AppAuthority:    auth,
+			StoredExecution: &StoredExecution{Launch: RunLaunch{StateDir: filepath.Dir(dbPath)}},
+			OpenControl:     openControl,
+			StartSeams:      StartSeams{Now: time.Now, Build: domain.Digest("sha256:" + strings.Repeat("b", 64))},
+		}
+	}
+
+	t.Run("refuses both lock and prod gate", func(t *testing.T) {
+		t.Parallel()
+		stateDir, leaseRoot := gateDirs(t)
+		lock, err := publish.AcquireAuthorityWriterLock(stateDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = lock.Close() }()
+		dbPath := openStoredStartDB(t, nil, nil)
+		_, err = Start(t.Context(), nil, baseOptions(t, dbPath, AppAuthority{
+			Lock: lock, Prod: &ProdAuthorityGate{LeaseRoot: leaseRoot},
+		}))
+		if err == nil || !strings.Contains(err.Error(), "exclusive") {
+			t.Fatalf("both lock and prod: err = %v, want exclusive refusal", err)
+		}
+	})
+
+	t.Run("refuses neither lock nor prod gate", func(t *testing.T) {
+		t.Parallel()
+		dbPath := openStoredStartDB(t, nil, nil)
+		_, err := Start(t.Context(), nil, baseOptions(t, dbPath, AppAuthority{}))
+		if err == nil || !strings.Contains(err.Error(), "App authority") {
+			t.Fatalf("neither lock nor prod: err = %v, want App authority refusal", err)
+		}
+	})
+
+	for _, tc := range []struct {
+		name     string
+		instance map[domain.InstanceSettingsSection]string
+		wantCode string
+	}{
+		{name: "execution switch off", instance: map[domain.InstanceSettingsSection]string{
+			domain.InstanceSectionExecution: `{"enabled":false}`,
+		}, wantCode: ExecutionNotConfiguredCode},
+		{name: "refused settings", instance: map[domain.InstanceSettingsSection]string{
+			domain.InstanceSectionExecution: `{"enabled":true}`,
+		}, wantCode: string(ExecutionSettingsRefused)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			stateDir, _ := gateDirs(t)
+			lock, err := publish.AcquireAuthorityWriterLock(stateDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dbPath := openStoredStartDB(t, tc.instance, map[domain.ProjectID]map[domain.ProjectSettingsSection]string{
+				"project-widgets": {domain.ProjectSectionEnabled: `{"enabled":true}`},
+			})
+			d, err := Start(t.Context(), nil, baseOptions(t, dbPath, AppAuthority{Lock: lock}))
+			if err != nil {
+				_ = lock.Close()
+				t.Fatalf("Start: %v", err)
+			}
+			if d.Workflow != nil {
+				_ = d.Close()
+				t.Fatal("composed a driver when settings should serve driverless")
+			}
+			if _, err := publish.AcquireAuthorityWriterLock(stateDir); !errors.Is(err, publish.ErrAuthorityWriterLockHeld) {
+				_ = d.Close()
+				t.Fatalf("held lock was released while daemon still serves: %v", err)
+			}
+			var codes []string
+			if err := d.Store.Read(t.Context(), func(tx *store.ReadTx) error {
+				items, err := tx.ListOpenAttentionItems(t.Context(), domain.AttentionSystemHealth)
+				if err != nil {
+					return err
+				}
+				for _, item := range items {
+					if item.HealthDiagnostic != nil {
+						codes = append(codes, item.HealthDiagnostic.Code)
+					}
+				}
+				return nil
+			}); err != nil {
+				_ = d.Close()
+				t.Fatal(err)
+			}
+			if !slices.Contains(codes, tc.wantCode) {
+				_ = d.Close()
+				t.Fatalf("open cards %v lack %s", codes, tc.wantCode)
+			}
+			if err := d.Close(); err != nil {
+				t.Fatal(err)
+			}
+			requireLockFree(t, stateDir)
+		})
+	}
+
+	t.Run("composes from stored settings and leaves caller lock held on composition failure", func(t *testing.T) {
+		t.Parallel()
+		stateDir, _ := gateDirs(t)
+		lock, err := publish.AcquireAuthorityWriterLock(stateDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = lock.Close() }()
+		instance := storedInstance()
+		instance[domain.InstanceSectionExecution] = `{"enabled":true}`
+		instance[domain.InstanceSectionHostTools] = `{"container":"/nonexistent/freeside-test/container"}`
+		project := storedProject("acme/widgets", 42, "main")
+		project[domain.ProjectSectionEnabled] = `{"enabled":true}`
+		dbPath := openStoredStartDB(t, instance, map[domain.ProjectID]map[domain.ProjectSettingsSection]string{
+			"project-widgets": project,
+		})
+		_, err = Start(t.Context(), nil, baseOptions(t, dbPath, AppAuthority{Lock: lock}))
+		var comp *StoredCompositionError
+		if !errors.As(err, &comp) || !strings.Contains(err.Error(), "host_tools.container") {
+			t.Fatalf("Start with held lock and valid settings: err = %v, want StoredCompositionError for host_tools.container", err)
+		}
+		if _, err := publish.AcquireAuthorityWriterLock(stateDir); !errors.Is(err, publish.ErrAuthorityWriterLockHeld) {
+			t.Fatalf("caller lock was released on composition failure: %v", err)
+		}
+		if err := lock.Close(); err != nil {
+			t.Fatal(err)
+		}
+		requireLockFree(t, stateDir)
+	})
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
+	"github.com/freeside-ai/freeside/daemon/internal/publish"
 )
 
 func prodAppDirs(t *testing.T, home string) (state, credentials string) {
@@ -337,6 +338,78 @@ func TestCheckProdDriverless(t *testing.T) {
 			}
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("checkProdDriverless error = %v, want %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestCheckDeputyProdAppAuthorityRechecksLockHeldFormatsAcceptedAndProdDriverless(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	appState, _ := prodAppDirs(t, home)
+	otherHome := t.TempDir()
+	prodAppDirs(t, otherHome)
+	goodFormats := fakeProdDaemon(t, `echo '{"installation_authority":{"writes":1,"accepts":[1]},"installation_janitor_journal":{"writes":1,"accepts":[1]}}'`)
+	badFormats := fakeProdDaemon(t, `echo '{"installation_authority":{"writes":1,"accepts":[2]},"installation_janitor_journal":{"writes":1,"accepts":[1]}}'`)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	driverless := func(context.Context, string) (executionMode, bool, error) { return executionDisabled, true, nil }
+	executing := func(context.Context, string) (executionMode, bool, error) { return executionClaude, true, nil }
+
+	lock, err := publish.AcquireAuthorityWriterLock(appState)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lock.Close() })
+	if err := checkDeputyProdAppAuthority(
+		t.Context(), environmentEphemeral, home, home, appState, goodFormats, lock, driverless,
+	); err != nil {
+		t.Fatalf("valid deputy gate refused: %v", err)
+	}
+
+	otherLockDir := t.TempDir()
+	otherLock, err := publish.AcquireAuthorityWriterLock(otherLockDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = otherLock.Close() })
+	releasedLock, err := publish.AcquireAuthorityWriterLock(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := releasedLock.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name        string
+		env         environment
+		accountHome string
+		prodDaemon  string
+		authority   *publish.AuthorityWriterLock
+		probe       func(context.Context, string) (executionMode, bool, error)
+		want        string
+	}{
+		{"prod tier", environmentProd, home, goodFormats, lock, driverless, "requires -environment ephemeral"},
+		{"dev tier", environmentDev, home, goodFormats, lock, driverless, "requires -environment ephemeral"},
+		{"empty prod daemon", environmentEphemeral, home, "", lock, driverless, "-prod-daemon"},
+		{"self as prod daemon", environmentEphemeral, home, self, lock, driverless, "is this daemon"},
+		{"mismatched prod root", environmentEphemeral, otherHome, goodFormats, lock, driverless, "one prod root"},
+		{"nil lock", environmentEphemeral, home, goodFormats, nil, driverless, "writer lock"},
+		{"released lock", environmentEphemeral, home, goodFormats, releasedLock, driverless, "writer lock"},
+		{"lock on other directory", environmentEphemeral, home, goodFormats, otherLock, driverless, "writer lock"},
+		{"unaccepted publication formats", environmentEphemeral, home, badFormats, lock, driverless, "installation authority version 1"},
+		{"executing prod", environmentEphemeral, home, goodFormats, lock, executing, "-driver claude"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := checkDeputyProdAppAuthority(
+				t.Context(), tc.env, home, tc.accountHome, appState, tc.prodDaemon, tc.authority, tc.probe,
+			)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("checkDeputyProdAppAuthority() = %v, want %q", err, tc.want)
 			}
 		})
 	}

@@ -1,15 +1,15 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
-	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 )
 
@@ -97,30 +97,38 @@ func TestProdServesDriverlessBesideADeputy(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // Serial: deputyLeaseFixture sets HOME with t.Setenv.
 func TestDeputyRefusesBesideAnExecutingProd(t *testing.T) {
-	host, paths, settings := deputyLeaseFixture(t)
-	appState := filepath.Join(t.TempDir(), "app-state")
-	if err := os.Mkdir(appState, 0o700); err != nil {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
 		t.Fatal(err)
 	}
+	home := filepath.Join(base, "home")
+	t.Setenv("HOME", home)
+	appState, _ := prodAppDirs(t, home)
+	deputyRoot := filepath.Join(base, "deputy")
+	if err := os.MkdirAll(filepath.Join(deputyRoot, "daemon"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	prodDaemon := fakeProdDaemon(t, `echo '{"installation_authority":{"writes":1,"accepts":[1]},"installation_janitor_journal":{"writes":1,"accepts":[1]}}'`)
 	prod, err := publish.AcquireAuthorityWriterLock(appState)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = prod.Close() }()
-	lease, _, err := acquireDeputyLease(t.Context(), host, paths, settings, io.Discard)
-	if err != nil {
-		t.Fatal(err)
+	host := deputyHost{
+		now:            deputyTestNow,
+		accountHome:    func() (string, error) { return home, nil },
+		physicalMemory: func() (uint64, error) { return 32 << 30, nil },
+		prodExecution:  func(context.Context, string) (executionMode, bool, error) { return executionDisabled, false, nil },
 	}
-	if _, err := acquireAppAuthority(appState); !errors.Is(err, publish.ErrAuthorityWriterLockHeld) ||
-		!strings.Contains(err.Error(), "freesided execution pause") {
+	var stdout, stderr bytes.Buffer
+	err = runDeputy(t.Context(), func() {}, []string{
+		"-root", deputyRoot, "-listen", "127.0.0.1:0", "-prod-daemon", prodDaemon,
+	}, &stdout, &stderr, host)
+	if !errors.Is(err, publish.ErrAuthorityWriterLockHeld) || !strings.Contains(err.Error(), "freesided execution pause") {
 		t.Fatalf("deputy beside an executing prod: %v, want a held-lock refusal naming execution pause", err)
 	}
-	if err := releaseDeputyLease(t.Context(), host.rig, paths, lease, true); err != nil {
-		t.Fatal(err)
-	}
-	if present, err := daemonlock.RigManifestPresent(host.leaseRoot); err != nil || present {
-		t.Fatalf("manifest present = %v, %v after the refused deputy released its lease", present, err)
+	if _, err := os.Stat(filepath.Join(deputyRoot, "daemon", "rig-acquisition.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("refused deputy wrote rig-acquisition.json: %v", err)
 	}
 }

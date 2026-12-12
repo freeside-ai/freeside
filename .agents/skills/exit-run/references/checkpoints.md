@@ -47,8 +47,8 @@ exit run #<tracker> stopped: <why, in a few words> (<where the report is>)
 ```
 
 For example: `exit run #1211 needs you: pair the Mac and iPhone (pairing
-list in the terminal)`, or `exit run #1211 stopped: deputy self-check
-failed (Exit Preparation comment on #1211)`. `<where the detail is>` names
+list in the terminal)`, or `exit run #1211 stopped: deputy started
+driverless (Exit Preparation comment on #1211)`. `<where the detail is>` names
 the checkpoint message or a link. Never put a pairing code, token, or
 other secret in a notice; the pairing code goes only in its list.
 
@@ -348,7 +348,7 @@ admission, which ends the park. On the refused run it holds at once.
 
 ## Hand Back To `prod` (Close Out)
 
-Sent once the last deputy pass has ended and released its lease, and only
+Sent once the last deputy pass has ended, and only
 when the run paused `prod` or found it paused (SKILL.md, Close Out).
 `<prod-db>` and `<freesided>` are as in Hand Over From `prod`.
 

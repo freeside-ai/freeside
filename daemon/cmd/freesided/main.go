@@ -586,6 +586,7 @@ func main() {
 	}, daemonConfig)
 	defer stop()
 	if err != nil {
+		_ = authorityLock.Close()
 		fmt.Fprintln(os.Stderr, "freesided:", err)
 		os.Exit(1)
 	}
@@ -655,7 +656,6 @@ type config struct {
 	seams                              daemoncompose.StartSeams
 	Claude                             *daemoncompose.ClaudeDriverConfig
 	Scenario                           *daemoncompose.Scenario
-	DeputyLaunch                       *deputyLaunch
 	AuthorityLock                      *publish.AuthorityWriterLock
 	ProdAuthority                      *daemoncompose.ProdAuthorityGate
 	StoredExecution                    *daemoncompose.StoredExecution
@@ -708,7 +708,7 @@ func (cfg config) storeOptions() (store.Options, error) {
 		return opts, nil
 	}
 	if cfg.Claude == nil {
-		if cfg.Environment == environmentEphemeral && !cfg.FakeDriverEnabled {
+		if cfg.Environment == environmentEphemeral && !cfg.FakeDriverEnabled && cfg.StoredExecution == nil {
 			opts.AdmissionFloors = map[domain.OperatingMode]domain.CapabilitySnapshot{
 				domain.ModeAttendedDev: daemoncompose.AdmissionCapabilitySnapshot(domain.ModeAttendedDev),
 			}
@@ -806,7 +806,7 @@ func run(parent context.Context, stop func(), cfg config) (*daemon, error) {
 	if err != nil {
 		return nil, err
 	}
-	manualInitiator := cfg.DeputyLaunch.gateManualInitiator(daemoncompose.ManualInitiatorLookup(manualProjects), cfg.Logger)
+	manualInitiator := daemoncompose.ManualInitiatorLookup(manualProjects)
 	if cfg.StateDir == "" && cfg.Claude != nil {
 		cfg.StateDir = cfg.Claude.StateDir
 	}
@@ -884,7 +884,7 @@ func run(parent context.Context, stop func(), cfg config) (*daemon, error) {
 			pairing = opened
 			return pairingControlSocket{
 				pairing: opened, repositoryIDs: repositoryIDs, environment: cfg.Environment,
-				execution: cfg.execution(), launch: cfg.DeputyLaunch, flight: cfg.FlightRecorder,
+				execution: cfg.execution(), flight: cfg.FlightRecorder,
 			}, nil
 		},
 		StartSeams: cfg.seams,

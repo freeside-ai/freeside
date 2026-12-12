@@ -44,11 +44,14 @@
 //
 // # Deputy and App Authority
 //
-// A deputy start sweeps leftover image scratch only after taking the rig lease
-// and the App authority lock, runs auth adopt and preflight before opening the
-// database and listener (both need them idle), and stops its readiness watch
-// before closing the store. launchd starts prod with the account's own home,
-// so deputy environment checks inspect both $HOME and that home.
+// freesided deputy composes from stored settings under a caller-held App
+// authority writer lock, without taking a Ward rig lease or running start-time
+// adoption or preflight. launchd starts prod with the account's own home, so
+// deputy environment checks inspect both $HOME and that home before taking the
+// writer lock, checking prod's formats and driverless state, verifying any
+// stored review.input_root, opening task runtime coverage, concluding legacy
+// deputy-preflight cards, and starting through daemoncompose's stored-execution
+// path; it stops its readiness watch before closing the store.
 //
 // A Codex login placed in the review store by hand is spent by the first
 // refresh and leaves the reviewer unenrolled, so only enroll-codex creates
@@ -56,12 +59,12 @@
 // pricing revision, and offer end to today, so deputy settings pin them to
 // keep a committed agent tree matching on later days. A writer identity that
 // the settings changed or dropped keeps its enrollment, and scheduled usage
-// collection still calls the provider under that credential, so a deputy start
+// collection still calls the provider under that credential, so auth prepare
 // refuses a root holding an enabled Claude identity that the settings don't
-// name. A deputy applies the adopted patch in a scratch repository and never
-// edits the agent-tree checkout. adoptAgentTree uses only the host's
+// name. auth prepare applies the adopted patch in a scratch repository and
+// never edits the agent-tree checkout. adoptAgentTree uses only the host's
 // inspectImage and adopt and a few deputy paths, so auth prepare can run it
-// against prod's database.
+// against prod's or a deputy's database.
 //
 // A -prod-app-authority run proves the rig lease, one prod root, and prod's
 // state formats before granting the path-check exemption, takes the App
@@ -81,7 +84,8 @@
 //
 // Prelaunch's macos_executor check fails only on an unhealthy install piece or
 // a failed latest conformance pass for the exact configuration the settings
-// build. Any other record passes because a deputy start runs the full pass.
+// build. Any other record passes because the deputy's stored-settings start
+// runs the full pass.
 // Mid-window slot quarantines live only in executor memory and are invisible
 // to prelaunch.
 //

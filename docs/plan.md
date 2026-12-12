@@ -1,6 +1,6 @@
 ---
 title: Freeside Project Plan
-revision: 164
+revision: 165
 status: active
 updated: 2026-12-11
 ---
@@ -7857,34 +7857,36 @@ scopes are not the Workflow settings layers of Section
   and publishes as the real App. It uses `prod`'s own publication authority
   state directory and credentials directory (`<root>/daemon/` and
   `<root>/credentials/` in the table), never a copy, and only while it holds
-  the production rig lease. The App's trusted installations, pending
-  envelope, and janitor journal live in those directories, so a copy would be
-  a second authority for one App (GitHub App Agent Identity below). This holds
-  whether or not `prod` itself publishes: `prod`'s directories are where the
-  App's single authority lives. Until Stage 1 of tracker #3201 lands, `prod`
-  never publishes.
+  the App-authority writer lock, only from an `ephemeral` root, only when the
+  installed `prod` accepts every format this build writes, and only when a
+  running `prod` reports that it executes nothing (revision 165). The App's
+  trusted installations, pending envelope, and janitor journal live in those
+  directories, so a copy would be a second authority for one App (GitHub App
+  Agent Identity below). This holds whether or not `prod` itself publishes:
+  `prod`'s directories are where the App's single authority lives.
   **The App authority never has two holders at once, and the daemon enforces
-  that** (revision 125; Stage 1 of tracker #3201). Pausing
+  that** (revisions 125 and 165; Stage 1 of tracker #3201). Pausing
   `prod` (Section [5.2](#52-the-daemon-and-its-supervisor), Execution pause)
   before a deputy run is the operator's procedure, or a delegated proof
   session's (below; revision 139). A paused `prod` keeps
   running for the whole run, but without a driver, and a driverless `prod`
-  never opens those directories. A deputy refuses while `prod` reports that
-  it is executing: it checks the loaded `prod` once it holds the lease and
-  enables execution only when `prod` reports that it is not executing or is
-  not running, and a `prod` that does not answer that read fails the check.
-  A `prod` that starts while a production rig lease, live or stale, exists
-  runs no driver and serves without one. Beneath these start-time checks,
-  every process that opens those directories first takes one single-writer
-  lock, so the two holders are refused even when the checks race (#3204).
-  The supervised `dev`
-  label is unaffected. A deputy's build must read and write the authority
-  and janitor journal formats that the installed `prod` build accepts. The
-  daemon enforces the exception (#1583): its `-prod-app-authority` flag
-  admits exactly those two directories, only with a live production rig
-  lease, only when the installed `prod` daemon reports that it accepts
-  every format this build writes, and only when a running `prod` reports
-  `disabled`.
+  never opens those directories. Beneath every start-time check, every process
+  that opens those directories first takes one single-writer lock
+  (`app-authority-writer.lock` in `prod`'s App state directory), so two
+  holders are refused even when starts race (#3204). A deputy takes that
+  writer lock before opening the App directories, checks the installed `prod`
+  daemon, and runs only when `prod` accepts every format this build writes and
+  reports that it is not executing (or is not running); a `prod` that does not
+  answer that read fails the check. A `prod` that starts while another process
+  holds the writer lock, or while a production rig lease manifest (live or
+  stale, still taken by `prelaunch` until #4630) exists, runs no driver and
+  serves without one; `prod`'s pause watcher counts either a held writer lock
+  or a rig lease manifest as a running deputy. The supervised `dev` label is
+  unaffected. A deputy's build must read and write the authority and janitor
+  journal formats that the installed `prod` build accepts. The daemon enforces
+  the deputy exception on `freesided deputy` through the writer-lock gate
+  above; the standalone `-prod-app-authority` flag path keeps its production
+  rig lease check until #4630 prunes it.
   The path rules fix where credentials live, not whose they are, so outside
   those directories this rule is operator discipline, not a check.
 - **A non-prod instance never names a prod root.** Provider credentials are
@@ -7892,8 +7894,8 @@ scopes are not the Workflow settings layers of Section
   and `-input-root`, and `freesided setup` takes `-config-dir`. None of them,
   nor any other path flag, may resolve under the `prod` state root from a
   `dev` or `ephemeral` instance. The one exception is the pair of App
-  directories above, named by a deputy run that holds the rig lease; no
-  other `prod` path.
+  directories above, named by a deputy run that holds the App-authority writer
+  lock (revision 165); no other `prod` path.
 - **Unproved host-side runners are `ephemeral` only.** Any host-side runner
   outside the admitted classes below runs only under the `attended_dev`
   operating mode (Section
@@ -7915,7 +7917,7 @@ scopes are not the Workflow settings layers of Section
   each root: it keeps its credential beside the daemon's state, never in the
   Keychain, so a restart on the same root and port keeps the pairing and a
   new root needs a new one. It may take an explicit fixed nonzero port when a paired client
-  must reach the run (the deputy's `listen` setting pins its listener for
+  must reach the run (the deputy's `-listen` flag pins its listener for
   the specification-approval gate), but never `7331` or `7332`, the supervised
   tiers' ports.
 - **Only `prod` carries a remote backup destination.** A Section [5.10](#510-coherent-backup-encrypted-checkpoints)
@@ -8948,35 +8950,30 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 164 ("Authority-Only No-Image Onboarding"):
+Revision 165 ("Collapse Deputy Configuration Onto Stored Settings"):
 
-1. **No-image onboarding approves authority only and writes unset project
-   settings** (Sections [5.5](#55-the-ci-trust-boundary),
-   [10](#10-operations-and-onboarding), and [14](#14-risks)). A no-image
-   onboarding approval binds only authority fields (the trust profile digest,
-   the GitHub App installation review, and the project's identity, repository,
-   base ref, and sorted `allowed_paths`), never the commit SHA or
-   `.freeside/verify.json`, because cordoned verification already reads the
-   recipe from the default branch (revision 160). Reviews and approvals audit
-   the live tip, re-reviews carry forward across tip and recipe movement when
-   authority and stored settings match, and first approval writes unset
-   `repository`, `allowed_paths`, `approved_recipe`, and `recipe_binding`
-   (reading `.freeside/verify.json` from GitHub at the audited commit when
-   `recipe_binding` is unset, or copying an unset `approved_recipe` from a
-   stored `recipe_binding`) in the same write as the inactive profile, then
-   writes `enabled: true` in its own write after profile activation so #4613's
-   live pass never serves an unactivated project. Uncordoned settings (`simulator`, `desktop_control`)
-   stay explicit `settings set` actions, `-allowed-path` keeps explicit
-   declared-path validation with no `**` default, and image-project onboarding
-   remains unchanged until Ward retirement (#4634).
+1. **The App-authority writer lock replaces the Ward rig lease as the deputy's
+   bound on `prod`'s App directories** (Section
+   [10](#10-operations-and-onboarding), Environments: Prod, Dev, and
+   Ephemeral). `freesided deputy` uses `prod`'s publication authority state
+   and credentials directories only while it holds the App-authority
+   single-writer lock, only from an `ephemeral` root, only when the installed
+   `prod` daemon accepts every format this build writes, and only when a
+   running `prod` reports that it executes nothing. The deputy takes no Ward
+   rig lease, composes its driver from the root's stored instance and project
+   settings through the same stored-execution path `prod` uses, and drops its
+   start-time preflight, composition manifest, and `submit --require-composition`.
+   `prod`'s pause watcher counts a held writer lock alongside any rig lease
+   manifest as a running deputy, and `prod` keeps its rig-lease check until
+   `#4630` prunes `prelaunch` and `rig`.
 
-Rejected: continuing to pin the commit and recipe digest in the no-image
-approval digest after revision 160; defaulting `-allowed-path` to `**` (refused
-by the explicit-paths gate); writing `enabled` before profile activation; and
-changing image-project onboarding code scheduled for removal under #4634.
+Rejected: keeping a rig-lease stub for App-authority exclusion, keeping the
+deputy's `settings.json` composition path beside stored settings, and pruning
+`prelaunch`, `rig`, and `-prod-app-authority` in the same change (`#4630`).
 
-(Planned in #4615; the owner accepts the revision by merging its pull request;
-[decision note](../devlog/2026-12-11-2236-onboarding-authority-approval.md).)
+(Owner-assigned #4618, unblocking #4630; the owner accepts the revision by
+merging its pull request;
+[decision note](../devlog/2026-12-11-1615-deputy-stored-settings.md).)
 
 ## 14. Risks
 

@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -178,6 +177,7 @@ type executionPauseWaiter struct {
 	readiness     func(context.Context) (signet.RestartReadinessResponse, error)
 	restart       func()
 	leaseRoot     string
+	stateDir      string
 	retryStateDir string
 	now           func() time.Time
 	logger        *slog.Logger
@@ -251,14 +251,15 @@ func (w executionPauseWaiter) watchUnused(
 		*leaseSeen = now
 		return syncUnusedPauseCard(ctx, w.store, false, "Resolved when the pause cleared.", now)
 	}
-	present, err := daemonlock.RigManifestPresent(w.leaseRoot)
+	free, err := prodAuthorityFree(w.stateDir, w.leaseRoot)
 	if err != nil {
-		w.logger.Warn("execution pause: cannot check for a rig lease", "lease_root", w.leaseRoot, "error", err)
+		w.logger.Warn("execution pause: cannot check whether the App authority is in use",
+			"state_dir", w.stateDir, "lease_root", w.leaseRoot, "error", err)
 		return nil
 	}
-	if present {
+	if !free {
 		*leaseSeen = now
-		return syncUnusedPauseCard(ctx, w.store, false, "Resolved when a deputy run took a rig lease.", now)
+		return syncUnusedPauseCard(ctx, w.store, false, "Resolved when another process took the App authority.", now)
 	}
 	return syncUnusedPauseCard(ctx, w.store, now.Sub(*leaseSeen) >= executionPauseUnusedAfter, "", now)
 }
@@ -289,8 +290,8 @@ func syncUnusedPauseCard(ctx context.Context, st *store.Store, want bool, reason
 			return err
 		}
 		return putPauseCard(ctx, tx, unusedExecutionPauseItemPrefix, unusedExecutionPauseCode,
-			"Agent execution has been paused for over an hour with no deputy run holding a rig "+
-				"lease. This daemon serves without execution until the pause clears. Run freesided "+
+			"Agent execution has been paused for over an hour with no deputy run holding the App "+
+				"authority. This daemon serves without execution until the pause clears. Run freesided "+
 				"execution resume to restart it with execution.", at)
 	})
 }

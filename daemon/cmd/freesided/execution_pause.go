@@ -200,7 +200,7 @@ func noteRigLease(stderr io.Writer) {
 	}
 	if present, err := daemonlock.RigManifestPresent(root); err == nil && present {
 		_, _ = fmt.Fprintln(stderr, "execution resume: a production rig lease exists, so prod comes back without "+
-			"execution; once the deputy run ends, or after freesided rig recover for a stale lease, resume again")
+			"execution; once the lease holder ends, or after freesided rig recover for a stale lease, resume again")
 	}
 }
 

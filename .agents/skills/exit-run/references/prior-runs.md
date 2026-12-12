@@ -54,8 +54,8 @@ Look for each of these before and during the run; most have bitten twice.
   was submitted at 19:45:53Z and the policy set at 19:54:46Z, so the task
   ran on the lineup with no task lines, and the routing gate needed a
   composite proof from other tasks (#2386). With a routing gate, set the
-  policy and read it back after the deputy's self-check and before the
-  real submit (SKILL.md, Run the Deputy, step 1).
+  policy and read it back once `auth prepare` has adopted the enrollments
+  and before the real submit (SKILL.md, Run the Deputy, step 1).
 - **Credentials that expire between runs.** Check the Codex token and the
   provider identity before onboarding; preflight rejects them after the
   expensive steps.
@@ -106,10 +106,10 @@ Look for each of these before and during the run; most have bitten twice.
   windows move and a synthetic click can land in their terminal. Hand the
   Mac actions to them instead.
 - **A killed run is recoverable.** The retired harness's `recover`
-  completed a session the host killed. A deputy the host killed leaves a
-  stale lease that its next start on the same root recovers
-  (`docs/production-walkthrough.md`, Recover An Interrupted Deputy); a fresh
-  root would be a different run.
+  completed a session the host killed. A deputy the host killed releases the
+  App-authority writer lock on exit and its next start on the same root runs
+  startup recovery (`docs/production-walkthrough.md`, Recover An Interrupted
+  Deputy); a fresh root would be a different run.
 - **Inherited approvals get rejected.** Preflight refuses a reviewer
   configuration approval from an earlier deployment; expect to approve the
   current proposal before the first submission. A review-prompt version bump
@@ -289,10 +289,11 @@ Look for each of these before and during the run; most have bitten twice.
   -migrate` to migrate the database forward first; that is one-way,
   since a build at the older schema can no longer open it (a build at
   that schema is the other way out). A lease with only containers
-  recovers across schemas, and the deputy migrates its own root's
-  database when it recovers its own lease. A stale lease for another
-  root still blocks every deputy start on the machine until `rig
-  recover` clears it (#2201).
+  recovers across schemas. `freesided deputy` no longer takes or recovers
+  a rig lease (#4618; only `freesided prelaunch` still takes one until
+  #4630 prunes it), so a stale lease for any root blocks `prelaunch` and
+  `prod` until `freesided rig recover -state-root <root>/daemon -confirm`
+  clears it (#2201).
 - **Check the specification's criteria against the stage.** The specifier
   can write a criterion the implementer can't meet, such as opening a
   follow-up issue with no forge access. Read the criteria before approving

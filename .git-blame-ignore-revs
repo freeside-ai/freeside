@@ -178,3 +178,6 @@ e8aece1ca9e72d57bc6a7a6283b693c83e6fb60b
 
 # Move the host launcher's verbs into cordonhost (#4614)
 19c8346d75fba407c8cb838b9a524dbcb81766d0
+
+# Move the helpers prelaunch and auth prepare share out of deputy.go (#4618)
+57c349b3af3b68ccf61b6c76c74aefcecfbdd759
