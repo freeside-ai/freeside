@@ -182,9 +182,13 @@ func refuseUnfinishedDuplicateSource(
 	if err != nil {
 		return err
 	}
+	deleted, err := tx.DeletedTaskIDs(ctx)
+	if err != nil {
+		return err
+	}
 	for _, row := range tasks {
 		task := row.Value
-		if task.ProjectID == project && task.Source != nil && task.Source.WorkItemArtifactID == source &&
+		if !deleted[task.ID] && task.ProjectID == project && task.Source != nil && task.Source.WorkItemArtifactID == source &&
 			task.DisplayLifecycle(nil) == nil {
 			return &signet.UnfinishedDuplicateError{TaskID: task.ID}
 		}

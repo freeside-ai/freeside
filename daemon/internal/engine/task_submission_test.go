@@ -749,6 +749,60 @@ func TestSubmitTaskRefusesUnfinishedDuplicateOnlyWhenAsked(t *testing.T) {
 	}
 }
 
+func TestSubmitTaskAcceptsTheSourceOfADeletedTask(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	service, s, _ := newSubmitTaskHarness(t)
+	const source = "Submit me again after the first one is deleted."
+	first, err := service.Submit(ctx, flaggedSubmitCmd("cmd-1", "project-1", source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := s.ServerState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cancellationID string
+	if err := s.Write(ctx, func(tx *store.WriteTx) error {
+		receipt, _, err := tx.DeleteTask(ctx, domain.DeleteTaskRequest{
+			CommandID: "delete-first", DeviceID: "device-1", TaskID: first.Submission.TaskID, ProjectID: "project-1",
+			ExpectedSyncEpoch: state.SyncEpoch, ExpectedEntityVersion: state.Revision,
+		}, time.Now().UTC())
+		if err != nil {
+			return err
+		}
+		cancellationID = *receipt.CancellationRequestID
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var duplicate *signet.UnfinishedDuplicateError
+	if _, err := service.Submit(ctx, flaggedSubmitCmd("cmd-2", "project-1", source)); !errors.As(err, &duplicate) {
+		t.Fatalf("resubmission while the delete waits = %v, want UnfinishedDuplicateError", err)
+	}
+	if err := s.Write(ctx, func(tx *store.WriteTx) error {
+		cancellation, err := tx.GetTaskCancellation(ctx, cancellationID)
+		if err != nil {
+			return err
+		}
+		_, err = tx.AcknowledgeTaskCancellation(ctx, domain.TaskCancellationAcknowledgement{
+			ID: "ack-delete-first", RequestID: cancellation.RequestID, TargetDigest: cancellation.TargetDigest,
+			State: domain.TaskCancellationConfirmed, EvidenceDigest: domain.Digest("sha256:" + strings.Repeat("6", 64)),
+			RecordedAt: time.Now().UTC(),
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	second, err := service.Submit(ctx, flaggedSubmitCmd("cmd-2", "project-1", source))
+	if err != nil {
+		t.Fatalf("resubmission after the delete: %v", err)
+	}
+	if second.Submission.TaskID == first.Submission.TaskID {
+		t.Fatalf("resubmission reused the deleted task %s", first.Submission.TaskID)
+	}
+}
+
 func TestSubmitTaskConcurrentFlaggedDuplicatesAcceptOne(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
