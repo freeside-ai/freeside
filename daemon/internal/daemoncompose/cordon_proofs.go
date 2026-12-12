@@ -49,7 +49,7 @@ type hostProof struct {
 	suite  cordonSuite
 	digest func() domain.Digest
 
-	pass        sync.Mutex
+	pass        sync.RWMutex
 	provedUnder domain.Digest
 	passed      bool
 	provedOn    string
@@ -214,26 +214,28 @@ func errDesktopPass(at hostClass) error {
 }
 
 func (p *cordonProofs) preJobNamedHost(ctx context.Context, at hostClass, h *hostProof) error {
-	if !h.pass.TryLock() {
+	if !h.pass.TryRLock() {
 		return fmt.Errorf("cordon proofs: a full pass of %s is running on host %q", at.class, at.host)
 	}
 	current := h.provedUnder == h.digest()
-	h.pass.Unlock()
+	h.pass.RUnlock()
 	if !current {
 		return fmt.Errorf("cordon proofs: host %q's %s configuration changed since its last full pass", at.host, at.class)
 	}
-	ctx, cancel := context.WithTimeout(ctx, namedHostProbeTimeout)
+	probeCtx, cancel := context.WithTimeout(ctx, namedHostProbeTimeout)
 	defer cancel()
-	err := h.suite.ProbeBeforeJob(ctx)
+	err := h.suite.ProbeBeforeJob(probeCtx)
 	if err == nil {
 		return nil
 	}
+	noAnswer := errors.Is(err, cordonhost.ErrNoAnswer)
+	jobCanceled := noAnswer && ctx.Err() != nil
 	var failed *cordon.ConformanceFailure
 	undeclared := errors.As(err, &failed) && failed.Check == cordon.CheckDeclaration
-	if h.pass.TryLock() {
+	if !jobCanceled && h.pass.TryLock() {
 		defer h.pass.Unlock()
 		switch {
-		case errors.Is(err, cordonhost.ErrNoAnswer), undeclared && h.passed, p.desktopWithheld(at, err):
+		case noAnswer, undeclared && h.passed, p.desktopWithheld(at, err):
 			h.provedUnder = ""
 		case failed != nil:
 			h.passed = false

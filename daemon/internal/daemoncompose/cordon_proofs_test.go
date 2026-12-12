@@ -503,6 +503,50 @@ func testPreJobWaitsOnNoHost(t *testing.T, proofs *cordonProofs, at hostClass) {
 	})
 }
 
+func TestAJobCanceledDuringItsProbeLeavesTheHostsProof(t *testing.T) {
+	t.Parallel()
+	_, proofs, _ := twoHostProofs(t)
+	synctest.Test(t, func(t *testing.T) {
+		at := hostClass{proofsHostB, domain.BackendCordonedHostProcess}
+		h := &hostProof{suite: silentSuite{}, digest: func() domain.Digest { return proofsDigest }, provedUnder: proofsDigest}
+		proofs.proofs[at] = h
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if err := proofs.PreJob(ctx, at.host, at.class); !errors.Is(err, cordonhost.ErrNoAnswer) {
+			t.Fatalf("a job canceled during its probe = %v, want no answer", err)
+		}
+		if h.provedUnder != proofsDigest {
+			t.Fatal("one job's cancellation took the host's proof from every other")
+		}
+	})
+}
+
+func TestTwoJobsOnANamedHostNeverRefuseEachOther(t *testing.T) {
+	t.Parallel()
+	_, proofs, _ := twoHostProofs(t)
+	synctest.Test(t, func(t *testing.T) {
+		at := hostClass{proofsHostB, domain.BackendCordonedHostProcess}
+		slowDigest := func() domain.Digest {
+			time.Sleep(time.Second)
+			return proofsDigest
+		}
+		proofs.proofs[at] = &hostProof{suite: answeringSuite{}, digest: slowDigest, provedUnder: proofsDigest}
+		errs := make(chan error, 2)
+		for range 2 {
+			go func() { errs <- proofs.PreJob(t.Context(), at.host, at.class) }()
+		}
+		if err := errors.Join(<-errs, <-errs); err != nil {
+			t.Fatalf("two jobs starting together = %v, want both proved", err)
+		}
+	})
+}
+
+type answeringSuite struct{}
+
+func (answeringSuite) Full(context.Context) error { return nil }
+
+func (answeringSuite) ProbeBeforeJob(context.Context) error { return nil }
+
 type silentSuite struct{}
 
 func (silentSuite) Full(ctx context.Context) error { return silentSuite{}.ProbeBeforeJob(ctx) }
