@@ -219,7 +219,10 @@ func reportsError(stdout []byte) bool {
 }
 
 func commandArgs(model, effort, prompt string) []string {
-	args := []string{"-p", "--output-format", "json", "--model", model}
+	args := []string{"-p", "--output-format", "json"}
+	if model != "" {
+		args = append(args, "--model", model)
+	}
 	if effort != "" {
 		args = append(args, "--effort", effort)
 	}
