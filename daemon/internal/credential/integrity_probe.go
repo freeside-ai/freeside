@@ -356,17 +356,14 @@ func (p IntegrityProbe) observe(
 ) (storeObservation, error) {
 	switch enrollment.HarnessClient {
 	case domain.HarnessClientClaudeCode:
-		if p.HostTokens != nil && generation.StoreManifestDigest != nil {
-			if entry, err := p.HostTokens.Read(generation.AuthStoreVolume); err == nil && entry.Matches(*generation.StoreManifestDigest) {
-				if _, err := runnerio.NewSetupToken(entry.Token); err == nil {
-					digests := make([]domain.Digest, 0, 1+len(entry.VolumeDigests))
-					digests = append(digests, entry.TokenDigest)
-					digests = append(digests, entry.VolumeDigests...)
-					return storeObservation{digests: digests}, nil
-				}
-			}
+		digests, hostErr := p.observeHostToken(generation)
+		if hostErr == nil {
+			return storeObservation{digests: digests}, nil
 		}
 		seen, err := p.ObserveSetupToken(ctx, generation.AuthStoreVolume)
+		if errors.Is(err, runnerio.ErrCredentialStoreAbsent) {
+			return observeHostTokenAlone(hostErr, err)
+		}
 		if err != nil {
 			return storeObservation{}, err
 		}
@@ -383,6 +380,43 @@ func (p IntegrityProbe) observe(
 	case domain.HarnessClientAntigravityCLI:
 	}
 	return storeObservation{}, fmt.Errorf("harness client %q has no integrity observation", enrollment.HarnessClient)
+}
+
+var (
+	errHostTokenAbsent  = errors.New("host token entry is absent")
+	errHostTokenCorrupt = errors.New("host token entry is damaged or does not match its generation")
+)
+
+func (p IntegrityProbe) observeHostToken(generation domain.EnrollmentGeneration) ([]domain.Digest, error) {
+	if p.HostTokens == nil {
+		return nil, errHostTokenAbsent
+	}
+	entry, err := p.HostTokens.Read(generation.AuthStoreVolume)
+	switch {
+	case errors.Is(err, claudetoken.ErrAbsent), errors.Is(err, claudetoken.ErrInvalidName):
+		return nil, errHostTokenAbsent
+	case errors.Is(err, claudetoken.ErrDamaged):
+		return nil, errHostTokenCorrupt
+	case err != nil:
+		return nil, err
+	}
+	if generation.StoreManifestDigest == nil || !entry.Matches(*generation.StoreManifestDigest) {
+		return nil, errHostTokenCorrupt
+	}
+	if _, err := runnerio.NewSetupToken(entry.Token); err != nil {
+		return nil, errHostTokenCorrupt
+	}
+	return append([]domain.Digest{entry.TokenDigest}, entry.VolumeDigests...), nil
+}
+
+func observeHostTokenAlone(hostErr, volumeAbsent error) (storeObservation, error) {
+	switch {
+	case errors.Is(hostErr, errHostTokenAbsent):
+		return storeObservation{}, volumeAbsent
+	case errors.Is(hostErr, errHostTokenCorrupt):
+		return storeObservation{}, nil
+	}
+	return storeObservation{}, hostErr
 }
 
 func classifyIntegrity(

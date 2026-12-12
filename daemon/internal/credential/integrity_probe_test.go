@@ -926,6 +926,73 @@ func TestIntegrityProbeFallsBackToVolumeForNonMatchingAndDamagedHostEntries(t *t
 	}
 }
 
+func TestIntegrityProbeJudgesTheHostEntryAloneWhenTheVolumeIsAbsent(t *testing.T) {
+	t.Parallel()
+	const volume = "claude-main-auth"
+	tokenBytes := []byte(readSentinelToken)
+	recorded := domain.Digest(contentaddr.Sum(tokenBytes))
+	write := func(t *testing.T, dir string, token []byte) {
+		t.Helper()
+		hostTokens, err := claudetoken.Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := hostTokens.Write(volume, token, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		prepare func(t *testing.T, dir string)
+		skipped credential.IntegritySkipReason
+		corrupt bool
+	}{
+		{name: "damaged", corrupt: true, prepare: func(t *testing.T, dir string) {
+			write(t, dir, tokenBytes)
+			if err := os.WriteFile(filepath.Join(dir, volume+".token"), []byte("other bytes"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "not matching", corrupt: true, prepare: func(t *testing.T, dir string) {
+			write(t, dir, []byte("sk-ant-"+"oat-STALE-PROBE-0123456789abcdefghijklmnopqrstuv"))
+		}},
+		{name: "absent", skipped: credential.IntegritySkipStoreAbsent, prepare: func(*testing.T, string) {}},
+		{name: "unreadable", skipped: credential.IntegritySkipObservationFailed, prepare: func(t *testing.T, dir string) {
+			write(t, dir, tokenBytes)
+			if err := os.Chmod(filepath.Join(dir, volume+".token"), 0o644); err != nil { //nolint:gosec // the store must refuse this mode
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newProbeRig(t)
+			id := r.enrollClaude("claude-main", recorded)
+			r.setupToken[volume] = func() (runnerio.SetupTokenIntegrity, error) {
+				return runnerio.SetupTokenIntegrity{}, runnerio.ErrCredentialStoreAbsent
+			}
+			dir := filepath.Join(t.TempDir(), "claude-tokens")
+			tc.prepare(t, dir)
+			hostTokens, err := claudetoken.OpenReadOnly(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			probe := r.probe()
+			probe.HostTokens = hostTokens
+			results, err := probe.Run(context.Background())
+			if err != nil || len(results) != 1 {
+				t.Fatalf("probe pass = %+v, %v", results, err)
+			}
+			var want []domain.CredentialIntegrityFinding
+			if tc.corrupt {
+				want = []domain.CredentialIntegrityFinding{domain.CredentialIntegrityCorruption}
+			}
+			if results[0].Skipped != tc.skipped || !sameFindings(r.marks(id, 1), want...) {
+				t.Errorf("result = %+v, want skip %q and corruption %v", results[0], tc.skipped, tc.corrupt)
+			}
+		})
+	}
+}
+
 func (r *probeRig) enrollAntigravity(id domain.AuthIdentityID, volume string) domain.ClientEnrollmentID {
 	r.t.Helper()
 	identity, bootstrap := antigravityEnrollmentFixture(id, volume)
