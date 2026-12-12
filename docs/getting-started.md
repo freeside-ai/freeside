@@ -148,21 +148,37 @@ Prepare these pieces in order, using the linked instructions:
    uses Claude for execution and Codex for review. It also needs an exact
    repository base, allowed paths, trusted prompt packages, and an approved
    verification recipe.
-3. **Repository and verification.** `freesided onboard <owner/name>` resolves
-   the App installation, audits the repository, asks you to approve its trust
-   profile (the rules for working on that repository), and builds its project
-   image from the prepared base image. The
-   [daemon guide](../daemon/README.md#operational-commands) explains the
-   required inputs and approval sequence; the bare command name here is not a
-   complete onboarding invocation. Run it on the installed daemon's
-   database with that daemon stopped, since it refuses a database a daemon
-   holds.
-4. **Settings, execution, and submission.** Store the run's settings on the
-   installed daemon, turn on its `execution` switch and the project's
-   `enabled` switch, restart it on them, and submit the task, as
+3. **Repository and authority approval.** `freesided onboard <owner/name> -no-image`
+   resolves the App installation, audits the repository at its default branch's
+   live tip, asks you to approve its authority (trust profile, installation,
+   and project identity, base ref, and allowed paths), and writes the project's
+   unset settings (`repository`, `allowed_paths`, `approved_recipe`,
+   `recipe_binding`, and `enabled` after activation). On an executing `prod`,
+   run it directly against the live daemon without stopping it (pass
+   `-state-dir` too when `prod` is stopped):
+
+   ```sh
+   DB="$HOME/Library/Application Support/Freeside/daemon/freeside.db"
+   freesided onboard <owner/name> -db "$DB" -no-image \
+     -repository-id "$(gh api repos/<owner/name> --jq .id)" \
+     -review-config-digest <sha256:...> \
+     -allowed-path 'src/**'
+   # After completing the GitHub App installation if prompted, resume to review,
+   # then rerun with -approve <approval_digest> (and -resume while an intent is open).
+   ```
+
+   The [daemon guide](../daemon/README.md#operational-commands) explains the
+   pending-intent `-resume` flow, flag defaults, and when the stop-and-start
+   procedure still applies (for example, re-reviewing a repository `prod`
+   already serves).
+4. **Execution and submission.** On an executing `prod` that already serves a
+   no-image project, `prod` picks up the newly approved project within a minute
+   without a restart. For the first project (or a `prod` that started without
+   any no-image project), store the instance settings, turn on `execution`, and
+   pause and resume `prod` as
    [Run The Installed Daemon From Its Settings](../daemon/README.md#run-the-installed-daemon-from-its-settings)
-   describes in order. Restart it on the settings, wait until `execution
-   status` reports `"executes":true`, and only then submit:
+   describes, wait until `execution status` reports `"executes":true`, and
+   submit:
 
    ```sh
    DB="$HOME/Library/Application Support/Freeside/daemon/freeside.db"

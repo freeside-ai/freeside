@@ -1935,7 +1935,9 @@ func TestOnboardNoImageBindingFailureLeavesNoInactiveProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.req.ApprovalDigest = review.ApprovalDigest
-	f.onboard.Bindings = func(context.Context, *store.WriteTx, domain.ProjectID, domain.RecipeBinding) error {
+	f.onboard.Bindings = func(
+		context.Context, *store.WriteTx, domain.ProjectID, domain.ProjectSettingsSection, json.RawMessage,
+	) error {
 		return errors.New("binding refused")
 	}
 	if _, err := f.onboard.Run(t.Context(), f.req); err == nil {

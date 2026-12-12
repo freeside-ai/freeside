@@ -5640,3 +5640,33 @@ Ward.
 decision 5, answering #4661's hand-back; the owner accepts the
 revision by merging its pull request;
 [decision note](../../devlog/2026-12-11-0129-retire-ward-and-images.md).)
+
+## Revision 164 ("Authority-Only No-Image Onboarding"):
+
+1. **No-image onboarding approves authority only and writes unset project
+   settings** (Sections [5.5](../plan.md#55-the-ci-trust-boundary),
+   [10](../plan.md#10-operations-and-onboarding), and [14](../plan.md#14-risks)). A
+   no-image onboarding approval binds only authority fields (the trust profile
+   digest, the GitHub App installation review, and the project's identity,
+   repository, base ref, and sorted `allowed_paths`), never the commit SHA or
+   `.freeside/verify.json`, because cordoned verification already reads the
+   recipe from the default branch (revision 160). Reviews and approvals audit
+   the live tip, re-reviews carry forward across tip and recipe movement when
+   authority and stored settings match, and first approval writes unset
+   `repository`, `allowed_paths`, `approved_recipe`, and `recipe_binding`
+   (reading `.freeside/verify.json` from GitHub at the audited commit when
+   `recipe_binding` is unset, or copying an unset `approved_recipe` from a
+   stored `recipe_binding`) in the same write as the inactive profile, then
+   writes `enabled: true` in its own write after profile activation so #4613's
+   live pass never serves an unactivated project. Uncordoned settings (`simulator`, `desktop_control`)
+   stay explicit `settings set` actions, `-allowed-path` keeps explicit
+   declared-path validation with no `**` default, and image-project onboarding
+   remains unchanged until Ward retirement (#4634).
+
+Rejected: continuing to pin the commit and recipe digest in the no-image
+approval digest after revision 160; defaulting `-allowed-path` to `**` (refused
+by the explicit-paths gate); writing `enabled` before profile activation; and
+changing image-project onboarding code scheduled for removal under #4634.
+
+(Planned in #4615; the owner accepts the revision by merging its pull request;
+[decision note](../../devlog/2026-12-11-2236-onboarding-authority-approval.md).)

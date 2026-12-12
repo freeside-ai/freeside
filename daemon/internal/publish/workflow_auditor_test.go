@@ -493,3 +493,53 @@ jobs:
 		t.Fatal("unparsable issues workflow succeeded")
 	}
 }
+
+func TestGitHubWorkflowAuditorRepositoryFileAndDefaultBranch(t *testing.T) {
+	t.Parallel()
+	const recipeBody = `{"commands":[["go","test","./..."]],"capture":"none"}`
+	server := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); !strings.HasPrefix(got, "Bearer ") {
+			t.Errorf("%s has no bearer token", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/repos/freeside-ai/evidence-repo":
+			_, _ = w.Write([]byte(`{"id":44,"default_branch":"main"}`))
+		case "/repos/freeside-ai/bad-branch":
+			_, _ = w.Write([]byte(`{"id":45,"default_branch":"refs/heads/main"}`))
+		case "/repos/freeside-ai/evidence-repo/contents/.freeside/verify.json":
+			if r.URL.Query().Get("ref") != "abc123" {
+				http.NotFound(w, r)
+				return
+			}
+			encoded := base64.StdEncoding.EncodeToString([]byte(recipeBody))
+			_, _ = fmt.Fprintf(w, `{"type":"file","encoding":"base64","content":%q,"sha":"recipe-blob","path":".freeside/verify.json"}`, encoded)
+		default:
+			http.NotFound(w, r)
+		}
+	})))
+	defer server.Close()
+	auditor, err := publish.NewGitHubWorkflowAuditor(testTokenSource(), server.Client(), server.URL, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := auditor.RepositoryFile(t.Context(), "freeside-ai/evidence-repo", ".freeside/verify.json", "abc123")
+	if err != nil || string(got) != recipeBody {
+		t.Fatalf("RepositoryFile = %q, %v; want %q", got, err, recipeBody)
+	}
+	_, err = auditor.RepositoryFile(t.Context(), "freeside-ai/evidence-repo", ".freeside/verify.json", "missing")
+	var apiErr *publish.APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusNotFound {
+		t.Fatalf("missing file err = %v, want 404 APIError", err)
+	}
+	if _, err := auditor.RepositoryFile(t.Context(), "freeside-ai/evidence-repo", "../secret", "abc123"); err == nil {
+		t.Fatal("RepositoryFile accepted non-canonical path")
+	}
+	repoID, branch, err := auditor.DefaultBranch(t.Context(), "freeside-ai/evidence-repo")
+	if err != nil || repoID != 44 || branch != "main" {
+		t.Fatalf("DefaultBranch = (%d, %q, %v), want (44, main, nil)", repoID, branch, err)
+	}
+	if _, _, err := auditor.DefaultBranch(t.Context(), "freeside-ai/bad-branch"); err == nil {
+		t.Fatal("DefaultBranch accepted refs/heads/ branch")
+	}
+}

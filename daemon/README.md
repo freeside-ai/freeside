@@ -3997,20 +3997,21 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   has, less the launch-only ones `import` lists below; `agent_image` is
   the file's `images.agent`, and `host_tools.container` is new, because
   `settings.json` doesn't hold it.
-- **A project binds its recipe with an image or a recipe binding.** It
-  sets exactly one of `agent_image` and `recipe_binding` (`repository`,
-  `repository_id`, `commit_sha`, `recipe_digest`), the binding for a
-  project with no project image: the recipe read from the repository at
-  the reviewed commit and bound by its digest. A set that would leave both
-  set is refused, and so is a binding with `execution_mode` set to `ward`, since
+- **A project binds its recipe with an image or a recipe binding.** It sets
+  exactly one of `agent_image` and `recipe_binding` (`repository`,
+  `repository_id`, `commit_sha`, `recipe_digest`), the binding for a project
+  with no project image: the recipe read from GitHub at the audited live tip
+  on first approval and bound by its digest. A set that would leave both set
+  is refused, and so is a binding with `execution_mode` set to `ward`, since
   the warded writer runs in the project image, and one with
   `slot_verification` on, since a project with no image has no slot; to
-  switch, clear one, then set the other. `freesided onboard -no-image` writes the binding the owner
-  approved, through the same write as `set`. The binding's
-  `repository_id` must match the project's
-  `projects` row, and a run also refuses a binding whose repository is not
-  the `repository` section's or whose `recipe_digest` is not
-  `approved_recipe`. An admission pins the binding by value, and every
+  switch, clear one, then set the other. `freesided onboard -no-image`
+  writes the unset `repository`, `allowed_paths`, `approved_recipe`,
+  `recipe_binding`, and (after activation) `enabled` sections through the
+  same write as `set`. The binding's `repository_id` must match the
+  project's `projects` row, and a run also refuses a binding whose
+  repository is not the `repository` section's or whose `recipe_digest` is
+  not `approved_recipe`. An admission pins the binding by value, and every
   proof binds the digest of the recipe that verified it, re-checked against
   approved recipes and recorded default-branch recipes at each use. Multiple
   no-image projects may be served alongside image projects (#4612, absorbing
@@ -4018,8 +4019,9 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   image is refused, leaving the conflicting projects out under a
   `project_image` host check. Every candidate of a no-image project, and
   every cordoned-mode candidate of a moved image project, verifies as
-  cordoned checks using `.freeside/verify.json` read from the daemon-observed
-  default-branch commit that anchors the cycle (Verify A Cordoned Candidate).
+  cordoned checks using `.freeside/verify.json` read from the
+  daemon-observed default-branch commit that anchors the cycle (Verify A
+  Cordoned Candidate).
 - **`retained_recipes` keeps a replaced recipe's evidence readable.** It
   takes a list of sha256 digests the project approved before, none
   repeated, and refuses an empty list; `-clear` removes it. The store
@@ -4188,9 +4190,10 @@ freesided settings import -db "$DB" -settings "$ROOT/daemon/settings.json" \
   sections. Like `freesided settings show`, it writes nothing and runs no
   settings gate; the read serves what is stored, which is not a grant,
   because the gates re-check a record when they use it. Every settings write
-  (`settings set`, `settings import`, no-image onboarding's recipe binding, or
-  an execution pause or resume) advances the sync revision so a client knows
-  when to read again, and `GET /health` advertises the `settings` feature.
+  (`settings set`, `settings import`, no-image onboarding's project
+  sections, or an execution pause or resume) advances the sync revision so a
+  client knows when to read again, and `GET /health` advertises the
+  `settings` feature.
 
 **Import a deputy settings file once.** `settings import` turns a deputy
 `settings.json` into both scopes' records, one revision per set section,
@@ -4442,43 +4445,61 @@ a repository whose project isn't enabled. One profile that differs holds
 every project's unattended attempts, so check the others before onboarding
 this one.
 
-1. **Onboard while `prod` runs.** Run `freesided onboard -db "$DB" ...` for the
-   new repository (Onboard Freeside for this repository): the initial run that
-   records an intent, `-resume`, `-replace-intent`, `-recover-installation`,
-   `-approve`, and `-no-image` all run inside `prod` over its control socket
-   under the App authority writer lock `prod` already holds. At most one
-   onboarding command runs in the daemon at a time; a second command is refused
-   until the first finishes or is interrupted. Progress and
-   heartbeat notices stream to stderr while the command runs, interrupting the
-   CLI cancels the in-daemon command, and an image build shares `prod`'s build
-   gate, builder turn, memory reservation, build time limit (one hour of its
-   own work by default, paused while waiting for the builder turn), and
-   `image_build` running-work count. Other served projects keep running, and
-   `prod` holds any submission for the new project until a start serves it.
-2. **Store and enable the project's settings.** Set the new project's sections,
-   its `execution_mode` to `ward` (none for a project with no project image),
-   and its `enabled` switch (steps 2 and 3 of Run The Installed Daemon From Its
-   Settings) while `prod` runs.
-3. **Pause and resume once.** Run `freesided execution pause -db "$DB"` to
-   finish running work and restart `prod` without execution, then run
-   `freesided execution resume -db "$DB"` to clear the pause and restart `prod`
-   serving both projects. Skip this step for a project without a project image
-   when `prod` already serves one: within a minute of step 2, `prod` serves it
-   (Projects Left Out And The Seed Root). Confirm as in step 5 of Run The Installed Daemon From
-   Its Settings, and that no `project_left_out` card is open.
+1. **Onboard while `prod` runs.** Run `freesided onboard <owner/name> -db
+   "$DB" ...` for the new repository (Onboard Freeside for this repository):
+   the initial run that records an intent, `-resume`, `-replace-intent`,
+   `-recover-installation`, `-approve`, and `-no-image` all run inside
+   `prod` over its control socket under the App authority writer lock `prod`
+   already holds. For a project without a project image, `-no-image` needs
+   only the repository, `-db`, `-review-config-digest`, repeatable
+   `-allowed-path` (such as `src/**`), and `-repository-id` on the run that
+   opens an intent; `-state-dir`, `-registration-id`, `-account`,
+   `-account-id`, `-installation-id`, `-base-ref`, and `-project` default
+   automatically, and the approval writes `repository`, `allowed_paths`,
+   `approved_recipe`, `recipe_binding`, and (after activation) `enabled`. At
+   most one onboarding command runs in the daemon at a time; a second
+   command is refused until the first finishes or is interrupted. Progress
+   and heartbeat notices stream to stderr while the command runs,
+   interrupting the CLI cancels the in-daemon command, and an image build
+   shares `prod`'s build gate, builder turn, memory reservation, build time
+   limit (one hour of its own work by default, paused while waiting for the
+   builder turn), and `image_build` running-work count. Other served
+   projects keep running, and `prod` holds any submission for the new
+   project until a start serves it.
+2. **Store and enable the project's settings (image projects only).** For a
+   project with a project image, set the new project's sections, its
+   `execution_mode` to `ward`, and its `enabled` switch (steps 2 and 3 of
+   Run The Installed Daemon From Its Settings) while `prod` runs. Skip this
+   step for a project without a project image: `-no-image` approval already
+   writes `repository`, `allowed_paths`, `approved_recipe`,
+   `recipe_binding`, and `enabled`. Only uncordoned settings (`simulator` or
+   `desktop_control`) stay explicit `freesided settings set` runs.
+3. **Wait for `prod` to serve it, or pause and resume once.** For a project
+   without a project image on a `prod` that already serves one, `prod`
+   serves it within a minute of the approval (Projects Left Out And The Seed
+   Root); no pause and resume is needed. For a project with a project image,
+   or when `prod` started serving no project without a project image (in
+   which case the live pass raises a `project_left_out` card), run
+   `freesided execution pause -db "$DB"` to finish running work and restart
+   `prod` without execution, then run `freesided execution resume -db "$DB"`
+   to clear the pause and restart `prod` serving every project. Confirm as
+   in step 5 of Run The Installed Daemon From Its Settings, and that no
+   `project_left_out` card is open.
 
 #### Stop-And-Start Procedure (Refused Cases)
 
 In-daemon onboarding refuses and writes nothing when: the daemon is not an
-executing `prod` (a non-`prod` daemon such as `dev`, `staging`, or a deputy, or
-a `prod` running without execution); `-repository-id` is already served by the running
-daemon (re-onboarding a served repository); `-state-dir`, `-credentials-dir`,
-`-git`, `-container`, or `-temp-dir` disagrees with what the daemon uses;
-`-recipe` names a path under `/dev` or something other than a regular file
-(such as a FIFO or process substitution); an
-execution pause or update drain is in force; or an image approval needs a build
-on a daemon configured with no image-build wiring. In those cases, follow these
-five steps (nothing runs between steps 1 and 5):
+executing `prod` (a non-`prod` daemon such as `dev`, `staging`, or a deputy,
+or a `prod` running without execution); the resolved repository ID is
+already served by the running daemon (re-reviewing a served repository still
+needs this stop-and-start procedure); `-state-dir`, `-credentials-dir`,
+`-git`, `-container`, or `-temp-dir` disagrees with what the daemon uses
+(omitting `-state-dir` with `-no-image` uses the daemon's); `-recipe` on an
+image run names a path under `/dev` or something other than a regular file
+(such as a FIFO or process substitution); an execution pause or update drain
+is in force; or an image approval needs a build on a daemon configured with
+no image-build wiring. In those cases, follow these five steps (nothing runs
+between steps 1 and 5):
 
 1. **Pause.** `freesided execution pause -db "$DB"`. `prod` starts no new
    work, finishes what is running, releases the App authority's writer
@@ -5960,40 +5981,87 @@ moved destination, a pending installation, or a commit the checkout can't
 read. Onboarding also prints one `onboard:` line per change to stderr. A
 first onboarding shows no changes.
 
-**A project with no project image onboards with `-no-image -project <id>`.**
-It reviews the repository and its recipe through the steps above, and builds
-nothing: it starts no container runtime, reads no base image, and moves no
+**A project with no project image onboards with `-no-image`.** It approves
+authority only at the base ref's live tip, reads `.freeside/verify.json`
+from GitHub with the onboarding read-only token, and builds nothing: it
+starts no container runtime, reads no base image, and moves no
 admitted-image pointer.
 
-- **Flags.** `-project` names the project whose settings it writes, and is
-  refused without `-no-image`. `-base-image` and `-base-build-ref` aren't
-  required, and every flag that shapes an image build or runs one
-  (`-base-image`, `-base-build-ref`, `-registry`, `-local-registry-port`,
-  `-image-name`, `-ref-tag`, `-dns`, `-build-proxy`, `-go-module-dir`,
-  `-swift-package-dir`, `-container`, `-temp-dir`) is refused.
-- **The recipe comes from the commit.** `-source` is required, `-recipe` is
-  refused, and the binding names the recipe `.freeside/verify.json` holds at
-  the reviewed commit. A moved tip's recipe is read the same way.
+```sh
+freesided onboard <owner/name> \
+  -db "$DB" -no-image \
+  -repository-id "$(gh api repos/<owner/name> --jq .id)" \
+  -review-config-digest <sha256:...> \
+  -allowed-path 'src/**'
+```
+
+- **Flags and defaults.** `-review-config-digest` stays required (it is an
+  authority field). Repeatable `-allowed-path` has no default (the settings
+  gate refuses match-everything patterns such as `**`); it is required on
+  the review and approval while the project has no stored `allowed_paths`,
+  and defaults to the stored value otherwise. `-project` defaults to the
+  repository name after the slash (and is refused without `-no-image`, as is
+  `-allowed-path`). `-registration-id` defaults to the keystore's only App;
+  `-account`, `-account-id`, and `-installation-id` default from that
+  registration's single matching trusted installation (or the pending intent
+  on `-resume`); `-repository-id` defaults from the pending intent on
+  `-resume` or the project's stored `repository` section (and stays required
+  when opening an intent for a new repository); `-base-ref` defaults to the
+  stored base ref or the repository's GitHub default branch; and against a
+  running `prod`, `-state-dir` defaults to the daemon's (when stopped,
+  `-state-dir` is still required). `-commit`, `-source`, `-recipe`, and
+  every image-build flag (`-base-image`, `-base-build-ref`, `-registry`,
+  `-local-registry-port`, `-image-name`, `-ref-tag`, `-dns`, `-build-proxy`,
+  `-go-module-dir`, `-swift-package-dir`, `-container`, `-temp-dir`) are
+  refused.
 - **What it refuses before any review or installation request.** A project
   whose settings have an `agent_image`, since onboarding converts no image
   project; one whose `repository` section names another repository or base
-  ref, or whose `projects` row names another repository; and one whose
-  `execution_mode` is `ward`, since that writer runs in a project image.
-- **The review.** It prints `recipe_binding` (the project, repository,
-  commit, and recipe digest) where an image review prints `image_request`.
-  Its approval digest has its own form, so an approval of one kind never
-  applies to the other. A changed recipe shows as a change. It never carries
-  an approval forward: every review needs `-approve`.
-- **The approval.** `-approve <approval_digest>` records the profile and
-  the project's `recipe_binding` section in one write, before the profile
-  activates, with your account as `set_by`. A rerun after a failed
-  activation adds no second revision. At a moved tip the approval applies as
-  step 5 says, with the recipe binding in the image's place, and binds the
-  tip's commit.
-- **The other settings stay yours.** Onboarding writes only
-  `recipe_binding`. Set `repository`, `allowed_paths`, and `approved_recipe`
-  (to the bound recipe's digest) with `freesided settings set`, and the
-  instance's `images.agent_base`.
+  ref, or whose `projects` row names another repository; one whose stored
+  `allowed_paths` differs from `-allowed-path`; one whose stored
+  `recipe_binding` names another repository or repository ID, or disagrees
+  with a stored `approved_recipe`; and one whose `execution_mode` is `ward`
+  or whose `slot_verification` is on, since both need a project image.
+- **The review and carry-forward.** The review audits the base ref's live
+  tip and prints `project` (`project_id`, `repository`, `repository_id`,
+  `base_ref`, and sorted `allowed_paths`) where an image review prints
+  `image_request`. Its approval digest
+  (`freeside.onboard-approval-no-image/v2`) binds the profile digest, the
+  installation review, and `project`, with no commit and no recipe digest,
+  so moving the tip or editing `.freeside/verify.json` never invalidates the
+  digest by itself. A re-review completes with `carried: true`, no
+  `-approve`, and no new settings revision when the installation is trusted,
+  the proposed profile digest equals the active one, the project's stored
+  `repository` and `allowed_paths` match, and a `recipe_binding` is stored,
+  whatever recipe the tip now holds. A carried review writes no settings, so
+  when `approved_recipe` or `enabled` is still unset, rerun with `-approve`
+  and the printed digest to write it. Any authority change returns
+  `review_required` (or refuses an old digest with the changed profile
+  fields when workflows changed, or otherwise notes that a flag, an allowed
+  path, or the installation differs from the review).
+- **The approval writes the project's settings.** `-approve
+  <approval_digest>` reads `.freeside/verify.json` from GitHub at the
+  audited commit only when `recipe_binding` is unset (refusing before any
+  write if it is missing, unreadable, or unparseable); when `recipe_binding`
+  is already stored and `approved_recipe` is unset, it writes
+  `approved_recipe` from the stored binding's digest without reading the tip
+  recipe. In one write it records the inactive trust profile and each unset
+  section of `repository`, `allowed_paths`, `approved_recipe`, and
+  `recipe_binding` (with your account as `set_by`), never overwriting a set
+  section. After
+  the profile activates, if `enabled` is unset it writes `{"enabled":true}`
+  in a second write, never before activation; if that last write fails, it
+  reports that the profile is active and `enabled` is still unset. A rerun
+  after a failed activation or a second approval adds no duplicate
+  revisions. Onboarding never reads or writes `simulator` or
+  `desktop_control`; turning either on stays an explicit `freesided settings
+  set`.
+- **When `prod` serves it.** An executing `prod` that already serves at
+  least one no-image project serves the newly approved project within a
+  minute with no restart; a `prod` that started serving no no-image project
+  leaves it out with a `project_left_out` card until one pause and resume.
+  Re-reviewing a repository `prod` already serves still needs the
+  stop-and-start procedure.
 
 The installed daemon serves the project alongside other no-image and image
 projects (#4612, absorbing #3825), and verifies its candidates as cordoned

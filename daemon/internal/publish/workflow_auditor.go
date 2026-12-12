@@ -147,6 +147,40 @@ func (a *GitHubWorkflowAuditor) Audit(ctx context.Context, repoName, baseRef str
 	return domain.WorkflowAudit{}, errors.New("workflow audit: base ref changed during both collection attempts")
 }
 
+func (a *GitHubWorkflowAuditor) RepositoryFile(ctx context.Context, repoName, filePath, commitSHA string) ([]byte, error) {
+	repo, err := parseRepo(repoName)
+	if err != nil {
+		return nil, fmt.Errorf("read repository file: %w", err)
+	}
+	clean := path.Clean(filePath)
+	if filePath == "" || clean != filePath || strings.HasPrefix(clean, "/") || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
+		return nil, fmt.Errorf("read repository file: invalid path %q", filePath)
+	}
+	if commitSHA == "" {
+		return nil, errors.New("read repository file: empty commit")
+	}
+	content, _, err := a.repositoryContent(ctx, repo, filePath, commitSHA)
+	if err != nil {
+		return nil, fmt.Errorf("read repository file %s at %s: %w", filePath, commitSHA, err)
+	}
+	return content, nil
+}
+
+func (a *GitHubWorkflowAuditor) DefaultBranch(ctx context.Context, repoName string) (int64, string, error) {
+	repo, err := parseRepo(repoName)
+	if err != nil {
+		return 0, "", fmt.Errorf("read default branch: %w", err)
+	}
+	id, branch, err := a.forge.getRepositoryDefaultBranch(ctx, repo)
+	if err != nil {
+		return 0, "", fmt.Errorf("read default branch: %w", err)
+	}
+	if strings.HasPrefix(branch, "refs/") || ValidateBranchName(branch) != nil {
+		return 0, "", fmt.Errorf("read default branch: invalid branch name %q", branch)
+	}
+	return id, branch, nil
+}
+
 func (a *GitHubWorkflowAuditor) collect(ctx context.Context, repo repoRef, sha, baseRef string) (workflowAuditEvidence, workflowFacts, error) {
 	actionsPermissions, selectedActions, err := a.actionsPermissions(ctx, repo)
 	if err != nil {

@@ -50,9 +50,23 @@ type OnboardRequest struct {
 }
 
 type NoImageRequest struct {
-	ProjectID domain.ProjectID
-	CommitSHA string
-	Recipe    []byte
+	ProjectID    domain.ProjectID
+	AllowedPaths []string
+}
+
+type ProjectReview struct {
+	ProjectID    domain.ProjectID `json:"project_id"`
+	Repository   string           `json:"repository"`
+	RepositoryID int64            `json:"repository_id"`
+	BaseRef      string           `json:"base_ref"`
+	AllowedPaths []string         `json:"allowed_paths"`
+}
+
+type NoImageProjectDefaults struct {
+	Repository   string
+	RepositoryID int64
+	BaseRef      string
+	AllowedPaths []string
 }
 
 type InstallationReview struct {
@@ -115,6 +129,7 @@ type OnboardResult struct {
 	Profile           domain.AutomationTrustProfile `json:"profile"`
 	Review            store.WorkflowAuditReview     `json:"review"`
 	Installation      InstallationReview            `json:"installation"`
+	Project           *ProjectReview                `json:"project,omitempty"`
 	ImageRequest      ProjectImageReview            `json:"image_request,omitzero"`
 	ProjectImage      *domain.ProjectImage          `json:"project_image,omitempty"`
 	RecipeBinding     *RecipeBindingReview          `json:"recipe_binding,omitempty"`
@@ -145,6 +160,18 @@ func (e *MovedTipError) Error() string {
 	return fmt.Sprintf(
 		"onboard: the base ref's live tip is %s, not -commit %s; the workflow audit covers only the live tip",
 		e.Tip, e.Commit)
+}
+
+type AuthorityChangedError struct {
+	ApprovalDigest domain.Digest
+	ProposedDigest domain.Digest
+	Changes        []OnboardChange
+}
+
+func (e *AuthorityChangedError) Error() string {
+	return fmt.Sprintf(
+		"onboard: approval digest %s does not match proposed review %s",
+		e.ApprovalDigest, e.ProposedDigest)
 }
 
 type ExpiredIntentError struct {
@@ -184,14 +211,15 @@ type BaseInputsReader func(
 
 type RecipeReader func(ctx context.Context, commitSHA string) ([]byte, error)
 
-type RecipeBindingWriter func(
-	ctx context.Context, tx *store.WriteTx, project domain.ProjectID, binding domain.RecipeBinding,
+type ProjectSettingsWriter func(
+	ctx context.Context, tx *store.WriteTx, project domain.ProjectID,
+	section domain.ProjectSettingsSection, value json.RawMessage,
 ) error
 
 type Onboard struct {
 	Store      *store.Store
 	Builder    ProjectImageBuilder
-	Bindings   RecipeBindingWriter
+	Bindings   ProjectSettingsWriter
 	Auditor    publish.WorkflowAuditor
 	Authority  publish.InstallationAuthoritySource
 	Documents  AuthorityDocumentStore
@@ -213,17 +241,17 @@ func (o Onboard) Run(ctx context.Context, req OnboardRequest) (OnboardResult, er
 			"onboard: repository, repository ID, registration ID, and base ref are required")
 	}
 	var approvedImageRequest projectimage.Request
-	var binding *RecipeBindingReview
+	var project *ProjectReview
 	var reviewCommit string
 	if req.NoImage != nil {
 		if !reflect.ValueOf(req.Image).IsZero() {
 			return OnboardResult{}, errors.New("onboard: a no-image request names a project image")
 		}
-		review, err := o.reviewRecipeBinding(ctx, req)
+		review, err := o.reviewNoImageProject(ctx, req)
 		if err != nil {
 			return OnboardResult{}, err
 		}
-		binding, reviewCommit = &review, review.CommitSHA
+		project = &review
 	} else {
 		approvedImageRequest = projectimage.NormalizeRequest(cloneProjectImageRequest(req.Image))
 		if approvedImageRequest.Repository != req.Repository ||
@@ -317,6 +345,9 @@ func (o Onboard) Run(ctx context.Context, req OnboardRequest) (OnboardResult, er
 	if err != nil {
 		return OnboardResult{}, fmt.Errorf("onboard: audit workflow authority: %w", err)
 	}
+	if project != nil {
+		reviewCommit = audit.AuditedCommitSHA
+	}
 	movedTip := audit.AuditedCommitSHA != reviewCommit
 	if movedTip && req.ApprovalDigest == "" {
 		return OnboardResult{}, &MovedTipError{Tip: audit.AuditedCommitSHA, Commit: reviewCommit}
@@ -326,8 +357,8 @@ func (o Onboard) Run(ctx context.Context, req OnboardRequest) (OnboardResult, er
 		return OnboardResult{}, err
 	}
 	var approvalDigest domain.Digest
-	if binding != nil {
-		approvalDigest, err = noImageApprovalDigest(profile.ProfileDigest, installation, *binding)
+	if project != nil {
+		approvalDigest, err = noImageApprovalDigest(profile.ProfileDigest, installation, *project)
 	} else {
 		approvalDigest, err = onboardApprovalDigest(
 			profile.ProfileDigest, installation, projectImageReview(approvedImageRequest))
@@ -338,20 +369,15 @@ func (o Onboard) Run(ctx context.Context, req OnboardRequest) (OnboardResult, er
 	imageRequest := approvedImageRequest
 	var reviewedCommit string
 	if movedTip {
-		if binding != nil {
-			if _, err := o.movedTipRecipe(ctx, req, audit, reviewCommit, "recipe_binding.recipe_digest",
-				binding.RecipeDigest, profile, approvalDigest); err != nil {
-				return OnboardResult{}, err
-			}
-			binding.CommitSHA = audit.AuditedCommitSHA
-		} else {
-			imageRequest, err = o.movedTipRequest(
-				ctx, req, audit, approvedImageRequest, profile, approvalDigest)
-			if err != nil {
-				return OnboardResult{}, err
-			}
+		imageRequest, err = o.movedTipRequest(
+			ctx, req, audit, approvedImageRequest, profile, approvalDigest)
+		if err != nil {
+			return OnboardResult{}, err
 		}
 		reviewedCommit = reviewCommit
+	}
+	if project != nil && req.ApprovalDigest != "" && req.ApprovalDigest != approvalDigest {
+		return OnboardResult{}, o.authorityChangedError(ctx, req, installation, *project, profile, approvalDigest)
 	}
 	if err := o.Store.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		_, err := tx.RecordWorkflowAudit(ctx, audit)
@@ -372,14 +398,14 @@ func (o Onboard) Run(ctx context.Context, req OnboardRequest) (OnboardResult, er
 		ApprovalDigest:    approvalDigest,
 		ReviewedCommitSHA: reviewedCommit,
 		Installation:      installation,
-		RecipeBinding:     binding,
+		Project:           project,
 		OperatingMode:     domain.ModeAttendedDev,
 		IsolationClass:    "process_local",
 	}
 	var reusable *domain.ProjectImage
 	var imageChanges []OnboardChange
-	if binding != nil {
-		imageChanges, err = o.recipeBindingChanges(ctx, *binding)
+	if project != nil {
+		imageChanges, err = o.noImageSettingsChanges(ctx, *project)
 		if err != nil {
 			return OnboardResult{}, err
 		}
@@ -396,13 +422,17 @@ func (o Onboard) Run(ctx context.Context, req OnboardRequest) (OnboardResult, er
 			return OnboardResult{}, err
 		}
 		if !found {
-			if binding != nil && imageChanges[0].Field != "" {
+			if project != nil && len(imageChanges) > 0 && imageChanges[0].Field != "" {
 				result.Changes = imageChanges
 			}
 			return result, nil
 		}
+		carryable := reusable != nil
+		if project != nil {
+			carryable = len(imageChanges) == 0
+		}
 		if !pending && activeChange == nil &&
-			active.ProfileDigest == profile.ProfileDigest && reusable != nil {
+			active.ProfileDigest == profile.ProfileDigest && carryable {
 			if err := o.recheckTrustedInstallation(ctx, req.RegistrationID, installation); err != nil {
 				return OnboardResult{}, err
 			}
@@ -411,7 +441,9 @@ func (o Onboard) Run(ctx context.Context, req OnboardRequest) (OnboardResult, er
 			}
 			result.Status = "complete"
 			result.Carried = true
-			result.ProjectImage = reusable
+			if project == nil {
+				result.ProjectImage = reusable
+			}
 			return result, nil
 		}
 		if activeChange != nil {
@@ -435,6 +467,13 @@ func (o Onboard) Run(ctx context.Context, req OnboardRequest) (OnboardResult, er
 			"onboard: approval digest %s does not match proposed review %s",
 			req.ApprovalDigest, result.ApprovalDigest)
 	}
+	var recipePlan noImageRecipePlan
+	if project != nil {
+		recipePlan, err = o.prepareNoImageRecipe(ctx, *project, audit.AuditedCommitSHA)
+		if err != nil {
+			return OnboardResult{}, err
+		}
+	}
 	promoteFirst := false
 	if pending {
 		profiled, err := o.repositoryProfiled(ctx, req)
@@ -452,9 +491,11 @@ func (o Onboard) Run(ctx context.Context, req OnboardRequest) (OnboardResult, er
 		}
 	}
 	var image domain.ProjectImage
+	var wroteBinding *RecipeBindingReview
 	switch {
-	case binding != nil:
-		if err := o.bindRecipe(ctx, *binding, profile); err != nil {
+	case project != nil:
+		wroteBinding, err = o.writeNoImageSettings(ctx, *project, profile, recipePlan)
+		if err != nil {
 			return OnboardResult{}, err
 		}
 	case reusable != nil:
@@ -480,36 +521,108 @@ func (o Onboard) Run(ctx context.Context, req OnboardRequest) (OnboardResult, er
 	if err := o.activate(ctx, profile); err != nil {
 		return OnboardResult{}, err
 	}
-	result.Status = "complete"
-	if binding == nil {
+	if project != nil {
+		if err := o.enableNoImageProject(ctx, *project, profile.ProfileDigest); err != nil {
+			return OnboardResult{}, err
+		}
+		result.RecipeBinding = wroteBinding
+	} else {
 		result.ProjectImage = &image
 	}
+	result.Status = "complete"
 	return result, nil
 }
 
-func (o Onboard) reviewRecipeBinding(ctx context.Context, req OnboardRequest) (RecipeBindingReview, error) {
+func normalizeAllowedPaths(paths []string) []string {
+	out := slices.Clone(paths)
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+func projectSectionValue(
+	record domain.ProjectSettingsRecord, section domain.ProjectSettingsSection,
+) (domain.ProjectSettings, bool, error) {
+	for _, revision := range record.Sections {
+		if revision.Section != section {
+			continue
+		}
+		settings, _, err := domain.DecodeProjectSection(revision.Section, revision.Value)
+		if err != nil {
+			return domain.ProjectSettings{}, false, fmt.Errorf(
+				"project %q settings revision %d: %w", record.ProjectID, revision.Revision, err)
+		}
+		return settings, true, nil
+	}
+	return domain.ProjectSettings{}, false, nil
+}
+
+func NoImageDefaults(
+	ctx context.Context, st *store.Store, project domain.ProjectID,
+) (NoImageProjectDefaults, error) {
+	if project == "" {
+		return NoImageProjectDefaults{}, nil
+	}
+	var out NoImageProjectDefaults
+	if err := st.Read(ctx, func(tx *store.ReadTx) error {
+		record, err := tx.ProjectSettingsRecord(ctx, project)
+		if err != nil {
+			return err
+		}
+		repo, hasRepo, err := record.Repository()
+		if err != nil {
+			return err
+		}
+		if hasRepo {
+			out.Repository = repo.Repo
+			out.RepositoryID = repo.RepositoryID
+			out.BaseRef = repo.BaseRef
+		}
+		paths, hasPaths, err := projectSectionValue(record, domain.ProjectSectionAllowedPaths)
+		if err != nil {
+			return err
+		}
+		if hasPaths {
+			out.AllowedPaths = slices.Clone(paths.AllowedPaths)
+		}
+		return nil
+	}); err != nil {
+		return NoImageProjectDefaults{}, fmt.Errorf("onboard: read project %q defaults: %w", project, err)
+	}
+	return out, nil
+}
+
+func (o Onboard) reviewNoImageProject(ctx context.Context, req OnboardRequest) (ProjectReview, error) {
 	project := req.NoImage.ProjectID
 	if project == "" {
-		return RecipeBindingReview{}, errors.New("onboard: a no-image request needs a project")
+		return ProjectReview{}, errors.New("onboard: a no-image request needs a project")
 	}
-	review := RecipeBindingReview{
-		ProjectID: project, Repository: req.Repository, RepositoryID: req.RepositoryID,
-		CommitSHA: req.NoImage.CommitSHA, RecipeDigest: verify.RecipeDigest(req.NoImage.Recipe),
+	paths := normalizeAllowedPaths(req.NoImage.AllowedPaths)
+	repoSettings := domain.ProjectRepositorySettings{
+		Repo: req.Repository, RepositoryID: req.RepositoryID, BaseRef: req.BaseRef,
 	}
-	if err := review.binding().Validate(); err != nil {
-		return RecipeBindingReview{}, fmt.Errorf("onboard: %w", err)
+	if err := (domain.ProjectSettings{Repository: repoSettings}).ValidateSection(domain.ProjectSectionRepository); err != nil {
+		return ProjectReview{}, fmt.Errorf("onboard: %w", err)
+	}
+	if err := (domain.ProjectSettings{AllowedPaths: paths}).ValidateSection(domain.ProjectSectionAllowedPaths); err != nil {
+		return ProjectReview{}, fmt.Errorf("onboard: %w", err)
 	}
 	if err := CheckNoImageProject(
-		ctx, o.Store, project, req.Repository, req.RepositoryID, req.BaseRef,
+		ctx, o.Store, project, req.Repository, req.RepositoryID, req.BaseRef, paths,
 	); err != nil {
-		return RecipeBindingReview{}, err
+		return ProjectReview{}, err
 	}
-	return review, nil
+	return ProjectReview{
+		ProjectID:    project,
+		Repository:   req.Repository,
+		RepositoryID: req.RepositoryID,
+		BaseRef:      req.BaseRef,
+		AllowedPaths: paths,
+	}, nil
 }
 
 func CheckNoImageProject(
 	ctx context.Context, st *store.Store, project domain.ProjectID,
-	repository string, repositoryID int64, baseRef string,
+	repository string, repositoryID int64, baseRef string, allowedPaths []string,
 ) error {
 	if err := st.Read(ctx, func(tx *store.ReadTx) error {
 		if err := tx.CheckProjectRepositoryBinding(ctx, project, repositoryID); err != nil {
@@ -519,7 +632,7 @@ func CheckNoImageProject(
 		if err != nil {
 			return err
 		}
-		return checkNoImageSettings(record, repository, repositoryID, baseRef)
+		return checkNoImageSettings(record, repository, repositoryID, baseRef, allowedPaths)
 	}); err != nil {
 		return fmt.Errorf("onboard: %w", err)
 	}
@@ -527,12 +640,23 @@ func CheckNoImageProject(
 }
 
 func checkNoImageSettings(
-	record domain.ProjectSettingsRecord, repository string, repositoryID int64, baseRef string,
+	record domain.ProjectSettingsRecord, repository string, repositoryID int64,
+	baseRef string, allowedPaths []string,
 ) error {
+	normalizedPaths := normalizeAllowedPaths(allowedPaths)
+	var (
+		approvedDigest domain.Digest
+		hasApproved    bool
+		recipeBinding  *domain.RecipeBinding
+	)
 	for _, revision := range record.Sections {
 		if revision.Section != domain.ProjectSectionAgentImage &&
 			revision.Section != domain.ProjectSectionRepository &&
-			revision.Section != domain.ProjectSectionExecutionMode {
+			revision.Section != domain.ProjectSectionAllowedPaths &&
+			revision.Section != domain.ProjectSectionApprovedRecipe &&
+			revision.Section != domain.ProjectSectionRecipeBinding &&
+			revision.Section != domain.ProjectSectionExecutionMode &&
+			revision.Section != domain.ProjectSectionSlotVerification {
 			continue
 		}
 		settings, _, err := domain.DecodeProjectSection(revision.Section, revision.Value)
@@ -545,59 +669,315 @@ func checkNoImageSettings(
 		}
 		if revision.Section == domain.ProjectSectionRepository &&
 			(settings.Repository.Repo != repository || settings.Repository.RepositoryID != repositoryID ||
-				settings.Repository.BaseRef != baseRef) {
+				(baseRef != "" && settings.Repository.BaseRef != baseRef)) {
 			return fmt.Errorf("project %q settings name repository %s (%d) base ref %s, not %s (%d) base ref %s: %w",
 				record.ProjectID, settings.Repository.Repo, settings.Repository.RepositoryID, settings.Repository.BaseRef,
 				repository, repositoryID, baseRef, store.ErrProjectRepositoryMismatch)
+		}
+		if revision.Section == domain.ProjectSectionAllowedPaths &&
+			len(normalizedPaths) > 0 && !slices.Equal(normalizeAllowedPaths(settings.AllowedPaths), normalizedPaths) {
+			return fmt.Errorf("project %q settings name allowed_paths %q, not %q: %w",
+				record.ProjectID, settings.AllowedPaths, normalizedPaths, domain.ErrPathBoundaryMismatch)
+		}
+		if revision.Section == domain.ProjectSectionApprovedRecipe {
+			approvedDigest, hasApproved = settings.ApprovedRecipe, true
+		}
+		if revision.Section == domain.ProjectSectionRecipeBinding {
+			recipeBinding = settings.RecipeBinding
 		}
 		if settings.ExecutionMode != nil && *settings.ExecutionMode == domain.ExecutionModeWard {
 			return fmt.Errorf("project %q execution_mode %q: %w",
 				record.ProjectID, *settings.ExecutionMode, domain.ErrWardModeWithoutProjectImage)
 		}
+		if settings.VerifiesInSlots() {
+			return fmt.Errorf("project %q slot_verification: %w",
+				record.ProjectID, domain.ErrSlotVerificationWithoutProjectImage)
+		}
+	}
+	if recipeBinding != nil {
+		if recipeBinding.Repository != repository || recipeBinding.RepositoryID != repositoryID {
+			return fmt.Errorf("project %q recipe_binding names repository %s (%d), not %s (%d): %w",
+				record.ProjectID, recipeBinding.Repository, recipeBinding.RepositoryID,
+				repository, repositoryID, store.ErrProjectRepositoryMismatch)
+		}
+		if hasApproved && recipeBinding.RecipeDigest != approvedDigest {
+			return fmt.Errorf("project %q recipe_binding binds recipe %s, which is not approved_recipe %s: %w",
+				record.ProjectID, recipeBinding.RecipeDigest, approvedDigest, domain.ErrRecipeBindingInvalid)
+		}
 	}
 	return nil
 }
 
-func (o Onboard) recipeBindingChanges(ctx context.Context, binding RecipeBindingReview) ([]OnboardChange, error) {
-	var current *domain.RecipeBinding
+func (o Onboard) authorityChangedError(
+	ctx context.Context,
+	req OnboardRequest,
+	installation InstallationReview,
+	project ProjectReview,
+	profile domain.AutomationTrustProfile,
+	approvalDigest domain.Digest,
+) error {
+	var audits []store.WorkflowAuditRecord
 	if err := o.Store.Read(ctx, func(tx *store.ReadTx) error {
-		record, err := tx.ProjectSettingsRecord(ctx, binding.ProjectID)
+		var err error
+		audits, err = tx.ListWorkflowAudits(ctx, req.Repository)
+		return err
+	}); err != nil {
+		return fmt.Errorf("onboard: read prior workflow audits: %w", err)
+	}
+	var changes []OnboardChange
+	for _, rec := range slices.Backward(audits) {
+		reviewedProfile, err := proposedProfile(req, rec.Audit)
 		if err != nil {
 			return err
 		}
-		current, err = record.RecipeBinding()
+		reviewedDigest, err := noImageApprovalDigest(reviewedProfile.ProfileDigest, installation, project)
+		if err != nil {
+			return err
+		}
+		if reviewedDigest != req.ApprovalDigest {
+			continue
+		}
+		changes, err = profileChanges(reviewedProfile, profile)
+		if err != nil {
+			return err
+		}
+		break
+	}
+	if len(changes) == 0 {
+		changes = []OnboardChange{{Reason: fmt.Sprintf(
+			"approval digest %s does not match the review recomputed at the tip, %s; "+
+				"a flag, an allowed path, or the installation differs from the review",
+			req.ApprovalDigest, approvalDigest)}}
+	}
+	return &AuthorityChangedError{
+		ApprovalDigest: req.ApprovalDigest,
+		ProposedDigest: approvalDigest,
+		Changes:        changes,
+	}
+}
+
+func (o Onboard) noImageSettingsChanges(ctx context.Context, project ProjectReview) ([]OnboardChange, error) {
+	var record domain.ProjectSettingsRecord
+	if err := o.Store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		record, err = tx.ProjectSettingsRecord(ctx, project.ProjectID)
 		return err
 	}); err != nil {
 		return nil, fmt.Errorf("onboard: %w", err)
 	}
-	if current == nil || current.RecipeDigest == binding.RecipeDigest {
-		return []OnboardChange{{Reason: "a review of a project with no project image always needs an approval"}}, nil
+	var changes []OnboardChange
+	wantRepo := domain.ProjectRepositorySettings{
+		Repo: project.Repository, RepositoryID: project.RepositoryID, BaseRef: project.BaseRef,
 	}
-	change, err := fieldChange("recipe_binding.recipe_digest", current.RecipeDigest, binding.RecipeDigest)
-	return []OnboardChange{change}, err
+	repo, hasRepo, err := record.Repository()
+	if err != nil {
+		return nil, fmt.Errorf("onboard: %w", err)
+	}
+	switch {
+	case !hasRepo:
+		changes = append(changes, OnboardChange{
+			Reason: fmt.Sprintf("project %q has no repository setting; approval writes it", project.ProjectID),
+		})
+	case repo != wantRepo:
+		change, err := fieldChange("project.repository", repo, wantRepo)
+		if err != nil {
+			return nil, err
+		}
+		changes = append(changes, change)
+	}
+	pathsSettings, hasPaths, err := projectSectionValue(record, domain.ProjectSectionAllowedPaths)
+	if err != nil {
+		return nil, fmt.Errorf("onboard: %w", err)
+	}
+	switch {
+	case !hasPaths:
+		changes = append(changes, OnboardChange{
+			Reason: fmt.Sprintf("project %q has no allowed_paths setting; approval writes it", project.ProjectID),
+		})
+	case !slices.Equal(normalizeAllowedPaths(pathsSettings.AllowedPaths), project.AllowedPaths):
+		change, err := fieldChange("project.allowed_paths",
+			normalizeAllowedPaths(pathsSettings.AllowedPaths), project.AllowedPaths)
+		if err != nil {
+			return nil, err
+		}
+		changes = append(changes, change)
+	}
+	binding, err := record.RecipeBinding()
+	if err != nil {
+		return nil, fmt.Errorf("onboard: %w", err)
+	}
+	if binding == nil {
+		changes = append(changes, OnboardChange{
+			Reason: fmt.Sprintf("project %q has no recipe_binding setting; approval writes it", project.ProjectID),
+		})
+	}
+	return changes, nil
 }
 
-func (o Onboard) bindRecipe(
-	ctx context.Context, review RecipeBindingReview, profile domain.AutomationTrustProfile,
-) error {
+type noImageRecipePlan struct {
+	commitSHA string
+	digest    domain.Digest
+}
+
+func (o Onboard) prepareNoImageRecipe(
+	ctx context.Context, project ProjectReview, commitSHA string,
+) (noImageRecipePlan, error) {
+	var (
+		approvedDigest domain.Digest
+		hasApproved    bool
+		storedBinding  *domain.RecipeBinding
+	)
+	if err := o.Store.Read(ctx, func(tx *store.ReadTx) error {
+		record, err := tx.ProjectSettingsRecord(ctx, project.ProjectID)
+		if err != nil {
+			return err
+		}
+		approvedDigest, hasApproved, err = record.ApprovedRecipe()
+		if err != nil {
+			return err
+		}
+		storedBinding, err = record.RecipeBinding()
+		return err
+	}); err != nil {
+		return noImageRecipePlan{}, fmt.Errorf("onboard: %w", err)
+	}
+	if storedBinding != nil {
+		return noImageRecipePlan{}, nil
+	}
+	recipe, err := o.Recipe(ctx, commitSHA)
+	if err != nil {
+		return noImageRecipePlan{}, fmt.Errorf(
+			"onboard: read verification recipe at commit %s: %w", commitSHA, err)
+	}
+	if _, err := verify.ParseRecipe(recipe); err != nil {
+		return noImageRecipePlan{}, fmt.Errorf(
+			"onboard: parse verification recipe at commit %s: %w", commitSHA, err)
+	}
+	digest := verify.RecipeDigest(recipe)
+	if hasApproved && digest != approvedDigest {
+		return noImageRecipePlan{}, fmt.Errorf(
+			"onboard: verification recipe at commit %s has digest %s, which differs from stored approved_recipe %s",
+			commitSHA, digest, approvedDigest)
+	}
+	return noImageRecipePlan{commitSHA: commitSHA, digest: digest}, nil
+}
+
+func (o Onboard) writeNoImageSettings(
+	ctx context.Context,
+	project ProjectReview,
+	profile domain.AutomationTrustProfile,
+	recipePlan noImageRecipePlan,
+) (*RecipeBindingReview, error) {
+	var wroteBinding *RecipeBindingReview
 	if err := o.Store.Write(ctx, func(tx *store.WriteTx) error {
 		if err := tx.RecordInactiveTrustProfile(ctx, profile, o.Now().UTC()); err != nil {
 			return err
 		}
-		record, err := tx.ProjectSettingsRecord(ctx, review.ProjectID)
+		record, err := tx.ProjectSettingsRecord(ctx, project.ProjectID)
 		if err != nil {
 			return err
 		}
-		current, err := record.RecipeBinding()
+		if err := checkNoImageSettings(
+			record, project.Repository, project.RepositoryID, project.BaseRef, project.AllowedPaths,
+		); err != nil {
+			return err
+		}
+		if _, hasRepo, err := record.Repository(); err != nil {
+			return err
+		} else if !hasRepo {
+			raw, err := json.Marshal(domain.ProjectRepositorySettings{
+				Repo: project.Repository, RepositoryID: project.RepositoryID, BaseRef: project.BaseRef,
+			})
+			if err != nil {
+				return err
+			}
+			if err := o.Bindings(ctx, tx, project.ProjectID, domain.ProjectSectionRepository, raw); err != nil {
+				return err
+			}
+		}
+		if _, hasPaths, err := projectSectionValue(record, domain.ProjectSectionAllowedPaths); err != nil {
+			return err
+		} else if !hasPaths {
+			raw, err := json.Marshal(project.AllowedPaths)
+			if err != nil {
+				return err
+			}
+			if err := o.Bindings(ctx, tx, project.ProjectID, domain.ProjectSectionAllowedPaths, raw); err != nil {
+				return err
+			}
+		}
+		approvedDigest, hasApproved, err := record.ApprovedRecipe()
 		if err != nil {
 			return err
 		}
-		if current != nil && *current == review.binding() {
+		storedBinding, err := record.RecipeBinding()
+		if err != nil {
+			return err
+		}
+		if !hasApproved {
+			digest := recipePlan.digest
+			if storedBinding != nil {
+				digest = storedBinding.RecipeDigest
+			}
+			if digest == "" {
+				return errors.New("recipe_binding became unset during approval; rerun")
+			}
+			raw, err := json.Marshal(digest)
+			if err != nil {
+				return err
+			}
+			if err := o.Bindings(ctx, tx, project.ProjectID, domain.ProjectSectionApprovedRecipe, raw); err != nil {
+				return err
+			}
+			approvedDigest = digest
+		}
+		if storedBinding == nil {
+			if recipePlan.digest == "" {
+				return errors.New("recipe_binding became unset during approval; rerun")
+			}
+			if approvedDigest != "" && recipePlan.digest != approvedDigest {
+				return fmt.Errorf(
+					"verification recipe digest %s differs from stored approved_recipe %s",
+					recipePlan.digest, approvedDigest)
+			}
+			review := RecipeBindingReview{
+				ProjectID: project.ProjectID, Repository: project.Repository, RepositoryID: project.RepositoryID,
+				CommitSHA: recipePlan.commitSHA, RecipeDigest: recipePlan.digest,
+			}
+			raw, err := json.Marshal(review.binding())
+			if err != nil {
+				return err
+			}
+			if err := o.Bindings(ctx, tx, project.ProjectID, domain.ProjectSectionRecipeBinding, raw); err != nil {
+				return err
+			}
+			wroteBinding = &review
+		}
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("onboard: record inactive trust profile and project settings: %w", err)
+	}
+	return wroteBinding, nil
+}
+
+func (o Onboard) enableNoImageProject(
+	ctx context.Context, project ProjectReview, profileDigest domain.Digest,
+) error {
+	if err := o.Store.Write(ctx, func(tx *store.WriteTx) error {
+		record, err := tx.ProjectSettingsRecord(ctx, project.ProjectID)
+		if err != nil {
+			return err
+		}
+		if _, hasEnabled, err := projectSectionValue(record, domain.ProjectSectionEnabled); err != nil {
+			return err
+		} else if hasEnabled {
 			return nil
 		}
-		return o.Bindings(ctx, tx, review.ProjectID, review.binding())
+		return o.Bindings(ctx, tx, project.ProjectID, domain.ProjectSectionEnabled, json.RawMessage(`{"enabled":true}`))
 	}); err != nil {
-		return fmt.Errorf("onboard: record inactive trust profile and recipe binding: %w", err)
+		return fmt.Errorf(
+			"onboard: trust profile %s is active, but project %q enabled is still unset: %w",
+			profileDigest, project.ProjectID, err)
 	}
 	return nil
 }
@@ -1082,18 +1462,18 @@ func onboardApprovalDigest(
 func noImageApprovalDigest(
 	profileDigest domain.Digest,
 	installation InstallationReview,
-	binding RecipeBindingReview,
+	project ProjectReview,
 ) (domain.Digest, error) {
 	body, err := json.Marshal(struct {
-		Version       string              `json:"version"`
-		ProfileDigest domain.Digest       `json:"profile_digest"`
-		Installation  InstallationReview  `json:"installation"`
-		RecipeBinding RecipeBindingReview `json:"recipe_binding"`
+		Version       string             `json:"version"`
+		ProfileDigest domain.Digest      `json:"profile_digest"`
+		Installation  InstallationReview `json:"installation"`
+		Project       ProjectReview      `json:"project"`
 	}{
-		Version:       "freeside.onboard-approval-no-image/v1",
+		Version:       "freeside.onboard-approval-no-image/v2",
 		ProfileDigest: profileDigest,
 		Installation:  installation,
-		RecipeBinding: binding,
+		Project:       project,
 	})
 	if err != nil {
 		return "", fmt.Errorf("onboard: encode no-image approval review: %w", err)
