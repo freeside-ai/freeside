@@ -211,6 +211,7 @@ type productionPublicationWorkflow struct {
 	projectAuthority                  ProjectAuthoritySource
 	hostVerificationRoom              func(context.Context, productionPublicationTask) (verify.Room, HostVerificationAdmission, error)
 	cordonedChecks                    CordonedCheckPorts
+	hostChecks                        liveHostChecks
 	admitUncordonedCheck              func(context.Context, productionPublicationTask, domain.RunnerBackendClass, int) (domain.CordonedCheckAdmission, error)
 	admitCordonedCheck                func(context.Context, productionPublicationTask, int, bool) (domain.CordonedCheckAdmission, error)
 	proveCordonedReview               func(context.Context) (store.CordonedReviewProof, error)

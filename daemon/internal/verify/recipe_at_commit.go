@@ -158,3 +158,18 @@ func (r *CommitReader) TreeAt(ctx context.Context, commitSHA, path string) (stri
 	}
 	return "", false, fmt.Errorf("%s at %s is not a tree: %w", path, commitSHA, ErrCommitFileUnreadable)
 }
+
+func MaterializeCommit(ctx context.Context, gitPath, checkoutDir, commitSHA, dest string) error {
+	if !pathfold.ValidSHA1Hex(commitSHA) {
+		return fmt.Errorf("commit %q: %w", commitSHA, ErrInvalidOptions)
+	}
+	if _, err := os.Lstat(dest); !errors.Is(err, os.ErrNotExist) {
+		return errors.Join(fmt.Errorf("tree directory %s already exists or can't be read: %w", dest, ErrInvalidOptions), err)
+	}
+	reader, err := OpenCommitReader(ctx, gitPath, checkoutDir)
+	if err != nil {
+		return err
+	}
+	defer reader.Close()
+	return reader.runner.materialize(ctx, commitSHA, dest)
+}
