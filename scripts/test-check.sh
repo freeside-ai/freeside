@@ -432,111 +432,256 @@ for goflags_root in "$goflags_root_a" "$goflags_root_b"; do
   assert_goflags "$goflags_root" '-trimpath' '-DFIRST -DSECOND'
 done
 
-# The lint preflight checks the PATH golangci-lint only when GOLANGCI_LINT is
-# unset. The stand-in prints the --version line FAKE_LINT_VERSION and
-# FAKE_LINT_GO describe; it and the go stand-in record each run, so a refused
-# binary leaves no record at all.
-mkdir "$TMP/preflight-tools" "$TMP/preflight-nolint"
-cat >"$TMP/preflight-tools/go" <<'STUB'
+pinned_bin=$TMP/pinned-bin
+mkdir "$pinned_bin"
+ln -s "$BASH" "$pinned_bin/bash"
+for name in awk basename cat dirname env od sed tr; do
+  ln -s "$(command -v "$name")" "$pinned_bin/$name"
+done
+pinned_root=$TMP/pinned\ root
+mkdir -p "$pinned_root/scripts" "$pinned_root/app/scripts" "$pinned_root/.githooks" "$pinned_root/daemon"
+cp "$CHECK" "$pinned_root/scripts/check.sh"
+cat >"$pinned_bin/go" <<'STUB'
 #!/bin/bash
-echo "go $1" >>"$PREFLIGHT_RECORD"
+echo "go $1" >>"$TOOL_RECORD"
 STUB
-cat >"$TMP/preflight-tools/golangci-lint" <<'STUB'
+chmod +x "$pinned_bin/go"
+cat >"$pinned_root/scripts/api-contract-digest.sh" <<'STUB'
+echo digest >>"$TOOL_RECORD"
+STUB
+touch "$pinned_root/app/scripts/app.sh" "$pinned_root/.githooks/hook"
+printf 'module x\n\ngo 1.27.4\n' >"$pinned_root/daemon/go.mod"
+write_pins() {
+  printf '[tools]\nshellcheck = "0.11.0"\ngolangci-lint = "2.15.0"\nvacuum = "0.29.9"\n' >"$pinned_root/mise.toml"
+}
+write_pins
+write_tool() {
+  local dir=$1 tool=$2 version=$3 built=${4:-go1.27.4} runs_in=$pinned_root
+  [[ $tool != golangci-lint ]] || runs_in+=/daemon
+  mkdir -p "$dir"
+  cat >"$dir/$tool" <<STUB
 #!/bin/bash
-if [[ $1 == --version ]]; then
-  echo "golangci-lint has version $FAKE_LINT_VERSION built with $FAKE_LINT_GO from abc1234 on 2026-10-16T10:51:54Z"
-  exit 0
-fi
-echo lint >>"$PREFLIGHT_RECORD"
+[[ \$PWD == "$runs_in" ]] || exit 6
+case \$1 in
+  --version | version)
+    [[ \${MISE_AUTO_INSTALL:-} == 0 ]] || exit 5
+    echo "$tool $version asked" >>"\$TOOL_RECORD"
+    ;;
+  *) echo "$tool $version ran" >>"\$TOOL_RECORD" && exit 0 ;;
+esac
+case $tool in
+  shellcheck) printf 'ShellCheck - shell script analysis tool\nversion: %s\n' "$version" ;;
+  vacuum) echo "$version" ;;
+  golangci-lint) echo "golangci-lint has version $version built with $built from abc1234 on 2026-10-16T10:51:54Z" ;;
+esac
 STUB
-chmod +x "$TMP/preflight-tools/"*
-# Without golangci-lint, PATH holds only the system directories; the bash
-# link keeps a newer bash ahead of macOS's /bin/bash 3.2.
-cp "$TMP/preflight-tools/go" "$TMP/preflight-nolint/go"
-ln -s "$BASH" "$TMP/preflight-nolint/bash"
-preflight_root=$TMP/preflight
-mkdir -p "$preflight_root/scripts" "$preflight_root/daemon"
-cp "$CHECK" "$preflight_root/scripts/check.sh"
-printf 'module x\n\ngo 1.27.4\n' >"$preflight_root/daemon/go.mod"
-run_preflight_check() { # <tool-path> <env-args...>; sets OUT and RC
-  local path=$1
+  chmod +x "$dir/$tool"
+}
+write_mise() {
+  local dir=$1 tools=$2
+  mkdir -p "$dir"
+  cat >"$dir/mise" <<STUB
+#!/bin/bash
+echo "mise \$*" >>"\$TOOL_RECORD"
+[[ \$PWD == "$pinned_root" ]] || exit 3
+case \$1 in
+  install) [[ \${MISE_LOCKED:-} == 1 && -z \${MISE_INSTALL_FAILS:-} ]] ;;
+  which) [[ -z \${MISE_LOCKED:-} ]] && printf '%s\n' "$tools/\$2" ;;
+  *) exit 4 ;;
+esac
+STUB
+  chmod +x "$dir/mise"
+}
+run_pinned_check() {
+  local first_on_path=$1 settings=()
   shift
-  rm -f "$TMP/preflight.record"
+  while [[ $1 != -- ]]; do settings+=("$1"); shift; done
+  shift
+  rm -f "$TMP/tool.record"
   set +e
-  OUT=$(env -u GOLANGCI_LINT PATH="$path" PREFLIGHT_RECORD="$TMP/preflight.record" "$@" \
-    "$preflight_root/scripts/check.sh" daemon build lint 2>&1)
+  OUT=$(env -u SHELLCHECK -u GOLANGCI_LINT -u VACUUM -u MISE_LOCKED \
+    PATH="${first_on_path:+$first_on_path:}$pinned_bin" TOOL_RECORD="$TMP/tool.record" \
+    ${settings[@]+"${settings[@]}"} "$pinned_root/scripts/check.sh" "$@" 2>&1)
   RC=$?
   set -e
 }
-assert_preflight_record() { # <expected record>; empty means no step ran
-  if [ "$(cat "$TMP/preflight.record" 2>/dev/null)" = "$1" ]; then
+assert_tool_record() {
+  local expected=$1
+  if [[ $(cat "$TMP/tool.record" 2>/dev/null) == "$expected" ]]; then
     pass=$((pass + 1))
   else
-    OUT+=$'\n'"record: $(cat "$TMP/preflight.record" 2>/dev/null || echo missing)"
-    report_failure "unexpected go and golangci-lint runs"
+    OUT+=$'\n'"record: $(cat "$TMP/tool.record" 2>/dev/null || echo missing)"
+    report_failure "unexpected tool runs"
   fi
 }
-preflight_ran=$'go build\ngo build\ngo build\nlint'
+assert_no_step_ran() {
+  if [[ $OUT != *'== '* ]]; then
+    pass=$((pass + 1))
+  else
+    report_failure "a step ran before the tool check refused"
+  fi
+}
+pinned_steps() {
+  case $1 in
+    shellcheck) echo scripts syntax shellcheck ;;
+    vacuum) echo api digest lint ;;
+    golangci-lint) echo daemon build lint ;;
+  esac
+}
+steps_before() {
+  case $1 in
+    shellcheck) ;;
+    vacuum) echo digest ;;
+    golangci-lint) printf 'go build\ngo build\ngo build\n' ;;
+  esac
+}
+for pinned in 'shellcheck 0.11.0 0.12.0' 'vacuum 0.29.9 0.30.0' 'golangci-lint 2.15.0 2.14.0'; do
+  read -r tool pin other <<<"$pinned"
+  write_tool "$TMP/mise tools" "$tool" "$pin"
+  write_tool "$TMP/pinned-tools" "$tool" "$pin"
+  write_tool "$TMP/other-tools" "$tool" "$other"
+done
+write_mise "$TMP/mise-bin" "$TMP/mise tools"
+
+begin_case "a wrong shellcheck first on PATH leaves the linting to mise's pinned one"
+run_pinned_check "$TMP/other-tools:$TMP/mise-bin" -- scripts shellcheck
+assert_rc 0
+assert_tool_record $'shellcheck 0.12.0 asked\nmise install shellcheck\nmise which shellcheck\nshellcheck 0.11.0 asked\nshellcheck 0.11.0 ran'
+
+for pinned in 'shellcheck 0.11.0 0.12.0 SHELLCHECK' 'vacuum 0.29.9 0.30.0 VACUUM' \
+  'golangci-lint 2.15.0 2.14.0 GOLANGCI_LINT'; do
+  read -r tool pin other override <<<"$pinned"
+  read -r -a steps <<<"$(pinned_steps "$tool")"
+  before=$(steps_before "$tool")
+  before+=${before:+$'\n'}
+
+  begin_case "$tool at the pin on PATH runs without mise"
+  run_pinned_check "$TMP/pinned-tools:$TMP/mise-bin" -- "${steps[@]}"
+  assert_rc 0
+  assert_tool_record "$tool $pin asked"$'\n'"$before$tool $pin ran"
+
+  begin_case "mise supplies $tool when PATH has none"
+  run_pinned_check "$TMP/mise-bin" -- "${steps[@]}"
+  assert_rc 0
+  assert_tool_record "mise install $tool"$'\n'"mise which $tool"$'\n'"$tool $pin asked"$'\n'"$before$tool $pin ran"
+
+  begin_case "$tool at another version without mise stops the run before any step"
+  run_pinned_check "$TMP/other-tools" -- "${steps[@]}"
+  assert_rc 1
+  assert_no_step_ran
+  assert_tool_record "$tool $other asked"
+  assert_contains "needs $tool $pin"
+  assert_contains "it is version $other"
+  assert_contains 'no mise on PATH'
+
+  begin_case "no $tool and no mise stops the run before any step"
+  run_pinned_check '' -- "${steps[@]}"
+  assert_rc 1
+  assert_no_step_ran
+  assert_tool_record ''
+  assert_contains "needs $tool $pin"
+  assert_contains "no $tool on PATH"
+
+  begin_case "a $override override runs unchecked"
+  run_pinned_check "$TMP/mise-bin" "$override=$TMP/other-tools/$tool" -- "${steps[@]}"
+  assert_rc 0
+  assert_tool_record "$before$tool $other ran"
+done
+
+begin_case "a failed mise install stops the run before any step"
+run_pinned_check "$TMP/other-tools:$TMP/mise-bin" MISE_INSTALL_FAILS=1 -- scripts syntax shellcheck
+assert_rc 1
+assert_no_step_ran
+assert_tool_record $'shellcheck 0.12.0 asked\nmise install shellcheck'
+assert_contains 'mise install shellcheck failed'
+
+begin_case "a mise binary at another version stops the run before any step"
+write_mise "$TMP/mise-other" "$TMP/other-tools"
+run_pinned_check "$TMP/mise-other" -- scripts syntax shellcheck
+assert_rc 1
+assert_no_step_ran
+assert_contains 'it is version 0.12.0'
+
+begin_case "a mise.toml without the tool's pin stops the run before any step"
+printf '[tools]\nvacuum = "0.29.9"\n' >"$pinned_root/mise.toml"
+run_pinned_check "$TMP/pinned-tools:$TMP/mise-bin" -- scripts syntax shellcheck
+assert_rc 1
+assert_no_step_ran
+assert_tool_record ''
+assert_contains 'pins no shellcheck version'
+write_pins
 
 begin_case "daemon lint runs a PATH golangci-lint at the pin built with the module's Go"
 for lint in '2.15.0 go1.27.2' 'v2.15.0 go1.27.4' '2.15.0 go1.28.1'; do
-  read -r version gover <<<"$lint"
-  run_preflight_check "$TMP/preflight-tools:$PATH" FAKE_LINT_VERSION="$version" FAKE_LINT_GO="$gover"
+  read -r version built <<<"$lint"
+  write_tool "$TMP/built-tools" golangci-lint "$version" "$built"
+  run_pinned_check "$TMP/built-tools" -- daemon build lint
   assert_rc 0
-  assert_preflight_record "$preflight_ran"
+  assert_tool_record "golangci-lint $version asked"$'\ngo build\ngo build\ngo build\n'"golangci-lint $version ran"
 done
 
-begin_case "a PATH golangci-lint at another version stops daemon build lint before go build"
-run_preflight_check "$TMP/preflight-tools:$PATH" FAKE_LINT_VERSION=2.14.0 FAKE_LINT_GO=go1.27.4
-assert_rc 1
-assert_preflight_record ''
-assert_contains 'it is version 2.14.0'
-
-begin_case "a PATH golangci-lint built with an older Go stops daemon build lint before go build"
-run_preflight_check "$TMP/preflight-tools:$PATH" FAKE_LINT_VERSION=2.15.0 FAKE_LINT_GO=go1.26.5
-assert_rc 1
-assert_preflight_record ''
-assert_contains 'it was built with Go 1.26'
-
-begin_case "no golangci-lint on PATH stops daemon build lint before go build"
-# A distribution package can put golangci-lint in /usr/bin.
-if [[ -e /usr/bin/golangci-lint || -e /bin/golangci-lint ]]; then
-  echo "  skipped: golangci-lint is installed in /usr/bin or /bin"
-else
-  run_preflight_check "$TMP/preflight-nolint:/usr/bin:/bin"
+begin_case "golangci-lint built with an older Go stops daemon build lint before go build"
+write_tool "$TMP/built-tools" golangci-lint 2.15.0 go1.26.5
+write_mise "$TMP/mise-old-go" "$TMP/built-tools"
+for old_go_path in "$TMP/built-tools" "$TMP/mise-old-go"; do
+  run_pinned_check "$old_go_path" -- daemon build lint
   assert_rc 1
-  assert_preflight_record ''
-  assert_contains 'no golangci-lint on PATH'
-fi
+  assert_no_step_ran
+  assert_contains 'it was built with Go 1.26'
+done
 
-begin_case "a GOLANGCI_LINT override runs unchecked"
-run_preflight_check "$TMP/preflight-tools:$PATH" FAKE_LINT_VERSION=2.14.0 FAKE_LINT_GO=go1.26.5 \
-  GOLANGCI_LINT="$TMP/preflight-tools/golangci-lint"
+begin_case "daemon build without lint skips the tool check"
+run_pinned_check '' -- daemon build
 assert_rc 0
-assert_preflight_record "$preflight_ran"
+assert_tool_record $'go build\ngo build\ngo build'
 
-begin_case "daemon build without lint skips the preflight"
-# run_preflight_check always asks for lint, so ask for build alone here.
-rm -f "$TMP/preflight.record"
-set +e
-OUT=$(env -u GOLANGCI_LINT PATH="$TMP/preflight-nolint:/usr/bin:/bin" \
-  PREFLIGHT_RECORD="$TMP/preflight.record" "$preflight_root/scripts/check.sh" daemon build 2>&1)
-RC=$?
-set -e
-assert_rc 0
-assert_preflight_record "${preflight_ran%$'\n'lint}"
-
-begin_case "check.sh pins the golangci-lint release CI and the project image pin"
-pin_check=$(sed -n 's/^GOLANGCI_LINT_PIN=//p' "$CHECK")
-pin_ci=$(sed -n 's/^ *GOLANGCI_LINT_VERSION: v\{0,1\}//p' "$SCRIPT_DIR/../.github/workflows/daemon-ci.yml")
-pin_image=$(sed -n 's/^[[:space:]]*golangciLintVersion *= *"v\{0,1\}\([^"]*\)".*/\1/p' \
-  "$SCRIPT_DIR/../daemon/internal/projectimage/go_toolchain.go")
-if [[ -n $pin_check && $pin_check == "$pin_ci" && $pin_check == "$pin_image" ]]; then
+begin_case "mise.toml, mise.lock, CI, and the project image pin the same tool releases"
+repo=$SCRIPT_DIR/..
+workflow_value() { sed -n "s/^ *$2: \"\{0,1\}v\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p" "$repo/.github/workflows/$1"; }
+image_value() {
+  sed -n "s/^[[:space:]]*$1 *= *\"\([^\"]*\)\"$/\1/p" "$repo/daemon/internal/projectimage/go_toolchain.go"
+}
+lock_version() {
+  awk -v section="[[tools.$1]]" '/^\[/ { found = $0 == section }
+    found && $1 == "version" { gsub(/"/, "", $3); print $3 }' "$repo/mise.lock"
+}
+lock_sum() {
+  awk -v section="[tools.$1.\"platforms.$2\"]" '/^\[/ { found = $0 == section }
+    found && $1 == "checksum" { gsub(/"|sha256:/, "", $3); print $3 }' "$repo/mise.lock"
+}
+assert_same_pin() {
+  local what=$1 value
+  shift
+  for value in "$@"; do
+    if [[ -z $value || $value != "$1" ]]; then
+      OUT=$(printf "'%s'\n" "$@")
+      report_failure "the $what pins are missing or differ"
+      return
+    fi
+  done
   pass=$((pass + 1))
-else
-  OUT="check.sh: '$pin_check', daemon-ci.yml: '$pin_ci', go_toolchain.go: '$pin_image'"
-  report_failure "the golangci-lint pins differ"
-fi
+}
+for pinned in 'shellcheck shellcheck scripts-ci.yml SHELLCHECK' 'vacuum vacuum api-ci.yml VACUUM' \
+  'golangci-lint golangciLint daemon-ci.yml GOLANGCI_LINT'; do
+  read -r tool image_name workflow ci_name <<<"$pinned"
+  assert_same_pin "$tool version" "$(sed -n "s/^$tool = \"\(.*\)\"$/\1/p" "$repo/mise.toml")" \
+    "$(lock_version "$tool")" "$(workflow_value "$workflow" "${ci_name}_VERSION")" \
+    "$(image_value "${image_name}Version")"
+  assert_same_pin "$tool linux-arm64 sha256" "$(lock_sum "$tool" linux-arm64)" \
+    "$(image_value "${image_name}ArchiveSHA256")"
+  if [[ $tool != golangci-lint ]]; then
+    assert_same_pin "$tool linux-x64 sha256" "$(lock_sum "$tool" linux-x64)" \
+      "$(workflow_value "$workflow" "${ci_name}_SHA256")"
+  fi
+  for platform in macos-arm64 linux-x64 linux-arm64; do
+    if [[ $(lock_sum "$tool" "$platform") =~ ^[0-9a-f]{64}$ ]]; then
+      pass=$((pass + 1))
+    else
+      OUT=$(lock_sum "$tool" "$platform")
+      report_failure "mise.lock holds no sha256 for $tool on $platform"
+    fi
+  done
+done
 
 begin_case "daemon vet reads its own cgo file after the checkout that built it is gone"
 # Needs a real Go with cgo on and a C compiler; a verification room may have

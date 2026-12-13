@@ -32,6 +32,20 @@ var DefaultVerificationControlPatterns = []string{
 	"**/*.xctestplan",
 	"**/contents.xcworkspacedata",
 	"**/.gitattributes",
+	"**/mise.toml",
+	"**/.mise.toml",
+	"**/mise.*.toml",
+	"**/.mise.*.toml",
+	"**/mise.lock",
+	"**/mise.*.lock",
+	"**/mise/*.toml",
+	"**/.mise/*.toml",
+	"**/mise/conf.d/*.toml",
+	"**/.mise/conf.d/*.toml",
+	"**/.miserc.toml",
+	"**/.miserc.local.toml",
+	"**/.config/miserc.toml",
+	"**/.tool-versions",
 }
 
 func verificationControl(extra []string, recipePath string) []string {
