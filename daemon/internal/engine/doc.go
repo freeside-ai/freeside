@@ -51,8 +51,10 @@
 //     commands, derived from the runs that wrote it and, in a project moved
 //     to cordoned mode, the task's mode
 //   - cordoned_check_room.go room running each command as a check under its
-//     own ordinal, up to two at once, and releasing the verification's places
-//     only on proven ends
+//     own ordinal, up to two at once, its one run on the base after it
+//     fails, and releasing the verification's places only on proven ends
+//   - base_comparison.go the stored comparison of a failed check with its
+//     base, kept beside the verification checkpoint and added to the card
 //   - cordoned_review_admission.go a review's class from the project and
 //     the task, and the daemon host's cordon checked against the class's
 //     floor before a cordoned review is admitted

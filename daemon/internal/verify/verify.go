@@ -21,6 +21,8 @@ type Result struct {
 	Findings            []Finding     `json:"findings"`
 	TranscriptTruncated bool          `json:"transcript_truncated"`
 	Evidence            []Evidence    `json:"-"`
+
+	BaseComparison *BaseComparison `json:"-"`
 }
 
 func Verify(ctx context.Context, checkoutDir string, opts Options) (Result, error) {
@@ -116,6 +118,12 @@ func Verify(ctx context.Context, checkoutDir string, opts Options) (Result, erro
 	if err != nil {
 		return Result{}, err
 	}
+	var comparison *BaseComparison
+	if outcome == OutcomeFailed {
+		if comparison, err = compareWithBase(ctx, g, opts, recipe, steps, scratch); err != nil {
+			return Result{}, err
+		}
+	}
 	return Result{
 		HeadSHA:             opts.HeadSHA,
 		EvaluatedSHA:        opts.EvaluatedSHA,
@@ -125,6 +133,7 @@ func Verify(ctx context.Context, checkoutDir string, opts Options) (Result, erro
 		Findings:            findings,
 		TranscriptTruncated: transcript.Truncated(),
 		Evidence:            evidence,
+		BaseComparison:      comparison,
 	}, nil
 }
 

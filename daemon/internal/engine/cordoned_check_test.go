@@ -266,7 +266,7 @@ func TestCordonedSelfCheckAdmitsRunsAndReleases(t *testing.T) {
 		t.Fatalf("RunCommand = %+v, %v; want the check's exit 3", result, err)
 	}
 	runID := cordonedCheckRunID(invocation, 1)
-	settled := []string{cordonedCheckRunID(invocation, 0), runID}
+	settled := CordonedCheckRunIDs(invocation, 2)
 	checks, recovered, released := port.snapshot()
 	wantCheck := CordonedCheck{
 		Class: domain.BackendCordonedHostProcess, RunID: runID, Workspace: "/work/step", Repository: "acme/widgets", BaseRef: "main",
@@ -590,7 +590,7 @@ func TestCordonedCandidateIsCheckedOnANamedHost(t *testing.T) {
 	if err != nil {
 		t.Fatalf("another task's check after the refusal = %v", err)
 	}
-	otherRoom := &cordonedCheckRoom{port: port, admission: other, unstarted: map[int]bool{0: true}}
+	otherRoom := &cordonedCheckRoom{port: port, admission: other, unstarted: map[int]bool{0: true}, comparable: map[int]bool{}}
 	if err := otherRoom.Settle(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -1112,7 +1112,8 @@ func TestCordonedCheckRoomEnds(t *testing.T) {
 	events := slices.Clone(port.events)
 	port.mu.Unlock()
 	want := []string{
-		"recover " + first, "release " + first, "recover " + later, "release " + later,
+		"recover " + first, "release " + first, "recover " + first + "-base",
+		"recover " + later, "release " + later, "recover " + later + "-base",
 		"check " + first, "release " + first,
 	}
 	if !slices.Equal(events, want) {

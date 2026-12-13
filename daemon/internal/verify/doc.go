@@ -34,6 +34,15 @@
 // pass left before any command's time starts. One goroutine does all the work but
 // the room call, so the git runner and the progress callback are never shared.
 //
+// Base comparison: when the command that decides a failed run exited above
+// zero in a room that can run it on the base (BaseRoom), Verify runs it once
+// more on a fresh workspace of Options.BaseSHA and returns the outcome as
+// Result.BaseComparison: passed, failed, or missing with a reason. It starts
+// after every lane has ended and after the evidence is built, so it changes
+// neither the outcome nor the report, the transcript, or any digest. A command
+// that ended with no exit code is not compared. Only a canceled context turns a
+// base run into an error.
+//
 // Progress: an optional Options.Progress callback hears each recipe command
 // just before the verifier prepares and runs it, with its index, the recipe's
 // command count, and its argv from the trusted recipe. With two lanes an
@@ -76,10 +85,11 @@
 //     requesting history
 //   - exact.go           MaterializeExact, writing a commit tree as exact
 //     object bytes
-//   - room.go            Room, EnvRoom, and LanedRoom seams and observed step
-//     results
+//   - room.go            Room, EnvRoom, LanedRoom, and BaseRoom seams and
+//     observed step results
 //   - lanes.go           the recipe's run: lane choice, command order, and the
 //     failure rule
+//   - base_comparison.go the failed command's one run on the base commit
 //   - procroom.go        ProcRoom, weaker process-level room for tests and
 //     bring-up
 //   - finding.go         FindingKind and risk-flag findings

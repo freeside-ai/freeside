@@ -5695,3 +5695,26 @@ deputy's `settings.json` composition path beside stored settings, and pruning
 (Owner-assigned #4618, unblocking #4630; the owner accepts the revision by
 merging its pull request;
 [decision note](../../devlog/2026-12-11-1615-deputy-stored-settings.md).)
+
+## Revision 166 ("Compare A Failed Check With Its Base"):
+
+1. **A merge verification failure that the target tip alone reproduces is not
+   a handoff conflict** (Sections [7](../plan.md#7-review-policy) and
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes),
+   Cordoned Verification). After a cordoned check's command exits with a
+   failure, the host runs that command once more on the cycle's base commit,
+   in the place it already holds, and the card says what that run showed. The
+   result is evidence only: the candidate still fails, and the publication
+   gate never sees it. At the handoff check it also decides one thing: when
+   the same command fails on the tip without the candidate, no remediation
+   starts and the run ends in `publish_blocked`, because an agent can't fix
+   there what its change didn't break. When the tip passes, or there is no
+   comparison, the remediation starts as before.
+
+Rejected: letting a base failure excuse the candidate's, which would publish
+a head no check passed; comparing a stall, a timeout, or a lost check, which
+reruns the slowest failures for the weakest evidence; and naming the host or
+the default branch as the cause, which one run on one host can't tell apart.
+
+(Planned in #4713; the owner accepts the revision by merging its pull request;
+[decision note](../../devlog/2026-12-12-1008-base-commit-comparison.md).)

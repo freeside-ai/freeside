@@ -26,10 +26,14 @@ func cordonedCheckRunID(invocation domain.InvocationID, ordinal int) string {
 	return "check-" + hex.EncodeToString(sum[:12]) + "-" + strconv.Itoa(ordinal)
 }
 
+func cordonedBaseCheckRunID(invocation domain.InvocationID, ordinal int) string {
+	return cordonedCheckRunID(invocation, ordinal) + "-base"
+}
+
 func CordonedCheckRunIDs(invocation domain.InvocationID, commands int) []string {
-	ids := make([]string, commands)
+	ids := make([]string, 0, 2*commands)
 	for ordinal := range commands {
-		ids[ordinal] = cordonedCheckRunID(invocation, ordinal)
+		ids = append(ids, cordonedCheckRunID(invocation, ordinal), cordonedBaseCheckRunID(invocation, ordinal))
 	}
 	return ids
 }
@@ -41,12 +45,16 @@ type cordonedCheckRoom struct {
 	baseRef      string
 	workspaceSHA string
 
-	mu        sync.Mutex
-	unstarted map[int]bool
-	settled   bool
+	mu         sync.Mutex
+	unstarted  map[int]bool
+	comparable map[int]bool
+	settled    bool
 }
 
-var _ verify.LanedRoom = (*cordonedCheckRoom)(nil)
+var (
+	_ verify.LanedRoom = (*cordonedCheckRoom)(nil)
+	_ verify.BaseRoom  = (*cordonedCheckRoom)(nil)
+)
 
 func newCordonedCheckRoom(
 	ports CordonedCheckPorts, admission domain.CordonedCheckAdmission, binding productionBinding,
@@ -66,7 +74,7 @@ func newCordonedCheckRoom(
 	return &cordonedCheckRoom{
 		port: port, admission: admission,
 		repository: binding.admission.Base.Repo, baseRef: binding.admission.Base.BaseRef,
-		workspaceSHA: workspaceSHA, unstarted: unstarted,
+		workspaceSHA: workspaceSHA, unstarted: unstarted, comparable: map[int]bool{},
 	}, nil
 }
 
@@ -88,16 +96,53 @@ func (r *cordonedCheckRoom) RunCommand(
 		return verify.StepResult{}, err
 	}
 	runID := cordonedCheckRunID(r.admission.InvocationID, ordinal)
+	end, err := r.runCheck(ctx, runID, r.workspaceSHA, workdir, argv)
+	if err != nil {
+		return verify.StepResult{}, err
+	}
+	r.mu.Lock()
+	r.comparable[ordinal] = true
+	r.mu.Unlock()
+	return checkStepResult(ctx, runID, end)
+}
+
+func (r *cordonedCheckRoom) RunBaseCommand(
+	ctx context.Context, ordinal int, baseSHA, workdir string, argv []string,
+) (verify.StepResult, error) {
+	if err := r.claimBase(ordinal); err != nil {
+		return verify.StepResult{}, err
+	}
+	runID := cordonedBaseCheckRunID(r.admission.InvocationID, ordinal)
+	end, err := r.runCheck(ctx, runID, baseSHA, workdir, argv)
+	if err != nil {
+		return verify.StepResult{}, err
+	}
+	result, err := checkStepResult(ctx, runID, end)
+	if err == nil && result.ExitCode < 0 {
+		switch end.EndedBy {
+		case stage.CordonEndedByStalled:
+			err = fmt.Errorf("check %s stalled", runID)
+		case stage.CordonEndedByCanceled:
+			err = fmt.Errorf("check %s ran past the command timeout", runID)
+		case stage.CordonEndedByExited, stage.CordonEndedByLost:
+		}
+	}
+	return result, err
+}
+
+func (r *cordonedCheckRoom) runCheck(
+	ctx context.Context, runID, workspaceSHA, workdir string, argv []string,
+) (CordonedCheckEnd, error) {
 	end, err := r.port.Check(ctx, CordonedCheck{
 		Class: r.admission.IsolationClass, RunID: runID, Workspace: workdir,
-		Repository: r.repository, BaseRef: r.baseRef, BaseSHA: r.workspaceSHA,
+		Repository: r.repository, BaseRef: r.baseRef, BaseSHA: workspaceSHA,
 		Argv: argv, OperatingMode: r.admission.OperatingMode,
 	})
 	if err != nil {
-		return verify.StepResult{}, fmt.Errorf("check %s: %w", runID, err)
+		return CordonedCheckEnd{}, fmt.Errorf("check %s: %w", runID, err)
 	}
 	r.port.ReleaseFinished(context.WithoutCancel(ctx), []string{runID})
-	return checkStepResult(ctx, runID, end)
+	return end, nil
 }
 
 func (r *cordonedCheckRoom) claim(ordinal int) error {
@@ -111,6 +156,17 @@ func (r *cordonedCheckRoom) claim(ordinal int) error {
 		return fmt.Errorf("cordoned check room has no command %d left to run: %w", ordinal, verify.ErrInvalidOptions)
 	}
 	delete(r.unstarted, ordinal)
+	return nil
+}
+
+func (r *cordonedCheckRoom) claimBase(ordinal int) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.comparable[ordinal] {
+		return fmt.Errorf("cordoned check room has no ended command %d left to run on the base: %w",
+			ordinal, verify.ErrInvalidOptions)
+	}
+	delete(r.comparable, ordinal)
 	return nil
 }
 

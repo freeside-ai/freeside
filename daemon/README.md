@@ -8467,8 +8467,9 @@ depends on the cycle:
   their candidate was written there (issue #2699).
   The run blocks on the conflict's reason as before only when
   the review bound has no room for the remediation's review, the head is
-  someone else's (a `head_changed` re-entry), or the task re-evaluates a
-  blocked run's trust.
+  someone else's (a `head_changed` re-entry), the task re-evaluates a
+  blocked run's trust, or the failed command also fails on the tip without
+  the candidate (Verify A Cordoned Candidate).
 - **Re-entered cycle:** The cycle stops, and the stop item's reason names the
   clause and the commit.
 
@@ -10423,10 +10424,32 @@ Decision records: `devlog/2026-11-28-2153-cordoned-self-check.md`,
   The step keeps the check's last `MaxCheckOutputBytes` of output. A lost
   check or a port error is retried on the next pass, never read as a
   result. A recipe with a long, silent command needs a higher stall limit.
+- **A failed command runs once more on the base.** When a check's command
+  exits above zero and fails the verification, the same host runs that
+  command again, in the same class and the place already held, on a fresh
+  copy of the commit the cycle verifies against: the cycle base, or the
+  target tip without the candidate for a handoff merge check. The card's
+  evidence then ends with a text attachment that names the command, the base
+  commit, the host, and the class, and says one of three things (#4713):
+
+  | The base run | What the card says |
+  | --- | --- |
+  | Passes | The failed command passes on the base |
+  | Exits above zero | It also fails on the base, with that exit code; the cause may be the host or the default branch, and Freeside can't tell which |
+  | Stalls, times out, is lost, or can't start | There is no comparison, and why |
+
+  It is evidence only. The candidate stays failed, and the report, the
+  transcript, the evidence digest, and the candidate's authorization are the
+  same with or without it. It decides one thing: a handoff merge check whose
+  command also fails on the tip ends in `publish_blocked` instead of starting
+  a remediation. A check that stalled, timed out, or ended with no exit code
+  isn't compared, and neither is a command in a ward room or a slot. The base
+  run's output isn't kept. It can take as long as the command's own time
+  limit. A restart during it settles it and runs the verification again.
 - **A place is released only on a proven end.** Once every check the
-  admission covers has an end the cordon proves, the admission ends and
-  its places free. A check whose end can't be proven keeps them all, the
-  safe direction, since it may still run. The verification's next pass
+  admission covers, base runs included, has an end the cordon proves, the
+  admission ends and its places free. A check whose end can't be proven
+  keeps them all, the safe direction, since it may still run. The verification's next pass
   settles every check an earlier pass left before it runs one. A release is
   tried when the verification ends, when it moves to another class, when an
   uncordoned verification is refused, and when an unattended place's admitted

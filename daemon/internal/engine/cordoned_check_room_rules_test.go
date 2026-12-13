@@ -230,3 +230,99 @@ func TestACheckRunIDIsOneRunDirectoryNameForALongInvocation(t *testing.T) {
 		}
 	}
 }
+
+func TestABaseCheckRunsOnceAfterItsCommandEndedAndIsRecoveredByItsOwnName(t *testing.T) {
+	t.Parallel()
+	recipe, err := verify.ParseRecipe([]byte(`{"commands":[{"argv":["/usr/bin/false"],"room":"macos_host"}],"capture":"none"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	invocation := domain.InvocationID("verification-base")
+	candidate, base := cordonedCheckRunID(invocation, 0), cordonedBaseCheckRunID(invocation, 0)
+	port := &fakeCheckPort{
+		end:  CordonedCheckEnd{EndedBy: stage.CordonEndedByExited, ExitCode: 4},
+		ends: map[string]CordonedCheckEnd{base: {EndedBy: stage.CordonEndedByExited}},
+	}
+	room, err := newCordonedCheckRoom(CordonedCheckPorts{domain.DaemonHostID: port},
+		domain.CordonedCheckAdmission{
+			InvocationID: invocation, IsolationClass: domain.BackendCordonedHostProcess,
+			ExecutionHostID: domain.DaemonHostID, Commands: 1, Places: 1,
+		},
+		productionBinding{}, "candidate-sha", recipe, nil, verify.ClassMacOSHost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := room.Settle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, released := port.snapshot(); len(released) != 1 || released[0] != base {
+		t.Fatalf("a restart released %v, want the base run left behind, %s", released, base)
+	}
+	onBase := func() (verify.StepResult, error) {
+		return room.RunBaseCommand(t.Context(), 0, "base-sha", "/work/base", []string{"/usr/bin/false"})
+	}
+	if _, err := onBase(); !errors.Is(err, verify.ErrInvalidOptions) {
+		t.Fatalf("a base check before the candidate's = %v, want a refusal", err)
+	}
+	if _, err := room.RunCommand(t.Context(), 0, "/work/step", []string{"/usr/bin/false"}); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := onBase(); err != nil || result.ExitCode != 4 {
+		t.Fatalf("base check = %+v, %v; want its exit 4", result, err)
+	}
+	if _, err := onBase(); !errors.Is(err, verify.ErrInvalidOptions) {
+		t.Fatalf("a second base check = %v, want a refusal", err)
+	}
+	checks, _, released := port.snapshot()
+	if len(checks) != 2 || checks[0].RunID != candidate || checks[1].RunID != base ||
+		checks[1].BaseSHA != "base-sha" || checks[1].Workspace != "/work/base" || checks[1].Class != checks[0].Class {
+		t.Fatalf("checks = %+v, want the candidate's, then the base's on the base commit in the same class", checks)
+	}
+	if len(released) != 3 || released[2] != base {
+		t.Fatalf("released %v, want the ended base run released", released)
+	}
+}
+
+func TestABaseCheckThatNeverFinishedSaysWhy(t *testing.T) {
+	t.Parallel()
+	expired, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	for name, tc := range map[string]struct {
+		ctx  context.Context
+		end  CordonedCheckEnd
+		want string
+	}{
+		"stalled":   {t.Context(), CordonedCheckEnd{EndedBy: stage.CordonEndedByStalled}, "stalled"},
+		"timed out": {expired, CordonedCheckEnd{EndedBy: stage.CordonEndedByCanceled}, "command timeout"},
+		"lost":      {t.Context(), CordonedCheckEnd{EndedBy: stage.CordonEndedByLost, Reason: "gone"}, "ended lost: gone"},
+	} {
+		room := &cordonedCheckRoom{
+			port: &fakeCheckPort{end: tc.end}, comparable: map[int]bool{0: true},
+		}
+		if _, err := room.RunBaseCommand(tc.ctx, 0, "base-sha", "/work", []string{"/usr/bin/true"}); err == nil ||
+			!strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: base check = %v, want the reason %q", name, err, tc.want)
+		}
+	}
+}
+
+func TestAnUnprovenBaseCheckKeepsThePlace(t *testing.T) {
+	t.Parallel()
+	f := newCordonedCheckRoomReleaseFixture(t)
+	base := cordonedBaseCheckRunID(f.admission.InvocationID, 0)
+	f.port.unproven = map[string]bool{base: true}
+	if err := f.workflow.releaseCordonedChecks(t.Context(), f.admission); err != nil {
+		t.Fatal(err)
+	}
+	if f.ended(t) {
+		t.Fatal("a base check whose end is not proven gave its place back")
+	}
+	f.port.unproven = nil
+	f.port.ends[base] = CordonedCheckEnd{EndedBy: stage.CordonEndedByExited}
+	if err := f.workflow.releaseCordonedChecks(t.Context(), f.admission); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, released := f.port.snapshot(); !f.ended(t) || len(released) != 2 || released[1] != base {
+		t.Fatalf("released %v, want the proven base run released and the place given back", released)
+	}
+}
