@@ -159,6 +159,18 @@ func TestDoctorConvergesAndClearsSystemHealthItems(t *testing.T) {
 	if untracked.Healthy {
 		t.Fatal("doctor accepted a backend that tracks no configuration")
 	}
+	assertOpenHealthItems(t, ctx, attention, 2)
+	doctor.BackendNotInUse = true
+	notInUse, err := doctor.Run(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, code := range []string{"conformance", "workspace_handoff"} {
+		if finding := doctorFinding(t, notInUse, code); !finding.Healthy || !strings.Contains(finding.Detail, "isn't in use") {
+			t.Fatalf("finding %+v, want it healthy and saying the ward isn't in use", finding)
+		}
+	}
+	assertOpenHealthItems(t, ctx, attention, 0)
 }
 
 func TestDoctorReportsActivatedReviewConfigurationDrift(t *testing.T) {
