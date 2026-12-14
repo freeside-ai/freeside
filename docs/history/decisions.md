@@ -5718,3 +5718,28 @@ the default branch as the cause, which one run on one host can't tell apart.
 
 (Planned in #4713; the owner accepts the revision by merging its pull request;
 [decision note](../../devlog/2026-12-12-1008-base-commit-comparison.md).)
+
+## Revision 167 ("Let An Extra Host Run CI"):
+
+1. **An extra execution host may also be a self-hosted Actions runner for a
+   managed repository, for limited use** (Sections
+   [5.5](../plan.md#55-the-ci-trust-boundary), CI Runners on Execution Hosts, and
+   [14](../plan.md#14-risks)). The runner uses its own standard
+   account, never the run account. Outside forks wait for the owner's
+   approval, and the repository's workflows send only approved pull requests,
+   handed-back ones being reworked, and default-branch pushes there. The
+   trust profile records the acceptance. This narrows revision 137's
+   prohibition, which still holds for the daemon's host and for every host's
+   run account.
+2. **The owner accepts that workflow routing isn't a wall** (Section
+   [14](../plan.md#14-risks)). Code from any branch of the repository, whoever or
+   whatever wrote it, can run on that host, as the runner's account, before
+   the owner reviews it.
+
+Rejected: taking the runners off the execution hosts, because GitHub's hosted
+macOS queue held up approved pull requests; and holding every workflow edit
+Freeside makes, because the owner chose to let those publish (revision 118).
+
+(Owner decision, 2026-12-14, during the #4617 cutover; the owner accepts the
+revision by merging its pull request;
+[decision note](../../devlog/2026-12-14-1025-ci-runners-on-extra-hosts.md).)
