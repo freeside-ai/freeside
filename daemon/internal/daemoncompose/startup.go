@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/advisory"
@@ -15,6 +16,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	"github.com/freeside-ai/freeside/daemon/internal/operations"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
@@ -100,18 +102,50 @@ func UnprovableTaskStop(ctx context.Context, st *store.Store, coverage ward.Canc
 }
 
 type StartupBindings struct {
-	Workflow       *engine.Engine
-	ClaudeWiring   *ClaudeComposition
-	AgentCatalog   *signet.AgentCatalog
-	UpkeepTrigger  *imageUpkeepTrigger
-	ScenarioWiring *ScenarioComposition
+	checks        startChecks
+	taskStops     sync.RWMutex
+	workflow      atomic.Pointer[engine.Engine]
+	claude        atomic.Pointer[ClaudeComposition]
+	agentCatalog  atomic.Pointer[signet.AgentCatalog]
+	upkeepTrigger atomic.Pointer[imageUpkeepTrigger]
+	scenario      atomic.Pointer[ScenarioComposition]
+}
+
+func (b *StartupBindings) bindWorkflow(workflow *engine.Engine) {
+	b.taskStops.Lock()
+	defer b.taskStops.Unlock()
+	b.workflow.Store(workflow)
+}
+
+func (b *StartupBindings) CommitTaskStop(ctx context.Context, task domain.TaskID, commit func() error) error {
+	if workflow := b.workflow.Load(); workflow != nil {
+		return workflow.CommitTaskStop(ctx, task, commit)
+	}
+	unbound, err := b.commitBeforeWorkflowBinds(commit)
+	if unbound {
+		return err
+	}
+	return b.workflow.Load().CommitTaskStop(ctx, task, commit)
+}
+
+func (b *StartupBindings) commitBeforeWorkflowBinds(commit func() error) (unbound bool, _ error) {
+	b.taskStops.RLock()
+	defer b.taskStops.RUnlock()
+	if b.workflow.Load() != nil {
+		return false, nil
+	}
+	return true, commit()
 }
 
 func (b *StartupBindings) ProjectReadinessGate(ctx context.Context, tx *store.ReadTx, project domain.ProjectID) error {
-	if b.ClaudeWiring == nil {
+	if err := b.checks.refuseWhileRunning(); err != nil {
+		return &domain.ProjectNotReadyError{ProjectID: project, Reason: err.Error()}
+	}
+	claude := b.claude.Load()
+	if claude == nil {
 		return nil
 	}
-	gate := b.ClaudeWiring.ReadinessGate()
+	gate := claude.ReadinessGate()
 	if gate == nil {
 		return nil
 	}
@@ -119,14 +153,82 @@ func (b *StartupBindings) ProjectReadinessGate(ctx context.Context, tx *store.Re
 }
 
 func (b *StartupBindings) Agents() *engine.AgentSelection {
-	switch {
-	case b.ClaudeWiring != nil:
-		return b.ClaudeWiring.env.Agents
-	case b.ScenarioWiring != nil:
-		return b.ScenarioWiring.Agents
-	default:
+	if claude := b.claude.Load(); claude != nil {
+		return claude.env.Agents
+	}
+	if scenario := b.scenario.Load(); scenario != nil {
+		return scenario.Agents
+	}
+	return nil
+}
+
+func (b *StartupBindings) selectedAgents() (*engine.AgentSelection, error) {
+	if agents := b.Agents(); agents != nil {
+		return agents, nil
+	}
+	if err := b.checks.refuseWhileRunning(); err != nil {
+		return nil, fmt.Errorf("%w: %w", signet.ErrOperatorSettingUnavailable, err)
+	}
+	return nil, signet.ErrOperatorSettingUnavailable
+}
+
+func (b *StartupBindings) invocationPrompts() signet.InvocationPromptReader {
+	if claude := b.claude.Load(); claude != nil && claude.driver != nil {
+		return claude.driver
+	}
+	return nil
+}
+
+func (b *StartupBindings) liveTranscripts() signet.LiveTranscriptReader {
+	claude := b.claude.Load()
+	if claude == nil {
+		if scenario := b.scenario.Load(); scenario != nil {
+			return scenario.LiveTranscripts
+		}
 		return nil
 	}
+	if claude.driver == nil && claude.reviewLive == nil {
+		return nil
+	}
+	return liveTranscriptReader{driver: claude.driver, reviews: claude.reviewLive}
+}
+
+func (b *StartupBindings) writerMessages() signet.WriterMessageSender {
+	if b.checks.refuseWhileRunning() != nil {
+		return nil
+	}
+	claude := b.claude.Load()
+	if claude == nil {
+		if scenario := b.scenario.Load(); scenario != nil {
+			return scenario.WriterMessages
+		}
+		return nil
+	}
+	if claude.driver == nil {
+		return nil
+	}
+	return writerMessageSender{driver: claude.driver, noRun: domain.OperatorMessageRefusalRunEnded}
+}
+
+func (b *StartupBindings) wakeImageUpkeep() {
+	if trigger := b.upkeepTrigger.Load(); trigger != nil {
+		trigger.Wake()
+	}
+}
+
+const reviewConfigurationUnknownWhileChecking domain.Digest = "unknown-while-start-checks-run"
+
+func (b *StartupBindings) reviewConfiguration() domain.Digest {
+	if b.scenario.Load() != nil {
+		return fake.DefaultReviewConfigurationDigest
+	}
+	if claude := b.claude.Load(); claude != nil {
+		return claude.ReviewConfigurationDigest
+	}
+	if b.checks.refuseWhileRunning() != nil {
+		return reviewConfigurationUnknownWhileChecking
+	}
+	return ""
 }
 
 type ClaudeStartupConfig struct {
@@ -190,7 +292,7 @@ func ComposeClaudeWorkflow(
 		}
 		return nil, err
 	}
-	late.ClaudeWiring = claudeWiring
+	late.claude.Store(claudeWiring)
 	served := claudeWiring.served
 	cfg.Claude = &served
 	LogEffectiveReviewConfiguration(cfg.Logger, claudeWiring.ReviewConfigurationDigest)
@@ -199,7 +301,7 @@ func ComposeClaudeWorkflow(
 	if err != nil {
 		return nil, err
 	}
-	late.AgentCatalog = &catalog
+	late.agentCatalog.Store(&catalog)
 	stageDriver, err := claudeWiring.stageDriver(blobs)
 	if err != nil {
 		return nil, err
@@ -447,7 +549,7 @@ func ComposeClaudeWorkflow(
 	if err != nil {
 		return nil, err
 	}
-	late.Workflow = workflow
+	late.bindWorkflow(workflow)
 	if err := ActivateAgentSelection(ctx, st, claudeWiring.selectionGate.current(), startupNow(cfg.Now)); err != nil {
 		return nil, fmt.Errorf("activate agent selection: %w", err)
 	}
@@ -540,7 +642,7 @@ func ComposeClaudeLoops(
 		return nil, err
 	}
 	upkeepTrigger = newImageUpkeepTrigger(upkeeps.all()...)
-	late.UpkeepTrigger = upkeepTrigger
+	late.upkeepTrigger.Store(upkeepTrigger)
 	buildCaches := newBuildCacheTrigger(upkeeps)
 	logger := cfg.Logger
 	if logger == nil {

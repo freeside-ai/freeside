@@ -37,6 +37,7 @@ import (
 const defaultFollowUpFilingInterval = time.Minute
 
 type StartSeams struct {
+	BeforeCompose         func(context.Context, *Daemon) error
 	AfterBackgroundStart  func() error
 	BeforeStoreClose      func()
 	UsageCollectors       map[domain.HarnessClientKind]ward.UsageCollector
@@ -74,6 +75,7 @@ type StartOptions struct {
 	StoreOptions              store.Options
 	ReadinessEnvironment      string
 	Version                   string
+	StartedAt                 time.Time
 	IdentityLabel             func(domain.AuthIdentity) string
 	WrapFakeDriver            func(*fake.StageDriver) exec.StageDriver
 	OpenControl               func(dbPath, stateDir string) (ControlSocket, error)
@@ -83,8 +85,14 @@ type StartOptions struct {
 type ControlSocket interface {
 	daemonshell.PairingControl
 	Configure(apiURL string, mint func(context.Context, domain.DeviceScope) (string, domain.PairingCode, error))
+	RegisterStartRoutes(StartRouteInputs)
 	RegisterRoutes(ControlRouteInputs)
 	Publish() error
+}
+
+type StartRouteInputs struct {
+	Attention      *signet.Service
+	ExecutionPause *ExecutionPauseControl
 }
 
 type ControlRouteInputs struct {
@@ -122,7 +130,10 @@ type Daemon struct {
 }
 
 func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, err error) {
-	startedAt := time.Now().UTC()
+	startedAt := cfg.StartedAt
+	if startedAt.IsZero() {
+		startedAt = time.Now()
+	}
 	logger := cfg.Logger
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
@@ -309,12 +320,6 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 			return nil, composeErr(err)
 		}
 		cfg.ManualProjects, cfg.ManualInitiator = projects, ManualInitiatorLookup(projects)
-		if err := SweepImageScratch(claude.SeedRoot, logger); err != nil {
-			logger.Warn("sweep leftover image scratch", "seed_root", claude.SeedRoot, "error", err)
-		}
-		if err := checkHost(parent, claude, productionHostProbes()); err != nil {
-			return nil, composeErr(err)
-		}
 		cfg.Claude = &claude
 	}
 	if cfg.Claude != nil {
@@ -323,11 +328,6 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 		claude.Cordon.Database = cfg.DBPath
 		cfg.Claude = &claude
 	}
-	bound, err := cfg.startupLaunchBound(parent, st, cfg.ManualProjects)
-	if err != nil {
-		return nil, composeErr(err)
-	}
-	logLaunchBound(cfg.Logger, bound)
 	var startupSessionCloser SessionCloser
 	defer func() {
 		err = errors.Join(err, closeStartupSessions(success, startupSessionCloser, stop))
@@ -381,13 +381,86 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 	}
 	attention := newAttentionService(st, blobs, cfg, pairingKey, hostName, connectionMode, topicKey,
 		cfg.ManualInitiator, usage, usageRefreshAge, &doctorAvailable, late, running, verificationProgress)
+	defer func() {
+		if err != nil && scenarioWiring != nil {
+			_ = scenarioWiring.Listener.Close()
+			_ = scenarioWiring.Close(context.Background())
+		}
+	}()
+	if loopbackTwin != nil {
+		logger.Info("serving same-host loopback twin listener",
+			"primary", listener.Addr().String(), "loopback", loopbackTwin.Addr().String())
+	}
+	server := &http.Server{
+		Handler: signet.NewHTTPHandler(attention, signet.NewRequestAuthorizer(st), signet.HealthResponse{
+			Status: "ok", Version: cfg.Version, StartedAt: startedAt.UTC(),
+		}),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	server.RegisterOnShutdown(attention.Shutdown)
+	sessionCloser := &lateSessionCloser{}
+	d := &Daemon{
+		Shell: daemonshell.New(daemonshell.Parts{
+			Lock: lock, Store: st, Listener: listener, LoopbackTwin: loopbackTwin, Server: server,
+			Pairing: pairing, SessionCloser: sessionCloser, AppAuthority: authorityLock,
+			Cancel: cancel, Logger: logger, Now: cfg.Now,
+		}),
+		Store: st, Attention: attention, Driver: driver, Usage: usage,
+		ProjectReadinessGate: late.ProjectReadinessGate,
+	}
+	var executionPause *ExecutionPauseControl
+	if pausable {
+		executionPause = &ExecutionPauseControl{
+			store: st, readiness: attention.RestartReadiness, restart: d.RequestRestart,
+			now: nowOrWallClock(cfg.Now), composes: gated.Runs(), checks: &late.checks,
+		}
+	}
+	pairing.Configure(d.Readiness().APIURL, attention.MintPairingCode)
+	pairing.RegisterStartRoutes(StartRouteInputs{Attention: attention, ExecutionPause: executionPause})
+	composesDriver := cfg.FakeDriverEnabled || cfg.Claude != nil || cfg.Scenario != nil
+	if err := late.checks.begin(parent, st, composesDriver, nowOrWallClock(cfg.Now)()); err != nil {
+		return nil, err
+	}
+	if err := liftUpdateDrainAtStart(parent, updateDrain, logger); err != nil {
+		return nil, err
+	}
+	d.StartServers(parent, ctx)
+	defer func() {
+		if !success {
+			if stop != nil {
+				stop()
+			}
+			d.AbortStart()
+		}
+	}()
+	if err := pairing.Publish(); err != nil {
+		return nil, err
+	}
+	if composesDriver && cfg.BeforeCompose != nil {
+		if err := cfg.BeforeCompose(parent, d); err != nil {
+			return nil, composeErr(err)
+		}
+	}
+	if storedProceeds && cfg.Claude != nil {
+		if err := SweepImageScratch(cfg.Claude.SeedRoot, logger); err != nil {
+			logger.Warn("sweep leftover image scratch", "seed_root", cfg.Claude.SeedRoot, "error", err)
+		}
+		if err := checkHost(parent, *cfg.Claude, productionHostProbes()); err != nil {
+			return nil, composeErr(err)
+		}
+	}
+	bound, err := cfg.startupLaunchBound(parent, st, cfg.ManualProjects)
+	if err != nil {
+		return nil, composeErr(err)
+	}
+	logLaunchBound(cfg.Logger, bound)
 	if cfg.FakeDriverEnabled {
 		workflow, err = ComposeFakeWorkflow(
 			st, attention, cfg.WrapFakeDriver(driver), lock, bound, running, cfg.Logger)
 		if err != nil {
 			return nil, err
 		}
-		late.Workflow = workflow
+		late.bindWorkflow(workflow)
 		if cfg.SeedWalkingSkeleton {
 			if err := SeedWalkingSkeleton(parent, workflow); err != nil {
 				return nil, err
@@ -416,15 +489,10 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 		if err != nil {
 			return nil, fmt.Errorf("compose scenario %s: %w", cfg.Scenario.Name, err)
 		}
-		late.ScenarioWiring, late.AgentCatalog = scenarioWiring, &scenarioWiring.Catalog
-		defer func() {
-			if err != nil {
-				_ = scenarioWiring.Listener.Close()
-				_ = scenarioWiring.Close(context.Background())
-			}
-		}()
+		late.scenario.Store(scenarioWiring)
+		late.agentCatalog.Store(&scenarioWiring.Catalog)
 		workflow = scenarioWiring.Workflow
-		late.Workflow = workflow
+		late.bindWorkflow(workflow)
 	}
 	var integrityProbe CredentialIntegrityProbe
 	if cfg.Claude != nil {
@@ -460,20 +528,6 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 			return nil, fmt.Errorf("report the listener: %w", err)
 		}
 	}
-	if err := liftUpdateDrainAtStart(parent, updateDrain, logger); err != nil {
-		return nil, err
-	}
-	if loopbackTwin != nil {
-		logger.Info("serving same-host loopback twin listener",
-			"primary", listener.Addr().String(), "loopback", loopbackTwin.Addr().String())
-	}
-	server := &http.Server{
-		Handler: signet.NewHTTPHandler(attention, signet.NewRequestAuthorizer(st), signet.HealthResponse{
-			Status: "ok", Version: cfg.Version, StartedAt: startedAt,
-		}),
-		ReadHeaderTimeout: 5 * time.Second,
-	}
-	server.RegisterOnShutdown(attention.Shutdown)
 	onboardHost, sessions := composeOnboardSessions(
 		ctx, cfg.DBPath, st, execution, claudeWiring, claudeRebuild, claudeMemory, running, cfg.Now,
 	)
@@ -486,15 +540,8 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 	} else if scenarioWiring != nil {
 		sessions = scenarioWiring
 	}
-	d := &Daemon{
-		Shell: daemonshell.New(daemonshell.Parts{
-			Lock: lock, Store: st, Listener: listener, LoopbackTwin: loopbackTwin, Server: server,
-			Pairing: pairing, SessionCloser: sessions, AppAuthority: authorityLock,
-			Cancel: cancel, Logger: logger, Now: cfg.Now,
-		}),
-		Store: st, Attention: attention, Workflow: workflow, Driver: driver, Usage: usage,
-		ProjectReadinessGate: late.ProjectReadinessGate,
-	}
+	sessionCloser.closer = sessions
+	d.Workflow = workflow
 	var servedIDs []int64
 	switch {
 	case cfg.StoredExecution == nil:
@@ -505,13 +552,12 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 			servedIDs = append(servedIDs, project.Project.Repository.RepositoryID)
 		}
 	}
-	pairing.Configure(d.Readiness().APIURL, attention.MintPairingCode)
 	routes := ControlRouteInputs{
 		Store: st, Blobs: blobs, LocalBackupFiles: localBackupFiles, ApprovedRecipes: storeOptions.ApprovedRecipes,
 		IntegrityProbe: integrityProbe, Usage: d.Usage, Attention: attention,
 		UpdateDrain: updateDrain, Running: running, Execution: execution,
 		ProjectReadinessGate: late.ProjectReadinessGate, RepositoryIDs: servedIDs,
-		Onboard: onboardHost, HostChecks: hostChecks, Shutdown: ctx.Done(),
+		Onboard: onboardHost, HostChecks: hostChecks, Shutdown: ctx.Done(), ExecutionPause: executionPause,
 		CommitWorkflowClosure: func(ctx context.Context, id domain.TaskID, commit func() error) error {
 			if workflow == nil {
 				return commit()
@@ -535,13 +581,6 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 		routes.ReleaseVerificationMemory = workflow.ReleaseVerificationMemory
 	}
 	routes.ReleaseDaemonMemory = releaseDaemon
-	if pausable {
-		routes.ExecutionPause = &ExecutionPauseControl{
-			store: st, readiness: attention.RestartReadiness, restart: d.RequestRestart,
-			now: nowOrWallClock(cfg.Now), executes: gated.Runs(),
-		}
-	}
-	pairing.RegisterRoutes(routes)
 	var fakeSched *scheduler.Scheduler
 	var loops *ClaudeLoops
 	if cfg.FakeDriverEnabled {
@@ -570,15 +609,11 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 		}
 	}
 
-	d.startServing(parent, ctx, cfg, st, attention, workflow, claudeWiring, settleDiscovery, localBackups, running, logger)
-	defer func() {
-		if !success {
-			if stop != nil {
-				stop()
-			}
-			d.AbortStart()
-		}
-	}()
+	if err := late.checks.finish(parent, st, nowOrWallClock(cfg.Now)()); err != nil {
+		return nil, err
+	}
+	pairing.RegisterRoutes(routes)
+	d.startBackground(parent, ctx, cfg, st, attention, workflow, claudeWiring, settleDiscovery, localBackups, running, logger)
 	if cfg.AfterBackgroundStart != nil {
 		if err := cfg.AfterBackgroundStart(); err != nil {
 			return nil, err
@@ -613,11 +648,6 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 	if err := d.PublishReadiness(cfg.StateDir, pairingCode, minted.ExpiresAt, cfg.ReadinessEnvironment); err != nil {
 		return nil, err
 	}
-	if pairing != nil {
-		if err := pairing.Publish(); err != nil {
-			return nil, err
-		}
-	}
 	success = true
 	lockTransferred = true
 	return d, nil
@@ -628,6 +658,17 @@ func appStateRoot(cfg StartOptions) string {
 		return cfg.Claude.StateRoot
 	}
 	return cfg.StoredExecution.Launch.AppStateDir
+}
+
+type lateSessionCloser struct {
+	closer SessionCloser
+}
+
+func (l *lateSessionCloser) Close(ctx context.Context) error {
+	if l.closer == nil {
+		return nil
+	}
+	return l.closer.Close(ctx)
 }
 
 func closeStartupSessions(success bool, closer SessionCloser, stop func()) error {
@@ -692,54 +733,18 @@ func newAttentionService(
 	late *StartupBindings, running *engine.RunningWork, verificationProgress *engine.VerificationProgress,
 ) *signet.Service {
 	attention := signet.NewService(st,
-		signet.WithTaskStopGuard(func(stopCtx context.Context, taskID domain.TaskID, commit func() error) error {
-			if late.Workflow == nil {
-				return commit()
-			}
-			return late.Workflow.CommitTaskStop(stopCtx, taskID, commit)
-		}),
+		signet.WithTaskStopGuard(late.CommitTaskStop),
 		signet.WithTaskCompletionRetirement(func(ctx context.Context, tx *store.WriteTx, taskID domain.TaskID) error {
 			_, err := engine.RetireCompletedTaskItems(ctx, tx, taskID)
 			return err
 		}),
 		signet.WithFollowUpFiler(func() signet.FollowUpFiler {
-			return FollowUpFilerBinding(late.ClaudeWiring)
+			return FollowUpFilerBinding(late.claude.Load())
 		}),
-		signet.WithInvocationPrompts(func() signet.InvocationPromptReader {
-			if late.ClaudeWiring == nil || late.ClaudeWiring.driver == nil {
-				return nil
-			}
-			return late.ClaudeWiring.driver
-		}),
-		signet.WithLiveTranscripts(func() signet.LiveTranscriptReader {
-			if late.ClaudeWiring == nil {
-				if late.ScenarioWiring != nil {
-					return late.ScenarioWiring.LiveTranscripts
-				}
-				return nil
-			}
-			if late.ClaudeWiring.driver == nil && late.ClaudeWiring.reviewLive == nil {
-				return nil
-			}
-			return liveTranscriptReader{driver: late.ClaudeWiring.driver, reviews: late.ClaudeWiring.reviewLive}
-		}),
-		signet.WithWriterMessages(func() signet.WriterMessageSender {
-			if late.ClaudeWiring == nil {
-				if late.ScenarioWiring != nil {
-					return late.ScenarioWiring.WriterMessages
-				}
-				return nil
-			}
-			if late.ClaudeWiring.driver == nil {
-				return nil
-			}
-			return writerMessageSender{driver: late.ClaudeWiring.driver, noRun: domain.OperatorMessageRefusalRunEnded}
-		}),
-		signet.WithImageUpkeepWake(func() {
-			if late.UpkeepTrigger != nil {
-				late.UpkeepTrigger.Wake()
-			}
-		}),
+		signet.WithInvocationPrompts(late.invocationPrompts),
+		signet.WithLiveTranscripts(late.liveTranscripts),
+		signet.WithWriterMessages(late.writerMessages),
+		signet.WithImageUpkeepWake(late.wakeImageUpkeep),
 		signet.WithPairingKey(pairingKey),
 		signet.WithHostFacts(signet.HostFacts{DisplayName: hostName, ConnectionMode: connectionMode}),
 		signet.WithClock(cfg.Now),
@@ -761,9 +766,9 @@ func newAttentionService(
 		signet.WithRoutingPolicySetter(func(
 			ctx context.Context, tx *store.WriteTx, change signet.RoutingPolicyChange, now time.Time,
 		) (signet.RoutingPolicyOutcome, error) {
-			agents := late.Agents()
-			if agents == nil {
-				return signet.RoutingPolicyOutcome{}, signet.ErrOperatorSettingUnavailable
+			agents, err := late.selectedAgents()
+			if err != nil {
+				return signet.RoutingPolicyOutcome{}, err
 			}
 			result, err := engine.SetRoutingPolicyTx(ctx, tx, agents.Tree, agents.LineupRevision,
 				engine.SetRoutingPolicyRequest{
@@ -785,36 +790,28 @@ func newAttentionService(
 		signet.WithAlternateAgentRetrier(func(
 			ctx context.Context, tx *store.WriteTx, command domain.Command, item domain.AttentionItem, now time.Time,
 		) (domain.AlternateAgentRetry, error) {
-			agents := late.Agents()
-			if agents == nil {
-				return domain.AlternateAgentRetry{}, signet.ErrOperatorSettingUnavailable
+			agents, err := late.selectedAgents()
+			if err != nil {
+				return domain.AlternateAgentRetry{}, err
 			}
 			return agents.AcceptAlternateAgentRetryTx(ctx, tx, command, item, now)
 		}),
 		signet.WithParkedTaskMover(func(
 			ctx context.Context, tx *store.WriteTx, request domain.ParkedTaskMoveRequest, now time.Time,
 		) (domain.ParkedTaskMoveReceipt, error) {
-			agents := late.Agents()
-			if agents == nil {
-				return domain.ParkedTaskMoveReceipt{}, signet.ErrOperatorSettingUnavailable
+			agents, err := late.selectedAgents()
+			if err != nil {
+				return domain.ParkedTaskMoveReceipt{}, err
 			}
 			return agents.MoveParkedTaskTx(ctx, tx, request, now)
 		}),
-		signet.WithAgentCatalog(func() *signet.AgentCatalog { return late.AgentCatalog }),
+		signet.WithAgentCatalog(late.agentCatalog.Load),
 		signet.WithUsageRefreshAge(usageRefreshAge),
-		signet.WithUsageOperator(usageOperator{coordinator: usage}),
+		signet.WithUsageOperator(usageOperator{coordinator: usage, checks: &late.checks}),
 		signet.WithNtfy(signet.NtfyConfig{
 			BaseURL: cfg.NtfyURL, TopicKey: topicKey,
 		}),
-		signet.WithEffectiveReviewConfiguration(func() domain.Digest {
-			if late.ScenarioWiring != nil {
-				return fake.DefaultReviewConfigurationDigest
-			}
-			if late.ClaudeWiring == nil {
-				return ""
-			}
-			return late.ClaudeWiring.ReviewConfigurationDigest
-		}),
+		signet.WithEffectiveReviewConfiguration(late.reviewConfiguration),
 	)
 	return attention
 }
@@ -922,7 +919,7 @@ func reserveIntegrityProbe(
 	return replay
 }
 
-func (d *Daemon) startServing(
+func (d *Daemon) startBackground(
 	parent, ctx context.Context, cfg StartOptions, st *store.Store, attention *signet.Service,
 	workflow *engine.Engine, claudeWiring *ClaudeComposition, settleDiscovery func(),
 	localBackups *store.LocalBackupProducer, running *engine.RunningWork, logger *slog.Logger,
@@ -941,7 +938,6 @@ func (d *Daemon) startServing(
 			refresh.run(ctx)
 		})
 	}
-	d.StartServers(parent, ctx)
 	if workflow != nil {
 		d.Go(func() {
 			d.ComponentExited(parent, ctx, daemonshell.ComponentWorkflow, workflow.RunTaskCancellations(ctx, cfg.reconcileCadence()))

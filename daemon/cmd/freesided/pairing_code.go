@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
 )
@@ -61,6 +62,9 @@ func runPairingCodeCommand(ctx context.Context, args []string, stdout, stderr io
 		return fmt.Errorf("contact running daemon for pairing code: %w", err)
 	}
 	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode == http.StatusServiceUnavailable {
+		return daemoncompose.ErrStartChecksRunning
+	}
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("pairing control refused renewal (HTTP %d)", response.StatusCode)
 	}

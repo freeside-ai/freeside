@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/atomicfile"
@@ -45,6 +46,7 @@ type pairingControl struct {
 	listener    *net.UnixListener
 	server      *http.Server
 	mux         *http.ServeMux
+	serving     atomic.Pointer[http.ServeMux]
 	peerUID     func(*net.UnixConn) (uint32, error)
 	owned       []pairingControlFile
 	closeOnce   sync.Once
@@ -135,8 +137,11 @@ func (p *pairingControl) configure(apiURL string, mint func(context.Context, dom
 			})
 		})
 	}
-	p.server.Handler = mux
 	p.mux = mux
+	p.serving.Store(mux)
+	p.server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p.serving.Load().ServeHTTP(w, r)
+	})
 }
 
 func requestedPairingScope(value string) (domain.DeviceScope, error) {

@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/signal"
 	"reflect"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
+	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
@@ -122,7 +124,7 @@ func runSubmitMain(args []string) {
 	supervisionTimeout := flags.Duration("supervision-timeout", 0,
 		"harness workflow supervision deadline the writer budget must stay below; 0 skips the check")
 	deputyStartWait := flags.Duration("deputy-start-wait", 15*time.Minute,
-		"how long to wait for a daemon that is still starting on -db to finish starting and publish its control socket; 0 doesn't wait")
+		"how long to wait for a daemon that is still starting on -db to finish starting; 0 doesn't wait")
 	if err := flags.Parse(args); err != nil {
 		os.Exit(2)
 	}
@@ -177,7 +179,7 @@ func waitForStartingDeputy(ctx context.Context, db string, bound time.Duration, 
 	if err != nil {
 		canonical = db
 	}
-	ready := func() bool { return fileExists(canonical + ".control.json") }
+	ready := func() bool { return startFinished(ctx, canonical) }
 	if bound <= 0 || ready() || !daemonLockHeld(canonical) {
 		return nil
 	}
@@ -201,9 +203,16 @@ func waitForStartingDeputy(ctx context.Context, db string, bound time.Duration, 
 	}
 }
 
-func fileExists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
+func startFinished(ctx context.Context, canonicalDB string) bool {
+	client, err := newControlClient(canonicalDB)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	if err != nil {
+		return true
+	}
+	defer client.Close()
+	return !errors.Is(client.get(ctx, startChecksRoute, nil, nil), daemoncompose.ErrStartChecksRunning)
 }
 
 type submitCommandConfig struct {

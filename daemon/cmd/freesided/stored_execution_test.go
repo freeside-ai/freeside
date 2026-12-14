@@ -62,10 +62,16 @@ func (f storedProdFixture) set(t *testing.T, project domain.ProjectID, section, 
 
 func (f storedProdFixture) start(t *testing.T) *daemon {
 	t.Helper()
+	return f.startWith(t, daemoncompose.StartSeams{})
+}
+
+func (f storedProdFixture) startWith(t *testing.T, seams daemoncompose.StartSeams) *daemon {
+	t.Helper()
 	h, _, _, err := runWithDriverlessRetry(func() (context.Context, func()) { return t.Context(), func() {} }, config{
 		Environment: environmentProd, DBPath: f.dbPath, ListenAddr: "127.0.0.1:0",
 		ProdAuthority:   &daemoncompose.ProdAuthorityGate{LeaseRoot: f.leaseRoot},
 		StoredExecution: storedExecution(f.root, f.appState, "127.0.0.1:0", nil),
+		seams:           seams,
 	})
 	if err != nil {
 		t.Fatalf("the installed daemon did not start: %v", err)

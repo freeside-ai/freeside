@@ -12,6 +12,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -73,6 +74,9 @@ func runNotifyTestCommand(ctx context.Context, args []string, stdout, stderr io.
 		return fmt.Errorf("contact running daemon for a test notification: %w", err)
 	}
 	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode == http.StatusServiceUnavailable {
+		return daemoncompose.ErrStartChecksRunning
+	}
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("daemon refused the test notification (HTTP %d)", response.StatusCode)
 	}

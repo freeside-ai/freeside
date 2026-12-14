@@ -494,8 +494,9 @@ func (noopControlSocket) Serve() error { return nil }
 func (noopControlSocket) Close() error { return nil }
 func (noopControlSocket) Configure(string, func(context.Context, domain.DeviceScope) (string, domain.PairingCode, error)) {
 }
-func (noopControlSocket) RegisterRoutes(ControlRouteInputs) {}
-func (noopControlSocket) Publish() error                    { return nil }
+func (noopControlSocket) RegisterStartRoutes(StartRouteInputs) {}
+func (noopControlSocket) RegisterRoutes(ControlRouteInputs)    {}
+func (noopControlSocket) Publish() error                       { return nil }
 
 func openStoredStartDB(t *testing.T, instance map[domain.InstanceSettingsSection]string, projects map[domain.ProjectID]map[domain.ProjectSettingsSection]string) string {
 	t.Helper()

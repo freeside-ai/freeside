@@ -175,7 +175,13 @@ func pairingTestWorkflow(t *testing.T, st *store.Store) any {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if len(snapshot.Runs) != 1 || len(snapshot.Items) != 1 || len(snapshot.Commands) != 0 {
+	open := 0
+	for _, item := range snapshot.Items {
+		if item.Value.Status == domain.StatusOpen {
+			open++
+		}
+	}
+	if len(snapshot.Runs) != 1 || open != 1 || len(snapshot.Commands) != 0 {
 		t.Fatal("fixture is not one unapproved workflow with no commands")
 	}
 	return snapshot

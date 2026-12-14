@@ -62,12 +62,23 @@
 //     Reconcile can resume credential-bearing sessions before startup ends.
 //   - Recover daemon memory reservations before any site reserves, and sweep
 //     image scratch after builder recovery and before any upkeep or rebuild.
+//   - Serve HTTP and the control socket before the host checks and driver
+//     composition, so a client can read and decide while they run. Until
+//     startChecks finishes, one open start_checks_running item holds unattended
+//     admission, ProjectReadinessGate refuses submissions, and the control
+//     socket answers only status reads. The full control routes, the loops,
+//     and the deliveries start after it.
+//   - Bind each composed part through StartupBindings: served requests read the
+//     bindings while composition still writes them. While the checks run, an
+//     unbound part that would otherwise read as "nothing to check" refuses.
 //   - Stop startup if the lineup cannot fill a review role. Attempt
 //     orphaned-handoff adoption before the engine loop starts, log a failed
 //     stranded-export sweep without stopping startup, and settle any operator
-//     messages a stopped daemon left before the command surface serves.
-//   - Run LiftUpdateDrain just before the ward proof launches, or at that same
-//     point when the ward is off, and again after the stored-state steps.
+//     messages a stopped daemon left before startChecks finishes, because
+//     writer messages are refused until then.
+//   - Run LiftUpdateDrain before serving, so it precedes the first client write.
+//     Composition runs it again just before the ward proof, or at that same
+//     point when the ward is off, which changes nothing once lifted.
 //   - Derive cordon paths from stateDir, not SeedRoot, because the cordon
 //     denies writes under the daemon's root and SeedRoot can sit outside it.
 //   - Allow 20 calls per root in the inference ledger. Because the ledger
