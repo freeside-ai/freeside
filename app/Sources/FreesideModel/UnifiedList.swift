@@ -119,10 +119,13 @@ package struct UnifiedList {
         keeping keptTaskID: String? = nil
     ) {
         let open = allOpen.filter { $0.item._type != .system_health }
-        let closed = allClosed.filter { $0.item._type != .system_health }
         let tasksByID = Dictionary(tasks.map { ($0.task.id, $0) }, uniquingKeysWith: { first, _ in first })
         let heldTaskID = { (item: Components.Schemas.AttentionItem) in
             Self.taskID(of: item).flatMap { tasksByID[$0] == nil ? nil : $0 }
+        }
+        let closed = allClosed.filter {
+            $0.item._type != .system_health
+                && !(Self.isSupersededEffectProposal($0.item) && heldTaskID($0.item) == nil)
         }
         let keepsTask = { (task: Components.Schemas.Task) in
             projectFilter == nil || task.project_id == projectFilter
@@ -202,6 +205,10 @@ package struct UnifiedList {
 
     package func isFinding(itemID: String) -> Bool {
         findingIDs.contains(itemID)
+    }
+
+    private static func isSupersededEffectProposal(_ item: Components.Schemas.AttentionItem) -> Bool {
+        item._type == .effect_proposal && item.status == .superseded
     }
 
     private static func taskID(of item: Components.Schemas.AttentionItem) -> String? {
