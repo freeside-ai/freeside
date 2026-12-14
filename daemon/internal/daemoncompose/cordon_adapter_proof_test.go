@@ -2,7 +2,9 @@ package daemoncompose
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -15,6 +17,12 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/claude"
+	"github.com/freeside-ai/freeside/daemon/internal/exportscan"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
+	"github.com/freeside-ai/freeside/daemon/internal/store"
+	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
+	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
 )
 
 func TestTheCordonedAdapterProofSettlesApartFromTheImagePass(t *testing.T) {
@@ -298,5 +306,83 @@ func TestCordonedAdapterProofRecoveryRefusesASeedOutsideItsSeedRoot(t *testing.T
 				t.Fatalf("recovery reached outside the seed root: %v", err)
 			}
 		})
+	}
+}
+
+type containerlessRuntime struct{ ward.Runtime }
+
+func TestTheDaemonsOwnWiringGivesTheCodexProofItsAccessSnapshot(t *testing.T) {
+	t.Parallel()
+	const identity domain.AuthIdentityID = "codex-primary"
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	inputRoot := filepath.Join(root, "auth")
+	if err := os.Mkdir(inputRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	authStore := filepath.Join(inputRoot, "auth.json")
+	expires := time.Now().UTC().Add(12 * time.Hour).Truncate(time.Second)
+	claims := base64.RawURLEncoding.EncodeToString(fmt.Appendf(nil, `{"exp":%d}`, expires.Unix()))
+	if err := os.WriteFile(authStore, fmt.Appendf(nil,
+		`{"OPENAI_API_KEY":null,"tokens":{"id_token":"fixture-id","access_token":"h.%s.s","refresh_token":"fixture-refresh"},"last_refresh":%q}`,
+		claims, time.Now().UTC().Format(time.RFC3339Nano)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st := storetest.Open(t, filepath.Join(root, "freeside.db"), store.Options{})
+	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
+		return tx.RecordAuthIdentity(t.Context(), domain.AuthIdentity{
+			ID: identity, Provider: domain.AuthProviderOpenAI, Enabled: true, AuthStoreMutationLease: true,
+			Interim: domain.InterimClientFacts{
+				AuthStoreVolume: authStore, RefreshStrategy: domain.RefreshOnDemand, SupportsReadOnlyAuthSnapshot: true,
+			},
+		}, time.Now().UTC())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	adapters, err := wardstore.New(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := ClaudeDriverConfig{
+		ReviewProvider:  mustRoutedReviewProvider(domain.HarnessClientCodexCLI),
+		ReviewInputRoot: inputRoot, ReviewAuthMode: runnerio.CodexAuthSubscription,
+		ReviewAuthIdentityID: identity, ReviewAuthSnapshot: authStore,
+	}
+	egress := RoutedReviewEndpoints(cfg.ReviewProvider, cfg.ReviewAuthMode)
+	lifecycle, err := ward.NewCodexReviewLifecycle(containerlessRuntime{}, ward.Config{
+		ExporterImage:   "ghcr.io/x/exporter@sha256:" + strings.Repeat("b", 64),
+		ExporterCommand: []string{"export"}, ProviderEndpoints: egress,
+		ExportRoot: filepath.Join(root, "exports"), ScratchParent: filepath.Join(root, "scratch"),
+		Scanner: exportscan.Scanner{},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	access := reviewerCodexAccess(cfg, lifecycle, routedReviewerConfig(cfg, egress, adapters, nil))
+	ctx, cancel := context.WithTimeout(t.Context(), adapterProofBudget)
+	defer cancel()
+	snapshot, err := access(ctx, cordonAdapterProofRunID)
+	if err != nil {
+		t.Fatalf("the daemon's wiring gave the proof no access snapshot: %v", err)
+	}
+	if !snapshot.Expires().Equal(expires) {
+		t.Fatalf("the snapshot expires at %s, want the stored token's %s", snapshot.Expires(), expires)
+	}
+}
+
+func TestOnlyTheCodexReviewerConfigGetsACodexRefresher(t *testing.T) {
+	t.Parallel()
+	for client, want := range map[domain.HarnessClientKind]bool{
+		domain.HarnessClientCodexCLI:       true,
+		domain.HarnessClientClaudeCode:     false,
+		domain.HarnessClientAntigravityCLI: false,
+	} {
+		cfg := ClaudeDriverConfig{ReviewProvider: mustRoutedReviewProvider(client)}
+		review := routedReviewerConfig(cfg, nil, &wardstore.Adapters{}, nil)
+		if got := review.AuthRefresher != nil; got != want {
+			t.Errorf("the %s reviewer's config has a Codex refresher = %v, want %v", client, got, want)
+		}
 	}
 }

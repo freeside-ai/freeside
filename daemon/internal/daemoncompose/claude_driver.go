@@ -1545,7 +1545,8 @@ func routedReviewerConfig(
 		ObserverImage: cfg.ExporterImage, Model: cfg.ReviewModel,
 		ReasoningEffort: cfg.ReviewReasoningEffort,
 		AuthStoreLeaser: adapters.Leaser, AuthState: adapters.AuthState,
-		Now: func() time.Time { return time.Now().UTC() }, Journal: adapters.Journal,
+		AuthRefresher: routedCodexAuthRefresher(cfg.ReviewProvider),
+		Now:           func() time.Time { return time.Now().UTC() }, Journal: adapters.Journal,
 		VolumeLifecycleLeaser: volumeLeaser, CLIHeldHome: routedCLIHeldHome(cfg.ReviewProvider, adapters.Leaser),
 	})
 }
@@ -1571,13 +1572,19 @@ func routedCLIHeldHome(provider ward.RoutedReviewProvider, gate ward.CLIHeldHome
 	return gate
 }
 
+func routedCodexAuthRefresher(provider ward.RoutedReviewProvider) ward.CodexAuthRefresher {
+	if provider.Vendor != domain.AgentVendorCodex {
+		return nil
+	}
+	return ward.NewCodexAuthHTTPRefresher()
+}
+
 func newRoutedReviewSource(
 	provider ward.RoutedReviewProvider, sourceConfig ward.CodexReviewSourceConfig,
 	claudeLifecycle, antigravityLifecycle *ward.CodexReviewLifecycle,
 ) (exec.ReviewSource, error) {
 	switch provider.Vendor {
 	case domain.AgentVendorCodex:
-		sourceConfig.Review.AuthRefresher = ward.NewCodexAuthHTTPRefresher()
 		return ward.NewCodexReviewSource(sourceConfig)
 	case domain.AgentVendorClaude:
 		sourceConfig.Lifecycle = claudeLifecycle
