@@ -66,8 +66,8 @@
 //     orphaned-handoff adoption before the engine loop starts, log a failed
 //     stranded-export sweep without stopping startup, and settle any operator
 //     messages a stopped daemon left before the command surface serves.
-//   - Run LiftUpdateDrain just before the ward proof launches and again after
-//     the stored-state steps.
+//   - Run LiftUpdateDrain just before the ward proof launches, or at that same
+//     point when the ward is off, and again after the stored-state steps.
 //   - Derive cordon paths from stateDir, not SeedRoot, because the cordon
 //     denies writes under the daemon's root and SeedRoot can sit outside it.
 //   - Allow 20 calls per root in the inference ledger. Because the ledger

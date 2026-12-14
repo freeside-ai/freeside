@@ -2957,14 +2957,19 @@ blockers still running by kind.
   whose executable digest differs from the build that requested the drain
   records the lift and clears the `update_drain` holds. A start that proves
   ward (`-run-conformance`, as stock `prod` does) lifts just before that
-  proof, which stays behind the drain like all daemon-owned work; a start
+  proof, which stays behind the drain like all daemon-owned work. With the
+  ward off (Cordoned Launches, When The Ward Is Off) it lifts at the same
+  point, before the macOS verification executor's proof and the cordoned
+  start checks. A start
   that proves nothing lifts after the stored-state steps, before any loop can
-  launch (#3999). So once the proof begins, `undo-update` refuses and the
+  launch (#3999). So once those checks begin, `undo-update` refuses and the
   update is kept, even if the start then fails. A restart of the same build
   stays drained and logs a warning, so a crash in the middle of an update
-  never resumes launches on the old build; such a start's proof is refused
-  and the start fails until `freesided drain -cancel`. An operator stop is a
-  separate gate and survives the lift.
+  never resumes launches on the old build. With the ward in use, such a
+  start's ward proof is refused and the start fails until `freesided drain
+  -cancel`; with the ward off, the start succeeds and stays drained. Neither
+  the executor's proof nor the cordoned start checks wait for the drain. An
+  operator stop is a separate gate and survives the lift.
 - **It needs a running daemon.** On a database no daemon holds it refuses
   without opening the store: there is nothing to drain.
 - **`-force` cancels the running writers.** It records a forced drain
@@ -6785,7 +6790,12 @@ in flight for. Both findings are healthy while at least one tracked
 configuration's newest record covers the floor, and their detail names
 every configuration with its own verdict: one configuration's failed or
 running pass holds only that configuration's attempts, at the store gate,
-never every attempt through a blocking item. It runs the same composition
+never every attempt through a blocking item. With the ward off (Cordoned
+Launches, When The Ward Is Off) the daemon's own pass reports both findings
+healthy, with a detail that says the ward isn't in use, and resolves an item
+an earlier pass opened for them. A one-shot `freesided doctor` still judges
+the digest it is given, so a retired ward digest reads unhealthy and opens
+blocking items that the daemon's next pass resolves. The daemon runs the same composition
 at startup and every 24 hours by
 default (`-doctor-interval` overrides the cadence). The production daemon
 accepts the same repeatable `-approved-recipe` flag and supplies that exact set
@@ -8317,7 +8327,9 @@ newest record, so proving one image never retires another's. A start
 restores the proof of each recorded image, and of the pointed-to image,
 whose configuration's newest record passed; with `-run-conformance` it
 then proves the image it selects at the tip. An unattended start that
-neither restores nor runs any proof fails. When an attempt selects an
+neither restores nor runs any proof fails, unless the ward is off (Cordoned
+Launches, When The Ward Is Off); a start with the ward off restores and runs
+no ward proof. When an attempt selects an
 image ward has no proof of, the daemon runs the full suite on that image
 once, and the attempt holds under `backend_not_conformant` until the pass
 is recorded, while attempts on proven images keep starting. Passes run
@@ -8377,7 +8389,9 @@ records a supersession marker for the image's configuration, so the
 store stops admitting under it and a restart does not restore it, and
 the image proves again when an attempt next selects it or starts on it.
 An attempt admitted under a retired configuration holds under
-`backend_not_conformant` while that configuration's next pass runs.
+`backend_not_conformant` while that configuration's next pass runs. A
+scheduled pass that finds the ward off instead retires every ward proof, and
+no pass or retry runs a ward proof again until the daemon restarts.
 
 A base no recorded image serves no longer fails the start. Its attempts
 hold under `image_upkeep_pending` while image upkeep has a resolution
@@ -9526,6 +9540,30 @@ the stage driver port, `devlog/2026-11-24-1005-cordon-stage-port.md`,
 for admission, `devlog/2026-11-24-1152-admit-cordoned-writers.md`, and,
 for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
 
+- **When The Ward Is Off** (#4722). The ward is off when no served project
+  has a project image and every served project's authority reads moved to
+  cordoned mode (Read A Project's Move To Cordoned Mode). Otherwise it is in
+  use, as it is when a project's settings are refused or can't be read. The
+  daemon decides at start and again at each scheduled pass, where it counts
+  every project it has served since it started, one disabled since included.
+  Once a running daemon finds the ward off, it stays off until a restart,
+  which decides afresh.
+
+  | Check | Ward in use | Ward off |
+  |---|---|---|
+  | Ward backend suite and warded adapter proof | At start with `-run-conformance`, on each scheduled pass, and when an attempt selects an unproven image | Never |
+  | Cordon conformance and cordoned adapter proofs | By their own rules, below | By the same rules; a scheduled pass also proves again a cordoned launch whose newest row isn't a full pass |
+  | The writer-role check at start | Reads the warded adapter row | Reads the cordoned rows |
+
+  With the ward off the ward backend declares no proof, so an attempt that
+  still needs the ward, such as one whose task was admitted before its
+  project's move, is held as unproved and nothing proves the ward for it.
+  The same goes for the specifier of a project enabled while the daemon
+  runs, until that project moves. `prod`'s first start after its last
+  project gives up its image still runs the ward checks, because a move is
+  recorded only once that start's cordoned checks pass. Its next scheduled
+  pass retires the ward's proofs, and later starts skip the ward checks.
+  Decision record: `devlog/2026-12-14-1500-ward-off-after-cutover.md`.
 - **macOS with cgo only.** The run-end proof calls `sandbox_check` through
   cgo. Any other build refuses every launch before it starts anything, with
   `ErrRunEndUnproven`.

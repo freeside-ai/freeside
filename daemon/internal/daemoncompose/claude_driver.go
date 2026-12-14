@@ -645,6 +645,7 @@ type ClaudeComposition struct {
 	loops                           []repositoryLoop
 	agentBaseBumps                  agentBaseBumps
 	runConformance                  func(context.Context) error
+	ward                            *wardUse
 	hostVerification                *macverify.Backend
 	cordon                          *ComposedCordon
 	hostConfiguration               engine.HostConfiguration
@@ -1006,15 +1007,21 @@ func composeClaudeDriver(
 	proveImage := func(runCtx context.Context, image domain.ImageRef, wait bool) error {
 		return runClaudeConformance(runCtx, st, transport, backend, cfg, conformanceLeaser, work, image, wait)
 	}
-	startImage, startOverran, unreadable, err := startClaudeConformance(ctx, st, backend, cfg, started.tips, baseInputs, started.seeds(),
-		liftThenProve(liftDrain, func(runCtx context.Context, image domain.ImageRef) error {
-			return proveImage(runCtx, image, false)
-		}), logger)
+	wardInUse := newWardUse(st, projectAuthoritySource(cfg), cfg.served(), logger)
+	wardInUse.decideOff(ctx)
+	startImage, startOverran, unreadable, err := startUnlessWardOff(ctx, wardInUse, cfg.RunConformance, liftDrain,
+		func() (domain.ImageRef, bool, []LeftOutProject, error) {
+			return startClaudeConformance(ctx, st, backend, cfg, started.tips, baseInputs, started.seeds(),
+				liftThenProve(liftDrain, func(runCtx context.Context, image domain.ImageRef) error {
+					return proveImage(runCtx, image, false)
+				}), logger)
+		})
 	if err != nil {
 		return nil, err
 	}
 	started = started.without(unreadable)
 	cfg = started.cfg
+	wardInUse.startServes(cfg.served())
 	hostVerification, err := ComposeHostVerificationExecutor(
 		ctx, st, cfg.HostVerification, cfg.RunConformance, logger, proveHostVerification)
 	if err != nil {
@@ -1226,7 +1233,7 @@ func composeClaudeDriver(
 		domain.RoleSpecifier: specificationPromptPackage, domain.RoleImplementer: promptPackage,
 		domain.RoleRemediator: remediationPromptPackage,
 	}
-	selectionGate := newAgentSelectionGate(st, CheckWriterRoles(ctx, st, *agents, writerPrompts, utcNow()))
+	selectionGate := newAgentSelectionGate(st, checkWriterRolesOn(ctx, st, *agents, wardInUse.writerClass(), writerPrompts, utcNow()))
 	agents.Gate = selectionGate.admit
 	env := engine.AdmissionEnvironment{
 		OperatingMode:             cfg.OperatingMode,
@@ -1256,11 +1263,12 @@ func composeClaudeDriver(
 		ProveHeld: proveHeldCordoned,
 		AfterProof: func(runCtx context.Context) {
 			if err := selectionGate.recheck(runCtx, func(checkCtx context.Context) *RoleAdmissionError {
-				return CheckWriterRoles(checkCtx, st, *agents, writerPrompts, utcNow())
+				return checkWriterRolesOn(checkCtx, st, *agents, wardInUse.writerClass(), writerPrompts, utcNow())
 			}, utcNow()); err != nil {
 				logger.Warn("recheck the writer roles after an adapter proof", "error", err)
 			}
 		},
+		Ward:   wardInUse,
 		Start:  startImage,
 		Now:    time.Now,
 		Logger: logger.With("subsystem", "writer_image_conformance"),
@@ -1282,7 +1290,7 @@ func composeClaudeDriver(
 	}
 	observeRefTip := refTipObserver(reconciler)
 	composition := &ClaudeComposition{
-		served: cfg, leftOut: started.leftOut, noImageRepos: noImageRepos,
+		served: cfg, leftOut: started.leftOut, noImageRepos: noImageRepos, ward: wardInUse,
 		work:       work,
 		hostTokens: hostTokens,
 		driver:     driver, Backend: backend, authority: authority,
@@ -1408,6 +1416,19 @@ func liftThenProve(
 		}
 		return prove(ctx, image)
 	}
+}
+
+func startUnlessWardOff(
+	ctx context.Context, ward *wardUse, runConformance bool, lift func(context.Context) error,
+	start func() (domain.ImageRef, bool, []LeftOutProject, error),
+) (startImage domain.ImageRef, overran bool, leftOut []LeftOutProject, err error) {
+	if !ward.isOff() {
+		return start()
+	}
+	if runConformance {
+		return "", false, nil, lift(ctx)
+	}
+	return "", false, nil, nil
 }
 
 func startClaudeConformance(
