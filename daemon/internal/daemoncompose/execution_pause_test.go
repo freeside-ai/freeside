@@ -128,7 +128,7 @@ func TestExecutionPauseResumeRestartsOnlyADriverlessDaemon(t *testing.T) {
 				}, nil
 			},
 			restart: func() { restarts++ },
-			now:     func() time.Time { return pauseEpoch }, executes: executes,
+			now:     func() time.Time { return pauseEpoch }, composes: executes, checks: &startChecks{},
 		}
 		status, err := control.Resume(t.Context(), "cli:operator")
 		if err != nil {

@@ -1,0 +1,161 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
+	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/signet"
+	"github.com/freeside-ai/freeside/daemon/internal/store"
+)
+
+func TestDecisionMadeDuringStartChecksRunsOnceTheyFinish(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	stateDir := filepath.Join(root, "state")
+	dbPath := filepath.Join(root, "freeside.db")
+	seedTemplateStore(t, dbPath)
+	cfg := config{
+		Environment: environmentEphemeral, DBPath: dbPath, StateDir: stateDir,
+		FakeDriverDir: filepath.Join(root, "driver"), ListenAddr: "127.0.0.1:0",
+		ReconcileInterval: 5 * time.Millisecond, FakeDriverEnabled: true, SeedWalkingSkeleton: true,
+	}
+	client := &http.Client{Timeout: 30 * time.Second}
+	defer client.CloseIdleConnections()
+	seeded, err := run(t.Context(), nil, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := pairingTestRedeem(t, client, seeded.Readiness().APIURL, seeded.Readiness().PairingCode)
+	closeDaemon(t, seeded)
+
+	feedback := "feedback-" + domain.ItemID(daemoncompose.DefaultFakeRunID)
+	checked := false
+	cfg.SeedWalkingSkeleton = false
+	cfg.seams.BeforeCompose = func(ctx context.Context, d *daemoncompose.Daemon) error {
+		checked = true
+		for _, path := range []string{"/attention/items", "/runs", "/sync/bootstrap"} {
+			request, err := http.NewRequestWithContext(ctx, http.MethodGet, d.Readiness().APIURL+path, nil)
+			if err != nil {
+				return err
+			}
+			request.Header.Set("Authorization", "Bearer "+grant.DeviceToken)
+			response, err := client.Do(request)
+			if err != nil {
+				return err
+			}
+			if _ = response.Body.Close(); response.StatusCode != http.StatusOK {
+				t.Errorf("GET %s while checking = %s", path, response.Status)
+			}
+		}
+		if codes := openCodes(t, &daemon{Daemon: d}); !slices.Equal(codes, []string{daemoncompose.StartChecksRunningCode}) {
+			t.Errorf("open health codes while checking = %v", codes)
+		}
+		approval, err := d.Attention.GetAttentionItem(ctx, "approval-"+domain.ItemID(daemoncompose.DefaultFakeRunID))
+		if err != nil {
+			return err
+		}
+		if _, err := d.Attention.Submit(ctx, signet.ClientCommand{
+			CommandID: "approve-while-checking", DeviceID: grant.Device.Device.ID, ExpectedEntityVersion: approval.EntityVersion,
+			Payload: signet.DecisionPayload{
+				ItemID: approval.Item.ID, Action: domain.ActionApprove, ItemVersion: approval.Item.ItemVersion,
+			},
+		}); err != nil {
+			t.Errorf("decide while checking: %v", err)
+		}
+		if startFinished(ctx, dbPath) {
+			t.Error("a client waiting for the start counts it finished while its checks run")
+		}
+		if _, err := runDrainCommand(ctx, drainCommandConfig{DBPath: dbPath, Action: drainStatus}); err != nil {
+			t.Errorf("drain -status while checking: %v", err)
+		}
+		_, err = runDrainCommand(ctx, drainCommandConfig{DBPath: dbPath, Action: drainRequest})
+		requireStartChecksRefusal(t, "drain", err)
+		requireStartChecksRefusal(t, "pairing-code",
+			runPairingCodeCommand(ctx, []string{"-state-dir", stateDir}, io.Discard, io.Discard))
+		requireStartChecksRefusal(t, "cause-counts",
+			runCauseCountsCommand(ctx, []string{"-db", dbPath}, io.Discard, io.Discard))
+		if _, err := d.Attention.GetAttentionItem(ctx, feedback); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("the decision advanced the run while checking: %v", err)
+		}
+		return nil
+	}
+	h, err := run(t.Context(), nil, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeDaemon(t, h)
+	if !checked {
+		t.Fatal("the start checks never ran")
+	}
+	waitForItem(t, h.Attention, feedback)
+	if codes := openCodes(t, h); slices.Contains(codes, daemoncompose.StartChecksRunningCode) {
+		t.Errorf("open health codes after the checks = %v", codes)
+	}
+	if !startFinished(t.Context(), dbPath) {
+		t.Error("a client waiting for the start still waits after its checks finished")
+	}
+}
+
+func requireStartChecksRefusal(t *testing.T, command string, err error) {
+	t.Helper()
+	if !errors.Is(err, daemoncompose.ErrStartChecksRunning) || strings.Contains(err.Error(), "no daemon is running") {
+		t.Errorf("%s while checking = %v, want the start-up checks refusal", command, err)
+	}
+}
+
+func TestFailedStartChecksServeDriverlessInTheSameProcess(t *testing.T) {
+	t.Parallel()
+	f := newStoredProdFixture(t)
+	f.importRunSettings(t)
+	f.set(t, "", "execution", `{"enabled":true}`)
+	f.set(t, "project-widgets", "enabled", `{"enabled":true}`)
+	f.set(t, "", "host_tools", `{"container":"/nonexistent/freeside-test/container"}`)
+	client := &http.Client{Timeout: 30 * time.Second}
+	defer client.CloseIdleConnections()
+	status := func() daemoncompose.ExecutionPauseStatus {
+		t.Helper()
+		stdout, _ := execution(t, f.dbPath, executionPauseStatus)
+		var status daemoncompose.ExecutionPauseStatus
+		if err := json.Unmarshal([]byte(stdout), &status); err != nil {
+			t.Fatal(err)
+		}
+		return status
+	}
+	var checking signet.HealthResponse
+	starts := 0
+	h := f.startWith(t, daemoncompose.StartSeams{BeforeCompose: func(ctx context.Context, d *daemoncompose.Daemon) error {
+		starts++
+		checking = pairingTestHealth(t, client, d.Readiness().APIURL)
+		if got := status(); !got.Checking || got.Executes {
+			t.Errorf("status while checking = %+v, want checking and not executing", got)
+		}
+		for _, action := range []executionPauseAction{executionPauseRequest, executionPauseResume} {
+			requireStartChecksRefusal(t, "execution "+string(action), runExecutionCommand(ctx,
+				executionPauseCommandConfig{DBPath: f.dbPath, Action: action}, io.Discard, io.Discard))
+		}
+		return nil
+	}})
+	if starts != 1 {
+		t.Fatalf("the start checks ran %d times, want once", starts)
+	}
+	if got := status(); got.Checking || got.Executes || got.Pause != nil {
+		t.Errorf("status after the failed checks = %+v, want neither checking nor executing", got)
+	}
+	executionCard(t, h, "host_check_failed")
+	if codes := openCodes(t, h); slices.Contains(codes, daemoncompose.StartChecksRunningCode) {
+		t.Errorf("open health codes after the failed checks = %v", codes)
+	}
+	if after := pairingTestHealth(t, client, h.Readiness().APIURL); !after.StartedAt.Equal(checking.StartedAt) {
+		t.Errorf("started_at moved from %s to %s within one process", checking.StartedAt, after.StartedAt)
+	}
+}

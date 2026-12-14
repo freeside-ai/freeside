@@ -2,6 +2,7 @@ package daemoncompose
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -12,6 +13,7 @@ import (
 
 type usageOperator struct {
 	coordinator *usagecollect.Coordinator
+	checks      *startChecks
 }
 
 var _ signet.UsageOperator = usageOperator{}
@@ -19,6 +21,9 @@ var _ signet.UsageOperator = usageOperator{}
 func (o usageOperator) RefreshUsage(
 	_ context.Context, _ *store.WriteTx, pool domain.UsagePoolID, _ time.Time,
 ) (func(), error) {
+	if err := o.checks.refuseWhileRunning(); err != nil {
+		return nil, fmt.Errorf("%w: %w", signet.ErrUsageOperationUnavailable, err)
+	}
 	return func() { o.coordinator.RequestRefresh(pool) }, nil
 }
 

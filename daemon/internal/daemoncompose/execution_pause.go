@@ -300,6 +300,7 @@ type ExecutionPauseStatus struct {
 	Pause      *domain.ExecutionPauseSettings  `json:"pause"`
 	Readiness  signet.RestartReadinessResponse `json:"readiness"`
 	Executes   bool                            `json:"executes"`
+	Checking   bool                            `json:"checking"`
 	Restarting bool                            `json:"restarting"`
 }
 
@@ -308,10 +309,14 @@ type ExecutionPauseControl struct {
 	readiness func(context.Context) (signet.RestartReadinessResponse, error)
 	restart   func()
 	now       func() time.Time
-	executes  bool
+	composes  bool
+	checks    *startChecks
 }
 
 func (c *ExecutionPauseControl) Pause(ctx context.Context, setBy string) (ExecutionPauseStatus, error) {
+	if err := c.checks.refuseWhileRunning(); err != nil {
+		return ExecutionPauseStatus{}, fmt.Errorf("execution pause: %w", err)
+	}
 	if err := RequestExecutionPause(ctx, c.store, setBy, c.now().UTC()); err != nil {
 		return ExecutionPauseStatus{}, fmt.Errorf("execution pause: %w", err)
 	}
@@ -319,6 +324,9 @@ func (c *ExecutionPauseControl) Pause(ctx context.Context, setBy string) (Execut
 }
 
 func (c *ExecutionPauseControl) Resume(ctx context.Context, setBy string) (ExecutionPauseStatus, error) {
+	if err := c.checks.refuseWhileRunning(); err != nil {
+		return ExecutionPauseStatus{}, fmt.Errorf("execution resume: %w", err)
+	}
 	if _, err := ResumeExecution(ctx, c.store, setBy, c.now().UTC()); err != nil {
 		return ExecutionPauseStatus{}, fmt.Errorf("execution resume: %w", err)
 	}
@@ -326,7 +334,7 @@ func (c *ExecutionPauseControl) Resume(ctx context.Context, setBy string) (Execu
 	if err != nil {
 		return ExecutionPauseStatus{}, err
 	}
-	if !c.executes {
+	if !c.composes {
 		c.restart()
 		status.Restarting = true
 	}
@@ -342,7 +350,10 @@ func (c *ExecutionPauseControl) Status(ctx context.Context) (ExecutionPauseStatu
 	if err != nil {
 		return ExecutionPauseStatus{}, fmt.Errorf("execution pause: %w", err)
 	}
-	return ExecutionPauseStatus{Pause: pause, Readiness: readiness, Executes: c.executes}, nil
+	checking := c.checks.running.Load()
+	return ExecutionPauseStatus{
+		Pause: pause, Readiness: readiness, Executes: c.composes && !checking, Checking: checking,
+	}, nil
 }
 
 func nowOrWallClock(now func() time.Time) func() time.Time {

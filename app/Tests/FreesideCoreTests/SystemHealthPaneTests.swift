@@ -12,11 +12,25 @@ struct UnattendedGatePresentationTests {
         _ stops: [Components.Schemas.UnattendedStop],
         admission: Components.Schemas.UnattendedAdmission = .stopped,
         freshness: InboxStore.Freshness = .fresh,
-        age: TimeInterval = 5
+        age: TimeInterval = 5,
+        diagnosticCode: String? = nil
     ) -> UnattendedGatePresentation {
         .make(
             operation: .init(admission: admission, stops: stops), freshness: freshness,
-            lastUpdatedAt: Self.now.addingTimeInterval(-age), now: Self.now)
+            lastUpdatedAt: Self.now.addingTimeInterval(-age), now: Self.now,
+            diagnosticCode: { _ in diagnosticCode })
+    }
+
+    @Test func startChecksReadAsCheckingInNeutral() {
+        let checks = Components.Schemas.UnattendedStop(
+            kind: .blocking_system_health, item_id: "checks", command_id: nil, since: Self.now)
+        let gate = make([checks], diagnosticCode: "start_checks_running")
+        #expect(
+            gate
+                == .init(
+                    chip: .checking, isWax: false,
+                    line: "The daemon is running its start-up checks. New work waits until they finish."))
+        #expect(gate.chipLabel == "Checking")
     }
 
     @Test func anOpenGateReadsNeutral() {
@@ -84,7 +98,8 @@ struct UnattendedGatePresentationTests {
 
     @Test func noSnapshotYetReadsUnknown() {
         let gate = UnattendedGatePresentation.make(
-            operation: nil, freshness: .fresh, lastUpdatedAt: Self.now, now: Self.now)
+            operation: nil, freshness: .fresh, lastUpdatedAt: Self.now, now: Self.now,
+            diagnosticCode: { _ in nil })
         #expect(gate == .init(chip: .unknown, isWax: false, line: "The daemon hasn't reported it yet."))
         #expect(gate.chipLabel == "Unknown")
     }

@@ -664,6 +664,7 @@ type config struct {
 	StoredExecution                    *daemoncompose.StoredExecution
 	ListenWait                         *daemoncompose.ListenWait
 	FlightRecorder                     *trace.FlightRecorder
+	startedAt                          time.Time
 }
 
 const defaultLogLevel = "info"
@@ -766,6 +767,7 @@ func prodRunLaunch(stateDir, appStateDir, appCredentialsDir, listenAddr string) 
 }
 
 func runWithDriverlessRetry(newContext func() (context.Context, func()), cfg config) (*daemon, context.Context, func(), error) {
+	cfg.startedAt = time.Now()
 	ctx, stop := newContext()
 	h, err := run(ctx, stop, cfg)
 	var composition *daemoncompose.StoredCompositionError
@@ -874,7 +876,7 @@ func run(parent context.Context, stop func(), cfg config) (*daemon, error) {
 		StoredExecution: cfg.StoredExecution, ListenWait: cfg.ListenWait,
 		Scenario:       cfg.Scenario,
 		ManualProjects: manualProjects, ManualInitiator: manualInitiator, StoreOptions: storeOptions,
-		ReadinessEnvironment: string(cfg.Environment), Version: buildVersion(),
+		ReadinessEnvironment: string(cfg.Environment), Version: buildVersion(), StartedAt: cfg.startedAt,
 		IdentityLabel: credentialIdentityLabel,
 		WrapFakeDriver: func(driver *fake.StageDriver) exec.StageDriver {
 			return autoScriptStageDriver{StageDriver: driver}

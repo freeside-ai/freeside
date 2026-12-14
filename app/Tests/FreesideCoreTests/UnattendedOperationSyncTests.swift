@@ -156,7 +156,7 @@ struct UnattendedOperationSyncTests {
                 operation: relaunched.unattendedOperation,
                 freshness: relaunched.store.freshness,
                 lastUpdatedAt: relaunched.lastUpdatedAt, now: .now,
-                reason: { _ in nil }))
+                reason: { _ in nil }, diagnosticCode: { _ in nil }))
         #expect(!presentation.isCurrent)
         #expect(presentation.message.hasPrefix("At the last successful refresh"))
         #expect(presentation.tone == .neutral)
@@ -219,12 +219,42 @@ struct UnattendedStoppedPresentationTests {
         admission: Components.Schemas.UnattendedAdmission = .stopped,
         freshness: InboxStore.Freshness = .fresh,
         age: TimeInterval = 5,
-        reason: String? = "An open item"
+        reason: String? = "An open item",
+        diagnosticCode: String? = nil
     ) -> UnattendedStoppedPresentation? {
         .make(
             operation: .init(admission: admission, stops: stops), freshness: freshness,
             lastUpdatedAt: Self.now.addingTimeInterval(-age), now: Self.now,
-            reason: { _ in reason })
+            reason: { _ in reason }, diagnosticCode: { _ in diagnosticCode })
+    }
+
+    @Test func startChecksAloneReadAsCheckingWithNothingToPress() throws {
+        let checks = Components.Schemas.UnattendedStop(
+            kind: .blocking_system_health, item_id: "checks", command_id: nil, since: Self.now)
+        let presentation = try #require(make([checks], diagnosticCode: "start_checks_running"))
+        #expect(presentation.keyword == "Checking")
+        #expect(presentation.tone == .neutral)
+        #expect(presentation.actionTitle == nil)
+        #expect(
+            presentation.message
+                == "The daemon is running its start-up checks. New work waits until they finish.")
+
+        let stale = try #require(
+            make(
+                [checks], age: SyncCoordinator.stalenessThreshold,
+                diagnosticCode: "start_checks_running"))
+        #expect(
+            stale.message
+                == "At the last successful refresh, the daemon was running its start-up checks.")
+
+        let unsynced = try #require(make([checks], reason: nil))
+        #expect(unsynced.cause == .blockingFinding)
+
+        let other = Components.Schemas.UnattendedStop(
+            kind: .update_drain, item_id: nil, command_id: nil, since: Self.now)
+        let alongside = try #require(make([checks, other], diagnosticCode: "start_checks_running"))
+        #expect(alongside.keyword == "Stopped")
+        #expect(alongside.tone == .wax)
     }
 
     @Test func openOrUnknownShowsNothing() {
@@ -232,7 +262,7 @@ struct UnattendedStoppedPresentationTests {
         #expect(
             UnattendedStoppedPresentation.make(
                 operation: nil, freshness: .fresh, lastUpdatedAt: Self.now, now: Self.now,
-                reason: { _ in nil }) == nil)
+                reason: { _ in nil }, diagnosticCode: { _ in nil }) == nil)
     }
 
     @Test func anOperatorStopIsWordedAsADecisionAndLinksItsNotice() throws {

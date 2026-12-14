@@ -246,6 +246,8 @@ func controlErrorKind(err error) string {
 		return "parent_key_mismatch"
 	case errors.Is(err, domain.ErrUnapprovedRecipe):
 		return "unapproved_recipe"
+	case errors.Is(err, daemoncompose.ErrStartChecksRunning):
+		return "start_checks_running"
 	case errors.Is(err, errPerfCaptureBusy):
 		return "perf_capture_busy"
 	case errors.Is(err, errPerfOversize):
@@ -273,6 +275,8 @@ func controlErrorCause(kind string) error {
 		return domain.ErrParentKeyMismatch
 	case "unapproved_recipe":
 		return domain.ErrUnapprovedRecipe
+	case "start_checks_running":
+		return daemoncompose.ErrStartChecksRunning
 	case "perf_capture_busy":
 		return errPerfCaptureBusy
 	case "perf_oversize":
@@ -291,7 +295,11 @@ func controlErrorCause(kind string) error {
 func writeControlError(w http.ResponseWriter, err error) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusBadRequest)
+	status := http.StatusBadRequest
+	if errors.Is(err, daemoncompose.ErrStartChecksRunning) {
+		status = http.StatusServiceUnavailable
+	}
+	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(controlError{Message: err.Error(), Kind: controlErrorKind(err)})
 }
 

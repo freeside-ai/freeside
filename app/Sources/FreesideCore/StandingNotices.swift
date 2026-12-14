@@ -31,6 +31,7 @@ struct StandingNotices: View {
     let onRePair: (() -> Void)?
     let operation: Components.Schemas.UnattendedOperationSnapshot?
     let reason: (String) -> String?
+    var diagnosticCode: (String) -> String? = { _ in nil }
     let onOpenSystemHealth: ((String?) -> Void)?
     var placement = StandingNoticePlacement.window
 
@@ -49,7 +50,8 @@ struct StandingNotices: View {
                 placement: placement)
             UnattendedStoppedIndicator(
                 operation: operation, freshness: freshness, lastUpdatedAt: lastUpdatedAt,
-                reason: reason, onOpenSystemHealth: onOpenSystemHealth, placement: placement)
+                reason: reason, diagnosticCode: diagnosticCode, onOpenSystemHealth: onOpenSystemHealth,
+                placement: placement)
         }
     }
 
@@ -58,7 +60,7 @@ struct StandingNotices: View {
             || FreshnessBanner.isShowing(freshness: freshness, lastUpdatedAt: lastUpdatedAt, at: now)
             || UnattendedStoppedPresentation.make(
                 operation: operation, freshness: freshness, lastUpdatedAt: lastUpdatedAt,
-                now: now, reason: reason) != nil
+                now: now, reason: reason, diagnosticCode: diagnosticCode) != nil
     }
 }
 

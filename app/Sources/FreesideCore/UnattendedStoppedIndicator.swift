@@ -5,8 +5,11 @@ struct UnattendedStoppedPresentation: Equatable {
     enum Cause: Equatable {
         case operatorStop
         case blockingFinding
+        case startChecks
         case unspecified
     }
+
+    static let startChecksDiagnostic = "start_checks_running"
 
     let cause: Cause
     let itemID: String?
@@ -19,7 +22,8 @@ struct UnattendedStoppedPresentation: Equatable {
         freshness: InboxStore.Freshness,
         lastUpdatedAt: Date?,
         now: Date,
-        reason: (String) -> String?
+        reason: (String) -> String?,
+        diagnosticCode: (String) -> String?
     ) -> Self? {
         guard let operation, operation.admission == .stopped || !operation.stops.isEmpty
         else { return nil }
@@ -27,7 +31,11 @@ struct UnattendedStoppedPresentation: Equatable {
         let cause: Cause
         switch first?.kind {
         case .operator_stop: cause = .operatorStop
-        case .blocking_system_health: cause = .blockingFinding
+        case .blocking_system_health:
+            let runsStartChecks =
+                operation.stops.count == 1
+                && first?.item_id.flatMap(diagnosticCode) == startChecksDiagnostic
+            cause = runsStartChecks ? .startChecks : .blockingFinding
         case .update_drain?, .unknown?, nil: cause = .unspecified
         }
         let itemIsOpen = first?.item_id.flatMap(reason) != nil
@@ -47,9 +55,9 @@ struct UnattendedStoppedPresentation: Equatable {
         return freshness == .fresh && withinThreshold
     }
 
-    var keyword: String { "Stopped" }
+    var keyword: String { cause == .startChecks ? "Checking" : "Stopped" }
 
-    var tone: Notice.Tone { isCurrent ? .wax : .neutral }
+    var tone: Notice.Tone { isCurrent && cause != .startChecks ? .wax : .neutral }
 
     var message: String {
         var text: String
@@ -66,6 +74,14 @@ struct UnattendedStoppedPresentation: Equatable {
             text =
                 "At the last successful refresh, "
                 + "unattended operation was stopped by a system health finding."
+        case (.startChecks, true):
+            text =
+                "The daemon is running its start-up checks. "
+                + "New work waits until they finish."
+        case (.startChecks, false):
+            text =
+                "At the last successful refresh, "
+                + "the daemon was running its start-up checks."
         case (.unspecified, true):
             text = "Unattended operation is stopped."
         case (.unspecified, false):
@@ -79,7 +95,8 @@ struct UnattendedStoppedPresentation: Equatable {
         return text
     }
 
-    var actionTitle: String {
+    var actionTitle: String? {
+        guard cause != .startChecks else { return nil }
         guard itemID != nil else { return "Open System Health" }
         return cause == .operatorStop ? "Review to Resume" : "Open Finding"
     }
@@ -90,6 +107,7 @@ struct UnattendedStoppedIndicator: View {
     let freshness: InboxStore.Freshness
     let lastUpdatedAt: Date?
     let reason: (String) -> String?
+    var diagnosticCode: (String) -> String? = { _ in nil }
     let onOpenSystemHealth: ((String?) -> Void)?
     var placement = StandingNoticePlacement.window
 
@@ -99,7 +117,8 @@ struct UnattendedStoppedIndicator: View {
         ) { context in
             if let presentation = UnattendedStoppedPresentation.make(
                 operation: operation, freshness: freshness,
-                lastUpdatedAt: lastUpdatedAt, now: context.date, reason: reason)
+                lastUpdatedAt: lastUpdatedAt, now: context.date, reason: reason,
+                diagnosticCode: diagnosticCode)
             {
                 row(presentation)
             }
@@ -117,9 +136,9 @@ struct UnattendedStoppedIndicator: View {
     }
 
     func action(for presentation: UnattendedStoppedPresentation) -> Notice.Action? {
-        guard let onOpenSystemHealth else { return nil }
+        guard let onOpenSystemHealth, let title = presentation.actionTitle else { return nil }
         let itemID = presentation.itemID
-        return .init(label: presentation.actionTitle) { onOpenSystemHealth(itemID) }
+        return .init(label: title) { onOpenSystemHealth(itemID) }
     }
 }
 
@@ -127,6 +146,11 @@ extension InboxStore {
     func openItemReason(_ itemID: String) -> String? {
         guard let item = snapshotsByID[itemID]?.item, item.status == .open else { return nil }
         return item.reason
+    }
+
+    func openItemDiagnosticCode(_ itemID: String) -> String? {
+        guard let item = snapshotsByID[itemID]?.item, item.status == .open else { return nil }
+        return item.health_diagnostic?.value1.code
     }
 }
 
@@ -136,12 +160,19 @@ extension SyncCoordinator {
         return SystemHealthFindings(open: store.openSnapshots, closed: []).openCount
     }
 
-    public func unattendedStoppedMessage(at now: Date = .now) -> String? {
+    func unattendedStoppedPresentation(at now: Date) -> UnattendedStoppedPresentation? {
         UnattendedStoppedPresentation.make(
             operation: unattendedOperation, freshness: store.freshness,
             lastUpdatedAt: lastUpdatedAt, now: now,
-            reason: { [store] in store.openItemReason($0) }
-        )?.message
+            reason: { [store] in store.openItemReason($0) },
+            diagnosticCode: { [store] in store.openItemDiagnosticCode($0) })
+    }
+
+    public func unattendedStoppedMessage(at now: Date = .now) -> String? {
+        guard let presentation = unattendedStoppedPresentation(at: now),
+            presentation.cause != .startChecks
+        else { return nil }
+        return presentation.message
     }
 }
 
@@ -149,17 +180,15 @@ extension SyncCoordinator {
     extension DaemonMenuPanel.StoppedNotice {
         @MainActor
         public init?(coordinator: SyncCoordinator, now: Date = .now) {
-            guard
-                let presentation = UnattendedStoppedPresentation.make(
-                    operation: coordinator.unattendedOperation,
-                    freshness: coordinator.store.freshness,
-                    lastUpdatedAt: coordinator.lastUpdatedAt, now: now,
-                    reason: { [store = coordinator.store] in store.openItemReason($0) })
-            else { return nil }
-            self.init(
-                sentence: presentation.message,
-                actionTitle: presentation.actionTitle,
-                itemID: presentation.itemID)
+            guard let presentation = coordinator.unattendedStoppedPresentation(at: now) else { return nil }
+            if presentation.cause == .startChecks {
+                self.init(startChecksSentence: presentation.message)
+            } else {
+                self.init(
+                    sentence: presentation.message,
+                    actionTitle: presentation.actionTitle,
+                    itemID: presentation.itemID)
+            }
         }
     }
 #endif

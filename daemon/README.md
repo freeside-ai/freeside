@@ -636,17 +636,24 @@ A real-work run's preflight reads it from `prod` to prove `prod` runs without
 a driver (#2080). It is a same-host read, not part of the network API, so
 `/health` stays unchanged.
 
+The socket answers as soon as the daemon serves, which is before its start-up
+checks finish (What Runs While The Start-Up Checks Run). Until they do,
+`execution status`, `drain -status`, and the update readiness read answer;
+every other command is told that the checks are still running, and changes
+nothing.
+
 If the startup code expires, run this command as the daemon's OS user:
 
 ```sh
 freesided pairing-code -state-dir /path/to/existing/daemon-state
 ```
 
-The daemon must already be running with that `-state-dir`. Before it
+The daemon must already be running with that `-state-dir`. While its
+start-up checks run, the command says so and mints nothing. Before it
 advertises `pairing-control.json`, the command says the daemon is still
-starting when the state directory's pairing-control lock is held (a deputy's
-ward conformance can take minutes before it serves), and otherwise that no
-daemon serves the directory yet; the check creates nothing. The command prints
+starting when the state directory's pairing-control lock is held, and
+otherwise that no daemon serves the directory yet; the check creates
+nothing. The command prints
 one JSON object with `api_url`, `pairing_code` and `expires_at`. The startup
 code's readiness line and `readiness.json` carry the same `expires_at`. Treat stdout
 as private pairing material. The code expires after ten minutes and can enroll
@@ -2955,15 +2962,12 @@ blockers still running by kind.
   ready.
 - **The new build lifts it.** At start, before its first launch, a daemon
   whose executable digest differs from the build that requested the drain
-  records the lift and clears the `update_drain` holds. A start that proves
-  ward (`-run-conformance`, as stock `prod` does) lifts just before that
-  proof, which stays behind the drain like all daemon-owned work. With the
-  ward off (Cordoned Launches, When The Ward Is Off) it lifts at the same
-  point, before the macOS verification executor's proof and the cordoned
-  start checks. A start
-  that proves nothing lifts after the stored-state steps, before any loop can
-  launch (#3999). So once those checks begin, `undo-update` refuses and the
-  update is kept, even if the start then fails. A restart of the same build
+  records the lift and clears the `update_drain` holds. It does so just
+  before it serves, so no client write or launch can come first, and the
+  start-up checks run after it (#4723), whether or not the ward is in use
+  (Cordoned Launches, When The Ward Is Off). So once the daemon serves,
+  `undo-update` refuses and the update is kept, even if the checks then
+  fail. A restart of the same build
   stays drained and logs a warning, so a crash in the middle of an update
   never resumes launches on the old build. With the ward in use, such a
   start's ward proof is refused and the start fails until `freesided drain
@@ -4424,11 +4428,13 @@ By hand, the same steps are:
    clears any pause and restarts the driverless `prod`, which runs the start
    order below. It prints the status JSON with `"restarting":true`.
 5. **Confirm it executes.** `freesided execution status -db "$DB"` prints
-   `"executes":true` once the restarted `prod` composed its driver (the
-   daemon that answers in the first seconds after a resume can be the one
-   about to restart, so read it again if it says `false`), and
+   `"executes":true` once the restarted `prod` composed its driver. While
+   it prints `"checking":true`, the start-up checks still run, so read it
+   again. (The daemon that answers in the first seconds after a resume can
+   be the one about to restart, so read it again then too.) Also,
    `freesided inspect health -db "$DB"` lists no blocking `system_health`
-   item. A start that failed prints `"executes":false`, and its card names
+   item. A start that failed prints `"executes":false` and
+   `"checking":false`, and its card names
    the condition in the table below and the fix. An advisory
    `project_not_ready` item means a readiness check failed for the project
    it names, which holds only that project's work; repair it, and the next
@@ -4501,6 +4507,34 @@ address so a paired iPhone reaches it (app/README.md, Daemon reachability).
 If Tailscale has not reported that address when the daemon starts, it waits
 up to a minute, then serves on loopback at the same port with an advisory
 `listener_tailscale_absent` card; any other listen failure still exits.
+
+#### What Runs While The Start-Up Checks Run
+
+A start that will compose a driver serves first, then runs conditions 5 and 6
+(#4723). Clients connect within seconds, however long the checks take:
+
+- **Reads answer.** `/health`, the inbox, and history work as usual.
+- **Decisions are recorded.** Work they release starts once the checks pass,
+  in the same process.
+- **Choices that need the composed driver are refused.** Retrying with another
+  agent, moving a parked task, changing a routing policy, and refreshing usage
+  are refused with a reason that names the checks. Adopting a review
+  configuration is refused as ineffective, because the daemon doesn't know
+  yet which configuration it will use. Running the doctor is refused as not
+  available. Each card stays open; try again once the checks end.
+- **No new work launches.** The engine's loops start only after composition.
+  As on every start, a stage that a stopped daemon left half-started resumes
+  at the end of composition, after the proofs pass. A task submission is refused with a reason that names the checks, and
+  `execution pause` and `execution resume` are refused too.
+- **The daemon says so.** One blocking `system_health` item with the code
+  `start_checks_running` is open until the checks end, and `execution status`
+  prints `"checking":true,"executes":false`.
+- **Pairing waits.** The pairing code and the readiness line still come when
+  the start finishes.
+
+When composition fails, the daemon closes its connections once, starts again
+in the same process without a driver, and opens the card from the table. It
+keeps its `started_at`.
 
 ### Onboard A Second Project
 
@@ -7832,9 +7866,9 @@ digest include the composition digest, so both are refused with an immutable
 conflict (`saved submission inputs changed` on rerun, `immutable conflict` on
 retry); submit again under a new submission id. A
 daemon still starting on `-db` (holding the database lock before its control
-file exists) makes `submit` wait for it, up to `-deputy-start-wait` (default
+file exists, or still running its start-up checks) makes `submit` wait for it, up to `-deputy-start-wait` (default
 `15m`; `0` doesn't wait), then fail as still starting; with no daemon
-starting, it doesn't wait. The wait ends at the control address, not at the
+starting, it doesn't wait. The wait ends when the start-up checks do, not at the
 deputy's ready line, so a submit sent before that line can be refused as not
 yet evaluated; retry it with `--retry-submission-id` under the same
 identity. Admission and execution validate allowed paths, repository binding,
@@ -7915,9 +7949,12 @@ Hand over in this order:
    line: `pause` (`null`, or `{"state":"requested"}` or
    `{"state":"released"}`), `readiness` (restart readiness, whose
    `blockers` list the running work a requested pause waits on),
-   `executes` (whether this `prod` runs a driver, and so may hold the
-   writer lock), and `restarting`. With `"executes":false` and no pause,
-   `prod` holds no lock, and needs no pause unless its driverless card is
+   `executes` (whether this `prod` has composed a driver), `checking`
+   (whether its start-up checks still run), and `restarting`. While
+   `checking` is true, `prod` may hold the writer lock and refuses a pause,
+   so read the status again until it is false. An `executes` of true means
+   `prod` may hold the writer lock. With `"executes":false`,
+   `"checking":false`, and no pause, `prod` holds no lock, and needs no pause unless its driverless card is
    `app_authority_in_use`. An `app_authority_in_use` `prod` takes the
    authority back on its own as soon as the writer lock is free and no rig
    lease manifest exists, so pause it before running further passes. An error

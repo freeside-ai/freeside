@@ -3,13 +3,20 @@ package daemoncompose
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/engine"
+	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
+	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/topicstore"
 )
@@ -70,6 +77,8 @@ type shutdownRecordingControlSocket struct {
 
 func (c *shutdownRecordingControlSocket) Configure(string, func(context.Context, domain.DeviceScope) (string, domain.PairingCode, error)) {
 }
+
+func (c *shutdownRecordingControlSocket) RegisterStartRoutes(StartRouteInputs) {}
 
 func (c *shutdownRecordingControlSocket) RegisterRoutes(in ControlRouteInputs) {
 	c.mu.Lock()
@@ -148,5 +157,138 @@ func TestStartClosesControlShutdownBeforeControlClose(t *testing.T) {
 	}
 	if !shutdownClosedAtClose {
 		t.Fatal("ControlRouteInputs.Shutdown was still open when control socket Close ran")
+	}
+}
+
+type publishedControlSocket struct {
+	noopControlSocket
+	published bool
+}
+
+func (c *publishedControlSocket) Publish() error {
+	c.published = true
+	return nil
+}
+
+func TestStartServesWhileStartChecksRun(t *testing.T) {
+	t.Parallel()
+	stateDir, _ := gateDirs(t)
+	lock, err := publish.AcquireAuthorityWriterLock(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Close() }()
+	instance := storedInstance()
+	instance[domain.InstanceSectionExecution] = `{"enabled":true}`
+	instance[domain.InstanceSectionHostTools] = `{"container":"/nonexistent/freeside-test/container"}`
+	project := storedProject("acme/widgets", 42, "main")
+	project[domain.ProjectSectionEnabled] = `{"enabled":true}`
+	dbPath := openStoredStartDB(t, instance, map[domain.ProjectID]map[domain.ProjectSettingsSection]string{
+		"project-widgets": project,
+	})
+	requestDrainFromAnotherBuild(t, dbPath)
+	control := &publishedControlSocket{}
+	var served string
+	_, err = Start(t.Context(), nil, StartOptions{
+		DBPath: dbPath, StateDir: filepath.Dir(dbPath), ListenAddr: "127.0.0.1:0",
+		DoctorInterval: time.Second, ReconcileInterval: time.Second, ReconcileIdleInterval: time.Second,
+		AppAuthority:    AppAuthority{Lock: lock},
+		StoredExecution: &StoredExecution{Launch: RunLaunch{StateDir: filepath.Dir(dbPath)}},
+		OpenControl:     func(string, string) (ControlSocket, error) { return control, nil },
+		StartSeams: StartSeams{
+			Now: time.Now, Build: domain.Digest("sha256:" + strings.Repeat("b", 64)),
+			BeforeCompose: func(ctx context.Context, d *Daemon) error {
+				served = d.Readiness().APIURL
+				client := http.Client{Timeout: 30 * time.Second}
+				defer client.CloseIdleConnections()
+				response, err := client.Get(served + "/health")
+				if err != nil {
+					t.Errorf("health while the start checks run: %v", err)
+				} else if _ = response.Body.Close(); response.StatusCode != http.StatusOK {
+					t.Errorf("health while the start checks run: %s", response.Status)
+				}
+				if !control.published {
+					t.Error("the control address is not published while the start checks run")
+				}
+				if readiness, err := d.Attention.RestartReadiness(ctx); err != nil || readiness.Drain != nil {
+					t.Errorf("readiness = %+v, %v; want the drain lifted before the daemon serves", readiness, err)
+				}
+				return nil
+			},
+		},
+	})
+	var composition *StoredCompositionError
+	if !errors.As(err, &composition) {
+		t.Fatalf("Start = %v, want a StoredCompositionError from the host check", err)
+	}
+	if served == "" {
+		t.Fatal("the start checks never ran")
+	}
+	listener, err := net.Listen("tcp", strings.TrimPrefix(served, "http://"))
+	if err != nil {
+		t.Fatalf("the failed start kept its address: %v", err)
+	}
+	_ = listener.Close()
+}
+
+type gateAtRoutesControlSocket struct {
+	noopControlSocket
+	atRoutes func()
+}
+
+func (c *gateAtRoutesControlSocket) RegisterRoutes(ControlRouteInputs) { c.atRoutes() }
+
+func TestStartHoldsSubmissionsThroughComposition(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	var serving *Daemon
+	gate := func() error {
+		return serving.Store.Read(t.Context(), func(tx *store.ReadTx) error {
+			return serving.ProjectReadinessGate(t.Context(), tx, "project-widgets")
+		})
+	}
+	var composing, atRoutes error
+	routed := false
+	d, err := Start(t.Context(), nil, StartOptions{
+		DBPath: filepath.Join(root, "freeside.db"), StateDir: root, ListenAddr: "127.0.0.1:0",
+		DoctorInterval: time.Second, ReconcileInterval: time.Second, ReconcileIdleInterval: time.Second,
+		FakeDriverEnabled: true, FakeDriverDir: filepath.Join(root, "driver"),
+		WrapFakeDriver: func(driver *fake.StageDriver) exec.StageDriver {
+			composing = gate()
+			return driver
+		},
+		OpenControl: func(string, string) (ControlSocket, error) {
+			return &gateAtRoutesControlSocket{atRoutes: func() { routed, atRoutes = true, gate() }}, nil
+		},
+		StartSeams: StartSeams{Now: time.Now, BeforeCompose: func(_ context.Context, d *Daemon) error {
+			serving = d
+			return nil
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(composing, domain.ErrProjectNotReady) {
+		t.Errorf("submission gate during composition = %v, want a refusal", composing)
+	}
+	if !routed || atRoutes != nil {
+		t.Errorf("full control routes registered %v with the gate at %v, want them after the checks", routed, atRoutes)
+	}
+}
+
+func requestDrainFromAnotherBuild(t *testing.T, dbPath string) {
+	t.Helper()
+	st, err := store.OpenExisting(t.Context(), dbPath, store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = engine.UpdateDrain{
+		Store: st, Build: domain.Digest("sha256:" + strings.Repeat("a", 64)), Now: time.Now,
+	}.Request(t.Context())
+	if err := errors.Join(err, st.Close()); err != nil {
+		t.Fatal(err)
 	}
 }

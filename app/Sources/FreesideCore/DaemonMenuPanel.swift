@@ -35,14 +35,26 @@
         }
 
         public struct StoppedNotice: Equatable, Sendable {
+            let keyword: String
+            let tone: Notice.Tone
             public let sentence: String
-            public let actionTitle: String
+            public let actionTitle: String?
             public let itemID: String?
 
-            public init(sentence: String, actionTitle: String, itemID: String?) {
+            public init(sentence: String, actionTitle: String?, itemID: String?) {
+                self.keyword = "Stopped"
+                self.tone = .wax
                 self.sentence = sentence
                 self.actionTitle = actionTitle
                 self.itemID = itemID
+            }
+
+            init(startChecksSentence: String) {
+                self.keyword = "Checking"
+                self.tone = .neutral
+                self.sentence = startChecksSentence
+                self.actionTitle = nil
+                self.itemID = nil
             }
         }
 
@@ -176,7 +188,8 @@
                 if let unattendedStopped {
                     panelNotice(
                         Notice(
-                            tone: .wax, keyword: "Stopped", sentence: unattendedStopped.sentence,
+                            tone: unattendedStopped.tone, keyword: unattendedStopped.keyword,
+                            sentence: unattendedStopped.sentence,
                             action: stopAction(for: unattendedStopped)),
                         children: .contain)
                 }
@@ -367,8 +380,9 @@
                     sentence: CompatibilityWords(incompatibility: incompatibility, platform: .mac).notice))
         }
 
-        func stopAction(for notice: StoppedNotice) -> Notice.Action {
-            .init(label: notice.actionTitle, isHighlighted: highlightedRow == .stopAction) {
+        func stopAction(for notice: StoppedNotice) -> Notice.Action? {
+            guard let title = notice.actionTitle else { return nil }
+            return .init(label: title, isHighlighted: highlightedRow == .stopAction) {
                 perform { actions.openStopItem(notice.itemID) }
             }
         }
@@ -424,7 +438,7 @@
             if state == .needsApproval {
                 order.append(.openApprovalSettings)
             }
-            if unattendedStopped != nil {
+            if unattendedStopped?.actionTitle != nil {
                 order.append(.stopAction)
             }
             if control != nil {

@@ -1561,6 +1561,9 @@
             let heldFinding = AttentionFixtures.heldWorkSystemHealth()
             let healthStore = InboxStore(client: client)
             healthStore.replaceAll(with: inbox + [heldFinding])
+            let startChecks = AttentionFixtures.startChecksRunning()
+            let startChecksStore = InboxStore(client: client)
+            startChecksStore.replaceAll(with: [startChecks])
             for snapshot in inbox + [heldFinding] {
                 await preloadReferences(snapshot.item, into: healthStore)
             }
@@ -1661,7 +1664,20 @@
                 let emptySync = settingsSync(
                     devicesModel, store: noFindings, unattendedOperation: .init(admission: .open, stops: []),
                     age: 30)
+                let startChecksSync = settingsSync(
+                    devicesModel, store: startChecksStore,
+                    unattendedOperation: .init(
+                        admission: .stopped,
+                        stops: [
+                            .init(
+                                kind: .blocking_system_health, item_id: startChecks.item.id, command_id: nil,
+                                since: startChecks.item.created_at)
+                        ]),
+                    age: 30)
                 surfaces += [
+                    Surface(
+                        name: "system-health-start-checks" + suffix, width: 760, colorScheme: scheme,
+                        view: settingsWindow(.systemHealth, sync: startChecksSync)),
                     Surface(
                         name: "system-health" + suffix, width: 760, colorScheme: scheme,
                         view: settingsWindow(.systemHealth, sync: healthSync)),
@@ -4511,6 +4527,7 @@
                 operation: Components.Schemas.UnattendedOperationSnapshot,
                 lastUpdatedAt: Date,
                 reason: String? = "The daemon stopped unattended operation after repeated restarts",
+                diagnosticCode: String? = nil,
                 colorScheme: ColorScheme = .light,
                 paintsGround: Bool = false,
                 content: AnyView = AnyView(Text("Inbox").padding())
@@ -4521,6 +4538,7 @@
                     freshness: freshness, lastUpdatedAt: lastUpdatedAt, onRePair: nil,
                     operation: operation,
                     reason: { _ in reason },
+                    diagnosticCode: { _ in diagnosticCode },
                     onOpenSystemHealth: { _ in },
                     placement: inDetailColumn ? .detailColumn : .window)
                 let view =
@@ -4554,6 +4572,13 @@
                 stoppedSurface(
                     name: "unattended-stopped-finding", width: Self.detailColumnWidth,
                     operation: findingStopped, lastUpdatedAt: stoppedFresh))
+            for (suffix, width) in [("", Self.detailColumnWidth), ("-phone", CGFloat(390))] {
+                surfaces.append(
+                    stoppedSurface(
+                        name: "unattended-stopped-start-checks" + suffix, width: width,
+                        operation: findingStopped, lastUpdatedAt: stoppedFresh,
+                        diagnosticCode: UnattendedStoppedPresentation.startChecksDiagnostic))
+            }
             for (suffix, width) in [("", Self.detailColumnWidth), ("-phone", CGFloat(390))] {
                 for (schemeSuffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
                     surfaces.append(
@@ -4743,6 +4768,20 @@
                                     itemID: AttentionFixtures.blockingSystemHealth().item.id),
                                 actions: panelActions))))
             }
+            surfaces.append(
+                Surface(
+                    name: "menu-panel-start-checks",
+                    width: 320,
+                    view: AnyView(
+                        DaemonMenuPanel(
+                            state: .running(panelHealth, restartObserved: false),
+                            actionError: nil,
+                            needsYou: .init(rows: 6),
+                            systemHealth: .init(open: 1),
+                            unattendedStopped: .init(
+                                startChecksSentence: "The daemon is running its start-up checks. "
+                                    + "New work waits until they finish."),
+                            actions: panelActions))))
             surfaces.append(
                 Surface(
                     name: "menu-panel-incompatible-restart-dark",

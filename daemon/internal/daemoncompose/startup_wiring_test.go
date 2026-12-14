@@ -73,7 +73,7 @@ func composeWiredDaemon(
 			return publish.LabelIssuesObservation{Issues: labeledOpen(wiringIssue), RepositoryID: tipWatchRepositoryID}, nil
 		},
 	}
-	d.late.ClaudeWiring = wiring
+	d.late.claude.Store(wiring)
 
 	var err error
 	d.driver = execfake.NewStageDriver()
@@ -436,8 +436,10 @@ func TestComposedDaemonBuildsTheImageForANewTip(t *testing.T) {
 			}
 		}
 		noop := func(context.Context) error { return nil }
+		late := &StartupBindings{}
+		late.claude.Store(wiring)
 		loops, err := ComposeClaudeLoops(t.Context(), st, attention, blobs, cfg, wiring, nil, upkeeps,
-			noop, noop, &StartupBindings{ClaudeWiring: wiring}, &doctorLock)
+			noop, noop, late, &doctorLock)
 		if err != nil {
 			t.Fatal(err)
 		}

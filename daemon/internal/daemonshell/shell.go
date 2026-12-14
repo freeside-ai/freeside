@@ -183,7 +183,11 @@ func (s *Shell) StartServers(parent, ctx context.Context) {
 
 func (s *Shell) AbortStart() {
 	s.cancel()
-	_ = s.server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), ServerShutdownBudget)
+	defer cancel()
+	if err := s.server.Shutdown(ctx); err != nil {
+		_ = s.server.Close()
+	}
 	_ = s.closePairing()
 	s.wg.Wait()
 }

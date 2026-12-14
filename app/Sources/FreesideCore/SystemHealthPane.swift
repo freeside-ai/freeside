@@ -5,6 +5,7 @@ struct UnattendedGatePresentation: Equatable {
     enum Chip: Equatable {
         case open
         case stopped
+        case checking
         case unknown
     }
 
@@ -16,6 +17,7 @@ struct UnattendedGatePresentation: Equatable {
         switch chip {
         case .open: "Open"
         case .stopped: "Stopped"
+        case .checking: "Checking"
         case .unknown: "Unknown"
         }
     }
@@ -25,7 +27,8 @@ struct UnattendedGatePresentation: Equatable {
         operation: Components.Schemas.UnattendedOperationSnapshot?,
         freshness: InboxStore.Freshness,
         lastUpdatedAt: Date?,
-        now: Date
+        now: Date,
+        diagnosticCode: (String) -> String?
     ) -> Self {
         guard let operation else {
             return .init(chip: .unknown, isWax: false, line: "The daemon hasn't reported it yet.")
@@ -33,7 +36,7 @@ struct UnattendedGatePresentation: Equatable {
         guard
             let stop = UnattendedStoppedPresentation.make(
                 operation: operation, freshness: freshness, lastUpdatedAt: lastUpdatedAt, now: now,
-                reason: { _ in nil })
+                reason: { _ in nil }, diagnosticCode: diagnosticCode)
         else {
             let isCurrent = UnattendedStoppedPresentation.isCurrent(
                 freshness: freshness, lastUpdatedAt: lastUpdatedAt, now: now)
@@ -58,6 +61,8 @@ struct UnattendedGatePresentation: Equatable {
         case .operatorStop:
             line = lead + " by operator decision" + age(operation.stops.first?.since) + "."
             otherStops = stop.additionalStops
+        case .startChecks:
+            return .init(chip: .checking, isWax: false, line: stop.message)
         case .unspecified:
             line = lead + age(operation.stops.first?.since) + "."
             otherStops = stop.additionalStops
@@ -126,14 +131,17 @@ struct SystemHealthPane: View {
 
     private func gateSection(at now: Date) -> some View {
         let gate = UnattendedGatePresentation.make(
-            operation: operation, freshness: freshness, lastUpdatedAt: lastUpdatedAt, now: now)
+            operation: operation, freshness: freshness, lastUpdatedAt: lastUpdatedAt, now: now,
+            diagnosticCode: { itemID in
+                findings.open.first(where: { $0.id == itemID })?.health_diagnostic?.value1.code
+            })
         return SettingsSection(keyword: "Unattended Operation") {
             SettingsGroup(["gate"]) { _ in
                 SettingsRow(label: "Admission", line: gate.line) {
                     switch (gate.chip, gate.isWax) {
                     case (.stopped, true): StateChip(label: gate.chipLabel, color: .waxText)
                     case (.unknown, _): StateChip(label: gate.chipLabel, cut: .faint)
-                    case (.open, _), (.stopped, false): StateChip(label: gate.chipLabel, cut: .ink)
+                    case (.open, _), (.checking, _), (.stopped, false): StateChip(label: gate.chipLabel, cut: .ink)
                     }
                 }
             }

@@ -748,6 +748,10 @@ drain)
         echo "freesided: drain: $3.daemon.lock is held, but its daemon has published no control address yet" >&2
         exit 1
         ;;
+    checking)
+        echo 'freesided: drain: this daemon is still running its start-up checks; try again once they finish' >&2
+        exit 1
+        ;;
     unsupported)
         echo 'freesided: control call /update-drain: 404 page not found' >&2
         exit 1
@@ -2129,8 +2133,22 @@ export STUB_DRAIN=starting
 export STUB_MARKER_SET=true
 run_built_installer
 assert_rc 1
-assert_contains "leave it running, then re-run
-  the installer."
+assert_contains "leave it running, then re-run the installer."
+assert_omits "Stop the"
+assert_steps 'go build' 'drain request'
+assert_absent "$CASE_DIR/defaults-calls"
+assert_inode "$destination" "$old_inode" "a daemon still checking had its app replaced"
+
+begin_case "a daemon that answers while checking stops the next install and is left running" drain-checking
+destination=$CASE_DIR/Applications/Freeside.app
+make_recovery_app "$destination"
+old_inode=$(inode "$destination")
+export STUB_BUILD_SUCCEEDS=true
+export STUB_DRAIN=checking
+export STUB_MARKER_SET=true
+run_built_installer
+assert_rc 1
+assert_contains "leave it running, then re-run the installer."
 assert_omits "Stop the"
 assert_steps 'go build' 'drain request'
 assert_absent "$CASE_DIR/defaults-calls"
@@ -2142,6 +2160,14 @@ if grep -Fq 'has published no control address yet' "$SCRIPT_DIR/../daemon/cmd/fr
     pass=$((pass + 1))
 else
     report_failure "freesided's unanswered-daemon refusal no longer matches the installer"
+fi
+
+begin_case "the checking-daemon match is freesided's refusal text" drain-checking-text
+if grep -Fq 'is still running its start-up checks' "$SCRIPT_DIR/../daemon/internal/daemoncompose/start_checks.go" &&
+    grep -Fq 'is still running its start-up checks' "$INSTALLER"; then
+    pass=$((pass + 1))
+else
+    report_failure "freesided's start-check refusal no longer matches the installer"
 fi
 
 begin_case "--force sends a forced drain and swaps once ready" drain-force
@@ -2352,7 +2378,7 @@ daemon_pids_seen() {
 assert_update_left_checking() {
     assert_rc 0
     assert_contains "the update is installed, and the new freesided is still running its
-  start checks. Leave it running; it serves when they finish."
+  start checks. Leave it running; it executes once they pass."
     assert_omits "start it from the Freeside menu"
     assert_file_omits "$CASE_DIR/install-steps" "app daemon"
     assert_absent "$CASE_DIR/undo-calls"
@@ -2368,7 +2394,7 @@ drain_statuses "$READY" unanswered
 daemon_pids_seen 4101
 run_built_installer
 assert_update_left_checking
-assert_contains "hasn't confirmed that it executes; once it answers, check with
+assert_contains "hasn't confirmed that it executes; once they finish, check with
   \"$destination/Contents/Resources/freesided\" execution status -db \"$prod_db\""
 
 begin_update_case "a new daemon replaced once after the lift and then steady is left running" \
@@ -2506,7 +2532,7 @@ run_built_installer
 assert_rc 1
 assert_contains "the previous update is installed, and its freesided is still running its
   start checks. Leave it running. This run installed nothing; re-run the
-  installer once the daemon answers."
+  installer once they finish."
 assert_file_omits "$CASE_DIR/install-steps" "go build"
 assert_file_omits "$CASE_DIR/install-steps" "app daemon"
 assert_absent "$CASE_DIR/undo-calls"
@@ -2648,8 +2674,9 @@ assert_absent "$destination.install-superseded"
 # Installer success for a daemon that executed (#3999). The old daemon's
 # status is read before the drain request, the new one's once it has lifted
 # the drain, both with the tier's database.
-EXECUTES='{"pause":null,"readiness":{"ready":true,"drain":null,"blockers":[]},"executes":true,"restarting":false}'
-SERVES_ONLY='{"pause":null,"readiness":{"ready":true,"drain":null,"blockers":[]},"executes":false,"restarting":false}'
+EXECUTES='{"pause":null,"readiness":{"ready":true,"drain":null,"blockers":[]},"executes":true,"checking":false,"restarting":false}'
+SERVES_ONLY='{"pause":null,"readiness":{"ready":true,"drain":null,"blockers":[]},"executes":false,"checking":false,"restarting":false}'
+CHECKING='{"pause":null,"readiness":{"ready":true,"drain":null,"blockers":[]},"executes":false,"checking":true,"restarting":false}'
 execution_statuses() {
     printf '%s\n' "$@" >"$CASE_DIR/execution-statuses"
 }
@@ -2664,11 +2691,11 @@ assert_contains "the running daemon executes; the new one must execute too"
 assert_contains "the new freesided started and lifted the drain; removed the checkpoint"
 assert_steps 'go build' 'execution status' 'drain request' 'drain status' 'defaults read' \
     'defaults delete' pgrep snapshot 'defaults delete' "open $destination" 'drain status' \
-    'execution status'
-if [[ "$(cat "$CASE_DIR/execution-calls" 2>/dev/null)" == "$(printf 'execution status -db %s\n' "$prod_db" "$prod_db")" ]]; then
+    'execution status' 'execution status'
+if [[ "$(cat "$CASE_DIR/execution-calls" 2>/dev/null)" == "$(printf 'execution status -db %s\n' "$prod_db" "$prod_db" "$prod_db")" ]]; then
     pass=$((pass + 1))
 else
-    report_failure "execution calls: $(cat "$CASE_DIR/execution-calls" 2>/dev/null), want two status reads of $prod_db"
+    report_failure "execution calls: $(cat "$CASE_DIR/execution-calls" 2>/dev/null), want three status reads of $prod_db"
 fi
 assert_app_is new
 assert_absent "$checkpoint_dir"
@@ -2690,6 +2717,77 @@ assert_absent "$checkpoint_dir"
 assert_absent "$destination.install-superseded"
 assert_absent "$CASE_DIR/undo-calls"
 
+begin_update_case "an update waits for the new daemon's start-up checks to pass" checks-pass
+export STUB_EXECUTION=running
+export FREESIDE_MAC_REOPEN_TIMEOUT=20
+execution_statuses "$EXECUTES" "$CHECKING" "$CHECKING" "$EXECUTES"
+drain_statuses "$READY" "$LIFTED"
+run_built_installer
+assert_rc 0
+assert_contains "the new freesided started and lifted the drain; removed the checkpoint"
+assert_app_is new
+assert_absent "$checkpoint_dir"
+
+begin_update_case "a new daemon that answers but is still checking at the limit is left running" \
+    checks-outlast-limit
+export STUB_EXECUTION=running
+export STUB_UNDO_RC=3
+execution_statuses "$EXECUTES" "$CHECKING"
+drain_statuses "$READY" "$LIFTED"
+daemon_pids_seen 4101
+run_built_installer
+assert_update_left_checking
+
+begin_update_case "a new daemon that answers but keeps crashing in its checks fails the install" \
+    checks-crash-loop
+export STUB_EXECUTION=running
+export STUB_UNDO_RC=3
+execution_statuses "$EXECUTES" "$CHECKING"
+drain_statuses "$READY" "$LIFTED"
+daemon_pids_seen 4101 4102 4103
+run_built_installer
+assert_lifted_update_failed
+assert_contains "the new freesided did not keep running, but"
+assert_omits "did not start and lift the drain"
+
+begin_update_case "a re-run leaves a new daemon that answers but is still checking running" \
+    checks-resume
+export STUB_EXECUTION=running
+export STUB_UNDO_RC=3
+export STUB_TERM_ON_SLEEP=true
+execution_statuses "$EXECUTES" "$CHECKING"
+drain_statuses "$READY" "$LIFTED"
+daemon_pids_seen 4101
+run_built_installer
+assert_rc 130
+assert_exists "$checkpoint_dir/freeside.db"
+unset STUB_TERM_ON_SLEEP
+reset_case_records
+execution_statuses "$CHECKING"
+drain_statuses "$LIFTED"
+run_built_installer
+assert_rc 1
+assert_contains "This run installed nothing; re-run the
+  installer once they finish."
+assert_file_omits "$CASE_DIR/install-steps" "go build"
+assert_absent "$CASE_DIR/undo-calls"
+assert_app_is new
+assert_absent "$destination.install-superseded"
+assert_absent "$checkpoint_dir"
+
+begin_update_case "an update whose new daemon fails its start-up checks fails" checks-fail
+export STUB_EXECUTION=running
+export FREESIDE_MAC_REOPEN_TIMEOUT=20
+execution_statuses "$EXECUTES" "$CHECKING" "$CHECKING" "$SERVES_ONLY"
+drain_statuses "$READY" "$LIFTED"
+run_built_installer
+assert_rc 1
+assert_contains "it serves without
+  executing, and the daemon it replaced executed. Nothing was restored"
+assert_app_is new
+assert_absent "$checkpoint_dir"
+assert_absent "$CASE_DIR/undo-calls"
+
 # An old daemon that gave no execution status (a tier other than prod, or a
 # build without the route) is not compared: the update succeeds as before.
 begin_update_case "an old daemon with no execution status skips the check" execution-unknown
@@ -2697,10 +2795,10 @@ drain_statuses "$READY" "$LIFTED"
 run_built_installer
 assert_rc 0
 assert_omits "the running daemon executes"
-if [[ "$(wc -l <"$CASE_DIR/execution-calls" 2>/dev/null | tr -d '[:space:]')" == 1 ]]; then
+if [[ "$(wc -l <"$CASE_DIR/execution-calls" 2>/dev/null | tr -d '[:space:]')" == 2 ]]; then
     pass=$((pass + 1))
 else
-    report_failure "execution calls: $(cat "$CASE_DIR/execution-calls" 2>/dev/null), want only the old daemon's read"
+    report_failure "execution calls: $(cat "$CASE_DIR/execution-calls" 2>/dev/null), want the old daemon's read and one wait for the checks"
 fi
 assert_app_is new
 assert_absent "$checkpoint_dir"
@@ -2724,7 +2822,7 @@ assert_contains "the new freesided serves without executing, and the daemon it
 assert_omits "the new freesided is serving"
 assert_steps 'go build' 'execution status' 'drain request' 'drain status' 'defaults read' \
     'defaults delete' pgrep 'defaults delete' 'new app daemon start' 'drain status' \
-    'execution status'
+    'execution status' 'execution status'
 
 # A checkpoint left before the swap never put the database at risk.
 begin_update_case "a checkpoint left before its swap is removed" undo-stale-checkpoint
