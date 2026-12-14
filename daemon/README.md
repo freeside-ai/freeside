@@ -10041,6 +10041,11 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   Codex proof holds only cordoned Codex reviews and costs no Claude row.
   An identity that needs re-enrollment fails the Codex row without a
   retry, since a retry would only spend its dead refresh token again.
+  The proof doesn't hold a `refresh_on_demand` sign-in to the expiry
+  recorded at enrollment, since a refresh updates the store and not that
+  record. Taking the credential refreshes a token close to its expiry and
+  checks the real one. Decision record:
+  `devlog/2026-12-14-1230-proof-skips-recorded-expiry.md`.
   Without a pin, the proof doesn't run and such a review holds under
   `agent_launch_coverage`. The row names the adapter, whose build is the
   warded image's Codex CLI; the cordon's pin is its own binary, so a new
