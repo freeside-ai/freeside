@@ -525,6 +525,34 @@ import Testing
         #expect(after.finished.map(\.id) == [.item("item-scoped")])
     }
 
+    @Test(arguments: [false, true])
+    func aSupersededScopedProposalKeepsOnlyALinkedCardOpen(openedFromLink: Bool) throws {
+        let store = InboxStore(client: APIClientFactory.mock(server: MockServer()))
+        let superseded = AttentionFixtures.supersededEffectProposal()
+        let successor = AttentionFixtures.fixture(type: .effect_proposal)
+        var selected = successor
+        selected.item.id = superseded.item.id
+        store.replaceAll(with: [selected])
+        let navigation = NavigationModel(launchInputs: .standard())
+        if openedFromLink {
+            navigation.route(toLinkedItem: selected.item.id)
+        } else {
+            navigation.route(to: .attentionItem(selected.item.id))
+        }
+        let previouslyOpen = Set(store.openSnapshots.map(\.item.id))
+
+        store.replaceAll(with: [superseded, successor])
+        let after = list(store)
+        navigation.repairSelection(in: after, previouslyOpen: previouslyOpen)
+
+        #expect(navigation.path == (openedFromLink ? [.attentionItem(selected.item.id)] : []))
+        #expect(after.finished.isEmpty)
+        #expect(after.needsYou.map(\.id) == [.item(successor.item.id)])
+        let kept = try #require(store.snapshotsByID[superseded.item.id])
+        #expect(kept.item.status == .superseded)
+        #expect(kept.item.conclusion == superseded.item.conclusion)
+    }
+
     @Test func conclusionAdvancesAlongNeedsYouThenRendersInboxClear() async throws {
         let server = MockServer()
         let store = await makeStore(server: server)

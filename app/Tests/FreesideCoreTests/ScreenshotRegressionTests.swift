@@ -989,19 +989,27 @@
                             store: clear, tasks: tasks, runs: runs,
                             navigation: screenshotNavigation(selecting: nil), preferences: finishedOnly
                         ).screenshotContent(now: screenshotNow, sidebarHeight: 640, finishedLimit: 2))))
-            let superseded = InboxStore(client: APIClientFactory.mock(server: MockServer()))
-            superseded.replaceAll(
-                with: ["a", "b", "c"].enumerated().map { index, suffix in
+            let supersededTasks = TaskFixtures.issueRetries()
+            let latestActivity = supersededTasks.map(\.task.last_activity_at).max() ?? screenshotNow
+            let supersededProposals =
+                ["a", "b", "c"].enumerated().map { index, suffix in
                     AttentionFixtures.withdrawnImagePolicyAdoption(
                         id: "item-effect_proposal-adoption-\(suffix)",
                         subjectID: "batch-image-policy-adoption-\(suffix)", after: 600 * Double(index + 1))
-                } + [AttentionFixtures.supersededEffectProposal()])
+                } + [AttentionFixtures.supersededEffectProposal()]
+            let superseded = InboxStore(client: APIClientFactory.mock(server: MockServer()))
+            superseded.replaceAll(
+                with: supersededProposals.enumerated().map { index, proposal in
+                    var newer = proposal
+                    newer.item.created_at = latestActivity.addingTimeInterval(600 * Double(index + 1))
+                    return newer
+                } + [AttentionFixtures.expiredPublishBlocked()])
             surfaces.append(
                 Surface(
                     name: "unified-list-finished-superseded", width: 320,
                     view: AnyView(
                         UnifiedListView(
-                            store: superseded, tasks: [], runs: runs,
+                            store: superseded, tasks: supersededTasks, runs: runs,
                             navigation: screenshotNavigation(selecting: nil), preferences: finishedOnly
                         ).screenshotContent(now: screenshotNow, sidebarHeight: 400))))
             for colorScheme in [ColorScheme.light, .dark] {

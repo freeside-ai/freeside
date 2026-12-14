@@ -58,6 +58,13 @@ import Testing
         return snapshot
     }
 
+    private func proposal(_ base: Item, status: Components.Schemas.ItemStatus) -> Item {
+        var snapshot = base
+        snapshot.item._type = .effect_proposal
+        snapshot.item.status = status
+        return snapshot
+    }
+
     @Test func aTaskWithOpenItemsIsOneRowLedByItsNewest() {
         let list = UnifiedList(
             open: [
@@ -184,6 +191,43 @@ import Testing
             list.finished.map(\.id) == [
                 .item("expired"), .task("task-new"), .item("decided"), .task("task-old"),
             ])
+    }
+
+    @Test(arguments: [nil, "freeside"])
+    func supersededEffectProposalsLeaveFinishedToCompletedWork(projectFilter: String?) {
+        let withdrawn = (0..<FinishedPage.initialLimit + 2).map {
+            proposal(
+                item(
+                    "withdrawn-\($0)", project: $0 == 0 ? "only-superseded" : "freeside",
+                    created: TimeInterval(100 + $0)), status: .superseded)
+        }
+        let absentTask = proposal(taskItem("absent-task", task: "task-absent", created: 200), status: .superseded)
+        let heldTask = proposal(taskItem("held-task", task: "task-done", created: 201), status: .superseded)
+        let resolved = proposal(item("resolved", created: 30), status: .resolved)
+        var otherType = item("other-type", status: .superseded, created: 20)
+        otherType.item._type = .task_proposal
+
+        let list = UnifiedList(
+            open: [], closed: withdrawn + [absentTask, heldTask, otherType, resolved],
+            tasks: [task("task-done", lifecycle: .finished, activity: 10)],
+            projectFilter: projectFilter)
+
+        let expected: [UnifiedSelection] = [.item("resolved"), .item("other-type"), .task("task-done")]
+        #expect(list.finished.map(\.id) == expected)
+        let page = FinishedPage(list.finished, limit: FinishedPage.initialLimit)
+        #expect(page.rows.map(\.id) == expected)
+        #expect(page.hiddenCount == 0)
+        #expect(list.taskID(ofItem: "held-task") == "task-done")
+        #expect(list.knownProjects == ["freeside"])
+    }
+
+    @Test func openEffectProposalsStayInNeedsYouWithOrWithoutTheirTask() {
+        let held = proposal(taskItem("held", task: "task-a", created: 2), status: .open)
+        let absent = proposal(taskItem("absent", task: "task-absent", created: 1), status: .open)
+        let list = UnifiedList(open: [held, absent], closed: [], tasks: [task("task-a")], projectFilter: nil)
+
+        #expect(list.needsYou.map(\.id) == [.task("task-a"), .item("absent")])
+        #expect(list.openItems(inTask: "task-a").map(\.item.id) == ["held"])
     }
 
     @Test func aClosedItemOfAHeldTaskLeavesTheList() {
