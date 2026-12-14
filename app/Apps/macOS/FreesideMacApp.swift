@@ -251,10 +251,6 @@ private struct FreesideSettings: View {
                 navigation.route(to: .task(taskID))
                 showMainWindow(openWindow)
             },
-            openSlotWaiters: { pool in
-                navigation.showSlotWaiters(pool: pool)
-                showMainWindow(openWindow)
-            },
             pairDevice: { openWindow(id: PairDeviceWindow.id) })
     }
 }

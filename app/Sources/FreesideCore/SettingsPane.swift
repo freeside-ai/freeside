@@ -28,7 +28,6 @@ struct SettingsSync {
     let devices: DevicesModel
     let routing: RoutingPolicyModel
     let workflow: WorkflowPolicyModel
-    let usage: AccountUsageModel
     let executionHosts: ExecutionHostsModel
     let freshness: InboxStore.Freshness
     let lastUpdatedAt: Date?
@@ -74,15 +73,6 @@ enum SettingsSummary {
         case 0: return "No gate asks first"
         case 1: return "1 gate asks first"
         case let count: return "\(count) gates ask first"
-        }
-    }
-
-    static func usage(_ usage: AccountUsageModel) -> String {
-        if let pending = usage.pending, pending.receipt == nil { return "Unconfirmed" }
-        switch usage.pools.count {
-        case 0: return "No pools"
-        case 1: return "1 pool"
-        case let count: return "\(count) pools"
         }
     }
 
@@ -373,7 +363,6 @@ struct SettingsPaneView: View {
         var mac: DaemonPane.MacDaemon? = nil
     #endif
     var openFinding: (String) -> Void = { _ in }
-    var openSlotWaiters: (String) -> Void = { _ in }
     var listDefaults: UserDefaults = .standard
     var rendersInteractiveControls = true
 
@@ -410,13 +399,6 @@ struct SettingsPaneView: View {
                     rendersInteractiveControls: rendersInteractiveControls
                 )
                 .padding(SettingsPaneInsets.grammar(client))
-            } else {
-                unpaired
-            }
-        case .usage:
-            if let sync {
-                AccountUsageView(model: sync.usage, client: client, openSlotWaiters: openSlotWaiters)
-                    .padding(SettingsPaneInsets.grammar(client))
             } else {
                 unpaired
             }

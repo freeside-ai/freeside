@@ -52,7 +52,6 @@ struct SettingsList: View {
         case .general: SettingsSummary.general(flowPreferences)
         case .agents: SettingsSummary.agents(sync.routing)
         case .workflow: SettingsSummary.workflow(sync.workflow)
-        case .usage: SettingsSummary.usage(sync.usage)
         case .devices: SettingsSummary.devices(sync.devices, client: client)
         case .notifications: SettingsSummary.notifications(sync.devices)
         case .daemon: SettingsSummary.daemon(sync.freshness)

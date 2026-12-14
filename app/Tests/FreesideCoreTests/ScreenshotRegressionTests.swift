@@ -1573,7 +1573,6 @@
                 notificationsOn: true)
             let routing = await RoutingPolicyScreenshots.model(.policy)
             let workflow = await WorkflowPolicyScreenshots.model(.layers)
-            let usage = await AccountUsageScreenshots.model(.usage)
             let settingsDefaults = try #require(
                 UserDefaults(suiteName: "FreesideScreenshotSettings-\(UUID().uuidString)"))
             let flowPreferences = DecisionFlowPreferences(defaults: settingsDefaults)
@@ -1610,13 +1609,13 @@
             ]
             func settingsSync(
                 _ devices: DevicesModel, routing: RoutingPolicyModel = routing,
-                workflow: WorkflowPolicyModel = workflow, usage: AccountUsageModel = usage,
+                workflow: WorkflowPolicyModel = workflow,
                 store: InboxStore = store, hosts: ExecutionHostsModel = unservedHosts,
                 unattendedOperation: Components.Schemas.UnattendedOperationSnapshot? = healthStopped,
                 age: TimeInterval = 120
             ) -> SettingsSync {
                 SettingsSync(
-                    devices: devices, routing: routing, workflow: workflow, usage: usage, executionHosts: hosts,
+                    devices: devices, routing: routing, workflow: workflow, executionHosts: hosts,
                     freshness: .fresh,
                     lastUpdatedAt: screenshotNow.addingTimeInterval(-age), revision: 4812,
                     projects: ["freeside-ai/freeside", "freeside-ai/teloleo", "free-skills"],
@@ -2219,8 +2218,7 @@
                 routes: routes,
                 specification: specification,
                 store: store,
-                tasks: tasks,
-                usage: usage)
+                tasks: tasks)
             try await appendPanelSurfaces(
                 to: &surfaces,
                 at: dynamicTypeSize,
@@ -3005,8 +3003,7 @@
             routes: [Components.Schemas.AdjudicationRoute],
             specification: Components.Schemas.AttentionItemSnapshot,
             store: InboxStore,
-            tasks: [Components.Schemas.TaskSnapshot],
-            usage: AccountUsageModel
+            tasks: [Components.Schemas.TaskSnapshot]
         ) async throws {
             let preferencesSuite = "FreesideScreenshotFootPreferences-\(UUID().uuidString)"
             guard let preferencesDefaults = UserDefaults(suiteName: preferencesSuite) else {

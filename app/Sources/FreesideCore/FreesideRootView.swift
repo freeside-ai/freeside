@@ -548,8 +548,7 @@ public struct FreesideRootView: View {
                                     SettingsPaneView(
                                         page: page, sync: sync, flowPreferences: flowPreferences,
                                         host: SettingsHost.line(session.serverURL),
-                                        openFinding: navigation.openFinding,
-                                        openSlotWaiters: navigation.showSlotWaiters(pool:))
+                                        openFinding: navigation.openFinding)
                                 }
                                 .background(Color.ground)
                                 .task(id: sync.devices.observedRevision) {
@@ -584,11 +583,10 @@ public struct FreesideRootView: View {
                             if case .needsPairing = session.phase { navigation.returnToList() }
                         }),
                     routing: RoutingPolicyModel(coordinator: coordinator),
-                    workflow: WorkflowPolicyModel(coordinator: coordinator),
-                    usage: AccountUsageModel(coordinator: coordinator))
+                    workflow: WorkflowPolicyModel(coordinator: coordinator))
             }
             return SettingsSync(
-                devices: models.devices, routing: models.routing, workflow: models.workflow, usage: models.usage,
+                devices: models.devices, routing: models.routing, workflow: models.workflow,
                 executionHosts: coordinator.executionHosts,
                 freshness: coordinator.store.freshness, lastUpdatedAt: coordinator.lastUpdatedAt,
                 revision: coordinator.cursors?.highestObservedServerRevision,
@@ -844,7 +842,6 @@ struct RevokedPane: View {
             let devices: DevicesModel
             let routing: RoutingPolicyModel
             let workflow: WorkflowPolicyModel
-            let usage: AccountUsageModel
         }
 
         private var coordinatorID: ObjectIdentifier?

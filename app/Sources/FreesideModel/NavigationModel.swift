@@ -60,7 +60,6 @@ public final class NavigationModel {
         case general
         case agents
         case workflow
-        case usage
         case devices
         case notifications
         case daemon
@@ -71,7 +70,6 @@ public final class NavigationModel {
             case .general: "General"
             case .agents: "Agents"
             case .workflow: "Workflow"
-            case .usage: "Usage"
             case .devices: "Devices"
             case .notifications: "Notifications"
             case .daemon: "Daemon"
