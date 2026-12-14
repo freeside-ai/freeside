@@ -489,8 +489,17 @@ struct SettingsPaneView: View {
     }
 
     private var unpaired: some View {
+        UnpairedPane(title: page.title, client: client)
+    }
+}
+
+struct UnpairedPane: View {
+    let title: String
+    let client: SettingsClient
+
+    var body: some View {
         VStack(alignment: .leading, spacing: SettingsPaneInsets.sectionSpacing(client)) {
-            SettingsPaneHead(title: page.title)
+            SettingsPaneHead(title: title)
             Text("Pair with a daemon to see this.")
                 .font(FreesideFont.cardBody)
                 .foregroundStyle(Color.inkDim)

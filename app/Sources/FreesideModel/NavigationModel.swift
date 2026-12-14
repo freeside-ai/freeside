@@ -92,12 +92,15 @@ public final class NavigationModel {
 
     public enum PhoneRoute: Hashable {
         case destination(Destination)
+        case usage
         case settings(SettingsRoute)
     }
 
     public private(set) var settingsPane: SettingsPage = .general
     public private(set) var settingsRoute: [SettingsRoute] = []
     public private(set) var settingsWindowRequested = false
+    public private(set) var usagePushed = false
+    public private(set) var usageWindowRequested = false
     public private(set) var launchComposer: LaunchComposerRequest?
     public private(set) var slotWaitersRequest: String?
     public private(set) var operatorNavigationRevision = 0
@@ -117,9 +120,7 @@ public final class NavigationModel {
                 .devices
             } else if launchInputs.routingPresented {
                 .agents
-            } else if launchInputs.usagePresented {
-                .usage
-            } else if launchInputs.systemHealthPresented {
+            } else if launchInputs.systemHealthPresented, !launchInputs.usagePresented {
                 .systemHealth
             } else {
                 nil
@@ -128,6 +129,9 @@ public final class NavigationModel {
             settingsPane = launchPane
             settingsRoute = [.list, .pane(launchPane)]
             settingsWindowRequested = true
+        } else if launchInputs.usagePresented {
+            usagePushed = true
+            usageWindowRequested = true
         }
     }
 
@@ -171,16 +175,30 @@ public final class NavigationModel {
     }
 
     public var phoneRoute: [PhoneRoute] {
-        path.map(PhoneRoute.destination) + settingsRoute.map(PhoneRoute.settings)
+        path.map(PhoneRoute.destination) + (usagePushed ? [.usage] : []) + settingsRoute.map(PhoneRoute.settings)
     }
 
     public func setPhoneRoute(_ route: [PhoneRoute]) {
         let destinations = route.prefix { if case .destination = $0 { true } else { false } }
         setPath(destinations.compactMap { if case .destination(let d) = $0 { d } else { nil } })
-        setSettingsRoute(
-            route.dropFirst(destinations.count).compactMap {
-                if case .settings(let step) = $0 { step } else { nil }
-            })
+        let pages = route.dropFirst(destinations.count)
+        setUsagePushed(pages.first == .usage)
+        setSettingsRoute(pages.compactMap { if case .settings(let step) = $0 { step } else { nil } })
+    }
+
+    public func openUsage() {
+        setSettingsRoute([])
+        setUsagePushed(true)
+    }
+
+    private func setUsagePushed(_ pushed: Bool) {
+        guard usagePushed != pushed else { return }
+        operatorNavigationRevision += 1
+        usagePushed = pushed
+    }
+
+    public func consumeUsageWindowRequest() {
+        usageWindowRequested = false
     }
 
     public func openSettings() {
@@ -221,8 +239,9 @@ public final class NavigationModel {
         if case .finding(let itemID)? = settingsRoute.last { itemID } else { nil }
     }
 
-    public func closeSettings() {
+    public func returnToList() {
         setSettingsRoute([])
+        setUsagePushed(false)
     }
 
     public func consumeSettingsWindowRequest() {
@@ -230,7 +249,7 @@ public final class NavigationModel {
     }
 
     public func showSlotWaiters(pool: String) {
-        closeSettings()
+        returnToList()
         slotWaitersRequest = pool
     }
 
@@ -253,6 +272,7 @@ public final class NavigationModel {
                 path: path, linkedItemID: linkedItemID, listHasHeldLinkedItemTask: listHasHeldLinkedItemTask)
         }
         path = Self.route(to: destination)
+        usagePushed = false
         settingsRoute = []
     }
 

@@ -965,7 +965,8 @@
                             ).screenshotContent(now: screenshotNow)
                             SidebarFooter(
                                 freshness: .fresh, lastUpdatedAt: .now, showsWorkStatus: showsWorkStatus,
-                                listLoaded: true, onOpenSettings: {}, onOpenWorkStatus: {}, onLeaveWorkStatus: {})
+                                listLoaded: true, onOpenSettings: {}, onOpenWorkStatus: {}, onOpenUsage: {},
+                                onLeaveWorkStatus: {})
                         }))
             }
             let draft = screenshotDraft(
@@ -1782,15 +1783,16 @@
                 for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
                     surfaces.append(
                         Surface(
-                            name: state.surface + suffix, width: 760, colorScheme: scheme,
+                            name: state.surface + suffix, width: UsageWindowContent.width, colorScheme: scheme,
                             view: AnyView(
-                                settingsWindow(.usage, sync: settingsSync(devicesModel, usage: stateModel))
+                                UsageWindowContent(model: stateModel, rendersInteractiveControls: false)
                                     .environment(\.pinnedNow, state.now))))
                     surfaces.append(
                         Surface(
                             name: state.surface + "-phone" + suffix, width: 390, colorScheme: scheme,
                             view: AnyView(
-                                phonePane(.usage, sync: settingsSync(devicesModel, usage: stateModel))
+                                UsagePage(model: stateModel, client: .iPhone)
+                                    .background(Color.ground)
                                     .environment(\.pinnedNow, state.now))))
                 }
             }
@@ -5503,7 +5505,7 @@
                                     SidebarFooter(
                                         freshness: .unreachable, lastUpdatedAt: nil, showsWorkStatus: false,
                                         listLoaded: false, onOpenSettings: {}, onOpenWorkStatus: {},
-                                        onLeaveWorkStatus: {})
+                                        onOpenUsage: {}, onLeaveWorkStatus: {})
                                 }
                                 .frame(minHeight: 640)
                                 .background(Color.sidebarGround)

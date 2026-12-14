@@ -62,7 +62,6 @@ import Testing
         for (navigation, pane) in [
             (launch(devices: true), NavigationModel.SettingsPage.devices),
             (launch(routing: true), .agents),
-            (launch(usage: true), .usage),
             (launch(systemHealth: true), .systemHealth),
         ] {
             #expect(navigation.settingsPane == pane)
@@ -71,11 +70,54 @@ import Testing
         }
     }
 
+    @Test func aUsageLaunchPushesUsageAndAsksForItsWindowAndNoSettings() {
+        for navigation in [launch(usage: true), launch(usage: true, systemHealth: true)] {
+            #expect(navigation.phoneRoute == [.usage])
+            #expect(navigation.usageWindowRequested)
+            #expect(!navigation.settingsWindowRequested)
+            #expect(navigation.settingsPane == .general)
+
+            navigation.consumeUsageWindowRequest()
+            #expect(!navigation.usageWindowRequested)
+        }
+    }
+
     @Test func devicesBeatsRoutingBeatsUsageAtLaunch() {
-        #expect(launch(devices: true, routing: true, usage: true).settingsPane == .devices)
-        #expect(launch(devices: true, usage: true).settingsPane == .devices)
-        #expect(launch(routing: true, usage: true).settingsPane == .agents)
-        #expect(launch(usage: true, systemHealth: true).settingsPane == .usage)
+        #expect(launch(devices: true, routing: true).settingsPane == .devices)
+        for (navigation, pane) in [
+            (launch(devices: true, usage: true), NavigationModel.SettingsPage.devices),
+            (launch(routing: true, usage: true), .agents),
+        ] {
+            #expect(navigation.phoneRoute == [.settings(.list), .settings(.pane(pane))])
+            #expect(navigation.settingsWindowRequested)
+            #expect(!navigation.usageWindowRequested)
+        }
+    }
+
+    @Test func usagePushesOverTheListAndBackReturnsToIt() {
+        let navigation = launch()
+        let revision = navigation.operatorNavigationRevision
+        navigation.openUsage()
+        #expect(navigation.phoneRoute == [.usage])
+        #expect(navigation.operatorNavigationRevision > revision)
+
+        navigation.openSystemHealth()
+        #expect(navigation.phoneRoute == [.usage, .settings(.list), .settings(.pane(.systemHealth))])
+
+        navigation.setPhoneRoute([.usage])
+        #expect(navigation.settingsRoute.isEmpty)
+        #expect(navigation.usagePushed)
+
+        navigation.setPhoneRoute([])
+        #expect(!navigation.usagePushed)
+        #expect(navigation.phoneRoute.isEmpty)
+    }
+
+    @Test func aLinkedItemLeavesUsage() {
+        let navigation = launch()
+        navigation.openUsage()
+        navigation.route(toLinkedItem: "item-a")
+        #expect(navigation.phoneRoute == [.destination(.attentionItem("item-a"))])
     }
 
     @Test func aFindingRowPushesItsCardOverTheSystemHealthPane() {
@@ -179,25 +221,32 @@ import Testing
     @Test func settingsStaysOffTheTaskRoute() {
         let navigation = launch(selection: TaskFixtures.retryTaskID)
         navigation.openSettings()
-        navigation.pushSettingsPane(.usage)
+        navigation.pushSettingsPane(.workflow)
         #expect(navigation.path == [.task(TaskFixtures.retryTaskID)])
         #expect(navigation.taskSelection == TaskFixtures.retryTaskID)
 
-        navigation.closeSettings()
+        navigation.returnToList()
         #expect(navigation.settingsRoute.isEmpty)
         #expect(navigation.path == [.task(TaskFixtures.retryTaskID)])
     }
 
-    @Test func theSlotRowLeavesSettingsAndAsksForItsWaitersOnce() {
+    @Test func returningToTheListLeavesSettingsAndTheUsagePageUnderIt() {
+        let navigation = launch()
+        navigation.openUsage()
+        navigation.openSystemHealth()
+
+        navigation.returnToList()
+        #expect(navigation.phoneRoute.isEmpty)
+    }
+
+    @Test func theSlotRowLeavesUsageAndAsksForItsWaitersOnce() {
         let navigation = launch(selection: TaskFixtures.retryTaskID)
-        navigation.pushSettingsPane(.usage)
+        navigation.openUsage()
         #expect(navigation.slotWaitersRequest == nil)
 
         navigation.showSlotWaiters(pool: "pool-a")
         #expect(navigation.slotWaitersRequest == "pool-a")
-        #expect(navigation.settingsRoute.isEmpty)
-        #expect(navigation.settingsPane == .usage)
-        #expect(navigation.path == [.task(TaskFixtures.retryTaskID)])
+        #expect(navigation.phoneRoute == [.destination(.task(TaskFixtures.retryTaskID))])
 
         navigation.consumeSlotWaitersRequest()
         #expect(navigation.slotWaitersRequest == nil)

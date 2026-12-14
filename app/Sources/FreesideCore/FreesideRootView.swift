@@ -6,6 +6,7 @@ public struct FreesideRootView: View {
     @Environment(\.scenePhase) private var scenePhase
     #if os(macOS)
         @Environment(\.openSettings) private var openSettings
+        @Environment(\.openWindow) private var openWindow
         @State private var columnPlace = ColumnPlaceMemory()
     #else
         @State private var settingsModels = SettingsModelCache()
@@ -212,6 +213,11 @@ public struct FreesideRootView: View {
                 navigation.consumeSettingsWindowRequest()
                 openSettings()
             }
+            .task(id: navigation.usageWindowRequested) {
+                guard navigation.usageWindowRequested else { return }
+                navigation.consumeUsageWindowRequest()
+                openWindow(id: UsageWindow.id)
+            }
         #endif
         .confirmationDialog(
             "Pair this device again?",
@@ -296,6 +302,7 @@ public struct FreesideRootView: View {
                             listLoaded: coordinator.store.loadState == .loaded,
                             onOpenSettings: { openSettings() },
                             onOpenWorkStatus: { navigation.route(to: .workStatus) },
+                            onOpenUsage: { openWindow(id: UsageWindow.id) },
                             onLeaveWorkStatus: { navigation.leaveWorkStatus(in: coordinator) })
                     }
                     .background(Color.sidebarGround)
@@ -447,6 +454,19 @@ public struct FreesideRootView: View {
             }
             .disabled(coordinator.store.loadState != .loaded)
         }
+
+        private var phoneUsageButton: some View {
+            Button {
+                navigation.openUsage()
+            } label: {
+                Image(systemName: "gauge.with.needle")
+            }
+            .accessibilityLabel("Usage")
+            .accessibilityShowsLargeContentViewer {
+                Label("Usage", systemImage: "gauge.with.needle")
+            }
+            .accessibilityIdentifier("usage-button")
+        }
     #endif
 
     @ViewBuilder
@@ -485,6 +505,7 @@ public struct FreesideRootView: View {
                             ToolbarItemGroup(placement: .bottomBar) {
                                 phoneSettingsButton(coordinator)
                                 phoneWorkStatusButton(coordinator)
+                                phoneUsageButton
                                 Spacer()
                                 if case .loaded = coordinator.store.loadState {
                                     newTaskButton(coordinator)
@@ -509,6 +530,13 @@ public struct FreesideRootView: View {
                             switch route {
                             case .destination(let destination):
                                 phoneDetail(destination, coordinator: coordinator)
+                            case .usage:
+                                ScrollView {
+                                    UsagePage(
+                                        model: AccountUsageModel(coordinator: coordinator),
+                                        openSlotWaiters: navigation.showSlotWaiters(pool:))
+                                }
+                                .background(Color.ground)
                             case .settings(.list):
                                 SettingsList(
                                     navigation: navigation, sync: settingsSync(coordinator),
@@ -553,7 +581,7 @@ public struct FreesideRootView: View {
                         notificationOpens: notificationOpens,
                         signOut: {
                             try session.rePair(endingPairingOf: coordinator)
-                            if case .needsPairing = session.phase { navigation.closeSettings() }
+                            if case .needsPairing = session.phase { navigation.returnToList() }
                         }),
                     routing: RoutingPolicyModel(coordinator: coordinator),
                     workflow: WorkflowPolicyModel(coordinator: coordinator),
