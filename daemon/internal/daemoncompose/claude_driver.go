@@ -918,7 +918,7 @@ func composeClaudeDriver(
 	}
 	var (
 		shadowReviewSource exec.ReviewSource
-		codexAccess        func(context.Context, domain.RunID) (runnerio.CodexAccessSnapshot, error)
+		codexAccess        codexAccessFunc
 	)
 	reviewRoles := map[domain.RoleName]engine.ReviewRole{}
 	if cfg.ShadowReviewImage != "" {
@@ -964,15 +964,7 @@ func composeClaudeDriver(
 		routedRole := ReviewRole(domain.RoleReviewer, cfg.ReviewProvider,
 			RoutedReviewEndpoints(cfg.ReviewProvider, cfg.ReviewAuthMode))
 		reviewRoles[domain.RoleReviewer] = routedRole
-		reviewConfig := RoutedReviewConfig(cfg.ReviewProvider, ward.CodexReviewConfig{
-			InputRoot: cfg.ReviewInputRoot, WorkspaceTarget: "/workspace/project",
-			ProviderEndpoints: routedRole.EffectiveEgress, ApprovedImage: cfg.ReviewImage,
-			ObserverImage: cfg.ExporterImage, Model: cfg.ReviewModel,
-			ReasoningEffort: cfg.ReviewReasoningEffort,
-			AuthStoreLeaser: adapters.Leaser, AuthState: adapters.AuthState,
-			Now: func() time.Time { return time.Now().UTC() }, Journal: adapters.Journal,
-			VolumeLifecycleLeaser: volumeLeaser, CLIHeldHome: routedCLIHeldHome(cfg.ReviewProvider, adapters.Leaser),
-		})
+		reviewConfig := routedReviewerConfig(cfg, routedRole.EffectiveEgress, adapters, volumeLeaser)
 		sourceConfig := ward.CodexReviewSourceConfig{
 			Lifecycle: reviewLifecycle, Review: reviewConfig, Journal: adapters.Journal,
 			WorkspaceSizeMB: cfg.ReviewWorkspaceSizeMB, AuthMode: cfg.ReviewAuthMode,
@@ -990,14 +982,7 @@ func composeClaudeDriver(
 				Logger:     logger,
 			}.Read),
 		}
-		if cfg.ReviewProvider.Vendor == domain.AgentVendorCodex {
-			codexAccess = func(ctx context.Context, runID domain.RunID) (runnerio.CodexAccessSnapshot, error) {
-				return reviewLifecycle.CordonedCodexAccessSnapshot(ctx, reviewConfig, ward.CordonedCodexAuth{
-					WorkflowRunID: runID, AuthMode: cfg.ReviewAuthMode,
-					AuthIdentityID: cfg.ReviewAuthIdentityID, AuthSnapshot: cfg.ReviewAuthSnapshot,
-				})
-			}
-		}
+		codexAccess = reviewerCodexAccess(cfg, reviewLifecycle, reviewConfig)
 		reviewSource, err = newRoutedReviewSource(
 			cfg.ReviewProvider, sourceConfig, claudeLifecycle, antigravityLifecycle)
 		if err != nil {
@@ -1546,6 +1531,37 @@ func startClaudeConformance(
 		return "", false, nil, fmt.Errorf("restore production backend conformance: %w", errBackendConformanceUnavailable)
 	}
 	return startImage, overran, leftOut, nil
+}
+
+type codexAccessFunc func(context.Context, domain.RunID) (runnerio.CodexAccessSnapshot, error)
+
+func routedReviewerConfig(
+	cfg ClaudeDriverConfig, egress []string, adapters *wardstore.Adapters,
+	volumeLeaser ward.CodexReviewVolumeLifecycleLeaser,
+) ward.CodexReviewConfig {
+	return RoutedReviewConfig(cfg.ReviewProvider, ward.CodexReviewConfig{
+		InputRoot: cfg.ReviewInputRoot, WorkspaceTarget: "/workspace/project",
+		ProviderEndpoints: egress, ApprovedImage: cfg.ReviewImage,
+		ObserverImage: cfg.ExporterImage, Model: cfg.ReviewModel,
+		ReasoningEffort: cfg.ReviewReasoningEffort,
+		AuthStoreLeaser: adapters.Leaser, AuthState: adapters.AuthState,
+		Now: func() time.Time { return time.Now().UTC() }, Journal: adapters.Journal,
+		VolumeLifecycleLeaser: volumeLeaser, CLIHeldHome: routedCLIHeldHome(cfg.ReviewProvider, adapters.Leaser),
+	})
+}
+
+func reviewerCodexAccess(
+	cfg ClaudeDriverConfig, lifecycle *ward.CodexReviewLifecycle, reviewConfig ward.CodexReviewConfig,
+) codexAccessFunc {
+	if cfg.ReviewProvider.Vendor != domain.AgentVendorCodex {
+		return nil
+	}
+	return func(ctx context.Context, runID domain.RunID) (runnerio.CodexAccessSnapshot, error) {
+		return lifecycle.CordonedCodexAccessSnapshot(ctx, reviewConfig, ward.CordonedCodexAuth{
+			WorkflowRunID: runID, AuthMode: cfg.ReviewAuthMode,
+			AuthIdentityID: cfg.ReviewAuthIdentityID, AuthSnapshot: cfg.ReviewAuthSnapshot,
+		})
+	}
 }
 
 func routedCLIHeldHome(provider ward.RoutedReviewProvider, gate ward.CLIHeldHomeGate) ward.CLIHeldHomeGate {
