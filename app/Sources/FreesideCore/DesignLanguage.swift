@@ -368,7 +368,10 @@ enum FreesideFont {
     static let keywordSize = ladder.keyword
     static let chipSize = ladder.chip
     static let statementSize = ladder.statement
+    static let rowContextSize = ladder.floor
+    static let trailingSummarySize = ladder.trailingSummary
     static let keywordTracking: CGFloat = 0.08 * keywordSize
+    static let keywordCapHeight: CGFloat = 0.698 * keywordSize
     static let chipTracking: CGFloat = 0.04 * chipSize
 
     static var cardBody: Font { fixed("IBMPlexSans", ladder.body, relativeTo: .body) }
@@ -394,6 +397,7 @@ enum FreesideFont {
     static var monoValue: Font { fixed("IBMPlexMono", ladder.monoValue, relativeTo: .callout) }
     static var strongMonoValue: Font { fixed("IBMPlexMono-SmBld", ladder.monoValue, relativeTo: .callout) }
     static var trailingSummary: Font { fixed("IBMPlexMono", ladder.trailingSummary, relativeTo: .footnote) }
+    static var rowContext: Font { fixed("IBMPlexMono", ladder.floor, relativeTo: .footnote) }
     static var actionLabel: Font { fixed("IBMPlexSans-Medm", ladder.actionLabel, relativeTo: .body) }
     static var noticeAction: Font { fixed("IBMPlexSans-Medm", ladder.link, relativeTo: .body) }
     static func railTitle(emphasized: Bool) -> Font {

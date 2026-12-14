@@ -164,6 +164,29 @@ import Testing
                 == .pullRequest(number: 2431, url: URL(string: "https://github.com/\(repo)/pull/2431")))
     }
 
+    @Test func aListRowTakesItsPullRequestFromTheMergeThenTheHistoryThenItsOpenItem() throws {
+        let page = TaskStageFixtures.page(.review)
+        let ready = readyItem(pr: 77).item
+        var history = try #require(page.history)
+        func number(
+            _ history: Components.Schemas.TaskTimeline?, runs: [Components.Schemas.RunSnapshot] = [],
+            items: [Components.Schemas.AttentionItem] = []
+        ) -> Int? {
+            TaskTimelinePresentation.pullRequestNumber(
+                page.task, timeline: history, runs: runs, openItems: items)
+        }
+        #expect(number(nil) == nil)
+        #expect(number(nil, items: [ready]) == 77)
+        #expect(number(history) == nil)
+        #expect(number(history, items: [ready]) == 77)
+        history.events.insert(
+            .init(kind: .pr_opened, recorded_at: Date(), run_id: page.task.run_ids.last, pr_number: 78), at: 0)
+        #expect(number(history, items: [ready]) == 78)
+        var merged = try #require(page.runs.first { page.task.run_ids.contains($0.run.id) })
+        merged.run.completion = .init(value1: completion(pr: 79))
+        #expect(number(history, runs: [merged], items: [ready]) == 79)
+    }
+
     @Test func theVersionComesOnlyFromAnApprovalBindingTheApprovedDigest() throws {
         var page = TaskStageFixtures.page(.implementation)
         let matching = try approval(binding: approvedDigest)

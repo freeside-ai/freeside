@@ -930,12 +930,19 @@
                     }
                     return snapshot
                 })
+            var published = Dictionary(
+                uniqueKeysWithValues: TaskFixtures.defaultTimelines().map { ($0.task_id, $0) }
+            ).filter { [TaskFixtures.retryTaskID, "task-campaign-freeside-ready"].contains($0.key) }
+            for (id, number) in [(TaskFixtures.retryTaskID, 731), ("task-campaign-freeside-ready", 662)] {
+                published[id]?.events.insert(
+                    .init(kind: .pr_opened, recorded_at: screenshotNow, pr_number: number), at: 0)
+            }
             func list(
                 _ store: InboxStore, expanded: Bool = false, draftStore: NewTaskDraftStore? = nil
             ) throws -> AnyView {
                 try AnyView(
                     UnifiedListView(
-                        store: store, tasks: tasks, runs: runs,
+                        store: store, tasks: tasks, runs: runs, taskTimelines: published,
                         navigation: screenshotNavigation(selecting: "item-spec_approval"),
                         preferences: screenshotListPreferences(expanded: expanded),
                         draftStore: draftStore
@@ -989,8 +996,12 @@
                             store: clear, tasks: tasks, runs: runs,
                             navigation: screenshotNavigation(selecting: nil), preferences: finishedOnly
                         ).screenshotContent(now: screenshotNow, sidebarHeight: 640, finishedLimit: 2))))
-            let supersededTasks = TaskFixtures.issueRetries()
-            let latestActivity = supersededTasks.map(\.task.last_activity_at).max() ?? screenshotNow
+            let retries = TaskFixtures.issueRetries().map { snapshot in
+                var snapshot = snapshot
+                if snapshot.task.lifecycle != .finished { snapshot.task.run_ids = [] }
+                return snapshot
+            }
+            let latestActivity = retries.map(\.task.last_activity_at).max() ?? screenshotNow
             let supersededProposals =
                 ["a", "b", "c"].enumerated().map { index, suffix in
                     AttentionFixtures.withdrawnImagePolicyAdoption(
@@ -1009,7 +1020,7 @@
                     name: "unified-list-finished-superseded", width: 320,
                     view: AnyView(
                         UnifiedListView(
-                            store: superseded, tasks: supersededTasks, runs: runs,
+                            store: superseded, tasks: retries, runs: runs,
                             navigation: screenshotNavigation(selecting: nil), preferences: finishedOnly
                         ).screenshotContent(now: screenshotNow, sidebarHeight: 400))))
             for colorScheme in [ColorScheme.light, .dark] {
@@ -1019,7 +1030,7 @@
                         width: 320, colorScheme: colorScheme,
                         view: AnyView(
                             UnifiedListView(
-                                store: clear, tasks: TaskFixtures.issueRetries(), runs: runs,
+                                store: clear, tasks: retries, runs: runs,
                                 navigation: screenshotNavigation(selecting: nil), preferences: finishedOnly
                             ).screenshotContent(now: screenshotNow, sidebarHeight: 320))))
             }

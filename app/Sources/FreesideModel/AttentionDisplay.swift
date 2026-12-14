@@ -307,9 +307,11 @@ package enum AttentionDisplay {
         "\(title(item)) · \(daemonReason(item) ?? rowSummary(item))"
     }
 
-    package static func finishedRowContext(_ item: Components.Schemas.AttentionItem) -> String {
+    package static func spokenRowContext(_ item: Components.Schemas.AttentionItem) -> String {
         let context = rowContext(item)
-        return ([context.project] + [context.workUnit].compactMap { $0 }).map(\.value).joined(separator: " · ")
+        guard let workUnit = context.workUnit else { return context.project.value }
+        let names = "\(context.project.value) · \(workUnit.value)"
+        return workUnit.isAgentClaim ? "\(names), Agent" : names
     }
 
     private static func daemonReason(_ item: Components.Schemas.AttentionItem) -> String? {

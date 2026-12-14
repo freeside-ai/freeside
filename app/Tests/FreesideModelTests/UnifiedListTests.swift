@@ -447,17 +447,27 @@ import Testing
         retries[0].task.display_names.task = .init(text: "An earlier agent name", source: .agent)
         #expect(
             retries.map { TaskDisplay.finishedContext($0.task, showsIdentifier: false) }
-                == Array(repeating: "freeside · #80", count: 3))
+                == Array(
+                    repeating: .init(
+                        project: "freeside", references: [.issue(80)], spoken: "freeside · Issue 80"), count: 3))
         #expect(
             retries.map { TaskDisplay.finishedContext($0.task, showsIdentifier: true) }
-                == retries.map { "freeside · #80 · \(ShortIdentifier.short($0.task.id))" })
+                == retries.map {
+                    let id = ShortIdentifier.short($0.task.id)
+                    return .init(
+                        project: "freeside", references: [.issue(80)], markers: [id],
+                        spoken: "freeside · Issue 80 · \(id)")
+                })
+        #expect(
+            TaskDisplay.finishedContext(retries[0].task, pullRequest: 105, showsIdentifier: false)?.references
+                == [.issue(80), .pullRequest(105)])
         var other = task("task-other", lifecycle: .finished)
         other.task.source = nil
         other.task.issue = nil
         #expect(TaskDisplay.finishedContext(other.task, showsIdentifier: false) == nil)
         other.task.id = "task-01JC4XQ2ZB8M5N7P9R3T6V8W0Y"
         #expect(
-            TaskDisplay.finishedContext(other.task, showsIdentifier: true)
+            TaskDisplay.finishedContext(other.task, showsIdentifier: true)?.spoken
                 == "\(TaskDisplay.projectName(other.task)) · task-01JC4XQ2…")
         other.task.id = "task-other"
         #expect(TaskDisplay.ambiguousTaskIDs(retries + [other]) == Set(retries.map(\.task.id)))
@@ -466,12 +476,18 @@ import Testing
         #expect(list.finished.map(\.id) == retries.reversed().map { .task($0.task.id) })
     }
 
-    @Test func aParkedRowNamesItsHoldAndAFinishedRowIsFaint() {
-        var snapshot = TaskFixtures.defaultTasks()[0].task
+    @Test func aParkedRowNamesItsHoldAndAFinishedRowIsFaint() throws {
+        var snapshot = try #require(TaskFixtures.defaultTasks().first { $0.task.issue != nil }).task
+        let issue = try #require(snapshot.issue).value1.issue_number
         snapshot.cancellation = nil
         let parked = TaskDisplay.workingRow(
-            snapshot, position: position(status: "On Hold", hold: .usage_pool_exhausted), stage: nil)
-        #expect(parked.context.hasSuffix(RunDisplay.label(.usage_pool_exhausted)))
+            snapshot, position: position(status: "On Hold", hold: .usage_pool_exhausted), stage: nil,
+            pullRequest: 9)
+        let hold = RunDisplay.label(.usage_pool_exhausted)
+        #expect(parked.context.markers == [hold])
+        #expect(
+            parked.context.spoken
+                == "\(TaskDisplay.projectName(snapshot)) · Issue \(issue) · Pull request 9 · \(hold)")
         #expect(TaskDisplay.finishedRow(snapshot, position: nil).cut == .faint)
     }
 

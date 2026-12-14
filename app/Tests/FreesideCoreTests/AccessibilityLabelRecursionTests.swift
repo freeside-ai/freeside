@@ -66,6 +66,7 @@
     @MainActor enum AccessibilityInsertionProbe {
         struct Measurement {
             let recursing: [String]
+            let spoken: [String]
             let nodes: Int
             let setup: Duration
             let activation: Duration
@@ -121,6 +122,7 @@
             try #require(!walk.truncated, "the accessibility tree outran the walk's bounds")
             return Measurement(
                 recursing: walk.recursing,
+                spoken: walk.spoken.filter { $0 != anchor },
                 nodes: walk.seen.count,
                 setup: started.duration(to: setUp),
                 activation: setUp.duration(to: activated),
@@ -139,6 +141,8 @@
             var inserted = false
         }
 
+        private static let anchor = "Anchor"
+
         private struct InsertedLater<Content: View>: View {
             let insertion: Insertion
             let width: CGFloat
@@ -146,7 +150,7 @@
 
             var body: some View {
                 VStack {
-                    Text("Anchor")
+                    Text(anchor)
                     if insertion.inserted { content() }
                 }
                 .frame(width: width, height: 900, alignment: .topLeading)
@@ -158,6 +162,7 @@
             let detector: LabelReentryDetector
             var seen = Set<ObjectIdentifier>()
             var recursing: [String] = []
+            var spoken: [String] = []
             var truncated = false
 
             mutating func visit(_ object: AnyObject, depth: Int) {
@@ -183,12 +188,17 @@
                 }
 
                 let before = detector.reentries
-                _ = value(.description)
+                let label = value(.description) as? String
                 _ = value(.title)
                 if detector.reentries > before {
                     recursing.append(value(.value) as? String ?? String(describing: type(of: element)))
                 }
-                for child in value(.children) as? [AnyObject] ?? [] {
+                let children = value(.children) as? [AnyObject] ?? []
+                if children.isEmpty {
+                    let texts = [label, value(.value) as? String].compactMap { $0 }
+                    spoken += texts.filter { !$0.isEmpty }.prefix(1)
+                }
+                for child in children {
                     visit(child, depth: depth + 1)
                 }
             }
