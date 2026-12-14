@@ -172,7 +172,7 @@ var cliSettings = []string{
 
 var cliInput = []string{"--input-format", "stream-json"}
 
-func agentArgs(instructions string, args []string) []string {
+func AgentArgs(instructions string, args []string) []string {
 	fixed := append(append(slices.Clone(cliSettings), cliInput...), cliInstructions, instructions)
 	return append(fixed, args...)
 }
@@ -220,7 +220,7 @@ func (b *Backend) Launch(ctx context.Context, req LaunchRequest) (LaunchResult, 
 	return b.supervise(ctx, l, supervisorRequest{
 		RunID: req.RunID, Repository: req.Repository, BaseRef: req.BaseRef, BaseSHA: req.BaseSHA,
 		Program: supervisedProcess{
-			Argv: b.programArgv(l, b.cfg.AgentCLI, agentArgs(instructions, req.Args)...),
+			Argv: b.programArgv(l, b.cfg.AgentCLI, AgentArgs(instructions, req.Args)...),
 			Dir:  l.worktree,
 			Env:  env,
 		},

@@ -73,7 +73,7 @@ func (b *Backend) Review(ctx context.Context, req ReviewRequest) (LaunchResult, 
 		RunID: req.RunID, Kind: kindReview,
 		Repository: req.Repository, BaseRef: req.BaseRef, BaseSHA: req.HeadSHA,
 		Program: supervisedProcess{
-			Argv: b.programArgv(l, b.cfg.AgentCLI, agentArgs(instructions, req.Args)...),
+			Argv: b.programArgv(l, b.cfg.AgentCLI, AgentArgs(instructions, req.Args)...),
 			Dir:  l.checkout,
 			Env:  agentEnv(b.cfg, l),
 		},
