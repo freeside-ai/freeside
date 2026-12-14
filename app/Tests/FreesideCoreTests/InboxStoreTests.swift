@@ -48,24 +48,24 @@ import Testing
     @Test func discardingSnapshotsClearsBothListFiltersSinceTheirCountsNoLongerHold() {
         let store = InboxStore(client: APIClientFactory.mock(server: MockServer()))
         store.applyListFilters(
-            .init(projectID: "freeside", narrowing: .position(.stage("review")), keptTaskID: "task-review"))
-        #expect(store.keptTaskID == "task-review")
+            .init(projectID: "freeside", narrowing: .position(.stage("review")), keptSelection: .task("task-review")))
+        #expect(store.keptSelection == .task("task-review"))
         store.discardSnapshots()
         #expect(store.projectID == nil)
         #expect(store.narrowing == nil)
-        #expect(store.keptTaskID == nil)
+        #expect(store.keptSelection == nil)
     }
 
     @Test func aCountAndAPoolReplaceEachOtherInTheOneSlot() {
         let store = InboxStore(client: APIClientFactory.mock(server: MockServer()))
         store.applyListFilters(
-            .init(projectID: nil, narrowing: .position(.stage("review")), keptTaskID: "task-review"))
+            .init(projectID: nil, narrowing: .position(.stage("review")), keptSelection: .task("task-review")))
         #expect(store.positionFilter == .stage("review"))
 
         store.selectNarrowing(.waitingForSlot(pool: "pool-a"))
         #expect(store.narrowing == .waitingForSlot(pool: "pool-a"))
         #expect(store.positionFilter == nil)
-        #expect(store.keptTaskID == nil)
+        #expect(store.keptSelection == nil)
 
         store.selectNarrowing(.position(.notStarted))
         #expect(store.narrowing == .position(.notStarted))

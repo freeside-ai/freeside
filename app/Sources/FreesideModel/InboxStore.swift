@@ -55,7 +55,7 @@ public final class InboxStore {
     public private(set) var conversationsByID: [String: Components.Schemas.ConversationSnapshot] = [:]
     public var projectID: String?
     package private(set) var narrowing: UnifiedList.Narrowing?
-    package private(set) var keptTaskID: String?
+    package private(set) var keptSelection: UnifiedSelection?
 
     package var positionFilter: WorkStatus.Position? { narrowing?.position }
     private var pendingLaunchProjectID: String?
@@ -299,7 +299,7 @@ public final class InboxStore {
         statusAtOrderRebuild = [:]
         projectID = nil
         narrowing = nil
-        keptTaskID = nil
+        keptSelection = nil
         removalVersionFloors = [:]
         localSurfaceViews = [:]
         loadState = .idle
@@ -347,14 +347,14 @@ public final class InboxStore {
 
     package func selectNarrowing(_ narrowing: UnifiedList.Narrowing?) {
         self.narrowing = narrowing
-        keptTaskID = nil
+        keptSelection = nil
         if case .waitingForSlot = narrowing, projectID != nil { selectProjectFilter(nil) }
     }
 
     package func applyListFilters(_ filters: UnifiedList.Filters) {
         if filters.projectID != projectID { selectProjectFilter(filters.projectID) }
         if filters.narrowing != narrowing { selectNarrowing(filters.narrowing) }
-        if filters.keptTaskID != keptTaskID { keptTaskID = filters.keptTaskID }
+        if filters.keptSelection != keptSelection { keptSelection = filters.keptSelection }
     }
 
     package func finishLaunchProjectRepair() {

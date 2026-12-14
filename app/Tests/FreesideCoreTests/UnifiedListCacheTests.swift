@@ -34,7 +34,7 @@ import Testing
         #expect(!narrowed.holds(.task(workingTaskID)))
 
         coordinator.store.applyListFilters(
-            .init(projectID: nil, narrowing: .position(.waitingOnYou), keptTaskID: workingTaskID))
+            .init(projectID: nil, narrowing: .position(.waitingOnYou), keptSelection: .task(workingTaskID)))
         #expect(coordinator.unifiedList.holds(.task(workingTaskID)))
 
         coordinator.store.selectNarrowing(nil)
