@@ -5743,3 +5743,19 @@ Freeside makes, because the owner chose to let those publish (revision 118).
 (Owner decision, 2026-12-14, during the #4617 cutover; the owner accepts the
 revision by merging its pull request;
 [decision note](../../devlog/2026-12-14-1025-ci-runners-on-extra-hosts.md).)
+
+## Revision 168 ("A1 Taper Replaces The Signet Mark"):
+
+1. **The mark is A1 Taper** (Section [15](../plan.md#15-naming-and-references), Visual
+   Identity): a legible F on a pointed spindle, ringed by a tapered orbit that
+   ends in a satellite. It replaces the signet box in the plan and the key the
+   app shipped, on the Mac and iPhone icons, the development icon, and the Mac
+   menu bar. The rule that the letter is only implied goes with them. The rule
+   that identity assets never depict the agent stays.
+
+Rejected: the original key, Latchkey, Daybreak 2, the other spindle cuts, and
+the spindle as an i. The name, typography, interface palette, and status
+behavior don't change.
+
+(Owner decision, 2026-12-14, #4739; the owner accepts the revision by merging
+its pull request; [decision note](../../devlog/2026-12-14-1331-a1-taper-mark.md).)
