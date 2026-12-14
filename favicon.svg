@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="#D4A23A" role="img"><title>Freeside · Taper</title>
+  <style>@media (prefers-color-scheme: light) { svg { fill: #8F6B14 } }</style>
+  <path fill-rule="evenodd" d="M4 9.5Q3.5 5 5.5 1H13.5L11.5 3.5H7V5.5H11L9.5 7.5H7V9ZM4 13.5L7.5 12.8L5.5 16Z"/>
+  <path fill-rule="evenodd" d="M3.2 5.6C-.4 11.5 3 12.5 9.5 9.4Q13 7.8 14 5L14.75 5.6Q14.3 8.7 10.3 10.85C2 14.8 -2.65 11.5 3.2 5.6Z"/>
+  <circle cx="14" cy="5.6" r="1.65"/>
+</svg>
