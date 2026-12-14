@@ -552,7 +552,7 @@ func ComposeClaudeLoops(
 	if claudeWiring.readiness != nil && claudeWiring.served.SettingsRevisions != nil {
 		startLeftOut := slices.Concat(cfg.LeftOut, claudeWiring.leftOut)
 		live = newLiveServedProjects(st, claudeWiring.served, startLeftOut, claudeWiring.readiness, moves,
-			claudeWiring.noImageRepos, claudeWiring.observeRepositoryTip, doctorConvergenceLock,
+			claudeWiring.noImageRepos, claudeWiring.ward, claudeWiring.observeRepositoryTip, doctorConvergenceLock,
 			func() time.Time { return time.Now().UTC() }, logger.With("subsystem", "served_projects"))
 		noImage := claudeWiring.served.noImageRepositoryIDs()
 		startWatches = slices.DeleteFunc(startWatches, func(watch repositoryTipWatch) bool {

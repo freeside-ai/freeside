@@ -203,6 +203,7 @@ type followerConfig struct {
 	ProveAdapter func(context.Context, domain.ImageRef) error
 	ProveHeld    func(context.Context) (ran bool, err error)
 	AfterProof   func(context.Context)
+	Ward         *wardUse
 	Start        domain.ImageRef
 	Now          func() time.Time
 	Logger       *slog.Logger
@@ -261,7 +262,7 @@ func (f *conformanceFollower) use(image domain.ImageRef) error {
 func (f *conformanceFollower) request(image domain.ImageRef) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.following != "" || f.ctx.Err() != nil {
+	if f.following != "" || f.ctx.Err() != nil || f.cfg.Ward.isOff() {
 		return
 	}
 	if !f.retryDueLocked(image) {
@@ -281,7 +282,7 @@ func (f *conformanceFollower) pass(image domain.ImageRef) {
 	}()
 	f.passMu.Lock()
 	defer f.passMu.Unlock()
-	if slices.Contains(f.cfg.Ledger.ProvenImages(), string(image)) {
+	if f.cfg.Ward.isOff() || slices.Contains(f.cfg.Ledger.ProvenImages(), string(image)) {
 		return
 	}
 	if f.failedFor(image) {
@@ -351,7 +352,7 @@ func (f *conformanceFollower) adapterRetry(image domain.ImageRef, epoch int, wai
 	if overtaken {
 		return
 	}
-	if !retryImage {
+	if !retryImage || f.cfg.Ward.isOff() {
 		f.settleAdapterProofs(f.ctx, image, false, false)
 		return
 	}
@@ -456,6 +457,9 @@ func (f *conformanceFollower) pendingFor(image domain.ImageRef) bool {
 func (f *conformanceFollower) runScheduled(ctx context.Context) error {
 	f.passMu.Lock()
 	defer f.passMu.Unlock()
+	if f.cfg.Ward.decideOff(ctx) {
+		return f.runWithoutWard(ctx)
+	}
 	f.mu.Lock()
 	keep, latest := f.selected, f.latest
 	if latest != "" {
@@ -515,6 +519,27 @@ func (f *conformanceFollower) runScheduled(ctx context.Context) error {
 			f.cfg.Logger.Warn("scheduled conformance pass failed; its configuration holds until a pass succeeds",
 				"error", errors.Join(failedPasses...))
 		}
+	}
+	return errors.Join(errs...)
+}
+
+func (f *conformanceFollower) runWithoutWard(ctx context.Context) error {
+	f.mu.Lock()
+	f.selected, f.latest = map[domain.ImageRef]struct{}{}, ""
+	f.failed = map[domain.ImageRef]followerFailure{}
+	f.mu.Unlock()
+	var errs []error
+	for _, tracked := range f.cfg.Ledger.TrackedImages() {
+		image := domain.ImageRef(tracked)
+		if err := f.cfg.Retire(ctx, image); err != nil {
+			errs = append(errs, fmt.Errorf("retire image %s's proof: %w", image, err))
+			continue
+		}
+		f.cfg.Logger.Info("retired a writer image's proof: no project uses the ward", "image", image)
+	}
+	if ctx.Err() == nil {
+		f.endAdapterRetries()
+		f.settleAdapterProofs(ctx, "", false, true)
 	}
 	return errors.Join(errs...)
 }

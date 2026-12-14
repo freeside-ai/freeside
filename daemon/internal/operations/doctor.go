@@ -34,6 +34,7 @@ type Doctor struct {
 	ProjectID                 domain.ProjectID
 	Backend                   domain.RunnerBackendClass
 	ConfigurationDigests      []domain.Digest
+	BackendNotInUse           bool
 	ReviewConfigurationDigest domain.Digest
 	Mode                      domain.OperatingMode
 	Now                       func() time.Time
@@ -332,6 +333,12 @@ func (d Doctor) conformanceFindings(
 ) (conformance, handoff DoctorFinding, err error) {
 	conformance = DoctorFinding{Code: "conformance"}
 	handoff = DoctorFinding{Code: "workspace_handoff"}
+	if d.BackendNotInUse {
+		conformance.Healthy, handoff.Healthy = true, true
+		conformance.Detail = fmt.Sprintf("the ward isn't in use: no served project runs on %s", d.Backend)
+		handoff.Detail = conformance.Detail
+		return conformance, handoff, nil
+	}
 	if len(d.ConfigurationDigests) == 0 {
 		conformance.Detail = "the backend tracks no configuration"
 		handoff.Detail = conformance.Detail

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -471,6 +472,86 @@ func TestStartClaudeConformance(t *testing.T) {
 			t.Fatalf("attended proofs = %v, want only the configured image's", got)
 		}
 	})
+}
+
+func TestAStartWithTheWardOffRunsNoWardCheck(t *testing.T) {
+	t.Parallel()
+	const (
+		oldBuild = domain.Digest("sha256:1111111111111111111111111111111111111111111111111111111111111111")
+		newBuild = domain.Digest("sha256:2222222222222222222222222222222222222222222222222222222222222222")
+	)
+	cfg := noImageClaudeConfig(ClaudeDriverConfig{
+		Repo: selectorRepo, RepositoryID: selectorRepositoryID, OperatingMode: domain.ModeUnattended,
+	})
+	for name, tc := range map[string]struct {
+		moved          []domain.ProjectID
+		runConformance bool
+		drainedBy      domain.Digest
+		wantImage      domain.ImageRef
+		wantDrained    bool
+	}{
+		"off, running the checks": {
+			moved: []domain.ProjectID{cfg.ProjectID}, runConformance: true, drainedBy: oldBuild,
+		},
+		"off, under this build's own drain": {
+			moved: []domain.ProjectID{cfg.ProjectID}, runConformance: true, drainedBy: newBuild, wantDrained: true,
+		},
+		"off, not running the checks": {
+			moved: []domain.ProjectID{cfg.ProjectID}, drainedBy: oldBuild, wantDrained: true,
+		},
+		"in use until the project moves": {
+			runConformance: true, drainedBy: oldBuild, wantImage: cfg.AgentBaseImage,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+			if _, err := (engine.UpdateDrain{Store: st, Build: tc.drainedBy, Now: time.Now}).Request(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			ward := newFakeWard()
+			recordConformance(t, st, ward, cfg.AgentBaseImage, domain.ConformancePassed)
+			prove := refuseProof(t)
+			if tc.wantImage != "" {
+				prove = func(_ context.Context, image domain.ImageRef) error {
+					ward.publish(image, true)
+					return nil
+				}
+			}
+			lift := func(ctx context.Context) error {
+				return liftUpdateDrainAtStart(ctx, engine.UpdateDrain{Store: st, Build: newBuild, Now: time.Now},
+					slog.New(slog.DiscardHandler))
+			}
+			cfg := cfg
+			cfg.RunConformance = tc.runConformance
+			use := testWardUse(t, st, movedAuthorities(tc.moved...), cfg.served()...)
+			use.decideOff(t.Context())
+			image, overran, leftOut, err := startUnlessWardOff(t.Context(), use, cfg.RunConformance, lift,
+				func() (domain.ImageRef, bool, []LeftOutProject, error) {
+					return startClaudeConformance(t.Context(), st, ward, cfg, selectorTips, selectorBaseInputs("2", nil), nil,
+						liftThenProve(lift, prove), slog.New(slog.DiscardHandler))
+				})
+			if err != nil || image != tc.wantImage || overran || len(leftOut) != 0 {
+				t.Fatalf("start = (%q, %t, %v, %v), want image %q and no error", image, overran, leftOut, err, tc.wantImage)
+			}
+			var wantProven []domain.ImageRef
+			if tc.wantImage != "" {
+				wantProven = []domain.ImageRef{tc.wantImage}
+			}
+			if got := imageRefs(ward.ProvenImages()); !slices.Equal(got, wantProven) {
+				t.Fatalf("proven images = %v, want %v", got, wantProven)
+			}
+			if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
+				inForce, err := tx.UpdateDrainInForce(t.Context())
+				if drained := inForce != nil; drained != tc.wantDrained {
+					t.Errorf("drained after the start = %t, want %t", drained, tc.wantDrained)
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
 }
 
 func TestStartProofLiftsAPriorBuildsDrain(t *testing.T) {
@@ -1389,6 +1470,77 @@ func TestConformanceFollowerRetiresUnusedProofs(t *testing.T) {
 	}
 	if retired := ward.retiredImages(); len(retired) != 3 {
 		t.Fatalf("retired %v, want the most recently selected image kept", retired)
+	}
+}
+
+func TestConformanceFollowerRunsNoWardCheckOnceTheWardIsOff(t *testing.T) {
+	t.Parallel()
+	a := "ghcr.io/owner/project@sha256:" + domain.ImageRef(strings.Repeat("a", 64))
+	b := "ghcr.io/owner/project@sha256:" + domain.ImageRef(strings.Repeat("b", 64))
+	project := ServedProject{ProjectID: "project-gadgets", RecipeBinding: &domain.RecipeBinding{}}
+	for name, startedOff := range map[string]bool{"found off by a scheduled pass": false, "off since the start": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+			use := testWardUse(t, st, movedAuthorities(project.ProjectID), project)
+			ward, start := newFakeWard(a, b), a
+			if startedOff {
+				use.decideOff(t.Context())
+				ward, start = newFakeWard(), ""
+			}
+			synctest.Test(t, func(t *testing.T) {
+				var held, rechecks atomic.Int32
+				failRetire := !startedOff
+				follower := newConformanceFollower(followerConfig{
+					Ledger: ward, Prove: refuseProof(t), ProveAdapter: refuseProof(t), Ward: use, Start: start,
+					Retire: func(ctx context.Context, image domain.ImageRef) error {
+						if image == b && failRetire {
+							failRetire = false
+							ward.publish(image, false)
+							return errProofFixture
+						}
+						return ward.retire(ctx, image)
+					},
+					ProveHeld: func(context.Context) (bool, error) {
+						held.Add(1)
+						return false, nil
+					},
+					AfterProof: func(context.Context) { rechecks.Add(1) },
+					Now:        time.Now, Logger: slog.New(slog.DiscardHandler),
+				})
+				defer func() { _ = follower.Close(context.Background()) }()
+				follower.retryAdapterProof(start, !startedOff)
+
+				err := follower.runScheduled(t.Context())
+				if startedOff && err != nil || !startedOff && !errors.Is(err, errProofFixture) {
+					t.Fatalf("scheduled pass = %v, want only a failed retirement reported", err)
+				}
+				if err := follower.runScheduled(t.Context()); err != nil {
+					t.Fatalf("next scheduled pass = %v, want the failed retirement retried", err)
+				}
+				if tracked := ward.TrackedImages(); len(tracked) != 0 {
+					t.Fatalf("tracked %v, want every proof retired", tracked)
+				}
+				if held.Load() != 2 || rechecks.Load() != 2 {
+					t.Fatalf("cordoned proof runs = %d and rechecks = %d, want one of each per pass", held.Load(), rechecks.Load())
+				}
+
+				for _, image := range []domain.ImageRef{a, b} {
+					if err := follower.use(image); !unproved(err) {
+						t.Fatalf("start on %s = %v, want it held as unproved", image, err)
+					}
+				}
+				follower.retryAdapterProof(a, true)
+				time.Sleep(24 * time.Hour)
+				synctest.Wait()
+				if held.Load() != 3 {
+					t.Fatalf("cordoned proof runs after a pending retry = %d, want the retry to run only the cordoned proof", held.Load())
+				}
+				if err := follower.runScheduled(t.Context()); err != nil {
+					t.Fatalf("scheduled pass after held starts = %v", err)
+				}
+			})
+		})
 	}
 }
 

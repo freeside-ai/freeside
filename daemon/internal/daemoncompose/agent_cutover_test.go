@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/agentbaseline"
 	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
@@ -284,5 +285,67 @@ func TestConvergeHealthItemsKeepsAnOpenItemsFirstReason(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestTheWriterRoleCheckReadsTheProofOfTheClassInUse(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	prompt := domain.Digest("sha256:" + strings.Repeat("1", 64))
+	sc := Scenario{}
+	agents, err := scenarioAgentSelection(sc, map[string]domain.Digest{
+		"specification": prompt, "implementation": prompt, "remediation": prompt,
+	}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompts := map[domain.RoleName]domain.Digest{
+		domain.RoleSpecifier: prompt, domain.RoleImplementer: prompt, domain.RoleRemediator: prompt,
+	}
+	adapter, err := agentbaseline.ClaudeWardAdapter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := ServedProject{ProjectID: "project-gadgets", RecipeBinding: &domain.RecipeBinding{}}
+	wardProof := []AdapterProof{WardAdapterProof}
+	cordonedProofs := []AdapterProof{
+		CordonedAdapterProof(domain.StageNameSpecification), CordonedAdapterProof(domain.StageNameImplementation),
+	}
+	for name, tc := range map[string]struct {
+		off      bool
+		proofs   []AdapterProof
+		wantHold bool
+	}{
+		"ward off with only cordoned proofs":    {off: true, proofs: cordonedProofs},
+		"ward off with only the ward's proof":   {off: true, proofs: wardProof, wantHold: true},
+		"ward in use with only the ward's":      {proofs: wardProof},
+		"ward in use with only cordoned proofs": {proofs: cordonedProofs, wantHold: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+			if err := st.Write(ctx, func(tx *store.WriteTx) error {
+				_, err := seedScenarioSubscription(ctx, tx, sc.Subscriptions()[0], 1, now)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			for _, proof := range tc.proofs {
+				if err := RecordObservedAdapterConformance(ctx, st, proof, adapter.LaunchCapabilities, nil, now); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var moved []domain.ProjectID
+			if tc.off {
+				moved = append(moved, project.ProjectID)
+			}
+			use := testWardUse(t, st, movedAuthorities(moved...), project)
+			use.decideOff(ctx)
+			failure := checkWriterRolesOn(ctx, st, agents, use.writerClass(), prompts, now)
+			if tc.wantHold != (failure != nil) || failure != nil && !launchCoverageRefusal(failure) {
+				t.Fatalf("writer-role check = %v, want a launch-coverage hold %t", failure, tc.wantHold)
+			}
+		})
 	}
 }

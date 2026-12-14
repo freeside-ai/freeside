@@ -871,6 +871,7 @@ func newDoctorPass(
 			ProjectID:                 domain.ProjectID("project-system"),
 			Backend:                   domain.BackendFreshVMReadOnlyVolumeHandoff,
 			ConfigurationDigests:      trackedConfigurations(claudeWiring.Backend),
+			BackendNotInUse:           claudeWiring.ward.isOff(),
 			ReviewConfigurationDigest: claudeWiring.ReviewConfigurationDigest,
 			Mode:                      cfg.Claude.OperatingMode,
 			Now:                       cfg.Now,

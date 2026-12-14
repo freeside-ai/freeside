@@ -265,8 +265,15 @@ func CheckWriterRoles(
 	ctx context.Context, st *store.Store, agents engine.AgentSelection,
 	prompts map[domain.RoleName]domain.Digest, now time.Time,
 ) *RoleAdmissionError {
+	return checkWriterRolesOn(ctx, st, agents, domain.BackendFreshVMReadOnlyVolumeHandoff, prompts, now)
+}
+
+func checkWriterRolesOn(
+	ctx context.Context, st *store.Store, agents engine.AgentSelection, class domain.RunnerBackendClass,
+	prompts map[domain.RoleName]domain.Digest, now time.Time,
+) *RoleAdmissionError {
 	for _, role := range []domain.RoleName{domain.RoleSpecifier, domain.RoleImplementer, domain.RoleRemediator} {
-		_, err := agents.CheckRole(ctx, st, role, domain.BackendFreshVMReadOnlyVolumeHandoff, prompts[role], now)
+		_, err := agents.CheckRole(ctx, st, role, class, prompts[role], now)
 		if err != nil && !errors.Is(err, domain.ErrGenerationIntegrityMarked) {
 			return &RoleAdmissionError{Role: role, Err: err}
 		}

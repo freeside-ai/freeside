@@ -1095,7 +1095,9 @@ lists only the names resolved against it. All under `daemon/`:
   `internal/daemoncompose/served_projects.go` (chooses each served
   project's repository, branch, and image or no-image recipe source, checks
   the record of each project image, refuses serving one repository both with
-  and without an image, and leaves out a project whose own checks fail), and
+  and without an image, leaves out a project whose own checks fail, and
+  decides when no project uses the ward, after which the daemon runs no ward
+  proof), and
   `internal/daemoncompose/host_checks.go` (the start checks that stop that
   composition, including the review instructions kept apart from the
   credential snapshots).
