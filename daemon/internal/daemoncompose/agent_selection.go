@@ -320,11 +320,13 @@ func proveAdapterOnCandidates(
 				"enrollment", candidate.Enrollment.ID)
 			continue
 		}
-		if err := domain.ValidateGenerationExpiryMargin(candidate.Enrollment, candidate.Generation,
-			time.Now().Add(adapterProofBudget), 0); err != nil {
-			slog.Warn("adapter conformance skips a subscription whose credential does not cover the proof",
-				"enrollment", candidate.Enrollment.ID, "error", err)
-			continue
+		if candidate.Enrollment.RefreshStrategy != domain.RefreshOnDemand {
+			if err := domain.ValidateGenerationExpiryMargin(candidate.Enrollment, candidate.Generation,
+				time.Now().Add(adapterProofBudget), 0); err != nil {
+				slog.Warn("adapter conformance skips a subscription whose credential does not cover the proof",
+					"enrollment", candidate.Enrollment.ID, "error", err)
+				continue
+			}
 		}
 		if err := recheck(candidate); errors.Is(err, errProofCandidateStale) {
 			slog.Warn("adapter conformance skips a subscription that changed while earlier proofs ran",

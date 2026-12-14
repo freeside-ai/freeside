@@ -803,9 +803,12 @@ func TestACordonedCodexReviewProofKeepsItsOwnRow(t *testing.T) {
 	t.Parallel()
 	reviewCapabilities := domain.NewLaunchCapabilitySet(domain.LaunchCapReadTools, domain.LaunchCapInstructionDelivery,
 		domain.LaunchCapStructuredOutput, domain.LaunchCapContextSeverance)
+	needsReenrollment := errors.Join(fmt.Errorf("%w: %w", runnerio.ErrInvalidCodexReviewSpec, ward.ErrCodexAuthNeedsReenrollment),
+		fmt.Errorf("%w: the proof's run has no row to mark", reviewjournal.ErrCodexReviewOperational))
 	for name, tc := range map[string]struct {
 		set                        func(*proofReviewer)
 		accessErr                  error
+		recordedExpiryPassed       bool
 		wantCodex                  domain.ConformanceOutcome
 		wantClaudeReview           domain.ConformanceOutcome
 		wantCodexLaunches          int
@@ -823,9 +826,19 @@ func TestACordonedCodexReviewProofKeepsItsOwnRow(t *testing.T) {
 			wantClaudeReview: domain.ConformancePassed, wantClaudeReviewCapsProved: reviewCapabilities,
 		},
 		"a Codex identity that needs re-enrollment": {
-			set: func(*proofReviewer) {},
-			accessErr: errors.Join(fmt.Errorf("%w: %w", runnerio.ErrInvalidCodexReviewSpec, ward.ErrCodexAuthNeedsReenrollment),
-				fmt.Errorf("%w: the proof's run has no row to mark", reviewjournal.ErrCodexReviewOperational)),
+			set:              func(*proofReviewer) {},
+			accessErr:        needsReenrollment,
+			wantCodex:        domain.ConformanceFailed,
+			wantClaudeReview: domain.ConformancePassed, wantClaudeReviewCapsProved: reviewCapabilities,
+		},
+		"a refreshed Codex sign-in past its recorded expiry": {
+			set: func(*proofReviewer) {}, recordedExpiryPassed: true,
+			wantCodex: domain.ConformancePassed, wantCodexProved: reviewCapabilities, wantCodexLaunches: 1,
+			wantClaudeReview: domain.ConformancePassed, wantClaudeReviewCapsProved: reviewCapabilities,
+		},
+		"a dead Codex sign-in past its recorded expiry": {
+			set: func(*proofReviewer) {}, recordedExpiryPassed: true,
+			accessErr:        needsReenrollment,
 			wantCodex:        domain.ConformanceFailed,
 			wantClaudeReview: domain.ConformancePassed, wantClaudeReviewCapsProved: reviewCapabilities,
 		},
@@ -840,6 +853,9 @@ func TestACordonedCodexReviewProofKeepsItsOwnRow(t *testing.T) {
 				ctx := t.Context()
 				host, fake := newProofCordon(t), newProofReviewer(t)
 				tc.set(fake)
+				if tc.recordedExpiryPassed {
+					passRecordedExpiry(t, env.st, "codex-review/codex_cli")
+				}
 				f := newCordonProofFixture(t, env, daemoncompose.CordonProofHost{ID: domain.DaemonHostID, Launcher: host})
 				f.proof.Reviewer = fake
 				var asked []domain.AuthIdentityID
@@ -897,6 +913,40 @@ func TestACordonedCodexReviewProofKeepsItsOwnRow(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func passRecordedExpiry(t *testing.T, st *store.Store, id domain.ClientEnrollmentID) {
+	t.Helper()
+	ctx, at, holder := t.Context(), time.Now().UTC(), domain.InvocationID("pass-recorded-expiry")
+	if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		enrollment, err := tx.GetClientEnrollment(ctx, id)
+		if err != nil {
+			return err
+		}
+		if enrollment.RefreshStrategy != domain.RefreshOnDemand {
+			return fmt.Errorf("enrollment %s is %s, want it refreshed on demand", id, enrollment.RefreshStrategy)
+		}
+		generation, err := tx.CurrentEnrollmentGeneration(ctx, id)
+		if err != nil {
+			return err
+		}
+		lease, err := tx.AcquireAuthStoreMutationLeaseBound(ctx, enrollment.AuthIdentityID, holder,
+			&domain.LeaseGenerationBinding{
+				EnrollmentID: id, Generation: generation.Ordinal,
+				AuthStoreVolume: generation.AuthStoreVolume, StoreManifestDigest: generation.StoreManifestDigest,
+			}, at, at.Add(time.Minute))
+		if err != nil {
+			return err
+		}
+		generation.Ordinal, generation.LeaseFence, generation.RecordedAt = 0, lease.Fence, at
+		generation.TokenExpiry = new(at.Add(-time.Hour))
+		if _, err := tx.AppendEnrollmentGeneration(ctx, generation, at); err != nil {
+			return err
+		}
+		return tx.ReleaseAuthStoreMutationLease(ctx, enrollment.AuthIdentityID, holder, lease.Fence, at)
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 

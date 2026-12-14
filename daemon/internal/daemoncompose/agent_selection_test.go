@@ -217,24 +217,32 @@ func TestAdapterProofRetriesOnlyAnOverrunEverywhere(t *testing.T) {
 
 func noRecheck(engine.RoleAgent) error { return nil }
 
-func TestAdapterProofSkipsAnExpiringCredential(t *testing.T) {
+func TestAdapterProofSkipsOnlyAnExpiringCredentialFreesideDoesNotRefresh(t *testing.T) {
 	t.Parallel()
 	adapter, err := agentbaseline.ClaudeWardAdapter()
 	if err != nil {
 		t.Fatal(err)
 	}
-	expiring := engine.RoleAgent{Adapter: adapter}
-	expiring.Enrollment.ID, expiring.Enrollment.AuthMethod = "claude-oauth/claude_code", domain.AuthMethodOAuth
-	expiring.Generation.EnrollmentID = expiring.Enrollment.ID
-	expiring.Generation.TokenExpiry = new(time.Now().Add(adapterProofBudget / 2))
-	healthy := engine.RoleAgent{Adapter: adapter}
-	healthy.Enrollment.ID, healthy.Generation.EnrollmentID = "claude-healthy/claude_code", "claude-healthy/claude_code"
+	oauth := func(id domain.ClientEnrollmentID, refresh domain.RefreshStrategy, expiresIn time.Duration) engine.RoleAgent {
+		agent := engine.RoleAgent{Adapter: adapter}
+		agent.Enrollment.ID, agent.Generation.EnrollmentID = id, id
+		agent.Enrollment.AuthMethod, agent.Enrollment.RefreshStrategy = domain.AuthMethodOAuth, refresh
+		agent.Generation.StoreManifestDigest = new(domain.Digest("sha256:" + strings.Repeat("a", 64)))
+		agent.Generation.TokenExpiry = new(time.Now().Add(expiresIn))
+		return agent
+	}
+	expiring := oauth("claude-expiring/claude_code", domain.RefreshExternal, adapterProofBudget/2)
+	healthy := oauth("claude-healthy/claude_code", domain.RefreshExternal, 2*adapterProofBudget)
+	refreshed := oauth("claude-refreshed/claude_code", domain.RefreshOnDemand, -time.Hour)
 	for name, tc := range map[string]struct {
 		candidates []engine.RoleAgent
 		launched   []domain.ClientEnrollmentID
 	}{
 		"next subscription": {candidates: []engine.RoleAgent{expiring, healthy}, launched: []domain.ClientEnrollmentID{healthy.Enrollment.ID}},
 		"no other":          {candidates: []engine.RoleAgent{expiring}},
+		"refreshed on demand": {
+			candidates: []engine.RoleAgent{refreshed, healthy}, launched: []domain.ClientEnrollmentID{refreshed.Enrollment.ID},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
