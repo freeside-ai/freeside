@@ -1053,6 +1053,10 @@ the list), and its text stays copyable another way:
   for the menu button's spoken label (#2993). Their labels name a control
   and carry nothing to copy.
 
+On iOS, selectable text also takes taps a little outside its own bounds, so a
+link just above it never answers. Usage's slot link is drawn above its sentence
+(`takesTapsAheadOfSelectableText`), which keeps the sentence copyable.
+
 A spoken label on displayed text needs its own accessibility element.
 Selectable text is backed by an AppKit text view. An `.accessibilityLabel`
 that reaches a `Text` through a wrapper (a layout or style modifier such as

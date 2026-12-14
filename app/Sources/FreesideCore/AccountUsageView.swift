@@ -212,6 +212,7 @@ struct AccountUsageView: View {
         .buttonStyle(.plain)
         .freesideFocusRing(cornerRadius: 4)
         .accessibilityLabel("\(line) on \(pool)")
+        .takesTapsAheadOfSelectableText()
         let reason = dimLine("Every slot of this pool is in use.")
         return ViewThatFits(in: .horizontal) {
             HStack(alignment: .firstTextBaseline, spacing: 9) {
@@ -356,4 +357,8 @@ struct AccountUsageView: View {
         case .unknown: "Unknown"
         }
     }
+}
+
+extension View {
+    fileprivate func takesTapsAheadOfSelectableText() -> some View { zIndex(1) }
 }
