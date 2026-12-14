@@ -91,22 +91,35 @@
 # owner-only directory, and the replaced app is kept beside the new one.
 # After opening the new app the installer waits up to
 # FREESIDE_MAC_REOPEN_TIMEOUT seconds (default 300) for the new daemon to
-# lift the drain. If it does, the checkpoint and the replaced app are
-# deleted; when the replaced daemon reported that it executes
-# (`freesided execution status`), the new one must report the same, or the
-# installer keeps the new build, restores nothing (the drain has lifted),
-# and exits nonzero (#3999). If it does not, the installer stops the daemon, runs
-# `freesided undo-update` to put the checkpointed database back, restores
-# the replaced app, starts it, cancels the drain, and exits nonzero naming
-# the step that failed. undo-update refuses once the new build lifted the
-# drain, so a build that reopened is never downgraded; the installer then
-# starts the new daemon again and says so. A new build lifts the drain just
-# before its start's ward proof, so one still proving at the bound is kept. A run killed after the swap
-# leaves the checkpoint, and the next run finishes the check or the undo
-# before anything else. No checkpoint is taken for a first install, an
-# unchanged daemon, or a tier with no running daemon. On the two paths that
-# change the daemon without a checkpoint (a first install and a tier with no
-# running daemon), the installer starts the new daemon itself and waits up to
+# serve with the drain lifted. The wait ends one of three ways:
+#
+# - It serves. The checkpoint and the replaced app are deleted. When the
+#   replaced daemon reported that it executes (`freesided execution status`),
+#   the new one must report the same, or the installer keeps the new build,
+#   restores nothing (the drain has lifted), and exits nonzero (#3999).
+# - It is still checking (#4724). A new build lifts the drain before its start
+#   checks and answers only after them. At the limit, when freesided.log shows
+#   the lift and one process has since held freeside.db.daemon.lock for about
+#   a minute, the installer leaves the daemon running, deletes the checkpoint
+#   and the replaced app, says that it hasn't confirmed that the daemon
+#   executes, and exits 0. It allows one replaced process after it sees the
+#   lift, and checks for up to two minutes past the limit.
+# - It failed. The installer stops the daemon, runs `freesided undo-update` to
+#   put the checkpointed database back, restores the replaced app, starts it,
+#   cancels the drain, and exits nonzero naming the step that failed. A log
+#   the installer can't read counts as a drain that never lifted, and
+#   undo-update decides: it refuses once the new build lifted the drain, so a
+#   build that reopened is never downgraded; the installer then starts the
+#   new daemon again and says so.
+#
+# A run killed after the swap leaves the checkpoint, and the next run finishes
+# the check or the undo before anything else. When that check finds the daemon
+# still checking, the run installs nothing and exits nonzero.
+#
+# No checkpoint is taken for a first install, an unchanged daemon, or a tier
+# with no running daemon. On the two paths that change the daemon without a
+# checkpoint (a first install and a tier with no running daemon), the
+# installer starts the new daemon itself and waits up to
 # FREESIDE_MAC_REOPEN_TIMEOUT seconds for it to serve, exiting nonzero with
 # its last start error from freesided.log if it does not.
 #
@@ -127,9 +140,9 @@
 #   FREESIDE_MAC_STATE_ROOT   absolute tier state root (default:
 #                             ~/Library/Application Support/<app name>); the
 #                             daemon's state directory is <root>/daemon
-#   FREESIDE_MAC_REOPEN_TIMEOUT  seconds to wait for the new daemon to lift
-#                             the drain, or to serve when no checkpoint was
-#                             taken (default 300)
+#   FREESIDE_MAC_REOPEN_TIMEOUT  seconds to wait for the new daemon to serve
+#                             (default 300); after a checkpointed update the
+#                             wait can run two minutes longer
 #
 # Requires: macOS, Xcode, jq, and Go unless --daemon-path is given.
 set -euo pipefail
@@ -540,8 +553,6 @@ restore_interrupted_install() {
 #                                absence means the database was restored.
 #   $checkpoint_dir/freesided    the new build's freesided, which has
 #                                undo-update; the old build's does not.
-#   $checkpoint_dir/update.env   the checkpoint's sha256 and time, and the
-#                                new build's daemon digest.
 #   $checkpoint_dir/swapped      written just before the old app moves aside.
 #                                Without it the new build never ran, so the
 #                                database was never at risk.
@@ -549,6 +560,7 @@ restore_interrupted_install() {
 # The directory holds credentials and stays only while an update is
 # unresolved: a re-run resolves it before building anything.
 db_path="$daemon_state_dir/freeside.db"
+stderr_path="$daemon_state_dir/freesided.log"
 checkpoint_dir="$daemon_state_dir/update-checkpoint"
 reopen_timeout=${FREESIDE_MAC_REOPEN_TIMEOUT:-300}
 [[ "$reopen_timeout" =~ ^[1-9][0-9]*$ ]] ||
@@ -557,6 +569,14 @@ checkpoint_taken=false
 
 checkpoint_value() {
     sed -n "s/^$1=//p" "$checkpoint_dir/update.env" 2>/dev/null || true
+}
+
+daemon_log_size() {
+    if [[ -e "$stderr_path" ]]; then
+        wc -c <"$stderr_path" | tr -d '[:space:]'
+    else
+        echo 0
+    fi
 }
 
 # The swapped marker goes first, so a delete cut short leaves a directory
@@ -573,7 +593,8 @@ discard_checkpoint() {
 # the copy over its control socket (freesided snapshot). A failure dies
 # through the drain's EXIT trap, which cancels the drain.
 take_update_checkpoint() {
-    local sha
+    local sha log_size
+    log_size=$(daemon_log_size 2>/dev/null) || log_size=unreadable
     [[ ! -e "$db_path.update-failed" && ! -L "$db_path.update-failed" ]] ||
         die "an earlier undo left $db_path.update-failed. It holds credentials;
   inspect it and remove it before updating."
@@ -583,8 +604,8 @@ take_update_checkpoint() {
         ! chmod 600 "$checkpoint_dir/freeside.db" ||
         ! sha=$(shasum -a 256 "$checkpoint_dir/freeside.db" | awk '{ print $1 }') ||
         ! cp "$bundled_daemon" "$checkpoint_dir/freesided" ||
-        ! printf 'CHECKPOINT_SHA256=%s\nNEW_DAEMON_DIGEST=%s\nCHECKPOINT_TAKEN_AT=%s\n' \
-            "$sha" "$new_daemon_digest" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$checkpoint_dir/update.env"; then
+        ! printf 'CHECKPOINT_SHA256=%s\nNEW_DAEMON_DIGEST=%s\nCHECKPOINT_TAKEN_AT=%s\nLOG_SIZE=%s\n' \
+            "$sha" "$new_daemon_digest" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$log_size" >"$checkpoint_dir/update.env"; then
         rm -rf "$checkpoint_dir"
         die "could not checkpoint the $target database, so nothing was replaced"
     fi
@@ -647,6 +668,57 @@ wait_for_reopen() {
     return 1
 }
 
+drain_lifted_log_text='msg="lifted the update drain a previous build requested"'
+update_drain_lifted() {
+    local log_size lifted_lines
+    log_size=$(checkpoint_value LOG_SIZE)
+    [[ "$log_size" =~ ^[0-9]+$ ]] || return 1
+    lifted_lines=$(tail -c +$((10#$log_size + 1)) "$stderr_path" 2>/dev/null |
+        grep -Fc "$drain_lifted_log_text") || return 1
+    ((lifted_lines > 0))
+}
+
+daemon_pids() {
+    lsof -t -- "$db_path.daemon.lock" 2>/dev/null || true
+}
+
+readonly update_serving=0 update_failed=1 update_still_checking=2
+watch_update() {
+    local daemon_bin=$1 polls=$((($2 + 4) / 5)) poll
+    local steady_polls=12 extra_polls=24 allowed_replacements=1
+    local lifted=false lifted_before pids tracked_pid="" steady=0 replacements=0
+    for ((poll = 0; poll <= polls + extra_polls; poll++)); do
+        ((poll == 0)) || sleep 5
+        new_daemon_reopened "$daemon_bin" && return "$update_serving"
+
+        lifted_before=$lifted
+        if [[ "$lifted" == false ]] && update_drain_lifted; then
+            lifted=true
+            steady=0
+        fi
+        pids=$(daemon_pids)
+        if [[ -n "$tracked_pid" && $'\n'"$pids"$'\n' == *$'\n'"$tracked_pid"$'\n'* ]]; then
+            steady=$((steady + 1))
+        elif [[ "$pids" =~ ^[0-9]+$ ]]; then
+            if [[ -n "$tracked_pid" && "$lifted_before" == true ]]; then
+                replacements=$((replacements + 1))
+            fi
+            tracked_pid=$pids
+            steady=1
+        else
+            steady=0
+        fi
+
+        ((poll >= polls)) || continue
+        [[ "$lifted" == true ]] || return "$update_failed"
+        ((replacements <= allowed_replacements)) || return "$update_failed"
+        ((steady < steady_polls)) || return "$update_still_checking"
+        ((poll != polls)) ||
+            echo "install-mac-app: the new freesided lifted the drain but doesn't answer yet; checking for up to $((extra_polls * 5))s more that it keeps running"
+    done
+    return "$update_failed"
+}
+
 # Whether the daemon on the tier's database reports that it executes (runs a
 # driver). A failed or unreadable answer is not one: a daemon without the
 # route (a tier other than prod, or an older build) fails the call.
@@ -662,7 +734,7 @@ daemon_executes() {
 # Without this, the installer would exit 0 even if the new daemon exits at
 # every start (#3707).
 start_and_wait_for_daemon() {
-    local log_size=0 start_output="" start_rc=0 last_start_error="" error_detail
+    local log_size start_output="" start_rc=0 last_start_error="" error_detail
     local drain_notice=""
     if [[ "$drain_requested" == true ]]; then
         drain_notice="
@@ -670,12 +742,7 @@ start_and_wait_for_daemon() {
   lift it with:
   \"$destination/Contents/Resources/freesided\" drain -cancel -db \"$db_path\""
     fi
-    # Record the log size before starting so a failure names only an error
-    # written during this run, not a stale line from an earlier one. Use wc -c
-    # rather than stat -f %z because the test suite runs on Linux too.
-    if [[ -f "$stderr_path" ]]; then
-        log_size=$(wc -c <"$stderr_path" | tr -d '[:space:]')
-    fi
+    log_size=$(daemon_log_size)
     echo "install-mac-app: starting the new freesided and waiting up to ${reopen_timeout}s for it to serve"
     start_output=$(app_daemon start 2>&1) || start_rc=$?
     case "$start_rc" in
@@ -736,7 +803,7 @@ pending_update_interrupted() {
 # while the daemon still holds the database lock (retried while `daemon stop`
 # lets go) and once the drain was lifted (exit 3).
 restore_checkpoint() {
-    local reason=$1 sha=$2 rc=0 error_file="$checkpoint_dir/undo-update.stderr"
+    local reason=$1 sha=$2 rc=0 error_file="$checkpoint_dir/undo-update.stderr" daemon_state
     for attempt in $(seq 12); do
         rc=0
         "$checkpoint_dir/freesided" undo-update -db "$db_path" \
@@ -752,24 +819,34 @@ restore_checkpoint() {
     3)
         cat "$error_file" >&2
         echo "install-mac-app: the new freesided lifted the drain, so its database stays; starting it again" >&2
-        app_daemon start ||
-            echo "install-mac-app: the new daemon did not start; start it from the Freeside menu" >&2
+        if app_daemon start; then
+            daemon_state="The new daemon was started again."
+        elif [[ -n "$(daemon_pids)" ]]; then
+            daemon_state="The new daemon is running but hasn't answered yet; leave it running."
+        else
+            daemon_state="The new daemon did not start; start it from the Freeside menu."
+        fi
         rm -rf "$superseded"
         discard_checkpoint
         die "$reason, but the new build had already lifted the update drain, so
   nothing was restored: the new build may have launched work, and the old
-  database would discard it. The new daemon was started again; install a fix.
-  A new build lifts the drain just before its start's ward proof, so a proof
-  still running at the bound ends here too; if that is the cause, update with
-  a larger FREESIDE_MAC_REOPEN_TIMEOUT next time."
+  database would discard it. $daemon_state
+  The new build either failed after it lifted the drain or lifted it just as
+  the undo began. If it doesn't come to serve, read $stderr_path
+  and install a fix."
         ;;
     *)
         cat "$error_file" >&2
-        die "$reason, and the database could not be put back (freesided
-  undo-update exited $rc). The daemon was asked to stop. Re-run the installer to retry
+        if [[ -n "$(daemon_pids)" ]]; then
+            daemon_state="The daemon is still running. Re-run the installer to retry the undo."
+        else
+            daemon_state="The daemon was asked to stop. Re-run the installer to retry
   the undo, or start the new daemon with
-  \"$destination/Contents/MacOS/FreesideMac\" daemon start. The checkpoint
-  stays at $checkpoint_dir."
+  \"$destination/Contents/MacOS/FreesideMac\" daemon start."
+        fi
+        die "$reason, and the database could not be put back (freesided
+  undo-update exited $rc). $daemon_state
+  The checkpoint stays at $checkpoint_dir."
         ;;
     esac
 }
@@ -843,11 +920,16 @@ undo_failed_update() {
         restore_checkpoint "$reason" "$sha"
     fi
     restore_superseded_app "$reason" "$new_digest"
-    app_daemon start ||
+    if ! app_daemon start; then
+        [[ -z "$(daemon_pids)" ]] ||
+            die "$reason. The database and the previous app are back, and its daemon
+  is running but hasn't answered yet. Wait until it answers, then re-run the
+  installer to lift the drain."
         die "$reason. The database and the previous app are back, but its daemon
   did not start. Start it from the Freeside menu, then re-run the installer to
   lift the drain. If it cannot open the database because a newer build
   migrated it since, remove $checkpoint_dir and install a build that can."
+    fi
     cancel_restored_drain ||
         die "$reason. The database and the previous app are back and its daemon
   runs, but its update drain could not be lifted. Re-run the installer, or run
@@ -862,6 +944,7 @@ undo_failed_update() {
 # Resolve an update a killed run left unchecked before building anything,
 # so a re-run never installs over a build that has not reopened.
 resolve_pending_update() {
+    local update_result=$update_failed
     [[ -e "$checkpoint_dir" || -L "$checkpoint_dir" ]] || return 0
     if [[ ! -e "$checkpoint_dir/swapped" ]]; then
         rm -rf "$checkpoint_dir"
@@ -873,14 +956,25 @@ resolve_pending_update() {
     # set-aside database means an undo started, and a daemon answering then
     # may run on a database it created at the empty path, so the undo
     # finishes or refuses instead.
-    if [[ -e "$checkpoint_dir/freeside.db" && ! -e "$db_path.update-failed" ]] &&
-        new_daemon_reopened "$checkpoint_dir/freesided"; then
+    if [[ -e "$checkpoint_dir/freeside.db" && ! -e "$db_path.update-failed" ]]; then
+        update_result=0
+        watch_update "$checkpoint_dir/freesided" 0 || update_result=$?
+    fi
+    case "$update_result" in
+    "$update_serving")
         rm -rf "$superseded"
         discard_checkpoint
         echo "install-mac-app: the previous update's new freesided reopened; removed its checkpoint and the previous app"
-        return 0
-    fi
-    undo_failed_update "a previous install stopped before the new freesided reopened"
+        ;;
+    "$update_still_checking")
+        rm -rf "$superseded"
+        discard_checkpoint
+        die "the previous update is installed, and its freesided is still running its
+  start checks. Leave it running. This run installed nothing; re-run the
+  installer once the daemon answers."
+        ;;
+    *) undo_failed_update "a previous install stopped before the new freesided reopened" ;;
+    esac
 }
 
 # After every argument check and before anything touches the install or state
@@ -1277,7 +1371,6 @@ chmod 755 "$bundled_daemon"
 # double quote in the pathname binds literally instead of being decoded or
 # injecting arguments; see json_string for why a raw interpolation does not
 # fail closed on those bytes.
-stderr_path="$daemon_state_dir/freesided.log"
 plutil -replace ProgramArguments -json \
     "[\"freesided\",\"-environment\",\"$target\",\"-db\",\"$(json_string "$db_path")\",\"-state-dir\",\"$(json_string "$daemon_state_dir")\",\"-listen\",\"$(json_string "$listen_addr")\"]" \
     "$launch_agent_plist" || die "could not bind the daemon program arguments"
@@ -1522,6 +1615,12 @@ else
         drain_requested=false
         trap - EXIT INT TERM
         echo "install-mac-app: no $target daemon is running, so there is nothing to drain"
+    elif grep -Fq "has published no control address yet" "$drain_error"; then
+        trap - EXIT INT TERM
+        cat "$drain_error" >&2
+        die "the running daemon hasn't answered yet, so nothing was replaced. A new
+  build answers once its start checks finish: leave it running, then re-run
+  the installer."
     else
         cat "$drain_error" >&2
         die "the running daemon could not drain, so nothing was replaced. Stop the
@@ -1700,20 +1799,12 @@ if [[ "$launch_after_install" == true || "$drain_requested" == true ]]; then
     open "$destination" || die "could not open $destination"
 fi
 
-# The update stays provisional until the new daemon lifts the drain. A
-# daemon still migrating at the bound is undone too; re-run with a larger
-# FREESIDE_MAC_REOPEN_TIMEOUT if a slow migration is expected. A daemon still
-# proving ward at the bound has already lifted the drain, so undo-update
-# refuses and it is started again and kept (restore_checkpoint).
-#
-# A lifted drain alone doesn't show the new build executes: after a failed
-# composition the daemon starts again without a driver and lifts the drain.
-# So when the replaced daemon executed, the new one must too. Once the drain
-# has lifted nothing can be restored, so one that doesn't is kept and the
-# install fails naming it (#3999).
 if [[ "$checkpoint_taken" == true ]]; then
     echo "install-mac-app: waiting up to ${reopen_timeout}s for the new freesided to start and lift the drain"
-    if wait_for_reopen "$checkpoint_dir/freesided"; then
+    update_result=0
+    watch_update "$checkpoint_dir/freesided" "$reopen_timeout" || update_result=$?
+    case "$update_result" in
+    "$update_serving")
         trap - INT TERM
         new_daemon_executes=true
         if [[ "$old_daemon_executes" == true ]] && ! daemon_executes "$checkpoint_dir/freesided"; then
@@ -1730,7 +1821,22 @@ if [[ "$checkpoint_taken" == true ]]; then
   \"$destination/Contents/Resources/freesided\" execution status -db \"$db_path\"
   then fix the cause and restart the daemon from the Freeside menu."
         echo "install-mac-app: the new freesided started and lifted the drain; removed the checkpoint and the previous app"
-    else
-        undo_failed_update "the new freesided did not start and lift the drain within $reopen_timeout seconds"
-    fi
+        ;;
+    "$update_still_checking")
+        trap - INT TERM
+        rm -rf "$superseded"
+        discard_checkpoint
+        echo "install-mac-app: the update is installed, and the new freesided is still running its
+  start checks. Leave it running; it serves when they finish. The installer
+  hasn't confirmed that it executes; once it answers, check with
+  \"$destination/Contents/Resources/freesided\" execution status -db \"$db_path\""
+        ;;
+    *)
+        failure="the new freesided did not start and lift the drain within $reopen_timeout seconds"
+        if update_drain_lifted; then
+            failure="the new freesided did not keep running"
+        fi
+        undo_failed_update "$failure"
+        ;;
+    esac
 fi

@@ -424,9 +424,28 @@ cat >"$STUB_BIN/sleep" <<'STUB'
 exit 0
 STUB
 
+cat >"$STUB_BIN/log-drain-lift" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' 'time=2026-12-14T14:17:31.000Z level=INFO msg="lifted the update drain a previous build requested" build=sha256:22' \
+    >>"$STUB_CASE_DIR/home/Library/Application Support/Freeside/daemon/freesided.log"
+STUB
+
 cat >"$STUB_BIN/open" <<'STUB'
 #!/usr/bin/env bash
 printf 'open %s\n' "$*" >>"$STUB_CASE_DIR/install-steps"
+[[ -z "${STUB_LIFTS_ON_OPEN:-}" ]] || log-drain-lift
+STUB
+
+cat >"$STUB_BIN/lsof" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$STUB_CASE_DIR/lsof-calls"
+[[ -f "$STUB_CASE_DIR/daemon-pids" ]] || exit 1
+calls=$(wc -l <"$STUB_CASE_DIR/lsof-calls")
+total=$(wc -l <"$STUB_CASE_DIR/daemon-pids")
+((calls <= total)) || calls=$total
+pids=$(sed -n "${calls}p" "$STUB_CASE_DIR/daemon-pids")
+[[ -n "$pids" ]] || exit 1
+printf '%s\n' $pids
 STUB
 
 cat >"$STUB_BIN/ditto" <<'STUB'
@@ -725,6 +744,10 @@ drain)
         echo "freesided: drain: no daemon is running on $3; there is nothing to drain" >&2
         exit 1
         ;;
+    starting)
+        echo "freesided: drain: $3.daemon.lock is held, but its daemon has published no control address yet" >&2
+        exit 1
+        ;;
     unsupported)
         echo 'freesided: control call /update-drain: 404 page not found' >&2
         exit 1
@@ -747,7 +770,13 @@ drain)
         printf '%s\n' "$count" >"$count_file"
         total=$(wc -l <"$STUB_CASE_DIR/drain-statuses")
         ((count <= total)) || count=$total
-        sed -n "${count}p" "$STUB_CASE_DIR/drain-statuses"
+        answer=$(sed -n "${count}p" "$STUB_CASE_DIR/drain-statuses")
+        [[ "$answer" != unanswered-after-lift ]] || log-drain-lift
+        if [[ "$answer" == unanswered* ]]; then
+            echo "freesided: drain: $3.daemon.lock is held, but its daemon has published no control address yet" >&2
+            exit 1
+        fi
+        printf '%s\n' "$answer"
         exit 0
         ;;
     esac
@@ -852,6 +881,7 @@ begin_case() {
     unset STUB_APP_START_RC
     unset STUB_NEW_DAEMON_EXITS
     unset STUB_EXECUTION
+    unset STUB_LIFTS_ON_OPEN
     unset FREESIDE_MAC_REOPEN_TIMEOUT
     unset RUN_STATE_ROOT
     echo "case: $CASE"
@@ -1794,7 +1824,7 @@ reset_case_records() {
         "$CASE_DIR/xcodebuild-called" \
         "$CASE_DIR/codesign-verify-count" "$CASE_DIR/drain-calls" \
         "$CASE_DIR/drain-status-count" "$CASE_DIR/undo-calls" \
-        "$CASE_DIR/new-daemon-started"
+        "$CASE_DIR/new-daemon-started" "$CASE_DIR/lsof-calls"
 }
 
 # Install once with the case's daemon, then mark the installed helper as a
@@ -2090,6 +2120,30 @@ assert_absent "$CASE_DIR/defaults-calls"
 assert_inode "$destination" "$old_inode" "a failed drain replaced the installed app"
 assert_absent "$destination.install-staging"
 
+begin_case "a daemon still checking stops the next install and is left running" drain-starting
+destination=$CASE_DIR/Applications/Freeside.app
+make_recovery_app "$destination"
+old_inode=$(inode "$destination")
+export STUB_BUILD_SUCCEEDS=true
+export STUB_DRAIN=starting
+export STUB_MARKER_SET=true
+run_built_installer
+assert_rc 1
+assert_contains "leave it running, then re-run
+  the installer."
+assert_omits "Stop the"
+assert_steps 'go build' 'drain request'
+assert_absent "$CASE_DIR/defaults-calls"
+assert_inode "$destination" "$old_inode" "a daemon still checking had its app replaced"
+
+begin_case "the unanswered-daemon match is freesided's refusal text" drain-starting-text
+if grep -Fq 'has published no control address yet' "$SCRIPT_DIR/../daemon/cmd/freesided/store_access.go" &&
+    grep -Fq 'has published no control address yet' "$INSTALLER"; then
+    pass=$((pass + 1))
+else
+    report_failure "freesided's unanswered-daemon refusal no longer matches the installer"
+fi
+
 begin_case "--force sends a forced drain and swaps once ready" drain-force
 destination=$CASE_DIR/Applications/Freeside.app
 prod_db="$CASE_DIR/home/Library/Application Support/Freeside/daemon/freeside.db"
@@ -2290,6 +2344,210 @@ fi
 assert_app_is new
 assert_absent "$destination.install-superseded"
 assert_absent "$checkpoint_dir"
+
+daemon_pids_seen() {
+    printf '%s\n' "$@" >"$CASE_DIR/daemon-pids"
+}
+
+assert_update_left_checking() {
+    assert_rc 0
+    assert_contains "the update is installed, and the new freesided is still running its
+  start checks. Leave it running; it serves when they finish."
+    assert_omits "start it from the Freeside menu"
+    assert_file_omits "$CASE_DIR/install-steps" "app daemon"
+    assert_absent "$CASE_DIR/undo-calls"
+    assert_app_is new
+    assert_absent "$destination.install-superseded"
+    assert_absent "$checkpoint_dir"
+}
+
+begin_update_case "a new daemon still checking at the limit is left running" checking-steady
+export STUB_LIFTS_ON_OPEN=true
+export STUB_UNDO_RC=3
+drain_statuses "$READY" unanswered
+daemon_pids_seen 4101
+run_built_installer
+assert_update_left_checking
+assert_contains "hasn't confirmed that it executes; once it answers, check with
+  \"$destination/Contents/Resources/freesided\" execution status -db \"$prod_db\""
+
+begin_update_case "a new daemon replaced once after the lift and then steady is left running" \
+    checking-replaced-once
+export STUB_LIFTS_ON_OPEN=true
+export STUB_UNDO_RC=3
+drain_statuses "$READY" unanswered
+daemon_pids_seen 4101 "" 4102
+run_built_installer
+assert_update_left_checking
+
+assert_lifted_update_failed() {
+    assert_rc 1
+    assert_contains "the new build had already lifted the update drain, so
+  nothing was restored"
+    assert_exists "$CASE_DIR/undo-calls"
+    assert_app_is new
+    assert_absent "$destination.install-superseded"
+    assert_absent "$checkpoint_dir"
+}
+
+waited_a_minute=(unanswered unanswered unanswered unanswered unanswered unanswered
+    unanswered unanswered unanswered unanswered unanswered unanswered)
+
+begin_update_case "a new daemon that lifts the drain and exits fails the install" checking-exited
+export FREESIDE_MAC_REOPEN_TIMEOUT=60
+export STUB_LIFTS_ON_OPEN=true
+export STUB_UNDO_RC=3
+export STUB_APP_START_RC=4
+drain_statuses "$READY" unanswered
+daemon_pids_seen "${waited_a_minute[@]//unanswered/4101}" ""
+run_built_installer
+assert_lifted_update_failed
+assert_contains "The new daemon did not start; start it from the Freeside menu."
+
+begin_update_case "a new daemon that lifts the drain and keeps crashing fails the install" \
+    checking-crash-loop
+export STUB_LIFTS_ON_OPEN=true
+export STUB_UNDO_RC=3
+export STUB_APP_START_RC=4
+drain_statuses "$READY" unanswered
+daemon_pids_seen 4101 4102 4103
+run_built_installer
+assert_lifted_update_failed
+assert_contains "The new daemon is running but hasn't answered yet; leave it running."
+assert_omits "start it from the Freeside menu"
+
+begin_update_case "time a daemon ran before it lifted the drain doesn't count as steady" \
+    checking-late-lift-crash-loop
+export FREESIDE_MAC_REOPEN_TIMEOUT=60
+export STUB_UNDO_RC=3
+drain_statuses "$READY" "${waited_a_minute[@]}" unanswered-after-lift unanswered
+daemon_pids_seen "${waited_a_minute[@]//unanswered/4101}" 4101 4102 4103
+run_built_installer
+assert_lifted_update_failed
+assert_contains "the new freesided did not keep running, but"
+assert_omits "did not start and lift the drain"
+
+begin_update_case "the old daemon's exit doesn't count as a replacement after the lift" \
+    checking-late-lift-steady
+export STUB_UNDO_RC=3
+drain_statuses "$READY" unanswered unanswered-after-lift unanswered
+daemon_pids_seen 4100 4101 4102
+run_built_installer
+assert_update_left_checking
+
+assert_update_undone() {
+    assert_rc 1
+    assert_contains "undid the update: $1"
+    assert_app_is old
+    assert_absent "$destination.install-superseded"
+    assert_absent "$checkpoint_dir"
+}
+limit_reached="the new freesided did not start and lift the drain within 10 seconds"
+
+begin_update_case "a steady new daemon that never lifts the drain is undone" checking-not-lifted
+drain_statuses "$READY" unanswered
+daemon_pids_seen 4101
+run_built_installer
+assert_update_undone "$limit_reached"
+
+begin_update_case "a lift logged before this update doesn't count" checking-stale-lift
+mkdir -p "$state_dir"
+printf 'time=2026-12-01T00:00:00.000Z level=INFO msg="lifted the update drain a previous build requested" build=sha256:21\n' \
+    >"$state_dir/freesided.log"
+drain_statuses "$READY" unanswered
+daemon_pids_seen 4101
+run_built_installer
+assert_update_undone "$limit_reached"
+
+begin_update_case "a refused undo of a running daemon never says to start it" checking-undo-refused
+export STUB_UNDO_RC=1
+drain_statuses "$READY" unanswered
+daemon_pids_seen 4101
+run_built_installer
+assert_rc 1
+assert_contains "The daemon is still running. Re-run the installer to retry the undo."
+assert_omits "daemon start"
+assert_exists "$checkpoint_dir/freeside.db"
+assert_exists "$destination.install-superseded"
+
+begin_update_case "an undo whose old daemon is slow to answer never says to start it" \
+    checking-old-daemon-slow
+export STUB_APP_START_RC=4
+drain_statuses "$READY" unanswered
+daemon_pids_seen 4101
+run_built_installer
+assert_rc 1
+assert_contains "is running but hasn't answered yet. Wait until it answers, then re-run the
+  installer to lift the drain."
+assert_omits "from the Freeside menu"
+assert_app_is old
+assert_exists "$checkpoint_dir/swapped"
+
+begin_interrupted_lifted_update() {
+    begin_update_case "$1" "$2"
+    export STUB_LIFTS_ON_OPEN=true
+    export STUB_TERM_ON_SLEEP=true
+    drain_statuses "$READY" unanswered
+    daemon_pids_seen 4101
+    run_built_installer
+    assert_rc 130
+    assert_exists "$checkpoint_dir/freeside.db"
+    assert_exists "$destination.install-superseded"
+    unset STUB_TERM_ON_SLEEP
+    reset_case_records
+    drain_statuses unanswered
+}
+stopped_earlier="a previous install stopped before the new freesided reopened"
+
+begin_interrupted_lifted_update "a re-run leaves a new daemon that is still checking running" \
+    checking-resume
+export STUB_UNDO_RC=3
+run_built_installer
+assert_rc 1
+assert_contains "the previous update is installed, and its freesided is still running its
+  start checks. Leave it running. This run installed nothing; re-run the
+  installer once the daemon answers."
+assert_file_omits "$CASE_DIR/install-steps" "go build"
+assert_file_omits "$CASE_DIR/install-steps" "app daemon"
+assert_absent "$CASE_DIR/undo-calls"
+assert_app_is new
+assert_absent "$destination.install-superseded"
+assert_absent "$checkpoint_dir"
+
+begin_interrupted_lifted_update "a re-run with a checkpoint from an older installer undoes the update" \
+    checking-resume-no-log-size
+grep -v '^LOG_SIZE=' "$checkpoint_dir/update.env" >"$CASE_DIR/older-update.env"
+cp "$CASE_DIR/older-update.env" "$checkpoint_dir/update.env"
+run_built_installer
+assert_update_undone "$stopped_earlier"
+
+begin_interrupted_lifted_update "a re-run with a truncated daemon log undoes the update" \
+    checking-resume-truncated-log
+: >"$state_dir/freesided.log"
+run_built_installer
+assert_update_undone "$stopped_earlier"
+
+begin_interrupted_lifted_update "a re-run with no daemon log undoes the update" \
+    checking-resume-no-log
+rm "$state_dir/freesided.log"
+run_built_installer
+assert_update_undone "$stopped_earlier"
+
+begin_interrupted_lifted_update "a re-run with an unreadable daemon log undoes the update" \
+    checking-resume-unreadable-log
+rm "$state_dir/freesided.log"
+mkdir "$state_dir/freesided.log"
+run_built_installer
+assert_update_undone "$stopped_earlier"
+
+begin_case "the lifted-drain match is freesided's log text" drain-lift-text
+if grep -Fq 'logger.Info("lifted the update drain a previous build requested"' \
+    "$SCRIPT_DIR/../daemon/internal/daemoncompose/update_drain.go" &&
+    grep -Fq 'msg="lifted the update drain a previous build requested"' "$INSTALLER"; then
+    pass=$((pass + 1))
+else
+    report_failure "freesided's lifted-drain log text no longer matches the installer"
+fi
 
 # Any other refusal keeps everything a re-run needs: the owner-only
 # checkpoint, the new freesided, and the previous app.
