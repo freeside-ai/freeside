@@ -93,17 +93,20 @@
 # FREESIDE_MAC_REOPEN_TIMEOUT seconds (default 300) for the new daemon to
 # serve with the drain lifted. The wait ends one of three ways:
 #
-# - It serves. The checkpoint and the replaced app are deleted. When the
-#   replaced daemon reported that it executes (`freesided execution status`),
-#   the new one must report the same, or the installer keeps the new build,
-#   restores nothing (the drain has lifted), and exits nonzero (#3999).
-# - It is still checking (#4724). A new build lifts the drain before its start
-#   checks and answers only after them. At the limit, when freesided.log shows
-#   the lift and one process has since held freeside.db.daemon.lock for about
-#   a minute, the installer leaves the daemon running, deletes the checkpoint
-#   and the replaced app, says that it hasn't confirmed that the daemon
-#   executes, and exits 0. It allows one replaced process after it sees the
-#   lift, and checks for up to two minutes past the limit.
+# - It serves and its start checks end. The checkpoint and the replaced app
+#   are deleted. When the replaced daemon reported that it executes
+#   (`freesided execution status`), the new one must report the same, or the
+#   installer keeps the new build, restores nothing (the drain has lifted),
+#   and exits nonzero (#3999).
+# - It is still checking (#4724). A new build lifts the drain when it begins
+#   serving, before its start checks, so the installer waits until
+#   `execution status` stops reporting "checking". At the limit, when the
+#   daemon's answer or freesided.log shows the lift and one process has since
+#   held freeside.db.daemon.lock for about a minute, the installer leaves the
+#   daemon running, deletes the checkpoint and the replaced app, says that it
+#   hasn't confirmed that the daemon executes, and exits 0. It allows one
+#   replaced process after it sees the lift, and checks for up to two minutes
+#   past the limit.
 # - It failed. The installer stops the daemon, runs `freesided undo-update` to
 #   put the checkpointed database back, restores the replaced app, starts it,
 #   cancels the drain, and exits nonzero naming the step that failed. A log
@@ -657,12 +660,17 @@ new_daemon_reopened() {
         <<<"$readiness" 2>/dev/null)" == true ]]
 }
 
-# Polls every 5 seconds until the bound. It counts polls rather than reading
-# the clock, so slow status calls stretch the wait instead of skipping polls.
+daemon_checking() {
+    local daemon_bin=$1 status
+    status=$("$daemon_bin" execution status -db "$db_path" 2>/dev/null) || return 1
+    [[ "$(jq -r 'if type == "object" then .checking == true else false end' \
+        <<<"$status" 2>/dev/null)" == true ]]
+}
+
 wait_for_reopen() {
     local daemon_bin=$1 polls=$(((reopen_timeout + 4) / 5)) poll
     for ((poll = 0; poll <= polls; poll++)); do
-        new_daemon_reopened "$daemon_bin" && return 0
+        new_daemon_reopened "$daemon_bin" && ! daemon_checking "$daemon_bin" && return 0
         ((poll == polls)) || sleep 5
     done
     return 1
@@ -686,14 +694,19 @@ readonly update_serving=0 update_failed=1 update_still_checking=2
 watch_update() {
     local daemon_bin=$1 polls=$((($2 + 4) / 5)) poll
     local steady_polls=12 extra_polls=24 allowed_replacements=1
-    local lifted=false lifted_before pids tracked_pid="" steady=0 replacements=0
+    local lifted_before answered pids tracked_pid="" steady=0 replacements=0
+    update_lift_seen=false
     for ((poll = 0; poll <= polls + extra_polls; poll++)); do
         ((poll == 0)) || sleep 5
-        new_daemon_reopened "$daemon_bin" && return "$update_serving"
+        answered=false
+        if new_daemon_reopened "$daemon_bin"; then
+            daemon_checking "$daemon_bin" || return "$update_serving"
+            answered=true
+        fi
 
-        lifted_before=$lifted
-        if [[ "$lifted" == false ]] && update_drain_lifted; then
-            lifted=true
+        lifted_before=$update_lift_seen
+        if [[ "$update_lift_seen" == false ]] && { [[ "$answered" == true ]] || update_drain_lifted; }; then
+            update_lift_seen=true
             steady=0
         fi
         pids=$(daemon_pids)
@@ -710,11 +723,11 @@ watch_update() {
         fi
 
         ((poll >= polls)) || continue
-        [[ "$lifted" == true ]] || return "$update_failed"
+        [[ "$update_lift_seen" == true ]] || return "$update_failed"
         ((replacements <= allowed_replacements)) || return "$update_failed"
         ((steady < steady_polls)) || return "$update_still_checking"
         ((poll != polls)) ||
-            echo "install-mac-app: the new freesided lifted the drain but doesn't answer yet; checking for up to $((extra_polls * 5))s more that it keeps running"
+            echo "install-mac-app: the new freesided lifted the drain but hasn't finished its start checks; checking for up to $((extra_polls * 5))s more that it keeps running"
     done
     return "$update_failed"
 }
@@ -971,7 +984,7 @@ resolve_pending_update() {
         discard_checkpoint
         die "the previous update is installed, and its freesided is still running its
   start checks. Leave it running. This run installed nothing; re-run the
-  installer once the daemon answers."
+  installer once they finish."
         ;;
     *) undo_failed_update "a previous install stopped before the new freesided reopened" ;;
     esac
@@ -1615,12 +1628,12 @@ else
         drain_requested=false
         trap - EXIT INT TERM
         echo "install-mac-app: no $target daemon is running, so there is nothing to drain"
-    elif grep -Fq "has published no control address yet" "$drain_error"; then
+    elif grep -Fq -e "has published no control address yet" \
+        -e "is still running its start-up checks" "$drain_error"; then
         trap - EXIT INT TERM
         cat "$drain_error" >&2
-        die "the running daemon hasn't answered yet, so nothing was replaced. A new
-  build answers once its start checks finish: leave it running, then re-run
-  the installer."
+        die "the running daemon is still starting, so nothing was replaced. It drains
+  once its start checks finish: leave it running, then re-run the installer."
     else
         cat "$drain_error" >&2
         die "the running daemon could not drain, so nothing was replaced. Stop the
@@ -1827,13 +1840,13 @@ if [[ "$checkpoint_taken" == true ]]; then
         rm -rf "$superseded"
         discard_checkpoint
         echo "install-mac-app: the update is installed, and the new freesided is still running its
-  start checks. Leave it running; it serves when they finish. The installer
-  hasn't confirmed that it executes; once it answers, check with
+  start checks. Leave it running; it executes once they pass. The installer
+  hasn't confirmed that it executes; once they finish, check with
   \"$destination/Contents/Resources/freesided\" execution status -db \"$db_path\""
         ;;
     *)
         failure="the new freesided did not start and lift the drain within $reopen_timeout seconds"
-        if update_drain_lifted; then
+        if [[ "$update_lift_seen" == true ]] || update_drain_lifted; then
             failure="the new freesided did not keep running"
         fi
         undo_failed_update "$failure"
