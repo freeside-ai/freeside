@@ -389,13 +389,11 @@ private enum FreesideMenuIcon {
                 NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: 4.5, yRadius: 4.5)
                     .fill()
                 tinted(mark, ink).draw(in: rect.insetBy(dx: 2, dy: 2))
-                if badgeColor != nil {
-                    NSGraphicsContext.current?.compositingOperation = .clear
-                    NSBezierPath(ovalIn: dot.insetBy(dx: -1.5, dy: -1.5)).fill()
-                    NSGraphicsContext.current?.compositingOperation = .sourceOver
-                }
             }
             if let badgeColor {
+                NSGraphicsContext.current?.compositingOperation = .clear
+                NSBezierPath(ovalIn: dot.insetBy(dx: -1.5, dy: -1.5)).fill()
+                NSGraphicsContext.current?.compositingOperation = .sourceOver
                 badgeColor.setFill()
                 NSBezierPath(ovalIn: dot).fill()
             }

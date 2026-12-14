@@ -1,6 +1,6 @@
 ---
 title: Freeside Project Plan
-revision: 167
+revision: 168
 status: active
 updated: 2026-12-14
 ---
@@ -8975,30 +8975,21 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 167 ("Let An Extra Host Run CI"):
+Revision 168 ("A1 Taper Replaces The Signet Mark"):
 
-1. **An extra execution host may also be a self-hosted Actions runner for a
-   managed repository, for limited use** (Sections
-   [5.5](#55-the-ci-trust-boundary), CI Runners on Execution Hosts, and
-   [14](#14-risks)). The runner uses its own standard
-   account, never the run account. Outside forks wait for the owner's
-   approval, and the repository's workflows send only approved pull requests,
-   handed-back ones being reworked, and default-branch pushes there. The
-   trust profile records the acceptance. This narrows revision 137's
-   prohibition, which still holds for the daemon's host and for every host's
-   run account.
-2. **The owner accepts that workflow routing isn't a wall** (Section
-   [14](#14-risks)). Code from any branch of the repository, whoever or
-   whatever wrote it, can run on that host, as the runner's account, before
-   the owner reviews it.
+1. **The mark is A1 Taper** (Section [15](#15-naming-and-references), Visual
+   Identity): a legible F on a pointed spindle, ringed by a tapered orbit that
+   ends in a satellite. It replaces the signet box in the plan and the key the
+   app shipped, on the Mac and iPhone icons, the development icon, and the Mac
+   menu bar. The rule that the letter is only implied goes with them. The rule
+   that identity assets never depict the agent stays.
 
-Rejected: taking the runners off the execution hosts, because GitHub's hosted
-macOS queue held up approved pull requests; and holding every workflow edit
-Freeside makes, because the owner chose to let those publish (revision 118).
+Rejected: the original key, Latchkey, Daybreak 2, the other spindle cuts, and
+the spindle as an i. The name, typography, interface palette, and status
+behavior don't change.
 
-(Owner decision, 2026-12-14, during the #4617 cutover; the owner accepts the
-revision by merging its pull request;
-[decision note](../devlog/2026-12-14-1025-ci-runners-on-extra-hosts.md).)
+(Owner decision, 2026-12-14, #4739; the owner accepts the revision by merging
+its pull request; [decision note](../devlog/2026-12-14-1331-a1-taper-mark.md).)
 
 ## 14. Risks
 
@@ -9067,13 +9058,14 @@ names.
 - Appearance follows the viewer's system setting. The distinction carries
   meaning; it does not mark who the audience is.
 - Semantic colors never borrow the accent. Green remains success and go.
-- The mark is **the signet box**, a plain chambered box whose inlaid dividers
-  suggest the maker's initial.
+- The mark is **A1 Taper**: a legible F on a pointed spindle, ringed by a
+  tapered orbit that ends in a satellite.
 - Identity assets never depict the agent.
 
 The full identity system and rejected alternatives are in
-`devlog/2026-07-17-0050-brand-register.md`, and the grounds in
-`devlog/2026-10-30-1229-neutral-grounds.md`.
+`devlog/2026-07-17-0050-brand-register.md`, the grounds in
+`devlog/2026-10-30-1229-neutral-grounds.md`, and the current mark in
+`devlog/2026-12-14-1331-a1-taper-mark.md`.
 
 ### Coordination Names
 
