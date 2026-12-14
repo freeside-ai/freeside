@@ -1,4 +1,4 @@
-# Freeside
+# <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/taper-mark-dusk.svg"><img src="docs/assets/taper-mark-day.svg" alt="" width="32" height="32"></picture>&nbsp;Freeside
 
 Freeside is an agentic development environment (ADE) where you direct coding
 agents through a task from its first description to a pull request ready for
