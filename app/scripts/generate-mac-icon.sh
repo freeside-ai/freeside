@@ -1,35 +1,39 @@
 #!/usr/bin/env bash
-# Rebuild the dark Icon Composer source from the accepted light master.
+# Renders the production icon's two Icon Composer layers,
+# Apps/macOS/AppIcon.icon/Assets/Freeside-{light,dark}.png, from the
+# one-color A1 Taper mark (Apps/macOS/FreesideTaperMono.svg). The mark's
+# 100-unit square is centered at 74% of the icon on a full-bleed ground;
+# the system applies the mask. Needs rsvg-convert and magick; output is
+# byte-stable across runs.
 set -euo pipefail
 
-app_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-source_image="$app_dir/Apps/macOS/AppIcon.icon/Assets/Freeside-light.png"
-dark_image="$app_dir/Apps/macOS/AppIcon.icon/Assets/Freeside-dark.png"
-scratch_dir="$(mktemp -d)"
-trap 'rm -rf "$scratch_dir"' EXIT
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source="$here/../Apps/macOS/FreesideTaperMono.svg"
+assets="$here/../Apps/macOS/AppIcon.icon/Assets"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
 
-command -v magick >/dev/null 2>&1 || {
-    echo "generate-mac-icon: ImageMagick's magick command is required" >&2
-    exit 1
+for tool in rsvg-convert magick; do
+    command -v "$tool" >/dev/null 2>&1 || {
+        echo "generate-mac-icon: $tool is required" >&2
+        exit 1
+    }
+done
+
+size=1024
+mark_size=758
+
+render() {
+    local mark=$1 ground=$2 out=$3
+    sed "s/currentColor/$mark/" "$source" >"$work/mark.svg"
+    rsvg-convert -w "$mark_size" -h "$mark_size" "$work/mark.svg" -o "$work/mark.png"
+    magick -size "${size}x${size}" "xc:$ground" \
+        "$work/mark.png" -gravity center -compose Over -composite \
+        -depth 8 -alpha set -define png:color-type=6 \
+        -define png:exclude-chunks=date,time \
+        "PNG32:$out"
 }
 
-dimensions="$(magick identify -format '%wx%h' "$source_image")"
-[[ "$dimensions" == "1024x1024" ]] || {
-    echo "generate-mac-icon: expected a 1024x1024 light master, got $dimensions" >&2
-    exit 1
-}
-
-magick "$source_image" \
-    -colorspace gray -level 50%,85% \
-    -fill black \
-    -draw 'rectangle 0,0 264,1023 rectangle 684,0 1023,1023 rectangle 0,0 1023,100 rectangle 0,924 1023,1023' \
-    "$scratch_dir/dark-mask.png"
-
-magick -size 1024x1024 xc:'#131416' \
-    \( -size 1024x1024 xc:'#C2912E' "$scratch_dir/dark-mask.png" \
-    -alpha off -compose CopyOpacity -composite \) \
-    -compose Over -composite -depth 8 -alpha set \
-    -define png:color-type=6 -define png:exclude-chunks=date,time \
-    "PNG32:$dark_image"
-
-echo "Generated $dark_image"
+render '#EEEEEB' '#212120' "$assets/Freeside-light.png"
+render '#C2912E' '#131416' "$assets/Freeside-dark.png"
+echo "wrote $assets/Freeside-light.png and Freeside-dark.png"
