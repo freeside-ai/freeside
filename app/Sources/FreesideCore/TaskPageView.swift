@@ -2220,6 +2220,15 @@ enum TaskTimelinePresentation {
         events(timeline).first { $0.kind == .pr_opened }
     }
 
+    static func pullRequestNumber(
+        _ task: Components.Schemas.Task, timeline: Components.Schemas.TaskTimeline?,
+        runs: [Components.Schemas.RunSnapshot], openItems: [Components.Schemas.AttentionItem]
+    ) -> Int? {
+        completion(task, runs: runs)?.pr_number
+            ?? timeline.flatMap(pullRequestOpened)?.pr_number
+            ?? openItems.lazy.compactMap { $0.pr_reference?.value1.number }.first
+    }
+
     enum DocumentLink: Equatable {
         case issue(number: Int, url: URL?)
         case prompt(digest: String)

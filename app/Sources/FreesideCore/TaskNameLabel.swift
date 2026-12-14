@@ -7,6 +7,7 @@ struct TaskNameLabel: View {
     var monoFont: Font = FreesideFont.monoCallout
     var color: Color = .ink
     var lineLimit: Int? = 2
+    var truncation: Text.TruncationMode = .middle
     var drawsAgentMark = true
 
     var body: some View {
@@ -24,7 +25,7 @@ struct TaskNameLabel: View {
         return
             text
             .lineLimit(lineLimit)
-            .truncationMode(.middle)
+            .truncationMode(truncation)
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isStaticText)
             .accessibilityLabel(name.source == .agent ? name.text + Self.agentMark : name.text)

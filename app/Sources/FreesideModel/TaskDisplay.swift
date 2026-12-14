@@ -611,10 +611,63 @@ package enum TaskDisplay {
         task.issue.map { "#\($0.value1.issue_number)" }
     }
 
-    package static func finishedContext(_ task: Components.Schemas.Task, showsIdentifier: Bool) -> String? {
+    package enum ForgeReference: Equatable {
+        case issue(Int)
+        case pullRequest(Int)
+
+        package var number: Int {
+            switch self {
+            case .issue(let number), .pullRequest(let number): number
+            }
+        }
+
+        package var spoken: String {
+            switch self {
+            case .issue(let number): "Issue \(number)"
+            case .pullRequest(let number): "Pull request \(number)"
+            }
+        }
+    }
+
+    package struct ContextLine: Equatable {
+        package let project: String
+        package let references: [ForgeReference]
+        package let markers: [String]
+        package let spoken: String
+
+        package init(project: String, references: [ForgeReference] = [], markers: [String] = [], spoken: String) {
+            self.project = project
+            self.references = references
+            self.markers = markers
+            self.spoken = spoken
+        }
+
+        package func followed(by marker: String) -> ContextLine {
+            ContextLine(
+                project: project, references: references, markers: markers + [marker],
+                spoken: "\(spoken) · \(marker)")
+        }
+    }
+
+    private static func contextLine(
+        _ task: Components.Schemas.Task, pullRequest: Int?, spokenPhase: String? = nil
+    ) -> ContextLine {
+        let references =
+            [task.issue.map { .issue($0.value1.issue_number) }, pullRequest.map(ForgeReference.pullRequest)]
+            .compactMap { $0 }
+        let project = projectName(task)
+        return ContextLine(
+            project: project, references: references,
+            spoken: ([project] + references.map(\.spoken) + [spokenPhase].compactMap { $0 })
+                .joined(separator: " · "))
+    }
+
+    package static func finishedContext(
+        _ task: Components.Schemas.Task, pullRequest: Int? = nil, showsIdentifier: Bool
+    ) -> ContextLine? {
         guard task.issue != nil || showsIdentifier else { return nil }
-        let identifier = showsIdentifier ? [ShortIdentifier.short(task.id)] : []
-        return ([pageIdentity(task)] + identifier).joined(separator: " · ")
+        let context = contextLine(task, pullRequest: pullRequest)
+        return showsIdentifier ? context.followed(by: ShortIdentifier.short(task.id)) : context
     }
 
     package static func metaLine(_ task: Components.Schemas.Task, now: Date, labelsActivity: Bool = true) -> String {
@@ -628,10 +681,7 @@ package enum TaskDisplay {
     }
 
     package static func rowTime(_ task: Components.Schemas.Task, now: Date) -> String {
-        if now.timeIntervalSince(task.last_activity_at) < 86_400 {
-            return AttentionDisplay.relativeRowTime(task.last_activity_at, now: now)
-        }
-        return FreesideFormat.shortTime(task.last_activity_at, now: now)
+        AttentionDisplay.relativeRowTime(task.last_activity_at, now: now)
     }
 
     package static func currentPhaseAndRound(_ position: Position?) -> String? {
@@ -643,35 +693,39 @@ package enum TaskDisplay {
         ([projectName(task)] + [issueReference(task)].compactMap { $0 }).joined(separator: " · ")
     }
 
-    package static func rowContext(_ task: Components.Schemas.Task, position: Position?) -> String {
-        ([pageIdentity(task)] + [currentPhaseAndRound(position)].compactMap { $0 }).joined(separator: " · ")
+    package static func rowContext(
+        _ task: Components.Schemas.Task, position: Position?, pullRequest: Int? = nil
+    ) -> ContextLine {
+        contextLine(task, pullRequest: pullRequest, spokenPhase: currentPhaseAndRound(position))
     }
 
     package struct SectionRow: Equatable {
         package let keyword: String
-        package let context: String
+        package let context: ContextLine
         package let cut: StateChipCut
     }
 
     package static let parked = "Parked"
 
     package static func workingRow(
-        _ task: Components.Schemas.Task, position: Position?, stage: CurrentStage?
+        _ task: Components.Schemas.Task, position: Position?, stage: CurrentStage?, pullRequest: Int? = nil
     ) -> SectionRow {
         let status = position?.status ?? rowStatus(task)
+        let context = rowContext(task, position: position, pullRequest: pullRequest)
         let cut = statusCut(task, position: position)
         switch status {
         case queued, onHold:
-            let context = [projectName(task), issueReference(task), position?.hold].compactMap { $0 }
-            return SectionRow(keyword: parked, context: context.joined(separator: " · "), cut: cut)
+            let identity = contextLine(task, pullRequest: pullRequest)
+            return SectionRow(
+                keyword: parked, context: (position?.hold).map(identity.followed) ?? identity, cut: cut)
         case inProgress:
             let name = task.current_position?.value1.stage.map(RunDisplay.canonicalStageName)
             let keyword =
                 (stage?.stage ?? name.flatMap(Components.Schemas.StageName.init(rawValue:)))
                 .map(gerund) ?? status
-            return SectionRow(keyword: keyword, context: rowContext(task, position: position), cut: cut)
+            return SectionRow(keyword: keyword, context: context, cut: cut)
         default:
-            return SectionRow(keyword: status, context: rowContext(task, position: position), cut: cut)
+            return SectionRow(keyword: status, context: context, cut: cut)
         }
     }
 
@@ -685,10 +739,12 @@ package enum TaskDisplay {
         }
     }
 
-    package static func finishedRow(_ task: Components.Schemas.Task, position: Position?) -> SectionRow {
+    package static func finishedRow(
+        _ task: Components.Schemas.Task, position: Position?, pullRequest: Int? = nil
+    ) -> SectionRow {
         SectionRow(
-            keyword: position?.status ?? rowStatus(task), context: rowContext(task, position: position),
-            cut: .faint)
+            keyword: position?.status ?? rowStatus(task),
+            context: rowContext(task, position: position, pullRequest: pullRequest), cut: .faint)
     }
 
     package static func exactActivityTimestamp(_ task: Components.Schemas.Task) -> String {

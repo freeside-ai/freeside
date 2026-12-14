@@ -123,7 +123,7 @@ import Testing
         #expect(heldLines.facts.contains { $0.hasPrefix("Hold: ") })
     }
 
-    @Test func rowContextCarriesTheCurrentPhaseAndRound() {
+    @Test func rowContextDrawsTheProjectAndIssueAndSpeaksThePhaseAndRound() {
         let expected: [String: String?] = [
             "Queued": "Implementation · Round 1", "Approval required": "Specification",
             "Implementation": "Implementation · Round 1", "Review": "Review",
@@ -135,9 +135,13 @@ import Testing
         for (name, phase) in expected {
             let fixture = TaskProgressFixtures.make(name)
             #expect(TaskDisplay.currentPhaseAndRound(fixture.position) == phase, "\(name)")
+            let context = TaskDisplay.rowContext(fixture.task, position: fixture.position)
+            #expect(context.project == "freeside", "\(name)")
+            #expect(context.references == [.issue(654)], "\(name)")
+            #expect(context.markers.isEmpty, "\(name)")
             #expect(
-                TaskDisplay.rowContext(fixture.task, position: fixture.position)
-                    == (["freeside", "#654"] + [phase].compactMap { $0 }).joined(separator: " · "), "\(name)")
+                context.spoken
+                    == (["freeside", "Issue 654"] + [phase].compactMap { $0 }).joined(separator: " · "), "\(name)")
         }
     }
 
@@ -148,7 +152,7 @@ import Testing
         #expect(lines.phases?.contains("Verification") == true)
         #expect(lines.facts.first == "Round 1")
         #expect(lines.facts.contains { $0.hasPrefix("Hold: ") })
-        #expect(!TaskDisplay.rowContext(held.task, position: position).contains("Hold"))
+        #expect(!TaskDisplay.rowContext(held.task, position: position).spoken.contains("Hold"))
         #expect(TaskDisplay.stopConfirmation(held.task) == nil)
 
         var stopped = TaskProgressFixtures.make("Stopped").task
@@ -158,12 +162,12 @@ import Testing
         #expect(TaskDisplay.rowLines(stopped, position: nil).facts == ["Stop Confirmation Recorded"])
     }
 
-    @Test func rowTimeIsCoarseUnderADay() {
+    @Test func rowTimeIsCoarseAtEveryAge() {
         let task = TaskProgressFixtures.make("Implementation").task
         let recent = task.last_activity_at.addingTimeInterval(300)
         let old = task.last_activity_at.addingTimeInterval(3 * 86_400)
         #expect(TaskDisplay.rowTime(task, now: recent) == "5m")
-        #expect(TaskDisplay.rowTime(task, now: old) == FreesideFormat.shortTime(task.last_activity_at, now: old))
+        #expect(TaskDisplay.rowTime(task, now: old) == "3d")
         #expect(TaskDisplay.metaLine(task, now: recent) == "freeside · #654 · last active 5m ago")
     }
 

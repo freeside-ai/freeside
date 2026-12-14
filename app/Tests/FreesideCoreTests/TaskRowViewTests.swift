@@ -182,23 +182,25 @@ import Testing
         }
         #expect(rows.map(\.glyph) == ["minus.circle", "stop.circle", "checkmark.circle"])
         #expect(rows.map(\.spokenStatus) == [["Abandoned"], ["Stopped"], ["Finished"]])
-        #expect(rows.map(\.context) == retries.map { "freeside · #80 · \(ShortIdentifier.short($0.id))" })
+        #expect(rows.map(\.context?.markers) == retries.map { [ShortIdentifier.short($0.id)] })
         let now = try #require(retries.map(\.last_activity_at).max()).addingTimeInterval(60)
         for (row, task) in zip(rows, retries) {
             let label = row.spokenLabel(at: now)
             #expect(label.components(separatedBy: ShortIdentifier.short(task.id)).count == 2, "\(label)")
             #expect(label.contains("created "), "\(label)")
+            #expect(label.contains("freeside · Issue 80 · "), "\(label)")
         }
 
         let failed = FinishedRowView(subject: .task(retries[1], status: "Execution Failed", showsIdentifier: false))
         #expect(failed.spokenStatus == ["Stopped", "Execution Failed"])
-        #expect(failed.context == "freeside · #80")
+        #expect(failed.context?.markers == [])
+        #expect(failed.spokenLabel(at: now).contains("freeside · Issue 80"))
         let legacy = try #require(TaskFixtures.defaultTasks().first { $0.task.id == TaskFixtures.legacyTaskID }).task
         #expect(FinishedRowView(subject: .task(legacy, status: "Finished", showsIdentifier: false)).context == nil)
         let question = AttentionFixtures.fixture(type: .agent_question).item
         let item = FinishedRowView(subject: .item(question))
         #expect(item.glyph == nil)
-        #expect(item.context?.hasPrefix(AttentionDisplay.rowContext(question).project.value) == true)
+        #expect(item.context?.project == AttentionDisplay.rowContext(question).project.value)
     }
 
     @Test @MainActor func finishedRowsOfWithdrawnCardsNameTheirKindReasonAndSubject() throws {
@@ -405,12 +407,64 @@ import Testing
         let datedNow = legacy.last_activity_at.addingTimeInterval(3 * 86_400)
         #expect(
             TaskDisplay.metaLine(legacy, now: datedNow, labelsActivity: false)
-                == "freeside · \(FreesideFormat.shortTime(legacy.last_activity_at, now: datedNow))")
+                == "freeside · 3d")
         #expect(TaskDisplay.issueReference(legacy) == nil)
         #expect(TaskDisplay.sourceLine(retry) == "Source: freeside-ai/freeside#724")
         #expect(TaskDisplay.sourceLine(legacy) == "Source: none recorded")
         #expect(TaskDisplay.exactActivityTimestamp(retry) == retry.last_activity_at.formatted(.iso8601))
     }
+
+    #if os(macOS)
+        @Test @MainActor func aWorkingRowSpeaksItsReferencesAndTheStageAndRoundItNoLongerDraws() throws {
+            let fixture = TaskProgressFixtures.make("Implementation")
+            let row = TaskDisplay.workingRow(
+                fixture.task, position: fixture.position, stage: nil, pullRequest: 662)
+            #expect(row.context.references == [.issue(654), .pullRequest(662)])
+            let read = try AccessibilityInsertionProbe.measuredInsertion(
+                of: TaskRowView(
+                    task: fixture.task, position: fixture.position,
+                    now: fixture.task.last_activity_at.addingTimeInterval(3 * 86_400), sectionRow: row))
+            #expect(
+                read.spoken == [
+                    "IMPLEMENTING", "AGENT", "3d", "\(fixture.task.display_names.task.text)  AGENT",
+                    "freeside · Issue 654 · Pull request 662 · Implementation · Round 1",
+                    TaskDisplay.rowLines(fixture.task, position: fixture.position).all.dropFirst()
+                        .joined(separator: ", "),
+                ])
+            #expect(read.recursing.isEmpty)
+        }
+
+        @Test(arguments: [nil, "created Aug 12, 2:40 AM · task-campaign…"]) @MainActor
+        func aNeedsYouTaskRowSpeaksItsIssueAndTheStageAndRoundItNoLongerDraws(marker: String?) throws {
+            let fixture = TaskProgressFixtures.make("Implementation")
+            var item = AttentionFixtures.fixture(type: .spec_approval).item
+            item.surface_first_opened_at = nil
+            let context = TaskDisplay.rowContext(fixture.task, position: fixture.position)
+            let read = try AccessibilityInsertionProbe.measuredInsertion(
+                of: InboxRowView(
+                    item: item,
+                    task: .init(
+                        task: fixture.task, context: marker.map(context.followed) ?? context, otherDecisions: 2),
+                    now: AttentionFixtures.createdInstant.addingTimeInterval(2 * 86_400)))
+            #expect(
+                read.spoken == [
+                    "Unviewed", "SPEC APPROVAL", "2 more decisions", "2d",
+                    "\(fixture.task.display_names.task.text)  AGENT",
+                    (["freeside · Issue 654 · Implementation · Round 1"] + [marker].compactMap { $0 })
+                        .joined(separator: " · "),
+                ])
+            #expect(read.recursing.isEmpty)
+        }
+
+        @Test @MainActor func aScopedRowSpeaksTheWorkUnitItNoLongerDraws() throws {
+            let item = AttentionFixtures.fixture(type: .agent_question).item
+            let names = AttentionDisplay.rowContext(item)
+            let read = try AccessibilityInsertionProbe.measuredInsertion(
+                of: InboxRowView(item: item, now: AttentionFixtures.createdInstant))
+            #expect(read.spoken.last == "\(names.project.value) · \(try #require(names.workUnit).value)")
+            #expect(read.recursing.isEmpty)
+        }
+    #endif
 
     #if os(macOS)
         @Test @MainActor func visibleRowsRequestHistoryWithoutSelection() throws {

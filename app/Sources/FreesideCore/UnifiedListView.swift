@@ -475,6 +475,8 @@ struct UnifiedListView: View {
         ForEach(rows) { row in
             let drawn = rowView(
                 row, ambiguousTaskIDs: ambiguousTaskIDs, selection: selection, compact: compact)
+            let insets = Self.rowInsets(
+                isFirst: row.id == rows.first?.id, isLast: row.id == rows.last?.id, compact: compact)
             #if os(iOS)
                 loadingTimeline(
                     of: compact ? nil : row,
@@ -482,7 +484,7 @@ struct UnifiedListView: View {
                         .tag(row.id)
                 )
                 .listRowInsets(
-                    EdgeInsets(top: compact ? 1 : 4, leading: 12, bottom: compact ? 1 : 4, trailing: 12)
+                    EdgeInsets(top: insets.top, leading: 12, bottom: insets.bottom, trailing: 12)
                 )
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
@@ -498,9 +500,18 @@ struct UnifiedListView: View {
                 )
                 .id(row.id)
                 .padding(.horizontal, 12 + UnifiedListView.sideMargin)
-                .padding(.vertical, compact ? 1 : 4)
+                .padding(.top, insets.top)
+                .padding(.bottom, insets.bottom)
             #endif
         }
+    }
+
+    static let rowGap: CGFloat = 6
+
+    static func rowInsets(isFirst: Bool, isLast: Bool, compact: Bool) -> (top: CGFloat, bottom: CGFloat) {
+        if compact { return (1, 1) }
+        let sectionEdge: CGFloat = 4
+        return (isFirst ? sectionEdge : rowGap / 2, isLast ? sectionEdge : rowGap / 2)
     }
 
     private func loadingTimeline(of row: UnifiedRow?, _ content: some View) -> some View {
@@ -543,6 +554,7 @@ struct UnifiedListView: View {
                         snapshot.task,
                         status: TaskDisplay.finishedRow(snapshot.task, position: taskPosition(snapshot).position)
                             .keyword,
+                        pullRequest: TaskTimelinePresentation.completion(snapshot.task, runs: runs)?.pr_number,
                         showsIdentifier: ambiguousTaskIDs.contains(snapshot.task.id)),
                     isSelected: isSelected, now: now)
             }
@@ -562,14 +574,18 @@ struct UnifiedListView: View {
             let task = snapshot.task
             let (position, stage) = taskPosition(snapshot)
             let identifier = ambiguousTaskIDs.contains(task.id)
+            let pullRequest = TaskTimelinePresentation.pullRequestNumber(
+                task, timeline: taskTimelines[task.id], runs: runs, openItems: openItems.map(\.item))
             if let leading = openItems.first {
-                let context = TaskDisplay.rowContext(task, position: position)
+                let context = TaskDisplay.rowContext(task, position: position, pullRequest: pullRequest)
                 itemRow(
                     leading.item,
                     task: .init(
                         task: task,
                         context: identifier
-                            ? "\(context) · \(TaskDisplay.lookAlikeMarker(task, now: now ?? .now, locale: locale, timeZone: timeZone))"
+                            ? context.followed(
+                                by: TaskDisplay.lookAlikeMarker(
+                                    task, now: now ?? .now, locale: locale, timeZone: timeZone))
                             : context,
                         otherDecisions: row.otherOpenDecisionCount),
                     isSelected: isSelected, now: now)
@@ -578,8 +594,8 @@ struct UnifiedListView: View {
                     task: task, position: position, isSelected: isSelected, now: now,
                     showsIdentifier: identifier,
                     sectionRow: TaskDisplay.isActive(task)
-                        ? TaskDisplay.workingRow(task, position: position, stage: stage)
-                        : TaskDisplay.finishedRow(task, position: position))
+                        ? TaskDisplay.workingRow(task, position: position, stage: stage, pullRequest: pullRequest)
+                        : TaskDisplay.finishedRow(task, position: position, pullRequest: pullRequest))
             }
         }
     }
@@ -614,6 +630,13 @@ struct UnifiedListView: View {
                 rowView(row, ambiguousTaskIDs: names, selection: selection, compact: compact, now: now)
             }
         }
+        let spacedRows = { (rows: [UnifiedRow]) in
+            Group {
+                if !rows.isEmpty {
+                    VStack(spacing: Self.rowGap) { screenshotRows(rows, false) }
+                }
+            }
+        }
         let page = FinishedPage(list.finished, limit: finishedLimit)
         return VStack(alignment: .leading, spacing: 8) {
             tools(list)
@@ -622,7 +645,7 @@ struct UnifiedListView: View {
                 DraftRowView(row: row)
                     .padding(.bottom, DraftRowView.gapBelow)
             }
-            screenshotRows(list.needsYou, false)
+            spacedRows(list.needsYou)
             if sidebarHeight != nil {
                 Spacer(minLength: 0)
             }
@@ -631,7 +654,7 @@ struct UnifiedListView: View {
                     title: "Working", count: list.working.count,
                     isExpanded: .constant(preferences.workingExpanded))
                 if preferences.workingExpanded {
-                    screenshotRows(list.working, false)
+                    spacedRows(list.working)
                 }
             }
             if !list.finished.isEmpty {
@@ -829,11 +852,14 @@ struct ListSectionHead: View {
 struct SidebarRowSurface: ViewModifier {
     let isSelected: Bool
     var isDraft = false
+    var verticalPadding = Self.padding.height
 
     #if os(macOS)
         static let padding = CGSize(width: 12, height: 10)
+        static let listRowVerticalPadding: CGFloat = 7
     #else
         static let padding = CGSize(width: 13, height: 11)
+        static let listRowVerticalPadding: CGFloat = 8
     #endif
     static let lineGap: CGFloat = 5
     static let selectedInsetGiven: CGFloat = 2
@@ -852,7 +878,7 @@ struct SidebarRowSurface: ViewModifier {
             }
             hoverable(
                 content
-                    .padding(.vertical, Self.padding.height)
+                    .padding(.vertical, verticalPadding)
                     .padding(.leading, Self.padding.width - (isSelected ? Self.selectedInsetGiven : 0))
                     .padding(.trailing, Self.padding.width)
                     .frame(maxWidth: .infinity, alignment: .leading))
@@ -904,50 +930,46 @@ struct SidebarRow<Badges: View, Title: View, Context: View, Closing: View>: View
                 .padding(.vertical, 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            lines.modifier(SidebarRowSurface(isSelected: isSelected, isDraft: isDraft))
+            lines.modifier(
+                SidebarRowSurface(
+                    isSelected: isSelected, isDraft: isDraft,
+                    verticalPadding: SidebarRowSurface.listRowVerticalPadding))
         }
     }
 
     private var lines: some View {
         VStack(alignment: .leading, spacing: SidebarRowSurface.lineGap) {
-            if SidebarRowSurface.stacksHeader(at: dynamicTypeSize) {
-                HStack(alignment: .center, spacing: 10) {
-                    keywordLine
-                    if showsUnviewedDot {
-                        Spacer(minLength: 0)
-                        UnviewedDot()
-                    }
-                }
-                if hasBadges {
-                    badges
-                }
-            } else {
-                HStack(alignment: .center, spacing: 10) {
-                    keywordLine
-                    Spacer(minLength: 0)
-                    badges
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
                     if showsUnviewedDot {
                         UnviewedDot()
                     }
+                    keywordLine
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if hasBadges, !stacksBadges {
+                    badges
+                }
+                if !dynamicTypeSize.isAccessibilitySize {
+                    timeText
+                        .fixedSize()
                 }
             }
+            if hasBadges, stacksBadges {
+                badges
+            }
             title
+            context
             if dynamicTypeSize.isAccessibilitySize {
-                context
                 timeText
-            } else {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    context
-                    if time != nil {
-                        Spacer(minLength: 8)
-                        timeText
-                            .fixedSize()
-                    }
-                }
             }
             closing
         }
         .textSelection(.disabled)
+    }
+
+    private var stacksBadges: Bool {
+        SidebarRowSurface.stacksHeader(at: dynamicTypeSize)
     }
 
     private var keywordLine: some View {
@@ -1023,10 +1045,16 @@ struct SidebarRow<Badges: View, Title: View, Context: View, Closing: View>: View
 struct UnviewedDot: View {
     static let diameter: CGFloat = 8
 
+    @ScaledMetric(relativeTo: .caption2) private var keywordCapHeight: CGFloat = screenshotMetricBase(
+        FreesideFont.keywordCapHeight, relativeTo: .caption2)
+
     var body: some View {
         Circle()
             .fill(Color.accentText)
             .frame(width: Self.diameter, height: Self.diameter)
+            .alignmentGuide(.firstTextBaseline) { [keywordCapHeight] dot in
+                dot[VerticalAlignment.center] + keywordCapHeight / 2
+            }
             .accessibilityLabel("Unviewed")
     }
 }
@@ -1050,7 +1078,7 @@ struct SidebarRowTime {
 struct InboxRowView: View {
     struct TaskHeading {
         let task: Components.Schemas.Task
-        let context: String
+        let context: TaskDisplay.ContextLine
         var otherDecisions = 0
     }
 
@@ -1075,7 +1103,6 @@ struct InboxRowView: View {
     }
 
     private func row(at now: Date) -> some View {
-        let context = AttentionDisplay.rowContext(item)
         let time = AttentionDisplay.relativeRowTime(item, now: now).map {
             SidebarRowTime(text: $0, exact: AttentionDisplay.exactRowTimestamp(item, now: now))
         }
@@ -1088,38 +1115,56 @@ struct InboxRowView: View {
             rowBadges
         } title: {
             if let task {
-                TaskNameLabel(
-                    name: task.task.display_names.task, font: FreesideFont.rowTitle,
-                    monoFont: FreesideFont.monoValue,
-                    lineLimit: dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                taskTitle(task.task.display_names.task)
             } else {
                 Text(AttentionDisplay.rowSummary(item))
                     .font(FreesideFont.rowTitle)
                     .foregroundStyle(Color.ink)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
             }
         } context: {
             if let task {
-                SidebarRowContext(text: task.context)
+                SidebarRowContext(line: task.context)
             } else {
-                contextLine(context)
+                projectLine
             }
         } closing: {
             EmptyView()
         }
     }
 
-    private func contextLine(_ context: AttentionDisplay.RowContext) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            contextSegment(context.project)
-            if let workUnit = context.workUnit {
-                separator
-                contextSegment(workUnit)
-                if workUnit.isAgentClaim {
-                    CompactMark(text: "Agent")
+    @ViewBuilder
+    private func taskTitle(_ name: Components.Schemas.DisplayName) -> some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            TaskNameLabel(
+                name: name, font: FreesideFont.rowTitle, monoFont: FreesideFont.monoValue, lineLimit: nil)
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                TaskNameLabel(
+                    name: name, font: FreesideFont.rowTitle, monoFont: FreesideFont.monoValue,
+                    lineLimit: 1, truncation: .tail, drawsAgentMark: false)
+                if name.source == .agent {
+                    KeywordLabel(text: "Agent")
+                        .fixedSize()
+                        .accessibilityHidden(true)
                 }
             }
         }
+    }
+
+    private var projectLine: some View {
+        let project = AttentionDisplay.rowContext(item).project.value
+        let line = Text(project)
+            .font(FreesideFont.rowContext)
+            .foregroundStyle(Color.inkDim)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .spokenAs(AttentionDisplay.spokenRowContext(item))
+        #if os(macOS)
+            return line.help(project)
+        #else
+            return line
+        #endif
     }
 
     private var rowBadges: some View {
@@ -1144,27 +1189,6 @@ struct InboxRowView: View {
 
     static func stacksHeader(at dynamicTypeSize: DynamicTypeSize) -> Bool {
         SidebarRowSurface.stacksHeader(at: dynamicTypeSize)
-    }
-
-    private var separator: some View {
-        Text("·")
-            .font(FreesideFont.trailingSummary)
-            .foregroundStyle(Color.inkDim)
-            .accessibilityHidden(true)
-    }
-
-    @ViewBuilder
-    private func contextSegment(_ segment: AttentionDisplay.RowContext.Segment) -> some View {
-        let text = Text(segment.value)
-            .font(FreesideFont.trailingSummary)
-            .foregroundStyle(Color.inkDim)
-            .lineLimit(1)
-            .truncationMode(.middle)
-        #if os(macOS)
-            text.help(segment.value)
-        #else
-            text
-        #endif
     }
 
     private var contextMenu: some View {
