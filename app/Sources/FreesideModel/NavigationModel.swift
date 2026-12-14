@@ -32,8 +32,21 @@ public final class NavigationModel {
     public private(set) var path: [Destination] {
         didSet {
             if path.last != linkedItemID.map(Destination.attentionItem) { linkedItemID = nil }
+            if path.last != .workStatus, pageUnderWorkStatus != nil {
+                pageUnderWorkStatus = nil
+                abandonedPages += 1
+            }
         }
     }
+    private var pageUnderWorkStatus: Page?
+    package private(set) var abandonedPages = 0
+
+    private struct Page {
+        let path: [Destination]
+        let linkedItemID: String?
+        let listHasHeldLinkedItemTask: Bool
+    }
+
     public private(set) var linkedItemID: String? {
         didSet {
             if linkedItemID != oldValue { listHasHeldLinkedItemTask = false }
@@ -117,6 +130,10 @@ public final class NavigationModel {
             settingsWindowRequested = true
         }
     }
+
+    package var showsWorkStatus: Bool { path.last == .workStatus }
+
+    package var pagePath: [Destination] { pageUnderWorkStatus?.path ?? path }
 
     public var attentionSelection: String? {
         if case .attentionItem(let itemID)? = path.first { itemID } else { nil }
@@ -231,6 +248,10 @@ public final class NavigationModel {
 
     public func route(to destination: Destination) {
         operatorNavigationRevision += 1
+        if destination == .workStatus, !showsWorkStatus {
+            pageUnderWorkStatus = Page(
+                path: path, linkedItemID: linkedItemID, listHasHeldLinkedItemTask: listHasHeldLinkedItemTask)
+        }
         path = Self.route(to: destination)
         settingsRoute = []
     }
@@ -240,6 +261,43 @@ public final class NavigationModel {
             return [.task(taskID), destination]
         }
         return [destination]
+    }
+
+    package func leaveWorkStatus(in coordinator: SyncCoordinator) {
+        guard showsWorkStatus else { return }
+        guard let page = pageUnderWorkStatus,
+            let filters = Self.filtersKeeping(page.path, in: coordinator)
+        else {
+            setPath([])
+            return
+        }
+        coordinator.store.applyListFilters(filters)
+        pageUnderWorkStatus = nil
+        setPath(page.path)
+        linkedItemID = page.linkedItemID
+        listHasHeldLinkedItemTask = page.listHasHeldLinkedItemTask
+        guard coordinator.store.loadState == .loaded else { return }
+        repairSelection(in: coordinator.unifiedList)
+    }
+
+    private static func filtersKeeping(
+        _ path: [Destination], in coordinator: SyncCoordinator
+    ) -> UnifiedList.Filters? {
+        let store = coordinator.store
+        let selection: UnifiedSelection? =
+            switch path.first {
+            case .attentionItem(let itemID):
+                coordinator.unifiedList.selection(attentionItemID: itemID, taskID: nil)
+            case .task(let taskID): .task(taskID)
+            case .run, .workStatus, nil: nil
+            }
+        let current = UnifiedList.Filters(
+            projectID: store.projectID, narrowing: store.narrowing, keptSelection: selection)
+        let shown = UnifiedList.filters(
+            current, showing: selection, open: store.openSnapshots, closed: store.closedSnapshots,
+            tasks: coordinator.tasks, runs: coordinator.runs)
+        guard shown.projectID == current.projectID, shown.narrowing == current.narrowing else { return nil }
+        return shown
     }
 
     public func openRun(taskID: String, runID: String) {

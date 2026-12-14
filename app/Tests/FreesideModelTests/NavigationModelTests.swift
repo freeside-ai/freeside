@@ -1062,4 +1062,176 @@ import Testing
         #expect(navigation.detailSurface(in: list) == .workStatus)
         #expect(!navigation.holdsCard(in: list))
     }
+
+    private let scopedItemID = "item-under-work-status"
+
+    private func synced(
+        server: MockServer = MockServer()
+    ) async throws -> (coordinator: SyncCoordinator, navigation: NavigationModel, quietTaskID: String) {
+        let coordinator = SyncCoordinator(client: APIClientFactory.mock(server: server), cache: InMemoryCacheStore())
+        await coordinator.bootstrap()
+        var scoped = AttentionFixtures.fixture(type: .agent_question)
+        scoped.item.id = scopedItemID
+        scoped.item.subject = .project(.init(subject_type: .project, subject_id: scoped.item.project_id))
+        #expect(coordinator.store.apply(scoped))
+        let quiet = try #require(coordinator.unifiedList.working.first?.taskSnapshot)
+        return (coordinator, NavigationModel(launchInputs: .standard()), quiet.task.id)
+    }
+
+    private func revealSelection(_ navigation: NavigationModel, in coordinator: SyncCoordinator) {
+        let store = coordinator.store
+        store.applyListFilters(
+            UnifiedList.filters(
+                .init(projectID: store.projectID, narrowing: store.narrowing, keptSelection: store.keptSelection),
+                showing: coordinator.unifiedList.selection(
+                    attentionItemID: navigation.attentionSelection, taskID: navigation.taskSelection),
+                open: store.openSnapshots, closed: store.closedSnapshots, tasks: coordinator.tasks,
+                runs: coordinator.runs))
+    }
+
+    @Test func backFromWorkStatusRestoresTheTaskRunOrEmptyColumnItReplaced() async throws {
+        let (coordinator, navigation, taskID) = try await synced()
+        let paths: [[NavigationModel.Destination]] = [
+            [.task(taskID)],
+            [.task(taskID), .run(taskID: taskID, runID: "run-a")],
+            [.attentionItem(scopedItemID)],
+            [],
+        ]
+        for path in paths {
+            navigation.setPath(path)
+            navigation.route(to: .workStatus)
+            #expect(navigation.showsWorkStatus)
+            #expect(navigation.pagePath == path)
+            navigation.leaveWorkStatus(in: coordinator)
+            #expect(navigation.path == path)
+            #expect(navigation.pagePath == path)
+        }
+        #expect(navigation.abandonedPages == 0)
+        navigation.leaveWorkStatus(in: coordinator)
+        #expect(navigation.path.isEmpty)
+    }
+
+    @Test func backFromWorkStatusRestoresALinkedCardAsALink() async throws {
+        let (coordinator, navigation, _) = try await synced()
+        navigation.route(toLinkedItem: "item-not-in-the-list")
+        let openings = navigation.linkOpenings
+
+        navigation.route(to: .workStatus)
+        #expect(navigation.linkedItemID == nil)
+        navigation.leaveWorkStatus(in: coordinator)
+
+        #expect(navigation.path == [.attentionItem("item-not-in-the-list")])
+        #expect(navigation.linkedItemID == "item-not-in-the-list")
+        #expect(navigation.linkOpenings == openings)
+    }
+
+    @Test func backFromWorkStatusDropsALinkedCardWhoseTaskLeft() async throws {
+        let server = MockServer()
+        let (coordinator, navigation, taskID) = try await synced(server: server)
+        var owned = AttentionFixtures.fixture(type: .agent_question)
+        owned.item.id = "item-owned"
+        owned.item.subject = .task(.init(subject_type: .task, subject_id: taskID, task_id: taskID))
+        #expect(coordinator.store.apply(owned))
+        navigation.route(toLinkedItem: owned.item.id)
+        navigation.noteLinkedItem(in: coordinator.unifiedList)
+        #expect(coordinator.unifiedList.taskID(ofItem: owned.item.id) == taskID)
+        navigation.route(to: .workStatus)
+
+        await server.setBootstrapTransform { snapshot in
+            var copy = snapshot
+            copy.tasks.removeAll { $0.task.id == taskID }
+            return copy
+        }
+        await coordinator.bootstrap()
+        navigation.leaveWorkStatus(in: coordinator)
+        #expect(navigation.path.isEmpty)
+    }
+
+    @Test func backFromWorkStatusKeepsThePageWhileTheListReloads() async throws {
+        let (coordinator, navigation, _) = try await synced()
+        navigation.route(to: .attentionItem(scopedItemID))
+        navigation.route(to: .workStatus)
+        coordinator.store.discardSnapshots()
+
+        navigation.leaveWorkStatus(in: coordinator)
+        #expect(navigation.path == [.attentionItem(scopedItemID)])
+    }
+
+    @Test func aCountChosenInWorkStatusSurvivesBackAndHoldsTheRestoredRow() async throws {
+        let (coordinator, navigation, taskID) = try await synced()
+        let pages: [(NavigationModel.Destination, UnifiedSelection)] = [
+            (.task(taskID), .task(taskID)), (.attentionItem(scopedItemID), .item(scopedItemID)),
+        ]
+        for (destination, row) in pages {
+            navigation.route(to: destination)
+            navigation.route(to: .workStatus)
+            coordinator.store.selectNarrowing(.position(.notStarted))
+            #expect(!coordinator.unifiedList.holds(row))
+
+            navigation.leaveWorkStatus(in: coordinator)
+            revealSelection(navigation, in: coordinator)
+
+            #expect(navigation.path == [destination])
+            #expect(coordinator.store.narrowing == .position(.notStarted))
+            #expect(coordinator.unifiedList.holds(row))
+            coordinator.store.selectNarrowing(nil)
+        }
+    }
+
+    @Test func backFromWorkStatusLeavesTheColumnEmptyWhenTheTaskIsGoneAndKeepsTheCount() async throws {
+        let server = MockServer()
+        let (coordinator, navigation, taskID) = try await synced(server: server)
+        navigation.route(to: .task(taskID))
+        navigation.route(to: .workStatus)
+        coordinator.store.selectNarrowing(.position(.waitingOnYou))
+        await server.setBootstrapTransform { snapshot in
+            var copy = snapshot
+            copy.tasks.removeAll { $0.task.id == taskID }
+            return copy
+        }
+        await coordinator.bootstrap()
+
+        navigation.leaveWorkStatus(in: coordinator)
+        #expect(navigation.path.isEmpty)
+        #expect(coordinator.store.narrowing == .position(.waitingOnYou))
+    }
+
+    @Test func backFromWorkStatusLeavesTheColumnEmptyWhenAProjectFilterHidesThePage() async throws {
+        let (coordinator, navigation, taskID) = try await synced(
+            server: MockServer(workflowProjects: ["empty-project", "freeside"]))
+        for destination in [NavigationModel.Destination.task(taskID), .attentionItem(scopedItemID)] {
+            navigation.route(to: destination)
+            navigation.route(to: .workStatus)
+            coordinator.store.selectProjectFilter("empty-project")
+            coordinator.store.selectNarrowing(.position(.waitingOnYou))
+
+            navigation.leaveWorkStatus(in: coordinator)
+            #expect(navigation.path.isEmpty)
+            #expect(coordinator.store.projectID == "empty-project")
+            #expect(coordinator.store.narrowing == .position(.waitingOnYou))
+            coordinator.store.selectProjectFilter(nil)
+            coordinator.store.selectNarrowing(nil)
+        }
+    }
+
+    @Test func workStatusKeepsThePageWhenPressedAgainAndForgetsItWhenLeftAnotherWay() async throws {
+        let (coordinator, navigation, taskID) = try await synced()
+        navigation.route(to: .task(taskID))
+        navigation.route(to: .workStatus)
+        navigation.route(to: .workStatus)
+        #expect(navigation.pagePath == [.task(taskID)])
+        #expect(navigation.abandonedPages == 0)
+
+        navigation.select(.attentionItem(scopedItemID))
+        #expect(navigation.abandonedPages == 1)
+        #expect(!navigation.showsWorkStatus)
+        #expect(navigation.pagePath == [.attentionItem(scopedItemID)])
+        navigation.leaveWorkStatus(in: coordinator)
+        #expect(navigation.path == [.attentionItem(scopedItemID)])
+
+        navigation.setPath([])
+        navigation.route(to: .workStatus)
+        navigation.leaveWorkStatus(in: coordinator)
+        #expect(navigation.path.isEmpty)
+    }
 }

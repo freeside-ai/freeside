@@ -85,7 +85,7 @@ struct UnifiedListView: View {
         UnifiedList(
             open: store.openSnapshots, closed: store.closedSnapshots, tasks: tasks, runs: runs,
             configuredProjects: configuredProjects,
-            projectFilter: store.projectID, narrowing: store.narrowing, keeping: store.keptTaskID)
+            projectFilter: store.projectID, narrowing: store.narrowing, keeping: store.keptSelection)
     }
 
     private func selection(in list: UnifiedList) -> UnifiedSelection? {
@@ -236,7 +236,7 @@ struct UnifiedListView: View {
     private func revealSelection() {
         store.applyListFilters(
             UnifiedList.filters(
-                .init(projectID: store.projectID, narrowing: store.narrowing, keptTaskID: store.keptTaskID),
+                .init(projectID: store.projectID, narrowing: store.narrowing, keptSelection: store.keptSelection),
                 showing: selection(in: list), open: store.openSnapshots, closed: store.closedSnapshots,
                 tasks: tasks, runs: runs))
     }
@@ -282,18 +282,6 @@ struct UnifiedListView: View {
 
     @ViewBuilder
     private func toolButtons(_ list: UnifiedList) -> some View {
-        Button {
-            navigation.route(to: .workStatus)
-        } label: {
-            ToolsRowGlyphFace(
-                title: "Work Status", symbol: "chart.bar.xaxis", glyphSize: 14,
-                isActive: navigation.path.last == .workStatus)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Work Status")
-        #if os(macOS)
-            .help("Work Status")
-        #endif
         Button {
             projectFilterPresented = true
         } label: {

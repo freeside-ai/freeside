@@ -6,6 +6,7 @@ public struct FreesideRootView: View {
     @Environment(\.scenePhase) private var scenePhase
     #if os(macOS)
         @Environment(\.openSettings) private var openSettings
+        @State private var columnPlace = ColumnPlaceMemory()
     #else
         @State private var settingsModels = SettingsModelCache()
     #endif
@@ -178,10 +179,14 @@ public struct FreesideRootView: View {
             guard scenePhase == .active else { return }
             Task { await coordinator.automaticRefresh() }
         }
-        .onChange(of: Self.routedTaskID(navigation.path, in: coordinator.unifiedList), initial: true) {
+        .onChange(of: Self.routedTaskID(navigation.pagePath, in: coordinator.unifiedList), initial: true) {
             pageMemory.reset(forRoutedTaskID: $1)
         }
+        .onChange(of: navigation.abandonedPages) { pageMemory.forgetPlace() }
         .opensLinkedCards(from: navigation, in: pageMemory)
+        #if os(macOS)
+            .onChange(of: navigation.pagePath) { columnPlace.forget() }
+        #endif
         .onChange(of: navigation.attentionSelection) {
             technicalDetailsRequest = technicalDetailsRequest?.retained(
                 for: navigation.attentionSelection)
@@ -287,7 +292,11 @@ public struct FreesideRootView: View {
                         SidebarFooter(
                             freshness: coordinator.store.freshness,
                             lastUpdatedAt: coordinator.lastUpdatedAt,
-                            onOpenSettings: { openSettings() })
+                            showsWorkStatus: navigation.showsWorkStatus,
+                            listLoaded: coordinator.store.loadState == .loaded,
+                            onOpenSettings: { openSettings() },
+                            onOpenWorkStatus: { navigation.route(to: .workStatus) },
+                            onLeaveWorkStatus: { navigation.leaveWorkStatus(in: coordinator) })
                     }
                     .background(Color.sidebarGround)
                     .navigationSplitViewColumnWidth(min: 280, ideal: 320)
@@ -425,6 +434,19 @@ public struct FreesideRootView: View {
             }
             .accessibilityIdentifier("settings-gear")
         }
+
+        private func phoneWorkStatusButton(_ coordinator: SyncCoordinator) -> some View {
+            Button {
+                navigation.route(to: .workStatus)
+            } label: {
+                Image(systemName: "chart.bar.xaxis")
+            }
+            .accessibilityLabel("Work Status")
+            .accessibilityShowsLargeContentViewer {
+                Label("Work Status", systemImage: "chart.bar.xaxis")
+            }
+            .disabled(coordinator.store.loadState != .loaded)
+        }
     #endif
 
     @ViewBuilder
@@ -462,6 +484,7 @@ public struct FreesideRootView: View {
                         .toolbar {
                             ToolbarItemGroup(placement: .bottomBar) {
                                 phoneSettingsButton(coordinator)
+                                phoneWorkStatusButton(coordinator)
                                 Spacer()
                                 if case .loaded = coordinator.store.loadState {
                                     newTaskButton(coordinator)
@@ -609,6 +632,10 @@ public struct FreesideRootView: View {
             .disabled(blockedReason != nil)
         }
     #else
+        private func columnPage(_ surface: NavigationModel.DetailSurface) -> ColumnPage {
+            ColumnPage(surface: surface, abandonedPages: navigation.abandonedPages)
+        }
+
         @ViewBuilder
         private func macDetail(
             _ coordinator: SyncCoordinator,
@@ -617,12 +644,14 @@ public struct FreesideRootView: View {
             let surface = navigation.detailSurface(in: coordinator.unifiedList)
             if case .card(let itemID) = surface {
                 decisionCard(itemID, coordinator: coordinator, topMargin: topMargin)
+                    .keepsColumnPlace(on: columnPage(.card(itemID: itemID)), in: columnPlace)
                     .id(itemID)
-            } else if case .run(_, let runID) = surface {
+            } else if case .run(let taskID, let runID) = surface {
                 VStack(spacing: 0) {
                     runReturnRow(topMargin: topMargin)
                     if let run = coordinator.runs.first(where: { $0.run.id == runID }) {
                         RunTimelineView(coordinator: coordinator, snapshot: run, topMargin: 10)
+                            .keepsColumnPlace(on: columnPage(.run(taskID: taskID, runID: runID)), in: columnPlace)
                     } else {
                         UnavailableStateView(
                             glyph: .tasks, title: "Run unavailable",

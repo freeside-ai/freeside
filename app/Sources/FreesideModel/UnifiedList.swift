@@ -116,7 +116,7 @@ package struct UnifiedList {
         configuredProjects: [String] = [],
         projectFilter: String?,
         narrowing: Narrowing? = nil,
-        keeping keptTaskID: String? = nil
+        keeping keptSelection: UnifiedSelection? = nil
     ) {
         let open = allOpen.filter { $0.item._type != .system_health }
         let tasksByID = Dictionary(tasks.map { ($0.task.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -137,12 +137,16 @@ package struct UnifiedList {
                 []
             }
         let passesNarrowing = { (task: Components.Schemas.Task, position: WorkStatus.Position?) in
-            guard let narrowing, task.id != keptTaskID else { return true }
+            guard let narrowing, keptSelection != .task(task.id) else { return true }
             guard let position else { return false }
             return switch narrowing {
             case .position(let filter): position == filter
             case .waitingForSlot: slotWaiterTaskIDs.contains(task.id)
             }
+        }
+
+        let drawsScopedItem = { (item: Components.Schemas.AttentionItem) in
+            (narrowing == nil || keptSelection == .item(item.id)) && Self.keeps(item, projectFilter: projectFilter)
         }
 
         var itemsByTaskID: [String: [Components.Schemas.AttentionItemSnapshot]] = [:]
@@ -163,8 +167,7 @@ package struct UnifiedList {
                 keepsTask(task.task) && passesNarrowing(task.task, .waitingOnYou)
                     ? UnifiedRow(content: .task(task, openItems: itemsByTaskID[task.task.id] ?? [])) : nil
             case .item(let snapshot):
-                narrowing == nil && Self.keeps(snapshot.item, projectFilter: projectFilter)
-                    ? UnifiedRow(content: content) : nil
+                drawsScopedItem(snapshot.item) ? UnifiedRow(content: content) : nil
             }
         }
 
@@ -179,7 +182,7 @@ package struct UnifiedList {
         let finishedTasks = quietTasks.filter { !TaskDisplay.isActive($0.task) && passesNarrowing($0.task, nil) }
             .map { (instant: $0.task.last_activity_at, row: UnifiedRow(content: .task($0, openItems: []))) }
         let closedScoped = closed.filter {
-            narrowing == nil && heldTaskID($0.item) == nil && Self.keeps($0.item, projectFilter: projectFilter)
+            heldTaskID($0.item) == nil && drawsScopedItem($0.item)
         }.map {
             (
                 instant: $0.item.decided_at ?? $0.item.created_at ?? .distantPast,
@@ -228,12 +231,12 @@ package struct UnifiedList {
     package struct Filters: Equatable, Sendable {
         package var projectID: String?
         package var narrowing: Narrowing?
-        package var keptTaskID: String?
+        package var keptSelection: UnifiedSelection?
 
-        package init(projectID: String?, narrowing: Narrowing?, keptTaskID: String? = nil) {
+        package init(projectID: String?, narrowing: Narrowing?, keptSelection: UnifiedSelection? = nil) {
             self.projectID = projectID
             self.narrowing = narrowing
-            self.keptTaskID = keptTaskID
+            self.keptSelection = keptSelection
         }
     }
 
@@ -244,7 +247,7 @@ package struct UnifiedList {
         tasks: [Components.Schemas.TaskSnapshot],
         runs: [Components.Schemas.RunSnapshot] = []
     ) -> Filters {
-        let list = { (projectID: String?, narrowing: Narrowing?, kept: String?) in
+        let list = { (projectID: String?, narrowing: Narrowing?, kept: UnifiedSelection?) in
             UnifiedList(
                 open: open, closed: closed, tasks: tasks, runs: runs, projectFilter: projectID,
                 narrowing: narrowing, keeping: kept)
@@ -252,10 +255,10 @@ package struct UnifiedList {
         guard let selection else {
             return Filters(projectID: current.projectID, narrowing: current.narrowing)
         }
-        if list(current.projectID, current.narrowing, current.keptTaskID).holds(selection) {
-            var kept: String? = nil
-            if current.narrowing != nil, case .task(let taskID) = selection { kept = taskID }
-            return Filters(projectID: current.projectID, narrowing: current.narrowing, keptTaskID: kept)
+        if list(current.projectID, current.narrowing, current.keptSelection).holds(selection) {
+            return Filters(
+                projectID: current.projectID, narrowing: current.narrowing,
+                keptSelection: current.narrowing == nil ? nil : selection)
         }
         if current.narrowing != nil, list(current.projectID, nil, nil).holds(selection) {
             return Filters(projectID: current.projectID, narrowing: nil)
@@ -309,7 +312,7 @@ struct UnifiedListKey: Equatable {
     let listInputsVersion: Int
     let projectID: String?
     let narrowing: UnifiedList.Narrowing?
-    let keptTaskID: String?
+    let keptSelection: UnifiedSelection?
 }
 
 extension SyncCoordinator {
@@ -319,14 +322,14 @@ extension SyncCoordinator {
             listInputsVersion: listInputsVersion,
             projectID: store.projectID,
             narrowing: store.narrowing,
-            keptTaskID: store.keptTaskID)
+            keptSelection: store.keptSelection)
         if let unifiedListCache, unifiedListCache.key == key {
             return unifiedListCache.list
         }
         let list = UnifiedList(
             open: store.openSnapshots, closed: store.closedSnapshots, tasks: tasks, runs: runs,
             configuredProjects: configuredProjects?.map(\.project_id) ?? [],
-            projectFilter: key.projectID, narrowing: key.narrowing, keeping: key.keptTaskID)
+            projectFilter: key.projectID, narrowing: key.narrowing, keeping: key.keptSelection)
         unifiedListCache = (key, list)
         return list
     }

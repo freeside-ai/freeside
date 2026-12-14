@@ -948,6 +948,26 @@
                         draftStore: draftStore
                     ).screenshotContent(now: screenshotNow))
             }
+            let selected = screenshotNavigation(selecting: "item-spec_approval")
+            let workStatus = screenshotNavigation(selecting: nil)
+            workStatus.route(to: .workStatus)
+            func foot(
+                _ name: String, _ colorScheme: ColorScheme, navigation: NavigationModel, showsWorkStatus: Bool
+            ) throws -> Surface {
+                let preferences = try screenshotListPreferences()
+                return Surface(
+                    name: name, width: 320, colorScheme: colorScheme,
+                    view: AnyView(
+                        VStack(spacing: 0) {
+                            UnifiedListView(
+                                store: store, tasks: tasks, runs: runs, taskTimelines: published,
+                                navigation: navigation, preferences: preferences
+                            ).screenshotContent(now: screenshotNow)
+                            SidebarFooter(
+                                freshness: .fresh, lastUpdatedAt: .now, showsWorkStatus: showsWorkStatus,
+                                listLoaded: true, onOpenSettings: {}, onOpenWorkStatus: {}, onLeaveWorkStatus: {})
+                        }))
+            }
             let draft = screenshotDraft(
                 source: "Add a /health endpoint returning the daemon version and uptime, with a test.\nKeep it cheap.")
             draft.draft.projectID = "freeside"
@@ -969,6 +989,8 @@
                     Surface(
                         name: "unified-list-phone-draft" + suffix, width: 390, colorScheme: colorScheme,
                         view: list(store, draftStore: draft)),
+                    foot("unified-list-foot" + suffix, colorScheme, navigation: selected, showsWorkStatus: false),
+                    foot("unified-list-foot-back" + suffix, colorScheme, navigation: workStatus, showsWorkStatus: true),
                     Surface(
                         name: "project-filter-popover" + suffix, width: 288, colorScheme: colorScheme,
                         view: AnyView(
@@ -5479,7 +5501,9 @@
                                 VStack(spacing: 0) {
                                     list
                                     SidebarFooter(
-                                        freshness: .unreachable, lastUpdatedAt: nil, onOpenSettings: {})
+                                        freshness: .unreachable, lastUpdatedAt: nil, showsWorkStatus: false,
+                                        listLoaded: false, onOpenSettings: {}, onOpenWorkStatus: {},
+                                        onLeaveWorkStatus: {})
                                 }
                                 .frame(minHeight: 640)
                                 .background(Color.sidebarGround)

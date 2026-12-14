@@ -536,7 +536,7 @@ import Testing
     @Test func theSelectedRowStaysUnderThePositionFilterAfterItMoves() throws {
         let implementation = UnifiedList.Filters(projectID: nil, narrowing: .position(.stage("implementation")))
         let selected = filters(implementation, showing: .task("task-implement"))
-        #expect(selected.keptTaskID == "task-implement")
+        #expect(selected.keptSelection == .task("task-implement"))
         #expect(selected.narrowing == .position(.stage("implementation")))
 
         var tasks = WorkStatusFixtures.tasks()
@@ -545,14 +545,35 @@ import Testing
             value1: .init(run_id: "run-task-implement", stage: "review", round: nil, hold_reason: nil))
         let moved = UnifiedList(
             open: WorkStatusFixtures.openItems(), closed: [], tasks: tasks, projectFilter: nil,
-            narrowing: .position(.stage("implementation")), keeping: selected.keptTaskID)
+            narrowing: .position(.stage("implementation")), keeping: selected.keptSelection)
         #expect(moved.rows.map(\.id) == [.task("task-implement"), .task("task-implementation")])
         #expect(filters(selected, showing: .task("task-implement"), tasks: tasks) == selected)
 
-        #expect(filters(selected, showing: nil, tasks: tasks).keptTaskID == nil)
+        #expect(filters(selected, showing: nil, tasks: tasks).keptSelection == nil)
         #expect(
-            filters(selected, showing: .task("task-implementation"), tasks: tasks).keptTaskID == "task-implementation")
-        #expect(filters(.init(projectID: nil, narrowing: nil), showing: .task("task-spec")).keptTaskID == nil)
+            filters(selected, showing: .task("task-implementation"), tasks: tasks).keptSelection
+                == .task("task-implementation"))
+        #expect(filters(.init(projectID: nil, narrowing: nil), showing: .task("task-spec")).keptSelection == nil)
+    }
+
+    @Test func aKeptScopedItemStaysUnderAPositionFilterWithinItsProject() {
+        var closed = projectItem("closed-scoped", project: WorkStatusFixtures.project)
+        closed.item.status = .resolved
+        func rows(keeping kept: UnifiedSelection, project: String? = nil) -> [UnifiedSelection] {
+            UnifiedList(
+                open: WorkStatusFixtures.openItems(), closed: [closed], tasks: WorkStatusFixtures.tasks(),
+                projectFilter: project, narrowing: .position(.stage("implementation")), keeping: kept
+            ).rows.map(\.id)
+        }
+        let counted: [UnifiedSelection] = [.task("task-implement"), .task("task-implementation")]
+        #expect(rows(keeping: .item("item-project")) == [.item("item-project")] + counted)
+        #expect(rows(keeping: .item("closed-scoped")) == counted + [.item("closed-scoped")])
+        #expect(rows(keeping: .item("closed-scoped"), project: WorkStatusFixtures.otherProject).isEmpty)
+
+        let kept = UnifiedList.Filters(
+            projectID: nil, narrowing: .position(.stage("implementation")), keptSelection: .item("item-project"))
+        #expect(filters(kept, showing: .item("item-project")) == kept)
+        #expect(filters(kept, showing: counted[0]).keptSelection == counted[0])
     }
 
     private func run(_ id: String, task taskID: String, waitingOn pool: String?) -> Components.Schemas.RunSnapshot {
@@ -565,11 +586,11 @@ import Testing
     }
 
     private func slotWaiters(
-        runs: [Components.Schemas.RunSnapshot], keeping keptTaskID: String? = nil
+        runs: [Components.Schemas.RunSnapshot], keeping keptSelection: UnifiedSelection? = nil
     ) -> [UnifiedSelection] {
         UnifiedList(
             open: WorkStatusFixtures.openItems(), closed: [], tasks: WorkStatusFixtures.tasks(), runs: runs,
-            projectFilter: nil, narrowing: .waitingForSlot(pool: "pool-a"), keeping: keptTaskID
+            projectFilter: nil, narrowing: .waitingForSlot(pool: "pool-a"), keeping: keptSelection
         ).rows.map(\.id)
     }
 
@@ -601,9 +622,9 @@ import Testing
 
         let narrowing = UnifiedList.Filters(projectID: nil, narrowing: .waitingForSlot(pool: "pool-a"))
         let selected = filters(narrowing, showing: .task("task-capacity"), runs: waiting)
-        #expect(selected.keptTaskID == "task-capacity")
+        #expect(selected.keptSelection == .task("task-capacity"))
         #expect(
-            slotWaiters(runs: bothCleared, keeping: selected.keptTaskID)
+            slotWaiters(runs: bothCleared, keeping: selected.keptSelection)
                 == [.task("task-implement"), .task("task-capacity")])
         #expect(filters(selected, showing: .task("task-capacity"), runs: bothCleared) == selected)
     }
