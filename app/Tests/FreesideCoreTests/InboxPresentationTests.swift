@@ -158,11 +158,36 @@ import Testing
                     operation: coordinator.unattendedOperation,
                     freshness: coordinator.store.freshness,
                     lastUpdatedAt: coordinator.lastUpdatedAt, now: stoppedAt,
-                    reason: { coordinator.store.openItemReason($0) }))
+                    reason: { coordinator.store.openItemReason($0) },
+                    diagnosticCode: { coordinator.store.openItemDiagnosticCode($0) }))
             #expect(notice.sentence == presentation.message)
             #expect(notice.actionTitle == presentation.actionTitle)
             #expect(notice.itemID == presentation.itemID)
             #expect(notice.itemID != nil)
+        }
+
+        @Test func startChecksReadAsCheckingInThePanelAndLeaveTheStatusItemUnmarked() async throws {
+            let server = MockServer(items: [AttentionFixtures.startChecksRunning()])
+            let coordinator = SyncCoordinator(
+                client: APIClientFactory.mock(server: server), cache: InMemoryCacheStore())
+            await coordinator.bootstrap()
+            let now = Date()
+            let notice = try #require(DaemonMenuPanel.StoppedNotice(coordinator: coordinator, now: now))
+            #expect(notice.keyword == "Checking")
+            #expect(notice.tone == .neutral)
+            #expect(
+                notice.sentence
+                    == "The daemon is running its start-up checks. New work waits until they finish.")
+            #expect(coordinator.unattendedStoppedMessage(at: now) == nil)
+
+            let panel = DaemonMenuPanel(
+                state: .running(DaemonHealth(version: "1.0.0", startedAt: .now), restartObserved: false),
+                actionError: nil, needsYou: nil, unattendedStopped: notice,
+                actions: .init(
+                    openApp: {}, showNeedsYou: {}, showSystemHealth: {}, openStopItem: { _ in },
+                    pairDevice: {}, start: {}, stop: {}, openApprovalSettings: {}, quit: {}))
+            #expect(panel.stopAction(for: notice) == nil)
+            #expect(!panel.keyboardOrder.contains(.stopAction))
         }
 
         @Test(
@@ -170,7 +195,7 @@ import Testing
                 ("Review to Resume", "item-stop-notice"),
                 ("Open System Health", nil),
             ] as [(String, String?)])
-        func theStoppedActionForwardsTheTargetItemID(title: String, itemID: String?) {
+        func theStoppedActionForwardsTheTargetItemID(title: String, itemID: String?) throws {
             var received: [String?] = []
             let notice = DaemonMenuPanel.StoppedNotice(
                 sentence: "Unattended operation is stopped by operator decision.",
@@ -182,13 +207,14 @@ import Testing
                     openApp: {}, showNeedsYou: {}, showSystemHealth: {},
                     openStopItem: { received.append($0) }, pairDevice: {}, start: {}, stop: {},
                     openApprovalSettings: {}, quit: {}))
-            let action = panel.stopAction(for: notice)
+            let action = try #require(panel.stopAction(for: notice))
             #expect(action.label == title)
             #expect(!action.isHighlighted)
             action.handler()
             #expect(received == [itemID])
 
-            let highlighted = panel.screenshotHighlighting(.stopAction).stopAction(for: notice)
+            let highlighted = try #require(
+                panel.screenshotHighlighting(.stopAction).stopAction(for: notice))
             #expect(highlighted.isHighlighted)
         }
 

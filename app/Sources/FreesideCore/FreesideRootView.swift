@@ -136,6 +136,7 @@ public struct FreesideRootView: View {
             onRePair: bannerRePair(coordinator.store.freshness),
             operation: coordinator.unattendedOperation,
             reason: { coordinator.store.openItemReason($0) },
+            diagnosticCode: { coordinator.store.openItemDiagnosticCode($0) },
             onOpenSystemHealth: openSystemHealth,
             placement: placement)
     }
