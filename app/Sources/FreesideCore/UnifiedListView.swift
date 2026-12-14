@@ -283,18 +283,6 @@ struct UnifiedListView: View {
     @ViewBuilder
     private func toolButtons(_ list: UnifiedList) -> some View {
         Button {
-            navigation.route(to: .workStatus)
-        } label: {
-            ToolsRowGlyphFace(
-                title: "Work Status", symbol: "chart.bar.xaxis", glyphSize: 14,
-                isActive: navigation.path.last == .workStatus)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Work Status")
-        #if os(macOS)
-            .help("Work Status")
-        #endif
-        Button {
             projectFilterPresented = true
         } label: {
             ToolsRowGlyphFace(

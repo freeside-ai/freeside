@@ -4,23 +4,28 @@
     struct SidebarFooter: View {
         let freshness: InboxStore.Freshness
         let lastUpdatedAt: Date?
+        let showsWorkStatus: Bool
+        let listLoaded: Bool
         let onOpenSettings: () -> Void
+        let onOpenWorkStatus: () -> Void
+        let onLeaveWorkStatus: () -> Void
 
         var body: some View {
             HStack(spacing: 8) {
-                Button(action: onOpenSettings) {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(Color.inkDim)
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
+                if showsWorkStatus {
+                    backButton
+                    Spacer(minLength: 0)
+                } else {
+                    glyphButton("Settings", symbol: "gearshape", action: onOpenSettings)
+                        .accessibilityIdentifier("settings-gear")
+                    glyphButton(
+                        "Work Status", symbol: "chart.bar.xaxis", ink: listLoaded ? .inkDim : .inkFaint,
+                        action: onOpenWorkStatus
+                    )
+                    .disabled(!listLoaded)
+                    Spacer(minLength: 8)
+                    SyncStatusDot(freshness: freshness, lastUpdatedAt: lastUpdatedAt)
                 }
-                .buttonStyle(.plain)
-                .help("Settings")
-                .accessibilityLabel("Settings")
-                .accessibilityIdentifier("settings-gear")
-                Spacer(minLength: 8)
-                SyncStatusDot(freshness: freshness, lastUpdatedAt: lastUpdatedAt)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
@@ -28,6 +33,37 @@
             .overlay(alignment: .top) {
                 Rectangle().fill(Color.rule).frame(height: 1)
             }
+        }
+
+        private var backButton: some View {
+            Button(action: onLeaveWorkStatus) {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.left")
+                    Text("Back")
+                }
+                .font(FreesideFont.factLabel)
+                .foregroundStyle(Color.ink)
+                .padding(.horizontal, 6)
+                .frame(minHeight: 28)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Back")
+        }
+
+        private func glyphButton(
+            _ title: String, symbol: String, ink: Color = .inkDim, action: @escaping () -> Void
+        ) -> some View {
+            Button(action: action) {
+                Image(systemName: symbol)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(ink)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(title)
+            .accessibilityLabel(title)
         }
     }
 
