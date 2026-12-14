@@ -167,12 +167,23 @@ func confinedArgv(cfg Config, l layout, program string, args ...string) []string
 
 var cliSettings = []string{
 	"--settings",
-	`{"sandbox":{"enabled":false},"attribution":{"commit":"","pr":""},"enabledPlugins":{"agents-md@builtin":false}}`,
+	`{"sandbox":{"enabled":false},"attribution":{"commit":"","pr":""},"enabledPlugins":{` +
+		`"cc-plugin-agents-md@builtin":false,"cc-plugin-buddy@builtin":false,` +
+		`"cc-plugin-claude-test@builtin":false,"cc-plugin-diff@builtin":false,` +
+		`"cc-plugin-easel@builtin":false,"cc-plugin-example-prompts@builtin":false,` +
+		`"cc-plugin-hipaa-default@builtin":false,"cc-plugin-keep-awake@builtin":false,` +
+		`"cc-plugin-mermaid@builtin":false,"cc-plugin-mods-guide@builtin":false,` +
+		`"cc-plugin-plan@builtin":false,"cc-plugin-plugin-authoring@builtin":false,` +
+		`"cc-plugin-privacy@builtin":false,"cc-plugin-promos@builtin":false,` +
+		`"cc-plugin-responsive-mode@builtin":false,"cc-plugin-sec-default@builtin":false,` +
+		`"cc-plugin-telemetry@builtin":false,"cc-plugin-terminal-progress@builtin":false,` +
+		`"cc-plugin-tips@builtin":false,"cc-plugin-title-mark@builtin":false,` +
+		`"cc-plugin-verbs@builtin":false,"cc-plugin-you-should-know@builtin":false}}`,
 }
 
 var cliInput = []string{"--input-format", "stream-json"}
 
-func agentArgs(instructions string, args []string) []string {
+func AgentArgs(instructions string, args []string) []string {
 	fixed := append(append(slices.Clone(cliSettings), cliInput...), cliInstructions, instructions)
 	return append(fixed, args...)
 }
@@ -220,7 +231,7 @@ func (b *Backend) Launch(ctx context.Context, req LaunchRequest) (LaunchResult, 
 	return b.supervise(ctx, l, supervisorRequest{
 		RunID: req.RunID, Repository: req.Repository, BaseRef: req.BaseRef, BaseSHA: req.BaseSHA,
 		Program: supervisedProcess{
-			Argv: b.programArgv(l, b.cfg.AgentCLI, agentArgs(instructions, req.Args)...),
+			Argv: b.programArgv(l, b.cfg.AgentCLI, AgentArgs(instructions, req.Args)...),
 			Dir:  l.worktree,
 			Env:  env,
 		},

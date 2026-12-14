@@ -118,7 +118,7 @@ func TestCordonedConfigurationIsUnchanged(t *testing.T) {
 	if want := "sha256:1b330f574f80d927d21ed9c2017b2938e755cd5489067a5b9c9e3fd6cef556d7"; rules != want {
 		t.Errorf("cordoned rules = %s, want %s", rules, want)
 	}
-	if want := domain.Digest("sha256:aa2c5f15686982c870c9d51f4f2607ee91a4d2ced21ad200ca801e0ed4415fce"); configuration != want {
+	if want := domain.Digest("sha256:d6fa5000a6d3098e867d04cd3f9a8b258a815c43d9483861902a05caff4b637c"); configuration != want {
 		t.Errorf("cordoned configuration = %s, want %s", configuration, want)
 	}
 	if simulatorRules, _ := digests(domain.BackendUncordonedSimulatorHostProcess); simulatorRules == rules {

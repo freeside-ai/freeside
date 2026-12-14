@@ -283,6 +283,12 @@
 // end the children it started. With no credential, it ends at "Not logged in"
 // after its SessionStart hook has run.
 //
+// Built-in plugins load under --safe-mode, and no one switch turns them all
+// off. Each needs its own id set to false in enabledPlugins. Some ignore the
+// short id, <name>@builtin, so use the full one, cc-plugin-<name>@builtin. An
+// id the build doesn't know is ignored. cc-plugin-sec-default reads only
+// managed settings, so a launch's --settings can't turn it off.
+//
 // # Go Runtime and Pipes
 //
 // Go doesn't die of SIGPIPE on a write to a pipe other than stdout or stderr

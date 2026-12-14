@@ -340,7 +340,18 @@ func TestLaunchReturnsTheExitStatusOnceNoMemberIsAlive(t *testing.T) {
 		}
 		want := append(confinedArgv(cfg, layoutFor(cfg.RunsRoot, "run-1"), cfg.AgentCLI),
 			"--settings",
-			`{"sandbox":{"enabled":false},"attribution":{"commit":"","pr":""},"enabledPlugins":{"agents-md@builtin":false}}`,
+			`{"sandbox":{"enabled":false},"attribution":{"commit":"","pr":""},"enabledPlugins":{`+
+				`"cc-plugin-agents-md@builtin":false,"cc-plugin-buddy@builtin":false,`+
+				`"cc-plugin-claude-test@builtin":false,"cc-plugin-diff@builtin":false,`+
+				`"cc-plugin-easel@builtin":false,"cc-plugin-example-prompts@builtin":false,`+
+				`"cc-plugin-hipaa-default@builtin":false,"cc-plugin-keep-awake@builtin":false,`+
+				`"cc-plugin-mermaid@builtin":false,"cc-plugin-mods-guide@builtin":false,`+
+				`"cc-plugin-plan@builtin":false,"cc-plugin-plugin-authoring@builtin":false,`+
+				`"cc-plugin-privacy@builtin":false,"cc-plugin-promos@builtin":false,`+
+				`"cc-plugin-responsive-mode@builtin":false,"cc-plugin-sec-default@builtin":false,`+
+				`"cc-plugin-telemetry@builtin":false,"cc-plugin-terminal-progress@builtin":false,`+
+				`"cc-plugin-tips@builtin":false,"cc-plugin-title-mark@builtin":false,`+
+				`"cc-plugin-verbs@builtin":false,"cc-plugin-you-should-know@builtin":false}}`,
 			"--input-format", "stream-json",
 			"--append-system-prompt-file", filepath.Join(cfg.RunsRoot, "run-1", "given", "CLAUDE.md"),
 			"-p")

@@ -10472,6 +10472,25 @@ cd daemon && FREESIDE_CORDON_PROGRAMS_LIVE_TEST=1 \
   go test ./internal/cordon -run LiveProgramQuestions -v
 ```
 
+`TestLiveCordonedClaudeSeverance` proves that a Claude Code build loads no
+plugin and no MCP server in any cordoned Claude launch. It runs the CLI with
+the cordon's own arguments for the specification, implementation, and review
+launches, and passes when each launch's judge reads `context_severance` from
+the init event. It needs no credential: the token is made up, and a sandbox
+lets the CLI reach only loopback, where a stand-in answers 401. Run it before
+you point the `cordon` section's `agent_cli` at a new build. A failure names
+the plugins the build loaded; turn each off by adding its id to `cliSettings`
+in `internal/cordon/launch.go`. The check can't show a plugin that loads only
+for a real account, so the launch proofs at start still decide. Run it with a
+bare `go test`, since it starts `sandbox-exec`, which can't nest inside
+`scripts/check.sh`'s macOS sandbox:
+
+```sh
+cd daemon && FREESIDE_CORDON_SEVERANCE_LIVE_TEST=1 \
+  FREESIDE_CORDON_LIVE_CLI=<claude binary to check> \
+  go test ./internal/exec/claude -run LiveCordonedClaudeSeverance -count=1 -v
+```
+
 The credential live suite, `TestLiveCredentialLaunchAuthenticates`, has its
 own opt-in, because it reads a real token and spends one short turn of its
 identity's quota. It reads the token from an enrolled identity's credential
