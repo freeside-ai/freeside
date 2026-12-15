@@ -802,7 +802,27 @@ class Coverage(unittest.TestCase):
             mod_cache = re.search(r'^      - name: Cache Go modules\n(.*?)(?=^      (?:- |#)|\Z)',
                                   job, re.M | re.S).group(1)
             self.assertIn("        if: runner.environment != 'self-hosted'\n", mod_cache)
-        self.assertIn('        id: go-build-cache\n', reader['Restore Go build output'])
+        build_prefix = ("daemon-build-v2-${{ runner.os }}-${{ runner.arch }}-"
+                        "${{ steps.go.outputs.go-version }}-rest-${{ hashFiles('daemon/go.sum') }}-")
+        for job, title in ((macos_tests, 'Cache Go build output'), (main, 'Cache Go build output'),
+                           (convergence, 'Restore Go build output')):
+            self.assertIn('    env:\n      GOCACHE: ${{ github.workspace }}/.go-build-cache\n', job)
+            self.assertIn('echo "build=$(go env GOCACHE)" >>"$GITHUB_OUTPUT"\n', job)
+            build_restore = re.search(r'^      - name: ' + title + r'\n(.*?)(?=^      - )',
+                                      job, re.M | re.S).group(1)
+            self.assertIn('        id: go-build-cache\n', build_restore)
+            self.assertEqual(build_restore.split('        with:\n')[1],
+                             '          path: .go-build-cache\n'
+                             '          key: ' + build_prefix + '${{ github.sha }}\n'
+                             '          restore-keys: |\n'
+                             '            ' + build_prefix + '\n')
+            self.assertIn('        uses: actions/cache/restore@v4\n', build_restore)
+        self.assertIn("        if: github.event_name == 'push'\n"
+                      "        uses: actions/cache/save@v4\n"
+                      "        with:\n"
+                      "          path: .go-build-cache\n"
+                      "          key: ${{ steps.go-build-cache.outputs.cache-primary-key }}\n",
+                      main_steps['Save Go build output'])
         self.assertIn('          fetch-depth: 2\n', reader['uses: actions/checkout@v4'])
         reader_titles = [title.removeprefix('name: ') for title, _ in reader_steps]
         self.assertLess(reader_titles.index('Restore the convergence harness'),

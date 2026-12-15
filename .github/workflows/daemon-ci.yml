@@ -346,6 +346,8 @@ jobs:
     name: macos (test, ${{ matrix.kind }} ${{ matrix.index }}/${{ matrix.count }})
     runs-on: ${{ inputs.macos_runner || 'xcode-27' }}
     if: github.event_name != 'push' && !inputs.darwin_in_convergence
+    env:
+      GOCACHE: ${{ github.workspace }}/.go-build-cache
     strategy:
       fail-fast: false
       matrix:
@@ -378,15 +380,10 @@ jobs:
         id: go-build-cache
         uses: actions/cache/restore@v4
         with:
-          path: ${{ steps.go-cache.outputs.build }}
-          # The rest namespace, which `macos-main` fills with every test
-          # binary; the darwin kind has no writer of its own. Go's
-          # content-addressed entries also make the old monolithic cache a
-          # safe migration source; no test-result cache is reused.
+          path: .go-build-cache
           key: daemon-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-rest-${{ hashFiles('daemon/go.sum') }}-${{ github.sha }}
           restore-keys: |
             daemon-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-rest-${{ hashFiles('daemon/go.sum') }}-
-            go-build-${{ runner.os }}-macos-${{ hashFiles('daemon/go.sum') }}-
       - name: Record test identity and cache conditions
         env:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
@@ -496,6 +493,8 @@ jobs:
     runs-on: fleet-mini
     if: github.event_name == 'push'
     needs: [macos-main-wait]
+    env:
+      GOCACHE: ${{ github.workspace }}/.go-build-cache
     steps:
       - uses: actions/checkout@v4
         with:
@@ -524,16 +523,10 @@ jobs:
         id: go-build-cache
         uses: actions/cache/restore@v4
         with:
-          path: ${{ steps.go-cache.outputs.build }}
-          # One macOS namespace, the rest shard's, holds every test binary
-          # since this job compiles them all; the PR darwin shard and the
-          # convergence job restore it. The integration namespace and the
-          # old monolithic cache remain migration sources.
+          path: .go-build-cache
           key: daemon-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-rest-${{ hashFiles('daemon/go.sum') }}-${{ github.sha }}
           restore-keys: |
             daemon-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-rest-${{ hashFiles('daemon/go.sum') }}-
-            daemon-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-integration-${{ hashFiles('daemon/go.sum') }}-
-            go-build-${{ runner.os }}-macos-${{ hashFiles('daemon/go.sum') }}-
       - name: Back-date restored build cache mtimes
         if: github.event_name == 'push'
         env:
@@ -709,7 +702,7 @@ jobs:
         if: github.event_name == 'push'
         uses: actions/cache/save@v4
         with:
-          path: ${{ steps.go-cache.outputs.build }}
+          path: .go-build-cache
           key: ${{ steps.go-build-cache.outputs.cache-primary-key }}
 
   linux:
