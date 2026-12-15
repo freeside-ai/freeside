@@ -165,7 +165,14 @@ public struct CachedState: Codable, Equatable, Sendable {
         configuredProjects = try snapshot([Components.Schemas.ConfiguredProject].self, .configuredProjects)
         routingPolicy = try snapshot(Components.Schemas.RoutingPolicySnapshot.self, .routingPolicy)
         workflowPolicy = try snapshot(Components.Schemas.WorkflowPolicySnapshot.self, .workflowPolicy)
-        usagePools = try snapshots([Components.Schemas.UsagePoolSnapshot].self, .usagePools)
+        do {
+            usagePools = try snapshots([Components.Schemas.UsagePoolSnapshot].self, .usagePools)
+        } catch DecodingError.keyNotFound(let key, _)
+            where ["auth_identity_ids", "max_calls_per_site"].contains(key.stringValue)
+        {
+            usagePools = []
+            cursors = nil
+        }
         runTimelines = try snapshots([Components.Schemas.RunTimeline].self, .runTimelines)
         tasks = try snapshots([Components.Schemas.TaskSnapshot].self, .tasks)
         taskTimelines = try snapshots([Components.Schemas.TaskTimeline].self, .taskTimelines)

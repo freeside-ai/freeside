@@ -602,7 +602,9 @@ struct TaskPageView: View {
                         guidanceSentence(lines.guidance)
                     }
                 }
-            case .sentence(let sentence): guidanceSentence(sentence)
+            case .sentence(let sentence):
+                guidanceSentence(sentence)
+                if let pool = position?.poolLimitTarget { PoolLimitsLink(pool: pool) }
             case nil: EmptyView()
             }
         }

@@ -11,6 +11,7 @@ var ErrCommandReceiptArms = errors.New("command receipt must set exactly one arm
 type CommandReceipt struct {
 	UsageRefresh          *UsageRefreshReceipt
 	CollectorReassignment *CollectorReassignmentReceipt
+	PoolLimitChange       *PoolLimitChangeReceipt
 	TaskLineChange        *TaskLineChangeReceipt
 	RoutingPolicyChange   *RoutingPolicyChangeReceipt
 	ParkedTaskMove        *ParkedTaskMoveReceipt
@@ -24,6 +25,9 @@ func (r CommandReceipt) Kind() CommandKind {
 	}
 	if r.CollectorReassignment != nil {
 		kinds = append(kinds, CommandKindReassignCollector)
+	}
+	if r.PoolLimitChange != nil {
+		kinds = append(kinds, CommandKindSetPoolLimit)
 	}
 	if r.TaskLineChange != nil {
 		kinds = append(kinds, CommandKindChangeTaskLine)
@@ -49,6 +53,8 @@ func (r CommandReceipt) CommandID() string {
 		return r.UsageRefresh.CommandID
 	case CommandKindReassignCollector:
 		return r.CollectorReassignment.CommandID
+	case CommandKindSetPoolLimit:
+		return r.PoolLimitChange.CommandID
 	case CommandKindChangeTaskLine:
 		return r.TaskLineChange.CommandID
 	case CommandKindSetRoutingPolicy:
@@ -69,6 +75,8 @@ func (r CommandReceipt) Validate() error {
 		return r.UsageRefresh.Validate()
 	case CommandKindReassignCollector:
 		return r.CollectorReassignment.Validate()
+	case CommandKindSetPoolLimit:
+		return r.PoolLimitChange.Validate()
 	case CommandKindChangeTaskLine:
 		return r.TaskLineChange.Validate()
 	case CommandKindSetRoutingPolicy:
@@ -353,4 +361,63 @@ func (r ParkedTaskMoveReceipt) movesTo(line TaskLine) bool {
 		return line.Selection != nil && *line.Selection == *r.Retry.Selection
 	}
 	return line.Encoding == TaskLineEncodingV2 || line.Agent == r.Agent
+}
+
+type PoolLimitResult struct {
+	Pool                          UsagePoolID `json:"pool"`
+	PreviousMaxParallelExecutions int         `json:"previous_max_parallel_executions"`
+	MaxParallelExecutions         int         `json:"max_parallel_executions"`
+	PreviousMaxCallsPerSite       int         `json:"previous_max_calls_per_site"`
+	MaxCallsPerSite               int         `json:"max_calls_per_site"`
+	Recorded                      bool        `json:"recorded"`
+}
+
+type PoolLimitChangeRequest struct {
+	CommandIdentity
+	Pool                           UsagePoolID `json:"pool"`
+	RequestedMaxParallelExecutions *int        `json:"requested_max_parallel_executions,omitempty"`
+	RequestedMaxCallsPerSite       *int        `json:"requested_max_calls_per_site,omitempty"`
+}
+
+type PoolLimitChangeReceipt struct {
+	PoolLimitChangeRequest
+	PreviousMaxParallelExecutions int       `json:"previous_max_parallel_executions"`
+	MaxParallelExecutions         int       `json:"max_parallel_executions"`
+	PreviousMaxCallsPerSite       int       `json:"previous_max_calls_per_site"`
+	MaxCallsPerSite               int       `json:"max_calls_per_site"`
+	Recorded                      bool      `json:"recorded"`
+	RecordedAt                    time.Time `json:"recorded_at"`
+}
+
+func ValidPoolLimits(launches, calls *int) bool {
+	return (launches != nil || calls != nil) && (launches == nil || *launches > 0) && (calls == nil || *calls > 0)
+}
+
+func (r PoolLimitChangeReceipt) Validate() error {
+	if err := r.validate(); err != nil {
+		return err
+	}
+	if r.Pool == "" {
+		return ErrEmptyID
+	}
+	if r.RecordedAt.IsZero() {
+		return ErrMissingTimestamp
+	}
+	launches, calls := r.RequestedMaxParallelExecutions, r.RequestedMaxCallsPerSite
+	if !ValidPoolLimits(launches, calls) || r.PreviousMaxParallelExecutions < 1 || r.PreviousMaxCallsPerSite < 1 {
+		return ErrNonPositive
+	}
+	expectedLaunches, expectedCalls := r.PreviousMaxParallelExecutions, r.PreviousMaxCallsPerSite
+	if launches != nil {
+		expectedLaunches = *launches
+	}
+	if calls != nil {
+		expectedCalls = *calls
+	}
+	if expectedLaunches != r.MaxParallelExecutions || expectedCalls != r.MaxCallsPerSite ||
+		r.Recorded != (r.PreviousMaxParallelExecutions != r.MaxParallelExecutions ||
+			r.PreviousMaxCallsPerSite != r.MaxCallsPerSite) {
+		return errors.New("inconsistent pool limits")
+	}
+	return nil
 }

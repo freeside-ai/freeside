@@ -264,6 +264,29 @@ import Testing
         #expect(TaskDisplay.moveOffers(finished.position).isEmpty)
     }
 
+    @Test @MainActor func poolLimitNavigationSelectsTheSamePoolOnBothClients() {
+        let navigation = NavigationModel(launchInputs: LaunchInputs(colorSchemeRaw: nil, selectionRaw: nil))
+        navigation.openPoolLimits("identity:claude")
+        #expect(navigation.settingsRoute == [.list, .pane(.agents)])
+        #expect(navigation.settingsWindowRequested)
+        #expect(navigation.settingsPane == .agents)
+        #expect(navigation.targetPool == "identity:claude")
+        let firstRequest = navigation.poolScrollRequest
+        navigation.consumeSettingsWindowRequest()
+        navigation.openPoolLimits("identity:claude")
+        #expect(navigation.poolScrollRequest != firstRequest)
+        #expect(navigation.settingsWindowRequested)
+        #expect(navigation.targetPool == "identity:claude")
+        navigation.clearTargetPool()
+        #expect(navigation.targetPool == nil)
+        navigation.openPoolLimits("identity:claude")
+        navigation.selectSettingsPane(.general)
+        #expect(navigation.targetPool == nil)
+        navigation.openPoolLimits("other")
+        navigation.setSettingsRoute([.list])
+        #expect(navigation.targetPool == nil)
+    }
+
     @Test func poolGuidanceNamesThePoolOnlyFromTheCurrentHold() throws {
         let busy = "The configured agent account is busy. This work is queued; no action is needed for this wait."
         let named =
@@ -271,6 +294,24 @@ import Testing
         let loaded = HoldPresentationFixtures.make("Usage pool")
         #expect(loaded.position?.hold == "Waiting for agent capacity")
         #expect(loaded.position?.guidance == named)
+        #expect(loaded.position?.poolLimitTarget == "claude-max")
+        let run = loaded.runs[0]
+        let hold = try #require(loaded.position?.holdFacts)
+        #expect(TaskDisplay.poolLimitTarget(loaded.task, run: run, hold: hold) == "claude-max")
+        var finished = run
+        finished.run.lifecycle = .finished
+        #expect(TaskDisplay.poolLimitTarget(loaded.task, run: finished, hold: hold) == nil)
+        var foreign = hold
+        foreign.run_id = "other"
+        #expect(TaskDisplay.poolLimitTarget(loaded.task, run: run, hold: foreign) == nil)
+        var unrelated = hold
+        unrelated.reason = .machine_capacity
+        #expect(TaskDisplay.poolLimitTarget(loaded.task, run: run, hold: unrelated) == nil)
+        var missing = hold
+        missing.usage_pool = nil
+        #expect(TaskDisplay.poolLimitTarget(loaded.task, run: run, hold: missing) == nil)
+        #expect(HoldPresentationFixtures.make("Usage pool without facts").position?.poolLimitTarget == nil)
+        #expect(HoldPresentationFixtures.make("Capacity").position?.poolLimitTarget == nil)
         #expect(HoldPresentationFixtures.make("Usage pool without facts").position?.guidance == busy)
         let stored = HoldPresentationFixtures.make("Capacity")
         #expect(stored.position?.holdFacts?.reason == .identity_parallelism)

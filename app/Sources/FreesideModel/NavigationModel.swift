@@ -199,11 +199,29 @@ public final class NavigationModel {
         usageWindowRequested = false
     }
 
+    package private(set) var targetPool: String?
+    package private(set) var poolScrollRequest = 0
+
+    package func clearTargetPool() {
+        targetPool = nil
+    }
+
+    package func openPoolLimits(_ pool: String) {
+        guard !pool.isEmpty else { return }
+        pushSettingsPane(.agents)
+        settingsPane = .agents
+        targetPool = pool
+        poolScrollRequest += 1
+        settingsWindowRequested = true
+    }
+
     public func openSettings() {
+        targetPool = nil
         setSettingsRoute([.list])
     }
 
     public func selectSettingsPane(_ page: SettingsPage) {
+        targetPool = nil
         settingsPane = page
         if case .finding? = settingsRoute.last { settingsRoute.removeLast() }
     }
@@ -214,6 +232,7 @@ public final class NavigationModel {
 
     public func setSettingsRoute(_ route: [SettingsRoute]) {
         guard settingsRoute != route else { return }
+        targetPool = nil
         operatorNavigationRevision += 1
         settingsRoute = route
         if let page = route.reversed().lazy.compactMap(\.page).first { settingsPane = page }

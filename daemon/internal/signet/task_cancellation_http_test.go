@@ -119,6 +119,8 @@ func TestStopCommandCrossKindCollisions(t *testing.T) {
 						return completeCommand(t, f.store, id, "shared")
 					case domain.CommandKindRefreshUsage:
 						return refreshCommand("shared", "pool-a")
+					case domain.CommandKindSetPoolLimit:
+						return poolLimitCommand("shared", new(2), nil)
 					case domain.CommandKindReassignCollector:
 						return reassignCommand("shared", "pool-a", "enrollment-usage-1")
 					case domain.CommandKindChangeTaskLine:

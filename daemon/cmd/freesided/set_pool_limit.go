@@ -32,14 +32,7 @@ type setPoolLimitConfig struct {
 	MaxCallsPerSite       int
 }
 
-type setPoolLimitResult struct {
-	Pool                          domain.UsagePoolID `json:"pool"`
-	PreviousMaxParallelExecutions int                `json:"previous_max_parallel_executions"`
-	MaxParallelExecutions         int                `json:"max_parallel_executions"`
-	PreviousMaxCallsPerSite       int                `json:"previous_max_calls_per_site"`
-	MaxCallsPerSite               int                `json:"max_calls_per_site"`
-	Recorded                      bool               `json:"recorded"`
-}
+type setPoolLimitResult = domain.PoolLimitResult
 
 func runSetPoolLimitCommand(
 	ctx context.Context, args []string, stdout, stderr io.Writer,
@@ -58,30 +51,16 @@ func runSetPoolLimitCommand(
 	defer func() { err = errors.Join(err, handle.Close()) }()
 	var result setPoolLimitResult
 	if err := handle.store.Write(ctx, func(tx *store.WriteTx) error {
-		pool, err := tx.GetUsagePool(ctx, cfg.PoolID)
-		if err != nil {
-			return err
-		}
-		updated := pool
+		var launches, calls *int
 		if cfg.MaxParallelExecutions != 0 {
-			updated.MaxParallelExecutions = cfg.MaxParallelExecutions
+			launches = &cfg.MaxParallelExecutions
 		}
 		if cfg.MaxCallsPerSite != 0 {
-			updated.MaxCallsPerSite = cfg.MaxCallsPerSite
+			calls = &cfg.MaxCallsPerSite
 		}
-		result = setPoolLimitResult{
-			Pool:                          pool.ID,
-			PreviousMaxParallelExecutions: pool.MaxParallelExecutions,
-			MaxParallelExecutions:         updated.MaxParallelExecutions,
-			PreviousMaxCallsPerSite:       pool.MaxCallsPerSite,
-			MaxCallsPerSite:               updated.MaxCallsPerSite,
-		}
-		if updated == pool {
-			return nil
-		}
-		pool = updated
-		result.Recorded = true
-		return tx.RecordUsagePool(ctx, pool, time.Now().UTC())
+		var err error
+		result, err = tx.SetUsagePoolLimits(ctx, cfg.PoolID, launches, calls, time.Now().UTC())
+		return err
 	}); err != nil {
 		return err
 	}

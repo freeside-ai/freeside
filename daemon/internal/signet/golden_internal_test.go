@@ -659,8 +659,9 @@ func usagePoolsFixture(t *testing.T, at time.Time) []UsagePoolSnapshot {
 	}
 	pools := []usagePoolInput{
 		{
-			pool:   domain.UsagePool{ID: "claude-a", Provider: "anthropic", MaxParallelExecutions: 2, MaxCallsPerSite: 1},
-			record: &store.Snapshotted[domain.PoolUsageObservation]{Value: claudeA, Snapshot: store.Snapshot{AsOfRevision: 17, EntityVersion: 4}},
+			pool:       domain.UsagePool{ID: "claude-a", Provider: "anthropic", MaxParallelExecutions: 2, MaxCallsPerSite: 1},
+			identities: []domain.AuthIdentityID{"auth-a", "auth-a2", "auth-no-enrollment"},
+			record:     &store.Snapshotted[domain.PoolUsageObservation]{Value: claudeA, Snapshot: store.Snapshot{AsOfRevision: 17, EntityVersion: 4}},
 			enrollments: []domain.ClientEnrollment{
 				enrollment("enroll-a", "auth-a", domain.HarnessClientClaudeCode),
 				enrollment("enroll-a2", "auth-a2", domain.HarnessClientClaudeCode),
@@ -668,11 +669,13 @@ func usagePoolsFixture(t *testing.T, at time.Time) []UsagePoolSnapshot {
 		},
 		{
 			pool:        domain.UsagePool{ID: "claude-c", Provider: "anthropic", MaxParallelExecutions: 1, MaxCallsPerSite: 1},
+			identities:  []domain.AuthIdentityID{"auth-c"},
 			record:      &store.Snapshotted[domain.PoolUsageObservation]{Value: claudeC, Snapshot: store.Snapshot{AsOfRevision: 15, EntityVersion: 3}},
 			enrollments: []domain.ClientEnrollment{enrollment("enroll-c", "auth-c", domain.HarnessClientClaudeCode)},
 		},
 		{
 			pool:        domain.UsagePool{ID: "codex-b", Provider: "openai", MaxParallelExecutions: 1, MaxCallsPerSite: 1},
+			identities:  []domain.AuthIdentityID{"auth-b"},
 			record:      &store.Snapshotted[domain.PoolUsageObservation]{Value: codexB, Snapshot: store.Snapshot{AsOfRevision: 16, EntityVersion: 1}},
 			enrollments: []domain.ClientEnrollment{enrollment("enroll-b", "auth-b", domain.HarnessClientCodexCLI)},
 		},

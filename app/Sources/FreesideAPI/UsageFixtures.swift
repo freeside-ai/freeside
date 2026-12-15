@@ -15,7 +15,8 @@ public enum UsageFixtures {
             .init(
                 as_of_revision: 11, entity_version: 3,
                 pool: .init(
-                    id: readingPoolID, provider: "anthropic", max_parallel_executions: 2,
+                    id: readingPoolID, provider: "anthropic", max_parallel_executions: 2, max_calls_per_site: 3,
+                    auth_identity_ids: ["identity-claude-a", "identity-claude-b"],
                     plan: "max", collector: readingCollectorID,
                     last_attempt: .init(value1: .init(status: .succeeded, at: date(2_400), detail: "")),
                     enrollments: [
@@ -49,7 +50,8 @@ public enum UsageFixtures {
             .init(
                 as_of_revision: 9, entity_version: 1,
                 pool: .init(
-                    id: unsupportedPoolID, provider: "openai", max_parallel_executions: 1,
+                    id: unsupportedPoolID, provider: "openai", max_parallel_executions: 1, max_calls_per_site: 3,
+                    auth_identity_ids: ["identity-codex-b"],
                     collector: unsupportedCollectorID,
                     last_attempt: .init(
                         value1: .init(
@@ -65,7 +67,8 @@ public enum UsageFixtures {
             .init(
                 as_of_revision: 1, entity_version: 0,
                 pool: .init(
-                    id: unrecordedPoolID, provider: "anthropic", max_parallel_executions: 1,
+                    id: unrecordedPoolID, provider: "anthropic", max_parallel_executions: 1, max_calls_per_site: 3,
+                    auth_identity_ids: [],
                     enrollments: [], model_windows: [], windows: [], recorded_exhausted_marks: [])),
         ]
     }
@@ -94,7 +97,8 @@ public enum UsageFixtures {
         .init(
             as_of_revision: 11, entity_version: 1,
             pool: .init(
-                id: id, provider: "anthropic", max_parallel_executions: 1, plan: "team", collector: enrollmentID,
+                id: id, provider: "anthropic", max_parallel_executions: 1, max_calls_per_site: 3,
+                auth_identity_ids: ["identity-\(id)"], plan: "team", collector: enrollmentID,
                 last_attempt: .init(value1: .init(status: .succeeded, at: observed, detail: "")),
                 enrollments: [
                     .init(

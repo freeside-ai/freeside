@@ -56,6 +56,11 @@ enum SettingsSummary {
 
     static func agents(_ routing: RoutingPolicyModel) -> String {
         if let pending = routing.pending, pending.receipt == nil { return "Unconfirmed" }
+        if let pending = routing.poolLimits.pending, pending.receipt == nil,
+            case .set_pool_limit = pending.command.payload
+        {
+            return "Unconfirmed"
+        }
         guard let policy = routing.policy else { return "No policy" }
         var seen = Set<String>()
         let names = policy.roles.flatMap { $0.enrollments ?? $0.agents ?? [] }.filter { seen.insert($0).inserted }
@@ -365,6 +370,7 @@ struct SettingsPaneView: View {
     var openFinding: (String) -> Void = { _ in }
     var listDefaults: UserDefaults = .standard
     var rendersInteractiveControls = true
+    var targetPool: String?
 
     var body: some View {
         pane
@@ -384,10 +390,15 @@ struct SettingsPaneView: View {
             .padding(SettingsPaneInsets.grammar(client))
         case .agents:
             if let sync {
-                RoutingPolicyView(
-                    model: sync.routing, deviceNames: sync.deviceNames, client: client,
-                    rendersInteractiveControls: rendersInteractiveControls
-                )
+                VStack(alignment: .leading, spacing: SettingsPaneInsets.sectionSpacing(client)) {
+                    RoutingPolicyView(
+                        model: sync.routing, deviceNames: sync.deviceNames, client: client,
+                        rendersInteractiveControls: rendersInteractiveControls
+                    )
+                    PoolLimitsView(
+                        model: sync.routing.poolLimits, target: targetPool,
+                        rendersInteractiveControls: rendersInteractiveControls)
+                }
                 .padding(SettingsPaneInsets.grammar(client))
             } else {
                 unpaired

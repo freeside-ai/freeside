@@ -74,7 +74,8 @@
             return .init(
                 as_of_revision: 4, entity_version: 2,
                 pool: .init(
-                    id: "claude-setup", provider: "anthropic", max_parallel_executions: 1, plan: "max",
+                    id: "claude-setup", provider: "anthropic", max_parallel_executions: 1, max_calls_per_site: 3,
+                    auth_identity_ids: [], plan: "max",
                     collector: enrollment,
                     last_attempt: .init(
                         value1: .init(status: .succeeded, at: base.addingTimeInterval(2_400), detail: "")),
@@ -115,7 +116,8 @@
             return .init(
                 as_of_revision: 5, entity_version: 2,
                 pool: .init(
-                    id: "claude-low", provider: "anthropic", max_parallel_executions: 1, plan: "max",
+                    id: "claude-low", provider: "anthropic", max_parallel_executions: 1, max_calls_per_site: 3,
+                    auth_identity_ids: [], plan: "max",
                     collector: enrollment,
                     last_attempt: .init(
                         value1: .init(status: .succeeded, at: base.addingTimeInterval(2_400), detail: "")),

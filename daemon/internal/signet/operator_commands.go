@@ -130,7 +130,7 @@ func (in ClientCommand) operatorArmOnly() bool {
 	set := 0
 	for _, arm := range []any{
 		in.Payload, in.StopTask, in.CompleteTask, in.DeleteTask, in.SubmitTask,
-		in.RefreshUsage, in.ReassignCollector, in.ChangeTaskLine, in.SetRoutingPolicy, in.MoveParkedTask,
+		in.RefreshUsage, in.SetPoolLimit, in.ReassignCollector, in.ChangeTaskLine, in.SetRoutingPolicy, in.MoveParkedTask,
 		in.SetWorkflowPolicy, in.SendWriterMessage,
 	} {
 		if !reflect.ValueOf(arm).IsZero() {
@@ -413,4 +413,36 @@ func (s *Service) moveParkedTask(ctx context.Context, in ClientCommand) (Command
 			}
 			return domain.CommandReceipt{ParkedTaskMove: &receipt}, nil
 		})
+}
+
+type SetPoolLimitPayload struct {
+	Pool                  domain.UsagePoolID `json:"pool"`
+	MaxParallelExecutions *int               `json:"max_parallel_executions,omitempty"`
+	MaxCallsPerSite       *int               `json:"max_calls_per_site,omitempty"`
+}
+
+func (s *Service) setPoolLimit(ctx context.Context, in ClientCommand) (CommandResult, error) {
+	p := in.SetPoolLimit
+	if !in.operatorArmOnly() || p.Pool == "" || !domain.ValidPoolLimits(p.MaxParallelExecutions, p.MaxCallsPerSite) {
+		return CommandResult{}, fmt.Errorf("submit command %q: %w", in.CommandID, ErrInvalidOperatorCommandPayload)
+	}
+	request := domain.PoolLimitChangeRequest{
+		CommandIdentity:                domain.CommandIdentity{CommandID: in.CommandID, DeviceID: in.DeviceID},
+		Pool:                           p.Pool,
+		RequestedMaxParallelExecutions: p.MaxParallelExecutions,
+		RequestedMaxCallsPerSite:       p.MaxCallsPerSite,
+	}
+	return s.commitReceipt(ctx, in, func(old domain.CommandReceipt) bool {
+		return old.PoolLimitChange != nil && reflect.DeepEqual(old.PoolLimitChange.PoolLimitChangeRequest, request)
+	}, func(tx *store.WriteTx, now time.Time) (domain.CommandReceipt, error) {
+		result, err := tx.SetUsagePoolLimits(ctx, p.Pool, p.MaxParallelExecutions, p.MaxCallsPerSite, now)
+		if err != nil {
+			return domain.CommandReceipt{}, err
+		}
+		return domain.CommandReceipt{PoolLimitChange: &domain.PoolLimitChangeReceipt{
+			PoolLimitChangeRequest: request, RecordedAt: now, Recorded: result.Recorded,
+			PreviousMaxParallelExecutions: result.PreviousMaxParallelExecutions, MaxParallelExecutions: result.MaxParallelExecutions,
+			PreviousMaxCallsPerSite: result.PreviousMaxCallsPerSite, MaxCallsPerSite: result.MaxCallsPerSite,
+		}}, nil
+	})
 }

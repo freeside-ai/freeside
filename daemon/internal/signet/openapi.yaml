@@ -25,7 +25,7 @@ info:
   # - Raise the floor with the level, unless the daemon deliberately keeps
   #   serving the old shape; an app below the floor refuses to sync.
   # Keep each on its own line in exactly this form; the scripts read them.
-  x-compatibility-level: 6
+  x-compatibility-level: 7
   x-compatibility-floor: 0
   description: |
     **Provisional.** This schema is provisional until exercised by real
@@ -969,7 +969,7 @@ paths:
         404. A daemon serves delete_task only when GET /health lists the
         task_delete feature; one that does not answers it 400
         unknown_command_kind.
-        The operator commands refresh_usage, reassign_collector,
+        The operator commands refresh_usage, reassign_collector, set_pool_limit,
         change_task_line, set_routing_policy, move_parked_task, and
         set_workflow_policy carry neither envelope field
         and are rejected as malformed if they do. Each records a receipt in
@@ -979,7 +979,7 @@ paths:
         refusal below applies no command effect and saves no command result;
         like any authenticated request, it may still update the device's
         last-seen time. For refresh_usage and
-        reassign_collector, an unknown pool is 404, and so is a
+        reassign_collector and set_pool_limit, an unknown pool is 404, and so is a
         reassign_collector enrollment the daemon does not hold; an enrollment
         whose identity meters another pool is 400. For change_task_line and
         move_parked_task, an unknown task is 404. A change_task_line for a
@@ -1914,6 +1914,8 @@ components:
         - id
         - provider
         - max_parallel_executions
+        - max_calls_per_site
+        - auth_identity_ids
         - plan
         - collector
         - last_attempt
@@ -1932,6 +1934,17 @@ components:
           type: integer
           minimum: 1
           description: How many ward launches may hold a slot on the pool at once.
+        max_calls_per_site:
+          type: integer
+          minimum: 1
+          description: How many judgment calls each inference site may run at once on the pool.
+        auth_identity_ids:
+          type: array
+          uniqueItems: true
+          description: Sorted IDs of all identities on this pool, including those without enrollments.
+          items:
+            type: string
+            minLength: 1
         plan:
           type: string
           minLength: 1
@@ -6576,7 +6589,7 @@ components:
         expected_bindings; a submit_task command creates a new task
         from source text and binds to no entity, so it carries neither
         envelope field and is rejected as malformed if it does, as are the
-        operator commands refresh_usage, reassign_collector, change_task_line,
+        operator commands refresh_usage, reassign_collector, set_pool_limit, change_task_line,
         set_routing_policy, move_parked_task, set_workflow_policy, and
         send_writer_message. New command
         types are typed as the signet/saddle pair exercises the surface, via
@@ -6609,7 +6622,7 @@ components:
           description: >
             Required for decision, stop_task, complete_task, and delete_task; absent for
             submit_task and the
-            operator commands (refresh_usage, reassign_collector,
+            operator commands (refresh_usage, reassign_collector, set_pool_limit,
             change_task_line, set_routing_policy, move_parked_task,
             set_workflow_policy, send_writer_message).
             For a decision command this is the entity_version of the target
@@ -6641,6 +6654,7 @@ components:
             - $ref: "#/components/schemas/DeleteTaskPayload"
             - $ref: "#/components/schemas/RefreshUsagePayload"
             - $ref: "#/components/schemas/ReassignCollectorPayload"
+            - $ref: "#/components/schemas/SetPoolLimitPayload"
             - $ref: "#/components/schemas/ChangeTaskLinePayload"
             - $ref: "#/components/schemas/SetRoutingPolicyPayload"
             - $ref: "#/components/schemas/MoveParkedTaskPayload"
@@ -6656,6 +6670,7 @@ components:
               delete_task: "#/components/schemas/DeleteTaskPayload"
               refresh_usage: "#/components/schemas/RefreshUsagePayload"
               reassign_collector: "#/components/schemas/ReassignCollectorPayload"
+              set_pool_limit: "#/components/schemas/SetPoolLimitPayload"
               change_task_line: "#/components/schemas/ChangeTaskLinePayload"
               set_routing_policy: "#/components/schemas/SetRoutingPolicyPayload"
               move_parked_task: "#/components/schemas/MoveParkedTaskPayload"
@@ -6893,6 +6908,26 @@ components:
           type: string
           minLength: 1
 
+    SetPoolLimitPayload:
+      type: object
+      additionalProperties: false
+      description: Supply one or both positive limits. Omitted limits keep their current values.
+      minProperties: 3
+      required: [kind, pool]
+      properties:
+        kind:
+          type: string
+          enum: [set_pool_limit]
+        pool:
+          type: string
+          minLength: 1
+        max_parallel_executions:
+          type: integer
+          minimum: 1
+        max_calls_per_site:
+          type: integer
+          minimum: 1
+
     ReassignCollectorPayload:
       type: object
       additionalProperties: false
@@ -7083,6 +7118,47 @@ components:
           type: string
           minLength: 1
         requested_at:
+          type: string
+          format: date-time
+
+    PoolLimitChangeRecord:
+      type: object
+      description: The requested and effective pool limits, including unchanged requests.
+      required: [kind, command_id, device_id, pool, previous_max_parallel_executions, max_parallel_executions, previous_max_calls_per_site, max_calls_per_site, recorded, recorded_at]
+      properties:
+        kind:
+          type: string
+          enum: [set_pool_limit]
+        command_id:
+          type: string
+          minLength: 1
+        device_id:
+          type: string
+          minLength: 1
+        pool:
+          type: string
+          minLength: 1
+        requested_max_parallel_executions:
+          type: integer
+          minimum: 1
+        requested_max_calls_per_site:
+          type: integer
+          minimum: 1
+        previous_max_parallel_executions:
+          type: integer
+          minimum: 1
+        max_parallel_executions:
+          type: integer
+          minimum: 1
+        previous_max_calls_per_site:
+          type: integer
+          minimum: 1
+        max_calls_per_site:
+          type: integer
+          minimum: 1
+        recorded:
+          type: boolean
+        recorded_at:
           type: string
           format: date-time
 
@@ -8112,6 +8188,7 @@ components:
             - $ref: "#/components/schemas/DeleteTaskRecord"
             - $ref: "#/components/schemas/UsageRefreshRecord"
             - $ref: "#/components/schemas/CollectorReassignmentRecord"
+            - $ref: "#/components/schemas/PoolLimitChangeRecord"
             - $ref: "#/components/schemas/TaskLineChangeRecord"
             - $ref: "#/components/schemas/RoutingPolicyChangeRecord"
             - $ref: "#/components/schemas/ParkedTaskMoveRecord"
@@ -8127,6 +8204,7 @@ components:
               delete_task: "#/components/schemas/DeleteTaskRecord"
               refresh_usage: "#/components/schemas/UsageRefreshRecord"
               reassign_collector: "#/components/schemas/CollectorReassignmentRecord"
+              set_pool_limit: "#/components/schemas/PoolLimitChangeRecord"
               change_task_line: "#/components/schemas/TaskLineChangeRecord"
               set_routing_policy: "#/components/schemas/RoutingPolicyChangeRecord"
               move_parked_task: "#/components/schemas/ParkedTaskMoveRecord"

@@ -320,6 +320,12 @@
         "id": "claude-a",
         "provider": "anthropic",
         "max_parallel_executions": 2,
+        "max_calls_per_site": 1,
+        "auth_identity_ids": [
+          "auth-a",
+          "auth-a2",
+          "auth-no-enrollment"
+        ],
         "plan": "max",
         "collector": "enroll-a",
         "last_attempt": {
@@ -405,6 +411,10 @@
         "id": "claude-c",
         "provider": "anthropic",
         "max_parallel_executions": 1,
+        "max_calls_per_site": 1,
+        "auth_identity_ids": [
+          "auth-c"
+        ],
         "plan": null,
         "collector": "enroll-c",
         "last_attempt": {
@@ -449,6 +459,10 @@
         "id": "codex-b",
         "provider": "openai",
         "max_parallel_executions": 1,
+        "max_calls_per_site": 1,
+        "auth_identity_ids": [
+          "auth-b"
+        ],
         "plan": null,
         "collector": "enroll-b",
         "last_attempt": {
@@ -479,6 +493,8 @@
         "id": "spare",
         "provider": "anthropic",
         "max_parallel_executions": 1,
+        "max_calls_per_site": 1,
+        "auth_identity_ids": [],
         "plan": null,
         "collector": null,
         "last_attempt": null,

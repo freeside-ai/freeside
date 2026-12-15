@@ -113,6 +113,12 @@ func operatorCommand(id string, kind domain.CommandKind) signet.ClientCommand {
 	return signet.ClientCommand{CommandID: id, DeviceID: "device-1", Kind: kind}
 }
 
+func poolLimitCommand(id string, launches, calls *int) signet.ClientCommand {
+	in := operatorCommand(id, domain.CommandKindSetPoolLimit)
+	in.SetPoolLimit = signet.SetPoolLimitPayload{Pool: "pool-a", MaxParallelExecutions: launches, MaxCallsPerSite: calls}
+	return in
+}
+
 func refreshCommand(id string, pool domain.UsagePoolID) signet.ClientCommand {
 	in := operatorCommand(id, domain.CommandKindRefreshUsage)
 	in.RefreshUsage = signet.RefreshUsagePayload{Pool: pool}
@@ -200,6 +206,11 @@ func TestOperatorCommandsAcceptAndReplay(t *testing.T) {
 		kind            domain.CommandKind
 		command, change func(domain.TaskID) signet.ClientCommand
 	}{
+		{
+			domain.CommandKindSetPoolLimit,
+			func(domain.TaskID) signet.ClientCommand { return poolLimitCommand("cmd", new(5), nil) },
+			func(domain.TaskID) signet.ClientCommand { return poolLimitCommand("cmd", new(5), new(1)) },
+		},
 		{
 			domain.CommandKindRefreshUsage,
 			func(domain.TaskID) signet.ClientCommand { return refreshCommand("cmd", "pool-a") },
@@ -317,6 +328,30 @@ func TestOperatorCommandsHTTP(t *testing.T) {
 	}
 	command := func(commandID, payload string) string {
 		return `{"command_id":"` + commandID + `","device_id":"device-1","payload":` + payload + `}`
+	}
+	initial := serverRevision(t, st)
+	for _, fields := range []string{
+		`"max_calls_per_site":1`,
+		`"pool":"" ,"max_calls_per_site":1`,
+		`"pool":"pool-a"`,
+		`"pool":"pool-a","max_parallel_executions":0`,
+		`"pool":"pool-a","max_calls_per_site":-1`,
+		`"pool":"pool-a","max_calls_per_site":null`,
+		`"pool":"pool-a","max_calls_per_site":1.5`,
+		`"pool":"pool-a","max_calls_per_site":9223372036854775808`,
+		`"pool":"pool-a","max_parallel_executions":4,"max_calls_per_site":null`,
+		`"pool":"pool-a","max_parallel_executions":4,"MAX_CALLS_PER_SITE":null`,
+		`"pool":"pool-a","Max_Parallel_Executions":null,"max_calls_per_site":4`,
+	} {
+		if code, body := post(t, command("limit", `{"kind":"set_pool_limit",`+fields+`}`)); code != 400 {
+			t.Errorf("%s: %d %v", fields, code, body)
+		}
+	}
+	if code, _ := post(t, command("limit", `{"kind":"set_pool_limit","pool":"unknown","max_calls_per_site":2}`)); code != 404 || serverRevision(t, st) != initial {
+		t.Fatal("invalid pool limit requests changed state or returned wrong status", code)
+	}
+	if code, body := post(t, command("limit", `{"kind":"set_pool_limit","pool":"pool-a","max_calls_per_site":9223372036854775807,"max_parallel_executions":5}`)); code != 200 {
+		t.Fatalf("set both limits: %d %v", code, body)
 	}
 	task := string(id)
 
@@ -443,5 +478,63 @@ func TestOperatorCommandsHTTP(t *testing.T) {
 		bytes.NewReader([]byte(command("h-unwired", `{"kind":"refresh_usage","pool":"pool-a"}`))))
 	if response.Code != 400 {
 		t.Fatalf("unwired refresh: %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestPoolLimitReplayAfterAnotherWriter(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	now := operatorAt
+	svc, st, _ := newOperatorService(t, signet.WithClock(func() time.Time { return now }))
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
+		if err := tx.PutDevice(ctx, domain.Device{ID: "second", DisplayName: "Phone", Status: domain.DeviceActive, PairedAt: now, Scope: domain.DeviceScopeOperator}); err != nil {
+			return err
+		}
+		return tx.RecordAuthIdentity(ctx, domain.AuthIdentity{ID: "another", Provider: "openai", AccountBinding: "another", UsagePool: "pool-a", Enabled: true, AuthStoreMutationLease: true}, now.Add(-time.Minute))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	original := poolLimitCommand("both", new(4), new(3))
+	first, err := svc.Submit(ctx, original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Second)
+	if _, err := svc.Submit(ctx, poolLimitCommand("lower", nil, new(2))); err != nil {
+		t.Fatal(err)
+	}
+	noop, err := svc.Submit(ctx, poolLimitCommand("noop", new(4), nil))
+	if err != nil || noop.Receipt.PoolLimitChange.Recorded || noop.Receipt.PoolLimitChange.MaxCallsPerSite != 2 {
+		t.Fatalf("no-op: %+v %v", noop, err)
+	}
+	before := serverRevision(t, st)
+	original.DeviceID = "second"
+	if _, err := svc.Submit(ctx, original); !errors.Is(err, store.ErrImmutableConflict) {
+		t.Fatalf("different sender: %v", err)
+	}
+	original.DeviceID = "device-1"
+	replay, err := svc.Submit(ctx, original)
+	if err != nil || !reflect.DeepEqual(first, replay) || serverRevision(t, st) != before {
+		t.Fatalf("replay: %+v %v", replay, err)
+	}
+	boot, err := svc.Bootstrap(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, snapshot := range boot.UsagePools {
+		pool := snapshot.Pool
+		if pool.ID == "pool-a" {
+			found++
+			if pool.MaxCallsPerSite != 2 || pool.MaxParallelExecutions != 4 || !reflect.DeepEqual(pool.AuthIdentityIDs, []domain.AuthIdentityID{"another", "auth-usage-1"}) {
+				t.Fatalf("shared pool: %+v", pool)
+			}
+		}
+		if pool.ID == "pool-idle" && (pool.AuthIdentityIDs == nil || len(pool.AuthIdentityIDs) != 0) {
+			t.Fatalf("empty pool: %+v", pool)
+		}
+	}
+	if found != 1 {
+		t.Fatalf("shared pools: %d", found)
 	}
 }

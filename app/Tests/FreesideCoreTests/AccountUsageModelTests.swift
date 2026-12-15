@@ -21,6 +21,57 @@ import Testing
         try #require(coordinator.usagePools.first { $0.pool.id == id })
     }
 
+    @Test func poolLimitsPreserveAnInterveningChangeAndRetryAnUntrustedAnswer() async throws {
+        let server = MockServer()
+        let first = await coordinator(server)
+        let second = await coordinator(server)
+        let model = AccountUsageModel(coordinator: first)
+        let id = UsageFixtures.readingPoolID
+        var draft = PoolLimitDraft()
+        for invalid in ["", "0", "-1", "1.5", "9223372036854775808"] {
+            draft.launches = invalid
+            #expect(draft.payload(for: id) == nil)
+        }
+        draft.launches = String(Int.max)
+        await AccountUsageModel(coordinator: second).setLimits(
+            .init(kind: .set_pool_limit, pool: id, max_calls_per_site: 7))
+        await first.heartbeat()
+        #expect(try pool(first, id).pool.max_calls_per_site == 7)
+        let payload = try #require(draft.payload(for: id))
+        #expect(payload.max_calls_per_site == nil)
+        await server.setCommandResultTransform { result in
+            guard case .set_pool_limit(var record) = result.record else { return result }
+            record.requested_max_calls_per_site = 7
+            return .init(record: .set_pool_limit(record), revision: result.revision)
+        }
+        await model.setLimits(payload)
+        let pending = try #require(model.pending)
+        #expect(pending.receipt == nil)
+        let applied = try await revision(first)
+        await server.setCommandResultTransform(nil)
+        await model.retry()
+        #expect(try await revision(first) == applied)
+        #expect(model.pending == nil)
+        guard case .set_pool_limit(let record) = model.settled?.record else {
+            Issue.record("Missing limit receipt")
+            return
+        }
+        #expect(record.command_id == pending.command.command_id)
+        #expect(try pool(first, id).pool.max_parallel_executions == Int.max)
+        #expect(try pool(first, id).pool.max_calls_per_site == 7)
+    }
+
+    @Test func poolLimitsDiscardLegacyProjectionAndRequireBootstrap() async throws {
+        let cache = InMemoryCacheStore()
+        _ = await coordinator(cache: cache)
+        let state = try #require(cache.load())
+        let data = try JSONEncoder().encode(state)
+        let old = String(decoding: data, as: UTF8.self).replacingOccurrences(of: "max_calls_per_site", with: "absent")
+        let decoded = try JSONDecoder().decode(CachedState.self, from: Data(old.utf8))
+        #expect(decoded.usagePools.isEmpty)
+        #expect(decoded.cursors == nil)
+    }
+
     @Test func syncAdoptsThePoolsAndARelaunchRestoresThem() async throws {
         let cache = InMemoryCacheStore()
         let first = await coordinator(cache: cache)

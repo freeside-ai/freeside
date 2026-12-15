@@ -21,6 +21,7 @@ type ClientCommand struct {
 	SubmitTask            SubmitTaskPayload
 	RefreshUsage          RefreshUsagePayload
 	ReassignCollector     ReassignCollectorPayload
+	SetPoolLimit          SetPoolLimitPayload
 	ChangeTaskLine        ChangeTaskLinePayload
 	SetRoutingPolicy      SetRoutingPolicyPayload
 	MoveParkedTask        MoveParkedTaskPayload
@@ -281,6 +282,11 @@ func kindedReceiptRecord(receipt domain.CommandReceipt) (any, error) {
 			Kind domain.CommandKind `json:"kind"`
 			*domain.CollectorReassignmentReceipt
 		}{kind, receipt.CollectorReassignment}, nil
+	case domain.CommandKindSetPoolLimit:
+		return struct {
+			Kind domain.CommandKind `json:"kind"`
+			*domain.PoolLimitChangeReceipt
+		}{kind, receipt.PoolLimitChange}, nil
 	case domain.CommandKindChangeTaskLine:
 		var line *TaskLine
 		if receipt.TaskLineChange.Line != nil {
