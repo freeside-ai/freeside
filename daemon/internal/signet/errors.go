@@ -36,6 +36,10 @@ var ErrTaskNotParked = errors.New("the task has no attempt parked on an exhauste
 
 var ErrTaskStopped = errors.New("the task was stopped, so a retry can't start")
 
+var ErrRerunNeedsRevisedTrustProfile = errors.New(
+	"this candidate already passed verification under the current trust profile; " +
+		"activate a revised trust profile before rerunning")
+
 var ErrCapabilityNotRegistered = errors.New("device has not registered a capability contract")
 
 var ErrActionSurfaceMismatch = errors.New("referenced decision action surface is not valid for this command")

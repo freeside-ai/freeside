@@ -88,7 +88,7 @@ package enum ConclusionDisplay {
         guard item.status != .open, let conclusion = item.conclusion?.value1 else { return [] }
         var rows: [AttentionDisplay.FactRow] = []
         if let decision = conclusion.decision?.value1 {
-            rows.append(.init("Action", AttentionDisplay.label(decision.action)))
+            rows.append(.init("Action", AttentionDisplay.label(decision.action, for: item)))
             rows.append(
                 .init(
                     "Decided by",

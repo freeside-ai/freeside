@@ -1007,6 +1007,11 @@ package enum AttentionDisplay {
         _ action: Components.Schemas.Action,
         for item: Components.Schemas.AttentionItem?
     ) -> String {
+        if action == .rerun_trust_evaluation,
+            item?.publish_block?.value1.trust_rule?.value1 == .verification_failed
+        {
+            return "Verify Again"
+        }
         guard action == .accept_recommended_route,
             let findingCount = item?.finding_adjudication?.value1.proposals.count, findingCount > 1
         else { return label(action) }

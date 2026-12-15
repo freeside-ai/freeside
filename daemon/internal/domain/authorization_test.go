@@ -598,3 +598,20 @@ func TestCandidateFindingRefusesACategoryOnEveryNonControlPlaneClass(t *testing.
 		}
 	}
 }
+
+func TestReevaluationVerificationInvocationRecognizesOnlyBuiltIDs(t *testing.T) {
+	built := domain.ReevaluationVerificationInvocationID("verify-production-run-1", "cmd-1")
+	if built != "verify-production-run-1/reevaluation/cmd-1" {
+		t.Fatalf("built id = %q, want the stored reevaluation format", built)
+	}
+	for invocation, want := range map[domain.InvocationID]bool{
+		built:                     true,
+		"verify-production-run-1": false,
+		"/reevaluation/cmd-1":     false,
+		"run-1/reevaluation/":     false,
+	} {
+		if got := domain.IsReevaluationVerificationInvocation(invocation); got != want {
+			t.Errorf("IsReevaluationVerificationInvocation(%q) = %v, want %v", invocation, got, want)
+		}
+	}
+}

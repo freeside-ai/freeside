@@ -1174,6 +1174,15 @@ public enum AttentionFixtures {
         return snapshot
     }
 
+    public static func publishBlockedVerificationFailed() -> Components.Schemas.AttentionItemSnapshot {
+        var snapshot = fixture(type: .publish_blocked)
+        snapshot.item.id = "item-publish_blocked-verification-failed"
+        snapshot.item.reason = "verification failed for the candidate branch"
+        snapshot.item.publish_block = .init(value1: .init(trust_rule: .init(value1: .verification_failed)))
+        snapshot.item.requested_decision = [.rerun_trust_evaluation, .inspect_trust_failure, .stop]
+        return snapshot
+    }
+
     public static func defaultAttachments() -> [String: Data] {
         var bytes: [String: Data] = [:]
         for type in phase1Types {

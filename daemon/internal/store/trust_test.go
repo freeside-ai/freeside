@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -701,34 +702,60 @@ func TestAuthorizationRequiresProfileRow(t *testing.T) {
 	}
 }
 
-func TestAuthorizationUniquePerHeadAndProfile(t *testing.T) {
+func TestAuthorizationBindingAdmitsReevaluationsUntilOnePass(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	s := openStore(t, store.Options{})
 	profile := trustProfileFixture(t)
-	first := authorizationFixture(t, profile, "inv-1")
-	second := authorizationFixture(t, profile, "inv-2")
-	if first.ID == second.ID {
-		t.Fatal("fixtures unexpectedly share an id")
-	}
-
-	err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
-		if err := tx.RecordTrustProfile(ctx, profile, first.CreatedAt); err != nil {
-			return err
+	verdict := func(p domain.AutomationTrustProfile, invocation domain.InvocationID, outcome domain.VerificationOutcome) domain.CandidateAuthorization {
+		t.Helper()
+		a, err := domain.NewCandidateAuthorization(domain.CandidateAuthorizationInput{
+			Repo: p.Repo, BaseSHA: "beefcafe", HeadSHA: "cafebabe",
+			ImportResultDigest:       "sha256:import-result",
+			VerificationRecipeDigest: "sha256:recipe-approved",
+			EvidenceSnapshotDigest:   "sha256:evidence-snapshot",
+			VerificationOutcome:      outcome,
+			TrustProfileDigest:       p.ProfileDigest,
+			InvocationID:             invocation,
+			CreatedAt:                time.Date(2026, 7, 18, 12, 0, 0, 0, time.UTC),
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
-		return tx.RecordCandidateAuthorization(ctx, first)
-	})
-	if err != nil {
-		t.Fatalf("record first: %v", err)
+		return a
 	}
-	err = s.WriteInternal(ctx, func(tx *store.InternalTx) error {
-		return tx.RecordCandidateAuthorization(ctx, second)
-	})
-	if err == nil || !strings.Contains(err.Error(), "UNIQUE") {
-		t.Fatalf("second authorization for one (repo, head, profile): error = %v, want unique-constraint failure", err)
+	record := func(a domain.CandidateAuthorization) error {
+		return s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+			return tx.RecordCandidateAuthorization(ctx, a)
+		})
+	}
+	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		return tx.RecordTrustProfile(ctx, profile, time.Date(2026, 7, 18, 11, 0, 0, 0, time.UTC))
+	}); err != nil {
+		t.Fatal(err)
 	}
 
-	revisedInput := domain.AutomationTrustProfileInput{
+	original := verdict(profile, "verify-production-run-1", domain.VerificationFailed)
+	failedAgain := verdict(profile,
+		domain.ReevaluationVerificationInvocationID(original.InvocationID, "cmd-1"), domain.VerificationFailed)
+	passed := verdict(profile,
+		domain.ReevaluationVerificationInvocationID(original.InvocationID, "cmd-2"), domain.VerificationPassed)
+	for _, admitted := range []domain.CandidateAuthorization{original, original, failedAgain, passed} {
+		if err := record(admitted); err != nil {
+			t.Fatalf("record %s: %v", admitted.InvocationID, err)
+		}
+	}
+	for _, refused := range []domain.CandidateAuthorization{
+		verdict(profile, "verify-remediation-1-run-1", domain.VerificationFailed),
+		verdict(profile,
+			domain.ReevaluationVerificationInvocationID(original.InvocationID, "cmd-3"), domain.VerificationFailed),
+	} {
+		if err := record(refused); !errors.Is(err, store.ErrImmutableConflict) {
+			t.Fatalf("record %s: error = %v, want ErrImmutableConflict", refused.InvocationID, err)
+		}
+	}
+
+	revised, err := domain.NewAutomationTrustProfile(domain.AutomationTrustProfileInput{
 		Repo:                       profile.Repo,
 		RepositoryID:               profile.RepositoryID,
 		PRExecution:                profile.PRExecution,
@@ -740,37 +767,36 @@ func TestAuthorizationUniquePerHeadAndProfile(t *testing.T) {
 		WorkflowAuditDigest:        profile.WorkflowAuditDigest,
 		Review:                     profile.Review,
 		ProtectedPaths:             profile.ProtectedPaths,
-	}
-	revisedProfile, err := domain.NewAutomationTrustProfile(revisedInput)
+	})
 	if err != nil {
-		t.Fatalf("revised profile: %v", err)
+		t.Fatal(err)
 	}
-	reauthorized := authorizationFixture(t, revisedProfile, "inv-3")
-	err = s.WriteInternal(ctx, func(tx *store.InternalTx) error {
-		if err := tx.RecordTrustProfile(ctx, revisedProfile, first.CreatedAt.Add(time.Hour)); err != nil {
+	reauthorized := verdict(revised, "verify-production-run-1/reevaluation/cmd-4", domain.VerificationPassed)
+	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		if err := tx.RecordTrustProfile(ctx, revised, time.Date(2026, 7, 18, 13, 0, 0, 0, time.UTC)); err != nil {
 			return err
 		}
 		return tx.RecordCandidateAuthorization(ctx, reauthorized)
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatalf("re-authorization under revised profile: %v", err)
 	}
 
-	err = s.Read(ctx, func(tx *store.ReadTx) error {
-		listed, err := tx.ListCandidateAuthorizations(ctx, first.Repo, first.HeadSHA)
+	if err := s.Read(ctx, func(tx *store.ReadTx) error {
+		listed, err := tx.ListCandidateAuthorizations(ctx, original.Repo, original.HeadSHA)
 		if err != nil {
 			return err
 		}
-		if len(listed) != 2 {
-			t.Fatalf("listed %d authorizations for the head, want 2 (one per profile)", len(listed))
+		want := []domain.Digest{original.ID, failedAgain.ID, passed.ID, reauthorized.ID}
+		got := make([]domain.Digest, 0, len(listed))
+		for _, a := range listed {
+			got = append(got, a.ID)
 		}
-		if listed[0].ID != first.ID || listed[1].ID != reauthorized.ID {
-			t.Fatalf("listed %s, %s, want insertion order %s, %s", listed[0].ID, listed[1].ID, first.ID, reauthorized.ID)
+		if !slices.Equal(got, want) {
+			t.Fatalf("listed %v, want insertion order %v", got, want)
 		}
 		return nil
-	})
-	if err != nil {
-		t.Fatalf("read: %v", err)
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 

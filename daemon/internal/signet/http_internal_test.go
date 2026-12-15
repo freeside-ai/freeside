@@ -214,6 +214,7 @@ func TestWriteCommandErrorAnswersEachDefiniteRefusalWith400(t *testing.T) {
 		ErrAlternateAgentNotQualified,
 		ErrTaskNotParked,
 		ErrTaskStopped,
+		ErrRerunNeedsRevisedTrustProfile,
 		ErrHostLossStale,
 		domain.ErrProjectNotReady,
 	} {

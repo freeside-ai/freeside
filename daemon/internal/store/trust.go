@@ -116,14 +116,15 @@ WHERE repo = ?1 AND workflow_audit_digest = (
 SELECT id, repo, audited_commit_sha, audited_ref, workflow_audit_digest, body
 FROM workflow_audits WHERE id = ?`
 	recordAuthorizationSQL = `
-INSERT INTO candidate_authorizations (id, repo, base_sha, head_sha, trust_profile_digest, created_at, body)
-VALUES (?, ?, ?, ?, ?, ?, ?)
+INSERT INTO candidate_authorizations
+    (id, repo, base_sha, head_sha, trust_profile_digest, invocation_id, authorizes_publication, created_at, body)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (id) DO NOTHING`
 	getAuthorizationSQL = `
-SELECT repo, base_sha, head_sha, trust_profile_digest, body
+SELECT repo, base_sha, head_sha, trust_profile_digest, invocation_id, authorizes_publication, body
 FROM candidate_authorizations WHERE id = ?`
 	listAuthorizationsSQL = `
-SELECT id, repo, base_sha, head_sha, trust_profile_digest, body
+SELECT id, repo, base_sha, head_sha, trust_profile_digest, invocation_id, authorizes_publication, body
 FROM candidate_authorizations WHERE repo = ? AND head_sha = ?
 ORDER BY rowid`
 )
@@ -742,25 +743,60 @@ func (tx *InternalTx) RecordCandidateAuthorization(ctx context.Context, a domain
 	if err != nil {
 		return fmt.Errorf("record candidate authorization %q: %w", a.ID, err)
 	}
-	if err := tx.putImmutable(ctx, recordAuthorizationSQL,
-		[]any{a.ID, a.Repo, a.BaseSHA, a.HeadSHA, a.TrustProfileDigest, formatTime(a.CreatedAt.UTC()), body},
-		`SELECT body FROM candidate_authorizations WHERE id = ?`,
-		[]any{a.ID}, body); err != nil {
+	const selectBodySQL = `SELECT body FROM candidate_authorizations WHERE id = ?`
+	existing, err := tx.existingBody(ctx, selectBodySQL, a.ID)
+	if err != nil {
 		return fmt.Errorf("record candidate authorization %q: %w", a.ID, err)
+	}
+	if existing == nil {
+		if err := tx.admitAuthorizationAttempt(ctx, a); err != nil {
+			return fmt.Errorf("record candidate authorization %q: %w", a.ID, err)
+		}
+	}
+	if err := tx.putImmutable(ctx, recordAuthorizationSQL,
+		[]any{
+			a.ID, a.Repo, a.BaseSHA, a.HeadSHA, a.TrustProfileDigest, a.InvocationID,
+			a.AuthorizesPublication, formatTime(a.CreatedAt.UTC()), body,
+		},
+		selectBodySQL, []any{a.ID}, body); err != nil {
+		return fmt.Errorf("record candidate authorization %q: %w", a.ID, err)
+	}
+	return nil
+}
+
+func (tx *InternalTx) admitAuthorizationAttempt(ctx context.Context, a domain.CandidateAuthorization) error {
+	earlier, err := tx.ListCandidateAuthorizations(ctx, a.Repo, a.HeadSHA)
+	if err != nil {
+		return err
+	}
+	for _, prior := range earlier {
+		if prior.TrustProfileDigest != a.TrustProfileDigest {
+			continue
+		}
+		if prior.AuthorizesPublication {
+			return fmt.Errorf("%s@%s already passed under trust profile %q: %w",
+				a.Repo, a.HeadSHA, a.TrustProfileDigest, ErrImmutableConflict)
+		}
+		if !domain.IsReevaluationVerificationInvocation(a.InvocationID) {
+			return fmt.Errorf("%s@%s already evaluated under trust profile %q and %q is no reevaluation: %w",
+				a.Repo, a.HeadSHA, a.TrustProfileDigest, a.InvocationID, ErrImmutableConflict)
+		}
 	}
 	return nil
 }
 
 func scanAuthorization(sc scanner, wantID domain.Digest) (domain.CandidateAuthorization, error) {
 	var (
-		id            = wantID
-		repo          string
-		baseSHA       string
-		headSHA       string
-		profileDigest string
-		body          []byte
+		id                    = wantID
+		repo                  string
+		baseSHA               string
+		headSHA               string
+		profileDigest         string
+		invocationID          string
+		authorizesPublication bool
+		body                  []byte
 	)
-	dest := []any{&repo, &baseSHA, &headSHA, &profileDigest, &body}
+	dest := []any{&repo, &baseSHA, &headSHA, &profileDigest, &invocationID, &authorizesPublication, &body}
 	if wantID == "" {
 		dest = append([]any{&id}, dest...)
 	}
@@ -772,7 +808,8 @@ func scanAuthorization(sc scanner, wantID domain.Digest) (domain.CandidateAuthor
 		return domain.CandidateAuthorization{}, err
 	}
 	if a.ID != id || a.Repo != repo || a.BaseSHA != baseSHA || a.HeadSHA != headSHA ||
-		a.TrustProfileDigest != domain.Digest(profileDigest) {
+		a.TrustProfileDigest != domain.Digest(profileDigest) ||
+		a.InvocationID != domain.InvocationID(invocationID) || a.AuthorizesPublication != authorizesPublication {
 		return domain.CandidateAuthorization{}, errRowInconsistent
 	}
 	return a, nil

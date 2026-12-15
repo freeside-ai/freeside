@@ -23,6 +23,24 @@ func rewindAdmittedAgentBases(t *testing.T, ctx context.Context, db *sql.DB) {
 func rewindAgentBaseBumpSchedule(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
 	execAll(t, ctx, db,
+		`CREATE TABLE candidate_authorizations_rewound (
+		    id                   TEXT NOT NULL PRIMARY KEY CHECK (id <> ''),
+		    repo                 TEXT NOT NULL CHECK (repo <> ''),
+		    base_sha             TEXT NOT NULL CHECK (base_sha <> ''),
+		    head_sha             TEXT NOT NULL CHECK (head_sha <> ''),
+		    trust_profile_digest TEXT NOT NULL CHECK (trust_profile_digest <> ''),
+		    created_at           TEXT NOT NULL CHECK (created_at <> ''),
+		    body                 TEXT NOT NULL,
+		    UNIQUE (repo, head_sha, trust_profile_digest),
+		    FOREIGN KEY (repo, trust_profile_digest) REFERENCES trust_profiles(repo, profile_digest)
+		) STRICT`,
+		`INSERT INTO candidate_authorizations_rewound
+		    (rowid, id, repo, base_sha, head_sha, trust_profile_digest, created_at, body)
+		 SELECT rowid, id, repo, base_sha, head_sha, trust_profile_digest, created_at, body
+		 FROM candidate_authorizations`,
+		`DROP TABLE candidate_authorizations`,
+		`ALTER TABLE candidate_authorizations_rewound RENAME TO candidate_authorizations`,
+		`DELETE FROM schema_migrations WHERE name = '0174_candidate_authorization_attempts.sql'`,
 		`DROP TABLE task_deletions`,
 		`DROP TABLE task_delete_commands`,
 		`CREATE TABLE intake_occurrences_rewound (

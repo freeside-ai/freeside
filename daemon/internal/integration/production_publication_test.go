@@ -5935,6 +5935,76 @@ func TestProductionPublicationReevaluationCanBlockAgainAndStop(t *testing.T) {
 	}
 }
 
+func TestProductionPublicationReverifiesFailedCandidateUnderSameProfile(t *testing.T) {
+	t.Parallel()
+	p := newProductionPublicationHarness(t, "")
+	p.room.fail = true
+	p.startAndRecordExport(t)
+	initial, err := p.reconcileLanes()
+	if err != nil || initial.PublicationTasksCompleted != 1 || initial.BlockedItemsCreated != 1 {
+		t.Fatalf("initial block = %#v, %v", initial, err)
+	}
+	original, err := p.attention.GetAttentionItem(p.ctx, domain.ProductionBlockedItemID(p.runID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	originalCheckpointKey := "production-verification/" + string(p.runID) + "/" + p.replay.HeadSHA
+	readCheckpoint := func() []byte {
+		t.Helper()
+		var payload []byte
+		if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
+			entry, err := tx.GetInbox(p.ctx, originalCheckpointKey)
+			payload = bytes.Clone(entry.Payload)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return payload
+	}
+	originalCheckpoint := readCheckpoint()
+
+	commandID := "reverify-flaky-failure"
+	submitPublicationRerun(t, p, original, commandID)
+	p.room.fail = false
+	verificationRuns := p.room.runs
+	var completed engine.ReconcileResult
+	for range 4 {
+		completed, err = p.reconcileLanes()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if completed.PublicationTasksCompleted == 1 {
+			break
+		}
+	}
+	if completed.PublicationTasksCompleted != 1 || completed.ReadyItemsCreated != 1 {
+		t.Fatalf("reverify completion = %#v", completed)
+	}
+	if p.room.runs != verificationRuns+1 {
+		t.Fatalf("reverify verification runs = %d, want %d", p.room.runs, verificationRuns+1)
+	}
+	if steps := assertVerificationResults(t, p.store, p.runID,
+		domain.MilestoneVerificationFailed, domain.MilestoneVerificationPassed,
+	); !strings.HasSuffix(string(steps[1].invocation), "/reevaluation/"+commandID) {
+		t.Fatalf("second verification = %s, want the reevaluation's", steps[1].invocation)
+	}
+	if got := readCheckpoint(); !bytes.Equal(got, originalCheckpoint) {
+		t.Fatal("reverify changed the failed verification checkpoint")
+	}
+	var authorizations []domain.CandidateAuthorization
+	if err := p.store.Read(p.ctx, func(tx *store.ReadTx) error {
+		authorizations, err = tx.ListCandidateAuthorizations(p.ctx, fakePublicationRepo, p.replay.HeadSHA)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(authorizations) != 2 ||
+		authorizations[0].TrustProfileDigest != authorizations[1].TrustProfileDigest ||
+		authorizations[0].AuthorizesPublication || !authorizations[1].AuthorizesPublication {
+		t.Fatalf("authorizations = %#v, want a failed then a passing verdict under one profile", authorizations)
+	}
+}
+
 func submitPublicationRerun(
 	t *testing.T, p *productionPublicationHarness,
 	blocked signet.AttentionItemSnapshot, commandID string,

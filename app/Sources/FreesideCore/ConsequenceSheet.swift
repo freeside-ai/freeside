@@ -50,7 +50,7 @@ struct ConsequenceSheet: View {
     }
 
     private var actionLabel: String {
-        AttentionDisplay.label(action)
+        AttentionDisplay.label(action, for: item)
     }
 
     private var covered: [AttentionDisplay.FactRow] {
