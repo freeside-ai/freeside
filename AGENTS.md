@@ -930,7 +930,11 @@ lists only the names resolved against it. All under `daemon/`:
   cordoned run's end or recovery commits),
   `internal/exec/stage/lost_host.go` and `internal/engine/lost_host.go` (end
   an attempt on a host declared lost without asking the host, and keep it
-  from being placed again), and
+  from being placed again), `internal/engine/closed_workflow_launch.go`
+  (ends a closed workflow's attempt that never launched, on any host, and
+  decides from the driver's answer that it never did),
+  `internal/engine/task_abandonment.go` (decides that only the engine's
+  pass ends a closed workflow's unstarted launch), and
   `internal/daemoncompose/task_stop.go` (decides by runner class whether a
   never-launched proof may confirm a task Stop).
 - **Live writer and reviewer transcript:** the display-only read of a

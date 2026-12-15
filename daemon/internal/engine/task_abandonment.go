@@ -112,10 +112,13 @@ func (e *Engine) reconcileWorkflowClosures(ctx context.Context, inPass bool) err
 			e.logger.Warn("workflow closure cleanup remains incomplete", "task", closure.TaskID, "episode", closure.StartOrdinal, "error", err)
 		}
 	}
-	if len(closures) != 0 {
-		return e.retireClosedWorkflowIntents(ctx, inPass)
+	if len(closures) == 0 {
+		return nil
 	}
-	return nil
+	if err := e.retireClosedWorkflowIntents(ctx, inPass); err != nil || !inPass {
+		return err
+	}
+	return e.endClosedUnlaunchedAttempts(ctx)
 }
 
 var invocationIntentKinds = []string{
@@ -199,7 +202,7 @@ func (e *Engine) retireClosedInvocationIntent(
 	if !errors.Is(err, store.ErrTaskWorkflowClosed) {
 		return false, err
 	}
-	unstarted, err := e.unstartedHostLaunch(ctx, domain.InvocationID(entry.IdempotencyKey))
+	unstarted, err := e.unstartedLaunch(ctx, domain.InvocationID(entry.IdempotencyKey))
 	if err != nil {
 		return false, err
 	}

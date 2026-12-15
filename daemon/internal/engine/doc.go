@@ -103,6 +103,8 @@
 //     task_stop_items.go
 //     retiring a task's items on completion, closure, settled closure, or
 //     confirmed Stop
+//   - closed_workflow_launch.go ending a closed workflow's attempt that never
+//     launched, on any host
 //   - attention_discussion.go conversation intents on attention items
 //   - specification.go, specification_discussion.go, specification_retry.go
 //     specification workflow, discussion, and retry
