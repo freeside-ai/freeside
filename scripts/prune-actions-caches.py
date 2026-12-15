@@ -66,9 +66,9 @@ PRUNE_RULES: tuple[PruneRule, ...] = (
         name="swift-build-v3",
         prefix="swift-build-v3-",
         pattern=re.compile(
-            r"swift-build-v3-(?P<os>[^-]+)-(?P<arch>[^-]+)-.+-[0-9a-f]{40}"
+            r"swift-build-v3-(?P<os>[^-]+)-(?P<arch>[^-]+)-(?P<build>.+)-[0-9a-f]{40}"
         ),
-        group_format="swift-build-v3:{os}:{arch}",
+        group_format="swift-build-v3:{os}:{arch}:{pool}",
         tier="sha",
     ),
     PruneRule(
@@ -417,7 +417,10 @@ def classify_key(key: str) -> tuple[str, str] | None:
     for rule in PRUNE_RULES:
         match = rule.pattern.fullmatch(key)
         if match is not None:
-            return rule.group_format.format(**match.groupdict()), rule.tier
+            parts = match.groupdict()
+            if rule.name == "swift-build-v3":
+                parts["pool"] = "self-hosted" if parts["build"].startswith("self-hosted-") else "hosted"
+            return rule.group_format.format(**parts), rule.tier
     return None
 
 

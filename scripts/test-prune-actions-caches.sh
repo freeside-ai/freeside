@@ -453,7 +453,7 @@ def check_setup_go_cache_disabled(workflows_dir: Path) -> list[str]:
     return errors
 
 
-def render_cache_key_template(template: str) -> str:
+def render_cache_key_template(template: str, image: str = "macos27") -> str:
     def replace_expr(match: re.Match[str]) -> str:
         expr = match.group(1).strip()
         if expr == "runner.os":
@@ -471,7 +471,7 @@ def render_cache_key_template(template: str) -> str:
         if re.fullmatch(r"steps\.[A-Za-z0-9_-]+\.outputs\.go-version", expr):
             return "1.27.4"
         if re.fullmatch(r"steps\.[A-Za-z0-9_-]+\.outputs\.image", expr):
-            return "macos27"
+            return image
         if re.fullmatch(r"steps\.[A-Za-z0-9_-]+\.outputs\.platform", expr):
             return "ubuntu24.04"
         if re.fullmatch(r"steps\.[A-Za-z0-9_-]+\.outputs\.xcode", expr):
@@ -527,7 +527,12 @@ def check_cache_key_prefixes(
                 continue
             if prefix in covered_prefixes:
                 try:
-                    rendered = render_cache_key_template(value)
+                    mini = wf.name == "app-ci.yml"
+                    rendered = render_cache_key_template(value, "self-hosted-macos-27.2.1" if mini else "macos27")
+                    if prefix == "swift-build-v3-":
+                        pool = "self-hosted" if mini else "hosted"
+                        if mod.classify_key(rendered) != (f"swift-build-v3:Linux:X64:{pool}", "sha"):
+                            errors.append(f"{wf.name}:{line_no}: expected {pool} Swift build")
                 except ValueError as exc:
                     errors.append(f"{wf.name}:{line_no}: {exc}")
                     continue
@@ -579,11 +584,11 @@ class TestClassificationAndPlanning(unittest.TestCase):
             ),
             (
                 f"swift-build-v3-macOS-ARM64-macos27-27B52-swiftlang-6.4.2.1.9-{HEX40}",
-                ("swift-build-v3:macOS:ARM64", "sha"),
+                ("swift-build-v3:macOS:ARM64:hosted", "sha"),
             ),
             (
                 f"swift-build-v3-macOS-ARM64-macos28-28A1-swiftlang-6.5.0-{HEX40_2}",
-                ("swift-build-v3:macOS:ARM64", "sha"),
+                ("swift-build-v3:macOS:ARM64:hosted", "sha"),
             ),
             (
                 f"swift-linux-build-v1-Linux-X64-ubuntu24.04-swift-6.3-RELEASE-{HEX40}",
@@ -1105,6 +1110,40 @@ class TestCLIFlows(unittest.TestCase):
                 }
             ]
         )
+
+    def test_swift_pool_retention_dry_run(self):
+        hosted = ("macos27-27B52-swiftlang-6.4.2.1.9", "macos28-28A1-swiftlang-6.5.0")
+        mini = ("self-hosted-macos-27.2.1-27B52-swiftlang-6.4.2.1.9",
+                "self-hosted-macos-28.0-28A1-swiftlang-6.5.0")
+        for first, second in ((hosted, mini), (mini, hosted)):
+            pages = json.loads(self.closed_pr_pages())
+            caches = pages[0]["actions_caches"]
+            caches.append(make_cache(15, "unmatched", "2026-12-01T00:00:00Z", 100))
+            for cache_id, build, hour in (
+                (20, first[0], 1), (21, second[0], 1),
+                (22, first[1], 1), (23, first[1], 2),
+                (24, second[1], 3), (25, second[1], 4),
+            ):
+                key = f"swift-build-v3-macOS-ARM64-{build}-{cache_id:040x}"
+                caches.append(make_cache(cache_id, key, f"2026-12-10T0{hour}:00:00Z", 100))
+            for args, kept, deleted in (
+                ([], {22, 23, 24, 25}, {20, 21}),
+                (["--keep", "1"], {23, 25}, {20, 21, 22, 24}),
+            ):
+                proc, calls = self.run_cli(
+                    ["--repo", "freeside-ai/freeside", "--prune-closed-prs", "--dry-run", *args],
+                    {
+                        "list_response": {"rc": 0, "stdout": json.dumps(pages), "stderr": ""},
+                        "pulls_response": {"rc": 0, "stdout": json.dumps([[{"number": 4501, "state": "open"}]])},
+                    },
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(len(calls), 2)
+                self.assertTrue(all(call[:3] == ["api", "--paginate", "--slurp"] for call in calls))
+                proposed = {int(i) for i in re.findall(r"would-delete id=(\d+) ", proc.stdout)}
+                self.assertEqual(proposed, deleted | {1, 10, 11, 12})
+                self.assertEqual({c["id"] for c in caches} - proposed, kept | {2, 3, 13, 14, 15})
+                self.assertIn("unmatched: keep=1", proc.stdout)
 
     def test_prune_closed_prs_dry_run_and_live_delete(self):
         pulls_ok = json.dumps([[{"number": 4501, "state": "open"}]])

@@ -1,0 +1,81 @@
+name: Hosted Swift build cache
+
+on:
+  schedule:
+    - cron: '17 */4 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hosted-swift-build-cache
+  cancel-in-progress: false
+
+jobs:
+  swift-build-cache:
+    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app
+    steps:
+      - uses: actions/checkout@v4
+      - name: Turn Spotlight off
+        if: runner.environment != 'self-hosted'
+        run: sudo mdutil -a -i off
+      - name: Resolve the Swift build key
+        id: swift-key
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          image="${ImageOS:-}"
+          if [ -z "${image}" ] && [ "${RUNNER_ENVIRONMENT:-}" = "self-hosted" ]; then
+            image="self-hosted-macos-$(sw_vers -productVersion)"
+          fi
+          toolchain="$(swift --version 2>&1 | grep -o 'swiftlang-[^ )]*' | head -n1)"
+          xcode="$(xcodebuild -version | awk '/^Build version/ {print $3}')"
+          tree="$(git rev-parse HEAD:app)"
+          if [ -z "${image}" ] || [ -z "${xcode}" ] || [ -z "${toolchain}" ] || [ -z "${tree}" ]; then
+            echo "swift-key: empty part (image=${image} xcode=${xcode} toolchain=${toolchain} tree=${tree})" >&2
+            exit 1
+          fi
+          echo "image=${image}" >>"$GITHUB_OUTPUT"
+          echo "xcode=${xcode}" >>"$GITHUB_OUTPUT"
+          echo "toolchain=${toolchain}" >>"$GITHUB_OUTPUT"
+          echo "tree=${tree}" >>"$GITHUB_OUTPUT"
+      - name: Look up the Swift build
+        id: swift-build
+        uses: actions/cache/restore@v4
+        with:
+          path: app/.build
+          key: swift-build-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-key.outputs.image }}-${{ steps.swift-key.outputs.xcode }}-${{ steps.swift-key.outputs.toolchain }}-${{ steps.swift-key.outputs.tree }}
+          lookup-only: true
+      - name: Restore the SwiftPM mirror
+        if: runner.environment != 'self-hosted' && steps.swift-build.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: .swiftpm-mirror
+          key: swiftpm-mirror-v1-${{ hashFiles('app/Package.resolved') }}
+          restore-keys: swiftpm-mirror-v1-
+      - name: Link the SwiftPM mirror into SwiftPM's cache
+        if: runner.environment != 'self-hosted' && steps.swift-build.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p .swiftpm-mirror ~/Library/Caches/org.swift.swiftpm
+          rm -rf ~/Library/Caches/org.swift.swiftpm/repositories
+          ln -s "$PWD/.swiftpm-mirror" ~/Library/Caches/org.swift.swiftpm/repositories
+      - name: Build app/ with its tests
+        if: steps.swift-build.outputs.cache-hit != 'true'
+        working-directory: app
+        run: bash ../scripts/swift-fixed-env.sh swift build --only-use-versions-from-resolved-file --build-tests -debug-info-format none
+      - name: Record the source file times
+        if: steps.swift-build.outputs.cache-hit != 'true'
+        run: bash scripts/swift-build-warm.sh save app
+      - name: Record the Swift build size
+        if: steps.swift-build.outputs.cache-hit != 'true'
+        run: du -sh app/.build
+      - name: Save the Swift build
+        if: steps.swift-build.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: app/.build
+          key: ${{ steps.swift-build.outputs.cache-primary-key }}

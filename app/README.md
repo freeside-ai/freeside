@@ -565,8 +565,9 @@ bash app/scripts/record-screenshots.sh --all
 A recording with no diff needs nothing else. A recording with a diff is a full
 re-baseline: CI has to agree with it, so review the new renders against the
 runner's `screenshot-mismatches` artifact, move CI to a matching image and
-Xcode in `convergence-ci.yml` and `app-ci.yml`, and confirm both screenshot
-slices pass with `ScreenshotDigestOverrides.json` still `{}`.
+Xcode in `convergence-ci.yml`, `app-ci.yml`, and `swift-build-cache.yml`,
+and confirm both screenshot slices pass with `ScreenshotDigestOverrides.json`
+still `{}`.
 
 A mismatch writes its render under `freeside-screenshot-regressions/<run-id>/`
 in the temporary directory unless `FREESIDE_SCREENSHOT_OUTPUT` is set, and the
@@ -748,32 +749,40 @@ while a clone cannot, because
 the job. Its key is `swiftpm-mirror-v1-<hash of app/Package.resolved>`,
 with no OS or toolchain in it, because bare clones are the same on every
 platform. App CI's `generate` job, on the Ubuntu host, writes it on a push
-to `main` that touches app CI's paths; the PR's macOS jobs (`convergence`
-and app CI's `apps`, whose `xcodebuild` reads the same shared cache as
-`swift test`) and `generate` on a PR only restore it, since a PR's save
-would be visible to that PR alone. Each job caches the workspace-relative
-`.swiftpm-mirror` and links it into the
-platform's SwiftPM cache directory, because `actions/cache` shares an entry
-only between jobs that pass the same `path` and compression (#2273). To
-retire it, remove the restore, link, and save steps from the three jobs
-(`generate` and `apps` in app CI, `convergence` in convergence CI) and
+to `main` that touches app CI's paths. On hosted macOS, `convergence`,
+app CI's `apps`, and the scheduled Swift writer only restore it.
+`generate` also only restores it on PRs, since a PR's save would be visible
+to that PR alone. Each job caches the workspace-relative `.swiftpm-mirror`
+and links it into the platform's SwiftPM cache directory, because
+`actions/cache` shares an entry only between jobs that pass the same
+`path` and compression (#2273). To retire it, remove the restore, link,
+and save steps from these four jobs and
 the matching assertions from `scripts/test-daemon-test-shards.sh`, then
 delete each `swiftpm-mirror-` key that
 `gh cache list --repo freeside-ai/freeside` lists with
 `gh cache delete --repo freeside-ai/freeside <key>`.
 
-CI's Swift build cache holds `app/.build`, test bundle included, so a PR
-that leaves `app/` alone skips the Swift build in the `convergence` job
-(#2291). Its key is
+CI caches `app/.build`, including the test bundle. On an exact hit,
+`convergence` skips compilation for PRs without app tests (#2291).
+The key is
 `swift-build-v3-<os>-<arch>-<image OS>-<Xcode build>-<toolchain>-<app/ tree>`.
-The image OS is `$ImageOS`; the Xcode build is the pinned Xcode's
-`xcodebuild -version` build number; the toolchain is the `swiftlang-` token
-of its `swift --version`; and the tree is `git rev-parse HEAD:app`, which
-covers every file's name, mode, and content. The key leaves out
-`$ImageVersion`, which changes with every weekly image even when Xcode does
-not. App CI's `swift-build-cache` job writes it on a push to `main` when the
-key is absent, building with `scripts/swift-fixed-env.sh` and then running
-`scripts/swift-build-warm.sh save`. The hook writes
+Both writers and the reader use `$ImageOS`. When it is empty, a self-hosted
+runner uses `self-hosted-macos-<productVersion>` from `sw_vers`. A hosted
+runner with no image fails the job. The key omits `$ImageVersion` because
+weekly image updates often keep the same Xcode. It includes the pinned
+Xcode's `xcodebuild -version` build number, the `swiftlang-` token from
+`swift --version`, and `git rev-parse HEAD:app` for names, modes, and
+contents. Keep each writer's Xcode aligned with the reader on its runner.
+The pin also keeps screenshot rendering and swift-format consistent.
+
+App CI warms `fleet-mini` on app-path pushes to `main` with
+`/Applications/Xcode.app`. Independently, `swift-build-cache.yml` warms
+`xcode-27` every four hours from the default branch with
+`/Applications/Xcode_27.2.app`. Both look up the exact key without
+downloading it. On a miss, the hosted writer restores and links the SwiftPM
+mirror, which only app CI's `generate` job saves. Both writers build with
+tests through `scripts/swift-fixed-env.sh` on a miss and then run
+`scripts/swift-build-warm.sh save app`. The hook writes
 `app/.build/source-times.tsv`, each tracked `app/` file's modification time
 and SHA-256 as the build saw them (`scripts/swift-build-times.py record`),
 copies SwiftPM's manifest cache into the entry, and prunes what SwiftPM
@@ -795,18 +804,27 @@ re-evaluate the manifests: each run carries its own variables, such as the
 convergence URLs and the screenshot slice. On an exact hit for a PR without
 the app component the job runs `swift test --skip-build` with no build
 (`CONVERGENCE_SKIP_BUILD`, `scripts/run-convergence.sh --skip-build`); an
-app PR always builds. After
-an Xcode or toolchain change every run misses until the next push to `main`
-that touches `app/`, and PRs build cold meanwhile. CI builds the bundle
-without debug info (`-debug-info-format none`, both in the writer and in the
-`convergence` job's `CONVERGENCE_NO_DEBUG_INFO`, `scripts/run-convergence.sh
+app PR always builds.
+
+After a merge, hosted PRs may wait until the next successful scheduled
+save for an exact hit. A canceled mini build waits for the next qualifying
+push. PRs rebuild incrementally if a compatible entry exists and build cold
+otherwise, including after an image, Xcode, or toolchain change. By default,
+pruning keeps the two newest `main` builds per OS, architecture, and pool
+(`self-hosted-` images versus all others), across versions within a pool.
+Restore still requires the same image, Xcode build, and toolchain.
+
+CI builds the bundle without debug info (`-debug-info-format none` in both
+writers and the `convergence` job's `CONVERGENCE_NO_DEBUG_INFO`,
+`scripts/run-convergence.sh
 --no-debug-info`), which saves build time (#3292): assertion failures keep
 their source locations, which Swift Testing records through macros, but a
 crash backtrace in CI loses its line numbers. Local runs keep debug info.
-A new build flag in either place needs the same flag in the other and a
-prefix bump, or a hit would run a bundle built with other flags. To retire
-every entry, bump the `swift-build-v3` prefix in both workflows and in
-`scripts/test-daemon-test-shards.sh`.
+Change build flags in both writers and the reader together and bump
+`swift-build-v3` so an old bundle cannot run with different flags. Update
+`app-ci.yml`, `swift-build-cache.yml`, and `convergence-ci.yml` under
+`.github/workflows/`, plus `scripts/prune-actions-caches.py`,
+`scripts/test-prune-actions-caches.sh`, and `scripts/test-daemon-test-shards.sh`.
 
 CI's Linux Swift build caches hold `app/.build` for app CI's `linux` job
 (`FreesideModel`) and `app/CommentTools/.build` for its parallel

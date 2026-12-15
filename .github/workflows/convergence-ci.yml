@@ -19,8 +19,7 @@ name: convergence CI
 # push to main carries a tree its PR tested under the up-to-date rule,
 # and the Go build cache and the convergence harness it restores are
 # saved by daemon-ci.yml's `macos-main` job, the SwiftPM mirror by
-# app-ci.yml's `generate` job, and the Swift build by app-ci.yml's
-# `swift-build-cache` job.
+# app-ci.yml's `generate` job.
 
 on:
   workflow_call:
@@ -55,13 +54,6 @@ jobs:
     # under an hour instead of GitHub's six-hour default (#3311).
     timeout-minutes: 45
     env:
-      # Pin one Xcode for the whole job, the recording host's where the
-      # image offers it. The screenshot digests compare against what that
-      # host drew, and a floating swift-format would make the formatting
-      # gate nondeterministic (same reasoning as the shellcheck and vacuum
-      # pins). app-ci.yml's `swift-build-cache` job pins the same image and
-      # Xcode, and the workflow guard holds them equal. Bump together with
-      # the versions documented in app/README.md.
       DEVELOPER_DIR: ${{ (inputs.macos_runner || 'xcode-27') == 'fleet-mini' && '/Applications/Xcode.app' || '/Applications/Xcode_27.2.app' }}
       SWIFT_FORMAT_VERSION: 6.4.4
     steps:
@@ -78,15 +70,6 @@ jobs:
             xcrun --sdk "$sdk" --show-sdk-platform-path
             for tool in swift metal xctest vtool; do xcrun --sdk "$sdk" --find "$tool"; done
           ) >"$RUNNER_TEMP/xcrun-lookups.log" 2>&1 </dev/null &
-      # The Swift build cache key's parts: the OS, the pinned Xcode build,
-      # the toolchain, and app/'s git tree, which covers every file's name,
-      # mode, and content (hashFiles hashes contents only, so a rename would
-      # keep its key). Not $ImageVersion: GitHub rolls the image about weekly,
-      # usually keeping Xcode, and during a rollout runs land on either
-      # image, so a third of #2291's warm runs missed on an identical
-      # toolchain. app-ci.yml's `swift-build-cache` job carries the same
-      # step byte for byte, and the workflow guard pins the two equal, or
-      # writer and reader would never share an entry.
       - name: Resolve the Swift build key
         id: swift-key
         env:
@@ -235,8 +218,6 @@ jobs:
         id: swift-build
         uses: actions/cache/restore@v4
         with:
-          # app/.build with the test bundle, saved by app-ci.yml's
-          # `swift-build-cache` job on a push to main (#2291).
           path: app/.build
           key: swift-build-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-key.outputs.image }}-${{ steps.swift-key.outputs.xcode }}-${{ steps.swift-key.outputs.toolchain }}-${{ steps.swift-key.outputs.tree }}
           restore-keys: swift-build-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-key.outputs.image }}-${{ steps.swift-key.outputs.xcode }}-${{ steps.swift-key.outputs.toolchain }}-
@@ -268,10 +249,6 @@ jobs:
           # Launch the restored harness only on an exact hit; otherwise
           # run-convergence.sh builds it.
           CONVERGENCE_HARNESS: ${{ steps.harness.outputs.cache-hit == 'true' && format('{0}/.convergence-harness/freeside-signet-dev', github.workspace) || '' }}
-          # Build without debug info on every run, as app-ci.yml's
-          # `swift-build-cache` job builds the bundle a hit restores, and as
-          # a run that misses builds its own (#3292). Assertion failures keep
-          # their source locations; crash backtraces lose line numbers.
           CONVERGENCE_NO_DEBUG_INFO: '1'
           CONVERGENCE_FIXED_SWIFT_ENV: '1'
           FREESIDE_SCREENSHOT_OUTPUT: ${{ runner.temp }}/freeside-screenshot-regressions
