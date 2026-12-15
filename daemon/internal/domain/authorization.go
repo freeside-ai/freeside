@@ -6,12 +6,24 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 )
 
 const authorizationEncodingVersion = "freeside-candidate-authorization/v2"
+
+const reevaluationInvocationSeparator = "/reevaluation/"
+
+func ReevaluationVerificationInvocationID(verification InvocationID, commandID string) InvocationID {
+	return InvocationID(string(verification) + reevaluationInvocationSeparator + commandID)
+}
+
+func IsReevaluationVerificationInvocation(invocation InvocationID) bool {
+	verification, commandID, ok := strings.Cut(string(invocation), reevaluationInvocationSeparator)
+	return ok && verification != "" && commandID != ""
+}
 
 func (c CandidateFindingClass) Waivable() bool {
 	switch c {

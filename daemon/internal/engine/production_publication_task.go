@@ -144,7 +144,7 @@ func (task productionPublicationTask) verificationCheckpointKey() string {
 
 func (task productionPublicationTask) verificationInvocationID() domain.InvocationID {
 	if task.reevaluation != nil {
-		return domain.InvocationID(string(task.VerificationID) + "/reevaluation/" + task.reevaluation.CommandID)
+		return domain.ReevaluationVerificationInvocationID(task.VerificationID, task.reevaluation.CommandID)
 	}
 	return task.VerificationID
 }
