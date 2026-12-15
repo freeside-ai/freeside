@@ -295,6 +295,24 @@ package enum AttentionDisplay {
         }
     }
 
+    package static func ask(
+        _ item: Components.Schemas.AttentionItem,
+        effectProposalFacts: Components.Schemas.EffectProposalFactsSnapshot?
+    ) -> String {
+        guard let ask = currentEffectFacts(item, effectProposalFacts).flatMap(effectApprovalAsk)
+        else { return ask(item) }
+        return ask
+    }
+
+    private static func currentEffectFacts(
+        _ item: Components.Schemas.AttentionItem?,
+        _ facts: Components.Schemas.EffectProposalFactsSnapshot?
+    ) -> Components.Schemas.EffectProposalFactsSnapshot? {
+        guard let item, item._type == .effect_proposal, let facts, facts.item_version == item.item_version
+        else { return nil }
+        return facts
+    }
+
     static func blockedWaitSentence(_ item: Components.Schemas.AttentionItem) -> String? {
         item.blocked_on.map { "Waiting on \(phrase($0.value1.kind))." }
     }
@@ -600,6 +618,57 @@ package enum AttentionDisplay {
             outcome: closure.resolves
                 ? " into \(closure.merge.base_ref) would close \(issue)."
                 : " into \(closure.merge.base_ref) would leave \(issue) open.")
+    }
+
+    package static func effectApprovalAsk(
+        _ facts: Components.Schemas.EffectProposalFactsSnapshot
+    ) -> String? {
+        switch facts.effect_kind {
+        case .issue_comment:
+            return facts.issue_comment.map {
+                "Approve this comment on \($0.value1.repository.repo)#\($0.value1.issue_number)?"
+            }
+        case .follow_up_filing:
+            return facts.follow_up_filing.map {
+                "Approve filing a new follow-up issue in \($0.value1.repository.repo)?"
+            }
+        case .image_policy_adoption:
+            return facts.image_policy_adoption.map {
+                "Approve this image policy change for \($0.value1.repository.repo)?"
+            }
+        case .source_issue_closure:
+            return facts.source_issue_closure.map {
+                let closure = $0.value1
+                let issue = issueName(closure.target)
+                let choice = closure.resolves ? "closing \(issue)" : "leaving \(issue) open"
+                return "Approve \(choice) when this merges into \(closure.merge.base_ref)?"
+            }
+        case .run_proposal:
+            return nil
+        case .unknown:
+            return nil
+        }
+    }
+
+    package static func effectApprovalLabel(
+        _ facts: Components.Schemas.EffectProposalFactsSnapshot
+    ) -> String? {
+        switch facts.effect_kind {
+        case .issue_comment:
+            return facts.issue_comment.map { _ in "Approve Comment" }
+        case .follow_up_filing:
+            return facts.follow_up_filing.map { _ in "Approve Follow-Up Issue" }
+        case .image_policy_adoption:
+            return facts.image_policy_adoption.map { _ in "Approve Policy Change" }
+        case .source_issue_closure:
+            return facts.source_issue_closure.map {
+                $0.value1.resolves ? "Approve Closing Issue" : "Approve Leaving Issue Open"
+            }
+        case .run_proposal:
+            return nil
+        case .unknown:
+            return nil
+        }
     }
 
     private static func adoptionBinding(_ adoption: Components.Schemas.ImagePolicyAdoptionFacts) -> EffectBinding? {
@@ -943,6 +1012,17 @@ package enum AttentionDisplay {
         else { return label(action) }
         return findingCount > 2
             ? "Accept All \(findingCount) Dispositions" : "Accept All Dispositions"
+    }
+
+    package static func label(
+        _ action: Components.Schemas.Action,
+        for item: Components.Schemas.AttentionItem?,
+        effectProposalFacts: Components.Schemas.EffectProposalFactsSnapshot?
+    ) -> String {
+        guard action == .approve,
+            let label = currentEffectFacts(item, effectProposalFacts).flatMap(effectApprovalLabel)
+        else { return label(action, for: item) }
+        return label
     }
 
     package static func systemImage(_ action: Components.Schemas.Action) -> String? {

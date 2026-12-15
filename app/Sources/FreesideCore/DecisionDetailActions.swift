@@ -617,6 +617,7 @@ extension DecisionDetailView {
     @ViewBuilder
     func actions(
         _ item: Components.Schemas.AttentionItem,
+        effectProposalFacts: Components.Schemas.EffectProposalFactsSnapshot?,
         stackedLayout: Bool,
         accessibilityLayout: Bool,
         includesReviewing: Bool
@@ -646,13 +647,17 @@ extension DecisionDetailView {
                 if stackedLayout {
                     VStack(alignment: .leading, spacing: controlGap) {
                         ForEach(Array(ranking.principal.enumerated()), id: \.offset) { index, action in
-                            actionButton(action, item: item, tone: index == filled ? .primary : .secondary)
+                            actionButton(
+                                action, item: item, effectProposalFacts: effectProposalFacts,
+                                tone: index == filled ? .primary : .secondary)
                         }
                     }
                 } else {
                     HStack(alignment: .top, spacing: controlGap) {
                         ForEach(Array(ranking.principal.enumerated()), id: \.offset) { index, action in
-                            actionButton(action, item: item, tone: index == filled ? .primary : .secondary)
+                            actionButton(
+                                action, item: item, effectProposalFacts: effectProposalFacts,
+                                tone: index == filled ? .primary : .secondary)
                         }
                     }
                 }
@@ -662,11 +667,12 @@ extension DecisionDetailView {
                 reviewingActionRow(
                     reviewing,
                     item: item,
+                    effectProposalFacts: effectProposalFacts,
                     tone: filledAction == reviewing ? .primary : .secondary,
                     accessibilityLayout: accessibilityLayout)
             }
 
-            overflowMenu(ranking.overflow, item: item)
+            overflowMenu(ranking.overflow, item: item, effectProposalFacts: effectProposalFacts)
 
             if ranking.notDecidableHere {
                 receipt(
@@ -690,6 +696,7 @@ extension DecisionDetailView {
     @ViewBuilder
     func reviewingAction(
         _ item: Components.Schemas.AttentionItem,
+        effectProposalFacts: Components.Schemas.EffectProposalFactsSnapshot?,
         accessibilityLayout: Bool
     ) -> some View {
         let ranking = actionRanking(item)
@@ -697,6 +704,7 @@ extension DecisionDetailView {
             reviewingActionRow(
                 reviewing,
                 item: item,
+                effectProposalFacts: effectProposalFacts,
                 tone: DecisionCardComposition.filledAction(
                     for: item, ranking: ranking, holdsPick: holdsPick(item)) == reviewing
                     ? .primary : .secondary,
@@ -708,6 +716,7 @@ extension DecisionDetailView {
     private func reviewingActionRow(
         _ reviewing: Components.Schemas.Action,
         item: Components.Schemas.AttentionItem,
+        effectProposalFacts: Components.Schemas.EffectProposalFactsSnapshot?,
         tone: FreesideActionButtonStyle.Tone,
         accessibilityLayout: Bool
     ) -> some View {
@@ -716,17 +725,17 @@ extension DecisionDetailView {
         {
             if accessibilityLayout {
                 VStack(alignment: .leading, spacing: CardScale.controlGap) {
-                    actionButton(reviewing, item: item, tone: tone)
+                    actionButton(reviewing, item: item, effectProposalFacts: effectProposalFacts, tone: tone)
                     PullRequestLinkCopyButton(link: link, expands: true)
                 }
             } else {
                 HStack(spacing: CardScale.controlGap) {
-                    actionButton(reviewing, item: item, tone: tone)
+                    actionButton(reviewing, item: item, effectProposalFacts: effectProposalFacts, tone: tone)
                     PullRequestLinkCopyButton(link: link, expands: false)
                 }
             }
         } else {
-            actionButton(reviewing, item: item, tone: tone)
+            actionButton(reviewing, item: item, effectProposalFacts: effectProposalFacts, tone: tone)
         }
     }
 
@@ -745,7 +754,8 @@ extension DecisionDetailView {
     @ViewBuilder
     private func overflowMenu(
         _ actions: [Components.Schemas.Action],
-        item: Components.Schemas.AttentionItem
+        item: Components.Schemas.AttentionItem,
+        effectProposalFacts: Components.Schemas.EffectProposalFactsSnapshot?
     ) -> some View {
         if !actions.isEmpty {
             let ordinary = actions.filter {
@@ -759,7 +769,7 @@ extension DecisionDetailView {
                     Button {
                         trigger(action, item: item)
                     } label: {
-                        actionLabel(action, item: item)
+                        actionLabel(action, item: item, effectProposalFacts: effectProposalFacts)
                     }
                 }
                 if !ordinary.isEmpty, !consequential.isEmpty {
@@ -769,7 +779,7 @@ extension DecisionDetailView {
                     Button(role: .destructive) {
                         trigger(action, item: item)
                     } label: {
-                        actionLabel(action, item: item)
+                        actionLabel(action, item: item, effectProposalFacts: effectProposalFacts)
                     }
                 }
             } label: {
@@ -787,6 +797,7 @@ extension DecisionDetailView {
     func actionButton(
         _ action: Components.Schemas.Action,
         item: Components.Schemas.AttentionItem,
+        effectProposalFacts: Components.Schemas.EffectProposalFactsSnapshot?,
         tone: FreesideActionButtonStyle.Tone,
         showsIcon: Bool = true
     ) -> some View {
@@ -794,7 +805,7 @@ extension DecisionDetailView {
             trigger(action, item: item)
         } label: {
             HStack {
-                actionLabel(action, item: item, showsIcon: showsIcon)
+                actionLabel(action, item: item, effectProposalFacts: effectProposalFacts, showsIcon: showsIcon)
                 if model.phase == .submitting(action) {
                     ProgressView().controlSize(.small)
                 }
@@ -818,9 +829,10 @@ extension DecisionDetailView {
     private func actionLabel(
         _ action: Components.Schemas.Action,
         item: Components.Schemas.AttentionItem,
+        effectProposalFacts: Components.Schemas.EffectProposalFactsSnapshot?,
         showsIcon: Bool = true
     ) -> some View {
-        let label = actionLabelText(action, item: item)
+        let label = actionLabelText(action, item: item, effectProposalFacts: effectProposalFacts)
         if showsIcon, let systemImage = AttentionDisplay.systemImage(action) {
             Label(label, systemImage: systemImage)
         } else {
@@ -830,11 +842,12 @@ extension DecisionDetailView {
 
     private func actionLabelText(
         _ action: Components.Schemas.Action,
-        item: Components.Schemas.AttentionItem
+        item: Components.Schemas.AttentionItem,
+        effectProposalFacts: Components.Schemas.EffectProposalFactsSnapshot?
     ) -> String {
         guard action == .adjudicate_findings,
             let findings = item.review_dispute?.value1.findings, !findings.isEmpty
-        else { return AttentionDisplay.label(action, for: item) }
+        else { return AttentionDisplay.label(action, for: item, effectProposalFacts: effectProposalFacts) }
         return AttentionDisplay.applyFindingRoutesLabel(
             selected: Self.decidedFindingRoutes(findings, selections: alternativeSelections), of: findings.count)
     }

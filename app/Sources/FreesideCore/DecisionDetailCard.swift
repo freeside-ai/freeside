@@ -46,7 +46,7 @@ extension DecisionDetailView {
                         .fixedSize(horizontal: false, vertical: true)
                         .proseMeasure()
                 } else if DecisionCardComposition.rendersAsk(for: item) {
-                    Text(AttentionDisplay.ask(item))
+                    Text(AttentionDisplay.ask(item, effectProposalFacts: effectProposalFacts))
                         .font(FreesideFont.ask)
                         .foregroundStyle(Color.ink)
                         .fixedSize(horizontal: false, vertical: true)
@@ -183,13 +183,16 @@ extension DecisionDetailView {
                 }
                 if hasReviewingAction {
                     if reviewingLeads {
-                        reviewingAction(item, accessibilityLayout: modules.accessibilityLayout)
+                        reviewingAction(
+                            item, effectProposalFacts: modules.effectProposalFacts,
+                            accessibilityLayout: modules.accessibilityLayout)
                     }
                     cardModules(composition.controlGroupModules, modules)
                 }
                 #if os(macOS)
                     actionRegion(
                         item,
+                        effectProposalFacts: modules.effectProposalFacts,
                         stackedLayout: stackedLayout,
                         accessibilityLayout: modules.accessibilityLayout,
                         includesReviewing: !hasReviewingAction || !reviewingLeads,
@@ -203,6 +206,7 @@ extension DecisionDetailView {
                 #else
                     actions(
                         item,
+                        effectProposalFacts: modules.effectProposalFacts,
                         stackedLayout: stackedLayout,
                         accessibilityLayout: modules.accessibilityLayout,
                         includesReviewing: !hasReviewingAction || !reviewingLeads)
@@ -383,6 +387,7 @@ extension DecisionDetailView {
         @ViewBuilder
         private func actionRegion(
             _ item: Components.Schemas.AttentionItem,
+            effectProposalFacts: Components.Schemas.EffectProposalFactsSnapshot?,
             stackedLayout: Bool,
             accessibilityLayout: Bool,
             includesReviewing: Bool,
@@ -391,7 +396,8 @@ extension DecisionDetailView {
             VStack(alignment: .leading, spacing: CardScale.sectionGap) {
                 let recommendation = drawnRecommendation(item)
                 if let recommendation {
-                    recommendationBlock(recommendation, item: item, register: register)
+                    recommendationBlock(
+                        recommendation, item: item, effectProposalFacts: effectProposalFacts, register: register)
                 }
                 let actionClaims = DecisionCardComposition.actionRegionClaims(item.agent_claims)
                 if !actionClaims.isEmpty,
@@ -406,6 +412,7 @@ extension DecisionDetailView {
                 }
                 actions(
                     item,
+                    effectProposalFacts: effectProposalFacts,
                     stackedLayout: stackedLayout,
                     accessibilityLayout: accessibilityLayout,
                     includesReviewing: includesReviewing)
@@ -502,7 +509,8 @@ extension DecisionDetailView {
         case .recommendation:
             #if os(iOS)
                 if let recommendation = drawnRecommendation(item) {
-                    recommendationBlock(recommendation, item: item, register: register)
+                    recommendationBlock(
+                        recommendation, item: item, effectProposalFacts: effectProposalFacts, register: register)
                 }
             #endif
         case .checklist:
