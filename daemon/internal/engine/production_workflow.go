@@ -1844,6 +1844,9 @@ func recordProductionQuarantine(
 		createdAt := time.Now().UTC()
 		item.CreatedAt = &createdAt
 		if err := attention.PutItem(ctx, item); err != nil {
+			if errors.Is(err, store.ErrTaskWorkflowClosed) {
+				return nil
+			}
 			if !errors.Is(err, store.ErrStaleWrite) && !errors.Is(err, store.ErrImmutableConflict) {
 				return fmt.Errorf("create quarantine item for run %q: %w", runID, err)
 			}
@@ -1881,7 +1884,8 @@ func refreshProductionQuarantine(
 	want.ConversationID = current.ConversationID
 	want.ExpiresWhen = current.ExpiresWhen
 	if err := attention.PutItem(ctx, want); err != nil {
-		if errors.Is(err, store.ErrStaleWrite) || errors.Is(err, store.ErrImmutableConflict) {
+		if errors.Is(err, store.ErrStaleWrite) || errors.Is(err, store.ErrImmutableConflict) ||
+			errors.Is(err, store.ErrTaskWorkflowClosed) {
 			return nil
 		}
 		return fmt.Errorf("refresh quarantine item for run %q: %w", runID, err)
@@ -2076,6 +2080,9 @@ func releaseProductionQuarantine(
 			return fmt.Errorf("retire quarantine item for run %q: %w", runID, err)
 		}
 		if err := attention.PutItem(ctx, item); err != nil {
+			if errors.Is(err, store.ErrTaskWorkflowClosed) {
+				return nil
+			}
 			if !errors.Is(err, store.ErrStaleWrite) && !errors.Is(err, store.ErrImmutableConflict) {
 				return fmt.Errorf("retire quarantine item for run %q: %w", runID, err)
 			}
