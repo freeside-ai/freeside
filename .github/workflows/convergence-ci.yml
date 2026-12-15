@@ -54,6 +54,7 @@ jobs:
     # under an hour instead of GitHub's six-hour default (#3311).
     timeout-minutes: 45
     env:
+      GOCACHE: ${{ github.workspace }}/.go-build-cache
       DEVELOPER_DIR: ${{ (inputs.macos_runner || 'xcode-27') == 'fleet-mini' && '/Applications/Xcode.app' || '/Applications/Xcode_27.2.app' }}
       SWIFT_FORMAT_VERSION: 6.4.4
     steps:
@@ -169,12 +170,6 @@ jobs:
         with:
           go-version-file: daemon/go.mod
           cache: false
-      # Same two Go caches as daemon-ci.yml, which carries the rationale:
-      # modules keyed on go.sum alone, build output restored from the
-      # daemon's macOS rest namespace, which `macos-main` fills with every
-      # compiled package on a push to main, so the harness build, which
-      # uses the same -trimpath, does not recompile from scratch.
-      # Restore-only: this job never runs on push.
       - name: Resolve Go cache paths
         id: go-cache
         if: steps.harness.outputs.cache-hit != 'true' || inputs.daemon_darwin
@@ -195,11 +190,10 @@ jobs:
         if: steps.harness.outputs.cache-hit != 'true' || inputs.daemon_darwin
         uses: actions/cache/restore@v4
         with:
-          path: ${{ steps.go-cache.outputs.build }}
+          path: .go-build-cache
           key: daemon-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-rest-${{ hashFiles('daemon/go.sum') }}-${{ github.sha }}
           restore-keys: |
             daemon-build-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-rest-${{ hashFiles('daemon/go.sum') }}-
-            go-build-${{ runner.os }}-${{ github.job }}-${{ hashFiles('daemon/go.sum') }}-
       - name: Record daemon darwin test identity and cache conditions
         if: inputs.daemon_darwin
         env:

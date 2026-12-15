@@ -97,16 +97,33 @@ group's cache on a successful main push. The `freesided`, `store`, `engine`,
 and `publish` shards restore the rest group and write nothing; on a main push
 the rest shard also compiles the `cmd/freesided`, `internal/store`,
 `internal/engine`, and `internal/publish` test binaries, so the cache
-it writes keeps them.
+it writes keeps them. Only Linux retains the old monolithic caches as a
+migration fallback.
+
 On macOS the push job runs the PR darwin shard's build and compiles every
-test binary first, then writes the rest group's cache, which the PR darwin
-shard and the convergence job restore. Before saving, each main-push writer
-removes every restored entry that its own run neither compiled nor read and
-that is more than an hour older than the run, so a saved entry holds the
-tree's outputs rather than a rolling history of earlier pushes. PR build
-caches remain restore-only. The old monolithic caches provide a compatible
-migration fallback. Empty cache directories are created before size
-reporting, so a cold miss still reaches compilation.
+test binary first, then writes the rest group's cache. That job, the PR
+darwin shard, and convergence restore only from the matching `rest` prefix
+for the same OS, architecture, Go version, and dependency digest. Actions
+resolves `.go-build-cache` relative to the workspace (the repository root).
+Each job sets the absolute Go build cache path
+`GOCACHE=${{ github.workspace }}/.go-build-cache`. Checkout cleaning removes
+that directory on the minis, so cross-job reuse depends on Actions restores.
+The runner account's home build cache stays untouched.
+
+The path change gives the cache a new version. The first qualifying main
+push after merge builds cold, and readers miss until it saves. Both runner
+pools also need matching compression (Zstandard). If the matching entry was
+created after the job's lookup, the miss was a late save. A miss points to
+an incompatible entry only if a matching key existed before the lookup and
+still failed to restore. Check for differences in path, compression, OS,
+architecture, or Go version.
+
+Before saving, each main-push writer removes every restored entry that its
+own run neither compiled nor read and that is more than an hour older than
+the run, so a saved entry holds the tree's outputs rather than a rolling
+history of earlier pushes. PR build caches remain restore-only. Empty cache
+directories are created before size reporting, so a cold miss still reaches
+compilation.
 
 For an independent unsharded coverage baseline, retain `go list ./...` as
 `packages.txt`, `go test -json -list . ./...` as `discovery.jsonl`, and
