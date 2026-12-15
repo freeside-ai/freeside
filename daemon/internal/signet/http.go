@@ -1153,6 +1153,7 @@ func isCommandAuthorityRejection(err error) bool {
 		ErrDoctorUnavailable,
 		ErrAlternateAgentNotQualified, ErrTaskNotParked,
 		ErrTaskStopped,
+		ErrRerunNeedsRevisedTrustProfile,
 		ErrProposalSnoozed,
 		ErrImagePolicyAdoptionStale,
 		ErrHostLossStale,

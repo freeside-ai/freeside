@@ -837,11 +837,8 @@ func (s *Service) applyRerunTrustEvaluation(
 		return err
 	}
 	for _, authorization := range authorizations {
-		if authorization.TrustProfileDigest == profile.ProfileDigest {
-			return fmt.Errorf(
-				"trust profile %q already evaluated for %s@%s: %w",
-				profile.ProfileDigest, project.Repo, item.PRHeadSHA, domain.ErrDuplicate,
-			)
+		if authorization.TrustProfileDigest == profile.ProfileDigest && authorization.AuthorizesPublication {
+			return ErrRerunNeedsRevisedTrustProfile
 		}
 	}
 	reviewRound, err := nextPublicationReviewRound(ctx, &tx.ReadTx, runID)

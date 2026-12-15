@@ -20,7 +20,7 @@ func TestRerunTrustEvaluationCommitsCommandResolutionAndIntentAtomically(t *test
 	t.Parallel()
 	ctx := context.Background()
 	f := newFixture(t)
-	seedPublicationReevaluationAuthority(t, f, false)
+	seedPublicationReevaluationAuthority(t, f)
 	item := publicationBlockedFixture(t, f.item)
 	if err := f.service.PutItem(ctx, item); err != nil {
 		t.Fatal(err)
@@ -176,7 +176,7 @@ func TestRerunTrustEvaluationRollsBackOnConflictingIntent(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := newFixture(t)
-	seedPublicationReevaluationAuthority(t, f, false)
+	seedPublicationReevaluationAuthority(t, f)
 	item := publicationBlockedFixture(t, f.item)
 	if err := f.service.PutItem(ctx, item); err != nil {
 		t.Fatal(err)
@@ -222,11 +222,59 @@ func TestRerunTrustEvaluationRollsBackOnConflictingIntent(t *testing.T) {
 	}
 }
 
-func TestRerunTrustEvaluationRejectsAlreadyEvaluatedCurrentProfile(t *testing.T) {
+func TestRerunTrustEvaluationReverifiesFailedCandidateUnderCurrentProfile(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := newFixture(t)
-	profile := seedPublicationReevaluationAuthority(t, f, true)
+	profile := seedPublicationReevaluationAuthority(t, f)
+	seedCandidateAuthorization(t, f, profile, domain.VerificationFailed)
+	item := publicationBlockedFixture(t, f.item)
+	if err := f.service.PutItem(ctx, item); err != nil {
+		t.Fatal(err)
+	}
+	command := f.command("cmd-reverify-same-profile", domain.ActionRerunTrustEvaluation)
+	command.Payload.ItemID = item.ID
+	command.Payload.ItemVersion = item.ItemVersion
+	command.Payload.PRHeadSHA = item.PRHeadSHA
+	command.Payload.ArtifactDigests = item.ArtifactDigests
+
+	if _, err := f.service.Submit(ctx, command); err != nil {
+		t.Fatalf("Submit after a failed verdict under the current profile: %v", err)
+	}
+	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+		stored, err := tx.GetAttentionItem(ctx, item.ID)
+		if err != nil {
+			return err
+		}
+		if stored.Status != domain.StatusResolved || stored.ItemVersion != item.ItemVersion+1 {
+			t.Fatalf("accepted item = status %q version %d", stored.Status, stored.ItemVersion)
+		}
+		entry, err := tx.GetOutbox(ctx,
+			signet.PublicationReevaluationKey(*item.Subject.RunID, command.CommandID),
+		)
+		if err != nil {
+			return err
+		}
+		request, err := signet.DecodePublicationReevaluationRequest(entry.Payload)
+		if err != nil {
+			return err
+		}
+		if request.TrustProfileDigest != profile.ProfileDigest {
+			t.Fatalf("pinned reevaluation profile = %q, want the unchanged %q",
+				request.TrustProfileDigest, profile.ProfileDigest)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRerunTrustEvaluationRefusesPassedCandidateUntilProfileRevised(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	profile := seedPublicationReevaluationAuthority(t, f)
+	seedCandidateAuthorization(t, f, profile, domain.VerificationPassed)
 	item := publicationBlockedFixture(t, f.item)
 	if err := f.service.PutItem(ctx, item); err != nil {
 		t.Fatal(err)
@@ -238,8 +286,8 @@ func TestRerunTrustEvaluationRejectsAlreadyEvaluatedCurrentProfile(t *testing.T)
 	command.Payload.ArtifactDigests = item.ArtifactDigests
 	before := f.revision(t)
 
-	if _, err := f.service.Submit(ctx, command); !errors.Is(err, domain.ErrDuplicate) {
-		t.Fatalf("Submit error = %v, want ErrDuplicate", err)
+	if _, err := f.service.Submit(ctx, command); !errors.Is(err, signet.ErrRerunNeedsRevisedTrustProfile) {
+		t.Fatalf("Submit error = %v, want ErrRerunNeedsRevisedTrustProfile", err)
 	}
 	if got := f.revision(t); got != before {
 		t.Fatalf("rejected reevaluation moved revision %d -> %d", before, got)
@@ -339,9 +387,7 @@ func TestRerunTrustEvaluationRejectsAlreadyEvaluatedCurrentProfile(t *testing.T)
 	}
 }
 
-func seedPublicationReevaluationAuthority(
-	t *testing.T, f fixture, recordAuthorization bool,
-) domain.AutomationTrustProfile {
+func seedPublicationReevaluationAuthority(t *testing.T, f fixture) domain.AutomationTrustProfile {
 	t.Helper()
 	ctx := context.Background()
 	profile := configRecoveryTestProfile(t, "sha256:publication-reevaluation-review")
@@ -353,30 +399,36 @@ func seedPublicationReevaluationAuthority(
 		if err := tx.RegisterProject(ctx, project); err != nil {
 			return err
 		}
-		if err := tx.RecordTrustProfile(ctx, profile, *f.now); err != nil {
-			return err
-		}
-		if !recordAuthorization {
-			return nil
-		}
-		authorization, err := domain.NewCandidateAuthorization(domain.CandidateAuthorizationInput{
-			Repo: profile.Repo, BaseSHA: "beefcafe", HeadSHA: f.item.PRHeadSHA,
-			ImportResultDigest:       "sha256:publication-reevaluation-import",
-			VerificationRecipeDigest: "sha256:publication-reevaluation-recipe",
-			EvidenceSnapshotDigest:   "sha256:publication-reevaluation-evidence",
-			VerificationOutcome:      domain.VerificationFailed,
-			TrustProfileDigest:       profile.ProfileDigest,
-			InvocationID:             "publication-reevaluation-original",
-			CreatedAt:                f.now.Add(-time.Minute),
-		})
-		if err != nil {
-			return err
-		}
-		return tx.RecordCandidateAuthorization(ctx, authorization)
+		return tx.RecordTrustProfile(ctx, profile, *f.now)
 	}); err != nil {
 		t.Fatal(err)
 	}
 	return profile
+}
+
+func seedCandidateAuthorization(
+	t *testing.T, f fixture, profile domain.AutomationTrustProfile, outcome domain.VerificationOutcome,
+) {
+	t.Helper()
+	ctx := context.Background()
+	authorization, err := domain.NewCandidateAuthorization(domain.CandidateAuthorizationInput{
+		Repo: profile.Repo, BaseSHA: "beefcafe", HeadSHA: f.item.PRHeadSHA,
+		ImportResultDigest:       "sha256:publication-reevaluation-import",
+		VerificationRecipeDigest: "sha256:publication-reevaluation-recipe",
+		EvidenceSnapshotDigest:   "sha256:publication-reevaluation-evidence",
+		VerificationOutcome:      outcome,
+		TrustProfileDigest:       profile.ProfileDigest,
+		InvocationID:             "publication-reevaluation-original",
+		CreatedAt:                f.now.Add(-time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		return tx.RecordCandidateAuthorization(ctx, authorization)
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func publicationBlockedFixture(t *testing.T, base domain.AttentionItem) domain.AttentionItem {
