@@ -10,7 +10,6 @@ struct TaskTimeStripView: View {
     @Environment(\.timeZone) private var timeZone
     @Environment(\.pinnedNow) private var pinnedNow
     @ScaledMetric(relativeTo: .callout) private var swatch: CGFloat = 9
-    @ScaledMetric(relativeTo: .caption2) private var stageHeight: CGFloat = 18
 
     private static let barHeight: CGFloat = 12
     private static let hitPadding: CGFloat = 8
@@ -20,11 +19,11 @@ struct TaskTimeStripView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             heading
-            let items = Self.items(
-                strip, titles: titles, now: pinnedNow ?? Date(), locale: locale, timeZone: timeZone)
+            let now = pinnedNow ?? Date()
+            let items = Self.items(strip, titles: titles, now: now, locale: locale, timeZone: timeZone)
             VStack(alignment: .leading, spacing: 0) {
                 stageStrip(items)
-                bar(items)
+                bar(items, now: now)
                     .padding(.top, Self.stageGap - Self.hitPadding)
             }
             .padding(.top, 8)
@@ -103,13 +102,25 @@ struct TaskTimeStripView: View {
     }
 
     private func stageStrip(_ items: [Item]) -> some View {
+        stageText(" ", color: .clear)
+            .padding(.vertical, 2)
+            .hidden()
+            .frame(maxWidth: .infinity)
+            .overlay { stageBlocks(items) }
+            .accessibilityHidden(true)
+    }
+
+    private func stageBlocks(_ items: [Item]) -> some View {
         GeometryReader { proxy in
             HStack(spacing: 0) {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                     let span = span(index, item.part, total: proxy.size.width)
                     Group {
                         if case .run(let run) = item.part {
-                            stageBlock(stages[run.runID], width: max(span.width - span.gap, 0))
+                            stageBlock(
+                                stages[run.runID],
+                                duration: RunTimeStripView.duration(run.duration, locale: locale),
+                                width: max(span.width - span.gap, 0))
                         } else {
                             Color.clear
                         }
@@ -119,31 +130,40 @@ struct TaskTimeStripView: View {
                 }
             }
         }
-        .frame(height: stageHeight)
-        .accessibilityHidden(true)
     }
 
-    private func stageBlock(_ name: String?, width: CGFloat) -> some View {
+    private func stageBlock(_ name: String?, duration: String, width: CGFloat) -> some View {
         RoundedRectangle(cornerRadius: 2)
             .fill(Color.ground3)
-            .frame(width: width, height: stageHeight)
+            .frame(width: width)
             .overlay(alignment: .leading) {
-                if let name {
-                    ViewThatFits(in: .horizontal) {
-                        Text(name)
-                            .font(FreesideFont.stageName)
-                            .foregroundStyle(Color.ink)
-                            .lineLimit(1)
-                            .fixedSize()
+                ViewThatFits(in: .horizontal) {
+                    if let name {
+                        HStack(spacing: 8) {
+                            stageText(name, color: .ink)
+                            stageText(duration, color: .inkDim)
+                        }
+                        .padding(.horizontal, 6)
+                        stageText(name, color: .ink)
                             .padding(.horizontal, 6)
-                        Color.clear.frame(width: 0)
                     }
-                    .frame(width: width, alignment: .leading)
+                    stageText(duration, color: .inkDim)
+                        .padding(.horizontal, 6)
+                    Color.clear.frame(width: 0)
                 }
+                .frame(width: width, alignment: .leading)
             }
     }
 
-    private func bar(_ items: [Item]) -> some View {
+    private func stageText(_ text: String, color: Color) -> some View {
+        Text(text)
+            .font(FreesideFont.stageName)
+            .foregroundStyle(color)
+            .lineLimit(1)
+            .fixedSize()
+    }
+
+    private func bar(_ items: [Item], now: Date) -> some View {
         GeometryReader { proxy in
             HStack(spacing: 0) {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in
@@ -152,12 +172,11 @@ struct TaskTimeStripView: View {
                         Button {
                             onOpenRun?(runID)
                         } label: {
-                            segments(run, width: width, gap: gap)
+                            segments(run, width: width, gap: gap, now: now)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(item.label)
                         .accessibilityHint("Opens its run history.")
-                        .help(item.label)
                     } else {
                         Capsule()
                             .fill(Color.ruleStrong)
@@ -177,7 +196,7 @@ struct TaskTimeStripView: View {
         .frame(height: Self.barHeight + 2 * Self.hitPadding)
     }
 
-    private func segments(_ run: TaskTimeStrip.RunPart, width: CGFloat, gap: CGFloat) -> some View {
+    private func segments(_ run: TaskTimeStrip.RunPart, width: CGFloat, gap: CGFloat, now: Date) -> some View {
         let fill = max(width - gap, 0)
         return HStack(spacing: 0) {
             ForEach(Array(run.segments.enumerated()), id: \.offset) { index, segment in
@@ -186,6 +205,8 @@ struct TaskTimeStripView: View {
                     .fill(RunTimeStripView.color(segment.kind))
                     .padding(.leading, index > 0 && segmentWidth > 3 ? 1 : 0)
                     .frame(width: segmentWidth, height: Self.barHeight)
+                    .help(
+                        RunTimeStripView.segmentLabel(segment, now: now, locale: locale, timeZone: timeZone))
             }
         }
         .padding(.leading, gap)
