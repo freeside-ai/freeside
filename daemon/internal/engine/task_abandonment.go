@@ -199,7 +199,7 @@ func (e *Engine) retireClosedInvocationIntent(
 	if !errors.Is(err, store.ErrTaskWorkflowClosed) {
 		return false, err
 	}
-	unstarted, err := e.unstartedHostLaunch(ctx, domain.InvocationID(entry.IdempotencyKey))
+	unstarted, err := e.unstartedLaunch(ctx, domain.InvocationID(entry.IdempotencyKey))
 	if err != nil {
 		return false, err
 	}

@@ -301,25 +301,34 @@ func TestUncordonedSettingsFollowTheRunsFirstWriterClass(t *testing.T) {
 	}
 }
 
-func TestClosedWorkflowFreesAnUnstartedSimulatorLaunchsHost(t *testing.T) {
+func TestClosedWorkflowEndsAnUnstartedLaunch(t *testing.T) {
 	t.Parallel()
-	const desktop = "desktop control, never started"
-	for name, inspect := range map[string]error{
-		"never started":       exec.ErrUnknownInvocation,
-		desktop:               exec.ErrUnknownInvocation,
-		"start refused":       exec.ErrUnknownInvocation,
-		"started":             nil,
-		"driver can't answer": errors.New("the driver can't answer"),
+	refused := errors.New("the driver can't answer")
+	for _, tc := range []struct {
+		name                         string
+		simulator, desktop, refusing bool
+		inspect                      error
+	}{
+		{name: "never started", simulator: true, inspect: exec.ErrUnknownInvocation},
+		{name: "desktop control, never started", desktop: true, inspect: exec.ErrUnknownInvocation},
+		{name: "never started on the daemon's host", inspect: exec.ErrUnknownInvocation},
+		{name: "start refused", simulator: true, refusing: true, inspect: exec.ErrUnknownInvocation},
+		{name: "started", simulator: true, inspect: nil},
+		{name: "driver can't answer", simulator: true, inspect: refused},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newInputFilesFixture(t)
 			f.composeCordon()
-			setUncordoned(f.engine, name != desktop, name == desktop)
+			setUncordoned(f.engine, tc.simulator, tc.desktop)
 			addRunnerHost(t, f.store, "studio")
 			admission, _, err := f.admitAs(t, domain.RoleImplementer)
 			if err != nil {
 				t.Fatal(err)
+			}
+			onDaemonHost := !tc.simulator && !tc.desktop
+			if onDaemonHost != (admission.Host() == domain.DaemonHostID) {
+				t.Fatalf("admission on %s, want the daemon's host %t", admission.Host(), onDaemonHost)
 			}
 			id := admission.InvocationID
 			var entry store.QueueEntry
@@ -330,13 +339,22 @@ func TestClosedWorkflowFreesAnUnstartedSimulatorLaunchsHost(t *testing.T) {
 				t.Fatal(err)
 			}
 			f = f.recordFirstWriter(t, admission)
-			f.engine.driver = inspectDriver{f.engine.driver, inspect}
+			f.engine.driver = inspectDriver{f.engine.driver, tc.inspect}
 			holds := func() bool {
 				t.Helper()
 				var launches []domain.InvocationID
 				if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
-					if launches, err = tx.SimulatorLaunches(t.Context(), "studio"); name == desktop {
+					switch {
+					case tc.desktop:
 						launches, err = tx.DesktopControlLaunches(t.Context(), "studio")
+					case tc.simulator:
+						launches, err = tx.SimulatorLaunches(t.Context(), "studio")
+					default:
+						var slots int
+						slots, err = tx.ActiveUsagePoolSlotCount(t.Context(), domain.AuthIdentity{ID: *admission.AuthIdentityID}.EffectiveUsagePool())
+						if slots == 1 {
+							launches = []domain.InvocationID{id}
+						}
 					}
 					return err
 				}); err != nil {
@@ -345,10 +363,10 @@ func TestClosedWorkflowFreesAnUnstartedSimulatorLaunchsHost(t *testing.T) {
 				return len(launches) == 1 && launches[0] == id
 			}
 			if retired, err := f.engine.retireClosedInvocationIntent(t.Context(), entry, f.run.ID, nil, true); err != nil || retired || !holds() {
-				t.Fatalf("with the workflow open: retired %t, %v, holds %t; want its host held", retired, err, holds())
+				t.Fatalf("with the workflow open: retired %t, %v, holds %t; want it held", retired, err, holds())
 			}
 			closeWorkflowForTest(t, f.store, f.run.ID, false)
-			if name == "start refused" {
+			if tc.refusing {
 				if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
 					return tx.RecordExecutionOutcome(t.Context(), domain.ExecutionOutcome{
 						InvocationID: id, AdmissionID: admission.ID, Status: domain.ExecutionOutcomeFailed, Cause: domain.FailureCauseInvalidConfiguration,
@@ -358,7 +376,8 @@ func TestClosedWorkflowFreesAnUnstartedSimulatorLaunchsHost(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if name == "never started" || name == desktop {
+			ends := errors.Is(tc.inspect, exec.ErrUnknownInvocation)
+			if ends && !tc.refusing {
 				if retired, err := f.engine.retireClosedInvocationIntent(t.Context(), entry, f.run.ID, nil, false); err != nil || retired || !holds() {
 					t.Fatalf("beside the pass: retired %t, %v, holds %t; want it left", retired, err, holds())
 				}
@@ -366,10 +385,34 @@ func TestClosedWorkflowFreesAnUnstartedSimulatorLaunchsHost(t *testing.T) {
 			if retired, err := f.engine.retireClosedInvocationIntent(t.Context(), entry, f.run.ID, nil, true); err != nil || !retired {
 				t.Fatalf("retire = %t, %v", retired, err)
 			}
-			if want := !errors.Is(inspect, exec.ErrUnknownInvocation); holds() != want {
-				t.Fatalf("holds its host = %t, want %t", holds(), want)
+			if holds() == ends {
+				t.Fatalf("holds = %t, want %t", holds(), !ends)
 			}
+			want := domain.ExecutionOutcomeCanceled
+			if tc.refusing {
+				want = domain.ExecutionOutcomeFailed
+			}
+			requireOutcome(t, f.store, id, ends, want)
 		})
+	}
+}
+
+func requireOutcome(t *testing.T, st *store.Store, id domain.InvocationID, recorded bool, status domain.ExecutionOutcomeStatus) {
+	t.Helper()
+	var outcome domain.ExecutionOutcome
+	err := st.Read(t.Context(), func(tx *store.ReadTx) error {
+		var err error
+		outcome, err = tx.GetExecutionOutcomeRecord(t.Context(), id)
+		return err
+	})
+	if !recorded {
+		if !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("outcome = %+v, %v; want none", outcome, err)
+		}
+		return
+	}
+	if err != nil || outcome.Status != status {
+		t.Fatalf("outcome = %+v, %v; want %s", outcome, err, status)
 	}
 }
 
