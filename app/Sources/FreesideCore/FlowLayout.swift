@@ -76,3 +76,29 @@ struct WrappingHStack: Layout {
         let offsets: [CGPoint]
     }
 }
+
+struct WidestItemWrappingHStack: Layout {
+    var flow = WrappingHStack()
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        guard proposal.width == nil else {
+            return flow.sizeThatFits(proposal: proposal, subviews: subviews, cache: &cache)
+        }
+        let widest = subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+        return flow.sizeThatFits(
+            proposal: ProposedViewSize(width: widest, height: proposal.height), subviews: subviews, cache: &cache)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        flow.placeSubviews(in: bounds, proposal: proposal, subviews: subviews, cache: &cache)
+    }
+}

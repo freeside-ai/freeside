@@ -294,7 +294,7 @@ struct NewTaskSheet: View {
                 Group {
                     textArea(cap: textCap)
                     if !attachments.isEmpty { attachmentChips }
-                    if agentsOpen { roleChips }
+                    if agentsOpen { roleList }
                     missingAgentNotice
                     refusalNotice
                     foot
@@ -399,10 +399,36 @@ struct NewTaskSheet: View {
 
     static let noTreeText = "The daemon has no agent tree, so it picks every agent."
 
+    @ViewBuilder private var roleList: some View {
+        switch platform {
+        case .mac:
+            roleChips
+        case .phone:
+            ViewThatFits(in: .horizontal) {
+                WidestItemWrappingHStack {
+                    ForEach(AgentChoiceDisplay.roleOrder, id: \.self) { role in
+                        roleControl(role, style: .chip)
+                    }
+                }
+                roleRows
+            }
+            .padding(.horizontal, 10)
+            .padding(.bottom, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .rolePickerPresentation(
+                item: Binding(
+                    get: { openRole.map(OpenRolePicker.init) },
+                    set: { openRole = $0?.role })
+            ) { opened in
+                rolePickerView(opened.role)
+            }
+        }
+    }
+
     private var roleChips: some View {
         WrappingHStack(horizontalSpacing: 6, verticalSpacing: 6) {
             ForEach(AgentChoiceDisplay.roleOrder, id: \.self) { role in
-                roleChip(role)
+                roleControl(role, style: .chip)
             }
         }
         .padding(.horizontal, 10)
@@ -410,48 +436,101 @@ struct NewTaskSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    @ViewBuilder private func roleChip(_ role: Role) -> some View {
+    private var roleRows: some View {
+        VStack(spacing: 0) {
+            ForEach(AgentChoiceDisplay.roleOrder, id: \.self) { role in
+                if role != AgentChoiceDisplay.roleOrder.first {
+                    Rectangle()
+                        .fill(Color.rule)
+                        .frame(height: 1)
+                        .padding(.horizontal, 10)
+                        .accessibilityHidden(true)
+                }
+                roleControl(role, style: .row)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.ground2)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.secondaryBorder, lineWidth: 1))
+    }
+
+    private enum RoleLabelStyle {
+        case chip
+        case row
+    }
+
+    private struct OpenRolePicker: Identifiable {
+        let role: Role
+        var id: Role { role }
+    }
+
+    @ViewBuilder private func roleLabel(_ role: Role, style: RoleLabelStyle) -> some View {
         let title = AgentChoiceDisplay.title(for: role)
         let catalog = model.agentCatalog
         let chosen = choices[role]
-        let chosenLabel = chosen.map { AgentChoiceDisplay.choiceLabel($0, roles: [role], catalog: catalog) }
-        let chip = RoleChip(
-            role: title, value: chosenLabel,
-            defaultValue: AgentChoiceDisplay.defaultSettingsLabel(
-                role: role, policy: model.routingPolicy, catalog: catalog),
-            isActive: openRole == role)
+        switch style {
+        case .chip:
+            RoleChip(
+                role: title, value: chosen.map { AgentChoiceDisplay.choiceLabel($0, roles: [role], catalog: catalog) },
+                defaultValue: AgentChoiceDisplay.defaultSettingsLabel(
+                    role: role, policy: model.routingPolicy, catalog: catalog),
+                isActive: openRole == role)
+        case .row:
+            RoleRow(
+                role: title,
+                value: chosen.map { AgentChoiceDisplay.choiceLines($0, roles: [role], catalog: catalog).lines },
+                defaultValue: AgentChoiceDisplay.defaultSettingsLines(
+                    role: role, policy: model.routingPolicy, catalog: catalog)?.lines,
+                isActive: openRole == role)
+        }
+    }
+
+    @ViewBuilder private func roleControl(_ role: Role, style: RoleLabelStyle) -> some View {
         if rendersInteractiveControls {
+            let title = AgentChoiceDisplay.title(for: role)
+            let catalog = model.agentCatalog
+            let chosenLabel = choices[role].map { AgentChoiceDisplay.choiceLabel($0, roles: [role], catalog: catalog) }
             let defaultLabel = AgentChoiceDisplay.defaultLabel(
                 role: role, policy: model.routingPolicy, catalog: catalog)
-            Button {
+            let button = Button {
                 #if os(iOS)
                     editorIsFocused = false
                 #endif
                 openRole = role
             } label: {
-                chip
+                roleLabel(role, style: style)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("\(title) agent")
             .accessibilityValue(chosenLabel ?? defaultLabel)
             .accessibilityHint("Opens the \(title.lowercased())'s agent picker")
-            .rolePickerPresentation(
-                isPresented: Binding(
-                    get: { openRole == role },
-                    set: { isPresented in if !isPresented, openRole == role { openRole = nil } })
-            ) {
-                RolePickerView(
-                    picker: Self.rolePicker(role, choices: choices, model: model), catalog: model.agentCatalog,
-                    policy: model.routingPolicy, pools: model.usagePools,
-                    onConfirm: { selection in
-                        draftStore.draft.choices[role] = selection
-                        openRole = nil
-                    },
-                    onCancel: { openRole = nil })
+            switch platform {
+            case .mac:
+                button.rolePickerPresentation(
+                    isPresented: Binding(
+                        get: { openRole == role },
+                        set: { isPresented in if !isPresented, openRole == role { openRole = nil } })
+                ) {
+                    rolePickerView(role)
+                }
+            case .phone:
+                button
             }
         } else {
-            chip
+            roleLabel(role, style: style)
         }
+    }
+
+    private func rolePickerView(_ role: Role) -> some View {
+        RolePickerView(
+            picker: Self.rolePicker(role, choices: choices, model: model), catalog: model.agentCatalog,
+            policy: model.routingPolicy, pools: model.usagePools,
+            onConfirm: { selection in
+                draftStore.draft.choices[role] = selection
+                openRole = nil
+            },
+            onCancel: { openRole = nil })
     }
 
     static func rolePicker(

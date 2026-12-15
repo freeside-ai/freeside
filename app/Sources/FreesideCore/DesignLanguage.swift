@@ -1752,6 +1752,36 @@ struct RoleChip: View {
     }
 }
 
+struct RoleRow: View {
+    let role: String
+    let value: [String]?
+    var defaultValue: [String]? = nil
+    var isActive = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                KeywordLabel(text: role, color: value == nil ? .inkFaint : .inkDim)
+                Spacer(minLength: 0)
+                ComposerChevron()
+            }
+            ForEach(Array((value ?? defaultValue ?? ["Default"]).enumerated()), id: \.offset) { _, line in
+                Text(line)
+                    .font(FreesideFont.trailingSummary)
+                    .foregroundStyle(value == nil ? Color.inkDim : Color.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.top, 7)
+        .padding(.bottom, 8)
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(isActive ? Color.accentWash : Color.clear)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
 private struct ComposerChevron: View {
     var pointsUp = false
 
