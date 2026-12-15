@@ -41,6 +41,10 @@ struct TaskPageView: View {
     private let topMargin: CGFloat?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @ScaledMetric(relativeTo: .callout) private var labelGlyphSize: CGFloat = screenshotMetricBase(
+        FreesideLadder.current.label, relativeTo: .callout)
+    @ScaledMetric(relativeTo: .body) private var bodyGlyphSize: CGFloat = screenshotMetricBase(
+        FreesideLadder.current.body, relativeTo: .body)
     @Environment(\.timeZone) private var timeZone
     @Environment(\.locale) private var locale
     @Environment(\.pinnedNow) private var pinnedNow
@@ -567,8 +571,10 @@ struct TaskPageView: View {
             task, position: position, stage: currentStage(timeline), openItems: open.map(\.item),
             completion: TaskTimelinePresentation.completion(task, runs: coordinator.runs),
             now: now, locale: locale, timeZone: timeZone)
+        let pullRequest = TaskTimelinePresentation.pullRequestNumber(
+            task, timeline: timeline, runs: coordinator.runs, openItems: open.map(\.item))
         return PageHeader(
-            eyebrow: TaskDisplay.pageIdentity(task),
+            identity: TaskDisplay.pageIdentity(task, pullRequest: pullRequest),
             title: TaskNameLabel(
                 name: TaskTimelinePresentation.headerName(timeline: timeline, snapshot: snapshot),
                 font: FreesideFont.ask,
@@ -636,7 +642,7 @@ struct TaskPageView: View {
     @ViewBuilder
     private func documentLink(_ link: TaskTimelinePresentation.DocumentLink) -> some View {
         let label = HStack(spacing: 6) {
-            Text(link.title)
+            markedTitle(link, size: labelGlyphSize, mark: .inkDim)
                 .font(FreesideFont.factLabel)
                 .foregroundStyle(Color.ink)
             Text("›")
@@ -669,13 +675,21 @@ struct TaskPageView: View {
         } else if link.accessibilityHint != nil {
             label
         } else {
-            Text(link.title)
+            markedTitle(link, size: bodyGlyphSize, mark: link == .noPullRequest ? .inkFaint : .inkDim)
                 .font(FreesideFont.cardBody)
                 .foregroundStyle(Color.inkDim)
                 .padding(.vertical, 3)
                 .padding(.leading, 10)
                 .padding(.trailing, 9)
+                .spokenAs(link.spokenTitle)
         }
+    }
+
+    private func markedTitle(
+        _ link: TaskTimelinePresentation.DocumentLink, size: CGFloat, mark color: Color
+    ) -> Text {
+        guard let mark = link.mark else { return Text(link.title) }
+        return Text("\(ForgeGlyph.text(mark, size: size).foregroundStyle(color))\(link.title)")
     }
 
     private func outlineRow(_ timeline: Components.Schemas.TaskTimeline?) -> some View {
@@ -2265,6 +2279,14 @@ enum TaskTimelinePresentation {
             case .prompt: "Opens the prompt reader"
             case .specification: "Opens the specification reader"
             case .noPullRequest: nil
+            }
+        }
+
+        var mark: ForgeGlyph.Mark? {
+            switch self {
+            case .issue: .issue
+            case .pullRequest, .noPullRequest: .pullRequest
+            case .prompt, .specification: nil
             }
         }
 

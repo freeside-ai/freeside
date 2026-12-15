@@ -2,14 +2,14 @@ import FreesideAPI
 import SwiftUI
 
 struct PageHeader<Detail: View>: View {
-    let eyebrow: String
+    let identity: TaskDisplay.ContextLine
     let title: TaskNameLabel
     let status: TaskTimelinePresentation.StatusLine
     @ViewBuilder let detail: () -> Detail
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            CardEyebrow(keyword: eyebrow)
+            PageIdentityLine(identity: identity)
             title
             statusLine
             detail()
@@ -34,6 +34,30 @@ struct PageHeader<Detail: View>: View {
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isStaticText)
         .accessibilityLabel(status.spoken)
+    }
+}
+
+private struct PageIdentityLine: View {
+    let identity: TaskDisplay.ContextLine
+    @ScaledMetric private var glyphSize: CGFloat
+
+    init(identity: TaskDisplay.ContextLine) {
+        self.identity = identity
+        _glyphSize = ScaledMetric(
+            wrappedValue: screenshotMetricBase(FreesideFont.keywordSize, relativeTo: .caption2),
+            relativeTo: .caption2)
+    }
+
+    var body: some View {
+        identity.references.reduce(Text(identity.project)) { drawn, reference in
+            Text("\(drawn)  \(ForgeGlyph.text(reference, size: glyphSize))\u{2060}\(String(reference.number))")
+        }
+        .textCase(.uppercase)
+        .font(FreesideFont.keyword)
+        .tracking(FreesideFont.keywordTracking)
+        .foregroundStyle(Color.inkDim)
+        .spokenAs(identity.spoken)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 

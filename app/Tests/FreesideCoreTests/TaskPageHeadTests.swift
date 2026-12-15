@@ -99,6 +99,19 @@ import Testing
         #expect(links(page, history: page.history).first == .issue(number: issue, url: issueURL(issue)))
     }
 
+    @Test func theHeaderNamesTheProjectThenTheIssueAndPullRequestByMark() throws {
+        let task = TaskStageFixtures.page(.review).task
+        let issue = try #require(task.issue?.value1.issue_number)
+        let project = TaskDisplay.projectName(task)
+        let withoutPullRequest = TaskDisplay.pageIdentity(task, pullRequest: nil)
+        #expect(withoutPullRequest.project == project)
+        #expect(withoutPullRequest.references == [.issue(issue)])
+        #expect(withoutPullRequest.spoken == "\(project) · Issue \(issue)")
+        let withPullRequest = TaskDisplay.pageIdentity(task, pullRequest: 2431)
+        #expect(withPullRequest.references == [.issue(issue), .pullRequest(2431)])
+        #expect(withPullRequest.spoken == "\(project) · Issue \(issue) · Pull request 2431")
+    }
+
     @Test func aTaskWithNoSourceHasNeitherIssueNorPrompt() {
         var page = TaskStageFixtures.page(.implementation)
         page.task.source = nil
