@@ -260,7 +260,9 @@ func (e *Engine) dispatchIntents(ctx context.Context, pending pendingIntents, on
 		if !attemptRecorded(binding.run, request.InvocationID) {
 			if err := e.validateSpecificationInvocationDelivery(ctx, binding.run, binding.invocation); err != nil {
 				if errors.Is(err, ErrSpecificationInputUndeliverable) {
-					if err := e.recordSpecificationFailure(ctx, binding.run, request, exec.StatusFailed, err.Error()); err != nil {
+					if err := e.recordSpecificationFailure(
+						ctx, binding.run, request, exec.StatusFailed, err.Error(),
+					); err != nil && !errors.Is(err, store.ErrTaskWorkflowClosed) {
 						return started, err
 					}
 					continue
@@ -327,7 +329,7 @@ func (e *Engine) dispatchIntents(ctx context.Context, pending pendingIntents, on
 				if err := e.recordSpecificationFailureWithCause(
 					ctx, binding.run, request, exec.StatusFailed, err.Error(),
 					domain.FailureCauseBaseLeftBranch, "",
-				); err != nil {
+				); err != nil && !errors.Is(err, store.ErrTaskWorkflowClosed) {
 					return started, err
 				}
 				continue
@@ -483,7 +485,7 @@ func (e *Engine) dispatchIntents(ctx context.Context, pending pendingIntents, on
 				}
 				if failureErr := e.recordProductionDeliveryRefusal(
 					ctx, binding.run, stage, request.InvocationID, err.Error(), cause,
-				); failureErr != nil {
+				); failureErr != nil && !errors.Is(failureErr, store.ErrTaskWorkflowClosed) {
 					return started, failureErr
 				}
 				continue
@@ -571,7 +573,7 @@ func (e *Engine) dispatchIntents(ctx context.Context, pending pendingIntents, on
 				}
 				if failureErr := e.recordProductionDeliveryRefusal(
 					ctx, binding.run, stage, request.InvocationID, err.Error(), cause,
-				); failureErr != nil {
+				); failureErr != nil && !errors.Is(failureErr, store.ErrTaskWorkflowClosed) {
 					return started, failureErr
 				}
 				continue
@@ -632,7 +634,7 @@ func (e *Engine) dispatchIntents(ctx context.Context, pending pendingIntents, on
 				}
 				if failureErr := e.recordProductionDeliveryRefusal(
 					ctx, binding.run, stage, request.InvocationID, err.Error(), cause,
-				); failureErr != nil {
+				); failureErr != nil && !errors.Is(failureErr, store.ErrTaskWorkflowClosed) {
 					return started, failureErr
 				}
 				continue

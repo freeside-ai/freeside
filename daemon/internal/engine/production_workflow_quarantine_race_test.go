@@ -88,3 +88,91 @@ func TestProductionQuarantineReleaseRaceConvergesOnlyOnAConcludedNotice(t *testi
 		})
 	}
 }
+
+func TestProductionQuarantineWriteLosingToClosureRecordsNothing(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		seed  bool
+		write func(context.Context, *store.Store, attentionService, domain.RunID) error
+		check func(*testing.T, context.Context, *store.Store, domain.RunID, *domain.AttentionItem)
+	}{
+		"create": {
+			write: func(ctx context.Context, st *store.Store, attention attentionService, runID domain.RunID) error {
+				return recordProductionQuarantine(ctx, st, attention, productionMarkerQuarantinePrefix,
+					runID, "project-1", productionQuarantineUnreadable)
+			},
+			check: func(t *testing.T, ctx context.Context, st *store.Store, runID domain.RunID, _ *domain.AttentionItem) {
+				requireNoQuarantineItem(t, ctx, st, runID)
+			},
+		},
+		"refresh": {
+			seed: true,
+			write: func(ctx context.Context, st *store.Store, attention attentionService, runID domain.RunID) error {
+				return recordProductionQuarantine(ctx, st, attention, productionMarkerQuarantinePrefix,
+					runID, "project-1", productionQuarantineUnsupportedVersion)
+			},
+			check: func(t *testing.T, ctx context.Context, st *store.Store, runID domain.RunID, seeded *domain.AttentionItem) {
+				got := requireQuarantineItem(t, ctx, st, runID)
+				if got.ItemVersion != seeded.ItemVersion || got.Reason != seeded.Reason {
+					t.Fatalf("quarantine item after a lost refresh = version %d reason %q, want version %d reason %q",
+						got.ItemVersion, got.Reason, seeded.ItemVersion, seeded.Reason)
+				}
+			},
+		},
+		"release": {
+			seed: true,
+			write: func(ctx context.Context, st *store.Store, attention attentionService, runID domain.RunID) error {
+				return releaseProductionQuarantine(ctx, st, attention, productionMarkerQuarantinePrefix, runID)
+			},
+			check: func(t *testing.T, ctx context.Context, st *store.Store, runID domain.RunID, _ *domain.AttentionItem) {
+				if got := requireQuarantineItem(t, ctx, st, runID); got.Status != domain.StatusOpen {
+					t.Fatalf("quarantine item after a lost release = %q, want open", got.Status)
+				}
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, st := newQuarantineEngine(t, ctx)
+			runID := domain.RunID("run-closure-race")
+			seedProductionOwnershipRun(t, ctx, st, productionOwnershipRun(runID))
+			var seeded *domain.AttentionItem
+			if tc.seed {
+				if err := recordProductionQuarantine(
+					ctx, st, e.signet, productionMarkerQuarantinePrefix, runID, "project-1",
+					productionQuarantineUnreadable,
+				); err != nil {
+					t.Fatal(err)
+				}
+				item := requireQuarantineItem(t, ctx, st, runID)
+				seeded = &item
+			}
+			attention := racingAttention{attentionService: e.signet, race: func(context.Context) error {
+				closeWorkflowForTest(t, st, runID, false)
+				return nil
+			}}
+			if err := tc.write(ctx, st, attention, runID); err != nil {
+				t.Fatalf("%s write that lost to a closure = %v, want nil", name, err)
+			}
+			tc.check(t, ctx, st, runID, seeded)
+		})
+	}
+}
+
+func TestProductionQuarantineCreateSurfacesOtherWriteErrors(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	e, st := newQuarantineEngine(t, ctx)
+	runID := domain.RunID("run-create-write-error")
+	seedProductionOwnershipRun(t, ctx, st, productionOwnershipRun(runID))
+	writeFailed := errors.New("attention write failed")
+	attention := racingAttention{attentionService: e.signet, race: func(context.Context) error {
+		return writeFailed
+	}}
+	err := recordProductionQuarantine(
+		ctx, st, attention, productionMarkerQuarantinePrefix, runID, "project-1", productionQuarantineUnreadable)
+	if !errors.Is(err, writeFailed) {
+		t.Fatalf("quarantine create after a failed write = %v, want %v", err, writeFailed)
+	}
+}
