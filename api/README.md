@@ -191,6 +191,10 @@ teardown order.
 
 ## Usage and Routing Command Contract
 
+Each recorded pool includes both concurrency limits and sorted, unique
+`auth_identity_ids`. Membership includes identities without enrollments.
+An empty pool has an empty list. Collector candidates remain in `enrollments`.
+
 The bootstrap carries `usage_pools`, each pool's usage record, and
 `routing_policy`, the current routing policy or null. Each record is written
 at a new revision, so the heartbeat sees it change. A pool with no record yet
@@ -234,6 +238,11 @@ revision. A `command_id` names one command of any kind.
   comes first, and new readings arrive in the pool's usage record at a later
   revision, never in the receipt. During a failure backoff it starts none. An
   unknown pool is 404.
+- **`set_pool_limit`** sets one or both positive integer limits on an existing
+  pool. Omit a field to keep its transaction-time value. Null is malformed.
+  The receipt echoes only requested fields with a `requested_` prefix, gives
+  both previous and resulting limits, and sets `recorded` when the pool
+  changed. A no-op still receives a replayable receipt.
 - **`reassign_collector`** names the enrollment that reads a pool's usage, as
   `freesided auth set-collector` does. The new collector commits with the
   receipt, at one revision, and a collection under it starts after.

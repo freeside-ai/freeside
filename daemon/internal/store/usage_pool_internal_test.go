@@ -497,6 +497,50 @@ func TestReviewGateExcludesItsOwnAdmission(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	execution := domain.ExecutionAdmission{InvocationID: "execution", AuthIdentityID: &admission.AuthIdentityID}
+	for step, limit := range []int{2, 1} {
+		if err := st.Write(ctx, func(tx *WriteTx) error {
+			if step == 1 {
+				if err := tx.RequireReviewUsagePoolCapacity(ctx, other); err != nil {
+					return err
+				}
+				if err := tx.PutReviewAdmission(ctx, other); err != nil {
+					return err
+				}
+			}
+			_, err := tx.SetUsagePoolLimits(ctx, "identity:auth-1", &limit, nil, slotAt.Add(time.Duration(step+1)*time.Second))
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Read(ctx, func(tx *ReadTx) error {
+			count, err := tx.ActiveUsagePoolSlotCount(ctx, "identity:auth-1")
+			if err != nil || count != step+1 {
+				t.Fatalf("held slots %d: %v", count, err)
+			}
+			err = tx.RequireUsagePoolCapacity(ctx, execution)
+			if (limit == 2 && err != nil) || (limit == 1 && !errors.Is(err, domain.ErrUsagePoolExhausted)) {
+				t.Fatalf("launch at limit %d: %v", limit, err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.Write(ctx, func(tx *WriteTx) error {
+		if err := tx.ReleaseReviewSlot(ctx, other.InvocationID, slotAt.Add(time.Minute)); err != nil {
+			return err
+		}
+		if err := tx.RequireUsagePoolCapacity(ctx, execution); !errors.Is(err, domain.ErrUsagePoolExhausted) {
+			t.Fatalf("execution at the lowered limit: %v", err)
+		}
+		if err := tx.ReleaseReviewSlot(ctx, admission.InvocationID, slotAt.Add(time.Minute)); err != nil {
+			return err
+		}
+		return tx.RequireUsagePoolCapacity(ctx, execution)
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestRunHoldRoundTripsItsUsagePool(t *testing.T) {

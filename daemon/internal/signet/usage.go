@@ -26,6 +26,8 @@ type UsagePoolUsage struct {
 	ID                     domain.UsagePoolID         `json:"id"`
 	Provider               string                     `json:"provider"`
 	MaxParallelExecutions  int                        `json:"max_parallel_executions"`
+	MaxCallsPerSite        int                        `json:"max_calls_per_site"`
+	AuthIdentityIDs        []domain.AuthIdentityID    `json:"auth_identity_ids"`
 	Plan                   *string                    `json:"plan"`
 	Collector              *domain.ClientEnrollmentID `json:"collector"`
 	LastAttempt            *domain.CollectionAttempt  `json:"last_attempt"`
@@ -124,7 +126,7 @@ func usagePoolSnapshots(
 	}
 	out := make([]UsagePoolSnapshot, 0, len(pools))
 	for _, pool := range pools {
-		in := usagePoolInput{pool: pool, enrollments: enrollments[pool.ID]}
+		in := usagePoolInput{pool: pool, enrollments: enrollments[pool.ID].enrollments, identities: enrollments[pool.ID].identities}
 		if record, ok := recorded[pool.ID]; ok {
 			in.record = &record
 		} else {
@@ -145,6 +147,7 @@ type usagePoolInput struct {
 	pool             domain.UsagePool
 	record           *store.Snapshotted[domain.PoolUsageObservation]
 	defaultCollector *domain.ClientEnrollmentID
+	identities       []domain.AuthIdentityID
 	enrollments      []domain.ClientEnrollment
 }
 
@@ -153,6 +156,7 @@ func projectUsagePool(in usagePoolInput, revision int64, refreshAge time.Duratio
 		AsOfRevision: revision,
 		Pool: UsagePoolUsage{
 			ID: in.pool.ID, Provider: string(in.pool.Provider), MaxParallelExecutions: in.pool.MaxParallelExecutions,
+			MaxCallsPerSite: in.pool.MaxCallsPerSite, AuthIdentityIDs: append([]domain.AuthIdentityID{}, in.identities...),
 			Collector:   in.defaultCollector,
 			Enrollments: []UsagePoolEnrollment{}, ModelWindows: []domain.ModelWindow{},
 			Windows: []UsageWindowReading{}, RecordedExhaustedMarks: []domain.ExhaustedMark{},
@@ -186,24 +190,33 @@ func projectUsagePool(in usagePoolInput, revision int64, refreshAge time.Duratio
 	return snapshot
 }
 
+type poolMembers struct {
+	identities  []domain.AuthIdentityID
+	enrollments []domain.ClientEnrollment
+}
+
 func poolEnrollments(
 	ctx context.Context, tx *store.ReadTx,
-) (map[domain.UsagePoolID][]domain.ClientEnrollment, error) {
+) (map[domain.UsagePoolID]poolMembers, error) {
 	identities, err := tx.ListAuthIdentities(ctx)
 	if err != nil {
 		return nil, err
 	}
-	byPool := make(map[domain.UsagePoolID][]domain.ClientEnrollment)
+	byPool := make(map[domain.UsagePoolID]poolMembers)
 	for _, identity := range identities {
 		enrollments, err := tx.ListClientEnrollments(ctx, identity.ID)
 		if err != nil {
 			return nil, err
 		}
 		pool := identity.EffectiveUsagePool()
-		byPool[pool] = append(byPool[pool], enrollments...)
+		members := byPool[pool]
+		members.identities = append(members.identities, identity.ID)
+		members.enrollments = append(members.enrollments, enrollments...)
+		byPool[pool] = members
 	}
-	for _, enrollments := range byPool {
-		slices.SortFunc(enrollments, func(left, right domain.ClientEnrollment) int {
+	for _, members := range byPool {
+		slices.Sort(members.identities)
+		slices.SortFunc(members.enrollments, func(left, right domain.ClientEnrollment) int {
 			return cmp.Compare(left.ID, right.ID)
 		})
 	}

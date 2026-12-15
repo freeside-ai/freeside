@@ -1740,6 +1740,42 @@
                 ]
             }
 
+            for state in ["editing", "saving", "unconfirmed", "failed", "empty"] {
+                var pools = Array(UsageFixtures.defaultUsagePools().prefix(1))
+                let id = "identity:claude-shared-development-and-review-account"
+                pools[0].pool.id = id
+                let server = MockServer(usagePools: state == "empty" ? [] : pools)
+                let sync = SyncCoordinator(client: APIClientFactory.mock(server: server), cache: InMemoryCacheStore())
+                await sync.refresh()
+                let model = AccountUsageModel(coordinator: sync)
+                var draft = PoolLimitDraft()
+                draft.launches = "8"
+                if state == "unconfirmed" || state == "saving" {
+                    await server.setBeforeRespond { operation in
+                        if operation == "submitCommand" { throw MockServer.ForcedStatus(503) }
+                    }
+                    await model.setLimits(try #require(draft.payload(for: id)))
+                    sync.usageCommandSending = state == "saving"
+                }
+                if state == "failed" {
+                    model.failure = "The daemon refused this change. Check the limits and try again."
+                }
+                for width in [CGFloat(560), CGFloat(390)] {
+                    for scheme in [ColorScheme.light, .dark] {
+                        surfaces.append(
+                            Surface(
+                                name: "routing-pool-\(state)-\(Int(width))-\(scheme)", width: width,
+                                colorScheme: scheme,
+                                view: AnyView(
+                                    PoolLimitsView(
+                                        model: model, target: state == "empty" ? nil : id,
+                                        rendersInteractiveControls: false, initialDraft: draft
+                                    )
+                                    .padding(20).foregroundStyle(Color.ink).background(Color.ground))))
+                    }
+                }
+            }
+
             for state in RoutingPolicyScreenshots.State.allCases {
                 let stateModel = await RoutingPolicyScreenshots.model(state)
                 for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
@@ -3270,7 +3306,7 @@
                     }
                 }
             }
-            let holdCalloutNames = ["Capacity", "Input unavailable", "Stop requested beside capacity"]
+            let holdCalloutNames = ["Usage pool", "Capacity", "Input unavailable", "Stop requested beside capacity"]
             let holdCalloutHeaders = try holdCalloutNames.map { name in
                 let fixture = HoldPresentationFixtures.make(name)
                 var task = approvalFixture.task

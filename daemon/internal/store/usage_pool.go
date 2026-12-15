@@ -434,3 +434,34 @@ func (tx *InternalTx) ReleaseReviewSlot(ctx context.Context, id domain.Invocatio
 	}
 	return nil
 }
+
+func (tx *WriteTx) SetUsagePoolLimits(
+	ctx context.Context, id domain.UsagePoolID, launches, calls *int, at time.Time,
+) (domain.PoolLimitResult, error) {
+	if !domain.ValidPoolLimits(launches, calls) {
+		return domain.PoolLimitResult{}, domain.ErrNonPositive
+	}
+	pool, err := tx.GetUsagePool(ctx, id)
+	if err != nil {
+		return domain.PoolLimitResult{}, err
+	}
+	updated := pool
+	if launches != nil {
+		updated.MaxParallelExecutions = *launches
+	}
+	if calls != nil {
+		updated.MaxCallsPerSite = *calls
+	}
+	result := domain.PoolLimitResult{
+		Pool:                          id,
+		PreviousMaxParallelExecutions: pool.MaxParallelExecutions,
+		MaxParallelExecutions:         updated.MaxParallelExecutions,
+		PreviousMaxCallsPerSite:       pool.MaxCallsPerSite,
+		MaxCallsPerSite:               updated.MaxCallsPerSite,
+		Recorded:                      updated != pool,
+	}
+	if result.Recorded {
+		err = tx.RecordUsagePool(ctx, updated, at)
+	}
+	return result, err
+}

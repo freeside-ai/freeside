@@ -3362,6 +3362,15 @@ gets the descriptive Source issue link either way. Decision record:
 
 ### Set A Usage Pool's Parallel Limit
 
+On Mac and iPhone, open **Settings → Agents → Pool Limits** to inspect every
+recorded pool. An operator can enter one or both limits and choose **Save
+Limits**. Leave a field blank to keep its current value, including a change
+another device made while the editor was open. A task queued for a known
+pool links to its limits. Lowering a limit leaves active work alone.
+The paired command records a receipt even when the pool stays unchanged.
+Both the app and CLI update the same pool in a transaction. Other clients
+pick up changes on their next heartbeat.
+
 `freesided set-pool-limit` records a newer revision of a usage pool that
 changes only the limits it is given:
 

@@ -798,7 +798,8 @@ public actor MockServer {
                 original.deviceID == deviceID
             else { return nil }
             return resultsByCommandID[command.command_id]
-        case .stop_task, .complete_task, .delete_task, .refresh_usage, .reassign_collector, .change_task_line,
+        case .stop_task, .complete_task, .delete_task, .refresh_usage, .set_pool_limit, .reassign_collector,
+            .change_task_line,
             .set_routing_policy, .move_parked_task, .set_workflow_policy, .send_writer_message:
             return nil
         case .submit_task:
@@ -1518,7 +1519,7 @@ public actor MockServer {
         switch payload {
         case .move_parked_task: .parked_task_move
         case .delete_task: .task_delete
-        case .stop_task, .complete_task, .submit_task, .decision, .refresh_usage, .reassign_collector,
+        case .stop_task, .complete_task, .submit_task, .decision, .refresh_usage, .set_pool_limit, .reassign_collector,
             .change_task_line, .set_routing_policy, .set_workflow_policy, .send_writer_message:
             nil
         }
@@ -1548,6 +1549,8 @@ public actor MockServer {
             return try submitDecisionCommand(command, payload)
         case .refresh_usage(let payload):
             return try submitRefreshUsageCommand(command, payload)
+        case .set_pool_limit(let payload):
+            return try submitPoolLimits(command, payload)
         case .reassign_collector(let payload):
             return try submitReassignCollectorCommand(command, payload)
         case .change_task_line(let payload):
@@ -2327,6 +2330,31 @@ public actor MockServer {
                 .init(
                     kind: .refresh_usage, command_id: command.command_id, device_id: command.device_id,
                     pool: payload.pool, requested_at: currentTime)))
+    }
+
+    private func submitPoolLimits(
+        _ command: Components.Schemas.ClientCommand, _ payload: Components.Schemas.SetPoolLimitPayload
+    ) throws -> SubmitOutcome {
+        if let replay = try replayOperatorCommand(command) { return replay }
+        guard var snapshot = usagePoolsByID[payload.pool] else { throw UnknownItemError(itemID: payload.pool) }
+        let before = snapshot.pool
+        snapshot.pool.max_parallel_executions = payload.max_parallel_executions ?? before.max_parallel_executions
+        snapshot.pool.max_calls_per_site = payload.max_calls_per_site ?? before.max_calls_per_site
+        revision += 1
+        usagePoolsByID[payload.pool] = snapshot
+        return recordOperatorResult(
+            command,
+            .set_pool_limit(
+                .init(
+                    kind: .set_pool_limit, command_id: command.command_id, device_id: command.device_id,
+                    pool: payload.pool,
+                    requested_max_parallel_executions: payload.max_parallel_executions,
+                    requested_max_calls_per_site: payload.max_calls_per_site,
+                    previous_max_parallel_executions: before.max_parallel_executions,
+                    max_parallel_executions: snapshot.pool.max_parallel_executions,
+                    previous_max_calls_per_site: before.max_calls_per_site,
+                    max_calls_per_site: snapshot.pool.max_calls_per_site,
+                    recorded: before != snapshot.pool, recorded_at: currentTime)))
     }
 
     private func submitReassignCollectorCommand(

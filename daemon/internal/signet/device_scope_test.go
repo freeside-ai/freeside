@@ -234,6 +234,7 @@ func TestSubmitOnlyDeviceTransactionGateRefusesEveryOtherKind(t *testing.T) {
 		st      *store.Store
 		command signet.ClientCommand
 	}{
+		{svc, st, poolLimitCommand("cmd-limit", new(2), nil)},
 		{svc, st, refreshCommand("cmd-refresh", "pool-a")},
 		{svc, st, reassignCommand("cmd-reassign", "pool-a", "enrollment-usage-1")},
 		{svc, st, lineCommand("cmd-line", taskID, new("codex-primary"))},

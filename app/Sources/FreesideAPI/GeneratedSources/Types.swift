@@ -381,7 +381,7 @@ public protocol APIProtocol: Sendable {
     /// 404. A daemon serves delete_task only when GET /health lists the
     /// task_delete feature; one that does not answers it 400
     /// unknown_command_kind.
-    /// The operator commands refresh_usage, reassign_collector,
+    /// The operator commands refresh_usage, reassign_collector, set_pool_limit,
     /// change_task_line, set_routing_policy, move_parked_task, and
     /// set_workflow_policy carry neither envelope field
     /// and are rejected as malformed if they do. Each records a receipt in
@@ -391,7 +391,7 @@ public protocol APIProtocol: Sendable {
     /// refusal below applies no command effect and saves no command result;
     /// like any authenticated request, it may still update the device's
     /// last-seen time. For refresh_usage and
-    /// reassign_collector, an unknown pool is 404, and so is a
+    /// reassign_collector and set_pool_limit, an unknown pool is 404, and so is a
     /// reassign_collector enrollment the daemon does not hold; an enrollment
     /// whose identity meters another pool is 400. For change_task_line and
     /// move_parked_task, an unknown task is 404. A change_task_line for a
@@ -1096,7 +1096,7 @@ extension APIProtocol {
     /// 404. A daemon serves delete_task only when GET /health lists the
     /// task_delete feature; one that does not answers it 400
     /// unknown_command_kind.
-    /// The operator commands refresh_usage, reassign_collector,
+    /// The operator commands refresh_usage, reassign_collector, set_pool_limit,
     /// change_task_line, set_routing_policy, move_parked_task, and
     /// set_workflow_policy carry neither envelope field
     /// and are rejected as malformed if they do. Each records a receipt in
@@ -1106,7 +1106,7 @@ extension APIProtocol {
     /// refusal below applies no command effect and saves no command result;
     /// like any authenticated request, it may still update the device's
     /// last-seen time. For refresh_usage and
-    /// reassign_collector, an unknown pool is 404, and so is a
+    /// reassign_collector and set_pool_limit, an unknown pool is 404, and so is a
     /// reassign_collector enrollment the daemon does not hold; an enrollment
     /// whose identity meters another pool is 400. For change_task_line and
     /// move_parked_task, an unknown task is 404. A change_task_line for a
@@ -1735,6 +1735,14 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/UsagePoolUsage/max_parallel_executions`.
             public var max_parallel_executions: Swift.Int
+            /// How many judgment calls each inference site may run at once on the pool.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UsagePoolUsage/max_calls_per_site`.
+            public var max_calls_per_site: Swift.Int
+            /// Sorted IDs of all identities on this pool, including those without enrollments.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UsagePoolUsage/auth_identity_ids`.
+            public var auth_identity_ids: [Swift.String]
             /// The provider's plan name, where known.
             ///
             /// - Remark: Generated from `#/components/schemas/UsagePoolUsage/plan`.
@@ -1793,6 +1801,8 @@ public enum Components {
             ///   - id:
             ///   - provider:
             ///   - max_parallel_executions: How many ward launches may hold a slot on the pool at once.
+            ///   - max_calls_per_site: How many judgment calls each inference site may run at once on the pool.
+            ///   - auth_identity_ids: Sorted IDs of all identities on this pool, including those without enrollments.
             ///   - plan: The provider's plan name, where known.
             ///   - collector: The one enrollment that collects for the pool: the record's, or before the first record the pool's earliest enrollment. Null when the pool has no enrollment. Collection never fails over on its own; reassign_collector moves it.
             ///   - last_attempt: The refresh status; null until the collector's first attempt.
@@ -1804,6 +1814,8 @@ public enum Components {
                 id: Swift.String,
                 provider: Swift.String,
                 max_parallel_executions: Swift.Int,
+                max_calls_per_site: Swift.Int,
+                auth_identity_ids: [Swift.String],
                 plan: Swift.String? = nil,
                 collector: Swift.String? = nil,
                 last_attempt: Components.Schemas.UsagePoolUsage.last_attemptPayload? = nil,
@@ -1815,6 +1827,8 @@ public enum Components {
                 self.id = id
                 self.provider = provider
                 self.max_parallel_executions = max_parallel_executions
+                self.max_calls_per_site = max_calls_per_site
+                self.auth_identity_ids = auth_identity_ids
                 self.plan = plan
                 self.collector = collector
                 self.last_attempt = last_attempt
@@ -1827,6 +1841,8 @@ public enum Components {
                 case id
                 case provider
                 case max_parallel_executions
+                case max_calls_per_site
+                case auth_identity_ids
                 case plan
                 case collector
                 case last_attempt
@@ -9821,7 +9837,7 @@ public enum Components {
         ///
         /// - Remark: Generated from `#/components/schemas/EntityVersion`.
         public typealias EntityVersion = Swift.Int64
-        /// Every client mutation. The payload's kind discriminates the command type: a decision command (the first exercised type) decides an attention item and carries expected_entity_version and expected_bindings; a submit_task command creates a new task from source text and binds to no entity, so it carries neither envelope field and is rejected as malformed if it does, as are the operator commands refresh_usage, reassign_collector, change_task_line, set_routing_policy, move_parked_task, set_workflow_policy, and send_writer_message. New command types are typed as the signet/saddle pair exercises the surface, via kind:contract changes. The daemon rejects an unknown field anywhere in a request, including inside the schemas that responses also use (AlternateAgentChoice, AlternativeChoice, TaskLineSelection, TaskProposalScope), which leave additionalProperties open only so that a client tolerates fields a newer daemon adds to responses.
+        /// Every client mutation. The payload's kind discriminates the command type: a decision command (the first exercised type) decides an attention item and carries expected_entity_version and expected_bindings; a submit_task command creates a new task from source text and binds to no entity, so it carries neither envelope field and is rejected as malformed if it does, as are the operator commands refresh_usage, reassign_collector, set_pool_limit, change_task_line, set_routing_policy, move_parked_task, set_workflow_policy, and send_writer_message. New command types are typed as the signet/saddle pair exercises the surface, via kind:contract changes. The daemon rejects an unknown field anywhere in a request, including inside the schemas that responses also use (AlternateAgentChoice, AlternativeChoice, TaskLineSelection, TaskProposalScope), which leave additionalProperties open only so that a client tolerates fields a newer daemon adds to responses.
         ///
         ///
         /// - Remark: Generated from `#/components/schemas/ClientCommand`.
@@ -9835,7 +9851,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ClientCommand/device_id`.
             public var device_id: Swift.String
-            /// Required for decision, stop_task, complete_task, and delete_task; absent for submit_task and the operator commands (refresh_usage, reassign_collector, change_task_line, set_routing_policy, move_parked_task, set_workflow_policy, send_writer_message). For a decision command this is the entity_version of the target entity the command was prepared against; a mismatch rejects the command with the replacement state. For Stop this is the observed TaskSnapshot.entity_version (the server revision), never the private task row version; it is accepted when between 1 and the current revision, and only a greater value (or a stale epoch) is rejected, so unrelated revision movement no longer rejects a Stop. complete_task and delete_task bind it the same way.
+            /// Required for decision, stop_task, complete_task, and delete_task; absent for submit_task and the operator commands (refresh_usage, reassign_collector, set_pool_limit, change_task_line, set_routing_policy, move_parked_task, set_workflow_policy, send_writer_message). For a decision command this is the entity_version of the target entity the command was prepared against; a mismatch rejects the command with the replacement state. For Stop this is the observed TaskSnapshot.entity_version (the server revision), never the private task row version; it is accepted when between 1 and the current revision, and only a greater value (or a stale epoch) is rejected, so unrelated revision movement no longer rejects a Stop. complete_task and delete_task bind it the same way.
             ///
             ///
             /// - Remark: Generated from `#/components/schemas/ClientCommand/expected_entity_version`.
@@ -9884,6 +9900,8 @@ public enum Components {
                 case refresh_usage(Components.Schemas.RefreshUsagePayload)
                 /// - Remark: Generated from `#/components/schemas/ClientCommand/payload/SendWriterMessagePayload`.
                 case send_writer_message(Components.Schemas.SendWriterMessagePayload)
+                /// - Remark: Generated from `#/components/schemas/ClientCommand/payload/SetPoolLimitPayload`.
+                case set_pool_limit(Components.Schemas.SetPoolLimitPayload)
                 /// - Remark: Generated from `#/components/schemas/ClientCommand/payload/SetRoutingPolicyPayload`.
                 case set_routing_policy(Components.Schemas.SetRoutingPolicyPayload)
                 /// - Remark: Generated from `#/components/schemas/ClientCommand/payload/SetWorkflowPolicyPayload`.
@@ -9918,6 +9936,8 @@ public enum Components {
                         self = .refresh_usage(try .init(from: decoder))
                     case "send_writer_message":
                         self = .send_writer_message(try .init(from: decoder))
+                    case "set_pool_limit":
+                        self = .set_pool_limit(try .init(from: decoder))
                     case "set_routing_policy":
                         self = .set_routing_policy(try .init(from: decoder))
                     case "set_workflow_policy":
@@ -9952,6 +9972,8 @@ public enum Components {
                         try value.encode(to: encoder)
                     case let .send_writer_message(value):
                         try value.encode(to: encoder)
+                    case let .set_pool_limit(value):
+                        try value.encode(to: encoder)
                     case let .set_routing_policy(value):
                         try value.encode(to: encoder)
                     case let .set_workflow_policy(value):
@@ -9970,7 +9992,7 @@ public enum Components {
             /// - Parameters:
             ///   - command_id: Client-generated idempotency key; a retry with the same command_id returns the original recorded result. A command_id is unique across command kinds.
             ///   - device_id: The paired device submitting the command.
-            ///   - expected_entity_version: Required for decision, stop_task, complete_task, and delete_task; absent for submit_task and the operator commands (refresh_usage, reassign_collector, change_task_line, set_routing_policy, move_parked_task, set_workflow_policy, send_writer_message). For a decision command this is the entity_version of the target entity the command was prepared against; a mismatch rejects the command with the replacement state. For Stop this is the observed TaskSnapshot.entity_version (the server revision), never the private task row version; it is accepted when between 1 and the current revision, and only a greater value (or a stale epoch) is rejected, so unrelated revision movement no longer rejects a Stop. complete_task and delete_task bind it the same way.
+            ///   - expected_entity_version: Required for decision, stop_task, complete_task, and delete_task; absent for submit_task and the operator commands (refresh_usage, reassign_collector, set_pool_limit, change_task_line, set_routing_policy, move_parked_task, set_workflow_policy, send_writer_message). For a decision command this is the entity_version of the target entity the command was prepared against; a mismatch rejects the command with the replacement state. For Stop this is the observed TaskSnapshot.entity_version (the server revision), never the private task row version; it is accepted when between 1 and the current revision, and only a greater value (or a stale epoch) is rejected, so unrelated revision movement no longer rejects a Stop. complete_task and delete_task bind it the same way.
             ///   - expected_bindings: Required for decision; forbidden for every other kind. The digest-bound inputs the command was prepared against, keyed by binding name; checked with expected_entity_version. For a decision command the authoritative binding set is the payload's item_version, pr_head_sha, and artifact_digests (the daemon cross-checks those against the live item); this map stays for command types that name individual bindings.
             ///   - payload:
             public init(
@@ -10516,6 +10538,72 @@ public enum Components {
                 ])
             }
         }
+        /// Supply one or both positive limits. Omitted limits keep their current values.
+        ///
+        /// - Remark: Generated from `#/components/schemas/SetPoolLimitPayload`.
+        public struct SetPoolLimitPayload: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SetPoolLimitPayload/kind`.
+            @frozen public enum kindPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case set_pool_limit = "set_pool_limit"
+            }
+            /// - Remark: Generated from `#/components/schemas/SetPoolLimitPayload/kind`.
+            public var kind: Components.Schemas.SetPoolLimitPayload.kindPayload
+            /// - Remark: Generated from `#/components/schemas/SetPoolLimitPayload/pool`.
+            public var pool: Swift.String
+            /// - Remark: Generated from `#/components/schemas/SetPoolLimitPayload/max_parallel_executions`.
+            public var max_parallel_executions: Swift.Int?
+            /// - Remark: Generated from `#/components/schemas/SetPoolLimitPayload/max_calls_per_site`.
+            public var max_calls_per_site: Swift.Int?
+            /// Creates a new `SetPoolLimitPayload`.
+            ///
+            /// - Parameters:
+            ///   - kind:
+            ///   - pool:
+            ///   - max_parallel_executions:
+            ///   - max_calls_per_site:
+            public init(
+                kind: Components.Schemas.SetPoolLimitPayload.kindPayload,
+                pool: Swift.String,
+                max_parallel_executions: Swift.Int? = nil,
+                max_calls_per_site: Swift.Int? = nil
+            ) {
+                self.kind = kind
+                self.pool = pool
+                self.max_parallel_executions = max_parallel_executions
+                self.max_calls_per_site = max_calls_per_site
+            }
+            public enum CodingKeys: String, CodingKey {
+                case kind
+                case pool
+                case max_parallel_executions
+                case max_calls_per_site
+            }
+            public init(from decoder: any Swift.Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.kind = try container.decode(
+                    Components.Schemas.SetPoolLimitPayload.kindPayload.self,
+                    forKey: .kind
+                )
+                self.pool = try container.decode(
+                    Swift.String.self,
+                    forKey: .pool
+                )
+                self.max_parallel_executions = try container.decodeIfPresent(
+                    Swift.Int.self,
+                    forKey: .max_parallel_executions
+                )
+                self.max_calls_per_site = try container.decodeIfPresent(
+                    Swift.Int.self,
+                    forKey: .max_calls_per_site
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "kind",
+                    "pool",
+                    "max_parallel_executions",
+                    "max_calls_per_site"
+                ])
+            }
+        }
         /// Make one enrollment on the pool its collector. Collection never fails over on its own; this is how the operator moves it. The enrollment's identity must meter the pool.
         ///
         ///
@@ -10984,6 +11072,95 @@ public enum Components {
                 case device_id
                 case pool
                 case requested_at
+            }
+        }
+        /// The requested and effective pool limits, including unchanged requests.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PoolLimitChangeRecord`.
+        public struct PoolLimitChangeRecord: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PoolLimitChangeRecord/kind`.
+            @frozen public enum kindPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case set_pool_limit = "set_pool_limit"
+            }
+            /// - Remark: Generated from `#/components/schemas/PoolLimitChangeRecord/kind`.
+            public var kind: Components.Schemas.PoolLimitChangeRecord.kindPayload
+            /// - Remark: Generated from `#/components/schemas/PoolLimitChangeRecord/command_id`.
+            public var command_id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/PoolLimitChangeRecord/device_id`.
+            public var device_id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/PoolLimitChangeRecord/pool`.
+            public var pool: Swift.String
+            /// - Remark: Generated from `#/components/schemas/PoolLimitChangeRecord/requested_max_parallel_executions`.
+            public var requested_max_parallel_executions: Swift.Int?
+            /// - Remark: Generated from `#/components/schemas/PoolLimitChangeRecord/requested_max_calls_per_site`.
+            public var requested_max_calls_per_site: Swift.Int?
+            /// - Remark: Generated from `#/components/schemas/PoolLimitChangeRecord/previous_max_parallel_executions`.
+            public var previous_max_parallel_executions: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/PoolLimitChangeRecord/max_parallel_executions`.
+            public var max_parallel_executions: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/PoolLimitChangeRecord/previous_max_calls_per_site`.
+            public var previous_max_calls_per_site: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/PoolLimitChangeRecord/max_calls_per_site`.
+            public var max_calls_per_site: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/PoolLimitChangeRecord/recorded`.
+            public var recorded: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/PoolLimitChangeRecord/recorded_at`.
+            public var recorded_at: Foundation.Date
+            /// Creates a new `PoolLimitChangeRecord`.
+            ///
+            /// - Parameters:
+            ///   - kind:
+            ///   - command_id:
+            ///   - device_id:
+            ///   - pool:
+            ///   - requested_max_parallel_executions:
+            ///   - requested_max_calls_per_site:
+            ///   - previous_max_parallel_executions:
+            ///   - max_parallel_executions:
+            ///   - previous_max_calls_per_site:
+            ///   - max_calls_per_site:
+            ///   - recorded:
+            ///   - recorded_at:
+            public init(
+                kind: Components.Schemas.PoolLimitChangeRecord.kindPayload,
+                command_id: Swift.String,
+                device_id: Swift.String,
+                pool: Swift.String,
+                requested_max_parallel_executions: Swift.Int? = nil,
+                requested_max_calls_per_site: Swift.Int? = nil,
+                previous_max_parallel_executions: Swift.Int,
+                max_parallel_executions: Swift.Int,
+                previous_max_calls_per_site: Swift.Int,
+                max_calls_per_site: Swift.Int,
+                recorded: Swift.Bool,
+                recorded_at: Foundation.Date
+            ) {
+                self.kind = kind
+                self.command_id = command_id
+                self.device_id = device_id
+                self.pool = pool
+                self.requested_max_parallel_executions = requested_max_parallel_executions
+                self.requested_max_calls_per_site = requested_max_calls_per_site
+                self.previous_max_parallel_executions = previous_max_parallel_executions
+                self.max_parallel_executions = max_parallel_executions
+                self.previous_max_calls_per_site = previous_max_calls_per_site
+                self.max_calls_per_site = max_calls_per_site
+                self.recorded = recorded
+                self.recorded_at = recorded_at
+            }
+            public enum CodingKeys: String, CodingKey {
+                case kind
+                case command_id
+                case device_id
+                case pool
+                case requested_max_parallel_executions
+                case requested_max_calls_per_site
+                case previous_max_parallel_executions
+                case max_parallel_executions
+                case previous_max_calls_per_site
+                case max_calls_per_site
+                case recorded
+                case recorded_at
             }
         }
         /// The receipt that the pool's collector was reassigned.
@@ -12879,6 +13056,8 @@ public enum Components {
                 case refresh_usage(Components.Schemas.UsageRefreshRecord)
                 /// - Remark: Generated from `#/components/schemas/CommandResult/record/OperatorMessageRecord`.
                 case send_writer_message(Components.Schemas.OperatorMessageRecord)
+                /// - Remark: Generated from `#/components/schemas/CommandResult/record/PoolLimitChangeRecord`.
+                case set_pool_limit(Components.Schemas.PoolLimitChangeRecord)
                 /// - Remark: Generated from `#/components/schemas/CommandResult/record/RoutingPolicyChangeRecord`.
                 case set_routing_policy(Components.Schemas.RoutingPolicyChangeRecord)
                 /// - Remark: Generated from `#/components/schemas/CommandResult/record/WorkflowPolicyChangeRecord`.
@@ -12913,6 +13092,8 @@ public enum Components {
                         self = .refresh_usage(try .init(from: decoder))
                     case "send_writer_message":
                         self = .send_writer_message(try .init(from: decoder))
+                    case "set_pool_limit":
+                        self = .set_pool_limit(try .init(from: decoder))
                     case "set_routing_policy":
                         self = .set_routing_policy(try .init(from: decoder))
                     case "set_workflow_policy":
@@ -12946,6 +13127,8 @@ public enum Components {
                     case let .refresh_usage(value):
                         try value.encode(to: encoder)
                     case let .send_writer_message(value):
+                        try value.encode(to: encoder)
+                    case let .set_pool_limit(value):
                         try value.encode(to: encoder)
                     case let .set_routing_policy(value):
                         try value.encode(to: encoder)
@@ -24843,7 +25026,7 @@ public enum Operations {
     /// 404. A daemon serves delete_task only when GET /health lists the
     /// task_delete feature; one that does not answers it 400
     /// unknown_command_kind.
-    /// The operator commands refresh_usage, reassign_collector,
+    /// The operator commands refresh_usage, reassign_collector, set_pool_limit,
     /// change_task_line, set_routing_policy, move_parked_task, and
     /// set_workflow_policy carry neither envelope field
     /// and are rejected as malformed if they do. Each records a receipt in
@@ -24853,7 +25036,7 @@ public enum Operations {
     /// refusal below applies no command effect and saves no command result;
     /// like any authenticated request, it may still update the device's
     /// last-seen time. For refresh_usage and
-    /// reassign_collector, an unknown pool is 404, and so is a
+    /// reassign_collector and set_pool_limit, an unknown pool is 404, and so is a
     /// reassign_collector enrollment the daemon does not hold; an enrollment
     /// whose identity meters another pool is 400. For change_task_line and
     /// move_parked_task, an unknown task is 404. A change_task_line for a

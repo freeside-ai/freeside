@@ -13,6 +13,7 @@ package enum TaskDisplay {
     }
 
     package struct Position: Equatable {
+        package var poolLimitTarget: String?
         struct Heading: Equatable {
             let label: String
             let round: String?
@@ -264,6 +265,7 @@ package enum TaskDisplay {
         {
             if isCapacityWait(position.holdReason), run == nil || run?.outcome == .pending {
                 let pool = position.holdReason == .usage_pool_exhausted ? position.holdFacts?.usage_pool : nil
+                position.poolLimitTarget = pool.flatMap { $0.isEmpty ? nil : $0 }
                 let queued = "This work is queued; no action is needed for this wait."
                 position.guidance =
                     switch position.holdReason {
@@ -315,6 +317,18 @@ package enum TaskDisplay {
     private static func isCapacityWait(_ reason: Components.Schemas.RunHoldReason?) -> Bool {
         reason == .usage_pool_exhausted || reason == .identity_parallelism || reason == .machine_capacity
             || reason == .cordoned_launch_cap
+    }
+
+    package static func poolLimitTarget(
+        _ task: Components.Schemas.Task, run: Components.Schemas.RunSnapshot, hold: Components.Schemas.RunHold
+    ) -> String? {
+        guard task.current_position?.value1.run_id == run.run.id, hold.run_id == run.run.id,
+            hold.reason == .usage_pool_exhausted, let pool = hold.usage_pool, !pool.isEmpty,
+            let position = position(task, runs: [run]), !position.historical,
+            position.holdReason == .usage_pool_exhausted, run.run.outcome == .pending,
+            !suppressesGuidanceForCancellation(task)
+        else { return nil }
+        return pool
     }
 
     package static func moveOffers(_ position: Position?) -> [Components.Schemas.AlternateAgentOffer] {

@@ -2590,7 +2590,7 @@ public struct Client: APIProtocol {
     /// 404. A daemon serves delete_task only when GET /health lists the
     /// task_delete feature; one that does not answers it 400
     /// unknown_command_kind.
-    /// The operator commands refresh_usage, reassign_collector,
+    /// The operator commands refresh_usage, reassign_collector, set_pool_limit,
     /// change_task_line, set_routing_policy, move_parked_task, and
     /// set_workflow_policy carry neither envelope field
     /// and are rejected as malformed if they do. Each records a receipt in
@@ -2600,7 +2600,7 @@ public struct Client: APIProtocol {
     /// refusal below applies no command effect and saves no command result;
     /// like any authenticated request, it may still update the device's
     /// last-seen time. For refresh_usage and
-    /// reassign_collector, an unknown pool is 404, and so is a
+    /// reassign_collector and set_pool_limit, an unknown pool is 404, and so is a
     /// reassign_collector enrollment the daemon does not hold; an enrollment
     /// whose identity meters another pool is 400. For change_task_line and
     /// move_parked_task, an unknown task is 404. A change_task_line for a

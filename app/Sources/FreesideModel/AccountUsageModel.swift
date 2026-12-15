@@ -9,6 +9,10 @@ public struct PendingUsageCommand: Codable, Equatable, Sendable {
 
     func isValid(deviceID: String) -> Bool {
         switch command.payload {
+        case .set_pool_limit(let payload):
+            guard !payload.pool.isEmpty, payload.max_calls_per_site != nil || payload.max_parallel_executions != nil,
+                (payload.max_calls_per_site ?? 1) > 0, (payload.max_parallel_executions ?? 1) > 0
+            else { return false }
         case .refresh_usage, .reassign_collector: break
         case .decision, .stop_task, .complete_task, .delete_task, .submit_task, .change_task_line, .set_routing_policy,
             .move_parked_task, .set_workflow_policy, .send_writer_message:
@@ -22,6 +26,7 @@ public struct PendingUsageCommand: Codable, Equatable, Sendable {
     public var pool: String? {
         switch command.payload {
         case .refresh_usage(let payload): payload.pool
+        case .set_pool_limit(let payload): payload.pool
         case .reassign_collector(let payload): payload.pool
         case .decision, .stop_task, .complete_task, .delete_task, .submit_task, .change_task_line, .set_routing_policy,
             .move_parked_task, .set_workflow_policy, .send_writer_message:
@@ -76,6 +81,10 @@ package final class AccountUsageModel {
         await submit(.reassign_collector(.init(kind: .reassign_collector, pool: pool, enrollment_id: enrollmentID)))
     }
 
+    package func setLimits(_ payload: Components.Schemas.SetPoolLimitPayload) async {
+        await submit(.set_pool_limit(payload))
+    }
+
     package func retry() async {
         guard let entry = pending, entry.receipt == nil, entry.syncEpoch == coordinator.cursors?.syncEpoch,
             coordinator.store.freshness != .unauthenticated
@@ -117,7 +126,12 @@ package final class AccountUsageModel {
                 break
             case .badRequest(let refusal):
                 coordinator.finishUsageCommand()
-                let refused = if case .refresh_usage = entry.command.payload { "refresh" } else { "reassignment" }
+                let refused =
+                    switch entry.command.payload {
+                    case .refresh_usage: "refresh"
+                    case .set_pool_limit: "pool limit change"
+                    default: "reassignment"
+                    }
                 failure = CommandRefusal.message(
                     refusal, otherwise: "The daemon rejected the \(refused) (status 400). Nothing was changed.")
                 await coordinator.refreshAfterCommit()
@@ -126,7 +140,12 @@ package final class AccountUsageModel {
                 switch status {
                 case 404:
                     coordinator.finishUsageCommand()
-                    let refused = if case .refresh_usage = entry.command.payload { "refresh" } else { "reassignment" }
+                    let refused =
+                        switch entry.command.payload {
+                        case .refresh_usage: "refresh"
+                        case .set_pool_limit: "pool limit change"
+                        default: "reassignment"
+                        }
                     failure = "The daemon rejected the \(refused) (status \(status)). Nothing was changed."
                     await coordinator.refreshAfterCommit()
                 case 401, 403: coordinator.store.publish(.unauthenticated)

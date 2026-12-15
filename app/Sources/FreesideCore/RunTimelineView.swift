@@ -382,6 +382,9 @@ struct RunTimelineView: View {
             }
             Text(RunTimelineView.holdSentence(hold, run: snapshot.run))
                 .font(FreesideFont.statement)
+            if let task, let pool = TaskDisplay.poolLimitTarget(task, run: snapshot, hold: hold) {
+                PoolLimitsLink(pool: pool)
+            }
             if let fact = RunDisplay.holdFact(hold, runID: snapshot.run.id, hosts: hosts) {
                 Text(fact)
                     .font(FreesideFont.cardBody)

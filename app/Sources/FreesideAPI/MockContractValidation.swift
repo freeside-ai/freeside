@@ -1602,7 +1602,8 @@ enum MockContractValidation {
                 }
                 guard trimmed.unicodeScalars.count <= 60 else { throw malformed("name exceeds 60 characters") }
             }
-        case .refresh_usage, .reassign_collector, .change_task_line, .set_routing_policy, .move_parked_task,
+        case .refresh_usage, .set_pool_limit, .reassign_collector, .change_task_line, .set_routing_policy,
+            .move_parked_task,
             .set_workflow_policy, .send_writer_message:
             guard command.expected_entity_version == nil, command.expected_bindings == nil else {
                 throw malformed("operator command must not carry expected_entity_version or expected_bindings")
@@ -1610,6 +1611,11 @@ enum MockContractValidation {
             switch command.payload {
             case .refresh_usage(let payload):
                 guard !payload.pool.isEmpty else { throw malformed("empty pool") }
+            case .set_pool_limit(let payload):
+                guard !payload.pool.isEmpty,
+                    payload.max_parallel_executions != nil || payload.max_calls_per_site != nil,
+                    (payload.max_parallel_executions ?? 1) > 0, (payload.max_calls_per_site ?? 1) > 0
+                else { throw malformed("Supply a pool and one or both positive limits.") }
             case .reassign_collector(let payload):
                 guard !payload.pool.isEmpty, !payload.enrollment_id.isEmpty else {
                     throw malformed("empty pool or enrollment")

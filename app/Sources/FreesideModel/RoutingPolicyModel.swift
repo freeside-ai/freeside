@@ -116,7 +116,11 @@ package final class RoutingPolicyModel {
 
     package private(set) var choiceBlocker: String?
 
-    package init(coordinator: SyncCoordinator) { self.coordinator = coordinator }
+    package let poolLimits: AccountUsageModel
+    package init(coordinator: SyncCoordinator) {
+        self.coordinator = coordinator
+        poolLimits = AccountUsageModel(coordinator: coordinator)
+    }
 
     package var sending: Bool { coordinator.routingPolicySending }
     package var failure: RoutingPolicyFailure? {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
+	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
 func setPoolLimitIdentity(id domain.AuthIdentityID, provider domain.AuthProvider) domain.AuthIdentity {
@@ -75,10 +76,18 @@ func TestSetPoolLimitUsesRunningDaemonStore(t *testing.T) {
 			return nil, errors.New("unexpected direct store open")
 		}))
 
+	before, err := h.Store.ServerState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	result, err := runSetPoolLimit(t, ctx,
 		"-db", dbPath, "-pool", "pool-claude-writer", "-max-parallel-executions", "8")
 	if err != nil {
 		t.Fatal(err)
+	}
+	after, err := h.Store.ServerState(ctx)
+	if err != nil || after.Revision <= before.Revision {
+		t.Fatalf("revision after CLI: %+v, %v", after, err)
 	}
 	if !result.Recorded || result.MaxParallelExecutions != 8 {
 		t.Fatalf("result = %#v", result)
@@ -105,5 +114,41 @@ func TestSetPoolLimitUsesRunningDaemonStore(t *testing.T) {
 		return err
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSetPoolLimitStoppedDaemonPreservesOmittedFields(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "freeside.db")
+	st := storetest.Open(t, path, store.Options{})
+	recordSetPoolLimitIdentities(t, st, setPoolLimitIdentity("writer", "claude"))
+	before, err := st.ServerState(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"-db", path, "-pool", "pool-writer", "-max-parallel-executions", "8", "-max-calls-per-site", "3"}
+	updated, err := runSetPoolLimit(t, t.Context(), args...)
+	if err != nil || !updated.Recorded || updated.MaxParallelExecutions != 8 || updated.MaxCallsPerSite != 3 {
+		t.Fatalf("stopped update: %+v %v", updated, err)
+	}
+	noop, err := runSetPoolLimit(t, t.Context(), args[:6]...)
+	if err != nil || noop.Recorded || noop.MaxCallsPerSite != 3 {
+		t.Fatalf("stopped no-op: %+v %v", noop, err)
+	}
+	reopened, err := store.Open(t.Context(), path, store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := reopened.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	after, err := reopened.ServerState(t.Context())
+	if err != nil || after.Revision <= before.Revision {
+		t.Fatalf("stopped revision: %+v %v", after, err)
 	}
 }

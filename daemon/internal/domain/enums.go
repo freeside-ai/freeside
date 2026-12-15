@@ -377,6 +377,7 @@ const (
 	CommandKindDeleteTask        CommandKind = "delete_task"
 	CommandKindRefreshUsage      CommandKind = "refresh_usage"
 	CommandKindReassignCollector CommandKind = "reassign_collector"
+	CommandKindSetPoolLimit      CommandKind = "set_pool_limit"
 	CommandKindChangeTaskLine    CommandKind = "change_task_line"
 	CommandKindSetRoutingPolicy  CommandKind = "set_routing_policy"
 	CommandKindMoveParkedTask    CommandKind = "move_parked_task"
@@ -392,6 +393,7 @@ var AllCommandKinds = []CommandKind{
 	CommandKindDeleteTask,
 	CommandKindRefreshUsage,
 	CommandKindReassignCollector,
+	CommandKindSetPoolLimit,
 	CommandKindChangeTaskLine,
 	CommandKindSetRoutingPolicy,
 	CommandKindMoveParkedTask,
@@ -402,7 +404,8 @@ var AllCommandKinds = []CommandKind{
 func (k CommandKind) valid() bool {
 	switch k {
 	case CommandKindDecision, CommandKindSubmitTask, CommandKindStopTask, CommandKindCompleteTask, CommandKindDeleteTask,
-		CommandKindRefreshUsage, CommandKindReassignCollector, CommandKindChangeTaskLine, CommandKindSetRoutingPolicy,
+		CommandKindRefreshUsage, CommandKindSetPoolLimit, CommandKindReassignCollector, CommandKindChangeTaskLine,
+		CommandKindSetRoutingPolicy,
 		CommandKindMoveParkedTask, CommandKindSetWorkflowPolicy, CommandKindSendWriterMessage:
 		return true
 	default:

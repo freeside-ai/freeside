@@ -73,6 +73,22 @@ public enum CommandResultTrust {
             guard case .refresh_usage(let record) = result.record else { return false }
             return record.command_id == command.command_id && record.device_id == command.device_id
                 && record.pool == payload.pool
+        case .set_pool_limit(let payload):
+            guard case .set_pool_limit(let record) = result.record,
+                record.command_id == command.command_id, record.device_id == command.device_id,
+                !payload.pool.isEmpty, record.pool == payload.pool,
+                payload.max_parallel_executions != nil || payload.max_calls_per_site != nil,
+                record.requested_max_parallel_executions == payload.max_parallel_executions,
+                record.requested_max_calls_per_site == payload.max_calls_per_site,
+                record.previous_max_parallel_executions > 0, record.previous_max_calls_per_site > 0,
+                record.max_parallel_executions > 0, record.max_calls_per_site > 0
+            else { return false }
+            return record.max_parallel_executions
+                == (payload.max_parallel_executions ?? record.previous_max_parallel_executions)
+                && record.max_calls_per_site == (payload.max_calls_per_site ?? record.previous_max_calls_per_site)
+                && record.recorded
+                    == (record.max_parallel_executions != record.previous_max_parallel_executions
+                        || record.max_calls_per_site != record.previous_max_calls_per_site)
         case .reassign_collector(let payload):
             guard case .reassign_collector(let record) = result.record else { return false }
             return record.command_id == command.command_id && record.device_id == command.device_id

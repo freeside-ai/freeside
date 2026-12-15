@@ -238,6 +238,8 @@ func (s *Service) submit(ctx context.Context, in ClientCommand) (CommandResult, 
 		return s.refreshUsage(ctx, in)
 	case domain.CommandKindReassignCollector:
 		return s.reassignCollector(ctx, in)
+	case domain.CommandKindSetPoolLimit:
+		return s.setPoolLimit(ctx, in)
 	case domain.CommandKindChangeTaskLine:
 		return s.changeTaskLine(ctx, in)
 	case domain.CommandKindSetRoutingPolicy:

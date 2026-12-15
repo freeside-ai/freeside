@@ -48,6 +48,7 @@
             .textSelection(.enabled)
             .background(Color.ground)
             .tint(.accentText)
+            .onDisappear { navigation.clearTargetPool() }
         }
 
         private var macDaemon: DaemonPane.MacDaemon? {
@@ -154,7 +155,11 @@
                             onSelectItem: navigation.openFinding, tasks: tasks, onSelectTask: openTask,
                             rendersInteractiveControls: rendersInteractiveControls)
                     } else if rendersInteractiveControls {
-                        ScrollView { pane }
+                        ScrollViewReader { proxy in
+                            ScrollView { pane }.onChange(of: navigation.poolScrollRequest, initial: true) {
+                                if let pool = navigation.targetPool { proxy.scrollTo(pool, anchor: .top) }
+                            }
+                        }
                     } else {
                         pane
                     }
@@ -170,7 +175,8 @@
             SettingsPaneView(
                 page: navigation.settingsPane, sync: sync, flowPreferences: flowPreferences, host: host,
                 client: .mac, mac: daemon, openFinding: navigation.openFinding,
-                listDefaults: listDefaults, rendersInteractiveControls: rendersInteractiveControls)
+                listDefaults: listDefaults, rendersInteractiveControls: rendersInteractiveControls,
+                targetPool: navigation.targetPool)
         }
 
         private var sourceList: some View {

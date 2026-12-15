@@ -87,6 +87,8 @@ func encodeCommandReceipt(receipt domain.CommandReceipt) (string, error) {
 		return encode(receipt.UsageRefresh)
 	case domain.CommandKindReassignCollector:
 		return encode(receipt.CollectorReassignment)
+	case domain.CommandKindSetPoolLimit:
+		return encode(receipt.PoolLimitChange)
 	case domain.CommandKindChangeTaskLine:
 		return encode(receipt.TaskLineChange)
 	case domain.CommandKindSetRoutingPolicy:
@@ -109,6 +111,9 @@ func decodeCommandReceipt(kind domain.CommandKind, body []byte) (domain.CommandR
 	case domain.CommandKindReassignCollector:
 		arm, err := decode[domain.CollectorReassignmentReceipt](body)
 		return domain.CommandReceipt{CollectorReassignment: &arm}, err
+	case domain.CommandKindSetPoolLimit:
+		arm, err := decode[domain.PoolLimitChangeReceipt](body)
+		return domain.CommandReceipt{PoolLimitChange: &arm}, err
 	case domain.CommandKindChangeTaskLine:
 		arm, err := decode[domain.TaskLineChangeReceipt](body)
 		return domain.CommandReceipt{TaskLineChange: &arm}, err

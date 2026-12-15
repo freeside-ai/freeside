@@ -87,6 +87,7 @@ public struct FreesideRootView: View {
                 synced(coordinator)
             }
         }
+        .environment(\.poolNavigation, navigation)
         .dynamicTypeSize(launchDynamicTypeSize ?? systemDynamicTypeSize)
         .textSelection(.enabled)
         .preferredColorScheme(launchColorScheme)
@@ -544,11 +545,15 @@ public struct FreesideRootView: View {
                                     host: SettingsHost.line(session.serverURL))
                             case .settings(.pane(let page)):
                                 let sync = settingsSync(coordinator)
-                                ScrollView {
-                                    SettingsPaneView(
-                                        page: page, sync: sync, flowPreferences: flowPreferences,
-                                        host: SettingsHost.line(session.serverURL),
-                                        openFinding: navigation.openFinding)
+                                ScrollViewReader { proxy in
+                                    ScrollView {
+                                        SettingsPaneView(
+                                            page: page, sync: sync, flowPreferences: flowPreferences,
+                                            host: SettingsHost.line(session.serverURL),
+                                            openFinding: navigation.openFinding, targetPool: navigation.targetPool)
+                                    }.onChange(of: navigation.poolScrollRequest, initial: true) {
+                                        if let pool = navigation.targetPool { proxy.scrollTo(pool, anchor: .top) }
+                                    }
                                 }
                                 .background(Color.ground)
                                 .task(id: sync.devices.observedRevision) {

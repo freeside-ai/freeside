@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -491,7 +492,7 @@ func (h httpHandler) submitCommand(w http.ResponseWriter, r *http.Request, authe
 	case domain.CommandKindSubmitTask:
 		h.submitTaskCommand(w, r, request, authenticatedDevice.Scope)
 		return
-	case domain.CommandKindRefreshUsage, domain.CommandKindReassignCollector,
+	case domain.CommandKindRefreshUsage, domain.CommandKindSetPoolLimit, domain.CommandKindReassignCollector,
 		domain.CommandKindChangeTaskLine, domain.CommandKindSetRoutingPolicy, domain.CommandKindMoveParkedTask,
 		domain.CommandKindSetWorkflowPolicy, domain.CommandKindSendWriterMessage:
 		h.operatorCommand(w, r, request, kindProbe.Kind)
@@ -750,6 +751,11 @@ func (h httpHandler) operatorCommand(
 			Kind domain.CommandKind `json:"kind"`
 			*ReassignCollectorPayload
 		}{ReassignCollectorPayload: &in.ReassignCollector}
+	case domain.CommandKindSetPoolLimit:
+		arm = &struct {
+			Kind domain.CommandKind `json:"kind"`
+			*SetPoolLimitPayload
+		}{SetPoolLimitPayload: &in.SetPoolLimit}
 	case domain.CommandKindChangeTaskLine:
 		arm = &struct {
 			Kind domain.CommandKind `json:"kind"`
@@ -783,6 +789,19 @@ func (h httpHandler) operatorCommand(
 	if err := strictjson.Decode(request.Payload, arm, strictjson.RejectInvalidUTF8, strictjson.Limit(maxCommandBodyBytes)); err != nil {
 		writeJSON(w, http.StatusBadRequest, errorResponse{Message: err.Error()})
 		return
+	}
+	if kind == domain.CommandKindSetPoolLimit {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(request.Payload, &fields); err != nil {
+			writeJSON(w, http.StatusBadRequest, errorResponse{Message: "limits must be integers"})
+			return
+		}
+		for name, value := range fields {
+			if string(value) == "null" && (strings.EqualFold(name, "max_parallel_executions") || strings.EqualFold(name, "max_calls_per_site")) {
+				writeJSON(w, http.StatusBadRequest, errorResponse{Message: "limits must be integers"})
+				return
+			}
+		}
 	}
 	result, err := h.service.Submit(r.Context(), in)
 	if err != nil {
