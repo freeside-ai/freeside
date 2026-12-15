@@ -5,9 +5,9 @@
 // epochs; Copy writes the template only to a path that doesn't exist, so the
 // code under test seeds the epoch on its first open. RecordIdentityOnPool
 // records the pool before the identity, because an identity recorded alone
-// creates its pool at a limit of one and the limit revision would then share
-// that revision's instant. BindSubject gives a run-scoped item a minimal run
-// parent; a test of run lineage creates its full run instead.
+// creates its pool with unlimited launches. Setting a limit afterward would
+// give both revisions the same instant. BindSubject gives a run-scoped item
+// a minimal run parent; a test of run lineage creates its full run instead.
 //
 // The filing gate refuses to admit or approve a follow-up filing without a
 // duplicate search, so a test that allocates a filing writes one with

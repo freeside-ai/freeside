@@ -4,6 +4,26 @@ import "fmt"
 
 type UsagePoolID string
 
+const UnlimitedLaunches = -1
+
+func ValidLaunchLimit(limit int) bool {
+	return limit == UnlimitedLaunches || limit > 0
+}
+
+func RestrictiveLaunchLimit(a, b int) int {
+	if a == UnlimitedLaunches {
+		return b
+	}
+	if b == UnlimitedLaunches {
+		return a
+	}
+	return min(a, b)
+}
+
+func (p UsagePool) LaunchesExhausted(active int) bool {
+	return p.MaxParallelExecutions != UnlimitedLaunches && active >= p.MaxParallelExecutions
+}
+
 type UsagePool struct {
 	ID                    UsagePoolID  `json:"id"`
 	Provider              AuthProvider `json:"provider"`
@@ -18,7 +38,7 @@ func (p UsagePool) Validate() error {
 	if !p.Provider.valid() {
 		return fmt.Errorf("usage pool %s provider %q: %w", p.ID, p.Provider, ErrInvalidAuthProvider)
 	}
-	if p.MaxParallelExecutions < 1 {
+	if !ValidLaunchLimit(p.MaxParallelExecutions) {
 		return fmt.Errorf("usage pool %s max_parallel_executions %d: %w",
 			p.ID, p.MaxParallelExecutions, ErrNonPositive)
 	}

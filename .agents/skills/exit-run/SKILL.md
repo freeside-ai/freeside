@@ -454,9 +454,9 @@ each exactly as written:
 | 8 | `<freesided> execution-host-count set -db <prod-db> -host <host-id> -count <n>` | Yes |
 | 8 | `<freesided> execution-host-count clear -db <prod-db> -host <host-id>` | Yes |
 | 9 | `<freesided> auth list -db <prod-db>` | No |
-| 10 | `<freesided> set-pool-limit -db <prod-db> -pool <pool-id> -max-parallel-executions <n>` | Yes |
+| 10 | `<freesided> set-pool-limit -db <prod-db> -pool <pool-id> -max-parallel-executions <launches>` | Yes |
 | 10 | `<freesided> set-pool-limit -db <prod-db> -pool <pool-id> -max-calls-per-site <n>` | Yes |
-| 10 | `<freesided> set-pool-limit -db <prod-db> -pool <pool-id> -max-parallel-executions <n> -max-calls-per-site <n>` | Yes |
+| 10 | `<freesided> set-pool-limit -db <prod-db> -pool <pool-id> -max-parallel-executions <launches> -max-calls-per-site <n>` | Yes |
 | 11 | `<freesided> submit -db <prod-db> -project <project-id> -task <task-file> -policy <policy-file> -publication <publication-file> -work-unit <work-unit-file>` | Yes |
 | 12 | `<freesided> inspect -db <prod-db>` | No |
 | 12 | `<freesided> inspect task -db <prod-db> -task <task-id>` | No |
@@ -503,7 +503,8 @@ each exactly as written:
   next start" needs a restart (row 2 or 3) before the run relies on it.
 - **Host counts and pool limits (rows 8 and 10)** name the host as
   `execution-host list` prints its `id`, and the pool as `auth list`
-  prints its `usage_pool`. Change only the hosts and pools the contract
+  prints its `usage_pool`. Use a positive integer or `unlimited` for
+  `<launches>` and a positive integer for calls. Change only the hosts and pools the contract
   names.
 - **Submit (row 11)** only after the owner's go-ahead, and only the issues
   the owner or the proof's contract names: read the task file's issue
@@ -519,6 +520,7 @@ each exactly as written:
   such section), the host's `cordoned_count_override` from `execution-host
   list` (`null` when it has none), and the pool's
   `max_parallel_executions` and `max_calls_per_site` from `auth list`.
+  Record the exact JSON values, including `-1` for Unlimited launches.
   Hand Back restores each one.
 
 **What stays the owner's.** Approving changed trusted content (the
@@ -557,7 +559,9 @@ since is theirs, so report it unrestored. Restore with `settings set` and
 the old value, or `-clear` when the section was absent (the store refuses
 `-clear` on a required section: report that one); `execution-host-count
 clear` when the override was `null`, otherwise `set` with the old count;
-and `set-pool-limit` with the old limits. A restored section that applies
+and `set-pool-limit` with the old limits. Translate a recorded launch limit
+of `-1` to `-max-parallel-executions unlimited`. Keep positive launch and
+call limits numeric. A restored section that applies
 "at the daemon's next start" takes a restart. Report any value you
 couldn't restore, and never restore it another way. Then resume a `prod`
 you paused, leave a pause the run found to the operator's Hand Back list,

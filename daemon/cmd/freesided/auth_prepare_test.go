@@ -114,6 +114,10 @@ func TestAuthPrepareTakesAFreshStoreToItsDigestAndThenChangesNothing(t *testing.
 		!reflect.DeepEqual(first.RecordedIdentities, []domain.AuthIdentityID{"claude-1"}) {
 		t.Fatalf("uncommitted tree: %+v, want the writer identity, a mismatch, and no digest", first)
 	}
+	identities := runAuthListForTest(t, f.db).Identities
+	if len(identities) != 1 || identities[0].MaxParallelExecutions != domain.UnlimitedLaunches || identities[0].MaxCallsPerSite != 1 {
+		t.Fatalf("fresh writer limits: %+v", identities)
+	}
 	if info, err := os.Stat(first.Patch); err != nil || info.Size() == 0 || filepath.Dir(first.Patch) != f.out {
 		t.Fatalf("patch %s under %s: %v", first.Patch, f.out, err)
 	}

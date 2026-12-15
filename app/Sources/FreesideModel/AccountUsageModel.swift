@@ -11,7 +11,7 @@ public struct PendingUsageCommand: Codable, Equatable, Sendable {
         switch command.payload {
         case .set_pool_limit(let payload):
             guard !payload.pool.isEmpty, payload.max_calls_per_site != nil || payload.max_parallel_executions != nil,
-                (payload.max_calls_per_site ?? 1) > 0, (payload.max_parallel_executions ?? 1) > 0
+                (payload.max_calls_per_site ?? 1) > 0, payload.max_parallel_executions.map(LaunchLimit.valid) ?? true
             else { return false }
         case .refresh_usage, .reassign_collector: break
         case .decision, .stop_task, .complete_task, .delete_task, .submit_task, .change_task_line, .set_routing_policy,

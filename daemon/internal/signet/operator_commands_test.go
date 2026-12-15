@@ -314,7 +314,9 @@ const pastedRole = "sk-ant-" + "oat01-fixture-not-a-token"
 
 func TestOperatorCommandsHTTP(t *testing.T) {
 	t.Parallel()
-	svc, st, id := newOperatorService(t, signet.WithUsageOperator(&recordingUsageOperator{}),
+	now := operatorAt
+	svc, st, id := newOperatorService(t, signet.WithClock(func() time.Time { return now }),
+		signet.WithUsageOperator(&recordingUsageOperator{}),
 		signet.WithTaskLineChanger(engineTaskLineChanger), signet.WithRoutingPolicySetter(engineRoutingPolicySetter), withOperatorCatalog)
 	handler := signet.NewHTTPHandler(svc, testAuthorizer)
 	post := func(t *testing.T, body string) (int, map[string]any) {
@@ -335,6 +337,10 @@ func TestOperatorCommandsHTTP(t *testing.T) {
 		`"pool":"" ,"max_calls_per_site":1`,
 		`"pool":"pool-a"`,
 		`"pool":"pool-a","max_parallel_executions":0`,
+		`"pool":"pool-a","max_parallel_executions":-2`,
+		`"pool":"pool-a","max_parallel_executions":1.5`,
+		`"pool":"pool-a","max_parallel_executions":9223372036854775808`,
+		`"pool":"pool-a","max_calls_per_site":0`,
 		`"pool":"pool-a","max_calls_per_site":-1`,
 		`"pool":"pool-a","max_calls_per_site":null`,
 		`"pool":"pool-a","max_calls_per_site":1.5`,
@@ -453,6 +459,11 @@ func TestOperatorCommandsHTTP(t *testing.T) {
 		record["requested_at"] != "2026-01-02T03:04:05Z" {
 		t.Fatalf("refresh: %d %v", code, body)
 	}
+	now = now.Add(time.Second)
+	clearCode, clearBody := post(t, command("clear", `{"kind":"set_pool_limit","pool":"pool-a","max_parallel_executions":-1}`))
+	if record, _ := clearBody["record"].(map[string]any); clearCode != 200 || record["max_parallel_executions"] != float64(domain.UnlimitedLaunches) {
+		t.Fatalf("clear launch cap: %d %v", clearCode, clearBody)
+	}
 
 	running := func(context.Context, *store.WriteTx, signet.TaskLineChange, time.Time) (signet.TaskLineChangeOutcome, error) {
 		return signet.TaskLineChangeOutcome{}, domain.ErrTaskLineRoleRunning
@@ -536,5 +547,29 @@ func TestPoolLimitReplayAfterAnotherWriter(t *testing.T) {
 	}
 	if found != 1 {
 		t.Fatalf("shared pools: %d", found)
+	}
+	now = now.Add(time.Second)
+	clear := poolLimitCommand("clear", new(domain.UnlimitedLaunches), nil)
+	cleared, err := svc.Submit(ctx, clear)
+	if err != nil || cleared.Receipt.PoolLimitChange.MaxParallelExecutions != domain.UnlimitedLaunches || cleared.Receipt.PoolLimitChange.MaxCallsPerSite != 2 {
+		t.Fatalf("clear: %+v %v", cleared, err)
+	}
+	unchanged := poolLimitCommand("still-clear", new(domain.UnlimitedLaunches), nil)
+	saved, err := svc.Submit(ctx, unchanged)
+	if err != nil || saved.Receipt.PoolLimitChange.Recorded {
+		t.Fatalf("unlimited no-op: %+v %v", saved, err)
+	}
+	now = now.Add(time.Second)
+	if _, err := svc.Submit(ctx, poolLimitCommand("restore", new(3), nil)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Submit(ctx, poolLimitCommand("clear", new(3), nil)); !errors.Is(err, store.ErrImmutableConflict) {
+		t.Fatalf("changed request: %v", err)
+	}
+	if got, err := svc.Submit(ctx, unchanged); err != nil || !reflect.DeepEqual(got, saved) {
+		t.Fatalf("no-op replay: %+v %v", got, err)
+	}
+	if got, err := svc.Submit(ctx, clear); err != nil || !reflect.DeepEqual(got, cleared) {
+		t.Fatalf("clear replay: %+v %v", got, err)
 	}
 }

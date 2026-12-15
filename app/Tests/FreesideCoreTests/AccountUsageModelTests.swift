@@ -32,7 +32,9 @@ import Testing
             draft.launches = invalid
             #expect(draft.payload(for: id) == nil)
         }
-        draft.launches = String(Int.max)
+        draft.launches = ""
+        draft.unlimited = true
+        #expect(draft.payload(for: id)?.max_parallel_executions == LaunchLimit.unlimited)
         await AccountUsageModel(coordinator: second).setLimits(
             .init(kind: .set_pool_limit, pool: id, max_calls_per_site: 7))
         await first.heartbeat()
@@ -57,6 +59,10 @@ import Testing
             return
         }
         #expect(record.command_id == pending.command.command_id)
+        #expect(try pool(first, id).pool.max_parallel_executions == LaunchLimit.unlimited)
+        draft.unlimited = false
+        draft.launches = String(Int.max)
+        await model.setLimits(try #require(draft.payload(for: id)))
         #expect(try pool(first, id).pool.max_parallel_executions == Int.max)
         #expect(try pool(first, id).pool.max_calls_per_site == 7)
     }

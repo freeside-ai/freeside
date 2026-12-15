@@ -72,6 +72,12 @@ daemon and the app beside the digest, and `GET /health` reports them as
   breaking change raises it to the new level, unless the daemon
   deliberately keeps serving the old shape. It never goes down and never
   exceeds the level.
+- **Level 8 requires both peers to upgrade.** Launch limits now accept
+  `-1` for Unlimited or a positive integer. The daemon rejects zero. Omitting
+  a request field preserves it. Judgment call limits remain positive.
+  Older apps assume positive launch counts, so the floor also rises to 8.
+  Upgrade the daemon first, then both apps. Until both peers are current,
+  health remains readable and the app prompts for the missing upgrade.
 - **The app decides; the daemon never refuses on version.** An app whose
   level is below the daemon's floor stops syncing, sends no command, and
   asks the operator to update the app. An app whose level is above the

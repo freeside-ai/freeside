@@ -13,12 +13,11 @@ import (
 
 const (
 	recordUsagePoolSQL = `
-INSERT INTO usage_pools (id, provider, max_parallel_executions, recorded_at, body)
-VALUES (?, ?, ?, ?, ?)
+INSERT INTO usage_pools (id, provider, recorded_at, body)
+VALUES (?, ?, ?, ?)
 ON CONFLICT (id) DO UPDATE SET
-    max_parallel_executions = excluded.max_parallel_executions,
-    recorded_at             = excluded.recorded_at,
-    body                    = excluded.body`
+    recorded_at = excluded.recorded_at,
+    body        = excluded.body`
 	getUsagePoolSQL      = `SELECT body FROM usage_pools WHERE id = ?`
 	listUsagePoolIDsSQL  = `SELECT id FROM usage_pools ORDER BY id`
 	reviewSlotSettledSQL = `
@@ -75,7 +74,7 @@ func (tx *WriteTx) RecordUsagePool(ctx context.Context, pool domain.UsagePool, r
 		return fmt.Errorf("record usage pool %q: %w", pool.ID, err)
 	}
 	if _, err := tx.tx.ExecContext(ctx, recordUsagePoolSQL, pool.ID, string(pool.Provider),
-		pool.MaxParallelExecutions, formatTime(recordedAt), body); err != nil {
+		formatTime(recordedAt), body); err != nil {
 		return fmt.Errorf("record usage pool %q: %w", pool.ID, err)
 	}
 	return nil
@@ -85,7 +84,7 @@ func (tx *WriteTx) settleIdentityUsagePool(
 	ctx context.Context, previous *domain.AuthIdentity, identity domain.AuthIdentity, recordedAt time.Time,
 ) error {
 	target := identity.EffectiveUsagePool()
-	limit, calls := 1, 1
+	limit, calls := domain.UnlimitedLaunches, 1
 	if previous != nil {
 		from := previous.EffectiveUsagePool()
 		if from == target {
@@ -111,11 +110,15 @@ func (tx *WriteTx) settleIdentityUsagePool(
 	case current.Provider != identity.Provider:
 		return fmt.Errorf("usage pool %q belongs to provider %q, identity is %q: %w",
 			target, current.Provider, identity.Provider, domain.ErrImmutableTransition)
-	case previous == nil || (current.MaxParallelExecutions <= limit && current.MaxCallsPerSite <= calls):
+	case previous == nil:
 		return nil
 	}
-	current.MaxParallelExecutions = min(current.MaxParallelExecutions, limit)
-	current.MaxCallsPerSite = min(current.MaxCallsPerSite, calls)
+	limit = domain.RestrictiveLaunchLimit(current.MaxParallelExecutions, limit)
+	calls = min(current.MaxCallsPerSite, calls)
+	if current.MaxParallelExecutions == limit && current.MaxCallsPerSite == calls {
+		return nil
+	}
+	current.MaxParallelExecutions, current.MaxCallsPerSite = limit, calls
 	return tx.RecordUsagePool(ctx, current, recordedAt)
 }
 
@@ -188,7 +191,7 @@ func (tx *ReadTx) requireUsagePoolSlot(
 	if err != nil {
 		return err
 	}
-	if active >= pool.MaxParallelExecutions {
+	if pool.LaunchesExhausted(active) {
 		return &domain.UsagePoolExhaustedError{
 			Pool: pool.ID, Active: active, Limit: pool.MaxParallelExecutions,
 		}

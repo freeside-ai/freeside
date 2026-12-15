@@ -1731,7 +1731,7 @@ public enum Components {
             public var id: Swift.String
             /// - Remark: Generated from `#/components/schemas/UsagePoolUsage/provider`.
             public var provider: Swift.String
-            /// How many ward launches may hold a slot on the pool at once.
+            /// -1 means unlimited parallel launches. Zero is refused.
             ///
             /// - Remark: Generated from `#/components/schemas/UsagePoolUsage/max_parallel_executions`.
             public var max_parallel_executions: Swift.Int
@@ -1800,7 +1800,7 @@ public enum Components {
             /// - Parameters:
             ///   - id:
             ///   - provider:
-            ///   - max_parallel_executions: How many ward launches may hold a slot on the pool at once.
+            ///   - max_parallel_executions:
             ///   - max_calls_per_site: How many judgment calls each inference site may run at once on the pool.
             ///   - auth_identity_ids: Sorted IDs of all identities on this pool, including those without enrollments.
             ///   - plan: The provider's plan name, where known.
@@ -10550,6 +10550,8 @@ public enum Components {
             public var kind: Components.Schemas.SetPoolLimitPayload.kindPayload
             /// - Remark: Generated from `#/components/schemas/SetPoolLimitPayload/pool`.
             public var pool: Swift.String
+            /// -1 means unlimited parallel launches. Zero is refused.
+            ///
             /// - Remark: Generated from `#/components/schemas/SetPoolLimitPayload/max_parallel_executions`.
             public var max_parallel_executions: Swift.Int?
             /// - Remark: Generated from `#/components/schemas/SetPoolLimitPayload/max_calls_per_site`.
@@ -11090,12 +11092,18 @@ public enum Components {
             public var device_id: Swift.String
             /// - Remark: Generated from `#/components/schemas/PoolLimitChangeRecord/pool`.
             public var pool: Swift.String
+            /// -1 means unlimited parallel launches. Zero is refused.
+            ///
             /// - Remark: Generated from `#/components/schemas/PoolLimitChangeRecord/requested_max_parallel_executions`.
             public var requested_max_parallel_executions: Swift.Int?
             /// - Remark: Generated from `#/components/schemas/PoolLimitChangeRecord/requested_max_calls_per_site`.
             public var requested_max_calls_per_site: Swift.Int?
+            /// -1 means unlimited parallel launches. Zero is refused.
+            ///
             /// - Remark: Generated from `#/components/schemas/PoolLimitChangeRecord/previous_max_parallel_executions`.
             public var previous_max_parallel_executions: Swift.Int
+            /// -1 means unlimited parallel launches. Zero is refused.
+            ///
             /// - Remark: Generated from `#/components/schemas/PoolLimitChangeRecord/max_parallel_executions`.
             public var max_parallel_executions: Swift.Int
             /// - Remark: Generated from `#/components/schemas/PoolLimitChangeRecord/previous_max_calls_per_site`.

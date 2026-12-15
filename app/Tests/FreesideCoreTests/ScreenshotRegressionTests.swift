@@ -1744,12 +1744,16 @@
                 var pools = Array(UsageFixtures.defaultUsagePools().prefix(1))
                 let id = "identity:claude-shared-development-and-review-account"
                 pools[0].pool.id = id
+                if state == "editing" || state == "saving" {
+                    pools[0].pool.max_parallel_executions = LaunchLimit.unlimited
+                }
                 let server = MockServer(usagePools: state == "empty" ? [] : pools)
                 let sync = SyncCoordinator(client: APIClientFactory.mock(server: server), cache: InMemoryCacheStore())
                 await sync.refresh()
                 let model = AccountUsageModel(coordinator: sync)
                 var draft = PoolLimitDraft()
-                draft.launches = "8"
+                draft.unlimited = state == "unconfirmed" || state == "failed"
+                draft.launches = draft.unlimited ? "" : "8"
                 if state == "unconfirmed" || state == "saving" {
                     await server.setBeforeRespond { operation in
                         if operation == "submitCommand" { throw MockServer.ForcedStatus(503) }

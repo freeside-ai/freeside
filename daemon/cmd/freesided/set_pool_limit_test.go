@@ -115,6 +115,10 @@ func TestSetPoolLimitUsesRunningDaemonStore(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	result, err = runSetPoolLimit(t, ctx, "-db", dbPath, "-pool", "pool-claude-writer", "-max-parallel-executions=unlimited", "-max-calls-per-site", "2")
+	if err != nil || !result.Recorded || result.MaxParallelExecutions != domain.UnlimitedLaunches || result.MaxCallsPerSite != 2 {
+		t.Fatalf("clear running: %+v %v", result, err)
+	}
 }
 
 func TestSetPoolLimitStoppedDaemonPreservesOmittedFields(t *testing.T) {
@@ -137,6 +141,20 @@ func TestSetPoolLimitStoppedDaemonPreservesOmittedFields(t *testing.T) {
 	noop, err := runSetPoolLimit(t, t.Context(), args[:6]...)
 	if err != nil || noop.Recorded || noop.MaxCallsPerSite != 3 {
 		t.Fatalf("stopped no-op: %+v %v", noop, err)
+	}
+	for _, invalid := range []string{"-1", "-2", "0", "1.2", "Unlimited", "9223372036854775808"} {
+		args[5] = invalid
+		if _, err := runSetPoolLimit(t, t.Context(), args...); err == nil {
+			t.Errorf("accepted %q", invalid)
+		}
+	}
+	args[5] = "unlimited"
+	restored, err := runSetPoolLimit(t, t.Context(), args[:6]...)
+	if err != nil || !restored.Recorded || restored.MaxParallelExecutions != domain.UnlimitedLaunches || restored.PreviousMaxParallelExecutions != 8 || restored.MaxCallsPerSite != 3 {
+		t.Fatalf("restore stopped: %+v %v", restored, err)
+	}
+	if got := runAuthListForTest(t, path).Identities[0]; got.MaxParallelExecutions != restored.MaxParallelExecutions || got.MaxCallsPerSite != restored.MaxCallsPerSite {
+		t.Fatalf("auth list limits: %+v", got)
 	}
 	reopened, err := store.Open(t.Context(), path, store.Options{})
 	if err != nil {

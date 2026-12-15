@@ -679,7 +679,7 @@ func usagePoolsFixture(t *testing.T, at time.Time) []UsagePoolSnapshot {
 			record:      &store.Snapshotted[domain.PoolUsageObservation]{Value: codexB, Snapshot: store.Snapshot{AsOfRevision: 16, EntityVersion: 1}},
 			enrollments: []domain.ClientEnrollment{enrollment("enroll-b", "auth-b", domain.HarnessClientCodexCLI)},
 		},
-		{pool: domain.UsagePool{ID: "spare", Provider: "anthropic", MaxParallelExecutions: 1, MaxCallsPerSite: 1}},
+		{pool: domain.UsagePool{ID: "spare", Provider: "anthropic", MaxParallelExecutions: domain.UnlimitedLaunches, MaxCallsPerSite: 1}},
 	}
 	snapshots := make([]UsagePoolSnapshot, 0, len(pools))
 	for _, pool := range pools {
