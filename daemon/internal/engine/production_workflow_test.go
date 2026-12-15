@@ -1140,8 +1140,8 @@ func TestRemediationSourceDurableStoreReadFailuresRemainTerminal(t *testing.T) {
 		`INSERT INTO inbox (idempotency_key, kind, payload, status, created_at)
 		 VALUES ('checkpoint', 'production_verification_checkpoint', X'7B7D', 'pending', 'not-a-time')`,
 		`INSERT INTO candidate_authorizations
-		 (id, repo, base_sha, head_sha, trust_profile_digest, created_at, body)
-		 VALUES ('sha256:authorization', 'owner/repo', 'base', 'head', 'sha256:profile', 'now', 'not-json')`,
+		 (id, repo, base_sha, head_sha, trust_profile_digest, invocation_id, authorizes_publication, created_at, body)
+		 VALUES ('sha256:authorization', 'owner/repo', 'base', 'head', 'sha256:profile', 'verify-1', 0, 'now', 'not-json')`,
 		`INSERT INTO project_images
 		 (id, repository, repository_id, commit_sha, recipe_digest, base_image_ref, image_ref, body)
 		 VALUES ('sha256:image', 'owner/repo', 1, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',

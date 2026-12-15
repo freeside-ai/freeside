@@ -71,8 +71,10 @@ func TestTrustRowsTamperedBodyFailsClosed(t *testing.T) {
 		t.Fatalf("insert tampered profile: %v", err)
 	}
 	if _, err := db.ExecContext(ctx,
-		`INSERT INTO candidate_authorizations (id, repo, base_sha, head_sha, trust_profile_digest, created_at, body) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		auth.ID, auth.Repo, auth.BaseSHA, auth.HeadSHA, auth.TrustProfileDigest,
+		`INSERT INTO candidate_authorizations
+		    (id, repo, base_sha, head_sha, trust_profile_digest, invocation_id, authorizes_publication, created_at, body)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		auth.ID, auth.Repo, auth.BaseSHA, auth.HeadSHA, auth.TrustProfileDigest, auth.InvocationID, true,
 		formatTime(auth.CreatedAt), tamperedAuth); err != nil {
 		t.Fatalf("insert tampered authorization: %v", err)
 	}
