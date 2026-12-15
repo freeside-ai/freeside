@@ -123,6 +123,12 @@ import Testing
                 == UsageFixtures.selection(UsageFixtures.unsupportedCollectorID, "gpt-mini", "harness_default"))
         #expect(AgentChoiceDisplay.choosing(model: "claude-opus", from: opusMax, catalog: catalog) == opusMax)
         #expect(AgentChoiceDisplay.choosing(model: "gpt-codex", from: opusMax, catalog: catalog) == opusMax)
+        #expect(
+            AgentChoiceDisplay.choiceLines(opusHigh, roles: [.implementer], catalog: catalog)
+                == .init(enrollment: UsageFixtures.readingCollectorID, settings: nil))
+        #expect(
+            AgentChoiceDisplay.choiceLines(opusMax, roles: [.implementer], catalog: catalog)
+                == .init(enrollment: UsageFixtures.readingCollectorID, settings: "Opus · max"))
     }
 
     @Test func aMenuPickFollowsTheChoosingRulesAndAnIdlePickReturnsTheCurrentSelection() {
@@ -404,6 +410,12 @@ import Testing
         #expect(
             AgentChoiceDisplay.defaultSettingsLabel(role: .reviewer, policy: nil, catalog: catalog)
                 == "\(UsageFixtures.unsupportedCollectorID) · GPT Codex")
+        #expect(
+            AgentChoiceDisplay.defaultSettingsLines(role: .implementer, policy: policy, catalog: catalog)
+                == .init(enrollment: UsageFixtures.readingCollectorID, settings: "Opus · high or routing policy"))
+        #expect(
+            AgentChoiceDisplay.defaultSettingsLines(role: .reviewer, policy: nil, catalog: catalog)
+                == .init(enrollment: UsageFixtures.unsupportedCollectorID, settings: "GPT Codex"))
         for role in AgentChoiceDisplay.roleOrder {
             let settings = try #require(
                 AgentChoiceDisplay.defaultSettingsLabel(role: role, policy: policy, catalog: catalog))
@@ -412,6 +424,7 @@ import Testing
                     == "Default · lineup \(settings)")
         }
         #expect(AgentChoiceDisplay.defaultSettingsLabel(role: .reviewer, policy: policy, catalog: nil) == nil)
+        #expect(AgentChoiceDisplay.defaultSettingsLines(role: .reviewer, policy: policy, catalog: nil) == nil)
         #expect(
             AgentChoiceDisplay.defaultSettingsLabel(
                 role: .reviewer, policy: policy, catalog: UsageFixtures.treelessAgentCatalog()) == nil)

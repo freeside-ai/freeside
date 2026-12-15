@@ -325,10 +325,23 @@ public enum AgentChoiceDisplay {
         "\(selection.enrollment_id) · \(selection.model_id) · \(selection.effort)"
     }
 
+    public struct ValueLines: Equatable, Sendable {
+        public let enrollment: String
+        public let settings: String?
+
+        public var lines: [String] { [enrollment] + [settings].compactMap(\.self) }
+
+        public var joined: String { lines.joined(separator: " · ") }
+    }
+
     public static func shortLabel(_ selection: Selection, catalog: Catalog?) -> String {
+        "\(selection.enrollment_id) · \(shortSettings(selection, catalog: catalog))"
+    }
+
+    private static func shortSettings(_ selection: Selection, catalog: Catalog?) -> String {
         let model = modelOption(for: selection, catalog: catalog)?.name ?? selection.model_id
         let effort = selection.effort == harnessDefault ? [] : [selection.effort]
-        return ([selection.enrollment_id, model] + effort).joined(separator: " · ")
+        return ([model] + effort).joined(separator: " · ")
     }
 
     public static func fullLabel(_ selection: Selection, catalog: Catalog?) -> String {
@@ -341,6 +354,10 @@ public enum AgentChoiceDisplay {
     }
 
     public static func choiceLabel(_ selection: Selection, roles: [Role], catalog: Catalog?) -> String {
+        choiceLines(selection, roles: roles, catalog: catalog).joined
+    }
+
+    public static func choiceLines(_ selection: Selection, roles: [Role], catalog: Catalog?) -> ValueLines {
         let matchesLineup =
             !roles.isEmpty
             && roles.allSatisfy { role in
@@ -349,7 +366,9 @@ public enum AgentChoiceDisplay {
                         && $0.selection.effort == selection.effort
                 } == true
             }
-        return matchesLineup ? selection.enrollment_id : shortLabel(selection, catalog: catalog)
+        return ValueLines(
+            enrollment: selection.enrollment_id,
+            settings: matchesLineup ? nil : shortSettings(selection, catalog: catalog))
     }
 
     static func sameModel(_ modelID: String, as selection: Selection, catalog: Catalog?) -> Bool {
@@ -374,8 +393,16 @@ public enum AgentChoiceDisplay {
     public static func defaultSettingsLabel(
         role: Role, policy: Components.Schemas.RoutingPolicy?, catalog: Catalog?
     ) -> String? {
+        defaultSettingsLines(role: role, policy: policy, catalog: catalog)?.joined
+    }
+
+    public static func defaultSettingsLines(
+        role: Role, policy: Components.Schemas.RoutingPolicy?, catalog: Catalog?
+    ) -> ValueLines? {
         catalog?.lineup.first { $0.role == role }.map {
-            shortLabel($0.selection, catalog: catalog) + policySuffix(role: role, policy: policy)
+            ValueLines(
+                enrollment: $0.selection.enrollment_id,
+                settings: shortSettings($0.selection, catalog: catalog) + policySuffix(role: role, policy: policy))
         }
     }
 
