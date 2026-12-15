@@ -1128,6 +1128,14 @@ import Testing
                 == "Evidence and Alternatives, Finding 1, 2 evidence · 2 routes · 1 question")
     }
 
+    @Test func rerunReadsVerifyAgainOnlyOnAVerificationFailure() {
+        let failed = AttentionFixtures.publishBlockedVerificationFailed().item
+        let drifted = AttentionFixtures.fixture(type: .publish_blocked).item
+        #expect(AttentionDisplay.label(.rerun_trust_evaluation, for: failed) == "Verify Again")
+        #expect(AttentionDisplay.label(.rerun_trust_evaluation, for: drifted) == "Rerun Trust Evaluation")
+        #expect(AttentionDisplay.label(.inspect_trust_failure, for: failed) == "Inspect Trust Failure")
+    }
+
     @Test func acceptingStatesItsScopeFromTheBoundProposals() throws {
         let batch = AttentionFixtures.fixture(type: .finding_adjudication).item
         let single = AttentionFixtures.findingAdjudicationFixture(route: .remediate).item

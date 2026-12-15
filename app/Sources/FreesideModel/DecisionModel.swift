@@ -949,7 +949,7 @@ public final class DecisionModel {
             case .badRequest(let refusal):
                 store.clearPendingCommand(itemID: itemID, commandID: command.command_id)
                 phase = .idle
-                submissionError = CommandRefusal.message(
+                submissionError = CommandRefusal.decisionMessage(
                     refusal, otherwise: "the daemon rejected the command (status 400)")
                 await validate()
             case .unauthorized, .forbidden, .notFound, .contentTooLarge, .internalServerError, .undocumented:

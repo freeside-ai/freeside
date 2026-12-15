@@ -2942,6 +2942,22 @@
                                     published,
                                     at: dynamicTypeSize,
                                     compactLayout: true))))
+                    let verificationFailed = AttentionFixtures.publishBlockedVerificationFailed().item
+                    let verificationFailedVariants: [(String, CGFloat?, ColorScheme)] = [
+                        ("", nil, .light), ("-phone", 390, .light), ("-dark", nil, .dark), ("-phone-dark", 390, .dark),
+                    ]
+                    for (suffix, width, scheme) in verificationFailedVariants {
+                        surfaces.append(
+                            Surface(
+                                name: "decision-publish_blocked-verification-failed" + suffix,
+                                width: width,
+                                colorScheme: scheme,
+                                view: AnyView(
+                                    detail.screenshotCard(
+                                        verificationFailed,
+                                        at: dynamicTypeSize,
+                                        compactLayout: width != nil))))
+                    }
                 }
 
                 if snapshot.item._type == .review_diminishing_returns {
