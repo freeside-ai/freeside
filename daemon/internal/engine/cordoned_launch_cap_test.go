@@ -1,15 +1,21 @@
 package engine
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"testing"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	execfake "github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
+	"github.com/freeside-ai/freeside/daemon/internal/signet"
+	"github.com/freeside-ai/freeside/daemon/internal/specify"
+	specifyfake "github.com/freeside-ai/freeside/daemon/internal/specify/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
@@ -271,4 +277,128 @@ func TestACordonedSpecifierWaitsForTheDaemonsHost(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestACordonedSpecifierStartsOnThePassAfterItsAdmission(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newSpecificationFixture(t, false, 4)
+	f.launchBound = runnerio.LaunchBound{BudgetMiB: 3072, RuntimeVersion: runnerio.RuntimeNone}
+	driver := f.newDriver(t)
+	id := specificationInvocationID("specification-run", 1)
+	scriptSpecification(t, driver, id, 0)
+	f.submit(t)
+	engine := f.newEngine(t, driver)
+	moveProject(engine, nil)
+	composeProvenDaemonCordon(t, f.store, engine)
+	holdDaemonLock(t, engine, f.dbPath)
+	engine.startAuthority = func(context.Context, domain.InvocationID, exec.StartSpec) error { return nil }
+	if _, err := engine.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	engine.startChecks.runs.Wait()
+	if _, started := driver.StartSpec(id); started {
+		t.Fatal("the specifier started on its admitting pass, before the start-authority check deferred it")
+	}
+	if _, err := engine.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+		_, _, err := tx.GetAttentionItemSnapshot(ctx, productionQuarantineOccurrenceID(
+			specificationMarkerQuarantinePrefix, "specification-run", 1))
+		return err
+	}); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("specification quarantine item = %v, want absent", err)
+	}
+	spec, started := driver.StartSpec(id)
+	if !started || spec.RunnerClass != domain.BackendCordonedHostProcess || spec.ExecutionHostID != domain.DaemonHostID ||
+		spec.EgressProfile != domain.EgressHostOpen {
+		t.Fatalf("started %t as %q on %q with %s, want the cordon on the daemon's host with host_open",
+			started, spec.RunnerClass, spec.ExecutionHostID, spec.EgressProfile)
+	}
+}
+
+func TestACordonedSpecificationDiscussionStartsOnThePassAfterItsAdmission(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newSpecificationFixture(t, true, 4)
+	f.launchBound = runnerio.LaunchBound{BudgetMiB: 3072, RuntimeVersion: runnerio.RuntimeNone}
+	driver := f.newDriver(t)
+	scriptSpecification(t, driver, specificationInvocationID("specification-run", 1), 0)
+	f.submit(t)
+	engine := f.newEngine(t, driver)
+	moveProject(engine, nil)
+	composeProvenDaemonCordon(t, f.store, engine)
+	holdDaemonLock(t, engine, f.dbPath)
+	pass := func() {
+		t.Helper()
+		if _, err := engine.Reconcile(ctx); err != nil {
+			t.Fatal(err)
+		}
+		engine.startChecks.runs.Wait()
+	}
+	itemID := domain.ItemID("spec-approval-implementation-run-1")
+	for range 6 {
+		pass()
+		if _, err := f.signet.GetAttentionItem(ctx, itemID); err == nil {
+			break
+		}
+	}
+	item, snapshot := f.item(t, itemID)
+	engine.startAuthority = func(context.Context, domain.InvocationID, exec.StartSpec) error { return nil }
+	if _, err := f.signet.Submit(ctx, signet.ClientCommand{
+		CommandID: "explain-specification", DeviceID: "device-1",
+		ExpectedEntityVersion: snapshot.EntityVersion,
+		Payload: signet.DecisionPayload{
+			ItemID: item.ID, Action: domain.ActionDiscuss, ItemVersion: item.ItemVersion,
+			ArtifactDigests: item.ArtifactDigests,
+			Message:         "Why does the specification keep the workflow bounded?",
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reply := "It pins the approved artifact and declared scope."
+	discussionID := specDiscussionInvocationID("explain-specification")
+	if err := specifyfake.Script(driver, discussionID, 0, 0, specify.Output{Reply: &reply}); err != nil {
+		t.Fatal(err)
+	}
+	admitted := false
+	for range 4 {
+		pass()
+		if _, started := driver.StartSpec(discussionID); started {
+			break
+		}
+		if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+			admission, err := tx.GetExecutionAdmissionRecord(ctx, discussionID)
+			if errors.Is(err, store.ErrNotFound) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if admission.Backend != string(domain.BackendCordonedHostProcess) || admission.EgressProfile != domain.EgressHostOpen {
+				return fmt.Errorf("discussion admitted on %q with %s, want the cordon with host_open",
+					admission.Backend, admission.EgressProfile)
+			}
+			admitted = true
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	spec, started := driver.StartSpec(discussionID)
+	if !admitted || !started || spec.RunnerClass != domain.BackendCordonedHostProcess || spec.EgressProfile != domain.EgressHostOpen {
+		t.Fatalf("admitted before its start %t, started %t as %q with %s, want the cordon with host_open",
+			admitted, started, spec.RunnerClass, spec.EgressProfile)
+	}
+}
+
+func holdDaemonLock(t *testing.T, engine *Engine, dbPath string) {
+	t.Helper()
+	lock, err := daemonlock.Acquire(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lock.Close() })
+	engine.databaseLock = lock
 }

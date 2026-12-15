@@ -2054,6 +2054,71 @@ func TestMalformedDispatchedSpecificationMarkerIsQuarantined(t *testing.T) {
 	}
 }
 
+func TestSpecificationReplayReChecksEgressAgainstItsRunnerClass(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newSpecificationFixture(t, false, 4)
+	driver := f.newDriver(t)
+	id := specificationInvocationID("specification-run", 1)
+	scriptSpecification(t, driver, id, 0)
+	f.submit(t)
+	engine := f.newEngine(t, driver)
+	var entry store.QueueEntry
+	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		entry, err = tx.GetOutbox(ctx, string(id))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, binding, err := engine.loadSpecificationBinding(ctx, entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage, _ := findSpecificationStage(binding.run)
+	offers, base, _, err := engine.admitAttemptOffers(ctx, binding, stage, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admission := offers.Admissions[0]
+	if domain.RunnerBackendClass(admission.Backend).RunsUnderCordon() {
+		t.Fatalf("the specifier was offered on %q, want the ward", admission.Backend)
+	}
+	admission.EgressProfile = domain.EgressProviderWebRead
+	if admission.ID, err = admission.ComputeID(); err != nil {
+		t.Fatal(err)
+	}
+	run := binding.run
+	run.Base = &base
+	for i := range run.Stages {
+		if run.Stages[i].ID == stage.ID {
+			run.Stages[i].Attempts = []domain.Attempt{{
+				ID: admission.AttemptID, StageID: stage.ID, Number: 1, InvocationID: id,
+			}}
+		}
+	}
+	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
+		if err := tx.PutRun(ctx, run); err != nil {
+			return err
+		}
+		return tx.RecordExecutionAdmission(ctx, admission)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	item, _ := f.item(t, productionQuarantineOccurrenceID(
+		specificationMarkerQuarantinePrefix, run.ID, 1))
+	if item.Subject.RunID == nil || *item.Subject.RunID != run.ID ||
+		item.Reason != specificationQuarantineUnreadable {
+		t.Fatalf("mismatched-egress quarantine item = %+v", item)
+	}
+	if spec, started := driver.StartSpec(id); started {
+		t.Fatalf("the ward specifier started with %s", spec.EgressProfile)
+	}
+}
+
 func TestTransientSpecificationLoadFailureIsNotQuarantined(t *testing.T) {
 	t.Parallel()
 	f := newSpecificationFixture(t, true, 4)

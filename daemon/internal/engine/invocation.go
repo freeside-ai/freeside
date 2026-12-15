@@ -287,9 +287,9 @@ func (e *Engine) dispatchIntents(ctx context.Context, pending pendingIntents, on
 				}
 				return started, fmt.Errorf("intent %q admission: %w", entry.IdempotencyKey, err)
 			}
-			if admission.EgressProfile != domain.EgressProviderOnly {
-				cause := fmt.Errorf("%w: specification admission has egress %q",
-					errSpecificationMarkerUnreadable, admission.EgressProfile)
+			if !specificationEgressFitsClass(admission) {
+				cause := fmt.Errorf("%w: specification admission has egress %q on backend %q",
+					errSpecificationMarkerUnreadable, admission.EgressProfile, admission.Backend)
 				quarantined, quarantineErr := e.quarantinePendingSpecificationMarker(ctx, entry, cause)
 				if quarantineErr != nil {
 					return started, quarantineErr
@@ -380,9 +380,9 @@ func (e *Engine) dispatchIntents(ctx context.Context, pending pendingIntents, on
 			}); err != nil {
 				return started, fmt.Errorf("intent %q admission: %w", entry.IdempotencyKey, err)
 			}
-			if admission.EgressProfile != domain.EgressProviderOnly {
-				return started, fmt.Errorf("discussion admission has egress %q: %w",
-					admission.EgressProfile, exec.ErrCapabilityRefused)
+			if !specificationEgressFitsClass(admission) {
+				return started, fmt.Errorf("discussion admission has egress %q on backend %q: %w",
+					admission.EgressProfile, admission.Backend, exec.ErrCapabilityRefused)
 			}
 		} else {
 			deliveryErr := e.validateProspectiveDelivery(
