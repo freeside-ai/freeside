@@ -57,13 +57,18 @@ import Testing
             ])
     }
 
-    @Test func aTypedTaskLeadsWithItsPromptThenTheSpecificationAndNoPullRequest() {
-        var page = TaskStageFixtures.page(.implementation)
-        page.task.source = .init(
+    private var typedSource: Components.Schemas.Task.sourcePayload {
+        .init(
             value1: .work_item_artifact(
                 .init(
                     kind: .work_item_artifact, work_item_artifact_id: "source-1",
                     work_item_artifact_digest: .init(value1: promptDigest))))
+    }
+
+    @Test func aTypedTaskLeadsWithItsPromptThenTheSpecificationAndNoPullRequest() {
+        var page = TaskStageFixtures.page(.implementation)
+        page.task.source = typedSource
+        page.task.issue = nil
         page.items = []
         #expect(
             links(page, history: page.history) == [
@@ -71,9 +76,33 @@ import Testing
             ])
     }
 
+    @Test func aPromptTaskWithAnIssueLinksTheIssueBeforeItsPrompt() throws {
+        var page = TaskStageFixtures.page(.implementation)
+        page.task.source = typedSource
+        page.items = []
+        let issue = try #require(page.task.issue?.value1.issue_number)
+        #expect(
+            links(page, history: page.history) == [
+                .issue(number: issue, url: issueURL(issue)), .prompt(digest: promptDigest),
+                .specification(digest: approvedDigest, version: nil), .noPullRequest,
+            ])
+    }
+
+    @Test func anIssueTaskRecordedBeforeTheIssueFieldStillLinksIt() throws {
+        var page = TaskStageFixtures.page(.review)
+        guard case .issue_subject(let source)? = page.task.source?.value1 else {
+            Issue.record("the review fixture is issue-sourced")
+            return
+        }
+        page.task.issue = nil
+        let issue = source.issue_subject.issue_number
+        #expect(links(page, history: page.history).first == .issue(number: issue, url: issueURL(issue)))
+    }
+
     @Test func aTaskWithNoSourceHasNeitherIssueNorPrompt() {
         var page = TaskStageFixtures.page(.implementation)
         page.task.source = nil
+        page.task.issue = nil
         page.items = []
         #expect(
             links(page, history: page.history) == [

@@ -2283,16 +2283,11 @@ enum TaskTimelinePresentation {
         completion: Components.Schemas.WorkUnitCompletionFacts?, items: [Components.Schemas.AttentionItem]
     ) -> [DocumentLink] {
         var links: [DocumentLink] = []
-        switch task.source?.value1 {
-        case .issue_subject(let source)?:
-            links.append(
-                .issue(
-                    number: source.issue_subject.issue_number,
-                    url: DecisionModel.issueURL(for: source.issue_subject)))
-        case .work_item_artifact(let source)?:
+        if let issue = linkedIssue(task) {
+            links.append(.issue(number: issue.issue_number, url: DecisionModel.issueURL(for: issue)))
+        }
+        if case .work_item_artifact(let source)? = task.source?.value1 {
             links.append(.prompt(digest: source.work_item_artifact_digest.value1))
-        case nil:
-            break
         }
         if let digest = approvedSpecificationDigest(task, in: timeline) {
             let version = items.first { item in
@@ -2311,6 +2306,12 @@ enum TaskTimelinePresentation {
             links.append(.noPullRequest)
         }
         return links
+    }
+
+    private static func linkedIssue(_ task: Components.Schemas.Task) -> Components.Schemas.IssueSubjectRef? {
+        if let issue = task.issue?.value1 { return issue }
+        guard case .issue_subject(let source)? = task.source?.value1 else { return nil }
+        return source.issue_subject
     }
 
     static func approvedSpecificationDigest(
