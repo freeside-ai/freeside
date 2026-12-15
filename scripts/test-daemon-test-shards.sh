@@ -602,6 +602,29 @@ class Coverage(unittest.TestCase):
         self.assertIn("          CONVERGENCE_FIXED_SWIFT_ENV: '1'\n", convergence)
         self.assertIn("CONVERGENCE_SKIP_BUILD: ${{ steps.swift-build.outputs.cache-hit == 'true' && "
                       "!inputs.app_tests && '1' || '' }}", convergence)
+        skip = re.search(r"CONVERGENCE_SKIP_BUILD: \$\{\{ (.*?) && '1' \|\| '' \}\}",
+                         step('Run the convergence pass (scripts/check.sh)')).group(1)
+        prepare_if = re.search(r'^        if: (.+)$', prepare, re.M).group(1)
+        for hit, matched, app_tests, should_skip, should_prepare in (
+            ('true', 'exact', False, True, False),
+            ('true', 'exact', True, False, True),
+            ('false', 'prefix', False, False, True),
+            ('false', 'prefix', True, False, True),
+            ('', '', False, False, False),
+            ('', '', True, False, False),
+        ):
+            conditions = {
+                "steps.swift-build.outputs.cache-hit == 'true'": hit == 'true',
+                "steps.swift-build.outputs.cache-hit != 'true'": hit != 'true',
+                "steps.swift-build.outputs.cache-matched-key != ''": bool(matched),
+                "!inputs.app_tests": not app_tests,
+                "inputs.app_tests": app_tests,
+            }
+            def decision(expression):
+                return all(any(conditions[part] for part in term.strip('()').split(' || '))
+                           for term in expression.split(' && '))
+            self.assertEqual(decision(skip), should_skip)
+            self.assertEqual(decision(prepare_if), should_prepare)
         self.assertLess(convergence.index('- name: Restore the Swift build\n'),
                         convergence.index('- name: Run the convergence pass'))
         app = (root / '.github/workflows/app-ci.yml').read_text()
@@ -611,49 +634,72 @@ class Coverage(unittest.TestCase):
                          {'apps', 'swift-build-cache'})
         self.assertIn("    if: github.event_name != 'push'\n", app_jobs['apps'])
         self.assertNotIn('swift test', app_jobs['apps'])
-        # The Swift build cache's writer: push-only, a lookup on the same
-        # path and key the convergence job restores, and a build and save
-        # only when the entry is absent. The two key steps must match, or
-        # writer and reader never share an entry.
-        writer = app_jobs['swift-build-cache']
-        self.assertIn("    if: github.event_name == 'push'\n", writer)
-        lookup = re.search(r'^      - name: Look up the Swift build\n(.*?)(?=^      (?:- |#))',
-                           writer, re.M | re.S).group(1)
-        self.assertIn('        id: swift-build\n        uses: actions/cache/restore@v4\n', lookup)
-        self.assertIn(swift_build_cache + '          lookup-only: true\n', lookup)
-        self.assertNotIn('restore-keys', lookup)
-        self.assertIn("        if: steps.swift-build.outputs.cache-hit != 'true'\n"
-                      "        working-directory: app\n"
-                      "        run: bash ../scripts/swift-fixed-env.sh swift build "
-                      "--only-use-versions-from-resolved-file --build-tests " + no_debug_info + "\n", writer)
-        self.assertIn("        if: steps.swift-build.outputs.cache-hit != 'true'\n"
-                      "        uses: actions/cache/save@v4\n        with:\n          path: app/.build\n"
-                      "          key: ${{ steps.swift-build.outputs.cache-primary-key }}\n", writer)
-        record_times = ("      - name: Record the source file times\n"
-                        "        if: steps.swift-build.outputs.cache-hit != 'true'\n"
-                        "        run: bash scripts/swift-build-warm.sh save app\n")
-        self.assertIn(record_times, writer)
-        self.assertLess(writer.index('- name: Build app/ with its tests\n'), writer.index(record_times))
-        self.assertLess(writer.index(record_times), writer.index('- name: Save the Swift build\n'))
+        mini = app_jobs['swift-build-cache']
+        self.assertIn("    if: github.event_name == 'push'\n", mini)
+        scheduled = (root / '.github/workflows/swift-build-cache.yml').read_text()
+        header, hosted = scheduled.split('\njobs:\n')
+        self.assertEqual(header.split('\non:\n')[1],
+                         "  schedule:\n    - cron: '17 */4 * * *'\n\n"
+                         "permissions:\n  contents: read\n\n"
+                         "concurrency:\n  group: hosted-swift-build-cache\n  cancel-in-progress: false\n")
+        self.assertNotIn('hosted-swift-build-cache', app)
+        self.assertEqual(re.findall(r'^  (\S+):', hosted, re.M), ['swift-build-cache'])
+        self.assertIn("    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'\n", hosted)
+        self.assertIn('    timeout-minutes: 45\n', hosted)
+        self.assertEqual(hosted.count('actions/cache/save'), 1)
+        self.assertNotIn('actions/cache@', hosted)
+        for writer in (mini, hosted):
+            titles = ['actions/checkout@v4', 'Turn Spotlight off', 'Resolve the Swift build key',
+                      'Look up the Swift build', 'Build app/ with its tests']
+            positions = [writer.index(title) for title in titles]
+            self.assertEqual(positions, sorted(positions))
+            lookup = re.search(r'^      - name: Look up the Swift build\n(.*?)(?=^      (?:- |#))',
+                               writer, re.M | re.S).group(1)
+            self.assertIn('        id: swift-build\n        uses: actions/cache/restore@v4\n', lookup)
+            self.assertIn(swift_build_cache + '          lookup-only: true\n', lookup)
+            self.assertNotIn('restore-keys', lookup)
+            self.assertIn("        if: steps.swift-build.outputs.cache-hit != 'true'\n"
+                          "        working-directory: app\n"
+                          "        run: bash ../scripts/swift-fixed-env.sh swift build "
+                          "--only-use-versions-from-resolved-file --build-tests " + no_debug_info + "\n", writer)
+            self.assertIn("        if: steps.swift-build.outputs.cache-hit != 'true'\n"
+                          "        uses: actions/cache/save@v4\n        with:\n          path: app/.build\n"
+                          "          key: ${{ steps.swift-build.outputs.cache-primary-key }}\n", writer)
+            record_times = ("      - name: Record the source file times\n"
+                            "        if: steps.swift-build.outputs.cache-hit != 'true'\n"
+                            "        run: bash scripts/swift-build-warm.sh save app\n")
+            self.assertIn(record_times, writer)
+            self.assertLess(writer.index('- name: Build app/ with its tests\n'), writer.index(record_times))
+            self.assertLess(writer.index(record_times), writer.index('- name: Save the Swift build\n'))
         key_steps = [re.search(r'^      - name: Resolve the Swift build key\n(.*?)(?=^      (?:- |#))',
-                               job, re.M | re.S).group(0) for job in (convergence, writer)]
-        self.assertEqual(key_steps[0], key_steps[1])
+                               job, re.M | re.S).group(0) for job in (convergence, mini, hosted)]
+        self.assertEqual(key_steps, [key_steps[0]] * 3)
         self.assertIn('        id: swift-key\n', key_steps[0])
         pr_runner = "${{ inputs.macos_runner || 'xcode-27' }}"
         pr_dev_dir = "${{ (inputs.macos_runner || 'xcode-27') == 'fleet-mini' && '/Applications/Xcode.app' || '/Applications/Xcode_27.2.app' }}"
         self.assertEqual([re.search(r'^    runs-on: (.+)$', job, re.M).group(1)
-                          for job in (convergence, writer, app_jobs['apps'])],
-                         [pr_runner, 'fleet-mini', pr_runner])
+                          for job in (convergence, mini, hosted, app_jobs['apps'])],
+                         [pr_runner, 'fleet-mini', 'xcode-27', pr_runner])
         self.assertEqual([re.search(r'^      DEVELOPER_DIR: (.+)$', job, re.M).group(1)
-                          for job in (convergence, writer, app_jobs['apps'])],
-                         [pr_dev_dir, '/Applications/Xcode.app', pr_dev_dir])
-        for job in (convergence, writer):
+                          for job in (convergence, mini, hosted, app_jobs['apps'])],
+                         [pr_dev_dir, '/Applications/Xcode.app', '/Applications/Xcode_27.2.app', pr_dev_dir])
+        for job in (convergence, mini, hosted):
             spotlight = re.search(r'^      - name: Turn Spotlight off\n(.*?)(?=^      (?:- |#))',
                                   job, re.M | re.S).group(1)
             self.assertIn("        if: runner.environment != 'self-hosted'\n", spotlight)
+            self.assertIn('        run: sudo mdutil -a -i off\n', spotlight)
+        hosted_guard = "runner.environment != 'self-hosted' && steps.swift-build.outputs.cache-hit != 'true'"
+        hosted_steps = ['Look up the Swift build', 'Restore the SwiftPM mirror',
+                        "Link the SwiftPM mirror into SwiftPM's cache", 'Build app/ with its tests']
+        positions = [hosted.index('- name: ' + title) for title in hosted_steps]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn('        if: ' + hosted_guard + '\n', hosted[positions[1]:positions[2]])
+        self.assertIn('ln -s "$PWD/.swiftpm-mirror" ~/Library/Caches/org.swift.swiftpm/repositories\n',
+                      hosted[positions[2]:positions[3]])
         convergence_mirror_if = ("runner.environment != 'self-hosted' && "
                                  "(steps.swift-build.outputs.cache-hit != 'true' || inputs.app_tests)")
         for job, mirror_if in ((convergence, convergence_mirror_if),
+                               (hosted, hosted_guard),
                                (app_jobs['apps'], "runner.environment != 'self-hosted'")):
             link = re.search(r'^      - name: Link the SwiftPM mirror into SwiftPM\'s cache\n(.*?)(?=^      (?:- |#))',
                              job, re.M | re.S).group(1)
@@ -866,15 +912,11 @@ class Coverage(unittest.TestCase):
         self.assertEqual(ephemeral_script_build[0][2], ephemeral_writer_build[0][2])
         self.assertIn('-trimpath', ephemeral_script_build[0][0].split())
         self.assertEqual(ephemeral_runner.count('go build'), 1)
-        # The SwiftPM mirror: generate writes it on push, convergence and
-        # apps only restore it, and all three name the same
-        # workspace-relative path and key prefix, or the entries would not
-        # share a cache version.
         mirror = ("          path: .swiftpm-mirror\n"
                   "          key: swiftpm-mirror-v1-${{ hashFiles('app/Package.resolved') }}\n"
                   "          restore-keys: swiftpm-mirror-v1-\n")
         generate = app_jobs['generate']
-        for job in (convergence, generate, app_jobs['apps']):
+        for job in (convergence, hosted, generate, app_jobs['apps']):
             restore = re.search(r'^      - name: Restore the SwiftPM mirror\n(.*?)(?=^      - )', job, re.M | re.S).group(1)
             self.assertIn('        uses: actions/cache/restore@v4\n', restore)
             self.assertIn(mirror, restore)
