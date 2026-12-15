@@ -537,6 +537,7 @@ struct DecisionDetailView: View {
                 actionButton(
                     recommendation.action,
                     item: item,
+                    effectProposalFacts: model.effectProposalFacts,
                     tone: recommendationTone(recommendation.action, item: item),
                     showsIcon: false
                 )

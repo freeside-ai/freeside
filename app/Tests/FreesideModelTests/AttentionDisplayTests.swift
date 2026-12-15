@@ -188,6 +188,76 @@ import Testing
         #expect(AttentionDisplay.ask(item) == "How should this failed execution continue?")
     }
 
+    @Test func effectApprovalNamesTheMatchedActionAndTarget() throws {
+        func check(
+            _ snapshot: Components.Schemas.AttentionItemSnapshot,
+            _ facts: Components.Schemas.EffectProposalFactsSnapshot?,
+            ask: String,
+            button: String
+        ) {
+            #expect(AttentionDisplay.ask(snapshot.item, effectProposalFacts: facts) == ask)
+            #expect(AttentionDisplay.label(.approve, for: snapshot.item, effectProposalFacts: facts) == button)
+            #expect(AttentionDisplay.label(.decline, for: snapshot.item, effectProposalFacts: facts) == "Decline")
+            #expect(AttentionDisplay.ask(snapshot.item) == "Approve this proposed effect?")
+            #expect(AttentionDisplay.label(.approve, for: snapshot.item) == "Approve")
+        }
+        let comment = AttentionFixtures.issueCommentEffectProposal()
+        let commentFacts = AttentionFixtures.effectProposalFacts(for: comment)
+        check(comment, commentFacts, ask: "Approve this comment on owner/repo#412?", button: "Approve Comment")
+
+        var longRepository = try #require(commentFacts)
+        let longName = "an-organization-with-a-long-name/a-repository-name-that-keeps-going"
+        longRepository.issue_comment?.value1.repository.repo = longName
+        check(comment, longRepository, ask: "Approve this comment on \(longName)#412?", button: "Approve Comment")
+
+        let filing = AttentionFixtures.followUpFilingEffectProposal()
+        let filingFacts = AttentionFixtures.effectProposalFacts(for: filing)
+        check(
+            filing, filingFacts, ask: "Approve filing a new follow-up issue in owner/repo?",
+            button: "Approve Follow-Up Issue")
+        #expect(!AttentionDisplay.ask(filing.item, effectProposalFacts: filingFacts).contains("retry budget"))
+
+        let adoption = AttentionFixtures.imagePolicyAdoptionEffectProposal()
+        check(
+            adoption, AttentionFixtures.effectProposalFacts(for: adoption),
+            ask: "Approve this image policy change for owner/repo?", button: "Approve Policy Change")
+
+        let closure = AttentionFixtures.recommendedEffectProposal()
+        let closureFacts = AttentionFixtures.effectProposalFacts(for: closure)
+        check(
+            closure, closureFacts, ask: "Approve closing owner/repo#724 when this merges into main?",
+            button: "Approve Closing Issue")
+
+        var leavingOpen = try #require(closureFacts)
+        leavingOpen.source_issue_closure?.value1.resolves = false
+        leavingOpen.supersedes = .init(
+            value1: .init(proposal_digest: "sha256:prior", source_issue_closure: .init(resolves: true)))
+        check(
+            closure, leavingOpen, ask: "Approve leaving owner/repo#724 open when this merges into main?",
+            button: "Approve Leaving Issue Open")
+    }
+
+    @Test func effectApprovalFallsBackToGenericWordingWithoutMatchedKindFacts() throws {
+        let comment = AttentionFixtures.issueCommentEffectProposal()
+        let matched = try #require(AttentionFixtures.effectProposalFacts(for: comment))
+        var payloadMissing = matched
+        payloadMissing.issue_comment = nil
+        var runProposal = matched
+        runProposal.effect_kind = .run_proposal
+        var unrecognized = matched
+        unrecognized.effect_kind = .unknown
+        var olderItemVersion = matched
+        olderItemVersion.item_version = comment.item.item_version - 1
+        for facts in [nil, payloadMissing, runProposal, unrecognized, olderItemVersion] {
+            #expect(AttentionDisplay.ask(comment.item, effectProposalFacts: facts) == "Approve this proposed effect?")
+            #expect(AttentionDisplay.label(.approve, for: comment.item, effectProposalFacts: facts) == "Approve")
+        }
+        let specification = AttentionFixtures.fixture(type: .spec_approval).item
+        #expect(
+            AttentionDisplay.ask(specification, effectProposalFacts: matched) == AttentionDisplay.ask(specification))
+        #expect(AttentionDisplay.label(.approve, for: specification, effectProposalFacts: matched) == "Approve")
+    }
+
     @Test func rowSummariesAreSentenceCasedTypeSpecificAndNotFreeTextReasons() {
         for type in AttentionFixtures.phase1Types {
             let item = AttentionFixtures.fixture(type: type).item

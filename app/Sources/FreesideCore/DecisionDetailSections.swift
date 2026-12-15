@@ -130,6 +130,7 @@ extension DecisionDetailView {
     func recommendationBlock(
         _ recommendation: DecisionRecommendationPresentation,
         item: Components.Schemas.AttentionItem,
+        effectProposalFacts: Components.Schemas.EffectProposalFactsSnapshot?,
         register: UnverifiedRegister
     ) -> some View {
         VStack(alignment: .leading, spacing: CardScale.moduleGap) {
@@ -170,6 +171,7 @@ extension DecisionDetailView {
             actionButton(
                 recommendation.action,
                 item: item,
+                effectProposalFacts: effectProposalFacts,
                 tone: recommendationTone(recommendation.action, item: item),
                 showsIcon: false
             )
