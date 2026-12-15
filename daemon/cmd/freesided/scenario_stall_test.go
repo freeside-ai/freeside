@@ -18,6 +18,8 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
+const scenarioHeldCallTimeout = time.Hour
+
 func TestScenarioStalledProjectHoldsUpNoOther(t *testing.T) {
 	t.Parallel()
 	const (
@@ -100,7 +102,9 @@ func TestScenarioStalledProjectHoldsUpNoOther(t *testing.T) {
 			var logs lockedBuffer
 			answers := &judgmentAnswers{}
 			if row.judgments {
-				two.Judgments = &daemoncompose.ScenarioJudgments{MaxCallsPerSite: 2, Answered: answers.record}
+				two.Judgments = &daemoncompose.ScenarioJudgments{
+					MaxCallsPerSite: 2, SiteTimeout: scenarioHeldCallTimeout, Answered: answers.record,
+				}
 			}
 			cfg := scenarioConfig(t, &two)
 			if row.judgments {
@@ -122,7 +126,6 @@ func TestScenarioStalledProjectHoldsUpNoOther(t *testing.T) {
 			if got := hold.waitReached(t); got != row.stopsAt {
 				t.Fatalf("A stopped at %+v, want %+v", got, row.stopsAt)
 			}
-			reached := time.Now()
 
 			other := submitScenarioProject(t, cfg, b)
 			approveResearchedSpecification(t, h, other.RunID)
@@ -144,11 +147,7 @@ func TestScenarioStalledProjectHoldsUpNoOther(t *testing.T) {
 				if !answers.answered(b.ID, row.answeredAt) {
 					t.Errorf("B's %s call went unanswered while A's %+v was held", row.answeredAt, row.stopsAt)
 				}
-			}
-			if row.stopsAt.transport == provider {
-				if took, timeout := time.Since(reached), judgmentSiteTimeout(t, row.stopsAt.call); took >= timeout {
-					t.Errorf("B published %s after A's held call, past its %s site timeout", took, timeout)
-				}
+				assertNoJudgmentFellBack(t, logs.String(), a.ID)
 			}
 			hold.release()
 			if err := h.Close(); err != nil {
@@ -240,17 +239,6 @@ func assertScenarioAuthored(t *testing.T, h *daemon, run domain.RunID) {
 	if len(authored) == 0 {
 		t.Errorf("run %s published without an authored pull request", run)
 	}
-}
-
-func judgmentSiteTimeout(t *testing.T, site string) time.Duration {
-	t.Helper()
-	for _, candidate := range daemoncompose.JudgmentSites(inference.Budget{}) {
-		if candidate.ID == site {
-			return candidate.Timeout
-		}
-	}
-	t.Fatalf("no judgment site %s", site)
-	return 0
 }
 
 type outboundHold struct {

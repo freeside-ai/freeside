@@ -15,6 +15,7 @@ import (
 
 type ScenarioJudgments struct {
 	MaxCallsPerSite int
+	SiteTimeout     time.Duration
 	Answered        func(project domain.ProjectID, site string)
 }
 
@@ -88,8 +89,24 @@ func (d scenarioJudgmentDriver) attribute(fields map[string]string) domain.Proje
 	return found[0]
 }
 
+func scenarioJudgmentSites(timeout time.Duration) []inference.Site {
+	if timeout == 0 {
+		return JudgmentSites(scenarioJudgmentBudget)
+	}
+	budget := scenarioJudgmentBudget
+	budget.Site.Starvation = 1_000 * timeout
+	budget.Project.Starvation = 1_000 * timeout
+	budget.Global.Starvation = 1_000 * timeout
+	budget.MaxStarvationPerRoot = 100 * timeout
+	sites := JudgmentSites(budget)
+	for i := range sites {
+		sites[i].Timeout = timeout
+	}
+	return sites
+}
+
 func composeScenarioJudgments(dir string, logger *slog.Logger, sc Scenario) (*inference.Client, error) {
-	sites := JudgmentSites(scenarioJudgmentBudget)
+	sites := scenarioJudgmentSites(sc.Judgments.SiteTimeout)
 	advisoryStore, err := openAdvisoryStore(dir, sites)
 	if err != nil {
 		return nil, fmt.Errorf("scenario advisory store: %w", err)
