@@ -3198,7 +3198,7 @@ func (e *Engine) recordSpecificationRevisionFailure(
 		}
 		return tx.PutAttentionItem(ctx, item)
 	})
-	if errors.Is(err, errReplay) {
+	if errors.Is(err, errReplay) || errors.Is(err, store.ErrTaskWorkflowClosed) {
 		return nil
 	}
 	return err
@@ -3525,7 +3525,7 @@ func (e *Engine) reconcileSpecificationGates(ctx context.Context) (int, error) {
 						return err
 					}
 					return tx.PutAttentionItem(ctx, failure)
-				}); err != nil && !errors.Is(err, errReplay) {
+				}); err != nil && !errors.Is(err, errReplay) && !errors.Is(err, store.ErrTaskWorkflowClosed) {
 					return started, err
 				}
 				continue
