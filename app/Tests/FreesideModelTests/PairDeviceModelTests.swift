@@ -84,13 +84,22 @@ private func mintedCode(_ code: String, at apiURL: String = "http://127.0.0.1:73
     }
 
     @Test func aNewCodeReplacesTheOld() async {
-        let model = model(
-            ScriptedPairingCodeSource([.success(mintedCode("AAAA1111")), .success(mintedCode("BBBB2222"))]))
+        let model = PairDeviceModel(
+            source: ScriptedPairingCodeSource([
+                .success(mintedCode("AAAA1111")), .success(mintedCode("BBBB2222", at: "http://100.101.102.103:7331")),
+            ]),
+            phoneAddress: { $0.host == "127.0.0.1" ? .thisMacOnly($0) : .forwarded($0) })
 
         await model.mint()
-        await model.mint()
+        #expect(
+            model.state
+                == .minted(mintedCode("AAAA1111"), .thisMacOnly(URL(string: "http://127.0.0.1:7331")!), .fullOperator))
 
-        #expect(model.state == .minted(mintedCode("BBBB2222"), .forwarded(Self.phone), .fullOperator))
+        await model.mint()
+        #expect(
+            model.state
+                == .minted(
+                    mintedCode("BBBB2222", at: "http://100.101.102.103:7331"), .forwarded(Self.phone), .fullOperator))
     }
 
     @Test func aFailureShowsNoCodeAndANewCodeRetries() async {

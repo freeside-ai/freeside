@@ -76,10 +76,18 @@
                     selection: Binding(get: { scope }, set: { selectScope($0) })
                 )
                 .disabled(state == .minting || state == .idle || thisMac == .pairing)
-                Text(Self.instructions(for: scope))
-                    .font(FreesideFont.cardBody)
-                    .foregroundStyle(Color.inkDim)
-                    .fixedSize(horizontal: false, vertical: true)
+                if showsLocalOperatorNotice {
+                    Notice(
+                        tone: .accent, keyword: "This Mac only",
+                        sentence: Self.thisMacOnlySentence(for: .fullOperator)
+                    )
+                    .accessibilityElement(children: .combine)
+                } else {
+                    Text(Self.instructions(for: scope))
+                        .font(FreesideFont.cardBody)
+                        .foregroundStyle(Color.inkDim)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 stateContent
                 HStack(spacing: 10) {
                     Button("New Code", action: newCode)
@@ -102,6 +110,10 @@
             .background(Color.ground)
         }
 
+        private var showsLocalOperatorNotice: Bool {
+            if case .minted(_, .thisMacOnly, .fullOperator) = state { true } else { false }
+        }
+
         @ViewBuilder private var stateContent: some View {
             switch state {
             case .idle, .minting:
@@ -113,14 +125,14 @@
                 }
             case .minted(let minted, let address, let mintedScope):
                 VStack(alignment: .leading, spacing: 16) {
-                    labeled("Address") {
+                    labeled(showsLocalOperatorNotice ? "Local address" : "Address") {
                         valueBox {
                             Text(address.url.absoluteString)
                                 .font(FreesideFont.monoValue)
                         }
                     }
                     addressNote(address, scope: mintedScope)
-                    labeled(Self.codeLabel(for: mintedScope)) {
+                    labeled(showsLocalOperatorNotice ? "One-time code" : Self.codeLabel(for: mintedScope)) {
                         valueBox {
                             Text(minted.formattedCode)
                                 .font(FreesideFont.mono(.title2, weight: .medium))
@@ -206,17 +218,20 @@
                     .foregroundStyle(Color.inkDim)
                     .fixedSize(horizontal: false, vertical: true)
             case .thisMacOnly:
-                Notice(
-                    tone: .accent, keyword: "This Mac only",
-                    sentence: Self.thisMacOnlySentence(for: scope)
-                )
-                .accessibilityElement(children: .combine)
+                if scope == .submitOnly {
+                    Notice(
+                        tone: .accent, keyword: "This Mac only",
+                        sentence: Self.thisMacOnlySentence(for: scope)
+                    )
+                    .accessibilityElement(children: .combine)
+                }
             }
         }
 
         static func thisMacOnlySentence(for scope: PairingCodeScope) -> String {
             switch scope {
-            case .fullOperator: "This Mac has no Tailscale address, so a phone can't reach the daemon here."
+            case .fullOperator:
+                "Your phone can’t reach this address. Connect this Mac to Tailscale, then choose New Code."
             case .submitOnly: "This Mac has no Tailscale address, so another machine can't reach the daemon here."
             }
         }
