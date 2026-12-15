@@ -5771,6 +5771,9 @@
                         work_item_artifact_digest: .init(value1: "sha256:" + String(repeating: "e", count: 64)))))
             working.task.issue = nil
             working.task.task_lines = lines
+            var liveWriterPage = working
+            liveWriterPage.task.issue = .init(
+                value1: .init(repo: "freeside-ai/freeside", repository_id: 1, issue_number: 654))
             let workingRun = try #require(working.runs.first).run
             let writer = try #require(
                 workingRun.stages.last {
@@ -5842,7 +5845,7 @@
                 ("task-page-look-alike", lookAlike, Optional(question), false, [twin], []),
                 ("task-page-several", several, Optional(question), false, [], []),
                 ("task-page-working", working, nil, false, [], []),
-                ("task-page-live-writer", working, nil, false, [], [liveWriter]),
+                ("task-page-live-writer", liveWriterPage, nil, false, [], [liveWriter]),
                 ("task-page-host", working, nil, false, [], [placed]),
                 ("task-page-live-specifier", specifying, nil, false, [], [liveSpecifier]),
                 ("task-page-verifying", working, nil, false, [], [verifying]),

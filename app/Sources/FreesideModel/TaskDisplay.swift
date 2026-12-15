@@ -703,8 +703,8 @@ package enum TaskDisplay {
         return position.historical || heading.label == position.status ? heading.round : heading.text
     }
 
-    package static func pageIdentity(_ task: Components.Schemas.Task) -> String {
-        ([projectName(task)] + [issueReference(task)].compactMap { $0 }).joined(separator: " · ")
+    package static func pageIdentity(_ task: Components.Schemas.Task, pullRequest: Int?) -> ContextLine {
+        contextLine(task, pullRequest: pullRequest)
     }
 
     package static func rowContext(

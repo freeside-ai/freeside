@@ -41,6 +41,10 @@ struct TaskPageView: View {
     private let topMargin: CGFloat?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @ScaledMetric(relativeTo: .callout) private var labelGlyphSize: CGFloat = screenshotMetricBase(
+        FreesideLadder.current.label, relativeTo: .callout)
+    @ScaledMetric(relativeTo: .body) private var bodyGlyphSize: CGFloat = screenshotMetricBase(
+        FreesideLadder.current.body, relativeTo: .body)
     @Environment(\.timeZone) private var timeZone
     @Environment(\.locale) private var locale
     @Environment(\.pinnedNow) private var pinnedNow
@@ -567,8 +571,10 @@ struct TaskPageView: View {
             task, position: position, stage: currentStage(timeline), openItems: open.map(\.item),
             completion: TaskTimelinePresentation.completion(task, runs: coordinator.runs),
             now: now, locale: locale, timeZone: timeZone)
+        let pullRequest = TaskTimelinePresentation.pullRequestNumber(
+            task, timeline: timeline, runs: coordinator.runs, openItems: open.map(\.item))
         return PageHeader(
-            eyebrow: TaskDisplay.pageIdentity(task),
+            identity: TaskDisplay.pageIdentity(task, pullRequest: pullRequest),
             title: TaskNameLabel(
                 name: TaskTimelinePresentation.headerName(timeline: timeline, snapshot: snapshot),
                 font: FreesideFont.ask,
@@ -636,7 +642,7 @@ struct TaskPageView: View {
     @ViewBuilder
     private func documentLink(_ link: TaskTimelinePresentation.DocumentLink) -> some View {
         let label = HStack(spacing: 6) {
-            Text(link.title)
+            markedTitle(link, size: labelGlyphSize, mark: .inkDim)
                 .font(FreesideFont.factLabel)
                 .foregroundStyle(Color.ink)
             Text("›")
@@ -669,13 +675,21 @@ struct TaskPageView: View {
         } else if link.accessibilityHint != nil {
             label
         } else {
-            Text(link.title)
+            markedTitle(link, size: bodyGlyphSize, mark: link == .noPullRequest ? .inkFaint : .inkDim)
                 .font(FreesideFont.cardBody)
                 .foregroundStyle(Color.inkDim)
                 .padding(.vertical, 3)
                 .padding(.leading, 10)
                 .padding(.trailing, 9)
+                .spokenAs(link.spokenTitle)
         }
+    }
+
+    private func markedTitle(
+        _ link: TaskTimelinePresentation.DocumentLink, size: CGFloat, mark color: Color
+    ) -> Text {
+        guard let mark = link.mark else { return Text(link.title) }
+        return Text("\(ForgeGlyph.text(mark, size: size).foregroundStyle(color))\(link.title)")
     }
 
     private func outlineRow(_ timeline: Components.Schemas.TaskTimeline?) -> some View {
@@ -2268,6 +2282,14 @@ enum TaskTimelinePresentation {
             }
         }
 
+        var mark: ForgeGlyph.Mark? {
+            switch self {
+            case .issue: .issue
+            case .pullRequest, .noPullRequest: .pullRequest
+            case .prompt, .specification: nil
+            }
+        }
+
         var readerRequest: TaskDocumentRequest? {
             switch self {
             case .prompt(let digest): .init(digest: digest, document: .prompt)
@@ -2283,16 +2305,11 @@ enum TaskTimelinePresentation {
         completion: Components.Schemas.WorkUnitCompletionFacts?, items: [Components.Schemas.AttentionItem]
     ) -> [DocumentLink] {
         var links: [DocumentLink] = []
-        switch task.source?.value1 {
-        case .issue_subject(let source)?:
-            links.append(
-                .issue(
-                    number: source.issue_subject.issue_number,
-                    url: DecisionModel.issueURL(for: source.issue_subject)))
-        case .work_item_artifact(let source)?:
+        if let issue = linkedIssue(task) {
+            links.append(.issue(number: issue.issue_number, url: DecisionModel.issueURL(for: issue)))
+        }
+        if case .work_item_artifact(let source)? = task.source?.value1 {
             links.append(.prompt(digest: source.work_item_artifact_digest.value1))
-        case nil:
-            break
         }
         if let digest = approvedSpecificationDigest(task, in: timeline) {
             let version = items.first { item in
@@ -2311,6 +2328,12 @@ enum TaskTimelinePresentation {
             links.append(.noPullRequest)
         }
         return links
+    }
+
+    private static func linkedIssue(_ task: Components.Schemas.Task) -> Components.Schemas.IssueSubjectRef? {
+        if let issue = task.issue?.value1 { return issue }
+        guard case .issue_subject(let source)? = task.source?.value1 else { return nil }
+        return source.issue_subject
     }
 
     static func approvedSpecificationDigest(

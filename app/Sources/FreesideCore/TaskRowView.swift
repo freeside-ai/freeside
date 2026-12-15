@@ -172,11 +172,23 @@ enum ForgeGlyph {
     private static let capitalHeight: CGFloat = 0.698
     private static let gapBeforeNumber: CGFloat = 0.4
 
+    enum Mark {
+        case issue
+        case pullRequest
+    }
+
     static func text(_ reference: TaskDisplay.ForgeReference, size: CGFloat) -> Text {
+        switch reference {
+        case .issue: text(.issue, size: size)
+        case .pullRequest: text(.pullRequest, size: size)
+        }
+    }
+
+    static func text(_ mark: Mark, size: CGFloat) -> Text {
         let image = Image(size: CGSize(width: size * (1 + gapBeforeNumber), height: size)) { context in
             context.scaleBy(x: size / grid, y: size / grid)
-            context.stroke(outline(reference), with: .color(.black), style: stroke)
-            if case .issue = reference {
+            context.stroke(outline(mark), with: .color(.black), style: stroke)
+            if case .issue = mark {
                 context.fill(circle(x: 8, y: 8, radius: 2), with: .color(.black))
             }
         }
@@ -188,8 +200,8 @@ enum ForgeGlyph {
     private static let fontTooSmallToStretchTheLine = Font.system(size: 1)
     private static let stroke = StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round)
 
-    private static func outline(_ reference: TaskDisplay.ForgeReference) -> Path {
-        switch reference {
+    private static func outline(_ mark: Mark) -> Path {
+        switch mark {
         case .issue: circle(x: 8, y: 8, radius: 6.5)
         case .pullRequest: pullRequest
         }
