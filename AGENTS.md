@@ -668,7 +668,9 @@ lists only the names resolved against it. All under `daemon/`:
   `internal/runnerio/` (the setup token type and the instruction composer),
   `internal/engine/agent_admission.go` (choosing an agent chooses which
   credential runs), `internal/engine/admission.go` (the runner capability
-  floor), `internal/domain/capability.go`,
+  floor), `internal/engine/specification_egress.go` (decides which egress a
+  recorded specification or discussion admission may start under, for its
+  runner class), `internal/domain/capability.go`,
   `internal/domain/execution.go` (`RequiredCapabilities`, the per-class
   unattended minimum), `internal/domain/conformance.go`
   (`ProvableCapabilities`, the class ceiling the store refuses over-claims

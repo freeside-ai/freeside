@@ -106,6 +106,8 @@
 //   - attention_discussion.go conversation intents on attention items
 //   - specification.go, specification_discussion.go, specification_retry.go
 //     specification workflow, discussion, and retry
+//   - specification_egress.go the egress a recorded specification or
+//     discussion admission may start under, for its runner class
 //   - specification_plan.go recognizing a bound issue's current plan comment
 //   - specification_previous_answer.go earlier owner answers carried by a
 //     re-asked specification question
