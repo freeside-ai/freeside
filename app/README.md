@@ -39,10 +39,10 @@ Launch arguments also pin the presentation per launch (`LaunchInputs`), so scree
 - `-FreesideDetailsExpanded YES`: open the selected decision card's Identifiers at launch: its own Identifiers fold, or, for a card seated on a task page, the page's Identifiers footer.
 - `-FreesideDevices YES`: open Settings on the Devices pane at launch: the Settings window on the Mac, the pushed list and pane on iPhone. The mock lists three devices (this one, another active one, and a revoked one), so one capture shows every state.
 - `-FreesideRouting YES`: open Settings on the Agents pane, which holds the routing policy, at launch. The mock serves a policy set from its other paired device and an agent catalog whose agents sit on two of its usage pools, so the Writer, Reviewer, and Drain first popups and `Change order…` work against both the orders and the drain-first account; `-FreesideDevices` wins when both are set.
-- `-FreesideUsage YES`: open Settings on the Usage pane at launch. The mock serves a pool with readings and two enrollments, one whose collector can't read usage, and one with no reading, so Refresh and Make Collector work against it; `-FreesideDevices` and `-FreesideRouting` win when set.
+- `-FreesideUsage YES`: open the Usage window on the Mac and push Usage on iPhone at launch. The mock serves a pool with readings and two enrollments, one whose collector can't read usage, and one with no reading, so Refresh and Make Collector work against it; `-FreesideDevices` and `-FreesideRouting` win when set.
 - `-FreesideSystemHealth YES`: open Settings on the System Health pane at launch. The mock holds an open blocking finding (`item-system_health-blocking`, which stops unattended admission), an open advisory one, and a resolved one in History; a row opens the finding's card in the pane on the Mac and pushed over it on iPhone. `-FreesideDevices`, `-FreesideRouting`, and `-FreesideUsage` win when set.
 - `-FreesideAlternates YES`: with `-FreesideMock YES`, seed the mock so both places that offer another agent after a quota failure are reachable. `item-execution_failure` becomes a quota failure whose Retry With Another Agent opens the Choose Another Agent dialog, and the retry campaign's task (`-FreesideSelect task-campaign-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef`) is parked on a refused quota window with a Move to Another Agent menu. Both offer every enrollment but the refused implementer's, one of them (`enrollment-claude-b-mac`) added to the catalog for this, and their usage readings read current (stamped at launch), stale, and unsupported (`MockServer.alternates`). The quota failure's card shows the same readings in its Other Agents row, before the dialog opens.
-- `-FreesideComposer discuss|request_changes|return_to_agent|answer_and_retry|answer_without_retry`: present that action's message composer on the item `-FreesideSelect` names, once per launch. The values are the API's action names. In the default mock inbox, `discuss` opens on `item-spec_approval`, `item-execution_failure`, `item-review_dispute`, `item-review_configuration`, and `item-finding_adjudication`; `request_changes` on `item-spec_approval`; `return_to_agent` on `item-ready_for_final_review`; and both answer composers on `item-agent_question`. The composer opens as soon as the action's button is enabled, the way one click on it would, so it follows the card's validation. A value that names no composer, a launch with no inbox item selected, and an item that doesn't offer the action are each ignored with a note on stderr. Combined with `-FreesideDevices`, `-FreesideRouting`, `-FreesideUsage`, or `-FreesideSystemHealth`, the Mac opens the Settings window beside the composer's window, and on iPhone the pane pushes over the item whose card holds the composer, so capture the two one at a time.
+- `-FreesideComposer discuss|request_changes|return_to_agent|answer_and_retry|answer_without_retry`: present that action's message composer on the item `-FreesideSelect` names, once per launch. The values are the API's action names. In the default mock inbox, `discuss` opens on `item-spec_approval`, `item-execution_failure`, `item-review_dispute`, `item-review_configuration`, and `item-finding_adjudication`; `request_changes` on `item-spec_approval`; `return_to_agent` on `item-ready_for_final_review`; and both answer composers on `item-agent_question`. The composer opens as soon as the action's button is enabled, the way one click on it would, so it follows the card's validation. A value that names no composer, a launch with no inbox item selected, and an item that doesn't offer the action are each ignored with a note on stderr. Combined with `-FreesideDevices`, `-FreesideRouting`, `-FreesideUsage`, or `-FreesideSystemHealth`, the Mac opens the Settings window, or the Usage window, beside the composer's window, and on iPhone the pane or Usage pushes over the item whose card holds the composer, so capture the two one at a time.
 
 ## Running a Dev Daemon
 
@@ -350,7 +350,7 @@ longest dash-delimited prefix in `Tests/FreesideCoreTests/ScreenshotFamilies.swi
 | `composers` | New Task sheet, message and discuss composers, conversations, answer-and-retry, and consequence sheets |
 | `readers-controls` | Prompt and specification readers, attachment reader/states, card style, choice list, and segmented control |
 | `settings-routing` | Agents/routing pane, workflow policy pane, and role picker |
-| `settings-usage` | Usage pane, work-hours status, and system health pane |
+| `settings-usage` | Usage window and its iPhone page, work-hours status, and system health pane |
 | `settings-general` | Settings shell, devices, notifications, daemon, pairing, Pair a Device, menu panel, compatibility refusal, and revoked pane |
 
 1. **While iterating, render only the surfaces the step touches,** and look
@@ -1025,8 +1025,8 @@ package's tests.
 Displayed text is copyable by default (#1917): drag or double-click and ⌘C
 on the Mac, long press and Copy on iOS. The default is set once per scene
 root: `FreesideRootView` for every window surface and its sheets,
-`DaemonMenuPanel` for the menu-bar scene, and `SettingsWindow` for the
-Mac Settings scene. A new view needs no modifier of its own; a new
+`DaemonMenuPanel` for the menu-bar scene, and `SettingsWindow` and
+`UsageWindow` for the Mac's Settings and Usage scenes. A new view needs no modifier of its own; a new
 scene sets the default at its root. Button labels, segments, and other
 controls stay unselectable, as the system draws them.
 
@@ -1052,6 +1052,10 @@ the list), and its text stays copyable another way:
   selection off, because a selectable label becomes the view that answers
   for the menu button's spoken label (#2993). Their labels name a control
   and carry nothing to copy.
+
+On iOS, selectable text also takes taps a little outside its own bounds, so a
+link just above it never answers. Usage's slot link is drawn above its sentence
+(`takesTapsAheadOfSelectableText`), which keeps the sentence copyable.
 
 A spoken label on displayed text needs its own accessibility element.
 Selectable text is backed by an AppKit text view. An `.accessibilityLabel`

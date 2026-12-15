@@ -1,6 +1,21 @@
 import FreesideAPI
 import SwiftUI
 
+struct UsagePage: View {
+    let model: AccountUsageModel
+    var client: SettingsClient = .current
+    var openSlotWaiters: (String) -> Void = { _ in }
+
+    var body: some View {
+        AccountUsageView(model: model, client: client, openSlotWaiters: openSlotWaiters)
+            .padding(SettingsPaneInsets.grammar(client))
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            #if os(iOS)
+                .navigationTitle("Usage")
+            #endif
+    }
+}
+
 struct AccountUsageView: View {
     @Environment(\.locale) private var locale
     @Environment(\.timeZone) private var timeZone
@@ -197,6 +212,7 @@ struct AccountUsageView: View {
         .buttonStyle(.plain)
         .freesideFocusRing(cornerRadius: 4)
         .accessibilityLabel("\(line) on \(pool)")
+        .takesTapsAheadOfSelectableText()
         let reason = dimLine("Every slot of this pool is in use.")
         return ViewThatFits(in: .horizontal) {
             HStack(alignment: .firstTextBaseline, spacing: 9) {
@@ -341,4 +357,8 @@ struct AccountUsageView: View {
         case .unknown: "Unknown"
         }
     }
+}
+
+extension View {
+    fileprivate func takesTapsAheadOfSelectableText() -> some View { zIndex(1) }
 }

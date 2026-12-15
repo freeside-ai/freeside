@@ -10,15 +10,13 @@
         private let launchColorScheme: ColorScheme?
         private let launchDynamicTypeSize: DynamicTypeSize?
         private let openTask: (String) -> Void
-        private let openSlotWaiters: (String) -> Void
         private let pairDevice: (() -> Void)?
         @Environment(\.dynamicTypeSize) private var systemDynamicTypeSize
 
         public init(
             session: AppSession, navigation: NavigationModel, daemon: DaemonMenuModel?,
             flowPreferences: DecisionFlowPreferences, launchInputs: LaunchInputs,
-            openTask: @escaping (String) -> Void, openSlotWaiters: @escaping (String) -> Void,
-            pairDevice: (() -> Void)? = nil
+            openTask: @escaping (String) -> Void, pairDevice: (() -> Void)? = nil
         ) {
             FreesideFont.registration
             self.session = session
@@ -26,7 +24,6 @@
             self.daemon = daemon
             self.flowPreferences = flowPreferences
             self.openTask = openTask
-            self.openSlotWaiters = openSlotWaiters
             self.pairDevice = pairDevice
             launchColorScheme = launchInputs.colorScheme
             launchDynamicTypeSize = launchInputs.dynamicTypeSize
@@ -37,8 +34,7 @@
                 if case .ready(let coordinator) = session.phase {
                     SyncedSettingsWindow(
                         session: session, coordinator: coordinator, navigation: navigation,
-                        flowPreferences: flowPreferences, daemon: macDaemon, openTask: openTask,
-                        openSlotWaiters: openSlotWaiters
+                        flowPreferences: flowPreferences, daemon: macDaemon, openTask: openTask
                     )
                     .id(ObjectIdentifier(coordinator))
                 } else {
@@ -72,16 +68,14 @@
         let flowPreferences: DecisionFlowPreferences
         let daemon: DaemonPane.MacDaemon?
         let openTask: (String) -> Void
-        let openSlotWaiters: (String) -> Void
         @State private var devices: DevicesModel
         @State private var routing: RoutingPolicyModel
         @State private var workflow: WorkflowPolicyModel
-        @State private var usage: AccountUsageModel
 
         init(
             session: AppSession, coordinator: SyncCoordinator, navigation: NavigationModel,
             flowPreferences: DecisionFlowPreferences, daemon: DaemonPane.MacDaemon?,
-            openTask: @escaping (String) -> Void, openSlotWaiters: @escaping (String) -> Void
+            openTask: @escaping (String) -> Void
         ) {
             self.session = session
             self.coordinator = coordinator
@@ -89,14 +83,12 @@
             self.flowPreferences = flowPreferences
             self.daemon = daemon
             self.openTask = openTask
-            self.openSlotWaiters = openSlotWaiters
             _devices = State(
                 initialValue: DevicesModel(
                     coordinator: coordinator,
                     signOut: { try session.rePair(endingPairingOf: coordinator) }))
             _routing = State(initialValue: RoutingPolicyModel(coordinator: coordinator))
             _workflow = State(initialValue: WorkflowPolicyModel(coordinator: coordinator))
-            _usage = State(initialValue: AccountUsageModel(coordinator: coordinator))
         }
 
         var body: some View {
@@ -108,7 +100,7 @@
                 SettingsWindowContent(
                     navigation: navigation,
                     sync: SettingsSync(
-                        devices: devices, routing: routing, workflow: workflow, usage: usage,
+                        devices: devices, routing: routing, workflow: workflow,
                         executionHosts: coordinator.executionHosts,
                         freshness: coordinator.store.freshness, lastUpdatedAt: coordinator.lastUpdatedAt,
                         revision: coordinator.cursors?.highestObservedServerRevision,
@@ -125,8 +117,7 @@
                     host: SettingsHost.line(session.serverURL),
                     daemon: daemon,
                     tasks: coordinator.tasks,
-                    openTask: openTask,
-                    openSlotWaiters: openSlotWaiters
+                    openTask: openTask
                 )
                 .task(id: devices.observedRevision) {
                     await devices.loadIfStale()
@@ -148,7 +139,6 @@
         let daemon: DaemonPane.MacDaemon?
         var tasks: [Components.Schemas.TaskSnapshot] = []
         var openTask: (String) -> Void = { _ in }
-        var openSlotWaiters: (String) -> Void = { _ in }
         var listDefaults: UserDefaults = .standard
         var rendersInteractiveControls = true
 
@@ -180,8 +170,7 @@
             SettingsPaneView(
                 page: navigation.settingsPane, sync: sync, flowPreferences: flowPreferences, host: host,
                 client: .mac, mac: daemon, openFinding: navigation.openFinding,
-                openSlotWaiters: openSlotWaiters, listDefaults: listDefaults,
-                rendersInteractiveControls: rendersInteractiveControls)
+                listDefaults: listDefaults, rendersInteractiveControls: rendersInteractiveControls)
         }
 
         private var sourceList: some View {

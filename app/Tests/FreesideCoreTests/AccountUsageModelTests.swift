@@ -39,19 +39,6 @@ import Testing
         #expect(try pool(coordinator, UsageFixtures.readingPoolID).entity_version == before.entity_version + 1)
     }
 
-    @Test func theSettingsRowSummarizesThePoolsOrAnUnansweredCommand() async throws {
-        let server = MockServer()
-        let model = AccountUsageModel(coordinator: await coordinator(server))
-        #expect(SettingsSummary.usage(model) == "3 pools")
-        let empty = AccountUsageModel(coordinator: await coordinator(MockServer(usagePools: [])))
-        #expect(SettingsSummary.usage(empty) == "No pools")
-        await server.setBeforeRespond { operation in
-            if operation == "submitCommand" { throw MockServer.ForcedStatus(503) }
-        }
-        await model.refresh(pool: UsageFixtures.readingPoolID)
-        #expect(SettingsSummary.usage(model) == "Unconfirmed")
-    }
-
     @Test func anAcceptedRefreshSaysItWasRequestedAndReadingsArriveThroughSync() async throws {
         let server = MockServer()
         let cache = InMemoryCacheStore()

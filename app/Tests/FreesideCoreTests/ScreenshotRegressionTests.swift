@@ -965,7 +965,8 @@
                             ).screenshotContent(now: screenshotNow)
                             SidebarFooter(
                                 freshness: .fresh, lastUpdatedAt: .now, showsWorkStatus: showsWorkStatus,
-                                listLoaded: true, onOpenSettings: {}, onOpenWorkStatus: {}, onLeaveWorkStatus: {})
+                                listLoaded: true, onOpenSettings: {}, onOpenWorkStatus: {}, onOpenUsage: {},
+                                onLeaveWorkStatus: {})
                         }))
             }
             let draft = screenshotDraft(
@@ -1572,7 +1573,6 @@
                 notificationsOn: true)
             let routing = await RoutingPolicyScreenshots.model(.policy)
             let workflow = await WorkflowPolicyScreenshots.model(.layers)
-            let usage = await AccountUsageScreenshots.model(.usage)
             let settingsDefaults = try #require(
                 UserDefaults(suiteName: "FreesideScreenshotSettings-\(UUID().uuidString)"))
             let flowPreferences = DecisionFlowPreferences(defaults: settingsDefaults)
@@ -1609,13 +1609,13 @@
             ]
             func settingsSync(
                 _ devices: DevicesModel, routing: RoutingPolicyModel = routing,
-                workflow: WorkflowPolicyModel = workflow, usage: AccountUsageModel = usage,
+                workflow: WorkflowPolicyModel = workflow,
                 store: InboxStore = store, hosts: ExecutionHostsModel = unservedHosts,
                 unattendedOperation: Components.Schemas.UnattendedOperationSnapshot? = healthStopped,
                 age: TimeInterval = 120
             ) -> SettingsSync {
                 SettingsSync(
-                    devices: devices, routing: routing, workflow: workflow, usage: usage, executionHosts: hosts,
+                    devices: devices, routing: routing, workflow: workflow, executionHosts: hosts,
                     freshness: .fresh,
                     lastUpdatedAt: screenshotNow.addingTimeInterval(-age), revision: 4812,
                     projects: ["freeside-ai/freeside", "freeside-ai/teloleo", "free-skills"],
@@ -1782,15 +1782,16 @@
                 for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
                     surfaces.append(
                         Surface(
-                            name: state.surface + suffix, width: 760, colorScheme: scheme,
+                            name: state.surface + suffix, width: UsageWindowContent.width, colorScheme: scheme,
                             view: AnyView(
-                                settingsWindow(.usage, sync: settingsSync(devicesModel, usage: stateModel))
+                                UsageWindowContent(model: stateModel, rendersInteractiveControls: false)
                                     .environment(\.pinnedNow, state.now))))
                     surfaces.append(
                         Surface(
                             name: state.surface + "-phone" + suffix, width: 390, colorScheme: scheme,
                             view: AnyView(
-                                phonePane(.usage, sync: settingsSync(devicesModel, usage: stateModel))
+                                UsagePage(model: stateModel, client: .iPhone)
+                                    .background(Color.ground)
                                     .environment(\.pinnedNow, state.now))))
                 }
             }
@@ -2217,8 +2218,7 @@
                 routes: routes,
                 specification: specification,
                 store: store,
-                tasks: tasks,
-                usage: usage)
+                tasks: tasks)
             try await appendPanelSurfaces(
                 to: &surfaces,
                 at: dynamicTypeSize,
@@ -3003,8 +3003,7 @@
             routes: [Components.Schemas.AdjudicationRoute],
             specification: Components.Schemas.AttentionItemSnapshot,
             store: InboxStore,
-            tasks: [Components.Schemas.TaskSnapshot],
-            usage: AccountUsageModel
+            tasks: [Components.Schemas.TaskSnapshot]
         ) async throws {
             let preferencesSuite = "FreesideScreenshotFootPreferences-\(UUID().uuidString)"
             guard let preferencesDefaults = UserDefaults(suiteName: preferencesSuite) else {
@@ -5503,7 +5502,7 @@
                                     SidebarFooter(
                                         freshness: .unreachable, lastUpdatedAt: nil, showsWorkStatus: false,
                                         listLoaded: false, onOpenSettings: {}, onOpenWorkStatus: {},
-                                        onLeaveWorkStatus: {})
+                                        onOpenUsage: {}, onLeaveWorkStatus: {})
                                 }
                                 .frame(minHeight: 640)
                                 .background(Color.sidebarGround)

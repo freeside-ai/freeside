@@ -145,6 +145,13 @@ struct FreesideMacApp: App {
         .restorationBehavior(.disabled)
         .commandsRemoved()
 
+        Window("Usage", id: UsageWindow.id) {
+            FreesideUsage(session: session, navigation: navigation, launchInputs: launchInputs)
+        }
+        .defaultSize(width: 640, height: 720)
+        .windowResizability(.contentSize)
+        .restorationBehavior(.disabled)
+
         Settings {
             FreesideSettings(
                 session: session, navigation: navigation, daemon: daemon, flowPreferences: flowPreferences,
@@ -244,11 +251,23 @@ private struct FreesideSettings: View {
                 navigation.route(to: .task(taskID))
                 showMainWindow(openWindow)
             },
+            pairDevice: { openWindow(id: PairDeviceWindow.id) })
+    }
+}
+
+private struct FreesideUsage: View {
+    let session: AppSession
+    let navigation: NavigationModel
+    let launchInputs: LaunchInputs
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        UsageWindow(
+            session: session, launchInputs: launchInputs,
             openSlotWaiters: { pool in
                 navigation.showSlotWaiters(pool: pool)
                 showMainWindow(openWindow)
-            },
-            pairDevice: { openWindow(id: PairDeviceWindow.id) })
+            })
     }
 }
 

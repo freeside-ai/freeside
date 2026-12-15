@@ -8,6 +8,7 @@
         let listLoaded: Bool
         let onOpenSettings: () -> Void
         let onOpenWorkStatus: () -> Void
+        let onOpenUsage: () -> Void
         let onLeaveWorkStatus: () -> Void
 
         var body: some View {
@@ -23,6 +24,7 @@
                         action: onOpenWorkStatus
                     )
                     .disabled(!listLoaded)
+                    glyphButton("Usage", symbol: "gauge.with.needle", action: onOpenUsage)
                     Spacer(minLength: 8)
                     SyncStatusDot(freshness: freshness, lastUpdatedAt: lastUpdatedAt)
                 }
