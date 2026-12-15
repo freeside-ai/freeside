@@ -53,6 +53,7 @@ func TestExecutionAdmissionWaitingOnItsPoolSlotNeverJoinsTheMemoryOrder(t *testi
 	t.Parallel()
 	ctx := context.Background()
 	f := newAdmissionFixture(t, nil)
+	f.poolLimit = 1
 	s := openWithFixture(t, f, store.Options{AdmissionFloors: attendedFloors()})
 	holder := newAdmissionFixture(t, func(in *domain.ExecutionAdmissionInput) {
 		in.InvocationID, in.RunID = "inv-2", "run-2"

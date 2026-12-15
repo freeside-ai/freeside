@@ -65,6 +65,9 @@ func TestIdentityCharacterizationTakesTheLowerLimit(t *testing.T) {
 	for name, tc := range map[string]struct {
 		soloLimit, poolLimit, want int
 	}{
+		"both unlimited":                  {domain.UnlimitedLaunches, domain.UnlimitedLaunches, domain.UnlimitedLaunches},
+		"finite destination":              {domain.UnlimitedLaunches, 2, 2},
+		"finite source":                   {3, domain.UnlimitedLaunches, 3},
 		"identity brings the lower limit": {soloLimit: 1, poolLimit: 4, want: 1},
 		"pool keeps the lower limit":      {soloLimit: 4, poolLimit: 2, want: 2},
 	} {
@@ -76,8 +79,8 @@ func TestIdentityCharacterizationTakesTheLowerLimit(t *testing.T) {
 
 			solo := slotIdentity("auth-solo", "")
 			recordSlotIdentity(t, st, solo, slotAt)
-			if got := readPool(t, st, solo.EffectiveUsagePool()).MaxParallelExecutions; got != 1 {
-				t.Fatalf("new identity's pool = %d, want 1", got)
+			if got := readPool(t, st, solo.EffectiveUsagePool()).MaxParallelExecutions; got != domain.UnlimitedLaunches {
+				t.Fatalf("new identity's pool = %d, want unlimited", got)
 			}
 			setPoolLimit(t, st, solo.EffectiveUsagePool(), tc.soloLimit, slotAt.Add(time.Minute))
 
@@ -85,6 +88,14 @@ func TestIdentityCharacterizationTakesTheLowerLimit(t *testing.T) {
 			recordSlotIdentity(t, st, solo, slotAt.Add(time.Hour))
 			if got := readPool(t, st, "pool-shared").MaxParallelExecutions; got != tc.want {
 				t.Fatalf("pool limit = %d, want %d", got, tc.want)
+			}
+			wantAt := slotAt.Add(time.Minute)
+			if tc.want != tc.poolLimit {
+				wantAt = slotAt.Add(time.Hour)
+			}
+			var at string
+			if err := st.db.QueryRowContext(t.Context(), "SELECT recorded_at FROM usage_pools WHERE id = 'pool-shared'").Scan(&at); err != nil || at != formatTime(wantAt) {
+				t.Fatalf("shared pool revision = %q, want %q, error: %v", at, formatTime(wantAt), err)
 			}
 		})
 	}
@@ -124,7 +135,7 @@ func TestIdentityCharacterizationTakesTheLowerCallLimit(t *testing.T) {
 			solo.UsagePool = "pool-shared"
 			recordSlotIdentity(t, st, solo, slotAt.Add(time.Hour))
 			got := readPool(t, st, "pool-shared")
-			if got.MaxCallsPerSite != tc.want || got.MaxParallelExecutions != 1 {
+			if got.MaxCallsPerSite != tc.want || got.MaxParallelExecutions != domain.UnlimitedLaunches {
 				t.Fatalf("pool = %#v, want %d calls per site and the launch limit unchanged", got, tc.want)
 			}
 		})
@@ -136,7 +147,27 @@ func TestNewIdentityJoinsAPoolWithoutChangingIt(t *testing.T) {
 	st := openSlotStore(t)
 	recordSlotIdentity(t, st, slotIdentity("auth-member", "pool-shared"), slotAt)
 	setPoolLimit(t, st, "pool-shared", 3, slotAt.Add(time.Minute))
-	recordSlotIdentity(t, st, slotIdentity("auth-later", "pool-shared"), slotAt.Add(time.Hour))
+	later := slotIdentity("auth-later", "pool-shared")
+	recordSlotIdentity(t, st, later, slotAt.Add(time.Hour))
+	later.Enabled = true
+	recordSlotIdentity(t, st, later, slotAt.Add(2*time.Hour))
+	solo := slotIdentity("auth-solo", "")
+	recordSlotIdentity(t, st, solo, slotAt)
+	if err := st.Write(t.Context(), func(tx *WriteTx) error {
+		_, err := tx.SetUsagePoolLimits(t.Context(), solo.EffectiveUsagePool(), new(3), new(4), slotAt.Add(time.Minute))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	solo.UsagePool = "new-pool"
+	recordSlotIdentity(t, st, solo, slotAt.Add(time.Hour))
+	if got := readPool(t, st, "new-pool"); got.MaxParallelExecutions != 3 || got.MaxCallsPerSite != 4 {
+		t.Fatalf("inherited limits: %+v", got)
+	}
+	var at string
+	if err := st.db.QueryRowContext(t.Context(), "SELECT recorded_at FROM usage_pools WHERE id = 'pool-shared'").Scan(&at); err != nil || at != formatTime(slotAt.Add(time.Minute)) {
+		t.Fatalf("shared pool revision: %s, %v", at, err)
+	}
 	if got := readPool(t, st, "pool-shared").MaxParallelExecutions; got != 3 {
 		t.Fatalf("pool limit = %d, want it unchanged", got)
 	}
@@ -481,6 +512,7 @@ func TestReviewGateExcludesItsOwnAdmission(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	st, admission := reviewSlotFixture(t)
+	setPoolLimit(t, st, "identity:auth-1", 1, slotAt.Add(time.Millisecond))
 	other := admission
 	other.InvocationID = "review-2"
 	if err := st.Read(ctx, func(tx *ReadTx) error {
@@ -498,9 +530,12 @@ func TestReviewGateExcludesItsOwnAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	execution := domain.ExecutionAdmission{InvocationID: "execution", AuthIdentityID: &admission.AuthIdentityID}
-	for step, limit := range []int{2, 1} {
+	for step, tc := range []struct{ limit, active int }{
+		{2, 1}, {domain.UnlimitedLaunches, 1}, {1, 2},
+	} {
+		limit := tc.limit
 		if err := st.Write(ctx, func(tx *WriteTx) error {
-			if step == 1 {
+			if tc.active == 2 {
 				if err := tx.RequireReviewUsagePoolCapacity(ctx, other); err != nil {
 					return err
 				}
@@ -515,11 +550,11 @@ func TestReviewGateExcludesItsOwnAdmission(t *testing.T) {
 		}
 		if err := st.Read(ctx, func(tx *ReadTx) error {
 			count, err := tx.ActiveUsagePoolSlotCount(ctx, "identity:auth-1")
-			if err != nil || count != step+1 {
+			if err != nil || count != tc.active {
 				t.Fatalf("held slots %d: %v", count, err)
 			}
 			err = tx.RequireUsagePoolCapacity(ctx, execution)
-			if (limit == 2 && err != nil) || (limit == 1 && !errors.Is(err, domain.ErrUsagePoolExhausted)) {
+			if (limit != 1 && err != nil) || (limit == 1 && !errors.Is(err, domain.ErrUsagePoolExhausted)) {
 				t.Fatalf("launch at limit %d: %v", limit, err)
 			}
 			return nil

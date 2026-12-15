@@ -1,8 +1,8 @@
 ---
 title: Freeside Project Plan
-revision: 168
+revision: 169
 status: active
-updated: 2026-12-14
+updated: 2026-12-15
 ---
 
 # Freeside
@@ -1415,8 +1415,8 @@ and task context out of the researcher's. The rejected alternatives are in the
 
 **Only shared resources bound throughput, never the project or the process**
 (revisions 125 and 163). A task waits only for a resource limit or for its own
-project's state. The limits are two: each usage pool's limits, its parallel
-executions and its calls per judgment site (item 2 below); and the cordoned
+project's state. The limits are two: each usage pool's optional launch
+cap and finite call limit per judgment site (item 2 below); and the cordoned
 count on each host, which covers every cordoned launch (every role and every
 cordoned check) and no call launch, beside which a host's memory pressure
 holds new launches (Machine Capacity; revisions 134, 137, 150, 155, and 163,
@@ -1439,11 +1439,11 @@ one on its usage pool. The records that carry them, `AuthIdentity`,
    second execution. A mutation still excludes or fences every running
    execution (#1585). An Antigravity enrollment's only store mutation is its
    sign-in, which the lease keeps apart from every run (Antigravity: A Sign-In the CLI Holds).
-2. Inference execution has a separate parallelism limit, declared on the usage
-   pool and counted per pool (revision 72). The provider enforces quota and
+2. Each usage pool has an optional launch cap. New pools start with
+   Unlimited launches. Existing caps stand (revision 169). The provider enforces quota and
    rate limits on the pool, not on one credential, so two credentials on one
    pool (two clients on one subscription, or keys under one organization in the
-   held `api_key_isolated` mode) share one limit. Every stage launch that
+   held `api_key_isolated` mode) share the same cap. Every stage launch that
    draws on a pool holds one slot from its admission until its run is proven
    ended: the specifier, researcher, implementer, remediator, reviewer, and
    shadow reviewer alike. A cordoned launch of any role holds its slot from
@@ -1456,15 +1456,16 @@ one on its usage pool. The records that carry them, `AuthIdentity`,
    calls a Section
    [5.13](#513-deterministic-components-judgment-calls-and-the-effect-registry)
    site runs at once is a second limit the operator sets on the pool, starting
-   at one, so calls can exceed a pool's parallel limit by at most that many
+   at one, so calls can exceed a finite launch cap by at most that many
    requests per site that draws on it. A call to a busy site waits its turn and
    never returns the site's fallback because another task is calling (revision
-   125). The operator records each pool's limits. Each daemon instance counts
-   only its own slots, so instances that draw on one pool (`prod` and `dev` on
-   one subscription) split its limit between the limits they record, and the
-   operator keeps their sum within what the provider tolerates. There is no
-   coordinator across instances, for the reason Machine Capacity gives. Setting
-   and raising a limit: [`daemon/README.md`, Set A Usage Pool's Parallel
+   125). The operator records each pool's limits, including Unlimited.
+   Each daemon instance counts only its own slots, so instances that draw on
+   one pool (`prod` and `dev` on one subscription) split any finite cap between
+   them. The operator keeps total concurrency within what the provider
+   tolerates, even without a cap. There is no coordinator across instances,
+   for the reason Machine Capacity gives. Setting or clearing a launch cap:
+   [`daemon/README.md`, Set A Usage Pool's Parallel
    Limit](../daemon/README.md#set-a-usage-pools-parallel-limit).
 
 If only one execution is safe, scheduling shows that constraint instead of
@@ -2190,9 +2191,9 @@ carded per-attempt choice, never silent: no default is inferred from enrollment
 order, recency, or availability. Cost owner is read from the selected
 enrollment's identity on every selection and recorded with it, so one project can
 attribute a review to one subscription and an implementation to another.
-Parallelism limits count per usage pool, not per identity, so two identities
-on one pool share its limit, and two pools of one provider add their limits
-(revision 72).
+Identities on one pool share its launch cap. Finite caps on separate pools
+of one provider add together. Any uncapped pool leaves the provider total
+uncapped by pool limits (revision 169).
 The operator owns compliance with each provider's terms for multi-account
 use; Freeside attributes usage to a named identity and neither endorses nor
 polices the arrangement (Section [14](#14-risks), subscription-terms drift).
@@ -2335,11 +2336,10 @@ terminal sandbox, which saw a read-only home and a scrubbed environment;
 whether one can open the CLI's memory is unproved (Section [14](#14-risks)).
 
 **Concurrency.** Runs share the one sign-in, each mounting the home
-read-only; two at once were measured, and the usage pool's parallelism limit
-bounds how many run. A writable mount, which only a sign-in takes, runs alone.
-So no run writes the store the others read. With a home per host, the runs on
-a host share that host's sign-in, and the pool's limit bounds the runs on
-every host together.
+read-only. New Antigravity pools have no launch cap by default. Only two
+simultaneous runs on one sign-in have been measured. A writable mount,
+which only a sign-in takes, runs alone. With a home per host, runs share
+that host's sign-in. Any finite pool cap applies across all hosts together.
 
 **Spend.** No Antigravity run spends purchased credits. The home's settings
 keep credit spending off, a launch refuses when they say otherwise, and
@@ -8532,8 +8532,7 @@ Phase 1B adds:
   #697);
 - convergence policy and the shadow arm;
 - provenance-gated EvidencePublisher;
-- `max_parallel_executions` per usage pool, visible to scheduling
-  (revision 72);
+- optional launch caps per usage pool, visible to scheduling (revision 169);
 - two Claude subscriptions as the execution capacity, routed by an
   operator-set policy (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), routing policy; revision 99): the
   usage observation per pool and window, the router above admission, the
@@ -8975,21 +8974,14 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 168 ("A1 Taper Replaces The Signet Mark"):
+Revision 169 ("Optional Usage Pool Launch Caps"):
 
-1. **The mark is A1 Taper** (Section [15](#15-naming-and-references), Visual
-   Identity): a legible F on a pointed spindle, ringed by a tapered orbit that
-   ends in a satellite. It replaces the signet box in the plan and the key the
-   app shipped, on the Mac and iPhone icons, the development icon, and the Mac
-   menu bar. The rule that the letter is only implied goes with them. The rule
-   that identity assets never depict the agent stays.
+1. **New pools allow unlimited launches.** Existing caps stand. Every stage
+   still counts against its pool, and judgment calls keep a separate finite
+   limit per site. Operators remain responsible for provider limits.
 
-Rejected: the original key, Latchkey, Daybreak 2, the other spindle cuts, and
-the spindle as an i. The name, typography, interface palette, and status
-behavior don't change.
-
-(Owner decision, 2026-12-14, #4739; the owner accepts the revision by merging
-its pull request; [decision note](../devlog/2026-12-14-1331-a1-taper-mark.md).)
+(Owner decision, 2026-12-15, #4780; the owner accepts the revision by merging
+its pull request; [decision note](../devlog/2026-12-15-1233-unlimited-pool-launches.md).)
 
 ## 14. Risks
 

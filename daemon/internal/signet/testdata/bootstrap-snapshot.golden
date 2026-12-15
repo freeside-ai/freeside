@@ -492,7 +492,7 @@
       "pool": {
         "id": "spare",
         "provider": "anthropic",
-        "max_parallel_executions": 1,
+        "max_parallel_executions": -1,
         "max_calls_per_site": 1,
         "auth_identity_ids": [],
         "plan": null,

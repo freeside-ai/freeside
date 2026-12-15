@@ -5759,3 +5759,12 @@ behavior don't change.
 
 (Owner decision, 2026-12-14, #4739; the owner accepts the revision by merging
 its pull request; [decision note](../../devlog/2026-12-14-1331-a1-taper-mark.md).)
+
+## Revision 169 ("Optional Usage Pool Launch Caps"):
+
+1. **New pools allow unlimited launches.** Existing caps stand. Every stage
+   still counts against its pool, and judgment calls keep a separate finite
+   limit per site. Operators remain responsible for provider limits.
+
+(Owner decision, 2026-12-15, #4780; the owner accepts the revision by merging
+its pull request; [decision note](../../devlog/2026-12-15-1233-unlimited-pool-launches.md).)

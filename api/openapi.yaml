@@ -25,8 +25,8 @@ info:
   # - Raise the floor with the level, unless the daemon deliberately keeps
   #   serving the old shape; an app below the floor refuses to sync.
   # Keep each on its own line in exactly this form; the scripts read them.
-  x-compatibility-level: 7
-  x-compatibility-floor: 0
+  x-compatibility-level: 8
+  x-compatibility-floor: 8
   description: |
     **Provisional.** This schema is provisional until exercised by real
     clients (plan §11 Wave 0; the decision record lives in
@@ -1932,8 +1932,8 @@ components:
           minLength: 1
         max_parallel_executions:
           type: integer
-          minimum: 1
-          description: How many ward launches may hold a slot on the pool at once.
+          minimum: -1
+          description: -1 means unlimited parallel launches. Zero is refused.
         max_calls_per_site:
           type: integer
           minimum: 1
@@ -6923,7 +6923,8 @@ components:
           minLength: 1
         max_parallel_executions:
           type: integer
-          minimum: 1
+          minimum: -1
+          description: -1 means unlimited parallel launches. Zero is refused.
         max_calls_per_site:
           type: integer
           minimum: 1
@@ -7140,16 +7141,19 @@ components:
           minLength: 1
         requested_max_parallel_executions:
           type: integer
-          minimum: 1
+          minimum: -1
+          description: -1 means unlimited parallel launches. Zero is refused.
         requested_max_calls_per_site:
           type: integer
           minimum: 1
         previous_max_parallel_executions:
           type: integer
-          minimum: 1
+          minimum: -1
+          description: -1 means unlimited parallel launches. Zero is refused.
         max_parallel_executions:
           type: integer
-          minimum: 1
+          minimum: -1
+          description: -1 means unlimited parallel launches. Zero is refused.
         previous_max_calls_per_site:
           type: integer
           minimum: 1

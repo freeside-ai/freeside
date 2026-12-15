@@ -1614,8 +1614,9 @@ enum MockContractValidation {
             case .set_pool_limit(let payload):
                 guard !payload.pool.isEmpty,
                     payload.max_parallel_executions != nil || payload.max_calls_per_site != nil,
-                    (payload.max_parallel_executions ?? 1) > 0, (payload.max_calls_per_site ?? 1) > 0
-                else { throw malformed("Supply a pool and one or both positive limits.") }
+                    payload.max_parallel_executions.map(LaunchLimit.valid) ?? true,
+                    (payload.max_calls_per_site ?? 1) > 0
+                else { throw malformed("Supply a pool and at least one valid limit.") }
             case .reassign_collector(let payload):
                 guard !payload.pool.isEmpty, !payload.enrollment_id.isEmpty else {
                     throw malformed("empty pool or enrollment")

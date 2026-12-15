@@ -78,18 +78,36 @@ struct PoolLimitRow: View {
                         ? "No identities" : pool.auth_identity_ids.joined(separator: ", "))
             )
             .foregroundStyle(Color.inkDim)
-            field("Parallel launches", current: pool.max_parallel_executions, text: $draft.launches)
-            field("Judgment calls per site", current: pool.max_calls_per_site, text: $draft.calls)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Parallel launches · Current: \(LaunchLimit.label(pool.max_parallel_executions))")
+                if rendersInteractiveControls {
+                    Toggle("Set to Unlimited", isOn: $draft.unlimited)
+                        .disabled(pending != nil)
+                } else {
+                    Label("Set to Unlimited", systemImage: draft.unlimited ? "checkmark.square.fill" : "square")
+                }
+                if !draft.unlimited {
+                    field("Parallel launches", text: $draft.launches)
+                }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Judgment calls per site · Current: \(String(pool.max_calls_per_site))")
+                field("Judgment calls per site", text: $draft.calls)
+            }
             if let pending {
                 Text(model.sending ? "Saving…" : model.pending?.receipt == nil ? "Unconfirmed" : "Waiting for sync…")
-                if let launches = pending.max_parallel_executions { Text("Requested launches: \(launches)") }
+                if let launches = pending.max_parallel_executions {
+                    Text("Requested launches: \(LaunchLimit.label(launches))")
+                }
                 if let calls = pending.max_calls_per_site { Text("Requested calls per site: \(calls)") }
                 if !model.sending, model.pending?.receipt == nil {
                     Button("Retry") { Task { await model.retry() } }
                 }
             } else {
                 if draft != PoolLimitDraft(), draft.payload(for: pool.id) == nil {
-                    Text("Enter a positive whole number or leave the field blank.")
+                    Text(
+                        "Enter a positive whole number or leave the field blank. To clear the launch cap, select Set to Unlimited."
+                    )
                 }
                 Button("Save Limits") {
                     guard let payload = draft.payload(for: pool.id) else { return }
@@ -113,26 +131,23 @@ struct PoolLimitRow: View {
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? Color.accentText : Color.itemBorder))
     }
 
-    private func field(_ label: String, current: Int, text: Binding<String>) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("\(label) · Current: \(String(current))")
-            Group {
-                if rendersInteractiveControls {
-                    TextField("Keep current limit", text: text)
-                        .accessibilityLabel(label)
-                        .textFieldStyle(.plain)
-                        .disabled(pending != nil)
-                        #if os(iOS)
-                            .keyboardType(.numberPad)
-                        #endif
-                } else {
-                    Text(text.wrappedValue.isEmpty ? "Keep current limit" : text.wrappedValue)
-                        .foregroundStyle(text.wrappedValue.isEmpty ? Color.inkDim : Color.ink)
-                }
+    private func field(_ label: String, text: Binding<String>) -> some View {
+        Group {
+            if rendersInteractiveControls {
+                TextField("Keep current limit", text: text)
+                    .accessibilityLabel(label)
+                    .textFieldStyle(.plain)
+                    .disabled(pending != nil)
+                    #if os(iOS)
+                        .keyboardType(.numberPad)
+                    #endif
+            } else {
+                Text(text.wrappedValue.isEmpty ? "Keep current limit" : text.wrappedValue)
+                    .foregroundStyle(text.wrappedValue.isEmpty ? Color.inkDim : Color.ink)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(8)
-            .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.itemBorder))
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(8)
+        .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.itemBorder))
     }
 }

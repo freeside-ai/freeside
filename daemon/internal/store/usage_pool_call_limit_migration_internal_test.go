@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -57,13 +58,12 @@ func TestUsagePoolCallLimitMigrationWritesOne(t *testing.T) {
 
 	for _, seed := range seeds {
 		var provider, at, body string
-		var limit int
-		if err := db.QueryRowContext(ctx, `SELECT provider, max_parallel_executions, recorded_at, body
-			FROM usage_pools WHERE id = ?`, seed.id).Scan(&provider, &limit, &at, &body); err != nil {
+		if err := db.QueryRowContext(ctx, `SELECT provider, recorded_at, body
+			FROM usage_pools WHERE id = ?`, seed.id).Scan(&provider, &at, &body); err != nil {
 			t.Fatalf("read %s: %v", seed.id, err)
 		}
-		if provider != seed.provider || limit != seed.limit || at != recordedAt {
-			t.Errorf("%s columns = %s, %d, %s; want them unchanged", seed.id, provider, limit, at)
+		if provider != seed.provider || at != recordedAt {
+			t.Errorf("%s columns = %s, %s; want them unchanged", seed.id, provider, at)
 		}
 		var got, want map[string]any
 		if err := json.Unmarshal([]byte(body), &got); err != nil {
@@ -89,5 +89,64 @@ func TestUsagePoolCallLimitMigrationWritesOne(t *testing.T) {
 		if record.Pool != wantPool {
 			t.Errorf("%s pool = %#v, want %#v", seed.id, record.Pool, wantPool)
 		}
+	}
+}
+
+func TestUnlimitedLaunchMigrationPreservesFinitePoolsAndObservation(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st := openObservationStore(t)
+	pools := []domain.UsagePool{
+		{ID: observedPool, Provider: domain.AuthProviderOpenAI, MaxParallelExecutions: 1, MaxCallsPerSite: 3},
+		{ID: "pool-4", Provider: domain.AuthProviderClaude, MaxParallelExecutions: 4, MaxCallsPerSite: 2},
+	}
+	for _, pool := range pools {
+		if err := st.Write(ctx, func(tx *WriteTx) error { return tx.RecordUsagePool(ctx, pool, observationAt) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	observation := collectedObservation(collectorReading("session", 1))
+	if err := writeObservation(st, t, observation, observationAt); err != nil {
+		t.Fatal(err)
+	}
+	execAll(t, ctx, st.db,
+		`ALTER TABLE usage_pools ADD COLUMN max_parallel_executions INTEGER NOT NULL DEFAULT 1 CHECK (max_parallel_executions >= 1)`,
+		`UPDATE usage_pools SET max_parallel_executions = json_extract(body, '$.pool.max_parallel_executions')`,
+		`DELETE FROM schema_migrations WHERE name = '0175_usage_pool_unlimited_launches.sql'`)
+	type stored struct{ provider, at, body string }
+	snapshot := func(id domain.UsagePoolID) stored {
+		t.Helper()
+		var row stored
+		if err := st.db.QueryRowContext(ctx, `SELECT provider, recorded_at, body FROM usage_pools WHERE id = ?`, id).Scan(&row.provider, &row.at, &row.body); err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	before := map[domain.UsagePoolID]stored{}
+	for _, pool := range pools {
+		before[pool.ID] = snapshot(pool.ID)
+	}
+	revision, err := st.ServerState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := migrate(ctx, st.db, migrations.FS); err != nil {
+		t.Fatal(err)
+	}
+	assertAtHead(t, st.db)
+	if after, err := st.ServerState(ctx); err != nil || after.Revision != revision.Revision {
+		t.Fatalf("revision after migration: %+v %v", after, err)
+	}
+	for _, pool := range pools {
+		if snapshot(pool.ID) != before[pool.ID] || readPool(t, st, pool.ID) != pool {
+			t.Errorf("migration changed pool %s", pool.ID)
+		}
+	}
+	if got := mustReadObservation(st, t, observedPool); !reflect.DeepEqual(got, observation) {
+		t.Errorf("observation changed: %+v", got)
+	}
+	var violations int
+	if err := st.db.QueryRowContext(ctx, "SELECT count(*) FROM pragma_foreign_key_check").Scan(&violations); err != nil || violations != 0 {
+		t.Fatalf("foreign key violations: %d, %v", violations, err)
 	}
 }

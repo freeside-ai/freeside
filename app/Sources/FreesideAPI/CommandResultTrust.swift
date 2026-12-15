@@ -1,5 +1,17 @@
 import Foundation
 
+package enum LaunchLimit {
+    package static let unlimited = -1
+
+    package static func valid(_ value: Int) -> Bool {
+        value == unlimited || value > 0
+    }
+
+    package static func label(_ value: Int) -> String {
+        value == unlimited ? "Unlimited" : String(value)
+    }
+}
+
 public enum CommandResultTrust {
     public static func accepts(
         _ result: Components.Schemas.CommandResult,
@@ -80,8 +92,8 @@ public enum CommandResultTrust {
                 payload.max_parallel_executions != nil || payload.max_calls_per_site != nil,
                 record.requested_max_parallel_executions == payload.max_parallel_executions,
                 record.requested_max_calls_per_site == payload.max_calls_per_site,
-                record.previous_max_parallel_executions > 0, record.previous_max_calls_per_site > 0,
-                record.max_parallel_executions > 0, record.max_calls_per_site > 0
+                LaunchLimit.valid(record.previous_max_parallel_executions), record.previous_max_calls_per_site > 0,
+                LaunchLimit.valid(record.max_parallel_executions), record.max_calls_per_site > 0
             else { return false }
             return record.max_parallel_executions
                 == (payload.max_parallel_executions ?? record.previous_max_parallel_executions)

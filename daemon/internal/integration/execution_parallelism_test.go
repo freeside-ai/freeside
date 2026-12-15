@@ -51,6 +51,53 @@ func TestUsagePoolParallelismEnforcesLimitsAndCompletionRelease(t *testing.T) {
 	}
 	requireUsagePoolHold(t, observeProductionRun(t, f.store, held.Run.ID).Hold, identity.EffectiveUsagePool())
 
+	setLimit := func(limit int, at time.Time) {
+		t.Helper()
+		if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
+			_, err := tx.SetUsagePoolLimits(ctx, identity.EffectiveUsagePool(), &limit, nil, at)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setLimit(domain.UnlimitedLaunches, admittedAt.Add(time.Second))
+	if result, err := f.engine.Reconcile(ctx); err != nil || result.InvocationsStarted != 1 {
+		t.Fatalf("after clearing cap: %+v, %v", result, err)
+	}
+	review := fake.ReviewAdmission(domain.RoleReviewer, first.Run.ID, "parallel-review")
+	review.AuthIdentityID = identity.ID
+	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
+		if err := tx.RequireReviewUsagePoolCapacity(ctx, review); err != nil {
+			return err
+		}
+		return tx.PutReviewAdmission(ctx, review)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	setLimit(1, admittedAt.Add(2*time.Second))
+	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+		active, err := tx.ActiveUsagePoolSlotCount(ctx, identity.EffectiveUsagePool())
+		if err == nil && active != 3 {
+			t.Fatalf("active launches = %d, want two executions and a review", active)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	third := submit("run-parallel-1-2")
+	if result, err := f.engine.Reconcile(ctx); err != nil || result.InvocationsStarted != 0 {
+		t.Fatalf("after lowering cap: %+v, %v", result, err)
+	}
+	requireUsagePoolHold(t, observeProductionRun(t, f.store, third.Run.ID).Hold, identity.EffectiveUsagePool())
+	if err := f.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		return tx.ReleaseReviewSlot(ctx, review.InvocationID, review.AdmittedAt.Add(time.Minute))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	setLimit(2, admittedAt.Add(3*time.Second))
+	if result, err := f.engine.Reconcile(ctx); err != nil || result.InvocationsStarted != 0 {
+		t.Fatalf("both slots should still be held: %+v, %v", result, err)
+	}
 	var admission domain.ExecutionAdmission
 	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
 		var err error

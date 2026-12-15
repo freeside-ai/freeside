@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -77,8 +78,18 @@ func parseSetPoolLimitConfig(args []string, output io.Writer) (setPoolLimitConfi
 	flags.SetOutput(output)
 	flags.StringVar(&cfg.DBPath, "db", "", "existing SQLite database path (required)")
 	flags.StringVar(&pool, "pool", "", "recorded usage pool id, as auth list prints it (required)")
-	flags.IntVar(&cfg.MaxParallelExecutions, "max-parallel-executions", 0,
-		"launches the pool may run at once, at least 1")
+	flags.Func("max-parallel-executions", "parallel launches, unlimited or a positive integer", func(value string) error {
+		if value == "unlimited" {
+			cfg.MaxParallelExecutions = domain.UnlimitedLaunches
+			return nil
+		}
+		limit, err := strconv.Atoi(value)
+		if err != nil || limit < 1 {
+			return errors.New("must be at least 1 or unlimited")
+		}
+		cfg.MaxParallelExecutions = limit
+		return nil
+	})
 	flags.IntVar(&cfg.MaxCallsPerSite, "max-calls-per-site", 0,
 		"judgment calls one inference site may run at once on the pool, at least 1")
 	if err := flags.Parse(args); err != nil {
@@ -97,9 +108,6 @@ func parseSetPoolLimitConfig(args []string, output io.Writer) (setPoolLimitConfi
 	flags.Visit(func(f *flag.Flag) { given[f.Name] = true })
 	if !given["max-parallel-executions"] && !given["max-calls-per-site"] {
 		return setPoolLimitConfig{}, errors.New("-max-parallel-executions or -max-calls-per-site is required")
-	}
-	if given["max-parallel-executions"] && cfg.MaxParallelExecutions < 1 {
-		return setPoolLimitConfig{}, errors.New("-max-parallel-executions must be at least 1")
 	}
 	if given["max-calls-per-site"] && cfg.MaxCallsPerSite < 1 {
 		return setPoolLimitConfig{}, errors.New("-max-calls-per-site must be at least 1")

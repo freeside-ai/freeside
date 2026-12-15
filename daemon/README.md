@@ -3363,10 +3363,11 @@ gets the descriptive Source issue link either way. Decision record:
 ### Set A Usage Pool's Parallel Limit
 
 On Mac and iPhone, open **Settings → Agents → Pool Limits** to inspect every
-recorded pool. An operator can enter one or both limits and choose **Save
-Limits**. Leave a field blank to keep its current value, including a change
-another device made while the editor was open. A task queued for a known
-pool links to its limits. Lowering a limit leaves active work alone.
+recorded pool. Select **Set to Unlimited** to clear the launch cap or enter
+positive limits and choose **Save Limits**. To keep the latest value, leave
+the field blank and leave **Set to Unlimited** off for launches. This
+preserves edits from other devices. A task queued for a known pool links
+to its limits. Lowering a limit leaves active work alone.
 The paired command records a receipt even when the pool stays unchanged.
 Both the app and CLI update the same pool in a transaction. Other clients
 pick up changes on their next heartbeat.
@@ -3374,28 +3375,31 @@ pick up changes on their next heartbeat.
 `freesided set-pool-limit` records a newer revision of a usage pool that
 changes only the limits it is given:
 
-- **`-max-parallel-executions`:** the number of launches the pool may run at
-  once. Execution and review launches both count against it.
+- **`-max-parallel-executions`:** a positive number or `unlimited`. Execution
+  and review launches both count against it.
 - **`-max-calls-per-site`:** the number of judgment calls one inference site
   (adjudication, naming, triage, and the others) may run at once on the
   pool's credentials. A call to a site at its limit waits its turn; it never
   returns the site's fail-safe because another task is calling. The wait
   doesn't count against the call's timeout, and a call abandoned at its
   timeout keeps its place until the provider call ends. Calls hold no
-  launch slot, so calls can exceed the launch limit by at most this many
+  launch slot, so calls can exceed a finite launch cap by at most this many
   requests per site.
 
 Give one or both. The limits are the pool's, not an identity's: identities
 sharing a pool share them. An identity with no recorded `usage_pool` has a
 pool of its own named `identity:<auth-identity>`, the id `freesided auth
-list` prints with both limits. New pools start at 1 for each, and an
-identity that joins a pool never raises either limit: the pool takes the
-lower of its own and the one the identity brings. The command works whether
-`freesided` is stopped or running; a running daemon applies a new launch
-limit at its next admission and a new call limit at the next call that
-arrives or ends. It refuses a pool the store has not recorded, and it prints
-each limit before and after as JSON. Repeating the current limits writes
-nothing.
+list` prints with both limits. New pools start with Unlimited launches and
+one call per site. JSON uses `-1` for Unlimited. The CLI refuses numeric `-1`.
+A new member leaves an existing pool unchanged. A moving identity carries
+its limits to a new pool. When pools merge, the lower limit wins separately
+for launches and calls. Every finite cap is lower than Unlimited.
+
+The command works whether `freesided` is stopped or running. A running
+daemon applies a new launch limit at its next admission and a new call
+limit at the next call that arrives or ends. It refuses a pool the store
+has not recorded, and it prints each limit before and after as JSON.
+Repeating the current limits writes nothing.
 
 ```sh
 freesided set-pool-limit \
@@ -3405,33 +3409,35 @@ freesided set-pool-limit \
   -max-calls-per-site 2
 ```
 
-A launch at the limit waits under a `usage_pool_exhausted` hold naming the
-pool and starts when a slot frees. An execution keeps its slot until its runtime
-is proved gone, and a cancelled review keeps its slot until its containers are
-proved absent.
+When the active count reaches a finite cap, a `usage_pool_exhausted` hold
+names the pool. New launches wait until the count drops below the cap or
+the cap clears. An execution keeps its slot until its runtime is proved
+gone, and a cancelled review keeps its slot until its containers are proved
+absent.
 
-A Codex identity enrolled before usage pools has a pool at limit 1, so its
-reviews run one at a time until you raise that pool's limit with this command.
+Previously migrated Codex pools retain their recorded limits, including 1.
+A fresh writer pool created by `freesided auth prepare` starts Unlimited.
+Repeating preparation skips matching identities.
 
-Characterizing an identity into a shared pool never raises concurrency: the
-pool takes the lower of its limit and the limit the identity brings.
+**Writers on one identity run side by side.** Claude writers mount the
+setup token read-only and share a read hold (#1585). Replacing the token
+requires an exclusive lease. Lower the cap if needed to let readers drain.
+Simultaneous Codex review starts can compete for an exclusive lease until
+the container runs. The engine retries a transient conflict. Only two
+simultaneous Antigravity runs on one sign-in have been measured. Use
+`-max-parallel-executions 2` to stay within that range.
 
-**Writers on one identity run side by side.** A warded Claude writer mounts
-its identity's setup token read-only, so its handoff takes the identity's
-shared read hold, not the exclusive mutation lease that auth-store changes
-such as enrollment and refresh take (#1585). The pool's
-`-max-parallel-executions` bounds how many of its launches run at once,
-writers included: one past the limit waits under `usage_pool_exhausted`. A
-warded writer also reserves from the memory budget, and a cordoned or
-uncordoned writer takes a place in its host's cordoned count (Bound
-Container Memory).
+A warded writer reserves from the memory budget. A cordoned or uncordoned
+writer takes a place in its host's cordoned count. See
+[Bound Container Memory](#bound-container-memory).
 
-`freesided auth prepare` records the writer identity at 1 on a fresh state root and never rewrites a recorded identity. After a
-raise, watch the daemon log and the paired clients for auth, rate-limit, or
-credential failures. On any such failure, set the limit back to the last value
-that ran cleanly, or to 1. The
-[decision note](../devlog/2026-09-28-1220-identity-limit-rollout.md) records
-why this rollout check replaced the provider-overlap experiment.
+When concurrent work starts or increases, even on a fresh root, watch the
+daemon log and paired clients for auth, rate-limit, or credential failures.
+If any appear, set a finite cap in **Settings → Agents → Pool Limits** or
+with `-max-parallel-executions N`. Use the last finite value that ran
+cleanly, or 1 if none is known. Running work continues. New launches wait
+until the active count falls below the cap. See the
+[decision note](../devlog/2026-12-15-1233-unlimited-pool-launches.md).
 
 ### Bound Container Memory
 

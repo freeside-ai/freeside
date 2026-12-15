@@ -390,7 +390,7 @@ type PoolLimitChangeReceipt struct {
 }
 
 func ValidPoolLimits(launches, calls *int) bool {
-	return (launches != nil || calls != nil) && (launches == nil || *launches > 0) && (calls == nil || *calls > 0)
+	return (launches != nil || calls != nil) && (launches == nil || ValidLaunchLimit(*launches)) && (calls == nil || *calls > 0)
 }
 
 func (r PoolLimitChangeReceipt) Validate() error {
@@ -404,7 +404,7 @@ func (r PoolLimitChangeReceipt) Validate() error {
 		return ErrMissingTimestamp
 	}
 	launches, calls := r.RequestedMaxParallelExecutions, r.RequestedMaxCallsPerSite
-	if !ValidPoolLimits(launches, calls) || r.PreviousMaxParallelExecutions < 1 || r.PreviousMaxCallsPerSite < 1 {
+	if !ValidPoolLimits(launches, calls) || !ValidLaunchLimit(r.PreviousMaxParallelExecutions) || r.PreviousMaxCallsPerSite < 1 {
 		return ErrNonPositive
 	}
 	expectedLaunches, expectedCalls := r.PreviousMaxParallelExecutions, r.PreviousMaxCallsPerSite

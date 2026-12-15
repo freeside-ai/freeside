@@ -7,7 +7,7 @@
 // The WIP cap counts a project's work-in-progress tasks from recorded task
 // lifecycle facts, not runs, so two runs of one task use one slot.
 // PolicyRunWIPCap keeps its run-named key for policy compatibility and is
-// separate from UsagePool.MaxParallelExecutions, which caps a usage pool's
+// separate from UsagePool.MaxParallelExecutions, which can cap a usage pool's
 // parallel executions. MaxRunWIPCap fails closed on an implausible cap rather
 // than treating it as unlimited, because the cap bounds concurrent autonomous
 // runs.

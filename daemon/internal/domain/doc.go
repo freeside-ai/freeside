@@ -397,10 +397,10 @@
 //
 // A UsagePool represents the provider quota pool execution limits count
 // against (plan §5.4). Providers enforce limits on the pool rather than one
-// credential, so identities on one pool share one limit, and separate daemon
-// instances split that limit because each counts only its own slots. Judgment
-// calls hold no execution slot. A judgment call past MaxCallsPerSite waits its
-// turn instead of falling back.
+// credential, so identities on one pool share an optional launch cap. Separate
+// daemon instances split finite caps because each counts only its own slots.
+// Judgment calls hold no execution slot. A judgment call past MaxCallsPerSite
+// waits its turn instead of falling back.
 //
 // UsageObservation rows are append-only, numbers-only telemetry separating
 // plan §8's resource measures; they never authorize admission, quota, or

@@ -67,7 +67,8 @@ public enum UsageFixtures {
             .init(
                 as_of_revision: 1, entity_version: 0,
                 pool: .init(
-                    id: unrecordedPoolID, provider: "anthropic", max_parallel_executions: 1, max_calls_per_site: 3,
+                    id: unrecordedPoolID, provider: "anthropic", max_parallel_executions: LaunchLimit.unlimited,
+                    max_calls_per_site: 3,
                     auth_identity_ids: [],
                     enrollments: [], model_windows: [], windows: [], recorded_exhausted_marks: [])),
         ]
