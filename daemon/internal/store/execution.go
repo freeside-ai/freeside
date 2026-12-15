@@ -56,6 +56,22 @@ SELECT EXISTS (SELECT 1 FROM execution_exports WHERE invocation_id = ?1)
     OR EXISTS (SELECT 1 FROM export_rejections WHERE invocation_id = ?1)
     OR EXISTS (SELECT 1 FROM current_import_starts WHERE invocation_id = ?1)`
 
+	listUnstartedDispatchedExecutionsSQL = `
+SELECT admission.invocation_id
+FROM execution_admissions AS admission
+JOIN outbox AS dispatch
+    ON dispatch.idempotency_key = admission.invocation_id
+WHERE dispatch.status = 'dispatched'
+  AND NOT EXISTS (SELECT 1 FROM execution_exports WHERE invocation_id = admission.invocation_id)
+  AND NOT EXISTS (SELECT 1 FROM execution_outcomes WHERE invocation_id = admission.invocation_id)
+  AND NOT EXISTS (SELECT 1 FROM export_rejections WHERE invocation_id = admission.invocation_id)
+  AND NOT EXISTS (SELECT 1 FROM current_import_starts WHERE invocation_id = admission.invocation_id)
+  AND NOT EXISTS (
+      SELECT 1 FROM run_milestones AS started
+      WHERE started.run_id = admission.run_id AND started.kind = 'invocation_started'
+        AND started.invocation_id = admission.invocation_id)
+ORDER BY admission.rowid`
+
 	listRunExecutionAttemptsSQL = `
 SELECT invocation_id, stage_id FROM execution_admissions WHERE run_id = ? ORDER BY rowid`
 
@@ -474,6 +490,14 @@ func (tx *ReadTx) GetExecutionAdmissionRecord(
 			"get execution admission record %q: %w", id, errRowInconsistent)
 	}
 	return admission, nil
+}
+
+func (tx *ReadTx) ListUnstartedDispatchedExecutions(ctx context.Context) ([]domain.InvocationID, error) {
+	ids, err := queryIDs[domain.InvocationID](ctx, tx, listUnstartedDispatchedExecutionsSQL)
+	if err != nil {
+		return nil, fmt.Errorf("list dispatched executions with nothing recorded: %w", err)
+	}
+	return ids, nil
 }
 
 func (tx *ReadTx) ListRunExecutionAdmissions(ctx context.Context, runID domain.RunID) ([]domain.ExecutionAdmission, error) {
