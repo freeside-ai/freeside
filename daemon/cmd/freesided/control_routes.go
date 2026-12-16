@@ -199,16 +199,23 @@ func (p *pairingControl) registerStartRoutes(mux *http.ServeMux, attention *sign
 		}
 		return attention.RestartReadiness(ctx)
 	})
-	p.registerUpdateReadinessRoute(mux, attention)
+	p.registerUpdateReadinessRoutes(mux, attention)
 }
 
-func (p *pairingControl) registerUpdateReadinessRoute(mux *http.ServeMux, attention *signet.Service) {
+func (p *pairingControl) registerUpdateReadinessRoutes(mux *http.ServeMux, attention *signet.Service) {
 	p.handle(mux, updateDrainReadinessRoute, func(ctx context.Context, body json.RawMessage) (any, error) {
 		request, err := decodeControlPayload[updateReadinessRequest](body)
 		if err != nil {
 			return nil, err
 		}
 		return updateReadinessInDaemon(ctx, attention, launcherBuild, request)
+	})
+	p.handle(mux, updateDrainStatusRoute, func(ctx context.Context, body json.RawMessage) (any, error) {
+		request, err := decodeControlPayload[updateReadinessRequest](body)
+		if err != nil {
+			return nil, err
+		}
+		return drainStatusInDaemon(ctx, attention, launcherBuild, request)
 	})
 }
 
@@ -344,7 +351,7 @@ func (p *pairingControl) registerControlRoutes(
 		}
 		return updateDrainInDaemon(ctx, updateDrain, cancelRootImplementations, attention, cfg.Action)
 	})
-	p.registerUpdateReadinessRoute(mux, attention)
+	p.registerUpdateReadinessRoutes(mux, attention)
 	p.handle(mux, "/tasks/reattempt", func(ctx context.Context, body json.RawMessage) (any, error) {
 		cfg, err := decodeControlPayload[reattemptCommandConfig](body)
 		if err != nil {

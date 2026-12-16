@@ -80,6 +80,15 @@ func TestDecisionMadeDuringStartChecksRunsOnceTheyFinish(t *testing.T) {
 		if _, err := runDrainCommand(ctx, drainCommandConfig{DBPath: dbPath, Action: drainStatus}); err != nil {
 			t.Errorf("drain -status while checking: %v", err)
 		}
+		for _, updateTarget := range []bool{false, true} {
+			status, err := runDrainStatusCommand(ctx, dbPath, updateTarget)
+			_, plain := status.(plainDrainStatus)
+			_, update := status.(drainStatusResponse)
+			if err != nil || plain == updateTarget || update != updateTarget {
+				t.Errorf("drain -status with update target %t while checking = %T, %v; want the detailed status",
+					updateTarget, status, err)
+			}
+		}
 		_, err = runDrainCommand(ctx, drainCommandConfig{DBPath: dbPath, Action: drainRequest})
 		requireStartChecksRefusal(t, "drain", err)
 		requireStartChecksRefusal(t, "pairing-code",

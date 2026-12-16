@@ -11,13 +11,16 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
+	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
 const (
 	updateDrainRoute          = "/update-drain"
 	updateDrainReadinessRoute = "/update-drain/readiness"
+	updateDrainStatusRoute    = "/update-drain/status"
 )
 
 type drainAction string
@@ -49,8 +52,8 @@ func runDrainMain(args []string) {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	var readiness any
-	if cfg.UpdateTarget {
-		readiness, err = runUpdateReadinessCommand(ctx, cfg.DBPath, launcherBuild)
+	if cfg.Action == drainStatus {
+		readiness, err = runDrainStatusCommand(ctx, cfg.DBPath, cfg.UpdateTarget)
 	} else {
 		readiness, err = runDrainCommand(ctx, cfg)
 	}
@@ -122,6 +125,16 @@ type updateReadinessResponse struct {
 	CordonedLaunchesKept int `json:"cordoned_launches_kept"`
 }
 
+type drainStatusResponse struct {
+	updateReadinessResponse
+	BlockerDetails []store.RestartBlockerDetail `json:"blocker_details"`
+}
+
+type plainDrainStatus struct {
+	signet.RestartReadinessResponse
+	BlockerDetails []store.RestartBlockerDetail `json:"blocker_details"`
+}
+
 func validateDrainConfig(cfg drainCommandConfig) error {
 	switch {
 	case cfg.DBPath == "":
@@ -150,15 +163,46 @@ func runDrainCommand(ctx context.Context, cfg drainCommandConfig) (signet.Restar
 	return readiness, nil
 }
 
-func runUpdateReadinessCommand(
-	ctx context.Context, dbPath, targetLauncherBuild string,
-) (updateReadinessResponse, error) {
+func runDrainStatusCommand(ctx context.Context, dbPath string, updateTarget bool) (any, error) {
 	access, err := openDrainControl(dbPath)
 	if err != nil {
-		return updateReadinessResponse{}, err
+		return nil, err
 	}
 	defer func() { _ = access.Close() }()
-	return updateReadinessFromDaemon(ctx, access.client, targetLauncherBuild)
+	return drainStatusFromDaemon(ctx, access.client, updateTarget, launcherBuild)
+}
+
+func drainStatusFromDaemon(
+	ctx context.Context, client *controlClient, updateTarget bool, targetLauncherBuild string,
+) (any, error) {
+	request := updateReadinessRequest{}
+	if updateTarget {
+		request.TargetLauncherBuild = targetLauncherBuild
+	}
+	var status drainStatusResponse
+	err := client.call(ctx, updateDrainStatusRoute, request, &status)
+	switch {
+	case err == nil && updateTarget:
+		return status, nil
+	case err == nil:
+		return plainDrainStatus{RestartReadinessResponse: status.RestartReadinessResponse, BlockerDetails: status.BlockerDetails}, nil
+	case !daemonLacksRoute(err):
+		return nil, err
+	case updateTarget:
+		return updateReadinessFromDaemon(ctx, client, targetLauncherBuild)
+	}
+	var readiness signet.RestartReadinessResponse
+	if err := client.call(ctx, updateDrainRoute,
+		drainCommandConfig{DBPath: client.dbPath, Action: drainStatus}, &readiness); err != nil {
+		return nil, err
+	}
+	return readiness, nil
+}
+
+func daemonLacksRoute(err error) bool {
+	var refused controlHTTPError
+	return errors.As(err, &refused) && refused.routeMissing() ||
+		errors.Is(err, daemoncompose.ErrStartChecksRunning)
 }
 
 func updateReadinessFromDaemon(
@@ -201,6 +245,17 @@ func updateReadinessInDaemon(
 	}
 	readiness, kept, err := attention.UpdateRestartReadiness(ctx)
 	return updateReadinessResponse{RestartReadinessResponse: readiness, CordonedLaunchesKept: kept}, err
+}
+
+func drainStatusInDaemon(
+	ctx context.Context, attention *signet.Service, runningLauncherBuild string, request updateReadinessRequest,
+) (drainStatusResponse, error) {
+	keep := sameLauncherBuild(runningLauncherBuild, request.TargetLauncherBuild)
+	readiness, details, kept, err := attention.RestartReadinessReport(ctx, keep)
+	return drainStatusResponse{
+		updateReadinessResponse: updateReadinessResponse{RestartReadinessResponse: readiness, CordonedLaunchesKept: kept},
+		BlockerDetails:          details,
+	}, err
 }
 
 func sameLauncherBuild(running, target string) bool {
