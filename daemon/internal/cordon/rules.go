@@ -88,6 +88,9 @@ func renderRules(cfg Config, class domain.RunnerBackendClass, launcher string) (
 		}
 		b.WriteString(")\n")
 	}
+	if cfg.codexSource != "" && cfg.CodexCLI == retainedCodexPath(filepath.Dir(cfg.RunsRoot), cfg.CodexCLISHA256) {
+		fmt.Fprintf(&b, "(allow file-read-data file-read-xattr (literal %s))\n", sbString(cfg.CodexCLI))
+	}
 	if launcher != "" {
 		b.WriteString("\n;; The program whose approvals the run is kept from. A run can't start,\n")
 		b.WriteString(";; read, copy, link, or replace it.\n")

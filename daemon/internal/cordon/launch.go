@@ -311,6 +311,11 @@ func (b *Backend) askBeforeJob(ctx context.Context, requireProof bool) error {
 	if requireProof {
 		return b.probeBeforeJob(ctx)
 	}
+	if b.cfg.codexSource != "" {
+		if err := b.cfg.checkCodexPin(); err != nil {
+			return failure("Codex CLI pin", "%v", err)
+		}
+	}
 	return b.programRefusal(ctx)
 }
 
