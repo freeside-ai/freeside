@@ -626,7 +626,8 @@ func (p *CordonAdapterProof) prepare(
 			Repository: launch.Base.Repo, BaseRef: launch.Base.BaseRef, BaseSHA: launch.Base.BaseSHA,
 			Prompt: launch.Prompt, HostInstructions: launch.Instructions, Args: launch.Args,
 			Token: token, RequireProof: p.RequireProof,
-			Seeder: workspaceSeeder{workspace: task.Seed},
+			Seeder:   workspaceSeeder{workspace: task.Seed},
+			AskUsage: launch.AskUsage,
 		},
 		task: task,
 	}, nil

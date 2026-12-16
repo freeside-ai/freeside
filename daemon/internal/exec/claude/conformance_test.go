@@ -283,7 +283,7 @@ func TestConformanceHandoffUsesWriterLaunch(t *testing.T) {
 	if !slices.Equal(launch.Args, wantLaunch.Args) || launch.RunID != wantLaunch.RunID || launch.Base != task.Base ||
 		!reflect.DeepEqual(launch.Instructions, wantLaunch.Instructions) ||
 		!bytes.Contains(launch.Instructions.Body, []byte(task.InstructionNonce)) ||
-		!reflect.DeepEqual(exported, wantExport) {
+		!reflect.DeepEqual(exported, wantExport) || !launch.AskUsage || launch.AskUsage != wantLaunch.AskUsage {
 		t.Fatal("cordoned conformance diverges from the production cordoned launch")
 	}
 	cordonIn.Spec.RunID = "run-specify"
@@ -298,7 +298,7 @@ func TestConformanceHandoffUsesWriterLaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !slices.Equal(specification.Args, wantSpecification.Args) || !slices.Contains(specification.Args, "--json-schema") ||
-		!bytes.Contains(specification.Prompt, []byte("reply")) {
+		!bytes.Contains(specification.Prompt, []byte("reply")) || specification.AskUsage {
 		t.Fatal("cordoned specification conformance diverges from the production cordoned specification launch")
 	}
 }

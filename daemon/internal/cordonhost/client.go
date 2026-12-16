@@ -307,6 +307,7 @@ func (c *Client) Launch(ctx context.Context, req cordon.LaunchRequest) (cordon.L
 		return cc.send(frame{Kind: kindLaunch, Launch: &launchBody{
 			RunnerClass: wireClass(req.Class), RunID: req.RunID, Repository: req.Repository, BaseRef: req.BaseRef, BaseSHA: req.BaseSHA,
 			Prompt: req.Prompt, Instructions: req.HostInstructions, Args: req.Args, Token: token, RequireProof: req.RequireProof, Inputs: listed,
+			AskUsage: req.AskUsage,
 		}}, seed, inputs)
 	})
 	if err != nil {

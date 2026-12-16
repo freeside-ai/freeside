@@ -1,6 +1,10 @@
 package cordon
 
-import "testing"
+import (
+	"bufio"
+	"io"
+	"testing"
+)
 
 var testVerbs = map[string]func(args []string) int{}
 
@@ -28,3 +32,13 @@ func Transcript(cfg Config, runID string) string { return layoutFor(cfg.RunsRoot
 func RunDir(cfg Config, runID string) string { return layoutFor(cfg.RunsRoot, runID).dir }
 
 func ExportDir(cfg Config, runID string) string { return layoutFor(cfg.RunsRoot, runID).export }
+
+func FakeConfig(t *testing.T) Config { return testConfig(t) }
+
+func FakeRequest(runID string) LaunchRequest { return request(runID) }
+
+func ScriptedBackend(t *testing.T, cfg Config, cli func(stdin *bufio.Reader, stdout io.Writer) int) *Backend {
+	return fakeBackend(t, cfg, &fakeLauncher{host: newFakeHost(), script: func(spec processSpec, p *fakeProcess) {
+		p.exit(cli(bufio.NewReader(spec.stdin), spec.stdout))
+	}})
+}

@@ -85,6 +85,9 @@ func TestCordonLaunchArgs(t *testing.T) {
 			if !reflect.DeepEqual(launch.Instructions, in.Instructions) {
 				t.Fatalf("launch instructions = %+v, want the input's %+v", launch.Instructions, in.Instructions)
 			}
+			if specification := in.Spec.StageID == domain.SpecificationStageID(in.Spec.RunID); launch.AskUsage == specification {
+				t.Fatalf("launch reads usage %t, want it on a writer turn and off for the specifier", launch.AskUsage)
+			}
 		})
 	}
 }

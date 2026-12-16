@@ -3815,7 +3815,10 @@ written back.
 
 Claude's collector reads memory, not the provider. Each writer turn ends with
 the CLI's own usage answer and rate-limit events (`claude_usage` on the stage
-result). An attended turn's answer arrives when its terminal is collected; an
+result). In the ward the usage driver asks for that answer; on a cordoned
+implementation or remediation writer the cordon's supervisor asks once, after
+the turn's last result, and closes the CLI's input on the answer, its exit, or
+15 seconds (`internal/cordon/doc.go`). An attended turn's answer arrives when its terminal is collected; an
 unattended implementation turn's arrives when its export is recorded, since
 that export is never collected. When the turn ran under the pool's collector
 enrollment at its current generation, the daemon keeps that answer and
@@ -3823,7 +3826,10 @@ collects the pool at once, even during a backoff. An answer lost on the way,
 for example to an admission with no enrollment, logs a `claude usage capture`
 warning naming the invocation. A turn with rate-limit events and no answer,
 such as a specification turn, is not kept: a collection replaces the pool's
-window set, and events alone would drop the weekly reading. A collection maps `five_hour` (5 hours) and
+window set, and events alone would drop the weekly reading. A collected
+attempt's detail names the enrollment, generation, and observation time of the
+writer turn it came from, and says that a newer reading needs another writer
+turn under it; the readings keep that turn's observation time. A collection maps `five_hour` (5 hours) and
 `seven_day` (7 days) to readings with their length, reset, and used share; a
 `rejected` rate-limit event reads exhausted. A Fable turn's answer also
 carries the Fable weekly bucket, as a one-entry `rate_limits.model_scoped`

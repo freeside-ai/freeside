@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -156,6 +157,129 @@ func TestAnEarlyResultClosesTheInputAndTheExitStatusDecides(t *testing.T) {
 			t.Fatalf("the input-closed marker: %v", err)
 		}
 	})
+}
+
+const (
+	usageResultLine  = `{"type":"result","subtype":"success","is_error":false}`
+	usageAnswerLine  = `{"type":"control_response","response":{"request_id":"usage-read","subtype":"success","response":{"subscription_type":null,"rate_limits_available":true,"rate_limits":{"seven_day":{"utilization":56.99999999999999,"resets_at":"2026-11-06T03:00:00.000Z"}}}}}`
+	usageRequestLine = `{"type":"control_request","request_id":"usage-read","request":{"subtype":"get_usage"}}`
+)
+
+func TestAUsageReadingWriterAsksOnceAfterItsTurnAndKeepsItsStatus(t *testing.T) {
+	t.Parallel()
+	cfg := testConfig(t)
+	synctest.Test(t, func(t *testing.T) {
+		prompted, asked, late := make(chan struct{}), make(chan string, 1), make(chan struct{})
+		var steered string
+		var sawEOF bool
+		launcher := &fakeLauncher{host: newFakeHost(), script: func(spec processSpec, p *fakeProcess) {
+			in := bufio.NewReader(spec.stdin)
+			_, _, _ = readFrame(in)
+			close(prompted)
+			_, steered, _ = readFrame(in)
+			_, _ = fmt.Fprintln(spec.stdout, usageResultLine)
+			line, _ := in.ReadString('\n')
+			asked <- strings.TrimSuffix(line, "\n")
+			<-late
+			_, _ = fmt.Fprintln(spec.stdout, usageAnswerLine)
+			_, err := in.ReadByte()
+			sawEOF = err != nil
+			p.exit(3)
+		}}
+		b := fakeBackend(t, cfg, launcher)
+		req := request("run-usage")
+		req.AskUsage = true
+		done := launchInBackground(t, b, req)
+		<-prompted
+		if err := b.SendMessage(t.Context(), "run-usage", 1, "cmd-1", "keep going"); err != nil {
+			t.Fatalf("SendMessage during the turn: %v", err)
+		}
+		if got := <-asked; got != usageRequestLine {
+			t.Fatalf("after its turn the writer read %q, want the usage request %q", got, usageRequestLine)
+		}
+		if err := b.SendMessage(t.Context(), "run-usage", 2, "cmd-2", "too late"); !errors.Is(err, ErrInputClosed) {
+			t.Fatalf("SendMessage while usage is asked = %v, want ErrInputClosed", err)
+		}
+		close(late)
+		r := <-done
+		if r.err != nil || r.result.ExitCode != 3 || r.result.EndedBy != EndedByExited {
+			t.Fatalf("Launch = %+v, %v; want exit 3 ended by exited", r.result, r.err)
+		}
+		if agent := launcher.specs[1]; !slices.Contains(agent.env, usageOAuthScopes) {
+			t.Fatalf("agent env = %q, want the usage scopes", agent.env)
+		}
+		if steered != "keep going" || !sawEOF {
+			t.Fatalf("the writer read %q during its turn and EOF %t after the answer; want the message and EOF", steered, sawEOF)
+		}
+		transcript, err := os.ReadFile(r.result.TranscriptPath)
+		if err != nil || string(transcript) != usageResultLine+"\n"+usageAnswerLine+"\n" {
+			t.Fatalf("transcript = %q, %v; want the writer's own output unchanged", transcript, err)
+		}
+	})
+}
+
+func TestAUsageReadingWriterGetsEOFWhateverItAnswers(t *testing.T) {
+	t.Parallel()
+	oversized := `{"type":"control_response","response":{"request_id":"usage-read"},"pad":"` +
+		strings.Repeat("x", maxUsageAnswerBytes) + `"}` + "\n"
+	for _, tc := range []struct {
+		name     string
+		output   []string
+		exits    bool
+		answered bool
+	}{
+		{"an answer split across writes", []string{usageAnswerLine[:40], usageAnswerLine[40:] + "\n"}, false, true},
+		{"a duplicate answer", []string{usageAnswerLine + "\n" + usageAnswerLine + "\n"}, false, true},
+		{"another request's answer", []string{strings.Replace(usageAnswerLine, "usage-read", "usage-init", 1) + "\n"}, false, false},
+		{"a malformed answer", []string{`{"type":"control_response","response":{"request_id":"usage-read"}` + "\n"}, false, false},
+		{"an answer past the bound", []string{oversized}, false, false},
+		{"no answer", nil, false, false},
+		{"an exit without an answer", nil, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := testConfig(t)
+			synctest.Test(t, func(t *testing.T) {
+				var waited time.Duration
+				var rest []byte
+				b := fakeBackend(t, cfg, &fakeLauncher{host: newFakeHost(), script: func(spec processSpec, p *fakeProcess) {
+					in := bufio.NewReader(spec.stdin)
+					_, _, _ = readFrame(in)
+					_, _ = fmt.Fprintln(spec.stdout, usageResultLine)
+					_, _ = in.ReadString('\n')
+					for _, chunk := range tc.output {
+						_, _ = io.WriteString(spec.stdout, chunk)
+					}
+					if tc.exits {
+						p.exit(5)
+						return
+					}
+					asked := time.Now()
+					rest, _ = io.ReadAll(in)
+					waited = time.Since(asked)
+					p.exit(3)
+				}})
+				req := request("run-usage")
+				req.AskUsage = true
+				began := time.Now()
+				got, err := b.Launch(t.Context(), req)
+				want := map[bool]int{true: 5, false: 3}[tc.exits]
+				if err != nil || got.ExitCode != want {
+					t.Fatalf("Launch = %+v, %v; want exit %d", got, err, want)
+				}
+				if tc.exits && time.Since(began) >= usageAnswerTimeout {
+					t.Fatalf("the launch waited %s for an answer after the writer exited", time.Since(began))
+				}
+				if !tc.exits && (len(rest) != 0 || (waited < usageAnswerTimeout) != tc.answered) {
+					t.Fatalf("the writer read %q more and waited %s for EOF; want nothing more, answered %t", rest, waited, tc.answered)
+				}
+				transcript, err := os.ReadFile(got.TranscriptPath)
+				if err != nil || string(transcript) != usageResultLine+"\n"+strings.Join(tc.output, "") {
+					t.Fatalf("transcript = %.200q, %v; want the writer's own output unchanged", transcript, err)
+				}
+			})
+		})
+	}
 }
 
 func TestSendMessageRefusesARunWithoutAnInbox(t *testing.T) {

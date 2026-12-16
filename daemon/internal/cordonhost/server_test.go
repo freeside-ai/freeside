@@ -456,6 +456,9 @@ func TestServedLaunchSeedsFromTheConnection(t *testing.T) {
 		if !reflect.DeepEqual(req.HostInstructions, fixtureInstructions()) {
 			return cordon.LaunchResult{}, fmt.Errorf("the host instructions arrived as %+v", req.HostInstructions)
 		}
+		if req.AskUsage != (req.RunID == "run-1") {
+			return cordon.LaunchResult{}, fmt.Errorf("%s arrived reading usage %t", req.RunID, req.AskUsage)
+		}
 		worktree := filepath.Join(runs, req.RunID)
 		if err := req.Seeder.FetchBaseWorktree(ctx, req.Repository, req.BaseRef, req.BaseSHA, worktree); err != nil {
 			return cordon.LaunchResult{}, err
@@ -475,7 +478,9 @@ func TestServedLaunchSeedsFromTheConnection(t *testing.T) {
 	s := serve(t, "build", backend)
 	own := &countingSeeder{}
 	c := newTestClient(t, s.socket, "build", own, &collectingRecorder{})
-	res, err := c.Launch(t.Context(), launchRequest(t, "run-1"))
+	reading := launchRequest(t, "run-1")
+	reading.AskUsage = true
+	res, err := c.Launch(t.Context(), reading)
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
