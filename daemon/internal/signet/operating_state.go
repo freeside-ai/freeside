@@ -13,7 +13,7 @@ func stoppedNoticeID(commandID string) domain.ItemID {
 	return domain.ItemID("system-health-unattended-stopped-" + commandID)
 }
 
-const stoppedNoticeDiagnostic = "unattended_operation_stopped"
+const UnattendedStoppedCode = "unattended_operation_stopped"
 
 func unattendedOperationSnapshot(
 	gate domain.UnattendedOperationGate, drain *domain.UpdateDrainTransition,
@@ -60,7 +60,7 @@ func unattendedOperationSnapshot(
 
 func isStoppedNotice(item domain.AttentionItem) bool {
 	return item.HealthDiagnostic != nil &&
-		item.HealthDiagnostic.Code == stoppedNoticeDiagnostic &&
+		item.HealthDiagnostic.Code == UnattendedStoppedCode &&
 		item.Offers(domain.ActionResumeUnattended)
 }
 
@@ -109,7 +109,7 @@ func (s *Service) applyStopUnattended(
 			item.ID),
 		RequestedDecision: []domain.Action{domain.ActionResumeUnattended, domain.ActionAcknowledge},
 		HealthDiagnostic: &domain.HealthDiagnostic{
-			Code: stoppedNoticeDiagnostic, Impairs: domain.ImpairedCapabilityUnattendedAdmission,
+			Code: UnattendedStoppedCode, Impairs: domain.ImpairedCapabilityUnattendedAdmission,
 		},
 		DisplayNames:      displayNames,
 		ItemVersion:       1,
