@@ -38,6 +38,8 @@ type cordonProofs struct {
 	mu       sync.Mutex
 	proofs   map[hostClass]*hostProof
 	desktops map[domain.ExecutionHostID]*hostDesktop
+
+	pinRetry codexPinRetry
 }
 
 type hostClass struct {
@@ -310,6 +312,9 @@ func (p *cordonProofs) passLocked(ctx context.Context, at hostClass, h *hostProo
 		return ctx.Err()
 	}
 	h.provedUnder, h.passed = digest, err == nil
+	if at == daemonCordon {
+		p.notePinOutcome(err)
+	}
 	if p.desktopWithheld(at, err) {
 		h.provedUnder = ""
 	}
@@ -391,5 +396,129 @@ func proofCondition(
 func (p *cordonProofs) log(level slog.Level, msg string, args ...any) {
 	if p.logger != nil {
 		p.logger.Log(context.Background(), level, msg, args...)
+	}
+}
+
+var daemonCordon = hostClass{domain.DaemonHostID, domain.BackendCordonedHostProcess}
+
+type codexPinRetry struct {
+	mu        sync.Mutex
+	failed    bool
+	failures  int
+	epoch     int
+	pending   bool
+	ctx       context.Context
+	cancel    context.CancelFunc
+	recovered func()
+	wg        sync.WaitGroup
+}
+
+func codexPinFailed(err error) bool {
+	var failed *cordon.ConformanceFailure
+	return errors.As(err, &failed) && failed.Check == cordon.CheckCodexCLIPin
+}
+
+func (p *cordonProofs) notePinOutcome(err error) {
+	r := &p.pinRetry
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if codexPinFailed(err) {
+		r.failed = true
+		r.failures++
+		p.scheduleRetryLocked()
+		return
+	}
+	wasFailed := r.failed
+	r.failed, r.failures, r.pending = false, 0, false
+	r.epoch++
+	if !wasFailed || err != nil {
+		return
+	}
+	p.log(slog.LevelInfo, "the cordon's Codex CLI pin is restored; held cordoned adapter proofs and admission run again",
+		"host", daemonCordon.host)
+	if r.ctx == nil || r.recovered == nil || r.ctx.Err() != nil {
+		return
+	}
+	r.wg.Go(r.recovered)
+}
+
+func (p *cordonProofs) scheduleRetryLocked() {
+	r := &p.pinRetry
+	if r.ctx == nil || r.pending || r.ctx.Err() != nil {
+		return
+	}
+	r.pending = true
+	epoch, wait := r.epoch, followerBackoff(r.failures)
+	p.log(slog.LevelWarn, "the cordon's Codex CLI pin is unavailable; the daemon retries its configured path, PATH, "+
+		"and Homebrew's download cache after a backoff", "host", daemonCordon.host, "retry_in", wait, "failures", r.failures)
+	ctx := r.ctx
+	r.wg.Go(func() { p.retryPin(ctx, epoch, wait) })
+}
+
+func (p *cordonProofs) retryPin(ctx context.Context, epoch int, wait time.Duration) {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+		return
+	}
+	r := &p.pinRetry
+	r.mu.Lock()
+	if epoch != r.epoch {
+		r.mu.Unlock()
+		return
+	}
+	r.pending = false
+	current := r.failed
+	r.mu.Unlock()
+	if !current {
+		return
+	}
+	h, err := p.proof(daemonCordon)
+	if err == nil {
+		err = p.full(ctx, daemonCordon, h)
+	}
+	if err != nil && ctx.Err() == nil {
+		p.log(slog.LevelWarn, "retry the cordon's Codex CLI pin", "host", daemonCordon.host, "error", err)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if epoch == r.epoch && r.failed {
+		p.scheduleRetryLocked()
+	}
+}
+
+func (p *cordonProofs) startPinRetries(ctx context.Context, recovered func()) {
+	r := &p.pinRetry
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.ctx != nil {
+		return
+	}
+	r.ctx, r.cancel = context.WithCancel(ctx)
+	r.recovered = recovered
+	if r.failed {
+		p.scheduleRetryLocked()
+	}
+}
+
+func (p *cordonProofs) Close(ctx context.Context) error {
+	r := &p.pinRetry
+	r.mu.Lock()
+	if r.cancel != nil {
+		r.cancel()
+	}
+	r.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		r.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("stop the Codex CLI pin retries: %w", ctx.Err())
 	}
 }

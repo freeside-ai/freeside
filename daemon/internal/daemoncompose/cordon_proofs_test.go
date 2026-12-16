@@ -611,3 +611,83 @@ func (s *scriptedSuite) ProbeBeforeJob(context.Context) error {
 	s.probes = s.probes[1:]
 	return err
 }
+
+func TestCordonProofsRetryAMissingCodexPinUntilItReturns(t *testing.T) {
+	t.Parallel()
+	st, proofs, suites := twoHostProofs(t)
+	local, remote := suites[domain.DaemonHostID], suites[proofsHostB]
+	synctest.Test(t, func(t *testing.T) {
+		var recovered atomic.Int32
+		passes := func() int32 { synctest.Wait(); return local.fulls.Load() }
+		await := func(wait time.Duration, want int32) {
+			t.Helper()
+			before := passes()
+			time.Sleep(wait - time.Second)
+			if got := passes(); got != before {
+				t.Fatalf("a retry ran %s early", time.Second)
+			}
+			time.Sleep(time.Second)
+			if got := passes(); got != before+want {
+				t.Fatalf("passes after %s = %d, want %d", wait, got-before, want)
+			}
+		}
+		h := proofs.proofs[daemonCordon]
+		local.fullFails, local.check = true, cordon.CheckCodexCLIPin
+		if err := proofs.full(t.Context(), daemonCordon, h); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(24 * time.Hour)
+		if passes() != 2 {
+			t.Fatal("a retry ran before the driver started them")
+		}
+		proofs.startPinRetries(t.Context(), func() { recovered.Add(1) })
+		for _, wait := range []time.Duration{5 * time.Minute, 10 * time.Minute, 20 * time.Minute, 40 * time.Minute, time.Hour} {
+			await(wait, 1)
+		}
+		if err := proofs.full(t.Context(), daemonCordon, h); err != nil {
+			t.Fatal(err)
+		}
+		await(time.Hour, 1)
+		if !proofNotCurrent(t, st, domain.DaemonHostID) || proofNotCurrent(t, st, proofsHostB) || remote.fulls.Load() != 1 {
+			t.Fatal("the retries closed or reran the other host, or opened this one")
+		}
+
+		desktop := proofs.Desktop(domain.DaemonHostID)
+		desktop.launching.Add(1)
+		await(time.Hour, 0)
+		desktop.launching.Add(-1)
+		await(time.Hour, 1)
+
+		local.fullFails = false
+		await(time.Hour, 1)
+		if proofNotCurrent(t, st, domain.DaemonHostID) || recovered.Load() != 1 {
+			t.Fatalf("after the pin returned, proof not current = %t, recoveries = %d",
+				proofNotCurrent(t, st, domain.DaemonHostID), recovered.Load())
+		}
+		time.Sleep(24 * time.Hour)
+		if passes() != 11 {
+			t.Fatal("a retry ran after the pin returned")
+		}
+
+		local.fullFails, local.check = true, "read"
+		if err := proofs.full(t.Context(), daemonCordon, h); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(24 * time.Hour)
+		if passes() != 12 || recovered.Load() != 1 {
+			t.Fatal("a failure of another check started pin retries or a recovery")
+		}
+
+		local.check = cordon.CheckCodexCLIPin
+		if err := proofs.full(t.Context(), daemonCordon, h); err != nil {
+			t.Fatal(err)
+		}
+		if err := proofs.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(24 * time.Hour)
+		if passes() != 13 {
+			t.Fatal("a retry ran after the driver closed")
+		}
+	})
+}

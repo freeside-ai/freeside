@@ -410,6 +410,24 @@ func (f *conformanceFollower) proveHeld(ctx context.Context) (pending, settled b
 	return false, ran
 }
 
+func (f *conformanceFollower) afterHostProof() {
+	f.passMu.Lock()
+	defer f.passMu.Unlock()
+	if f.ctx.Err() != nil {
+		return
+	}
+	if pending, _ := f.proveHeld(f.ctx); pending {
+		f.mu.Lock()
+		image, imagePending := f.latest, f.retries > 0 && f.retryImage
+		f.mu.Unlock()
+		f.endAdapterRetries()
+		f.retryAdapterProof(image, imagePending)
+	}
+	if f.cfg.AfterProof != nil {
+		f.cfg.AfterProof(f.ctx)
+	}
+}
+
 func (f *conformanceFollower) endAdapterRetries() {
 	f.mu.Lock()
 	defer f.mu.Unlock()

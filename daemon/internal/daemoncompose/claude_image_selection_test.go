@@ -2057,3 +2057,41 @@ func TestBaseInputsMemoCloseJoinsItsFetch(t *testing.T) {
 		t.Fatalf("base fetched %d times, want it fetched again after the restart", reads)
 	}
 }
+
+func TestAHostProofRecoveryRetriesHeldCordonedProofsAfterTheirRetriesRanOut(t *testing.T) {
+	t.Parallel()
+	image := "ghcr.io/owner/project@sha256:" + domain.ImageRef(strings.Repeat("a", 64))
+	synctest.Test(t, func(t *testing.T) {
+		var held, rechecks atomic.Int32
+		results := []error{testAdapterProofOverran(), testAdapterProofOverran(), nil}
+		ward := newFakeWard()
+		follower := newConformanceFollower(followerConfig{
+			Ledger: ward, Retire: ward.retire, Prove: refuseProof(t), Start: image, Now: time.Now,
+			Logger: slog.New(slog.DiscardHandler),
+			ProveAdapter: func(context.Context, domain.ImageRef) error {
+				t.Error("a host recovery re-proved the image's adapter")
+				return nil
+			},
+			ProveHeld: func(context.Context) (bool, error) {
+				n := held.Add(1)
+				if int(n) > len(results) {
+					return false, nil
+				}
+				return true, results[n-1]
+			},
+			AfterProof: func(context.Context) { rechecks.Add(1) },
+		})
+		t.Cleanup(func() { _ = follower.Close(context.Background()) })
+		follower.mu.Lock()
+		follower.retries = adapterProofRetries + 1
+		follower.mu.Unlock()
+
+		follower.afterHostProof()
+		time.Sleep(24 * time.Hour)
+		synctest.Wait()
+		if held.Load() != 3 || rechecks.Load() != 2 {
+			t.Fatalf("held proof runs = %d, writer-role rechecks = %d; want the recovery to retry held proofs until they pass",
+				held.Load(), rechecks.Load())
+		}
+	})
+}

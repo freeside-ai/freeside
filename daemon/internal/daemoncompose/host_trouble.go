@@ -290,7 +290,10 @@ func (h *hostTrouble) reason(
 		what = "its proof of the cordoned class failed or lapsed"
 		next = "The daemon's log and `freesided doctor` name the check that failed. "
 		if host.ID == domain.DaemonHostID {
-			next += "For a CLI pin failure after a vendor update, `freesided settings refresh-cordon` pins the installed build and proves it again. "
+			next += "For a CLI pin failure after a vendor update, `freesided settings refresh-cordon` pins the installed build and proves it again. " +
+				"To keep a missing Codex pin instead, put the approved build back at the configured path or on PATH, or its " +
+				"`*--codex-package-*.tar.gz` package in ~/Library/Caches/Homebrew/downloads; the daemon retries on its own, " +
+				"backing off from five minutes to an hour. "
 		}
 		next += "The scheduled doctor pass proves the host again. Simulator and desktop-control launches go by their own proofs."
 	case domain.ExecutionHostLost, domain.ExecutionHostCordonedCountFull,

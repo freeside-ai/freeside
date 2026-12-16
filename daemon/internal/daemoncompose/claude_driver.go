@@ -1350,7 +1350,7 @@ func composeClaudeDriver(
 		},
 		cordon: cordonBackend, hostConfiguration: named.hostConfiguration, namedHosts: named.ids(),
 		cordonGates: hostGates,
-		Closer:      sessionGroup{cordonCloser, follower, baseInputs, driver, janitor},
+		Closer:      sessionGroup{cordonCloser, follower, proofs, baseInputs, driver, janitor},
 		janitor:     janitor,
 	}
 	if cfg.OperatingMode == domain.ModeUnattended && cfg.ProjectID != "" {
@@ -1359,6 +1359,7 @@ func composeClaudeDriver(
 			baseInputs: readinessBaseInputs(cfg, baseInputs, fetchTip),
 		}, utcNow)
 	}
+	proofs.startPinRetries(driverLifetime, follower.afterHostProof)
 	trouble.start(ctx)
 	return composition, nil
 }
