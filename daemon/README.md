@@ -4363,6 +4363,24 @@ freesided settings import -update -db "$DB" -settings "$ROOT/daemon/settings.jso
   moved after the command read them. It appends one `cordon` revision only
   when a pin changed.
 
+  When the save changes the Codex path or digest, it first keeps the
+  private copy the proof runs, `<state-dir>/cordon-tools/<sha256>/codex`
+  at mode `0500`, so a vendor upgrade or removal between the save and the
+  next proof can't strand the new pin. It reuses a copy whose bytes match
+  the digest, and otherwise copies only the build it has just verified,
+  publishing the copy before the settings write. A failed copy saves
+  nothing and takes no pause. A refused or interrupted save can leave a
+  complete copy under its digest; it grants nothing, since only a saved
+  pin naming that digest leads the proof to it, and a rerun reuses it.
+  With a running `prod`, the daemon writes the copy into its own state
+  directory. With none, the command writes it beside the database (after
+  resolving a `-db` symlink), which is the daemon's state directory in the
+  `prod` and `dev` layouts; an installation that keeps its database
+  elsewhere must refresh with its `prod` running. The installed package
+  and its upgrades stay with the operator and the package manager: the
+  command never changes or holds back the installed build, and it deletes
+  no older copy.
+
   With a running `prod` that executes, the same write takes an execution
   pause, so `prod` starts no new work, waits for its running work to
   finish, and restarts without execution, as Pause Execution For A Deputy
@@ -10366,8 +10384,10 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   daemon's PATH. Only bytes matching the configured digest can replace
   the copy. If neither matches, restore the approved executable at the
   configured path and let the next doctor pass retry. To adopt a new
-  version, run `freesided settings refresh-cordon`. The restarted proof
-  retains the newly approved build under its digest. Status reports the
+  version, run `freesided settings refresh-cordon`. It retains the newly
+  approved build under its digest before it saves the pin, so the
+  restarted proof runs that copy even if the package changes again first
+  (Store Instance And Project Settings). Status reports the
   configured source path. Older copies stay available to running processes.
   The cordon's suite checks the binary against its
   digest, as it does the agent CLI's, so a pin takes effect at the next

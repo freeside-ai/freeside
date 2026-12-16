@@ -1,8 +1,10 @@
 package cordon
 
 import (
+	"errors"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 )
 
 func retainedCodexPath(state, digest string) string {
@@ -35,4 +37,26 @@ func (c Config) codexSources() []string {
 		sources = append(sources, path)
 	}
 	return sources
+}
+
+func (d PinDiscovery) RetainCodex(stateDir string) error {
+	state, err := resolveExisting("the daemon's state directory", stateDir)
+	if err != nil {
+		return err
+	}
+	source, digest := d.Pins.CodexCLI, d.Pins.CodexCLISHA256
+	if source == "" || !sha256Hex.MatchString(digest) {
+		return errors.New("retain Codex: the discovery verified no Codex build")
+	}
+	target := retainedCodexPath(state, digest)
+	if checkRetained(target, digest) == nil {
+		return nil
+	}
+	dir := filepath.Dir(target)
+	for _, parent := range []string{filepath.Dir(dir), dir} {
+		if err := makeSyncedDir(parent); err != nil {
+			return err
+		}
+	}
+	return retain(source, target, digest)
 }
