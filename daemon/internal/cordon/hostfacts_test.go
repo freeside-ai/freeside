@@ -40,7 +40,7 @@ func TestApprovalsRefuseLaunchesAndPasses(t *testing.T) {
 				s := testSuite(t, b)
 				_, launchErr := b.Launch(t.Context(), request("run-1"))
 				_, checkErr := b.Check(t.Context(), checkRequest("check-1"))
-				passErr := s.preconditions()
+				passErr := s.preconditions(t.Context(), false)
 				if tc.reason == "" {
 					if launchErr != nil || checkErr != nil || passErr != nil {
 						t.Fatalf("Launch = %v, Check = %v, preconditions = %v, want each to pass", launchErr, checkErr, passErr)

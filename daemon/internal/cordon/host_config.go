@@ -120,12 +120,15 @@ func newConfig(
 		}
 		cli = cfg.AgentCLI
 	}
-	var codexCLI string
+	var codexCLI, codexCacheHome string
 	if cfg.CodexCLI != "" {
 		if !filepath.IsAbs(cfg.CodexCLI) || !sha256Hex.MatchString(cfg.CodexCLISHA256) {
 			return Config{}, fmt.Errorf("configure the cordon: codex_cli requires an absolute path and a SHA-256 pin")
 		}
 		codexCLI = retainedCodexPath(state, cfg.CodexCLISHA256)
+		if allowUnavailableCLI {
+			codexCacheHome = account.Home
+		}
 	}
 	roots := []string{state}
 	for _, dir := range daemonDirs {
@@ -175,6 +178,7 @@ func newConfig(
 		CodexCLI:          codexCLI,
 		CodexCLISHA256:    cfg.CodexCLISHA256,
 		codexSource:       cfg.CodexCLI,
+		codexCacheHome:    codexCacheHome,
 		Path:              path,
 		StallLimit:        cfg.StallLimit,
 		EndGrace:          cfg.EndGrace,

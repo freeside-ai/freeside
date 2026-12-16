@@ -207,7 +207,7 @@ func (s *Suite) Full(ctx context.Context) (err error) {
 			err = errors.New("cordon: the conformance pass was superseded before it finished; it declares nothing")
 		}
 	}()
-	if err := s.preconditions(); err != nil {
+	if err := s.preconditions(ctx, true); err != nil {
 		return err
 	}
 	if err := s.full(ctx); err != nil {
@@ -243,7 +243,7 @@ func (s *Suite) ProbeBeforeJob(ctx context.Context) error {
 	if !declared {
 		return failure(CheckDeclaration, "no recorded pass declares the %s class", s.b.class)
 	}
-	err := s.preconditions()
+	err := s.preconditions(ctx, false)
 	if err == nil {
 		err = s.prejob(ctx)
 	}
@@ -269,8 +269,8 @@ func (s *Suite) withdrawFailedProbe(ctx context.Context, err error) error {
 	return err
 }
 
-func (s *Suite) preconditions() error {
-	if err := s.b.pinRefusal(); err != nil {
+func (s *Suite) preconditions(ctx context.Context, recoverCodex bool) error {
+	if err := s.b.pinRefusal(ctx, recoverCodex); err != nil {
 		return err
 	}
 	if err := s.b.passRefusal(); err != nil {

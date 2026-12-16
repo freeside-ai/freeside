@@ -28,6 +28,7 @@ type Config struct {
 	CodexCLI          string
 	CodexCLISHA256    string
 	codexSource       string
+	codexCacheHome    string
 	Path              []string
 	StallLimit        time.Duration
 	EndGrace          time.Duration

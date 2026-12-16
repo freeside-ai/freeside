@@ -2,6 +2,7 @@ package cordon
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -21,7 +22,7 @@ const (
 
 const pinRemedy = "if its vendor updated it, freesided settings refresh-cordon pins the installed build and proves it again"
 
-func (b *Backend) pinRefusal() error {
+func (b *Backend) pinRefusal(ctx context.Context, recoverCodex bool) error {
 	c := b.cfg
 	if c.agentUnresolved {
 		if err := c.resolvedAgentCLI(); err != nil {
@@ -38,7 +39,7 @@ func (b *Backend) pinRefusal() error {
 		return failure(CheckAgentCLIPin, "%s is %s, not the pinned %s; %s", c.AgentCLI, digest, c.AgentCLISHA256, pinRemedy)
 	}
 	if c.CodexCLI != "" {
-		if err := c.checkCodexPin(); err != nil {
+		if err := c.checkCodexPin(ctx, recoverCodex); err != nil {
 			return failure(CheckCodexCLIPin, "%v; %s", err, pinRemedy)
 		}
 	}

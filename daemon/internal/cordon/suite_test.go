@@ -279,11 +279,11 @@ func TestPreconditionsRefuse(t *testing.T) {
 				t.Fatal(err)
 			}
 			s := testSuite(t, b)
-			if err := s.preconditions(); err != nil {
+			if err := s.preconditions(t.Context(), false); err != nil {
 				t.Fatalf("clean preconditions: %v", err)
 			}
 			c.change(t, s)
-			err = s.preconditions()
+			err = s.preconditions(t.Context(), false)
 			var f *ConformanceFailure
 			if !errors.As(err, &f) || f.Check != c.wantCheck {
 				t.Fatalf("preconditions = %v, want a %q failure", err, c.wantCheck)
@@ -306,7 +306,7 @@ func TestPreconditionsAcceptWhereACredentialLives(t *testing.T) {
 	s := testSuite(t, b)
 	s.args = []string{"freesided", "prod", "-publication-credentials-dir=/var/freeside/app", "-rig-token-file=/var/freeside/rig"}
 	s.environ = func() []string { return []string{"PATH=/usr/bin:/bin", "FREESIDE_TOKEN_FILE=/var/freeside/token"} }
-	if err := s.preconditions(); err != nil {
+	if err := s.preconditions(t.Context(), false); err != nil {
 		t.Fatalf("preconditions = %v, want a path accepted", err)
 	}
 }
@@ -321,7 +321,7 @@ func TestEnvironmentFailureNamesOnlyTheVariable(t *testing.T) {
 	}
 	s := testSuite(t, b)
 	s.environ = func() []string { return []string{"ANTHROPIC_API_KEY=sk-not-printed", "PATH=/bin"} }
-	err = s.preconditions()
+	err = s.preconditions(t.Context(), false)
 	if err == nil || !strings.Contains(err.Error(), "ANTHROPIC_API_KEY") || strings.Contains(err.Error(), "sk-not-printed") {
 		t.Fatalf("preconditions = %v", err)
 	}
@@ -831,12 +831,12 @@ func TestPreconditionsRefuseARuleFileNotTheConfigurations(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := testSuite(t, b)
-	if err := s.preconditions(); err != nil {
+	if err := s.preconditions(t.Context(), false); err != nil {
 		t.Fatalf("clean preconditions: %v", err)
 	}
 	b.rules = append(slices.Clone(b.rules), []byte("(allow default)\n")...)
 	var f *ConformanceFailure
-	if err := s.preconditions(); !errors.As(err, &f) || f.Check != "rule file" {
+	if err := s.preconditions(t.Context(), false); !errors.As(err, &f) || f.Check != "rule file" {
 		t.Fatalf("preconditions = %v, want a rule file failure", err)
 	}
 }

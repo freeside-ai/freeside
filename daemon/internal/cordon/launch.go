@@ -330,7 +330,7 @@ func (b *Backend) startRefusal(ctx context.Context) error {
 }
 
 func (b *Backend) checkLaunchPins(ctx context.Context) error {
-	err := b.pinRefusal()
+	err := b.pinRefusal(ctx, false)
 	if err != nil {
 		if suite := b.suite.Load(); suite != nil {
 			return suite.withdrawFailedProbe(ctx, err)

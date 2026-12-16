@@ -20,7 +20,7 @@ func TestCordonCanExecuteOnlyTheRetainedPinInTheProtectedToolsDirectory(t *testi
 	}
 	cfg.CodexCLISHA256 = digest
 	cfg.CodexCLI = retainedCodexPath(filepath.Dir(cfg.RunsRoot), digest)
-	if err := cfg.checkCodexPin(); err != nil {
+	if err := cfg.checkCodexPin(t.Context(), false); err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()

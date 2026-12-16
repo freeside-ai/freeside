@@ -1,6 +1,7 @@
 package cordon
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -15,7 +16,7 @@ func retainedCodexPath(state, digest string) string {
 	return filepath.Join(state, "cordon-tools", digest, "codex")
 }
 
-func (c Config) checkCodexPin() error {
+func (c Config) checkCodexPin(ctx context.Context, fromCache bool) error {
 	digest, err := hashFile(c.CodexCLI, maxCLISize)
 	if err == nil && digest == c.CodexCLISHA256 {
 		if c.codexSource != "" {
@@ -40,8 +41,18 @@ func (c Config) checkCodexPin() error {
 		}
 		sourceErr = errors.Join(sourceErr, fallbackErr)
 	}
-	return fmt.Errorf("restore Codex matching %s at %s or update the cordon path and pin together: %w",
-		c.CodexCLISHA256, c.codexSource, errors.Join(err, sourceErr))
+	if !fromCache || c.codexCacheHome == "" {
+		return fmt.Errorf("restore Codex matching %s at %s or update the cordon path and pin together: %w",
+			c.CodexCLISHA256, c.codexSource, errors.Join(err, sourceErr))
+	}
+	cacheErr := c.retainCodexFromCache(ctx, defaultCodexCacheLimits())
+	if cacheErr == nil {
+		return nil
+	}
+	return fmt.Errorf("restore Codex matching %s at %s or its Homebrew package to %s, "+
+		"or update the cordon path and pin together: %w",
+		c.CodexCLISHA256, c.codexSource, filepath.Join(append([]string{c.codexCacheHome}, homebrewDownloadsPath...)...),
+		errors.Join(err, sourceErr, cacheErr))
 }
 
 func (c Config) retainCodex(source string) (err error) {

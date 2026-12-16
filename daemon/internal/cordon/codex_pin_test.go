@@ -67,7 +67,7 @@ func TestCodexPinSurvivesPackageRemovalAndRejectsUnapprovedRecovery(t *testing.T
 	check := func(c Config) {
 		t.Helper()
 		b := &Backend{cfg: c}
-		if err := b.pinRefusal(); err != nil {
+		if err := b.pinRefusal(t.Context(), false); err != nil {
 			t.Fatal(err)
 		}
 		if pins := b.Pins(); pins.CodexCLI != source || pins.CodexCLISHA256 != c.CodexCLISHA256 {
@@ -98,7 +98,7 @@ func TestCodexPinSurvivesPackageRemovalAndRejectsUnapprovedRecovery(t *testing.T
 	}
 	fallback := filepath.Join(root, "codex")
 	execfixture.Write(t, fallback, []byte("unapproved replacement"), 0o700)
-	if err := cfg.checkCodexPin(); err == nil || !strings.Contains(err.Error(), pin) {
+	if err := cfg.checkCodexPin(t.Context(), false); err == nil || !strings.Contains(err.Error(), pin) {
 		t.Fatalf("unapproved replacement error = %v", err)
 	}
 	backend := Backend{cfg: cfg}

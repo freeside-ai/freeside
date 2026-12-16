@@ -161,7 +161,7 @@ func TestCoveredLaunchesRun(t *testing.T) {
 						t.Errorf("%s = %v, want the %q check", what, err, check)
 					}
 				}
-				refusedBy("preconditions", testSuite(t, b).preconditions(), tc.pass)
+				refusedBy("preconditions", testSuite(t, b).preconditions(t.Context(), false), tc.pass)
 				facts, err := b.HostFacts()
 				if err != nil || facts.Covered != (tc.check == "") {
 					t.Errorf("HostFacts = %+v, %v", facts, err)
