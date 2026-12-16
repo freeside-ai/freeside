@@ -397,3 +397,87 @@ type faultyCoverageRunner struct{ *stubJanitorRunner }
 func (j *faultyCoverageRunner) RunScheduledPass(context.Context) error { return nil }
 
 func (j *faultyCoverageRunner) ActiveFor(int64) bool { return false }
+
+func TestJanitorSessionRetriesOnlyWhenEveryMissingCauseIsAMintHold(t *testing.T) {
+	t.Parallel()
+	early := time.Date(2026, 12, 15, 20, 26, 39, 0, time.UTC)
+	late := early.Add(10 * time.Minute)
+	hold := func(installation int64, until time.Time) error {
+		return &publish.JanitorMintHeldError{InstallationID: installation, HeldUntil: until}
+	}
+	fault := func(registration int64, err error) publish.JanitorRegistrationFault {
+		return publish.JanitorRegistrationFault{RegistrationID: registration, Err: err}
+	}
+	other := errors.New("installation listing refused")
+	tests := []struct {
+		name    string
+		janitor *stubJanitorRunner
+		retryAt time.Time
+	}{
+		{
+			name: "every missing registration held",
+			janitor: &stubJanitorRunner{faults: []publish.JanitorRegistrationFault{
+				fault(501, fmt.Errorf("installation 701: %w", hold(701, early))),
+				fault(601, errors.Join(hold(801, late), hold(802, early))),
+			}},
+			retryAt: late,
+		},
+		{
+			name: "a hold beside another fault",
+			janitor: &stubJanitorRunner{faults: []publish.JanitorRegistrationFault{
+				fault(501, errors.Join(hold(701, early), other)),
+				fault(601, hold(801, early)),
+			}},
+		},
+		{
+			name: "another registration's fault",
+			janitor: &stubJanitorRunner{faults: []publish.JanitorRegistrationFault{
+				fault(501, hold(701, early)), fault(601, other),
+			}},
+		},
+		{
+			name: "a hold beside churn",
+			janitor: &stubJanitorRunner{
+				faults: []publish.JanitorRegistrationFault{fault(501, hold(701, early)), fault(601, hold(801, early))},
+				churn:  []publish.JanitorRegistrationChurn{{RegistrationID: 601, ConsecutivePasses: 2}},
+			},
+		},
+		{
+			name:    "an unexplained registration",
+			janitor: &stubJanitorRunner{faults: []publish.JanitorRegistrationFault{fault(501, hold(701, early))}},
+		},
+		{
+			name: "a hold with no deadline",
+			janitor: &stubJanitorRunner{faults: []publish.JanitorRegistrationFault{
+				fault(501, hold(701, early)), fault(601, hold(801, time.Time{})),
+			}},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := startJanitorSession(t.Context(), &faultyCoverageRunner{test.janitor}, []int64{501, 601})
+			if !errors.Is(err, publish.ErrJanitorMintHeld) {
+				t.Fatalf("startJanitorSession error = %v, want the hold kept", err)
+			}
+			for _, registration := range []string{"registration 501", "registration 601"} {
+				if !strings.Contains(err.Error(), registration) {
+					t.Errorf("error %q does not name %s", err, registration)
+				}
+			}
+			stored := &StoredCompositionError{Err: fmt.Errorf("start installation janitor: %w", err)}
+			holds := JanitorMintHoldsOnly(errors.Join(stored, nil))
+			if test.retryAt.IsZero() {
+				if holds != nil {
+					t.Fatalf("classified %v as hold-only until %s", err, holds.RetryAt())
+				}
+				return
+			}
+			if holds == nil || !holds.RetryAt().Equal(test.retryAt) {
+				t.Fatalf("holds = %v, want a retry at %s", holds, test.retryAt)
+			}
+			if JanitorMintHoldsOnly(errors.Join(stored, other)) != nil {
+				t.Fatal("a hold joined with a start failure was classified as hold-only")
+			}
+		})
+	}
+}

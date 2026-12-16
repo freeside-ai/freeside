@@ -584,23 +584,27 @@ func main() {
 		defer flight.Stop()
 	}
 	daemonConfig.FlightRecorder = flight
-	h, ctx, stop, err := runWithDriverlessRetry(func() (context.Context, func()) {
-		return signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	}, daemonConfig)
-	defer stop()
+	process, stopProcess := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stopProcess()
+	context.AfterFunc(process, stopProcess)
+	daemonConfig.startedAt = time.Now()
+	daemonConfig.recoversMintHolds = true
+	first, err := startServingAttempt(process, stopProcess, daemonConfig)
 	if err != nil {
 		_ = authorityLock.Close()
 		fmt.Fprintln(os.Stderr, "freesided:", err)
 		os.Exit(1)
 	}
-	if err := json.NewEncoder(os.Stdout).Encode(h.Readiness()); err != nil {
-		stop()
-		_ = h.Close()
+	if err := json.NewEncoder(os.Stdout).Encode(first.daemon.Readiness()); err != nil {
+		stopProcess()
+		_ = first.daemon.Close()
 		fmt.Fprintln(os.Stderr, "freesided:", err)
 		os.Exit(1)
 	}
 
-	if err := daemonshell.Serve(ctx, stop, h.Shell); err != nil {
+	if err := serveRecoveringFromMintHolds(process, first, func() (servingAttempt, error) {
+		return startServingAttempt(process, stopProcess, daemonConfig)
+	}); err != nil {
 		if errors.Is(err, daemonshell.ErrRestartRequested) {
 			fmt.Fprintln(os.Stderr, "freesided: exiting for the restart this daemon requested")
 			return
@@ -665,6 +669,7 @@ type config struct {
 	ListenWait                         *daemoncompose.ListenWait
 	FlightRecorder                     *trace.FlightRecorder
 	startedAt                          time.Time
+	recoversMintHolds                  bool
 }
 
 const defaultLogLevel = "info"
@@ -767,7 +772,9 @@ func prodRunLaunch(stateDir, appStateDir, appCredentialsDir, listenAddr string) 
 }
 
 func runWithDriverlessRetry(newContext func() (context.Context, func()), cfg config) (*daemon, context.Context, func(), error) {
-	cfg.startedAt = time.Now()
+	if cfg.startedAt.IsZero() {
+		cfg.startedAt = time.Now()
+	}
 	ctx, stop := newContext()
 	h, err := run(ctx, stop, cfg)
 	var composition *daemoncompose.StoredCompositionError
@@ -779,7 +786,15 @@ func runWithDriverlessRetry(newContext func() (context.Context, func()), cfg con
 		cfg.Logger.Error("starting again without execution", "error", err)
 	}
 	retry := *cfg.StoredExecution
-	retry.CompositionFailure = composition.Err
+	var holds *daemoncompose.JanitorMintHoldsError
+	if cfg.recoversMintHolds {
+		holds = daemoncompose.JanitorMintHoldsOnly(err)
+	}
+	if holds != nil {
+		retry.MintHolds = holds
+	} else {
+		retry.CompositionFailure = composition.Err
+	}
 	cfg.StoredExecution = &retry
 	if cfg.ListenWait != nil {
 		once := *cfg.ListenWait
@@ -788,12 +803,16 @@ func runWithDriverlessRetry(newContext func() (context.Context, func()), cfg con
 	}
 	ctx, stop = newContext()
 	h, err = run(ctx, stop, cfg)
+	if err == nil && holds != nil {
+		h.mintHoldRetryAt = holds.RetryAt()
+	}
 	return h, ctx, stop, err
 }
 
 type daemon struct {
 	*daemoncompose.Daemon
-	pairing *pairingControl
+	pairing         *pairingControl
+	mintHoldRetryAt time.Time
 }
 
 func run(parent context.Context, stop func(), cfg config) (*daemon, error) {

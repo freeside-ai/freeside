@@ -265,7 +265,8 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 		stored        storedDecision
 	)
 	if cfg.StoredExecution != nil {
-		stored, err = decideStoredExecution(parent, st, switches, cfg.StoredExecution.CompositionFailure)
+		stored, err = decideStoredExecution(
+			parent, st, switches, cfg.StoredExecution.CompositionFailure, cfg.StoredExecution.MintHolds)
 		if err != nil {
 			return nil, err
 		}

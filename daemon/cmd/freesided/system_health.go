@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
@@ -144,6 +145,9 @@ func classifySystemHealthItem(
 	for _, blocking := range gate.Blocking {
 		if blocking.Item.ID == item.ID {
 			reason := blocking.Err.Error()
+			if notice, ok := daemoncompose.JanitorMintHoldRetryNotice(item); ok {
+				reason += " " + notice
+			}
 			return systemHealthHolds, &reason, nil
 		}
 	}

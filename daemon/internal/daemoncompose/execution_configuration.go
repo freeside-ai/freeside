@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -104,7 +105,7 @@ func convergeLeftOutProjects(
 	case ExecutionNotConfigured, ExecutionNoEnabledProject:
 		leftOut = nil
 	case ExecutionAuthorityInUse, ExecutionRigLeasePresent, ExecutionPaused, ExecutionSettingsRefused,
-		ExecutionCompositionFailed, ExecutionHostCheckFailed:
+		ExecutionCompositionFailed, ExecutionJanitorMintHeld, ExecutionHostCheckFailed:
 		return nil
 	}
 	at := time.Now().UTC()
@@ -225,10 +226,54 @@ func executionStateDiagnostic(state ExecutionState, detail string) (code, reason
 		return string(state), "Agent execution is on, but the driver could not be composed from the stored " +
 			"settings: " + detail + ". " + executionDriverlessScope + " Fix the cause, then run freesided " +
 			"execution resume to restart this daemon with execution."
+	case ExecutionJanitorMintHeld:
+		return string(ExecutionCompositionFailed), "Agent execution is on, but " + detail + ". " +
+			executionDriverlessScope + " No action is needed."
 	case ExecutionHostCheckFailed:
 		return string(state), "Agent execution is on, but a start check failed: " + detail + ". " +
 			executionDriverlessScope + " Once it is fixed, run freesided execution resume to restart this " +
 			"daemon with execution."
 	}
 	return "", ""
+}
+
+const (
+	janitorMintHoldLead      = "a grant-read token mint is held, so the installation janitor could not cover every App registration: "
+	janitorMintHoldRetryLead = "The installation janitor's last mint hold ends at "
+	janitorMintHoldRetryTail = ", and this daemon retries the start on its own then"
+	janitorMintHoldTime      = `\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z`
+)
+
+var janitorMintHoldReason = regexp.MustCompile("^" + regexp.QuoteMeta("Agent execution is on, but "+janitorMintHoldLead) +
+	`installation \d+ is held until ` + janitorMintHoldTime + `(?:; installation \d+ is held until ` + janitorMintHoldTime + `)*\. ` +
+	regexp.QuoteMeta(janitorMintHoldRetryLead) + "(" + janitorMintHoldTime + ")" + regexp.QuoteMeta(janitorMintHoldRetryTail) +
+	regexp.QuoteMeta(". "+executionDriverlessScope+" No action is needed.") + "$")
+
+func janitorMintHoldDetail(holds *JanitorMintHoldsError) string {
+	held := make([]string, 0, len(holds.Holds))
+	for _, hold := range holds.Holds {
+		held = append(held, fmt.Sprintf("installation %d is held until %s",
+			hold.InstallationID, hold.HeldUntil.UTC().Format(time.RFC3339)))
+	}
+	return janitorMintHoldLead + strings.Join(held, "; ") + ". " + janitorMintHoldRetry(holds.RetryAt())
+}
+
+func janitorMintHoldRetry(at time.Time) string {
+	return janitorMintHoldRetryLead + at.UTC().Format(time.RFC3339) + janitorMintHoldRetryTail
+}
+
+func JanitorMintHoldRetryNotice(item domain.AttentionItem) (string, bool) {
+	if !IsExecutionConfigurationItem(item.ID) || item.HealthDiagnostic == nil ||
+		item.HealthDiagnostic.Code != string(ExecutionCompositionFailed) {
+		return "", false
+	}
+	match := janitorMintHoldReason.FindStringSubmatch(item.Reason)
+	if match == nil {
+		return "", false
+	}
+	at, err := time.Parse(time.RFC3339, match[1])
+	if err != nil {
+		return "", false
+	}
+	return janitorMintHoldRetry(at) + ".", true
 }
