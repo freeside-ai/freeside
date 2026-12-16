@@ -22,6 +22,17 @@
 // reassignment commits, or a collection started earlier would read the old
 // collector.
 //
+// With Config.Periodic set, Start also checks every Codex pool at once and on
+// each PeriodicInterval tick, and reads a pool whose readings are due by
+// PeriodicReadAge, reset, or RefreshAge. A periodic read joins one in flight
+// without asking for another, and rechecks the pool when it starts, so a scan
+// taken before another read finished asks nothing. A read that leaves the pool
+// due, such as an empty answer, holds the next periodic read for
+// PeriodicReadAge, and an unsupported answer holds it for the run; both are
+// kept in memory per collector and generation, and reassignment or restart
+// clears them. An operator refresh joins a Codex read in flight and reruns
+// only when that read is discarded; for other collectors it still reruns.
+//
 // Apart from CollectorReassigned, which clears backoff, CaptureArrived is the
 // only trigger that starts a collection during backoff, and it alone reruns
 // after a collection that fails into backoff. Backoff spares a provider

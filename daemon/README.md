@@ -3767,6 +3767,34 @@ reviewer is an unattended CLI-held one, since the review image is the only
 `agy` image the daemon has; no start admits that reviewer yet, so for now an
 Antigravity pool reports no collector.
 
+Codex pools are also read between doctor passes, so their allowance stays
+current whether or not a client has Usage open. The daemon checks every Codex
+pool when it starts and once a minute after that, including a pool enrolled
+while it runs. A pool is due when it has no windows, or when any one window
+has reached its reset, its stale time, or 15 minutes since it was observed,
+whichever comes first. A due pool is read once, through its collector
+enrollment at that enrollment's current generation, and only while that
+enrollment's identity is enabled; another enrollment on the pool never stands
+in. The check honors a backoff and never clears one. A pool whose read keeps
+it due, such as one that answers with no windows, is read at most once per 15
+minutes. A pool whose collector answers `unsupported` isn't read again by the
+check until the daemon restarts or the pool's collector or its generation
+changes; `refresh-usage` still reads it. These memories live in the running
+daemon only. A Codex pool is read this way only when the daemon has a Codex
+usage collector.
+
+This synthetic check runs the periodic check against a stand-in collector on
+a fake clock:
+
+```sh
+bash scripts/check.sh daemon test -- \
+  ./internal/usagecollect/... ./internal/daemoncompose/... -run 'Periodic|ReadingsDue'
+```
+
+It shows two reads with no client or command, their saved record, and
+that record served by sync unchanged. It is fixture evidence only: it calls
+no provider and says nothing about a real Codex account's answer.
+
 `freesided auth refresh-usage` asks the running daemon to collect a pool now,
 joining a collection already in flight, and prints the record as JSON with
 each window's freshness. A reading past its reset or older than twice the

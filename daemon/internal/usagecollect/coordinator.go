@@ -18,6 +18,8 @@ const (
 	DefaultRefreshAge  = 48 * time.Hour
 	DefaultBackoffBase = 5 * time.Minute
 	DefaultBackoffCap  = 6 * time.Hour
+	PeriodicInterval   = time.Minute
+	PeriodicReadAge    = 15 * time.Minute
 )
 
 var (
@@ -61,6 +63,7 @@ type Config struct {
 	RefreshAge  time.Duration
 	BackoffBase time.Duration
 	BackoffCap  time.Duration
+	Periodic    bool
 	Now         func() time.Time
 	Logger      *slog.Logger
 }
@@ -76,6 +79,7 @@ type Coordinator struct {
 	backoffs map[domain.UsagePoolID]backoff
 	resets   map[domain.UsagePoolID]*time.Timer
 	epochs   map[domain.UsagePoolID]int
+	reads    map[domain.UsagePoolID]periodicRead
 	running  sync.WaitGroup
 }
 
@@ -85,7 +89,38 @@ type collection struct {
 	err              error
 	again            bool
 	againPastBackoff bool
+	operatorJoined   bool
+	periodic         bool
 	epoch            int
+}
+
+type periodicRead struct {
+	collector   domain.ClientEnrollmentID
+	generation  int
+	at          time.Time
+	unsupported bool
+}
+
+func (r periodicRead) holds(
+	collector domain.ClientEnrollmentID, generation int, dueAt time.Time, now time.Time,
+) bool {
+	return r.collector == collector && r.generation == generation &&
+		(r.unsupported || (now.Before(r.at.Add(PeriodicReadAge)) && !dueAt.After(r.at)))
+}
+
+type selection struct {
+	record     domain.PoolUsageObservation
+	enrollment domain.ClientEnrollment
+	enabled    bool
+	generation int
+}
+
+type attempt struct {
+	report     Report
+	retryAfter time.Duration
+	harness    domain.HarnessClientKind
+	read       periodicRead
+	skipped    bool
 }
 
 type backoff struct {
@@ -117,6 +152,7 @@ func New(
 		backoffs: map[domain.UsagePoolID]backoff{},
 		resets:   map[domain.UsagePoolID]*time.Timer{},
 		epochs:   map[domain.UsagePoolID]int{},
+		reads:    map[domain.UsagePoolID]periodicRead{},
 	}
 }
 
@@ -143,6 +179,70 @@ func (c *Coordinator) Start(ctx context.Context) {
 			c.trigger(record.Pool, "reset passed while stopped", false)
 		}
 	}
+	if c.cfg.Periodic {
+		c.running.Go(func() { c.runPeriodic(ctx) })
+	}
+}
+
+func (c *Coordinator) runPeriodic(ctx context.Context) {
+	ticker := time.NewTicker(PeriodicInterval)
+	defer ticker.Stop()
+	for {
+		c.periodicPass(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (c *Coordinator) periodicPass(ctx context.Context) {
+	var selections []selection
+	if err := c.store.Read(ctx, func(tx *store.ReadTx) error {
+		pools, err := collectedPools(ctx, tx)
+		if err != nil {
+			return err
+		}
+		for _, pool := range pools {
+			selected, err := selectCollector(ctx, tx, pool)
+			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				c.cfg.Logger.Warn("usage collection: periodic check skipped a pool", "pool", pool, "error", err)
+				continue
+			}
+			selections = append(selections, selected)
+		}
+		return nil
+	}); err != nil {
+		if ctx.Err() == nil {
+			c.cfg.Logger.Warn("usage collection: periodic check", "error", err)
+		}
+		return
+	}
+	now := c.cfg.Now()
+	for _, selected := range selections {
+		c.mu.Lock()
+		due := c.periodicDue(selected, now)
+		c.mu.Unlock()
+		if !due {
+			continue
+		}
+		if _, _, err := c.begin(selected.record.Pool, func(*collection) {}, true); err != nil {
+			return
+		}
+	}
+}
+
+func (c *Coordinator) periodicDue(selected selection, now time.Time) bool {
+	harness := selected.enrollment.HarnessClient
+	dueAt := readingsDueAt(selected.record, c.cfg.RefreshAge)
+	return harness == domain.HarnessClientCodexCLI && c.collectors[harness] != nil &&
+		selected.enabled && selected.generation > 0 &&
+		!now.Before(dueAt) &&
+		!c.reads[selected.record.Pool].holds(selected.record.Collector, selected.generation, dueAt, now)
 }
 
 func (c *Coordinator) Wait() {
@@ -162,25 +262,9 @@ func (c *Coordinator) Wait() {
 func (c *Coordinator) CollectAll(ctx context.Context) error {
 	var pools []domain.UsagePoolID
 	if err := c.store.Read(ctx, func(tx *store.ReadTx) error {
-		identities, err := tx.ListAuthIdentities(ctx)
-		if err != nil {
-			return err
-		}
-		seen := map[domain.UsagePoolID]bool{}
-		for _, identity := range identities {
-			pool := identity.EffectiveUsagePool()
-			if seen[pool] {
-				continue
-			}
-			seen[pool] = true
-			switch _, err := tx.DefaultPoolCollector(ctx, pool); {
-			case err == nil:
-				pools = append(pools, pool)
-			case !errors.Is(err, store.ErrNotFound):
-				return err
-			}
-		}
-		return nil
+		var err error
+		pools, err = collectedPools(ctx, tx)
+		return err
 	}); err != nil {
 		return fmt.Errorf("list usage pools: %w", err)
 	}
@@ -190,8 +274,35 @@ func (c *Coordinator) CollectAll(ctx context.Context) error {
 	return nil
 }
 
+func collectedPools(ctx context.Context, tx *store.ReadTx) ([]domain.UsagePoolID, error) {
+	identities, err := tx.ListAuthIdentities(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var pools []domain.UsagePoolID
+	seen := map[domain.UsagePoolID]bool{}
+	for _, identity := range identities {
+		pool := identity.EffectiveUsagePool()
+		if seen[pool] {
+			continue
+		}
+		seen[pool] = true
+		switch _, err := tx.DefaultPoolCollector(ctx, pool); {
+		case err == nil:
+			pools = append(pools, pool)
+		case !errors.Is(err, store.ErrNotFound):
+			return nil, err
+		}
+	}
+	return pools, nil
+}
+
 func (c *Coordinator) RequestRefresh(pool domain.UsagePoolID) {
-	c.trigger(pool, "operator refresh", true)
+	if _, until, err := c.begin(pool, func(running *collection) { running.operatorJoined = true }, false); err != nil {
+		c.cfg.Logger.Warn("usage collection not started", "pool", pool, "trigger", "operator refresh", "error", err)
+	} else if !until.IsZero() {
+		c.cfg.Logger.Info("usage collection backing off", "pool", pool, "trigger", "operator refresh", "until", until)
+	}
 }
 
 func (c *Coordinator) RateLimitEvent(pool domain.UsagePoolID) {
@@ -306,6 +417,7 @@ func (c *Coordinator) CollectorReassigned(pool domain.UsagePoolID) {
 	c.mu.Lock()
 	c.epochs[pool]++
 	delete(c.backoffs, pool)
+	delete(c.reads, pool)
 	if timer := c.resets[pool]; timer != nil {
 		timer.Stop()
 		delete(c.resets, pool)
@@ -380,6 +492,12 @@ func (c *Coordinator) trigger(pool domain.UsagePoolID, reason string, fresh bool
 }
 
 func (c *Coordinator) start(pool domain.UsagePoolID, fresh bool) (*collection, time.Time, error) {
+	return c.begin(pool, func(running *collection) { running.again = running.again || fresh }, false)
+}
+
+func (c *Coordinator) begin(
+	pool domain.UsagePoolID, join func(*collection), periodic bool,
+) (*collection, time.Time, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	ctx := c.runCtx
@@ -387,26 +505,31 @@ func (c *Coordinator) start(pool domain.UsagePoolID, fresh bool) (*collection, t
 		return nil, time.Time{}, ErrNotRunning
 	}
 	if running := c.inflight[pool]; running != nil {
-		running.again = running.again || fresh
+		join(running)
+		running.periodic = running.periodic && periodic
 		return running, time.Time{}, nil
 	}
 	if held := c.backoffs[pool]; c.cfg.Now().Before(held.until) {
 		return nil, held.until, nil
 	}
-	running := &collection{done: make(chan struct{}), epoch: c.epochs[pool]}
+	running := &collection{done: make(chan struct{}), epoch: c.epochs[pool], periodic: periodic}
 	c.inflight[pool] = running
-	c.running.Add(1)
-	go func() {
-		defer c.running.Done()
-		report, retryAfter, err := c.collect(ctx, pool)
+	c.running.Go(func() {
+		result, err := c.collect(ctx, pool, running)
+		if result.skipped {
+			close(running.done)
+			return
+		}
+		report := result.report
 		changed := errors.Is(err, errCollectorChanged)
 		if changed {
 			report, err = c.report(pool, OutcomeDiscarded, nil), nil
 		}
 		c.mu.Lock()
 		delete(c.inflight, pool)
-		c.settle(pool, running, report, retryAfter)
-		again := running.again
+		c.settle(pool, running, report, result)
+		again := running.again || (running.operatorJoined &&
+			(result.harness != domain.HarnessClientCodexCLI || report.Outcome == OutcomeDiscarded))
 		if running.againPastBackoff {
 			delete(c.backoffs, pool)
 		}
@@ -419,17 +542,18 @@ func (c *Coordinator) start(pool domain.UsagePoolID, fresh bool) (*collection, t
 		case err != nil && !errors.Is(err, ErrNoCollector) && ctx.Err() == nil:
 			c.cfg.Logger.Warn("usage collection failed", "pool", pool, "error", err)
 		}
-	}()
+	})
 	return running, time.Time{}, nil
 }
 
-func (c *Coordinator) settle(pool domain.UsagePoolID, running *collection, report Report, retryAfter time.Duration) {
+func (c *Coordinator) settle(pool domain.UsagePoolID, running *collection, report Report, result attempt) {
 	if running.epoch != c.epochs[pool] {
 		return
 	}
 	switch report.Outcome {
 	case OutcomeCollected:
 		delete(c.backoffs, pool)
+		c.reads[pool] = result.read
 	case OutcomeFailed:
 		held := c.backoffs[pool]
 		held.failures++
@@ -437,7 +561,7 @@ func (c *Coordinator) settle(pool domain.UsagePoolID, running *collection, repor
 		for i := 1; i < held.failures && delay < c.cfg.BackoffCap; i++ {
 			delay *= 2
 		}
-		delay = max(min(delay, c.cfg.BackoffCap), retryAfter)
+		delay = max(min(delay, c.cfg.BackoffCap), result.retryAfter)
 		held.until = c.cfg.Now().Add(delay)
 		c.backoffs[pool] = held
 	case OutcomeDiscarded, OutcomeBackingOff:
@@ -486,28 +610,30 @@ func (c *Coordinator) resetReached(pool domain.UsagePoolID) {
 	c.resets[pool] = time.AfterFunc(until.Sub(c.cfg.Now()), func() { c.resetReached(pool) })
 }
 
-func (c *Coordinator) collect(ctx context.Context, pool domain.UsagePoolID) (Report, time.Duration, error) {
-	var (
-		record     domain.PoolUsageObservation
-		enrollment domain.ClientEnrollment
-		generation int
-	)
+func (c *Coordinator) collect(ctx context.Context, pool domain.UsagePoolID, running *collection) (attempt, error) {
+	var selected selection
 	if err := c.store.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
-		if record, err = storedOrDefault(ctx, tx, pool); err != nil {
-			return err
-		}
-		if enrollment, err = tx.GetClientEnrollment(ctx, record.Collector); err != nil {
-			return err
-		}
-		generation, err = currentGeneration(ctx, tx, record.Collector)
+		selected, err = selectCollector(ctx, tx, pool)
 		return err
 	}); err != nil {
-		return Report{}, 0, fmt.Errorf("collect usage for %s: %w", pool, err)
+		return attempt{}, fmt.Errorf("collect usage for %s: %w", pool, err)
 	}
+	record, enrollment, generation := selected.record, selected.enrollment, selected.generation
+	startedAt := c.cfg.Now()
+	c.mu.Lock()
+	skipped := running.periodic && !c.periodicDue(selected, startedAt)
+	if skipped {
+		delete(c.inflight, pool)
+	}
+	c.mu.Unlock()
+	if skipped {
+		return attempt{skipped: true}, nil
+	}
+	out := attempt{harness: enrollment.HarnessClient}
 	collector := c.collectors[enrollment.HarnessClient]
 	if collector == nil {
-		return Report{}, 0, fmt.Errorf("collect usage for %s: %s is %s: %w",
+		return out, fmt.Errorf("collect usage for %s: %s is %s: %w",
 			pool, enrollment.ID, enrollment.HarnessClient, ErrNoCollector)
 	}
 	var (
@@ -522,15 +648,14 @@ func (c *Coordinator) collect(ctx context.Context, pool domain.UsagePoolID) (Rep
 		})
 	}
 	if ctx.Err() != nil {
-		return Report{}, 0, ctx.Err()
+		return out, ctx.Err()
 	}
 	if callErr == nil {
 		callErr = requireStamped(result.Windows, enrollment.ID, generation)
 	}
-	var retryAfter time.Duration
 	var throttle *runnerio.UsageThrottleError
 	if errors.As(callErr, &throttle) {
-		retryAfter = throttle.RetryAfter
+		out.retryAfter = throttle.RetryAfter
 	}
 	var written, held domain.PoolUsageObservation
 	err := c.store.Write(ctx, func(tx *store.WriteTx) error {
@@ -565,15 +690,41 @@ func (c *Coordinator) collect(ctx context.Context, pool domain.UsagePoolID) (Rep
 	})
 	switch {
 	case errors.Is(err, errDiscarded):
-		return c.report(pool, OutcomeDiscarded, &held), 0, nil
+		out.report = c.report(pool, OutcomeDiscarded, &held)
+		return out, nil
 	case err != nil:
-		return Report{}, 0, fmt.Errorf("record usage for %s: %w", pool, err)
+		return out, fmt.Errorf("record usage for %s: %w", pool, err)
 	}
 	outcome := OutcomeCollected
 	if written.LastAttempt.Status == domain.CollectionAttemptFailed {
 		outcome = OutcomeFailed
 	}
-	return c.report(pool, outcome, &written), retryAfter, nil
+	out.report = c.report(pool, outcome, &written)
+	out.read = periodicRead{
+		collector: record.Collector, generation: generation, at: startedAt,
+		unsupported: written.LastAttempt.Status == domain.CollectionAttemptUnsupported,
+	}
+	return out, nil
+}
+
+func selectCollector(ctx context.Context, tx *store.ReadTx, pool domain.UsagePoolID) (selection, error) {
+	record, err := storedOrDefault(ctx, tx, pool)
+	if err != nil {
+		return selection{}, err
+	}
+	enrollment, err := tx.GetClientEnrollment(ctx, record.Collector)
+	if err != nil {
+		return selection{}, err
+	}
+	identity, err := tx.GetAuthIdentity(ctx, enrollment.AuthIdentityID)
+	if err != nil {
+		return selection{}, err
+	}
+	generation, err := currentGeneration(ctx, tx, record.Collector)
+	if err != nil {
+		return selection{}, err
+	}
+	return selection{record: record, enrollment: enrollment, enabled: identity.Enabled, generation: generation}, nil
 }
 
 func (c *Coordinator) storedRecord(ctx context.Context, pool domain.UsagePoolID) (*domain.PoolUsageObservation, error) {

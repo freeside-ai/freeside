@@ -30,6 +30,7 @@ type fakeCollector struct {
 	calls  []runnerio.UsageCollectionRequest
 	answer func(runnerio.UsageCollectionRequest) (runnerio.UsageCollection, error)
 	gate   chan struct{}
+	gates  map[domain.ClientEnrollmentID]chan struct{}
 }
 
 func (f *fakeCollector) CollectUsage(
@@ -38,6 +39,9 @@ func (f *fakeCollector) CollectUsage(
 	f.mu.Lock()
 	f.calls = append(f.calls, request)
 	gate, answer := f.gate, f.answer
+	if held, ok := f.gates[request.Enrollment.ID]; ok {
+		gate = held
+	}
 	f.mu.Unlock()
 	if gate != nil {
 		select {
@@ -60,6 +64,16 @@ func (f *fakeCollector) block() chan struct{} {
 	defer f.mu.Unlock()
 	f.gate = make(chan struct{})
 	return f.gate
+}
+
+func (f *fakeCollector) blockEnrollment(enrollment domain.ClientEnrollmentID) chan struct{} {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.gates == nil {
+		f.gates = map[domain.ClientEnrollmentID]chan struct{}{}
+	}
+	f.gates[enrollment] = make(chan struct{})
+	return f.gates[enrollment]
 }
 
 func (f *fakeCollector) requests() []runnerio.UsageCollectionRequest {
@@ -95,6 +109,20 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
+	f := newStoppedFixture(t)
+	f.start()
+	return f
+}
+
+func newPeriodicFixture(t *testing.T) *fixture {
+	t.Helper()
+	f := newStoppedFixture(t)
+	f.startWith(Config{RefreshAge: 24 * time.Hour, Periodic: true})
+	return f
+}
+
+func newStoppedFixture(t *testing.T) *fixture {
+	t.Helper()
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "store.db"), store.Options{})
 	f := &fixture{t: t, st: st, collector: &fakeCollector{answer: reports("five_hour")}}
 	f.enroll("auth-first", enrollFirst, sharedPool, domain.HarnessClientCodexCLI)
@@ -103,15 +131,19 @@ func newFixture(t *testing.T) *fixture {
 	f.enroll("auth-other", enrollOther, otherPool, domain.HarnessClientCodexCLI)
 	f.enroll("auth-claude", enrollClaude, claudePool, domain.HarnessClientClaudeCode)
 	f.tick()
-	f.start()
 	return f
 }
 
 func (f *fixture) start() {
 	f.t.Helper()
+	f.startWith(Config{RefreshAge: 24 * time.Hour})
+}
+
+func (f *fixture) startWith(cfg Config) {
+	f.t.Helper()
 	f.coord = New(f.st, map[domain.HarnessClientKind]runnerio.UsageCollector{
 		domain.HarnessClientCodexCLI: f.collector,
-	}, Config{RefreshAge: 24 * time.Hour})
+	}, cfg)
 	ctx, cancel := context.WithCancel(context.Background())
 	f.coord.Start(ctx)
 	done := make(chan struct{})

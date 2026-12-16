@@ -716,7 +716,7 @@ func newUsageCollection(
 		return 0, nil, nil, err
 	}
 	usage := usagecollect.New(st, usageCollectors, usagecollect.Config{
-		RefreshAge: usageRefreshAge, Logger: cfg.Logger,
+		RefreshAge: usageRefreshAge, Periodic: true, Logger: cfg.Logger,
 	})
 	var claudeUsageCaptures engine.ClaudeUsageSink
 	if claudeUsage != nil {
