@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -8,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -218,6 +218,7 @@ type cordonProofFixture struct {
 	env       adapterProofEnv
 	proof     *daemoncompose.CordonAdapterProof
 	tokenRead []domain.ClientEnrollmentID
+	logs      *bytes.Buffer
 }
 
 func newCordonProofFixture(t *testing.T, env adapterProofEnv, hosts ...daemoncompose.CordonProofHost) *cordonProofFixture {
@@ -227,7 +228,7 @@ func newCordonProofFixture(t *testing.T, env adapterProofEnv, hosts ...daemoncom
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &cordonProofFixture{env: env}
+	f := &cordonProofFixture{env: env, logs: &bytes.Buffer{}}
 	f.proof = &daemoncompose.CordonAdapterProof{
 		Store:     env.st,
 		Selection: func(context.Context) (*engine.AgentSelection, error) { return &env.selection, nil },
@@ -239,7 +240,7 @@ func newCordonProofFixture(t *testing.T, env adapterProofEnv, hosts ...daemoncom
 		StateDir: filepath.Join(root, "state"), SeedRoot: filepath.Join(root, "seeds"),
 		Base:         domain.BaseRevision{Repo: "octo/proof", RepositoryID: 7, BaseRef: "main"},
 		RequireProof: true,
-		Logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Logger:       slog.New(slog.NewTextHandler(f.logs, nil)),
 	}
 	return f
 }
@@ -701,6 +702,7 @@ type proofReviewer struct {
 	root                  string
 	noCodexCLI            bool
 	failClaude, failCodex bool
+	claudeLaunches        int
 	codexLaunches         []cordon.CodexReviewRequest
 	runs                  map[string]bool
 }
@@ -744,6 +746,7 @@ func (r *proofReviewer) answer(
 }
 
 func (r *proofReviewer) Review(ctx context.Context, req cordon.ReviewRequest) (cordon.LaunchResult, error) {
+	r.claudeLaunches++
 	return r.answer(ctx, req.RunID, req.Checkout, req.Repository, req.BaseRef, req.HeadSHA, req.Instructions, r.failClaude,
 		func(findings string) []string {
 			return []string{
@@ -1068,6 +1071,64 @@ func TestRestartReusesStandingCordonedProofsOnAnUnchangedHost(t *testing.T) {
 			if _, err := env.selection.CheckRole(ctx, env.st, role, domain.BackendCordonedHostProcess,
 				env.prompts[role], at); err != nil {
 				t.Fatalf("%s under %s after restart reuse: %v", role, domain.BackendCordonedHostProcess, err)
+			}
+		}
+	})
+}
+
+func TestRestartReusesAStandingCordonedClaudeReviewProof(t *testing.T) {
+	t.Parallel()
+	withAdapterProof(t, func(env adapterProofEnv) {
+		ctx := t.Context()
+		digest := domain.Digest("sha256:" + strings.Repeat("a", 64))
+		host := daemoncompose.CordonProofHost{
+			ID: domain.DaemonHostID, Launcher: newProofCordon(t),
+			Configuration: func() domain.Digest { return digest },
+		}
+		reviewer := newProofReviewer(t)
+		first := newCordonProofFixture(t, env, host)
+		first.proof.Reviewer = reviewer
+
+		if retry, err := first.proof.ProveAtStart(ctx); err != nil || retry {
+			t.Fatalf("first start proof = retry %t, %v, want a recorded pass", retry, err)
+		}
+		record, found := first.cordonedRecordFor(t, domain.StageNameReview)
+		wantProved := domain.NewLaunchCapabilitySet(domain.LaunchCapReadTools, domain.LaunchCapInstructionDelivery,
+			domain.LaunchCapStructuredOutput, domain.LaunchCapContextSeverance)
+		if !found || record.Outcome != domain.ConformancePassed || !slices.Equal(record.ProvedCapabilities, wantProved) {
+			t.Fatalf("Claude review row = %+v, found %t, want a pass proving %v", record, found, wantProved)
+		}
+		adapter, err := agentbaseline.ClaudeWardAdapter()
+		if err != nil {
+			t.Fatal(err)
+		}
+		launch, err := agentbaseline.Launch(domain.StageNameReview)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := domain.ValidateAdapterLaunchCoverage(record, adapter.Digest, domain.BackendCordonedHostProcess, launch,
+			domain.LaunchCapAuxiliaryInferenceControl); err != nil {
+			t.Fatalf("Claude review row doesn't cover the review launch: %v", err)
+		}
+
+		restarted := newCordonProofFixture(t, env, host)
+		restarted.proof.StateDir = first.proof.StateDir
+		restarted.proof.Reviewer = reviewer
+		if retry, err := restarted.proof.ProveAtStart(ctx); err != nil || retry {
+			t.Fatalf("restart proof = retry %t, %v, want reuse with no retry", retry, err)
+		}
+		if ran, err := restarted.proof.ProveHeld(ctx); err != nil || ran {
+			t.Fatalf("held proof after restart = ran %t, %v, want nothing held", ran, err)
+		}
+		if reviewer.claudeLaunches != 1 {
+			t.Fatalf("Claude review proof launches = %d, want 1 across both starts", reviewer.claudeLaunches)
+		}
+		if after, _ := restarted.cordonedRecordFor(t, domain.StageNameReview); after.Generation != record.Generation {
+			t.Fatalf("Claude review row after restart = generation %d, want %d unchanged", after.Generation, record.Generation)
+		}
+		for _, f := range []*cordonProofFixture{first, restarted} {
+			if logs := f.logs.String(); strings.Contains(logs, "fell short") || strings.Contains(logs, "held") {
+				t.Fatalf("a passing review proof logged a shortfall or hold:\n%s", logs)
 			}
 		}
 	})

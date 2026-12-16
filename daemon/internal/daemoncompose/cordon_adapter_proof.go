@@ -211,7 +211,7 @@ type cordonAdapterProofIntent struct {
 
 func latestAdapterProof(
 	ctx context.Context, st *store.Store, proof AdapterProof,
-) (record domain.AdapterConformance, found bool, provable domain.LaunchCapabilitySet, err error) {
+) (record domain.AdapterConformance, found bool, expected domain.LaunchCapabilitySet, err error) {
 	adapter, err := proof.adapter()
 	if err != nil {
 		return domain.AdapterConformance{}, false, nil, err
@@ -223,31 +223,35 @@ func latestAdapterProof(
 	}); err != nil {
 		return domain.AdapterConformance{}, false, nil, fmt.Errorf("read the adapter's newest %s proof: %w", proof.Class, err)
 	}
-	return record, found, proof.provable(adapter), nil
+	expected, err = proof.expected(adapter)
+	if err != nil {
+		return domain.AdapterConformance{}, false, nil, err
+	}
+	return record, found, expected, nil
 }
 
 func adapterProofRowStands(
-	record domain.AdapterConformance, found bool, provable domain.LaunchCapabilitySet,
+	record domain.AdapterConformance, found bool, expected domain.LaunchCapabilitySet,
 ) bool {
 	return found && record.Outcome == domain.ConformancePassed &&
-		len(domain.MissingLaunchCapabilities(record.ProvedCapabilities, provable)) == 0
+		len(domain.MissingLaunchCapabilities(record.ProvedCapabilities, expected)) == 0
 }
 
 func adapterProofStands(ctx context.Context, st *store.Store, proof AdapterProof) (bool, error) {
-	record, found, provable, err := latestAdapterProof(ctx, st, proof)
+	record, found, expected, err := latestAdapterProof(ctx, st, proof)
 	if err != nil {
 		return false, err
 	}
-	return adapterProofRowStands(record, found, provable), nil
+	return adapterProofRowStands(record, found, expected), nil
 }
 
 func standingCordonedProofApplies(
 	key cordonedProofKey,
-	record domain.AdapterConformance, found bool, provable domain.LaunchCapabilitySet,
+	record domain.AdapterConformance, found bool, expected domain.LaunchCapabilitySet,
 	binding *cordonAdapterStandingBinding,
 	hostDigest func(domain.ExecutionHostID) (domain.Digest, bool),
 ) bool {
-	if !adapterProofRowStands(record, found, provable) {
+	if !adapterProofRowStands(record, found, expected) {
 		return false
 	}
 	if binding == nil || !binding.valid() || binding.key() != key ||
@@ -372,13 +376,13 @@ func (p *CordonAdapterProof) recordStandingBinding(ctx context.Context, launch c
 	if only.host == "" || !contentaddr.Valid(string(only.digest)) {
 		return
 	}
-	record, found, provable, err := latestAdapterProof(ctx, p.Store, launch.proof)
+	record, found, expected, err := latestAdapterProof(ctx, p.Store, launch.proof)
 	if err != nil {
 		p.Logger.Warn("read cordoned adapter conformance after proof; skipping standing binding",
 			"launch", string(launch.launch()), "vendor", string(launch.vendor), "error", err)
 		return
 	}
-	if !adapterProofRowStands(record, found, provable) {
+	if !adapterProofRowStands(record, found, expected) {
 		return
 	}
 	p.writeStandingBinding(cordonAdapterStandingBinding{
@@ -443,7 +447,7 @@ func (p *CordonAdapterProof) proveAtStart(ctx context.Context) error {
 	bindings := p.readStandingBindings()
 	var held []cordonedLaunchProof
 	for _, launch := range launches {
-		record, found, provable, err := latestAdapterProof(ctx, p.Store, launch.proof)
+		record, found, expected, err := latestAdapterProof(ctx, p.Store, launch.proof)
 		if err != nil {
 			p.Logger.Warn("read cordoned adapter conformance at start; proving launch again",
 				"launch", string(launch.launch()), "vendor", string(launch.vendor), "error", err)
@@ -455,7 +459,7 @@ func (p *CordonAdapterProof) proveAtStart(ctx context.Context) error {
 			binding = &b
 		}
 		if !p.unfinished[launch.key()] &&
-			standingCordonedProofApplies(launch.key(), record, found, provable, binding, p.hostConfigurationDigest) {
+			standingCordonedProofApplies(launch.key(), record, found, expected, binding, p.hostConfigurationDigest) {
 			p.Logger.Info("reusing standing cordoned adapter proof",
 				"launch", string(launch.launch()), "vendor", string(launch.vendor),
 				"generation", record.Generation, "host", string(binding.Host))
@@ -532,7 +536,7 @@ func (p *CordonAdapterProof) proveLaunch(
 			return p.observeReview(ctx, launch, agent, p.prepareReview)
 		}
 	}
-	err := ProveSelectedAdapter(ctx, p.Store, launch.proof, launch.role, *selection, observe)
+	err := ProveSelectedAdapter(ctx, p.Store, p.Logger, launch.proof, launch.role, *selection, observe)
 	var pending *adapterRecoveryPending
 	if errors.As(err, &pending) {
 		return &cordonProofRetryError{err}

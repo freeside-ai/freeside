@@ -990,7 +990,7 @@ func composeClaudeDriver(
 		}
 	}
 	proveImage := func(runCtx context.Context, image domain.ImageRef, wait bool) error {
-		return runClaudeConformance(runCtx, st, transport, backend, cfg, conformanceLeaser, work, image, wait)
+		return runClaudeConformance(runCtx, st, logger, transport, backend, cfg, conformanceLeaser, work, image, wait)
 	}
 	wardInUse := newWardUse(st, projectAuthoritySource(cfg), cfg.served(), logger)
 	wardInUse.decideOff(ctx)
@@ -1243,7 +1243,7 @@ func composeClaudeDriver(
 			return backend.RetireConformance(runCtx, string(image), StoreConformanceRecorder{Store: st, Host: domain.DaemonHostID})
 		},
 		ProveAdapter: func(runCtx context.Context, image domain.ImageRef) error {
-			return runAdapterProofRetry(runCtx, st, backend, cfg, conformanceLeaser, work, image)
+			return runAdapterProofRetry(runCtx, st, logger, backend, cfg, conformanceLeaser, work, image)
 		},
 		ProveHeld: proveHeldCordoned,
 		AfterProof: func(runCtx context.Context) {
@@ -1825,6 +1825,7 @@ func (r StoreConformanceRecorder) RecordBackendConformance(
 func runClaudeConformance(
 	ctx context.Context,
 	st *store.Store,
+	logger *slog.Logger,
 	transport *publish.Transport,
 	backend *ward.Backend,
 	cfg ClaudeDriverConfig,
@@ -1879,12 +1880,12 @@ func runClaudeConformance(
 	return work.run(ctx, domain.RestartBlockerProofPass, engine.DaemonWork{
 		Kind: domain.ReservationProofPass, ID: id, Size: proofPassSize, VMs: proofPassVMs,
 	}, wait, func(ctx context.Context) error {
-		return runReservedConformance(ctx, st, backend, cfg, leaser, image, base, runID, registryRunID, nonce, seedDir)
+		return runReservedConformance(ctx, st, logger, backend, cfg, leaser, image, base, runID, registryRunID, nonce, seedDir)
 	})
 }
 
 func runAdapterProofRetry(
-	ctx context.Context, st *store.Store, backend *ward.Backend, cfg ClaudeDriverConfig,
+	ctx context.Context, st *store.Store, logger *slog.Logger, backend *ward.Backend, cfg ClaudeDriverConfig,
 	leaser *AdapterConformanceLeaser, work daemonWorkRunner, image domain.ImageRef,
 ) error {
 	if err := recoverAdapterConformance(ctx, st, backend, cfg, leaser); err != nil {
@@ -1901,7 +1902,7 @@ func runAdapterProofRetry(
 	return work.run(ctx, domain.RestartBlockerProofPass, engine.DaemonWork{
 		Kind: domain.ReservationProofPass, ID: id, Size: proofPassSize, VMs: proofPassVMs,
 	}, true, func(ctx context.Context) error {
-		return proveClaudeAdapter(ctx, st, backend, cfg, image, base, leaser)
+		return proveClaudeAdapter(ctx, st, logger, backend, cfg, image, base, leaser)
 	})
 }
 
@@ -1924,7 +1925,7 @@ func conformanceSuiteFixture(
 }
 
 func runReservedConformance(
-	ctx context.Context, st *store.Store, backend *ward.Backend, cfg ClaudeDriverConfig,
+	ctx context.Context, st *store.Store, logger *slog.Logger, backend *ward.Backend, cfg ClaudeDriverConfig,
 	leaser *AdapterConformanceLeaser, image domain.ImageRef, base domain.BaseRevision,
 	runID, registryRunID string, nonce [8]byte, seedDir string,
 ) error {
@@ -1938,7 +1939,7 @@ func runReservedConformance(
 	if err := suite.Full(ctx); err != nil {
 		return err
 	}
-	return proveClaudeAdapter(ctx, st, backend, cfg, image, base, leaser)
+	return proveClaudeAdapter(ctx, st, logger, backend, cfg, image, base, leaser)
 }
 
 func claudeAdmissionDerivation(st *store.Store) engine.AdmissionDerivation {
