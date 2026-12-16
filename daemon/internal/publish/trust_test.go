@@ -151,6 +151,16 @@ func (a sourceWorkflowAuditor) Audit(ctx context.Context, repo, _ string) (domai
 	return *current.Audit, nil
 }
 
+func (sourceWorkflowAuditor) AuditDefaultBranch(context.Context, string, string, string) (*domain.WorkflowAudit, error) {
+	return nil, nil
+}
+
+func (a sourceWorkflowAuditor) AuditCandidateBase(ctx context.Context, repo, ref, sha, _ string) (domain.WorkflowAudit, error) {
+	audit, err := a.Audit(ctx, repo, ref)
+	audit.AuditedRef, audit.AuditedCommitSHA = ref, sha
+	return audit, err
+}
+
 var _ publish.WorkflowAuditor = sourceWorkflowAuditor{}
 
 func conformantTrust(t *testing.T) memoryTrustSource {

@@ -121,35 +121,94 @@ func (a *GitHubWorkflowAuditor) Audit(ctx context.Context, repoName, baseRef str
 			return domain.WorkflowAudit{}, fmt.Errorf("workflow audit: re-resolve base: %w", err)
 		}
 		if after.Exists && after.SHA == before.SHA {
-			body, err := json.Marshal(evidence)
-			if err != nil {
-				return domain.WorkflowAudit{}, fmt.Errorf("workflow audit: encode evidence: %w", err)
-			}
-			retained, err := domain.NewWorkflowAuditEvidence(body)
-			if err != nil {
-				return domain.WorkflowAudit{}, fmt.Errorf("workflow audit: retain evidence: %w", err)
-			}
-			audit := domain.WorkflowAudit{
-				Repo: repoName, AuditedCommitSHA: before.SHA, AuditedRef: baseRef, AuditedAt: a.now().UTC(),
-				WorkflowAuditDigest: retained.Digest(),
-				Evidence:            &retained,
-				EffectiveTokenPerms: facts.EffectiveTokenPerms,
-				OIDCAvailable:       facts.OIDCAvailable, EnvironmentSecrets: facts.EnvironmentSecrets,
-				SecretBearingPRJobs: facts.SecretBearingPRJobs, PullRequestTarget: facts.PullRequestTarget,
-				ReusableWorkflows: facts.ReusableWorkflows, SelfHostedRunners: facts.SelfHostedRunners,
-				PackagePublishing: facts.PackagePublishing, ArtifactConsumers: facts.ArtifactConsumers,
-				IssueCommentWorkflows: facts.IssueCommentWorkflows,
-				IssueWorkflows:        facts.IssueWorkflows,
-				PullRequestChecks:     &facts.PullRequestChecks,
-				PrivilegeSources:      facts.PrivilegeSources,
-			}
-			if err := audit.Validate(); err != nil {
-				return domain.WorkflowAudit{}, fmt.Errorf("workflow audit: construct observation: %w", err)
-			}
-			return audit, nil
+			return a.observation(repoName, baseRef, before.SHA, evidence, facts)
 		}
 	}
 	return domain.WorkflowAudit{}, errors.New("workflow audit: base ref changed during both collection attempts")
+}
+
+func (a *GitHubWorkflowAuditor) AuditDefaultBranch(ctx context.Context, repoName, baseRef, tipSHA string) (*domain.WorkflowAudit, error) {
+	id, branch, err := a.DefaultBranch(ctx, repoName)
+	if err != nil || branch == baseRef {
+		return nil, err
+	}
+	audit, err := a.Audit(ctx, repoName, branch)
+	if err != nil {
+		return nil, err
+	}
+	repo, err := parseRepo(repoName)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.recheckTip(ctx, repo, baseRef, tipSHA); err != nil {
+		return nil, err
+	}
+	currentID, currentBranch, err := a.DefaultBranch(ctx, repoName)
+	if err != nil {
+		return nil, err
+	}
+	if currentID != id || currentBranch != branch {
+		return nil, errors.New("workflow audit: repository or default branch changed during collection")
+	}
+	return &audit, nil
+}
+
+func (a *GitHubWorkflowAuditor) AuditCandidateBase(ctx context.Context, repoName, baseRef, sha, tipSHA string) (domain.WorkflowAudit, error) {
+	repo, err := parseRepo(repoName)
+	if err != nil {
+		return domain.WorkflowAudit{}, err
+	}
+	if !validCommitSHA(sha) || baseRef == "" {
+		return domain.WorkflowAudit{}, errors.New("workflow audit: invalid candidate base")
+	}
+	evidence, facts, err := a.collect(ctx, repo, sha, baseRef)
+	if err != nil {
+		return domain.WorkflowAudit{}, err
+	}
+	if err := a.recheckTip(ctx, repo, baseRef, tipSHA); err != nil {
+		return domain.WorkflowAudit{}, err
+	}
+	return a.observation(repoName, baseRef, sha, evidence, facts)
+}
+
+func (a *GitHubWorkflowAuditor) recheckTip(ctx context.Context, repo repoRef, baseRef, tipSHA string) error {
+	tip, err := a.forge.getRef(ctx, repo, baseRef, "")
+	if err != nil {
+		return fmt.Errorf("recheck tip after workflow audit: %w", err)
+	}
+	if !tip.Exists || tip.SHA != tipSHA {
+		return errors.New("workflow audit: base ref changed during collection")
+	}
+	return nil
+}
+
+func (a *GitHubWorkflowAuditor) observation(repoName, baseRef, sha string, evidence workflowAuditEvidence, facts workflowFacts) (domain.WorkflowAudit, error) {
+	body, err := json.Marshal(evidence)
+	if err != nil {
+		return domain.WorkflowAudit{}, fmt.Errorf("workflow audit: encode evidence: %w", err)
+	}
+	retained, err := domain.NewWorkflowAuditEvidence(body)
+	if err != nil {
+		return domain.WorkflowAudit{}, fmt.Errorf("workflow audit: retain evidence: %w", err)
+	}
+	audit := domain.WorkflowAudit{
+		Repo: repoName, AuditedCommitSHA: sha, AuditedRef: baseRef, AuditedAt: a.now().UTC(),
+		WorkflowAuditDigest: retained.Digest(),
+		Evidence:            &retained,
+		EffectiveTokenPerms: facts.EffectiveTokenPerms,
+		OIDCAvailable:       facts.OIDCAvailable, EnvironmentSecrets: facts.EnvironmentSecrets,
+		SecretBearingPRJobs: facts.SecretBearingPRJobs, PullRequestTarget: facts.PullRequestTarget,
+		ReusableWorkflows: facts.ReusableWorkflows, SelfHostedRunners: facts.SelfHostedRunners,
+		PackagePublishing: facts.PackagePublishing, ArtifactConsumers: facts.ArtifactConsumers,
+		IssueCommentWorkflows: facts.IssueCommentWorkflows,
+		IssueWorkflows:        facts.IssueWorkflows,
+		PullRequestChecks:     &facts.PullRequestChecks,
+		PrivilegeSources:      facts.PrivilegeSources,
+	}
+	if err := audit.Validate(); err != nil {
+		return domain.WorkflowAudit{}, fmt.Errorf("workflow audit: construct observation: %w", err)
+	}
+	return audit, nil
 }
 
 func (a *GitHubWorkflowAuditor) RepositoryFile(ctx context.Context, repoName, filePath, commitSHA string) ([]byte, error) {
@@ -389,8 +448,13 @@ func (a *GitHubWorkflowAuditor) workflows(ctx context.Context, repo repoRef, sha
 		}
 		for _, item := range decoded.Workflows {
 			clean := path.Clean(item.Path)
-			if clean != item.Path || item.State == "" {
+			if clean != item.Path {
 				return nil, nil, errors.New("list workflows: malformed workflow row")
+			}
+			switch item.State {
+			case "active", "deleted", "disabled_fork", "disabled_inactivity", "disabled_manually":
+			default:
+				return nil, nil, errors.New("list workflows: malformed workflow row state")
 			}
 			switch {
 			case strings.HasPrefix(clean, ".github/workflows/"):
@@ -466,7 +530,7 @@ func (a *GitHubWorkflowAuditor) workflows(ctx context.Context, repo repoRef, sha
 			return nil, nil, fmt.Errorf("read workflow %s: tree/content SHA mismatch", entry.Path)
 		}
 		state := states[entry.Path]
-		if state == "" {
+		if state == "" || state == "deleted" {
 			state = "active"
 		}
 		all = append(all, auditedWorkflow{Path: entry.Path, SHA: blobSHA, State: state, Content: content})

@@ -545,13 +545,14 @@ func (a WorkflowAudit) Validate() error {
 }
 
 type TrustDriftError struct {
-	Axis     string
-	Approved string
-	Observed string
-	Workflow string
-	Job      string
-	Setting  string
-	Commit   string
+	AuditedCommitSHA string
+	Axis             string
+	Approved         string
+	Observed         string
+	Workflow         string
+	Job              string
+	Setting          string
+	Commit           string
 }
 
 func (e *TrustDriftError) Error() string {
@@ -577,7 +578,8 @@ func (e *TrustDriftError) Is(target error) bool { return target == ErrTrustProfi
 func limitCrossing(audit WorkflowAudit, axis PrivilegeAxis, approved, observed string) *TrustDriftError {
 	source := audit.privilegeSource(axis)
 	return &TrustDriftError{
-		Axis: string(axis), Approved: approved, Observed: observed,
+		AuditedCommitSHA: audit.AuditedCommitSHA,
+		Axis:             string(axis), Approved: approved, Observed: observed,
 		Workflow: source.Workflow, Job: source.Job, Setting: source.Setting,
 	}
 }

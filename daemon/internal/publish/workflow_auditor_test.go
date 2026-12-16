@@ -82,7 +82,7 @@ func (f *auditFixtureServer) handler(w http.ResponseWriter, r *http.Request) {
 	case "/repos/freeside-ai/evidence-repo/actions/workflows":
 		rows := append([]string{`{"path":".github/workflows/publish.yml","state":"active"}`}, f.extraWorkflowRows...)
 		_, _ = fmt.Fprintf(w, `{"total_count":%d,"workflows":[%s]}`, len(rows), strings.Join(rows, ","))
-	case "/repos/freeside-ai/evidence-repo/git/trees/base-sha", "/repos/freeside-ai/evidence-repo/git/trees/old-sha":
+	case "/repos/freeside-ai/evidence-repo/git/trees/base-sha", "/repos/freeside-ai/evidence-repo/git/trees/old-sha", auditRepoPath + "/git/trees/" + testBaseSHA:
 		entries := []string{`{"path":".github/workflows/publish.yml","type":"blob","sha":"workflow-blob"}`}
 		if f.localAction != "" {
 			entries = append(entries, `{"path":".github/actions/release/action.yml","type":"blob","sha":"action-blob"}`)
@@ -271,6 +271,58 @@ func TestGitHubWorkflowAuditorFailsClosedAtPaginationLimit(t *testing.T) {
 	}
 }
 
+func TestAuditDefaultBranchChecksLiveWorkflowsForReleaseTarget(t *testing.T) {
+	t.Parallel()
+	fixture := auditFixtureServer{t: t, workflow: "on: workflow_run\njobs:\n  deploy:\n    permissions: {id-token: write}\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo deploy\n"}
+	server := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case auditRepoPath:
+			_, _ = w.Write([]byte(`{"id":44,"default_branch":"main"}`))
+		case auditRepoPath + "/git/ref/heads/release":
+			_, _ = w.Write([]byte(`{"ref":"refs/heads/release","object":{"sha":"release-sha"}}`))
+		default:
+			fixture.handler(w, req)
+		}
+	})))
+	t.Cleanup(server.Close)
+	auditor, err := publish.NewGitHubWorkflowAuditor(testTokenSource(), server.Client(), server.URL, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	audit, err := auditor.AuditDefaultBranch(t.Context(), testTrustRepo, "release", "release-sha")
+	if err != nil || audit == nil || !audit.OIDCAvailable || audit.AuditedRef != "main" {
+		t.Fatalf("missed the live default branch: audit %v, error %v", audit, err)
+	}
+}
+
+func TestAuditCommitChecksWorkflowRemovedFromTip(t *testing.T) {
+	t.Parallel()
+	fixture := auditFixtureServer{
+		t:                 t,
+		workflow:          "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n",
+		baseOnlyWorkflow:  "on: push\njobs:\n  deploy:\n    permissions: {id-token: write}\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo deploy\n",
+		extraWorkflowRows: []string{`{"path":".github/workflows/base-only.yml","state":"deleted"}`},
+	}
+	server := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if strings.HasPrefix(req.URL.Path, auditRepoPath+"/contents/") && req.URL.Query().Get("ref") != testBaseSHA {
+			t.Errorf("content read at wrong revision: %s", req.URL)
+		}
+		fixture.handler(w, req)
+	})))
+	t.Cleanup(server.Close)
+	auditor, err := publish.NewGitHubWorkflowAuditor(testTokenSource(), server.Client(), server.URL, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	audit, err := auditor.AuditCandidateBase(t.Context(), testTrustRepo, "main", testBaseSHA, "base-sha")
+	if err != nil || !audit.OIDCAvailable || audit.AuditedCommitSHA != testBaseSHA || fixture.refCalls != 1 {
+		t.Fatalf("base audit: OIDC %t at %q, ref reads %d, error %v", audit.OIDCAvailable, audit.AuditedCommitSHA, fixture.refCalls, err)
+	}
+	if _, err := auditor.AuditCandidateBase(t.Context(), testTrustRepo, "main", testBaseSHA, "old-sha"); err == nil {
+		t.Fatal("accepted a tip that moved during the candidate base audit")
+	}
+}
+
 func TestGitHubWorkflowAuditorEnumeratesPinnedBaseWorkflows(t *testing.T) {
 	t.Parallel()
 	audit := runAuditFixture(t, &auditFixtureServer{t: t, baseOnlyWorkflow: `on: pull_request_target
@@ -322,6 +374,7 @@ func TestGitHubWorkflowAuditorFailsClosedOnMalformedWorkflowRows(t *testing.T) {
 		rows []string
 		want string
 	}{
+		{"unknown workflow state", []string{`{"path":".github/workflows/triage.yml","state":"unknown"}`}, "malformed workflow row state"},
 		{"unknown root path", []string{`{"path":"pipelines/build.yml","state":"active"}`}, "malformed workflow row"},
 		{"non-canonical dynamic path", []string{`{"path":"dynamic//dependabot","state":"active"}`}, "malformed workflow row"},
 		{"empty dynamic state", []string{`{"path":"dynamic/dependabot/dependabot-updates","state":""}`}, "malformed workflow row"},

@@ -46,7 +46,7 @@ func ValidateTrustCandidateForTest(
 		}
 		return *audit.Evidence, true, nil
 	}
-	return validateTrustCandidate(c, profile, audit, lookup, adoption, reviewed)
+	return validateTrustCandidate(c, profile, publicationAudits{tip: audit}, lookup, adoption, reviewed)
 }
 
 func ValidateTrustLimitsForTest(
@@ -58,7 +58,7 @@ func ValidateTrustLimitsForTest(
 		}
 		return *reviewed.Evidence, true, nil
 	}
-	return validateTrustCandidate(c, profile, fresh, nil, nil, lookup)
+	return validateTrustCandidate(c, profile, publicationAudits{tip: fresh}, nil, nil, lookup)
 }
 
 func (p *Publisher) ConvergePRForTest(

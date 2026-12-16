@@ -14,7 +14,7 @@ type storePublicationDecision struct {
 }
 
 func (d *storePublicationDecision) revalidateOutcomeRepair(
-	ctx context.Context, c Candidate, audit domain.WorkflowAudit,
+	ctx context.Context, c Candidate, audit publicationAudits,
 ) error {
 	if err := d.store.Read(ctx, func(tx *store.ReadTx) error {
 		return requireTaskPublicationOpen(ctx, tx, c.RunID)
@@ -87,7 +87,7 @@ func (d *storePublicationDecision) prepare(
 	ctx context.Context,
 	c Candidate,
 	identity Identity,
-	audit domain.WorkflowAudit,
+	audit publicationAudits,
 	key string,
 	payload []byte,
 	claim *Reservation,
@@ -111,7 +111,7 @@ func (d *storePublicationDecision) prepare(
 		if err := validatePublicationScopeHistory(ctx, &tx.ReadTx, c, identity); err != nil {
 			return err
 		}
-		if _, err := tx.RecordWorkflowAudit(ctx, audit); err != nil {
+		if _, err := tx.RecordWorkflowAudit(ctx, audit.tip); err != nil {
 			return fmt.Errorf("record fresh workflow audit: %w", err)
 		}
 		profile, err := tx.LatestTrustProfile(ctx, c.Repo)

@@ -197,6 +197,16 @@ func (s trustSource) Audit(_ context.Context, _, baseRef string) (domain.Workflo
 	return audit, nil
 }
 
+func (trustSource) AuditDefaultBranch(context.Context, string, string, string) (*domain.WorkflowAudit, error) {
+	return nil, nil
+}
+
+func (s trustSource) AuditCandidateBase(ctx context.Context, repo, ref, sha, _ string) (domain.WorkflowAudit, error) {
+	audit, err := s.Audit(ctx, repo, ref)
+	audit.AuditedCommitSHA = sha
+	return audit, err
+}
+
 type authzSource struct {
 	auths map[domain.Digest]domain.CandidateAuthorization
 }
