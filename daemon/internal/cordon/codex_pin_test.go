@@ -18,8 +18,8 @@ func TestRetainingCodexRefusesOversizedInputBeforeStaging(t *testing.T) {
 	if err := os.Truncate(source, maxCLISize+1); err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{CodexCLI: retainedCodexPath(root, strings.Repeat("a", 64))}
-	if err := cfg.retainCodex(source); err == nil || !strings.Contains(err.Error(), "size limit") {
+	cfg := Config{CodexCLI: retainedCodexPath(root, strings.Repeat("a", 64)), CodexCLISHA256: strings.Repeat("a", 64)}
+	if err := retain(source, cfg.CodexCLI, cfg.CodexCLISHA256); err == nil || !strings.Contains(err.Error(), "size limit") {
 		t.Fatalf("retaining oversized Codex = %v", err)
 	}
 	if _, err := os.Stat(filepath.Dir(cfg.CodexCLI)); !errors.Is(err, os.ErrNotExist) {

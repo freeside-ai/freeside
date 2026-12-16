@@ -2,10 +2,8 @@ package cordon
 
 import (
 	"cmp"
-	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,19 +21,8 @@ const pinRemedy = "if its vendor updated it, freesided settings refresh-cordon p
 
 func (b *Backend) pinRefusal() error {
 	c := b.cfg
-	if c.agentUnresolved {
-		if err := c.resolvedAgentCLI(); err != nil {
-			return failure(CheckAgentCLIPin, "%v; %s", err, pinRemedy)
-		}
-	}
-	digest, err := hashFile(c.AgentCLI, maxCLISize)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return failure(CheckAgentCLIPin, "%s is gone; %s", c.AgentCLI, pinRemedy)
-	case err != nil:
-		return failure(CheckAgentCLIPin, "read %s: %v; %s", c.AgentCLI, err, pinRemedy)
-	case digest != c.AgentCLISHA256:
-		return failure(CheckAgentCLIPin, "%s is %s, not the pinned %s; %s", c.AgentCLI, digest, c.AgentCLISHA256, pinRemedy)
+	if err := c.checkAgentPin(); err != nil {
+		return failure(CheckAgentCLIPin, "%v; %s", err, pinRemedy)
 	}
 	if c.CodexCLI != "" {
 		if err := c.checkCodexPin(); err != nil {
@@ -54,7 +41,7 @@ type Pins struct {
 
 func (b *Backend) Pins() Pins {
 	return Pins{
-		AgentCLI: b.cfg.AgentCLI, AgentCLISHA256: b.cfg.AgentCLISHA256,
+		AgentCLI: cmp.Or(b.cfg.agentSource, b.cfg.AgentCLI), AgentCLISHA256: b.cfg.AgentCLISHA256,
 		CodexCLI: cmp.Or(b.cfg.codexSource, b.cfg.CodexCLI), CodexCLISHA256: b.cfg.CodexCLISHA256,
 	}
 }

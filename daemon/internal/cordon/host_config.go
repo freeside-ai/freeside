@@ -99,7 +99,7 @@ func NewDaemonConfig(
 
 func newConfig(
 	cfg BackendConfig, account Account, stateDir string, daemonDirs []DaemonDir, reservedPorts []int,
-	allowUnavailableCLI bool,
+	retainAgentCLI bool,
 ) (Config, error) {
 	state, err := resolveExisting("the daemon's state directory", stateDir)
 	if err != nil {
@@ -109,16 +109,24 @@ func newConfig(
 	if err != nil {
 		return Config{}, err
 	}
-	cli, err := resolveExisting("-cordon-agent-cli (cordon.agent_cli)", cfg.AgentCLI)
-	if err == nil && strings.Contains(filepath.Dir(cli), ":") {
-		err = fmt.Errorf("configure the cordon: agent CLI directory cannot be a PATH entry: %q", cli)
-	}
-	unresolved := err != nil
-	if unresolved {
-		if !allowUnavailableCLI || !filepath.IsAbs(cfg.AgentCLI) || filepath.Clean(cfg.AgentCLI) != cfg.AgentCLI {
+	var cli, agentSource string
+	var agentSigned func(string) error
+	var agentBundled bool
+	if retainAgentCLI {
+		if !filepath.IsAbs(cfg.AgentCLI) || filepath.Clean(cfg.AgentCLI) != cfg.AgentCLI || !sha256Hex.MatchString(cfg.AgentCLISHA256) {
+			return Config{}, fmt.Errorf("configure the cordon: agent_cli requires a clean absolute path and a SHA-256 pin")
+		}
+		agentBundled = retainedClaudeBundled(state, cfg.AgentCLISHA256, cfg.AgentCLI)
+		cli, agentSource = retainedClaudePath(state, cfg.AgentCLISHA256, agentBundled), cfg.AgentCLI
+		agentSigned = ClaudePinSource(account.Home).Signed
+	} else {
+		cli, err = resolveExisting("-cordon-agent-cli (cordon.agent_cli)", cfg.AgentCLI)
+		if err != nil {
 			return Config{}, err
 		}
-		cli = cfg.AgentCLI
+	}
+	if strings.Contains(filepath.Dir(cli), ":") {
+		return Config{}, fmt.Errorf("configure the cordon: agent CLI directory cannot be a PATH entry: %q", cli)
 	}
 	var codexCLI string
 	if cfg.CodexCLI != "" {
@@ -157,9 +165,6 @@ func newConfig(
 	ports := slices.Clone(reservedPorts)
 	slices.Sort(ports)
 	path := LaunchPath(filepath.Dir(cli), account.Home)
-	if unresolved && strings.Contains(path[0], ":") {
-		path = path[1:]
-	}
 	return Config{
 		RunsRoot:          filepath.Join(state, runsDir),
 		Home:              account.Home,
@@ -170,7 +175,9 @@ func newConfig(
 		UserCache:         account.UserCache,
 		ReservedPorts:     slices.Compact(ports),
 		AgentCLI:          cli,
-		agentUnresolved:   unresolved,
+		agentSource:       agentSource,
+		agentBundled:      agentBundled,
+		agentSigned:       agentSigned,
 		AgentCLISHA256:    cfg.AgentCLISHA256,
 		CodexCLI:          codexCLI,
 		CodexCLISHA256:    cfg.CodexCLISHA256,
