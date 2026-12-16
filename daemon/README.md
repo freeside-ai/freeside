@@ -4318,9 +4318,62 @@ freesided settings import -update -db "$DB" -settings "$ROOT/daemon/settings.jso
   `execution_host_launcher` holds what `-execution-host-launcher-socket`
   holds, and is its own section because the daemon reaches named hosts
   whether or not it composes a cordon on its own host. A set checks only
-  the shape: a path that doesn't exist fails the installed daemon's next
-  start, which serves driverless under the `cordon` host check. Unset, each composes nothing.
-  Each takes effect at the daemon's next start.
+  the shape. At the next start, a `projects` directory or protected root
+  that doesn't exist fails the start, which serves driverless under the
+  `cordon` host check. When the agent CLI fails its pin check or the daemon
+  cannot recover the approved Codex build, the driver still composes.
+  The cordon's proof fails on that pin (Cordoned Launches, A Changed CLI Pin). Unset, each
+  composes nothing. Each takes effect at the daemon's next start.
+- **`refresh-cordon` pins the installed CLI builds.** After a vendor
+  updates the agent CLI or the Codex CLI, one command saves the new pins
+  and proves them:
+
+  ```sh
+  freesided settings refresh-cordon -db "$DB"
+  ```
+
+  It resolves `~/.local/bin/claude` of the account it runs as inside
+  `~/.local/share/claude/versions`, and, only when the section already
+  pins a Codex CLI, `/opt/homebrew/bin/codex` inside
+  `/opt/homebrew/Caskroom/codex`. It refuses a link that leads outside
+  that install root, a file the account cannot execute, a nonregular
+  file, a CLI larger than 1 GiB, a build
+  without its vendor's Developer ID signature and CLI identifier
+  (`com.anthropic.claude-code` for team `Q6L2SF6YDW` or `codex` for
+  team `2DC432GLL2`), and one that changes, or
+  whose path changes, while it is checked and hashed. `codesign` reads the
+  signature without running the build, and the command searches no other
+  path and runs neither build. A cordoned run uses the same account and
+  can write both install roots, so the signature, not the path, is what
+  ties a pin to its vendor. It prints each resolved path and SHA-256
+  beside the saved pin and asks before it saves; `-yes` skips the question, which standard
+  input that isn't a terminal requires. It keeps every other field of the
+  section, and it enrolls nothing: without a saved `cordon` section it
+  refuses. With a running `prod`, the daemon (which runs as the cordon's
+  account) does the lookup; with none, run the command as that account.
+  The save reads the installed builds again, and refuses, writing nothing,
+  when they changed after they were shown or when the instance settings
+  moved after the command read them. It appends one `cordon` revision only
+  when a pin changed.
+
+  With a running `prod` that executes, the same write takes an execution
+  pause, so `prod` starts no new work, waits for its running work to
+  finish, and restarts without execution, as Pause Execution For A Deputy
+  Run describes. A subsequent operator pause takes precedence even if
+  execution has already paused. Otherwise the command resumes its pause, and `prod`
+  restarts with execution and proves the cordon under the new pins. It
+  refuses, saving nothing, while another pause or an update drain is in
+  force or `prod`'s start checks are running, and it never cancels work.
+  A `prod` that runs without execution and holds no pause is restarted
+  directly. The JSON report names the saved revision, whether `prod`
+  restarted and executes, the pins it runs, and the proof: `passed`,
+  `failed`, or `pending` (no proof under those pins yet, such as with no
+  `prod` running, where they take effect at its next start). A failed
+  proof leaves work that needs the local cordon held. If the command
+  stops after the save, the pins stay saved and the pause stays in force:
+  once `freesided execution status -db "$DB"` shows `prod` without
+  execution, `freesided execution resume -db "$DB"` restarts it and
+  proves them.
 - **Two switches start real work.** The instance's `execution` section
   and a project's `enabled` section each take `{"enabled": true}` or
   `{"enabled": false}`, and an unset section reads as off. With both on,
@@ -9803,6 +9856,36 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   recorded only once that start's cordoned checks pass. Its next scheduled
   pass retires the ward's proofs, and later starts skip the ward checks.
   Decision record: `devlog/2026-12-14-1500-ward-off-after-cutover.md`.
+- **A Changed CLI Pin** (#4731). The cordon pins the agent CLI, and the
+  Codex CLI when the section names one, by path and SHA-256. A Homebrew
+  update can remove or replace the Codex source without affecting a
+  verified retained copy. If the daemon cannot recover that copy or the
+  agent CLI is missing, dangling, or changed, it still composes its driver.
+  The conformance pass fails on the `agent CLI pin` or `Codex CLI pin` check, the daemon's
+  host declares no cordon capabilities and reads `proof_not_current`, and
+  ward work and other proved hosts go on. A task that needs the local
+  cordon holds with that reason and never falls back to the ward. The log
+  reads, for example:
+
+  ```text
+  cordon: agent CLI pin unproven: /Users/run/.local/share/claude/versions/2.1.0 is gone;
+  if its vendor updated it, freesided settings refresh-cordon pins the installed build and proves it again
+  ```
+
+  Every launch checks the pins again: an attended launch before it asks
+  the programs it pins (the approval probe starts each of them), and each
+  writer, Claude review, Codex review, and check just before it starts the
+  run, after its preparation. A binary replaced after a pass therefore
+  starts nothing, and no credential reaches it. The configuration digest
+  carries both pins, so a pass or a standing adapter binding recorded
+  under old pins never answers for new ones: the next start proves them
+  again. `freesided settings refresh-cordon` pins the installed builds
+  (Store Instance And Project Settings). On each CLI version bump, run
+  `TestLiveProgramQuestions` and `TestLiveCredentialLaunchAuthenticates`
+  with the new agent CLI, and `TestLiveCordonedCodexReviewConformance` for
+  a new Codex CLI, as described later in this section, and check the
+  vendor's signature on the resolved binary with `codesign -dv`.
+  Decision record: `devlog/2026-12-16-0836-refresh-cordon-cli-pins.md`.
 - **macOS with cgo only.** The run-end proof calls `sandbox_check` through
   cgo. Any other build refuses every launch before it starts anything, with
   `ErrRunEndUnproven`.
@@ -10217,11 +10300,13 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   `codex_cli_sha256`). The daemon keeps an executable copy at
   `<state-dir>/cordon-tools/<sha256>/codex`. The copy survives removal of
   the original package and daemon restarts. If it is missing or damaged,
-  a conformance pass tries the configured path and then `codex` on the
+  the pin check tries the configured path and then `codex` on the
   daemon's PATH. Only bytes matching the configured digest can replace
   the copy. If neither matches, restore the approved executable at the
   configured path and let the next doctor pass retry. To adopt a new
-  version, update both settings and restart. Old digests remain on disk.
+  version, run `freesided settings refresh-cordon`. The restarted proof
+  retains the newly approved build under its digest. Status reports the
+  configured source path. Older copies stay available to running processes.
   The cordon's suite checks the binary against its
   digest, as it does the agent CLI's, so a pin takes effect at the next
   start, which proves it. Install the CLI and pin its resolved binary:
