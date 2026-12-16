@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +16,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
 	execfake "github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
+	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
 type stoppedSpecification struct {
@@ -324,39 +327,20 @@ func TestStopConfirmationSurvivesAnUnreadableCard(t *testing.T) {
 	}
 }
 
-func TestStopRetirementKeepsOtherCards(t *testing.T) {
+func TestStopRetirementWaitsForConfirmation(t *testing.T) {
 	t.Parallel()
-	failed := execfake.StageScript{
-		Outcome: execfake.OutcomeFail,
-		Result:  exec.StageResult{Artifacts: []domain.Digest{}, Summary: "Specifier exited with status 1."},
-	}
 	cases := []struct {
-		name              string
-		script            execfake.StageScript
-		outcomeBeforeStop bool
-		ack               *bool
-		want              domain.TaskCancellationState
+		name string
+		ack  *bool
+		want domain.TaskCancellationState
 	}{
-		{name: "stop requested", script: canceledSpecificationScript(0), want: domain.TaskCancellationRequested},
-		{name: "stop failed", script: canceledSpecificationScript(0), ack: new(false), want: domain.TaskCancellationFailed},
-		{name: "failed outcome", script: failed, ack: new(true), want: domain.TaskCancellationConfirmed},
-		{
-			name: "lost outcome", script: execfake.StageScript{Outcome: execfake.OutcomeCrashBeforeResult},
-			ack: new(true), want: domain.TaskCancellationConfirmed,
-		},
-		{
-			name: "canceled before the stop", script: canceledSpecificationScript(0), outcomeBeforeStop: true,
-			ack: new(true), want: domain.TaskCancellationConfirmed,
-		},
+		{name: "stop requested", want: domain.TaskCancellationRequested},
+		{name: "stop failed", ack: new(false), want: domain.TaskCancellationFailed},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			requestedAt := time.Now().UTC().Add(-time.Minute)
-			outcomeAt := requestedAt.Add(time.Second)
-			if tc.outcomeBeforeStop {
-				outcomeAt = requestedAt.Add(-time.Second)
-			}
-			s := newStoppedSpecification(t, tc.script, outcomeAt)
+			s := newStoppedSpecification(t, canceledSpecificationScript(0), requestedAt.Add(time.Second))
 			s.reconcile(t, 1)
 			s.requestStop(t, requestedAt)
 			if tc.ack != nil {
@@ -376,78 +360,51 @@ func TestStopRetirementKeepsOtherCards(t *testing.T) {
 	}
 }
 
-func TestStopCanceledCandidate(t *testing.T) {
+func TestStopConfirmationExpiresGenuineFailures(t *testing.T) {
 	t.Parallel()
-	run := domain.RunID("run-stopped")
-	stop := domain.TaskCancellation{Target: domain.TaskCancellationTarget{
-		TaskID: "task-stopped", Runs: []domain.TaskCancellationRun{{RunID: run}},
-	}}
-	card := func(edit func(*domain.AttentionItem)) domain.AttentionItem {
-		item := domain.AttentionItem{
-			Type:    domain.AttentionExecutionFailure,
-			Subject: domain.Subject{Type: domain.SubjectRun, ID: domain.SubjectID(run), RunID: &run},
-			ExecutionFailure: &domain.ExecutionFailureFacts{
-				Outcome: domain.ExecutionOutcomeCanceled, Stage: domain.StageNameSpecification, InvocationID: "inv-stopped",
-			},
-		}
-		if edit != nil {
-			edit(&item)
-		}
-		return item
-	}
-	other := domain.RunID("run-other-task")
 	cases := []struct {
-		name string
-		item domain.AttentionItem
-		want bool
+		name              string
+		script            execfake.StageScript
+		outcomeBeforeStop bool
 	}{
-		{name: "canceled on a target run", item: card(nil), want: true},
-		{name: "another type", item: card(func(i *domain.AttentionItem) { i.Type = domain.AttentionAgentQuestion })},
-		{name: "no execution facts", item: card(func(i *domain.AttentionItem) { i.ExecutionFailure = nil })},
-		{name: "failed outcome", item: card(func(i *domain.AttentionItem) { i.ExecutionFailure.Outcome = domain.ExecutionOutcomeFailed })},
-		{name: "lost outcome", item: card(func(i *domain.AttentionItem) { i.ExecutionFailure.Outcome = domain.ExecutionOutcomeLost })},
-		{name: "run outside the target", item: card(func(i *domain.AttentionItem) { i.Subject.RunID = &other })},
-		{name: "no subject run", item: card(func(i *domain.AttentionItem) { i.Subject.RunID = nil })},
+		{name: "failed outcome", script: execfake.StageScript{
+			Outcome: execfake.OutcomeFail,
+			Result:  exec.StageResult{Artifacts: []domain.Digest{}, Summary: "Specifier exited with status 1."},
+		}},
+		{name: "lost outcome", script: execfake.StageScript{Outcome: execfake.OutcomeCrashBeforeResult}},
+		{name: "canceled before the stop", script: canceledSpecificationScript(0), outcomeBeforeStop: true},
 	}
 	for _, tc := range cases {
-		if got := stopCanceledCandidate(stop, tc.item); got != tc.want {
-			t.Errorf("%s: candidate = %v, want %v", tc.name, got, tc.want)
-		}
-	}
-}
+		t.Run(tc.name, func(t *testing.T) {
+			requestedAt := time.Now().UTC().Add(-time.Minute)
+			outcomeAt := requestedAt.Add(time.Second)
+			if tc.outcomeBeforeStop {
+				outcomeAt = requestedAt.Add(-time.Second)
+			}
+			s := newStoppedSpecification(t, tc.script, outcomeAt)
+			s.reconcile(t, 1)
+			s.requestStop(t, requestedAt)
+			opened := s.item(t)
+			terminal, outcome := s.history(t)
 
-func TestCanceledByStop(t *testing.T) {
-	t.Parallel()
-	requestedAt := time.Date(2026, 9, 23, 19, 4, 0, 0, time.UTC)
-	stop := domain.TaskCancellation{
-		Target:      domain.TaskCancellationTarget{TaskID: "task-stopped", EpisodeOrdinal: 1},
-		RequestedAt: requestedAt,
-	}
-	canceled := domain.ExecutionOutcome{Status: domain.ExecutionOutcomeCanceled, RecordedAt: requestedAt}
-	cases := []struct {
-		name    string
-		owner   domain.TaskID
-		episode int
-		outcome domain.ExecutionOutcome
-		want    bool
-	}{
-		{name: "canceled at the request", owner: "task-stopped", episode: 1, outcome: canceled, want: true},
-		{name: "another task", owner: "task-other", episode: 1, outcome: canceled},
-		{name: "another episode", owner: "task-stopped", episode: 2, outcome: canceled},
-		{name: "no owner", owner: "", episode: 0, outcome: canceled},
-		{
-			name: "failed outcome", owner: "task-stopped", episode: 1,
-			outcome: domain.ExecutionOutcome{Status: domain.ExecutionOutcomeFailed, RecordedAt: requestedAt},
-		},
-		{
-			name: "canceled before the request", owner: "task-stopped", episode: 1,
-			outcome: domain.ExecutionOutcome{Status: domain.ExecutionOutcomeCanceled, RecordedAt: requestedAt.Add(-time.Nanosecond)},
-		},
-	}
-	for _, tc := range cases {
-		if got := canceledByStop(stop, tc.owner, tc.episode, tc.outcome); got != tc.want {
-			t.Errorf("%s: canceledByStop = %v, want %v", tc.name, got, tc.want)
-		}
+			s.acknowledge(t, true)
+
+			expired := s.item(t)
+			requireStopExpired(t, expired)
+			if expired.ItemVersion != opened.ItemVersion+1 || expired.Reason != opened.Reason ||
+				!reflect.DeepEqual(expired.ExecutionFailure, opened.ExecutionFailure) {
+				t.Fatalf("expiry rewrote the card: version %d -> %d, facts %+v -> %+v",
+					opened.ItemVersion, expired.ItemVersion, opened.ExecutionFailure, expired.ExecutionFailure)
+			}
+			if gotTerminal, gotOutcome := s.history(t); gotTerminal.Kind != terminal.Kind ||
+				string(gotTerminal.Payload) != string(terminal.Payload) || gotOutcome != outcome {
+				t.Fatal("expiry changed the specification terminal or execution outcome")
+			}
+			if lifecycle := s.task(t).DisplayLifecycle(nil); lifecycle == nil || *lifecycle != domain.TaskStopped {
+				t.Fatalf("task lifecycle = %v, want stopped", lifecycle)
+			}
+			s.requireConverged(t)
+		})
 	}
 }
 
@@ -487,4 +444,74 @@ func TestStoppedTaskSpecificationCardOmitsRetry(t *testing.T) {
 				card.Status, card.RequestedDecision, wantActions)
 		}
 	})
+}
+
+func TestStopSweepExpiresRunBackedProposals(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []domain.AttentionType{domain.AttentionEffectProposal, domain.AttentionTaskProposal} {
+		for _, own := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/own-task-%t", kind, own), func(t *testing.T) {
+				t.Parallel()
+				st, runID, created := closureMatrixItem(t, kind)
+				before := closureMatrixRead(t, st, created.ID)
+				if before.Status != domain.StatusOpen {
+					t.Fatalf("proposal card = %s, want open", before.Status)
+				}
+				stoppedRun := runID
+				if !own {
+					stoppedRun = "run-unrelated-stop"
+					unrelated := domain.AttentionItem{
+						ProjectID: before.ProjectID,
+						Subject:   domain.Subject{Type: domain.SubjectRun, ID: domain.SubjectID(stoppedRun), RunID: &stoppedRun},
+					}
+					if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
+						return storetest.BindSubject(t.Context(), tx, &unrelated)
+					}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				stopRunTask(t, st, stoppedRun)
+				var taskID domain.TaskID
+				if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
+					run, err := tx.GetRun(t.Context(), stoppedRun)
+					if err != nil {
+						return err
+					}
+					taskID = run.TaskID
+					task, err := tx.GetTask(t.Context(), taskID)
+					if err != nil {
+						return err
+					}
+					c := task.Cancellation
+					_, err = tx.AcknowledgeTaskCancellation(t.Context(), domain.TaskCancellationAcknowledgement{
+						ID: "ack-" + c.RequestID, RequestID: c.RequestID, TargetDigest: c.TargetDigest,
+						State: domain.TaskCancellationConfirmed, EvidenceDigest: c.TargetDigest, RecordedAt: time.Now().UTC(),
+					})
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if lifecycle := cancellationTask(t, st, taskID).DisplayLifecycle(nil); lifecycle == nil || *lifecycle != domain.TaskStopped {
+					t.Fatalf("task lifecycle = %v, want stopped", lifecycle)
+				}
+				e := &Engine{store: st, logger: slog.New(slog.DiscardHandler)}
+				for range 2 {
+					if err := e.reconcileStoppedTaskItems(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				after := closureMatrixRead(t, st, before.ID)
+				if !own {
+					if !reflect.DeepEqual(after, before) {
+						t.Fatalf("another task's Stop changed the proposal: %+v -> %+v", before, after)
+					}
+					return
+				}
+				requireStopExpired(t, after)
+				if after.ItemVersion != before.ItemVersion+1 || after.Reason != before.Reason {
+					t.Fatalf("proposal after the sweep = %+v, want the same card expired once", after)
+				}
+			})
+		}
+	}
 }

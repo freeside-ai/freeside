@@ -1812,13 +1812,22 @@ func recordProductionQuarantine(
 	projectID domain.ProjectID,
 	reason string,
 ) error {
+	var stop *domain.TaskCancellation
 	if err := st.Read(ctx, func(tx *store.ReadTx) error {
-		return tx.RequireRunWorkflowOpen(ctx, runID)
+		if err := tx.RequireRunWorkflowOpen(ctx, runID); err != nil {
+			return err
+		}
+		var err error
+		stop, err = tx.StopEndingRun(ctx, runID)
+		return err
 	}); err != nil {
 		if errors.Is(err, store.ErrTaskWorkflowClosed) {
 			return nil
 		}
 		return err
+	}
+	if stop != nil {
+		return nil
 	}
 	subject := domain.Subject{Type: domain.SubjectRun, ID: domain.SubjectID(runID), RunID: &runID}
 	names, err := displayNames(ctx, st, projectID, subject)

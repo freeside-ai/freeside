@@ -441,3 +441,111 @@ func TestConfirmedStopRetiresAHeldNeverLaunchedRemediation(t *testing.T) {
 		t.Fatalf("the retired remediation reached the driver: %v", err)
 	}
 }
+
+func TestConfirmedStopExpiresAnEarlierFailureCardItsSavedDecisionCantRevive(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := openWideCapabilityRetryFixture(t, t.TempDir(), true)
+		_, specificationRunID := submitCampaignSpecification(t, f)
+		invocation := domain.InvocationID(engine.SpecificationDispatchMarkerKey(specificationRunID))
+		f.driver.Script(invocation, fake.StageScript{Outcome: fake.OutcomeFail, Result: exec.StageResult{Artifacts: []domain.Digest{}, Summary: "The specification failed."}})
+		reconcileCapabilityRetryPass(t, f, "specification start")
+		reconcileCapabilityRetryPass(t, f, "collect lost specification")
+		card, err := f.signet.GetAttentionItem(t.Context(), domain.ItemID("execution-failure-"+string(invocation)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if card.Item.Status != domain.StatusOpen || !card.Item.Offers(domain.ActionDiscuss) {
+			t.Fatalf("failure card before Stop = %s offering %v, want an open discussion", card.Item.Status, card.Item.RequestedDecision)
+		}
+		saved := signet.ClientCommand{
+			CommandID: "discuss-after-stop", DeviceID: deviceA, ExpectedEntityVersion: card.EntityVersion,
+			Payload: signet.DecisionPayload{
+				ItemID: card.Item.ID, Action: domain.ActionDiscuss, ItemVersion: card.Item.ItemVersion, Message: "Why did it fail?",
+			},
+		}
+		var run domain.Run
+		if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
+			var err error
+			run, err = tx.GetRun(t.Context(), *card.Item.Subject.RunID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		state, err := f.store.ServerState(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.signet.Submit(t.Context(), signet.ClientCommand{
+			CommandID: "failure-stop", DeviceID: deviceA, Kind: domain.CommandKindStopTask,
+			ExpectedEntityVersion: state.Revision,
+			StopTask:              signet.StopTaskPayload{TaskID: run.TaskID, ProjectID: run.ProjectID, ExpectedSyncEpoch: state.SyncEpoch},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		coordinator, err := engine.New(f.store, f.signet, f.driver, engine.WithTaskCancellationRuntime(engine.TaskCancellationRuntime{
+			Timeout: time.Second,
+			StopRun: func(context.Context, domain.Run, []domain.ReviewRequestRecord) ([]string, error) { return nil, nil },
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err := coordinator.ReconcileTaskCancellations(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+		}
+
+		expired, err := f.signet.GetAttentionItem(t.Context(), card.Item.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if expired.Item.Status != domain.StatusExpired || expired.Item.Conclusion == nil ||
+			expired.Item.Conclusion.Cause != domain.ConcludedByExpiry || expired.Item.Conclusion.Reason != "This task was stopped." ||
+			expired.Item.DecidedAt != nil || expired.Item.ItemVersion != card.Item.ItemVersion+1 ||
+			!reflect.DeepEqual(expired.Item.ExecutionFailure, card.Item.ExecutionFailure) {
+			t.Fatalf("failure card after confirmed Stop = %+v, want the same facts expired once by the Stop", expired.Item)
+		}
+		var closed *signet.ClosedItemError
+		if _, err := f.signet.Submit(t.Context(), saved); !errors.As(err, &closed) || closed.Item.Status != domain.StatusExpired {
+			t.Fatalf("saved decision after confirmed Stop = %v, want the expired card as its replacement", err)
+		}
+		settled, err := f.store.ServerState(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for pass := range 3 {
+			if result := reconcileCapabilityRetryPass(t, f, "after stop"); result.InvocationsStarted != 0 {
+				t.Fatalf("pass %d after Stop started work: %+v", pass, result)
+			}
+		}
+		if again, err := f.store.ServerState(t.Context()); err != nil || again.Revision != settled.Revision {
+			t.Fatalf("passes after Stop moved revision %d -> %+v, %v", settled.Revision, again, err)
+		}
+		if err := f.store.Read(t.Context(), func(tx *store.ReadTx) error {
+			task, err := tx.GetTask(t.Context(), run.TaskID)
+			if err != nil {
+				return err
+			}
+			if lifecycle := task.DisplayLifecycle(nil); lifecycle == nil || *lifecycle != domain.TaskStopped {
+				t.Fatalf("task lifecycle after Stop = %v, want stopped", lifecycle)
+			}
+			open, err := tx.ListOpenAttentionItemRecordsForTask(t.Context(), run.TaskID)
+			if err != nil {
+				return err
+			}
+			if len(open) != 0 {
+				t.Fatalf("stopped task still has open cards: %+v", open)
+			}
+			if _, err := tx.GetCommand(t.Context(), saved.CommandID); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("refused decision recorded a command: %v", err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if latest, err := f.signet.GetAttentionItem(t.Context(), card.Item.ID); err != nil || !reflect.DeepEqual(latest, expired) {
+			t.Fatalf("expired card changed after the Stop: %+v, %v", latest, err)
+		}
+	})
+}
