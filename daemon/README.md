@@ -9872,6 +9872,34 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   if its vendor updated it, freesided settings refresh-cordon pins the installed build and proves it again
   ```
 
+  A missing Codex copy can come back under its existing pin (#4831). A
+  full conformance pass (at start, on a retry or schedule, or as the
+  repair pass before a job when the last one never finished), never a
+  launch check or a pre-job probe, tries the retained copy, the
+  configured path, and `codex` on PATH, and only then the run account's
+  default Homebrew download cache,
+  `~/Library/Caches/Homebrew/downloads`. There it opens, without following
+  a link, at most the eight newest regular `*--codex-package-*.tar.gz`
+  downloads, and its error counts any older ones it left untried; an
+  unfinished `.incomplete` download doesn't match. It
+  streams each package through gzip and tar and refuses the whole package
+  on a name that isn't plain and relative, a link, device, or other
+  special entry, a name given twice, a missing end-of-archive marker, data
+  after it, or a bad gzip checksum. It stages only `bin/codex` and commits
+  it to the retained path, mode `0500`, once the whole package has checked
+  out and that file's SHA-256 equals the pin. Limits bound the package
+  (1 GiB), its expansion (4 GiB), its entries (4,096), the executable
+  (1 GiB), the cache listing (10,000 entries), and the time (five minutes).
+  It runs no installer, restores no helper, and never adopts a new digest.
+  While the Codex pin fails, the daemon retries the local pass by itself,
+  first after five minutes and then doubling to an hour, until the pin
+  returns, a different check fails, or the driver stops. The host's one
+  `proof_not_current` notice names the remedy. After a pass succeeds, the
+  daemon reruns the held cordoned adapter proofs and rechecks writer
+  admission, so held work starts with no settings edit or restart; no
+  pause, stop, or drain is lifted. Decision record:
+  `devlog/2026-12-16-1400-recover-codex-from-homebrew-cache.md`.
+
   Every launch checks the pins again: an attended launch before it asks
   the programs it pins (the approval probe starts each of them), and each
   writer, Claude review, Codex review, and check just before it starts the
