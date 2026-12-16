@@ -3977,8 +3977,20 @@
                     runs: taskStrip.runs,
                     runTimelines: RunFixtures.taskStripTimelines()))
             let taskStripCoordinator = SyncCoordinator(client: client, cache: taskStripCache)
+            let stageTimes = TaskTimelineDisclosurePreferences(defaults: nil)
+            stageTimes.setExpanded(true, .stageTimes, taskID: taskStrip.task.task.id)
             for width in [CGFloat(390), CGFloat(820)] {
                 for scheme in [ColorScheme.light, .dark] {
+                    surfaces.append(
+                        Surface(
+                            name: "task-page-stage-times-\(Int(width))-\(scheme)", width: width,
+                            colorScheme: scheme, nativeAppearance: true,
+                            view: AnyView(
+                                TaskPageView(
+                                    coordinator: taskStripCoordinator, snapshot: taskStrip.task, onOpenRun: { _ in }
+                                )
+                                .screenshotContent(taskStrip.history, disclosures: stageTimes)
+                                .environment(\.pinnedNow, RunFixtures.taskStripInstant(minute: 1_245)))))
                     surfaces.append(
                         Surface(
                             name: "task-page-strip-\(Int(width))-\(scheme)", width: width,

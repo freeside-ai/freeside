@@ -3,8 +3,8 @@ import SwiftUI
 
 struct TaskTimeStripView: View {
     let strip: TaskTimeStrip.Strip
-    let titles: [String: String]
-    let stages: [String: String]
+    let timeline: Components.Schemas.TaskTimeline
+    @Binding var showsStageTimes: Bool
     var onOpenRun: ((String) -> Void)? = nil
     @Environment(\.locale) private var locale
     @Environment(\.timeZone) private var timeZone
@@ -20,7 +20,7 @@ struct TaskTimeStripView: View {
         VStack(alignment: .leading, spacing: 4) {
             heading
             let now = pinnedNow ?? Date()
-            let items = Self.items(strip, titles: titles, now: now, locale: locale, timeZone: timeZone)
+            let items = Self.items(strip, timeline: timeline, now: now, locale: locale, timeZone: timeZone)
             VStack(alignment: .leading, spacing: 0) {
                 stageStrip(items)
                 bar(items, now: now)
@@ -43,6 +43,34 @@ struct TaskTimeStripView: View {
                 }
             }
             .accessibilityHidden(true)
+            if items.count > 1 || items.contains(where: { $0.stages.count > 1 }) {
+                SentenceDisclosure(label: "Stage times", isExpanded: $showsStageTimes) {
+                    stageTimes(items)
+                }
+                .padding(.top, 6)
+            }
+        }
+    }
+
+    private func stageTimes(_ items: [Item]) -> some View {
+        let rows = items.flatMap { item in
+            item.stages.isEmpty ? [Stage(name: Self.betweenRunsLabel, duration: item.part.duration)] : item.stages
+        }
+        return VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, stage in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(stage.name)
+                        .font(FreesideFont.cardBody)
+                        .foregroundStyle(Color.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Text(stage.length(locale: locale))
+                        .font(FreesideFont.trailingSummary)
+                        .foregroundStyle(Color.inkDim)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(stage.description(locale: locale))
+            }
         }
     }
 
@@ -73,26 +101,65 @@ struct TaskTimeStripView: View {
         let part: TaskTimeStrip.Part
         let label: String
         let opensRunID: String?
+        let stages: [Stage]
+    }
+
+    struct Stage {
+        let name: String
+        let duration: TimeInterval
+
+        @MainActor func length(
+            locale: Locale, width: Duration.UnitsFormatStyle.UnitWidth = .narrow
+        ) -> String {
+            if duration < 60 {
+                return Duration.seconds(duration.rounded(.up))
+                    .formatted(.units(allowed: [.seconds], width: width).locale(locale))
+            }
+            return RunTimeStripView.duration(duration, locale: locale, width: width)
+        }
+
+        @MainActor func description(locale: Locale) -> String {
+            "\(name), \(length(locale: locale, width: .wide))"
+        }
     }
 
     static func items(
-        _ strip: TaskTimeStrip.Strip, titles: [String: String], now: Date, locale: Locale, timeZone: TimeZone
+        _ strip: TaskTimeStrip.Strip, timeline: Components.Schemas.TaskTimeline, now: Date, locale: Locale,
+        timeZone: TimeZone
     ) -> [Item] {
-        strip.parts.map { part in
+        let runs = Dictionary(uniqueKeysWithValues: TaskTimelinePresentation.allRuns(timeline).map { ($0.run_id, $0) })
+        let events = TaskTimelinePresentation.events(timeline)
+        return strip.parts.map { part in
             let name: String
             let opens: String?
+            let stages: [Stage]
             switch part {
             case .run(let run):
-                name = titles[run.runID] ?? "Run \(ShortIdentifier.short(run.runID))"
+                let history = runs[run.runID]
+                name = history.map(TaskTimelinePresentation.runTitle) ?? "Run \(ShortIdentifier.short(run.runID))"
                 opens = run.runID
+                let work = history.map(TaskTimelinePresentation.stageLabel) ?? name
+                stages = run.phases(milestones: history?.milestones ?? [], events: events).map { span in
+                    let label =
+                        switch span.phase {
+                        case .work: work
+                        case .review(let round): "Review · \(round)"
+                        case .verification: "Verification"
+                        case .publication: "Publication"
+                        case .waitingOnYou: RunTimeStripView.label(.waitingOnYou)
+                        case .held: RunTimeStripView.label(.held)
+                        }
+                    return Stage(name: label, duration: span.duration)
+                }
             case .betweenRuns:
                 name = betweenRunsLabel
                 opens = nil
+                stages = []
             }
             let from = FreesideFormat.shortTime(part.start, now: now, locale: locale, timeZone: timeZone)
             let to = FreesideFormat.shortTime(part.end, now: now, locale: locale, timeZone: timeZone)
-            let length = RunTimeStripView.duration(part.duration, locale: locale, width: .wide)
-            return Item(part: part, label: "\(name), \(length), \(from) to \(to)", opensRunID: opens)
+            let summary = Stage(name: name, duration: part.duration).description(locale: locale)
+            return Item(part: part, label: "\(summary), \(from) to \(to)", opensRunID: opens, stages: stages)
         }
     }
 
@@ -117,10 +184,15 @@ struct TaskTimeStripView: View {
                     let span = span(index, item.part, total: proxy.size.width)
                     Group {
                         if case .run(let run) = item.part {
-                            stageBlock(
-                                stages[run.runID],
-                                duration: RunTimeStripView.duration(run.duration, locale: locale),
-                                width: max(span.width - span.gap, 0))
+                            HStack(spacing: 0) {
+                                ForEach(Array(item.stages.enumerated()), id: \.offset) { index, stage in
+                                    let width = (span.width - span.gap) * CGFloat(stage.duration / run.duration)
+                                    let gap: CGFloat = index > 0 && width > 3 ? 1 : 0
+                                    stageBlock(stage, width: width - gap)
+                                        .padding(.leading, gap)
+                                        .help(stage.description(locale: locale))
+                                }
+                            }
                         } else {
                             Color.clear
                         }
@@ -132,21 +204,20 @@ struct TaskTimeStripView: View {
         }
     }
 
-    private func stageBlock(_ name: String?, duration: String, width: CGFloat) -> some View {
-        RoundedRectangle(cornerRadius: 2)
+    private func stageBlock(_ stage: Stage, width: CGFloat) -> some View {
+        let duration = stage.length(locale: locale)
+        return RoundedRectangle(cornerRadius: 2)
             .fill(Color.ground3)
             .frame(width: width)
             .overlay(alignment: .leading) {
                 ViewThatFits(in: .horizontal) {
-                    if let name {
-                        HStack(spacing: 8) {
-                            stageText(name, color: .ink)
-                            stageText(duration, color: .inkDim)
-                        }
-                        .padding(.horizontal, 6)
-                        stageText(name, color: .ink)
-                            .padding(.horizontal, 6)
+                    HStack(spacing: 8) {
+                        stageText(stage.name, color: .ink)
+                        stageText(duration, color: .inkDim)
                     }
+                    .padding(.horizontal, 6)
+                    stageText(stage.name, color: .ink)
+                        .padding(.horizontal, 6)
                     stageText(duration, color: .inkDim)
                         .padding(.horizontal, 6)
                     Color.clear.frame(width: 0)

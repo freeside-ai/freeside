@@ -88,6 +88,58 @@ import Testing
         #expect(strip?.betweenRuns == 0)
     }
 
+    @Test func publicationEndsWorkEvenBeforeTheCardAndFeedbackCanResumeIt() throws {
+        let milestones = [
+            Self.milestone("a", .publication_ready, 996, invocation: nil),
+            Self.milestone("a", .terminal_recorded, 995, invocation: 2),
+            Self.milestone("a", .invocation_started, 990, invocation: 2),
+            Self.milestone("a", .verification_started, 30),
+            Self.milestone("a", .verification_passed, 30),
+            Self.milestone("a", .publication_ready, 30, invocation: nil),
+            Self.milestone("a", .run_submitted, 0, invocation: nil),
+        ]
+        let run = TaskTimeStrip.Run(runID: "a", finished: false, milestones: milestones)
+        var card = AttentionFixtures.taskStripItems()[0]
+        card.item.subject = .run(.init(subject_type: .run, subject_id: "a", run_id: "a", task_id: "task"))
+        card.item.created_at = Self.at(31)
+        card.item.conclusion?.value1.concluded_at = Self.at(990)
+        let strip = try #require(Self.strip([run], cards: [card], now: 1_000))
+        let part = try #require(strip.runParts.first)
+        let phases = part.phases(milestones: run.milestones, events: [])
+        #expect(phases.map(\.phase) == [.work, .publication, .waitingOnYou, .work, .publication])
+        #expect(part.phases(milestones: run.milestones.reversed(), events: []) == phases)
+        #expect(phases.map { Self.minute($0.start) } == [0, 30, 31, 990, 996])
+        #expect(phases.map(\.duration).reduce(0, +) == strip.elapsed)
+        #expect(strip.total(.waitingOnYou) == 959 * 60)
+        #expect(strip.runCount == 1)
+    }
+
+    @Test func reviewRoundsSurviveReviewerStartsAndClippingByAnotherRun() throws {
+        func review(_ round: Int, at minute: Int) -> Components.Schemas.TaskEvent {
+            .init(
+                review: .init(
+                    value1: .init(invocation_id: "inv-a-\(round)", round: round, head_sha: "h", base_sha: "b")),
+                kind: .review_requested, recorded_at: Self.at(minute), run_id: "a")
+        }
+        let milestones = [
+            Self.milestone("a", .run_submitted, 0, invocation: nil),
+            Self.milestone("a", .invocation_started, 6),
+            Self.milestone("a", .invocation_started, 12, invocation: 3),
+            Self.milestone("a", .verification_started, 15, invocation: 4),
+            Self.milestone("a", .verification_passed, 15, invocation: 4),
+            Self.milestone("a", .verification_started, 20),
+            Self.milestone("a", .publication_ready, 22),
+        ]
+        let run = TaskTimeStrip.Run(runID: "a", finished: false, milestones: milestones.reversed())
+        let other = Self.run("b", submitted: 3, working: 4, ended: 8)
+        let strip = try #require(Self.strip([run, other], now: 25))
+        let part = try #require(strip.runParts.last)
+        let phases = part.phases(milestones: run.milestones, events: [review(2, at: 15), review(1, at: 5)])
+        #expect(phases.map(\.phase) == [.review(1), .work, .review(2), .verification, .publication])
+        #expect(phases.map { Self.minute($0.start) } == [8, 12, 15, 20, 22])
+        #expect(phases.map(\.duration).reduce(0, +) == part.duration)
+    }
+
     @Test func aGapBetweenTwoRunsIsBetweenRuns() {
         let strip = Self.strip(
             [

@@ -1351,15 +1351,8 @@ struct TaskPageView: View {
         if let strip = TaskTimeStrip.strip(
             runs: runs, attentionItems: coordinator.store.orderedSnapshots, now: now)
         {
-            let named = TaskTimelinePresentation.allRuns(timeline)
             TaskTimeStripView(
-                strip: strip,
-                titles: Dictionary(
-                    uniqueKeysWithValues: named.map { ($0.run_id, TaskTimelinePresentation.runTitle($0)) }),
-                stages: Dictionary(
-                    uniqueKeysWithValues: named.map { ($0.run_id, TaskTimelinePresentation.stageLabel($0)) }),
-                onOpenRun: onOpenRun
-            )
+                strip: strip, timeline: timeline, showsStageTimes: fold(.stageTimes), onOpenRun: onOpenRun)
         }
     }
 
