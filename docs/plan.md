@@ -2697,7 +2697,12 @@ listed workflows. The audited set records a digest for each listed workflow,
 taken over the workflow file and the local reusable workflows and composite
 actions it uses. Those digests are part of the digest-bound profile. The daemon
 rechecks the enumerated set and its digests against the current default-branch
-tip immediately before each create or edit, and drift refuses that call. Clearing drift
+tip immediately before each create or edit, and drift refuses that call.
+The same rule covers external review replies posted to the pull request's
+conversation. Each send attempt checks the current repository identity and
+default branch. An unreadable audit leaves the reply pending. A changed set
+refuses the reply and records a notice. Inline review-thread replies use
+the separate review-comment endpoint. Clearing drift
 needs the owner's review of the profile under its new digest.
 The key never affects pull-request publication. A profile
 reviewed before revision 66 does not approve the comment operation until the
@@ -2741,23 +2746,30 @@ audit attested for the base's workflows. Where the repository's branch rules
 let such a token merge, the job can merge its own pull request or another;
 and with `pull-requests: write` it can rewrite the pull request's body,
 advisory section included, so the ready card is the advisory record the
-daemon relies on. The
-profile's limits describe pull-request jobs only, so the advisory for a
-workflow change also lists each job the change adds or alters that runs on
-any other trigger, with the token permissions it asks for and whether it
+daemon relies on. The advisory for a workflow change also lists each job
+the change adds or alters that runs on a non-pull-request trigger,
+including triggers covered by the limits, with the token permissions it asks for and whether it
 reads secrets or asks for an identity token, and the owner's merge is the
 review of those jobs. Not yet built: #3140 builds the job list.
 
 **Publication checks the limits, not the files.** Before each publication,
 including a repair and a publication the recovery drain resumes, the daemon
-audits the default-branch tip and refuses only when that fresh audit crosses
-a limit the profile sets: pull-request jobs' token permissions, OIDC,
+audits the target tip and the live default branch when different.
+If the candidate authorization names a
+different base commit, the daemon also audits the workflows and local
+actions at that commit against current repository settings. The branch
+carries those files even when a later handoff verified a merge with a
+newer tip. All audits must pass. The target tip supplies the PR's checks line.
+The limits cover pull-request jobs' token permissions, OIDC,
 environment secrets, secret-bearing pull-request jobs, self-hosted runners,
 `pull_request_target`, reusable workflows, package publishing, and artifact
 consumers. A pull-request job here is any job a Freeside branch can start:
 one on a pull-request, review, merge-queue, deployment, or deployment-status
 event, on branch creation, on `workflow_run`, or on a push whose branch
-filter could match a branch other than the default branch. Four narrow checks cover what those limits miss, each against
+filter could match a branch other than the PR target. The target is
+normally the default branch. A handed-back head can be the default when
+the target is a release branch, so the candidate's workflows must still
+count pushes to that default. Four narrow checks cover what those limits miss, each against
 the audit the owner reviewed, which `workflow_audit_digest` names:
 
 - a platform `dynamic/` workflow that wasn't active is now active;

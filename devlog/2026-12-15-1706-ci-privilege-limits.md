@@ -27,7 +27,7 @@ code counts: pull-request review and review-comment events, `merge_group`,
 commit's code and workflow file), `workflow_run` (chained from the
 candidate's own CI, the other privileged trigger GitHub warns about beside
 `pull_request_target`), and `push` unless its branch filter
-lists only the default branch or only tags. Chose that over matching
+lists only the target branch or only tags. Chose that over matching
 Freeside's branch names against the filter, because Freeside also pushes a
 handed-back pull request's head to the branch a person named, and a pattern
 that misses today can match a branch a later naming change creates. The PR
@@ -114,7 +114,8 @@ digests. Those workflows run from the default branch with the repository's
 secrets, and Freeside's text (partly agent-written) is their input. Whether
 a workflow acts on that text is a property of its script, which no
 privilege limit describes. Their drift never blocks publication: it pauses
-the specification comment and sends follow-up filings to a person.
+the specification comment, refuses conversation replies, and sends
+follow-up filings to a person.
 
 ## Keeping The Field Name
 
@@ -123,14 +124,13 @@ owner reviewed, which the narrow checks compare against and onboarding's
 review diff shows. Renaming it would change every stored profile's digest
 and force a re-approval for a change that grants nothing.
 
-## Proposed Split
+## Owner-Approved Split
 
-The plan comment proposes moving the card half of the acceptance (the
-crossed limit's detail in `PublishBlockFacts`, a raise-limit decision, and
-the Mac and iPhone card views) to a follow-up unit, because it changes the
-API schema and app on top of a Tier A gate change. Until the owner applies
-the split, the refusal text carries the detail and raising a limit is a
-profile review.
+On December 16 the owner chose to close both safety gaps in the gate and
+move steps 8–10 to #4796. Granting a privilege from a paired device needs
+its own authority review. For now the refusal carries the detail and
+raising a limit requires profile review. #3140 retains the advisory list
+of non-PR jobs. Direct privilege checks supersede its merge attribution.
 
 ## Refute-First Results
 
@@ -167,24 +167,42 @@ rests on.
   since. Storing the audit's ID with the intent would pin the
   publication's own, but it changes the intent's payload, which a retry
   must reproduce byte for byte.
-- **A pushed branch runs its own base's workflows: confirmed, escalated.**
-  `push`, `create`, and deployment events read the workflow files from the
-  pushed commit, so a candidate based behind the audited tip runs the
-  base's workflows, not the ones the audit read. The digest gate refused
-  whenever the tip's workflows differed from the reviewed ones, so it
-  missed this only when the tip had returned to the reviewed files exactly.
-  The limits miss it whenever a workflow that crossed a limit at the
-  candidate's base is gone or back inside the limits at the tip. Closing it
-  means analyzing the workflow tree the candidate carries as well as the
-  tip's, a second read path through the gate; it is left to the owner with
-  that cost stated (#4791).
-- **Review replies reach `issue_comment` workflows nobody reviewed:
-  allowed, pre-existing, widened.** The external review replier posts
-  agent-written replies as pull-request comments without the
-  `issue_comment` recheck. Before, a new `issue_comment` workflow stopped
-  new publications through the digest, so only pull requests already open
-  got replies; now new ones do too. The recheck belongs on the replier, a
-  surface this change doesn't touch (#4792).
+- **A pushed branch runs its own base's workflows, confirmed (#4791).**
+  A safe tip masked an unsafe, unreadable, or mismatched base on prepare
+  and repair. A moved handoff can change the candidate's target without
+  changing the files it carries. Read the content-bound authorization's
+  base and check that tree as well as the tip when they differ. The
+  additional GitHub reads buy coverage for jobs that run from the pushed
+  commit. Keep the tip as the stored observation for the PR checks line.
+  Look up a crossing's workflow history at the tree that failed.
+- **The tip can advance during the second audit, confirmed and fixed.**
+  Re-read the branch after collecting the base and refuse if it moved.
+  Unknown workflow states could also hide a job or comment trigger. The
+  auditor now rejects them and counts a file still present in the pinned
+  tree even when the live workflow list reports it deleted.
+- **Review replies reach unreviewed workflows, confirmed (#4792).**
+  Review summaries and conversation replies post through issue comments.
+  Recheck the live default branch before dispatch, including retries, and
+  check the profile again when claiming the send. An unreadable audit
+  leaves the intent pending. Drift refuses it. Inline replies go to a
+  different endpoint and never fire this event.
+  The reply fixture needed explicit approval of the empty set. With that
+  approval, matching replies post and adding a workflow refuses them.
+- **A new default branch can escape the reply audit, confirmed and fixed.**
+  The old branch can stay put while GitHub changes the default. Verify
+  repository identity and default branch again after the audit. A change
+  leaves the reply pending for a fresh check on the next sweep.
+- **The target can differ from the live default, confirmed and fixed.**
+  A repository can keep its old branch or configure a release branch as
+  the target. A privileged `workflow_run` on the live default could then
+  escape both tree checks. Audit that branch too when it differs, keeping
+  the configured target usable. A switch during the reply audit also
+  invalidates a refusal observed on the previous default.
+- **A target-only push could run the candidate, disproved.** A declared
+  branch and a hand-back successor both reject a head equal to the PR
+  target. A different default branch can be the hand-back head. Keep
+  counting its push jobs on the candidate tree. The earlier wording
+  assumed the configured target was always the default.
 - **Environment comparison refuses on response changes GitHub makes:
   allowed.** The check compares each environment's recorded JSON, so a new
   field in GitHub's response refuses while `allow_environment_secrets` is

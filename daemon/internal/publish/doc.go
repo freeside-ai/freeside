@@ -94,7 +94,10 @@
 // Freeside branch can start (pull-request, review, merge-queue, deployment,
 // deployment-status, and workflow_run events, branch creation, and a push
 // to any branch but the audited base branch), against the
-// profile's limits, and
+// profile's limits. Publication, repair, and recovery audit the target tip
+// and, when different, the live default branch and the authorized base.
+// Only the target tip supplies PullRequestChecks. Review replies to the PR
+// conversation recheck the default branch's issue_comment workflows.
 // evaluateReviewedSettings compares the fresh evidence with the evidence of
 // the audit the profile names (the reviewed audit) for the four settings no
 // limit describes: platform dynamic workflows, environments while

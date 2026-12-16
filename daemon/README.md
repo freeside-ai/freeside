@@ -6167,9 +6167,12 @@ each fresh audit against the `allow_*` limits, and against the reviewed
 audit's evidence for a newly active `dynamic/` workflow, an environment
 change while environment secrets are allowed, a new runner while
 self-hosted CI is allowed, and a newly required ruleset workflow (plan
-§5.5, revision 170). So a workflow change
-inside the limits needs no new review, and a refusal names the limit, the
-workflow and job or the setting, and the commit. The admitted image (the Claude harness's pointer) serves
+§5.5, revision 170). Publication checks the target tip, the live default
+branch when different, and the base commit recorded in the candidate
+authorization when it differs from the target tip. A workflow change
+inside the limits needs no new review. A refusal names the limit, the
+workflow and job or the setting, and the last commit touching that workflow
+when available. The admitted image (the Claude harness's pointer) serves
 the commit when it bakes the requested recipe on the requested base, sits at
 the requested registry and image name, bakes the requested Go module and
 Swift package directories, was built with this binary's toolchain and
@@ -6308,7 +6311,10 @@ workflow it triggers on `issues` under `profile.issue_workflows`, each with a
 digest of its file and the local workflows and actions it uses, and sets
 `profile.allow_issue_comment_workflows` and `profile.allow_issue_workflows`;
 approving the digest accepts the comments and autonomous follow-up filings
-Freeside will post over exactly those workflows. A profile approved before
+Freeside will post over exactly those workflows. External review replies in
+the PR conversation also recheck the approved `issue_comment` set before
+each send. Drift leaves a refusal notice. An audit error delays the reply.
+A profile approved before
 these keys existed keeps its digest and publishes as before, but approves no
 comment or autonomous follow-up filing until onboarding runs again and the
 owner approves the new review. A changed workflow head, owner policy, recipe,
