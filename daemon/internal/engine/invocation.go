@@ -247,17 +247,20 @@ func (e *Engine) dispatchIntents(ctx context.Context, pending pendingIntents, on
 			}
 			return started, fmt.Errorf("intent %q: %w", entry.IdempotencyKey, err)
 		}
-		if err := releaseProductionQuarantine(
-			ctx, e.store, e.signet, specificationMarkerQuarantinePrefix, binding.run.ID,
-		); err != nil {
-			return started, err
+		replayed := attemptRecorded(binding.run, request.InvocationID)
+		if !replayed {
+			if err := releaseProductionQuarantine(
+				ctx, e.store, e.signet, specificationMarkerQuarantinePrefix, binding.run.ID,
+			); err != nil {
+				return started, err
+			}
 		}
 		if waits, err := e.specificationUnconfigured(ctx, binding.run); err != nil {
 			return started, err
 		} else if waits {
 			continue
 		}
-		if !attemptRecorded(binding.run, request.InvocationID) {
+		if !replayed {
 			if err := e.validateSpecificationInvocationDelivery(ctx, binding.run, binding.invocation); err != nil {
 				if errors.Is(err, ErrSpecificationInputUndeliverable) {
 					if err := e.recordSpecificationFailure(
@@ -270,7 +273,7 @@ func (e *Engine) dispatchIntents(ctx context.Context, pending pendingIntents, on
 				return started, err
 			}
 		}
-		if attemptRecorded(binding.run, request.InvocationID) {
+		if replayed {
 			var admission domain.ExecutionAdmission
 			if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
 				var err error
@@ -315,6 +318,13 @@ func (e *Engine) dispatchIntents(ctx context.Context, pending pendingIntents, on
 				continue
 			}
 			return started, fmt.Errorf("intent %q: %w", entry.IdempotencyKey, cause)
+		}
+		if replayed {
+			if err := releaseProductionQuarantine(
+				ctx, e.store, e.signet, specificationMarkerQuarantinePrefix, binding.run.ID,
+			); err != nil {
+				return started, err
+			}
 		}
 		startedNow, hold, err := e.dispatchIntent(ctx, entry, binding, stage, request.InvocationID)
 		started += boolCount(startedNow)
