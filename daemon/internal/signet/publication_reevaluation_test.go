@@ -5,15 +5,20 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/fakepublication"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
+	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
 func TestRerunTrustEvaluationCommitsCommandResolutionAndIntentAtomically(t *testing.T) {
@@ -266,6 +271,294 @@ func TestRerunTrustEvaluationReverifiesFailedCandidateUnderCurrentProfile(t *tes
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRerunTrustEvaluationRefusesAfterConfirmedStopBeforeCleanup(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	profile := seedPublicationReevaluationAuthority(t, f)
+	seedCandidateAuthorization(t, f, profile, domain.VerificationFailed)
+	item := publicationBlockedFixture(t, f.item)
+	item.Reason = domain.PublicationBlockVerification
+	if err := f.service.PutItem(ctx, item); err != nil {
+		t.Fatal(err)
+	}
+	command := f.command("cmd-reverify-stopped", domain.ActionRerunTrustEvaluation)
+	command.Payload.ItemID = item.ID
+	command.Payload.ItemVersion = item.ItemVersion
+	command.Payload.PRHeadSHA = item.PRHeadSHA
+	command.Payload.ArtifactDigests = item.ArtifactDigests
+	confirmStopWithoutCleanup(t, f, *item.Subject.RunID)
+	before := f.revision(t)
+
+	if _, err := f.service.Submit(ctx, command); !errors.Is(err, signet.ErrTaskStopped) {
+		t.Fatalf("Submit on a stopped task's open card = %v, want ErrTaskStopped", err)
+	}
+	if got := f.revision(t); got != before {
+		t.Fatalf("refused decision moved revision %d -> %d", before, got)
+	}
+	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+		stored, err := tx.GetAttentionItem(ctx, item.ID)
+		if err != nil {
+			return err
+		}
+		if stored.Status != domain.StatusOpen || stored.ItemVersion != item.ItemVersion || stored.DecidedAt != nil {
+			t.Fatalf("refused item = status %q version %d decided %v",
+				stored.Status, stored.ItemVersion, stored.DecidedAt)
+		}
+		if _, err := tx.GetCommand(ctx, command.CommandID); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("refused command = %v, want ErrNotFound", err)
+		}
+		if _, err := tx.GetOutbox(ctx,
+			signet.PublicationReevaluationKey(*item.Subject.RunID, command.CommandID),
+		); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("refused reevaluation intent = %v, want ErrNotFound", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStoppedTaskVerifyAgainAnswers400ThenItsExpiry409(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	profile := seedPublicationReevaluationAuthority(t, f)
+	seedCandidateAuthorization(t, f, profile, domain.VerificationFailed)
+	item := publicationBlockedFixture(t, f.item)
+	item.Reason = domain.PublicationBlockVerification
+	if err := f.service.PutItem(ctx, item); err != nil {
+		t.Fatal(err)
+	}
+	payload := func(commandID string) *bytes.Reader {
+		return bytes.NewReader(mustJSON(map[string]any{
+			"command_id": commandID, "device_id": "device-1", "expected_entity_version": 1,
+			"expected_bindings": map[string]string{},
+			"payload": map[string]any{
+				"item_id": item.ID, "action": domain.ActionRerunTrustEvaluation, "item_version": item.ItemVersion,
+				"pr_head_sha": item.PRHeadSHA, "artifact_digests": []string{},
+			},
+		}))
+	}
+	confirmStopWithoutCleanup(t, f, *item.Subject.RunID)
+	handler := signet.NewHTTPHandler(f.service, testAuthorizer)
+	before := f.revision(t)
+
+	pending := authenticatedRequest(t, handler, http.MethodPost, "/commands", payload("verify-again-pending"))
+	var refusal map[string]any
+	if err := json.Unmarshal(pending.Body.Bytes(), &refusal); err != nil {
+		t.Fatalf("decode %q: %v", pending.Body.String(), err)
+	}
+	if message, _ := refusal["message"].(string); pending.Code != http.StatusBadRequest || len(refusal) != 1 ||
+		!strings.Contains(message, signet.ErrTaskStopped.Error()) {
+		t.Fatalf("Verify Again before cleanup = %d %s, want 400 naming the stopped task",
+			pending.Code, pending.Body.String())
+	}
+	if got := f.revision(t); got != before {
+		t.Fatalf("refused Verify Again moved revision %d -> %d", before, got)
+	}
+
+	var run domain.Run
+	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		run, err = tx.GetRun(ctx, *item.Subject.RunID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
+		retired, err := engine.RetireStoppedTaskItems(ctx, tx, run.TaskID)
+		if err == nil && !slices.Contains(retired, item.ID) {
+			t.Fatalf("retired %v, want the open Verify Again card among them", retired)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	expired := authenticatedRequest(t, handler, http.MethodPost, "/commands", payload("verify-again-expired"))
+	var conflict struct {
+		ReplacementItem signet.AttentionItemSnapshot `json:"replacement_item"`
+	}
+	if err := json.Unmarshal(expired.Body.Bytes(), &conflict); err != nil {
+		t.Fatalf("decode %q: %v", expired.Body.String(), err)
+	}
+	replacement := conflict.ReplacementItem.Item
+	if expired.Code != http.StatusConflict || replacement.Status != domain.StatusExpired ||
+		replacement.Conclusion == nil || replacement.Conclusion.Reason != "This task was stopped." ||
+		replacement.Reason != domain.PublicationBlockVerification {
+		t.Fatalf("cached Verify Again after expiry = %d %s, want 409 with the expired card",
+			expired.Code, expired.Body.String())
+	}
+	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+		for _, id := range []string{"verify-again-pending", "verify-again-expired"} {
+			if _, err := tx.GetCommand(ctx, id); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("refused command %s = %v, want ErrNotFound", id, err)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func confirmStopWithoutCleanup(t *testing.T, f fixture, runID domain.RunID) {
+	t.Helper()
+	run := fixtureRun(t, f, runID)
+	stopFixtureTask(t, f, run.TaskID, run.ProjectID, domain.TaskCancellationConfirmed)
+}
+
+func fixtureRun(t *testing.T, f fixture, runID domain.RunID) domain.Run {
+	t.Helper()
+	var run domain.Run
+	if err := f.store.Read(context.Background(), func(tx *store.ReadTx) error {
+		var err error
+		run, err = tx.GetRun(context.Background(), runID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return run
+}
+
+func stopFixtureTask(t *testing.T, f fixture, taskID domain.TaskID, projectID domain.ProjectID, state domain.TaskCancellationState) {
+	t.Helper()
+	ctx := context.Background()
+	serverState, err := f.store.ServerState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stop domain.TaskCancellation
+	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
+		receipt, _, err := tx.StopTask(ctx, domain.StopTaskRequest{
+			CommandID: "stop-" + string(taskID), DeviceID: f.device.ID, TaskID: taskID, ProjectID: projectID,
+			ExpectedSyncEpoch: serverState.SyncEpoch, ExpectedEntityVersion: serverState.Revision,
+		}, f.now.Add(time.Second))
+		stop = receipt.Cancellation
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if state == domain.TaskCancellationRequested {
+		return
+	}
+	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
+		_, err := tx.AcknowledgeTaskCancellation(ctx, domain.TaskCancellationAcknowledgement{
+			ID: "ack-" + stop.RequestID, RequestID: stop.RequestID, TargetDigest: stop.TargetDigest,
+			State: state, EvidenceDigest: stop.TargetDigest, RecordedAt: f.now.Add(2 * time.Second),
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStopRefusalLeavesOtherDecisionsAlone(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		stop func(t *testing.T, f fixture, item domain.AttentionItem) domain.AttentionItem
+	}{
+		{name: "stop requested", stop: func(t *testing.T, f fixture, item domain.AttentionItem) domain.AttentionItem {
+			run := fixtureRun(t, f, *item.Subject.RunID)
+			stopFixtureTask(t, f, run.TaskID, run.ProjectID, domain.TaskCancellationRequested)
+			return item
+		}},
+		{name: "stop failed", stop: func(t *testing.T, f fixture, item domain.AttentionItem) domain.AttentionItem {
+			run := fixtureRun(t, f, *item.Subject.RunID)
+			stopFixtureTask(t, f, run.TaskID, run.ProjectID, domain.TaskCancellationFailed)
+			return item
+		}},
+		{name: "another task stopped", stop: func(t *testing.T, f fixture, item domain.AttentionItem) domain.AttentionItem {
+			other := domain.RunID("run-other-task")
+			bound := item
+			bound.Subject = domain.Subject{Type: domain.SubjectRun, ID: domain.SubjectID(other), RunID: &other}
+			if err := f.store.Write(context.Background(), func(tx *store.WriteTx) error {
+				return storetest.BindSubject(context.Background(), tx, &bound)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			stopFixtureTask(t, f, *bound.Subject.TaskID, bound.ProjectID, domain.TaskCancellationConfirmed)
+			return item
+		}},
+		{name: "run outside the target", stop: func(t *testing.T, f fixture, item domain.AttentionItem) domain.AttentionItem {
+			ctx := context.Background()
+			run := fixtureRun(t, f, *item.Subject.RunID)
+			stopFixtureTask(t, f, run.TaskID, run.ProjectID, domain.TaskCancellationConfirmed)
+			late := domain.RunID("run-after-stop")
+			if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
+				return tx.PutRun(ctx, domain.Run{
+					ID: late, TaskID: run.TaskID, ProjectID: run.ProjectID,
+					SpecDigest: "sha256:spec", PolicyDigest: "sha256:policy", Stages: []domain.Stage{},
+				})
+			}); err != nil {
+				t.Fatal(err)
+			}
+			moved := item
+			moved.ID = domain.ProductionBlockedItemID(late)
+			moved.Subject = domain.Subject{Type: domain.SubjectRun, ID: domain.SubjectID(late), RunID: &late}
+			if err := f.service.PutItem(ctx, moved); err != nil {
+				t.Fatal(err)
+			}
+			return moved
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			f := newFixture(t)
+			profile := seedPublicationReevaluationAuthority(t, f)
+			seedCandidateAuthorization(t, f, profile, domain.VerificationFailed)
+			item := publicationBlockedFixture(t, f.item)
+			if err := f.service.PutItem(ctx, item); err != nil {
+				t.Fatal(err)
+			}
+			item = tc.stop(t, f, item)
+			command := f.command("cmd-reverify-"+string(item.ID), domain.ActionRerunTrustEvaluation)
+			command.Payload.ItemID = item.ID
+			command.Payload.PRHeadSHA = item.PRHeadSHA
+			if _, err := f.service.Submit(ctx, command); err != nil {
+				t.Fatalf("Submit = %v, want the decision accepted", err)
+			}
+		})
+	}
+}
+
+func TestConfirmedStopKeepsAcceptedDecisionReplay(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newFixture(t)
+	profile := seedPublicationReevaluationAuthority(t, f)
+	seedCandidateAuthorization(t, f, profile, domain.VerificationFailed)
+	item := publicationBlockedFixture(t, f.item)
+	if err := f.service.PutItem(ctx, item); err != nil {
+		t.Fatal(err)
+	}
+	command := f.command("cmd-reverify-before-stop", domain.ActionRerunTrustEvaluation)
+	command.Payload.ItemID = item.ID
+	command.Payload.PRHeadSHA = item.PRHeadSHA
+	accepted, err := f.service.Submit(ctx, command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	confirmStopWithoutCleanup(t, f, *item.Subject.RunID)
+	before := f.revision(t)
+
+	replayed, err := f.service.Submit(ctx, command)
+	if err != nil || !reflect.DeepEqual(replayed, accepted) {
+		t.Fatalf("exact replay after Stop = %+v, %v; want the accepted %+v", replayed, err, accepted)
+	}
+	changed := command
+	changed.Payload.Message = "changed after the Stop"
+	if _, err := f.service.Submit(ctx, changed); err == nil || errors.Is(err, signet.ErrTaskStopped) {
+		t.Fatalf("changed replay after Stop = %v, want the replay rejection", err)
+	}
+	if got := f.revision(t); got != before {
+		t.Fatalf("replays moved revision %d -> %d", before, got)
 	}
 }
 

@@ -34,7 +34,7 @@ var ErrAlternateAgentSelectionUnserved = errors.New("the alternate's model or ef
 
 var ErrTaskNotParked = errors.New("the task has no attempt parked on an exhausted quota window")
 
-var ErrTaskStopped = errors.New("the task was stopped, so a retry can't start")
+var ErrTaskStopped = errors.New("the task was stopped, so this decision can't take effect")
 
 var ErrRerunNeedsRevisedTrustProfile = errors.New(
 	"this candidate already passed verification under the current trust profile; " +
