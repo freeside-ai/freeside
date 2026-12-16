@@ -45,6 +45,7 @@ type Options struct {
 }
 
 type Store struct {
+	reuseAttentionCheck                 bool
 	db                                  *sql.DB
 	readyItemCreated                    chan struct{}
 	revisionMu                          sync.Mutex
@@ -107,6 +108,7 @@ func OpenReadOnly(ctx context.Context, path string, opts Options) (*Store, error
 		_ = db.Close()
 		return nil, err
 	}
+	opts.ExclusiveLocking = false
 	return newStore(db, opts, verificationGeneration, requirementSets), nil
 }
 
@@ -186,6 +188,7 @@ func newStore(
 		}
 	}
 	return &Store{
+		reuseAttentionCheck:                 opts.ExclusiveLocking,
 		db:                                  db,
 		readyItemCreated:                    make(chan struct{}, 1),
 		approvedRecipes:                     approvedRecipes,

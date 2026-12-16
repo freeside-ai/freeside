@@ -11,6 +11,9 @@ func (tx *ReadTx) ProjectDisplayName(
 	ctx context.Context,
 	projectID domain.ProjectID,
 ) (domain.DisplayName, error) {
+	if name, ok := tx.projectNames[projectID]; ok {
+		return name, ctx.Err()
+	}
 	name := domain.DisplayName{
 		Text: string(projectID), Source: domain.DisplayNameSourceIdentifier,
 	}
@@ -24,6 +27,9 @@ func (tx *ReadTx) ProjectDisplayName(
 	}
 	if err := name.Validate(); err != nil {
 		return domain.DisplayName{}, err
+	}
+	if tx.projectNames != nil {
+		tx.projectNames[projectID] = name
 	}
 	return name, nil
 }

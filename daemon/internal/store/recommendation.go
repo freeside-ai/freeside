@@ -92,6 +92,9 @@ func (tx *ReadTx) deriveRecommendation(
 }
 
 func (tx *ReadTx) gateRecommendation(ctx context.Context, item *domain.AttentionItem) {
+	if item.Recommendation == nil {
+		return
+	}
 	surface, err := tx.DecisionSurface(ctx, item.ID)
 	if err != nil {
 		item.Recommendation = nil

@@ -87,6 +87,11 @@ func (tx *ReadTx) campaignTask(ctx context.Context, run domain.Run) (domain.Task
 	return expected, attempt.SourceDigest, nil
 }
 
+type subjectTaskBinding struct {
+	projectID domain.ProjectID
+	taskID    domain.TaskID
+}
+
 func (tx *ReadTx) subjectTask(ctx context.Context, projectID domain.ProjectID, subject domain.Subject) (*domain.TaskID, error) {
 	if subject.Type == domain.SubjectTask {
 		task, err := tx.GetTask(ctx, domain.TaskID(subject.ID))
@@ -110,6 +115,15 @@ func (tx *ReadTx) subjectTask(ctx context.Context, projectID domain.ProjectID, s
 	if runID == "" {
 		return nil, nil
 	}
+	if binding, ok := tx.subjectTasks[runID]; ok {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if binding.projectID != projectID {
+			return nil, domain.ErrParentKeyMismatch
+		}
+		return &binding.taskID, nil
+	}
 	var body []byte
 	if err := tx.tx.QueryRowContext(ctx, `SELECT body FROM runs WHERE id = ?`, runID).Scan(&body); err != nil {
 		return nil, notFoundOr(err)
@@ -126,6 +140,9 @@ func (tx *ReadTx) subjectTask(ctx context.Context, projectID domain.ProjectID, s
 	}
 	if err := tx.gateRunTask(ctx, run); err != nil {
 		return nil, err
+	}
+	if tx.subjectTasks != nil {
+		tx.subjectTasks[runID] = subjectTaskBinding{run.ProjectID, run.TaskID}
 	}
 	return &run.TaskID, nil
 }

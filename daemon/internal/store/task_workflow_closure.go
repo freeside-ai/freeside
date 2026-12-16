@@ -196,9 +196,16 @@ func (tx *ReadTx) RequireRunWorkflowOpen(ctx context.Context, runID domain.RunID
 }
 
 func (tx *ReadTx) requireRunEpisodeOpen(ctx context.Context, runID domain.RunID) error {
-	closures, err := tx.ListTaskWorkflowClosures(ctx)
-	if err != nil || len(closures) == 0 {
-		return err
+	closures := tx.checkedClosures
+	if closures == nil {
+		var err error
+		closures, err = tx.ListTaskWorkflowClosures(ctx)
+		if err != nil || len(closures) == 0 {
+			return err
+		}
+		if tx.taskReads != nil {
+			tx.checkedClosures = closures
+		}
 	}
 	taskID, start, err := tx.TaskWorkflowEpisode(ctx, runID)
 	if err != nil || start == nil {

@@ -110,6 +110,33 @@ func TestListOpenAttentionItemRecordsForTaskRejectsHiddenRows(t *testing.T) {
 	}
 }
 
+func TestClosureCandidatesRejectHiddenTaskAfterWarmup(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st := openTemplateStoreAt(t, filepath.Join(t.TempDir(), "store.db"), Options{ExclusiveLocking: true})
+	item := attentionItemForRun(t, "item", "run")
+	if err := st.Write(ctx, func(tx *WriteTx) error { return putTestAttentionItem(ctx, tx, &item) }); err != nil {
+		t.Fatal(err)
+	}
+	check := func(tx *ReadTx) error {
+		_, err := tx.ListClosureCandidates(ctx, []TaskWorkflowClosure{{TaskID: "hidden"}})
+		return err
+	}
+	if err := st.Read(ctx, check); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WriteInternal(ctx, func(tx *InternalTx) error {
+		_, err := tx.tx.ExecContext(ctx, `UPDATE attention_items SET body =
+			substr(body, 1, length(body)-1) || ',"Subject":{"task_id":"hidden"}}'`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Read(ctx, check); !errors.Is(err, errRowInconsistent) {
+		t.Fatalf("missed second subject: %v", err)
+	}
+}
+
 func TestListOpenAttentionItemTaskIDs(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
