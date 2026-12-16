@@ -2,8 +2,10 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"io"
+	"log/slog"
 	"path/filepath"
 	"testing"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/inference"
 	inferencefake "github.com/freeside-ai/freeside/daemon/internal/inference/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
+	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
@@ -309,6 +312,103 @@ func closeWorkflowForTest(t *testing.T, st *store.Store, runID domain.RunID, cle
 		}
 	}
 	return closure
+}
+
+func TestWorkflowClosureRechecksLateItemsAcrossEpisodes(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "store.db")
+	opts := store.Options{ExclusiveLocking: true}
+	st := storetest.Open(t, path, opts)
+	first := domain.Run{ID: "first", ProjectID: "project", SpecDigest: "sha256:spec", PolicyDigest: "sha256:policy"}
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
+		if err := tx.PutRun(ctx, first); err != nil {
+			return err
+		}
+		var err error
+		first, err = tx.GetRun(ctx, first.ID)
+		if err != nil {
+			return err
+		}
+		if err := tx.RecordTaskStart(ctx, first.ID, time.Now().UTC()); err != nil {
+			return err
+		}
+		return tx.PutAttentionItem(ctx, initialItem(first, nil))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	closure := closeWorkflowForTest(t, st, first.ID, false)
+	next := first
+	next.ID = "second"
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
+		if err := tx.PutRun(ctx, next); err != nil {
+			return err
+		}
+		if err := tx.AdmitTaskStart(ctx, next.ID, time.Now().UTC(), 2); err != nil {
+			return err
+		}
+		return tx.PutAttentionItem(ctx, initialItem(next, nil))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
+		ids, err := RetireClosedTaskWorkflowItems(ctx, tx, closure.TaskID, closure.StartOrdinal)
+		if err != nil {
+			return err
+		}
+		if len(ids) != 1 || ids[0] != initialItemID(first.ID) {
+			t.Fatalf("retired %v", ids)
+		}
+		return errReplay
+	}); !errors.Is(err, errReplay) {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st = storetest.Open(t, path, opts)
+	e := &Engine{store: st, logger: slog.Default()}
+	if err := e.reconcileWorkflowClosures(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.reconcileWorkflowClosures(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	before, err := st.ServerState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE attention_items SET status='open', body=json_set(body,'$.status','open','$.conclusion',NULL) WHERE id=?`, initialItemID(first.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st = storetest.Open(t, path, opts)
+	e = &Engine{store: st, logger: slog.Default()}
+	if err := e.reconcileWorkflowClosures(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.reconcileWorkflowClosures(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	after, err := st.ServerState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Revision != before.Revision+1 {
+		t.Fatalf("revision %d -> %d", before.Revision, after.Revision)
+	}
+	if old, current := closureMatrixRead(t, st, initialItemID(first.ID)), closureMatrixRead(t, st, initialItemID(next.ID)); old.Status != domain.StatusExpired || current.Status != domain.StatusOpen {
+		t.Fatalf("old %s current %s", old.Status, current.Status)
+	}
 }
 
 func TestWorkflowClosureRetiresBothSpecificationDiscussionIntents(t *testing.T) {

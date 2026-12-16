@@ -88,16 +88,48 @@ func RetireClosedTaskWorkflowItems(ctx context.Context, tx *store.WriteTx, taskI
 	return retired, nil
 }
 
+type workflowEpisode struct {
+	task    domain.TaskID
+	ordinal int
+}
+
+func openWorkflowEpisodes(ctx context.Context, tx *store.ReadTx, closures []store.TaskWorkflowClosure) (map[workflowEpisode]bool, error) {
+	items, err := tx.ListClosureCandidates(ctx, closures)
+	if err != nil {
+		return nil, err
+	}
+	episodes := make(map[workflowEpisode]bool)
+	for _, item := range items {
+		task, ordinal, err := tx.AttentionItemWorkflowEpisode(ctx, item)
+		if err != nil {
+			return nil, err
+		}
+		episodes[workflowEpisode{task, ordinal}] = true
+	}
+	return episodes, nil
+}
+
 func (e *Engine) reconcileWorkflowClosures(ctx context.Context, inPass bool) error {
 	var closures []store.TaskWorkflowClosure
+	var candidates map[workflowEpisode]bool
 	if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
 		closures, err = tx.ListTaskWorkflowClosures(ctx)
-		return err
+		if err != nil || len(closures) == 0 {
+			return err
+		}
+		candidates, err = openWorkflowEpisodes(ctx, tx, closures)
+		if err != nil {
+			e.logger.Warn("checking each closure after open item discovery failed", "error", err)
+		}
+		return nil
 	}); err != nil {
 		return err
 	}
 	for _, closure := range closures {
+		if candidates != nil && !candidates[workflowEpisode{closure.TaskID, closure.StartOrdinal}] {
+			continue
+		}
 		err := e.store.Write(ctx, func(tx *store.WriteTx) error {
 			items, err := RetireClosedTaskWorkflowItems(ctx, tx, closure.TaskID, closure.StartOrdinal)
 			if err != nil {
@@ -173,23 +205,26 @@ func (e *Engine) pendingIntentBinding(ctx context.Context, entry store.QueueEntr
 }
 
 func (e *Engine) retireClosedWorkflowIntents(ctx context.Context, inPass bool) error {
-	for _, kind := range invocationIntentKinds {
-		var pending []store.QueueEntry
-		if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
-			var err error
-			pending, err = tx.ListPendingOutbox(ctx, kind)
-			return err
-		}); err != nil {
-			return err
-		}
-		for _, entry := range pending {
-			binding, err := e.pendingIntentBinding(ctx, entry)
-			if err != nil || binding.run.ID == "" {
-				continue
-			}
-			if _, err := e.retireClosedInvocationIntent(ctx, entry, binding.run.ID, binding.invocation.ConversationID, inPass); err != nil {
+	var pending []store.QueueEntry
+	if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
+		for _, kind := range invocationIntentKinds {
+			entries, err := tx.ListPendingOutbox(ctx, kind)
+			if err != nil {
 				return err
 			}
+			pending = append(pending, entries...)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	for _, entry := range pending {
+		binding, err := e.pendingIntentBinding(ctx, entry)
+		if err != nil || binding.run.ID == "" {
+			continue
+		}
+		if _, err := e.retireClosedInvocationIntent(ctx, entry, binding.run.ID, binding.invocation.ConversationID, inPass); err != nil {
+			return err
 		}
 	}
 	return nil
