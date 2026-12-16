@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -2116,6 +2117,194 @@ func TestSpecificationReplayReChecksEgressAgainstItsRunnerClass(t *testing.T) {
 	}
 	if spec, started := driver.StartSpec(id); started {
 		t.Fatalf("the ward specifier started with %s", spec.EgressProfile)
+	}
+}
+
+func TestSpecificationMarkerQuarantineLifecycle(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newSpecificationFixture(t, false, 4)
+	driver := f.newDriver(t)
+	id := specificationInvocationID("specification-run", 1)
+	scriptSpecification(t, driver, id, 0)
+	f.submit(t)
+	engine := f.newEngine(t, driver)
+	entry, admission := recordSpecificationAttemptWithoutAdmission(t, f, engine, id)
+	pass := func(engine *Engine, entry store.QueueEntry) {
+		t.Helper()
+		if _, err := engine.dispatchIntents(ctx, pendingIntents{specification: []store.QueueEntry{entry}}, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pass(engine, entry)
+	quarantined := requireSoleOpenMarkerNotice(t, f, "specification-run")
+	pass(engine, entry)
+	requireMarkerNoticeUnchanged(t, f, "specification-run", quarantined)
+	for range 2000 - 2 {
+		pass(engine, entry)
+	}
+	requireMarkerNoticeUnchanged(t, f, "specification-run", quarantined)
+	pass(newUnconfiguredSpecificationEngine(t, f, driver), entry)
+	requireMarkerNoticeUnchanged(t, f, "specification-run", quarantined)
+
+	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
+		return tx.RecordExecutionAdmission(ctx, admission)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	engine.startAuthority = func(context.Context, domain.InvocationID, exec.StartSpec) error { return nil }
+	pass(engine, entry)
+	engine.startChecks.runs.Wait()
+	if _, started := driver.StartSpec(id); started {
+		t.Fatal("the specifier started on the recovering pass, before its start-authority check deferred it")
+	}
+	superseded, found := readQuarantineNotice(t, f, specificationMarkerQuarantinePrefix, "specification-run", 1)
+	if !found || superseded.Status != domain.StatusSuperseded || superseded.Conclusion == nil ||
+		superseded.Conclusion.Cause != domain.ConcludedBySupersession ||
+		superseded.ItemVersion != quarantined.ItemVersion+1 {
+		t.Fatalf("recovered marker notice = %+v, want occurrence 1 superseded once", superseded)
+	}
+	if second, found := readQuarantineNotice(t, f, specificationMarkerQuarantinePrefix, "specification-run", 2); found {
+		t.Fatalf("recovery opened a second marker notice = %+v", second)
+	}
+
+	malformed := entry
+	malformed.Payload = []byte("{")
+	pass(engine, malformed)
+	requery, _ := readQuarantineNotice(t, f, specificationMarkerQuarantinePrefix, "specification-run", 1)
+	if !reflect.DeepEqual(requery, superseded) {
+		t.Fatalf("a later quarantine rewrote occurrence 1 = %+v, want %+v", requery, superseded)
+	}
+	reopened, found := readQuarantineNotice(t, f, specificationMarkerQuarantinePrefix, "specification-run", 2)
+	if !found || reopened.Status != domain.StatusOpen || reopened.Reason != specificationQuarantineUnreadable {
+		t.Fatalf("later marker notice = %+v, found=%t; want occurrence 2 open", reopened, found)
+	}
+}
+
+func TestSpecificationMarkerQuarantineHoldsWhileReplayedEgressMisfits(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newSpecificationFixture(t, false, 4)
+	driver := f.newDriver(t)
+	id := specificationInvocationID("specification-run", 1)
+	scriptSpecification(t, driver, id, 0)
+	f.submit(t)
+	engine := f.newEngine(t, driver)
+	entry, admission := recordSpecificationAttemptWithoutAdmission(t, f, engine, id)
+	admission.EgressProfile = domain.EgressProviderWebRead
+	var err error
+	if admission.ID, err = admission.ComputeID(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
+		return tx.RecordExecutionAdmission(ctx, admission)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pending := pendingIntents{specification: []store.QueueEntry{entry}}
+	if _, err := engine.dispatchIntents(ctx, pending, false); err != nil {
+		t.Fatal(err)
+	}
+	quarantined := requireSoleOpenMarkerNotice(t, f, "specification-run")
+	if _, err := engine.dispatchIntents(ctx, pending, false); err != nil {
+		t.Fatal(err)
+	}
+	requireMarkerNoticeUnchanged(t, f, "specification-run", quarantined)
+}
+
+func TestFreshSpecificationMarkerRecoveryReleasesBeforeAConfigurationWait(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := newSpecificationFixture(t, false, 4)
+	f.submit(t)
+	var entry store.QueueEntry
+	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		entry, err = tx.GetOutbox(ctx, string(specificationInvocationID("specification-run", 1)))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	malformed := entry
+	malformed.Payload = []byte("{")
+	if _, err := f.newEngine(t, f.newDriver(t)).dispatchIntents(
+		ctx, pendingIntents{specification: []store.QueueEntry{malformed}}, false,
+	); err != nil {
+		t.Fatal(err)
+	}
+	quarantined := requireSoleOpenMarkerNotice(t, f, "specification-run")
+	if _, err := newUnconfiguredSpecificationEngine(t, f, f.newDriver(t)).dispatchIntents(
+		ctx, pendingIntents{specification: []store.QueueEntry{entry}}, false,
+	); err != nil {
+		t.Fatal(err)
+	}
+	released, _ := readQuarantineNotice(t, f, specificationMarkerQuarantinePrefix, "specification-run", 1)
+	if released.Status != domain.StatusSuperseded || released.ItemVersion != quarantined.ItemVersion+1 {
+		t.Fatalf("fresh marker notice behind a configuration wait = %+v, want superseded", released)
+	}
+	requireOpenUnconfiguredNotice(t, f, "specification-run")
+}
+
+func recordSpecificationAttemptWithoutAdmission(
+	t *testing.T, f specificationFixture, engine *Engine, id domain.InvocationID,
+) (store.QueueEntry, domain.ExecutionAdmission) {
+	t.Helper()
+	ctx := t.Context()
+	var entry store.QueueEntry
+	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		entry, err = tx.GetOutbox(ctx, string(id))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, binding, err := engine.loadSpecificationBinding(ctx, entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage, _ := findSpecificationStage(binding.run)
+	offers, base, _, err := engine.admitAttemptOffers(ctx, binding, stage, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admission := offers.Admissions[0]
+	run := binding.run
+	run.Base = &base
+	for i := range run.Stages {
+		if run.Stages[i].ID == stage.ID {
+			run.Stages[i].Attempts = []domain.Attempt{{
+				ID: admission.AttemptID, StageID: stage.ID, Number: 1, InvocationID: id,
+			}}
+		}
+	}
+	if err := f.store.Write(ctx, func(tx *store.WriteTx) error {
+		return tx.PutRun(ctx, run)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := engine.loadSpecificationBinding(ctx, entry); err != nil {
+		t.Fatalf("binding with a recorded attempt and no admission = %v, want readable", err)
+	}
+	return entry, admission
+}
+
+func requireSoleOpenMarkerNotice(t *testing.T, f specificationFixture, runID domain.RunID) domain.AttentionItem {
+	t.Helper()
+	item, found := readQuarantineNotice(t, f, specificationMarkerQuarantinePrefix, runID, 1)
+	if !found || item.Status != domain.StatusOpen || item.Reason != specificationQuarantineUnreadable {
+		t.Fatalf("marker notice = %+v, found=%t; want occurrence 1 open", item, found)
+	}
+	if second, found := readQuarantineNotice(t, f, specificationMarkerQuarantinePrefix, runID, 2); found {
+		t.Fatalf("unexpected second marker notice = %+v", second)
+	}
+	return item
+}
+
+func requireMarkerNoticeUnchanged(t *testing.T, f specificationFixture, runID domain.RunID, want domain.AttentionItem) {
+	t.Helper()
+	got := requireSoleOpenMarkerNotice(t, f, runID)
+	if got.ID != want.ID || got.ItemVersion != want.ItemVersion {
+		t.Fatalf("marker notice = %s v%d, want %s v%d", got.ID, got.ItemVersion, want.ID, want.ItemVersion)
 	}
 }
 
