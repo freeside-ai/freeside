@@ -44,6 +44,28 @@ Launch arguments also pin the presentation per launch (`LaunchInputs`), so scree
 - `-FreesideAlternates YES`: with `-FreesideMock YES`, seed the mock so both places that offer another agent after a quota failure are reachable. `item-execution_failure` becomes a quota failure whose Retry With Another Agent opens the Choose Another Agent dialog, and the retry campaign's task (`-FreesideSelect task-campaign-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef`) is parked on a refused quota window with a Move to Another Agent menu. Both offer every enrollment but the refused implementer's, one of them (`enrollment-claude-b-mac`) added to the catalog for this, and their usage readings read current (stamped at launch), stale, and unsupported (`MockServer.alternates`). The quota failure's card shows the same readings in its Other Agents row, before the dialog opens.
 - `-FreesideComposer discuss|request_changes|return_to_agent|answer_and_retry|answer_without_retry`: present that action's message composer on the item `-FreesideSelect` names, once per launch. The values are the API's action names. In the default mock inbox, `discuss` opens on `item-spec_approval`, `item-execution_failure`, `item-review_dispute`, `item-review_configuration`, and `item-finding_adjudication`; `request_changes` on `item-spec_approval`; `return_to_agent` on `item-ready_for_final_review`; and both answer composers on `item-agent_question`. The composer opens as soon as the action's button is enabled, the way one click on it would, so it follows the card's validation. A value that names no composer, a launch with no inbox item selected, and an item that doesn't offer the action are each ignored with a note on stderr. Combined with `-FreesideDevices`, `-FreesideRouting`, `-FreesideUsage`, or `-FreesideSystemHealth`, the Mac opens the Settings window, or the Usage window, beside the composer's window, and on iPhone the pane or Usage pushes over the item whose card holds the composer, so capture the two one at a time.
 
+## Usage Refresh
+
+Opening Usage on Mac or iPhone makes one pass over the designated Codex
+collectors after sync validates the operator session. The due rule is shared
+with the daemon’s startup and minute scan (#4801). An empty pool is due.
+Otherwise any window qualifies at the earliest of 15 minutes after observation,
+its reset time, or its stale time. Missing deadlines and attempt times don’t
+count. Only the supplied stale time dims a reading.
+
+Within a session, reopening the page suppresses duplicate requests for the
+same data for 15 minutes from dispatch, including a manual refresh. A newly
+crossed reset or stale time can qualify sooner. Manual Refresh remains
+available for unsupported collectors and bypasses this interval. The daemon
+controls provider backoff. Claude usage comes from the designated writer’s
+capture, which can be reused without changing its observation time.
+
+Acceptance confirms the command only. Usage compares synced observations
+per window with those visible before sending. Another client or the daemon
+can also cause an update. The comparison is unavailable after relaunch.
+Mock commands and SwiftUI renders exercise these states with synthetic data.
+They establish neither live reader availability nor provider behavior.
+
 ## Running a Dev Daemon
 
 Agents and scripts use the `ephemeral` tier only (see the [environment rules](../docs/plan.md#environments-prod-dev-and-ephemeral)), apart from the `prod` commands an owner's delegation covers in one proof run: its lifecycle commands and the commands that set up, submit, and watch the run.

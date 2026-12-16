@@ -74,6 +74,21 @@ public enum UsageFixtures {
         ]
     }
 
+    public static func codexPool(id: String = "codex", observed: Date? = nil) -> Components.Schemas.UsagePoolSnapshot {
+        let enrollment = "enrollment-\(id)"
+        var snapshot = oneEnrollmentPool(
+            id, enrollment, usedPercent: 35, observed: observed ?? date(0),
+            staleAt: (observed ?? date(0)).addingTimeInterval(1_800))
+        snapshot.pool.provider = "openai"
+        snapshot.pool.enrollments[0].harness_client = .codex_cli
+        if observed == nil {
+            snapshot.pool.windows = []
+            snapshot.pool.last_attempt = nil
+            snapshot.pool.enrollments[0].availability = nil
+        }
+        return snapshot
+    }
+
     public static let currentPoolID = "claude-team"
     public static let stalePoolID = "claude-b"
     public static let staleEnrollmentID = "enrollment-claude-b-mac"

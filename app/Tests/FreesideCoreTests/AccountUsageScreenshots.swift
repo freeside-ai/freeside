@@ -43,22 +43,51 @@
                         runs: RunFixtures.defaultRuns() + [
                             ParkedRunFixtures.run("run-parked-1", on: UsageFixtures.readingPoolID),
                             ParkedRunFixtures.run("run-parked-2", on: UsageFixtures.readingPoolID),
+                        ],
+                        usagePools: UsageFixtures.defaultUsagePools() + [
+                            UsageFixtures.codexPool(observed: base.addingTimeInterval(2_700))
                         ])
-                case .stale, .unconfirmed, .failed, .reassigned: MockServer()
+                case .stale:
+                    MockServer(usagePools: [mixedPool()])
+                case .failed:
+                    MockServer(usagePools: [UsageFixtures.defaultUsagePools()[0], UsageFixtures.codexPool()])
+                case .unconfirmed, .reassigned: MockServer()
                 }
             let coordinator = SyncCoordinator(
                 client: APIClientFactory.mock(server: server), cache: InMemoryCacheStore())
             await coordinator.refresh()
             let model = AccountUsageModel(coordinator: coordinator)
             switch state {
-            case .usage, .stale, .claudeVerdict, .low:
+            case .usage, .low:
                 break
+            case .stale, .claudeVerdict:
+                let id = "claude-setup"
+                await model.refresh(pool: id)
+                await server.advanceUsagePool(id: id) { pool in
+                    pool.last_attempt = .init(
+                        value1: .init(
+                            status: state == .stale ? .failed : .succeeded, at: state.now.addingTimeInterval(-60),
+                            detail: ""))
+                }
+                await coordinator.refresh()
             case .unconfirmed:
                 await server.setBeforeRespond { operation in
                     if operation == "submitCommand" { throw MockServer.ForcedStatus(503) }
                 }
                 await model.refresh(pool: UsageFixtures.readingPoolID)
             case .failed:
+                await model.refresh(pool: "codex")
+                await server.advanceUsagePool(id: UsageFixtures.readingPoolID) { pool in
+                    pool.recorded_exhausted_marks.append(
+                        .init(
+                            window: "five_hour", source: .provider_refusal, invocation_id: "refused",
+                            resets_at: base.addingTimeInterval(9_000), set_at: base.addingTimeInterval(2_800)))
+                }
+                await server.advanceUsagePool(id: "codex") { pool in
+                    pool.last_attempt = .init(
+                        value1: .init(status: .failed, at: base.addingTimeInterval(2_900), detail: ""))
+                }
+                await coordinator.refresh()
                 await server.setBeforeRespond { operation in
                     if operation == "submitCommand" { throw MockServer.ForcedStatus(400) }
                 }
@@ -67,6 +96,16 @@
                 await model.reassign(pool: UsageFixtures.readingPoolID, to: UsageFixtures.readingSecondEnrollmentID)
             }
             return model
+        }
+
+        private static func mixedPool() -> Components.Schemas.UsagePoolSnapshot {
+            var snapshot = claudeVerdictPool()
+            snapshot.pool.windows[0].used_percent = 38
+            snapshot.pool.windows[0].observed_at = base.addingTimeInterval(4_600)
+            snapshot.pool.windows[0].stale_at = base.addingTimeInterval(6_400)
+            snapshot.pool.windows[1].used_percent = 99
+            snapshot.pool.windows[1].resets_at = base.addingTimeInterval(4_200)
+            return snapshot
         }
 
         private static func claudeVerdictPool() -> Components.Schemas.UsagePoolSnapshot {

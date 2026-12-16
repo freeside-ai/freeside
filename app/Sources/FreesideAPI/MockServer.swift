@@ -499,8 +499,11 @@ public actor MockServer {
         taskContentCounters[snapshot.run.task_id, default: 0] += 1
     }
 
-    public func advanceUsagePool(id: String) {
+    public func advanceUsagePool(
+        id: String, update: @Sendable (inout Components.Schemas.UsagePoolUsage) -> Void = { _ in }
+    ) {
         guard var snapshot = usagePoolsByID[id] else { return }
+        update(&snapshot.pool)
         revision += 1
         snapshot.as_of_revision = revision
         snapshot.entity_version += 1

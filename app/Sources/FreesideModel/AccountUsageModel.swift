@@ -5,6 +5,8 @@ import Observation
 public struct PendingUsageCommand: Codable, Equatable, Sendable {
     public let command: Components.Schemas.ClientCommand
     public let syncEpoch: String
+    var refreshCollector: String?
+    var collectorChangedAtRevision: Int64?
     public var receipt: Components.Schemas.CommandResult?
 
     func isValid(deviceID: String) -> Bool {
@@ -35,11 +37,66 @@ public struct PendingUsageCommand: Codable, Equatable, Sendable {
     }
 }
 
+struct UsageRefresh {
+    enum State {
+        case pending, accepted
+        case rejected(String)
+    }
+
+    let commandID: String
+    let collector: String
+    var sentAt: Date
+    let previousAttempt: Date?
+    let observations: [String: Date]?
+    var state = State.pending
+
+    init(commandID: String, collector: String, sentAt: Date, baseline: Components.Schemas.UsagePoolUsage?) {
+        self.commandID = commandID
+        self.collector = collector
+        self.sentAt = sentAt
+        previousAttempt = baseline?.last_attempt?.value1.at
+        observations = baseline.map { pool in
+            Dictionary(pool.windows.map { ($0.window, $0.observed_at) }, uniquingKeysWith: max)
+        }
+    }
+
+    func feedback(for pool: Components.Schemas.UsagePoolUsage) -> String? {
+        switch state {
+        case .pending: return nil
+        case .rejected(let message): return message
+        case .accepted: break
+        }
+        guard let observations else { return "Refresh accepted. Earlier readings are unavailable for comparison." }
+        var facts = ["Refresh accepted."]
+        if pool.windows.contains(where: { reading in
+            observations[reading.window].map { reading.observed_at > $0 } ?? observations.isEmpty
+        }) {
+            facts.append("Sync shows a newer reading.")
+        } else if pool.windows.contains(where: { observations[$0.window] == nil }) {
+            facts.append("Sync shows a new window.")
+        } else {
+            facts.append("No newer reading in sync yet.")
+        }
+        if let attempt = pool.last_attempt?.value1, attempt.at > (previousAttempt ?? .distantPast) {
+            switch attempt.status {
+            case .failed: facts.append("The latest synced attempt failed.")
+            case .unsupported: facts.append("The latest synced attempt reported usage as unsupported.")
+            case .unknown, .succeeded: break
+            }
+        }
+        return facts.joined(separator: " ")
+    }
+}
+
 @MainActor @Observable
 package final class AccountUsageModel {
     private let coordinator: SyncCoordinator
+    private let now: () -> Date
 
-    package init(coordinator: SyncCoordinator) { self.coordinator = coordinator }
+    package init(coordinator: SyncCoordinator, now: @escaping () -> Date = { .now }) {
+        self.coordinator = coordinator
+        self.now = now
+    }
 
     package var pools: [Components.Schemas.UsagePoolSnapshot] { coordinator.usagePools }
 
@@ -50,8 +107,18 @@ package final class AccountUsageModel {
     package var pending: PendingUsageCommand? { coordinator.pendingUsageCommand }
     package var sending: Bool { coordinator.usageCommandSending }
     package var failure: String? {
-        get { coordinator.usageCommandFailure }
-        set { coordinator.usageCommandFailure = newValue }
+        get {
+            if let id = coordinator.rejectedRefreshPool,
+                case .rejected(let reason) = coordinator.usageRefreshes[id]?.state
+            {
+                return reason
+            }
+            return generalFailure
+        }
+        set {
+            coordinator.rejectedRefreshPool = nil
+            coordinator.usageCommandFailure = newValue
+        }
     }
 
     package var settled: Components.Schemas.CommandResult? {
@@ -62,8 +129,9 @@ package final class AccountUsageModel {
 
     package var unavailableReason: String? {
         switch coordinator.store.freshness {
-        case .fresh, .unvalidated:
+        case .fresh:
             return coordinator.cursors == nil ? "Refresh before changing usage collection." : nil
+        case .unvalidated: return "Waiting for sync before changing usage collection."
         case .unauthenticated: return "Pair this device again before changing usage collection."
         case .unreachable: return "Offline. Connect to the daemon before changing usage collection."
         case .syncFailing: return "Usage isn't current. Refresh before changing collection."
@@ -72,6 +140,51 @@ package final class AccountUsageModel {
     }
 
     package var canSend: Bool { unavailableReason == nil && pending == nil && !sending }
+
+    package var generalFailure: String? { coordinator.usageCommandFailure }
+
+    package func feedback(for pool: Components.Schemas.UsagePoolUsage) -> String? {
+        coordinator.usageRefreshes[pool.id]?.feedback(for: pool)
+    }
+
+    package func refreshOnOpen() async {
+        guard !sending, pending == nil, !Task.isCancelled else { return }
+        let freshness = coordinator.store.freshness
+        if freshness == .unvalidated || (freshness == .fresh && coordinator.isStale(at: now())) {
+            await coordinator.refresh()
+        }
+        guard let epoch = coordinator.cursors?.syncEpoch else { return }
+        for id in pools.map(\.pool.id) {
+            guard !Task.isCancelled, canSend, !coordinator.isStale(at: now()),
+                let cursors = coordinator.cursors, cursors.syncEpoch == epoch,
+                cursors.highestObservedServerRevision == cursors.lastFullSnapshotRevision
+            else { return }
+            guard let pool = pools.first(where: { $0.pool.id == id })?.pool,
+                let collector = UsageDisplay.collector(pool), collector.harness_client == .codex_cli,
+                collector.availability?.value1.answer != .unsupported, pool.last_attempt?.value1.status != .unsupported,
+                Self.isDue(pool, at: now(), previous: coordinator.usageRefreshes[id])
+            else { continue }
+            await refresh(pool: id)
+            if generalFailure != nil { return }
+        }
+    }
+
+    private static let refreshInterval: TimeInterval = 15 * 60
+
+    static func isDue(_ pool: Components.Schemas.UsagePoolUsage, at now: Date, previous: UsageRefresh? = nil) -> Bool {
+        let recent = previous.flatMap { now < $0.sentAt.addingTimeInterval(refreshInterval) ? $0 : nil }
+        if pool.windows.isEmpty { return recent == nil }
+        return pool.windows.contains { reading in
+            let boundaries = [reading.resets_at, reading.stale_at].compactMap { $0 }
+            let due =
+                now >= reading.observed_at.addingTimeInterval(refreshInterval) || boundaries.contains { now >= $0 }
+            guard due, let recent else { return due }
+            if let observations = recent.observations, observations[reading.window] != reading.observed_at {
+                return true
+            }
+            return boundaries.contains { recent.sentAt < $0 && $0 <= now }
+        }
+    }
 
     package func refresh(pool: String) async {
         await submit(.refresh_usage(.init(kind: .refresh_usage, pool: pool)))
@@ -86,32 +199,60 @@ package final class AccountUsageModel {
     }
 
     package func retry() async {
-        guard let entry = pending, entry.receipt == nil, entry.syncEpoch == coordinator.cursors?.syncEpoch,
+        guard !sending, var entry = pending, entry.receipt == nil, let cursors = coordinator.cursors,
+            entry.syncEpoch == cursors.syncEpoch,
             coordinator.store.freshness != .unauthenticated
         else { return }
-        await send(entry)
+        if case .refresh_usage(let request) = entry.command.payload,
+            let pool = pools.first(where: { $0.pool.id == request.pool })?.pool, let collector = pool.collector
+        {
+            if entry.refreshCollector != nil, entry.refreshCollector != collector {
+                entry.refreshCollector = collector
+                entry.collectorChangedAtRevision = cursors.lastFullSnapshotRevision
+                guard coordinator.retainUsageCommand(entry) else {
+                    failure = "The retry couldn't be saved. Nothing was sent. Try again."
+                    return
+                }
+            }
+            coordinator.usageRetries[cursors.lastFullSnapshotRevision] = UsageRefresh(
+                commandID: entry.command.command_id, collector: collector, sentAt: now(), baseline: pool)
+        }
+        await send(entry, retrying: true)
     }
 
     private func submit(_ payload: Components.Schemas.ClientCommand.payloadPayload) async {
         guard canSend, let epoch = coordinator.cursors?.syncEpoch else { return }
         let command = Components.Schemas.ClientCommand(
             command_id: UUID().uuidString, device_id: coordinator.store.device.deviceID, payload: payload)
-        let entry = PendingUsageCommand(command: command, syncEpoch: epoch)
+        let baseline: Components.Schemas.UsagePoolUsage?
+        if case .refresh_usage(let refresh) = payload {
+            baseline = pools.first { $0.pool.id == refresh.pool }?.pool
+        } else {
+            baseline = nil
+        }
+        let entry = PendingUsageCommand(command: command, syncEpoch: epoch, refreshCollector: baseline?.collector)
         coordinator.clearSettledUsageCommand()
         guard coordinator.retainUsageCommand(entry) else {
             failure = "The command couldn't be saved on this device. Nothing was sent. Try again."
             return
         }
+        if let baseline, let collector = baseline.collector {
+            coordinator.usageRefreshes[baseline.id] = UsageRefresh(
+                commandID: command.command_id, collector: collector, sentAt: now(), baseline: baseline)
+        }
         await send(entry)
     }
 
-    private func send(_ entry: PendingUsageCommand) async {
+    private func send(_ entry: PendingUsageCommand, retrying: Bool = false) async {
         guard !sending else { return }
         coordinator.usageCommandSending = true
         failure = nil
         defer { coordinator.usageCommandSending = false }
         do {
-            let output = try await coordinator.store.client.submitCommand(body: .json(entry.command))
+            let output = try await Task {
+                try await coordinator.store.client.submitCommand(body: .json(entry.command))
+            }.value
+            guard pending?.command == entry.command else { return }
             switch output {
             case .ok(let ok):
                 let receipt = try ok.body.json
@@ -119,35 +260,24 @@ package final class AccountUsageModel {
                 var accepted = entry
                 accepted.receipt = receipt
                 guard coordinator.retainUsageCommand(accepted) else { return }
+                if retrying, case .refresh_usage(let record) = receipt.record {
+                    if let revision = coordinator.usageRetries.keys.filter({ $0 < receipt.revision }).max() {
+                        coordinator.usageRefreshes[record.pool] = coordinator.usageRetries[revision]
+                    }
+                    coordinator.usageRefreshes[record.pool]?.sentAt = record.requested_at
+                }
                 coordinator.settleUsageCommand()
                 await coordinator.refreshAfterCommit()
                 coordinator.settleUsageCommand()
             case .conflict:
                 break
             case .badRequest(let refusal):
-                coordinator.finishUsageCommand()
-                let refused =
-                    switch entry.command.payload {
-                    case .refresh_usage: "refresh"
-                    case .set_pool_limit: "pool limit change"
-                    default: "reassignment"
-                    }
-                failure = CommandRefusal.message(
-                    refusal, otherwise: "The daemon rejected the \(refused) (status 400). Nothing was changed.")
-                await coordinator.refreshAfterCommit()
+                await reject(entry, status: 400) { CommandRefusal.message(refusal, otherwise: $0) }
             case .unauthorized, .forbidden, .notFound, .contentTooLarge, .internalServerError, .undocumented:
                 let status = output.statusCode
                 switch status {
                 case 404:
-                    coordinator.finishUsageCommand()
-                    let refused =
-                        switch entry.command.payload {
-                        case .refresh_usage: "refresh"
-                        case .set_pool_limit: "pool limit change"
-                        default: "reassignment"
-                        }
-                    failure = "The daemon rejected the \(refused) (status \(status)). Nothing was changed."
-                    await coordinator.refreshAfterCommit()
+                    await reject(entry, status: status) { $0 }
                 case 401, 403: coordinator.store.publish(.unauthenticated)
                 default: break
                 }
@@ -155,9 +285,64 @@ package final class AccountUsageModel {
         } catch {
         }
     }
+
+    private func reject(_ entry: PendingUsageCommand, status: Int, message: (String) -> String) async {
+        if let id = entry.pool, let revision = coordinator.usageRetries.keys.max() {
+            coordinator.usageRefreshes[id] = coordinator.usageRetries[revision]
+        }
+        coordinator.finishUsageCommand()
+        if case .refresh_usage(let payload) = entry.command.payload, coordinator.usageRefreshes[payload.pool] != nil {
+            let reason =
+                "The daemon rejected the refresh of \(payload.pool) (status \(status)). Check the collector and try again."
+            coordinator.usageRefreshes[payload.pool]?.state = .rejected(reason)
+            coordinator.rejectedRefreshPool = payload.pool
+        } else {
+            let refused =
+                switch entry.command.payload {
+                case .refresh_usage: "refresh"
+                case .set_pool_limit: "pool limit change"
+                default: "reassignment"
+                }
+            failure = message("The daemon rejected the \(refused) (status \(status)). Nothing was changed.")
+        }
+        await coordinator.refreshAfterCommit()
+    }
 }
 
 package enum UsageDisplay {
+    package static func collector(_ pool: Components.Schemas.UsagePoolUsage) -> Components.Schemas.UsagePoolEnrollment?
+    {
+        pool.enrollments.first { $0.enrollment_id == pool.collector }
+    }
+
+    package static func guidance(_ pool: Components.Schemas.UsagePoolUsage) -> String? {
+        guard let collector = collector(pool) else {
+            return pool.enrollments.isEmpty
+                ? "No collector. Enroll an account to collect usage."
+                : "No collector. Choose one under Collectors."
+        }
+        let claude = collector.harness_client == .claude_code
+        let source = claude ? "Claude usage updates after the designated writer runs. " : ""
+        let availability = collector.availability?.value1.answer
+        let status = pool.last_attempt?.value1.status
+        if status == .unsupported || availability == .unsupported {
+            return source + "This collector reported usage as unsupported. Check the collector or try Refresh again."
+        }
+        if status == .failed {
+            return source + "Check the collector or try Refresh again."
+        }
+        if status == nil && availability == .failed {
+            return source + "The availability check failed. Check the collector or try Refresh again."
+        }
+        if status == .unknown || (status == nil && availability == .unknown) {
+            return source + "Collector status is unknown. Check the collector and try Refresh."
+        }
+        if pool.windows.isEmpty {
+            return source + (claude ? "No reading yet." : "No reading yet. Try Refresh or check the collector.")
+        }
+        return claude ? source + "Refresh can reuse the last capture." : nil
+    }
+
     package static func share(_ reading: Components.Schemas.UsageWindowReading) -> String? {
         if let percent = reading.used_percent { return "\(percent)%" }
         if let quantity = reading.quantity, let unit = reading.unit { return "\(quantity) \(unit)" }
@@ -223,6 +408,20 @@ package enum UsageDisplay {
         reading.used_percent.map { min(100, max(0, 100 - $0)) }
     }
 
+    private static func readingValue(_ reading: Components.Schemas.UsageWindowReading) -> String {
+        left(reading).map { "\($0)% left" } ?? share(reading) ?? (reading.status == .unknown ? "Unknown" : "Allowed")
+    }
+
+    package static func measurementLabel(
+        _ reading: Components.Schemas.UsageWindowReading, stale: Bool, exhausted: Bool
+    ) -> String {
+        let prefix = stale ? "Stale · " : ""
+        if exhausted && reading.status != .exhausted {
+            return "\(prefix)Previous reading · \(readingValue(reading)) · Measured"
+        }
+        return "\(prefix)Measured"
+    }
+
     package static func capacity(
         window: String, in pool: Components.Schemas.UsagePoolUsage, now: Date
     ) -> WindowCapacity {
@@ -244,7 +443,7 @@ package enum UsageDisplay {
         let left = left(reading)
         return .init(
             window: window, name: name,
-            value: left.map { "\($0)% left" } ?? share(reading) ?? "Allowed",
+            value: readingValue(reading),
             left: left, level: left.map { $0 <= lowLine } == true ? .low : .fine,
             resetsAt: reading.resets_at)
     }
@@ -290,17 +489,14 @@ package enum UsageDisplay {
         func time(_ date: Date) -> String {
             FreesideFormat.shortTime(date, now: now, locale: locale, timeZone: timeZone)
         }
-        if let stale = staleSince(pool, now: now) {
-            return .init(text: "stale since \(time(stale))", isWax: true, instant: stale)
-        }
         guard let attempt = pool.last_attempt?.value1 else {
-            return .init(text: "no reading", isWax: false, instant: nil)
+            return .init(text: "no attempt yet", isWax: false, instant: nil)
         }
         switch attempt.status {
-        case .succeeded: return .init(text: "read \(time(attempt.at))", isWax: false, instant: attempt.at)
+        case .succeeded: return .init(text: "check succeeded \(time(attempt.at))", isWax: false, instant: attempt.at)
         case .failed: return .init(text: "refresh failed \(time(attempt.at))", isWax: true, instant: attempt.at)
         case .unsupported: return .init(text: "unsupported \(time(attempt.at))", isWax: false, instant: attempt.at)
-        case .unknown: return .init(text: "unrecognized reading \(time(attempt.at))", isWax: true, instant: attempt.at)
+        case .unknown: return .init(text: "unknown result \(time(attempt.at))", isWax: true, instant: attempt.at)
         }
     }
 }

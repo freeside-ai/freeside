@@ -36,6 +36,9 @@ public final class SyncCoordinator {
     public private(set) var settledUsageCommand: Components.Schemas.CommandResult?
     package internal(set) var usageCommandSending = false
     package internal(set) var usageCommandFailure: String?
+    var rejectedRefreshPool: String?
+    var usageRefreshes: [String: UsageRefresh] = [:]
+    var usageRetries: [Int64: UsageRefresh] = [:]
     public private(set) var pendingParkedTaskMove: PendingParkedTaskMove?
     package internal(set) var parkedTaskMoveSending = false
     package internal(set) var parkedTaskMoveFailure: ParkedTaskMoveFailure?
@@ -1023,6 +1026,13 @@ public final class SyncCoordinator {
         routingPolicy = snapshot.routing_policy?.value1
         workflowPolicy = snapshot.workflow_policy
         usagePools = snapshot.usage_pools
+        usageRefreshes = usageRefreshes.filter { id, refresh in
+            usagePools.contains { $0.pool.id == id && $0.pool.collector == refresh.collector }
+        }
+        if let id = pendingUsageCommand?.pool {
+            let collector = usagePools.first { $0.pool.id == id }?.pool.collector
+            usageRetries = usageRetries.filter { $0.value.collector == collector }
+        }
         let listedRunIDs = Set(snapshot.runs.map(\.run.id))
         timelinesByRunID = timelinesByRunID.filter { listedRunIDs.contains($0.key) }
         timelineLoadStates = timelineLoadStates.filter { listedRunIDs.contains($0.key) }
@@ -1107,6 +1117,8 @@ public final class SyncCoordinator {
         routingPolicy = nil
         workflowPolicy = nil
         usagePools = []
+        usageRefreshes = [:]
+        usageRetries = [:]
         timelinesByRunID = [:]
         timelineLoadStates = [:]
         runTimelineRetries = [:]
@@ -1458,16 +1470,34 @@ public final class SyncCoordinator {
     func finishUsageCommand() {
         let previous = pendingUsageCommand
         pendingUsageCommand = nil
-        if !persist() { pendingUsageCommand = previous }
+        if persist() {
+            usageRetries = [:]
+        } else {
+            pendingUsageCommand = previous
+        }
     }
 
     func clearSettledUsageCommand() { settledUsageCommand = nil }
 
     func settleUsageCommand() {
         guard let entry = pendingUsageCommand else { return }
-        if let receipt = entry.receipt, case .refresh_usage = receipt.record {
+        if let receipt = entry.receipt, case .refresh_usage(let record) = receipt.record {
             finishUsageCommand()
-            if pendingUsageCommand == nil { settledUsageCommand = receipt }
+            if pendingUsageCommand == nil {
+                settledUsageCommand = receipt
+                if usageRefreshes[record.pool] == nil, entry.syncEpoch == cursors?.syncEpoch,
+                    let collector = usagePools.first(where: { $0.pool.id == record.pool })?.pool.collector,
+                    entry.collectorChangedAtRevision.map({ receipt.revision > $0 }) ?? true,
+                    entry.refreshCollector == nil || entry.refreshCollector == collector
+                {
+                    usageRefreshes[record.pool] = UsageRefresh(
+                        commandID: record.command_id, collector: collector,
+                        sentAt: entry.refreshCollector == nil ? .distantPast : record.requested_at, baseline: nil)
+                }
+                if usageRefreshes[record.pool]?.commandID == record.command_id {
+                    usageRefreshes[record.pool]?.state = .accepted
+                }
+            }
             return
         }
         guard store.freshness == .fresh, let cursors else { return }

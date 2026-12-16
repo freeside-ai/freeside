@@ -30,7 +30,7 @@ struct AccountUsageView: View {
             SettingsPaneHead(
                 title: "Usage",
                 line:
-                    "What the daemon last read from each provider. A stale reading is shown as stale, never as replenished."
+                    "Each window shows its last measurement. A reset alone doesn’t confirm more allowance."
             )
             TimelineView(.periodic(from: .now, by: 60)) { context in
                 let now = pinnedNow ?? context.date
@@ -51,17 +51,28 @@ struct AccountUsageView: View {
     }
 
     @ViewBuilder private var notices: some View {
-        if let failure = model.failure {
+        if let failure = model.generalFailure {
             Notice(tone: .wax, keyword: "Failed", sentence: failure)
                 .accessibilityElement(children: .combine)
         }
         if let pending = model.pending {
             if pending.receipt == nil {
+                let notice: (keyword: String, sentence: String) =
+                    if model.failure != nil {
+                        (
+                            "Still saved",
+                            "This device still has \(Self.describe(pending)) pending. Retry sends the same command."
+                        )
+                    } else if model.sending {
+                        ("Sending", "Sending \(Self.describe(pending)) to the daemon…")
+                    } else {
+                        (
+                            "Unconfirmed",
+                            "The daemon hasn't answered \(Self.describe(pending)). Retry sends the same command to recover its result."
+                        )
+                    }
                 Notice(
-                    tone: .accent, keyword: "Unconfirmed",
-                    sentence: model.sending
-                        ? "Sending \(Self.describe(pending)) to the daemon…"
-                        : "The daemon hasn't answered \(Self.describe(pending)). Retry sends the same command to recover its result.",
+                    tone: .accent, keyword: notice.keyword, sentence: notice.sentence,
                     action: .init(
                         label: "Retry", accessibilityLabel: "Retry sending \(Self.describe(pending))",
                         isEnabled: !model.sending
@@ -75,12 +86,6 @@ struct AccountUsageView: View {
             }
         } else if let settled = model.settled {
             switch settled.record {
-            case .refresh_usage(let record):
-                Notice(
-                    tone: .neutral, keyword: "Requested",
-                    sentence: "Refresh requested for \(record.pool). New readings arrive through sync."
-                )
-                .accessibilityElement(children: .combine)
             case .reassign_collector(let record):
                 Notice(
                     tone: .neutral, keyword: "Recorded",
@@ -123,22 +128,33 @@ struct AccountUsageView: View {
 
     private func poolCard(_ pool: Components.Schemas.UsagePoolUsage, now: Date) -> some View {
         let windows = UsageDisplay.windows(pool)
-        let detail = pool.last_attempt?.value1.detail ?? ""
         let slotWaiters = UsageDisplay.slotWaitersLine(count: model.slotWaiters(on: pool.id))
         return VStack(alignment: .leading, spacing: 0) {
             band(pool, now: now)
             VStack(alignment: .leading, spacing: 14) {
-                if !detail.isEmpty {
-                    dimLine(detail)
-                } else if windows.isEmpty {
-                    dimLine("No reading yet.")
+                if let feedback = model.feedback(for: pool) {
+                    dimLine(feedback)
+                }
+                if let guidance = UsageDisplay.guidance(pool) {
+                    dimLine(guidance)
                 }
                 ForEach(windows, id: \.self) { window in
                     let capacity = UsageDisplay.capacity(window: window, in: pool, now: now)
+                    let reading = pool.windows.first { $0.window == window }
+                    let stale = reading.map { UsageDisplay.isStale($0, now: now) } ?? false
+                    let exhausted = UsageDisplay.isExhausted(
+                        window: window, marks: pool.recorded_exhausted_marks, now: now)
                     CapacityBlock(
                         capacity: capacity,
+                        observation: reading.map {
+                            let label = UsageDisplay.measurementLabel($0, stale: stale, exhausted: exhausted)
+                            return ("\(label) \(time($0.observed_at, now: now))", $0.observed_at)
+                        },
+                        historical: stale && !exhausted,
                         resetLine: capacity.resetsAt.map {
-                            UsageDisplay.resetLine(to: $0, now: now, locale: locale, timeZone: timeZone)
+                            $0 <= now
+                                ? "Reset time passed · \(time($0, now: now))"
+                                : UsageDisplay.resetLine(to: $0, now: now, locale: locale, timeZone: timeZone)
                         })
                 }
                 if let slotWaiters {
@@ -243,9 +259,6 @@ struct AccountUsageView: View {
                     }
                 }
             }
-            if pool.collector == nil {
-                dimLine("No enrollment meters this pool, so nothing collects its usage.")
-            }
             if openCollectors.contains(pool.id) {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(pool.enrollments, id: \.enrollment_id) { enrollment in
@@ -267,7 +280,7 @@ struct AccountUsageView: View {
     }
 
     @ViewBuilder private func refreshButton(_ pool: Components.Schemas.UsagePoolUsage) -> some View {
-        if pool.collector != nil {
+        if UsageDisplay.collector(pool) != nil {
             Button("Refresh") { Task { await model.refresh(pool: pool.id) } }
                 .buttonStyle(FreesideActionButtonStyle(tone: .secondary, expands: false))
                 .disabled(!model.canSend)
