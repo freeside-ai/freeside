@@ -670,6 +670,7 @@ func ComposeClaudeLoops(
 	}
 	activeReconciler = &ActiveResourceReconciler{
 		Store: st, Pull: claudeWiring.observePull,
+		commitTaskStop:   workflow.CommitTaskStop,
 		issue:            claudeWiring.observeIssue,
 		Review:           claudeWiring.observeReview,
 		Reviewers:        map[string]bool{defaultNativeReviewerLogin: true},

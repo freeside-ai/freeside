@@ -28,6 +28,7 @@ const activeResourceObservationFailureThreshold = 4
 
 type ActiveResourceReconciler struct {
 	Store                    *store.Store
+	commitTaskStop           func(context.Context, domain.TaskID, func() error) error
 	Pull                     pullObserver
 	issue                    issueObserver
 	Review                   NativeReviewObserver
@@ -102,11 +103,14 @@ func (r *ActiveResourceReconciler) forProject(project domain.ProjectID) *ActiveR
 }
 
 type activeResourceObservation struct {
+	taskID               domain.TaskID
+	unitBinding          *domain.WorkUnitPRBinding
 	itemID               domain.ItemID
 	binding              domain.ReadyItemPRBinding
 	completionOnly       bool
 	pull                 *domain.PullMergeFact
 	issue                *domain.IssueStateFact
+	issueErr             error
 	completion           *domain.WorkUnitCompletion
 	completed            bool
 	exactClosed          bool
@@ -418,11 +422,11 @@ func (r *ActiveResourceReconciler) listAttentionItems(
 		if snapshots, err = tx.ListAttentionItems(ctx); err != nil {
 			return err
 		}
-		deletedHolds, err := deletedTaskHolds(ctx, tx, snapshots)
+		historicalHolds, err := historicalTaskHolds(ctx, tx, snapshots)
 		if err != nil {
 			return err
 		}
-		observed = activeResourceItems(snapshots, deletedHolds)
+		observed = activeResourceItems(snapshots, historicalHolds)
 		return nil
 	}); err != nil {
 		return nil, nil, fmt.Errorf("list active ready resources: %w", err)
@@ -434,11 +438,11 @@ func heldPullRequestItem(item domain.AttentionItem) bool {
 	return item.Type == domain.AttentionPublishBlocked && item.PRReference != nil && item.Subject.RunID != nil
 }
 
-func deletedTaskHolds(
+func historicalTaskHolds(
 	ctx context.Context, tx *store.ReadTx, snapshots []store.Snapshotted[domain.AttentionItem],
 ) (map[domain.ItemID]bool, error) {
 	deleted, err := tx.DeletedTaskIDs(ctx)
-	if err != nil || len(deleted) == 0 {
+	if err != nil {
 		return nil, err
 	}
 	latest := make(map[domain.RunID]domain.HeldItemPRBinding)
@@ -452,14 +456,25 @@ func deletedTaskHolds(
 			return nil, err
 		}
 		if !deleted[taskID] {
-			continue
+			if item.Status != domain.StatusExpired && item.Status != domain.StatusSuperseded {
+				continue
+			}
+			task, err := tx.GetTask(ctx, taskID)
+			if err != nil {
+				return nil, err
+			}
+			c := task.Cancellation
+			if c == nil || c.ClosedPRMerged == nil || c.State != domain.TaskCancellationConfirmed ||
+				len(c.Target.Runs) == 0 || c.Target.Runs[len(c.Target.Runs)-1].RunID != *item.Subject.RunID {
+				continue
+			}
 		}
 		binding, err := tx.GetHeldItemPRBinding(ctx, item.ID)
 		if errors.Is(err, store.ErrNotFound) {
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("deleted task's held item %s: %w", item.ID, err)
+			return nil, fmt.Errorf("historical held item %s: %w", item.ID, err)
 		}
 		if current, found := latest[binding.RunID]; !found || binding.RecordedAt.After(current.RecordedAt) {
 			latest[binding.RunID] = binding
@@ -473,7 +488,7 @@ func deletedTaskHolds(
 }
 
 func activeResourceItems(
-	snapshots []store.Snapshotted[domain.AttentionItem], deletedHolds map[domain.ItemID]bool,
+	snapshots []store.Snapshotted[domain.AttentionItem], historicalHolds map[domain.ItemID]bool,
 ) []domain.AttentionItem {
 	readyRuns := make(map[domain.RunID]bool)
 	for _, snapshot := range snapshots {
@@ -487,7 +502,7 @@ func activeResourceItems(
 		switch {
 		case item.Type == domain.AttentionReadyForFinalReview:
 		case heldPullRequestItem(item) && !readyRuns[*item.Subject.RunID] &&
-			(item.Status == domain.StatusOpen || deletedHolds[item.ID]):
+			(item.Status == domain.StatusOpen || historicalHolds[item.ID]):
 		default:
 			continue
 		}
@@ -589,7 +604,7 @@ func (r *ActiveResourceReconciler) reconcileProject(
 					fmt.Errorf("recover ready resource completion %s: %w", item.ID, err))
 			} else {
 				pulls.note(observation.pull)
-				if observation.material || observation.completion != nil {
+				if observation.needsCommit(&result) {
 					if err := r.commit(ctx, observation); err != nil {
 						return result, fmt.Errorf("commit ready resource completion %s: %w", item.ID, err)
 					}
@@ -651,8 +666,7 @@ func (r *ActiveResourceReconciler) reconcileProject(
 				fmt.Errorf("reconcile ready resource %s: %w", item.ID, observation.checkErr))
 		}
 		r.noteReactionsRefusal(item.ID, observation, &result)
-		if observation.material || observation.conclude ||
-			observation.completion != nil || observation.invalidation != nil {
+		if observation.needsCommit(&result) {
 			if err := r.commit(ctx, observation); errors.Is(err, domain.ErrProjectNotReady) {
 				result.Failures = append(result.Failures,
 					fmt.Errorf("commit ready resource %s: %w", item.ID, err))
@@ -1022,7 +1036,7 @@ func (r ActiveResourceReconciler) startHandBack(
 	})
 }
 
-func publishedPullOpen(ctx context.Context, tx *store.ReadTx, binding domain.ReadyItemPRBinding) (bool, error) {
+func canWatchHandBack(ctx context.Context, tx *store.ReadTx, binding domain.ReadyItemPRBinding) (bool, error) {
 	published, err := tx.PublishedProductionReadyItemID(ctx, binding.RunID)
 	if err != nil || published != binding.ItemID {
 		return false, err
@@ -1034,7 +1048,11 @@ func publishedPullOpen(ctx context.Context, tx *store.ReadTx, binding domain.Rea
 	if err != nil {
 		return false, err
 	}
-	return latest.State == domain.PullRequestOpen && !latest.Merged, nil
+	if latest.State != domain.PullRequestOpen || latest.Merged {
+		return false, nil
+	}
+	stop, err := tx.StopEndingRun(ctx, binding.RunID)
+	return stop == nil, err
 }
 
 func (r *ActiveResourceReconciler) reconcileHeldResource(
@@ -1049,7 +1067,7 @@ func (r *ActiveResourceReconciler) reconcileHeldResource(
 	if observation.bindingAbsent {
 		return nil
 	}
-	if observation.material || observation.completion != nil {
+	if observation.needsCommit(result) {
 		if err := r.commit(ctx, observation); err != nil {
 			return fmt.Errorf("commit held resource %s: %w", item.ID, err)
 		}
@@ -1060,6 +1078,48 @@ func (r *ActiveResourceReconciler) reconcileHeldResource(
 		}
 	}
 	return nil
+}
+
+var errNoPullTeardown = errors.New("no new pull request teardown")
+
+func (o activeResourceObservation) needsCommit(result *activeResourceReconcileResult) bool {
+	if o.issueErr != nil {
+		result.Failures = append(result.Failures, o.issueErr)
+	}
+	return o.hasChanges() || o.closedPull() != nil
+}
+
+func (o activeResourceObservation) hasChanges() bool {
+	return o.material || o.completion != nil || !o.completionOnly && (o.conclude || o.invalidation != nil)
+}
+
+func (o activeResourceObservation) closedPull() *domain.PullMergeFact {
+	if o.taskDeleted || o.completion != nil || o.completed {
+		return nil
+	}
+	if o.foreclosure != nil {
+		return &o.foreclosure.pull
+	}
+	if o.pull != nil && o.pull.State == domain.PullRequestClosed {
+		return o.pull
+	}
+	return nil
+}
+
+func (r ActiveResourceReconciler) endClosedPull(
+	ctx context.Context, tx *store.WriteTx, observation activeResourceObservation, pull domain.PullMergeFact,
+) (bool, error) {
+	state, err := loadCompletionRecoveryState(ctx, &tx.ReadTx, observation.binding)
+	if err != nil || state.binding == nil || state.completed {
+		return false, err
+	}
+	if pull.Merged && (observation.unitBinding == nil || *state.binding != *observation.unitBinding) {
+		return false, nil
+	}
+	if pull.Merged && state.foreclosure == nil && (pull.HeadSHA != state.binding.HeadSHA || pull.BaseRef != state.binding.BaseRef) {
+		return false, nil
+	}
+	return tx.EndClosedPull(ctx, state.declaration.RunID, pull, r.Now().UTC())
 }
 
 func completionForeclosureItemID(unitID domain.WorkUnitID) domain.ItemID {
@@ -1367,6 +1427,7 @@ func (r ActiveResourceReconciler) observeReadyResource(
 	ctx context.Context, item domain.AttentionItem, observedAt time.Time, completionOnly, held bool,
 ) (activeResourceObservation, error) {
 	var (
+		taskID        domain.TaskID
 		binding       domain.ReadyItemPRBinding
 		declaration   *domain.WorkUnitDeclaration
 		unitBinding   *domain.WorkUnitPRBinding
@@ -1402,8 +1463,17 @@ func (r ActiveResourceReconciler) observeReadyResource(
 		if err != nil {
 			return err
 		}
-		if taskDeleted, err = tx.TaskDeleted(ctx, run.TaskID); err != nil {
+		taskID = run.TaskID
+		if taskDeleted, err = tx.TaskDeleted(ctx, taskID); err != nil {
 			return err
+		}
+		if !taskDeleted {
+			if err := tx.RequireRunWorkflowOpen(ctx, binding.RunID); errors.Is(err, store.ErrTaskWorkflowClosed) {
+				bindingAbsent = true
+				return nil
+			} else if err != nil {
+				return err
+			}
 		}
 		if !held && !taskDeleted && r.handBackLabels != nil {
 			if handBackLabel, err = r.handBackLabels(ctx, tx, run.ProjectID); err != nil {
@@ -1418,7 +1488,7 @@ func (r ActiveResourceReconciler) observeReadyResource(
 			declaration, unitBinding = state.declaration, state.binding
 			completed, foreclosure = state.completed, state.foreclosure
 			if handBackLabel != "" {
-				if handBackWatch, err = publishedPullOpen(ctx, tx, binding); err != nil {
+				if handBackWatch, err = canWatchHandBack(ctx, tx, binding); err != nil {
 					return err
 				}
 			}
@@ -1467,7 +1537,7 @@ func (r ActiveResourceReconciler) observeReadyResource(
 		return activeResourceObservation{}, err
 	}
 	observation := activeResourceObservation{
-		itemID: item.ID, binding: binding, completionOnly: completionOnly,
+		taskID: taskID, itemID: item.ID, binding: binding, unitBinding: unitBinding, completionOnly: completionOnly,
 		completed: completed, foreclosure: foreclosure,
 		held: held, bindingAbsent: bindingAbsent, taskDeleted: taskDeleted,
 	}
@@ -1571,38 +1641,35 @@ func (r ActiveResourceReconciler) observeReadyResource(
 		if r.issue == nil {
 			return activeResourceObservation{}, errors.New("bound-issue completion has no issue observer")
 		}
-		issueObserved, err := r.issue(ctx, binding.Repo, *declaration.BoundIssue)
-		if err != nil {
-			return activeResourceObservation{}, fmt.Errorf("observe issue %s#%d: %w",
-				binding.Repo, *declaration.BoundIssue, err)
-		}
-		recheck, err := r.Pull(ctx, binding.Repo, binding.PRNumber)
-		if err != nil {
-			return activeResourceObservation{}, fmt.Errorf("re-verify repository identity %s: %w", binding.Repo, err)
-		}
-		if err := validateObservedPullIdentityCoordinates(recheck.BaseRepoID, recheck.Number); err != nil {
-			return activeResourceObservation{}, fmt.Errorf("re-verify repository identity %s: %w",
-				binding.Repo, err)
-		}
-		if recheck.Number != binding.PRNumber || recheck.BaseRepoID != binding.RepositoryID {
+		issueObserved, issueErr := r.issue(ctx, binding.Repo, *declaration.BoundIssue)
+		recheck, recheckErr := r.Pull(ctx, binding.Repo, binding.PRNumber)
+		identityErr := validateObservedPullIdentityCoordinates(recheck.BaseRepoID, recheck.Number)
+		switch {
+		case recheckErr != nil:
+			observation.issueErr = fmt.Errorf("re-verify repository identity %s: %w", binding.Repo, errors.Join(issueErr, recheckErr))
+		case identityErr != nil:
+			return activeResourceObservation{}, fmt.Errorf("re-verify repository identity %s: %w", binding.Repo, identityErr)
+		case recheck.Number != binding.PRNumber || recheck.BaseRepoID != binding.RepositoryID:
 			observation.invalidation = readinessIdentityInvalidationFor(
 				binding, recheck.BaseRepoID, recheck.Number, observedAt,
 			)
-		} else {
-			if issueObserved.Number != *declaration.BoundIssue {
-				return activeResourceObservation{}, fmt.Errorf("observe issue %s#%d returned number %d",
-					binding.Repo, *declaration.BoundIssue, issueObserved.Number)
-			}
+		case issueErr != nil:
+			observation.issueErr = fmt.Errorf("observe issue %s#%d: %w", binding.Repo, *declaration.BoundIssue, issueErr)
+		case issueObserved.Number != *declaration.BoundIssue:
+			observation.issueErr = fmt.Errorf("observe issue %s#%d returned number %d",
+				binding.Repo, *declaration.BoundIssue, issueObserved.Number)
+		default:
 			issueFact := domain.IssueStateFact{
 				Repo: binding.Repo, RepositoryID: pullFact.RepositoryID,
 				IssueNumber: issueObserved.Number, State: domain.IssueState(issueObserved.State),
 				ClosedByCommitSHA: issueObserved.ClosedByCommitSHA, ObservedAt: observedAt,
 			}
 			if err := issueFact.Validate(); err != nil {
-				return activeResourceObservation{}, fmt.Errorf("observe issue %s#%d: %w",
+				observation.issueErr = fmt.Errorf("observe issue %s#%d: %w",
 					binding.Repo, *declaration.BoundIssue, err)
+			} else {
+				observation.issue = &issueFact
 			}
-			observation.issue = &issueFact
 		}
 	}
 	if declaration != nil && unitBinding != nil {
@@ -1655,6 +1722,20 @@ func (r ActiveResourceReconciler) dropReviewCache(binding domain.ReadyItemPRBind
 }
 
 func (r ActiveResourceReconciler) commit(ctx context.Context, observation activeResourceObservation) error {
+	commit := func() error { return r.writeObservation(ctx, observation) }
+	var err error
+	if observation.closedPull() != nil && r.commitTaskStop != nil {
+		err = r.commitTaskStop(ctx, observation.taskID, commit)
+	} else {
+		err = commit()
+	}
+	if errors.Is(err, errNoPullTeardown) || errors.Is(err, store.ErrTaskWorkflowClosed) {
+		return nil
+	}
+	return err
+}
+
+func (r ActiveResourceReconciler) writeObservation(ctx context.Context, observation activeResourceObservation) error {
 	return r.Store.Write(ctx, func(tx *store.WriteTx) error {
 		var binding domain.ReadyItemPRBinding
 		var err error
@@ -1670,6 +1751,13 @@ func (r ActiveResourceReconciler) commit(ctx context.Context, observation active
 		}
 		if binding != observation.binding {
 			return fmt.Errorf("ready resource binding changed during reconciliation: %w", store.ErrImmutableConflict)
+		}
+		if pull := observation.closedPull(); pull != nil && !observation.hasChanges() {
+			requested, err := r.endClosedPull(ctx, tx, observation, *pull)
+			if err == nil && !requested {
+				return errNoPullTeardown
+			}
+			return err
 		}
 		if observation.pull != nil {
 			if _, err := tx.AppendPullMergeFact(ctx, *observation.pull); err != nil {
@@ -1727,6 +1815,11 @@ func (r ActiveResourceReconciler) commit(ctx context.Context, observation active
 				return err
 			}
 		}
+		if pull := observation.closedPull(); pull != nil {
+			if _, err := r.endClosedPull(ctx, tx, observation, *pull); err != nil {
+				return err
+			}
+		}
 		if observation.completionOnly {
 			return nil
 		}
@@ -1747,7 +1840,7 @@ func (r ActiveResourceReconciler) commit(ctx context.Context, observation active
 				if err := tx.PutAttentionItem(ctx, item); err != nil {
 					return err
 				}
-				if observation.handBack {
+				if observation.handBack || (observation.pull != nil && observation.pull.State == domain.PullRequestClosed) {
 					break
 				}
 				if _, err := engine.StartReadinessReentry(ctx, tx, item, r.readinessGate); err != nil {

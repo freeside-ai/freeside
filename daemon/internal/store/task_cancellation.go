@@ -89,8 +89,60 @@ func (tx *WriteTx) StopTask(ctx context.Context, request domain.StopTaskRequest,
 	return receipt, Snapshot{EntityVersion: 1, AsOfRevision: tx.asOfRevision}, err
 }
 
+func (tx *WriteTx) EndClosedPull(ctx context.Context, runID domain.RunID, pull domain.PullMergeFact, now time.Time) (bool, error) {
+	declaration, err := tx.GetWorkUnitDeclarationByRun(ctx, runID)
+	if err != nil {
+		return false, err
+	}
+	binding, err := tx.EffectiveWorkUnitPRBinding(ctx, declaration.ID)
+	if err != nil {
+		return false, err
+	}
+	if binding.Repo != pull.Repo || binding.RepositoryID != pull.RepositoryID || binding.PRNumber != pull.PRNumber {
+		return false, domain.ErrParentKeyMismatch
+	}
+	current, err := tx.LatestPullMergeFact(ctx, binding.RepositoryID, binding.PRNumber)
+	if err != nil {
+		return false, err
+	}
+	if current.State != domain.PullRequestClosed || current.MaterialChangeFrom(pull) {
+		return false, nil
+	}
+	id, episode, err := tx.TaskWorkflowEpisode(ctx, runID)
+	if err != nil || episode == nil {
+		return false, err
+	}
+	if deleted, err := tx.TaskDeleted(ctx, id); err != nil || deleted {
+		return false, err
+	}
+	task, err := tx.GetTask(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	if !domain.TaskWIP(task) || task.CurrentStart().Ordinal != episode.Ordinal ||
+		(task.Cancellation != nil && task.Cancellation.Target.EpisodeOrdinal == episode.Ordinal) {
+		return false, nil
+	}
+	runs, err := tx.TaskRunIDs(ctx, id)
+	if err != nil || len(runs) == 0 || runs[len(runs)-1] != runID {
+		return false, err
+	}
+	state, err := tx.ServerState(ctx)
+	if err != nil {
+		return false, err
+	}
+	_, err = tx.requestTaskCancellation(ctx, task, state.SyncEpoch, now, &current.Merged)
+	return err == nil, err
+}
+
 func (tx *WriteTx) requestOrJoinTaskCancellation(
 	ctx context.Context, task domain.Task, syncEpoch string, now time.Time,
+) (domain.TaskCancellation, error) {
+	return tx.requestTaskCancellation(ctx, task, syncEpoch, now, nil)
+}
+
+func (tx *WriteTx) requestTaskCancellation(
+	ctx context.Context, task domain.Task, syncEpoch string, now time.Time, closedPRMerged *bool,
 ) (domain.TaskCancellation, error) {
 	target, err := tx.cancellationTarget(ctx, task)
 	if err != nil {
@@ -102,7 +154,7 @@ func (tx *WriteTx) requestOrJoinTaskCancellation(
 		cancellation := domain.TaskCancellation{
 			RequestID: "cancel-" + rand.Text(), Target: target, TargetDigest: target.Digest(syncEpoch),
 			SyncEpoch: syncEpoch, FenceRevision: tx.asOfRevision, RequestedAt: now,
-			State: domain.TaskCancellationRequested,
+			State: domain.TaskCancellationRequested, ClosedPRMerged: closedPRMerged,
 		}
 		if err := cancellation.Validate(); err != nil {
 			return domain.TaskCancellation{}, err
@@ -247,11 +299,13 @@ func (tx *WriteTx) AcknowledgeTaskCancellation(ctx context.Context, ack domain.T
 		if err != nil {
 			return false, err
 		}
+		episode := task
+		episode.Cancellation = nil
 		if completing {
 			if err := tx.recordOperatorCompletion(ctx, task, *task.CurrentStart(), ack.RecordedAt); err != nil {
 				return false, err
 			}
-		} else if domain.TaskWIP(task) {
+		} else if domain.TaskWIP(episode) {
 			if _, err := tx.AbandonTask(ctx, task.ID, ack.RecordedAt); err != nil {
 				return false, err
 			}

@@ -50,7 +50,11 @@ func RetireStoppedTaskItems(ctx context.Context, tx *store.WriteTx, taskID domai
 			at = item.CreatedAt.UTC()
 		}
 		item.ItemVersion++
-		expired, err := item.ConcludeByDaemon(domain.ConcludedByExpiry, at, stoppedTaskItemReason, nil)
+		reason := stoppedTaskItemReason
+		if c.ClosedPRMerged != nil {
+			reason = "The published pull request closed and the task stopped."
+		}
+		expired, err := item.ConcludeByDaemon(domain.ConcludedByExpiry, at, reason, nil)
 		if err != nil {
 			return nil, fmt.Errorf("expire stopped-task item %q: %w", item.ID, err)
 		}
@@ -119,7 +123,7 @@ func (e *Engine) stoppedTaskCandidates(ctx context.Context, tx *store.ReadTx) ([
 			e.logger.Warn("stopped task item cleanup remains incomplete", "task", taskID, "error", err)
 			continue
 		}
-		if lifecycle := task.DisplayLifecycle(nil); lifecycle == nil || *lifecycle != domain.TaskStopped {
+		if !task.HasConfirmedRunStop() {
 			continue
 		}
 		_, items, err := stoppedTaskItems(ctx, tx, taskID, e.logger)

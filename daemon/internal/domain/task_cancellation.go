@@ -123,6 +123,7 @@ type TaskCancellation struct {
 	SyncEpoch       string                           `json:"sync_epoch"`
 	FenceRevision   int64                            `json:"fence_revision"`
 	RequestedAt     time.Time                        `json:"requested_at"`
+	ClosedPRMerged  *bool                            `json:"closed_pr_merged,omitempty"`
 	State           TaskCancellationState            `json:"state"`
 	Acknowledgement *TaskCancellationAcknowledgement `json:"acknowledgement"`
 }

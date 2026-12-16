@@ -12197,6 +12197,11 @@ whose producing run is one of the Stop's captured runs, from any of the task's e
 cancellations alike, operator feedback, ready, publication, quarantine,
 held-work, and proposal cards whose declaration names such a run. Each card
 keeps its facts and history and gains one version, with no operator decision.
+When closing a published pull request triggers teardown, the task displays
+as `finished` after confirmation. Only captured runs in the closing episode
+lose their cards, including proposals those runs produced. The same rule
+refuses new decisions before cleanup. Closure alone grants no completion.
+If an operator also issues Stop, it covers every captured run as usual.
 A completed task keeps `finished` and its own cleanup, and a card from a run
 the Stop didn't capture, or a legacy task card that records no producing run,
 stays open. A card whose producing run can't be read is skipped and logged on

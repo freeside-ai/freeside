@@ -87,6 +87,28 @@ func TestTaskLifecycleFactKinds(t *testing.T) {
 	}
 }
 
+func TestClosedPullKeepsWIPUntilExplicitAbandonmentAfterFailedTeardown(t *testing.T) {
+	t.Parallel()
+	start := startedFact(1, "r1", "c1")
+	merged := true
+	task := domain.Task{
+		LifecycleFacts: []domain.TaskLifecycleFact{start, completedFact(2, "r1", "c1")},
+		Cancellation: &domain.TaskCancellation{
+			Target: domain.TaskCancellationTarget{EpisodeOrdinal: start.Ordinal},
+			State:  domain.TaskCancellationFailed, ClosedPRMerged: &merged,
+		},
+	}
+	if !domain.TaskWIP(task) {
+		t.Fatal("late completion released an unconfirmed teardown")
+	}
+	abandon := abandonedFact(3, start.RunID)
+	abandon.SourceID = domain.AbandonSourceID(start)
+	task.LifecycleFacts = append(task.LifecycleFacts, abandon)
+	if domain.TaskWIP(task) {
+		t.Fatal("explicit abandonment left the slot reserved")
+	}
+}
+
 func TestTaskWIP(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

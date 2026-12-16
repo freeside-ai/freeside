@@ -4746,6 +4746,11 @@ public enum Components {
             public var fence_revision: Swift.Int64
             /// - Remark: Generated from `#/components/schemas/TaskCancellation/requested_at`.
             public var requested_at: Foundation.Date
+            /// Present when the daemon requested teardown because the published pull request closed. True means it merged. This records the trigger and grants no work-unit completion.
+            ///
+            ///
+            /// - Remark: Generated from `#/components/schemas/TaskCancellation/closed_pr_merged`.
+            public var closed_pr_merged: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/TaskCancellation/state`.
             public var state: Components.Schemas.TaskCancellationState
             /// - Remark: Generated from `#/components/schemas/TaskCancellation/acknowledgement`.
@@ -4777,6 +4782,7 @@ public enum Components {
             ///   - sync_epoch:
             ///   - fence_revision:
             ///   - requested_at:
+            ///   - closed_pr_merged: Present when the daemon requested teardown because the published pull request closed. True means it merged. This records the trigger and grants no work-unit completion.
             ///   - state:
             ///   - acknowledgement:
             public init(
@@ -4786,6 +4792,7 @@ public enum Components {
                 sync_epoch: Swift.String,
                 fence_revision: Swift.Int64,
                 requested_at: Foundation.Date,
+                closed_pr_merged: Swift.Bool? = nil,
                 state: Components.Schemas.TaskCancellationState,
                 acknowledgement: Components.Schemas.TaskCancellation.acknowledgementPayload? = nil
             ) {
@@ -4795,6 +4802,7 @@ public enum Components {
                 self.sync_epoch = sync_epoch
                 self.fence_revision = fence_revision
                 self.requested_at = requested_at
+                self.closed_pr_merged = closed_pr_merged
                 self.state = state
                 self.acknowledgement = acknowledgement
             }
@@ -4805,6 +4813,7 @@ public enum Components {
                 case sync_epoch
                 case fence_revision
                 case requested_at
+                case closed_pr_merged
                 case state
                 case acknowledgement
             }

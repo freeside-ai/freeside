@@ -63,6 +63,10 @@ func (f TaskLifecycleFact) Validate() error {
 	return nil
 }
 
+func AbandonSourceID(start TaskLifecycleFact) string {
+	return "abandon:" + start.SourceID
+}
+
 func TaskWIP(t Task) bool {
 	newestStart := -1
 	for i, f := range t.LifecycleFacts {
@@ -76,13 +80,18 @@ func TaskWIP(t Task) bool {
 	if t.confirmedCancellationForCurrentEpisode() {
 		return false
 	}
+	start := t.LifecycleFacts[newestStart]
+	c := t.Cancellation
+	awaitingTeardown := c != nil && c.ClosedPRMerged != nil && c.Target.EpisodeOrdinal == start.Ordinal
 	for i := newestStart + 1; i < len(t.LifecycleFacts); i++ {
 		f := t.LifecycleFacts[i]
 		switch f.Kind {
 		case TaskLifecycleAbandoned:
-			return false
+			if !awaitingTeardown || f.RunID == start.RunID && f.SourceID == AbandonSourceID(start) {
+				return false
+			}
 		case TaskLifecycleCompleted, TaskLifecycleOperatorCompleted:
-			if completesEpisode(f, t.LifecycleFacts[newestStart]) {
+			if !awaitingTeardown && completesEpisode(f, start) {
 				return false
 			}
 		case TaskLifecycleStarted:
@@ -110,6 +119,9 @@ func (t Task) DisplayLifecycle(newest *RunLifecycle) *TaskLifecycle {
 	}
 	if t.confirmedCancellationForCurrentEpisode() {
 		value = TaskStopped
+		if t.Cancellation.ClosedPRMerged != nil {
+			value = TaskFinished
+		}
 		return &value
 	}
 	if start != nil {
@@ -130,6 +142,14 @@ func (t Task) DisplayLifecycle(newest *RunLifecycle) *TaskLifecycle {
 		value = TaskFinished
 	}
 	return &value
+}
+
+func (t Task) HasConfirmedRunStop() bool {
+	if t.Cancellation != nil && t.Cancellation.ClosedPRMerged != nil {
+		return t.confirmedCancellationForCurrentEpisode()
+	}
+	lifecycle := t.DisplayLifecycle(nil)
+	return lifecycle != nil && *lifecycle == TaskStopped
 }
 
 func (t Task) confirmedCancellationForCurrentEpisode() bool {

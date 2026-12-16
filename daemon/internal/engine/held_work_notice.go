@@ -213,11 +213,15 @@ func (e *Engine) staleHeldWorkNotices(ctx context.Context, tx *store.ReadTx) ([]
 		}
 		if found && slices.Contains(refusalHoldReasons, hold.Reason) &&
 			hold.FirstObservedAt.Unix() == holdStart {
-			stopped, err := heldWorkTaskStopped(ctx, tx, runID)
+			run, err := tx.GetRun(ctx, runID)
 			if err != nil {
 				return nil, err
 			}
-			if !stopped {
+			task, err := tx.GetTask(ctx, run.TaskID)
+			if err != nil {
+				return nil, err
+			}
+			if task.Cancellation == nil || task.Cancellation.ClosedPRMerged != nil {
 				continue
 			}
 		}

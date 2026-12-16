@@ -362,6 +362,15 @@ package enum TaskDisplay {
         position?.cut ?? (statusAndTone(task, run: nil).isHistorical ? .faint : .ink)
     }
 
+    private static func completedCurrentEpisode(_ task: Components.Schemas.Task) -> Bool {
+        guard let start = task.lifecycle_facts.lastIndex(where: { $0.kind == .started }),
+            let firstRun = task.run_ids.firstIndex(of: task.lifecycle_facts[start].run_id)
+        else { return false }
+        return task.lifecycle_facts.suffix(from: start).contains {
+            $0.kind == .completed && task.run_ids.suffix(from: firstRun).contains($0.run_id)
+        }
+    }
+
     private static func statusAndTone(
         _ task: Components.Schemas.Task, run: Components.Schemas.Run?
     ) -> (text: String, isHistorical: Bool) {
@@ -374,6 +383,12 @@ package enum TaskDisplay {
             return (lifecycleLabel(task).text, false)
         }
         if isOperatorCompleted(task) { return ("Finished · Marked Complete", false) }
+        if task.lifecycle == .finished, task.cancellation?.value1.state == .confirmed,
+            let merged = task.cancellation?.value1.closed_pr_merged,
+            run?.outcome != .completed, !completedCurrentEpisode(task)
+        {
+            return (merged ? "Merged · Completion Unverified" : "Closed Without Merging", true)
+        }
         if let cancellation = task.cancellation?.value1 {
             switch cancellation.state {
             case .requested: return ("Stopping", false)
@@ -461,7 +476,8 @@ package enum TaskDisplay {
     }
 
     package static func stopConfirmation(_ task: Components.Schemas.Task) -> String? {
-        task.cancellation?.value1.state == .confirmed && task.lifecycle == .finished
+        task.cancellation?.value1.state == .confirmed && task.cancellation?.value1.closed_pr_merged == nil
+            && task.lifecycle == .finished
             ? "Stop Confirmation Recorded" : nil
     }
 

@@ -12,6 +12,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/fake"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
+	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
@@ -1316,6 +1317,295 @@ func TestActiveResourceReconcileRefusesReadyBindingOffTheItemHead(t *testing.T) 
 	}
 }
 
+func TestClosedPullEndsTheCurrentTaskWithoutGrantingCompletion(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{
+		"merged during verification", "already foreclosed", "closed unmerged",
+		"closed before verification", "merged before verification", "later episode", "closed on ready head",
+	} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := t.Context()
+			st := schedTestStore(t)
+			runID := domain.RunID("run-cap")
+			item := capturedRunAtHead(t, st, runID, domain.ProductionReadyItemID(runID),
+				domain.CompletionBoundPRMerged, nil, reentryTestHead)
+			putReentryCleanReview(t, st, runID, reentryTestHead)
+			if err := st.Write(ctx, func(tx *store.WriteTx) error {
+				return tx.RecordTaskStart(ctx, runID, activeResourceTestTime)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			task := func() domain.Task {
+				t.Helper()
+				var got domain.Task
+				if err := st.Read(ctx, func(tx *store.ReadTx) error {
+					run, err := tx.GetRun(ctx, runID)
+					if err != nil {
+						return err
+					}
+					got, err = tx.GetTask(ctx, run.TaskID)
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				return got
+			}
+			pull := exactPull("open", false)
+			pull.HeadSHA = reentryTestNewHead
+			now := activeResourceTestTime.Add(time.Minute)
+			reconcile := func() {
+				t.Helper()
+				r := ActiveResourceReconciler{
+					Store: st, Now: func() time.Time { return now },
+					Pull:           func(context.Context, string, int) (publish.PullObservation, error) { return pull, nil },
+					evictConcluded: func(domain.ReadyItemPRBinding, *int) {},
+				}
+				if failures, err := reconcileActiveResource(&r, ctx); err != nil || len(failures) != 0 {
+					t.Fatalf("reconcile: %v, %v", failures, err)
+				}
+			}
+			beforeVerification := scenario == "closed before verification" || scenario == "merged before verification" ||
+				scenario == "closed on ready head"
+			if scenario == "later episode" {
+				id := task().ID
+				if err := st.Write(ctx, func(tx *store.WriteTx) error {
+					if _, err := tx.AbandonTask(ctx, id, now); err != nil {
+						return err
+					}
+					next := domain.Run{ID: "later", TaskID: id, ProjectID: "project-1", SpecDigest: "sha256:spec", PolicyDigest: "sha256:policy"}
+					if err := tx.PutRun(ctx, next); err != nil {
+						return err
+					}
+					return tx.AdmitTaskStart(ctx, next.ID, now.Add(time.Minute), 1)
+				}); err != nil {
+					t.Fatal(err)
+				}
+				pull = exactPull("closed", false)
+				pull.HeadSHA = reentryTestHead
+				reconcile()
+				if task().Cancellation != nil || !domain.TaskWIP(task()) {
+					t.Fatal("closure of a previous episode stopped later work")
+				}
+				return
+			}
+			if !beforeVerification {
+				reconcile()
+				if task().Cancellation != nil {
+					t.Fatal("open pull request stopped the task")
+				}
+			}
+			merged := scenario == "merged during verification" || scenario == "already foreclosed" || scenario == "merged before verification"
+			pull = exactPull("closed", merged)
+			pull.HeadSHA = reentryTestNewHead
+			if scenario == "closed on ready head" {
+				pull.HeadSHA = reentryTestHead
+			}
+			if merged && !beforeVerification {
+				reconcile()
+				if task().Cancellation != nil {
+					t.Fatal("canceled the pending rebase proof")
+				}
+				recordRebaseProof(t, st, domain.WorkUnitIDForRun(runID), reentryTestHead, reentryTestNewHead, false)
+			}
+			if scenario == "already foreclosed" {
+				successor, _ := readReentry(t, st, runID)
+				if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+					return tx.MarkOutboxDispatched(ctx, successor.TaskKey())
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			reconcile()
+			stopping := task()
+			if beforeVerification {
+				assertNoReentry(t, st, runID)
+			}
+			c := stopping.Cancellation
+			if !domain.TaskWIP(stopping) || c == nil || c.ClosedPRMerged == nil || *c.ClosedPRMerged != merged {
+				t.Fatalf("wanted a fenced task awaiting teardown, got %+v", stopping)
+			}
+			if scenario == "closed before verification" {
+				if err := st.Read(ctx, func(tx *store.ReadTx) error {
+					_, snapshot, err := tx.GetAttentionItemSnapshot(ctx, item.ID)
+					if err == nil && snapshot.AsOfRevision != c.FenceRevision {
+						t.Errorf("card closed at revision %d without its fence until %d", snapshot.AsOfRevision, c.FenceRevision)
+					}
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			reconcile()
+			if task().Cancellation.RequestID != c.RequestID {
+				t.Fatal("restart requested another cancellation")
+			}
+			if scenario == "closed before verification" {
+				pull = exactPull("closed", true)
+				pull.HeadSHA = reentryTestHead
+				reconcile()
+				if _, _, completion := readCaptureState(t, st); completion == nil || !domain.TaskWIP(task()) {
+					t.Fatal("completion during teardown must preserve both evidence and the WIP reservation")
+				}
+			}
+			if err := st.Write(ctx, func(tx *store.WriteTx) error {
+				_, err := tx.AcknowledgeTaskCancellation(ctx, domain.TaskCancellationAcknowledgement{
+					ID: "ack", RequestID: c.RequestID, TargetDigest: c.TargetDigest, State: domain.TaskCancellationConfirmed,
+					EvidenceDigest: domain.Digest("sha256:" + strings.Repeat("a", 64)), RecordedAt: now.Add(time.Minute),
+				})
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			done := task()
+			if lifecycle := done.DisplayLifecycle(nil); domain.TaskWIP(done) || lifecycle == nil || *lifecycle != domain.TaskFinished {
+				t.Fatalf("task still active after teardown: %+v", done)
+			}
+			if err := st.Read(ctx, func(tx *store.ReadTx) error {
+				run, err := tx.GetRun(ctx, runID)
+				if err != nil {
+					return err
+				}
+				conclusion, err := signet.SettledRunConclusion(ctx, tx, run, domain.RunObservation{},
+					domain.RunConclusion{Outcome: domain.RunOutcomePending})
+				if err == nil && (!conclusion.Final || conclusion.Outcome != domain.RunOutcomeStopped) {
+					t.Errorf("run conclusion after teardown = %+v", conclusion)
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "closed before verification" {
+				if done.LifecycleFacts[len(done.LifecycleFacts)-1].Kind != domain.TaskLifecycleCompleted {
+					t.Fatal("teardown overwrote completion")
+				}
+				return
+			}
+			assertNoActiveCompletion(t, st, item)
+			if !merged {
+				pull = exactPull("open", false)
+				pull.HeadSHA = reentryTestHead
+				reconcile()
+				if domain.TaskWIP(task()) {
+					t.Fatal("reopening restarted a stopped task")
+				}
+				reopened, _ := handBackReconciler(st, []string{handBackTestLabel}, false)
+				reconcileClean(t, reopened, "first hand-back pass after reopening")
+				reconcileClean(t, reopened, "second hand-back pass after reopening")
+				if len(handBackNotices(t, st)) != 0 {
+					t.Fatal("reopening requested a hand-back comment for a stopped task")
+				}
+				pull = exactPull("closed", true)
+				pull.HeadSHA = reentryTestHead
+				reconcile()
+				if _, _, completion := readCaptureState(t, st); completion == nil {
+					t.Fatal("exact merge after reopening failed to record completion")
+				}
+			}
+		})
+	}
+}
+
+func TestClosedHeldPullStillObservesItsBoundIssue(t *testing.T) {
+	t.Parallel()
+	t.Run("expired", func(t *testing.T) { checkClosedHeldPull(t, false) })
+	t.Run("operator completion during teardown", func(t *testing.T) { checkClosedHeldPull(t, true) })
+}
+
+func checkClosedHeldPull(t *testing.T, operatorCompletion bool) {
+	t.Helper()
+	ctx := t.Context()
+	st := schedTestStore(t)
+	issue := 443
+	item := heldRun(t, st, true, &issue)
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
+		return tx.RecordTaskStart(ctx, heldTestRun, activeResourceTestTime)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	observed := publish.IssueObservation{Number: issue, State: "open"}
+	issueErr := errors.New("bound issue unavailable")
+	reconcile := func() {
+		t.Helper()
+		pullRead := false
+		r := ActiveResourceReconciler{
+			Store: st, Now: func() time.Time { return activeResourceTestTime.Add(time.Minute) },
+			Pull: func(context.Context, string, int) (publish.PullObservation, error) {
+				if pullRead && issueErr != nil && operatorCompletion {
+					return publish.PullObservation{}, errors.New("rate limited during identity recheck")
+				}
+				pullRead = true
+				return exactPull("closed", true), nil
+			},
+			issue: func(context.Context, string, int) (publish.IssueObservation, error) { return observed, issueErr },
+		}
+		failures, err := reconcileActiveResource(&r, ctx)
+		if issueErr != nil {
+			if err != nil || len(failures) != 1 || !errors.Is(failures[0], issueErr) {
+				t.Fatalf("missing issue failure: %v, %v", failures, err)
+			}
+		} else if err != nil || len(failures) != 0 {
+			t.Fatalf("reconcile: %v, %v", failures, err)
+		}
+	}
+	reconcile()
+	if pulls, issues, completion := readCaptureState(t, st); len(pulls) != 1 || !pulls[0].Merged || len(issues) != 0 || completion != nil {
+		t.Fatalf("issue read failure: pulls %v issues %v completion %v", pulls, issues, completion)
+	}
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
+		run, err := tx.GetRun(ctx, heldTestRun)
+		if err != nil {
+			return err
+		}
+		task, err := tx.GetTask(ctx, run.TaskID)
+		if err != nil {
+			return err
+		}
+		c := task.Cancellation
+		if c == nil {
+			return errors.New("missing cancellation for held pull")
+		}
+		if operatorCompletion {
+			state, err := tx.ServerState(ctx)
+			if err != nil {
+				return err
+			}
+			if _, _, err := tx.CompleteTask(ctx, domain.CompleteTaskRequest{
+				CommandID: "complete-held", DeviceID: "device-1", TaskID: task.ID, ProjectID: item.ProjectID,
+				ExpectedSyncEpoch: state.SyncEpoch, ExpectedEntityVersion: state.Revision,
+			}, activeResourceTestTime.Add(90*time.Second)); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.AcknowledgeTaskCancellation(ctx, domain.TaskCancellationAcknowledgement{
+			ID: "ack", RequestID: c.RequestID, TargetDigest: c.TargetDigest, State: domain.TaskCancellationConfirmed,
+			EvidenceDigest: domain.Digest("sha256:" + strings.Repeat("a", 64)), RecordedAt: activeResourceTestTime.Add(2 * time.Minute),
+		}); err != nil {
+			return err
+		}
+		if _, err := engine.RetireCompletedTaskItems(ctx, tx, task.ID); err != nil {
+			return err
+		}
+		_, err = engine.RetireStoppedTaskItems(ctx, tx, task.ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := domain.StatusExpired
+	if operatorCompletion {
+		want = domain.StatusSuperseded
+	}
+	if got := readActiveItem(t, st, item.ID); got.Status != want {
+		t.Fatalf("held item %s, want %s", got.Status, want)
+	}
+	issueErr = nil
+	reconcile()
+	observed = publish.IssueObservation{Number: issue, State: "closed", ClosedByCommitSHA: "deadbeef"}
+	reconcile()
+	if _, _, completion := readCaptureState(t, st); completion == nil {
+		t.Fatal("missed issue closure after retiring the held card")
+	}
+}
+
 func TestActiveResourceReconcileForeclosesDivergedMergedCompletion(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -1644,6 +1934,61 @@ func TestActiveResourceReconcileRecoversAfterClosedUnmergedPull(t *testing.T) {
 	}
 	if pullCalls != 3 || evictions != 2 {
 		t.Fatalf("completed resource calls = pulls %d evictions %d, want 3 and 2", pullCalls, evictions)
+	}
+}
+
+func TestProofArrivingDuringPullReadDefersTeardownForCompletion(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st := schedTestStore(t)
+	runID := domain.RunID("run-cap")
+	capturedRunAtHead(t, st, runID, domain.ProductionReadyItemID(runID),
+		domain.CompletionBoundPRMerged, nil, reentryTestHead)
+	putReentryCleanReview(t, st, runID, reentryTestHead)
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
+		return tx.RecordTaskStart(ctx, runID, activeResourceTestTime)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pull := exactPull("open", false)
+	pull.HeadSHA = reentryTestNewHead
+	prove := false
+	r := ActiveResourceReconciler{
+		Store: st, Now: func() time.Time { return activeResourceTestTime.Add(time.Minute) },
+		Pull: func(context.Context, string, int) (publish.PullObservation, error) {
+			if prove {
+				prove = false
+				recordRebaseProof(t, st, domain.WorkUnitIDForRun(runID), reentryTestHead, reentryTestNewHead, true)
+			}
+			return pull, nil
+		},
+	}
+	for _, pass := range []string{"push", "merge", "refresh"} {
+		if pass == "merge" {
+			prove = true
+			pull = exactPull("closed", true)
+			pull.HeadSHA = reentryTestNewHead
+		}
+		if failures, err := reconcileActiveResource(&r, ctx); err != nil || len(failures) != 0 {
+			t.Fatalf("%s: %v, %v", pass, failures, err)
+		}
+	}
+	if err := st.Read(ctx, func(tx *store.ReadTx) error {
+		run, err := tx.GetRun(ctx, runID)
+		if err != nil {
+			return err
+		}
+		task, err := tx.GetTask(ctx, run.TaskID)
+		if err != nil {
+			return err
+		}
+		if task.Cancellation != nil {
+			t.Fatal("a proven merge triggered cancellation")
+		}
+		_, err = tx.GetWorkUnitCompletion(ctx, domain.WorkUnitIDForRun(runID))
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 

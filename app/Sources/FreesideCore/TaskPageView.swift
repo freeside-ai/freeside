@@ -2072,7 +2072,9 @@ enum TaskTimelinePresentation {
         runTimelines: [String: Components.Schemas.RunTimeline], runs: [Components.Schemas.RunSnapshot] = [],
         hosts: ExecutionHostNames = .init()
     ) -> CurrentRun? {
-        guard TaskDisplay.isActive(task), let timeline, let run = currentRun(task, in: timeline) else { return nil }
+        guard TaskDisplay.isActive(task), task.cancellation?.value1.closed_pr_merged == nil,
+            let timeline, let run = currentRun(task, in: timeline)
+        else { return nil }
         let runTimeline = runTimelines[run.run_id]
         let reviews = run.role == nil || run.role?.value1 == .implementation
         return CurrentRun(
