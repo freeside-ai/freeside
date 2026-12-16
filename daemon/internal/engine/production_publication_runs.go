@@ -17,6 +17,10 @@ type laneRuns struct {
 }
 
 func (l *laneRuns) Go(runID domain.RunID, fn func()) <-chan struct{} {
+	return l.start(runID, fn, l.wake)
+}
+
+func (l *laneRuns) start(runID domain.RunID, fn func(), wake *wakeSignal) <-chan struct{} {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.closed {
@@ -35,7 +39,7 @@ func (l *laneRuns) Go(runID domain.RunID, fn func()) <-chan struct{} {
 	})
 	if done != nil {
 		l.busy[runID] = true
-		l.wake.afterDone(&l.wakes, done)
+		wake.afterDone(&l.wakes, done)
 	}
 	return done
 }

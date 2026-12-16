@@ -244,6 +244,30 @@ func TestClosedPublicationObservationKeepsBlockedTaskHold(t *testing.T) {
 	})
 }
 
+func TestClosedPublicationObservationDoesNotWakeItsOwnLoop(t *testing.T) {
+	t.Parallel()
+	h := newClosedPublicationHarness(t)
+	w := h.workflow()
+	w.runs.wake = &wakeSignal{}
+	changed := w.runs.wake.changed()
+	if err := w.observeClosedWorkflows(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	w.runs.wakes.Wait()
+	select {
+	case <-changed:
+		t.Fatal("a joined observation woke the idle reconciliation loops")
+	default:
+	}
+	<-w.runs.Go(h.runID, func() {})
+	w.runs.Wait()
+	select {
+	case <-changed:
+	default:
+		t.Fatal("background completion did not wake reconciliation")
+	}
+}
+
 func TestClosedPublicationObservationSkipsABusyRun(t *testing.T) {
 	t.Parallel()
 	h := newClosedPublicationHarness(t)
