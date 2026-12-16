@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/daemonshell"
 )
 
@@ -76,8 +77,27 @@ func serveRecovering(
 		if err := <-served; err != nil || process.Err() != nil {
 			return err
 		}
-		if attempt, err = next(); err != nil {
+		if attempt, err = restartAttempt(process, next); err != nil {
 			return err
+		}
+	}
+}
+
+const (
+	restartLockTries = 50
+	restartLockWait  = 100 * time.Millisecond
+)
+
+func restartAttempt(process context.Context, next func() (servingAttempt, error)) (servingAttempt, error) {
+	for tries := 1; ; tries++ {
+		attempt, err := next()
+		if !errors.Is(err, daemonlock.ErrAlreadyRunning) || tries == restartLockTries {
+			return attempt, err
+		}
+		select {
+		case <-process.Done():
+			return attempt, err
+		case <-time.After(restartLockWait):
 		}
 	}
 }

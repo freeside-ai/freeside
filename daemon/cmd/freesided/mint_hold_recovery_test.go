@@ -8,6 +8,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 )
 
 type recoveryStep struct {
@@ -198,6 +200,38 @@ func TestContainerCLIRecoveryBacksOffAcrossFlaps(t *testing.T) {
 				}
 				if !slices.Equal(events, tc.want) {
 					t.Fatalf("events = %q, want %q", events, tc.want)
+				}
+			})
+		})
+	}
+}
+
+func TestRecoveryRestartWaitsOutABriefDatabaseLockHolder(t *testing.T) {
+	t.Parallel()
+	busy := fmt.Errorf("acquire database daemon lock: %w", daemonlock.ErrAlreadyRunning)
+	other := errors.New("open the store")
+	for name, tc := range map[string]struct {
+		errs      []error
+		wantCalls int
+		want      error
+	}{
+		"freed":     {errs: []error{busy, busy, busy}, wantCalls: 4},
+		"held":      {errs: slices.Repeat([]error{busy}, restartLockTries+1), wantCalls: restartLockTries, want: busy},
+		"other err": {errs: []error{other, busy}, wantCalls: 1, want: other},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				calls := 0
+				_, err := restartAttempt(t.Context(), func() (servingAttempt, error) {
+					calls++
+					if calls <= len(tc.errs) {
+						return servingAttempt{}, tc.errs[calls-1]
+					}
+					return servingAttempt{}, nil
+				})
+				if !errors.Is(err, tc.want) || calls != tc.wantCalls {
+					t.Fatalf("restart = %v after %d tries, want %v after %d", err, calls, tc.want, tc.wantCalls)
 				}
 			})
 		})

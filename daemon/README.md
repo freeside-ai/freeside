@@ -4718,13 +4718,15 @@ make it restart often. Each probe reads the current stored settings, and
 exporter image answers, with the image or with image not found, or once the
 setting names another path, the process stops serving and runs the whole
 start again, as for a mint hold; a container system that is still stopped,
-as between a CLI update and `container system start`, keeps it waiting. That
-start reruns every gate, so a pause, a stop, a drain, a held lease, or
-another blocker it finds still wins, and a blocker other than the missing
-file schedules no retry. A file that is there but not executable, a path
-that can't be read, settings that won't load, or a missing CLI beside any
-other fault is not retried: fix it and run `freesided execution resume`,
-which also skips the wait. A deputy run never retries.
+as between a CLI update and `container system start`, keeps it waiting. A
+command that holds the database lock at that moment, such as `inspect`,
+delays the start up to 5 seconds before it fails the process. That start
+reruns every gate, so a pause, a stop, a drain, a held lease, or another
+blocker it finds still wins, and a blocker other than the missing file
+schedules no retry. A file that is there but not executable, a path that
+can't be read, settings that won't load, or a missing CLI beside any other
+fault is not retried: fix it and run `freesided execution resume`, which
+also skips the wait. A deputy run never retries.
 
 **A failed cordon proof doesn't stop `prod`.** It closes only the host whose
 pass failed (`proof_not_current` on that host, not a `host_check_failed`
