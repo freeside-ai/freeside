@@ -23,6 +23,8 @@ REAL_SWIFT=$(command -v swift || true)
 REAL_OPENSSL=$(command -v openssl || true)
 export STUB_REAL_SWIFT=$REAL_SWIFT
 export STUB_REAL_OPENSSL=$REAL_OPENSSL
+STUB_REAL_DATE=$(command -v date)
+export STUB_REAL_DATE
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
@@ -417,11 +419,39 @@ exit 0
 STUB
 
 # The drain wait and the quit loop sleep between polls; the suite does not.
-# STUB_TERM_ON_SLEEP interrupts the installer at its first sleep instead.
+# STUB_TERM_ON_SLEEP interrupts the installer at its first sleep instead,
+# and STUB_TERM_ON_SLEEP_NUMBER at that numbered sleep.
 cat >"$STUB_BIN/sleep" <<'STUB'
 #!/usr/bin/env bash
 [[ -z "${STUB_TERM_ON_SLEEP:-}" ]] || kill -TERM "$PPID"
+if [[ -n "${STUB_TERM_ON_SLEEP_NUMBER:-}" ]]; then
+    count_file=$STUB_CASE_DIR/sleep-count
+    count=0
+    [[ ! -f "$count_file" ]] || read -r count <"$count_file"
+    count=$((count + 1))
+    printf '%s\n' "$count" >"$count_file"
+    ((count != STUB_TERM_ON_SLEEP_NUMBER)) || kill -TERM "$PPID"
+fi
 exit 0
+STUB
+
+# The drain wait reads elapsed seconds with `date +%s`. With
+# $STUB_CASE_DIR/clock present, each such read answers with its next line,
+# repeating the last; every other date call runs the real date.
+cat >"$STUB_BIN/date" <<'STUB'
+#!/usr/bin/env bash
+clock=$STUB_CASE_DIR/clock
+if [[ "$*" != +%s || ! -f "$clock" ]]; then
+    exec "$STUB_REAL_DATE" "$@"
+fi
+count_file=$STUB_CASE_DIR/clock-count
+count=0
+[[ ! -f "$count_file" ]] || read -r count <"$count_file"
+count=$((count + 1))
+printf '%s\n' "$count" >"$count_file"
+total=$(wc -l <"$clock")
+((count <= total)) || count=$total
+sed -n "${count}p" "$clock"
 STUB
 
 cat >"$STUB_BIN/log-drain-lift" <<'STUB'
@@ -876,6 +906,7 @@ begin_case() {
     unset STUB_DRAIN
     unset STUB_MARKER_SET
     unset STUB_TERM_ON_SLEEP
+    unset STUB_TERM_ON_SLEEP_NUMBER
     unset STUB_TERM_ON_CANCEL
     unset STUB_APP_RUNNING
     unset STUB_CHECK_DATABASE_RC
@@ -2013,6 +2044,176 @@ if cmp -s "$CASE_DIR/freesided" "$destination/Contents/Resources/freesided"; the
 else
     report_failure "the drained install did not ship the new freesided"
 fi
+
+# Readiness that names its blockers: not_ready's arguments, then
+# blocker_details from kind and id pairs in $DETAILS.
+with_details() {
+    local readiness entries='' separator='' pair
+    readiness=$(not_ready "$@")
+    for pair in $DETAILS; do
+        entries+="$separator{\"kind\":\"${pair%%=*}\",\"id\":\"${pair#*=}\"}"
+        separator=,
+    done
+    printf '%s,"blocker_details":[%s]}' "${readiness%\}}" "$entries"
+}
+
+clock() {
+    printf '%s\n' "$@" >"$CASE_DIR/clock"
+}
+
+# The 2026-12-15 cutover waited over an hour on one launch the installed
+# daemon could never release, and the installer only repeated its count.
+# The blocker's identity prints at once, the stuck warning and the way out
+# print once when the same blocker has held for ten minutes, and the wait
+# goes on until ready.
+begin_case "a drain stuck on the same blocker names it and warns once" drain-stuck
+destination=$CASE_DIR/Applications/Freeside.app
+make_recovery_app "$destination"
+export STUB_BUILD_SUCCEEDS=true
+export STUB_DRAIN=running
+export STUB_MARKER_SET=true
+DETAILS="execution_launch=invocation:inv-a"
+stuck=$(with_details 1 execution_launch)
+drain_statuses "$stuck" "$stuck" "$stuck" "$stuck" "$READY" "$LIFTED"
+clock 1000 1599 1600 1700
+run_built_installer
+assert_rc 0
+assert_contains "waiting for the daemon to drain: 1 execution_launch"
+assert_contains "  execution_launch invocation:inv-a"
+if [[ "$(grep -c 'the drain looks stuck' <<<"$OUT")" -eq 1 ]]; then
+    pass=$((pass + 1))
+else
+    report_failure "the stuck warning must print exactly once"
+fi
+before_warning=${OUT%%the drain looks stuck*}
+if [[ "$before_warning" != "$OUT" && "$before_warning" == *"execution_launch invocation:inv-a"* ]]; then
+    pass=$((pass + 1))
+else
+    report_failure "the blocker must print before the stuck warning"
+fi
+assert_contains "everything it waits on has blocked for 600 seconds"
+assert_contains "interrupt it (Ctrl-C), which"
+assert_contains "stop it from the Freeside menu and run"
+assert_contains "drain and takes no update checkpoint"
+assert_steps 'go build' 'drain request' 'drain status' 'drain status' 'drain status' \
+    'drain status' 'drain status' 'defaults read' 'defaults delete' pgrep snapshot \
+    'defaults delete' "open $destination" 'drain status'
+assert_contains "the daemon is drained and ready to restart"
+
+# A blocker replaced at the same count is progress: the new identity prints
+# and the stuck interval starts again, so no warning follows.
+begin_case "a blocker replaced at the same count restarts the stuck interval" drain-replaced
+destination=$CASE_DIR/Applications/Freeside.app
+make_recovery_app "$destination"
+export STUB_BUILD_SUCCEEDS=true
+export STUB_DRAIN=running
+export STUB_MARKER_SET=true
+DETAILS="execution_launch=invocation:inv-a"
+first=$(with_details 1 execution_launch)
+DETAILS="execution_launch=invocation:inv-b"
+replaced=$(with_details 1 execution_launch)
+drain_statuses "$first" "$first" "$replaced" "$replaced" "$READY" "$LIFTED"
+clock 0 599 600 1199
+run_built_installer
+assert_rc 0
+assert_contains "  execution_launch invocation:inv-a"
+assert_contains "  execution_launch invocation:inv-b"
+assert_omits "the drain looks stuck"
+assert_contains "the daemon is drained and ready to restart"
+
+# Order and the as_of timestamp are not changes: the same two blockers in
+# a new order still warn once the interval passes, and print only once.
+begin_case "reordered blockers with a new timestamp still count as stuck" drain-reordered
+destination=$CASE_DIR/Applications/Freeside.app
+make_recovery_app "$destination"
+export STUB_BUILD_SUCCEEDS=true
+export STUB_DRAIN=running
+export STUB_MARKER_SET=true
+DETAILS="execution_launch=invocation:inv-a probe=model-discovery:3"
+ordered=$(with_details 1 execution_launch 1 probe)
+DETAILS="probe=model-discovery:3 execution_launch=invocation:inv-a"
+reordered=$(with_details 1 probe 1 execution_launch)
+reordered=${reordered/'"as_of":"2026-11-12T00:00:00Z"'/'"as_of":"2026-11-12T00:09:00Z"'}
+drain_statuses "$ordered" "$reordered" "$ordered" "$READY" "$LIFTED"
+clock 0 300 600
+run_built_installer
+assert_rc 0
+if [[ "$(grep -c 'waiting for the daemon to drain' <<<"$OUT")" -eq 1 ]]; then
+    pass=$((pass + 1))
+else
+    report_failure "reordered blockers must not print again"
+fi
+if [[ "$(grep -c 'the drain looks stuck' <<<"$OUT")" -eq 1 ]]; then
+    pass=$((pass + 1))
+else
+    report_failure "reordered blockers must still warn once"
+fi
+assert_contains "    probe model-discovery:3"
+
+# A publication pass that comes and goes beside a held review launch ends
+# and begins between polls. Its coming and going prints, but it does not
+# restart the interval of the launch that never moves, which warns once.
+begin_case "a pass that comes and goes does not hide a stuck blocker" drain-stuck-flicker
+destination=$CASE_DIR/Applications/Freeside.app
+make_recovery_app "$destination"
+export STUB_BUILD_SUCCEEDS=true
+export STUB_DRAIN=running
+export STUB_MARKER_SET=true
+DETAILS="review_launch=invocation:inv-r"
+held=$(with_details 1 review_launch)
+DETAILS="review_launch=invocation:inv-r publication=publication-pass:1"
+passing=$(with_details 1 review_launch 1 publication)
+drain_statuses "$held" "$passing" "$held" "$passing" "$held" "$READY" "$LIFTED"
+clock 0 300 600 900 1200
+run_built_installer
+assert_rc 0
+assert_contains "  publication publication-pass:1"
+if [[ "$(grep -c 'the drain looks stuck' <<<"$OUT")" -eq 1 ]]; then
+    pass=$((pass + 1))
+else
+    report_failure "a blocker beside a pass that comes and goes must warn exactly once"
+fi
+assert_contains "    review_launch invocation:inv-r"
+assert_contains "the daemon is drained and ready to restart"
+
+# An older daemon reports counts only. Its unchanged counts still warn, and
+# the warning says the identities are unavailable.
+begin_case "a daemon with counts only still warns and says why it names nothing" drain-stuck-counts
+destination=$CASE_DIR/Applications/Freeside.app
+make_recovery_app "$destination"
+export STUB_BUILD_SUCCEEDS=true
+export STUB_DRAIN=running
+export STUB_MARKER_SET=true
+drain_statuses "$(not_ready 1 execution_launch)" "$(not_ready 1 execution_launch)" "$READY" "$LIFTED"
+clock 0 600
+run_built_installer
+assert_rc 0
+assert_contains "the drain looks stuck"
+assert_contains "the identities of the blocking"
+assert_contains "    1 execution_launch"
+assert_contains "the daemon is drained and ready to restart"
+
+# The warning gives the operator a way out but takes none itself: an
+# interrupt after it cancels the drain and replaces nothing.
+begin_case "an interrupt after the stuck warning cancels the drain" drain-stuck-interrupted
+destination=$CASE_DIR/Applications/Freeside.app
+make_recovery_app "$destination"
+old_inode=$(inode "$destination")
+export STUB_BUILD_SUCCEEDS=true
+export STUB_DRAIN=running
+export STUB_MARKER_SET=true
+export STUB_TERM_ON_SLEEP_NUMBER=3
+DETAILS="execution_launch=invocation:inv-a"
+drain_statuses "$(with_details 1 execution_launch)"
+clock 0 600 700
+run_built_installer
+assert_rc 130
+assert_contains "the drain looks stuck"
+assert_contains "canceled the drain; the installed daemon keeps serving"
+assert_steps 'go build' 'drain request' 'drain status' 'drain status' 'drain status' 'drain cancel'
+assert_absent "$CASE_DIR/defaults-calls"
+assert_absent "$(dirname "$prod_db")/update-checkpoint"
+assert_inode "$destination" "$old_inode" "an interrupted stuck drain replaced the installed app"
 
 begin_case "a drain that keeps cordoned launches running says how many" drain-keeps-cordoned
 destination=$CASE_DIR/Applications/Freeside.app
