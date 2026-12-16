@@ -150,6 +150,13 @@ func (f supersedeFixture) requireAdmissions(
 				t.Errorf("superseded[%d] = %s, want %s", i, history[i].ID, superseded[i].ID)
 			}
 		}
+		every, err := tx.ListRunExecutionAdmissionHistory(ctx, f.stale.RunID)
+		if err != nil {
+			return err
+		}
+		if len(every) != len(superseded)+1 || every[0].ID != f.stale.ID || every[len(every)-1].ID != current.ID {
+			t.Errorf("run admission history = %+v, want the superseded admissions and then the current one", every)
+		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)

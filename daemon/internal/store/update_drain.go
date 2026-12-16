@@ -69,24 +69,29 @@ func (tx *ReadTx) UpdateDrainInForce(ctx context.Context) (*domain.UpdateDrainTr
 func (tx *ReadTx) latestUpdateDrainTransition(
 	ctx context.Context,
 ) (domain.UpdateDrainTransition, bool, error) {
-	var (
-		state      string
-		build      string
-		forced     bool
-		occurredAt string
-	)
-	err := tx.tx.QueryRowContext(ctx, latestUpdateDrainTransitionSQL).
-		Scan(&state, &build, &forced, &occurredAt)
+	transition, err := scanUpdateDrainTransition(tx.tx.QueryRowContext(ctx, latestUpdateDrainTransitionSQL))
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return domain.UpdateDrainTransition{}, false, nil
 	case err != nil:
 		return domain.UpdateDrainTransition{}, false, fmt.Errorf("latest update drain transition: %w", err)
 	}
+	return transition, true, nil
+}
+
+func scanUpdateDrainTransition(row scanner) (domain.UpdateDrainTransition, error) {
+	var (
+		state      string
+		build      string
+		forced     bool
+		occurredAt string
+	)
+	if err := row.Scan(&state, &build, &forced, &occurredAt); err != nil {
+		return domain.UpdateDrainTransition{}, err
+	}
 	at, err := parseTime(occurredAt)
 	if err != nil {
-		return domain.UpdateDrainTransition{}, false,
-			fmt.Errorf("latest update drain transition occurred_at %q: %w", occurredAt, err)
+		return domain.UpdateDrainTransition{}, fmt.Errorf("occurred_at %q: %w", occurredAt, err)
 	}
 	transition := domain.UpdateDrainTransition{
 		State:      domain.UpdateDrainState(state),
@@ -95,7 +100,7 @@ func (tx *ReadTx) latestUpdateDrainTransition(
 		OccurredAt: at,
 	}
 	if err := transition.Validate(); err != nil {
-		return domain.UpdateDrainTransition{}, false, fmt.Errorf("latest update drain transition: %w", err)
+		return domain.UpdateDrainTransition{}, err
 	}
-	return transition, true, nil
+	return transition, nil
 }

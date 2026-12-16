@@ -358,14 +358,8 @@ func (tx *ReadTx) requireTransitionCommand(
 func (tx *ReadTx) LatestUnattendedOperationTransition(
 	ctx context.Context,
 ) (domain.UnattendedOperationTransition, bool, error) {
-	var (
-		state      string
-		commandID  sql.NullString
-		reason     string
-		occurredAt string
-	)
-	err := tx.tx.QueryRowContext(ctx, latestUnattendedOperationTransitionSQL).
-		Scan(&state, &commandID, &reason, &occurredAt)
+	transition, err := scanUnattendedOperationTransition(
+		tx.tx.QueryRowContext(ctx, latestUnattendedOperationTransitionSQL))
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return domain.UnattendedOperationTransition{}, false, nil
@@ -373,10 +367,26 @@ func (tx *ReadTx) LatestUnattendedOperationTransition(
 		return domain.UnattendedOperationTransition{}, false,
 			fmt.Errorf("latest unattended operation transition: %w", err)
 	}
+	if err := tx.requireTransitionCommand(ctx, transition); err != nil {
+		return domain.UnattendedOperationTransition{}, false,
+			fmt.Errorf("latest unattended operation transition: %w", err)
+	}
+	return transition, true, nil
+}
+
+func scanUnattendedOperationTransition(row scanner) (domain.UnattendedOperationTransition, error) {
+	var (
+		state      string
+		commandID  sql.NullString
+		reason     string
+		occurredAt string
+	)
+	if err := row.Scan(&state, &commandID, &reason, &occurredAt); err != nil {
+		return domain.UnattendedOperationTransition{}, err
+	}
 	at, err := parseTime(occurredAt)
 	if err != nil {
-		return domain.UnattendedOperationTransition{}, false,
-			fmt.Errorf("latest unattended operation transition occurred_at %q: %w", occurredAt, err)
+		return domain.UnattendedOperationTransition{}, fmt.Errorf("occurred_at %q: %w", occurredAt, err)
 	}
 	transition := domain.UnattendedOperationTransition{
 		State:      domain.UnattendedOperationState(state),
@@ -387,14 +397,9 @@ func (tx *ReadTx) LatestUnattendedOperationTransition(
 		transition.CommandID = &commandID.String
 	}
 	if err := transition.Validate(); err != nil {
-		return domain.UnattendedOperationTransition{}, false,
-			fmt.Errorf("latest unattended operation transition: %w", err)
+		return domain.UnattendedOperationTransition{}, err
 	}
-	if err := tx.requireTransitionCommand(ctx, transition); err != nil {
-		return domain.UnattendedOperationTransition{}, false,
-			fmt.Errorf("latest unattended operation transition: %w", err)
-	}
-	return transition, true, nil
+	return transition, nil
 }
 
 func (tx *ReadTx) RequireUnattendedAdmissible(
