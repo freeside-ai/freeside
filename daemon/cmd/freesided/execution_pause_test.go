@@ -212,11 +212,11 @@ func TestExecutionPauseResumesOffline(t *testing.T) {
 
 func TestExecutionPauseRouteServesOnlyAGatedProd(t *testing.T) {
 	t.Parallel()
-	_, err := executionPauseInDaemon(t.Context(), nil, executionPauseRequest)
+	_, err := executionPauseInDaemon(t.Context(), nil, executionPauseCommandConfig{Action: executionPauseRequest})
 	if err == nil || !strings.Contains(err.Error(), "no execution to pause") {
 		t.Fatalf("pause without a driver = %v", err)
 	}
-	if _, err := executionPauseInDaemon(t.Context(), nil, "halt"); err == nil {
+	if _, err := executionPauseInDaemon(t.Context(), nil, executionPauseCommandConfig{Action: "halt"}); err == nil {
 		t.Fatal("unknown action accepted")
 	}
 	for _, action := range allExecutionPauseActions {

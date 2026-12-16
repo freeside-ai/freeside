@@ -1,6 +1,7 @@
 package cordon
 
 import (
+	"cmp"
 	"errors"
 	"io/fs"
 )
@@ -34,4 +35,18 @@ func (b *Backend) pinRefusal() error {
 		}
 	}
 	return nil
+}
+
+type Pins struct {
+	AgentCLI       string `json:"agent_cli"`
+	AgentCLISHA256 string `json:"agent_cli_sha256"`
+	CodexCLI       string `json:"codex_cli,omitempty"`
+	CodexCLISHA256 string `json:"codex_cli_sha256,omitempty"`
+}
+
+func (b *Backend) Pins() Pins {
+	return Pins{
+		AgentCLI: b.cfg.AgentCLI, AgentCLISHA256: b.cfg.AgentCLISHA256,
+		CodexCLI: cmp.Or(b.cfg.codexSource, b.cfg.CodexCLI), CodexCLISHA256: b.cfg.CodexCLISHA256,
+	}
 }
