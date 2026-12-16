@@ -75,7 +75,7 @@ func (w *productionPublicationWorkflow) reproveEndedVerificationReservations(
 	w.verificationMu.Unlock()
 	var started []<-chan struct{}
 	for _, part := range keyedrun.Partition(ended, func(r domain.LaunchReservation) domain.RunID { return r.RunID }) {
-		endRunning := w.running.Begin(domain.RestartBlockerPublication)
+		endRunning := w.running.Begin(domain.RestartBlockerPublication, RunWork(part.Key))
 		done := w.runs.Go(part.Key, func() {
 			defer endRunning()
 			for _, reservation := range part.Items {

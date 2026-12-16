@@ -753,7 +753,7 @@ func newAttentionService(
 		signet.WithPairingKey(pairingKey),
 		signet.WithHostFacts(signet.HostFacts{DisplayName: hostName, ConnectionMode: connectionMode}),
 		signet.WithClock(cfg.Now),
-		signet.WithRunningWork(running.Counts),
+		signet.WithRunningWork(running.Details),
 		signet.WithVerificationProgress(currentVerificationStep(verificationProgress)),
 		signet.WithLogger(cfg.Logger),
 		signet.WithDoctorSchedule(DoctorScheduleID, doctorAvailable.Load),

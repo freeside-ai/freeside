@@ -56,7 +56,7 @@ func (b *BuildCacheUpkeep) Build(ctx context.Context, tipSHA string) error {
 				"reservation", reservation.ID(), "error", err)
 		}
 	}()
-	end, err := b.Image.Running.BeginUnlessDraining(ctx, b.Image.Store, domain.RestartBlockerImageBuild)
+	end, err := b.Image.Running.BeginUnlessDraining(ctx, b.Image.Store, domain.RestartBlockerImageBuild, ReservationWork(reservation.ID()))
 	if store.NewWorkClosed(err) {
 		b.Image.Logger.Info("build cache: skipped the build while an update drain or an execution pause is in force",
 			"tip", tipSHA)

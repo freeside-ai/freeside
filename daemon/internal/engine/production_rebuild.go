@@ -305,7 +305,7 @@ func (r *ProjectImageRebuild) RunBuild(
 		return domain.ProjectImage{}, err
 	}
 	defer r.gate.release()
-	end, err := running.BeginUnlessDraining(ctx, st, domain.RestartBlockerImageBuild)
+	end, err := running.BeginUnlessDraining(ctx, st, domain.RestartBlockerImageBuild, ReservationWork(reservation.ID()))
 	if err != nil {
 		return domain.ProjectImage{}, err
 	}
@@ -688,7 +688,7 @@ func (w *productionPublicationWorkflow) rebuildUnderGate(
 			verifiedSHA, productionPublicationRetryableError(ErrProjectImageBuilderBusy))
 	}
 	defer w.rebuild.gate.release()
-	end, err := w.running.BeginUnlessDraining(ctx, w.store, domain.RestartBlockerImageBuild)
+	end, err := w.running.BeginUnlessDraining(ctx, w.store, domain.RestartBlockerImageBuild, RunWork(task.RunID))
 	if store.NewWorkClosed(err) {
 		if w.logger != nil {
 			w.logger.Info("publication rebuild held while an update drain or an execution pause is in force", "verified_sha", verifiedSHA)

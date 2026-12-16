@@ -1,11 +1,13 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -292,32 +294,55 @@ func TestUpdateDrainTransitionsSurviveACrashOnEitherSide(t *testing.T) {
 func TestRunningWorkCountsUntilEnd(t *testing.T) {
 	t.Parallel()
 	running := NewRunningWork()
-	first := running.Begin(domain.RestartBlockerProbe)
-	second := running.Begin(domain.RestartBlockerProbe)
-	if got := running.Counts(); got[domain.RestartBlockerProbe] != 2 {
-		t.Fatalf("counts = %v, want two probes", got)
+	first := running.Begin(domain.RestartBlockerProbe, OperationWork("model-discovery"))
+	second := running.Begin(domain.RestartBlockerProbe, OperationWork("model-discovery"))
+	third := running.Begin(domain.RestartBlockerPublication, RunWork("run-a"))
+	want := []store.RestartBlockerDetail{
+		{Kind: domain.RestartBlockerProbe, ID: "model-discovery:1"},
+		{Kind: domain.RestartBlockerProbe, ID: "model-discovery:2"},
+		{Kind: domain.RestartBlockerPublication, ID: "run:run-a"},
+	}
+	if got := sortedDetails(running); !reflect.DeepEqual(got, want) {
+		t.Fatalf("details = %+v, want %+v", got, want)
+	}
+	if got := running.Counts(); got[domain.RestartBlockerProbe] != 2 || got[domain.RestartBlockerPublication] != 1 {
+		t.Fatalf("counts = %v, want two probes and one publication", got)
 	}
 	first()
 	first()
-	if got := running.Counts(); got[domain.RestartBlockerProbe] != 1 {
-		t.Fatalf("counts after one end twice = %v, want one probe", got)
+	third()
+	if got := sortedDetails(running); !reflect.DeepEqual(got, want[1:2]) {
+		t.Fatalf("details after one end twice and another once = %+v, want %+v", got, want[1:2])
+	}
+	again := running.Begin(domain.RestartBlockerProbe, OperationWork("model-discovery"))
+	if got := sortedDetails(running); !reflect.DeepEqual(got, want[:2]) {
+		t.Fatalf("details after the same operation begins again = %+v, want %+v", got, want[:2])
 	}
 	second()
+	again()
 	if got := running.Counts(); len(got) != 0 {
 		t.Fatalf("counts after every end = %v, want none", got)
 	}
 	var unset *RunningWork
-	unset.Begin(domain.RestartBlockerProbe)()
+	unset.Begin(domain.RestartBlockerProbe, OperationWork("model-discovery"))()
 	if got := unset.Counts(); got != nil {
 		t.Fatalf("nil counter counts = %v, want nil", got)
 	}
+}
+
+func sortedDetails(running *RunningWork) []store.RestartBlockerDetail {
+	details := running.Details()
+	slices.SortFunc(details, func(a, b store.RestartBlockerDetail) int {
+		return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.ID, b.ID))
+	})
+	return details
 }
 
 func TestBeginUnlessDrainingEndsTheCountOnRefusal(t *testing.T) {
 	t.Parallel()
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
 	running := NewRunningWork()
-	end, err := running.BeginUnlessDraining(t.Context(), st, domain.RestartBlockerImageBuild)
+	end, err := running.BeginUnlessDraining(t.Context(), st, domain.RestartBlockerImageBuild, ReservationWork("image-build-a"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +354,7 @@ func TestBeginUnlessDrainingEndsTheCountOnRefusal(t *testing.T) {
 	if _, err := newDrain(st, drainOldBuild, &now).Request(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := running.BeginUnlessDraining(t.Context(), st, domain.RestartBlockerImageBuild); !errors.Is(
+	if _, err := running.BeginUnlessDraining(t.Context(), st, domain.RestartBlockerImageBuild, ReservationWork("image-build-a")); !errors.Is(
 		err, store.ErrUpdateDrainInForce) {
 		t.Fatalf("begin while draining = %v, want ErrUpdateDrainInForce", err)
 	}
@@ -566,7 +591,7 @@ func TestForcedDrainSurvivesACrashOnEitherSide(t *testing.T) {
 func TestRunningWorkCountsReturnsACopy(t *testing.T) {
 	t.Parallel()
 	running := NewRunningWork()
-	end := running.Begin(domain.RestartBlockerProbe)
+	end := running.Begin(domain.RestartBlockerProbe, OperationWork("model-discovery"))
 	defer end()
 	counts := running.Counts()
 	counts[domain.RestartBlockerProbe] = 9

@@ -586,7 +586,7 @@ func (w *productionPublicationWorkflow) startRuns(
 		if skip[part.Key] {
 			continue
 		}
-		endRunning := w.running.Begin(domain.RestartBlockerPublication)
+		endRunning := w.running.Begin(domain.RestartBlockerPublication, RunWork(part.Key))
 		endKeep := w.launchWaits.keep(ctx, w.store, w.clock(), w.logger, since)
 		done := w.runs.Go(part.Key, func() {
 			defer endRunning()

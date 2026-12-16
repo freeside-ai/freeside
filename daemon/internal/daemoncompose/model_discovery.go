@@ -246,7 +246,7 @@ func (r modelCatalogRefresh) beginProbe(ctx context.Context, target modelCatalog
 			return nil, false
 		}
 		changed := r.store.RevisionChanged()
-		end, err := r.running.BeginUnlessDraining(ctx, r.store, domain.RestartBlockerProbe)
+		end, err := r.running.BeginUnlessDraining(ctx, r.store, domain.RestartBlockerProbe, engine.OperationWork("model-discovery"))
 		if err == nil {
 			return end, true
 		}

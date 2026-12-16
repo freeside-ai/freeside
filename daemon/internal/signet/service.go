@@ -41,7 +41,7 @@ type Service struct {
 	liveTranscripts          func() LiveTranscriptReader
 	writerMessages           func() WriterMessageSender
 	imageUpkeepWake          func()
-	runningWork              func() map[domain.RestartBlockerKind]int
+	runningWork              func() []store.RestartBlockerDetail
 	verificationProgress     func(domain.RunID) *CurrentVerificationStep
 	closing                  chan struct{}
 	closeOnce                sync.Once
@@ -90,8 +90,8 @@ func WithImageUpkeepWake(wake func()) Option {
 	return func(s *Service) { s.imageUpkeepWake = wake }
 }
 
-func WithRunningWork(counts func() map[domain.RestartBlockerKind]int) Option {
-	return func(s *Service) { s.runningWork = counts }
+func WithRunningWork(details func() []store.RestartBlockerDetail) Option {
+	return func(s *Service) { s.runningWork = details }
 }
 
 func WithVerificationProgress(current func(domain.RunID) *CurrentVerificationStep) Option {

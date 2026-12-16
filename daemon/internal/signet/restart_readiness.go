@@ -23,46 +23,38 @@ type UpdateDrainResponse struct {
 }
 
 func (s *Service) RestartReadiness(ctx context.Context) (RestartReadinessResponse, error) {
-	out, _, err := s.readRestartReadiness(ctx, func(tx *store.ReadTx, now time.Time, running runningCounts) (domain.RestartReadiness, int, error) {
-		readiness, err := tx.RestartReadiness(ctx, now, running)
-		return readiness, 0, err
-	})
+	out, _, _, err := s.RestartReadinessReport(ctx, false)
 	return out, err
 }
 
 func (s *Service) UpdateRestartReadiness(ctx context.Context) (RestartReadinessResponse, int, error) {
-	return s.readRestartReadiness(ctx, func(tx *store.ReadTx, now time.Time, running runningCounts) (domain.RestartReadiness, int, error) {
-		return tx.UpdateRestartReadiness(ctx, now, running)
-	})
+	out, _, kept, err := s.RestartReadinessReport(ctx, true)
+	return out, kept, err
 }
 
-type runningCounts = map[domain.RestartBlockerKind]int
-
-type readinessRead func(*store.ReadTx, time.Time, runningCounts) (domain.RestartReadiness, int, error)
-
-func (s *Service) readRestartReadiness(ctx context.Context, read readinessRead) (RestartReadinessResponse, int, error) {
-	var running runningCounts
+func (s *Service) RestartReadinessReport(
+	ctx context.Context, keepRunningCordoned bool,
+) (RestartReadinessResponse, []store.RestartBlockerDetail, int, error) {
+	var running []store.RestartBlockerDetail
 	if s.runningWork != nil {
 		running = s.runningWork()
 	}
-	var (
-		readiness domain.RestartReadiness
-		kept      int
-	)
+	var report store.RestartReadinessReport
 	if err := s.store.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
-		readiness, kept, err = read(tx, s.now().UTC(), running)
+		report, err = tx.RestartReadinessReport(ctx, s.now().UTC(), running, keepRunningCordoned)
 		return err
 	}); err != nil {
-		return RestartReadinessResponse{}, 0, fmt.Errorf("restart readiness: %w", err)
+		return RestartReadinessResponse{}, nil, 0, fmt.Errorf("restart readiness: %w", err)
 	}
+	readiness := report.Readiness
 	out := RestartReadinessResponse{
 		Ready: readiness.Ready, Blockers: readiness.Blockers, AsOf: readiness.AsOf,
 	}
 	if readiness.Drain != nil {
 		out.Drain = &UpdateDrainResponse{Since: readiness.Drain.OccurredAt, Forced: readiness.Drain.Forced}
 	}
-	return out, kept, nil
+	return out, report.Details, report.CordonedLaunchesKept, nil
 }
 
 func (h httpHandler) getRestartReadiness(w http.ResponseWriter, r *http.Request, _ domain.DeviceID) {
