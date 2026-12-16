@@ -376,8 +376,12 @@ func (c *Coordinator) ApplyPartial(
 		if err != nil {
 			return err
 		}
+		enrollment, err := tx.GetClientEnrollment(ctx, stored.Collector)
+		if err != nil {
+			return err
+		}
 		var ok bool
-		if applied, ok = applyPartial(stored, reading); !ok {
+		if applied, ok = applyPartial(stored, reading, enrollment.HarnessClient); !ok {
 			needsCollection = true
 			return errDiscarded
 		}
@@ -641,7 +645,7 @@ func (c *Coordinator) collect(ctx context.Context, pool domain.UsagePoolID, runn
 		callErr error
 	)
 	if generation == 0 {
-		callErr = fmt.Errorf("collector %s has no enrollment generation", enrollment.ID)
+		callErr = errors.New("the collector has no credential generation. Check its enrollment and retry")
 	} else {
 		result, callErr = collector.CollectUsage(ctx, runnerio.UsageCollectionRequest{
 			Enrollment: enrollment, Generation: generation,
@@ -665,7 +669,10 @@ func (c *Coordinator) collect(ctx context.Context, pool domain.UsagePoolID, runn
 			return err
 		}
 		held = stored
-		if stored.Collector != record.Collector {
+		c.mu.Lock()
+		superseded := c.inflight[pool].epoch != c.epochs[pool]
+		c.mu.Unlock()
+		if superseded || stored.Collector != record.Collector {
 			return errCollectorChanged
 		}
 		if !sameReadings(stored.Windows, record.Windows) {

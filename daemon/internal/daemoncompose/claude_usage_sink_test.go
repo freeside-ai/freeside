@@ -21,9 +21,14 @@ func TestUsageCollectorsForProduction(t *testing.T) {
 	t.Parallel()
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
 	collectors, claude, err := usageCollectorsFor(st, StartOptions{})
-	if err != nil || claude == nil || len(collectors) != 1 ||
+	if err != nil || claude == nil || len(collectors) != 2 ||
+		collectors[domain.HarnessClientCodexCLI] == nil ||
 		collectors[domain.HarnessClientClaudeCode] != ward.UsageCollector(claude) {
-		t.Fatalf("usageCollectorsFor = %v, %v, %v; want the Claude collector alone", collectors, claude, err)
+		t.Fatalf("usageCollectorsFor = %v, %v, %v; want Claude and Codex", collectors, claude, err)
+	}
+	answer, err := collectors[domain.HarnessClientCodexCLI].CollectUsage(t.Context(), runnerio.UsageCollectionRequest{})
+	if err != nil || answer.Availability != domain.AvailabilityUnsupported || !strings.Contains(answer.Detail, "pinned") {
+		t.Fatalf("unconfigured Codex = %+v, %v", answer, err)
 	}
 	injected := map[domain.HarnessClientKind]ward.UsageCollector{domain.HarnessClientCodexCLI: &blockingUsageCollector{}}
 	collectors, claude, err = usageCollectorsFor(st, StartOptions{UsageCollectors: injected})
@@ -58,7 +63,7 @@ func TestUsageCollectorsForAddsAntigravityOnlyForAnUnattendedCLIHeldReviewer(t *
 				t.Fatalf("usageCollectorsFor = %v, %v, %v; want the Claude collector", collectors, claude, err)
 			}
 			antigravity, ok := collectors[domain.HarnessClientAntigravityCLI].(ward.AntigravityUsageCollector)
-			if ok != tc.want || len(collectors) != map[bool]int{true: 2, false: 1}[tc.want] {
+			if ok != tc.want || collectors[domain.HarnessClientCodexCLI] == nil || len(collectors) != map[bool]int{true: 3, false: 2}[tc.want] {
 				t.Fatalf("collectors = %v, want an Antigravity collector: %t", collectors, tc.want)
 			}
 			if ok && (antigravity.Image != tc.claude.ReviewImage || antigravity.Gate == nil || antigravity.HomeVolume == nil) {

@@ -535,6 +535,72 @@ skips cleanup. Until the volume is seeded the synthetic `auth.json` also sits
 in a host temporary file; the manifest's `host_snapshot_copy` entry holds its
 path, and reads `removed` once the test deletes that file after seeding.
 
+## Read Codex Subscription Usage
+
+On macOS the daemon uses the host Codex executable and SHA-256 pin from
+the cordon settings and the review input root. It needs an enabled Codex
+OAuth enrollment with its current private store under that root. No review
+image, running reviewer, Ward, or model turn is needed. Open Usage and
+choose Refresh. Scheduled collection uses the same reader. Installed
+daemons can read the pin and input root from instance settings even
+with execution paused or no enabled project.
+
+The daemon holds the identity against mutation while it checks the current
+generation, account, and store digest. It stages the pinned binary in a
+private directory and gives it a read-only copy of the access credentials
+with an empty refresh token. The access JWT needs seven minutes remaining
+at launch. A short or unreadable lifetime defers the read. Leave renewal
+to the enrollment owner. Failed attempts keep the previous observation
+times and show a reason in Usage.
+
+**After rotation**, `renew-codex` and proactive review refresh can replace
+the file without recording its new digest (#1748). The usage reader then
+refuses that store until a matching generation is recorded. Check the
+enrollment before retrying. Never update a digest by hand.
+
+Seatbelt limits the CLI to a temporary home, an empty working directory,
+system runtime files, and the local relay port. Only the relay can send
+`GET https://chatgpt.com/backend-api/wham/usage`. It refuses redirects,
+ancillary calls, and reset-credit operations. A refresh attempt invalidates
+the result. The available credit count, when reported, appears separately
+in the attempt detail.
+
+An abrupt daemon kill can leave the private temporary directory with a
+still-valid access snapshot. Treat residual `freeside-usage-*` directories
+as sensitive. Never attach their contents to a report. See #4814.
+
+### Verify a CLI Pin Offline
+
+Set the two variables to the absolute executable path and the independently
+verified lowercase SHA-256 from the installation. Run from the repo root.
+The test uses synthetic credentials and a loopback responder. It needs to
+start its own Seatbelt profile outside any enclosing sandbox.
+
+```sh
+FREESIDE_CODEX_USAGE_LIVE_CLI="$CODEX_CLI" \
+FREESIDE_CODEX_USAGE_LIVE_SHA256="$CODEX_CLI_SHA256" \
+bash scripts/check.sh daemon test -- ./internal/exec/codex \
+  -run '^TestPinnedUsageLoopback$' -count=1 -v
+```
+
+### Compare With a Live Subscription
+
+Only with separate operator authorization, use an isolated installation
+with an already enrolled test subscription and no simultaneous renewal.
+Record the CLI version and pin. Compare the enrolled file's digest, inode,
+and modification time before and after each read locally. Keep credentials,
+digests of credentials, account IDs, and raw responses out of reports.
+
+1. Open the same account's provider usage display. In Freeside, refresh
+   the idle pool twice. Compare each used percentage, duration, plan, and
+   reset instant in UTC, including any model-specific limits. Compare reset
+   credits separately. Verify that the observation time advances.
+2. Check both attempts succeeded. A token endpoint attempt fails the read
+   even when the CLI returns limits. Confirm the enrolled file is unchanged.
+   Stop on any renewal attempt or store change.
+3. Restart the test installation and verify that the saved times survive
+   and another idle refresh succeeds. Do not redeem credits or start a turn.
+
 ## Codex Usage Spike
 
 `TestLiveCodexUsage` measures Codex **0.147.0** `app-server`

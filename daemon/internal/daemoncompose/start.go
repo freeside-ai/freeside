@@ -66,6 +66,7 @@ type StartOptions struct {
 	MemoryBudgetMiB           int
 	Logger                    *slog.Logger
 	Claude                    *ClaudeDriverConfig
+	pausedCodexUsage          runnerio.UsageCollector
 	AppAuthority              AppAuthority
 	StoredExecution           *StoredExecution
 	ListenWait                *ListenWait
@@ -298,6 +299,9 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 			}
 		}
 		if !gated.Runs() {
+			if cfg.Claude != nil && cfg.UsageCollectors == nil {
+				cfg.pausedCodexUsage = codexUsageCollector(st, cfg.Claude)
+			}
 			cfg.Claude = nil
 		}
 	} else if storedProceeds && authorityLock != nil {

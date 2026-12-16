@@ -36,6 +36,15 @@ func seedUsageEnrollmentWithMethod(
 	pool domain.UsagePoolID, harness domain.HarnessClientKind, method domain.AuthMethod, at time.Time,
 ) {
 	t.Helper()
+	seedUsageStore(t, st, identity, enrollment, pool, harness, method, at, "store-"+string(enrollment), usageManifest)
+}
+
+func seedUsageStore(
+	t *testing.T, st *store.Store, identity domain.AuthIdentityID, enrollment domain.ClientEnrollmentID,
+	pool domain.UsagePoolID, harness domain.HarnessClientKind, method domain.AuthMethod, at time.Time,
+	path string, digest domain.Digest,
+) {
+	t.Helper()
 	ctx := t.Context()
 	account := "acct-" + string(identity)
 	record := domain.ClientEnrollment{
@@ -60,14 +69,14 @@ func seedUsageEnrollmentWithMethod(
 			return err
 		}
 		binding := &domain.LeaseGenerationBinding{
-			EnrollmentID: enrollment, AuthStoreVolume: "store-" + string(enrollment), StoreManifestDigest: new(usageManifest),
+			EnrollmentID: enrollment, AuthStoreVolume: path, StoreManifestDigest: &digest,
 		}
 		lease, err := tx.AcquireAuthStoreMutationLeaseBound(ctx, identity, "seed", binding, at, at.Add(time.Minute))
 		if err != nil {
 			return err
 		}
 		entry := domain.EnrollmentGeneration{
-			EnrollmentID: enrollment, AuthStoreVolume: binding.AuthStoreVolume, StoreManifestDigest: new(usageManifest),
+			EnrollmentID: enrollment, AuthStoreVolume: binding.AuthStoreVolume, StoreManifestDigest: &digest,
 			LeaseFence: lease.Fence, AccountBinding: account, RecordedAt: at,
 		}
 		if record.AuthMethod == domain.AuthMethodOAuth {

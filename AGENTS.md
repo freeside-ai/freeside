@@ -727,7 +727,7 @@ lists only the names resolved against it. All under `daemon/`:
   transcript, which capabilities the cordoned review launch proved),
   `internal/exec/codex/` (a cordoned Codex review's arguments, its proof
   launch, and the judge whose verdict decides which capabilities its row
-  proves),
+  proves, and the pinned usage reader's sandbox and provider relay),
   `internal/daemoncompose/cordon_desktop.go` (decides whether a conformance
   pass may capture and type on a host's desktop, or a desktop-control run
   may be using it),
@@ -1158,6 +1158,10 @@ lists only the names resolved against it. All under `daemon/`:
   `internal/operations/credential_integrity.go`,
   `internal/daemoncompose/claude_token_store.go` (opens the host Claude
   token store under the daemon's state directory),
+  `internal/daemoncompose/claude_usage_sink.go` (selects the host Codex
+  usage reader and binds its CLI pin and credential root),
+  `internal/daemoncompose/start.go` (retains the configured Codex usage
+  reader when execution is gated),
   `internal/daemoncompose/credential_integrity.go` (the live probe that
   reads host Claude token entries, setup-token volumes, and Codex stores),
   `internal/daemoncompose/judgment_credential.go`, and in
