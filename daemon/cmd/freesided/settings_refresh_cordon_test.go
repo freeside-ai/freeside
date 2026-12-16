@@ -18,13 +18,16 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
 type fakeCordonInstall struct {
-	home       string
-	codexAsked []bool
+	home        string
+	codexAsked  []bool
+	codex       *cordon.PinSource
+	codexSigned error
 }
 
 func newFakeCordonInstall(t *testing.T) *fakeCordonInstall {
@@ -62,19 +65,51 @@ func (f *fakeCordonInstall) install(t *testing.T, version, body string) (path, d
 	return resolved, hex.EncodeToString(sum[:])
 }
 
+func (f *fakeCordonInstall) installCodex(t *testing.T, version, body string) (path, digest string) {
+	t.Helper()
+	if f.codex == nil {
+		f.codex = &cordon.PinSource{
+			Name: "the Codex CLI", Link: filepath.Join(f.home, "bin", "codex"),
+			Root:   filepath.Join(f.home, "Caskroom", "codex"),
+			Signed: func(string) error { return f.codexSigned }, WatchTop: f.home,
+		}
+	}
+	path = filepath.Join(f.codex.Root, version, "codex")
+	for _, dir := range []string{filepath.Dir(path), filepath.Dir(f.codex.Link)} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	execfixture.Write(t, path, []byte(body), 0o755)
+	_ = os.Remove(f.codex.Link)
+	if err := os.Symlink(path, f.codex.Link); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte(body))
+	return path, hex.EncodeToString(sum[:])
+}
+
 func (f *fakeCordonInstall) sources(codex bool) (cordon.PinSource, *cordon.PinSource, error) {
 	f.codexAsked = append(f.codexAsked, codex)
 	source := cordon.ClaudePinSource(f.home)
 	source.Signed = func(string) error { return nil }
 	source.WatchTop = f.home
-	return source, nil, nil
+	if !codex || f.codex == nil {
+		return source, nil, nil
+	}
+	codexSource := *f.codex
+	return source, &codexSource, nil
 }
 
-func openRefreshStore(t *testing.T) *store.Store {
+func openRefreshStore(t *testing.T) (*store.Store, string) {
 	t.Helper()
-	dbPath := filepath.Join(t.TempDir(), "freeside.db")
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(dir, "freeside.db")
 	seedTemplateStore(t, dbPath)
-	return storetest.Open(t, dbPath, store.Options{})
+	return storetest.Open(t, dbPath, store.Options{}), dir
 }
 
 func appendInstanceSection(t *testing.T, st *store.Store, section domain.InstanceSettingsSection, value string) {
@@ -131,7 +166,7 @@ func TestConfirmCordonRefreshQuotesInstalledAndSavedPaths(t *testing.T) {
 func TestRefreshCordonSavesOnlyTheConfirmedInstalledBuilds(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	st := openRefreshStore(t)
+	st, stateDir := openRefreshStore(t)
 	fake := newFakeCordonInstall(t)
 	oldPath, oldDigest := fake.install(t, "2.0.0", "old build")
 
@@ -157,7 +192,7 @@ func TestRefreshCordonSavesOnlyTheConfirmedInstalledBuilds(t *testing.T) {
 
 	appendInstanceSection(t, st, domain.InstanceSectionExecutionHostLauncher, `{"socket":"/var/run/freeside/launcher.sock"}`)
 	_, before := savedCordon(t, st)
-	if _, err := saveCordonRefresh(ctx, st, fake.sources, proposal, nil, "cli:operator", time.Now()); err == nil ||
+	if _, err := saveCordonRefresh(ctx, st, fake.sources, stateDir, proposal, nil, "cli:operator", time.Now()); err == nil ||
 		!strings.Contains(err.Error(), "run the refresh again") {
 		t.Fatalf("save over a concurrent settings change = %v, want a refusal", err)
 	}
@@ -170,7 +205,7 @@ func TestRefreshCordonSavesOnlyTheConfirmedInstalledBuilds(t *testing.T) {
 		t.Fatal(err)
 	}
 	fake.install(t, "2.2.0", "newer build")
-	if _, err := saveCordonRefresh(ctx, st, fake.sources, proposal, nil, "cli:operator", time.Now()); err == nil ||
+	if _, err := saveCordonRefresh(ctx, st, fake.sources, stateDir, proposal, nil, "cli:operator", time.Now()); err == nil ||
 		!strings.Contains(err.Error(), "changed after they were shown") {
 		t.Fatalf("save after the install moved = %v, want a refusal", err)
 	}
@@ -183,7 +218,7 @@ func TestRefreshCordonSavesOnlyTheConfirmedInstalledBuilds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	saved, err := saveCordonRefresh(ctx, st, fake.sources, proposal, nil, "cli:operator", time.Now())
+	saved, err := saveCordonRefresh(ctx, st, fake.sources, stateDir, proposal, nil, "cli:operator", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,6 +227,9 @@ func TestRefreshCordonSavesOnlyTheConfirmedInstalledBuilds(t *testing.T) {
 		settings.Projects != "/Users/run/projects" ||
 		!slices.Equal(settings.ProtectedRoots, []string{"/Users/owner/.freeside-deputy"}) {
 		t.Fatalf("saved %+v as revision %d, settings %+v", saved, revision, settings)
+	}
+	if _, err := os.Lstat(filepath.Join(stateDir, "cordon-tools")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a refresh without a Codex pin made a Codex copy: %v", err)
 	}
 
 	proposal, err = proposeCordonRefresh(ctx, st, fake.sources, refreshStatus(true, want))
@@ -202,7 +240,7 @@ func TestRefreshCordonSavesOnlyTheConfirmedInstalledBuilds(t *testing.T) {
 	appendInstanceSection(t, st, domain.InstanceSectionCordon, `{"agent_cli":"`+newPath+`","agent_cli_sha256":"`+
 		newDigest+`","projects":"/Users/run/projects","codex_cli":"/opt/codex","codex_cli_sha256":"`+oldDigest+`"}`)
 	_, proposal.SourceRevision = savedCordon(t, st)
-	if _, err := saveCordonRefresh(ctx, st, fake.sources, proposal, nil, "cli:operator", time.Now()); err == nil {
+	if _, err := saveCordonRefresh(ctx, st, fake.sources, stateDir, proposal, nil, "cli:operator", time.Now()); err == nil {
 		t.Fatal("a proposal omitting the configured Codex pin succeeded")
 	}
 	if got, rev := savedCordon(t, st); rev != proposal.SourceRevision || got.CodexCLI != "/opt/codex" {
@@ -214,7 +252,7 @@ func TestRefreshCordonPausesProdInTheSaveWrite(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	setup := func(t *testing.T) (*store.Store, *fakeCordonInstall, cordon.Pins) {
-		st := openRefreshStore(t)
+		st, _ := openRefreshStore(t)
 		fake := newFakeCordonInstall(t)
 		oldPath, oldDigest := fake.install(t, "2.0.0", "old build")
 		appendInstanceSection(t, st, domain.InstanceSectionCordon, `{"agent_cli":"`+oldPath+`","agent_cli_sha256":"`+
@@ -230,7 +268,7 @@ func TestRefreshCordonPausesProdInTheSaveWrite(t *testing.T) {
 		if err != nil || !proposal.Restart {
 			t.Fatalf("proposal %+v, %v; want a restart", proposal, err)
 		}
-		saved, err := saveCordonRefresh(ctx, st, fake.sources, proposal, status, "cli:operator", time.Now())
+		saved, err := saveCordonRefresh(ctx, st, fake.sources, t.TempDir(), proposal, status, "cli:operator", time.Now())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -253,7 +291,7 @@ func TestRefreshCordonPausesProdInTheSaveWrite(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := saveCordonRefresh(ctx, st, fake.sources, proposal, status, "cli:operator", time.Now()); err == nil {
+			if _, err := saveCordonRefresh(ctx, st, fake.sources, t.TempDir(), proposal, status, "cli:operator", time.Now()); err == nil {
 				t.Fatalf("executes %t: save under another pause succeeded", executes)
 			}
 			if settings, after := savedCordon(t, st); after != before || settings.AgentCLI != old.AgentCLI {
@@ -276,7 +314,7 @@ func TestRefreshCordonPausesProdInTheSaveWrite(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := saveCordonRefresh(ctx, st, fake.sources, proposal, status, "cli:operator", time.Now()); !errors.Is(err, store.ErrUpdateDrainInForce) {
+			if _, err := saveCordonRefresh(ctx, st, fake.sources, t.TempDir(), proposal, status, "cli:operator", time.Now()); !errors.Is(err, store.ErrUpdateDrainInForce) {
 				t.Fatalf("save under an update drain = %v", err)
 			}
 			if _, rev := savedCordon(t, st); rev != proposal.SourceRevision {
@@ -292,9 +330,174 @@ func TestRefreshCordonPausesProdInTheSaveWrite(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		saved, err := saveCordonRefresh(ctx, st, fake.sources, proposal, status, "cli:operator", time.Now())
+		saved, err := saveCordonRefresh(ctx, st, fake.sources, t.TempDir(), proposal, status, "cli:operator", time.Now())
 		if err != nil || !saved.Restart || saved.OwnedPause != 0 || saved.Revision == 0 {
 			t.Fatalf("saved %+v, %v; want a saved revision and a restart without a pause", saved, err)
+		}
+	})
+}
+
+func TestRefreshCordonRetainsTheApprovedCodexBeforeItsProof(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	setup := func(t *testing.T) (*store.Store, string, *fakeCordonInstall, cordon.Pins) {
+		t.Helper()
+		st, dir := openRefreshStore(t)
+		fake := newFakeCordonInstall(t)
+		agentPath, agentDigest := fake.install(t, "2.0.0", "agent build")
+		oldCodex, oldDigest := fake.installCodex(t, "1.0.0", "old codex")
+		appendInstanceSection(t, st, domain.InstanceSectionCordon, `{"agent_cli":"`+agentPath+`","agent_cli_sha256":"`+
+			agentDigest+`","projects":"/Users/run/projects","codex_cli":"`+oldCodex+`","codex_cli_sha256":"`+oldDigest+`"}`)
+		return st, dir, fake, cordon.Pins{
+			AgentCLI: agentPath, AgentCLISHA256: agentDigest, CodexCLI: oldCodex, CodexCLISHA256: oldDigest,
+		}
+	}
+	retained := func(stateDir, digest string) string {
+		return filepath.Join(stateDir, "cordon-tools", digest, "codex")
+	}
+	requireApproved := func(t *testing.T, st *store.Store, stateDir, source, digest string) {
+		t.Helper()
+		if err := os.Rename(filepath.Dir(source), filepath.Dir(source)+".removed"); err != nil {
+			t.Fatal(err)
+		}
+		settings, _ := savedCordon(t, st)
+		if settings.CodexCLI != source || settings.CodexCLISHA256 != digest {
+			t.Fatalf("saved Codex %q (%s), want the approved source %q (%s)",
+				settings.CodexCLI, settings.CodexCLISHA256, source, digest)
+		}
+		body, err := os.ReadFile(retained(stateDir, digest))
+		if err != nil || string(body) != "approved codex" {
+			t.Fatalf("protected Codex copy = %q, %v; want the approved build", body, err)
+		}
+		if info, err := os.Stat(retained(stateDir, digest)); err != nil || info.Mode().Perm() != 0o500 {
+			t.Fatalf("protected Codex copy mode = %v, %v; want 0500", info, err)
+		}
+	}
+
+	t.Run("offline through a database alias", func(t *testing.T) {
+		st, dir, fake, _ := setup(t)
+		source, digest := fake.installCodex(t, "1.1.0", "approved codex")
+		alias := filepath.Join(t.TempDir(), "alias.db")
+		if err := os.Symlink(filepath.Join(dir, "freeside.db"), alias); err != nil {
+			t.Fatal(err)
+		}
+		opened := ""
+		openCtx := context.WithValue(ctx, directStoreOpenerKey{}, directStoreOpener(
+			func(ctx context.Context, path string, opts store.Options, _ storeOpenMode) (*store.Store, error) {
+				opened = path
+				return store.OpenExisting(ctx, path, opts)
+			}))
+		var stdout bytes.Buffer
+		if err := runSettingsRefreshCordonCommand(openCtx, []string{"refresh-cordon", "-db", alias, "-yes"},
+			fake.sources, nil, &stdout, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		if opened != filepath.Join(dir, "freeside.db") {
+			t.Fatalf("offline refresh opened %q, want the canonical database", opened)
+		}
+		requireApproved(t, st, dir, source, digest)
+	})
+
+	t.Run("online into the daemon's own state directory", func(t *testing.T) {
+		st, dbDir, fake, _ := setup(t)
+		stateDir, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		source, digest := fake.installCodex(t, "1.1.0", "approved codex")
+		got, err := cordonRefreshInDaemon(ctx, st, nil, fake.sources, stateDir,
+			cordonRefreshRequest{Phase: cordonRefreshDiscover})
+		if err != nil {
+			t.Fatal(err)
+		}
+		proposal := got.(cordonRefreshProposal)
+		if _, err := cordonRefreshInDaemon(ctx, st, nil, fake.sources, stateDir,
+			cordonRefreshRequest{Phase: cordonRefreshSave, Proposal: &proposal}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(filepath.Join(dbDir, "cordon-tools")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("online refresh wrote beside the database: %v", err)
+		}
+		requireApproved(t, st, stateDir, source, digest)
+	})
+
+	t.Run("executing prod pauses after the copy", func(t *testing.T) {
+		st, dir, fake, old := setup(t)
+		source, digest := fake.installCodex(t, "1.1.0", "approved codex")
+		status := refreshStatus(true, old)
+		proposal, err := proposeCordonRefresh(ctx, st, fake.sources, status)
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved, err := saveCordonRefresh(ctx, st, fake.sources, dir, proposal, status, "cli:operator", time.Now())
+		if err != nil || saved.OwnedPause == 0 {
+			t.Fatalf("saved %+v, %v; want the owned pause", saved, err)
+		}
+		requireApproved(t, st, dir, source, digest)
+	})
+
+	t.Run("a failure before commit keeps the old pin", func(t *testing.T) {
+		st, dir, fake, old := setup(t)
+		_, digest := fake.installCodex(t, "1.1.0", "approved codex")
+		propose := func(t *testing.T) cordonRefreshProposal {
+			t.Helper()
+			proposal, err := proposeCordonRefresh(ctx, st, fake.sources, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return proposal
+		}
+		refused := func(t *testing.T, proposal cordonRefreshProposal, want string) {
+			t.Helper()
+			if _, err := saveCordonRefresh(ctx, st, fake.sources, dir, proposal, nil, "cli:operator", time.Now()); err == nil ||
+				!strings.Contains(err.Error(), want) {
+				t.Fatalf("save = %v, want a refusal naming %q", err, want)
+			}
+			settings, revision := savedCordon(t, st)
+			if pause, err := daemoncompose.ReadExecutionPause(ctx, st); err != nil || pause != nil ||
+				settings.CodexCLISHA256 != old.CodexCLISHA256 {
+				t.Fatalf("refused save left revision %d, Codex %s, pause %+v (%v)", revision, settings.CodexCLISHA256, pause, err)
+			}
+		}
+
+		stale := propose(t)
+		appendInstanceSection(t, st, domain.InstanceSectionExecutionHostLauncher, `{"socket":"/var/run/freeside/launcher.sock"}`)
+		refused(t, stale, "run the refresh again")
+		if _, err := os.Lstat(filepath.Join(dir, "cordon-tools")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("a stale proposal made a Codex copy: %v", err)
+		}
+
+		proposal := propose(t)
+		blocker := filepath.Join(dir, "cordon-tools")
+		if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		refused(t, proposal, "private copy")
+		if err := os.Remove(blocker); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.MkdirAll(filepath.Dir(retained(dir, digest)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		execfixture.Write(t, retained(dir, digest), []byte("approved codex"), 0o500)
+		fake.codexSigned = errors.New("no vendor signature")
+		refused(t, proposal, "no vendor signature")
+		fake.codexSigned = nil
+
+		if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+			return tx.RecordUpdateDrainTransition(ctx, domain.UpdateDrainTransition{
+				State: domain.UpdateDrainDraining, Build: undoDrainBuild, OccurredAt: time.Now().UTC(),
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(retained(dir, digest)); err != nil {
+			t.Fatal(err)
+		}
+		refused(t, proposal, "drain")
+		if body, err := os.ReadFile(retained(dir, digest)); err != nil || string(body) != "approved codex" {
+			t.Fatalf("copy kept by a refused save = %q, %v; want the complete approved build", body, err)
 		}
 	})
 }
