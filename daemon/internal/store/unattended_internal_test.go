@@ -15,6 +15,69 @@ func healthPosturePtr(posture domain.HealthPosture) *domain.HealthPosture {
 	return &posture
 }
 
+func TestOpenAttentionColumnsRecheckUnpublishedChanges(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st := openTemplateStoreAt(t, filepath.Join(t.TempDir(), "store.db"), Options{ExclusiveLocking: true})
+	item := attentionItemForRun(t, "item", "run")
+	if err := st.Write(ctx, func(tx *WriteTx) error { return putTestAttentionItem(ctx, tx, &item) }); err != nil {
+		t.Fatal(err)
+	}
+	check := func(tx *ReadTx) error {
+		items, err := tx.ListAllOpenAttentionItems(ctx)
+		if err == nil && (len(items) != 1 || items[0].ID != item.ID) {
+			t.Fatalf("items = %v", items)
+		}
+		return err
+	}
+	if err := st.Read(ctx, check); err != nil {
+		t.Fatal(err)
+	}
+	const hide = `UPDATE attention_items SET status='expired'`
+	if err := st.Read(ctx, func(tx *ReadTx) error {
+		if err := check(tx); err != nil {
+			return err
+		}
+		if _, err := tx.tx.ExecContext(ctx, hide); err != nil {
+			return err
+		}
+		return check(tx)
+	}); !errors.Is(err, errRowInconsistent) {
+		t.Fatalf("same transaction: %v", err)
+	}
+	if err := st.Read(ctx, check); err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+	if err := st.WriteInternal(ctx, func(tx *InternalTx) error {
+		_, err := tx.tx.ExecContext(ctx, hide)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Read(ctx, check); !errors.Is(err, errRowInconsistent) {
+		t.Fatalf("internal change: %v", err)
+	}
+	undo := errors.New("undo repair")
+	if err := st.Read(ctx, func(tx *ReadTx) error {
+		if _, err := tx.tx.ExecContext(ctx, `UPDATE attention_items SET status='open'`); err != nil {
+			return err
+		}
+		if err := check(tx); err != nil {
+			return err
+		}
+		return undo
+	}); !errors.Is(err, undo) {
+		t.Fatal(err)
+	}
+	if err := st.Read(ctx, check); !errors.Is(err, errRowInconsistent) {
+		t.Fatalf("rolled-back repair: %v", err)
+	}
+	st.db.SetMaxIdleConns(0)
+	if err := st.Read(ctx, check); !errors.Is(err, errRowInconsistent) {
+		t.Fatalf("replacement connection: %v", err)
+	}
+}
+
 func TestAttentionHealthPostureReconstructionFailsClosed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

@@ -16,10 +16,15 @@ type ServerState struct {
 }
 
 type ReadTx struct {
+	reuseAttentionCheck                 bool
 	tx                                  *sql.Tx
 	initialAttemptAuthorities           map[initialAttemptAuthorityKey]bool
 	publicationSuccessorReads           map[string]domain.PublicationSuccessor
 	taskReads                           map[domain.TaskID]Snapshotted[domain.Task]
+	subjectTasks                        map[domain.RunID]subjectTaskBinding
+	attentionDetails                    map[domain.ItemID]attentionDetail
+	checkedClosures                     []TaskWorkflowClosure
+	projectNames                        map[domain.ProjectID]domain.DisplayName
 	reviewValidation                    reviewValidationState
 	readyItemPRBindingReads             int
 	approvedRecipes                     map[domain.Digest]bool
@@ -147,9 +152,12 @@ func (s *Store) read(ctx context.Context, kind TxKind, setup func(*ReadTx), fn f
 	defer func() { finish(committed) }()
 	defer func() { _ = tx.Rollback() }()
 	readTx := s.newReadTx(tx)
+	readTx.reuseAttentionCheck = s.reuseAttentionCheck
 	readTx.initialAttemptAuthorities = make(map[initialAttemptAuthorityKey]bool)
 	readTx.publicationSuccessorReads = make(map[string]domain.PublicationSuccessor)
 	readTx.taskReads = make(map[domain.TaskID]Snapshotted[domain.Task])
+	readTx.subjectTasks = make(map[domain.RunID]subjectTaskBinding)
+	readTx.projectNames = make(map[domain.ProjectID]domain.DisplayName)
 	readTx.reviewValidation.marks = newReviewValidationMarks()
 	if setup != nil {
 		setup(&readTx)

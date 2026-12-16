@@ -53,7 +53,11 @@ func (w *productionPublicationWorkflow) observeClosedWorkflows(ctx context.Conte
 	for _, closure := range closures {
 		for _, runID := range closure.RunIDs {
 			var err error
-			w.holdRuns([]domain.RunID{runID}, func() { err = w.observeClosedRun(ctx, runID) })
+			done := w.runs.start(runID, func() { err = w.observeClosedRun(ctx, runID) }, nil)
+			if done == nil {
+				continue
+			}
+			<-done
 			if err != nil {
 				return err
 			}

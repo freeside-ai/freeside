@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
@@ -69,62 +70,106 @@ func (e *Engine) StartFakeRun(ctx context.Context, spec FakeRunSpec) (domain.Run
 	return existing, nil
 }
 
-func (e *Engine) reconcileRuns(ctx context.Context) (int, error) {
-	var runs []store.Snapshotted[domain.Run]
-	err := e.store.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
-		runs, err = tx.ListRuns(ctx)
-		return err
+type workflowRun struct {
+	run      domain.Run
+	gateErr  error
+	approval *domain.AttentionItem
+}
+
+func (entry workflowRun) requireOpen(ctx context.Context, st *store.Store) error {
+	if len(entry.run.Stages) == 0 {
+		return entry.gateErr
+	}
+	return st.Read(ctx, func(tx *store.ReadTx) error {
+		return tx.RequireRunWorkflowOpen(ctx, entry.run.ID)
 	})
+}
+
+func (e *Engine) workflowRuns(ctx context.Context) ([]workflowRun, error) {
+	var runs []workflowRun
+	var pending []int
+	err := e.store.Read(ctx, func(tx *store.ReadTx) error {
+		snapshots, err := tx.ListRuns(ctx)
+		if err != nil {
+			return err
+		}
+		for _, snap := range snapshots {
+			entry := workflowRun{run: snap.Value}
+			if len(entry.run.Stages) == 0 {
+				entry.gateErr = tx.RequireRunWorkflowOpen(ctx, entry.run.ID)
+				if entry.gateErr == nil {
+					pending = append(pending, len(runs))
+				}
+			}
+			runs = append(runs, entry)
+		}
+		return nil
+	})
+	if err != nil || len(pending) == 0 {
+		return runs, err
+	}
+	err = e.signet.ReadAttentionItems(ctx, func(get signet.AttentionItemLookup) error {
+		for _, i := range pending {
+			entry := &runs[i]
+			marker, err := get(initialItemID(entry.run.ID))
+			entry.approval, entry.gateErr = fakeRunApproval(entry.run, marker, err)
+		}
+		return nil
+	})
+	return runs, err
+}
+
+func (e *Engine) reconcileRuns(ctx context.Context) (int, error) {
+	runs, err := e.workflowRuns(ctx)
 	if err != nil {
 		return 0, err
 	}
-
 	transitions := 0
-	for _, snapshotted := range runs {
-		if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
-			return tx.RequireRunWorkflowOpen(ctx, snapshotted.Value.ID)
-		}); errors.Is(err, store.ErrTaskWorkflowClosed) {
+	for _, entry := range runs {
+		if err := entry.requireOpen(ctx, e.store); errors.Is(err, store.ErrTaskWorkflowClosed) {
 			continue
 		} else if err != nil {
 			return transitions, err
 		}
-		owned, err := e.ownsFakeRun(ctx, snapshotted.Value)
+		approval, err := entry.fakeRunApproval(ctx, e.signet)
 		if err != nil {
 			return transitions, err
 		}
-		if !owned {
+		if approval == nil || approval.Status != domain.StatusResolved {
 			continue
 		}
-		advanced, err := e.reconcileRun(ctx, snapshotted.Value)
+		advanced, err := e.reconcileRun(ctx, entry.run)
 		if errors.Is(err, store.ErrTaskWorkflowClosed) {
 			continue
 		}
 		if err != nil {
-			return transitions, fmt.Errorf("run %q: %w", snapshotted.Value.ID, err)
+			return transitions, fmt.Errorf("run %q: %w", entry.run.ID, err)
 		}
 		transitions += advanced
 	}
 	return transitions, nil
 }
 
-func (e *Engine) ownsFakeRun(ctx context.Context, run domain.Run) (bool, error) {
-	marker, err := e.signet.GetAttentionItem(ctx, initialItemID(run.ID))
+func (entry workflowRun) fakeRunApproval(ctx context.Context, service *signet.Service) (*domain.AttentionItem, error) {
+	if len(entry.run.Stages) == 0 {
+		return entry.approval, entry.gateErr
+	}
+	marker, err := service.GetAttentionItem(ctx, initialItemID(entry.run.ID))
+	return fakeRunApproval(entry.run, marker, err)
+}
+
+func fakeRunApproval(run domain.Run, marker signet.AttentionItemSnapshot, err error) (*domain.AttentionItem, error) {
 	if errors.Is(err, store.ErrNotFound) {
-		return false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("find workflow marker for run %q: %w", run.ID, err)
+		return nil, fmt.Errorf("find workflow marker for run %q: %w", run.ID, err)
 	}
-	names, err := displayNames(ctx, e.store, run.ProjectID, runSubject(run))
-	if err != nil {
-		return false, err
-	}
-	if !sameWorkflowItem(marker.Item, initialItem(run, names)) {
-		return false, fmt.Errorf("workflow marker for run %q disagrees with its binding: %w",
+	if !sameWorkflowItem(marker.Item, initialItem(run, marker.Item.DisplayNames)) {
+		return nil, fmt.Errorf("workflow marker for run %q disagrees with its binding: %w",
 			run.ID, domain.ErrParentKeyMismatch)
 	}
-	return true, nil
+	return &marker.Item, nil
 }
 
 func (e *Engine) reconcileRun(ctx context.Context, run domain.Run) (int, error) {
@@ -132,32 +177,12 @@ func (e *Engine) reconcileRun(ctx context.Context, run domain.Run) (int, error) 
 	if err != nil {
 		return 0, err
 	}
-	created, err := e.ensureItem(ctx, initialItem(run, names))
+	feedbackCreated, err := e.ensureItem(ctx, feedbackItem(run, names))
 	if err != nil {
 		return 0, err
 	}
-	transitions := boolCount(created)
-
-	approval, err := e.signet.GetAttentionItem(ctx, initialItemID(run.ID))
-	if err != nil {
-		return transitions, err
-	}
-	if approval.Item.Status != domain.StatusResolved {
-		return transitions, nil
-	}
-
-	feedbackCreated, err := e.ensureItem(ctx, feedbackItem(run, names))
-	if err != nil {
-		return transitions, err
-	}
-	transitions += boolCount(feedbackCreated)
-
 	stageAdded, err := e.ensureFeedbackStage(ctx, run.ID)
-	if err != nil {
-		return transitions, err
-	}
-	transitions += boolCount(stageAdded)
-	return transitions, nil
+	return boolCount(feedbackCreated) + boolCount(stageAdded), err
 }
 
 func (e *Engine) ensureItem(ctx context.Context, want domain.AttentionItem) (bool, error) {

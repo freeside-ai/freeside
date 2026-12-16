@@ -11,6 +11,52 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
+func TestAttentionItemListKeepsViewsOnTheirDecisionSurface(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s := openStoreAt(t, tempDBPath(t), store.Options{ApprovedRecipes: approvedFixtureRecipes()})
+	f := newFixtures(t)
+	seedComprehensionDeps(t, ctx, s, f)
+	surface, err := domain.NewDecisionSurface(f.item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := domain.AttentionItemView{
+		ItemID: f.item.ID, DecisionSurfaceDigest: domain.Digest("sha256:" + strings.Repeat("0", 64)),
+		FirstOpenedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+	}
+	if err := s.Write(ctx, func(tx *store.WriteTx) error { return tx.PutAttentionItemView(ctx, old) }); err != nil {
+		t.Fatal(err)
+	}
+	current := old
+	current.DecisionSurfaceDigest = surface.Digest
+	current.FirstOpenedAt = old.FirstOpenedAt.Add(time.Hour)
+	if err := s.Write(ctx, func(tx *store.WriteTx) error { return tx.PutAttentionItemView(ctx, current) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Read(ctx, func(tx *store.ReadTx) error {
+		if _, err := tx.ListAttentionItems(ctx); err != nil {
+			return err
+		}
+		state, err := tx.ServerState(ctx)
+		if err != nil {
+			return err
+		}
+		for i, want := range []domain.AttentionItemView{current, old} {
+			got, revision, err := tx.GetAttentionItemView(ctx, want.ItemID, want.DecisionSurfaceDigest)
+			if err != nil {
+				return err
+			}
+			if got != want || revision != state.Revision-int64(i) {
+				t.Fatalf("view %+v at %d, want %+v at %d", got, revision, want, state.Revision-int64(i))
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAttentionItemViewPutGet(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

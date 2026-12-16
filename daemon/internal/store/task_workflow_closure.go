@@ -28,22 +28,29 @@ type TaskWorkflowClosure struct {
 }
 
 func (tx *ReadTx) TaskWorkflowEpisode(ctx context.Context, runID domain.RunID) (domain.TaskID, *domain.TaskLifecycleFact, error) {
-	var body []byte
-	if err := tx.tx.QueryRowContext(ctx, `SELECT body FROM runs WHERE id = ?`, runID).Scan(&body); err != nil {
-		return "", nil, notFoundOr(err)
+	binding, ok := tx.subjectTasks[runID]
+	if !ok {
+		var body []byte
+		if err := tx.tx.QueryRowContext(ctx, `SELECT body FROM runs WHERE id = ?`, runID).Scan(&body); err != nil {
+			return "", nil, notFoundOr(err)
+		}
+		run, err := decode[domain.Run](body)
+		if err != nil {
+			return "", nil, err
+		}
+		if err := tx.gateRunTask(ctx, run); err != nil {
+			return "", nil, err
+		}
+		binding = subjectTaskBinding{run.ProjectID, run.TaskID, run.CampaignID}
+		if run.ID == runID {
+			tx.rememberRunBinding(run)
+		}
 	}
-	run, err := decode[domain.Run](body)
+	task, err := tx.GetTask(ctx, binding.taskID)
 	if err != nil {
 		return "", nil, err
 	}
-	if err := tx.gateRunTask(ctx, run); err != nil {
-		return "", nil, err
-	}
-	task, err := tx.GetTask(ctx, run.TaskID)
-	if err != nil {
-		return "", nil, err
-	}
-	ids, err := tx.TaskRunIDs(ctx, run.TaskID)
+	ids, err := tx.TaskRunIDs(ctx, binding.taskID)
 	if err != nil {
 		return "", nil, err
 	}
@@ -61,13 +68,13 @@ func (tx *ReadTx) TaskWorkflowEpisode(ctx context.Context, runID domain.RunID) (
 			return "", nil, errRowInconsistent
 		}
 		migratedCampaign := fact.SourceID == "migration:start" &&
-			fact.CampaignID != nil && run.CampaignID == *fact.CampaignID
+			fact.CampaignID != nil && binding.campaignID == *fact.CampaignID
 		if startIndex <= index || migratedCampaign {
 			start := fact
 			episode = &start
 		}
 	}
-	return run.TaskID, episode, nil
+	return binding.taskID, episode, nil
 }
 
 func (tx *ReadTx) abandonedWorkflowStart(ctx context.Context, taskID domain.TaskID, ordinal int) (domain.TaskLifecycleFact, error) {
@@ -196,9 +203,16 @@ func (tx *ReadTx) RequireRunWorkflowOpen(ctx context.Context, runID domain.RunID
 }
 
 func (tx *ReadTx) requireRunEpisodeOpen(ctx context.Context, runID domain.RunID) error {
-	closures, err := tx.ListTaskWorkflowClosures(ctx)
-	if err != nil || len(closures) == 0 {
-		return err
+	closures := tx.checkedClosures
+	if closures == nil {
+		var err error
+		closures, err = tx.ListTaskWorkflowClosures(ctx)
+		if err != nil || len(closures) == 0 {
+			return err
+		}
+		if tx.taskReads != nil {
+			tx.checkedClosures = closures
+		}
 	}
 	taskID, start, err := tx.TaskWorkflowEpisode(ctx, runID)
 	if err != nil || start == nil {

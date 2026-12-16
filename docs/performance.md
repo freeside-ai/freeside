@@ -123,6 +123,54 @@ proof. Follow four practices before claiming a speedup or regression:
   and marks a run `shared` if another `go test` or `.test` process was seen.
   A `shared` run cannot serve as a baseline.
 
+## Daemon Steady State
+
+Use two clean checkouts containing the same benchmark. Reserve the host
+across warm-up, calibration, and each comparison. Record competing builds
+and load throughout. Discard and repeat contaminated pairs.
+
+```sh
+out=$(mktemp -d)
+export FREESIDE_STEADY=connected
+bench=('^BenchmarkDaemonSteadyState$' --benchtime 1x ./internal/integration)
+bash scripts/perf-bench.sh calibrate --checkout "$base" --out "$out/aa" \
+  --rounds 2 --bench "${bench[@]}"
+bash scripts/perf-bench.sh interleave --base "$base" --head "$head" \
+  --out "$out/ab" --rounds 3 --bench "${bench[@]}"
+bash scripts/perf-bench.sh compare "$out/ab/base" "$out/ab/head"
+```
+
+Repeat the comparison in separate output directories with
+`FREESIDE_STEADY=idle` and `FREESIDE_STEADY=active` for controls. The idle
+control has no client or new input. Each fixture has two abandoned
+workflows with 2,243 and 257 superseded quarantine notices, 249 past
+deliveries, two approval commands, and six open workflows. Warm up
+reconciliation, publication, cancellation, delivery, and bootstrap before
+starting the loops with 100 ms busy and 1 s idle intervals, revision and
+completion wakes, and a 5 s delivery fallback. Publication uses attended
+mode, which checks pending requests, reevaluations, and continuations
+without launching verification. The closed episodes have no outstanding
+cards. This measures replay cost after cleanup. Separate regression tests
+cover late arrivals and the first retirement after restart.
+
+A separate process bootstraps at the start, then requests the revision
+every second. A changed epoch, revision, unattended state, lineup, or
+project list triggers a new bootstrap and task timeline. Count late ticks
+missed by a full period. A submitted notification becomes due about a
+quarter of the way through. Submit an approval halfway through, or five
+approvals at the first five sevenths of the active window, independently
+of completion. Count completion when the client sees the feedback card.
+Report peak outstanding approvals, maximum time to visibility, and time
+from the final offer to its visibility. Fail on a missing completion,
+retry, or final revision, or an idle revision change.
+
+The measured process hosts the daemon and loopback notifier. Include
+in-flight work through shutdown. Divide process user plus system CPU
+seconds and the sum of per-kind transaction hold seconds by actual elapsed
+seconds. Include rolled-back transactions once. Compare the two medians
+on the same connected windows. Report wait totals, client bootstrap time
+including decoding, allocation rate, and GC counts alongside them.
+
 ## Measurement Traps
 
 Eight Freeside-specific behaviors mislead naive profiling or timing if ignored:

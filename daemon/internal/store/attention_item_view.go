@@ -28,10 +28,19 @@ func (tx *ReadTx) GetAttentionItemView(
 		firstOpenedAt string
 		asOfRevision  int64
 	)
-	if err := tx.tx.QueryRowContext(ctx, `
+	err := ctx.Err()
+	if d, ok := tx.attentionDetails[itemID]; ok && d.digest == string(digest) {
+		firstOpenedAt, asOfRevision = d.opened.String, d.revision.Int64
+		if err == nil && !d.opened.Valid {
+			err = ErrNotFound
+		}
+	} else {
+		err = tx.tx.QueryRowContext(ctx, `
 SELECT first_opened_at, as_of_revision FROM attention_item_views
 WHERE item_id = ? AND decision_surface_digest = ?`,
-		itemID, digest).Scan(&firstOpenedAt, &asOfRevision); err != nil {
+			itemID, digest).Scan(&firstOpenedAt, &asOfRevision)
+	}
+	if err != nil {
 		return domain.AttentionItemView{}, 0, fmt.Errorf("get attention item view %q/%q: %w", itemID, digest, notFoundOr(err))
 	}
 	opened, err := parseTime(firstOpenedAt)

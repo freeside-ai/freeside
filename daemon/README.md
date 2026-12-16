@@ -1726,6 +1726,13 @@ Compare runs with `scripts/perf-bench.sh` (Benchmarking With perf-bench).
   `Bootstrap` alone without `Engine.Reconcile` because the fixture marks
   dispatches as dispatched for stage names no fake driver runs, so `Reconcile`
   fails inspecting those invocations.
+- `BenchmarkDaemonSteadyState` runs the workflow, publication, cancellation,
+  and delivery loops against an exclusive, file-backed store. Set
+  `FREESIDE_STEADY=connected`, `idle`, or `active` and use `-benchtime 1x`.
+  Each window defaults to 60 seconds after warm-up. For diagnosis only,
+  `FREESIDE_STEADY_DURATION=15s` shortens it and
+  `FREESIDE_STEADY_DETAIL=1` logs callers present in both top lists.
+  See [the measurement protocol](../docs/performance.md#daemon-steady-state).
 - `BenchmarkCheckpointBackupHealth`: produces one encrypted checkpoint over 50
   seeded fake runs and verifies `BackupHealth`; reports `checkpoints/op` and
   `bytes/op`. `bytes/op` can move by a few bytes between runs because the

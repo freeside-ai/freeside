@@ -25,8 +25,16 @@ func displayedDisputeIDs(item domain.AttentionItem) string {
 
 func (tx *ReadTx) gateReviewDisputeRows(ctx context.Context, item domain.AttentionItem) error {
 	var stored string
-	err := tx.tx.QueryRowContext(ctx,
-		`SELECT finding_ids FROM review_dispute_rows WHERE item_id = ?`, item.ID).Scan(&stored)
+	err := ctx.Err()
+	if d, ok := tx.attentionDetails[item.ID]; ok {
+		stored = d.findings.String
+		if err == nil && !d.findings.Valid {
+			err = sql.ErrNoRows
+		}
+	} else {
+		err = tx.tx.QueryRowContext(ctx,
+			`SELECT finding_ids FROM review_dispute_rows WHERE item_id = ?`, item.ID).Scan(&stored)
+	}
 	want := displayedDisputeIDs(item)
 	if errors.Is(err, sql.ErrNoRows) {
 		if want == "" {

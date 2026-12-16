@@ -85,6 +85,32 @@ func TestDeliverOwedNotifiesEachDeviceOnce(t *testing.T) {
 	}
 }
 
+func TestDeliveryRetryWithoutRevisionAndAfterRevocation(t *testing.T) {
+	t.Parallel()
+	f := newDispatchFixture(t)
+	f.seedDevice(t, "device-admin")
+	f.ntfy.status = http.StatusServiceUnavailable
+	if failures := f.pass(t, f.service); len(failures) != 1 {
+		t.Fatalf("first attempt: %v", failures)
+	}
+	revision := f.revision(t)
+	*f.now = f.now.Add(time.Minute - time.Nanosecond)
+	if failures := f.pass(t, f.service); len(failures) != 0 || f.revision(t) != revision {
+		t.Fatalf("early retry: %v", failures)
+	}
+	*f.now = f.now.Add(time.Nanosecond)
+	if failures := f.pass(t, f.service); len(failures) != 1 {
+		t.Fatalf("due retry: %v", failures)
+	}
+	if _, err := f.service.Revoke(t.Context(), "device-admin", f.device.ID); err != nil {
+		t.Fatal(err)
+	}
+	*f.now = f.now.Add(time.Hour)
+	if failures := f.pass(t, f.service); len(failures) != 0 || len(f.ntfy.recorded(t)) != 2 {
+		t.Fatalf("revoked retry: %v", failures)
+	}
+}
+
 func TestDeliverOwedHonorsTheNotificationsSwitch(t *testing.T) {
 	t.Parallel()
 

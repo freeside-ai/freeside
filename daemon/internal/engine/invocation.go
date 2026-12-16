@@ -872,22 +872,14 @@ func (e *Engine) startRecorded(
 }
 
 func (e *Engine) acceptCompletedInvocations(ctx context.Context) (int, error) {
-	var runs []store.Snapshotted[domain.Run]
-	err := e.store.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
-		runs, err = tx.ListRuns(ctx)
-		return err
-	})
+	runs, err := e.workflowRuns(ctx)
 	if err != nil {
 		return 0, err
 	}
-
 	accepted := 0
-	for _, snapshotted := range runs {
-		run := snapshotted.Value
-		if err := e.store.Read(ctx, func(tx *store.ReadTx) error {
-			return tx.RequireRunWorkflowOpen(ctx, run.ID)
-		}); errors.Is(err, store.ErrTaskWorkflowClosed) {
+	for _, entry := range runs {
+		run := entry.run
+		if err := entry.requireOpen(ctx, e.store); errors.Is(err, store.ErrTaskWorkflowClosed) {
 			collected, err := e.collectClosedRun(ctx, run)
 			accepted += collected
 			if err != nil {
@@ -897,11 +889,11 @@ func (e *Engine) acceptCompletedInvocations(ctx context.Context) (int, error) {
 		} else if err != nil {
 			return accepted, err
 		}
-		owned, err := e.ownsFakeRun(ctx, run)
+		approval, err := entry.fakeRunApproval(ctx, e.signet)
 		if err != nil {
 			return accepted, err
 		}
-		if owned {
+		if approval != nil {
 			stage, ok := findFeedbackStage(run)
 			if !ok {
 				continue

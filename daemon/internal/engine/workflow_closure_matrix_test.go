@@ -2,6 +2,7 @@ package engine
 
 import (
 	"errors"
+	"log/slog"
 	"path/filepath"
 	"testing"
 	"time"
@@ -80,6 +81,29 @@ func TestWorkflowClosureAttentionRegistry(t *testing.T) {
 				}); err == nil {
 					t.Fatal("closed producer recreated an open card")
 				}
+			}
+		})
+	}
+}
+
+func TestWorkflowClosureReconcilesMissedProposalCleanup(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []domain.AttentionType{domain.AttentionEffectProposal, domain.AttentionTaskProposal} {
+		t.Run(string(kind), func(t *testing.T) {
+			st, runID, item := closureMatrixItem(t, kind)
+			closeWorkflowForTest(t, st, runID, false)
+			e := &Engine{store: st, logger: slog.Default()}
+			if err := e.reconcileWorkflowClosures(t.Context(), false); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
+				got, err := tx.GetAttentionItem(t.Context(), item.ID)
+				if err == nil && got.Status != domain.StatusExpired {
+					t.Fatalf("missed proposal: %+v", got)
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}

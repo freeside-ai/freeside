@@ -136,17 +136,15 @@ func (s *Service) DeliverOwed(ctx context.Context, report func(error)) error {
 		deliveries  []domain.AttentionDelivery
 	)
 	err := s.store.Read(ctx, func(tx *store.ReadTx) error {
-		for _, itemType := range domain.AllAttentionTypes {
-			open, err := tx.ListOpenAttentionItems(ctx, itemType)
-			if err != nil {
+		open, err := tx.ListAllOpenAttentionItems(ctx)
+		if err != nil {
+			return err
+		}
+		for _, item := range open {
+			if snoozed, err := proposalSnoozed(ctx, tx, item, now); err != nil {
 				return err
-			}
-			for _, item := range open {
-				if snoozed, err := proposalSnoozed(ctx, tx, item, now); err != nil {
-					return err
-				} else if !snoozed {
-					items = append(items, item)
-				}
+			} else if !snoozed {
+				items = append(items, item)
 			}
 		}
 		listedDevices, err := tx.ListDevices(ctx)

@@ -114,6 +114,42 @@ func TestAttentionSubjectRunBindingWriteAndRead(t *testing.T) {
 	}
 }
 
+func TestTimelineRunLookupRechecksChangesAfterGlobalValidation(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st := openTemplateStoreAt(t, filepath.Join(t.TempDir(), "store.db"), Options{ExclusiveLocking: true})
+	item := attentionItemForRun(t, "hidden", "other")
+	if err := st.Write(ctx, func(tx *WriteTx) error { return putTestAttentionItem(ctx, tx, &item) }); err != nil {
+		t.Fatal(err)
+	}
+	read := func(run domain.RunID) error {
+		return st.Read(ctx, func(tx *ReadTx) error {
+			if _, err := tx.ListOpenAttentionItems(ctx, domain.AttentionTaskProposal); err != nil {
+				return err
+			}
+			_, err := tx.ListAttentionItemsForRun(ctx, run)
+			return err
+		})
+	}
+	if err := read("selected"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.ExecContext(ctx, `UPDATE attention_items
+		SET body = substr(body, 1, length(body)-1) || ',"Subject":{"run_id":"selected"}}'
+		WHERE id = ?`, item.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := read("selected"); !errors.Is(err, errRowInconsistent) {
+		t.Fatalf("changed run binding: %v", err)
+	}
+	if err := read("unrelated"); err != nil {
+		t.Fatal(err)
+	}
+	if err := read("selected"); !errors.Is(err, errRowInconsistent) {
+		t.Fatalf("run changed back: %v", err)
+	}
+}
+
 func TestListOpenAttentionItemRecordsForRunIsolatesUnrelatedRows(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
