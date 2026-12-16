@@ -4706,6 +4706,35 @@ schedules no retry, and a hold beside any other janitor fault retries nothing.
 Stopping the daemon while it waits cancels the retry. A deputy run never
 retries.
 
+**A container CLI that comes back clears itself too.** When the only start
+failure is that no file exists at the configured `host_tools.container`
+path, `prod` serves driverless under `host_check_failed`, and the card says
+it checks again until an executable CLI there answers. The same process
+probes the path after 15 seconds, doubling the wait to at most 10 minutes;
+the wait keeps growing across starts, so a CLI that comes and goes can't
+make it restart often. Each probe reads the current stored settings, and
+`execution status` shows the path and the time of the last probe under
+`recheck`. Once the file is executable and `container image inspect` of the
+exporter image answers, with the image or with image not found, or once the
+setting names another path, the process stops serving and runs the whole
+start again, as for a mint hold; a container system that is still stopped,
+as between a CLI update and `container system start`, keeps it waiting. A
+command that holds the database lock at that moment, such as `inspect`,
+delays the start up to 5 seconds before it fails the process. That start
+reruns every gate, so a pause, a stop, a drain, a held lease, or another
+blocker it finds still wins, and a blocker other than the missing file
+schedules no retry. A file that is there but not executable, a path that
+can't be read, settings that won't load, or a missing CLI beside any other
+fault is not retried: fix it and run `freesided execution resume`, which
+also skips the wait. A deputy run never retries.
+
+**A failed cordon proof doesn't stop `prod`.** It closes only the host whose
+pass failed (`proof_not_current` on that host, not a `host_check_failed`
+card): the driver, the ward, and other hosts keep running, and that host's
+cordoned work waits, with no ward fallback, until a full pass for the host's
+current configuration is recorded. The doctor schedule reruns the pass, and
+a pass whose record failed to write admits nothing.
+
 The host checks run before composition and stop at the first failure, which
 the card names with what it found and its fix. They use the preflight's names:
 `host_tools.container` (an executable file at the stored path),
@@ -8205,7 +8234,8 @@ Hand over in this order:
    `{"state":"released"}`), `readiness` (restart readiness, whose
    `blockers` list the running work a requested pause waits on),
    `executes` (whether this `prod` has composed a driver), `checking`
-   (whether its start-up checks still run), and `restarting`. While
+   (whether its start-up checks still run), `restarting`, and, while a
+   missing container CLI is rechecked, `recheck`. While
    `checking` is true, `prod` may hold the writer lock and refuses a pause,
    so read the status again until it is false. An `executes` of true means
    `prod` may hold the writer lock. With `"executes":false`,

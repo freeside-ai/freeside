@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	osexec "os/exec"
 
@@ -41,14 +42,8 @@ func productionHostProbes() hostProbes {
 }
 
 func checkHost(ctx context.Context, cfg ClaudeDriverConfig, probes hostProbes) error {
-	if info, err := os.Stat(cfg.ContainerBin); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
-		return &HostCheckError{
-			Check:    "host_tools.container",
-			Evidence: "no executable container CLI is at " + cfg.ContainerBin,
-			Fix: "install the Apple container CLI there, or set its path with freesided settings set " +
-				"-section host_tools",
-			Err: err,
-		}
+	if err := checkContainerCLI(cfg.ContainerBin); err != nil {
+		return err
 	}
 	if _, err := probes.lookPath("git"); err != nil {
 		return &HostCheckError{
@@ -106,6 +101,38 @@ func checkHost(ctx context.Context, cfg ClaudeDriverConfig, probes hostProbes) e
 		}
 	}
 	return nil
+}
+
+type MissingContainerCLIError struct {
+	Path string
+	Err  error
+}
+
+func (e *MissingContainerCLIError) Error() string {
+	return "the container CLI is missing at " + e.Path + ": " + e.Err.Error()
+}
+
+func (e *MissingContainerCLIError) Unwrap() error { return e.Err }
+
+func checkContainerCLI(path string) *HostCheckError {
+	info, err := os.Stat(path)
+	if err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
+		return nil
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		err = &MissingContainerCLIError{Path: path, Err: err}
+	}
+	return containerCLICheckError(path, err)
+}
+
+func containerCLICheckError(path string, err error) *HostCheckError {
+	return &HostCheckError{
+		Check:    "host_tools.container",
+		Evidence: "no executable container CLI is at " + path,
+		Fix: "install the Apple container CLI there, or set its path with freesided settings set " +
+			"-section host_tools",
+		Err: err,
+	}
 }
 
 func namedCompositionFailure(err error) *HostCheckError {

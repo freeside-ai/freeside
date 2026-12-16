@@ -148,6 +148,9 @@ func classifySystemHealthItem(
 			if notice, ok := daemoncompose.JanitorMintHoldRetryNotice(item); ok {
 				reason += " " + notice
 			}
+			if notice, ok := daemoncompose.ContainerCLIRecheckNotice(item); ok {
+				reason += " " + notice
+			}
 			return systemHealthHolds, &reason, nil
 		}
 	}

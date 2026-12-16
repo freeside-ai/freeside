@@ -5,18 +5,20 @@ import (
 	"errors"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/daemonshell"
 )
 
 const mintHoldClockRecheck = time.Minute
 
-var errMintHoldRecovery = errors.New("retrying the start once the installation janitor's mint hold ends")
+var errStartRecovery = errors.New("retrying the start once what stopped execution has cleared")
 
 type servingAttempt struct {
-	daemon  *daemon
-	serve   func() error
-	retry   func()
-	retryAt time.Time
+	daemon           *daemon
+	serve            func() error
+	retry            func()
+	retryAt          time.Time
+	containerCLIBack func(context.Context) bool
 }
 
 func startServingAttempt(process context.Context, stopProcess func(), cfg config) (servingAttempt, error) {
@@ -36,38 +38,66 @@ func startServingAttempt(process context.Context, stopProcess func(), cfg config
 		serve: func() error {
 			return daemonshell.Serve(ctx, func() {
 				stop()
-				if !errors.Is(context.Cause(ctx), errMintHoldRecovery) {
+				if !errors.Is(context.Cause(ctx), errStartRecovery) {
 					stopProcess()
 				}
 			}, h.Shell)
 		},
-		retry:   func() { cancelAttempt(errMintHoldRecovery) },
-		retryAt: h.mintHoldRetryAt,
+		retry:            func() { cancelAttempt(errStartRecovery) },
+		retryAt:          h.mintHoldRetryAt,
+		containerCLIBack: containerCLIProbe(h, cfg.Logger),
 	}, nil
 }
 
-func serveRecoveringFromMintHolds(
-	process context.Context, attempt servingAttempt, next func() (servingAttempt, error),
+func serveRecovering(
+	process context.Context, attempt servingAttempt, backoff recheckBackoff, next func() (servingAttempt, error),
 ) error {
 	var waited time.Time
 	for {
 		served := make(chan error, 1)
 		serve := attempt.serve
 		go func() { served <- serve() }()
-		if !attempt.retryAt.After(waited) {
+		var (
+			err   error
+			ended bool
+		)
+		switch {
+		case attempt.containerCLIBack != nil:
+			err, ended = awaitContainerCLI(process, attempt.containerCLIBack, &backoff, served)
+		case attempt.retryAt.After(waited):
+			waited = attempt.retryAt
+			err, ended = awaitMintHoldEnd(attempt.retryAt, served)
+		default:
 			return <-served
 		}
-		waited = attempt.retryAt
-		if err, ended := awaitMintHoldEnd(attempt.retryAt, served); ended {
+		if ended {
 			return err
 		}
 		attempt.retry()
 		if err := <-served; err != nil || process.Err() != nil {
 			return err
 		}
-		var err error
-		if attempt, err = next(); err != nil {
+		if attempt, err = restartAttempt(process, next); err != nil {
 			return err
+		}
+	}
+}
+
+const (
+	restartLockTries = 50
+	restartLockWait  = 100 * time.Millisecond
+)
+
+func restartAttempt(process context.Context, next func() (servingAttempt, error)) (servingAttempt, error) {
+	for tries := 1; ; tries++ {
+		attempt, err := next()
+		if !errors.Is(err, daemonlock.ErrAlreadyRunning) || tries == restartLockTries {
+			return attempt, err
+		}
+		select {
+		case <-process.Done():
+			return attempt, err
+		case <-time.After(restartLockWait):
 		}
 	}
 }

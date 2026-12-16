@@ -3,6 +3,7 @@ package daemoncompose
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -85,6 +86,49 @@ func TestCheckHostNamesTheFirstFailure(t *testing.T) {
 		if err := checkHost(t.Context(), cfg, probes); !errors.As(err, &named) || named.Check != tc.want ||
 			named.Fix == "" {
 			t.Errorf("%s: got %v, want a HostCheckError naming it and its fix", tc.want, err)
+		}
+	}
+}
+
+func TestOnlyAnAbsentContainerCLIIsRetried(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	present, plain, locked := filepath.Join(root, "container"), filepath.Join(root, "plain"), filepath.Join(root, "locked")
+	execfixture.Write(t, present, []byte("#!/bin/sh\n"), 0o700)
+	if err := os.WriteFile(plain, []byte("#!/bin/sh\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(locked, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkContainerCLI(present); err != nil {
+		t.Fatalf("an executable CLI = %v", err)
+	}
+	stored := func(path string) error {
+		return &StoredCompositionError{Err: fmt.Errorf("check the host: %w", checkContainerCLI(path))}
+	}
+	for name, tc := range map[string]struct {
+		err  error
+		want string
+	}{
+		"absent":                      {err: stored(filepath.Join(root, "absent")), want: filepath.Join(root, "absent")},
+		"absent directory":            {err: stored(filepath.Join(root, "gone", "container")), want: filepath.Join(root, "gone", "container")},
+		"a directory":                 {err: stored(root)},
+		"not executable":              {err: stored(plain)},
+		"unreadable directory":        {err: stored(filepath.Join(locked, "container"))},
+		"absent and another fault":    {err: errors.Join(stored(filepath.Join(root, "absent")), errors.New("other"))},
+		"another start check":         {err: &StoredCompositionError{Err: &HostCheckError{Check: "seed_root", Err: os.ErrNotExist}}},
+		"absent behind a single join": {err: errors.Join(stored(filepath.Join(root, "absent"))), want: filepath.Join(root, "absent")},
+	} {
+		if name == "unreadable directory" && os.Geteuid() == 0 {
+			continue
+		}
+		got := MissingContainerCLIOnly(tc.err)
+		switch {
+		case tc.want == "" && got != nil:
+			t.Errorf("%s: retried for %s", name, got.Path)
+		case tc.want != "" && (got == nil || got.Path != tc.want):
+			t.Errorf("%s: missing CLI = %v, want %s", name, got, tc.want)
 		}
 	}
 }

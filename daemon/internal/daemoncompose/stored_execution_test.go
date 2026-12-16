@@ -126,7 +126,7 @@ func TestDecideStoredExecutionStopsAtTheFirstThatApplies(t *testing.T) {
 		if tc.detail == bare {
 			on = empty
 		}
-		got, err := decideStoredExecution(t.Context(), on, tc.switches, tc.failure, nil)
+		got, err := decideStoredExecution(t.Context(), on, tc.switches, StoredExecution{CompositionFailure: tc.failure})
 		if err != nil || got.state != tc.want || got.detail != tc.detail || len(got.projects) != 0 {
 			t.Errorf("%s: %+v, %v; want %q (%q)", tc.name, got, err, tc.want, tc.detail)
 		}
@@ -300,7 +300,7 @@ func TestDecideStoredExecutionServesEveryUsableProject(t *testing.T) {
 				switches.enabled = switches.enabled[1:]
 				switches.refused = []LeftOutProject{leftOutForSettings(second, errors.New("enabled does not read"))}
 			}
-			got, err := decideStoredExecution(t.Context(), st, switches, nil, nil)
+			got, err := decideStoredExecution(t.Context(), st, switches, StoredExecution{})
 			if err != nil || got.state != "" || got.detail != "" {
 				t.Fatalf("decision = %q (%q), %v; want to serve", got.state, got.detail, err)
 			}
@@ -350,7 +350,7 @@ func TestDecideStoredExecutionServesANoImageProjectAlone(t *testing.T) {
 			t.Parallel()
 			got, err := decideStoredExecution(t.Context(), storedDecisionStore(t, projects), storedSwitches{
 				executionOn: true, enabled: slices.Sorted(maps.Keys(projects)),
-			}, nil, nil)
+			}, StoredExecution{})
 			if err != nil || got.state != "" || len(got.projects) != 1 || got.projects[0].ProjectID != "project-gadgets" ||
 				got.projects[0].Project.RecipeBinding == nil || len(got.leftOut) != len(projects)-1 {
 				t.Fatalf("decision = %+v, %v; want the no-image project served", got, err)
@@ -368,7 +368,7 @@ func TestDecideStoredExecutionServesMultipleNoImageAndImageProjects(t *testing.T
 	}
 	got, err := decideStoredExecution(t.Context(), storedDecisionStore(t, projects), storedSwitches{
 		executionOn: true, enabled: slices.Sorted(maps.Keys(projects)),
-	}, nil, nil)
+	}, StoredExecution{})
 	if err != nil || got.state != "" || len(got.leftOut) != 0 || len(got.projects) != 3 {
 		t.Fatalf("decision = %+v, %v; want all three projects served", got, err)
 	}
@@ -393,7 +393,7 @@ func TestDecideStoredExecutionStopsWhenNoProjectCanRun(t *testing.T) {
 		"project-tools":   refusedA,
 	}), storedSwitches{
 		executionOn: true, enabled: []domain.ProjectID{"project-gadgets", "project-tools"},
-	}, nil, nil)
+	}, StoredExecution{})
 	if err != nil || got.state != ExecutionSettingsRefused || len(got.projects) != 0 || len(got.leftOut) != 2 {
 		t.Fatalf("decision = %+v, %v; want ExecutionSettingsRefused with every project left out", got, err)
 	}
@@ -413,7 +413,7 @@ func TestDecideStoredExecutionReturnsAContextError(t *testing.T) {
 	cancel()
 	got, err := decideStoredExecution(ctx, st, storedSwitches{
 		executionOn: true, enabled: []domain.ProjectID{"project-gadgets"},
-	}, nil, nil)
+	}, StoredExecution{})
 	if !errors.Is(err, context.Canceled) || got.state != "" || len(got.leftOut) != 0 {
 		t.Fatalf("decision = %+v, %v; want the context's error", got, err)
 	}

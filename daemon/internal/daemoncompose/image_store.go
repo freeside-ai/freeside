@@ -23,13 +23,21 @@ func ImageStoreFailure(ref string, err error) (evidence, fix string) {
 	switch {
 	case errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist):
 		return "the container CLI that inspects " + ref + " was not found", "install the Apple container CLI"
-	case strings.Contains(err.Error(), "image not found"):
+	case imageMissingFromStore(err):
 		return ref + " is not in the local container store", reseedImageFix(ref)
 	default:
 		return ref + " could not be inspected", "run container image inspect " + ref +
 			" to see why; start the container system with container system start if it is stopped, " +
 			"and if the image is not found, " + reseedImageFix(ref)
 	}
+}
+
+func imageMissingFromStore(err error) bool {
+	return strings.Contains(err.Error(), "image not found")
+}
+
+func containerSystemAnswers(err error) bool {
+	return err == nil || imageMissingFromStore(err)
 }
 
 func reseedImageFix(ref string) string {

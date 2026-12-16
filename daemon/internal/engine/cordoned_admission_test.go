@@ -594,6 +594,69 @@ func TestCordonedWriterWaitsOutMemoryPressure(t *testing.T) {
 	}
 }
 
+func TestCordonedWriterWaitsForAFreshProofOfItsHost(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	c := newCordonedImplementer(t)
+	record := func(outcome domain.ConformanceOutcome, digest domain.Digest) {
+		t.Helper()
+		in := domain.BackendConformanceInput{
+			Backend: domain.BackendCordonedHostProcess, Outcome: outcome, ConfigurationDigest: digest, ProvedAt: *c.now,
+		}
+		if outcome == domain.ConformancePassed {
+			in.Capabilities = domain.CordonedCapabilities()
+		}
+		proof, err := domain.NewBackendConformance(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+			_, err := tx.RecordBackendConformance(ctx, domain.DaemonHostID, proof)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reconcile := func() {
+		t.Helper()
+		if _, err := c.engine.Reconcile(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record(domain.ConformanceFailed, c.cordon.ConfigurationDigest())
+	setDaemonHostCondition(t, c.store, domain.ExecutionHostProofNotCurrent, *c.now)
+	for range 2 {
+		reconcile()
+	}
+	if _, started := c.driver.StartSpec(c.id); started {
+		t.Fatal("a cordoned writer started on a host whose proof failed")
+	}
+	if hold := storedRunHold(t, c.store, c.runID); hold == nil {
+		t.Fatal("the writer waits on a failed proof with no hold")
+	}
+
+	record(domain.ConformancePassed, agentTestDigest("7"))
+	if err := c.store.Write(ctx, func(tx *store.WriteTx) error {
+		_, err := tx.ClearExecutionHostCondition(ctx, domain.DaemonHostID, domain.ExecutionHostProofNotCurrent)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reconcile()
+	if _, started := c.driver.StartSpec(c.id); started {
+		t.Fatal("a cordoned writer started on a pass for another configuration")
+	}
+
+	record(domain.ConformancePassed, c.cordon.ConfigurationDigest())
+	for range 2 {
+		reconcile()
+	}
+	spec, started := c.driver.StartSpec(c.id)
+	if !started || spec.ExecutionHostID != domain.DaemonHostID {
+		t.Fatalf("started = %t on %q, want the daemon's host once its proof passed", started, spec.ExecutionHostID)
+	}
+}
+
 func TestReleasedCordonedWriterWaitsOutMemoryPressure(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

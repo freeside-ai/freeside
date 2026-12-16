@@ -36,6 +36,7 @@ type fakeHostSuite struct {
 	class                 domain.RunnerBackendClass
 	digest                domain.Digest
 	fullFails, probeFails bool
+	unrecorded            bool
 	check                 string
 	silent                bool
 	fulls, probes         atomic.Int32
@@ -68,6 +69,9 @@ func (f *fakeHostSuite) Full(ctx context.Context) error {
 	f.record(ctx, domain.ConformanceSuperseded)
 	if f.silent {
 		return cordonhost.ErrNoAnswer
+	}
+	if f.unrecorded {
+		return fmt.Errorf("record the pass: %w", cordon.ErrConformanceRecord)
 	}
 	if f.fullFails {
 		f.record(ctx, domain.ConformanceFailed)
@@ -182,25 +186,44 @@ func TestCordonProofsProveEachHost(t *testing.T) {
 
 func TestCordonProofsFailedPassClosesItsHostAlone(t *testing.T) {
 	t.Parallel()
-	st, proofs, suites := twoHostProofs(t)
+	for host, other := range map[domain.ExecutionHostID]domain.ExecutionHostID{
+		proofsHostB: domain.DaemonHostID, domain.DaemonHostID: proofsHostB,
+	} {
+		t.Run(string(host), func(t *testing.T) {
+			t.Parallel()
+			st, proofs, suites := twoHostProofs(t)
 
-	suites[proofsHostB].fullFails = true
-	if err := proofs.RunScheduled(t.Context()); err != nil {
-		t.Fatalf("a failed pass = %v, want nil", err)
-	}
-	if !proofNotCurrent(t, st, proofsHostB) {
-		t.Fatalf("host B's failed pass didn't set %s", domain.ExecutionHostProofNotCurrent)
-	}
-	if proofNotCurrent(t, st, domain.DaemonHostID) {
-		t.Fatalf("host B's failed pass set %s on the daemon's host", domain.ExecutionHostProofNotCurrent)
-	}
+			suites[host].fullFails = true
+			if err := proofs.RunScheduled(t.Context()); err != nil {
+				t.Fatalf("a failed pass = %v, want nil", err)
+			}
+			if !proofNotCurrent(t, st, host) {
+				t.Fatalf("its failed pass didn't set %s", domain.ExecutionHostProofNotCurrent)
+			}
+			if proofNotCurrent(t, st, other) {
+				t.Fatalf("its failed pass set %s on host %s", domain.ExecutionHostProofNotCurrent, other)
+			}
 
-	suites[proofsHostB].fullFails = false
-	if err := proofs.RunScheduled(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if proofNotCurrent(t, st, proofsHostB) {
-		t.Fatalf("host B's next pass didn't clear %s", domain.ExecutionHostProofNotCurrent)
+			suites[host].fullFails, suites[host].unrecorded = false, true
+			if err := proofs.RunScheduled(t.Context()); !errors.Is(err, cordon.ErrConformanceRecord) {
+				t.Fatalf("an unrecorded pass = %v, want its recording failure", err)
+			}
+			if !proofNotCurrent(t, st, host) || latestCordoned(t, st, host).Outcome == domain.ConformancePassed {
+				t.Fatalf("an unrecorded pass cleared %s", domain.ExecutionHostProofNotCurrent)
+			}
+
+			suites[host].unrecorded = false
+			if err := proofs.RunScheduled(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if proofNotCurrent(t, st, host) {
+				t.Fatalf("its next pass didn't clear %s", domain.ExecutionHostProofNotCurrent)
+			}
+			if got := latestCordoned(t, st, host); got.Outcome != domain.ConformancePassed ||
+				got.ConfigurationDigest != proofsDigest {
+				t.Fatalf("its newest record = %s for %s, want a pass for the current digest", got.Outcome, got.ConfigurationDigest)
+			}
+		})
 	}
 }
 
