@@ -10,6 +10,7 @@ import importlib.util
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -82,7 +83,7 @@ def fill(template):
 
 class CheckCheckpoint(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix='check-checkpoint.'))
+        self.tmp = Path(tempfile.mkdtemp(prefix="checkpoint's fixtures."))
         self.addCleanup(shutil.rmtree, self.tmp)
         self.home = self.tmp / 'home'
         contents = self.home / 'Applications/Freeside.app/Contents'
@@ -94,7 +95,7 @@ class CheckCheckpoint(unittest.TestCase):
         db.write_text('')
         self.freesided_log = self.tmp / 'freesided.log'
         standin = contents / 'Resources/freesided'
-        standin.write_text(STANDIN_FREESIDED.replace('LOG', str(self.freesided_log)))
+        standin.write_text(STANDIN_FREESIDED.replace('LOG', shlex.quote(str(self.freesided_log))))
         standin.chmod(0o755)
         self.bin = self.tmp / 'bin'
         self.bin.mkdir()
@@ -103,7 +104,7 @@ class CheckCheckpoint(unittest.TestCase):
         (self.repo / 'scripts').mkdir(parents=True)
         self.script_log = self.tmp / 'script.log'
         repo_script = self.repo / 'scripts/standin.sh'
-        repo_script.write_text(STANDIN_SCRIPT.replace('LOG', str(self.script_log)))
+        repo_script.write_text(STANDIN_SCRIPT.replace('LOG', shlex.quote(str(self.script_log))))
         repo_script.chmod(0o755)
 
     def check(self, message, repo=None):
@@ -184,8 +185,9 @@ class CheckCheckpoint(unittest.TestCase):
         code, out = self.check(f'Run `time {FREESIDED} execution status -bogus`\n')
         self.assertEqual(code, 1)
         self.assertIn("doesn't accept -bogus", out)
-        (self.home / 'other.sh').write_text('')
-        code, out = self.check(f'Run `./freesided -db {PROD_DB}` and `bash {self.home}/other.sh --x`\n')
+        other = self.home / 'other.sh'
+        other.write_text('')
+        code, out = self.check(f'Run `./freesided -db {PROD_DB}` and `bash {shlex.quote(str(other))} --x`\n')
         self.assertEqual(code, 0, out)
         self.assertIn('unchecked: freesided flags, since ./freesided is not in this directory', out)
         self.assertIn('which is not a script under --repo', out)
