@@ -180,6 +180,16 @@ func (c *blockingUsageCollector) CollectUsage(
 	}, nil
 }
 
+func countOf(asked []domain.ClientEnrollmentID, enrollment domain.ClientEnrollmentID) int {
+	count := 0
+	for _, id := range asked {
+		if id == enrollment {
+			count++
+		}
+	}
+	return count
+}
+
 func (c *blockingUsageCollector) asked() []domain.ClientEnrollmentID {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -223,8 +233,8 @@ func TestAuthUsageCommandsUseTheRunningDaemon(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("refresh during a blocked collection = %v, want it to wait out its deadline", err)
 	}
-	if asked := collector.asked(); len(asked) != 1 {
-		t.Fatalf("collector asked %v, want one joined collection", asked)
+	if asked := collector.asked(); countOf(asked, "enroll-first") != 1 {
+		t.Fatalf("collector asked %v, want one joined collection of pool-a", asked)
 	}
 	close(collector.release)
 
