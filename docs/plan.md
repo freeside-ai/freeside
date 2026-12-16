@@ -1,6 +1,6 @@
 ---
 title: Freeside Project Plan
-revision: 169
+revision: 170
 status: active
 updated: 2026-12-15
 ---
@@ -2647,7 +2647,12 @@ repository_security:
                                              # against the built-in
                                              # registry at profile review,
                                              # digest-bound
-  workflow_audit_digest: sha256:...
+  workflow_audit_digest: sha256:...          # the audit the owner reviewed;
+                                             # the narrow checks compare a
+                                             # fresh audit with its evidence,
+                                             # and a fresh audit with another
+                                             # digest publishes inside the
+                                             # limits
   review: {mode: freeside_invoked, config_digest: sha256:...}
                                              # Freeside-owned production
                                              # review stage (Section 7);
@@ -2740,58 +2745,64 @@ daemon relies on. The
 profile's limits describe pull-request jobs only, so the advisory for a
 workflow change also lists each job the change adds or alters that runs on
 any other trigger, with the token permissions it asks for and whether it
-reads secrets or asks for an identity token. Not yet built: #3140 builds the
-job list.
+reads secrets or asks for an identity token, and the owner's merge is the
+review of those jobs. Not yet built: #3140 builds the job list.
 
-**A merge reviews the workflow change it carried.** Under an `advisory`
-profile, merging a pull request that Freeside published is the review of the
-workflow change it carried. The daemon accepts the default branch's workflow
-files as the reviewed surface, with no profile review, only when all of
-these hold:
+**Publication checks the limits, not the files.** Before each publication,
+including a repair and a publication the recovery drain resumes, the daemon
+audits the default-branch tip and refuses only when that fresh audit crosses
+a limit the profile sets: pull-request jobs' token permissions, OIDC,
+environment secrets, secret-bearing pull-request jobs, self-hosted runners,
+`pull_request_target`, reusable workflows, package publishing, and artifact
+consumers. A pull-request job here is any job a Freeside branch can start:
+one on a pull-request, review, merge-queue, deployment, or deployment-status
+event, on branch creation, on `workflow_run`, or on a push whose branch
+filter could match a branch other than the default branch. Four narrow checks cover what those limits miss, each against
+the audit the owner reviewed, which `workflow_audit_digest` names:
 
-- every difference between the workflow files last accepted and those on the
-  default branch is a change that a Freeside-published pull request carried,
-  that its advisory on the ready card showed, and that merged with the same
-  content Freeside published;
-- nothing else the audit records has changed: repository settings, runners,
-  environments, and branch rules;
-- the fresh audit stays inside every `allow_*` limit of the profile; and
-- no workflow's token could have made the merge, so a person with merge
-  rights made it. A candidate's CI job never accepts its own workflow
-  change or another's.
+- a platform `dynamic/` workflow that wasn't active is now active;
+- while `allow_environment_secrets` is true, an environment was added,
+  removed, or changed; and
+- while `allow_self_hosted_ci` is true, a runner the reviewed audit didn't
+  list is registered; and
+- a ruleset that isn't disabled requires a workflow that the reviewed
+  audit's rulesets didn't require with the same enforcement and branch
+  conditions.
 
-Anything those conditions don't cover is drift, and drift still fails closed
-until the owner reviews the profile. The daemon records the accepted surface
-beside the profile, not in it: accepting a change leaves the profile and its
-digest unchanged, so a run in flight keeps the profile it was bound to, and
-drift is measured against the accepted surface.
-Profile review still sets the starting surface and every limit, and the
-specification comment's recheck above is unchanged. What the owner
-accepts after merge: whoever may merge to the default branch can accept a
-workflow change that only profile review could accept before; accepted
-changes add up without a fresh review of the whole surface unless the owner
-asks for one; and neither the audit nor the acceptance covers a script a
-workflow runs or a remote action named by a mutable ref, the gaps Section
+A workflow change that stays inside those limits publishes, whoever made
+it, with no profile review. A refusal names the limit, the workflow and job
+or the setting that crosses it, and the commit that last changed that
+workflow when GitHub answers. Publication fails closed when it can't read
+the fresh audit or the reviewed one. Raising a limit is a profile review.
+What the owner accepts (owner decision, revision 170): the limits, not the
+workflow files, are the reviewed surface. Branch protection, rulesets
+apart from required workflows, the Actions policy, and whether Actions may
+approve pull requests are no longer pinned, because none of them gives
+pull-request code anything a limit doesn't gate. A job on an event that
+runs default-branch code (`issue_comment`, a check, or a status event)
+counts only for artifact consumption, so one that checks out a
+pull request's head runs it with whatever that job holds. Neither the audit
+nor the limits cover a script a workflow runs or a remote action named by a
+mutable ref, the gaps Section
 [5.11](#511-github-integration-reconciliation-plus-intake) names for
-`issue_comment` workflows. Not yet built: #3140 builds the acceptance, and
-until it lands every merged workflow change still needs a profile review,
-except one to YAML comments alone.
+`issue_comment` workflows. The `issue_comment` and `issues` sets above keep
+their content digests: a change to a workflow either set lists, comments
+included, still pauses comments and filings until the owner reviews the
+profile, because those workflows run from the default branch with the
+repository's secrets whatever the limits say.
 
-**A YAML comment change isn't drift.** The audit records each workflow and
-local action YAML file with its YAML comments removed and every other byte
-kept, so a change to comments alone leaves the profile's digest unchanged
-(revision 151). The audit uses that form only when its YAML parser confirms
-the removal changes nothing else in the file; otherwise it records the raw
-bytes, and any change drifts. A `#` inside a script or a quoted string is
-content, not a comment, so changing it still drifts. The `issue_comment` and
-`issues` workflow digests (Section
+**A YAML comment change leaves the digests alone.** The audit records each
+workflow and local action YAML file with its YAML comments removed and every
+other byte kept, so a change to comments alone leaves the audit's digest
+unchanged (revision 151). The audit uses that form only when its YAML parser
+confirms the removal changes nothing else in the file; otherwise it records
+the raw bytes. The `issue_comment` and `issues` workflow digests (Section
 [5.11](#511-github-integration-reconciliation-plus-intake)) still cover every
-byte, so a comment change to a workflow they list still pauses comments and
-filings until the owner reviews the profile.
+byte.
 
 Phase 1A supports one repository with a machine-readable profile. A human
-reviews it once; the daemon binds it by digest; drift fails closed, except
-for a merged workflow change accepted as above. One daemon serves every
+reviews it once; the daemon binds it by digest; a crossed limit fails
+closed. One daemon serves every
 onboarded project, each with its own profile (Section
 [10](#10-operations-and-onboarding), Environments; revision 125; built by
 #3213, Stage 2 of tracker #3201). A no-image onboarding approval binds
@@ -8943,8 +8954,9 @@ Safety failures are:
   an `advisory` profile is one, Section [5.5](#55-the-ci-trust-boundary));
 - candidate automation-control changes reach publication through the ordinary
   workflow under a trust profile that blocks them;
-- the daemon accepts a workflow change that no merged, surfaced
-  Freeside pull request explains (once #3140 builds acceptance);
+- a publication proceeds while the default branch's CI crosses a limit of
+  its trust profile, or while the daemon can't read the audit the owner
+  reviewed;
 - a stale mobile decision takes effect;
 - a crash produces uncontrolled duplicates or advances a workflow twice;
 - concurrent work corrupts provider authentication, including a run writing a
@@ -8974,14 +8986,30 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 169 ("Optional Usage Pool Launch Caps"):
+Revision 170 ("Publication Checks CI Privilege Limits"):
 
-1. **New pools allow unlimited launches.** Existing caps stand. Every stage
-   still counts against its pool, and judgment calls keep a separate finite
-   limit per site. Operators remain responsible for provider limits.
+1. **Publication checks the profile's limits, not the workflow files**
+   (Section [5.5](#55-the-ci-trust-boundary)). A default-branch workflow
+   change that stays inside every limit publishes with no profile review.
+   Four narrow checks replace the digest where a limit can't say what the
+   owner accepted: a platform `dynamic/` workflow turned on, an environment
+   change while environment secrets are allowed, an unreviewed runner while
+   self-hosted CI is allowed, and a newly required ruleset workflow. The
+   limits now cover every job a Freeside branch can start, including `push`,
+   `create`, deployments, and `workflow_run`. A refusal names the limit, the workflow
+   and job or the setting, and the commit. `workflow_audit_digest` now names
+   the audit the owner reviewed, so no stored profile needs re-approval.
+2. **The `issue_comment` and `issues` sets keep their content digests.**
+   Whether those workflows act on Freeside's text is a property of their
+   scripts, which no limit describes.
 
-(Owner decision, 2026-12-15, #4780; the owner accepts the revision by merging
-its pull request; [decision note](../devlog/2026-12-15-1233-unlimited-pool-launches.md).)
+Rejected: accepting only workflow changes a merged Freeside pull request
+carried (#3140's acceptance half), because most CI changes come from
+sessions the owner runs by hand, and the default branch can't freeze for
+Freeside.
+
+(Owner decision, 2026-12-15, #4790; the owner accepts the revision by merging
+its pull request; [decision note](../devlog/2026-12-15-1706-ci-privilege-limits.md).)
 
 ## 14. Risks
 
@@ -8991,7 +9019,7 @@ its pull request; [decision note](../devlog/2026-12-15-1233-unlimited-pool-launc
 | Provider traffic terminated at the control plane under `subscription_injected` | Held by owner decision (revision 103) and requires a VM-class runner backend that no built-in runner provides after revision 163: nothing runs this design until a revision lifts the hold and adds such a backend, and the rest of this row is the held design's response. The proxy holds no durable key: a per-run CA, discarded at teardown; the identity's token stays in the daemon's host store and in the run's proxy memory. It substitutes the placeholder on the declared provider authorities and paths only, refuses credential shape anywhere else and every refresh or account path, verifies the provider's certificate against the system roots with the server name pinned, admits only the run's network, and records every substitution without bodies. The owner accepts what the provider now sees: the daemon's TLS and HTTP client in place of the vendor CLI's, which a provider's bot defence may treat differently; the egress address is unchanged, since the daemon host already originates every tunnel. Residual: a compromised writer still spends the run's identity, request by request, visibly. The subscription-terms judgment on a substituting proxy is the owner's, per vendor. For Claude it is one reason for the hold: with a subscription token, Anthropic would see the daemon's TLS and HTTP client sending Claude Code's requests, close to the Usage Policy's bar on services that "route requests through consumer subscriptions or misrepresent the product or client being used" (effective 2026-11-12). |
 | Registry egress under `subscription_contained` | Retained policy vocabulary for a later VM-class backend or optional `host_web_read` hardening (#3477); no built-in runner enforces registry egress after revision 163, because every role and check runs on `host_open` (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)). When a backend proves `supports_enforced_provider_egress`, admit `provider_registry` only per project policy through the per-authority proxy allowlist with TLS server-name pinning and no DNS, to public package registries consumed read-only, with any other authority routed to the `provider_web_read` record. Residual for that design: the tunnel cannot constrain method or path, so a registry that co-hosts a write endpoint accepts an attacker-credentialed publish; exclude such hosts per project where the residual is not acceptable. |
 | Live view of a running writer or reviewer | Show a running writer's transcript, or a running reviewer's own output, only under the conditions in Section [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Writer Outcome Authority: the daemon pulls it with a fixed read of its own that runs nothing the agent can change, follows no link, and never reads the run's credential or a reviewer's home (for a reviewer, no link at any path component; the Ward reviewer's read excepted below), scans it as it grows, ends it on a match, stores nothing it shows, and clients render it inertly as unverified agent output. Residual, accepted by the owner (revision 132 for a writer): content the credential rules miss, such as an encoded or partial token, reaches the operator's clients while the writer runs, and content displayed before a later match can't be taken back, though that match withholds the whole retained transcript. Residual for a reviewer, accepted by the owner (revision 152): the same reaches the operator's clients while the reviewer runs, and the reviewer's output can carry the review credential its run holds, an Antigravity sign-in included; a credential whose shape no rule names, such as a Codex sign-in today, passes the scan even in plain form. For a shadow reviewer, and for a routed one whose output isn't kept, such as one stopped or lost mid-run, no client would otherwise see that raw output, so the exposure is new. A routed reviewer's kept output is screened by the same credential rules on read and withheld whole on a match (revision 157), so a credential the rules match in the kept events or result never reaches clients from the kept copy; the same best-effort limits remain, so shapes no rule names and raw-byte misses such as JSON-escaped tokens still pass. Residual for the Ward reviewer's read, accepted by the owner (revision 161) and kept until that read's removal unit lands (revision 163): the read runs as root inside the reviewer's own container, so a program the reviewer replaced, a directory it linked, or a file it swapped after the link check can change what the read returns, the reviewer's credential or home included; that is only what the reviewer could already print into its own output, and the scan still screens it. No cordoned reviewer has a live view yet. Steering a running writer (revision 137) adds operator input to the transcript, never agent output, changes none of these conditions, and never reaches a reviewer. |
-| CI privilege crossing | Attest effective authority; block candidate automation changes by default; fail closed on drift, except a workflow change that a merged, surfaced Freeside pull request explains (Section [5.5](#55-the-ci-trust-boundary); not yet built, #3140); keep CI runners off the daemon's host and off every host's run account, and let an extra host run CI only as a separate account under the conditions in Section [5.5](#55-the-ci-trust-boundary), CI Runners on Execution Hosts (revisions 137 and 167). Residual of such a runner: code from any branch of the repository can run on that host before the owner reviews it. A branch can edit a workflow to send its jobs there, whether Freeside under an `advisory` profile or an agent session the owner runs wrote it; a commit pushed while a pull request is marked approved or handed back runs there; and an edited workflow's job can hold a token that pushes commits or adds the mark. Those jobs run as the runner's account, with no cordon, beside the jobs of any other repository that account serves. They can use the host's network and local ports, change what a later job on that account finds, slow the runs beside them, and, through a flaw in macOS's separation of accounts, reach a running launch's provider token or forge the host's reports. The owner accepts this on owner-held hosts (revision 167). Residuals under an `advisory` profile: a candidate's workflow runs before review with whatever authority the repository's settings give a pull-request job, can merge a pull request where the branch rules let its token, and can rewrite the pull request's body, advisory section included. So the owner keeps secrets, environments, and merging out of reach of pull-request jobs before opting in, and runners too, except one the conditions above allow, and acceptance counts the advisory on the ready card, which no candidate can edit. And the profile's limits don't describe jobs on other triggers, so the advisory's job list and the owner's merge are the check on those. |
+| CI privilege crossing | Attest effective authority; block candidate automation changes by default; fail closed when the default branch's CI crosses a profile limit, a platform `dynamic/` workflow turns on, an environment changes while environment secrets are allowed, an unreviewed runner appears while self-hosted CI is allowed, or a ruleset newly requires a workflow, and let any workflow change inside the limits publish (Section [5.5](#55-the-ci-trust-boundary); revision 170); keep CI runners off the daemon's host and off every host's run account, and let an extra host run CI only as a separate account under the conditions in Section [5.5](#55-the-ci-trust-boundary), CI Runners on Execution Hosts (revisions 137 and 167). Residual of such a runner: code from any branch of the repository can run on that host before the owner reviews it. A branch can edit a workflow to send its jobs there, whether Freeside under an `advisory` profile or an agent session the owner runs wrote it; a commit pushed while a pull request is marked approved or handed back runs there; and an edited workflow's job can hold a token that pushes commits or adds the mark. Those jobs run as the runner's account, with no cordon, beside the jobs of any other repository that account serves. They can use the host's network and local ports, change what a later job on that account finds, slow the runs beside them, and, through a flaw in macOS's separation of accounts, reach a running launch's provider token or forge the host's reports. The owner accepts this on owner-held hosts (revision 167). Residuals under an `advisory` profile: a candidate's workflow runs before review with whatever authority the repository's settings give a pull-request job, can merge a pull request where the branch rules let its token, and can rewrite the pull request's body, advisory section included. So the owner keeps secrets, environments, and merging out of reach of pull-request jobs before opting in, and runners too, except one the conditions above allow, and acceptance counts the advisory on the ready card, which no candidate can edit. And the profile's limits don't describe jobs on other triggers, so the advisory's job list and the owner's merge are the check on those. Residuals of checking limits rather than files (revision 170): a script a workflow runs and a remote action named by a mutable ref can change unseen, as before, a job on an event that runs default-branch code (`issue_comment`, a check, or a status event) and checks out a pull request's head runs it with whatever that job holds, and a change to branch protection, other ruleset rules, or the Actions policy no longer stops publication. |
 | Reviewer-instruction poisoning | Compose agent and reviewer instructions, and the verification recipe, from the daemon-observed trusted default-branch base (on a hand-back, the pull request's merge base once proven on the default branch), never the candidate; detect control-path edits mechanically and surface them as advisories that the human merge gate reads (Section [5.8](#58-control-plane-trust); revision 160). In a private repository without branch protection, a person with direct push access to the default branch can change instructions or the cordoned verification recipe without a pull request review; under the personal-leverage model, writers hold no push authority to the default branch and direct pushers already hold merge authority (accepted by the owner on 2026-12-10, revision 160). For Antigravity, whose CLI runs a workspace's hooks and MCP servers as well as reading its instructions, the review launch also removes the CLI's configuration files from the reviewed tree (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds). A cordoned reviewer requires fresh context, a checkout it can't write, instructions from the trusted base, and isolation from its task's writer worktree and any writer run's saved session, and may share a host, the daemon's or an extra one, with the writers it judges (revisions 150, 155, and 163); the owner accepts that shared-host review residual (as the owner accepted for cordoned checks, revision 137; Cordoned runs on a shared account, below), so code a writer planted on the host outside the cordon's denials (such as in shared tool caches or version-manager directories) can still influence a cordoned reviewer. |
 | **Rendered agent Markdown in a public PR** | Recipes v2 and v3 (Section [5.15](#515-evidence-and-images)) render authored prose as live Markdown only through a screen at least as strict as v1's: it rejects closing and automation directives at the body source, rejects secrets and control characters, neutralizes cross-reference, bare-URL, commit-reference and mention autolinks, renders raw HTML inert, and resolves links and images only to existing publishable (`publish_eligible`) evidence artifacts. The author's evidence inputs are likewise restricted to policy-approved publishable evidence, so it cannot paraphrase sensitive evidence past the publication gate. On any screen or inference failure it falls back to frozen v1 escaped-text rendering, adding no new publication block. The author's control-plane inputs (the target repository's template and AGENTS.md) resolve from the trusted base, never the candidate head (Section [5.8](#58-control-plane-trust)). The publisher, not agent text, writes any close directive; the closure is an effect proposal whose digest-bound approval is recorded by the project's policy actor, or by the `effect_proposal` action when policy keeps the human gate on, before any `Closes` is written; a same-repository client-supplied source URL is approved as a recommendation whose provenance is recorded on the proposal and shown on the human-gate card. |
 | **Agent text in a public issue comment** | The specification comment (Section [5.11](#511-github-integration-reconciliation-plus-intake)) posts a digest-bound public plan inside a daemon-written frame, screened under `github-issue-comment/1`, which rejects directives, secrets, mentions, reserved Freeside markers, and command shapes. It posts when the daemon accepts the specification, so screened agent text reaches a public issue before a person reads it, and with `gates.spec_approval` off a person may never read it first; the screen, not a reader, is the check. One comment per task is edited in place, and a revision whose public plan the screen refuses shows the frame alone. Residual: an edit that is refused or hasn't landed leaves the earlier rendering, and an ambiguous create can leave a comment and claim the daemon cannot edit, which the `system_health` item asks a person to delete. The workflow audit gates it on `issue_comment` triggers, and only the daemon's publisher holds the `issues: write` token, which edits only the comment whose ID the daemon stored. The workflow set, with a content digest of each workflow and its local dependencies, is rechecked at the default-branch tip before each create and each edit. Residual: a remote action or reusable workflow named by a mutable ref, a script a listed workflow runs from the checkout, or a workflow chained by `workflow_run` can change unseen by the digests. Also residual: a webhook-driven App that reacts to any comment or to a plain phrase cannot be enumerated, and a comment, and possibly an edit, resets stale-issue timers; each sees one screened comment per task, and each state change is another `issue_comment` event with the `edited` action. |

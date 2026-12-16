@@ -5768,3 +5768,28 @@ its pull request; [decision note](../../devlog/2026-12-14-1331-a1-taper-mark.md)
 
 (Owner decision, 2026-12-15, #4780; the owner accepts the revision by merging
 its pull request; [decision note](../../devlog/2026-12-15-1233-unlimited-pool-launches.md).)
+
+## Revision 170 ("Publication Checks CI Privilege Limits"):
+
+1. **Publication checks the profile's limits, not the workflow files**
+   (Section [5.5](../plan.md#55-the-ci-trust-boundary)). A default-branch workflow
+   change that stays inside every limit publishes with no profile review.
+   Four narrow checks replace the digest where a limit can't say what the
+   owner accepted: a platform `dynamic/` workflow turned on, an environment
+   change while environment secrets are allowed, an unreviewed runner while
+   self-hosted CI is allowed, and a newly required ruleset workflow. The
+   limits now cover every job a Freeside branch can start, including `push`,
+   `create`, deployments, and `workflow_run`. A refusal names the limit, the workflow
+   and job or the setting, and the commit. `workflow_audit_digest` now names
+   the audit the owner reviewed, so no stored profile needs re-approval.
+2. **The `issue_comment` and `issues` sets keep their content digests.**
+   Whether those workflows act on Freeside's text is a property of their
+   scripts, which no limit describes.
+
+Rejected: accepting only workflow changes a merged Freeside pull request
+carried (#3140's acceptance half), because most CI changes come from
+sessions the owner runs by hand, and the default branch can't freeze for
+Freeside.
+
+(Owner decision, 2026-12-15, #4790; the owner accepts the revision by merging
+its pull request; [decision note](../../devlog/2026-12-15-1706-ci-privilege-limits.md).)
