@@ -50,18 +50,18 @@ func (e *Engine) reconcileOperatorFeedbackRetries(ctx context.Context) (int, err
 }
 
 func (e *Engine) offerOperatorFeedbackRetry(ctx context.Context, id domain.ItemID) error {
-	return e.store.Write(ctx, func(tx *store.WriteTx) error {
+	err := e.store.Write(ctx, func(tx *store.WriteTx) error {
 		item, err := tx.GetAttentionItem(ctx, id)
 		if err != nil {
 			return err
 		}
 		if item.Status != domain.StatusOpen || item.Offers(domain.ActionRetry) {
-			return nil
+			return errReplay
 		}
 		parent, err := tx.OperatorFeedbackRetryParent(ctx, item)
 		if err != nil {
 			if errors.Is(err, store.ErrNotFound) || errors.Is(err, domain.ErrParentKeyMismatch) || errors.Is(err, domain.ErrImmutableTransition) {
-				return nil
+				return errReplay
 			}
 			return err
 		}
@@ -70,12 +70,16 @@ func (e *Engine) offerOperatorFeedbackRetry(ctx context.Context, id domain.ItemI
 			return err
 		}
 		if stopped {
-			return nil
+			return errReplay
 		}
 		item.RequestedDecision = append([]domain.Action{domain.ActionRetry}, item.RequestedDecision...)
 		item.ItemVersion++
 		return tx.PutAttentionItem(ctx, item)
 	})
+	if errors.Is(err, errReplay) {
+		return nil
+	}
+	return err
 }
 
 func (e *Engine) enqueueOperatorFeedbackRetry(ctx context.Context, command domain.Command) (bool, error) {

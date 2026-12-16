@@ -1868,8 +1868,16 @@ func TestOfferOperatorFeedbackRetrySkipsStoppedTask(t *testing.T) {
 				t.Fatalf("ListOpenAttentionItems and ListOpenAttentionItemRecordsForRun diverged: byType=%+v byRun=%+v", byType[0], byRun[0])
 			}
 			e := f.newEngine(t, f.newDriver(t))
+			before, err := f.store.ServerState(ctx)
+			if err != nil {
+				t.Fatalf("ServerState before reconcile: %v", err)
+			}
 			if _, err := e.reconcileOperatorFeedbackRetries(ctx); err != nil {
 				t.Fatalf("reconcileOperatorFeedbackRetries: %v", err)
+			}
+			after, err := f.store.ServerState(ctx)
+			if err != nil {
+				t.Fatalf("ServerState after reconcile: %v", err)
 			}
 			got, _ := f.item(t, failureCard.ID)
 			if stopped {
@@ -1878,12 +1886,20 @@ func TestOfferOperatorFeedbackRetrySkipsStoppedTask(t *testing.T) {
 					t.Fatalf("stopped feedback card = actions %v version %d, want %v version 1",
 						got.RequestedDecision, got.ItemVersion, want)
 				}
+				if after.Revision != before.Revision {
+					t.Fatalf("stopped feedback card moved revision %d -> %d, want unchanged",
+						before.Revision, after.Revision)
+				}
 				return
 			}
 			want := []domain.Action{domain.ActionRetry, domain.ActionDiscuss, domain.ActionStop}
 			if !slices.Equal(got.RequestedDecision, want) || got.ItemVersion != 2 {
 				t.Fatalf("unstopped feedback card = actions %v version %d, want %v version 2",
 					got.RequestedDecision, got.ItemVersion, want)
+			}
+			if after.Revision <= before.Revision {
+				t.Fatalf("unstopped feedback card revision %d -> %d, want it to advance",
+					before.Revision, after.Revision)
 			}
 		})
 	}
