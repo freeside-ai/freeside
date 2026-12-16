@@ -22,6 +22,7 @@ type ReadTx struct {
 	publicationSuccessorReads           map[string]domain.PublicationSuccessor
 	taskReads                           map[domain.TaskID]Snapshotted[domain.Task]
 	subjectTasks                        map[domain.RunID]subjectTaskBinding
+	attentionDetails                    map[domain.ItemID]attentionDetail
 	checkedClosures                     []TaskWorkflowClosure
 	projectNames                        map[domain.ProjectID]domain.DisplayName
 	reviewValidation                    reviewValidationState

@@ -92,9 +92,14 @@ func (tx *ReadTx) DecisionSurface(ctx context.Context, itemID domain.ItemID) (do
 		digest string
 		body   []byte
 	)
-	err := tx.tx.QueryRowContext(ctx,
-		`SELECT epoch, digest, body FROM attention_decision_surfaces WHERE item_id = ?`, itemID,
-	).Scan(&epoch, &digest, &body)
+	err := ctx.Err()
+	if d, ok := tx.attentionDetails[itemID]; ok {
+		epoch, digest, body = d.epoch, d.digest, d.body
+	} else {
+		err = tx.tx.QueryRowContext(ctx,
+			`SELECT epoch, digest, body FROM attention_decision_surfaces WHERE item_id = ?`, itemID,
+		).Scan(&epoch, &digest, &body)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.DecisionSurface{}, fmt.Errorf("get decision surface %q: %w", itemID, ErrNotFound)
 	}

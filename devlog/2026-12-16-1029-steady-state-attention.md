@@ -47,6 +47,14 @@ item. The task and project lookup results live only in a read transaction.
 Recommendation validation can remove a stored suggestion but cannot
 supply a missing one.
 
+For a full list, read decision surfaces, dispute sets, and view times
+in one query. Keep the raw fields in that read transaction only. Each
+card still passes the ordinary reconstruction and policy checks. A view
+belongs to one decision digest. Older digests still use point reads.
+An authenticated run snapshot also supplies the task and campaign for
+episode selection in the same transaction. The lifecycle facts and run
+ordering still determine the episode.
+
 Closed publication observation waits for its own run to finish. Waking
 the scheduler for that completion made every idle pass schedule another
 busy pass. Only this joined observation omits the wake. Background work

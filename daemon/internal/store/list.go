@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -58,7 +59,47 @@ const listAttentionItemsSQL = `
 SELECT id, project_id, conversation_id, item_type, status, health_posture, subject_run_id, subject_task_id, readiness_summary, readiness_detail, yield_history, entity_version, as_of_revision, body
 FROM attention_items ORDER BY id`
 
+type attentionDetail struct {
+	epoch    int
+	digest   string
+	body     []byte
+	findings sql.NullString
+	opened   sql.NullString
+	revision sql.NullInt64
+}
+
+func (tx *ReadTx) loadAttentionDetails(ctx context.Context) error {
+	rows, err := tx.tx.QueryContext(ctx, `
+SELECT s.item_id, s.epoch, s.digest, s.body, r.finding_ids, v.first_opened_at, v.as_of_revision
+FROM attention_decision_surfaces s
+LEFT JOIN review_dispute_rows r ON r.item_id = s.item_id
+LEFT JOIN attention_item_views v ON v.item_id = s.item_id AND v.decision_surface_digest = s.digest`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	details := make(map[domain.ItemID]attentionDetail)
+	for rows.Next() {
+		var id domain.ItemID
+		var d attentionDetail
+		if err := rows.Scan(&id, &d.epoch, &d.digest, &d.body, &d.findings, &d.opened, &d.revision); err != nil {
+			return err
+		}
+		details[id] = d
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	tx.attentionDetails = details
+	return nil
+}
+
 func (tx *ReadTx) ListAttentionItems(ctx context.Context) ([]Snapshotted[domain.AttentionItem], error) {
+	if tx.taskReads != nil && tx.attentionDetails == nil {
+		if err := tx.loadAttentionDetails(ctx); err != nil {
+			return nil, fmt.Errorf("list attention details: %w", err)
+		}
+	}
 	items, err := listSnapshotted(ctx, tx, listAttentionItemsSQL,
 		func(tx *ReadTx, sc scanner) (domain.AttentionItem, Snapshot, error) {
 			return tx.scanAttentionItemSnapshot(ctx, sc)
