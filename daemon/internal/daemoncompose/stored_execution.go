@@ -18,6 +18,7 @@ import (
 type StoredExecution struct {
 	Launch               RunLaunch
 	CompositionFailure   error
+	MintHolds            *JanitorMintHoldsError
 	ReadManualSubmission func(path string) (map[domain.ProjectID]engine.ManualInitiator, error)
 }
 
@@ -122,12 +123,14 @@ type storedDecision struct {
 }
 
 func decideStoredExecution(
-	ctx context.Context, st *store.Store, switches storedSwitches, failure error,
+	ctx context.Context, st *store.Store, switches storedSwitches, failure error, holds *JanitorMintHoldsError,
 ) (storedDecision, error) {
 	stop := func(state ExecutionState, detail string) (storedDecision, error) {
 		return storedDecision{state: state, detail: detail}, nil
 	}
 	switch {
+	case holds != nil:
+		return stop(ExecutionJanitorMintHeld, janitorMintHoldDetail(holds))
 	case failure != nil:
 		if named := namedCompositionFailure(failure); named != nil {
 			return stop(ExecutionHostCheckFailed, named.Error())

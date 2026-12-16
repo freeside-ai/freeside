@@ -2531,6 +2531,9 @@ transaction at `as_of_revision`, and `as_of` is the read time.
 `admission` says whether the item holds unattended admission:
 
 - **`holds`:** the gate lists it, and `hold_reason` is the gate's refusal.
+  For a `composition_failed` card that a janitor mint hold raised, the
+  refusal is followed by when the last hold ends and that the daemon retries
+  the start then (Run The Installed Daemon From Its Settings).
 - **`advisory`:** its posture never holds admission.
 - **`superseded`:** a blocking item whose `supersession` the gate found met.
 - **`workflow_closed`:** a blocking item of a closed task workflow, which
@@ -4594,6 +4597,21 @@ acquired, and the daemon starts again without execution. Failures that stop
 a driverless `prod` too, such as a database that won't open or a taken
 listen port, still exit. Fix the cause, then run `freesided execution
 resume` to restart the daemon on the records.
+
+**A janitor mint hold clears itself.** One composition failure needs no
+operator: the installation janitor can't cover an App registration only
+because a durable grant-read mint hold is still in force
+(`devlog/2026-10-14-1254-durable-mint-holds.md`). Then `prod` serves
+driverless under `composition_failed`, and the card names each held
+installation and when its hold ends. At the latest of those ends, the same
+process stops serving and runs the whole start again, from the settings, the
+pause, the writer lock, and the host checks through the janitor's coverage.
+It waits only once per deadline, so a start that finds the same hold serves
+driverless until a later one or a restart. A start that composes concludes
+the card and advertises execution; any other blocker replaces the card and
+schedules no retry, and a hold beside any other janitor fault retries nothing.
+Stopping the daemon while it waits cancels the retry. A deputy run never
+retries.
 
 The host checks run before composition and stop at the first failure, which
 the card names with what it found and its fix. They use the preflight's names:

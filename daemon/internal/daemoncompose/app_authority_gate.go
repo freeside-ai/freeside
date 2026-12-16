@@ -28,6 +28,7 @@ const (
 	ExecutionSettingsRefused   ExecutionState = "settings_refused"
 	ExecutionNoEnabledProject  ExecutionState = "no_enabled_project"
 	ExecutionCompositionFailed ExecutionState = "composition_failed"
+	ExecutionJanitorMintHeld   ExecutionState = "janitor_mint_held"
 	ExecutionHostCheckFailed   ExecutionState = "host_check_failed"
 )
 
@@ -40,6 +41,7 @@ var AllExecutionStates = []ExecutionState{
 	ExecutionSettingsRefused,
 	ExecutionNoEnabledProject,
 	ExecutionCompositionFailed,
+	ExecutionJanitorMintHeld,
 	ExecutionHostCheckFailed,
 }
 
@@ -47,7 +49,7 @@ func (s ExecutionState) valid() bool {
 	switch s {
 	case ExecutionConfigured, ExecutionNotConfigured, ExecutionAuthorityInUse, ExecutionRigLeasePresent,
 		ExecutionPaused, ExecutionSettingsRefused, ExecutionNoEnabledProject,
-		ExecutionCompositionFailed, ExecutionHostCheckFailed:
+		ExecutionCompositionFailed, ExecutionJanitorMintHeld, ExecutionHostCheckFailed:
 		return true
 	default:
 		return false

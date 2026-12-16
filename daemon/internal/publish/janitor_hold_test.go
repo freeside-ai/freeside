@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
@@ -401,29 +402,107 @@ func (c *cancelOnRecordHolds) RecordInstallationMintHold(hold publish.Installati
 	return err
 }
 
-func TestJanitorCanceledAtMintDispatchFinishesRequest(t *testing.T) {
+func TestJanitorCanceledAtMintDispatchSettlesTheHoldBeforeReturning(t *testing.T) {
 	t.Parallel()
-	f := &heldTokenForge{now: fixedNow()}
-	ctx, cancel := context.WithCancel(t.Context())
-	srv := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { f.serve(t, w, r) })))
-	t.Cleanup(srv.Close)
-	client := srv.Client()
-	client.Transport = cancelAtMintTransport{next: client.Transport, cancel: cancel}
-	holds := newMemoryMintHolds()
-	j, err := publish.NewInstallationJanitor(twoRegistrationKeystore(t), client, srv.URL,
-		twoRegistrationAuthority(), &removalRecorder{}, &captureMintRecorder{}, holds, f.clock, 4)
-	if err != nil {
-		t.Fatal(err)
+	cases := map[string]struct {
+		mintStatus, revokeStatus int
+		effects                  string
+		held                     bool
+	}{
+		"minted and revoked": {effects: "mint-701,revoke-701"},
+		"mint refused":       {mintStatus: http.StatusForbidden, effects: "mint-701"},
+		"outcome unknown":    {mintStatus: http.StatusInternalServerError, effects: "mint-701", held: true},
+		"revoke failed":      {revokeStatus: http.StatusInternalServerError, effects: "mint-701,revoke-701", held: true},
 	}
-	if err := j.RunScheduledPass(ctx); !errors.Is(err, context.Canceled) {
-		t.Fatalf("pass = %v, want cancellation", err)
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := &heldTokenForge{now: fixedNow(), mintStatus: tc.mintStatus, revokeStatus: tc.revokeStatus}
+			h := newHoldFixture(t, f)
+			ctx, cancel := context.WithCancel(t.Context())
+			client := *h.srv.Client()
+			client.Transport = cancelAtMintTransport{next: client.Transport, cancel: cancel}
+			j, err := publish.NewInstallationJanitor(h.ks, &client, h.srv.URL, twoRegistrationAuthority(),
+				&removalRecorder{}, &captureMintRecorder{}, h.holds, f.clock, 4)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = j.RunScheduledPass(ctx)
+			if err == nil || strings.Contains(err.Error(), "fixture-701") {
+				t.Fatalf("pass = %v, want a canceled pass that names no token", err)
+			}
+			if got := f.takeEffects(); got != tc.effects {
+				t.Fatalf("effects = %s, want %s", got, tc.effects)
+			}
+			h.assertNoTokenInDatabase(t)
+			if _, found := h.hold(t); found != tc.held {
+				t.Fatalf("hold found %t after the pass returned, want %t", found, tc.held)
+			}
+			f.mu.Lock()
+			f.mintStatus, f.revokeStatus = 0, 0
+			f.mu.Unlock()
+			if tc.held {
+				assertHeldAfterRestart(t, h)
+				return
+			}
+			restarted, _ := h.start(t)
+			if err := restarted.RunScheduledPass(t.Context()); err != nil || !restarted.ActiveFor(501) {
+				t.Fatalf("pass after restart = %v, active %t", err, restarted.ActiveFor(501))
+			}
+			if got := f.takeEffects(); got != "mint-701,revoke-701,mint-801,revoke-801" {
+				t.Fatalf("effects after restart = %s", got)
+			}
+		})
 	}
-	if got := f.takeEffects(); !strings.Contains(got, "mint-701") || !strings.Contains(got, "revoke-701") {
-		t.Fatalf("effects = %s, want the mint sent and its token revoked", got)
+}
+
+func TestJanitorCanceledDuringAHungMintGivesUpAtItsLimitAndKeepsTheHold(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := &heldTokenForge{now: fixedNow()}
+		ctx, cancel := context.WithCancel(t.Context())
+		holds := newMemoryMintHolds()
+		client := &http.Client{Transport: hungMintTransport{t: t, forge: f, cancel: cancel}}
+		j, err := publish.NewInstallationJanitor(twoRegistrationKeystore(t), client, "http://forge.invalid",
+			twoRegistrationAuthority(), &removalRecorder{}, &captureMintRecorder{}, holds, f.clock, 4)
+		if err != nil {
+			t.Fatal(err)
+		}
+		started := time.Now()
+		err = j.RunScheduledPass(ctx)
+		if !errors.Is(err, publish.ErrJanitorUnsafeForTest) || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("pass = %v, want the unsafe unknown mint outcome", err)
+		}
+		if waited := time.Since(started); waited != 30*time.Second {
+			t.Fatalf("pass returned after %s, want the 30s mint limit", waited)
+		}
+		if got := f.takeEffects(); got != "mint-701" {
+			t.Fatalf("effects = %s, want only the hung mint", got)
+		}
+		if _, found, _ := holds.InstallationMintHold(701); !found {
+			t.Fatal("a mint with an unknown outcome released its hold")
+		}
+	})
+}
+
+type hungMintTransport struct {
+	t      *testing.T
+	forge  *heldTokenForge
+	cancel context.CancelFunc
+}
+
+func (h hungMintTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/access_tokens") {
+		h.forge.mu.Lock()
+		h.forge.effects = append(h.forge.effects, "mint-701")
+		h.forge.mu.Unlock()
+		h.cancel()
+		<-r.Context().Done()
+		return nil, r.Context().Err()
 	}
-	if _, found, _ := holds.InstallationMintHold(701); found {
-		t.Fatal("a pass canceled at dispatch left a hold although its token was revoked")
-	}
+	recorder := httptest.NewRecorder()
+	h.forge.serve(h.t, recorder, r)
+	return recorder.Result(), nil
 }
 
 type cancelAtMintTransport struct {

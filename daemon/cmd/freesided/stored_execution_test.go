@@ -71,7 +71,7 @@ func (f storedProdFixture) startWith(t *testing.T, seams daemoncompose.StartSeam
 		Environment: environmentProd, DBPath: f.dbPath, ListenAddr: "127.0.0.1:0",
 		ProdAuthority:   &daemoncompose.ProdAuthorityGate{LeaseRoot: f.leaseRoot},
 		StoredExecution: storedExecution(f.root, f.appState, "127.0.0.1:0", nil),
-		seams:           seams,
+		seams:           seams, recoversMintHolds: true,
 	})
 	if err != nil {
 		t.Fatalf("the installed daemon did not start: %v", err)

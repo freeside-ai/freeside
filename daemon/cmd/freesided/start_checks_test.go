@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
@@ -157,5 +159,55 @@ func TestFailedStartChecksServeDriverlessInTheSameProcess(t *testing.T) {
 	}
 	if after := pairingTestHealth(t, client, h.Readiness().APIURL); !after.StartedAt.Equal(checking.StartedAt) {
 		t.Errorf("started_at moved from %s to %s within one process", checking.StartedAt, after.StartedAt)
+	}
+}
+
+func TestJanitorMintHoldServesDriverlessAndExplainsTheRetry(t *testing.T) {
+	t.Parallel()
+	f := newStoredProdFixture(t)
+	f.importRunSettings(t)
+	f.set(t, "", "execution", `{"enabled":true}`)
+	f.set(t, "project-widgets", "enabled", `{"enabled":true}`)
+	heldUntil := time.Now().UTC().Truncate(time.Second).Add(69 * time.Minute)
+	held := publish.JanitorMintHeldError{InstallationID: 701, HeldUntil: heldUntil}
+	h := f.startWith(t, daemoncompose.StartSeams{BeforeCompose: func(context.Context, *daemoncompose.Daemon) error {
+		return fmt.Errorf("start installation janitor: %w", &daemoncompose.JanitorMintHoldsError{
+			Holds: []publish.JanitorMintHeldError{held}, Err: &held,
+		})
+	}})
+	if !h.mintHoldRetryAt.Equal(heldUntil) {
+		t.Fatalf("retry at %s, want %s", h.mintHoldRetryAt, heldUntil)
+	}
+	deadline := heldUntil.Format(time.RFC3339)
+	if reason := executionCard(t, h, "composition_failed"); !strings.Contains(reason, "installation 701 is held until "+deadline) ||
+		strings.Contains(reason, "execution resume") {
+		t.Errorf("card %q, want the hold and no manual resume", reason)
+	}
+	holdReason := func() string {
+		t.Helper()
+		health := inspect[systemHealth](t, t.Context(), "health", "-db", f.dbPath)
+		for _, item := range health.Items {
+			if daemoncompose.IsExecutionConfigurationItem(item.ID) && item.HoldReason != nil {
+				return *item.HoldReason
+			}
+		}
+		t.Fatalf("health items = %+v, want the blocking execution card", health.Items)
+		return ""
+	}
+	notice := "The installation janitor's last mint hold ends at " + deadline +
+		", and this daemon retries the start on its own then."
+	if got := holdReason(); !strings.HasSuffix(got, " "+notice) || strings.HasPrefix(got, notice) {
+		t.Errorf("hold reason %q, want the gate refusal followed by %q", got, notice)
+	}
+	closeDaemon(t, h)
+
+	f.set(t, "", "host_tools", `{"container":"/nonexistent/freeside-test/container"}`)
+	retried := f.start(t)
+	if !retried.mintHoldRetryAt.IsZero() {
+		t.Errorf("a host check failure scheduled a retry at %s", retried.mintHoldRetryAt)
+	}
+	executionCard(t, retried, "host_check_failed")
+	if got := holdReason(); strings.Contains(got, "mint hold") {
+		t.Errorf("hold reason %q still names the mint hold", got)
 	}
 }

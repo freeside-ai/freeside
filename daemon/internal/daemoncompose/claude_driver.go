@@ -2270,6 +2270,11 @@ func startJanitorSession(
 	if err := janitor.RunScheduledPass(startupCtx); err != nil {
 		return nil, fmt.Errorf("installation janitor startup pass: %w", err)
 	}
+	var (
+		missing []error
+		holds   []publish.JanitorMintHeldError
+	)
+	onlyHeld := true
 	for _, registrationID := range registrationIDs {
 		if janitor.ActiveFor(registrationID) {
 			continue
@@ -2293,11 +2298,103 @@ func startJanitorSession(
 				causes = append(causes, errors.New("reconciliation incomplete: removal budget"))
 			}
 		}
-		return nil, errors.Join(fmt.Errorf(
+		registrationHolds, held := mintHoldsOnly(causes)
+		onlyHeld = onlyHeld && held
+		holds = append(holds, registrationHolds...)
+		missing = append(missing, errors.Join(fmt.Errorf(
 			"installation janitor did not publish coverage for registration %d",
-			registrationID), errors.Join(causes...))
+			registrationID), errors.Join(causes...)))
 	}
-	return &janitorSession{janitor: janitor}, nil
+	if len(missing) == 0 {
+		return &janitorSession{janitor: janitor}, nil
+	}
+	err := errors.Join(missing...)
+	if onlyHeld {
+		return nil, &JanitorMintHoldsError{Holds: holds, Err: err}
+	}
+	return nil, err
+}
+
+type JanitorMintHoldsError struct {
+	Holds []publish.JanitorMintHeldError
+	Err   error
+}
+
+func (e *JanitorMintHoldsError) Error() string { return e.Err.Error() }
+
+func (e *JanitorMintHoldsError) Unwrap() error { return e.Err }
+
+func (e *JanitorMintHoldsError) RetryAt() time.Time {
+	var latest time.Time
+	for _, hold := range e.Holds {
+		if hold.HeldUntil.After(latest) {
+			latest = hold.HeldUntil
+		}
+	}
+	return latest.UTC()
+}
+
+func mintHoldsOnly(causes []error) ([]publish.JanitorMintHeldError, bool) {
+	if len(causes) == 0 {
+		return nil, false
+	}
+	var holds []publish.JanitorMintHeldError
+	for _, cause := range causes {
+		found, ok := mintHoldLeaves(cause)
+		if !ok {
+			return nil, false
+		}
+		holds = append(holds, found...)
+	}
+	return holds, true
+}
+
+func mintHoldLeaves(err error) ([]publish.JanitorMintHeldError, bool) {
+	switch e := err.(type) { //nolint:errorlint // walks every leaf so a hold joined with any other fault is not a hold
+	case *publish.JanitorMintHeldError:
+		if e == nil || e.HeldUntil.IsZero() {
+			return nil, false
+		}
+		return []publish.JanitorMintHeldError{*e}, true
+	case interface{ Unwrap() []error }:
+		children := e.Unwrap()
+		if len(children) == 0 {
+			return nil, false
+		}
+		var holds []publish.JanitorMintHeldError
+		for _, child := range children {
+			found, ok := mintHoldLeaves(child)
+			if !ok {
+				return nil, false
+			}
+			holds = append(holds, found...)
+		}
+		return holds, true
+	case interface{ Unwrap() error }:
+		return mintHoldLeaves(e.Unwrap())
+	default:
+		return nil, false
+	}
+}
+
+func JanitorMintHoldsOnly(err error) *JanitorMintHoldsError {
+	for err != nil {
+		switch e := err.(type) { //nolint:errorlint // only a single-cause chain may carry the hold
+		case *JanitorMintHoldsError:
+			return e
+		case interface{ Unwrap() []error }:
+			causes := e.Unwrap()
+			if len(causes) != 1 {
+				return nil
+			}
+			err = causes[0]
+		case interface{ Unwrap() error }:
+			err = e.Unwrap()
+		default:
+			return nil
+		}
+	}
+	return nil
 }
 
 func (s *janitorSession) RunScheduledPass(ctx context.Context) error {
