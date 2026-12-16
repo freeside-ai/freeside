@@ -83,11 +83,30 @@ func withAvailability(
 }
 
 func applyPartial(
-	record domain.PoolUsageObservation, reading domain.WindowReading,
+	record domain.PoolUsageObservation, reading domain.WindowReading, harness domain.HarnessClientKind,
 ) (domain.PoolUsageObservation, bool) {
 	if reading.EnrollmentID != record.Collector || record.LastAttempt == nil ||
 		record.LastAttempt.Status != domain.CollectionAttemptSucceeded {
 		return record, false
+	}
+	if harness == domain.HarnessClientCodexCLI {
+		idx := slices.IndexFunc(record.Windows, func(held domain.WindowReading) bool {
+			return held.Window == reading.Window && held.EnrollmentID == reading.EnrollmentID && held.Generation == reading.Generation
+		})
+		if idx < 0 {
+			return record, false
+		}
+		prior := record.Windows[idx]
+		if reading.Length == nil {
+			reading.Length = prior.Length
+		}
+		if reading.ResetsAt == nil && prior.ResetsAt != nil && prior.ResetsAt.After(reading.ObservedAt) {
+			reading.ResetsAt = prior.ResetsAt
+		}
+		if active, ok := record.ExhaustedWindowMark(reading.Window, reading.ObservedAt); ok && reading.Status == domain.WindowStatusAllowed {
+			reading.Status = domain.WindowStatusExhausted
+			reading.ResetsAt = active.ResetsAt
+		}
 	}
 	windows := slices.DeleteFunc(slices.Clone(record.Windows), func(held domain.WindowReading) bool {
 		return held.Window == reading.Window

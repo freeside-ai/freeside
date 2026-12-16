@@ -164,6 +164,38 @@ func TestPartialUpdateTouchesOneWindow(t *testing.T) {
 	})
 }
 
+func TestCodexPartialPreservesOnlyActiveDenials(t *testing.T) {
+	t.Parallel()
+	reset := applyAt.Add(time.Hour)
+	window := domain.WindowReading{
+		Window: "codex_primary", EnrollmentID: enrollFirst, Generation: 1, ObservedAt: applyAt,
+		Status: domain.WindowStatusExhausted, Length: new(5 * time.Hour), ResetsAt: &reset, UsedPercent: new(42),
+	}
+	prior := domain.PoolUsageObservation{Collector: enrollFirst, LastAttempt: &domain.CollectionAttempt{Status: domain.CollectionAttemptSucceeded, At: applyAt}, Windows: []domain.WindowReading{window}}
+	update := window
+	update.Length = nil
+	update.ResetsAt = new(reset.Add(5 * time.Hour))
+	update.Status = domain.WindowStatusAllowed
+	update.UsedPercent = new(5)
+	update.ObservedAt = applyAt.Add(time.Minute)
+	kept, ok := applyPartial(prior, update, domain.HarnessClientCodexCLI)
+	if !ok || kept.Windows[0].Status != domain.WindowStatusExhausted || !kept.Windows[0].ResetsAt.Equal(reset) {
+		t.Fatal("partial cleared or extended provider denial")
+	}
+	update.ObservedAt = reset.Add(time.Minute)
+	after, ok := applyPartial(kept, update, domain.HarnessClientCodexCLI)
+	if !ok || after.Windows[0].Status != domain.WindowStatusAllowed || *after.Windows[0].Length != 5*time.Hour {
+		t.Fatal("expired refusal carried over the reset")
+	}
+	update.ResetsAt = nil
+	update.Status = domain.WindowStatusExhausted
+	update.UsedPercent = new(100)
+	fresh, ok := applyPartial(kept, update, domain.HarnessClientCodexCLI)
+	if !ok || fresh.Windows[0].ResetsAt != nil || len(fresh.ExhaustedMarks(update.ObservedAt)) != 1 {
+		t.Fatal("expired reset suppressed a new exhaustion")
+	}
+}
+
 func TestReplacedGenerationDiscardsTheReading(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -183,6 +215,44 @@ func TestReplacedGenerationDiscardsTheReading(t *testing.T) {
 			t.Fatalf("record changed: %+v", got)
 		}
 	})
+}
+
+func TestCollectorChangeDiscardsInFlightUsage(t *testing.T) {
+	t.Parallel()
+	for _, final := range []domain.ClientEnrollmentID{enrollSecond, enrollFirst} {
+		t.Run(string(final), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newFixture(t)
+				gate := f.collector.block()
+				running, _, err := f.coord.start(sharedPool, false)
+				if err != nil || running == nil {
+					t.Fatal("start collection", err)
+				}
+				synctest.Wait()
+				if asked := f.collector.requests(); len(asked) != 1 || asked[0].Enrollment.ID != enrollFirst {
+					t.Fatal("first collector not in flight")
+				}
+				f.tick()
+				if _, err := f.coord.SetCollector(t.Context(), sharedPool, enrollSecond); err != nil {
+					t.Fatal(err)
+				}
+				if final == enrollFirst {
+					f.tick()
+					if _, err := f.coord.SetCollector(t.Context(), sharedPool, enrollFirst); err != nil {
+						t.Fatal(err)
+					}
+				}
+				f.tick()
+				close(gate)
+				synctest.Wait()
+				record := f.record(sharedPool)
+				<-running.done
+				if running.err != nil || running.report.Outcome != OutcomeDiscarded || len(record.Windows) != 1 || record.Windows[0].EnrollmentID != final {
+					t.Fatalf("in-flight result = %s, %v, final readings = %v", running.report.Outcome, running.err, record.Windows)
+				}
+			})
+		})
+	}
 }
 
 func TestSetCollectorReassigns(t *testing.T) {
