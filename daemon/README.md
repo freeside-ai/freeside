@@ -9893,21 +9893,46 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   recorded only once that start's cordoned checks pass. Its next scheduled
   pass retires the ward's proofs, and later starts skip the ward checks.
   Decision record: `devlog/2026-12-14-1500-ward-off-after-cutover.md`.
-- **A Changed CLI Pin** (#4731). The cordon pins the agent CLI, and the
-  Codex CLI when the section names one, by path and SHA-256. A Homebrew
-  update can remove or replace the Codex source without affecting a
-  verified retained copy. If the daemon cannot recover that copy or the
-  agent CLI is missing, dangling, or changed, it still composes its driver.
-  The conformance pass fails on the `agent CLI pin` or `Codex CLI pin` check, the daemon's
-  host declares no cordon capabilities and reads `proof_not_current`, and
-  ward work and other proved hosts go on. A task that needs the local
-  cordon holds with that reason and never falls back to the ward. The log
-  reads, for example:
+- **A Changed CLI Pin** (#4731, #4830). The cordon pins the agent CLI,
+  and the Codex CLI when the section names one, by path and SHA-256. The
+  installed daemon runs neither from its vendor's path: its first pin check
+  copies the approved bytes under the daemon's state directory, to
+  `cordon-tools/<SHA-256>/claude` and `cordon-tools/<SHA-256>/codex`, and
+  every launch runs that copy, so a vendor update that removes or replaces
+  the source changes nothing a launch runs. A native Claude build that
+  ships as an app bundle (2.1.347 and later, at
+  `.../claude.app/Contents/MacOS/claude`) keeps that shape: the copy is
+  `cordon-tools/<SHA-256>/claude.app/Contents/MacOS/claude` beside
+  `Contents/Info.plist` and `Contents/_CodeSignature/CodeResources`, the
+  two files its signature binds to the executable, because macOS kills a
+  lone copy of a bundle's executable. Every pin check verifies the copy (a
+  regular file under real directories, with the pinned SHA-256, and for a
+  bundle its vendor signature) and repairs a missing or damaged one only
+  from bytes that match the pin: first the configured path, then
+  `~/.local/bin/claude` (for Codex, `codex` on `PATH`). A launch may read
+  and run the copy's executable alone, not its directory or the files
+  beside it. If the daemon can recover no copy, it still composes its
+  driver. The conformance pass fails on the `agent CLI pin` or
+  `Codex CLI pin` check, the daemon's host declares no cordon capabilities
+  and reads `proof_not_current`, and ward work and other proved hosts go
+  on. A task that needs the local cordon holds with that reason and never
+  falls back to the ward. The log reads, for example:
 
   ```text
-  cordon: agent CLI pin unproven: /Users/run/.local/share/claude/versions/2.1.0 is gone;
+  cordon: agent CLI pin unproven: restore Claude matching <SHA-256> at /Users/run/.local/share/claude/versions/2.1.0
+  or update the cordon path and pin together: <why each source was refused>;
   if its vendor updated it, freesided settings refresh-cordon pins the installed build and proves it again
   ```
+
+  Recovering the approved build and approving a new one differ. A vendor
+  that removed the pinned source needs nothing while the proof passes: the
+  copy is the approved build, and `shasum -a 256` on it prints the pin
+  that `refresh-cordon`'s report names beside the configured source. A
+  failed proof with the source gone and the copy damaged recovers when
+  either source holds the approved bytes again. Approving the vendor's
+  new build is `refresh-cordon`: the new pin gets its own copy and a fresh
+  proof, and the earlier pin's copy stays in place for runs that started
+  under it.
 
   Every launch checks the pins again: an attended launch before it asks
   the programs it pins (the approval probe starts each of them), and each
