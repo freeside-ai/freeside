@@ -123,7 +123,7 @@ func (d daemonWorkRunner) run(
 	ctx context.Context, blocker domain.RestartBlockerKind, work engine.DaemonWork, wait bool,
 	fn func(context.Context) error,
 ) error {
-	end, err := d.running.BeginUnlessDraining(ctx, d.store, blocker)
+	end, err := d.running.BeginUnlessDraining(ctx, d.store, blocker, engine.ReservationWork(work.ID))
 	if err != nil {
 		return err
 	}

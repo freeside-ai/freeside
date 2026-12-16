@@ -62,7 +62,7 @@ func ProbeUnlessDraining(
 	if probe == nil {
 		return nil, func() {}, nil
 	}
-	end, err := running.BeginUnlessDraining(ctx, st, domain.RestartBlockerProbe)
+	end, err := running.BeginUnlessDraining(ctx, st, domain.RestartBlockerProbe, engine.OperationWork("credential-integrity-probe"))
 	if store.NewWorkClosed(err) {
 		if logger != nil {
 			logger.Info("credential-integrity probe skipped while an update drain or an execution pause is in force")

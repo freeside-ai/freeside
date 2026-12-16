@@ -1471,7 +1471,7 @@ func TestOnboardInDaemonLetsOtherProjectsWorkAndHoldsNewProject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	attention := signet.NewService(f.st, signet.WithRunningWork(f.running.Counts))
+	attention := signet.NewService(f.st, signet.WithRunningWork(f.running.Details))
 	if err := f.st.Write(t.Context(), func(tx *store.WriteTx) error {
 		return tx.PutDevice(t.Context(), domain.Device{
 			ID: "device-test", DisplayName: "Test device", Status: domain.DeviceActive, PairedAt: time.Now().UTC(),
@@ -1597,6 +1597,12 @@ func TestOnboardInDaemonLetsOtherProjectsWorkAndHoldsNewProject(t *testing.T) {
 		return b.Kind == domain.RestartBlockerImageBuild && b.Count == 1
 	}) {
 		t.Fatalf("RestartReadiness during onboarding build = %+v, want image_build count 1", readiness)
+	}
+	if _, details, _, err := attention.RestartReadinessReport(t.Context(), false); err != nil ||
+		!slices.ContainsFunc(details, func(d store.RestartBlockerDetail) bool {
+			return d.Kind == domain.RestartBlockerImageBuild && strings.HasPrefix(d.ID, "reservation:")
+		}) {
+		t.Fatalf("restart blockers during onboarding build = %+v, %v; want the build's reservation", details, err)
 	}
 
 	runB := domain.RunID("run-served-b")

@@ -12,16 +12,34 @@ import (
 
 func readRestartReadiness(t *testing.T, s *store.Store, now time.Time) domain.RestartReadiness {
 	t.Helper()
+	return readRestartReport(t, s, now, nil, false).Readiness
+}
+
+func readRestartReport(
+	t *testing.T, s *store.Store, now time.Time, running []store.RestartBlockerDetail, keepRunningCordoned bool,
+) store.RestartReadinessReport {
+	t.Helper()
 	ctx := context.Background()
-	var readiness domain.RestartReadiness
+	var report store.RestartReadinessReport
 	if err := s.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
-		readiness, err = tx.RestartReadiness(ctx, now, nil)
+		report, err = tx.RestartReadinessReport(ctx, now, running, keepRunningCordoned)
 		return err
 	}); err != nil {
-		t.Fatalf("RestartReadiness: %v", err)
+		t.Fatalf("RestartReadinessReport: %v", err)
 	}
-	return readiness
+	detailed := map[domain.RestartBlockerKind]int{}
+	for _, detail := range report.Details {
+		detailed[detail.Kind]++
+	}
+	counted := map[domain.RestartBlockerKind]int{}
+	for _, blocker := range report.Readiness.Blockers {
+		counted[blocker.Kind] = blocker.Count
+	}
+	if !reflect.DeepEqual(detailed, counted) {
+		t.Fatalf("details %+v by kind = %v, want the counts %v", report.Details, detailed, counted)
+	}
+	return report
 }
 
 func drainNow(t *testing.T, s *store.Store) {
@@ -79,9 +97,11 @@ func TestRestartReadinessCountsHeldExecutionAndLeases(t *testing.T) {
 		if err := acquireLease(t, s, f.admission.InvocationID, admissionEpoch, expires); err != nil {
 			t.Fatal(err)
 		}
-		got := readRestartReadiness(t, s, now)
-		want := []domain.RestartBlocker{{Kind: domain.RestartBlockerExecutionLaunch, Count: 1}}
-		if got.Ready || !reflect.DeepEqual(got.Blockers, want) {
+		got := readRestartReport(t, s, now, nil, false)
+		want := []store.RestartBlockerDetail{
+			store.InvocationBlocker(domain.RestartBlockerExecutionLaunch, f.admission.InvocationID),
+		}
+		if got.Readiness.Ready || !reflect.DeepEqual(got.Details, want) {
 			t.Fatalf("readiness = %+v, want not ready with blockers %+v", got, want)
 		}
 	})
@@ -94,9 +114,11 @@ func TestRestartReadinessCountsHeldExecutionAndLeases(t *testing.T) {
 		if err := acquireLease(t, s, "enrollment-refresh", admissionEpoch, expires); err != nil {
 			t.Fatal(err)
 		}
-		got := readRestartReadiness(t, s, now)
-		want := []domain.RestartBlocker{{Kind: domain.RestartBlockerCredentialLease, Count: 1}}
-		if got.Ready || !reflect.DeepEqual(got.Blockers, want) {
+		got := readRestartReport(t, s, now, nil, false)
+		want := []store.RestartBlockerDetail{
+			store.InvocationBlocker(domain.RestartBlockerCredentialLease, "enrollment-refresh"),
+		}
+		if got.Readiness.Ready || !reflect.DeepEqual(got.Details, want) {
 			t.Fatalf("readiness = %+v, want not ready with blockers %+v", got, want)
 		}
 		if expired := readRestartReadiness(t, s, expires); !expired.Ready {
@@ -155,27 +177,33 @@ func TestRestartReadinessAddsRunningWork(t *testing.T) {
 	drainNow(t, s)
 	now := admissionEpoch.Add(time.Minute)
 
-	var readiness domain.RestartReadiness
-	if err := s.Read(ctx, func(tx *store.ReadTx) error {
-		var err error
-		readiness, err = tx.RestartReadiness(ctx, now, map[domain.RestartBlockerKind]int{
-			domain.RestartBlockerPublication:     1,
-			domain.RestartBlockerVerificationJob: 2,
-		})
-		return err
-	}); err != nil {
-		t.Fatalf("RestartReadiness: %v", err)
+	running := []store.RestartBlockerDetail{
+		{Kind: domain.RestartBlockerVerificationJob, ID: "invocation:verify-b"},
+		{Kind: domain.RestartBlockerPublication, ID: "run:run-a"},
+		{Kind: domain.RestartBlockerVerificationJob, ID: "invocation:verify-a"},
 	}
+	report := readRestartReport(t, s, now, running, false)
 	want := []domain.RestartBlocker{
 		{Kind: domain.RestartBlockerVerificationJob, Count: 2},
 		{Kind: domain.RestartBlockerPublication, Count: 1},
 	}
-	if readiness.Ready || !reflect.DeepEqual(readiness.Blockers, want) {
-		t.Fatalf("readiness with running work = %+v, want not ready with %+v", readiness, want)
+	wantDetails := []store.RestartBlockerDetail{running[1], running[2], running[0]}
+	if report.Readiness.Ready || !reflect.DeepEqual(report.Readiness.Blockers, want) ||
+		!reflect.DeepEqual(report.Details, wantDetails) {
+		t.Fatalf("readiness with running work = %+v, want not ready with %+v and %+v", report, want, wantDetails)
 	}
+	var every []store.RestartBlockerDetail
+	for _, kind := range domain.AllRestartBlockerKinds {
+		every = append(every, store.RestartBlockerDetail{Kind: kind, ID: "operation:1"},
+			store.RestartBlockerDetail{Kind: kind, ID: "operation:2"})
+	}
+	if got := readRestartReport(t, s, now, every, false); len(got.Readiness.Blockers) != len(domain.AllRestartBlockerKinds) {
+		t.Fatalf("readiness with two of every kind = %+v, want every kind counted", got)
+	}
+	var readiness domain.RestartReadiness
 	if err := s.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
-		readiness, err = tx.RestartReadiness(ctx, now, map[domain.RestartBlockerKind]int{})
+		readiness, err = tx.RestartReadiness(ctx, now, []store.RestartBlockerDetail{})
 		return err
 	}); err != nil {
 		t.Fatalf("RestartReadiness: %v", err)
@@ -189,7 +217,6 @@ func TestUpdateRestartReadinessKeepsRunningCordonedLaunches(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	now := admissionEpoch.Add(time.Minute)
-	held := []domain.RestartBlocker{{Kind: domain.RestartBlockerExecutionLaunch, Count: 1}}
 	onHost := func(class domain.RunnerBackendClass, host domain.ExecutionHostID) func(*domain.ExecutionAdmissionInput) {
 		return func(in *domain.ExecutionAdmissionInput) {
 			in.Backend = string(class)
@@ -215,6 +242,9 @@ func TestUpdateRestartReadinessKeepsRunningCordonedLaunches(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newAdmissionFixture(t, tc.mutate)
+			held := []store.RestartBlockerDetail{
+				store.InvocationBlocker(domain.RestartBlockerExecutionLaunch, f.admission.InvocationID),
+			}
 			s := openWithFixture(t, f, store.Options{AdmissionFloors: attendedFloors()})
 			if err := s.Write(ctx, func(tx *store.WriteTx) error {
 				return tx.AddExecutionHost(ctx, extraExecutionHost("a-studio", "studio"))
@@ -248,28 +278,18 @@ func TestUpdateRestartReadinessKeepsRunningCordonedLaunches(t *testing.T) {
 				recordAdmissionExport(t, s, f.admission)
 			}
 
-			if plain := readRestartReadiness(t, s, now); plain.Ready || !reflect.DeepEqual(plain.Blockers, held) {
+			if plain := readRestartReport(t, s, now, nil, false); plain.Readiness.Ready || !reflect.DeepEqual(plain.Details, held) {
 				t.Fatalf("plain readiness = %+v, want not ready with blockers %+v", plain, held)
 			}
-			var (
-				got  domain.RestartReadiness
-				kept int
-			)
-			if err := s.Read(ctx, func(tx *store.ReadTx) error {
-				var err error
-				got, kept, err = tx.UpdateRestartReadiness(ctx, now, nil)
-				return err
-			}); err != nil {
-				t.Fatalf("UpdateRestartReadiness: %v", err)
-			}
+			got := readRestartReport(t, s, now, nil, true)
 			if tc.wantKept {
-				if !got.Ready || len(got.Blockers) != 0 || kept != 1 {
-					t.Fatalf("update readiness = %+v, kept %d; want ready with the launch kept", got, kept)
+				if !got.Readiness.Ready || len(got.Details) != 0 || got.CordonedLaunchesKept != 1 {
+					t.Fatalf("update readiness = %+v; want ready with the launch kept", got)
 				}
 				return
 			}
-			if got.Ready || !reflect.DeepEqual(got.Blockers, held) || kept != 0 {
-				t.Fatalf("update readiness = %+v, kept %d; want not ready with blockers %+v", got, kept, held)
+			if got.Readiness.Ready || !reflect.DeepEqual(got.Details, held) || got.CordonedLaunchesKept != 0 {
+				t.Fatalf("update readiness = %+v; want not ready with blockers %+v", got, held)
 			}
 		})
 	}

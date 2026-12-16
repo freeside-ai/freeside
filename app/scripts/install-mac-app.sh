@@ -71,14 +71,20 @@
 # signing requirement, with the registration marker set) keeps it running and
 # replaces the app only. An update that changes it drains the running daemon
 # first: it prints the installed and new commits, asks the daemon to start no
-# new work (`freesided drain`), names what it waits on, and swaps only once
-# the daemon reports it is ready to restart; then it opens the new app, whose
+# new work (`freesided drain`), names what it waits on, each blocker by kind
+# and ID when the daemon can, and swaps only once the daemon reports it is
+# ready to restart; then it opens the new app, whose
 # daemon starts on the new build and lifts the drain. When the new daemon has
 # the running daemon's launcher build, the swap doesn't wait for running
 # cordoned launches (`freesided drain -status -update-target`): the new build
 # collects them, and the installer says how many keep running. --force
 # drains with `freesided drain -force`, which cancels running
-# implementations and re-runs them after the drain lifts. A failure or
+# implementations and re-runs them after the drain lifts. When every
+# blocker it shows has held for 600 seconds, the wait warns once that the
+# drain looks
+# stuck and says how to recover (interrupt, check that no real work would be
+# cut short, stop the daemon from the Freeside menu, and re-run, which skips
+# the drain), and keeps waiting (#4786). A failure or
 # interrupt before the new app verifies cancels the drain, so the old
 # install keeps serving. A killed
 # install can leave the drain in force: open the new app if it is in place,
@@ -1562,8 +1568,45 @@ undo_update_and_abort() {
     exit 130
 }
 
+drain_stuck_after=600
+
+# What the drain waits on, one line per blocker, sorted so order never
+# counts as a change: kind and ID from a daemon that names its blockers, or
+# kind and count from one that does not.
+drain_blocker_lines() {
+    jq -r 'if has("blocker_details")
+        then [.blocker_details[] | "\(.kind) \(.id)"]
+        else [.blockers[]? | "\(.kind) \(.count)"] end | sort | .[]' <<<"$1"
+}
+
+warn_drain_stuck() {
+    local identities=$1 lines=$2
+    echo "install-mac-app: the drain looks stuck: everything it waits on has blocked for $drain_stuck_after seconds."
+    if [[ "$identities" == true ]]; then
+        echo "  Still blocking:"
+        if [[ -n "$lines" ]]; then
+            printf '    %s\n' "${lines//$'\n'/$'\n'    }"
+        else
+            echo "    nothing named; the drain has not taken effect"
+        fi
+    else
+        echo "  The running daemon reports counts only, so the identities of the blocking"
+        echo "  work are unavailable. Still blocking:"
+        [[ -z "$lines" ]] || awk '{ print "    " $2 " " $1 }' <<<"$lines"
+    fi
+    cat <<RECOVER
+  The installer keeps waiting. To recover, interrupt it (Ctrl-C), which
+  cancels the drain, then check that no real work would be cut short:
+    "$bundled_daemon" inspect -db "$db_path"
+  If the daemon cannot drain, stop it from the Freeside menu and run
+  this installer again. With no daemon running, the installer skips the
+  drain and takes no update checkpoint.
+RECOVER
+}
+
 wait_for_drain() {
-    local readiness ready blockers kept waiting_on="" keeping=0
+    local readiness ready blockers kept lines identities now since
+    local waiting_on="" seen=false warned=false warned_on="" tracked="" keeping=0
     while true; do
         if ! readiness=$("$bundled_daemon" drain -db "$db_path" -status -update-target 2>"$drain_error"); then
             cat "$drain_error" >&2
@@ -1580,9 +1623,25 @@ wait_for_drain() {
         [[ "$ready" == false ]] || return 0
         blockers=$(jq -r '[.blockers[]? | "\(.count) \(.kind)"] | join(", ")' \
             <<<"$readiness") || die "unreadable restart readiness: $readiness"
-        if [[ "$blockers" != "$waiting_on" ]]; then
+        identities=$(jq -r 'has("blocker_details")' <<<"$readiness") ||
+            die "unreadable restart readiness: $readiness"
+        lines=$(drain_blocker_lines "$readiness") || die "unreadable restart readiness: $readiness"
+        now=$(date +%s)
+        tracked=$(awk -v now="$now" -F '\t' '
+            FILENAME == ARGV[1] { first[substr($0, index($0, "\t") + 1)] = $1; next }
+            { print (($0 in first) ? first[$0] : now) "\t" $0 }
+        ' <(printf '%s' "$tracked") <(printf '%s\n' "$lines"))
+        since=$(cut -f1 <<<"$tracked" | sort -n | tail -n 1)
+        if [[ "$seen" == false || "$lines" != "$waiting_on" ]]; then
             echo "install-mac-app: waiting for the daemon to drain: ${blockers:-the drain to take effect}"
-            waiting_on=$blockers
+            [[ "$identities" == false || -z "$lines" ]] || printf '  %s\n' "${lines//$'\n'/$'\n'  }"
+            seen=true
+            waiting_on=$lines
+        fi
+        if [[ "$warned" == false || "$lines" != "$warned_on" ]] && ((now - since >= drain_stuck_after)); then
+            warn_drain_stuck "$identities" "$lines"
+            warned=true
+            warned_on=$lines
         fi
         sleep 5
     done

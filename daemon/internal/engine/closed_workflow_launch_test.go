@@ -2,7 +2,9 @@ package engine
 
 import (
 	"errors"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
@@ -52,6 +54,11 @@ func TestPassEndsAClosedWorkflowsLeftoverUnlaunchedAttempt(t *testing.T) {
 			}
 			f = f.recordFirstWriter(t, admission)
 			f.engine.driver = inspectDriver{f.engine.driver, tc.inspect}
+			drainAt := admission.AdmittedAt
+			if _, err := newDrain(f.store, drainOldBuild, &drainAt).Request(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			requireLaunchBlocks(t, f.store, drainAt, id, true)
 			if tc.rejected {
 				if err := f.store.Write(t.Context(), func(tx *store.WriteTx) error {
 					return tx.RecordExportRejection(t.Context(), domain.ExportRejection{
@@ -78,6 +85,7 @@ func TestPassEndsAClosedWorkflowsLeftoverUnlaunchedAttempt(t *testing.T) {
 			}
 			ends := tc.name == "never launched"
 			requireOutcome(t, f.store, id, ends, domain.ExecutionOutcomeCanceled)
+			requireLaunchBlocks(t, f.store, drainAt, id, !ends)
 			if !ends {
 				return
 			}
@@ -89,5 +97,21 @@ func TestPassEndsAClosedWorkflowsLeftoverUnlaunchedAttempt(t *testing.T) {
 				t.Fatalf("usage pool slots = %d, %v; want 0", slots, err)
 			}
 		})
+	}
+}
+
+func requireLaunchBlocks(t *testing.T, st *store.Store, now time.Time, id domain.InvocationID, want bool) {
+	t.Helper()
+	var report store.RestartReadinessReport
+	if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
+		var err error
+		report, err = tx.RestartReadinessReport(t.Context(), now, nil, false)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	blocks := slices.Contains(report.Details, store.InvocationBlocker(domain.RestartBlockerExecutionLaunch, id))
+	if blocks != want || report.Readiness.Drain == nil {
+		t.Fatalf("readiness under the drain = %+v; want launch %s blocking: %t", report, id, want)
 	}
 }

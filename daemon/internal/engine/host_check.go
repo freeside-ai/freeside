@@ -211,7 +211,7 @@ func (e *Engine) admitHostCheck(
 	ctx context.Context, invocation domain.InvocationID, check HostCheck,
 ) (_ domain.CordonedCheckAdmission, _ func(), err error) {
 	const class = domain.BackendCordonedHostProcess
-	endWork, err := e.running.BeginUnlessDraining(ctx, e.store, domain.RestartBlockerVerificationJob)
+	endWork, err := e.running.BeginUnlessDraining(ctx, e.store, domain.RestartBlockerVerificationJob, InvocationWork(invocation))
 	if err != nil {
 		return domain.CordonedCheckAdmission{}, nil, err
 	}

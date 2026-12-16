@@ -21,40 +21,33 @@ func TestRestartReadinessCountsHeldReviewSlot(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	read := func() domain.RestartReadiness {
+	read := func(keepRunningCordoned bool) RestartReadinessReport {
 		t.Helper()
-		var readiness domain.RestartReadiness
+		var report RestartReadinessReport
 		if err := st.Read(ctx, func(tx *ReadTx) error {
 			var err error
-			readiness, err = tx.RestartReadiness(ctx, slotAt.Add(time.Minute), nil)
+			report, err = tx.RestartReadinessReport(ctx, slotAt.Add(time.Minute), nil, keepRunningCordoned)
 			return err
 		}); err != nil {
 			t.Fatal(err)
 		}
-		return readiness
+		return report
 	}
 	want := []domain.RestartBlocker{{Kind: domain.RestartBlockerReviewLaunch, Count: 1}}
-	if got := read(); got.Ready || !reflect.DeepEqual(got.Blockers, want) {
-		t.Fatalf("readiness = %+v, want not ready with blockers %+v", got, want)
-	}
-	if err := st.Read(ctx, func(tx *ReadTx) error {
-		got, kept, err := tx.UpdateRestartReadiness(ctx, slotAt.Add(time.Minute), nil)
-		if err != nil {
-			return err
+	wantDetails := []RestartBlockerDetail{InvocationBlocker(domain.RestartBlockerReviewLaunch, admission.InvocationID)}
+	for _, keep := range []bool{false, true} {
+		got := read(keep)
+		if got.Readiness.Ready || !reflect.DeepEqual(got.Readiness.Blockers, want) ||
+			!reflect.DeepEqual(got.Details, wantDetails) || got.CordonedLaunchesKept != 0 {
+			t.Fatalf("readiness keeping cordoned launches %t = %+v, want not ready with blockers %+v", keep, got, wantDetails)
 		}
-		if got.Ready || !reflect.DeepEqual(got.Blockers, want) || kept != 0 {
-			t.Errorf("update readiness = %+v, kept %d; want not ready with blockers %+v", got, kept, want)
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
 	}
 	if err := st.Write(ctx, func(tx *WriteTx) error {
 		return tx.ReleaseReviewSlot(ctx, admission.InvocationID, slotAt)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := read(); !got.Ready {
+	if got := read(false); !got.Readiness.Ready {
 		t.Fatalf("readiness after the review slot was released = %+v, want ready", got)
 	}
 }

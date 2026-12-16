@@ -371,7 +371,7 @@ func (w *productionPublicationWorkflow) releaseEndedCordonedChecks(
 	for _, part := range keyedrun.Partition(ended, func(a domain.CordonedCheckAdmission) domain.RunID {
 		return cmp.Or(a.RunID, domain.RunID(a.InvocationID))
 	}) {
-		endRunning := w.running.Begin(domain.RestartBlockerPublication)
+		endRunning := w.running.Begin(domain.RestartBlockerPublication, RunWork(part.Key))
 		done := w.runs.Go(part.Key, func() {
 			defer endRunning()
 			for _, admission := range part.Items {

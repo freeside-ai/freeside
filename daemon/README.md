@@ -3030,7 +3030,8 @@ changes nothing, `-cancel` lifts the drain by hand, and `-force` drains
 without waiting (below). Each form prints the
 daemon's restart readiness as one JSON object on stdout, the shape
 `GET /restart-readiness` serves: `ready`, the drain in force, and the
-blockers still running by kind.
+blockers still running by kind. The `-status` forms also name each blocker
+(below).
 
 - **A drain holds every new launch, in every operating mode:** writer
   attempts, attention discussions, routed and shadow review admissions,
@@ -3079,6 +3080,26 @@ blockers still running by kind.
   `-status`. The installer passes it; `GET /restart-readiness`, plain
   `-status`, and the execution pause keep counting every launch.
   Rationale: `devlog/2026-12-11-0941-cordoned-runs-outlive-update.md`.
+- **Both `-status` forms name what blocks.** They read the local control
+  route `/update-drain/status` and add `blocker_details`, one `kind` and
+  `id` per counted blocker, sorted, so the entries of each kind equal its
+  count (#4786). The `id` is `invocation:<id>` for a held launch, a review
+  launch, a verification job, or the holder of a credential lease no held
+  launch already counts; `run:<id>` for a run's publication work or
+  rebuild; `reservation:<id>` for an upkeep build, a proof pass, or other
+  reserved daemon work; and `<operation>:<n>` for work with no record of
+  its own (`publication-pass`, `model-discovery`,
+  `credential-integrity-probe`), numbered with the lowest number no
+  running instance of that operation holds, so the ID stays the same while
+  the work runs and each pass of a loop shows the same one. A launch and its own lease count
+  once, and a kept cordoned launch is left out of both. The route answers
+  during start-up checks too. `GET /restart-readiness`, the drain request
+  forms, and `/update-drain/readiness` answer as before, and against a
+  daemon without the route `-status` falls back to their reads, which have
+  no `blocker_details`. A held launch blocks until its place is released:
+  for a closed workflow's attempt that provably never launched, the
+  engine's reconciliation pass releases it (#4762); the status read never
+  ends one. Rationale: `devlog/2026-12-16-0827-name-drain-blockers.md`.
 
 ### Daemon Re-Runs
 

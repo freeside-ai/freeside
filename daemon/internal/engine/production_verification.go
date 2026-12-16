@@ -577,7 +577,7 @@ func (w *productionPublicationWorkflow) reserveVerification(
 	ctx context.Context, task productionPublicationTask, binding productionBinding,
 ) (end func(), err error) {
 	id := task.verificationInvocationID()
-	began, err := w.running.BeginUnlessDraining(ctx, w.store, domain.RestartBlockerVerificationJob)
+	began, err := w.running.BeginUnlessDraining(ctx, w.store, domain.RestartBlockerVerificationJob, InvocationWork(id))
 	if store.NewWorkClosed(err) {
 		return nil, &verificationReservationRefused{invocationID: id, err: productionPublicationRetryableError(
 			fmt.Errorf("start verification: %w", err))}

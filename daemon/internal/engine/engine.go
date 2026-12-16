@@ -403,7 +403,7 @@ func (e *Engine) reconcileProductionPublications(ctx context.Context, wait bool)
 }
 
 func (e *Engine) beginPublicationPass(ctx context.Context) (end func(), run bool, err error) {
-	end = e.running.Begin(domain.RestartBlockerPublication)
+	end = e.running.Begin(domain.RestartBlockerPublication, OperationWork("publication-pass"))
 	err = e.store.Read(ctx, func(tx *store.ReadTx) error {
 		if err := tx.RequireNewWorkOpen(ctx); !store.NewWorkClosed(err) {
 			run = err == nil
