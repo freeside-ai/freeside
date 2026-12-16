@@ -89,6 +89,8 @@ func TestClaudeUsageCollectorStatus(t *testing.T) {
 			want: []domain.WindowReading{
 				reading("five_hour", fiveHourLength, new(12), nil, domain.WindowStatusAllowed),
 			},
+			wantDetail: "under enrollment enr-claude generation 1, observed at 2026-11-04T09:00:00Z; " +
+				"a newer reading needs another writer turn under it",
 		},
 		{
 			name:    "an unknown status is ignored and named",

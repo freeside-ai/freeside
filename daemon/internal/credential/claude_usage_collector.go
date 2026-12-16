@@ -132,7 +132,8 @@ func claudeUsageCollection(
 	for _, model := range claudeFableRouteModelIDs {
 		modelWindows = append(modelWindows, domain.ModelWindow{RouteModelID: model, Window: claudeFableWindow})
 	}
-	detail := "from the writer turn observed at " + capture.ObservedAt.Format(time.RFC3339)
+	detail := fmt.Sprintf("from the last writer turn under enrollment %s generation %d, observed at %s; "+
+		"a newer reading needs another writer turn under it", enrollment, generation, capture.ObservedAt.Format(time.RFC3339))
 	if len(notes) > 0 {
 		detail += "; " + strings.Join(notes, "; ")
 	}
