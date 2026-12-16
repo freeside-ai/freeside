@@ -142,6 +142,7 @@ type launchBody struct {
 	Token        []byte                      `json:"token"`
 	RequireProof bool                        `json:"require_proof"`
 	Inputs       []inputBody                 `json:"inputs,omitempty"`
+	AskUsage     bool                        `json:"ask_usage,omitempty"`
 }
 
 type inputBody struct {

@@ -607,6 +607,7 @@ func (s *Server) launch(ctx context.Context, req *launchBody, staged string, tok
 			tree: filepath.Join(staged, "tree"), repository: req.Repository, baseRef: req.BaseRef, baseSHA: req.BaseSHA,
 		},
 		Inputs: inputs, InputBlobs: stagedInputsOf(filepath.Join(staged, stagedInputsDir), inputs),
+		AskUsage: req.AskUsage,
 	})
 	if err != nil {
 		s.logger.Warn("cordon host: launch refused or blocked", "run", req.RunID, "error", err)

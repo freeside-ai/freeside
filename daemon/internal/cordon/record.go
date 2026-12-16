@@ -117,6 +117,7 @@ type supervisorRequest struct {
 	EndGrace        int64             `json:"end_grace_ns"`
 	EndProofTimeout int64             `json:"end_proof_timeout_ns"`
 	Simulator       *simulatorRequest `json:"simulator"`
+	AskUsage        bool              `json:"ask_usage,omitempty"`
 }
 
 func (r supervisorRequest) check(runID string) error {

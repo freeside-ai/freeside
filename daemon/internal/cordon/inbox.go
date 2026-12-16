@@ -275,22 +275,26 @@ func userFrame(text string) []byte {
 const inputPollInterval = 250 * time.Millisecond
 
 type inputFeed struct {
-	l        layout
-	runID    string
-	prompt   []byte
-	reader   *io.PipeReader
-	w        *io.PipeWriter
-	turnEnds *turnEnds
-	ended    chan struct{}
-	exited   chan struct{}
-	done     chan error
+	l           layout
+	runID       string
+	prompt      []byte
+	reader      *io.PipeReader
+	w           *io.PipeWriter
+	turnEnds    *turnEnds
+	usageAnswer *usageAnswer
+	ended       chan struct{}
+	exited      chan struct{}
+	done        chan error
 }
 
-func newInputFeed(l layout, runID string, prompt []byte) *inputFeed {
+func newInputFeed(l layout, runID string, prompt []byte, askUsage bool) *inputFeed {
 	r, w := io.Pipe()
 	f := &inputFeed{
 		l: l, runID: runID, prompt: prompt, reader: r, w: w,
 		ended: make(chan struct{}, 1), exited: make(chan struct{}), done: make(chan error, 1),
+	}
+	if askUsage {
+		f.usageAnswer = newUsageAnswer()
 	}
 	f.turnEnds = newTurnEnds(func() {
 		select {
@@ -309,33 +313,61 @@ func (f *inputFeed) stop() error {
 	return <-f.done
 }
 
+func (f *inputFeed) stdout(transcript io.Writer) io.Writer {
+	if f.usageAnswer == nil {
+		return io.MultiWriter(f.turnEnds, transcript)
+	}
+	return io.MultiWriter(f.turnEnds, f.usageAnswer, transcript)
+}
+
 func (f *inputFeed) run() error {
-	err := f.feed()
+	turnOver, err := f.feed()
 	err = errors.Join(err, closeInput(f.l, f.runID))
+	if turnOver && err == nil && f.usageAnswer != nil {
+		f.askForUsage()
+	}
 	_ = f.w.Close()
 	return err
 }
 
-func (f *inputFeed) feed() error {
+func (f *inputFeed) feed() (turnOver bool, err error) {
 	if !f.write(userFrame(string(f.prompt))) {
-		return nil
+		return false, nil
 	}
 	tick := time.NewTicker(inputPollInterval)
 	defer tick.Stop()
 	for {
 		select {
 		case <-f.exited:
-			return nil
+			return false, nil
 		case <-f.ended:
 			n, open, err := f.deliver()
 			if err != nil || !open || n == 0 {
-				return err
+				return err == nil && open, err
 			}
 		case <-tick.C:
 			if _, open, err := f.deliver(); err != nil || !open {
-				return err
+				return false, err
 			}
 		}
+	}
+}
+
+func (f *inputFeed) askForUsage() {
+	expired := make(chan struct{})
+	deadline := time.AfterFunc(usageAnswerTimeout, func() {
+		close(expired)
+		_ = f.w.Close()
+	})
+	defer deadline.Stop()
+	f.usageAnswer.arm()
+	if !f.write(usageRequestFrame) {
+		return
+	}
+	select {
+	case <-f.exited:
+	case <-f.usageAnswer.answered:
+	case <-expired:
 	}
 }
 

@@ -582,7 +582,8 @@ func (claudeProvider) CordonLaunch(
 		"-p", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions",
 		"--safe-mode", "--session-id", sessionIDFor(id),
 	}
-	if spec.StageID == domain.SpecificationStageID(spec.RunID) {
+	specification := spec.StageID == domain.SpecificationStageID(spec.RunID)
+	if specification {
 		args = append(args, "--json-schema", specify.OutputJSONSchema)
 	}
 	if spec.RouteModelID != "" {
@@ -599,6 +600,7 @@ func (claudeProvider) CordonLaunch(
 	launch := stage.CordonLaunch{
 		InvocationID: id, RunID: in.RunID, Base: spec.Base,
 		Prompt: []byte(in.Prompt), Instructions: in.Instructions, Args: args, Inputs: stage.InputFilesFor(spec),
+		AskUsage: !specification,
 	}
 	return launch, stage.CordonExportRequest{RunID: in.RunID, Transcript: transcript, Sources: sources}, nil
 }

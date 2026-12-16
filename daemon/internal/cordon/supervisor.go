@@ -175,7 +175,7 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 			return s.failWithoutProgram(ctx, target, lim, fmt.Errorf("cordon: read the prompt: %w", err))
 		}
 		if takesInput {
-			input = newInputFeed(s.l, s.runID, prompt)
+			input = newInputFeed(s.l, s.runID, prompt, req.AskUsage)
 			spec.stdin = input.reader
 		} else {
 			spec.stdin = bytes.NewReader(prompt)
@@ -184,7 +184,7 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 	activity := newActivity()
 	spec.stdout, spec.stderr, spec.mergeStderr = activity.to(transcript), activity.to(stderr), oneStream
 	if input != nil {
-		spec.stdout = io.MultiWriter(input.turnEnds, spec.stdout)
+		spec.stdout = input.stdout(spec.stdout)
 	}
 	agent, err := s.start(spec)
 	if s.secret != nil {

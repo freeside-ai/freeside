@@ -146,6 +146,7 @@ type CordonLaunch struct {
 	Instructions runnerio.VendorInstructions
 	Args         []string
 	Inputs       []runnerio.InputFile
+	AskUsage     bool
 }
 
 type CordonExportRequest struct {

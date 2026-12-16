@@ -199,6 +199,7 @@ func testGateLaunch() stage.CordonLaunch {
 			{Name: "task/shot.png", Digest: domain.Digest(contentaddr.Sum([]byte("png"))), SizeBytes: 3},
 			{Name: "discussion/2/1.bin", Digest: domain.Digest(contentaddr.Sum([]byte("notes"))), SizeBytes: 5},
 		},
+		AskUsage: true,
 	}
 }
 
@@ -239,8 +240,8 @@ func TestCordonGateLaunchUsesTheAdmittedGeneration(t *testing.T) {
 			if req.RunID != launch.RunID || req.Repository != launch.Base.Repo || req.BaseRef != launch.Base.BaseRef ||
 				req.BaseSHA != launch.Base.BaseSHA || string(req.Prompt) != string(launch.Prompt) ||
 				req.RequireProof != tc.requireProof || req.Class != domain.BackendCordonedHostProcess ||
-				!reflect.DeepEqual(req.HostInstructions, launch.Instructions) {
-				t.Fatalf("launch request = %+v, want the launch's run, base, prompt, instructions, and class, proof %v",
+				!reflect.DeepEqual(req.HostInstructions, launch.Instructions) || !req.AskUsage {
+				t.Fatalf("launch request = %+v, want the launch's run, base, prompt, instructions, usage read, and class, proof %v",
 					req, tc.requireProof)
 			}
 			if !slices.Equal(req.Inputs, launch.Inputs) || req.InputBlobs != (testGateInputBlobs{}) {

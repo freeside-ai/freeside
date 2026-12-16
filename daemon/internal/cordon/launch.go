@@ -62,6 +62,7 @@ type LaunchRequest struct {
 	Seeder           Seeder
 	Inputs           []runnerio.InputFile
 	InputBlobs       runnerio.InputBlobSource
+	AskUsage         bool
 }
 
 type LaunchResult struct {
@@ -223,6 +224,9 @@ func (b *Backend) Launch(ctx context.Context, req LaunchRequest) (LaunchResult, 
 	}
 	sim, simEnv := b.simulatorPart(req.RunID)
 	env := append(agentEnv(b.cfg, l), simEnv...)
+	if req.AskUsage {
+		env = append(env, usageOAuthScopes)
+	}
 	if err := b.approvalRefusal(b.class); err != nil {
 		return LaunchResult{}, err
 	}
@@ -237,6 +241,7 @@ func (b *Backend) Launch(ctx context.Context, req LaunchRequest) (LaunchResult, 
 		},
 		Kind:      kindWriter,
 		Simulator: sim,
+		AskUsage:  req.AskUsage,
 	}, token)
 }
 

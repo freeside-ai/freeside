@@ -21,6 +21,20 @@
 // still ends the run. Rationale:
 // devlog/2026-11-26-1700-steer-cordoned-writer.md.
 //
+// A writer launched with LaunchRequest.AskUsage (an implementation or
+// remediation turn and its conformance proof, never a specification or a
+// review) also runs with CLAUDE_CODE_OAUTH_SCOPES set to the inference and
+// profile scopes (usage.go). When its turn ends with no message waiting, the
+// supervisor marks the input closed, so a late SendMessage is refused as
+// before, then writes one fixed get_usage control request and closes stdin
+// when a control response with that request's id arrives, the CLI exits, or
+// 15 seconds pass. It reads that answer only to know when to close stdin and
+// matches only lines of at most 64 KiB; the answer reaches the daemon in the
+// transcript, unchanged, and nothing the CLI prints chooses what is written to
+// it. The supervisor request records the flag, so a record without it, or one
+// an older launcher wrote, reads as off. Rationale:
+// devlog/2026-12-16-1027-cordoned-writer-usage-read.md.
+//
 // A launch is one of four kinds, which its supervisor request records: a
 // writer (the agent CLI), a check (check.go: one recipe command in a fresh
 // worktree with no token, stdin on /dev/null, and stdout and stderr combined

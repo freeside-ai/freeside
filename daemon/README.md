@@ -3815,7 +3815,10 @@ written back.
 
 Claude's collector reads memory, not the provider. Each writer turn ends with
 the CLI's own usage answer and rate-limit events (`claude_usage` on the stage
-result). An attended turn's answer arrives when its terminal is collected; an
+result). In the ward the usage driver asks for that answer; on a cordoned
+implementation or remediation writer the cordon's supervisor asks once, after
+the turn's last result, and closes the CLI's input on the answer, its exit, or
+15 seconds (`internal/cordon/doc.go`). An attended turn's answer arrives when its terminal is collected; an
 unattended implementation turn's arrives when its export is recorded, since
 that export is never collected. When the turn ran under the pool's collector
 enrollment at its current generation, the daemon keeps that answer and
