@@ -10050,7 +10050,15 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
 - **A Cordoned Codex Review** (#4422). A Codex reviewer of a task whose
   mode resolves to `cordoned` runs on the daemon's host as a cordoned
   review when the `cordon` section pins a Codex CLI (`codex_cli`,
-  `codex_cli_sha256`). The cordon's suite checks the binary against its
+  `codex_cli_sha256`). The daemon keeps an executable copy at
+  `<state-dir>/cordon-tools/<sha256>/codex`. The copy survives removal of
+  the original package and daemon restarts. If it is missing or damaged,
+  a conformance pass tries the configured path and then `codex` on the
+  daemon's PATH. Only bytes matching the configured digest can replace
+  the copy. If neither matches, restore the approved executable at the
+  configured path and let the next doctor pass retry. To adopt a new
+  version, update both settings and restart. Old digests remain on disk.
+  The cordon's suite checks the binary against its
   digest, as it does the agent CLI's, so a pin takes effect at the next
   start, which proves it. Install the CLI and pin its resolved binary:
 

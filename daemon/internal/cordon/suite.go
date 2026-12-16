@@ -302,12 +302,8 @@ func (s *Suite) preconditions() error {
 	if s.b.cfg.CodexCLI == "" {
 		return nil
 	}
-	digest, err = fileSHA256(s.b.cfg.CodexCLI)
-	if err != nil {
+	if err := s.b.cfg.checkCodexPin(); err != nil {
 		return failure("Codex CLI pin", "%v", err)
-	}
-	if digest != s.b.cfg.CodexCLISHA256 {
-		return failure("Codex CLI pin", "%s is %s, not the pinned %s", s.b.cfg.CodexCLI, digest, s.b.cfg.CodexCLISHA256)
 	}
 	return nil
 }

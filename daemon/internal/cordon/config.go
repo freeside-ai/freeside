@@ -26,6 +26,7 @@ type Config struct {
 	AgentCLISHA256    string
 	CodexCLI          string
 	CodexCLISHA256    string
+	codexSource       string
 	Path              []string
 	StallLimit        time.Duration
 	EndGrace          time.Duration
@@ -57,6 +58,9 @@ func (c Config) validate() error {
 		if !sha256Hex.MatchString(c.CodexCLISHA256) {
 			return fmt.Errorf("%w: CodexCLISHA256 must be 64 lowercase hex digits", ErrInvalidConfig)
 		}
+	}
+	if c.codexSource != "" && c.CodexCLI != retainedCodexPath(filepath.Dir(c.RunsRoot), c.CodexCLISHA256) {
+		return fmt.Errorf("%w: retained Codex CLI must match the configured pin", ErrInvalidConfig)
 	}
 	if len(c.ProtectedRoots) == 0 {
 		return fmt.Errorf("%w: at least one protected root is required", ErrInvalidConfig)

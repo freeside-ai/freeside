@@ -32,6 +32,13 @@ func (w *Writer) Write(p []byte) (int, error) {
 	return w.file.Write(p)
 }
 
+func (w *Writer) Chmod(perm fs.FileMode) error {
+	if w == nil || w.file == nil {
+		return fs.ErrClosed
+	}
+	return w.file.Chmod(perm)
+}
+
 func (w *Writer) Commit(target string) error {
 	return w.commit(target, os.Rename, true, SyncDir)
 }
@@ -129,7 +136,7 @@ func writeFile(
 	defer func() {
 		err = withCleanup(err, w.Abort())
 	}()
-	if err := w.file.Chmod(perm); err != nil {
+	if err := w.Chmod(perm); err != nil {
 		return err
 	}
 	if _, err := w.Write(data); err != nil {
