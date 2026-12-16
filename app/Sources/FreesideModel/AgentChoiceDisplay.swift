@@ -262,8 +262,17 @@ public enum AgentChoiceDisplay {
             "stale since \(time(staleAt))"
         } else if let shown = found.shown {
             "read \(time(shown.observed_at))"
+        } else if let stale = UsageDisplay.staleSince(found.pool, now: now) {
+            "stale since \(time(stale))"
+        } else if let attempt = found.pool.last_attempt?.value1 {
+            switch attempt.status {
+            case .succeeded: "read \(time(attempt.at))"
+            case .unknown: "unrecognized reading \(time(attempt.at))"
+            case .failed, .unsupported:
+                UsageDisplay.attemptLine(found.pool, now: now, locale: locale, timeZone: timeZone).text
+            }
         } else {
-            UsageDisplay.attemptLine(found.pool, now: now, locale: locale, timeZone: timeZone).text
+            "no reading"
         }
     }
 

@@ -27,9 +27,11 @@
                         CompatibilityRefusalView(incompatibility: incompatibility)
                             .usageWindowFrame()
                     } else {
+                        let model = AccountUsageModel(coordinator: coordinator)
                         UsageWindowContent(
-                            model: AccountUsageModel(coordinator: coordinator), openSlotWaiters: openSlotWaiters
+                            model: model, openSlotWaiters: openSlotWaiters
                         )
+                        .task { await model.refreshOnOpen() }
                         .id(ObjectIdentifier(coordinator))
                     }
                 } else {

@@ -114,6 +114,448 @@ import Testing
         await server.advanceUsagePool(id: UsageFixtures.readingPoolID)
         await coordinator.refresh()
         #expect(try pool(coordinator, UsageFixtures.readingPoolID).entity_version == before.entity_version + 1)
+        let id = before.pool.id
+        func feedback() throws -> String {
+            let synced = try pool(coordinator, id).pool
+            return try #require(AccountUsageModel(coordinator: coordinator).feedback(for: synced))
+        }
+        #expect(try feedback().contains("No newer"))
+        await server.advanceUsagePool(id: id) {
+            $0.windows.removeFirst()
+            $0.last_attempt = .init(
+                value1: .init(status: .succeeded, at: Self.base.addingTimeInterval(3_000), detail: ""))
+        }
+        await coordinator.refresh()
+        #expect(try feedback().contains("No newer"))
+        await server.advanceUsagePool(id: id) {
+            $0.windows.append(before.pool.windows[0])
+            $0.windows[0].observed_at = Self.base.addingTimeInterval(3_100)
+            $0.last_attempt = .init(value1: .init(status: .failed, at: Self.base.addingTimeInterval(3_200), detail: ""))
+        }
+        await coordinator.refresh()
+        #expect(try feedback().contains("newer reading"))
+        #expect(try feedback().contains("latest synced attempt failed"))
+        await server.advanceUsagePool(id: id) {
+            $0.windows = before.pool.windows
+            var additional = $0.windows[0]
+            additional.window = "seven_day"
+            $0.windows.append(additional)
+            $0.last_attempt = .init(
+                value1: .init(status: .unsupported, at: Self.base.addingTimeInterval(3_300), detail: ""))
+        }
+        await coordinator.refresh()
+        #expect(try feedback().contains("new window"))
+        #expect(try feedback().contains("unsupported"))
+        await model.reassign(pool: id, to: UsageFixtures.readingSecondEnrollmentID)
+        #expect(model.feedback(for: try pool(coordinator, id).pool) == nil)
+    }
+
+    @Test func openingUsesTheEarliestInclusiveWindowDeadlineRegardlessOfAttempts() throws {
+        var pool = try emptyPool()
+        pool.last_attempt = .init(value1: .init(status: .failed, at: Self.base.addingTimeInterval(899), detail: ""))
+        #expect(AccountUsageModel.isDue(pool, at: Self.base))
+        var fresh = reading("five_hour", percent: 10)
+        fresh.observed_at = Self.base.addingTimeInterval(30)
+        pool.windows = [fresh, reading("seven_day", percent: 99)]
+        func due(_ offset: TimeInterval) -> Bool {
+            AccountUsageModel.isDue(pool, at: Self.base.addingTimeInterval(offset))
+        }
+        #expect(!due(899))
+        #expect(due(900))
+        #expect(!UsageDisplay.isStale(pool.windows[1], now: Self.base.addingTimeInterval(900)))
+        pool.windows[1].resets_at = Self.base.addingTimeInterval(600)
+        #expect(!due(599))
+        #expect(due(600))
+        pool.windows[1].stale_at = Self.base.addingTimeInterval(300)
+        #expect(!due(299))
+        #expect(due(300))
+    }
+
+    @Test func onlyDesignatedCodexCollectorsRefreshOnOpenAndManualRefreshBypassesTheInterval() async throws {
+        var first = UsageFixtures.codexPool(id: "a")
+        first.pool.enrollments.insert(UsageFixtures.defaultUsagePools()[0].pool.enrollments[0], at: 0)
+        var missing = UsageFixtures.codexPool(id: "missing")
+        missing.pool.collector = nil
+        var unsupported = UsageFixtures.codexPool(id: "unsupported")
+        unsupported.pool.last_attempt = .init(value1: .init(status: .unsupported, at: Self.base, detail: ""))
+        let server = MockServer(
+            usagePools: UsageFixtures.defaultUsagePools() + [
+                first, missing, unsupported, UsageFixtures.codexPool(id: "b", observed: Self.base),
+            ])
+        let sync = await coordinator(server)
+        let start = try await revision(sync)
+        func model(_ offset: TimeInterval) -> AccountUsageModel {
+            AccountUsageModel(coordinator: sync, now: { Self.base.addingTimeInterval(offset) })
+        }
+        await model(900).refreshOnOpen()
+        #expect(try await revision(sync) == start + 2)
+        for id in ["a", "b"] {
+            let synced = try pool(sync, id).pool
+            #expect(model(900).feedback(for: synced)?.contains("No newer") == true)
+        }
+        await server.advanceUsagePool(id: "a") {
+            $0.last_attempt = .init(value1: .init(status: .failed, at: Self.base.addingTimeInterval(901), detail: ""))
+        }
+        await sync.refresh()
+        await model(1_799).refreshOnOpen()
+        #expect(try await revision(sync) == start + 3)
+        await model(1_799).refresh(pool: "a")
+        await model(1_799).refresh(pool: "unsupported")
+        #expect(try await revision(sync) == start + 5)
+        await model(1_800).refreshOnOpen()
+        #expect(try await revision(sync) == start + 6)
+        await server.rotateEpoch()
+        await sync.refresh()
+        #expect(model(1_800).feedback(for: try pool(sync, "a").pool) == nil)
+        let rotated = try await revision(sync)
+        await model(1_800).refreshOnOpen()
+        #expect(try await revision(sync) == rotated + 2)
+    }
+
+    @Test func manualDispatchSuppressesReopensUntilANewBoundaryOrCooldown() async throws {
+        var snapshot = UsageFixtures.codexPool(observed: Self.base)
+        snapshot.pool.windows[0].resets_at = Self.base.addingTimeInterval(920)
+        let server = MockServer(usagePools: [snapshot])
+        let sync = await coordinator(server)
+        let start = try await revision(sync)
+        func model(_ offset: TimeInterval) -> AccountUsageModel {
+            AccountUsageModel(coordinator: sync, now: { Self.base.addingTimeInterval(offset) })
+        }
+        await model(900).refresh(pool: "codex")
+        await model(919).refreshOnOpen()
+        #expect(try await revision(sync) == start + 1)
+        await model(920).refreshOnOpen()
+        await model(921).refreshOnOpen()
+        #expect(try await revision(sync) == start + 2)
+        await model(1_800).refreshOnOpen()
+        #expect(try await revision(sync) == start + 3)
+    }
+
+    @Test func openingRechecksOtherPoolsAndComparesAgainstTheSnapshotBeforeTheReceipt() async throws {
+        let server = MockServer(usagePools: [UsageFixtures.codexPool(id: "a"), UsageFixtures.codexPool(id: "b")])
+        let sync = await coordinator(server)
+        let model = AccountUsageModel(coordinator: sync, now: { Self.base })
+        let operations = OperationLog()
+        await server.setAfterRespond { operation in
+            guard operation == "submitCommand" else { return }
+            await operations.record(operation)
+            await server.setAfterRespond(nil)
+            for id in ["a", "b"] {
+                await server.advanceUsagePool(id: id) {
+                    $0.windows = UsageFixtures.codexPool(id: id, observed: Self.base).pool.windows
+                }
+            }
+            await sync.refresh()
+            await model.refreshOnOpen()
+        }
+        let start = try await revision(sync)
+        await model.refreshOnOpen()
+        #expect(await operations.operations == ["submitCommand"])
+        #expect(try await revision(sync) == start + 3)
+        #expect(model.feedback(for: try pool(sync, "a").pool)?.contains("newer reading") == true)
+        #expect(model.feedback(for: try pool(sync, "b").pool) == nil)
+    }
+
+    @Test func closingUsageLetsTheSavedCommandFinishButStopsBeforeTheNextPool() async throws {
+        let server = MockServer(usagePools: [UsageFixtures.codexPool(id: "a"), UsageFixtures.codexPool(id: "b")])
+        let sync = await coordinator(server)
+        let model = AccountUsageModel(coordinator: sync)
+        let entered = AsyncGate()
+        let release = AsyncGate()
+        await server.setBeforeRespond { operation in
+            if operation == "submitCommand" {
+                await entered.open()
+                await release.wait()
+                try Task.checkCancellation()
+            }
+        }
+        let start = try await revision(sync)
+        let opening = Task { await model.refreshOnOpen() }
+        await entered.wait()
+        #expect(model.sending)
+        opening.cancel()
+        await release.open()
+        await opening.value
+        #expect(model.pending == nil)
+        #expect(try await revision(sync) == start + 1)
+        #expect(model.feedback(for: try pool(sync, "a").pool)?.contains("accepted") == true)
+    }
+
+    @Test func openingRevalidatesAnAgedSessionBeforeUsingItsCollector() async throws {
+        let server = MockServer(usagePools: [UsageFixtures.codexPool()])
+        let sync = await coordinator(server)
+        let wake = try #require(sync.lastUpdatedAt).addingTimeInterval(SyncCoordinator.stalenessThreshold)
+        await server.advanceUsagePool(id: "codex") {
+            $0.enrollments[0].harness_client = .claude_code
+        }
+        let start = try await revision(sync)
+        await AccountUsageModel(coordinator: sync, now: { wake }).refreshOnOpen()
+        #expect(try pool(sync, "codex").pool.enrollments[0].harness_client == .claude_code)
+        #expect(try await revision(sync) == start)
+    }
+
+    @Test func openingRequiresValidatedSyncAndStopsAfterLostAccessOrAFailedSync() async throws {
+        let server = MockServer(usagePools: [UsageFixtures.codexPool(id: "a"), UsageFixtures.codexPool(id: "b")])
+        let cache = InMemoryCacheStore()
+        let first = await coordinator(server, cache: cache)
+        let sync = SyncCoordinator(client: first.store.client, cache: cache)
+        let model = AccountUsageModel(coordinator: sync)
+        let operations = OperationLog()
+        await server.setBeforeRespond { operation in
+            await operations.record(operation)
+            throw MockServer.ForcedStatus(503)
+        }
+        #expect(!model.canSend)
+        await model.refreshOnOpen()
+        for state: InboxStore.Freshness in [
+            .unreachable, .syncFailing, .unauthenticated,
+            .incompatible(.appBelowFloor(floor: 99, daemonVersion: "test")),
+        ] {
+            sync.store.publish(state)
+            await model.refreshOnOpen()
+        }
+        #expect(await !operations.operations.contains("submitCommand"))
+        await server.setBeforeRespond { operation in
+            await operations.record(operation)
+            if operation == "getSyncBootstrap" { throw MockServer.ForcedStatus(503) }
+        }
+        await AccountUsageModel(coordinator: first).refreshOnOpen()
+        #expect(await operations.operations.count { $0 == "submitCommand" } == 1)
+        #expect(first.pendingUsageCommand == nil)
+        #expect(first.store.freshness != .fresh)
+    }
+
+    @Test func aLostAutomaticReplyBlocksOtherPoolsAndRetryAfterRelaunchKeepsItsID() async throws {
+        let server = MockServer(usagePools: [UsageFixtures.codexPool(id: "a"), UsageFixtures.codexPool(id: "b")])
+        let cache = InMemoryCacheStore()
+        let first = await coordinator(server, cache: cache)
+        let lost = InjectedFailures(times: 1)
+        await server.setAfterRespond { operation in
+            if operation == "submitCommand" { try await lost.consume() }
+        }
+        let start = try await revision(first)
+        await AccountUsageModel(coordinator: first).refreshOnOpen()
+        let saved = try #require(first.pendingUsageCommand)
+        let restored = await coordinator(server, cache: cache)
+        let model = AccountUsageModel(coordinator: restored)
+        await model.refreshOnOpen()
+        #expect(model.pending == saved)
+        await model.retry()
+        #expect(try await revision(restored) == start + 1)
+        #expect(model.pending == nil)
+        #expect(model.feedback(for: try pool(restored, "a").pool)?.contains("unavailable for comparison") == true)
+    }
+
+    @Test(arguments: [false, true])
+    func syncBetweenTwoLostRepliesPreservesTheCommittedRetrySnapshot(replaced: Bool) async throws {
+        let server = MockServer(usagePools: [UsageFixtures.codexPool()])
+        let sync = await coordinator(server)
+        let lost = InjectedFailures(times: 1)
+        await server.setBeforeRespond { operation in
+            if operation == "submitCommand" { try await lost.consume() }
+        }
+        let now = Self.base.addingTimeInterval(901)
+        await server.advanceTime(to: now)
+        let model = AccountUsageModel(coordinator: sync, now: { now })
+        await model.refreshOnOpen()
+        await server.advanceUsagePool(id: "codex") {
+            if replaced {
+                $0.collector = "replacement"
+                $0.enrollments[0].enrollment_id = "replacement"
+            }
+            $0.windows = UsageFixtures.codexPool(observed: Self.base).pool.windows
+            $0.windows[0].enrollment_id = $0.enrollments[0].enrollment_id
+        }
+        await sync.refresh()
+        let lostReply = InjectedFailures(times: 1)
+        await server.setAfterRespond { operation in
+            if operation == "submitCommand" { try await lostReply.consume() }
+        }
+        let start = try await revision(sync)
+        await model.retry()
+        #expect(model.pending != nil)
+        await sync.refresh()
+        await model.retry()
+        #expect(model.feedback(for: try pool(sync, "codex").pool)?.contains("No newer") == true)
+        await model.refreshOnOpen()
+        #expect(try await revision(sync) == start + 1)
+    }
+
+    @Test func aRejectedRetryAfterRelaunchAlsoBoundsRepeatedOpens() async throws {
+        let server = MockServer(usagePools: [UsageFixtures.codexPool()])
+        let cache = InMemoryCacheStore()
+        let sync = await coordinator(server, cache: cache)
+        await server.setBeforeRespond { operation in
+            if operation == "submitCommand" { throw MockServer.ForcedStatus(503) }
+        }
+        await AccountUsageModel(coordinator: sync).refreshOnOpen()
+        let restored = await coordinator(server, cache: cache)
+        let model = AccountUsageModel(coordinator: restored)
+        let sends = OperationLog()
+        await server.setBeforeRespond { operation in
+            if operation == "submitCommand" {
+                await sends.record(operation)
+                throw MockServer.ForcedStatus(400)
+            }
+        }
+        await model.retry()
+        #expect(model.canSend)
+        #expect(model.feedback(for: try pool(restored, "codex").pool)?.contains("rejected") == true)
+        await model.refreshOnOpen()
+        #expect(await sends.operations == ["submitCommand"])
+    }
+
+    @Test(arguments: [false, true])
+    func retryThatFirstReachesTheDaemonStartsTheCooldownAtAcceptance(interveningRead: Bool) async throws {
+        let server = MockServer(usagePools: [UsageFixtures.codexPool()])
+        let sync = await coordinator(server)
+        let lost = InjectedFailures(times: 1)
+        await server.setBeforeRespond { operation in
+            if operation == "submitCommand" { try await lost.consume() }
+        }
+        await AccountUsageModel(coordinator: sync, now: { Self.base }).refreshOnOpen()
+        #expect(sync.pendingUsageCommand != nil)
+        if interveningRead {
+            await server.advanceUsagePool(id: "codex") {
+                $0.windows = UsageFixtures.codexPool(observed: Self.base).pool.windows
+            }
+            await sync.refresh()
+        }
+        let later = Self.base.addingTimeInterval(901)
+        await server.advanceTime(to: later)
+        let model = AccountUsageModel(coordinator: sync, now: { later })
+        let start = try await revision(sync)
+        await model.retry()
+        #expect(model.pending == nil)
+        #expect(model.feedback(for: try pool(sync, "codex").pool)?.contains("No newer") == true)
+        await model.refreshOnOpen()
+        #expect(try await revision(sync) == start + 1)
+    }
+
+    @Test(arguments: [false, true])
+    func retryingALostReplyPreservesTheOriginalResetBoundary(relaunch: Bool) async throws {
+        var snapshot = UsageFixtures.codexPool(observed: Self.base)
+        snapshot.pool.windows[0].resets_at = Self.base.addingTimeInterval(120)
+        let server = MockServer(usagePools: [snapshot])
+        await server.advanceTime(to: Self.base)
+        let cache = InMemoryCacheStore()
+        let first = await coordinator(server, cache: cache)
+        let lost = InjectedFailures(times: 1)
+        await server.setAfterRespond { operation in
+            if operation == "submitCommand" { try await lost.consume() }
+        }
+        await AccountUsageModel(coordinator: first, now: { Self.base }).refresh(pool: "codex")
+        let sync = relaunch ? await coordinator(server, cache: cache) : first
+        let later = Self.base.addingTimeInterval(180)
+        await server.advanceTime(to: later)
+        let model = AccountUsageModel(coordinator: sync, now: { later })
+        let start = try await revision(sync)
+        await model.retry()
+        #expect(model.pending == nil)
+        #expect(try await revision(sync) == start)
+        await model.refreshOnOpen()
+        #expect(try await revision(sync) == start + 1)
+    }
+
+    @Test func aLegacyRefreshReceiptConfirmsOnlyTheCommandAndCannotThrottleTheCurrentCollector() async throws {
+        let server = MockServer(usagePools: [UsageFixtures.codexPool()])
+        let cache = InMemoryCacheStore()
+        let first = await coordinator(server, cache: cache)
+        let lost = InjectedFailures(times: 1)
+        await server.setAfterRespond { operation in
+            if operation == "submitCommand" { try await lost.consume() }
+        }
+        await AccountUsageModel(coordinator: first).refreshOnOpen()
+        var state = try #require(cache.load())
+        let pending = try #require(state.pendingUsageCommand)
+        state.pendingUsageCommand = PendingUsageCommand(
+            command: pending.command, syncEpoch: pending.syncEpoch, refreshCollector: nil)
+        try cache.save(state)
+        let restored = await coordinator(server, cache: cache)
+        let model = AccountUsageModel(coordinator: restored)
+        let start = try await revision(restored)
+        await model.retry()
+        #expect(try await revision(restored) == start)
+        #expect(model.feedback(for: try pool(restored, "codex").pool)?.contains("unavailable for comparison") == true)
+        await model.refreshOnOpen()
+        #expect(try await revision(restored) == start + 1)
+    }
+
+    @Test(arguments: [false, true])
+    func retryOnlySuppressesAReplacementCollectorWhenItFirstCommitsAfterTheChange(committed: Bool) async throws {
+        let server = MockServer(usagePools: [UsageFixtures.codexPool()])
+        await server.advanceTime(to: Self.base)
+        let cache = InMemoryCacheStore()
+        let first = await coordinator(server, cache: cache)
+        let lost = InjectedFailures(times: 1)
+        if committed {
+            await server.setAfterRespond { operation in
+                if operation == "submitCommand" { try await lost.consume() }
+            }
+        } else {
+            await server.setBeforeRespond { operation in
+                if operation == "submitCommand" { try await lost.consume() }
+            }
+        }
+        await AccountUsageModel(coordinator: first).refreshOnOpen()
+        let saved = try #require(first.pendingUsageCommand)
+        await server.advanceUsagePool(id: "codex") {
+            $0.enrollments[0].enrollment_id = "replacement"
+            $0.collector = "replacement"
+        }
+        let restored = await coordinator(server, cache: cache)
+        let model = AccountUsageModel(coordinator: restored, now: { Self.base })
+        #expect(model.pending == saved)
+        let start = try await revision(restored)
+        await model.retry()
+        let feedback = model.feedback(for: try pool(restored, "codex").pool)
+        if committed {
+            #expect(try await revision(restored) == start)
+            #expect(feedback == nil)
+        } else {
+            #expect(try await revision(restored) == start + 1)
+            #expect(feedback?.contains("accepted") == true)
+        }
+        await model.refreshOnOpen()
+        #expect(try await revision(restored) == start + 1)
+    }
+
+    @Test func aRefusedAutomaticRefreshIsBoundedButManualRecoveryRemainsAvailable() async throws {
+        let server = MockServer(usagePools: [UsageFixtures.codexPool()])
+        let sync = SyncCoordinator(client: APIClientFactory.mock(server: server), cache: InMemoryCacheStore())
+        let operations = OperationLog()
+        await server.setBeforeRespond { operation in
+            if operation == "submitCommand" {
+                await operations.record(operation)
+                throw MockServer.ForcedStatus(400)
+            }
+        }
+        let model = AccountUsageModel(coordinator: sync, now: { Self.base })
+        await model.refreshOnOpen()
+        await model.refreshOnOpen()
+        #expect(await operations.operations == ["submitCommand"])
+        let pool = try pool(sync, "codex").pool
+        #expect(model.feedback(for: pool)?.contains("rejected") == true)
+        #expect(model.canSend)
+        await server.setBeforeRespond(nil)
+        await model.refresh(pool: "codex")
+        #expect(model.feedback(for: pool)?.contains("accepted") == true)
+    }
+
+    @Test func guidanceUsesTheDesignatedEnrollmentAndStructuredAnswersOnly() {
+        var pool = UsageFixtures.codexPool().pool
+        pool.enrollments.insert(UsageFixtures.defaultUsagePools()[0].pool.enrollments[0], at: 0)
+        #expect(UsageDisplay.guidance(pool)?.contains("No reading yet") == true)
+        pool.last_attempt = .init(value1: .init(status: .unknown, at: Self.base, detail: "Restart now"))
+        #expect(UsageDisplay.guidance(pool)?.contains("unknown") == true)
+        #expect(UsageDisplay.guidance(pool)?.contains("Restart") == false)
+        pool.last_attempt = nil
+        pool.enrollments[1].availability = .init(value1: .init(answer: .unsupported, observed_at: Self.base))
+        #expect(UsageDisplay.guidance(pool)?.contains("unsupported") == true)
+        pool.collector = pool.enrollments[0].enrollment_id
+        #expect(UsageDisplay.guidance(pool)?.contains("designated writer") == true)
+        pool.collector = nil
+        #expect(UsageDisplay.guidance(pool)?.contains("No collector") == true)
     }
 
     @Test func aRefreshSettlesOnItsReceiptEvenWhenSyncFails() async throws {
@@ -350,7 +792,7 @@ import Testing
         #expect(model.canSend)
     }
 
-    private static let base = Date(timeIntervalSince1970: 1_786_502_400)
+    nonisolated private static let base = Date(timeIntervalSince1970: 1_786_502_400)
 
     private func reading(
         _ window: String, percent: Int? = nil, quantity: Int64? = nil, unit: String? = nil,
@@ -446,6 +888,21 @@ import Testing
         pool.windows = []
         pool.recorded_exhausted_marks = []
         return pool
+    }
+
+    @Test func aLiveRefusalKeepsThePreviousAllowanceWithItsMeasurement() throws {
+        var pool = try emptyPool()
+        let previous = reading("five_hour", percent: 40, staleAt: Self.base.addingTimeInterval(60))
+        pool.windows = [previous]
+        pool.recorded_exhausted_marks = [mark("five_hour", resetsAt: nil)]
+        pool.recorded_exhausted_marks[0].set_at = Self.base.addingTimeInterval(300)
+        let now = Self.base.addingTimeInterval(301)
+        let capacity = UsageDisplay.capacity(window: "five_hour", in: pool, now: now)
+        #expect(capacity.value == "Used up")
+        let label = UsageDisplay.measurementLabel(
+            previous, stale: UsageDisplay.isStale(previous, now: now),
+            exhausted: UsageDisplay.isExhausted(window: "five_hour", marks: pool.recorded_exhausted_marks, now: now))
+        #expect(label == "Stale · Previous reading · 60% left · Measured")
     }
 
     @Test func whatIsLeftIsWhatTheReadingsPercentLeaves() {
@@ -574,7 +1031,17 @@ import Testing
         #expect(UsageDisplay.staleSince(pool, now: .distantFuture) == Self.base.addingTimeInterval(60))
     }
 
-    @Test func theAttemptLineSaysWhatTheCollectorLastDidUnlessTheReadingsAreStale() throws {
+    @Test func aFailedAttemptRemainsVisibleAfterWeeklyAllowanceExpires() throws {
+        var pool = try emptyPool()
+        pool.windows = [reading("seven_day", percent: 99, staleAt: Self.base.addingTimeInterval(60))]
+        let failure = Self.base.addingTimeInterval(120)
+        pool.last_attempt = .init(value1: .init(status: .failed, at: failure, detail: ""))
+        let line = UsageDisplay.attemptLine(pool, now: Self.base.addingTimeInterval(121))
+        #expect(line.text.contains("failed"))
+        #expect(line.instant == failure)
+    }
+
+    @Test func theAttemptLineSaysWhatTheCollectorLastDidEvenWhenReadingsAreStale() throws {
         var pool = try emptyPool()
         let at = Self.base.addingTimeInterval(-3_600)
         func line(now: Date = Self.base) -> UsageDisplay.AttemptLine {
@@ -582,15 +1049,15 @@ import Testing
             return .init(text: line.text.replacing("\u{202F}", with: " "), isWax: line.isWax, instant: line.instant)
         }
         pool.last_attempt = nil
-        #expect(line() == .init(text: "no reading", isWax: false, instant: nil))
+        #expect(line() == .init(text: "no attempt yet", isWax: false, instant: nil))
         pool.last_attempt = .init(value1: .init(status: .succeeded, at: at, detail: ""))
-        #expect(line() == .init(text: "read Aug 12, 1:40 AM", isWax: false, instant: at))
+        #expect(line() == .init(text: "check succeeded Aug 12, 1:40 AM", isWax: false, instant: at))
         pool.last_attempt = .init(value1: .init(status: .failed, at: at, detail: "timed out"))
         #expect(line() == .init(text: "refresh failed Aug 12, 1:40 AM", isWax: true, instant: at))
         pool.last_attempt = .init(value1: .init(status: .unsupported, at: at, detail: ""))
         #expect(line() == .init(text: "unsupported Aug 12, 1:40 AM", isWax: false, instant: at))
         pool.windows = [reading("seven_day", percent: 10, staleAt: Self.base)]
-        #expect(line() == .init(text: "stale since Aug 12, 2:40 AM", isWax: true, instant: Self.base))
+        #expect(line() == .init(text: "unsupported Aug 12, 1:40 AM", isWax: false, instant: at))
     }
 
     @Test func theSlotWaitersAreTheSyncedRunsWhoseHoldNamesThePool() {

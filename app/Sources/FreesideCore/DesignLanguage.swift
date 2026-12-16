@@ -1629,6 +1629,8 @@ struct MeterTrack: View {
 
 struct CapacityBlock: View {
     let capacity: UsageDisplay.WindowCapacity
+    let observation: (text: String, instant: Date)?
+    let historical: Bool
     let resetLine: String?
 
     var body: some View {
@@ -1644,11 +1646,19 @@ struct CapacityBlock: View {
                     value
                 }
             }
+            if let observation {
+                Text(observation.text)
+                    .font(FreesideFont.trailingSummary)
+                    .foregroundStyle(Color.inkDim)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .exactInstant(observation.instant)
+            }
             if let resetLine {
                 reset(resetLine)
             }
             if let left = capacity.left {
                 CapacityMeter(left: left, level: capacity.level)
+                    .opacity(historical ? 0.4 : 1)
                     .accessibilityHidden(true)
             }
         }
@@ -1665,7 +1675,7 @@ struct CapacityBlock: View {
     private var value: some View {
         Text(capacity.value)
             .font(FreesideFont.monoValue)
-            .foregroundStyle(valueColor)
+            .foregroundStyle(historical ? Color.inkDim : valueColor)
     }
 
     @ViewBuilder private func reset(_ line: String) -> some View {

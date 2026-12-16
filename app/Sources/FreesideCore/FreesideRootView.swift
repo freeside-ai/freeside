@@ -532,11 +532,13 @@ public struct FreesideRootView: View {
                             case .destination(let destination):
                                 phoneDetail(destination, coordinator: coordinator)
                             case .usage:
+                                let model = AccountUsageModel(coordinator: coordinator)
                                 ScrollView {
                                     UsagePage(
-                                        model: AccountUsageModel(coordinator: coordinator),
+                                        model: model,
                                         openSlotWaiters: navigation.showSlotWaiters(pool:))
                                 }
+                                .task { await model.refreshOnOpen() }
                                 .background(Color.ground)
                             case .settings(.list):
                                 SettingsList(
