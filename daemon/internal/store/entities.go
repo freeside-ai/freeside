@@ -131,6 +131,7 @@ func (tx *ReadTx) scanRunSnapshot(ctx context.Context, sc scanner) (domain.Run, 
 	if err := tx.gateRunTask(ctx, run); err != nil {
 		return domain.Run{}, Snapshot{}, err
 	}
+	tx.rememberRunBinding(run)
 	return run, snap, nil
 }
 

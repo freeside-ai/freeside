@@ -88,8 +88,15 @@ func (tx *ReadTx) campaignTask(ctx context.Context, run domain.Run) (domain.Task
 }
 
 type subjectTaskBinding struct {
-	projectID domain.ProjectID
-	taskID    domain.TaskID
+	projectID  domain.ProjectID
+	taskID     domain.TaskID
+	campaignID domain.CampaignID
+}
+
+func (tx *ReadTx) rememberRunBinding(run domain.Run) {
+	if tx.subjectTasks != nil {
+		tx.subjectTasks[run.ID] = subjectTaskBinding{run.ProjectID, run.TaskID, run.CampaignID}
+	}
 }
 
 func (tx *ReadTx) subjectTask(ctx context.Context, projectID domain.ProjectID, subject domain.Subject) (*domain.TaskID, error) {
@@ -141,8 +148,8 @@ func (tx *ReadTx) subjectTask(ctx context.Context, projectID domain.ProjectID, s
 	if err := tx.gateRunTask(ctx, run); err != nil {
 		return nil, err
 	}
-	if tx.subjectTasks != nil {
-		tx.subjectTasks[runID] = subjectTaskBinding{run.ProjectID, run.TaskID}
+	if run.ID == runID {
+		tx.rememberRunBinding(run)
 	}
 	return &run.TaskID, nil
 }
