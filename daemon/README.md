@@ -4117,6 +4117,19 @@ which names every condition the move still waits on. Both are `null` for
 a project not yet evaluated. On a
 running daemon it reads through the control route `/project-modes`.
 
+When a Claude launch the projects' modes use is held for coverage, the
+output adds `held_launches`, one entry per held launch with its `vendor`,
+`runner_class`, `launch`, `class_wide`, and `reason` (#4787). Cordoned
+projects use the cordoned `implementation`, `specification`, and `review`
+launches, and ward projects use the warded proof, which is class-wide and
+lists each writer launch it leaves short. A cordoned project not yet
+moved also uses the warded proof, since its specifier still runs in the
+ward. Each entry comes from the adapter's newest row for that class and
+launch, checked as admission checks it, so a later pass clears it and a
+class no project uses is never listed. The field reads project modes only,
+so a single task set to `ward` in a cordoned, moved project doesn't add
+the warded proof. The field is absent when nothing is held.
+
 ```sh
 freesided inspect modes -db "$DB"
 ```
@@ -7215,7 +7228,12 @@ every other task's reviews run in the ward. A cordoned review needs a
 passing conformance row for the reviewer's adapter and the `review` launch
 under the cordon, which the start-time proof writes for the Claude adapter
 and, when the host pins a Codex CLI, for the Codex review adapter (A
-Cordoned Codex Review), and the daemon host's proof of the class; it takes one of the host's
+Cordoned Codex Review), and the daemon host's proof of the class. A review
+proof stands, is bound for reuse at the next start, and is left alone by a
+retry when its row proves the capabilities review admission requires:
+`read_tools`, `instruction_delivery`, `structured_output`, and
+`context_severance`. It never needs `mutation_tools`, which the writer
+launches still do (#4787). A cordoned review takes one of the host's
 cordoned places and reserves no ward memory. A routed review refused on any
 of these holds the run (`admission_policy_refused`, `backend_not_conformant`,
 or `cordoned_launch_cap`) until an admission succeeds. A shadow review
@@ -10156,9 +10174,16 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   to the next host, and the run is ended at the next pass or retry after
   its host answers, whether or not the launch is still held. Until then
   the proof doesn't launch on that host again, so a host that stays
-  unreachable keeps one recovery record, not one per attempt. Decision
-  records: `devlog/2026-12-09-2151-cordoned-launch-conformance.md`,
-  `devlog/2026-12-10-2258-reuse-standing-cordoned-proofs.md`.
+  unreachable keeps one recovery record, not one per attempt. Each
+  proof's log records, warded or cordoned, go to the daemon's logger and
+  name `runner_class`, `launch` (`class-wide` for the warded proof), and
+  `vendor`. A subscription that falls short logs that alone; a record says
+  admission is held only when the row the proof recorded leaves a launch
+  short of what admission requires, and names it in `held_launches`
+  (#4787). Decision records:
+  `devlog/2026-12-09-2151-cordoned-launch-conformance.md`,
+  `devlog/2026-12-10-2258-reuse-standing-cordoned-proofs.md`,
+  `devlog/2026-12-16-1005-review-proof-covers-its-launch.md`.
 - **A moved project's specifier runs on the cordon** (#4419). In a project
   moved to cordoned mode (#4423), a task in cordoned mode admits its
   specifier as `cordoned_host_process` with `host_open`, offered only on

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"reflect"
 	"slices"
 	"testing"
@@ -183,7 +184,7 @@ func TestMarkedImplementerLeavesTheAdapterRecord(t *testing.T) {
 		markStartupGeneration(t, st, source.Enrollment.ID)
 
 		launchNothing, launched := scriptedProof(t, nil)
-		if err := daemoncompose.ProveSelectedAdapter(ctx, st, daemoncompose.WardAdapterProof, domain.RoleImplementer, env.selection, launchNothing); err != nil {
+		if err := daemoncompose.ProveSelectedAdapter(ctx, st, slog.New(slog.DiscardHandler), daemoncompose.WardAdapterProof, domain.RoleImplementer, env.selection, launchNothing); err != nil {
 			t.Fatalf("marked implementer pass = %v, want nil so the follower counts no failure", err)
 		}
 		if got, _ := latestAdapterRecord(t, st); len(*launched) != 0 || !reflect.DeepEqual(got, passed) {
@@ -200,7 +201,7 @@ func TestMarkedImplementerLeavesTheAdapterRecord(t *testing.T) {
 		observe, launched := scriptedProof(t, map[domain.ClientEnrollmentID]proofResult{
 			second.ID: {observed: testObservedClaudeCapabilities()},
 		})
-		if err := daemoncompose.ProveSelectedAdapter(ctx, st, daemoncompose.WardAdapterProof, domain.RoleImplementer, selection, observe); err != nil {
+		if err := daemoncompose.ProveSelectedAdapter(ctx, st, slog.New(slog.DiscardHandler), daemoncompose.WardAdapterProof, domain.RoleImplementer, selection, observe); err != nil {
 			t.Fatal(err)
 		}
 		reproved, _ := latestAdapterRecord(t, st)
@@ -222,7 +223,7 @@ func TestMarkedImplementerLeavesTheAdapterRecord(t *testing.T) {
 		observe, launched = scriptedProof(t, map[domain.ClientEnrollmentID]proofResult{
 			source.Enrollment.ID: {observed: testObservedClaudeCapabilities()},
 		})
-		if err := daemoncompose.ProveSelectedAdapter(ctx, st, daemoncompose.WardAdapterProof, domain.RoleImplementer, selection, observe); err != nil {
+		if err := daemoncompose.ProveSelectedAdapter(ctx, st, slog.New(slog.DiscardHandler), daemoncompose.WardAdapterProof, domain.RoleImplementer, selection, observe); err != nil {
 			t.Fatal(err)
 		}
 		if got, _ := latestAdapterRecord(t, st); !slices.Equal(*launched, []domain.ClientEnrollmentID{source.Enrollment.ID}) ||
@@ -237,7 +238,7 @@ func TestMarkedImplementerLeavesTheAdapterRecord(t *testing.T) {
 			}
 		}
 		launchNothing, launched = scriptedProof(t, nil)
-		if err := daemoncompose.ProveSelectedAdapter(ctx, st, daemoncompose.WardAdapterProof, domain.RoleImplementer, adapterProofSelection(t, tree), launchNothing); err != nil {
+		if err := daemoncompose.ProveSelectedAdapter(ctx, st, slog.New(slog.DiscardHandler), daemoncompose.WardAdapterProof, domain.RoleImplementer, adapterProofSelection(t, tree), launchNothing); err != nil {
 			t.Fatal(err)
 		}
 		if got, _ := latestAdapterRecord(t, st); len(*launched) != 0 || got.Outcome != domain.ConformanceFailed || got.ProvedCapabilities != nil {
@@ -268,7 +269,7 @@ func TestAdapterProofTriesAnotherSubscription(t *testing.T) {
 					env.implementer.Enrollment.ID: implementerResult,
 					second.ID:                     {observed: testObservedClaudeCapabilities()},
 				})
-				if err := daemoncompose.ProveSelectedAdapter(ctx, st, daemoncompose.WardAdapterProof, domain.RoleImplementer, selection, observe); err != nil {
+				if err := daemoncompose.ProveSelectedAdapter(ctx, st, slog.New(slog.DiscardHandler), daemoncompose.WardAdapterProof, domain.RoleImplementer, selection, observe); err != nil {
 					t.Fatal(err)
 				}
 				got, _ := latestAdapterRecord(t, st)
@@ -313,7 +314,7 @@ func TestAdapterFailureOnEverySubscriptionRecordsFailed(t *testing.T) {
 				observe, launched := scriptedProof(t, map[domain.ClientEnrollmentID]proofResult{
 					env.implementer.Enrollment.ID: tc.first, second.ID: tc.second,
 				})
-				if err := daemoncompose.ProveSelectedAdapter(ctx, st, daemoncompose.WardAdapterProof, domain.RoleImplementer, env.selection, observe); err != nil {
+				if err := daemoncompose.ProveSelectedAdapter(ctx, st, slog.New(slog.DiscardHandler), daemoncompose.WardAdapterProof, domain.RoleImplementer, env.selection, observe); err != nil {
 					t.Fatal(err)
 				}
 				if want := []domain.ClientEnrollmentID{env.implementer.Enrollment.ID, second.ID}; !slices.Equal(*launched, want) {
@@ -345,7 +346,7 @@ func TestSubstituteMarkedDuringAnEarlierProofIsNotLaunched(t *testing.T) {
 			}
 			return testObservedClaudeCapabilities(), nil
 		}
-		if err := daemoncompose.ProveSelectedAdapter(ctx, st, daemoncompose.WardAdapterProof, domain.RoleImplementer, env.selection, observe); err != nil {
+		if err := daemoncompose.ProveSelectedAdapter(ctx, st, slog.New(slog.DiscardHandler), daemoncompose.WardAdapterProof, domain.RoleImplementer, env.selection, observe); err != nil {
 			t.Fatal(err)
 		}
 		if !slices.Equal(launched, []domain.ClientEnrollmentID{env.implementer.Enrollment.ID}) {
@@ -393,7 +394,7 @@ func TestMarkedImplementerProvesOnAnotherSubscription(t *testing.T) {
 					}
 					return scripted(agent)
 				}
-				if err := daemoncompose.ProveSelectedAdapter(ctx, st, daemoncompose.WardAdapterProof, domain.RoleImplementer, env.selection, observe); err != nil {
+				if err := daemoncompose.ProveSelectedAdapter(ctx, st, slog.New(slog.DiscardHandler), daemoncompose.WardAdapterProof, domain.RoleImplementer, env.selection, observe); err != nil {
 					t.Fatal(err)
 				}
 				got, found := latestAdapterRecord(t, st)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -126,7 +127,7 @@ func TestAdapterConformanceRunFailuresAndOtherAdapters(t *testing.T) {
 			if runErr == nil {
 				t.Fatal("incomplete run passed")
 			}
-			err := proveAdapterOnCandidates(t.Context(), st, WardAdapterProof, []engine.RoleAgent{{Adapter: adapter}}, noRecheck, func(engine.RoleAgent) (domain.LaunchCapabilitySet, error) { return observed, runErr })
+			err := proveAdapterOnCandidates(t.Context(), st, slog.New(slog.DiscardHandler), WardAdapterProof, []engine.RoleAgent{{Adapter: adapter}}, noRecheck, func(engine.RoleAgent) (domain.LaunchCapabilitySet, error) { return observed, runErr })
 			if overran := kind == "timeout"; adapterProofRetryable(err) != overran || (!overran && err != nil) {
 				t.Fatalf("proof = %v, want an overrun only for a timeout", err)
 			}
@@ -145,7 +146,7 @@ func TestAdapterConformanceRunFailuresAndOtherAdapters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := proveAdapterOnCandidates(t.Context(), st, WardAdapterProof, []engine.RoleAgent{{Adapter: codex}}, noRecheck, func(engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
+	if err := proveAdapterOnCandidates(t.Context(), st, slog.New(slog.DiscardHandler), WardAdapterProof, []engine.RoleAgent{{Adapter: codex}}, noRecheck, func(engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
 		t.Fatal("launched another adapter")
 		return nil, nil
 	}); err != nil {
@@ -194,7 +195,7 @@ func TestAdapterProofRetriesOnlyAnOverrunEverywhere(t *testing.T) {
 				candidates[i] = engine.RoleAgent{Adapter: adapter}
 			}
 			next := 0
-			err := proveAdapterOnCandidates(t.Context(), st, WardAdapterProof, candidates, noRecheck, func(engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
+			err := proveAdapterOnCandidates(t.Context(), st, slog.New(slog.DiscardHandler), WardAdapterProof, candidates, noRecheck, func(engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
 				r := tc.results[next]
 				next++
 				return r.seen, r.err
@@ -248,7 +249,7 @@ func TestAdapterProofSkipsOnlyAnExpiringCredentialFreesideDoesNotRefresh(t *test
 			t.Parallel()
 			st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
 			var launched []domain.ClientEnrollmentID
-			if err := proveAdapterOnCandidates(t.Context(), st, WardAdapterProof, tc.candidates, noRecheck, func(agent engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
+			if err := proveAdapterOnCandidates(t.Context(), st, slog.New(slog.DiscardHandler), WardAdapterProof, tc.candidates, noRecheck, func(agent engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
 				launched = append(launched, agent.Enrollment.ID)
 				return testObservedClaudeCapabilities(), nil
 			}); err != nil {
@@ -288,7 +289,7 @@ func TestAFailedCordonedProofIsRecordedWhenTheNextSubscriptionCannotLaunch(t *te
 	first.Enrollment.ID, second.Enrollment.ID = "claude-first/claude_code", "claude-second/claude_code"
 	first.Generation.EnrollmentID, second.Generation.EnrollmentID = first.Enrollment.ID, second.Enrollment.ID
 	unlaunched := &cordonProofRetryError{errors.New("no host could launch it")}
-	err = proveAdapterOnCandidates(t.Context(), st, cordonedWriterProof, []engine.RoleAgent{first, second}, noRecheck,
+	err = proveAdapterOnCandidates(t.Context(), st, slog.New(slog.DiscardHandler), cordonedWriterProof, []engine.RoleAgent{first, second}, noRecheck,
 		func(agent engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
 			if agent.Enrollment.ID == first.Enrollment.ID {
 				return nil, errors.New("the launch exited 1")
@@ -318,7 +319,7 @@ func TestAdapterRecoveryPendingStopsTheProof(t *testing.T) {
 	first.Generation.EnrollmentID, second.Generation.EnrollmentID = first.Enrollment.ID, second.Enrollment.ID
 	var launched []domain.ClientEnrollmentID
 	pending := &adapterRecoveryPending{errors.New("runtime still present")}
-	err = proveAdapterOnCandidates(t.Context(), st, WardAdapterProof, []engine.RoleAgent{first, second}, noRecheck, func(agent engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
+	err = proveAdapterOnCandidates(t.Context(), st, slog.New(slog.DiscardHandler), WardAdapterProof, []engine.RoleAgent{first, second}, noRecheck, func(agent engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
 		launched = append(launched, agent.Enrollment.ID)
 		return nil, pending
 	})
@@ -414,7 +415,7 @@ func TestAdapterProofReturnsARecheckFailureWithoutLaunching(t *testing.T) {
 		t.Fatal(err)
 	}
 	storeFailure := errors.New("database is locked")
-	err = proveAdapterOnCandidates(t.Context(), st, WardAdapterProof, []engine.RoleAgent{{Adapter: adapter}, {Adapter: adapter}},
+	err = proveAdapterOnCandidates(t.Context(), st, slog.New(slog.DiscardHandler), WardAdapterProof, []engine.RoleAgent{{Adapter: adapter}, {Adapter: adapter}},
 		func(engine.RoleAgent) error { return storeFailure },
 		func(engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
 			t.Fatal("launched a candidate whose recheck failed")
@@ -434,7 +435,7 @@ func TestAdapterProofLaunchesNothingOnceCanceled(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := proveAdapterOnCandidates(ctx, st, WardAdapterProof, []engine.RoleAgent{{Adapter: adapter}}, noRecheck,
+	if err := proveAdapterOnCandidates(ctx, st, slog.New(slog.DiscardHandler), WardAdapterProof, []engine.RoleAgent{{Adapter: adapter}}, noRecheck,
 		func(engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
 			t.Fatal("launched a candidate after cancellation")
 			return nil, nil
@@ -450,7 +451,7 @@ func TestUnloadableSelectionRecordsAFailedAdapterProof(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := ClaudeDriverConfig{AgentTreeCheckout: filepath.Join(t.TempDir(), "missing"), AgentTreeCommit: strings.Repeat("a", 40)}
-	if err := proveClaudeAdapter(t.Context(), st, nil, cfg, "", domain.BaseRevision{}, nil); err != nil {
+	if err := proveClaudeAdapter(t.Context(), st, slog.New(slog.DiscardHandler), nil, cfg, "", domain.BaseRevision{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	adapter, err := agentbaseline.ClaudeWardAdapter()
@@ -465,5 +466,78 @@ func TestUnloadableSelectionRecordsAFailedAdapterProof(t *testing.T) {
 		return err
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAnAdapterProofHoldsOnlyTheLaunchesItsRowFailsToCover(t *testing.T) {
+	t.Parallel()
+	adapter, err := agentbaseline.ClaudeWardAdapter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	review := domain.NewLaunchCapabilitySet(domain.LaunchCapReadTools, domain.LaunchCapInstructionDelivery,
+		domain.LaunchCapStructuredOutput, domain.LaunchCapContextSeverance)
+	writer := domain.NewLaunchCapabilitySet(append(slices.Clone(review), domain.LaunchCapMutationTools)...)
+	without := func(set domain.LaunchCapabilitySet, drop domain.LaunchCapability) domain.LaunchCapabilitySet {
+		return slices.DeleteFunc(slices.Clone(set), func(c domain.LaunchCapability) bool { return c == drop })
+	}
+	for name, tc := range map[string]struct {
+		proof      AdapterProof
+		seen       []domain.LaunchCapabilitySet
+		wantStands bool
+		wantHeld   string
+	}{
+		"a complete review without mutation": {proof: cordonedReviewProof, seen: []domain.LaunchCapabilitySet{review}, wantStands: true},
+		"a review without severance": {
+			proof: cordonedReviewProof, seen: []domain.LaunchCapabilitySet{without(review, domain.LaunchCapContextSeverance)},
+			wantHeld: "held_launches=[review]",
+		},
+		"a writer without mutation": {
+			proof: cordonedWriterProof, seen: []domain.LaunchCapabilitySet{without(writer, domain.LaunchCapMutationTools)},
+			wantHeld: "held_launches=[implementation]",
+		},
+		"a short subscription before a passing one": {
+			proof: cordonedReviewProof, seen: []domain.LaunchCapabilitySet{without(review, domain.LaunchCapReadTools), review},
+			wantStands: true,
+		},
+		"a class-wide Ward proof without mutation": {
+			proof:    WardAdapterProof,
+			seen:     []domain.LaunchCapabilitySet{without(testObservedClaudeCapabilities(), domain.LaunchCapMutationTools)},
+			wantHeld: `held_launches="[implementation specification]"`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+			candidates := make([]engine.RoleAgent, len(tc.seen))
+			for i := range candidates {
+				candidates[i] = engine.RoleAgent{Adapter: adapter}
+				candidates[i].Enrollment.ID = domain.ClientEnrollmentID(fmt.Sprintf("claude-%d/claude_code", i))
+				candidates[i].Generation.EnrollmentID = candidates[i].Enrollment.ID
+			}
+			var logs strings.Builder
+			logger := tc.proof.scopedLogger(slog.New(slog.NewTextHandler(&logs, nil)), adapter)
+			next := 0
+			if err := proveAdapterOnCandidates(t.Context(), st, logger, tc.proof, candidates, noRecheck,
+				func(engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
+					next++
+					return tc.seen[next-1], nil
+				}); err != nil {
+				t.Fatal(err)
+			}
+			if stands, err := adapterProofStands(t.Context(), st, tc.proof); err != nil || stands != tc.wantStands {
+				t.Fatalf("proof stands = %t, %v, want %t", stands, err, tc.wantStands)
+			}
+			held := strings.Contains(logs.String(), "admission of the launch it proves held")
+			if held != (tc.wantHeld != "") || !strings.Contains(logs.String(), tc.wantHeld) {
+				t.Fatalf("logs claim a hold %t, want %q:\n%s", held, tc.wantHeld, logs.String())
+			}
+			scope := fmt.Sprintf("runner_class=%s launch=%s vendor=claude", tc.proof.Class, tc.proof.launchName())
+			for line := range strings.Lines(logs.String()) {
+				if !strings.Contains(line, scope) {
+					t.Fatalf("log record %q doesn't name %q", line, scope)
+				}
+			}
+		})
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -115,7 +116,7 @@ func TestRunClaudeConformanceBindsExactNamespaceBeforeSetup(t *testing.T) {
 	if err := os.WriteFile(blockedSeedRoot, []byte("block mkdir"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := runClaudeConformance(t.Context(), nil, nil, nil, ClaudeDriverConfig{
+	err := runClaudeConformance(t.Context(), nil, slog.New(slog.DiscardHandler), nil, nil, ClaudeDriverConfig{
 		StateDir: stateRoot, RigTokenFile: tokenFile, SeedRoot: blockedSeedRoot,
 	}, nil, daemonWorkRunner{}, "", false)
 	if err == nil || !strings.Contains(err.Error(), "create conformance seed root") {
@@ -336,7 +337,7 @@ func TestRunClaudeConformanceNeedsAnObservedTip(t *testing.T) {
 	stateRoot, seedRoot, tokenFile := conformanceRigToken(t)
 	st := storetest.Open(t, filepath.Join(t.TempDir(), "freesided.db"), store.Options{})
 	t.Cleanup(func() { _ = st.Close() })
-	err := runClaudeConformance(t.Context(), st, nil, nil, ClaudeDriverConfig{
+	err := runClaudeConformance(t.Context(), st, slog.New(slog.DiscardHandler), nil, nil, ClaudeDriverConfig{
 		Repo: "owner/repo", RepositoryID: 7, BaseRef: "main",
 		StateDir: stateRoot, RigTokenFile: tokenFile, SeedRoot: seedRoot,
 	}, nil, daemonWorkRunner{}, "ghcr.io/owner/agent:latest", false)
