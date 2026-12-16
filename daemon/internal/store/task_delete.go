@@ -275,7 +275,7 @@ func (tx *WriteTx) commitTaskDeletion(ctx context.Context, task domain.Task, com
 	if err := tx.releaseTaskIntakeOccurrences(ctx, task, at); err != nil {
 		return err
 	}
-	items, err := tx.openTaskItems(ctx, task.ID)
+	items, err := tx.OpenTaskItems(ctx, task.ID)
 	if err != nil {
 		return err
 	}
@@ -290,7 +290,7 @@ func (tx *WriteTx) commitTaskDeletion(ctx context.Context, task domain.Task, com
 	return tx.RecordTaskDeletion(ctx, domain.TaskDeletion{TaskID: task.ID, CommandID: commandID, DeletedAt: at})
 }
 
-func (tx *ReadTx) openTaskItems(ctx context.Context, taskID domain.TaskID) ([]domain.AttentionItem, error) {
+func (tx *ReadTx) OpenTaskItems(ctx context.Context, taskID domain.TaskID) ([]domain.AttentionItem, error) {
 	items, err := tx.ListOpenAttentionItemRecordsForTask(ctx, taskID)
 	if err != nil {
 		return nil, err
@@ -325,7 +325,7 @@ func (tx *ReadTx) openTaskItems(ctx context.Context, taskID domain.TaskID) ([]do
 }
 
 func (tx *WriteTx) expireDeletedTaskFencedItems(ctx context.Context, taskID domain.TaskID, at time.Time) error {
-	items, err := tx.openTaskItems(ctx, taskID)
+	items, err := tx.OpenTaskItems(ctx, taskID)
 	if err != nil {
 		return err
 	}
