@@ -63,6 +63,11 @@ import Testing
         #expect(TaskTimeStripView.legendKinds(oneRun([(.agentWorking, 20)]), locale: enUS) == [.other])
     }
 
+    @Test func briefStagesShowSecondsEvenWhenTheLegendRoundsToZero() {
+        let stage = TaskTimeStripView.Stage(name: "Verification", duration: 20)
+        #expect(stage.description(locale: enUS) == "Verification, 20 seconds")
+    }
+
     @Test func betweenRunsShowsOnlyWithTimeBetweenRuns() throws {
         #expect(TaskTimeStripView.showsBetweenRuns(try strip(), locale: enUS))
         #expect(!TaskTimeStripView.showsBetweenRuns(oneRun([(.agentWorking, 1_800)]), locale: enUS))
@@ -70,12 +75,12 @@ import Testing
 
     @Test func eachRunsPartOpensItsRunAndBetweenRunsOpensNothing() throws {
         let fixture = TaskFixtures.taskStrip()
-        let titles = Dictionary(
-            uniqueKeysWithValues: fixture.history.sections.flatMap(\.runs).map {
-                ($0.run_id, TaskTimelinePresentation.runTitle($0))
-            })
         let items = TaskTimeStripView.items(
-            try strip(), titles: titles, now: RunFixtures.taskStripNow, locale: enUS, timeZone: utc)
+            try strip(), timeline: fixture.history, now: RunFixtures.taskStripNow, locale: enUS, timeZone: utc)
+        #expect(items[1].stages.map(\.name) == ["Implementation · 1", "Waiting on you", "Implementation · 1"])
+        #expect(items[1].stages.map { $0.duration / 60 } == [39, 31, 39])
+        #expect(items[2].stages.isEmpty)
+        #expect(items[3].stages.map(\.name) == ["Implementation · 2", "Held", "Implementation · 2", "Waiting on you"])
         #expect(
             items.map(\.opensRunID) == [
                 RunFixtures.taskStripSpecificationRunID, RunFixtures.taskStripFirstRunID, nil,

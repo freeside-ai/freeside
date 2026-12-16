@@ -21,6 +21,23 @@ package enum TaskTimeStrip {
         }
     }
 
+    package enum Phase: Comparable, Sendable {
+        case work
+        case review(Int)
+        case verification
+        case publication
+        case waitingOnYou
+        case held
+    }
+
+    package struct PhaseSpan: Equatable, Sendable {
+        package let phase: Phase
+        package let start: Date
+        package var end: Date
+
+        package var duration: TimeInterval { end.timeIntervalSince(start) }
+    }
+
     package struct RunPart: Equatable, Sendable {
         package let runID: String
         package let start: Date
@@ -36,6 +53,68 @@ package enum TaskTimeStrip {
                     holdReason: segment.holdReason)
             }
             return RunPart(runID: runID, start: from, end: to, segments: kept)
+        }
+
+        package func phases(
+            milestones: [Components.Schemas.RunMilestone], events: [Components.Schemas.TaskEvent]
+        ) -> [PhaseSpan] {
+            let reviews = events.filter { $0.run_id == runID && ($0.review != nil || $0.external_review != nil) }
+            let reviewers = Set(reviews.compactMap { $0.review?.value1.invocation_id })
+            var changes: [Date: Phase] = [:]
+            func record(_ phase: Phase, at time: Date) {
+                changes[time] = max(changes[time] ?? .work, phase)
+            }
+            for event in reviews where event.kind == .review_requested || event.kind == .external_review_reentered {
+                guard let round = event.review?.value1.round ?? event.external_review?.value1.round else { continue }
+                record(.review(round), at: event.recorded_at)
+            }
+            for milestone in milestones {
+                switch milestone.kind {
+                case .invocation_started:
+                    if let id = milestone.invocation_id, !reviewers.contains(id) {
+                        record(.work, at: milestone.recorded_at)
+                    }
+                case .verification_started:
+                    if case .review = changes[milestone.recorded_at],
+                        milestones.contains(where: {
+                            $0.kind == .verification_passed && $0.invocation_id == milestone.invocation_id
+                                && $0.recorded_at == milestone.recorded_at
+                        })
+                    {
+                        continue
+                    }
+                    record(.verification, at: milestone.recorded_at)
+                case .publication_ready, .publication_blocked:
+                    record(.publication, at: milestone.recorded_at)
+                default: break
+                }
+            }
+            var spans: [PhaseSpan] = []
+            var pending = changes.sorted { $0.key < $1.key }[...]
+            var phase = Phase.work
+            for segment in segments {
+                var from = segment.start
+                while from < segment.end {
+                    while let change = pending.first, change.key <= from {
+                        phase = change.value
+                        pending.removeFirst()
+                    }
+                    let to = min(segment.end, pending.first?.key ?? segment.end)
+                    let visible: Phase =
+                        switch segment.kind {
+                        case .waitingOnYou: .waitingOnYou
+                        case .held: .held
+                        case .agentWorking, .other: phase
+                        }
+                    if spans.last?.phase == visible {
+                        spans[spans.count - 1].end = to
+                    } else {
+                        spans.append(PhaseSpan(phase: visible, start: from, end: to))
+                    }
+                    from = to
+                }
+            }
+            return spans
         }
     }
 

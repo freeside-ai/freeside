@@ -11,6 +11,7 @@ package final class TaskTimelineDisclosurePreferences {
         case roundFacts(String)
         case priorRounds(String)
         case identifiers
+        case stageTimes
         case attachments
         case conversation(String)
         case explanation(String)
@@ -23,6 +24,7 @@ package final class TaskTimelineDisclosurePreferences {
             case .roundFacts(let invocationID): "facts:\(invocationID)"
             case .priorRounds(let runID): "rounds:\(runID)"
             case .identifiers: "identifiers"
+            case .stageTimes: "stageTimes"
             case .attachments: "attachments"
             case .conversation(let conversationID): "conversation:\(conversationID)"
             case .explanation(let key): "explanation:\(key)"
