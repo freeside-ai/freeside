@@ -23,7 +23,9 @@ type Config struct {
 	UserCache         string
 	ReservedPorts     []int
 	AgentCLI          string
-	agentUnresolved   bool
+	agentSource       string
+	agentBundled      bool
+	agentSigned       func(path string) error
 	AgentCLISHA256    string
 	CodexCLI          string
 	CodexCLISHA256    string
@@ -48,13 +50,17 @@ func (c Config) validate() error {
 			return fmt.Errorf("%w: %s: %w", ErrInvalidConfig, f.name, err)
 		}
 	}
-	if !c.agentUnresolved {
-		if err := c.resolvedAgentCLI(); err != nil {
-			return fmt.Errorf("%w: AgentCLI: %w", ErrInvalidConfig, err)
-		}
+	if err := c.resolvedAgentCLI(); err != nil {
+		return fmt.Errorf("%w: AgentCLI: %w", ErrInvalidConfig, err)
 	}
 	if !sha256Hex.MatchString(c.AgentCLISHA256) {
 		return fmt.Errorf("%w: AgentCLISHA256 must be 64 lowercase hex digits", ErrInvalidConfig)
+	}
+	if c.agentSource != "" && c.AgentCLI != retainedClaudePath(filepath.Dir(c.RunsRoot), c.AgentCLISHA256, c.agentBundled) {
+		return fmt.Errorf("%w: retained agent CLI must match the configured pin", ErrInvalidConfig)
+	}
+	if c.agentBundled && c.agentSigned == nil {
+		return fmt.Errorf("%w: a bundled agent CLI needs its vendor signature check", ErrInvalidConfig)
 	}
 	if c.CodexCLI != "" || c.CodexCLISHA256 != "" {
 		if err := resolvedPath(c.CodexCLI); err != nil {

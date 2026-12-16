@@ -88,6 +88,9 @@ func renderRules(cfg Config, class domain.RunnerBackendClass, launcher string) (
 		}
 		b.WriteString(")\n")
 	}
+	if cfg.agentSource != "" && cfg.AgentCLI == retainedClaudePath(filepath.Dir(cfg.RunsRoot), cfg.AgentCLISHA256, cfg.agentBundled) {
+		fmt.Fprintf(&b, "(allow file-read* file-read-data file-read-xattr (literal %s))\n", sbString(cfg.AgentCLI))
+	}
 	if cfg.codexSource != "" && cfg.CodexCLI == retainedCodexPath(filepath.Dir(cfg.RunsRoot), cfg.CodexCLISHA256) {
 		fmt.Fprintf(&b, "(allow file-read-data file-read-xattr (literal %s))\n", sbString(cfg.CodexCLI))
 	}

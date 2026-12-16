@@ -18,6 +18,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec"
+	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
@@ -42,9 +43,7 @@ func cordonFixture(t *testing.T) (cordon.BackendConfig, cordon.Account, string) 
 		return p
 	}
 	cli := filepath.Join(dir("bin"), "claude")
-	if err := os.WriteFile(cli, []byte("cli"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	execfixture.Write(t, cli, []byte("cli"), 0o700)
 	cfg := cordon.BackendConfig{
 		AgentCLI: cli, AgentCLISHA256: strings.Repeat("a", 64), Projects: dir("projects"),
 		ProtectedRoots: []string{dir("other-root")},
