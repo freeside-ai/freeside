@@ -86,8 +86,29 @@
 // block scalars and quotes, so yamlWithoutComments accepts its result only
 // when yaml.v3 decodes the file before and after as exactly one document with
 // matching node trees. Every other file keeps the raw form, its bytes and
-// blob SHA, so any byte change to it drifts. The facts the audit derives and
-// issueCommentClosureDigest still read raw bytes.
+// blob SHA, so any byte change to it changes the digest. The facts the audit
+// derives and issueCommentClosureDigest still read raw bytes.
+//
+// The publication gate never compares that digest. domain.EvaluateTrustLimits
+// checks the fresh audit's privilege facts, gathered from every job a
+// Freeside branch can start (pull-request, review, merge-queue, deployment,
+// deployment-status, and workflow_run events, branch creation, and a push
+// to any branch but the audited base branch), against the
+// profile's limits. Publication, repair, and recovery audit the target tip
+// and, when different, the live default branch and the authorized base.
+// Only the target tip supplies PullRequestChecks. Review replies to the PR
+// conversation recheck the default branch's issue_comment workflows.
+// evaluateReviewedSettings compares the fresh evidence with the evidence of
+// the audit the profile names (the reviewed audit) for the four settings no
+// limit describes: platform dynamic workflows, environments while
+// allow_environment_secrets is true, runners while allow_self_hosted_ci is
+// true, and the workflows enabled rulesets require, with their enforcement
+// and branch conditions. Missing or unreadable reviewed evidence refuses. The analysis
+// records the first workflow and job that grants each privilege, visiting
+// jobs in name order and attributing a local action's grant to the job that
+// calls it, and the publisher asks GitHub for the last commit that touched
+// that workflow; a failed lookup leaves the commit unnamed and the refusal
+// stands.
 //
 // Facts about GitHub and git this package relies on, which no unit test here
 // can check:

@@ -153,7 +153,7 @@ func conformantTrust(t *testing.T, headSHA string) (domain.AutomationTrustProfil
 		Evidence:            &evidence,
 		EffectiveTokenPerms: domain.TokenPermissionsReadOnly,
 	}
-	if err := domain.EvaluateTrustDrift(p, audit); err != nil {
+	if err := domain.EvaluateTrustLimits(p, audit); err != nil {
 		t.Fatalf("fixture trust drifts: %v", err)
 	}
 	return p, audit
@@ -195,6 +195,16 @@ func (s trustSource) Audit(_ context.Context, _, baseRef string) (domain.Workflo
 	audit := s.audit
 	audit.AuditedRef = baseRef
 	return audit, nil
+}
+
+func (trustSource) AuditDefaultBranch(context.Context, string, string, string) (*domain.WorkflowAudit, error) {
+	return nil, nil
+}
+
+func (s trustSource) AuditCandidateBase(ctx context.Context, repo, ref, sha, _ string) (domain.WorkflowAudit, error) {
+	audit, err := s.Audit(ctx, repo, ref)
+	audit.AuditedCommitSHA = sha
+	return audit, err
 }
 
 type authzSource struct {

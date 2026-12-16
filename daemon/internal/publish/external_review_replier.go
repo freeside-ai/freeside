@@ -187,6 +187,7 @@ func (r *ExternalReviewReplier) priorAmbiguousReply(ctx context.Context, i exter
 type ExternalReviewReplier struct {
 	store       *store.Store
 	forge       *forge
+	auditor     WorkflowAuditor
 	identity    FollowUpFilingIdentitySource
 	now         func() time.Time
 	projects    keyedrun.Group[domain.ProjectID]
@@ -200,8 +201,9 @@ func NewExternalReviewReplier(s *store.Store, tokens TokenSource, client *http.C
 	if s == nil || tokens == nil || client == nil || strings.TrimSpace(baseURL) == "" || identity == nil || now == nil {
 		return nil, errors.New("review replier: nil or empty dependency")
 	}
+	f := newForge(tokens, client, strings.TrimRight(baseURL, "/"))
 	return &ExternalReviewReplier{
-		store: s, forge: newForge(tokens, client, strings.TrimRight(baseURL, "/")), identity: identity, now: now,
+		store: s, forge: f, auditor: &GitHubWorkflowAuditor{forge: f, now: now}, identity: identity, now: now,
 		settleAfter: map[string]time.Time{}, attempts: map[string]int{}, retryAfter: map[string]time.Time{},
 	}, nil
 }
@@ -770,6 +772,7 @@ func (r *ExternalReviewReplier) send(ctx context.Context, run domain.Run, d doma
 		return err
 	}
 	var binding domain.ReadyItemPRBinding
+	var profile domain.AutomationTrustProfile
 	err = r.store.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
 		binding, err = tx.GetReadyItemPRBinding(ctx, i.ItemID)
@@ -778,6 +781,12 @@ func (r *ExternalReviewReplier) send(ctx context.Context, run domain.Run, d doma
 		}
 		if binding.RunID != d.RunID || binding.Repo != source.binding.Repo || binding.PRNumber != source.binding.PRNumber || binding.HeadSHA != i.HeadSHA {
 			return errors.New("review reply: pinned publication differs")
+		}
+		if thread.root == 0 {
+			profile, err = tx.LatestTrustProfile(ctx, binding.Repo)
+			if err != nil {
+				return err
+			}
 		}
 		return replyHeadReviewed(ctx, tx, d, binding)
 	})
@@ -799,6 +808,29 @@ func (r *ExternalReviewReplier) send(ctx context.Context, run domain.Run, d doma
 	if err != nil {
 		return err
 	}
+	if thread.root == 0 {
+		id, branch, err := r.forge.getRepositoryDefaultBranch(ctx, repo)
+		if err != nil {
+			return err
+		}
+		if id != binding.RepositoryID || id != profile.RepositoryID {
+			return r.finish(ctx, run, d, externalReplyRefused, 0, "The repository identity changed before the reply was sent.")
+		}
+		auditErr := RecheckIssueCommentWorkflows(ctx, r.auditor, profile, branch)
+		if auditErr != nil && !errors.Is(auditErr, domain.ErrIssueCommentWorkflowsNotApproved) {
+			return auditErr
+		}
+		currentID, currentBranch, err := r.forge.getRepositoryDefaultBranch(ctx, repo)
+		if err != nil {
+			return err
+		}
+		if currentID != id || currentBranch != branch {
+			return errors.New("review reply: repository or default branch changed during issue_comment recheck")
+		}
+		if auditErr != nil {
+			return r.finish(ctx, run, d, externalReplyRefused, 0, "The trust profile does not approve the current issue_comment workflows on the default branch.")
+		}
+	}
 	req, err := r.forge.newReviewReplyRequest(ctx, repo, i.PRNumber, thread.root, body)
 	if err != nil {
 		return err
@@ -810,6 +842,15 @@ func (r *ExternalReviewReplier) send(ctx context.Context, run domain.Run, d doma
 		}
 		if _, err := tx.GetAdmittedExternalFinding(ctx, d.FindingID); err != nil {
 			return err
+		}
+		if thread.root == 0 {
+			current, err := tx.LatestTrustProfile(ctx, binding.Repo)
+			if err != nil {
+				return err
+			}
+			if current.ProfileDigest != profile.ProfileDigest {
+				return errors.New("review reply: trust profile changed during issue_comment recheck")
+			}
 		}
 		var err error
 		claimed, err = tx.TryMarkOutboxDispatching(ctx, i.key())

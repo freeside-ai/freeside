@@ -52,6 +52,7 @@ type replyHarness struct {
 	beforeGraphQL    func()
 	tokenErr         error
 	tokenFor         func(repo string)
+	defaultBranch    string
 }
 
 type replyTestBoundary struct{ h *replyHarness }
@@ -177,6 +178,8 @@ func (b replyTestBoundary) RoundTrip(req *http.Request) (*http.Response, error) 
 				})
 			}
 		}
+	} else if req.Method == http.MethodGet && req.URL.Path == "/repos/"+h.f.binding.Repo {
+		_, _ = fmt.Fprintf(w, `{"id":%d,"default_branch":%q}`, h.f.binding.RepositoryID, h.defaultBranch)
 	} else if req.Method == http.MethodGet {
 		_ = json.NewEncoder(w).Encode(h.comments)
 	} else {
@@ -261,6 +264,8 @@ func (h *replyHarness) restart() {
 	if err != nil {
 		h.t.Fatal(err)
 	}
+	h.r.auditor = sourceIssueCommentAuditor{}
+	h.defaultBranch = "trunk"
 }
 
 func (h *replyHarness) profile(admit bool) domain.AutomationTrustProfile {
@@ -271,7 +276,8 @@ func (h *replyHarness) profile(admit bool) domain.AutomationTrustProfile {
 	}
 	p, err := domain.NewAutomationTrustProfile(domain.AutomationTrustProfileInput{
 		Repo: h.f.binding.Repo, RepositoryID: h.f.binding.RepositoryID,
-		PRExecution: domain.PRExecutionAuditedSameRepo, CandidateAutomationChanges: domain.AutomationChangesBlocked,
+		AllowIssueCommentWorkflows: true,
+		PRExecution:                domain.PRExecutionAuditedSameRepo, CandidateAutomationChanges: domain.AutomationChangesBlocked,
 		PRGitHubTokenPermissions: domain.TokenPermissionsReadOnly, CommitPlan: domain.CommitPlanSingleCommit,
 		MessageRuleset: domain.MessageRulesetGitHub1, WorkflowAuditDigest: "sha256:audit",
 		Review: domain.ReviewSettings{Mode: domain.ReviewFreesideInvoked, ConfigDigest: "sha256:review"}, ExternalReviewers: reviewers,
@@ -481,6 +487,56 @@ func (h *replyHarness) outcome() externalReplyOutcome {
 		return json.Unmarshal(row.Payload, &outcome)
 	})
 	return outcome
+}
+
+func TestExternalReviewReplierRechecksConversationWorkflowsAtDispatch(t *testing.T) {
+	t.Parallel()
+	for _, thread := range []string{"review/42", "issue_comment/44"} {
+		t.Run(thread, func(t *testing.T) {
+			h := newReplyHarness(t, thread, domain.ReviewDispositionDeclined, "Already checked.")
+			h.pass()
+			unreadable := errors.New("audit unavailable")
+			h.r.auditor = sourceIssueCommentAuditor{err: unreadable}
+			if err := h.r.pass(t.Context()); !errors.Is(err, unreadable) || h.creates != 0 {
+				t.Fatalf("unreadable audit: creates %d, error %v", h.creates, err)
+			}
+			h.restart()
+			h.r.auditor = sourceIssueCommentAuditor{
+				workflows: map[string]string{".github/workflows/new.yml": "on: issue_comment\njobs:\n  triage:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo triage\n"},
+				mutate: func(a *domain.WorkflowAudit) {
+					if a.AuditedRef != "trunk" {
+						t.Fatalf("audited %q instead of the current default branch", a.AuditedRef)
+					}
+				},
+			}
+			h.pass()
+			if h.creates != 0 || h.outcome().Code != externalReplyRefused {
+				t.Fatalf("drift: creates %d, outcome %+v", h.creates, h.outcome())
+			}
+		})
+	}
+}
+
+func TestConversationReplyRetriesWhenDefaultBranchChangesDuringAudit(t *testing.T) {
+	t.Parallel()
+	h := newReplyHarness(t, "review/42", domain.ReviewDispositionDeclined, "Already checked.")
+	h.pass()
+	h.r.auditor = sourceIssueCommentAuditor{mutate: func(a *domain.WorkflowAudit) {
+		h.defaultBranch = "main"
+		a.IssueCommentWorkflows = []domain.IssueCommentWorkflow{{Path: ".github/workflows/old.yml", Digest: "sha256:old"}}
+	}}
+	if err := h.r.Pass(t.Context()); err == nil || h.creates != 0 {
+		t.Fatalf("branch changed during audit: creates %d, error %v", h.creates, err)
+	}
+	h.r.auditor = sourceIssueCommentAuditor{mutate: func(a *domain.WorkflowAudit) {
+		if a.AuditedRef != "main" {
+			t.Fatalf("retried with stale branch %q", a.AuditedRef)
+		}
+	}}
+	h.pass()
+	if h.creates != 1 || h.outcome().CommentID != 101 {
+		t.Fatalf("retry: creates %d, outcome %+v", h.creates, h.outcome())
+	}
 }
 
 func TestExternalReviewReplierPostsOnce(t *testing.T) {

@@ -875,65 +875,6 @@ func TestActivateTrustProfileRefusesAStaleRowOrAnotherRepositorysDigest(t *testi
 	}
 }
 
-func TestPullRequestChecksAnswersWithoutReadingTheProfileBody(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	s := openTestStore(t)
-	const repo = "freeside-ai/checks-repo"
-	evidence, err := domain.NewWorkflowAuditEvidence([]byte(
-		`{"version":"freeside-workflow-audit/v2","repo":"` + repo + `","workflows":[]}`,
-	))
-	if err != nil {
-		t.Fatalf("evidence: %v", err)
-	}
-	profile, err := domain.NewAutomationTrustProfile(domain.AutomationTrustProfileInput{
-		Repo: repo, RepositoryID: 123456789,
-		PRExecution:                domain.PRExecutionAuditedSameRepo,
-		CandidateAutomationChanges: domain.AutomationChangesBlocked,
-		PRGitHubTokenPermissions:   domain.TokenPermissionsReadOnly,
-		CommitPlan:                 domain.CommitPlanSingleCommit,
-		MessageRuleset:             domain.MessageRulesetGitHub1,
-		WorkflowAuditDigest:        evidence.Digest(),
-		Review: domain.ReviewSettings{
-			Mode: domain.ReviewFreesideInvoked, ConfigDigest: "sha256:review-config",
-		},
-	})
-	if err != nil {
-		t.Fatalf("profile: %v", err)
-	}
-	t0 := time.Date(2026, 7, 31, 13, 0, 0, 0, time.UTC)
-	checks := true
-	if err := s.WriteInternal(ctx, func(tx *InternalTx) error {
-		if _, err := tx.RecordWorkflowAudit(ctx, domain.WorkflowAudit{
-			Repo: repo, AuditedCommitSHA: "cafebabe", AuditedAt: t0,
-			WorkflowAuditDigest: evidence.Digest(), Evidence: &evidence,
-			EffectiveTokenPerms: domain.TokenPermissionsReadOnly, PullRequestChecks: &checks,
-		}); err != nil {
-			return err
-		}
-		return tx.RecordTrustProfile(ctx, profile, t0)
-	}); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	if _, err := s.db.ExecContext(ctx,
-		`UPDATE trust_profiles SET body = ? WHERE profile_digest = ?`, `{}`, profile.ProfileDigest,
-	); err != nil {
-		t.Fatalf("make the profile body unreadable: %v", err)
-	}
-	if err := s.Read(ctx, func(tx *ReadTx) error {
-		if _, err := tx.GetTrustProfile(ctx, profile.ProfileDigest); !errors.Is(err, ErrTrustProfileUnreadable) {
-			t.Fatalf("GetTrustProfile = %v, want ErrTrustProfileUnreadable", err)
-		}
-		got, err := tx.PullRequestChecks(ctx, repo, profile.ProfileDigest)
-		if err != nil || got == nil || !*got {
-			t.Fatalf("PullRequestChecks over an unreadable profile body = %v, %v; want true", got, err)
-		}
-		return nil
-	}); err != nil {
-		t.Fatalf("read: %v", err)
-	}
-}
-
 func TestRequireReviewConfigurationApprovedRefusesAnUnreadableCurrentProfileAndPassesQueryFaults(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

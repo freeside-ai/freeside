@@ -179,7 +179,7 @@ func newPublicationHarnessWithStance(
 		Evidence:            &auditEvidence,
 		EffectiveTokenPerms: domain.TokenPermissionsReadOnly,
 	}
-	if err := domain.EvaluateTrustDrift(profile, audit); err != nil {
+	if err := domain.EvaluateTrustLimits(profile, audit); err != nil {
 		t.Fatalf("test trust profile drifts: %v", err)
 	}
 	dbPath := filepath.Join(root, "state", "freeside.db")

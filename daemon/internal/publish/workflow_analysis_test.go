@@ -9,7 +9,7 @@ import (
 
 func analyzeOne(t *testing.T, body string, defaultPerms domain.TokenPermissionsMode, secretEnvironments map[string]bool) workflowFacts {
 	t.Helper()
-	facts, err := analyzeWorkflows([]workflowSource{{Path: ".github/workflows/ci.yml", Content: []byte(body), Active: true}}, nil, defaultPerms, secretEnvironments, nil)
+	facts, err := analyzeWorkflows([]workflowSource{{Path: ".github/workflows/ci.yml", Content: []byte(body), Active: true}}, nil, defaultPerms, secretEnvironments, nil, "main")
 	if err != nil {
 		t.Fatalf("analyzeWorkflows: %v", err)
 	}
@@ -170,7 +170,7 @@ jobs:
     steps:
       - run: true
 `)}}
-			facts, err := analyzeWorkflows(workflow, nil, domain.TokenPermissionsReadOnly, nil, tt.runners)
+			facts, err := analyzeWorkflows(workflow, nil, domain.TokenPermissionsReadOnly, nil, tt.runners, "main")
 			if err != nil {
 				t.Fatalf("analyzeWorkflows: %v", err)
 			}
@@ -183,7 +183,9 @@ jobs:
 
 func TestAnalyzeWorkflowsIgnoresNonPRReusableWorkflow(t *testing.T) {
 	t.Parallel()
-	facts := analyzeOne(t, `on: push
+	facts := analyzeOne(t, `on:
+  push:
+    branches: [main]
 jobs:
   release:
     uses: owner/repo/.github/workflows/release.yml@main
@@ -195,7 +197,9 @@ jobs:
 
 func TestAnalyzeWorkflowsNonPRLocalActionArtifactConsumer(t *testing.T) {
 	t.Parallel()
-	workflows := []workflowSource{{Path: ".github/workflows/release.yml", Active: true, Content: []byte(`on: push
+	workflows := []workflowSource{{Path: ".github/workflows/release.yml", Active: true, Content: []byte(`on:
+  push:
+    branches: [main]
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -209,7 +213,7 @@ runs:
     - uses: actions/download-artifact@v4
     - run: echo "${{ secrets.PUSH_ONLY }}"
 `)}}
-	facts, err := analyzeWorkflows(workflows, actions, domain.TokenPermissionsReadOnly, nil, nil)
+	facts, err := analyzeWorkflows(workflows, actions, domain.TokenPermissionsReadOnly, nil, nil, "main")
 	if err != nil {
 		t.Fatalf("analyze non-PR local action: %v", err)
 	}
@@ -250,7 +254,7 @@ jobs:
       - run: true
 `)},
 	}
-	facts, err := analyzeWorkflows(sources, nil, domain.TokenPermissionsReadOnly, nil, nil)
+	facts, err := analyzeWorkflows(sources, nil, domain.TokenPermissionsReadOnly, nil, nil, "main")
 	if err != nil {
 		t.Fatalf("analyze local reusable: %v", err)
 	}
@@ -315,7 +319,7 @@ runs:
   steps:
     - uses: actions/download-artifact@v4
 `)}}
-	facts, err := analyzeWorkflows(workflows, actions, domain.TokenPermissionsReadOnly, nil, nil)
+	facts, err := analyzeWorkflows(workflows, actions, domain.TokenPermissionsReadOnly, nil, nil, "main")
 	if err != nil {
 		t.Fatalf("analyze local composite action: %v", err)
 	}
@@ -340,7 +344,7 @@ func TestAnalyzeWorkflowsFailsClosed(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := analyzeWorkflows([]workflowSource{{Path: ".github/workflows/ci.yml", Content: []byte(tt.body), Active: true}}, nil, domain.TokenPermissionsReadOnly, nil, nil)
+			_, err := analyzeWorkflows([]workflowSource{{Path: ".github/workflows/ci.yml", Content: []byte(tt.body), Active: true}}, nil, domain.TokenPermissionsReadOnly, nil, nil, "main")
 			if err == nil || errors.Is(err, domain.ErrTrustProfileDrift) {
 				t.Fatalf("error = %v, want parse/attestation failure", err)
 			}
@@ -357,11 +361,99 @@ jobs:
     steps:
       - run: true
 `)}}
-	facts, err := analyzeWorkflows(workflow, nil, domain.TokenPermissionsReadOnly, nil, nil)
+	facts, err := analyzeWorkflows(workflow, nil, domain.TokenPermissionsReadOnly, nil, nil, "main")
 	if err != nil {
 		t.Fatalf("analyzeWorkflows: %v", err)
 	}
 	if !facts.SelfHostedRunners {
 		t.Fatal("a runner group the repository inventory cannot see was treated as GitHub hosted")
+	}
+}
+
+func TestAnalyzeWorkflowsNamesTheJobThatGrantsEachPrivilege(t *testing.T) {
+	t.Parallel()
+	workflows := []workflowSource{{Path: ".github/workflows/ci.yml", Active: true, Content: []byte(`on: pull_request
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - run: echo release
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: ./.github/actions/fetch
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo build
+`)}}
+	actions := []localActionSource{{Path: ".github/actions/fetch/action.yml", Content: []byte(`name: fetch
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@v4
+`)}}
+	facts, err := analyzeWorkflows(workflows, actions, domain.TokenPermissionsReadWrite, nil, nil, "main")
+	if err != nil {
+		t.Fatalf("analyzeWorkflows: %v", err)
+	}
+	want := map[domain.PrivilegeAxis]domain.PrivilegeSource{
+		domain.PrivilegeAxisOIDC:              {Axis: domain.PrivilegeAxisOIDC, Workflow: ".github/workflows/ci.yml", Job: "deploy"},
+		domain.PrivilegeAxisArtifactConsumers: {Axis: domain.PrivilegeAxisArtifactConsumers, Workflow: ".github/workflows/ci.yml", Job: "deploy"},
+		domain.PrivilegeAxisTokenPermissions:  {Axis: domain.PrivilegeAxisTokenPermissions, Workflow: ".github/workflows/ci.yml", Job: "build", Setting: defaultWorkflowPermissionsSetting},
+	}
+	for axis, source := range want {
+		var got []domain.PrivilegeSource
+		for _, recorded := range facts.PrivilegeSources {
+			if recorded.Axis == axis {
+				got = append(got, recorded)
+			}
+		}
+		if len(got) != 1 || got[0] != source {
+			t.Fatalf("%s sources = %+v, want %+v", axis, got, source)
+		}
+	}
+}
+
+func TestAnalyzeWorkflowsCountsEveryTriggerThatRunsCandidateCode(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		on   string
+		want bool
+	}{
+		"push to any branch":              {on: "push", want: true},
+		"push to a branch pattern":        {on: "\n  push:\n    branches: ['feature/**']", want: true},
+		"push to main only":               {on: "\n  push:\n    branches: [main]", want: false},
+		"push to a named branch":          {on: "\n  push:\n    branches: [main, staging]", want: true},
+		"push of tags only":               {on: "\n  push:\n    tags: ['v*']", want: false},
+		"branch creation":                 {on: "create", want: true},
+		"pull request review":             {on: "pull_request_review", want: true},
+		"pull request review comment":     {on: "pull_request_review_comment", want: true},
+		"merge queue":                     {on: "merge_group", want: true},
+		"deployment of a branch":          {on: "deployment", want: true},
+		"deployment status of a branch":   {on: "deployment_status", want: true},
+		"a run another workflow finished": {on: "\n  workflow_run:\n    workflows: [CI]\n    types: [completed]", want: true},
+		"schedule":                        {on: "\n  schedule:\n    - cron: '0 0 * * *'", want: false},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			body := "on: " + tt.on + `
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: make test
+        env:
+          KEY: ${{ secrets.DEPLOY_KEY }}
+`
+			if got := analyzeOne(t, body, domain.TokenPermissionsReadOnly, nil).SecretBearingPRJobs; got != tt.want {
+				t.Fatalf("SecretBearingPRJobs = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }

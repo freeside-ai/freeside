@@ -40,7 +40,25 @@ func ValidateTrustCandidateForTest(
 	lookup func(domain.Digest) (domain.AutomationTrustProfile, bool, error),
 	adoption func(domain.RunID) (domain.ReviewConfigurationRecoveryTransition, bool, error),
 ) error {
-	return validateTrustCandidate(c, profile, audit, lookup, adoption)
+	reviewed := func(digest domain.Digest) (domain.WorkflowAuditEvidence, bool, error) {
+		if audit.Evidence == nil || digest != audit.WorkflowAuditDigest {
+			return domain.WorkflowAuditEvidence{}, false, nil
+		}
+		return *audit.Evidence, true, nil
+	}
+	return validateTrustCandidate(c, profile, publicationAudits{tip: audit}, lookup, adoption, reviewed)
+}
+
+func ValidateTrustLimitsForTest(
+	c Candidate, profile domain.AutomationTrustProfile, fresh domain.WorkflowAudit, reviewed domain.WorkflowAudit,
+) error {
+	lookup := func(digest domain.Digest) (domain.WorkflowAuditEvidence, bool, error) {
+		if reviewed.Evidence == nil || digest != reviewed.WorkflowAuditDigest {
+			return domain.WorkflowAuditEvidence{}, false, nil
+		}
+		return *reviewed.Evidence, true, nil
+	}
+	return validateTrustCandidate(c, profile, publicationAudits{tip: fresh}, nil, nil, lookup)
 }
 
 func (p *Publisher) ConvergePRForTest(

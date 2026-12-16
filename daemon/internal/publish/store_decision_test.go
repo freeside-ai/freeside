@@ -71,6 +71,108 @@ func (a fixedWorkflowAuditor) Audit(context.Context, string, string) (domain.Wor
 	return a.audit, a.err
 }
 
+func (fixedWorkflowAuditor) AuditDefaultBranch(context.Context, string, string, string) (*domain.WorkflowAudit, error) {
+	return nil, nil
+}
+
+func (a fixedWorkflowAuditor) AuditCandidateBase(_ context.Context, _, ref, sha, _ string) (domain.WorkflowAudit, error) {
+	a.audit.AuditedRef, a.audit.AuditedCommitSHA = ref, sha
+	return a.audit, a.err
+}
+
+type twoTreeAuditor struct {
+	fixedWorkflowAuditor
+	base          domain.WorkflowAudit
+	err           error
+	defaultBranch *domain.WorkflowAudit
+}
+
+func (a twoTreeAuditor) AuditDefaultBranch(context.Context, string, string, string) (*domain.WorkflowAudit, error) {
+	return a.defaultBranch, nil
+}
+
+func (a twoTreeAuditor) AuditCandidateBase(_ context.Context, repo, ref, sha, _ string) (domain.WorkflowAudit, error) {
+	if repo != testTrustRepo || ref != "main" || sha != testBaseSHA {
+		return domain.WorkflowAudit{}, errors.New("wrong candidate base")
+	}
+	return a.base, a.err
+}
+
+func (a twoTreeAuditor) LastCommitTouching(_ context.Context, _, path, sha string) (string, error) {
+	if sha != testBaseSHA || path != ".github/workflows/deploy.yml" {
+		return "", errors.New("wrong workflow history")
+	}
+	return testBaseSHA, nil
+}
+
+func TestPublicationRechecksAuthorizedWorkflowTree(t *testing.T) {
+	t.Parallel()
+	unreadable := errors.New("base tree unreadable")
+	for _, operation := range []string{"prepare", "repair"} {
+		for _, scenario := range []string{"crossing", "different default", "unreadable", "wrong commit", "safe"} {
+			t.Run(operation+"/"+scenario, func(t *testing.T) {
+				t.Parallel()
+				s := newExecutionBoundStore(t, executionChainOptions{})
+				seedDecisionRecords(t, s)
+				c := testCandidate(t)
+				c.RunID = "run-base-audit"
+				sealMovedHandoff(t, s, &c, func(*domain.BaseRevision) {})
+				gh := newFakeGitHub(t)
+				a := twoTreeAuditor{fixedWorkflowAuditor: fixedWorkflowAuditor{audit: ordinaryWorkflowChangeAudit(t)}, base: executionWorkflowAudit(t)}
+				a.audit.AuditedCommitSHA = testOtherSHA
+				a.base.AuditedRef = c.BaseRef
+				seedReviewedAudit(t, s, testWorkflowAudit(t))
+				switch scenario {
+				case "different default":
+					a.audit.AuditedCommitSHA = testBaseSHA
+					other := testWorkflowAudit(t)
+					other.AuditedRef, other.OIDCAvailable = "trunk", true
+					a.defaultBranch = &other
+				case "crossing":
+					a.base.OIDCAvailable = true
+					a.base.PrivilegeSources = []domain.PrivilegeSource{{Axis: domain.PrivilegeAxisOIDC, Workflow: ".github/workflows/deploy.yml", Job: "release"}}
+				case "unreadable":
+					a.err = unreadable
+				case "wrong commit":
+					a.base.AuditedCommitSHA = testOtherSHA
+				}
+				p := storeBackedPublisher(t, s, gh, a)
+				var err error
+				if operation == "prepare" {
+					_, err = p.Publish(t.Context(), c, testApprovedRecipes())
+				} else {
+					seedRepairIntent(t, s, c)
+					id, outcome := testCandidateIdentity(t), fixtureOutcome()
+					outcome.Branch = id.BranchName()
+					gh.prs = append(gh.prs, fakePR{Number: outcome.PRNumber, State: "open", Title: c.Title, Body: id.Marker(), HeadRef: outcome.Branch, HeadSHA: c.HeadSHA})
+					err = p.ConvergeOutcome(t.Context(), c, testApprovedRecipes(), id, outcome)
+				}
+				if scenario == "safe" {
+					if err != nil || len(gh.writeRequests()) == 0 {
+						t.Fatalf("safe trees: writes %v, error %v", gh.writeRequests(), err)
+					}
+					return
+				}
+				if err == nil || len(gh.writeRequests()) != 0 {
+					t.Fatalf("unsafe trees: writes %v, error %v", gh.writeRequests(), err)
+				}
+				if scenario == "different default" && !errors.Is(err, publish.ErrTrustProfileDrift) {
+					t.Fatalf("missed default branch crossing: %v", err)
+				}
+				if scenario == "crossing" {
+					var crossing *domain.TrustDriftError
+					if !errors.As(err, &crossing) || crossing.Axis != "oidc" || crossing.Job != "release" || crossing.Commit != testBaseSHA {
+						t.Fatalf("wrong crossing: %v", err)
+					}
+				}
+				if scenario == "unreadable" && !errors.Is(err, unreadable) {
+					t.Fatalf("lost base read failure: %v", err)
+				}
+			})
+		}
+	}
+}
+
 func storeBackedPublisher(t *testing.T, s *store.Store, gh *fakeGitHub, auditor publish.WorkflowAuditor) *publish.Publisher {
 	t.Helper()
 	ledger, err := publish.NewStoreLedger(s)
@@ -385,6 +487,34 @@ func TestStorePublicationDecisionRecordsDriftedAuditWithoutIntent(t *testing.T) 
 	}
 }
 
+func TestStorePublicationDecisionPublishesAWorkflowChangeInsideTheLimits(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	seedDecisionRecords(t, s)
+	seedReviewedAudit(t, s, testWorkflowAudit(t))
+	audit := ordinaryWorkflowChangeAudit(t)
+	if audit.WorkflowAuditDigest == testTrustProfile(t).WorkflowAuditDigest {
+		t.Fatal("fixture audit must differ from the reviewed audit")
+	}
+	gh := newFakeGitHub(t)
+	p := storeBackedPublisher(t, s, gh, fixedWorkflowAuditor{audit: audit})
+
+	if _, err := p.Publish(t.Context(), testCandidate(t), testApprovedRecipes()); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	assertDecisionRows(t, s, 2, 1)
+}
+
+func seedReviewedAudit(t *testing.T, s *store.Store, audit domain.WorkflowAudit) {
+	t.Helper()
+	if err := s.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
+		_, err := tx.RecordWorkflowAudit(t.Context(), audit)
+		return err
+	}); err != nil {
+		t.Fatalf("seed reviewed workflow audit: %v", err)
+	}
+}
+
 func TestStorePublicationDecisionCommitsFreshAuditWithIntent(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t)
@@ -443,6 +573,39 @@ func TestPublishThenConvergeSaysTheSameAboutCI(t *testing.T) {
 				t.Fatalf("convergence repaired an unchanged body: %v", after[writes:])
 			}
 		})
+	}
+}
+
+func TestConvergeTakesTheCILineFromTheNewestAudit(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	seedDecisionRecords(t, s)
+	found, none := true, false
+	reviewed := testWorkflowAudit(t)
+	reviewed.PullRequestChecks = &found
+	seedReviewedAudit(t, s, reviewed)
+	fresh := ordinaryWorkflowChangeAudit(t)
+	fresh.PullRequestChecks = &none
+	if fresh.WorkflowAuditDigest == reviewed.WorkflowAuditDigest {
+		t.Fatal("fixture audit must differ from the reviewed audit")
+	}
+	gh := newFakeGitHub(t)
+	p := storeBackedPublisher(t, s, gh, fixedWorkflowAuditor{audit: fresh})
+	candidate := testCandidate(t)
+	published, err := p.Publish(t.Context(), candidate, testApprovedRecipes())
+	if err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	outcome := fixtureOutcome()
+	outcome.Branch, outcome.PRNumber = published.Branch, published.PRNumber
+	writes := len(gh.writeRequests())
+	if err := p.ConvergeOutcome(
+		t.Context(), candidate, testApprovedRecipes(), published.Identity, outcome,
+	); err != nil {
+		t.Fatalf("ConvergeOutcome: %v", err)
+	}
+	if after := gh.writeRequests(); len(after) != writes {
+		t.Fatalf("convergence rewrote the CI line from the reviewed audit: %v", after[writes:])
 	}
 }
 

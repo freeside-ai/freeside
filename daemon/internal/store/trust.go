@@ -105,13 +105,12 @@ FROM workflow_audits WHERE repo = ? ORDER BY id DESC LIMIT 1`
 SELECT id, repo, audited_commit_sha, audited_ref, workflow_audit_digest, body
 FROM workflow_audits
 WHERE repo = ? AND workflow_audit_digest = ? ORDER BY id DESC LIMIT 1`
-	listWorkflowAuditsForProfileSQL = `
+	getNewestWorkflowAuditSQL = `
 SELECT id, repo, audited_commit_sha, audited_ref, workflow_audit_digest, body
 FROM workflow_audits
-WHERE repo = ?1 AND workflow_audit_digest = (
-    SELECT workflow_audit_digest FROM trust_profile_activations
-    WHERE repo = ?1 AND profile_digest = ?2 ORDER BY id DESC LIMIT 1
-) ORDER BY id DESC`
+WHERE repo = ?
+ORDER BY id DESC
+LIMIT 1`
 	getWorkflowAuditSQL = `
 SELECT id, repo, audited_commit_sha, audited_ref, workflow_audit_digest, body
 FROM workflow_audits WHERE id = ?`
@@ -253,7 +252,7 @@ func (tx *InternalTx) requireRetainedProfileEvidence(
 	if !hasAudit {
 		return nil
 	}
-	if _, err := tx.workflowAuditEvidence(ctx, profile.Repo, profile.WorkflowAuditDigest); err != nil {
+	if _, err := tx.WorkflowAuditEvidence(ctx, profile.Repo, profile.WorkflowAuditDigest); err != nil {
 		return fmt.Errorf("load workflow audit evidence for profile %q: %w", profile.Repo, err)
 	}
 	return nil
@@ -574,27 +573,15 @@ func (tx *ReadTx) ListWorkflowAudits(ctx context.Context, repo string) ([]Workfl
 	return recs, nil
 }
 
-func (tx *ReadTx) PullRequestChecks(
-	ctx context.Context, repo string, profile domain.Digest,
-) (*bool, error) {
-	rows, err := tx.tx.QueryContext(ctx, listWorkflowAuditsForProfileSQL, repo, profile)
+func (tx *ReadTx) NewestPullRequestChecks(ctx context.Context, repo string) (*bool, error) {
+	rec, err := scanWorkflowAuditRow(tx.tx.QueryRowContext(ctx, getNewestWorkflowAuditSQL, repo))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("pull request checks %q: %w", repo, err)
 	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		rec, err := scanWorkflowAuditRow(rows)
-		if err != nil {
-			return nil, fmt.Errorf("pull request checks %q: %w", repo, err)
-		}
-		if rec.Audit.PullRequestChecks != nil {
-			return rec.Audit.PullRequestChecks, nil
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("pull request checks %q: %w", repo, err)
-	}
-	return nil, nil
+	return rec.Audit.PullRequestChecks, nil
 }
 
 func (tx *ReadTx) WorkflowAuditReview(ctx context.Context, repo string) (WorkflowAuditReview, error) {
@@ -630,11 +617,11 @@ func (tx *ReadTx) workflowAuditReviewForProfile(
 	if err != nil {
 		return WorkflowAuditReview{}, fmt.Errorf("workflow audit review %q observed audit: %w", repo, err)
 	}
-	approvedEvidence, err := tx.workflowAuditEvidence(ctx, repo, profile.WorkflowAuditDigest)
+	approvedEvidence, err := tx.WorkflowAuditEvidence(ctx, repo, profile.WorkflowAuditDigest)
 	if err != nil {
 		return WorkflowAuditReview{}, fmt.Errorf("workflow audit review %q approved evidence: %w", repo, err)
 	}
-	observedEvidence, err := tx.workflowAuditEvidence(ctx, repo, observed.Audit.WorkflowAuditDigest)
+	observedEvidence, err := tx.WorkflowAuditEvidence(ctx, repo, observed.Audit.WorkflowAuditDigest)
 	if err != nil {
 		return WorkflowAuditReview{}, fmt.Errorf("workflow audit review %q observed evidence: %w", repo, err)
 	}
@@ -694,7 +681,7 @@ func scanWorkflowAuditRow(row interface{ Scan(...any) error }) (WorkflowAuditRec
 	return rec, nil
 }
 
-func (tx *ReadTx) workflowAuditEvidence(
+func (tx *ReadTx) WorkflowAuditEvidence(
 	ctx context.Context, repo string, digest domain.Digest,
 ) (domain.WorkflowAuditEvidence, error) {
 	var body []byte

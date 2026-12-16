@@ -33,6 +33,14 @@ func pullRequestChecks(sources []workflowSource, branchProtection, rulesets any)
 }
 
 func pushReachesBranches(on yaml.Node) bool {
+	return pushReaches(on, func(string) bool { return false })
+}
+
+func pushReachesBranchOtherThan(on yaml.Node, branch string) bool {
+	return pushReaches(on, func(name string) bool { return name != branch })
+}
+
+func pushReaches(on yaml.Node, literalReaches func(string) bool) bool {
 	if on.Kind != yaml.MappingNode {
 		return true
 	}
@@ -49,7 +57,8 @@ func pushReachesBranches(on yaml.Node) bool {
 			filters[push.Content[j].Value] = resolveAlias(push.Content[j+1])
 		}
 		if branches := filters["branches"]; branches != nil {
-			return branchPattern(branches) || slices.ContainsFunc(branches.Content, branchPattern)
+			entryReaches := func(entry *yaml.Node) bool { return branchFilterReaches(entry, literalReaches) }
+			return entryReaches(branches) || slices.ContainsFunc(branches.Content, entryReaches)
 		}
 		if filters["branches-ignore"] != nil {
 			return true
@@ -59,9 +68,12 @@ func pushReachesBranches(on yaml.Node) bool {
 	return true
 }
 
-func branchPattern(entry *yaml.Node) bool {
-	name := resolveAlias(entry).Value
-	return !strings.HasPrefix(name, "!") && strings.ContainsAny(name, "*?+[")
+func branchFilterReaches(entry *yaml.Node, literalReaches func(string) bool) bool {
+	entry = resolveAlias(entry)
+	if entry.Kind != yaml.ScalarNode || strings.HasPrefix(entry.Value, "!") {
+		return false
+	}
+	return strings.ContainsAny(entry.Value, "*?+[") || literalReaches(entry.Value)
 }
 
 func resolveAlias(n *yaml.Node) *yaml.Node {

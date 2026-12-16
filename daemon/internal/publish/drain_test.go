@@ -50,6 +50,16 @@ func (a mutableWorkflowAuditor) Audit(context.Context, string, string) (domain.W
 	return *a.audit, nil
 }
 
+func (mutableWorkflowAuditor) AuditDefaultBranch(context.Context, string, string, string) (*domain.WorkflowAudit, error) {
+	return nil, nil
+}
+
+func (a mutableWorkflowAuditor) AuditCandidateBase(_ context.Context, _, ref, sha, _ string) (domain.WorkflowAudit, error) {
+	audit := *a.audit
+	audit.AuditedRef, audit.AuditedCommitSHA = ref, sha
+	return audit, nil
+}
+
 func newDrainHarness(t *testing.T) drainHarness {
 	return newDrainHarnessWithTrust(t, conformantTrust(t))
 }

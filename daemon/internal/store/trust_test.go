@@ -424,41 +424,31 @@ func TestWorkflowAuditAppendOnly(t *testing.T) {
 	}
 }
 
-func TestPullRequestChecksReadsTheProfilesAudit(t *testing.T) {
+func TestNewestPullRequestChecksReadsTheLatestAudit(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	s := openStore(t, store.Options{})
-	approved := workflowAuditEvidenceFixture(t, "freeside-ai/candidate-repo", "approved")
-	another := workflowAuditEvidenceFixture(t, "freeside-ai/candidate-repo", "another")
-	base := trustProfileFixture(t)
-	profile, err := domain.NewAutomationTrustProfile(domain.AutomationTrustProfileInput{
-		Repo: base.Repo, RepositoryID: base.RepositoryID, PRExecution: base.PRExecution,
-		CandidateAutomationChanges: base.CandidateAutomationChanges,
-		PRGitHubTokenPermissions:   base.PRGitHubTokenPermissions,
-		CommitPlan:                 base.CommitPlan, MessageRuleset: base.MessageRuleset,
-		WorkflowAuditDigest: approved.Digest(), Review: base.Review,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	const repo = "freeside-ai/candidate-repo"
+	first := workflowAuditEvidenceFixture(t, repo, "first")
+	second := workflowAuditEvidenceFixture(t, repo, "second")
+	t0 := time.Date(2026, 7, 18, 12, 0, 0, 0, time.UTC)
 	read := func() *bool {
 		t.Helper()
 		var checks *bool
 		if err := s.Read(ctx, func(tx *store.ReadTx) error {
 			var err error
-			checks, err = tx.PullRequestChecks(ctx, profile.Repo, profile.ProfileDigest)
+			checks, err = tx.NewestPullRequestChecks(ctx, repo)
 			return err
 		}); err != nil {
 			t.Fatal(err)
 		}
 		return checks
 	}
-	record := func(evidence domain.WorkflowAuditEvidence, checks *bool) {
+	record := func(evidence domain.WorkflowAuditEvidence, at time.Time, checks *bool) {
 		t.Helper()
 		if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
 			_, err := tx.RecordWorkflowAudit(ctx, domain.WorkflowAudit{
-				Repo: profile.Repo, AuditedCommitSHA: "cafebabe",
-				AuditedAt:           time.Date(2026, 7, 18, 12, 0, 0, 0, time.UTC),
+				Repo: repo, AuditedCommitSHA: "cafebabe", AuditedAt: at,
 				WorkflowAuditDigest: evidence.Digest(), Evidence: &evidence,
 				EffectiveTokenPerms: domain.TokenPermissionsReadOnly,
 				PullRequestChecks:   checks,
@@ -469,22 +459,12 @@ func TestPullRequestChecksReadsTheProfilesAudit(t *testing.T) {
 		}
 	}
 	found, none := true, false
-	record(approved, &none)
 	if got := read(); got != nil {
-		t.Fatalf("a profile never activated answered %t", *got)
+		t.Fatalf("a repository with no audit answered %t", *got)
 	}
-	if err := s.WriteInternal(ctx, func(tx *store.InternalTx) error {
-		return tx.RecordTrustProfile(ctx, profile, time.Date(2026, 7, 18, 12, 0, 0, 0, time.UTC))
-	}); err != nil {
-		t.Fatal(err)
-	}
-	record(another, &found)
-	record(approved, nil)
+	record(first, t0, &found)
+	record(second, t0.Add(time.Hour), &none)
 	if got := read(); got == nil || *got {
-		t.Fatalf("checks = %v, want the profile's own audit to say none", got)
-	}
-	record(approved, &found)
-	if got := read(); got == nil || !*got {
 		t.Fatalf("checks = %v, want the newest audit's answer", got)
 	}
 }

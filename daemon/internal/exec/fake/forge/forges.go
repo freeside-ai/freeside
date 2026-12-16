@@ -89,6 +89,16 @@ func (a Auditors) Audit(ctx context.Context, repo, baseRef string) (domain.Workf
 	return auditor.Audit(ctx, repo, baseRef)
 }
 
+func (Auditors) AuditDefaultBranch(context.Context, string, string, string) (*domain.WorkflowAudit, error) {
+	return nil, nil
+}
+
+func (a Auditors) AuditCandidateBase(ctx context.Context, repo, ref, sha, _ string) (domain.WorkflowAudit, error) {
+	audit, err := a.Audit(ctx, repo, ref)
+	audit.AuditedCommitSHA = sha
+	return audit, err
+}
+
 type Transports map[string]*Transport
 
 var (

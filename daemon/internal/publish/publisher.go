@@ -244,7 +244,7 @@ func (p *Publisher) ConvergeOutcome(
 	if err != nil {
 		return fmt.Errorf("converge publication outcome: %w", err)
 	}
-	checks, err := p.recordedPullRequestChecks(ctx, c)
+	checks, err := p.newestPullRequestChecks(ctx, c)
 	if err != nil {
 		return fmt.Errorf("converge publication outcome: %w", err)
 	}
@@ -267,14 +267,14 @@ func (p *Publisher) ConvergeOutcome(
 	return nil
 }
 
-func (p *Publisher) recordedPullRequestChecks(ctx context.Context, c Candidate) (*bool, error) {
-	if p.storeDecision == nil || c.TrustProfileDigest == nil {
+func (p *Publisher) newestPullRequestChecks(ctx context.Context, c Candidate) (*bool, error) {
+	if p.storeDecision == nil {
 		return nil, nil
 	}
 	var checks *bool
 	err := p.storeDecision.store.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
-		checks, err = tx.PullRequestChecks(ctx, c.Repo, *c.TrustProfileDigest)
+		checks, err = tx.NewestPullRequestChecks(ctx, c.Repo)
 		return err
 	})
 	return checks, err
@@ -310,7 +310,7 @@ func (p *Publisher) gateOutcomeRepair(
 	if p.auditor == nil {
 		return errors.New("repair publication outcome: no workflow auditor")
 	}
-	audit, err := p.auditor.Audit(ctx, c.Repo, c.BaseRef)
+	audit, err := p.publicationAudits(ctx, c)
 	if err != nil {
 		return fmt.Errorf("repair publication outcome: fresh workflow audit: %w", err)
 	}
@@ -318,7 +318,7 @@ func (p *Publisher) gateOutcomeRepair(
 		if p.storeDecision == nil {
 			return errors.New("repair publication outcome: no disposition-history decision store")
 		}
-		if err := p.storeDecision.revalidateOutcomeRepair(ctx, c, audit); err != nil {
+		if err := p.nameCrossingCommit(ctx, c.Repo, p.storeDecision.revalidateOutcomeRepair(ctx, c, audit)); err != nil {
 			return fmt.Errorf("repair publication outcome: current authority and disposition history: %w", err)
 		}
 		return nil
@@ -516,11 +516,11 @@ func (p *Publisher) publishWithTransport(
 	if err != nil {
 		return Result{}, fmt.Errorf("publish: %w", err)
 	}
-	audit, err := p.auditor.Audit(ctx, c.Repo, c.BaseRef)
+	audit, err := p.publicationAudits(ctx, c)
 	if err != nil {
 		return Result{}, fmt.Errorf("publish: fresh workflow audit: %w", err)
 	}
-	title, body, err := desiredPRContent(identity, c, closure, audit.PullRequestChecks)
+	title, body, err := desiredPRContent(identity, c, closure, audit.tip.PullRequestChecks)
 	if err != nil {
 		return Result{}, fmt.Errorf("publish: %w", err)
 	}
@@ -622,7 +622,58 @@ func gatedCandidateIdentityInput(
 	}, nil
 }
 
-func (p *Publisher) gateTrustDrift(ctx context.Context, c Candidate, audit domain.WorkflowAudit) error {
+type publicationAudits struct {
+	tip           domain.WorkflowAudit
+	base          *domain.WorkflowAudit
+	defaultBranch *domain.WorkflowAudit
+}
+
+type publicationTreeAuditor interface {
+	AuditDefaultBranch(ctx context.Context, repo, baseRef, tipSHA string) (*domain.WorkflowAudit, error)
+	AuditCandidateBase(ctx context.Context, repo, baseRef, sha, tipSHA string) (domain.WorkflowAudit, error)
+}
+
+func (p *Publisher) publicationAudits(ctx context.Context, c Candidate) (publicationAudits, error) {
+	tip, err := p.auditor.Audit(ctx, c.Repo, c.BaseRef)
+	if err != nil {
+		return publicationAudits{}, err
+	}
+	if c.AuthorizationID == nil {
+		return publicationAudits{}, ErrUnauthorizedPublication
+	}
+	auth, found, err := p.authz.Authorization(ctx, *c.AuthorizationID)
+	if err != nil {
+		return publicationAudits{}, fmt.Errorf("read candidate authorization: %w", err)
+	}
+	if !found || auth.ID != *c.AuthorizationID || auth.Repo != c.Repo || auth.HeadSHA != c.HeadSHA {
+		return publicationAudits{}, ErrUnauthorizedPublication
+	}
+	if err := auth.Validate(); err != nil {
+		return publicationAudits{}, fmt.Errorf("candidate authorization: %w", err)
+	}
+	source, ok := p.auditor.(publicationTreeAuditor)
+	if !ok {
+		return publicationAudits{}, errors.New("cannot audit publication workflow trees")
+	}
+	audits := publicationAudits{tip: tip}
+	if auth.BaseSHA != tip.AuditedCommitSHA {
+		base, err := source.AuditCandidateBase(ctx, c.Repo, c.BaseRef, auth.BaseSHA, tip.AuditedCommitSHA)
+		if err != nil {
+			return publicationAudits{}, fmt.Errorf("candidate base %s: %w", auth.BaseSHA, err)
+		}
+		if base.AuditedCommitSHA != auth.BaseSHA || base.AuditedRef != c.BaseRef || base.Repo != c.Repo {
+			return publicationAudits{}, fmt.Errorf("audit does not cover candidate base %s: %w", auth.BaseSHA, ErrTrustProfileDrift)
+		}
+		audits.base = &base
+	}
+	audits.defaultBranch, err = source.AuditDefaultBranch(ctx, c.Repo, c.BaseRef, tip.AuditedCommitSHA)
+	if err != nil {
+		return publicationAudits{}, fmt.Errorf("live default branch: %w", err)
+	}
+	return audits, nil
+}
+
+func (p *Publisher) gateTrustDrift(ctx context.Context, c Candidate, audit publicationAudits) error {
 	if c.TrustProfileDigest == nil {
 		return fmt.Errorf("candidate carries no trust-profile binding: %w", ErrTrustProfileDrift)
 	}
@@ -650,13 +701,36 @@ func (p *Publisher) gateTrustDrift(ctx context.Context, c Candidate, audit domai
 		}
 		return source.ReviewConfigurationAdoption(ctx, runID)
 	}
-	return validateTrustCandidate(c, *current.Profile, audit, lookup, adoption)
+	var reviewed reviewedEvidenceLookup
+	if source, ok := p.trust.(ReviewedAuditEvidenceSource); ok {
+		reviewed = func(digest domain.Digest) (domain.WorkflowAuditEvidence, bool, error) {
+			return source.ReviewedWorkflowAuditEvidence(ctx, c.Repo, digest)
+		}
+	}
+	return p.nameCrossingCommit(ctx, c.Repo,
+		validateTrustCandidate(c, *current.Profile, audit, lookup, adoption, reviewed))
+}
+
+func (p *Publisher) nameCrossingCommit(ctx context.Context, repo string, err error) error {
+	var crossing *domain.TrustDriftError
+	if !errors.As(err, &crossing) || crossing.Workflow == "" || crossing.Setting != "" || crossing.Commit != "" {
+		return err
+	}
+	source, ok := p.auditor.(WorkflowCommitSource)
+	if !ok {
+		return err
+	}
+	if commit, lookupErr := source.LastCommitTouching(ctx, repo, crossing.Workflow, crossing.AuditedCommitSHA); lookupErr == nil {
+		crossing.Commit = commit
+	}
+	return err
 }
 
 func validateTrustCandidate(
-	c Candidate, profile domain.AutomationTrustProfile, audit domain.WorkflowAudit,
+	c Candidate, profile domain.AutomationTrustProfile, audits publicationAudits,
 	lookup func(domain.Digest) (domain.AutomationTrustProfile, bool, error),
 	adoption func(domain.RunID) (domain.ReviewConfigurationRecoveryTransition, bool, error),
+	reviewed reviewedEvidenceLookup,
 ) error {
 	if c.TrustProfileDigest == nil {
 		return fmt.Errorf("candidate carries no trust-profile binding: %w", ErrTrustProfileDrift)
@@ -667,11 +741,19 @@ func validateTrustCandidate(
 	if err := profileSatisfiesCandidateBinding(c, profile, lookup, adoption); err != nil {
 		return err
 	}
-	if err := audit.Validate(); err != nil {
-		return fmt.Errorf("fresh workflow audit for %s: %w", c.Repo, err)
-	}
-	if err := domain.EvaluateTrustDrift(profile, audit); err != nil {
-		return err
+	for _, audit := range []*domain.WorkflowAudit{&audits.tip, audits.base, audits.defaultBranch} {
+		if audit == nil {
+			continue
+		}
+		if err := audit.Validate(); err != nil {
+			return fmt.Errorf("fresh workflow audit for %s: %w", c.Repo, err)
+		}
+		if err := domain.EvaluateTrustLimits(profile, *audit); err != nil {
+			return err
+		}
+		if err := evaluateReviewedSettings(profile, *audit, reviewed); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -779,7 +861,7 @@ func validateAuthorizationCandidate(c Candidate, auth domain.CandidateAuthorizat
 func (p *Publisher) preparePublication(
 	ctx context.Context,
 	c Candidate,
-	audit domain.WorkflowAudit,
+	audit publicationAudits,
 	identity Identity,
 	producingInvocationID *domain.InvocationID,
 ) error {
@@ -815,6 +897,7 @@ func (p *Publisher) preparePublication(
 		prior, recorded, err = p.storeDecision.prepare(
 			ctx, c, identity, audit, key, payload, claim, producingInvocationID,
 		)
+		err = p.nameCrossingCommit(ctx, c.Repo, err)
 	} else {
 		if claim != nil {
 			if _, ok := p.ledger.(*StoreLedger); !ok {

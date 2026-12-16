@@ -59,6 +59,16 @@ func (a Auditor) Audit(_ context.Context, _, baseRef string) (domain.WorkflowAud
 	return audit, nil
 }
 
+func (Auditor) AuditDefaultBranch(context.Context, string, string, string) (*domain.WorkflowAudit, error) {
+	return nil, nil
+}
+
+func (a Auditor) AuditCandidateBase(ctx context.Context, repo, ref, sha, _ string) (domain.WorkflowAudit, error) {
+	audit, err := a.Audit(ctx, repo, ref)
+	audit.AuditedCommitSHA = sha
+	return audit, err
+}
+
 type PR struct {
 	Number  int
 	State   string

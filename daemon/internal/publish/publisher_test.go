@@ -1704,6 +1704,46 @@ func TestPublishRefusesTrustProfileDrift(t *testing.T) {
 		}
 	})
 
+	t.Run("a crossing names the commit that introduced it", func(t *testing.T) {
+		const introducingCommit = "0123456789abcdef0123456789abcdef01234567"
+		crossing := testWorkflowAudit(t)
+		crossing.OIDCAvailable = true
+		crossing.PrivilegeSources = []domain.PrivilegeSource{
+			{Axis: domain.PrivilegeAxisOIDC, Workflow: ".github/workflows/deploy.yml", Job: "release"},
+		}
+		trust := memoryTrustSource{profile: &profile, audit: &crossing}
+		auditor := committedWorkflowAuditor{sourceWorkflowAuditor: sourceWorkflowAuditor{source: trust}, commit: introducingCommit}
+		gh := newFakeGitHub(t)
+		srv := gh.server()
+		p := publish.NewPublisher(testTokenSource(), srv.Client(), srv.URL, auditor, newMemoryLedger(), trust, conformantAuthz(t))
+		_, err := p.Publish(context.Background(), testCandidate(t), testApprovedRecipes())
+		var de *domain.TrustDriftError
+		if !errors.As(err, &de) || de.Workflow != ".github/workflows/deploy.yml" || de.Job != "release" || de.Commit != introducingCommit {
+			t.Fatalf("err = %v, want the oidc crossing named by workflow, job, and commit", err)
+		}
+		if !strings.Contains(err.Error(), "workflow last changed in commit "+introducingCommit) {
+			t.Fatalf("refusal %q does not name the commit", err)
+		}
+	})
+
+	t.Run("a workflow change inside the limits publishes", func(t *testing.T) {
+		changed := ordinaryWorkflowChangeAudit(t)
+		if changed.WorkflowAuditDigest == profile.WorkflowAuditDigest {
+			t.Fatal("fixture audit must differ from the reviewed audit")
+		}
+		reviewed := testWorkflowAudit(t)
+		gh := newFakeGitHub(t)
+		ledger := newMemoryLedger()
+		trust := memoryTrustSource{profile: &profile, audit: &changed, reviewed: &reviewed}
+		p := newTestPublisherWithTrust(t, gh, ledger, trust)
+		if _, err := p.Publish(context.Background(), testCandidate(t), testApprovedRecipes()); err != nil {
+			t.Fatalf("Publish: %v", err)
+		}
+		if len(ledger.keys) != 1 {
+			t.Fatalf("recorded %d intents, want 1", len(ledger.keys))
+		}
+	})
+
 	t.Run("trust source error", func(t *testing.T) {
 		gh := newFakeGitHub(t)
 		ledger := newMemoryLedger()
@@ -1715,6 +1755,15 @@ func TestPublishRefusesTrustProfileDrift(t *testing.T) {
 			t.Error("trust-source failure left an effect")
 		}
 	})
+}
+
+type committedWorkflowAuditor struct {
+	sourceWorkflowAuditor
+	commit string
+}
+
+func (a committedWorkflowAuditor) LastCommitTouching(context.Context, string, string, string) (string, error) {
+	return a.commit, nil
 }
 
 func catPtr(c domain.ControlPlaneCategory) *domain.ControlPlaneCategory { return &c }

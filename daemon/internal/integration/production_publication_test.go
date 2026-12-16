@@ -786,6 +786,16 @@ func (a liveHarnessAuditor) Audit(_ context.Context, _, baseRef string) (domain.
 	return audit, nil
 }
 
+func (liveHarnessAuditor) AuditDefaultBranch(context.Context, string, string, string) (*domain.WorkflowAudit, error) {
+	return nil, nil
+}
+
+func (a liveHarnessAuditor) AuditCandidateBase(ctx context.Context, repo, ref, sha, _ string) (domain.WorkflowAudit, error) {
+	audit, err := a.Audit(ctx, repo, ref)
+	audit.AuditedCommitSHA = sha
+	return audit, err
+}
+
 func (p *productionPublicationHarness) reconcileLanes() (engine.ReconcileResult, error) {
 	result, err := p.workflow.Reconcile(p.ctx)
 	if err != nil {

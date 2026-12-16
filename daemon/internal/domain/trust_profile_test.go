@@ -1060,7 +1060,7 @@ func conformantWorkflowAudit() domain.WorkflowAudit {
 	}
 }
 
-func TestEvaluateTrustDrift(t *testing.T) {
+func TestEvaluateTrustLimits(t *testing.T) {
 	profile, err := domain.NewAutomationTrustProfile(validTrustProfileInput())
 	if err != nil {
 		t.Fatalf("NewAutomationTrustProfile: %v", err)
@@ -1070,7 +1070,7 @@ func TestEvaluateTrustDrift(t *testing.T) {
 	conformant.IssueWorkflows = []domain.IssueCommentWorkflow{
 		{Path: ".github/workflows/label.yml", Digest: "sha256:label"},
 	}
-	if err := domain.EvaluateTrustDrift(profile, conformant); err != nil {
+	if err := domain.EvaluateTrustLimits(profile, conformant); err != nil {
 		t.Fatalf("conformant audit reported drift: %v", err)
 	}
 
@@ -1080,8 +1080,16 @@ func TestEvaluateTrustDrift(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewAutomationTrustProfile read_write: %v", err)
 	}
-	if err := domain.EvaluateTrustDrift(rwProfile, conformantWorkflowAudit()); err != nil {
+	if err := domain.EvaluateTrustLimits(rwProfile, conformantWorkflowAudit()); err != nil {
 		t.Fatalf("read_only observation under read_write profile reported drift: %v", err)
+	}
+
+	for _, changed := range []domain.Digest{"sha256:workflow-file-changed", "sha256:branch-protection-relaxed"} {
+		audit := conformantWorkflowAudit()
+		audit.WorkflowAuditDigest = changed
+		if err := domain.EvaluateTrustLimits(profile, audit); err != nil {
+			t.Fatalf("surface change %s inside every limit refused: %v", changed, err)
+		}
 	}
 
 	tests := []struct {
@@ -1089,8 +1097,6 @@ func TestEvaluateTrustDrift(t *testing.T) {
 		mutate   func(*domain.WorkflowAudit)
 		wantAxis string
 	}{
-		{"workflow surface drift", func(a *domain.WorkflowAudit) { a.WorkflowAuditDigest = "sha256:workflow-file-changed" }, "workflow_audit_digest"},
-		{"branch/ruleset drift", func(a *domain.WorkflowAudit) { a.WorkflowAuditDigest = "sha256:branch-protection-relaxed" }, "workflow_audit_digest"},
 		{"token permission drift", func(a *domain.WorkflowAudit) { a.EffectiveTokenPerms = domain.TokenPermissionsReadWrite }, "token_permissions"},
 		{"oidc drift", func(a *domain.WorkflowAudit) { a.OIDCAvailable = true }, "oidc"},
 		{"environment secrets drift", func(a *domain.WorkflowAudit) { a.EnvironmentSecrets = true }, "environment_secrets"},
@@ -1106,7 +1112,7 @@ func TestEvaluateTrustDrift(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			audit := conformantWorkflowAudit()
 			tt.mutate(&audit)
-			err := domain.EvaluateTrustDrift(profile, audit)
+			err := domain.EvaluateTrustLimits(profile, audit)
 			if !errors.Is(err, domain.ErrTrustProfileDrift) {
 				t.Fatalf("error = %v, want ErrTrustProfileDrift", err)
 			}
@@ -1132,7 +1138,7 @@ func TestEvaluateTrustDrift(t *testing.T) {
 	allowedAudit.ReusableWorkflows = true
 	allowedAudit.PackagePublishing = true
 	allowedAudit.ArtifactConsumers = true
-	if err := domain.EvaluateTrustDrift(allowed, allowedAudit); err != nil {
+	if err := domain.EvaluateTrustLimits(allowed, allowedAudit); err != nil {
 		t.Fatalf("explicitly allowed privileges reported drift: %v", err)
 	}
 }
@@ -1208,7 +1214,7 @@ func TestTrustProfileComputeDigestIsAContentAddressForAnyOrder(t *testing.T) {
 	}
 }
 
-func TestEvaluateTrustDriftLeavesWorkflowSetsAndChecksToTheirOwnGates(t *testing.T) {
+func TestEvaluateTrustLimitsLeavesWorkflowSetsAndChecksToTheirOwnGates(t *testing.T) {
 	profile, err := domain.NewAutomationTrustProfile(validTrustProfileInput())
 	if err != nil {
 		t.Fatalf("NewAutomationTrustProfile: %v", err)
@@ -1225,13 +1231,13 @@ func TestEvaluateTrustDriftLeavesWorkflowSetsAndChecksToTheirOwnGates(t *testing
 			{Path: ".github/workflows/label.yml", Digest: "sha256:label"},
 		}
 		audit.PullRequestChecks = &checks
-		if err := domain.EvaluateTrustDrift(profile, audit); err != nil {
+		if err := domain.EvaluateTrustLimits(profile, audit); err != nil {
 			t.Fatalf("pull_request_checks %t with unaccepted workflow sets reported publication drift: %v", checks, err)
 		}
 	}
 }
 
-func TestEvaluateTrustDriftReportsTheFirstAxisInAStableOrder(t *testing.T) {
+func TestEvaluateTrustLimitsReportsTheFirstAxisInAStableOrder(t *testing.T) {
 	profile, err := domain.NewAutomationTrustProfile(validTrustProfileInput())
 	if err != nil {
 		t.Fatalf("NewAutomationTrustProfile: %v", err)
@@ -1254,7 +1260,6 @@ func TestEvaluateTrustDriftReportsTheFirstAxisInAStableOrder(t *testing.T) {
 		fix  func(*domain.WorkflowAudit)
 	}{
 		{"repo", func(a *domain.WorkflowAudit) { a.Repo = conformant.Repo }},
-		{"workflow_audit_digest", func(a *domain.WorkflowAudit) { a.WorkflowAuditDigest = conformant.WorkflowAuditDigest }},
 		{"token_permissions", func(a *domain.WorkflowAudit) { a.EffectiveTokenPerms = conformant.EffectiveTokenPerms }},
 		{"oidc", func(a *domain.WorkflowAudit) { a.OIDCAvailable = false }},
 		{"environment_secrets", func(a *domain.WorkflowAudit) { a.EnvironmentSecrets = false }},
@@ -1266,13 +1271,37 @@ func TestEvaluateTrustDriftReportsTheFirstAxisInAStableOrder(t *testing.T) {
 		{"artifact_consumers", func(a *domain.WorkflowAudit) { a.ArtifactConsumers = false }},
 	} {
 		var drift *domain.TrustDriftError
-		if err := domain.EvaluateTrustDrift(profile, audit); !errors.As(err, &drift) || drift.Axis != step.axis {
+		if err := domain.EvaluateTrustLimits(profile, audit); !errors.As(err, &drift) || drift.Axis != step.axis {
 			t.Fatalf("first drift = %v, want axis %s", err, step.axis)
 		}
 		step.fix(&audit)
 	}
-	if err := domain.EvaluateTrustDrift(profile, audit); err != nil {
+	if err := domain.EvaluateTrustLimits(profile, audit); err != nil {
 		t.Fatalf("audit with every axis restored reported drift: %v", err)
+	}
+}
+
+func TestTrustLimitCrossingNamesItsSource(t *testing.T) {
+	t.Parallel()
+	profile, err := domain.NewAutomationTrustProfile(validTrustProfileInput())
+	if err != nil {
+		t.Fatalf("NewAutomationTrustProfile: %v", err)
+	}
+	audit := conformantWorkflowAudit()
+	audit.OIDCAvailable = true
+	audit.PrivilegeSources = []domain.PrivilegeSource{
+		{Axis: domain.PrivilegeAxisArtifactConsumers, Workflow: ".github/workflows/other.yml", Job: "other"},
+		{Axis: domain.PrivilegeAxisOIDC, Workflow: ".github/workflows/deploy.yml", Job: "release"},
+	}
+	var crossing *domain.TrustDriftError
+	if err := domain.EvaluateTrustLimits(profile, audit); !errors.As(err, &crossing) {
+		t.Fatalf("error = %v, want *TrustDriftError", err)
+	}
+	if crossing.Axis != "oidc" || crossing.Workflow != ".github/workflows/deploy.yml" || crossing.Job != "release" {
+		t.Fatalf("crossing = %+v, want oidc from deploy.yml job release", *crossing)
+	}
+	if msg := crossing.Error(); !strings.Contains(msg, `workflow ".github/workflows/deploy.yml" job "release"`) {
+		t.Fatalf("message %q does not name the workflow and job", msg)
 	}
 }
 
@@ -1296,7 +1325,7 @@ func TestTrustDriftErrorKeepsApprovedAndObservedApart(t *testing.T) {
 			audit := conformantWorkflowAudit()
 			tt.mutate(&audit)
 			var de *domain.TrustDriftError
-			if err := domain.EvaluateTrustDrift(profile, audit); !errors.As(err, &de) {
+			if err := domain.EvaluateTrustLimits(profile, audit); !errors.As(err, &de) {
 				t.Fatalf("error = %v, want *TrustDriftError", err)
 			}
 			if de.Approved != tt.wantApproved || de.Observed != tt.wantObserved {
@@ -1403,13 +1432,13 @@ func TestTrustProfileDigestCoversEveryPostureField(t *testing.T) {
 	}
 }
 
-func TestTrustDriftComparesEveryAttestedAuditPrivilege(t *testing.T) {
+func TestTrustLimitsCompareEveryAttestedAuditPrivilege(t *testing.T) {
 	t.Parallel()
 	profile, err := domain.NewAutomationTrustProfile(validTrustProfileInput())
 	if err != nil {
 		t.Fatalf("NewAutomationTrustProfile: %v", err)
 	}
-	if err := domain.EvaluateTrustDrift(profile, conformantWorkflowAudit()); err != nil {
+	if err := domain.EvaluateTrustLimits(profile, conformantWorkflowAudit()); err != nil {
 		t.Fatalf("conformant audit reported drift: %v", err)
 	}
 	fields := reflect.TypeFor[domain.WorkflowAudit]()
@@ -1422,7 +1451,7 @@ func TestTrustDriftComparesEveryAttestedAuditPrivilege(t *testing.T) {
 		privileges++
 		audit := conformantWorkflowAudit()
 		reflect.ValueOf(&audit).Elem().Field(i).SetBool(true)
-		if err := domain.EvaluateTrustDrift(profile, audit); !errors.Is(err, domain.ErrTrustProfileDrift) {
+		if err := domain.EvaluateTrustLimits(profile, audit); !errors.Is(err, domain.ErrTrustProfileDrift) {
 			t.Errorf("observing %s under a profile that allows none = %v, want ErrTrustProfileDrift", field.Name, err)
 		}
 	}

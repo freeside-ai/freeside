@@ -22,6 +22,10 @@ type TrustProfileSource interface {
 	TrustProfile(ctx context.Context, repo string, digest domain.Digest) (domain.AutomationTrustProfile, bool, error)
 }
 
+type ReviewedAuditEvidenceSource interface {
+	ReviewedWorkflowAuditEvidence(ctx context.Context, repo string, digest domain.Digest) (domain.WorkflowAuditEvidence, bool, error)
+}
+
 type ReviewAdoptionSource interface {
 	ReviewConfigurationAdoption(ctx context.Context, runID domain.RunID) (domain.ReviewConfigurationRecoveryTransition, bool, error)
 }
@@ -55,6 +59,34 @@ func (t *StoreTrustSource) TrustProfile(
 		return domain.AutomationTrustProfile{}, false, nil
 	}
 	return profile, true, nil
+}
+
+func (t *StoreTrustSource) ReviewedWorkflowAuditEvidence(
+	ctx context.Context, repo string, digest domain.Digest,
+) (domain.WorkflowAuditEvidence, bool, error) {
+	var (
+		evidence domain.WorkflowAuditEvidence
+		found    bool
+	)
+	err := t.store.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		evidence, found, err = reviewedEvidenceInTx(ctx, tx, repo, digest)
+		return err
+	})
+	return evidence, found, err
+}
+
+func reviewedEvidenceInTx(
+	ctx context.Context, tx *store.ReadTx, repo string, digest domain.Digest,
+) (domain.WorkflowAuditEvidence, bool, error) {
+	evidence, err := tx.WorkflowAuditEvidence(ctx, repo, digest)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return domain.WorkflowAuditEvidence{}, false, nil
+	case err != nil:
+		return domain.WorkflowAuditEvidence{}, false, fmt.Errorf("reviewed workflow audit evidence %s: %w", digest, err)
+	}
+	return evidence, true, nil
 }
 
 func (t *StoreTrustSource) ReviewConfigurationAdoption(

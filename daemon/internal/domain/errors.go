@@ -18,6 +18,7 @@ var (
 var (
 	ErrUnknownAttentionType             = errors.New("unknown attention type")
 	ErrInvalidBlockedKind               = errors.New("invalid blocked kind")
+	ErrInvalidPrivilegeAxis             = errors.New("invalid privilege axis")
 	ErrInvalidAnswerRoute               = errors.New("invalid answer route")
 	ErrInvalidSubjectType               = errors.New("invalid subject type")
 	ErrInvalidProducerClass             = errors.New("invalid producer class")
