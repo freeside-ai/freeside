@@ -81,7 +81,7 @@ func (tx *ReadTx) abandonedWorkflowStart(ctx context.Context, taskID domain.Task
 			start = fact
 		}
 		if start.Ordinal != 0 && fact.Kind == domain.TaskLifecycleAbandoned &&
-			fact.RunID == start.RunID && fact.SourceID == abandonSourceID(start) {
+			fact.RunID == start.RunID && fact.SourceID == domain.AbandonSourceID(start) {
 			return start, nil
 		}
 	}
@@ -421,7 +421,7 @@ func (tx *ReadTx) StopEndingItem(ctx context.Context, item domain.AttentionItem)
 		return nil, err
 	}
 	task, err := tx.GetTask(ctx, taskID)
-	if err != nil || !stopEndedTask(task) {
+	if err != nil || !task.HasConfirmedRunStop() {
 		return nil, err
 	}
 	runID, err := tx.attentionItemRun(ctx, item)
@@ -435,22 +435,25 @@ func (tx *ReadTx) StopEndingItem(ctx context.Context, item domain.AttentionItem)
 }
 
 func (tx *ReadTx) StopEndingRun(ctx context.Context, runID domain.RunID) (*domain.TaskCancellation, error) {
-	owner, _, err := tx.TaskWorkflowEpisode(ctx, runID)
+	owner, episode, err := tx.TaskWorkflowEpisode(ctx, runID)
 	if err != nil {
 		return nil, err
 	}
 	task, err := tx.GetTask(ctx, owner)
-	if err != nil || !stopEndedTask(task) {
+	if err != nil || !task.HasConfirmedRunStop() {
 		return nil, err
 	}
 	stop := *task.Cancellation
 	if !slices.ContainsFunc(stop.Target.Runs, func(r domain.TaskCancellationRun) bool { return r.RunID == runID }) {
 		return nil, nil
 	}
+	if stop.ClosedPRMerged != nil && (episode == nil || episode.Ordinal != stop.Target.EpisodeOrdinal) {
+		var explicitStop bool
+		err := tx.tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM task_stop_commands WHERE request_id = ?)`,
+			stop.RequestID).Scan(&explicitStop)
+		if err != nil || !explicitStop {
+			return nil, err
+		}
+	}
 	return &stop, nil
-}
-
-func stopEndedTask(task domain.Task) bool {
-	lifecycle := task.DisplayLifecycle(nil)
-	return lifecycle != nil && *lifecycle == domain.TaskStopped
 }

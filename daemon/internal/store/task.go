@@ -152,6 +152,10 @@ func cloneTask(task domain.Task) domain.Task {
 	}
 	if task.Cancellation != nil {
 		cancellation := *task.Cancellation
+		if cancellation.ClosedPRMerged != nil {
+			merged := *cancellation.ClosedPRMerged
+			cancellation.ClosedPRMerged = &merged
+		}
 		if cancellation.Target.Runs != nil {
 			runs := slices.Clone(cancellation.Target.Runs)
 			for i := range runs {
@@ -469,7 +473,7 @@ func (tx *WriteTx) RecordTaskStartAfterRelease(ctx context.Context, runID domain
 			continue
 		}
 		switch fact.SourceID {
-		case abandonSourceID(*start):
+		case domain.AbandonSourceID(*start):
 			abandoned = true
 		case releaseSourceID(*start):
 			if fact.Kind == domain.TaskLifecycleAbandoned && fact.RunID == runID {
@@ -588,7 +592,7 @@ func (tx *WriteTx) RecordTaskCompletion(ctx context.Context, runID domain.RunID,
 }
 
 func (tx *WriteTx) AbandonTask(ctx context.Context, taskID domain.TaskID, recordedAt time.Time) (bool, error) {
-	return tx.endTaskStart(ctx, taskID, recordedAt, abandonSourceID)
+	return tx.endTaskStart(ctx, taskID, recordedAt, domain.AbandonSourceID)
 }
 
 func (tx *WriteTx) ReleaseTaskStart(ctx context.Context, taskID domain.TaskID, recordedAt time.Time) (bool, error) {
@@ -628,10 +632,6 @@ func (tx *WriteTx) endTaskStart(ctx context.Context, taskID domain.TaskID, recor
 		return false, err
 	}
 	return held, nil
-}
-
-func abandonSourceID(start domain.TaskLifecycleFact) string {
-	return "abandon:" + start.SourceID
 }
 
 func releaseSourceID(start domain.TaskLifecycleFact) string {

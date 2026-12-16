@@ -72,6 +72,7 @@ type taskRecordTask struct {
 }
 
 type taskRecordCancellation struct {
+	ClosedPRMerged  *bool                        `json:"closed_pr_merged,omitempty"`
 	RequestID       string                       `json:"request_id"`
 	State           domain.TaskCancellationState `json:"state"`
 	RequestedAt     time.Time                    `json:"requested_at"`
@@ -530,7 +531,9 @@ func projectTaskRecordTask(task domain.Task) taskRecordTask {
 		LifecycleFacts: append([]domain.TaskLifecycleFact{}, task.LifecycleFacts...),
 	}
 	if c := task.Cancellation; c != nil {
-		out.Cancellation = &taskRecordCancellation{RequestID: c.RequestID, State: c.State, RequestedAt: c.RequestedAt}
+		out.Cancellation = &taskRecordCancellation{
+			RequestID: c.RequestID, State: c.State, RequestedAt: c.RequestedAt, ClosedPRMerged: c.ClosedPRMerged,
+		}
 		if a := c.Acknowledgement; a != nil {
 			out.Cancellation.Acknowledgement = &taskRecordAcknowledgement{
 				State: a.State, EvidenceDigest: a.EvidenceDigest, RecordedAt: a.RecordedAt,

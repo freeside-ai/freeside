@@ -16,6 +16,16 @@ func SettledRunConclusion(
 	observation domain.RunObservation,
 	conclusion domain.RunConclusion,
 ) (domain.RunConclusion, error) {
+	if conclusion.Outcome == domain.RunOutcomePublished || conclusion.Outcome == domain.RunOutcomeBlocked {
+		task, err := tx.GetTask(ctx, run.TaskID)
+		if err != nil {
+			return domain.RunConclusion{}, err
+		}
+		if c := task.Cancellation; c != nil && c.ClosedPRMerged != nil && c.State == domain.TaskCancellationConfirmed &&
+			len(c.Target.Runs) > 0 && c.Target.Runs[len(c.Target.Runs)-1].RunID == run.ID {
+			return domain.RunConclusion{Outcome: domain.RunOutcomeStopped, Final: true}, nil
+		}
+	}
 	if conclusion.Final {
 		return conclusion, nil
 	}
@@ -43,9 +53,17 @@ func readRunEnding(ctx context.Context, tx *store.ReadTx, run domain.Run) (domai
 	}
 	if cancellation := task.Cancellation; cancellation != nil &&
 		cancellation.State == domain.TaskCancellationConfirmed {
-		ending.Stopped = slices.ContainsFunc(cancellation.Target.Runs, func(target domain.TaskCancellationRun) bool {
-			return target.RunID == run.ID
-		})
+		if cancellation.ClosedPRMerged != nil {
+			stop, err := tx.StopEndingRun(ctx, run.ID)
+			if err != nil {
+				return domain.RunEnding{}, err
+			}
+			ending.Stopped = stop != nil
+		} else {
+			ending.Stopped = slices.ContainsFunc(cancellation.Target.Runs, func(target domain.TaskCancellationRun) bool {
+				return target.RunID == run.ID
+			})
+		}
 		if ending.Stopped {
 			return ending, nil
 		}

@@ -24,6 +24,16 @@ var taskRecordAsOf = time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
 
 const fixtureActiveRunID = "run-freeside-656"
 
+func TestInspectTaskPreservesPullClosure(t *testing.T) {
+	t.Parallel()
+	for _, merged := range []bool{false, true} {
+		record := projectTaskRecordTask(domain.Task{Cancellation: &domain.TaskCancellation{ClosedPRMerged: &merged}})
+		if got := record.Cancellation.ClosedPRMerged; got == nil || *got != merged {
+			t.Fatalf("inspection lost the closure reason for merged=%t", merged)
+		}
+	}
+}
+
 func openSeededStore(t *testing.T) (*store.Store, string) {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")

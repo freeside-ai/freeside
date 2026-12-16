@@ -1,8 +1,8 @@
 ---
 title: Freeside Project Plan
-revision: 170
+revision: 171
 status: active
-updated: 2026-12-15
+updated: 2026-12-16
 ---
 
 # Freeside
@@ -507,6 +507,17 @@ completion and never stands in for one: no merged-PR or closed-issue record
 is made, so what GitHub says about the work stays the only completion truth
 that issue dependencies read. A task with no `started` lifecycle fact refuses
 it.
+
+**Pull request closure.** When the current episode's published pull
+request closes, end active work even if verification failed or the merge
+cannot earn completion. Allow an outstanding rebase proof for the merged
+head to settle first. Where completion is still absent, use the task
+cancellation fence and wait for confirmed teardown before releasing WIP,
+unless the operator explicitly abandons the episode.
+Show whether the pull request merged or closed unmerged. Neither outcome
+grants completion credit. Continue observing for a reopened pull request
+or late issue closure so exact completion can still be recorded. Neither
+event restarts the old workflow.
 
 **Soft-delete** (`delete_task`) lets an operator device remove a task from
 view. It records durable deletion state on the task and removes no record:
@@ -5512,6 +5523,7 @@ Task lifecycle is a task-specific display projection: `active`, `completing`,
 `deleting`, `finished`, `stopped`, or `abandoned`, with null for unaffected
 work that has no run.
 Current-episode completion takes precedence; otherwise matching confirmed
+cancellation after pull request closure is finished, other confirmed
 cancellation is stopped, explicit current-episode abandonment is abandoned,
 and unaffected tasks retain the newest run's display state. A finished run
 does not prove task completion or quiescence. A confirmed queued task can be
@@ -8998,6 +9010,15 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
+Revision 171 ("End Active Work When the Pull Request Closes")
+
+1. **PR closure ends the current task after teardown.** Only the existing
+   completion gate grants credit for a verified merge.
+
+(Owner decision, 2026-12-16, #4805, accepted on merge.
+[Decision note](../devlog/2026-12-16-0918-closed-pr-lifecycle.md).)
+
+**Publication policy carried forward unchanged** from
 Revision 170 ("Publication Checks CI Privilege Limits"):
 
 1. **Publication checks the profile's limits, not the workflow files**

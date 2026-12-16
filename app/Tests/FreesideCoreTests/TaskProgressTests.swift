@@ -162,6 +162,35 @@ import Testing
         #expect(TaskDisplay.rowLines(stopped, position: nil).facts == ["Stop Confirmation Recorded"])
     }
 
+    @Test func closedPRReplacesVerificationWithItsRecordedOutcome() {
+        var task = TaskProgressFixtures.make("Stopped").task
+        task.lifecycle = .finished
+        task.cancellation?.value1.closed_pr_merged = true
+        #expect(TaskDisplay.rowStatus(task) == "Merged · Completion Unverified")
+        #expect(TaskDisplay.stopConfirmation(task) == nil)
+        task.cancellation?.value1.closed_pr_merged = false
+        #expect(TaskDisplay.rowStatus(task) == "Closed Without Merging")
+        #expect(!TaskDisplay.isActive(task))
+        task.cancellation?.value1.state = .failed_to_stop
+        #expect(TaskDisplay.rowStatus(task) == "Stop Unconfirmed · No New Work")
+    }
+
+    @Test func earlierCompletionDoesNotHideTheCurrentClosedPull() {
+        var task = TaskProgressFixtures.make("Stopped").task
+        task.lifecycle = .finished
+        task.cancellation?.value1.closed_pr_merged = false
+        task.run_ids = ["old", "current", "implementation"]
+        task.lifecycle_facts = [
+            .init(kind: .started, run_id: "old", recorded_at: task.created_at),
+            .init(kind: .abandoned, run_id: "old", recorded_at: task.created_at),
+            .init(kind: .started, run_id: "current", recorded_at: task.created_at),
+            .init(kind: .completed, run_id: "old", recorded_at: task.created_at),
+        ]
+        #expect(TaskDisplay.rowStatus(task) == "Closed Without Merging")
+        task.lifecycle_facts.append(.init(kind: .completed, run_id: "implementation", recorded_at: task.created_at))
+        #expect(TaskDisplay.rowStatus(task) == "Finished · See Recorded Outcome")
+    }
+
     @Test func rowTimeIsCoarseAtEveryAge() {
         let task = TaskProgressFixtures.make("Implementation").task
         let recent = task.last_activity_at.addingTimeInterval(300)

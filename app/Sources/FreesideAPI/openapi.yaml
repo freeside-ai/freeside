@@ -3614,6 +3614,12 @@ components:
         requested_at:
           type: string
           format: date-time
+        closed_pr_merged:
+          type: boolean
+          description: >
+            Present when the daemon requested teardown because the published
+            pull request closed. True means it merged. This records the
+            trigger and grants no work-unit completion.
         state:
           $ref: "#/components/schemas/TaskCancellationState"
         acknowledgement:
