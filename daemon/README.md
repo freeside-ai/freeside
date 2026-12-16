@@ -11934,24 +11934,31 @@ needed to distinguish an accepted Stop from confirmed termination.
 
 A bound confirmed acknowledgement atomically releases
 any held episode and projects `stopped`; an already completed episode stays
-`finished`. The confirming write normally also expires each open
-`execution_failure` card that the Stop's own cancellation raised: canceled
-facts on a target run in the target episode, with the outcome recorded no
-earlier than the Stop was requested. The daemon usually records an outcome when
-it collects the result, so a cancellation the driver finished before the Stop
-but the daemon collected after it is treated as the Stop's. Reconcile expires
-such a card collected after confirmation, in the pass that collects it, or
-left open by an older daemon. A Stop leaves every other card open, and
-retires nothing while it is `requested` or `failed_to_stop`. Card cleanup
-never holds back the confirmation: if it fails, the Stop is confirmed without
-it and Reconcile retries the cards. The terminal result and execution outcome
-stay as history. A failure card raised while its task has a Stop, in any state,
-offers no retry (`retry`, `retry_with_capabilities`, or
+`finished`. The confirming write normally also expires every open decision
+whose producing run is one of the Stop's captured runs, from any of the task's episodes, with the daemon conclusion
+`expiry` and the reason "This task was stopped.": earlier genuine failures and
+cancellations alike, operator feedback, ready, publication, quarantine,
+held-work, and proposal cards whose declaration names such a run. Each card
+keeps its facts and history and gains one version, with no operator decision.
+A completed task keeps `finished` and its own cleanup, and a card from a run
+the Stop didn't capture, or a legacy task card that records no producing run,
+stays open. A card whose producing run can't be read is skipped and logged on
+each sweep, so it never holds back the task's other cards. Reconcile expires a
+card raised or collected after confirmation, in the pass that sees it, or left
+open by an older daemon, and a quarantine of a stopped run isn't raised again.
+Nothing is retired while the Stop is `requested` or `failed_to_stop`. Card
+cleanup never holds back the confirmation: if it fails, the Stop is confirmed
+without it and Reconcile retries the cards. The terminal result and execution
+outcome stay as history. A failure card raised while its task has a Stop, in
+any state, offers no retry (`retry`, `retry_with_capabilities`, or
 `retry_with_alternate_agent`) and carries no capability or alternate-agent
 offers; an operator feedback card on a stopped task is not given `retry`. A
-card that was already open when the Stop arrived keeps showing its retry
-actions, and signet refuses any retry on a stopped task's failure card with
-400 and no recorded command.
+card that was already open when the Stop arrived keeps showing its actions
+until the confirmation expires it. Signet refuses any retry on a stopped task's
+failure card, and any fresh decision on a current open card a confirmed Stop
+owns even before cleanup has expired it, with 400 and no recorded command; a
+stale or expired card still answers 409 with its replacement, and an accepted
+command still replays exactly.
 Explicit abandonment projects `abandoned` without claiming that
 execution stopped. `freesided abandon -db <database> -task <task-id>` commits
 slot release, durable workflow closure, and card cleanup in that order, as

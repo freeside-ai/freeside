@@ -1417,6 +1417,51 @@ func TestProductionQuarantineRecursAfterRelease(t *testing.T) {
 	}
 }
 
+func TestProductionQuarantineStaysRetiredAfterConfirmedStop(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	e, st := newQuarantineEngine(t, ctx)
+	runID := domain.RunID("run-stopped-quarantine")
+	seedProductionOwnershipRun(t, ctx, st, productionOwnershipRun(runID))
+	record := func() {
+		t.Helper()
+		if err := recordProductionQuarantine(
+			ctx, st, e.signet, productionMarkerQuarantinePrefix, runID, "project-1", productionQuarantineUnreadable,
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record()
+	stopRunTask(t, st, runID)
+	var taskID domain.TaskID
+	if err := st.Read(ctx, func(tx *store.ReadTx) error {
+		r, err := tx.GetRun(ctx, runID)
+		taskID = r.TaskID
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.acknowledgeTaskStop(ctx, &taskStopRetry{}, *cancellationTask(t, st, taskID).Cancellation, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := requireQuarantineItem(t, ctx, st, runID); got.Status != domain.StatusExpired ||
+		got.Conclusion == nil || got.Conclusion.Reason != stoppedTaskItemReason {
+		t.Fatalf("quarantine after confirmed Stop = %s, conclusion %+v", got.Status, got.Conclusion)
+	}
+	before, err := e.store.ServerState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record()
+	if _, found, err := readProductionQuarantineItem(
+		ctx, st, productionQuarantineOccurrenceID(productionMarkerQuarantinePrefix, runID, 2)); err != nil || found {
+		t.Fatalf("a stopped run reopened its quarantine: %v, %v", found, err)
+	}
+	if after, err := e.store.ServerState(ctx); err != nil || after != before {
+		t.Fatalf("quarantine pass on a stopped run wrote: %+v -> %+v, %v", before, after, err)
+	}
+}
+
 func TestProductionQuarantineReleaseConvergesOnADecision(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

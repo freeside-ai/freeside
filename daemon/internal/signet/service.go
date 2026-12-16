@@ -372,6 +372,11 @@ func (s *Service) submitDecisionTransaction(ctx context.Context, in ClientComman
 			if err := requireFailureRetryTaskNotStopped(ctx, tx, command, item); err != nil {
 				return fmt.Errorf("submit command %q: %w", command.CommandID, err)
 			}
+			if stop, err := tx.StopEndingItem(ctx, item); err != nil {
+				return fmt.Errorf("submit command %q: %w", command.CommandID, err)
+			} else if stop != nil {
+				return fmt.Errorf("submit command %q: %w", command.CommandID, ErrTaskStopped)
+			}
 			command, err = s.stampDecisionEvidence(
 				ctx, tx, command, item, in.Payload.DecisionActionSurfaceDigest, snap)
 			if err != nil {

@@ -286,37 +286,38 @@ func (tx *ReadTx) taskAttentionWorkflowRun(ctx context.Context, item domain.Atte
 	return origin.RunID, nil
 }
 
-func (tx *ReadTx) AttentionItemWorkflowEpisode(ctx context.Context, item domain.AttentionItem) (domain.TaskID, int, error) {
-	var runID domain.RunID
+var errNoProducingRun = errors.New("item records no producing run")
+
+func (tx *ReadTx) attentionItemRun(ctx context.Context, item domain.AttentionItem) (domain.RunID, error) {
 	switch {
 	case item.Type == domain.AttentionEffectProposal || item.Type == domain.AttentionTaskProposal:
 		_, proposal, err := tx.ProposalForItem(ctx, item.ID)
 		if err != nil {
-			return "", 0, err
+			return "", err
 		}
 		subject, err := tx.gateProposalSubject(ctx, proposal)
-		if err != nil {
-			return "", 0, err
+		if err != nil || subject.declaration == nil {
+			return "", err
 		}
-		if subject.declaration != nil {
-			runID = subject.declaration.RunID
-		}
+		return subject.declaration.RunID, nil
 	case item.Subject.Type == domain.SubjectRun:
-		runID = domain.RunID(item.Subject.ID)
+		return domain.RunID(item.Subject.ID), nil
 	case item.Subject.RunID != nil:
-		runID = *item.Subject.RunID
+		return *item.Subject.RunID, nil
 	case item.Subject.Type == domain.SubjectTask:
-		var err error
-		runID, err = tx.taskAttentionWorkflowRun(ctx, item)
+		runID, err := tx.taskAttentionWorkflowRun(ctx, item)
 		if errors.Is(err, ErrNotFound) {
-			return "", 0, fmt.Errorf("task item %q records no producing run: %w", item.ID, domain.ErrParentKeyMismatch)
+			return "", fmt.Errorf("task item %q: %w: %w", item.ID, errNoProducingRun, domain.ErrParentKeyMismatch)
 		}
-		if err != nil {
-			return "", 0, err
-		}
+		return runID, err
 	}
-	if runID == "" {
-		return "", 0, nil
+	return "", nil
+}
+
+func (tx *ReadTx) AttentionItemWorkflowEpisode(ctx context.Context, item domain.AttentionItem) (domain.TaskID, int, error) {
+	runID, err := tx.attentionItemRun(ctx, item)
+	if err != nil || runID == "" {
+		return "", 0, err
 	}
 	taskID, start, err := tx.TaskWorkflowEpisode(ctx, runID)
 	if err != nil || start == nil {
@@ -412,4 +413,44 @@ func (tx *ReadTx) ListTaskWorkflowClosures(ctx context.Context) ([]TaskWorkflowC
 		keys[i] = closure
 	}
 	return keys, nil
+}
+
+func (tx *ReadTx) StopEndingItem(ctx context.Context, item domain.AttentionItem) (*domain.TaskCancellation, error) {
+	taskID, err := tx.AttentionItemTask(ctx, item)
+	if err != nil || taskID == "" {
+		return nil, err
+	}
+	task, err := tx.GetTask(ctx, taskID)
+	if err != nil || !stopEndedTask(task) {
+		return nil, err
+	}
+	runID, err := tx.attentionItemRun(ctx, item)
+	if errors.Is(err, errNoProducingRun) || err == nil && runID == "" {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return tx.StopEndingRun(ctx, runID)
+}
+
+func (tx *ReadTx) StopEndingRun(ctx context.Context, runID domain.RunID) (*domain.TaskCancellation, error) {
+	owner, _, err := tx.TaskWorkflowEpisode(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	task, err := tx.GetTask(ctx, owner)
+	if err != nil || !stopEndedTask(task) {
+		return nil, err
+	}
+	stop := *task.Cancellation
+	if !slices.ContainsFunc(stop.Target.Runs, func(r domain.TaskCancellationRun) bool { return r.RunID == runID }) {
+		return nil, nil
+	}
+	return &stop, nil
+}
+
+func stopEndedTask(task domain.Task) bool {
+	lifecycle := task.DisplayLifecycle(nil)
+	return lifecycle != nil && *lifecycle == domain.TaskStopped
 }
