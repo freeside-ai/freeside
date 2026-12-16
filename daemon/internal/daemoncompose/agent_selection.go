@@ -165,6 +165,37 @@ func (p AdapterProof) holds(
 	return holds, nil
 }
 
+func ClaudeAdapterProofsFor(classes []domain.RunnerBackendClass) []AdapterProof {
+	var proofs []AdapterProof
+	if slices.Contains(classes, domain.BackendFreshVMReadOnlyVolumeHandoff) {
+		proofs = append(proofs, WardAdapterProof)
+	}
+	if slices.Contains(classes, domain.BackendCordonedHostProcess) {
+		proofs = append(proofs, cordonedWriterProof, cordonedSpecificationProof, cordonedReviewProof)
+	}
+	return proofs
+}
+
+func ClaudeLaunchHolds(ctx context.Context, tx *store.ReadTx, proofs []AdapterProof) ([]LaunchHold, error) {
+	var holds []LaunchHold
+	for _, proof := range proofs {
+		adapter, err := proof.adapter()
+		if err != nil {
+			return nil, err
+		}
+		record, found, err := tx.LatestAdapterConformance(ctx, adapter.Digest, proof.Class, proof.Launch)
+		if err != nil {
+			return nil, fmt.Errorf("read the adapter's newest %s %s proof: %w", proof.Class, proof.launchName(), err)
+		}
+		held, err := proof.holds(adapter.Digest, record, found)
+		if err != nil {
+			return nil, err
+		}
+		holds = append(holds, held...)
+	}
+	return holds, nil
+}
+
 func RecordObservedAdapterConformance(
 	ctx context.Context, st *store.Store, proof AdapterProof,
 	observed domain.LaunchCapabilitySet, runErr error, provedAt time.Time,

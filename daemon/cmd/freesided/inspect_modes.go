@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
@@ -15,6 +17,15 @@ type projectModes struct {
 	Version      string                `json:"version"`
 	AsOfRevision int64                 `json:"as_of_revision"`
 	Projects     []projectModesProject `json:"projects"`
+	HeldLaunches []heldLaunch          `json:"held_launches,omitempty"`
+}
+
+type heldLaunch struct {
+	Vendor      domain.AgentVendor        `json:"vendor"`
+	RunnerClass domain.RunnerBackendClass `json:"runner_class"`
+	Launch      domain.StageName          `json:"launch"`
+	ClassWide   bool                      `json:"class_wide"`
+	Reason      string                    `json:"reason"`
 }
 
 type projectModesProject struct {
@@ -55,7 +66,43 @@ func readProjectModes(ctx context.Context, tx *store.ReadTx) (projectModes, erro
 		}
 		modes.Projects = append(modes.Projects, project)
 	}
+	holds, err := daemoncompose.ClaudeLaunchHolds(ctx, tx, daemoncompose.ClaudeAdapterProofsFor(proofClasses(modes.Projects)))
+	if err != nil {
+		return projectModes{}, err
+	}
+	for _, hold := range holds {
+		modes.HeldLaunches = append(modes.HeldLaunches, heldLaunch{
+			Vendor: domain.AgentVendorClaude, RunnerClass: hold.RunnerClass, Launch: hold.Launch,
+			ClassWide: hold.ClassWide, Reason: hold.Reason,
+		})
+	}
 	return modes, nil
+}
+
+func proofClasses(projects []projectModesProject) []domain.RunnerBackendClass {
+	var classes []domain.RunnerBackendClass
+	for _, project := range projects {
+		if project.Mode == nil {
+			continue
+		}
+		for _, class := range projectProofClasses(*project.Mode, project.MovedAt != nil) {
+			if !slices.Contains(classes, class) {
+				classes = append(classes, class)
+			}
+		}
+	}
+	return classes
+}
+
+func projectProofClasses(mode domain.ExecutionMode, moved bool) []domain.RunnerBackendClass {
+	var classes []domain.RunnerBackendClass
+	if class, ok := mode.WriterBackend().AdapterProofClass(); ok {
+		classes = append(classes, class)
+	}
+	if mode == domain.ExecutionModeCordoned && !moved {
+		classes = append(classes, domain.ExecutionModeWard.WriterBackend())
+	}
+	return classes
 }
 
 func readProjectModesProject(ctx context.Context, tx *store.ReadTx, id domain.ProjectID) (projectModesProject, error) {

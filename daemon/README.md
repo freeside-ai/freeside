@@ -4117,6 +4117,19 @@ which names every condition the move still waits on. Both are `null` for
 a project not yet evaluated. On a
 running daemon it reads through the control route `/project-modes`.
 
+When a Claude launch the projects' modes use is held for coverage, the
+output adds `held_launches`, one entry per held launch with its `vendor`,
+`runner_class`, `launch`, `class_wide`, and `reason` (#4787). Cordoned
+projects use the cordoned `implementation`, `specification`, and `review`
+launches, and ward projects use the warded proof, which is class-wide and
+lists each writer launch it leaves short. A cordoned project not yet
+moved also uses the warded proof, since its specifier still runs in the
+ward. Each entry comes from the adapter's newest row for that class and
+launch, checked as admission checks it, so a later pass clears it and a
+class no project uses is never listed. The field reads project modes only,
+so a single task set to `ward` in a cordoned, moved project doesn't add
+the warded proof. The field is absent when nothing is held.
+
 ```sh
 freesided inspect modes -db "$DB"
 ```
