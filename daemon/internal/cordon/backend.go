@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sync"
 	"sync/atomic"
+	"syscall"
 
 	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -230,15 +231,39 @@ func (b *Backend) binaryReplaced() error {
 	}
 }
 
+const maxCLISize = 1 << 30
+
 func fileSHA256(path string) (string, error) {
-	f, err := os.Open(path) //nolint:gosec // G304: the daemon's own executable, the pinned agent CLI, or a probe launch's copy
+	return hashFile(path, 0)
+}
+
+func hashFile(path string, limit int64) (string, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // G304: the daemon's own executable, the pinned agent CLI, or a probe launch's copy
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = f.Close() }()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
+	info, err := f.Stat()
+	if err != nil {
 		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("%s is not a regular file", path)
+	}
+	if limit > 0 && info.Size() > limit {
+		return "", fmt.Errorf("%q exceeds the CLI size limit of %d bytes", path, limit)
+	}
+	return copyAndHash(f, info.Size(), io.Discard)
+}
+
+func copyAndHash(f *os.File, size int64, dst io.Writer) (string, error) {
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(h, dst), io.LimitReader(f, size+1))
+	if err != nil {
+		return "", err
+	}
+	if n != size {
+		return "", fmt.Errorf("%q changed size while it was read", f.Name())
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }

@@ -23,6 +23,7 @@ type Config struct {
 	UserCache         string
 	ReservedPorts     []int
 	AgentCLI          string
+	agentUnresolved   bool
 	AgentCLISHA256    string
 	CodexCLI          string
 	CodexCLISHA256    string
@@ -41,11 +42,15 @@ func (c Config) validate() error {
 		{"Projects", c.Projects},
 		{"UserTemp", c.UserTemp},
 		{"UserCache", c.UserCache},
-		{"AgentCLI", c.AgentCLI},
 	}
 	for _, f := range single {
 		if err := resolvedPath(f.path); err != nil {
 			return fmt.Errorf("%w: %s: %w", ErrInvalidConfig, f.name, err)
+		}
+	}
+	if !c.agentUnresolved {
+		if err := c.resolvedAgentCLI(); err != nil {
+			return fmt.Errorf("%w: AgentCLI: %w", ErrInvalidConfig, err)
 		}
 	}
 	if !sha256Hex.MatchString(c.AgentCLISHA256) {
@@ -117,6 +122,13 @@ func (c Config) clone() Config {
 	c.ReservedPorts = slices.Clone(c.ReservedPorts)
 	c.Path = slices.Clone(c.Path)
 	return c
+}
+
+func (c Config) resolvedAgentCLI() error {
+	if strings.Contains(filepath.Dir(c.AgentCLI), ":") {
+		return fmt.Errorf("invalid PATH directory for %q", c.AgentCLI)
+	}
+	return resolvedPath(c.AgentCLI)
 }
 
 func resolvedPath(path string) error {

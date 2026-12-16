@@ -88,6 +88,19 @@ type DaemonDir struct{ Flag, Path string }
 func NewConfig(
 	cfg BackendConfig, account Account, stateDir string, daemonDirs []DaemonDir, reservedPorts []int,
 ) (Config, error) {
+	return newConfig(cfg, account, stateDir, daemonDirs, reservedPorts, false)
+}
+
+func NewDaemonConfig(
+	cfg BackendConfig, account Account, stateDir string, daemonDirs []DaemonDir, reservedPorts []int,
+) (Config, error) {
+	return newConfig(cfg, account, stateDir, daemonDirs, reservedPorts, true)
+}
+
+func newConfig(
+	cfg BackendConfig, account Account, stateDir string, daemonDirs []DaemonDir, reservedPorts []int,
+	allowUnavailableCLI bool,
+) (Config, error) {
 	state, err := resolveExisting("the daemon's state directory", stateDir)
 	if err != nil {
 		return Config{}, err
@@ -97,8 +110,15 @@ func NewConfig(
 		return Config{}, err
 	}
 	cli, err := resolveExisting("-cordon-agent-cli (cordon.agent_cli)", cfg.AgentCLI)
-	if err != nil {
-		return Config{}, err
+	if err == nil && strings.Contains(filepath.Dir(cli), ":") {
+		err = fmt.Errorf("configure the cordon: agent CLI directory cannot be a PATH entry: %q", cli)
+	}
+	unresolved := err != nil
+	if unresolved {
+		if !allowUnavailableCLI || !filepath.IsAbs(cfg.AgentCLI) || filepath.Clean(cfg.AgentCLI) != cfg.AgentCLI {
+			return Config{}, err
+		}
+		cli = cfg.AgentCLI
 	}
 	var codexCLI string
 	if cfg.CodexCLI != "" {
@@ -136,6 +156,10 @@ func NewConfig(
 	}
 	ports := slices.Clone(reservedPorts)
 	slices.Sort(ports)
+	path := LaunchPath(filepath.Dir(cli), account.Home)
+	if unresolved && strings.Contains(path[0], ":") {
+		path = path[1:]
+	}
 	return Config{
 		RunsRoot:          filepath.Join(state, runsDir),
 		Home:              account.Home,
@@ -146,11 +170,12 @@ func NewConfig(
 		UserCache:         account.UserCache,
 		ReservedPorts:     slices.Compact(ports),
 		AgentCLI:          cli,
+		agentUnresolved:   unresolved,
 		AgentCLISHA256:    cfg.AgentCLISHA256,
 		CodexCLI:          codexCLI,
 		CodexCLISHA256:    cfg.CodexCLISHA256,
 		codexSource:       cfg.CodexCLI,
-		Path:              LaunchPath(filepath.Dir(cli), account.Home),
+		Path:              path,
 		StallLimit:        cfg.StallLimit,
 		EndGrace:          cfg.EndGrace,
 		EndProofTimeout:   cfg.EndProofTimeout,

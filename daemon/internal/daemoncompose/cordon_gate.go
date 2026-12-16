@@ -158,6 +158,11 @@ func (g *cordonGate) requiresProof(admission domain.ExecutionAdmission) bool {
 	return g.unattended || admission.OperatingMode == domain.ModeUnattended
 }
 
+func pinCheckFailed(err error) bool {
+	var failed *cordon.ConformanceFailure
+	return errors.As(err, &failed) && (failed.Check == cordon.CheckAgentCLIPin || failed.Check == cordon.CheckCodexCLIPin)
+}
+
 func (g *cordonGate) Launch(ctx context.Context, launch stage.CordonLaunch) (stage.CordonEnd, error) {
 	if g.detaching.Load() {
 		return stage.CordonEnd{}, stage.ErrCordonDetached
@@ -200,7 +205,7 @@ func (g *cordonGate) Launch(ctx context.Context, launch stage.CordonLaunch) (sta
 			Inputs: launch.Inputs, InputBlobs: g.inputBlobs, AskUsage: launch.AskUsage,
 		})
 		ended(err)
-		if err != nil && requireProof {
+		if err != nil && (requireProof || pinCheckFailed(err)) {
 			if settleErr := g.settle(ctx, class, err); settleErr != nil {
 				g.logger.Warn("settle the host's proof condition after a failed launch", "error", settleErr)
 			}

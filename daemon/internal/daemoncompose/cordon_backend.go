@@ -74,7 +74,7 @@ func composeCordonForAccount(
 	if cfg.HostVerification.Root != "" {
 		ports = macverify.Config{Slots: cfg.HostVerification.Slots, PortBase: cfg.HostVerification.PortBase}.ReservedPortList()
 	}
-	config, err := cordon.NewConfig(cfg.Cordon, account, cfg.StateDir, cordonDaemonDirs(cfg), ports)
+	config, err := cordon.NewDaemonConfig(cfg.Cordon, account, cfg.StateDir, cordonDaemonDirs(cfg), ports)
 	if err != nil {
 		return nil, cordonCheckError(err)
 	}

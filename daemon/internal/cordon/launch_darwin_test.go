@@ -43,6 +43,9 @@ func newHostFixture(t *testing.T) hostFixture {
 	if cfg.AgentCLI, err = filepath.EvalSymlinks(self); err != nil {
 		t.Fatal(err)
 	}
+	if cfg.AgentCLISHA256, err = fileSHA256(cfg.AgentCLI); err != nil {
+		t.Fatal(err)
+	}
 	gobin, err := exec.LookPath("go")
 	if err != nil {
 		t.Fatalf("find go: %v", err)

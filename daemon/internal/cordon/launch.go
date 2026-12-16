@@ -227,7 +227,7 @@ func (b *Backend) Launch(ctx context.Context, req LaunchRequest) (LaunchResult, 
 	if req.AskUsage {
 		env = append(env, usageOAuthScopes)
 	}
-	if err := b.approvalRefusal(b.class); err != nil {
+	if err := b.startRefusal(ctx); err != nil {
 		return LaunchResult{}, err
 	}
 	token := req.Token.Reveal()
@@ -316,12 +316,27 @@ func (b *Backend) askBeforeJob(ctx context.Context, requireProof bool) error {
 	if requireProof {
 		return b.probeBeforeJob(ctx)
 	}
-	if b.cfg.codexSource != "" {
-		if err := b.cfg.checkCodexPin(); err != nil {
-			return failure("Codex CLI pin", "%v", err)
-		}
+	if err := b.checkLaunchPins(ctx); err != nil {
+		return err
 	}
 	return b.programRefusal(ctx)
+}
+
+func (b *Backend) startRefusal(ctx context.Context) error {
+	if err := b.approvalRefusal(b.class); err != nil {
+		return err
+	}
+	return b.checkLaunchPins(ctx)
+}
+
+func (b *Backend) checkLaunchPins(ctx context.Context) error {
+	err := b.pinRefusal()
+	if err != nil {
+		if suite := b.suite.Load(); suite != nil {
+			return suite.withdrawFailedProbe(ctx, err)
+		}
+	}
+	return err
 }
 
 func (b *Backend) claimLaunch(runID string) (layout, error) {

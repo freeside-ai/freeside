@@ -34,7 +34,18 @@ func codexAccessSnapshot(t *testing.T) (runnerio.CodexAccessSnapshot, []byte) {
 func codexConfig(t *testing.T) Config {
 	t.Helper()
 	cfg := testConfig(t)
-	cfg.CodexCLI, cfg.CodexCLISHA256 = filepath.Join(cfg.Home, "bin", "codex"), strings.Repeat("c", 64)
+	cfg.CodexCLI = filepath.Join(cfg.Home, "bin", "codex")
+	if err := os.MkdirAll(filepath.Dir(cfg.CodexCLI), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg.CodexCLI, []byte("the Codex CLI"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	digest, err := fileSHA256(cfg.CodexCLI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.CodexCLISHA256 = digest
 	return cfg
 }
 

@@ -1,6 +1,7 @@
 package cordon
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,6 +9,23 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 )
+
+func TestRetainingCodexRefusesOversizedInputBeforeStaging(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	source := filepath.Join(root, "source")
+	execfixture.Write(t, source, nil, 0o700)
+	if err := os.Truncate(source, maxCLISize+1); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{CodexCLI: retainedCodexPath(root, strings.Repeat("a", 64))}
+	if err := cfg.retainCodex(source); err == nil || !strings.Contains(err.Error(), "size limit") {
+		t.Fatalf("retaining oversized Codex = %v", err)
+	}
+	if _, err := os.Stat(filepath.Dir(cfg.CodexCLI)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("oversized Codex reached staging: %v", err)
+	}
+}
 
 func TestCodexPinSurvivesPackageRemovalAndRejectsUnapprovedRecovery(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
@@ -18,6 +36,8 @@ func TestCodexPinSurvivesPackageRemovalAndRejectsUnapprovedRecovery(t *testing.T
 	source := filepath.Join(root, "original")
 	approved := []byte("#!/bin/sh\nexit 0\n")
 	execfixture.Write(t, source, approved, 0o700)
+	agent := filepath.Join(root, "claude")
+	execfixture.Write(t, agent, approved, 0o700)
 	pin, err := fileSHA256(source)
 	if err != nil {
 		t.Fatal(err)
@@ -29,7 +49,7 @@ func TestCodexPinSurvivesPackageRemovalAndRejectsUnapprovedRecovery(t *testing.T
 	configure := func() Config {
 		t.Helper()
 		cfg, err := NewConfig(BackendConfig{
-			AgentCLI: root, AgentCLISHA256: pin, Projects: root, CodexCLI: source, CodexCLISHA256: pin,
+			AgentCLI: agent, AgentCLISHA256: pin, Projects: root, CodexCLI: source, CodexCLISHA256: pin,
 			StallLimit: DefaultStallLimit, EndGrace: DefaultEndGrace, EndProofTimeout: DefaultEndProofTimeout,
 		}, Account{Home: root, UserTemp: root, UserCache: root}, state, nil, nil)
 		if err != nil {
@@ -43,7 +63,7 @@ func TestCodexPinSurvivesPackageRemovalAndRejectsUnapprovedRecovery(t *testing.T
 	cfg := configure()
 	check := func(c Config) {
 		t.Helper()
-		if err := c.checkCodexPin(); err != nil {
+		if err := (&Backend{cfg: c}).pinRefusal(); err != nil {
 			t.Fatal(err)
 		}
 		if got, err := fileSHA256(c.CodexCLI); err != nil || got != pin {

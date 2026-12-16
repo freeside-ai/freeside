@@ -101,17 +101,18 @@ func New(config Config) (*Driver, error) {
 }
 
 func (d *Driver) copyBinary(dst io.Writer) error {
-	f, err := os.Open(d.config.Binary)
+	f, err := os.OpenFile(d.config.Binary, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return errors.New("claude inference executable unavailable")
 	}
 	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 || info.Size() > 1<<30 {
 		return errors.New("invalid Claude inference executable")
 	}
 	h := sha256.New()
-	if _, err = io.Copy(io.MultiWriter(h, dst), f); err != nil || hex.EncodeToString(h.Sum(nil)) != d.config.SHA256 {
+	n, err := io.Copy(io.MultiWriter(h, dst), io.LimitReader(f, info.Size()+1))
+	if err != nil || n != info.Size() || hex.EncodeToString(h.Sum(nil)) != d.config.SHA256 {
 		return errors.New("claude inference executable pin changed")
 	}
 	return nil

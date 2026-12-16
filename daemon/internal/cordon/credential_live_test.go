@@ -110,6 +110,9 @@ func TestLiveCredentialLaunchAuthenticates(t *testing.T) {
 	if f.cfg.AgentCLI, err = filepath.EvalSymlinks(cli); err != nil {
 		t.Fatal(err)
 	}
+	if f.cfg.AgentCLISHA256, err = fileSHA256(f.cfg.AgentCLI); err != nil {
+		t.Fatal(err)
+	}
 	f.cfg.Path = []string{"/usr/bin", "/bin", "/usr/sbin", "/sbin"}
 	f.cfg.StallLimit = 5 * time.Minute
 	version, err := exec.Command(f.cfg.AgentCLI, "--version").Output() //nolint:gosec // G204: the CLI the test was given

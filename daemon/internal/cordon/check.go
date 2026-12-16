@@ -56,7 +56,7 @@ func (b *Backend) Check(ctx context.Context, req CheckRequest) (CheckResult, err
 	if err := b.seed(ctx, req.Seeder, req.Repository, req.BaseRef, req.BaseSHA, l); err != nil {
 		return CheckResult{}, err
 	}
-	if err := b.approvalRefusal(b.class); err != nil {
+	if err := b.startRefusal(ctx); err != nil {
 		return CheckResult{}, err
 	}
 	sim, simEnv := b.simulatorPart(req.RunID)

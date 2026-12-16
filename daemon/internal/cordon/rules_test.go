@@ -28,7 +28,7 @@ func testConfig(t *testing.T) Config {
 			t.Fatal(err)
 		}
 	}
-	return Config{
+	cfg := Config{
 		RunsRoot:          filepath.Join(daemonRoot, "cordon"),
 		Home:              home,
 		OwnerClaudeConfig: filepath.Join(home, ".config", "claude"),
@@ -44,6 +44,8 @@ func testConfig(t *testing.T) Config {
 		EndGrace:          time.Second,
 		EndProofTimeout:   10 * time.Second,
 	}
+	pinnedCLI(t, &cfg)
+	return cfg
 }
 
 func cordonedRules(t *testing.T, cfg Config) []byte {
