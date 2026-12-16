@@ -1,41 +1,43 @@
 # Keep Lookup Validation Local to the SQLite Connection
 
-For #4816, reuse the successful global attention-column check on an
-exclusive writable store only in read transactions. The public revision
-omits internal writes. A process-wide record could also survive a replaced
-connection or claim a correction that rolled back.
+For #4816, reuse successful attention lookup checks in read transactions
+on an exclusive writable store. The public revision omits internal
+writes. A process-wide record could also survive a replaced connection
+or claim a correction that rolled back.
 
-SQLite keeps a single row in a temporary table on that connection. The
-same transaction validates the original SQL predicate and records
-`total_changes() + 1` (including the marker write) and `data_version`.
-Any local row change invalidates the match, including unpublished writes
-and epoch rotation. External commits change the data version. Rollback
-undoes the marker, and replacement loses it entirely. Over-invalidation
-after rollback costs another check. Read-only stores, raw transactions,
-and writes use the direct check.
+Keep three independent checks on the SQLite connection. One covers
+open-item lookup columns, one covers the list of closed tasks, and one
+covers the most recently selected run. Temporary triggers record old
+and new attention IDs for each established check on insertion, update,
+and deletion. A successful check clears only its own changes. A
+different selection, sync epoch, connection, or external data version
+requires full validation. The markers and changed rows roll back with
+the transaction. Read-only stores, raw transactions, and writes use
+the direct checks.
 
 This records no authorization. Run and task lookup checks still use
 their original SQL and Go decoders, including their different treatment
 of duplicate keys, folded keys, and deeply nested JSON. A first attempt
 to filter closed tasks with json_extract missed a duplicate Subject key
 that pointed to a closed task. A warm-path regression test exercises
-that case.
+that case. A separate test makes sure validating the global columns
+cannot clear a hidden run binding before a timeline read.
 
 Before skipping any closure write, validate every closed task's lookup
-over the full history. On the same exclusive connection, temporary
-triggers track old and new attention IDs on insert, update, and delete.
-Run both validators on those rows for every closed task before clearing
-the set. These changes roll back with their transaction. A different
-task list, sync epoch, connection, or external commit requires full
-validation. This keeps the simpler global column check independent of
-the stricter task checks and their unrelated-row error isolation.
+over the full history on the first pass and over changed rows thereafter.
+A timeline read rechecks the run-specific SQL on the same basis. The
+extra body check for open run history still runs in full. This preserves
+unrelated-row error isolation.
 
 The open-item query narrows the list of closure writes. Every proposal
 is a candidate regardless of its subject task. Discovery errors fall
 back to trying each closure independently. Retirement authenticates the
 episode again within the write. Runs with stages still check their
 workflow immediately before processing. Other runs share a read snapshot
-and report a bad binding in run order so it cannot stall earlier runs.
+and fetch approval markers in one Signet read. That read converges due
+snoozes once, validates each snapshot, and reports a bad binding in
+run order so it cannot stall earlier runs. The write path still checks
+that the workflow is open before adding a card or stage.
 Signet still reads the full delivery history so a miskeyed attempt cannot
 disappear behind an item filter.
 

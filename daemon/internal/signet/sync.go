@@ -574,33 +574,44 @@ func (s *Service) ListAttentionItems(ctx context.Context) ([]AttentionItemSnapsh
 	return out, nil
 }
 
-func (s *Service) GetAttentionItem(ctx context.Context, id domain.ItemID) (AttentionItemSnapshot, error) {
+type AttentionItemLookup func(domain.ItemID) (AttentionItemSnapshot, error)
+
+func (s *Service) ReadAttentionItems(ctx context.Context, visit func(AttentionItemLookup) error) error {
 	now := s.now().UTC()
 	if err := s.convergeProposalSnoozes(ctx, now); err != nil {
-		return AttentionItemSnapshot{}, fmt.Errorf("get attention item %q proposal snoozes: %w", id, err)
+		return fmt.Errorf("proposal snoozes: %w", err)
 	}
-	var out AttentionItemSnapshot
-	err := s.store.Read(ctx, func(tx *store.ReadTx) error {
+	return s.store.Read(ctx, func(tx *store.ReadTx) error {
 		state, err := tx.ServerState(ctx)
 		if err != nil {
 			return err
 		}
-		item, snapshot, err := visibleItem(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		if err := validateSnapshot(state, snapshot); err != nil {
-			return err
-		}
-		snoozed, err := proposalSnoozed(ctx, tx, item, now)
-		if err != nil {
-			return err
-		}
-		if snoozed {
-			return ErrProposalSnoozed
-		}
-		out = s.viewedItemSnapshot(ctx, tx, item, snapshot)
-		return nil
+		return visit(func(id domain.ItemID) (AttentionItemSnapshot, error) {
+			item, snapshot, err := visibleItem(ctx, tx, id)
+			if err != nil {
+				return AttentionItemSnapshot{}, err
+			}
+			if err := validateSnapshot(state, snapshot); err != nil {
+				return AttentionItemSnapshot{}, err
+			}
+			snoozed, err := proposalSnoozed(ctx, tx, item, now)
+			if err != nil {
+				return AttentionItemSnapshot{}, err
+			}
+			if snoozed {
+				return AttentionItemSnapshot{}, ErrProposalSnoozed
+			}
+			return s.viewedItemSnapshot(ctx, tx, item, snapshot), nil
+		})
+	})
+}
+
+func (s *Service) GetAttentionItem(ctx context.Context, id domain.ItemID) (AttentionItemSnapshot, error) {
+	var out AttentionItemSnapshot
+	err := s.ReadAttentionItems(ctx, func(get AttentionItemLookup) error {
+		var err error
+		out, err = get(id)
+		return err
 	})
 	if err != nil {
 		return AttentionItemSnapshot{}, fmt.Errorf("get attention item %q: %w", id, err)

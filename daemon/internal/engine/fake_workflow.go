@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
 )
 
@@ -70,8 +71,9 @@ func (e *Engine) StartFakeRun(ctx context.Context, spec FakeRunSpec) (domain.Run
 }
 
 type workflowRun struct {
-	run     domain.Run
-	gateErr error
+	run      domain.Run
+	gateErr  error
+	approval *domain.AttentionItem
 }
 
 func (entry workflowRun) requireOpen(ctx context.Context, st *store.Store) error {
@@ -85,6 +87,7 @@ func (entry workflowRun) requireOpen(ctx context.Context, st *store.Store) error
 
 func (e *Engine) workflowRuns(ctx context.Context) ([]workflowRun, error) {
 	var runs []workflowRun
+	var pending []int
 	err := e.store.Read(ctx, func(tx *store.ReadTx) error {
 		snapshots, err := tx.ListRuns(ctx)
 		if err != nil {
@@ -94,8 +97,22 @@ func (e *Engine) workflowRuns(ctx context.Context) ([]workflowRun, error) {
 			entry := workflowRun{run: snap.Value}
 			if len(entry.run.Stages) == 0 {
 				entry.gateErr = tx.RequireRunWorkflowOpen(ctx, entry.run.ID)
+				if entry.gateErr == nil {
+					pending = append(pending, len(runs))
+				}
 			}
 			runs = append(runs, entry)
+		}
+		return nil
+	})
+	if err != nil || len(pending) == 0 {
+		return runs, err
+	}
+	err = e.signet.ReadAttentionItems(ctx, func(get signet.AttentionItemLookup) error {
+		for _, i := range pending {
+			entry := &runs[i]
+			marker, err := get(initialItemID(entry.run.ID))
+			entry.approval, entry.gateErr = fakeRunApproval(entry.run, marker, err)
 		}
 		return nil
 	})
@@ -114,7 +131,7 @@ func (e *Engine) reconcileRuns(ctx context.Context) (int, error) {
 		} else if err != nil {
 			return transitions, err
 		}
-		approval, err := e.fakeRunApproval(ctx, entry.run)
+		approval, err := entry.fakeRunApproval(ctx, e.signet)
 		if err != nil {
 			return transitions, err
 		}
@@ -133,8 +150,15 @@ func (e *Engine) reconcileRuns(ctx context.Context) (int, error) {
 	return transitions, nil
 }
 
-func (e *Engine) fakeRunApproval(ctx context.Context, run domain.Run) (*domain.AttentionItem, error) {
-	marker, err := e.signet.GetAttentionItem(ctx, initialItemID(run.ID))
+func (entry workflowRun) fakeRunApproval(ctx context.Context, service *signet.Service) (*domain.AttentionItem, error) {
+	if len(entry.run.Stages) == 0 {
+		return entry.approval, entry.gateErr
+	}
+	marker, err := service.GetAttentionItem(ctx, initialItemID(entry.run.ID))
+	return fakeRunApproval(entry.run, marker, err)
+}
+
+func fakeRunApproval(run domain.Run, marker signet.AttentionItemSnapshot, err error) (*domain.AttentionItem, error) {
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, nil
 	}

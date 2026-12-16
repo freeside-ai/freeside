@@ -889,7 +889,7 @@ func (e *Engine) acceptCompletedInvocations(ctx context.Context) (int, error) {
 		} else if err != nil {
 			return accepted, err
 		}
-		approval, err := e.fakeRunApproval(ctx, run)
+		approval, err := entry.fakeRunApproval(ctx, e.signet)
 		if err != nil {
 			return accepted, err
 		}
