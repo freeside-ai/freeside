@@ -153,7 +153,7 @@ func conformantTrust(t *testing.T, headSHA string) (domain.AutomationTrustProfil
 		Evidence:            &evidence,
 		EffectiveTokenPerms: domain.TokenPermissionsReadOnly,
 	}
-	if err := domain.EvaluateTrustDrift(p, audit); err != nil {
+	if err := domain.EvaluateTrustLimits(p, audit); err != nil {
 		t.Fatalf("fixture trust drifts: %v", err)
 	}
 	return p, audit

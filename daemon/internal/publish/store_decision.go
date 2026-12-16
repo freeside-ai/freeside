@@ -57,6 +57,9 @@ func (d *storePublicationDecision) revalidateOutcomeRepair(
 					return domain.ReviewConfigurationRecoveryTransition{}, false, err
 				}
 				return transition, found, nil
+			},
+			func(digest domain.Digest) (domain.WorkflowAuditEvidence, bool, error) {
+				return reviewedEvidenceInTx(ctx, tx, c.Repo, digest)
 			}); err != nil {
 			return err
 		}
@@ -141,6 +144,9 @@ func (d *storePublicationDecision) prepare(
 					return domain.ReviewConfigurationRecoveryTransition{}, false, err
 				}
 				return transition, found, nil
+			},
+			func(digest domain.Digest) (domain.WorkflowAuditEvidence, bool, error) {
+				return reviewedEvidenceInTx(ctx, &tx.ReadTx, c.Repo, digest)
 			}); err != nil {
 			decisionErr = err
 			return nil

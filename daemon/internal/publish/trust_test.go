@@ -74,6 +74,25 @@ func workflowAuditEvidenceForRepo(t *testing.T, repo string) domain.WorkflowAudi
 	return evidence
 }
 
+func revisedWorkflowAudit(t *testing.T, evidenceFields string) domain.WorkflowAudit {
+	t.Helper()
+	evidence, err := domain.NewWorkflowAuditEvidence([]byte(
+		`{"version":"freeside-workflow-audit/test","repo":"` + testTrustRepo + `",` + evidenceFields + `}`,
+	))
+	if err != nil {
+		t.Fatalf("revised workflow audit evidence: %v", err)
+	}
+	audit := testWorkflowAudit(t)
+	audit.WorkflowAuditDigest = evidence.Digest()
+	audit.Evidence = &evidence
+	return audit
+}
+
+func ordinaryWorkflowChangeAudit(t *testing.T) domain.WorkflowAudit {
+	t.Helper()
+	return revisedWorkflowAudit(t, `"workflows":[{"path":".github/workflows/ci.yml","form":"content","state":"active","content":"b246"}]`)
+}
+
 func testTrustProfile(t *testing.T) domain.AutomationTrustProfile {
 	t.Helper()
 	return trustProfileForRepo(t, testTrustRepo)
@@ -90,9 +109,24 @@ func testWorkflowAudit(t *testing.T) domain.WorkflowAudit {
 }
 
 type memoryTrustSource struct {
-	profile *domain.AutomationTrustProfile
-	audit   *domain.WorkflowAudit
-	err     error
+	profile  *domain.AutomationTrustProfile
+	audit    *domain.WorkflowAudit
+	reviewed *domain.WorkflowAudit
+	err      error
+}
+
+func (s memoryTrustSource) ReviewedWorkflowAuditEvidence(
+	_ context.Context, repo string, digest domain.Digest,
+) (domain.WorkflowAuditEvidence, bool, error) {
+	if s.err != nil {
+		return domain.WorkflowAuditEvidence{}, false, s.err
+	}
+	for _, a := range []*domain.WorkflowAudit{s.reviewed, s.audit} {
+		if a != nil && a.Repo == repo && a.WorkflowAuditDigest == digest && a.Evidence != nil {
+			return *a.Evidence, true, nil
+		}
+	}
+	return domain.WorkflowAuditEvidence{}, false, nil
 }
 
 func (s memoryTrustSource) CurrentTrust(context.Context, string) (publish.CurrentTrust, error) {

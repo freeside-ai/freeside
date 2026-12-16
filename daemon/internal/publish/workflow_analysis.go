@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -25,6 +26,46 @@ type workflowFacts struct {
 	IssueCommentWorkflows []domain.IssueCommentWorkflow
 	IssueWorkflows        []domain.IssueCommentWorkflow
 	PullRequestChecks     bool
+	PrivilegeSources      []domain.PrivilegeSource
+}
+
+const defaultWorkflowPermissionsSetting = "default_workflow_permissions"
+
+func (f *workflowFacts) grant(axis domain.PrivilegeAxis, source domain.PrivilegeSource) {
+	switch axis {
+	case domain.PrivilegeAxisTokenPermissions:
+		f.EffectiveTokenPerms = domain.TokenPermissionsReadWrite
+	case domain.PrivilegeAxisOIDC:
+		f.OIDCAvailable = true
+	case domain.PrivilegeAxisEnvironmentSecrets:
+		f.EnvironmentSecrets = true
+	case domain.PrivilegeAxisSecretBearingPRJobs:
+		f.SecretBearingPRJobs = true
+	case domain.PrivilegeAxisSelfHostedRunners:
+		f.SelfHostedRunners = true
+	case domain.PrivilegeAxisPullRequestTarget:
+		f.PullRequestTarget = true
+	case domain.PrivilegeAxisReusableWorkflows:
+		f.ReusableWorkflows = true
+	case domain.PrivilegeAxisPackagePublishing:
+		f.PackagePublishing = true
+	case domain.PrivilegeAxisArtifactConsumers:
+		f.ArtifactConsumers = true
+	}
+	for _, recorded := range f.PrivilegeSources {
+		if recorded.Axis == axis {
+			return
+		}
+	}
+	source.Axis = axis
+	f.PrivilegeSources = append(f.PrivilegeSources, source)
+}
+
+func inheritedSetting(inherits bool) string {
+	if inherits {
+		return defaultWorkflowPermissionsSetting
+	}
+	return ""
 }
 
 type workflowSource struct {
@@ -71,7 +112,7 @@ type workflowStep struct {
 	Env  map[string]any `yaml:"env"`
 }
 
-func analyzeWorkflows(sources []workflowSource, actionSources []localActionSource, defaultPerms domain.TokenPermissionsMode, secretEnvironments map[string]bool, selfHostedRunners []auditRunner) (workflowFacts, error) {
+func analyzeWorkflows(sources []workflowSource, actionSources []localActionSource, defaultPerms domain.TokenPermissionsMode, secretEnvironments map[string]bool, selfHostedRunners []auditRunner, baseBranch string) (workflowFacts, error) {
 	facts := workflowFacts{EffectiveTokenPerms: domain.TokenPermissionsReadOnly}
 	normalizedSecretEnvironments := make(map[string]bool, len(secretEnvironments))
 	for name, hasSecrets := range secretEnvironments {
@@ -101,11 +142,15 @@ func analyzeWorkflows(sources []workflowSource, actionSources []localActionSourc
 		if err != nil {
 			return workflowFacts{}, fmt.Errorf("analyze workflow %s: %w", source.Path, err)
 		}
-		prTriggered := events["pull_request"] || events["pull_request_target"] || events["workflow_call"]
+		runsCandidateCode := events["pull_request"] || events["pull_request_target"] || events["workflow_call"] ||
+			events["pull_request_review"] || events["pull_request_review_comment"] || events["merge_group"] ||
+			events["create"] || events["workflow_run"] || events["deployment"] || events["deployment_status"] ||
+			(events["push"] && pushReachesBranchOtherThan(doc.On, baseBranch))
 		workflowHasSecretEnv := anyContainsSecret(doc.Env)
+		workflowSource := domain.PrivilegeSource{Workflow: source.Path}
 		if events["pull_request_target"] {
-			facts.PullRequestTarget = true
-			facts.EffectiveTokenPerms = domain.TokenPermissionsReadWrite
+			facts.grant(domain.PrivilegeAxisPullRequestTarget, workflowSource)
+			facts.grant(domain.PrivilegeAxisTokenPermissions, workflowSource)
 		}
 		inheritedPerms := defaultPerms
 		inheritedPackages := defaultPerms == domain.TokenPermissionsReadWrite
@@ -120,28 +165,40 @@ func analyzeWorkflows(sources []workflowSource, actionSources []localActionSourc
 		if doc.Permissions.Kind == 0 {
 			workflowPackages = inheritedPackages
 		}
-		for jobName, job := range doc.Jobs {
+		jobNames := make([]string, 0, len(doc.Jobs))
+		for jobName := range doc.Jobs {
+			jobNames = append(jobNames, jobName)
+		}
+		slices.Sort(jobNames)
+		for _, jobName := range jobNames {
+			job := doc.Jobs[jobName]
+			jobSource := domain.PrivilegeSource{Workflow: source.Path, Job: jobName}
+			inheritsDefault := job.Permissions.Kind == 0 && doc.Permissions.Kind == 0 && !events["pull_request_target"]
 			jobPerms, oidc, packages, err := permissionFacts(job.Permissions, workflowPerms)
 			if err != nil {
 				return workflowFacts{}, fmt.Errorf("analyze workflow %s job %s permissions: %w", source.Path, jobName, err)
 			}
-			if prTriggered && jobPerms == domain.TokenPermissionsReadWrite {
-				facts.EffectiveTokenPerms = domain.TokenPermissionsReadWrite
+			if runsCandidateCode && jobPerms == domain.TokenPermissionsReadWrite {
+				grantSource := jobSource
+				grantSource.Setting = inheritedSetting(inheritsDefault)
+				facts.grant(domain.PrivilegeAxisTokenPermissions, grantSource)
 			}
 			if job.Permissions.Kind == 0 {
 				oidc, packages = workflowOIDC, workflowPackages
 			}
-			if prTriggered && oidc {
-				facts.OIDCAvailable = true
+			if runsCandidateCode && oidc {
+				facts.grant(domain.PrivilegeAxisOIDC, jobSource)
 			}
-			if prTriggered && packages {
-				facts.PackagePublishing = true
+			if runsCandidateCode && packages {
+				grantSource := jobSource
+				grantSource.Setting = inheritedSetting(inheritsDefault)
+				facts.grant(domain.PrivilegeAxisPackagePublishing, grantSource)
 			}
-			if prTriggered && runsOnSelfHosted(job.RunsOn, selfHostedRunners) {
-				facts.SelfHostedRunners = true
+			if runsCandidateCode && runsOnSelfHosted(job.RunsOn, selfHostedRunners) {
+				facts.grant(domain.PrivilegeAxisSelfHostedRunners, jobSource)
 			}
-			if prTriggered && job.Uses != "" {
-				facts.ReusableWorkflows = true
+			if runsCandidateCode && job.Uses != "" {
+				facts.grant(domain.PrivilegeAxisReusableWorkflows, jobSource)
 				if !strings.HasPrefix(job.Uses, "./.github/workflows/") {
 					return workflowFacts{}, fmt.Errorf("analyze workflow %s job %s: remote reusable workflow %q is not locally attestable", source.Path, jobName, job.Uses)
 				}
@@ -149,38 +206,38 @@ func analyzeWorkflows(sources []workflowSource, actionSources []localActionSourc
 					return workflowFacts{}, fmt.Errorf("analyze workflow %s job %s: local reusable workflow %q is absent or inactive", source.Path, jobName, job.Uses)
 				}
 			}
-			if prTriggered && (nodeContains(job.Secrets, "inherit") || nodeHasSecret(job.Secrets)) {
-				facts.SecretBearingPRJobs = true
+			if runsCandidateCode && (nodeContains(job.Secrets, "inherit") || nodeHasSecret(job.Secrets)) {
+				facts.grant(domain.PrivilegeAxisSecretBearingPRJobs, jobSource)
 			}
-			if prTriggered && (workflowHasSecretEnv || anyContainsSecret(job.Env) ||
+			if runsCandidateCode && (workflowHasSecretEnv || anyContainsSecret(job.Env) ||
 				nodeHasSecret(job.Container) || nodeHasSecret(job.Services)) {
-				facts.SecretBearingPRJobs = true
+				facts.grant(domain.PrivilegeAxisSecretBearingPRJobs, jobSource)
 			}
-			if prTriggered {
+			if runsCandidateCode {
 				envName, dynamic := jobEnvironment(job.Environment)
 				switch {
 				case dynamic && len(normalizedSecretEnvironments) > 0:
-					facts.EnvironmentSecrets = true
+					facts.grant(domain.PrivilegeAxisEnvironmentSecrets, jobSource)
 				case normalizedSecretEnvironments[strings.ToLower(envName)]:
-					facts.EnvironmentSecrets = true
+					facts.grant(domain.PrivilegeAxisEnvironmentSecrets, jobSource)
 				}
 			}
 			for _, step := range job.Steps {
 				if isArtifactConsumer(step) {
-					facts.ArtifactConsumers = true
+					facts.grant(domain.PrivilegeAxisArtifactConsumers, jobSource)
 				}
-				if prTriggered && (containsSecret(step.Run) || anyContainsSecret(step.With) || anyContainsSecret(step.Env)) {
-					facts.SecretBearingPRJobs = true
+				if runsCandidateCode && (containsSecret(step.Run) || anyContainsSecret(step.With) || anyContainsSecret(step.Env)) {
+					facts.grant(domain.PrivilegeAxisSecretBearingPRJobs, jobSource)
 				}
 				if strings.HasPrefix(step.Uses, "./") {
-					if err := analyzeLocalAction(step.Uses, actions, map[string]bool{}, prTriggered, &facts); err != nil {
+					if err := analyzeLocalAction(step.Uses, actions, map[string]bool{}, runsCandidateCode, jobSource, &facts); err != nil {
 						return workflowFacts{}, fmt.Errorf("analyze workflow %s job %s: %w", source.Path, jobName, err)
 					}
 				}
 			}
 		}
 		if events["workflow_call"] {
-			facts.ReusableWorkflows = true
+			facts.grant(domain.PrivilegeAxisReusableWorkflows, workflowSource)
 		}
 	}
 	return facts, nil
@@ -218,7 +275,7 @@ func indexLocalActions(sources []localActionSource) (map[string]localActionSourc
 	return actions, nil
 }
 
-func analyzeLocalAction(ref string, actions map[string]localActionSource, visiting map[string]bool, prTriggered bool, facts *workflowFacts) error {
+func analyzeLocalAction(ref string, actions map[string]localActionSource, visiting map[string]bool, runsCandidateCode bool, caller domain.PrivilegeSource, facts *workflowFacts) error {
 	clean := path.Clean(ref)
 	if !strings.HasPrefix(ref, "./") || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
 		return fmt.Errorf("local action reference %q is not canonical", ref)
@@ -242,13 +299,13 @@ func analyzeLocalAction(ref string, actions map[string]localActionSource, visiti
 	}
 	for _, step := range doc.Runs.Steps {
 		if isArtifactConsumer(step) {
-			facts.ArtifactConsumers = true
+			facts.grant(domain.PrivilegeAxisArtifactConsumers, caller)
 		}
-		if prTriggered && (containsSecret(step.Run) || anyContainsSecret(step.With) || anyContainsSecret(step.Env)) {
-			facts.SecretBearingPRJobs = true
+		if runsCandidateCode && (containsSecret(step.Run) || anyContainsSecret(step.With) || anyContainsSecret(step.Env)) {
+			facts.grant(domain.PrivilegeAxisSecretBearingPRJobs, caller)
 		}
 		if strings.HasPrefix(step.Uses, "./") {
-			if err := analyzeLocalAction(step.Uses, actions, visiting, prTriggered, facts); err != nil {
+			if err := analyzeLocalAction(step.Uses, actions, visiting, runsCandidateCode, caller, facts); err != nil {
 				return err
 			}
 		}

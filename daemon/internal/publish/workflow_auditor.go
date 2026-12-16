@@ -32,6 +32,10 @@ type WorkflowAuditor interface {
 	Audit(ctx context.Context, repo, baseRef string) (domain.WorkflowAudit, error)
 }
 
+type WorkflowCommitSource interface {
+	LastCommitTouching(ctx context.Context, repo, filePath, commitSHA string) (string, error)
+}
+
 type GitHubWorkflowAuditor struct {
 	forge *forge
 	now   func() time.Time
@@ -137,6 +141,7 @@ func (a *GitHubWorkflowAuditor) Audit(ctx context.Context, repoName, baseRef str
 				IssueCommentWorkflows: facts.IssueCommentWorkflows,
 				IssueWorkflows:        facts.IssueWorkflows,
 				PullRequestChecks:     &facts.PullRequestChecks,
+				PrivilegeSources:      facts.PrivilegeSources,
 			}
 			if err := audit.Validate(); err != nil {
 				return domain.WorkflowAudit{}, fmt.Errorf("workflow audit: construct observation: %w", err)
@@ -164,6 +169,28 @@ func (a *GitHubWorkflowAuditor) RepositoryFile(ctx context.Context, repoName, fi
 		return nil, fmt.Errorf("read repository file %s at %s: %w", filePath, commitSHA, err)
 	}
 	return content, nil
+}
+
+func (a *GitHubWorkflowAuditor) LastCommitTouching(ctx context.Context, repoName, filePath, commitSHA string) (string, error) {
+	repo, err := parseRepo(repoName)
+	if err != nil {
+		return "", fmt.Errorf("last commit touching %s: %w", filePath, err)
+	}
+	if filePath == "" || !validCommitSHA(commitSHA) {
+		return "", fmt.Errorf("last commit touching %q at %q: invalid input", filePath, commitSHA)
+	}
+	var commits []struct {
+		SHA string `json:"sha"`
+	}
+	requestPath := fmt.Sprintf("/repos/%s/commits?path=%s&sha=%s&per_page=1",
+		repo.path(), url.QueryEscape(filePath), url.QueryEscape(commitSHA))
+	if err := a.getJSON(ctx, repo, requestPath, &commits); err != nil {
+		return "", fmt.Errorf("last commit touching %s: %w", filePath, err)
+	}
+	if len(commits) != 1 || !validCommitSHA(commits[0].SHA) {
+		return "", fmt.Errorf("last commit touching %s: response names no commit", filePath)
+	}
+	return commits[0].SHA, nil
 }
 
 func (a *GitHubWorkflowAuditor) DefaultBranch(ctx context.Context, repoName string) (int64, string, error) {
@@ -222,7 +249,7 @@ func (a *GitHubWorkflowAuditor) collect(ctx context.Context, repo repoRef, sha, 
 	for _, action := range localActions {
 		actionSources = append(actionSources, localActionSource{Path: action.Path, Content: action.Content})
 	}
-	facts, err := analyzeWorkflows(sources, actionSources, defaultPerms, secretEnvironments, runners)
+	facts, err := analyzeWorkflows(sources, actionSources, defaultPerms, secretEnvironments, runners, baseRef)
 	if err != nil {
 		return workflowAuditEvidence{}, workflowFacts{}, err
 	}
@@ -742,4 +769,7 @@ func (a *GitHubWorkflowAuditor) getJSON(ctx context.Context, repo repoRef, reque
 	return decodeResponse(resp.Body, out)
 }
 
-var _ WorkflowAuditor = (*GitHubWorkflowAuditor)(nil)
+var (
+	_ WorkflowAuditor      = (*GitHubWorkflowAuditor)(nil)
+	_ WorkflowCommitSource = (*GitHubWorkflowAuditor)(nil)
+)

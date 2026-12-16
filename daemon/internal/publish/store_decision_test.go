@@ -385,6 +385,34 @@ func TestStorePublicationDecisionRecordsDriftedAuditWithoutIntent(t *testing.T) 
 	}
 }
 
+func TestStorePublicationDecisionPublishesAWorkflowChangeInsideTheLimits(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	seedDecisionRecords(t, s)
+	seedReviewedAudit(t, s, testWorkflowAudit(t))
+	audit := ordinaryWorkflowChangeAudit(t)
+	if audit.WorkflowAuditDigest == testTrustProfile(t).WorkflowAuditDigest {
+		t.Fatal("fixture audit must differ from the reviewed audit")
+	}
+	gh := newFakeGitHub(t)
+	p := storeBackedPublisher(t, s, gh, fixedWorkflowAuditor{audit: audit})
+
+	if _, err := p.Publish(t.Context(), testCandidate(t), testApprovedRecipes()); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	assertDecisionRows(t, s, 2, 1)
+}
+
+func seedReviewedAudit(t *testing.T, s *store.Store, audit domain.WorkflowAudit) {
+	t.Helper()
+	if err := s.WriteInternal(t.Context(), func(tx *store.InternalTx) error {
+		_, err := tx.RecordWorkflowAudit(t.Context(), audit)
+		return err
+	}); err != nil {
+		t.Fatalf("seed reviewed workflow audit: %v", err)
+	}
+}
+
 func TestStorePublicationDecisionCommitsFreshAuditWithIntent(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t)
@@ -443,6 +471,39 @@ func TestPublishThenConvergeSaysTheSameAboutCI(t *testing.T) {
 				t.Fatalf("convergence repaired an unchanged body: %v", after[writes:])
 			}
 		})
+	}
+}
+
+func TestConvergeTakesTheCILineFromTheNewestAudit(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	seedDecisionRecords(t, s)
+	found, none := true, false
+	reviewed := testWorkflowAudit(t)
+	reviewed.PullRequestChecks = &found
+	seedReviewedAudit(t, s, reviewed)
+	fresh := ordinaryWorkflowChangeAudit(t)
+	fresh.PullRequestChecks = &none
+	if fresh.WorkflowAuditDigest == reviewed.WorkflowAuditDigest {
+		t.Fatal("fixture audit must differ from the reviewed audit")
+	}
+	gh := newFakeGitHub(t)
+	p := storeBackedPublisher(t, s, gh, fixedWorkflowAuditor{audit: fresh})
+	candidate := testCandidate(t)
+	published, err := p.Publish(t.Context(), candidate, testApprovedRecipes())
+	if err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	outcome := fixtureOutcome()
+	outcome.Branch, outcome.PRNumber = published.Branch, published.PRNumber
+	writes := len(gh.writeRequests())
+	if err := p.ConvergeOutcome(
+		t.Context(), candidate, testApprovedRecipes(), published.Identity, outcome,
+	); err != nil {
+		t.Fatalf("ConvergeOutcome: %v", err)
+	}
+	if after := gh.writeRequests(); len(after) != writes {
+		t.Fatalf("convergence rewrote the CI line from the reviewed audit: %v", after[writes:])
 	}
 }
 

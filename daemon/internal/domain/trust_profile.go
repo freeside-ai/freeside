@@ -490,6 +490,23 @@ type WorkflowAudit struct {
 	IssueWorkflows        []IssueCommentWorkflow `json:"issue_workflows"`
 	PullRequestChecks     *bool                  `json:"pull_request_checks"`
 	ReviewDecisionRef     string                 `json:"review_decision_ref,omitempty"`
+	PrivilegeSources      []PrivilegeSource      `json:"privilege_sources,omitempty"`
+}
+
+type PrivilegeSource struct {
+	Axis     PrivilegeAxis `json:"axis"`
+	Workflow string        `json:"workflow,omitempty"`
+	Job      string        `json:"job,omitempty"`
+	Setting  string        `json:"setting,omitempty"`
+}
+
+func (a WorkflowAudit) privilegeSource(axis PrivilegeAxis) PrivilegeSource {
+	for _, source := range a.PrivilegeSources {
+		if source.Axis == axis {
+			return source
+		}
+	}
+	return PrivilegeSource{Axis: axis}
 }
 
 func (a WorkflowAudit) Validate() error {
@@ -519,6 +536,11 @@ func (a WorkflowAudit) Validate() error {
 	if err := validateIssueWorkflows(a.IssueWorkflows); err != nil {
 		return fmt.Errorf("workflow audit %s: %w", a.Repo, err)
 	}
+	for _, source := range a.PrivilegeSources {
+		if !source.Axis.valid() {
+			return fmt.Errorf("workflow audit %s privilege source axis %q: %w", a.Repo, source.Axis, ErrInvalidPrivilegeAxis)
+		}
+	}
 	return nil
 }
 
@@ -526,52 +548,105 @@ type TrustDriftError struct {
 	Axis     string
 	Approved string
 	Observed string
+	Workflow string
+	Job      string
+	Setting  string
+	Commit   string
 }
 
 func (e *TrustDriftError) Error() string {
-	return fmt.Sprintf("automation authority drifted on %s: approved %q, observed %q: %v",
-		e.Axis, e.Approved, e.Observed, ErrTrustProfileDrift)
+	var source strings.Builder
+	if e.Workflow != "" {
+		fmt.Fprintf(&source, " in workflow %q", e.Workflow)
+	}
+	if e.Job != "" {
+		fmt.Fprintf(&source, " job %q", e.Job)
+	}
+	if e.Setting != "" {
+		fmt.Fprintf(&source, " from setting %s", e.Setting)
+	}
+	if e.Commit != "" {
+		fmt.Fprintf(&source, ", workflow last changed in commit %s", e.Commit)
+	}
+	return fmt.Sprintf("automation authority drifted on %s%s: approved %q, observed %q: %v",
+		e.Axis, source.String(), e.Approved, e.Observed, ErrTrustProfileDrift)
 }
 
 func (e *TrustDriftError) Is(target error) bool { return target == ErrTrustProfileDrift }
 
-func EvaluateTrustDrift(profile AutomationTrustProfile, audit WorkflowAudit) error {
+func limitCrossing(audit WorkflowAudit, axis PrivilegeAxis, approved, observed string) *TrustDriftError {
+	source := audit.privilegeSource(axis)
+	return &TrustDriftError{
+		Axis: string(axis), Approved: approved, Observed: observed,
+		Workflow: source.Workflow, Job: source.Job, Setting: source.Setting,
+	}
+}
+
+func EvaluateTrustLimits(profile AutomationTrustProfile, audit WorkflowAudit) error {
 	if audit.Repo != profile.Repo {
 		return &TrustDriftError{Axis: "repo", Approved: profile.Repo, Observed: audit.Repo}
 	}
-	if audit.WorkflowAuditDigest != profile.WorkflowAuditDigest {
-		return &TrustDriftError{
-			Axis:     "workflow_audit_digest",
-			Approved: string(profile.WorkflowAuditDigest),
-			Observed: string(audit.WorkflowAuditDigest),
-		}
-	}
 	if audit.EffectiveTokenPerms == TokenPermissionsReadWrite && profile.PRGitHubTokenPermissions == TokenPermissionsReadOnly {
-		return &TrustDriftError{
-			Axis:     "token_permissions",
-			Approved: string(profile.PRGitHubTokenPermissions),
-			Observed: string(audit.EffectiveTokenPerms),
-		}
+		return limitCrossing(audit, PrivilegeAxisTokenPermissions,
+			string(profile.PRGitHubTokenPermissions), string(audit.EffectiveTokenPerms))
 	}
 	for _, ax := range []struct {
-		name     string
+		name     PrivilegeAxis
 		observed bool
 		allowed  bool
 	}{
-		{"oidc", audit.OIDCAvailable, profile.AllowOIDC},
-		{"environment_secrets", audit.EnvironmentSecrets, profile.AllowEnvironmentSecrets},
-		{"secret_bearing_pr_jobs", audit.SecretBearingPRJobs, profile.AllowSecretBearingPRJobs},
-		{"self_hosted_runners", audit.SelfHostedRunners, profile.AllowSelfHostedCI},
-		{"pull_request_target", audit.PullRequestTarget, profile.AllowPullRequestTarget},
-		{"reusable_workflows", audit.ReusableWorkflows, profile.AllowReusableWorkflows},
-		{"package_publishing", audit.PackagePublishing, profile.AllowPackagePublishing},
-		{"artifact_consumers", audit.ArtifactConsumers, profile.AllowArtifactConsumers},
+		{PrivilegeAxisOIDC, audit.OIDCAvailable, profile.AllowOIDC},
+		{PrivilegeAxisEnvironmentSecrets, audit.EnvironmentSecrets, profile.AllowEnvironmentSecrets},
+		{PrivilegeAxisSecretBearingPRJobs, audit.SecretBearingPRJobs, profile.AllowSecretBearingPRJobs},
+		{PrivilegeAxisSelfHostedRunners, audit.SelfHostedRunners, profile.AllowSelfHostedCI},
+		{PrivilegeAxisPullRequestTarget, audit.PullRequestTarget, profile.AllowPullRequestTarget},
+		{PrivilegeAxisReusableWorkflows, audit.ReusableWorkflows, profile.AllowReusableWorkflows},
+		{PrivilegeAxisPackagePublishing, audit.PackagePublishing, profile.AllowPackagePublishing},
+		{PrivilegeAxisArtifactConsumers, audit.ArtifactConsumers, profile.AllowArtifactConsumers},
 	} {
 		if ax.observed && !ax.allowed {
-			return &TrustDriftError{Axis: ax.name, Approved: "false", Observed: "true"}
+			return limitCrossing(audit, ax.name, "false", "true")
 		}
 	}
 	return nil
+}
+
+type PrivilegeAxis string
+
+const (
+	PrivilegeAxisTokenPermissions    PrivilegeAxis = "token_permissions"
+	PrivilegeAxisOIDC                PrivilegeAxis = "oidc"
+	PrivilegeAxisEnvironmentSecrets  PrivilegeAxis = "environment_secrets"
+	PrivilegeAxisSecretBearingPRJobs PrivilegeAxis = "secret_bearing_pr_jobs"
+	PrivilegeAxisSelfHostedRunners   PrivilegeAxis = "self_hosted_runners"
+	PrivilegeAxisPullRequestTarget   PrivilegeAxis = "pull_request_target"
+	PrivilegeAxisReusableWorkflows   PrivilegeAxis = "reusable_workflows"
+	PrivilegeAxisPackagePublishing   PrivilegeAxis = "package_publishing"
+	PrivilegeAxisArtifactConsumers   PrivilegeAxis = "artifact_consumers"
+)
+
+var AllPrivilegeAxes = []PrivilegeAxis{
+	PrivilegeAxisTokenPermissions,
+	PrivilegeAxisOIDC,
+	PrivilegeAxisEnvironmentSecrets,
+	PrivilegeAxisSecretBearingPRJobs,
+	PrivilegeAxisSelfHostedRunners,
+	PrivilegeAxisPullRequestTarget,
+	PrivilegeAxisReusableWorkflows,
+	PrivilegeAxisPackagePublishing,
+	PrivilegeAxisArtifactConsumers,
+}
+
+func (a PrivilegeAxis) valid() bool {
+	switch a {
+	case PrivilegeAxisTokenPermissions, PrivilegeAxisOIDC, PrivilegeAxisEnvironmentSecrets,
+		PrivilegeAxisSecretBearingPRJobs, PrivilegeAxisSelfHostedRunners,
+		PrivilegeAxisPullRequestTarget, PrivilegeAxisReusableWorkflows,
+		PrivilegeAxisPackagePublishing, PrivilegeAxisArtifactConsumers:
+		return true
+	default:
+		return false
+	}
 }
 
 type IssueCommentWorkflowDriftError struct {

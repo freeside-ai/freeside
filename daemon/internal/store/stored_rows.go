@@ -287,7 +287,7 @@ var storedRowKinds = []storedRowKind{
 		})},
 	{"workflow audit evidence", []string{"workflow_audit_evidence"}, eachKey(`SELECT repo, workflow_audit_digest FROM workflow_audit_evidence`, "ss",
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {
-			return discard(tx.workflowAuditEvidence(ctx, k.s[0], domain.Digest(k.s[1])))
+			return discard(tx.WorkflowAuditEvidence(ctx, k.s[0], domain.Digest(k.s[1])))
 		})},
 	{"candidate authorization", []string{"candidate_authorizations"}, eachKey(`SELECT id FROM candidate_authorizations`, "s",
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {

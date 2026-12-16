@@ -6162,7 +6162,14 @@ re-activates the active profile and returns `status: "complete"` with
 build. The profile digest binds the workflow audit, every `allow_*`
 privilege, the `issue_comment` workflows, the review configuration,
 protected paths, and external reviewers; the commit enters only the
-approval digest. The admitted image (the Claude harness's pointer) serves
+approval digest. Publication doesn't compare the audit's digest: it checks
+each fresh audit against the `allow_*` limits, and against the reviewed
+audit's evidence for a newly active `dynamic/` workflow, an environment
+change while environment secrets are allowed, a new runner while
+self-hosted CI is allowed, and a newly required ruleset workflow (plan
+§5.5, revision 170). So a workflow change
+inside the limits needs no new review, and a refusal names the limit, the
+workflow and job or the setting, and the commit. The admitted image (the Claude harness's pointer) serves
 the commit when it bakes the requested recipe on the requested base, sits at
 the requested registry and image name, bakes the requested Go module and
 Swift package directories, was built with this binary's toolchain and

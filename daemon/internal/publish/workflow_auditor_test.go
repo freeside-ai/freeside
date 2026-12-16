@@ -543,3 +543,42 @@ func TestGitHubWorkflowAuditorRepositoryFileAndDefaultBranch(t *testing.T) {
 		t.Fatal("DefaultBranch accepted refs/heads/ branch")
 	}
 }
+
+func TestGitHubWorkflowAuditorNamesTheLastCommitTouchingAWorkflow(t *testing.T) {
+	t.Parallel()
+	const audited = "1111111111111111111111111111111111111111"
+	const introducing = "2222222222222222222222222222222222222222"
+	tests := map[string]struct {
+		body    string
+		want    string
+		wantErr bool
+	}{
+		"one commit":       {body: `[{"sha":"` + introducing + `"}]`, want: introducing},
+		"no commit":        {body: `[]`, wantErr: true},
+		"malformed commit": {body: `[{"sha":"not-a-sha"}]`, wantErr: true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			server := httptest.NewServer(strayrequest.Ignore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				query := r.URL.Query()
+				if r.URL.Path != "/repos/freeside-ai/evidence-repo/commits" ||
+					query.Get("path") != ".github/workflows/deploy.yml" || query.Get("sha") != audited || query.Get("per_page") != "1" {
+					t.Errorf("unexpected request %s?%s", r.URL.Path, r.URL.RawQuery)
+					http.NotFound(w, r)
+					return
+				}
+				_, _ = w.Write([]byte(tt.body))
+			})))
+			t.Cleanup(server.Close)
+			auditor, err := publish.NewGitHubWorkflowAuditor(testTokenSource(), server.Client(), server.URL, time.Now)
+			if err != nil {
+				t.Fatalf("NewGitHubWorkflowAuditor: %v", err)
+			}
+			got, err := auditor.LastCommitTouching(t.Context(), "freeside-ai/evidence-repo", ".github/workflows/deploy.yml", audited)
+			if (err != nil) != tt.wantErr || got != tt.want {
+				t.Fatalf("LastCommitTouching = %q, %v; want %q, error %v", got, err, tt.want, tt.wantErr)
+			}
+		})
+	}
+}
