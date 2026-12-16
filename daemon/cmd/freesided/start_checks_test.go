@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -218,5 +221,159 @@ func TestJanitorMintHoldServesDriverlessAndExplainsTheRetry(t *testing.T) {
 	executionCard(t, retried, "host_check_failed")
 	if got := holdReason(); strings.Contains(got, "mint hold") {
 		t.Errorf("hold reason %q still names the mint hold", got)
+	}
+}
+
+func TestAMissingContainerCLIStartsAgainOnceItReturns(t *testing.T) {
+	t.Parallel()
+	f := newStoredProdFixture(t)
+	f.importRunSettings(t)
+	f.set(t, "", "execution", `{"enabled":true}`)
+	f.set(t, "project-widgets", "enabled", `{"enabled":true}`)
+	tools := t.TempDir()
+	first, moved := filepath.Join(tools, "container"), filepath.Join(tools, "moved", "container")
+	f.set(t, "", "host_tools", fmt.Sprintf(`{"container":%q}`, first))
+	starts := make(chan struct{}, 8)
+	process, stopProcess := context.WithCancel(t.Context())
+	defer stopProcess()
+	cfg := config{
+		Environment: environmentProd, DBPath: f.dbPath, ListenAddr: "127.0.0.1:0", startedAt: time.Now(),
+		ProdAuthority:   &daemoncompose.ProdAuthorityGate{LeaseRoot: f.leaseRoot},
+		StoredExecution: storedExecution(f.root, f.appState, "127.0.0.1:0", nil),
+		seams: daemoncompose.StartSeams{BeforeCompose: func(context.Context, *daemoncompose.Daemon) error {
+			starts <- struct{}{}
+			return nil
+		}},
+		recoversStartFailures: true,
+	}
+	attempt, err := startServingAttempt(process, stopProcess, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := make(chan error, 1)
+	go func() {
+		served <- serveRecovering(process, attempt, recheckBackoff{next: 5 * time.Millisecond, limit: 20 * time.Millisecond},
+			func() (servingAttempt, error) { return startServingAttempt(process, stopProcess, cfg) })
+	}()
+	awaitStart := func() {
+		t.Helper()
+		select {
+		case <-starts:
+		case <-time.After(30 * time.Second):
+			t.Fatal("the daemon never started again")
+		}
+	}
+	awaitStatus := func(want func(daemoncompose.ExecutionPauseStatus) bool) daemoncompose.ExecutionPauseStatus {
+		t.Helper()
+		deadline := time.Now().Add(30 * time.Second)
+		for {
+			var stdout strings.Builder
+			var got daemoncompose.ExecutionPauseStatus
+			err := runExecutionCommand(t.Context(), executionPauseCommandConfig{DBPath: f.dbPath, Action: executionPauseStatus},
+				&stdout, io.Discard)
+			if err == nil {
+				if err := json.Unmarshal([]byte(stdout.String()), &got); err != nil {
+					t.Fatal(err)
+				}
+				if want(got) {
+					return got
+				}
+			}
+			if time.Now().After(deadline) {
+				select {
+				case served := <-served:
+					t.Fatalf("serve ended with %v while the test waited for a status", served)
+				default:
+				}
+				t.Fatalf("execution status = %+v, %v; never reached the state the test waits for", got, err)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	awaitRecheck := func(path string, after time.Time) time.Time {
+		t.Helper()
+		got := awaitStatus(func(got daemoncompose.ExecutionPauseStatus) bool {
+			return got.Recheck != nil && got.Recheck.Path == path && got.Recheck.LastAttempt != nil &&
+				got.Recheck.LastAttempt.After(after)
+		})
+		if got.Executes || got.Recheck.Check != "host_tools.container" {
+			t.Fatalf("status while %s is missing = %+v", path, got)
+		}
+		return *got.Recheck.LastAttempt
+	}
+	card := func() systemHealthItem {
+		t.Helper()
+		deadline := time.Now().Add(30 * time.Second)
+		var out bytes.Buffer
+		for err := errors.New("unread"); err != nil; {
+			if time.Now().After(deadline) {
+				t.Fatalf("inspect health: %v", err)
+			}
+			out.Reset()
+			if err = runInspectCommand(t.Context(), []string{"health", "-db", f.dbPath}, &out, io.Discard); err != nil {
+				time.Sleep(5 * time.Millisecond)
+			}
+		}
+		var health systemHealth
+		if err := json.Unmarshal(out.Bytes(), &health); err != nil {
+			t.Fatal(err)
+		}
+		var cards []systemHealthItem
+		for _, item := range health.Items {
+			if daemoncompose.IsExecutionConfigurationItem(item.ID) {
+				cards = append(cards, item)
+			}
+		}
+		if len(cards) != 1 || cards[0].HoldReason == nil || cards[0].HealthDiagnostic == nil ||
+			cards[0].HealthDiagnostic.Code != "host_check_failed" {
+			t.Fatalf("execution cards = %+v, want one holding host_check_failed", cards)
+		}
+		return cards[0]
+	}
+
+	awaitStart()
+	checked := awaitRecheck(first, time.Time{})
+	missing := card()
+	if !strings.HasSuffix(*missing.HoldReason, " The host_tools.container start check found no container CLI at "+
+		first+". This daemon checks the path again on its own and restarts with execution once an executable "+
+		"container CLI there answers; freesided execution status shows its last check.") {
+		t.Errorf("hold reason %q, want the missing path and the automatic recheck", *missing.HoldReason)
+	}
+	awaitRecheck(first, awaitRecheck(first, checked))
+	if len(starts) != 0 || card().ID != missing.ID {
+		t.Fatal("a failed recheck started the daemon again or replaced its card")
+	}
+
+	f.set(t, "", "host_tools", fmt.Sprintf(`{"container":%q}`, moved))
+	awaitStart()
+	awaitRecheck(moved, time.Time{})
+	if got := card(); got.ID == missing.ID || !strings.Contains(*got.HoldReason, moved) {
+		t.Errorf("card after the path changed = %+v, want a new card naming %s", got, moved)
+	}
+
+	if err := os.Mkdir(filepath.Dir(moved), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	execfixture.Write(t, moved, []byte("#!/bin/sh\nexit 1\n"), 0o700)
+	awaitRecheck(moved, awaitRecheck(moved, time.Time{}))
+	if len(starts) != 0 {
+		t.Fatal("a container CLI whose system doesn't answer started the daemon again")
+	}
+	execfixture.Write(t, moved+".next", []byte("#!/bin/sh\necho 'image not found' >&2\nexit 1\n"), 0o700)
+	if err := os.Rename(moved+".next", moved); err != nil {
+		t.Fatal(err)
+	}
+	awaitStart()
+	awaitStatus(func(got daemoncompose.ExecutionPauseStatus) bool { return !got.Checking && got.Recheck == nil })
+	if reason := *card().HoldReason; strings.Contains(reason, "container CLI") {
+		t.Errorf("hold reason %q, want the next start check's failure alone", reason)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if len(starts) != 0 {
+		t.Fatal("another start check failure started the daemon again")
+	}
+	stopProcess()
+	if err := <-served; err != nil {
+		t.Fatalf("serve = %v", err)
 	}
 }

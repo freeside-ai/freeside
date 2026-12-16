@@ -128,6 +128,7 @@ type Daemon struct {
 	Driver               *fake.StageDriver
 	Usage                *usagecollect.Coordinator
 	ProjectReadinessGate engine.ProjectReadinessGate
+	ContainerCLIRecheck  *ContainerCLIRecheck
 }
 
 func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, err error) {
@@ -265,8 +266,7 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 		stored        storedDecision
 	)
 	if cfg.StoredExecution != nil {
-		stored, err = decideStoredExecution(
-			parent, st, switches, cfg.StoredExecution.CompositionFailure, cfg.StoredExecution.MintHolds)
+		stored, err = decideStoredExecution(parent, st, switches, *cfg.StoredExecution)
 		if err != nil {
 			return nil, err
 		}
@@ -413,12 +413,16 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 		Store: st, Attention: attention, Driver: driver, Usage: usage,
 		ProjectReadinessGate: late.ProjectReadinessGate,
 	}
+	if gated == ExecutionContainerCLIMissing {
+		d.ContainerCLIRecheck = newContainerCLIRecheck(cfg.StoredExecution.MissingContainerCLI)
+	}
 	var executionPause *ExecutionPauseControl
 	if pausable {
 		executionPause = &ExecutionPauseControl{
 			store: st, readiness: attention.RestartReadiness, restart: d.RequestRestart,
 			now: nowOrWallClock(cfg.Now), composes: gated.Runs(), checks: &late.checks,
 			started: nowOrWallClock(cfg.Now)().UTC(), cordon: late.composedCordon,
+			recheck: d.ContainerCLIRecheck,
 		}
 	}
 	composesDriver := cfg.FakeDriverEnabled || cfg.Claude != nil || cfg.Scenario != nil

@@ -588,7 +588,7 @@ func main() {
 	defer stopProcess()
 	context.AfterFunc(process, stopProcess)
 	daemonConfig.startedAt = time.Now()
-	daemonConfig.recoversMintHolds = true
+	daemonConfig.recoversStartFailures = true
 	first, err := startServingAttempt(process, stopProcess, daemonConfig)
 	if err != nil {
 		_ = authorityLock.Close()
@@ -602,7 +602,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	if err := serveRecoveringFromMintHolds(process, first, func() (servingAttempt, error) {
+	if err := serveRecovering(process, first, installedContainerCLIRecheck, func() (servingAttempt, error) {
 		return startServingAttempt(process, stopProcess, daemonConfig)
 	}); err != nil {
 		if errors.Is(err, daemonshell.ErrRestartRequested) {
@@ -669,7 +669,7 @@ type config struct {
 	ListenWait                         *daemoncompose.ListenWait
 	FlightRecorder                     *trace.FlightRecorder
 	startedAt                          time.Time
-	recoversMintHolds                  bool
+	recoversStartFailures              bool
 }
 
 const defaultLogLevel = "info"
@@ -786,13 +786,20 @@ func runWithDriverlessRetry(newContext func() (context.Context, func()), cfg con
 		cfg.Logger.Error("starting again without execution", "error", err)
 	}
 	retry := *cfg.StoredExecution
-	var holds *daemoncompose.JanitorMintHoldsError
-	if cfg.recoversMintHolds {
+	var (
+		holds   *daemoncompose.JanitorMintHoldsError
+		missing *daemoncompose.MissingContainerCLIError
+	)
+	if cfg.recoversStartFailures {
 		holds = daemoncompose.JanitorMintHoldsOnly(err)
+		missing = daemoncompose.MissingContainerCLIOnly(err)
 	}
-	if holds != nil {
+	switch {
+	case holds != nil:
 		retry.MintHolds = holds
-	} else {
+	case missing != nil:
+		retry.MissingContainerCLI = missing
+	default:
 		retry.CompositionFailure = composition.Err
 	}
 	cfg.StoredExecution = &retry
@@ -806,13 +813,17 @@ func runWithDriverlessRetry(newContext func() (context.Context, func()), cfg con
 	if err == nil && holds != nil {
 		h.mintHoldRetryAt = holds.RetryAt()
 	}
+	if err == nil && h.ContainerCLIRecheck != nil {
+		h.missingContainerCLI = missing
+	}
 	return h, ctx, stop, err
 }
 
 type daemon struct {
 	*daemoncompose.Daemon
-	pairing         *pairingControl
-	mintHoldRetryAt time.Time
+	pairing             *pairingControl
+	mintHoldRetryAt     time.Time
+	missingContainerCLI *daemoncompose.MissingContainerCLIError
 }
 
 func run(parent context.Context, stop func(), cfg config) (*daemon, error) {
