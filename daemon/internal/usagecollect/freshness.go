@@ -53,3 +53,17 @@ func windowsFreshness(record domain.PoolUsageObservation, now time.Time, refresh
 	}
 	return windows
 }
+
+func readingsDueAt(record domain.PoolUsageObservation, refreshAge time.Duration) time.Time {
+	var earliest time.Time
+	for i, reading := range record.Windows {
+		dueAt := reading.ObservedAt.Add(min(PeriodicReadAge, refreshAge))
+		if reading.ResetsAt != nil && reading.ResetsAt.Before(dueAt) {
+			dueAt = *reading.ResetsAt
+		}
+		if i == 0 || dueAt.Before(earliest) {
+			earliest = dueAt
+		}
+	}
+	return earliest
+}
