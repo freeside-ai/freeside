@@ -124,21 +124,52 @@ WHERE (subject_run_id = ?1 OR body_run_id = ?1 OR body_mentions_selected_run)
 
 var attentionTaskColumnDivergenceSQL = strings.ReplaceAll(attentionRunColumnDivergenceSQL, "run", "task")
 
-const closureLookupTables = `
-CREATE TEMP TABLE IF NOT EXISTS closure_lookup_check (
-    id INTEGER PRIMARY KEY, tasks BLOB NOT NULL, epoch TEXT NOT NULL, version_seen INTEGER NOT NULL
+const attentionLookupTables = `
+CREATE TEMP TABLE IF NOT EXISTS attention_lookup_checks (
+    scope TEXT PRIMARY KEY, selection TEXT NOT NULL, epoch TEXT NOT NULL, version_seen INTEGER NOT NULL
 ) WITHOUT ROWID;
-CREATE TEMP TABLE IF NOT EXISTS changed_attention_items (id TEXT PRIMARY KEY) WITHOUT ROWID;
+CREATE TEMP TABLE IF NOT EXISTS changed_attention_items (
+    scope TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (scope, id)
+) WITHOUT ROWID;
 CREATE TEMP TRIGGER IF NOT EXISTS attention_insert AFTER INSERT ON main.attention_items BEGIN
-    INSERT INTO changed_attention_items VALUES (NEW.id) ON CONFLICT DO NOTHING;
+    INSERT INTO changed_attention_items SELECT scope, NEW.id FROM attention_lookup_checks WHERE true ON CONFLICT DO NOTHING;
 END;
 CREATE TEMP TRIGGER IF NOT EXISTS attention_update AFTER UPDATE ON main.attention_items BEGIN
-    INSERT INTO changed_attention_items VALUES (OLD.id) ON CONFLICT DO NOTHING;
-    INSERT INTO changed_attention_items VALUES (NEW.id) ON CONFLICT DO NOTHING;
+    INSERT INTO changed_attention_items SELECT scope, OLD.id FROM attention_lookup_checks WHERE true ON CONFLICT DO NOTHING;
+    INSERT INTO changed_attention_items SELECT scope, NEW.id FROM attention_lookup_checks WHERE true ON CONFLICT DO NOTHING;
 END;
 CREATE TEMP TRIGGER IF NOT EXISTS attention_delete AFTER DELETE ON main.attention_items BEGIN
-    INSERT INTO changed_attention_items VALUES (OLD.id) ON CONFLICT DO NOTHING;
+    INSERT INTO changed_attention_items SELECT scope, OLD.id FROM attention_lookup_checks WHERE true ON CONFLICT DO NOTHING;
 END;`
+
+func (tx *ReadTx) checkAttentionLookup(ctx context.Context, scope, selection string, check func(bool) error) error {
+	if !tx.reuseAttentionCheck {
+		return check(false)
+	}
+	if _, err := tx.tx.ExecContext(ctx, attentionLookupTables); err != nil {
+		return err
+	}
+	var incremental, dirty bool
+	if err := tx.tx.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM temp.attention_lookup_checks, pragma_data_version
+		WHERE scope = ?1 AND selection = ?2 AND version_seen = data_version
+		  AND epoch = (SELECT sync_epoch FROM server_state WHERE id = 1)
+	), EXISTS (SELECT 1 FROM temp.changed_attention_items WHERE scope = ?1)`, scope, selection).Scan(&incremental, &dirty); err != nil {
+		return err
+	}
+	if incremental && !dirty {
+		return nil
+	}
+	if err := check(incremental); err != nil {
+		return err
+	}
+	if _, err := tx.tx.ExecContext(ctx, `INSERT OR REPLACE INTO temp.attention_lookup_checks
+		SELECT ?, ?, (SELECT sync_epoch FROM server_state WHERE id = 1), data_version FROM pragma_data_version`, scope, selection); err != nil {
+		return err
+	}
+	_, err := tx.tx.ExecContext(ctx, `DELETE FROM temp.changed_attention_items WHERE scope = ?`, scope)
+	return err
+}
 
 func (tx *ReadTx) checkClosureLookups(ctx context.Context, closures []TaskWorkflowClosure) error {
 	tasks := make([]domain.TaskID, len(closures))
@@ -149,35 +180,14 @@ func (tx *ReadTx) checkClosureLookups(ctx context.Context, closures []TaskWorkfl
 	if err != nil {
 		return err
 	}
-	var incremental, dirty bool
-	if tx.reuseAttentionCheck {
-		if _, err := tx.tx.ExecContext(ctx, closureLookupTables); err != nil {
-			return err
+	return tx.checkAttentionLookup(ctx, "closures", string(key), func(changedOnly bool) error {
+		for _, task := range tasks {
+			if err := tx.checkAttentionTaskLookup(ctx, task, changedOnly); err != nil {
+				return err
+			}
 		}
-		if err := tx.tx.QueryRowContext(ctx, `SELECT EXISTS (
-			SELECT 1 FROM temp.closure_lookup_check, pragma_data_version
-			WHERE tasks = ? AND version_seen = data_version
-			  AND epoch = (SELECT sync_epoch FROM server_state WHERE id = 1)
-		), EXISTS (SELECT 1 FROM temp.changed_attention_items)`, key).Scan(&incremental, &dirty); err != nil {
-			return err
-		}
-		if incremental && !dirty {
-			return nil
-		}
-	}
-	for _, task := range tasks {
-		if err := tx.checkAttentionTaskLookup(ctx, task, incremental); err != nil {
-			return err
-		}
-	}
-	if tx.reuseAttentionCheck {
-		if _, err := tx.tx.ExecContext(ctx, `INSERT OR REPLACE INTO temp.closure_lookup_check
-			SELECT 1, ?, (SELECT sync_epoch FROM server_state WHERE id = 1), data_version FROM pragma_data_version`, key); err != nil {
-			return err
-		}
-		_, err = tx.tx.ExecContext(ctx, `DELETE FROM temp.changed_attention_items`)
-	}
-	return err
+		return nil
+	})
 }
 
 func (tx *ReadTx) ListClosureCandidates(ctx context.Context, closures []TaskWorkflowClosure) ([]domain.AttentionItem, error) {
@@ -194,7 +204,7 @@ WHERE status = 'open' AND (
 ) ORDER BY id`, domain.AttentionEffectProposal, domain.AttentionTaskProposal)
 }
 
-const changedAttentionRows = " WHERE id IN (SELECT id FROM temp.changed_attention_items)"
+const changedAttentionRows = " WHERE id IN (SELECT id FROM temp.changed_attention_items WHERE scope = 'closures')"
 
 var changedTaskColumnDivergenceSQL = strings.Replace(attentionTaskColumnDivergenceSQL,
 	"FROM attention_items", "FROM attention_items"+changedAttentionRows, 1)
@@ -481,37 +491,24 @@ func (tx *ReadTx) blockingSystemHealthItems(ctx context.Context) ([]domain.Unatt
 	return blocking, nil
 }
 
+var changedColumnDivergenceSQL = strings.Replace(attentionColumnDivergenceSQL,
+	"FROM attention_items", "FROM (SELECT * FROM attention_items WHERE id IN (SELECT id FROM temp.changed_attention_items WHERE scope = 'columns'))", 1)
+
 func (tx *ReadTx) checkAttentionColumns(ctx context.Context) error {
-	if tx.reuseAttentionCheck {
-		if _, err := tx.tx.ExecContext(ctx, `CREATE TEMP TABLE IF NOT EXISTS attention_column_check (
-			id INTEGER PRIMARY KEY, changes_seen INTEGER, version_seen INTEGER
-		) WITHOUT ROWID`); err != nil {
+	return tx.checkAttentionLookup(ctx, "columns", "", func(changedOnly bool) error {
+		query := attentionColumnDivergenceSQL
+		if changedOnly {
+			query = changedColumnDivergenceSQL
+		}
+		var divergent int
+		if err := tx.tx.QueryRowContext(ctx, query).Scan(&divergent); err != nil {
 			return err
 		}
-		var current bool
-		if err := tx.tx.QueryRowContext(ctx, `SELECT EXISTS (
-			SELECT 1 FROM temp.attention_column_check, pragma_data_version
-			WHERE changes_seen = total_changes() AND version_seen = data_version
-		)`).Scan(&current); err != nil {
-			return err
+		if divergent > 0 {
+			return fmt.Errorf("%d row(s) whose lookup columns diverge from their bodies: %w", divergent, errRowInconsistent)
 		}
-		if current {
-			return nil
-		}
-	}
-	var divergent int
-	if err := tx.tx.QueryRowContext(ctx, attentionColumnDivergenceSQL).Scan(&divergent); err != nil {
-		return err
-	}
-	if divergent > 0 {
-		return fmt.Errorf("%d row(s) whose lookup columns diverge from their bodies: %w", divergent, errRowInconsistent)
-	}
-	if tx.reuseAttentionCheck {
-		_, err := tx.tx.ExecContext(ctx, `INSERT OR REPLACE INTO temp.attention_column_check
-			SELECT 1, total_changes()+1, data_version FROM pragma_data_version`)
-		return err
-	}
-	return nil
+		return nil
+	})
 }
 
 func (tx *ReadTx) ListOpenAttentionItems(ctx context.Context, itemType domain.AttentionType) ([]domain.AttentionItem, error) {
@@ -556,16 +553,25 @@ func (tx *ReadTx) openAttentionSnapshots(ctx context.Context, itemType domain.At
 	return items, nil
 }
 
+var changedRunColumnDivergenceSQL = strings.Replace(attentionRunColumnDivergenceSQL,
+	"FROM attention_items", "FROM attention_items WHERE id IN (SELECT id FROM temp.changed_attention_items WHERE scope = 'run')", 1)
+
 func (tx *ReadTx) checkAttentionRunColumnDivergence(ctx context.Context, runID domain.RunID, op string) error {
-	var divergent int
-	if err := tx.tx.QueryRowContext(ctx, attentionRunColumnDivergenceSQL, runID).Scan(&divergent); err != nil {
-		return fmt.Errorf("%s for run %q: column integrity: %w", op, runID, err)
-	}
-	if divergent > 0 {
-		return fmt.Errorf("%s for run %q: %d row(s) whose lookup columns diverge from their bodies: %w",
-			op, runID, divergent, errRowInconsistent)
-	}
-	return nil
+	return tx.checkAttentionLookup(ctx, "run", string(runID), func(changedOnly bool) error {
+		query := attentionRunColumnDivergenceSQL
+		if changedOnly {
+			query = changedRunColumnDivergenceSQL
+		}
+		var divergent int
+		if err := tx.tx.QueryRowContext(ctx, query, runID).Scan(&divergent); err != nil {
+			return fmt.Errorf("%s for run %q: column integrity: %w", op, runID, err)
+		}
+		if divergent > 0 {
+			return fmt.Errorf("%s for run %q: %d row(s) whose lookup columns diverge from their bodies: %w",
+				op, runID, divergent, errRowInconsistent)
+		}
+		return nil
+	})
 }
 
 func (tx *ReadTx) ListAttentionItemsForRun(
