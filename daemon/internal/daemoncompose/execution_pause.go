@@ -3,11 +3,13 @@ package daemoncompose
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
 	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -33,50 +35,125 @@ func ReadExecutionPause(ctx context.Context, st *store.Store) (*domain.Execution
 	return pause, err
 }
 
+const operatorPauseReason = "Agent execution is pausing: an operator ran freesided execution pause. This daemon " +
+	"starts no new work and waits for its running work to finish, then restarts without " +
+	"execution so a deputy run can use the App authority. Run freesided execution resume " +
+	"to cancel the pause, or to restart this daemon with execution once the deputy run ends."
+
+const cordonRefreshPauseReason = "Agent execution is pausing: an operator ran freesided settings refresh-cordon. " +
+	"This daemon starts no new work and waits for its running work to finish, then restarts so the " +
+	"saved cordon CLI pins take effect and the cordon is proved again. If that command stopped before " +
+	"the restart, run freesided execution resume once this daemon runs without execution."
+
+var ErrExecutionPauseNotOwned = errors.New("the execution pause in force is not the one this command took")
+
 func RequestExecutionPause(ctx context.Context, st *store.Store, setBy string, at time.Time) error {
 	return st.Write(ctx, func(tx *store.WriteTx) error {
-		pause, err := tx.ExecutionPause(ctx)
-		if err != nil || pause != nil {
-			return err
-		}
-		if err := appendExecutionPause(ctx, tx, domain.ExecutionPauseRequested, setBy, at); err != nil {
-			return err
-		}
-		open, err := openPauseCards(ctx, &tx.ReadTx, executionPauseItemPrefix)
-		if err != nil || len(open) != 0 {
-			return err
-		}
-		return putPauseCard(ctx, tx, executionPauseItemPrefix, executionPauseCode,
-			"Agent execution is pausing: an operator ran freesided execution pause. This daemon "+
-				"starts no new work and waits for its running work to finish, then restarts without "+
-				"execution so a deputy run can use the App authority. Run freesided execution resume "+
-				"to cancel the pause, or to restart this daemon with execution once the deputy run ends.", at)
-	})
-}
-
-func ResumeExecution(ctx context.Context, st *store.Store, setBy string, at time.Time) (bool, error) {
-	at = at.UTC()
-	var cleared bool
-	err := st.Write(ctx, func(tx *store.WriteTx) error {
 		pause, err := tx.ExecutionPause(ctx)
 		if err != nil {
 			return err
 		}
 		if pause != nil {
-			if err := appendExecutionPause(ctx, tx, "", setBy, at); err != nil {
-				return err
-			}
-			cleared = true
+			_, err = appendExecutionPause(ctx, tx, pause.State, setBy, at)
+			return err
 		}
-		for _, prefix := range []string{executionPauseItemPrefix, unusedExecutionPauseItemPrefix} {
-			if err := concludePauseCards(ctx, tx, prefix, at,
-				"Resolved when the operator resumed execution."); err != nil {
-				return err
-			}
-		}
-		return nil
+		_, err = requestExecutionPause(ctx, tx, setBy, operatorPauseReason, at)
+		return err
+	})
+}
+
+func RequestCordonRefreshPause(ctx context.Context, tx *store.WriteTx, setBy string, at time.Time) (int, error) {
+	if err := tx.RequireNewWorkOpen(ctx); err != nil {
+		return 0, err
+	}
+	return requestExecutionPause(ctx, tx, setBy, cordonRefreshPauseReason, at)
+}
+
+func requestExecutionPause(
+	ctx context.Context, tx *store.WriteTx, setBy, reason string, at time.Time,
+) (int, error) {
+	revision, err := appendExecutionPause(ctx, tx, domain.ExecutionPauseRequested, setBy, at)
+	if err != nil {
+		return 0, err
+	}
+	open, err := openPauseCards(ctx, &tx.ReadTx, executionPauseItemPrefix)
+	if err != nil || len(open) != 0 {
+		return revision, err
+	}
+	return revision, putPauseCard(ctx, tx, executionPauseItemPrefix, executionPauseCode, reason, at)
+}
+
+func ResumeExecution(ctx context.Context, st *store.Store, setBy string, at time.Time) (bool, error) {
+	var cleared bool
+	err := st.Write(ctx, func(tx *store.WriteTx) error {
+		var err error
+		cleared, err = clearExecutionPause(ctx, tx, setBy, at)
+		return err
 	})
 	return cleared, err
+}
+
+func ResumeOwnedExecution(ctx context.Context, st *store.Store, setBy string, at time.Time, owned int) error {
+	return st.Write(ctx, func(tx *store.WriteTx) error {
+		if err := tx.RequireNoUpdateDrain(ctx); err != nil {
+			return err
+		}
+		revisions, err := tx.InstanceSettingsRevisions(ctx)
+		if err != nil {
+			return err
+		}
+		if !pauseOwnedSince(revisions, owned) {
+			return ErrExecutionPauseNotOwned
+		}
+		if owned == 0 {
+			return nil
+		}
+		_, err = clearExecutionPause(ctx, tx, setBy, at)
+		return err
+	})
+}
+
+func pauseOwnedSince(revisions []domain.InstanceSettingsRevision, owned int) bool {
+	var since []domain.InstanceSettingsRevision
+	for _, revision := range revisions {
+		if revision.Section == domain.InstanceSectionExecutionPause && revision.Revision >= owned {
+			since = append(since, revision)
+		}
+	}
+	if owned == 0 {
+		return len(since) == 0 || since[len(since)-1].Cleared()
+	}
+	if len(since) == 0 || since[0].Revision != owned {
+		return false
+	}
+	for _, revision := range since[1:] {
+		if revision.SetBy != executionPauseSetBy {
+			return false
+		}
+	}
+	return true
+}
+
+func clearExecutionPause(ctx context.Context, tx *store.WriteTx, setBy string, at time.Time) (bool, error) {
+	at = at.UTC()
+	pause, err := tx.ExecutionPause(ctx)
+	if err != nil {
+		return false, err
+	}
+	cleared := false
+	if pause != nil {
+		if _, err := appendExecutionPause(ctx, tx, "", setBy, at); err != nil {
+			return false, err
+		}
+		cleared = true
+	}
+	for _, prefix := range []string{executionPauseItemPrefix, unusedExecutionPauseItemPrefix} {
+		if err := concludePauseCards(ctx, tx, prefix, at,
+			"Resolved when the operator resumed execution."); err != nil {
+			return false, err
+		}
+	}
+	return cleared, nil
 }
 
 func concludePauseCards(ctx context.Context, tx *store.WriteTx, prefix string, at time.Time, reason string) error {
@@ -105,26 +182,27 @@ func releaseExecutionPause(ctx context.Context, st *store.Store, at time.Time) (
 			return err
 		}
 		released = true
-		return appendExecutionPause(ctx, tx, domain.ExecutionPauseReleased, executionPauseSetBy, at)
+		_, err = appendExecutionPause(ctx, tx, domain.ExecutionPauseReleased, executionPauseSetBy, at)
+		return err
 	})
 	return released, err
 }
 
 func appendExecutionPause(
 	ctx context.Context, tx *store.WriteTx, state domain.ExecutionPauseState, setBy string, at time.Time,
-) error {
+) (int, error) {
 	var value json.RawMessage
 	if state != "" {
 		encoded, err := json.Marshal(domain.ExecutionPauseSettings{State: state})
 		if err != nil {
-			return err
+			return 0, err
 		}
 		value = encoded
 	}
-	_, err := tx.AppendInstanceSettingsRevision(ctx, domain.InstanceSettingsInput{
+	revision, err := tx.AppendInstanceSettingsRevision(ctx, domain.InstanceSettingsInput{
 		Section: domain.InstanceSectionExecutionPause, Value: value, SetBy: setBy,
 	}, at.UTC())
-	return err
+	return revision.Revision, err
 }
 
 func openPauseCards(ctx context.Context, tx *store.ReadTx, prefix string) ([]domain.AttentionItem, error) {
@@ -302,6 +380,14 @@ type ExecutionPauseStatus struct {
 	Executes   bool                            `json:"executes"`
 	Checking   bool                            `json:"checking"`
 	Restarting bool                            `json:"restarting"`
+	StartedAt  time.Time                       `json:"started_at"`
+	Cordon     *CordonPinStatus                `json:"cordon,omitempty"`
+}
+
+type CordonPinStatus struct {
+	Pins                cordon.Pins               `json:"pins"`
+	ConfigurationDigest domain.Digest             `json:"configuration_digest"`
+	Proof               domain.ConformanceOutcome `json:"proof,omitempty"`
 }
 
 type ExecutionPauseControl struct {
@@ -311,6 +397,8 @@ type ExecutionPauseControl struct {
 	now       func() time.Time
 	composes  bool
 	checks    *startChecks
+	started   time.Time
+	cordon    func() *ComposedCordon
 }
 
 func (c *ExecutionPauseControl) Pause(ctx context.Context, setBy string) (ExecutionPauseStatus, error) {
@@ -330,6 +418,20 @@ func (c *ExecutionPauseControl) Resume(ctx context.Context, setBy string) (Execu
 	if _, err := ResumeExecution(ctx, c.store, setBy, c.now().UTC()); err != nil {
 		return ExecutionPauseStatus{}, fmt.Errorf("execution resume: %w", err)
 	}
+	return c.restartUnlessComposing(ctx)
+}
+
+func (c *ExecutionPauseControl) ResumeOwned(ctx context.Context, setBy string, owned int) (ExecutionPauseStatus, error) {
+	if err := c.checks.refuseWhileRunning(); err != nil {
+		return ExecutionPauseStatus{}, fmt.Errorf("execution resume: %w", err)
+	}
+	if err := ResumeOwnedExecution(ctx, c.store, setBy, c.now().UTC(), owned); err != nil {
+		return ExecutionPauseStatus{}, fmt.Errorf("execution resume: %w", err)
+	}
+	return c.restartUnlessComposing(ctx)
+}
+
+func (c *ExecutionPauseControl) restartUnlessComposing(ctx context.Context) (ExecutionPauseStatus, error) {
 	status, err := c.Status(ctx)
 	if err != nil {
 		return ExecutionPauseStatus{}, err
@@ -351,9 +453,37 @@ func (c *ExecutionPauseControl) Status(ctx context.Context) (ExecutionPauseStatu
 		return ExecutionPauseStatus{}, fmt.Errorf("execution pause: %w", err)
 	}
 	checking := c.checks.running.Load()
-	return ExecutionPauseStatus{
+	status := ExecutionPauseStatus{
 		Pause: pause, Readiness: readiness, Executes: c.composes && !checking, Checking: checking,
-	}, nil
+		StartedAt: c.started,
+	}
+	if checking || c.cordon == nil {
+		return status, nil
+	}
+	status.Cordon, err = runningCordonStatus(ctx, c.store, c.cordon(), c.started)
+	if err != nil {
+		return ExecutionPauseStatus{}, fmt.Errorf("execution pause: %w", err)
+	}
+	return status, nil
+}
+
+func runningCordonStatus(
+	ctx context.Context, st *store.Store, composed *ComposedCordon, started time.Time,
+) (*CordonPinStatus, error) {
+	if composed == nil {
+		return nil, nil
+	}
+	status := &CordonPinStatus{Pins: composed.Backend.Pins(), ConfigurationDigest: composed.ConfigurationDigest()}
+	err := st.Read(ctx, func(tx *store.ReadTx) error {
+		record, found, err := tx.LatestBackendConformance(ctx, domain.DaemonHostID, domain.BackendCordonedHostProcess)
+		if err != nil || !found || record.Outcome == domain.ConformanceSuperseded || record.ConfigurationDigest != status.ConfigurationDigest ||
+			record.ProvedAt.Before(started) {
+			return err
+		}
+		status.Proof = record.Outcome
+		return nil
+	})
+	return status, err
 }
 
 func nowOrWallClock(now func() time.Time) func() time.Time {

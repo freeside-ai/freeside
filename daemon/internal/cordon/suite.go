@@ -259,6 +259,10 @@ func (s *Suite) ProbeBeforeJob(ctx context.Context) error {
 	if endedUntested(ctx, err) {
 		return err
 	}
+	return s.withdrawFailedProbe(ctx, err)
+}
+
+func (s *Suite) withdrawFailedProbe(ctx context.Context, err error) error {
 	if wErr := s.b.withdrawConformance(s.recordStep(ctx, domain.ConformanceFailed)); wErr != nil {
 		return errors.Join(err, fmt.Errorf("%w: withdrawal marker: %w", ErrConformanceRecord, wErr))
 	}
@@ -266,6 +270,9 @@ func (s *Suite) ProbeBeforeJob(ctx context.Context) error {
 }
 
 func (s *Suite) preconditions() error {
+	if err := s.b.pinRefusal(); err != nil {
+		return err
+	}
 	if err := s.b.passRefusal(); err != nil {
 		return err
 	}
@@ -291,19 +298,6 @@ func (s *Suite) preconditions() error {
 	}
 	if want, err := renderRules(s.b.cfg, s.b.class, s.b.launcher); err != nil || !bytes.Equal(s.b.rules, want) {
 		return failure("rule file", "the backend's rule file is not its configuration's")
-	}
-	digest, err := fileSHA256(s.b.cfg.AgentCLI)
-	if err != nil {
-		return failure("agent CLI pin", "%v", err)
-	}
-	if digest != s.b.cfg.AgentCLISHA256 {
-		return failure("agent CLI pin", "%s is %s, not the pinned %s", s.b.cfg.AgentCLI, digest, s.b.cfg.AgentCLISHA256)
-	}
-	if s.b.cfg.CodexCLI == "" {
-		return nil
-	}
-	if err := s.b.cfg.checkCodexPin(); err != nil {
-		return failure("Codex CLI pin", "%v", err)
 	}
 	return nil
 }

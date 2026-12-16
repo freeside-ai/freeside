@@ -64,7 +64,7 @@ func (b *Backend) Review(ctx context.Context, req ReviewRequest) (LaunchResult, 
 	if err := os.Mkdir(l.messages, 0o700); err != nil {
 		return LaunchResult{}, fmt.Errorf("cordon: create the inbox: %w", err)
 	}
-	if err := b.approvalRefusal(b.class); err != nil {
+	if err := b.startRefusal(ctx); err != nil {
 		return LaunchResult{}, err
 	}
 	token := req.Token.Reveal()

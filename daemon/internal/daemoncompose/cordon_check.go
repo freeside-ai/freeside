@@ -68,7 +68,7 @@ func (g *cordonGate) Check(ctx context.Context, check engine.CordonedCheck) (eng
 			Seeder: workspaceSeeder{workspace: check.Workspace},
 		})
 		ended(err)
-		if err != nil && requireProof {
+		if err != nil && (requireProof || pinCheckFailed(err)) {
 			if settleErr := g.settle(ctx, check.Class, err); settleErr != nil {
 				g.logger.Warn("settle the host's proof condition after a failed check", "error", settleErr)
 			}

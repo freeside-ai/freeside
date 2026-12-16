@@ -2,8 +2,10 @@ package cordon
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +14,7 @@ import (
 	"testing/synctest"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 )
 
 func TestAProgramPassesOnlyOnItsOwnAnswer(t *testing.T) {
@@ -279,4 +282,129 @@ func TestEveryAttendedLaunchAsksTheProgramsAgain(t *testing.T) {
 			t.Fatalf("%d probe launches for two attended launches, want one each", asked)
 		}
 	})
+}
+
+type replacingSeeder struct {
+	path    string
+	replace bool
+}
+
+func (s replacingSeeder) FetchBaseWorktree(_ context.Context, _, _, _, dir string) error {
+	if s.replace {
+		if err := os.WriteFile(s.path, []byte("an updated build"), 0o600); err != nil {
+			return err
+		}
+	}
+	return os.Mkdir(dir, 0o700)
+}
+
+func TestLaunchPinFailureInvalidatesAnInFlightProof(t *testing.T) {
+	t.Parallel()
+	cfg := codexConfig(t)
+	b := fakeBackend(t, cfg, &fakeLauncher{host: newFakeHost()})
+	testSuite(t, b)
+	generation, err := b.beginConformanceProof(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg.AgentCLI, []byte("replaced"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.checkLaunchPins(t.Context()); err == nil {
+		t.Fatal("changed pin passed the final launch check")
+	}
+	if published, err := b.concludeConformanceProof(generation, true, nil); err != nil || published || declares(b) {
+		t.Fatalf("earlier proof published after launch refusal: %t, %v", published, err)
+	}
+}
+
+func TestAChangedPinStartsNothing(t *testing.T) {
+	t.Parallel()
+	type start func(*testing.T, *Backend, Seeder) error
+	writer := func(t *testing.T, b *Backend, seeder Seeder) error {
+		req := request("run-writer")
+		req.Seeder = seeder
+		_, err := b.Launch(t.Context(), req)
+		return err
+	}
+	review := func(t *testing.T, b *Backend, seeder Seeder) error {
+		token, err := runnerio.NewSetupToken([]byte(fixtureToken))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = b.Review(t.Context(), ReviewRequest{
+			Class: domain.BackendCordonedHostProcess, RunID: "run-review", Repository: "owner/repo", BaseRef: "main",
+			HeadSHA: "0123456789abcdef0123456789abcdef01234567", Prompt: []byte("review"),
+			Instructions: []byte("# Review instructions\n"), Token: token, Checkout: seeder,
+		})
+		return err
+	}
+	codexReview := func(t *testing.T, b *Backend, seeder Seeder) error {
+		req := codexReviewRequest(t, "run-codex-review")
+		req.Checkout = seeder
+		_, err := b.CodexReview(t.Context(), req)
+		return err
+	}
+	check := func(t *testing.T, b *Backend, seeder Seeder) error {
+		req := checkRequest("run-check")
+		req.Seeder = seeder
+		_, err := b.Check(t.Context(), req)
+		return err
+	}
+	for name, tc := range map[string]struct {
+		start start
+		pin   func(Config) string
+	}{
+		"writer":                          {writer, func(c Config) string { return c.AgentCLI }},
+		"Claude review":                   {review, func(c Config) string { return c.AgentCLI }},
+		"Codex review":                    {codexReview, func(c Config) string { return c.CodexCLI }},
+		"check, Codex CLI changed":        {check, func(c Config) string { return c.CodexCLI }},
+		"writer, Codex CLI changed":       {writer, func(c Config) string { return c.CodexCLI }},
+		"Codex review, agent CLI changed": {codexReview, func(c Config) string { return c.AgentCLI }},
+	} {
+		for _, during := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, replaced while preparing %t", name, during), func(t *testing.T) {
+				t.Parallel()
+				cfg := codexConfig(t)
+				pinned := tc.pin(cfg)
+				synctest.Test(t, func(t *testing.T) {
+					l := &fakeLauncher{host: newFakeHost(), script: func(spec processSpec, p *fakeProcess) {
+						if n := len(spec.argv); n >= 3 && slices.Equal(spec.argv[n-3:n-1], probeVerb) {
+							_, _ = spec.stdout.Write([]byte(everyCheckPasses(specOf(spec))))
+						}
+						p.exit(0)
+					}}
+					b := fakeBackend(t, cfg, l)
+					b.programs = askedPrograms(cfg, b.class)
+					rec := &fakeRecorder{}
+					testSuite(t, b, WithConformanceRecorder(rec))
+					declared(t, b)
+					if !during {
+						if err := os.WriteFile(pinned, []byte("an updated build"), 0o600); err != nil {
+							t.Fatal(err)
+						}
+					}
+					err := tc.start(t, b, replacingSeeder{path: pinned, replace: during})
+					var failed *ConformanceFailure
+					if !errors.As(err, &failed) || !strings.Contains(failed.Reason, "refresh-cordon") {
+						t.Fatalf("a start after %s changed = %v, want its pin unproven", pinned, err)
+					}
+					if declares(b) || !slices.Equal(rec.recorded(), []domain.ConformanceOutcome{domain.ConformanceFailed}) {
+						t.Fatalf("changed pin left a stale declaration or proof: %v", rec.recorded())
+					}
+					if !during && len(l.specs) != 0 {
+						t.Fatalf("a changed pin still started %d processes, approval questions included", len(l.specs))
+					}
+					for _, spec := range l.specs {
+						if slices.Contains(spec.argv, cfg.AgentCLI) || slices.Contains(spec.argv, cfg.CodexCLI) {
+							t.Fatalf("a start whose pin changed while preparing ran %q", spec.argv)
+						}
+					}
+					if slices.ContainsFunc(l.secrets, func(secret []byte) bool { return len(secret) != 0 }) {
+						t.Fatal("a credential reached a start whose pin changed")
+					}
+				})
+			})
+		}
+	}
 }

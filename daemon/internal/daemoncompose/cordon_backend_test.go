@@ -2,8 +2,11 @@ package daemoncompose
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -301,4 +304,138 @@ func TestRunningConfigurationDigestReadsTheAdmissionsClass(t *testing.T) {
 	if got := runningConfigurationDigestFor(nil, nil, none)(domain.DaemonHostID, domain.BackendCordonedHostProcess, image); got != "" {
 		t.Fatalf("cordoned digest with no cordon = %q, want none", got)
 	}
+}
+
+func TestAnUnavailablePinComposesTheCordonWithAFailedProof(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		edit  func(t *testing.T, cfg *cordon.BackendConfig)
+		check string
+	}{
+		"agent CLI version gone": {
+			edit: func(_ *testing.T, cfg *cordon.BackendConfig) {
+				cfg.AgentCLI = filepath.Join(filepath.Dir(cfg.AgentCLI), "versions", "2.1.3")
+			},
+			check: "agent CLI pin",
+		},
+		"agent CLI link dangles": {
+			edit: func(t *testing.T, cfg *cordon.BackendConfig) {
+				link := filepath.Join(filepath.Dir(cfg.AgentCLI), "claude-link")
+				if err := os.Symlink(filepath.Join(filepath.Dir(cfg.AgentCLI), "versions", "2.1.3"), link); err != nil {
+					t.Fatal(err)
+				}
+				cfg.AgentCLI = link
+			},
+			check: "agent CLI pin",
+		},
+		"agent CLI parent replaced with a file": {
+			edit: func(_ *testing.T, cfg *cordon.BackendConfig) {
+				cfg.AgentCLI = filepath.Join(cfg.AgentCLI, "claude")
+			},
+			check: "agent CLI pin",
+		},
+		"matching agent CLI in an invalid PATH directory": {
+			edit: func(t *testing.T, cfg *cordon.BackendConfig) {
+				dir := filepath.Join(filepath.Dir(cfg.AgentCLI), "old:bin")
+				if err := os.Mkdir(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				target := filepath.Join(dir, "claude")
+				if err := os.Rename(cfg.AgentCLI, target); err != nil {
+					t.Fatal(err)
+				}
+				cfg.AgentCLI = target
+			},
+			check: "agent CLI pin",
+		},
+		"unavailable agent CLI under a directory containing a colon": {
+			edit: func(_ *testing.T, cfg *cordon.BackendConfig) {
+				cfg.AgentCLI = filepath.Join(filepath.Dir(cfg.AgentCLI), "old:bin", "claude")
+			},
+			check: "agent CLI pin",
+		},
+		"agent CLI link moves to an invalid PATH directory": {
+			edit: func(t *testing.T, cfg *cordon.BackendConfig) {
+				dir := filepath.Join(filepath.Dir(cfg.AgentCLI), "version:2")
+				if err := os.Mkdir(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				target := filepath.Join(dir, "claude")
+				if err := os.Rename(cfg.AgentCLI, target); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, cfg.AgentCLI); err != nil {
+					t.Fatal(err)
+				}
+			},
+			check: "agent CLI pin",
+		},
+		"agent CLI link loops": {
+			edit: func(t *testing.T, cfg *cordon.BackendConfig) {
+				cfg.AgentCLI += "-loop"
+				if err := os.Symlink(cfg.AgentCLI, cfg.AgentCLI); err != nil {
+					t.Fatal(err)
+				}
+			},
+			check: "agent CLI pin",
+		},
+		"agent CLI changed in place": {
+			edit: func(t *testing.T, cfg *cordon.BackendConfig) {
+				if err := os.WriteFile(cfg.AgentCLI, []byte("updated cli"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			check: "agent CLI pin",
+		},
+		"Codex CLI version gone": {
+			edit: func(_ *testing.T, cfg *cordon.BackendConfig) {
+				cfg.CodexCLI = filepath.Join(filepath.Dir(cfg.AgentCLI), "Caskroom", "codex", "0.5.0", "codex")
+				cfg.CodexCLISHA256 = strings.Repeat("b", 64)
+			},
+			check: "Codex CLI pin",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cfg, account, state := cordonFixture(t)
+			cfg.AgentCLISHA256 = sha256Hex(t, cfg.AgentCLI)
+			tc.edit(t, &cfg)
+			st := storetest.Open(t, filepath.Join(t.TempDir(), "freeside.db"), store.Options{})
+			var logged strings.Builder
+			proofs := newCordonProofs(st, slog.New(slog.NewTextHandler(&logged, nil)))
+			composed, err := composeCordonForAccount(
+				t.Context(), proofs, ClaudeDriverConfig{StateDir: state, Cordon: cfg}, account, refusingSeeder{},
+			)
+			if err != nil {
+				t.Fatalf("an unavailable pin stopped startup: %v", err)
+			}
+			if composed == nil || len(composed.Backend.Capabilities()) != 0 {
+				t.Fatal("a cordon with an unavailable pin declares capabilities")
+			}
+			var record domain.BackendConformance
+			if err := st.Read(t.Context(), func(tx *store.ReadTx) error {
+				var err error
+				record, _, err = tx.LatestBackendConformance(t.Context(), domain.DaemonHostID, domain.BackendCordonedHostProcess)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if record.Outcome != domain.ConformanceFailed {
+				t.Fatalf("newest proof = %q, want failed", record.Outcome)
+			}
+			if !strings.Contains(logged.String(), tc.check) || !strings.Contains(logged.String(), "refresh-cordon") {
+				t.Fatalf("the failed proof's log doesn't name %q and the refresh: %s", tc.check, logged.String())
+			}
+		})
+	}
+}
+
+func sha256Hex(t *testing.T, path string) string {
+	t.Helper()
+	body, err := os.ReadFile(path) //nolint:gosec // G304: a test fixture
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
 }

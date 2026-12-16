@@ -264,6 +264,7 @@ func TestCordonGateSettlesAfterAFailedProvenLaunch(t *testing.T) {
 	}{
 		{"failed proven launch", true, errors.New("the probe refused"), 1},
 		{"failed attended launch", false, errors.New("the launch failed"), 0},
+		{"attended pin failure", false, &cordon.ConformanceFailure{Check: cordon.CheckAgentCLIPin, Reason: "changed"}, 1},
 		{"clean proven launch", true, nil, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

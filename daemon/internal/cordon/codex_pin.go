@@ -1,14 +1,12 @@
 package cordon
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 
 	"github.com/freeside-ai/freeside/daemon/internal/atomicfile"
 )
@@ -18,7 +16,7 @@ func retainedCodexPath(state, digest string) string {
 }
 
 func (c Config) checkCodexPin() error {
-	digest, err := fileSHA256(c.CodexCLI)
+	digest, err := hashFile(c.CodexCLI, maxCLISize)
 	if err == nil && digest == c.CodexCLISHA256 {
 		if c.codexSource != "" {
 			return ensureCodexExecutable(c.CodexCLI)
@@ -47,18 +45,21 @@ func (c Config) checkCodexPin() error {
 }
 
 func (c Config) retainCodex(source string) (err error) {
-	info, err := os.Stat(source)
+	in, err := os.OpenFile(source, os.O_RDONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // G304: only bytes matching the configured digest can be installed
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	info, err := in.Stat()
 	if err != nil {
 		return err
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
 		return fmt.Errorf("%s is not a regular executable", source)
 	}
-	in, err := os.Open(source) //nolint:gosec // G304: only bytes matching the configured digest can be installed
-	if err != nil {
-		return err
+	if info.Size() > maxCLISize {
+		return fmt.Errorf("%q exceeds the CLI size limit of %d bytes", source, maxCLISize)
 	}
-	defer func() { _ = in.Close() }()
 	dir := filepath.Dir(c.CodexCLI)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -68,11 +69,11 @@ func (c Config) retainCodex(source string) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, out.Abort()) }()
-	hash := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(out, hash), in); err != nil {
+	digest, err := copyAndHash(in, info.Size(), out)
+	if err != nil {
 		return err
 	}
-	if hex.EncodeToString(hash.Sum(nil)) != c.CodexCLISHA256 {
+	if digest != c.CodexCLISHA256 {
 		return fmt.Errorf("%s does not match the approved Codex digest", source)
 	}
 	if err := out.Chmod(0o500); err != nil {

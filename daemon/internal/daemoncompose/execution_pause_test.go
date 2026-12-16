@@ -647,3 +647,71 @@ func TestExecutionPauseWaiterServesOnWhenTheLeaseRootIsUnreadable(t *testing.T) 
 		t.Fatalf("unused-pause cards = %d, want the card left as it was", open)
 	}
 }
+
+func takeCordonRefreshPause(t *testing.T, st *store.Store) int {
+	t.Helper()
+	var owned int
+	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
+		var err error
+		owned, err = RequestCordonRefreshPause(t.Context(), tx, "cli:operator", pauseEpoch)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return owned
+}
+
+func TestResumeOwnedExecutionClearsOnlyThePauseItTook(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	st := openPauseStore(t)
+	owned := takeCordonRefreshPause(t, st)
+	if released, err := releaseExecutionPause(ctx, st, pauseEpoch); err != nil || !released {
+		t.Fatalf("release = %t, %v", released, err)
+	}
+	if err := ResumeOwnedExecution(ctx, st, "cli:operator", pauseEpoch, owned); err != nil {
+		t.Fatalf("resume of the refresh's own released pause: %v", err)
+	}
+	requirePauseState(t, st, "")
+
+	owned = takeCordonRefreshPause(t, st)
+	if released, err := releaseExecutionPause(ctx, st, pauseEpoch); err != nil || !released {
+		t.Fatalf("release = %t, %v", released, err)
+	}
+	if err := RequestExecutionPause(ctx, st, "cli:operator", pauseEpoch); err != nil {
+		t.Fatal(err)
+	}
+	if err := ResumeOwnedExecution(ctx, st, "cli:operator", pauseEpoch, owned); !errors.Is(err, ErrExecutionPauseNotOwned) {
+		t.Fatalf("resume after the operator claimed the released pause = %v", err)
+	}
+	requirePauseState(t, st, domain.ExecutionPauseReleased)
+
+	st = openPauseStore(t)
+	owned = takeCordonRefreshPause(t, st)
+	if _, err := ResumeExecution(ctx, st, "cli:operator", pauseEpoch); err != nil {
+		t.Fatal(err)
+	}
+	if err := RequestExecutionPause(ctx, st, "cli:deputy", pauseEpoch); err != nil {
+		t.Fatal(err)
+	}
+	if err := ResumeOwnedExecution(ctx, st, "cli:operator", pauseEpoch, owned); !errors.Is(err, ErrExecutionPauseNotOwned) {
+		t.Fatalf("resume over an intervening pause = %v, want ErrExecutionPauseNotOwned", err)
+	}
+	requirePauseState(t, st, domain.ExecutionPauseRequested)
+
+	st = openPauseStore(t)
+	if err := RequestExecutionPause(ctx, st, "cli:deputy", pauseEpoch); err != nil {
+		t.Fatal(err)
+	}
+	if err := ResumeOwnedExecution(ctx, st, "cli:operator", pauseEpoch, 0); !errors.Is(err, ErrExecutionPauseNotOwned) {
+		t.Fatalf("restart without a pause of its own over a pre-existing pause = %v, want ErrExecutionPauseNotOwned", err)
+	}
+	requirePauseState(t, st, domain.ExecutionPauseRequested)
+	if _, err := ResumeExecution(ctx, st, "cli:deputy", pauseEpoch); err != nil {
+		t.Fatal(err)
+	}
+	if err := ResumeOwnedExecution(ctx, st, "cli:operator", pauseEpoch, 0); err != nil {
+		t.Fatalf("restart without a pause once none is in force: %v", err)
+	}
+}

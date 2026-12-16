@@ -83,7 +83,7 @@ func (b *Backend) CodexReview(ctx context.Context, req CodexReviewRequest) (_ La
 	if err := writeExclusive(l.prompt, req.Prompt); err != nil {
 		return LaunchResult{}, err
 	}
-	if err := b.approvalRefusal(b.class); err != nil {
+	if err := b.startRefusal(ctx); err != nil {
 		return LaunchResult{}, err
 	}
 	credential := req.Credential.Reveal()

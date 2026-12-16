@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
@@ -114,6 +115,16 @@ head -c 70000 /dev/zero
 	out, err := d.Initialize(t.Context(), launchToken)
 	if err != nil || len(out.Stdout) != 70000 {
 		t.Fatalf("initialize = %d bytes, %v", len(out.Stdout), err)
+	}
+}
+
+func TestDiscoveryRefusesANamedPipeBeforeReadingTheCLI(t *testing.T) {
+	path := t.TempDir() + "/claude"
+	if err := syscall.Mkfifo(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(Config{Binary: path, SHA256: strings.Repeat("a", 64)}); err == nil || !strings.Contains(err.Error(), "invalid Claude inference executable") {
+		t.Fatalf("discovery accepted an invalid executable: %v", err)
 	}
 }
 

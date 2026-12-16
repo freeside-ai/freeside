@@ -46,8 +46,9 @@ func (a executionPauseAction) valid() bool {
 }
 
 type executionPauseCommandConfig struct {
-	DBPath string               `json:"db_path"`
-	Action executionPauseAction `json:"action"`
+	DBPath     string               `json:"db_path"`
+	Action     executionPauseAction `json:"action"`
+	OwnedPause *int                 `json:"owned_pause,omitempty"`
 }
 
 func runExecutionMain(args []string) {
@@ -162,6 +163,12 @@ func executionPauseHandedOver(status daemoncompose.ExecutionPauseStatus) bool {
 }
 
 func readExecutionPauseStatus(ctx context.Context, dbPath string) (daemoncompose.ExecutionPauseStatus, error) {
+	return callExecutionPause(ctx, dbPath, executionPauseCommandConfig{Action: executionPauseStatus})
+}
+
+func callExecutionPause(
+	ctx context.Context, dbPath string, cfg executionPauseCommandConfig,
+) (daemoncompose.ExecutionPauseStatus, error) {
 	access, err := openStoreOrControl(dbPath)
 	if err != nil {
 		return daemoncompose.ExecutionPauseStatus{}, err
@@ -170,9 +177,9 @@ func readExecutionPauseStatus(ctx context.Context, dbPath string) (daemoncompose
 	if access.client == nil {
 		return daemoncompose.ExecutionPauseStatus{}, errors.New("no daemon is running")
 	}
+	cfg.DBPath = access.client.dbPath
 	var status daemoncompose.ExecutionPauseStatus
-	err = access.client.call(ctx, executionPauseRoute,
-		executionPauseCommandConfig{DBPath: access.client.dbPath, Action: executionPauseStatus}, &status)
+	err = access.client.call(ctx, executionPauseRoute, cfg, &status)
 	return status, err
 }
 
@@ -210,13 +217,14 @@ func (p *pairingControl) registerExecutionPauseRoute(mux *http.ServeMux, control
 		if err != nil {
 			return nil, err
 		}
-		return executionPauseInDaemon(ctx, control, cfg.Action)
+		return executionPauseInDaemon(ctx, control, cfg)
 	})
 }
 
 func executionPauseInDaemon(
-	ctx context.Context, control *daemoncompose.ExecutionPauseControl, action executionPauseAction,
+	ctx context.Context, control *daemoncompose.ExecutionPauseControl, cfg executionPauseCommandConfig,
 ) (daemoncompose.ExecutionPauseStatus, error) {
+	action := cfg.Action
 	if !action.valid() {
 		return daemoncompose.ExecutionPauseStatus{}, fmt.Errorf("execution: unknown action %q", action)
 	}
@@ -232,6 +240,9 @@ func executionPauseInDaemon(
 	case executionPauseRequest:
 		return control.Pause(ctx, setBy)
 	case executionPauseResume:
+		if cfg.OwnedPause != nil {
+			return control.ResumeOwned(ctx, setBy, *cfg.OwnedPause)
+		}
 		return control.Resume(ctx, setBy)
 	case executionPauseStatus:
 		return control.Status(ctx)

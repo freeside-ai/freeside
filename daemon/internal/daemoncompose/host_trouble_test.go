@@ -191,6 +191,11 @@ func TestHostTroubleLifecycle(t *testing.T) {
 	}); err != nil {
 		t.Errorf("the notices stop unattended admission: %v", err)
 	}
+	local := items[troubleKey(domain.ExecutionHostProofNotCurrent, domain.DaemonHostID)]
+	remote := items[troubleKey(domain.ExecutionHostProofNotCurrent, namedTestHost)]
+	if !strings.Contains(local.Reason, "refresh-cordon") || strings.Contains(remote.Reason, "refresh-cordon") {
+		t.Fatal("only the local host should recommend refreshing daemon pins")
+	}
 	unreachable := items[troubleKey(domain.ExecutionHostUnreachable, namedTestHost)]
 	if unreachable.HealthDiagnostic.Code != "execution_host_unreachable" ||
 		!strings.Contains(unreachable.Reason, "studio") || !strings.Contains(unreachable.Reason, string(namedTestHost)) {

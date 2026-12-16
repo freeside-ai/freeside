@@ -35,12 +35,6 @@ func TestComposeConfiguredCordonNamesTheCordonCheck(t *testing.T) {
 		edit     func(t *testing.T, cfg *cordon.BackendConfig, state string)
 		evidence string
 	}{
-		"missing agent CLI": {
-			edit: func(_ *testing.T, cfg *cordon.BackendConfig, _ string) {
-				cfg.AgentCLI = filepath.Join(filepath.Dir(cfg.AgentCLI), "missing")
-			},
-			evidence: "-cordon-agent-cli (cordon.agent_cli)",
-		},
 		"protected root inside the runs root": {
 			edit: func(t *testing.T, cfg *cordon.BackendConfig, state string) {
 				runsRoot, err := cordon.RunsRoot(state)

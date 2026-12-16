@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -8,15 +9,20 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
 	"os/user"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
+	"golang.org/x/term"
+
+	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
@@ -86,7 +92,11 @@ func projectSectionTakesEffect(section domain.ProjectSettingsSection) string {
 func runSettingsMain(args []string) {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	if err := runSettingsCommand(ctx, args, os.Stdout, os.Stderr); err != nil {
+	run := func() error { return runSettingsCommand(ctx, args, os.Stdout, os.Stderr) }
+	if len(args) != 0 && args[0] == "refresh-cordon" {
+		run = func() error { return runSettingsRefreshCordonCommand(ctx, args, os.Stdin, os.Stdout, os.Stderr) }
+	}
+	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "freesided settings:", err)
 		os.Exit(1)
 	}
@@ -94,7 +104,7 @@ func runSettingsMain(args []string) {
 
 func runSettingsCommand(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: freesided settings show|set|import [flags]")
+		return errors.New("usage: freesided settings show|set|import|refresh-cordon [flags]")
 	}
 	switch args[0] {
 	case "show":
@@ -103,8 +113,10 @@ func runSettingsCommand(ctx context.Context, args []string, stdout, stderr io.Wr
 		return runSettingsSetCommand(ctx, args, stdout, stderr)
 	case "import":
 		return runSettingsImportCommand(ctx, args, stdout, stderr)
+	case "refresh-cordon":
+		return errors.New("settings refresh-cordon runs only from the freesided command line")
 	}
-	return errors.New("unknown settings command (want show, set, or import)")
+	return errors.New("unknown settings command (want show, set, import, or refresh-cordon)")
 }
 
 func openSettingsStore(ctx context.Context, dbPath string) (*commandStoreHandle, *controlClient, error) {
@@ -546,4 +558,510 @@ func importRunSettings(
 		changed.Project = append(changed.Project, section)
 	}
 	return instanceRevision, projectRevision, changed, nil
+}
+
+const cordonRefreshRoute = "/settings/refresh-cordon"
+
+const cordonRefreshRecovery = "the saved pins stay saved; once prod runs without execution " +
+	"(freesided execution status -db %s shows it), run freesided execution resume -db %s to restart it " +
+	"with execution and prove them"
+
+type cordonRefreshPhase string
+
+const (
+	cordonRefreshDiscover cordonRefreshPhase = "discover"
+	cordonRefreshSave     cordonRefreshPhase = "save"
+)
+
+type cordonRefreshRequest struct {
+	DBPath   string                 `json:"db_path"`
+	Phase    cordonRefreshPhase     `json:"phase"`
+	Proposal *cordonRefreshProposal `json:"proposal,omitempty"`
+}
+
+type cordonRefreshProposal struct {
+	SourceRevision int                            `json:"source_revision"`
+	Saved          cordon.Pins                    `json:"saved"`
+	Installed      cordon.Pins                    `json:"installed"`
+	Running        *daemoncompose.CordonPinStatus `json:"running,omitempty"`
+	Executes       bool                           `json:"executes"`
+	Restart        bool                           `json:"restart"`
+}
+
+func (p cordonRefreshProposal) changed() bool { return p.Saved != p.Installed }
+
+type cordonRefreshSaved struct {
+	Revision   int  `json:"revision,omitempty"`
+	OwnedPause int  `json:"owned_pause,omitempty"`
+	Restart    bool `json:"restart"`
+}
+
+type cordonRefreshReport struct {
+	SavedRevision int                            `json:"saved_revision,omitempty"`
+	Pins          cordon.Pins                    `json:"pins"`
+	Restarted     bool                           `json:"restarted"`
+	Executes      bool                           `json:"executes"`
+	Running       *daemoncompose.CordonPinStatus `json:"running,omitempty"`
+	Proof         string                         `json:"proof"`
+	Next          string                         `json:"next,omitempty"`
+}
+
+type cordonPinSources func(codex bool) (cordon.PinSource, *cordon.PinSource, error)
+
+func runAccountPinSources(codex bool) (cordon.PinSource, *cordon.PinSource, error) {
+	account, err := user.Current()
+	if err != nil {
+		return cordon.PinSource{}, nil, fmt.Errorf("current account: %w", err)
+	}
+	home, err := filepath.EvalSymlinks(account.HomeDir)
+	if err != nil {
+		return cordon.PinSource{}, nil, fmt.Errorf("current account home: %w", err)
+	}
+	if !codex {
+		return cordon.ClaudePinSource(home), nil, nil
+	}
+	source := cordon.CodexPinSource()
+	return cordon.ClaudePinSource(home), &source, nil
+}
+
+func discoverCordonPins(sources cordonPinSources, codex bool) (cordon.PinDiscovery, error) {
+	claude, codexSource, err := sources(codex)
+	if err != nil {
+		return cordon.PinDiscovery{}, err
+	}
+	return cordon.DiscoverPins(claude, codexSource)
+}
+
+func cordonSection(record domain.InstanceSettingsRecord) (domain.CordonSettings, error) {
+	for _, revision := range record.Sections {
+		if revision.Section != domain.InstanceSectionCordon || revision.Cleared() {
+			continue
+		}
+		settings, _, err := domain.DecodeInstanceSection(revision.Section, revision.Value)
+		if err != nil {
+			return domain.CordonSettings{}, err
+		}
+		return *settings.Cordon, nil
+	}
+	return domain.CordonSettings{}, errors.New("no cordon section is saved; refresh-cordon updates the pins " +
+		"of a configured cordon and enrolls nothing: set the section with freesided settings set -section cordon")
+}
+
+func cordonPinsOf(settings domain.CordonSettings) cordon.Pins {
+	return cordon.Pins{
+		AgentCLI: settings.AgentCLI, AgentCLISHA256: settings.AgentCLISHA256,
+		CodexCLI: settings.CodexCLI, CodexCLISHA256: settings.CodexCLISHA256,
+	}
+}
+
+func cordonSectionWithPins(current domain.CordonSettings, pins cordon.Pins) (json.RawMessage, error) {
+	current.AgentCLI, current.AgentCLISHA256 = pins.AgentCLI, pins.AgentCLISHA256
+	current.CodexCLI, current.CodexCLISHA256 = pins.CodexCLI, pins.CodexCLISHA256
+	value, err := json.Marshal(current)
+	if err != nil {
+		return nil, err
+	}
+	settings, canonical, err := domain.DecodeInstanceSection(domain.InstanceSectionCordon, value)
+	if err != nil {
+		return nil, err
+	}
+	if err := daemoncompose.CheckInstanceSettingsSection(settings, domain.InstanceSectionCordon); err != nil {
+		return nil, err
+	}
+	return canonical, nil
+}
+
+func cordonRefreshRestarts(status *daemoncompose.ExecutionPauseStatus, changed bool, installed cordon.Pins) bool {
+	if status == nil {
+		return false
+	}
+	return changed || status.Cordon == nil || status.Cordon.Pins != installed
+}
+
+func proposeCordonRefresh(
+	ctx context.Context, st *store.Store, sources cordonPinSources, status *daemoncompose.ExecutionPauseStatus,
+) (cordonRefreshProposal, error) {
+	var record domain.InstanceSettingsRecord
+	if err := st.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		record, err = tx.InstanceSettingsRecord(ctx)
+		return err
+	}); err != nil {
+		return cordonRefreshProposal{}, err
+	}
+	current, err := cordonSection(record)
+	if err != nil {
+		return cordonRefreshProposal{}, err
+	}
+	discovery, err := discoverCordonPins(sources, current.CodexCLI != "")
+	if err != nil {
+		return cordonRefreshProposal{}, err
+	}
+	installed := discovery.Pins
+	if _, err := cordonSectionWithPins(current, installed); err != nil {
+		return cordonRefreshProposal{}, err
+	}
+	proposal := cordonRefreshProposal{SourceRevision: record.Revision, Saved: cordonPinsOf(current), Installed: installed}
+	if status != nil {
+		proposal.Running = status.Cordon
+		proposal.Executes = status.Executes
+	}
+	proposal.Restart = cordonRefreshRestarts(status, proposal.changed(), installed)
+	return proposal, nil
+}
+
+func saveCordonRefresh(
+	ctx context.Context, st *store.Store, sources cordonPinSources, proposal cordonRefreshProposal,
+	status *daemoncompose.ExecutionPauseStatus, setBy string, at time.Time,
+) (cordonRefreshSaved, error) {
+	discovery, err := discoverCordonPins(sources, proposal.Saved.CodexCLI != "")
+	if err != nil {
+		return cordonRefreshSaved{}, err
+	}
+	installed := discovery.Pins
+	if installed != proposal.Installed {
+		return cordonRefreshSaved{}, errors.New("the installed builds changed after they were shown; run the refresh again")
+	}
+	var saved cordonRefreshSaved
+	err = st.Write(ctx, func(tx *store.WriteTx) error {
+		record, err := tx.InstanceSettingsRecord(ctx)
+		if err != nil {
+			return err
+		}
+		if record.Revision != proposal.SourceRevision {
+			return fmt.Errorf("the instance settings moved from revision %d to %d after the refresh read them; "+
+				"run the refresh again", proposal.SourceRevision, record.Revision)
+		}
+		current, err := cordonSection(record)
+		if err != nil {
+			return err
+		}
+		if cordonPinsOf(current) != proposal.Saved {
+			return errors.New("the proposed pins do not match the saved cordon settings")
+		}
+		if err := discovery.Recheck(); err != nil {
+			return err
+		}
+		changed := proposal.changed()
+		if changed {
+			value, err := cordonSectionWithPins(current, installed)
+			if err != nil {
+				return err
+			}
+			revision, err := tx.AppendInstanceSettingsRevision(ctx, domain.InstanceSettingsInput{
+				Section: domain.InstanceSectionCordon, Value: value, SetBy: setBy,
+			}, at)
+			if err != nil {
+				return err
+			}
+			saved.Revision = revision.Revision
+		}
+		saved.Restart = cordonRefreshRestarts(status, changed, installed)
+		if saved.Restart && status.Executes {
+			saved.OwnedPause, err = daemoncompose.RequestCordonRefreshPause(ctx, tx, setBy, at)
+		} else {
+			err = tx.RequireNewWorkOpen(ctx)
+		}
+		if err != nil {
+			return fmt.Errorf("refresh-cordon: %w; run it again once maintenance ends", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return cordonRefreshSaved{}, err
+	}
+	return saved, nil
+}
+
+func (p *pairingControl) registerCordonRefreshRoute(
+	mux *http.ServeMux, st *store.Store, control *daemoncompose.ExecutionPauseControl,
+) {
+	p.handle(mux, cordonRefreshRoute, func(ctx context.Context, body json.RawMessage) (any, error) {
+		request, err := decodeControlPayload[cordonRefreshRequest](body)
+		if err != nil {
+			return nil, err
+		}
+		return cordonRefreshInDaemon(ctx, st, control, runAccountPinSources, request)
+	})
+}
+
+func cordonRefreshInDaemon(
+	ctx context.Context, st *store.Store, control *daemoncompose.ExecutionPauseControl,
+	sources cordonPinSources, request cordonRefreshRequest,
+) (any, error) {
+	var status *daemoncompose.ExecutionPauseStatus
+	if control != nil {
+		current, err := control.Status(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if current.Checking {
+			return nil, errors.New("settings refresh-cordon: prod's start checks are running; run the refresh again once they finish")
+		}
+		status = &current
+	}
+	switch request.Phase {
+	case cordonRefreshDiscover:
+		return proposeCordonRefresh(ctx, st, sources, status)
+	case cordonRefreshSave:
+		if request.Proposal == nil {
+			return nil, errors.New("settings refresh-cordon: save needs the proposal it confirms")
+		}
+		setBy, err := settingsSetBy()
+		if err != nil {
+			return nil, err
+		}
+		return saveCordonRefresh(ctx, st, sources, *request.Proposal, status, setBy, time.Now().UTC())
+	}
+	return nil, fmt.Errorf("settings refresh-cordon: unknown phase %q", request.Phase)
+}
+
+func runSettingsRefreshCordonCommand(
+	ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer,
+) (err error) {
+	flags := flag.NewFlagSet("freesided settings refresh-cordon", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	dbPath := flags.String("db", "", "existing SQLite database path (required)")
+	yes := flags.Bool("yes", false, "save the installed builds without asking")
+	if err := parseSettingsFlags(flags, args); err != nil {
+		return err
+	}
+	handle, client, err := openSettingsStore(ctx, *dbPath)
+	if err != nil {
+		return err
+	}
+	if client == nil {
+		defer func() { err = errors.Join(err, handle.Close()) }()
+		return refreshCordonOffline(ctx, handle.store, *yes, stdin, stdout, stderr)
+	}
+	daemonDB := client.dbPath
+	var proposal cordonRefreshProposal
+	callErr := client.call(ctx, cordonRefreshRoute,
+		cordonRefreshRequest{DBPath: daemonDB, Phase: cordonRefreshDiscover}, &proposal)
+	if callErr == nil {
+		callErr = confirmCordonRefresh(ctx, proposal, *yes, stdin, stderr)
+	}
+	var saved cordonRefreshSaved
+	if callErr == nil && (proposal.changed() || proposal.Restart) {
+		callErr = client.call(ctx, cordonRefreshRoute,
+			cordonRefreshRequest{DBPath: daemonDB, Phase: cordonRefreshSave, Proposal: &proposal}, &saved)
+	}
+	client.Close()
+	if callErr != nil {
+		return callErr
+	}
+	report := cordonRefreshReport{
+		SavedRevision: saved.Revision, Pins: proposal.Installed, Running: proposal.Running, Executes: proposal.Executes,
+	}
+	if !saved.Restart {
+		report.Proof, report.Next = cordonRefreshUnrestarted(proposal)
+		return writeCordonRefreshReport(stdout, report)
+	}
+	follower := cordonRefreshFollower{
+		call: callExecutionPause, dbPath: daemonDB, interval: executionPausePollInterval, stderr: stderr,
+	}
+	report, err = follower.follow(ctx, saved, report)
+	if err != nil {
+		return err
+	}
+	return writeCordonRefreshReport(stdout, report)
+}
+
+func cordonRefreshUnrestarted(proposal cordonRefreshProposal) (proof, next string) {
+	if !proposal.changed() && proposal.Running != nil && proposal.Running.Pins == proposal.Installed {
+		if proposal.Running.Proof != "" {
+			return string(proposal.Running.Proof), "nothing to save: prod already runs the installed builds"
+		}
+		return "pending", "nothing to save: prod already runs the installed builds"
+	}
+	return "pending", "the pins take effect, and are proved, at prod's next start with execution"
+}
+
+func refreshCordonOffline(
+	ctx context.Context, st *store.Store, yes bool, stdin io.Reader, stdout, stderr io.Writer,
+) error {
+	proposal, err := proposeCordonRefresh(ctx, st, runAccountPinSources, nil)
+	if err != nil {
+		return err
+	}
+	if err := confirmCordonRefresh(ctx, proposal, yes, stdin, stderr); err != nil {
+		return err
+	}
+	report := cordonRefreshReport{
+		Pins: proposal.Installed, Proof: "pending",
+		Next: "the pins take effect, and are proved, at prod's next start with execution",
+	}
+	if !proposal.changed() {
+		report.Next = "nothing to save: the saved pins name the installed builds; " + report.Next
+		return writeCordonRefreshReport(stdout, report)
+	}
+	setBy, err := settingsSetBy()
+	if err != nil {
+		return err
+	}
+	saved, err := saveCordonRefresh(ctx, st, runAccountPinSources, proposal, nil, setBy, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	report.SavedRevision = saved.Revision
+	return writeCordonRefreshReport(stdout, report)
+}
+
+func confirmCordonRefresh(ctx context.Context, proposal cordonRefreshProposal, yes bool, stdin io.Reader, stderr io.Writer) error {
+	describe := func(name, path, digest, savedPath, savedDigest string) {
+		if path == savedPath && digest == savedDigest {
+			_, _ = fmt.Fprintf(stderr, "  %s: %q (sha256 %s), as saved\n", name, path, digest)
+			return
+		}
+		_, _ = fmt.Fprintf(stderr, "  %s: %q (sha256 %s), saved %q (sha256 %s)\n", name, path, digest, savedPath, savedDigest)
+	}
+	_, _ = fmt.Fprintln(stderr, "settings refresh-cordon: installed builds")
+	describe("agent CLI", proposal.Installed.AgentCLI, proposal.Installed.AgentCLISHA256,
+		proposal.Saved.AgentCLI, proposal.Saved.AgentCLISHA256)
+	if proposal.Installed.CodexCLI != "" {
+		describe("Codex CLI", proposal.Installed.CodexCLI, proposal.Installed.CodexCLISHA256,
+			proposal.Saved.CodexCLI, proposal.Saved.CodexCLISHA256)
+	}
+	if !proposal.changed() && !proposal.Restart {
+		return nil
+	}
+	if yes {
+		return nil
+	}
+	file, ok := stdin.(*os.File)
+	if !ok || !term.IsTerminal(int(file.Fd())) {
+		return errors.New("standard input is not a terminal; check the builds above and rerun with -yes to save them")
+	}
+	question := "Save these pins"
+	if proposal.Restart {
+		question += " and restart prod to prove them once its running work finishes"
+	}
+	_, _ = fmt.Fprintf(stderr, "%s? [y/N] ", question)
+	type response struct {
+		answer string
+		err    error
+	}
+	result := make(chan response, 1)
+	go func() {
+		answer, err := bufio.NewReader(file).ReadString('\n')
+		result <- response{answer, err}
+	}()
+	var reply response
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case reply = <-result:
+	}
+	answer, err := reply.answer, reply.err
+	if err != nil && !errors.Is(err, io.EOF) {
+		return fmt.Errorf("read the answer: %w", err)
+	}
+	if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
+		return errors.New("not saved: the owner did not confirm")
+	}
+	return nil
+}
+
+func writeCordonRefreshReport(stdout io.Writer, report cordonRefreshReport) error {
+	encoder := json.NewEncoder(stdout)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(report); err != nil {
+		return fmt.Errorf("write the refresh report: %w", err)
+	}
+	return nil
+}
+
+type cordonRefreshFollower struct {
+	call     func(context.Context, string, executionPauseCommandConfig) (daemoncompose.ExecutionPauseStatus, error)
+	dbPath   string
+	interval time.Duration
+	stderr   io.Writer
+}
+
+func (f cordonRefreshFollower) follow(
+	ctx context.Context, saved cordonRefreshSaved, report cordonRefreshReport,
+) (cordonRefreshReport, error) {
+	recovery := fmt.Sprintf(cordonRefreshRecovery, f.dbPath, f.dbPath)
+	if saved.OwnedPause != 0 {
+		_, _ = fmt.Fprintln(f.stderr, "settings refresh-cordon: saved; prod starts no new work and restarts once its running work finishes")
+		if err := f.awaitRelease(ctx); err != nil {
+			return report, fmt.Errorf("%w; %s", err, recovery)
+		}
+	}
+	owned := saved.OwnedPause
+	resumed, err := f.call(ctx, f.dbPath, executionPauseCommandConfig{
+		DBPath: f.dbPath, Action: executionPauseResume, OwnedPause: &owned,
+	})
+	if err != nil {
+		return report, fmt.Errorf("restart prod: %w; the pins stay saved. Check freesided execution status -db %s before resuming", err, f.dbPath)
+	}
+	status := resumed
+	if resumed.Restarting {
+		_, _ = fmt.Fprintln(f.stderr, "settings refresh-cordon: prod restarts with execution and proves the cordon")
+		status, err = f.awaitRestart(ctx, resumed.StartedAt)
+		if err != nil {
+			return report, fmt.Errorf("%w; the restart goes on without this command: freesided execution status -db %s "+
+				"reports it, and freesided doctor names a failed proof", err, f.dbPath)
+		}
+	}
+	report.Restarted, report.Executes, report.Running = true, status.Executes, status.Cordon
+	switch {
+	case status.Cordon == nil:
+		report.Proof = "pending"
+		report.Next = "prod came back without the cordon; freesided doctor names the start check or setting that keeps it from executing"
+	case status.Cordon.Pins != report.Pins:
+		return report, errors.New("prod came back running other pins than this refresh saved; " +
+			"the settings changed during the refresh: run it again")
+	case status.Cordon.Proof == "":
+		report.Proof = "pending"
+		report.Next = "no proof is recorded yet under the running configuration; freesided doctor reports it"
+	default:
+		report.Proof = string(status.Cordon.Proof)
+		if status.Cordon.Proof != domain.ConformancePassed {
+			report.Next = "work that needs the local cordon stays held; the daemon's log and freesided doctor name the check that failed"
+		}
+	}
+	return report, nil
+}
+
+func (f cordonRefreshFollower) awaitRelease(ctx context.Context) error {
+	for {
+		status, err := f.call(ctx, f.dbPath, executionPauseCommandConfig{DBPath: f.dbPath, Action: executionPauseStatus})
+		if err == nil {
+			if status.Pause == nil {
+				return errors.New("the pause this refresh took was cleared before prod released it")
+			}
+			if executionPauseHandedOver(status) && !status.Checking {
+				return nil
+			}
+		}
+		if err := f.wait(ctx); err != nil {
+			return errors.New("stopped waiting for prod's running work; prod still finishes the pause")
+		}
+	}
+}
+
+func (f cordonRefreshFollower) awaitRestart(
+	ctx context.Context, before time.Time,
+) (daemoncompose.ExecutionPauseStatus, error) {
+	for {
+		status, err := f.call(ctx, f.dbPath, executionPauseCommandConfig{DBPath: f.dbPath, Action: executionPauseStatus})
+		if err == nil && !status.StartedAt.Equal(before) && !status.Checking {
+			return status, nil
+		}
+		if err := f.wait(ctx); err != nil {
+			return daemoncompose.ExecutionPauseStatus{}, errors.New("stopped waiting for prod's restart")
+		}
+	}
+}
+
+func (f cordonRefreshFollower) wait(ctx context.Context) error {
+	timer := time.NewTimer(f.interval)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }

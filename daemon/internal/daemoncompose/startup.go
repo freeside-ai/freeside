@@ -152,6 +152,13 @@ func (b *StartupBindings) ProjectReadinessGate(ctx context.Context, tx *store.Re
 	return gate(ctx, tx, project)
 }
 
+func (b *StartupBindings) composedCordon() *ComposedCordon {
+	if claude := b.claude.Load(); claude != nil {
+		return claude.cordon
+	}
+	return nil
+}
+
 func (b *StartupBindings) Agents() *engine.AgentSelection {
 	if claude := b.claude.Load(); claude != nil {
 		return claude.env.Agents

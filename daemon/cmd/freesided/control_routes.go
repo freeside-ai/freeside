@@ -167,6 +167,11 @@ func (s pairingControlSocket) RegisterRoutes(in daemoncompose.ControlRouteInputs
 		in.ProjectReadinessGate)
 	s.pairing.registerPerfRoutes(s.pairing.mux, in.Store, in.Shutdown, s.flight)
 	s.pairing.registerCheckHostRoute(s.pairing.mux, hostCheckerFor(in.HostChecks))
+	var pauseControl *daemoncompose.ExecutionPauseControl
+	if s.environment == environmentProd {
+		pauseControl = in.ExecutionPause
+	}
+	s.pairing.registerCordonRefreshRoute(s.pairing.mux, in.Store, pauseControl)
 	if s.environment == environmentProd {
 		s.pairing.registerExecutionPauseRoute(s.pairing.mux, in.ExecutionPause)
 		s.pairing.registerOnboardRoute(s.pairing.mux, in.Onboard)

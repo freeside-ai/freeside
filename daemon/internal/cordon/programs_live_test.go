@@ -29,6 +29,11 @@ func TestLiveProgramQuestions(t *testing.T) {
 	t.Run("inside a launch", func(t *testing.T) {
 		f := newHostFixture(t)
 		f.cfg.AgentCLI = cli
+		agentDigest, err := fileSHA256(cli)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.cfg.AgentCLISHA256 = agentDigest
 		if f.cfg.CodexCLI = cfg.CodexCLI; f.cfg.CodexCLI != "" {
 			digest, err := fileSHA256(f.cfg.CodexCLI)
 			if err != nil {

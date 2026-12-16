@@ -288,8 +288,11 @@ func (h *hostTrouble) reason(
 	case domain.ExecutionHostProofNotCurrent:
 		closes = "cordoned launches"
 		what = "its proof of the cordoned class failed or lapsed"
-		next = "The daemon's log and `freesided doctor` name the check that failed. The scheduled doctor pass proves the " +
-			"host again. Simulator and desktop-control launches go by their own proofs."
+		next = "The daemon's log and `freesided doctor` name the check that failed. "
+		if host.ID == domain.DaemonHostID {
+			next += "For a CLI pin failure after a vendor update, `freesided settings refresh-cordon` pins the installed build and proves it again. "
+		}
+		next += "The scheduled doctor pass proves the host again. Simulator and desktop-control launches go by their own proofs."
 	case domain.ExecutionHostLost, domain.ExecutionHostCordonedCountFull,
 		domain.ExecutionHostMemoryPressure, domain.ExecutionHostNoDesktopControl, domain.ExecutionHostNoSimulator:
 	}

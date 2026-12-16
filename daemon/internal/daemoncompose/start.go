@@ -418,14 +418,15 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 		executionPause = &ExecutionPauseControl{
 			store: st, readiness: attention.RestartReadiness, restart: d.RequestRestart,
 			now: nowOrWallClock(cfg.Now), composes: gated.Runs(), checks: &late.checks,
+			started: nowOrWallClock(cfg.Now)().UTC(), cordon: late.composedCordon,
 		}
 	}
-	pairing.Configure(d.Readiness().APIURL, attention.MintPairingCode)
-	pairing.RegisterStartRoutes(StartRouteInputs{Attention: attention, ExecutionPause: executionPause})
 	composesDriver := cfg.FakeDriverEnabled || cfg.Claude != nil || cfg.Scenario != nil
 	if err := late.checks.begin(parent, st, composesDriver, nowOrWallClock(cfg.Now)()); err != nil {
 		return nil, err
 	}
+	pairing.Configure(d.Readiness().APIURL, attention.MintPairingCode)
+	pairing.RegisterStartRoutes(StartRouteInputs{Attention: attention, ExecutionPause: executionPause})
 	if err := liftUpdateDrainAtStart(parent, updateDrain, logger); err != nil {
 		return nil, err
 	}
