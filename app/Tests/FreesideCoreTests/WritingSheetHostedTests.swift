@@ -136,6 +136,42 @@
             #expect(hosted.window.attachedSheet == nil)
         }
 
+        @Test func aClosureRevisionNeedsAChangeAndAnUnsentOneStaysOpen() async throws {
+            let facts = try #require(
+                AttentionFixtures.effectProposalFacts(for: AttentionFixtures.fixture(type: .effect_proposal)))
+            let original = try #require(facts.source_issue_closure?.value1.resolves)
+            let sends = Box<[Bool]>([])
+            let accepts = Box(false)
+            let submit: (Components.Schemas.EffectProposalRevisionInput) async -> Bool = {
+                sends.value.append($0.source_issue_closure.resolves)
+                return accepts.value
+            }
+            let unchanged = try await HostedSheet(size: CGSize(width: 960, height: 640)) {
+                EffectProposalRevisionSheet(facts: facts, submit: submit)
+            }
+            try unchanged.press(36, "\r")
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(sends.value.isEmpty)
+            #expect(unchanged.window.attachedSheet != nil)
+            unchanged.close()
+
+            let changed = try await HostedSheet(size: CGSize(width: 960, height: 640)) {
+                EffectProposalRevisionSheet(facts: facts, resolves: !original, submit: submit)
+            }
+            defer { changed.close() }
+            try await changed.sheet.pressButton("Approve")
+            await settle { !sends.value.isEmpty }
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(sends.value == [!original])
+            #expect(changed.window.attachedSheet != nil)
+
+            accepts.value = true
+            try await changed.sheet.pressButton("Approve")
+            await settle { changed.window.attachedSheet == nil }
+            #expect(changed.window.attachedSheet == nil)
+            #expect(sends.value == [!original, !original])
+        }
+
         private func newTask(
             _ size: CGSize,
             draftStore: NewTaskDraftStore = NewTaskDraftStore(deploymentID: "deployment", deviceID: "device"),

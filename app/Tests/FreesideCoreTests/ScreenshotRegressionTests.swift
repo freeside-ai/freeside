@@ -4593,41 +4593,49 @@
             surfaces.append(
                 Surface(
                     name: "task-proposal-revision-sheet",
-                    width: 480,
+                    width: 520,
                     view: AnyView(
-                        TaskProposalRevisionSheet(facts: taskProposalFacts) { _ in true }
-                            .screenshotContent())))
+                        TaskProposalRevisionSheet(
+                            facts: taskProposalFacts, proposalName: "Repair the acceptance rig",
+                            rendersInteractiveControls: false
+                        ) { _ in true })))
             surfaces.append(
                 Surface(
                     name: "task-proposal-revision-sheet-phone",
                     width: 390,
                     view: AnyView(
-                        TaskProposalRevisionSheet(facts: taskProposalFacts) { _ in true }
-                            .screenshotContent())))
+                        TaskProposalRevisionSheet(
+                            facts: taskProposalFacts, proposalName: "Repair the acceptance rig",
+                            rendersInteractiveControls: false
+                        ) { _ in true })))
             surfaces.append(
                 Surface(
                     name: "task-proposal-revision-sheet-dark",
-                    width: 480,
+                    width: 520,
                     colorScheme: .dark,
                     view: AnyView(
-                        TaskProposalRevisionSheet(facts: taskProposalFacts) { _ in true }
-                            .screenshotContent())))
+                        TaskProposalRevisionSheet(
+                            facts: taskProposalFacts, proposalName: "Repair the acceptance rig",
+                            rendersInteractiveControls: false
+                        ) { _ in true })))
             surfaces.append(
                 Surface(
                     name: "task-proposal-revision-sheet-phone-dark",
                     width: 390,
                     colorScheme: .dark,
                     view: AnyView(
-                        TaskProposalRevisionSheet(facts: taskProposalFacts) { _ in true }
-                            .screenshotContent())))
+                        TaskProposalRevisionSheet(
+                            facts: taskProposalFacts, proposalName: "Repair the acceptance rig",
+                            rendersInteractiveControls: false
+                        ) { _ in true })))
 
             let effectProposalFacts = try #require(
                 AttentionFixtures.effectProposalFacts(
                     for: AttentionFixtures.fixture(type: .effect_proposal)))
             for (suffix, width, scheme) in [
-                ("", CGFloat(480), ColorScheme.light),
+                ("", CGFloat(520), ColorScheme.light),
                 ("-phone", CGFloat(390), ColorScheme.light),
-                ("-dark", CGFloat(480), ColorScheme.dark),
+                ("-dark", CGFloat(520), ColorScheme.dark),
                 ("-phone-dark", CGFloat(390), ColorScheme.dark),
             ] {
                 surfaces.append(
@@ -4636,8 +4644,12 @@
                         width: width,
                         colorScheme: scheme,
                         view: AnyView(
-                            EffectProposalRevisionSheet(facts: effectProposalFacts) { _ in true }
-                                .screenshotContent())))
+                            EffectProposalRevisionSheet(
+                                facts: effectProposalFacts,
+                                resolves: scheme == .dark
+                                    ? !(effectProposalFacts.source_issue_closure?.value1.resolves ?? false) : nil,
+                                rendersInteractiveControls: false
+                            ) { _ in true })))
             }
 
             let recommendedEffect = AttentionFixtures.recommendedEffectProposal()
@@ -4756,13 +4768,13 @@
             surfaces.append(
                 Surface(
                     name: "task-proposal-snooze-sheet",
-                    width: 480,
+                    width: 520,
                     view: AnyView(
                         TaskProposalSnoozeSheet(
                             now: screenshotNow,
+                            proposalName: "Repair the acceptance rig",
                             screenshotTimeZone: screenshotTimeZone
-                        ) { _ in true }
-                        .screenshotContent())))
+                        ) { _ in true })))
             surfaces.append(
                 Surface(
                     name: "task-proposal-snooze-sheet-phone",
@@ -4770,20 +4782,20 @@
                     view: AnyView(
                         TaskProposalSnoozeSheet(
                             now: screenshotNow,
+                            proposalName: "Repair the acceptance rig",
                             screenshotTimeZone: screenshotTimeZone
-                        ) { _ in true }
-                        .screenshotContent())))
+                        ) { _ in true })))
             surfaces.append(
                 Surface(
                     name: "task-proposal-snooze-sheet-dark",
-                    width: 480,
+                    width: 520,
                     colorScheme: .dark,
                     view: AnyView(
                         TaskProposalSnoozeSheet(
                             now: screenshotNow,
+                            proposalName: "Repair the acceptance rig",
                             screenshotTimeZone: screenshotTimeZone
-                        ) { _ in true }
-                        .screenshotContent())))
+                        ) { _ in true })))
             surfaces.append(
                 Surface(
                     name: "task-proposal-snooze-sheet-phone-dark",
@@ -4792,9 +4804,9 @@
                     view: AnyView(
                         TaskProposalSnoozeSheet(
                             now: screenshotNow,
+                            proposalName: "Repair the acceptance rig",
                             screenshotTimeZone: screenshotTimeZone
-                        ) { _ in true }
-                        .screenshotContent())))
+                        ) { _ in true })))
             if let selected = inbox.first?.item {
                 let bannerDetail = DecisionDetailView(
                     store: store,

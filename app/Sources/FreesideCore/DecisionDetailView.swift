@@ -97,6 +97,10 @@ struct DecisionDetailView: View {
         var id: String { "\(action.rawValue)@\(reviewedSnapshot.item.item_version)" }
     }
 
+    private var proposalName: String? {
+        (model.snapshot?.item).flatMap { AttentionDisplay.rowContext($0).workUnit?.value }
+    }
+
     enum ProposalEditor: String, Identifiable {
         case revision
         case effectRevision
@@ -312,7 +316,7 @@ struct DecisionDetailView: View {
                 switch editor {
                 case .revision:
                     if let facts = model.proposalFacts {
-                        TaskProposalRevisionSheet(facts: facts) { revision in
+                        TaskProposalRevisionSheet(facts: facts, proposalName: proposalName) { revision in
                             await model.submitTaskProposalRevision(revision)
                         }
                     }
@@ -323,7 +327,7 @@ struct DecisionDetailView: View {
                         }
                     }
                 case .snooze:
-                    TaskProposalSnoozeSheet { until in
+                    TaskProposalSnoozeSheet(proposalName: proposalName) { until in
                         await model.snooze(until: until)
                     }
                 }

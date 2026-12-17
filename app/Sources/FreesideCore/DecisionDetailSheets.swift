@@ -10,27 +10,120 @@ private typealias CardScale = DecisionCardComposition.Scale
     import AppKit
 #endif
 
-struct TaskProposalRevisionSheet: View {
-    private static var header: FreesideSheetHeader {
-        FreesideSheetHeader(eyebrow: "Start with changes", ask: "What should change before it starts?")
+private struct ProposalSheet<Fields: View>: View {
+    static var submittingSentence: String { "Sending. Nothing changes until the daemon confirms it." }
+
+    let title: String
+    let context: String?
+    let submitLabel: String
+    let hint: String
+    let isReady: Bool
+    var notSent = "This wasn't sent. Your changes are still here, so you can try again."
+    let rendersInteractiveControls: Bool
+    let submit: () async -> Bool
+    @ViewBuilder let fields: Fields
+    @Environment(\.dismiss) private var dismiss
+    @State private var isSubmitting = false
+    @State private var wasNotSent = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ReaderSheetScroll(scrolls: rendersInteractiveControls) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ReaderSheetHeader(title: title, context: context)
+                    VStack(alignment: .leading, spacing: 14) {
+                        fields.disabled(isSubmitting)
+                        if isSubmitting {
+                            ReaderSheetNote(text: Self.submittingSentence)
+                        } else if wasNotSent {
+                            ReaderSheetNote(text: notSent, color: .waxText)
+                        } else {
+                            ReaderSheetNote(text: hint)
+                        }
+                    }
+                    .padding(.horizontal, ReaderSheetScale.inset)
+                    .padding(.bottom, 20)
+                }
+            }
+            FreesideSheetActionRow(
+                submitLabel: submitLabel, isSubmitEnabled: isReady && !isSubmitting, placement: .trailing,
+                submit: performSubmit, cancel: { dismiss() })
+        }
+        .readerSheet(width: rendersInteractiveControls ? ReaderSheetScale.formWidth : nil)
     }
 
-    @Environment(\.dismiss) private var dismiss
+    private func performSubmit() {
+        guard isReady, !isSubmitting else { return }
+        isSubmitting = true
+        wasNotSent = false
+        Task {
+            let didClaimCommand = await submit()
+            isSubmitting = false
+            wasNotSent = !didClaimCommand
+            if didClaimCommand { dismiss() }
+        }
+    }
+}
+
+private struct SheetSwitch: View {
+    let title: String
+    @Binding var isOn: Bool
+    let rendersInteractiveControls: Bool
+
+    var body: some View {
+        Group {
+            if rendersInteractiveControls {
+                Toggle(isOn: $isOn) { label }
+                    .toggleStyle(.switch)
+                    .tint(.accentText)
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    label
+                    Text(isOn ? "On" : "Off")
+                        .font(FreesideFont.readerBody)
+                        .foregroundStyle(Color.inkDim)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+    }
+
+    private var label: some View {
+        Text(title)
+            .font(FreesideFont.readerChoice)
+            .foregroundStyle(Color.ink)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct TaskProposalRevisionSheet: View {
+    static let costRule = "Expected cost must be a whole number from 1 to 1,000,000 units."
+    static let unchangedRule = "Change at least one of these to start with changes."
+    static let readyNote = "The task starts from this revised proposal, which replaces the original."
+
     @State private var expectedCostText: String
     @State private var componentCount: Int
     @State private var touchesControlPlane: Bool
-    @State private var isSubmitting = false
+    @FocusState private var isCostFocused: Bool
     private let originalFacts: Components.Schemas.TaskProposalFactsSnapshot
+    private let proposalName: String?
+    private let rendersInteractiveControls: Bool
     let submit: (Components.Schemas.TaskProposalRevisionInput) async -> Bool
 
     init(
         facts: Components.Schemas.TaskProposalFactsSnapshot,
+        proposalName: String? = nil,
+        rendersInteractiveControls: Bool = true,
         submit: @escaping (Components.Schemas.TaskProposalRevisionInput) async -> Bool
     ) {
         _expectedCostText = State(initialValue: String(facts.expected_cost_units))
         _componentCount = State(initialValue: facts.scope.component_count)
         _touchesControlPlane = State(initialValue: facts.scope.touches_control_plane)
         originalFacts = facts
+        self.proposalName = proposalName
+        self.rendersInteractiveControls = rendersInteractiveControls
         self.submit = submit
     }
 
@@ -45,223 +138,159 @@ struct TaskProposalRevisionSheet: View {
             touchesControlPlane: touchesControlPlane)
     }
 
+    private var hint: String {
+        if DecisionDetailView.parseExpectedCost(expectedCostText) == nil { return Self.costRule }
+        return revision == nil ? Self.unchangedRule : Self.readyNote
+    }
+
+    private var intent: String {
+        switch originalFacts.intent {
+        case .implement_subject: "Implement subject"
+        }
+    }
+
+    private func submitRevision() async -> Bool {
+        guard let revision else { return false }
+        return await submit(revision)
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            Self.header
-            Form {
-                LabeledContent("Intent", value: "Implement subject")
-                    .listRowBackground(Color.ground2)
-                LabeledContent("Expected cost (units)") {
-                    expectedCostField
-                }
-                .listRowBackground(Color.ground2)
-                Stepper("Components: \(componentCount)", value: $componentCount, in: 1...32)
-                    .listRowBackground(Color.ground2)
-                LabeledContent(
-                    "Declared paths", value: "\(originalFacts.scope.declared_path_count)"
-                )
-                .listRowBackground(Color.ground2)
-                Toggle("Touches control plane", isOn: $touchesControlPlane)
-                    .listRowBackground(Color.ground2)
+        ProposalSheet(
+            title: "Start With Changes", context: proposalName, submitLabel: "Start Task", hint: hint,
+            isReady: revision != nil, rendersInteractiveControls: rendersInteractiveControls,
+            submit: submitRevision
+        ) {
+            VStack(alignment: .leading, spacing: 0) {
+                ReaderSheetField(label: "Intent") { Text(intent) }
+                ReaderSheetField(label: "Declared Paths") { Text("\(originalFacts.scope.declared_path_count)") }
             }
-            .formStyle(.grouped)
-            .font(FreesideFont.body)
-            .foregroundStyle(Color.ink)
-            .tint(.accentText)
-            .scrollContentBackground(.hidden)
-
-            FreesideSheetActionRow(
-                submitLabel: "Submit",
-                isSubmitEnabled: revision != nil && !isSubmitting,
-                submit: performSubmit,
-                cancel: { dismiss() })
-        }
-        .background(Color.ground)
-        .freesideSheetPresentation()
-        .frame(minWidth: 380, minHeight: 280)
-    }
-
-    private func performSubmit() {
-        guard !isSubmitting, let revision else { return }
-        isSubmitting = true
-        Task {
-            let didClaimCommand = await submit(revision)
-            isSubmitting = false
-            if didClaimCommand {
-                dismiss()
+            .padding(.horizontal, -16)
+            VStack(alignment: .leading, spacing: 0) {
+                ReaderSheetField(label: "Expected Cost (Units)") { expectedCostField }
+                ReaderRule().padding(.horizontal, 6)
+                ReaderSheetField(label: "Components") { componentStepper }
+                ReaderRule().padding(.horizontal, 6)
+                SheetSwitch(
+                    title: "Touches Control Plane", isOn: $touchesControlPlane,
+                    rendersInteractiveControls: rendersInteractiveControls)
             }
+            .readerBlock()
         }
     }
 
-    func screenshotContent() -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Self.header
-            VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 8) {
-                    KeywordLabel(text: "Intent")
-                    Text("Implement subject")
-                    Divider()
-                    KeywordLabel(text: "Expected cost")
-                    Text("\(expectedCostText) units")
-                    Divider()
-                    KeywordLabel(text: "Components")
-                    Text("\(componentCount)")
-                    Divider()
-                    KeywordLabel(text: "Declared paths")
-                    Text("\(originalFacts.scope.declared_path_count)")
-                    Divider()
-                    KeywordLabel(text: "Touches control plane")
-                    Text(touchesControlPlane ? "Yes" : "No")
-                }
-                .font(FreesideFont.body)
-                .padding(14)
-                .freesideCard()
-                Text("Expected cost must be a whole number from 1 to 1,000,000 units.")
-                    .font(FreesideFont.cardBody)
-                    .foregroundStyle(Color.inkDim)
-            }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 16)
-            FreesideSheetActionRow(
-                submitLabel: "Submit",
-                isSubmitEnabled: revision != nil,
-                submit: {}, cancel: {})
+    @ViewBuilder private var componentStepper: some View {
+        if rendersInteractiveControls {
+            Stepper("\(componentCount)", value: $componentCount, in: 1...32)
+                .accessibilityLabel("Components")
+                .accessibilityValue("\(componentCount)")
+        } else {
+            Text("\(componentCount)")
         }
-        .frame(maxWidth: 560, alignment: .leading)
-        .foregroundStyle(Color.ink)
-        .background(Color.ground)
     }
 
     @ViewBuilder private var expectedCostField: some View {
-        let field = TextField("Expected cost", text: $expectedCostText)
-            .labelsHidden()
-            .accessibilityLabel("Expected cost")
-            .multilineTextAlignment(.trailing)
-
-        #if os(iOS)
-            field.keyboardType(.numberPad)
-        #else
-            field
-        #endif
+        Group {
+            if rendersInteractiveControls {
+                TextField("Expected cost", text: $expectedCostText)
+                    .labelsHidden()
+                    .textFieldStyle(.plain)
+                    .focused($isCostFocused)
+                    .accessibilityLabel("Expected cost")
+                    #if os(iOS)
+                        .keyboardType(.numberPad)
+                    #endif
+            } else {
+                Text(expectedCostText).frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.ground))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(isCostFocused ? Color.accentBorder : Color.itemBorder, lineWidth: 1)
+        }
     }
 }
 
 struct EffectProposalRevisionSheet: View {
-    private static var header: FreesideSheetHeader {
-        FreesideSheetHeader(eyebrow: "Approve with changes", ask: "Should merging close the issue?")
-    }
-
-    @Environment(\.dismiss) private var dismiss
     @State private var resolves: Bool
-    @State private var isSubmitting = false
     private let originalFacts: Components.Schemas.EffectProposalFactsSnapshot
+    private let rendersInteractiveControls: Bool
     let submit: (Components.Schemas.EffectProposalRevisionInput) async -> Bool
 
     init(
         facts: Components.Schemas.EffectProposalFactsSnapshot,
+        resolves: Bool? = nil,
+        rendersInteractiveControls: Bool = true,
         submit: @escaping (Components.Schemas.EffectProposalRevisionInput) async -> Bool
     ) {
-        _resolves = State(initialValue: facts.source_issue_closure?.value1.resolves ?? false)
+        _resolves = State(initialValue: resolves ?? facts.source_issue_closure?.value1.resolves ?? false)
         originalFacts = facts
+        self.rendersInteractiveControls = rendersInteractiveControls
         self.submit = submit
     }
 
-    private var toggleTitle: String {
-        guard let closure = originalFacts.source_issue_closure?.value1 else {
-            return "Close the issue when this PR merges"
-        }
-        return "Close #\(closure.target.issue_number) when this PR merges"
-    }
+    private var closure: Components.Schemas.SourceIssueClosureFacts? { originalFacts.source_issue_closure?.value1 }
+
+    private var issue: String { closure.map { "#\($0.target.issue_number)" } ?? "the issue" }
 
     private var revision: Components.Schemas.EffectProposalRevisionInput? {
         DecisionDetailView.effectProposalRevision(from: originalFacts, resolves: resolves)
     }
 
+    private var hint: String {
+        guard revision == nil else {
+            return "Approving with changes flips only whether the pull request closes the issue."
+        }
+        return closure?.resolves == true
+            ? "The original proposal closes \(issue) on merge. Turn this off to approve with changes."
+            : "The original proposal leaves \(issue) open on merge. Turn this on to approve with changes."
+    }
+
+    private func submitRevision() async -> Bool {
+        guard let revision else { return false }
+        return await submit(revision)
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            Self.header
-            Form {
-                Toggle(toggleTitle, isOn: $resolves)
-                    .listRowBackground(Color.ground2)
-            }
-            .formStyle(.grouped)
-            .font(FreesideFont.body)
-            .foregroundStyle(Color.ink)
-            .tint(.accentText)
-            .scrollContentBackground(.hidden)
-
-            FreesideSheetActionRow(
-                submitLabel: "Approve",
-                isSubmitEnabled: revision != nil && !isSubmitting,
-                submit: performSubmit,
-                cancel: { dismiss() })
+        ProposalSheet(
+            title: "Approve With Changes",
+            context: closure.map { "Source issue · \($0.target.repo)#\($0.target.issue_number)" },
+            submitLabel: "Approve", hint: hint, isReady: revision != nil,
+            rendersInteractiveControls: rendersInteractiveControls,
+            submit: submitRevision
+        ) {
+            SheetSwitch(
+                title: "Close \(issue) when this pull request merges", isOn: $resolves,
+                rendersInteractiveControls: rendersInteractiveControls
+            )
+            .readerBlock()
         }
-        .background(Color.ground)
-        .freesideSheetPresentation()
-        .frame(minWidth: 380, minHeight: 220)
-    }
-
-    private func performSubmit() {
-        guard !isSubmitting, let revision else { return }
-        isSubmitting = true
-        Task {
-            let didClaimCommand = await submit(revision)
-            isSubmitting = false
-            if didClaimCommand {
-                dismiss()
-            }
-        }
-    }
-
-    func screenshotContent() -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Self.header
-            VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 8) {
-                    KeywordLabel(text: "On merge")
-                    Text(resolves ? "Closes the issue" : "Doesn't close the issue")
-                    Divider()
-                    Text(toggleTitle)
-                }
-                .font(FreesideFont.body)
-                .padding(14)
-                .freesideCard()
-                Text("Approving with changes flips only whether the pull request closes the issue.")
-                    .font(FreesideFont.cardBody)
-                    .foregroundStyle(Color.inkDim)
-            }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 16)
-            FreesideSheetActionRow(
-                submitLabel: "Approve",
-                isSubmitEnabled: revision != nil,
-                submit: {}, cancel: {})
-        }
-        .frame(maxWidth: 560, alignment: .leading)
-        .foregroundStyle(Color.ink)
-        .background(Color.ground)
     }
 }
 
 struct TaskProposalSnoozeSheet: View {
-    private static var header: FreesideSheetHeader {
-        FreesideSheetHeader(eyebrow: "Snooze proposal", ask: "When should this proposal return?")
-    }
+    static let returnNote = "The proposal becomes active again at this time."
+    static let passedNote = "That time has passed. Pick a later one."
+    static let notSentNote = "This wasn't sent, so the proposal is still active. You can try again."
 
-    @Environment(\.dismiss) private var dismiss
     @State private var until: Date
-    @State private var isSubmitting = false
+    @State private var hasPassed = false
     let now: Date
-    private let screenshotTimeZone: TimeZone
+    private let proposalName: String?
+    private let screenshotTimeZone: TimeZone?
     let submit: (Date) async -> Bool
 
     init(
         now: Date = Date(),
-        screenshotTimeZone: TimeZone = .current,
+        proposalName: String? = nil,
+        screenshotTimeZone: TimeZone? = nil,
         submit: @escaping (Date) async -> Bool
     ) {
         self.now = now
         _until = State(initialValue: now.addingTimeInterval(60 * 60))
+        self.proposalName = proposalName
         self.screenshotTimeZone = screenshotTimeZone
         self.submit = submit
     }
@@ -270,80 +299,44 @@ struct TaskProposalSnoozeSheet: View {
         until > now
     }
 
-    private var formattedScreenshotUntil: String {
+    var body: some View {
+        ProposalSheet(
+            title: "Snooze Proposal", context: proposalName, submitLabel: "Snooze",
+            hint: Self.returnNote, isReady: Self.isValidSnooze(until: until, now: now),
+            notSent: hasPassed ? Self.passedNote : Self.notSentNote,
+            rendersInteractiveControls: screenshotTimeZone == nil, submit: snooze
+        ) {
+            ReaderSheetField(label: "Snooze Until") {
+                if let screenshotTimeZone {
+                    Text(Self.formatted(until, in: screenshotTimeZone))
+                } else {
+                    DatePicker(
+                        "Snooze until", selection: $until, in: now..., displayedComponents: [.date, .hourAndMinute]
+                    )
+                    .labelsHidden()
+                    .tint(.accentText)
+                }
+            }
+            .readerBlock()
+            .onChange(of: until) { hasPassed = false }
+        }
+    }
+
+    private func snooze() async -> Bool {
+        guard Self.isValidSnooze(until: until, now: Date()) else {
+            hasPassed = true
+            return false
+        }
+        return await submit(until)
+    }
+
+    private static func formatted(_ date: Date, in timeZone: TimeZone) -> String {
         let formatter = DateFormatter()
         formatter.dateStyle = .medium
         formatter.timeStyle = .short
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = screenshotTimeZone
-        return formatter.string(from: until)
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Self.header
-            Form {
-                DatePicker(
-                    "Snooze until", selection: $until, in: now...,
-                    displayedComponents: [.date, .hourAndMinute]
-                )
-                .listRowBackground(Color.ground2)
-            }
-            .formStyle(.grouped)
-            .font(FreesideFont.body)
-            .foregroundStyle(Color.ink)
-            .tint(.accentText)
-            .scrollContentBackground(.hidden)
-
-            FreesideSheetActionRow(
-                submitLabel: "Snooze",
-                isSubmitEnabled: Self.isValidSnooze(until: until, now: Date()) && !isSubmitting,
-                submit: performSubmit,
-                cancel: { dismiss() })
-        }
-        .background(Color.ground)
-        .freesideSheetPresentation()
-        .frame(minWidth: 380, minHeight: 220)
-    }
-
-    private func performSubmit() {
-        guard !isSubmitting, Self.isValidSnooze(until: until, now: Date()) else { return }
-        let chosenUntil = until
-        isSubmitting = true
-        Task {
-            let didClaimCommand = await submit(chosenUntil)
-            isSubmitting = false
-            if didClaimCommand {
-                dismiss()
-            }
-        }
-    }
-
-    func screenshotContent() -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Self.header
-            VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 8) {
-                    KeywordLabel(text: "Snooze until")
-                    Text(formattedScreenshotUntil)
-                }
-                .font(FreesideFont.body)
-                .padding(14)
-                .freesideCard()
-                Text("The proposal becomes active again at this date or time.")
-                    .font(FreesideFont.cardBody)
-                    .foregroundStyle(Color.inkDim)
-            }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 16)
-            FreesideSheetActionRow(
-                submitLabel: "Snooze",
-                isSubmitEnabled: Self.isValidSnooze(until: until, now: now),
-                submit: {}, cancel: {})
-        }
-        .frame(maxWidth: 560, alignment: .leading)
-        .foregroundStyle(Color.ink)
-        .background(Color.ground)
+        formatter.timeZone = timeZone
+        return formatter.string(from: date)
     }
 }
 
