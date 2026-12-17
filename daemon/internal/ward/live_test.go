@@ -1102,7 +1102,7 @@ func TestLiveLeasedMutationAndReadOnlyProbe(t *testing.T) {
 		})
 	})
 
-	leaser := &fakeLeaser{}
+	leaser := &fakeLeaser{volume: leasedVolume}
 	cfg := Config{
 		ProviderEndpoints: []string{"api.anthropic.com:443"},
 		ExporterImage:     liveExporterImage(t),
