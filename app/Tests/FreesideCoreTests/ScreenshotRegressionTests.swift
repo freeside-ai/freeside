@@ -1893,6 +1893,15 @@
                                     .background(Color.ground)
                                     .environment(\.pinnedNow, state.now))))
                 }
+                if state == .usage || state == .unconfirmed {
+                    surfaces.append(
+                        Surface(
+                            name: state.surface + "-phone-320", width: 320,
+                            view: AnyView(
+                                UsagePage(model: stateModel, client: .iPhone)
+                                    .background(Color.ground)
+                                    .environment(\.pinnedNow, state.now))))
+                }
             }
 
             let hostedSubscription = try #require(
