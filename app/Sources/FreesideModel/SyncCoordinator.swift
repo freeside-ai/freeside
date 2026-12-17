@@ -3,6 +3,22 @@ import FreesideAPI
 import Observation
 import OpenAPIRuntime
 
+public enum UpdateDrainProgress: Equatable, Sendable {
+    case workRunning
+    case noWorkReported
+
+    init?(
+        _ readiness: Components.Schemas.RestartReadiness, matching stop: Components.Schemas.UnattendedStop
+    ) {
+        guard let since = stop.since, readiness.drain?.value1.since == since else { return nil }
+        switch (readiness.ready, readiness.blockers.isEmpty) {
+        case (false, false): self = .workRunning
+        case (true, true): self = .noWorkReported
+        case (true, false), (false, true): return nil
+        }
+    }
+}
+
 @MainActor
 @Observable
 public final class SyncCoordinator {
@@ -56,7 +72,11 @@ public final class SyncCoordinator {
         didSet { if runs != oldValue { listInputsVersion &+= 1 } }
     }
     public private(set) var schedules: [Components.Schemas.ScheduleSnapshot] = []
-    public private(set) var unattendedOperation: Components.Schemas.UnattendedOperationSnapshot?
+    public private(set) var unattendedOperation: Components.Schemas.UnattendedOperationSnapshot? {
+        didSet { if unattendedOperation != oldValue { updateDrainProgress = nil } }
+    }
+    public private(set) var updateDrainProgress: UpdateDrainProgress?
+    @ObservationIgnored private(set) var updateDrainRead: Task<Void, Never>?
     public private(set) var agentCatalog: Components.Schemas.AgentCatalog?
     public private(set) var configuredProjects: [Components.Schemas.ConfiguredProject]? {
         didSet { if configuredProjects != oldValue { listInputsVersion &+= 1 } }
@@ -506,7 +526,26 @@ public final class SyncCoordinator {
                 settleUsageCommand()
                 settleParkedTaskMove()
                 settleTaskLineChange()
+                refreshUpdateDrainProgress()
             }
+        }
+    }
+
+    private func refreshUpdateDrainProgress() {
+        if let unanswered = updateDrainRead {
+            unanswered.cancel()
+            updateDrainRead = nil
+            updateDrainProgress = nil
+        }
+        guard let drain = unattendedOperation?.stops.first(where: { $0.kind == .update_drain }) else { return }
+        let round = syncGeneration
+        updateDrainRead = Task { [weak self, client = store.client] in
+            let readiness = try? await client.getRestartReadiness().ok.body.json
+            guard !Task.isCancelled, let self else { return }
+            updateDrainRead = nil
+            let isLatestRound = round == syncGeneration
+            updateDrainProgress =
+                isLatestRound ? readiness.flatMap { UpdateDrainProgress($0, matching: drain) } : nil
         }
     }
 
@@ -1073,6 +1112,7 @@ public final class SyncCoordinator {
         settleUsageCommand()
         settleParkedTaskMove()
         settleTaskLineChange()
+        refreshUpdateDrainProgress()
         persistSnapshot()
         return true
     }
@@ -1082,6 +1122,7 @@ public final class SyncCoordinator {
     }
 
     private func publish(_ freshness: InboxStore.Freshness) {
+        if freshness != store.freshness { updateDrainProgress = nil }
         store.publish(freshness)
     }
 

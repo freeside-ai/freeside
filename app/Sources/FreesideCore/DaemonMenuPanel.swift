@@ -48,14 +48,6 @@
                 self.actionTitle = actionTitle
                 self.itemID = itemID
             }
-
-            init(startChecksSentence: String) {
-                self.keyword = "Checking"
-                self.tone = .neutral
-                self.sentence = startChecksSentence
-                self.actionTitle = nil
-                self.itemID = nil
-            }
         }
 
         public struct Actions {

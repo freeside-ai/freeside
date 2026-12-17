@@ -28,6 +28,7 @@ struct UnattendedGatePresentation: Equatable {
         freshness: InboxStore.Freshness,
         lastUpdatedAt: Date?,
         now: Date,
+        updateDrainProgress: UpdateDrainProgress? = nil,
         diagnosticCode: (String) -> String?
     ) -> Self {
         guard let operation else {
@@ -36,7 +37,7 @@ struct UnattendedGatePresentation: Equatable {
         guard
             let stop = UnattendedStoppedPresentation.make(
                 operation: operation, freshness: freshness, lastUpdatedAt: lastUpdatedAt, now: now,
-                reason: { _ in nil }, diagnosticCode: diagnosticCode)
+                updateDrainProgress: updateDrainProgress, reason: { _ in nil }, diagnosticCode: diagnosticCode)
         else {
             let isCurrent = UnattendedStoppedPresentation.isCurrent(
                 freshness: freshness, lastUpdatedAt: lastUpdatedAt, now: now)
@@ -50,35 +51,35 @@ struct UnattendedGatePresentation: Equatable {
         func age(_ since: Date?) -> String {
             since.map { " " + AttentionDisplay.relativeRowTime($0, now: now) + " ago" } ?? ""
         }
-        var line: String
-        let otherStops: Int
+        let line: String
+        var otherStops = stop.additionalStops
         switch stop.cause {
         case .blockingFinding:
             let blocking = operation.stops.filter { $0.kind == .blocking_system_health }
             let findings = blocking.count == 1 ? "finding" : "findings"
             line = lead + age(blocking.compactMap(\.since).min()) + " by \(blocking.count) blocking \(findings) below."
-            otherStops = operation.stops.count - blocking.count
+            otherStops -= blocking.count - 1
         case .operatorStop:
-            line = lead + " by operator decision" + age(operation.stops.first?.since) + "."
-            otherStops = stop.additionalStops
+            line = lead + " by operator decision" + age(stop.since) + "."
         case .startChecks:
             return .init(chip: .checking, isWax: false, line: stop.message)
+        case .updateDrain:
+            line =
+                lead + age(stop.since)
+                + ": the daemon \(stop.isCurrent ? "has" : "had") paused new launches for an update."
+                + stop.drainDetail
         case .unspecified:
-            line = lead + age(operation.stops.first?.since) + "."
-            otherStops = stop.additionalStops
+            line = lead + age(stop.since) + "."
         }
-        if otherStops == 1 {
-            line += " 1 other stop is in force."
-        } else if otherStops > 1 {
-            line += " \(otherStops) other stops are in force."
-        }
-        return .init(chip: .stopped, isWax: stop.isCurrent, line: line)
+        return .init(
+            chip: .stopped, isWax: stop.isCurrent, line: line + stop.trailingSentences(otherStops: otherStops))
     }
 }
 
 struct SystemHealthPane: View {
     let findings: SystemHealthFindings
     let operation: Components.Schemas.UnattendedOperationSnapshot?
+    let updateDrainProgress: UpdateDrainProgress?
     let freshness: InboxStore.Freshness
     let lastUpdatedAt: Date?
     var client: SettingsClient = .current
@@ -88,11 +89,13 @@ struct SystemHealthPane: View {
 
     init(
         findings: SystemHealthFindings, operation: Components.Schemas.UnattendedOperationSnapshot?,
+        updateDrainProgress: UpdateDrainProgress?,
         freshness: InboxStore.Freshness, lastUpdatedAt: Date?, client: SettingsClient = .current,
         openFinding: @escaping (String) -> Void, preferences: ListSectionPreferences
     ) {
         self.findings = findings
         self.operation = operation
+        self.updateDrainProgress = updateDrainProgress
         self.freshness = freshness
         self.lastUpdatedAt = lastUpdatedAt
         self.client = client
@@ -132,6 +135,7 @@ struct SystemHealthPane: View {
     private func gateSection(at now: Date) -> some View {
         let gate = UnattendedGatePresentation.make(
             operation: operation, freshness: freshness, lastUpdatedAt: lastUpdatedAt, now: now,
+            updateDrainProgress: updateDrainProgress,
             diagnosticCode: { itemID in
                 findings.open.first(where: { $0.id == itemID })?.health_diagnostic?.value1.code
             })

@@ -30,6 +30,7 @@ struct StandingNotices: View {
     let lastUpdatedAt: Date?
     let onRePair: (() -> Void)?
     let operation: Components.Schemas.UnattendedOperationSnapshot?
+    var updateDrainProgress: UpdateDrainProgress?
     let reason: (String) -> String?
     var diagnosticCode: (String) -> String? = { _ in nil }
     let onOpenSystemHealth: ((String?) -> Void)?
@@ -50,6 +51,7 @@ struct StandingNotices: View {
                 placement: placement)
             UnattendedStoppedIndicator(
                 operation: operation, freshness: freshness, lastUpdatedAt: lastUpdatedAt,
+                updateDrainProgress: updateDrainProgress,
                 reason: reason, diagnosticCode: diagnosticCode, onOpenSystemHealth: onOpenSystemHealth,
                 placement: placement)
         }

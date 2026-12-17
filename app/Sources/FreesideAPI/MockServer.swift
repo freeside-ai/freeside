@@ -79,6 +79,7 @@ public actor MockServer {
     private var proposalSnoozesByItemID: [String: Date] = [:]
     private var operatorStop: (commandID: String, since: Date)?
     private var updateDrain: (since: Date, forced: Bool)?
+    private var restartBlockers: [Components.Schemas.RestartBlocker] = []
     private var currentTime = Date(timeIntervalSince1970: 1_786_502_645)
     private var revision: Int64 = 1 {
         didSet { if revision != oldValue { releaseRevisionWaiters() } }
@@ -347,6 +348,10 @@ public actor MockServer {
     public func liftUpdateDrain() {
         revision += 1
         updateDrain = nil
+    }
+
+    public func setRestartBlockers(_ blockers: [Components.Schemas.RestartBlocker]) {
+        restartBlockers = blockers
     }
 
     public func setTaskTimeline(_ timeline: Components.Schemas.TaskTimeline) {
@@ -880,9 +885,9 @@ public actor MockServer {
 
     func restartReadiness() -> Components.Schemas.RestartReadiness {
         .init(
-            ready: updateDrain != nil,
+            ready: updateDrain != nil && restartBlockers.isEmpty,
             drain: updateDrain.map { .init(value1: .init(since: $0.since, forced: $0.forced)) },
-            blockers: [], as_of: currentTime)
+            blockers: restartBlockers, as_of: currentTime)
     }
 
     private func configuredProjects() -> [Components.Schemas.ConfiguredProject] {
