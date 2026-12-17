@@ -22,6 +22,13 @@
 #                                   database_restored, undone, new_build_kept
 #   drain_wait_tick <readiness> <stuck>   once per drain poll
 #
+# A source install's LaunchAgent names its listen address. A release install's
+# is sealed and starts `FreesideMac daemon exec`, which reads the address from
+# the app's FreesideDaemonListen preference; installed_listen_address reads
+# either. A listen address is loopback or a Tailscale IPv4 address
+# (100.64.0.0/10) at port 7331, because the iOS app permits cleartext HTTP only
+# to that range.
+#
 # What its steps guarantee:
 #   - Nothing running is touched until the new daemon has checked a copy of the
 #     tier's database (#3107).
@@ -99,6 +106,24 @@ select_new_app() {
 note_phase() { :; }
 note_outcome() { :; }
 drain_wait_tick() { :; }
+
+valid_prod_listen() {
+    [[ "$1" == 127.0.0.1:7331 ]] && return 0
+    [[ "$1" =~ ^100\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2}):7331$ ]] || return 1
+    ((BASH_REMATCH[1] >= 64 && BASH_REMATCH[1] <= 127 && BASH_REMATCH[2] <= 255 && BASH_REMATCH[3] <= 255))
+}
+
+installed_listen_address() {
+    local agent="$destination/Contents/Library/LaunchAgents/$daemon_label.plist"
+    [[ -f "$agent" ]] || return 0
+    case "$(plist_value "$agent" ProgramArguments.2)" in
+    exec) defaults read "$bundle_id" FreesideDaemonListen 2>/dev/null || true ;;
+    *)
+        [[ "$(plist_value "$agent" ProgramArguments.7)" != -listen ]] ||
+            plist_value "$agent" ProgramArguments.8 || true
+        ;;
+    esac
+}
 
 rename_exclusively() {
     swift -e 'import Darwin

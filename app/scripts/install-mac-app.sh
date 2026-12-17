@@ -235,15 +235,6 @@ json_string() {
 # relying on launchd's default.
 daemon_path_env="/usr/bin:/bin:/usr/sbin:/sbin"
 
-# A prod listen address the installer accepts: loopback, or a Tailscale IPv4
-# address (100.64.0.0/10), at prod's port. The iOS app permits cleartext HTTP
-# only to that range, so an IPv6 or MagicDNS address would not reach it.
-valid_prod_listen() {
-    [[ "$1" == 127.0.0.1:7331 ]] && return 0
-    [[ "$1" =~ ^100\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2}):7331$ ]] || return 1
-    ((BASH_REMATCH[1] >= 64 && BASH_REMATCH[1] <= 127 && BASH_REMATCH[2] <= 255 && BASH_REMATCH[3] <= 255))
-}
-
 print_stuck_drain_recovery() {
     cat <<RECOVER
   The installer keeps waiting. To recover, interrupt it (Ctrl-C), which
@@ -340,15 +331,11 @@ if [[ "$listen_given" == true ]]; then
 elif [[ "$target" == prod ]]; then
     # An update keeps the address the installed daemon listens on, so
     # re-running the installer never cuts a paired iPhone off.
-    installed_agent="$destination/Contents/Library/LaunchAgents/$daemon_label.plist"
-    if [[ -f "$installed_agent" ]] &&
-        [[ "$(plutil -extract ProgramArguments.7 raw -o - "$installed_agent" 2>/dev/null)" == -listen ]]; then
-        installed_listen=$(plutil -extract ProgramArguments.8 raw -o - "$installed_agent" 2>/dev/null || true)
-        if valid_prod_listen "$installed_listen"; then
-            listen_addr="$installed_listen"
-        else
-            echo "install-mac-app: the installed daemon's listen address is not one this installer sets; using $listen_addr" >&2
-        fi
+    installed_listen=$(installed_listen_address)
+    if valid_prod_listen "$installed_listen"; then
+        listen_addr="$installed_listen"
+    elif [[ -n "$installed_listen" ]]; then
+        echo "install-mac-app: the installed daemon's listen address is not one this installer sets; using $listen_addr" >&2
     fi
 fi
 

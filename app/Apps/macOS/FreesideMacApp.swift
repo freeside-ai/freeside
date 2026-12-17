@@ -5,11 +5,18 @@ import SwiftUI
 @main
 enum FreesideMacEntryPoint {
     static func main() {
-        guard CommandLine.arguments.dropFirst().first == "daemon" else {
+        let arguments = Array(CommandLine.arguments.dropFirst())
+        if arguments == ["daemon", "exec"] {
+            exit(execReleaseDaemon())
+        }
+        if arguments.count == 3, arguments[0] == ExclusiveRename.command {
+            exit(ExclusiveRename.run(from: arguments[1], to: arguments[2]))
+        }
+        guard arguments.first == "daemon" else {
             FreesideMacApp.main()
             return
         }
-        guard let command = DaemonLifecycleCommand(arguments: Array(CommandLine.arguments.dropFirst())) else {
+        guard let command = DaemonLifecycleCommand(arguments: arguments) else {
             print(DaemonLifecycleCommand.usage.line)
             exit(DaemonLifecycleCommand.usage.exitCode)
         }
@@ -30,6 +37,27 @@ enum FreesideMacEntryPoint {
             }
         }
         dispatchMain()
+    }
+
+    private static func execReleaseDaemon() -> Int32 {
+        guard let environment = try? FreesideEnvironment.current(isDebugBuild: false),
+            let launch = ReleaseDaemonLaunch(
+                environment: environment,
+                resources: Bundle.main.resourceURL,
+                stateDirectory: environment.daemonStateDirectory(),
+                savedListen: UserDefaults.standard.string(forKey: ReleaseDaemonLaunch.listenKey))
+        else {
+            FileHandle.standardError.write(Data("freesided: this app has no release daemon\n".utf8))
+            return EX_CONFIG
+        }
+        do {
+            try launch.openLog()
+            throw launch.replaceProcess()
+        } catch {
+            FileHandle.standardError.write(
+                Data("freesided: the app could not start its daemon: \(error.localizedDescription)\n".utf8))
+            return EX_OSERR
+        }
     }
 }
 

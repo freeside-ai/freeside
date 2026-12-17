@@ -491,6 +491,11 @@ phase=before-build
 [[ -e "${STUB_CASE_DIR:?}/xcodebuild-called" ]] && phase=after-build
 printf '%s %s\n' "$phase" "$*" >>"$STUB_CASE_DIR/defaults-calls"
 printf 'defaults %s\n' "$1" >>"$STUB_CASE_DIR/install-steps"
+if [[ "$1" == read && "${3:-}" == FreesideDaemonListen ]]; then
+    [[ -n "${STUB_RELEASE_LISTEN:-}" ]] || exit 1
+    printf '%s\n' "$STUB_RELEASE_LISTEN"
+    exit 0
+fi
 if [[ "$1" == read ]]; then
     [[ -n "${STUB_MARKER_SET:-}" ]] || exit 1
     printf '1\n'
@@ -881,6 +886,7 @@ begin_case() {
     unset STUB_KILL_AFTER_RENAME
     unset STUB_INTERLOPER_AFTER_QUARANTINE
     unset STUB_BUILD_SUCCEEDS
+    unset STUB_RELEASE_LISTEN
     unset STUB_INTERLOPER_AFTER_BUILD
     unset STUB_REPLACE_BEFORE_ASIDE
     unset STUB_INTERLOPER_AFTER_ASIDE
@@ -1924,6 +1930,29 @@ for listen in 100.101.102.103:7331 "" 127.0.0.1:7331; do
         -state-dir "$daemon_dir" \
         -listen "${listen:-100.101.102.103:7331}"
     reset_case_records
+done
+
+# A release install's sealed LaunchAgent names no address: the app's preference
+# does. A source install over it keeps a valid one and warns about any other.
+for listen in 100.101.102.103:7331 0.0.0.0:7331 none; do
+    begin_case "a source install over a release install reads its listen preference: $listen" \
+        "listen-release-${listen//[^0-9a-z]/-}"
+    destination=$CASE_DIR/Applications/Freeside.app
+    agent=$destination/Contents/Library/LaunchAgents/ai.freeside.daemon.plist
+    export STUB_BUILD_SUCCEEDS=true
+    install_first_generation
+    cp "$SCRIPT_DIR/../app/Apps/macOS/LaunchAgents/release/ai.freeside.daemon.plist" "$agent"
+    [[ "$listen" == none ]] || export STUB_RELEASE_LISTEN=$listen
+    run_built_installer
+    assert_rc 0
+    expected=127.0.0.1:7331
+    warning="the installed daemon's listen address is not one this installer sets"
+    case "$listen" in
+    100.*) expected=$listen ;;
+    0.*) assert_contains "$warning" ;;
+    esac
+    [[ "$listen" == 0.* ]] || assert_omits "$warning"
+    assert_file_contains "$agent" "<string>$expected</string>"
 done
 
 # Each condition alone makes the daemon changed, and so does an install
