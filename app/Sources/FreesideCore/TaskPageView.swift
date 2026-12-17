@@ -1407,11 +1407,12 @@ struct TaskPageView: View {
         Button {
             onOpenRun(run.run_id)
         } label: {
-            FreesideLink(title: "Open run history", face: FreesideFont.noticeAction)
+            ReaderLink(title: Text("Open Run History"))
                 .frame(maxWidth: fillsRow ? .infinity : nil, alignment: .leading)
-                .contentShape(Rectangle())
+                .readerTapTarget()
         }
         .buttonStyle(.plain)
+        .freesideFocusRing(cornerRadius: 4)
         .copyMenu { copyItems(TaskTimelinePresentation.technicalRows(run: run, in: timeline)) }
         .accessibilityLabel(TaskTimelinePresentation.runCardAccessibilityLabel(run, in: timeline))
         .accessibilityHint("Shows this run's recorded milestones and invocation observations.")
@@ -1425,7 +1426,7 @@ struct TaskPageView: View {
                 .font(FreesideFont.factLabel)
                 .foregroundStyle(Color.inkDim)
             if let chip = chip(run, in: timeline) {
-                StateChip(label: chip.label, cut: chip.cut)
+                ReaderStatus(label: chip.label, color: chip.cut.text)
             }
         }
     }
@@ -1439,11 +1440,6 @@ struct TaskPageView: View {
                 isExpanded.wrappedValue.toggle()
             } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Image(systemName: "arrowtriangle.right.fill")
-                        .font(FreesideFont.disclosureGlyph)
-                        .foregroundStyle(Color.accentText)
-                        .rotationEffect(.degrees(isExpanded.wrappedValue ? 90 : 0))
-                        .accessibilityHidden(true)
                     ViewThatFits(in: .horizontal) {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             runTitle(run, in: timeline)
@@ -1454,7 +1450,9 @@ struct TaskPageView: View {
                             runTitle(run, in: timeline)
                             milestoneTime(run)
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    ReaderDisclosureMark(isExpanded: isExpanded.wrappedValue)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
