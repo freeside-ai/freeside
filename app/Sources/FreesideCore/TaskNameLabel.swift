@@ -9,6 +9,7 @@ struct TaskNameLabel: View {
     var lineLimit: Int? = 2
     var truncation: Text.TruncationMode = .middle
     var drawsAgentMark = true
+    @Environment(\.readerTreatment) private var readerTreatment
 
     var body: some View {
         var text = Text(name.text)
@@ -17,9 +18,9 @@ struct TaskNameLabel: View {
         if name.source == .agent, drawsAgentMark {
             text =
                 text
-                + Text(Self.agentMark)
-                .font(FreesideFont.keyword)
-                .tracking(FreesideFont.keywordTracking)
+                + Text(agentMark)
+                .font(readerTreatment ? FreesideFont.readerContext : FreesideFont.keyword)
+                .tracking(readerTreatment ? 0 : FreesideFont.keywordTracking)
                 .foregroundStyle(Color.inkDim)
         }
         return
@@ -28,8 +29,8 @@ struct TaskNameLabel: View {
             .truncationMode(truncation)
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isStaticText)
-            .accessibilityLabel(name.source == .agent ? name.text + Self.agentMark : name.text)
+            .accessibilityLabel(name.source == .agent ? name.text + agentMark : name.text)
     }
 
-    private static let agentMark = "  AGENT"
+    private var agentMark: String { readerTreatment ? "  Agent" : "  AGENT" }
 }

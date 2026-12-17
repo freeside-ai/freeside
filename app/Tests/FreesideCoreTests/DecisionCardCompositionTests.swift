@@ -358,6 +358,33 @@ import Testing
                 AttentionFixtures.scopeConflictQuestion().item, served: true, isOpen: true))
     }
 
+    @Test func aQuestionFillsItsAnswerWithoutClaimingARecommendation() {
+        let item = AttentionFixtures.longQuestion().item
+        let unrecommended = ranking(item)
+        #expect(
+            DecisionCardComposition.readerPrimary(for: item, ranking: unrecommended) == .answer_and_retry)
+        #expect(
+            !DecisionCardComposition.recommendationIsFilled(for: item, ranking: unrecommended, holdsPick: false))
+        #expect(
+            DecisionCardComposition.readerPrimary(
+                for: AttentionFixtures.scopeConflictQuestion().item,
+                ranking: ranking(AttentionFixtures.scopeConflictQuestion().item)) == .answer_without_retry)
+    }
+
+    @Test func aQuestionWithNoSafeAnswerFillsNothingInItsPlace() {
+        let item = AttentionFixtures.longQuestion().item
+        #expect(
+            DecisionCardComposition.readerPrimary(for: item, ranking: ranking(item, recommending: .stop)) == nil)
+        var stopOnly = item
+        stopOnly.requested_decision = [.stop]
+        #expect(DecisionCardComposition.readerPrimary(for: stopOnly, ranking: ranking(stopOnly)) == nil)
+        let unserved = DecisionActionRanking(
+            requested: item.requested_decision,
+            servedActions: item.requested_decision.filter { $0 != .answer_and_retry },
+            alsoOverflowing: DecisionCardComposition.overflowActions(for: item._type))
+        #expect(DecisionCardComposition.readerPrimary(for: item, ranking: unserved) == nil)
+    }
+
     @Test @MainActor func aHeldFindingPickMovesTheFillToChooseAnotherRoute() throws {
         let item = AttentionFixtures.fixture(type: .finding_adjudication).item
         let binding = try #require(item.finding_adjudication?.value1)

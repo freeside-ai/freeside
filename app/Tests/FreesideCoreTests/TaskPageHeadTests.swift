@@ -99,17 +99,16 @@ import Testing
         #expect(links(page, history: page.history).first == .issue(number: issue, url: issueURL(issue)))
     }
 
-    @Test func theHeaderNamesTheProjectThenTheIssueAndPullRequestByMark() throws {
+    @Test func theHeaderNamesTheProjectAndOnlyAPullRequestWithNoLink() {
         let task = TaskStageFixtures.page(.review).task
-        let issue = try #require(task.issue?.value1.issue_number)
         let project = TaskDisplay.projectName(task)
-        let withoutPullRequest = TaskDisplay.pageIdentity(task, pullRequest: nil)
-        #expect(withoutPullRequest.project == project)
-        #expect(withoutPullRequest.references == [.issue(issue)])
-        #expect(withoutPullRequest.spoken == "\(project) · Issue \(issue)")
-        let withPullRequest = TaskDisplay.pageIdentity(task, pullRequest: 2431)
-        #expect(withPullRequest.references == [.issue(issue), .pullRequest(2431)])
-        #expect(withPullRequest.spoken == "\(project) · Issue \(issue) · Pull request 2431")
+        let linked = TaskDisplay.pageIdentity(task, unlinkedPullRequest: nil)
+        #expect(linked.project == project)
+        #expect(linked.references.isEmpty)
+        #expect(linked.spoken == project)
+        let unlinked = TaskDisplay.pageIdentity(task, unlinkedPullRequest: 2431)
+        #expect(unlinked.references == [.pullRequest(2431)])
+        #expect(unlinked.spoken == "\(project) · Pull request 2431")
     }
 
     @Test func aTaskWithNoSourceHasNeitherIssueNorPrompt() {
@@ -307,8 +306,8 @@ import Testing
         )
     }
 
-    @Test func taskActionsSitInTheRowAndHoldTodaysItems() {
-        #expect(TaskPageView.TaskActionsSlot(compact: false) == .outlineRow)
+    @Test func taskActionsSitInTheHeaderAndHoldTodaysItems() {
+        #expect(TaskPageView.TaskActionsSlot(compact: false) == .header)
         #expect(TaskPageView.TaskActionsSlot(compact: true) == .navigationBar)
         #expect(TaskPageView.taskActions(nil, task: .init(taskID: "task-1")).isEmpty)
         #expect(

@@ -2302,6 +2302,46 @@
             return surfaces
         }
 
+        private func appendClosedQuestionSurfaces(
+            to surfaces: inout [Surface], at dynamicTypeSize: DynamicTypeSize
+        ) async throws {
+            let question = AttentionFixtures.longQuestion()
+            let submitted = await validatedDecision(question)
+            _ = await submitted.model.submitAnswer(
+                .answer_and_retry, message: "Keep the old table for one release so we can roll back.",
+                answerRoute: .retry_implementation,
+                questionAnswers: [
+                    .init(decision_index: 0, option_label: "Copy to a new table, then switch readers"),
+                    .init(decision_index: 1, option_label: nil),
+                ])
+            let answered = try #require(submitted.model.snapshot)
+            #expect(submitted.model.appliedRecord != nil)
+            let replaced = AttentionFixtures.closedByDaemon(
+                question, id: "item-long-question-replaced", cause: .superseded, after: 3600,
+                reason: "Replaced by a question about the current candidate.",
+                successor: "item-long-question")
+            for (name, snapshot, model) in [
+                ("answered", answered, submitted.model as DecisionModel?),
+                ("route-only", answered, nil),
+                ("replaced", replaced, nil),
+            ] {
+                let detail = DecisionDetailView(
+                    store: submitted.store, itemID: snapshot.item.id, loadsAttachments: false,
+                    showsValidationProgress: false, now: screenshotNow, servesQuestionOptionAnswers: true,
+                    model: model)
+                for (suffix, width, scheme) in [
+                    ("", canvasWidth, ColorScheme.light), ("-phone-dark", CGFloat(390), ColorScheme.dark),
+                ] {
+                    surfaces.append(
+                        Surface(
+                            name: "decision-agent_question-\(name)\(suffix)", width: width, colorScheme: scheme,
+                            view: AnyView(
+                                detail.screenshotCard(
+                                    snapshot.item, at: dynamicTypeSize, compactLayout: width < canvasWidth))))
+                }
+            }
+        }
+
         private func appendDecisionCardSurfaces(
             to surfaces: inout [Surface],
             at dynamicTypeSize: DynamicTypeSize,
@@ -2423,10 +2463,15 @@
                 }
 
                 if snapshot.item._type == .agent_question {
+                    let open = AttentionFixtures.longQuestion().item
+                    let questions = try #require(AgentQuestionPresentation(open))
+                    var firstPicked = AgentQuestionDraft()
+                    firstPicked.pick(.option("Copy to a new table, then switch readers"), at: 0, in: questions)
+                    _ = firstPicked.moveOn(from: 0, in: questions)
                     let choosing = DecisionDetailView(
                         store: validated.store,
                         itemID: snapshot.item.id,
-                        questionChoices: [0: .option("Copy to a new table, then switch readers")],
+                        questionDraft: firstPicked,
                         graphics: graphics,
                         loadsAttachments: false,
                         showsValidationProgress: false,
@@ -2441,10 +2486,32 @@
                                 width: width,
                                 view: AnyView(
                                     choosing.screenshotCard(
-                                        AttentionFixtures.longQuestion().item,
+                                        open,
                                         at: dynamicTypeSize,
                                         compactLayout: width < canvasWidth))))
                     }
+                    var reopened = firstPicked
+                    reopened.pick(.option("Translate for one release"), at: 1, in: questions)
+                    reopened.note = "Keep the old table for one release so we can roll back."
+                    reopened.activate(0)
+                    surfaces.append(
+                        Surface(
+                            name: "decision-agent_question-reopened-phone-dark",
+                            width: 390,
+                            colorScheme: .dark,
+                            view: AnyView(
+                                DecisionDetailView(
+                                    store: validated.store,
+                                    itemID: snapshot.item.id,
+                                    questionDraft: reopened,
+                                    graphics: graphics,
+                                    loadsAttachments: false,
+                                    showsValidationProgress: false,
+                                    now: screenshotNow,
+                                    servesQuestionOptionAnswers: true,
+                                    model: validated.model
+                                )
+                                .screenshotCard(open, at: dynamicTypeSize, compactLayout: true))))
                     let answeredBefore = DecisionDetailView(
                         store: validated.store,
                         itemID: snapshot.item.id,
@@ -2466,6 +2533,7 @@
                                         at: dynamicTypeSize,
                                         compactLayout: width < canvasWidth))))
                     }
+                    try await appendClosedQuestionSurfaces(to: &surfaces, at: dynamicTypeSize)
                 }
 
                 if snapshot.item._type == .execution_failure {
@@ -3380,8 +3448,11 @@
                 return (
                     name,
                     AnyView(
-                        TaskPageView(coordinator: coordinator, snapshot: task, onOpenRun: { _ in })
-                            .header(fixture.history))
+                        TaskPageView(
+                            coordinator: coordinator, snapshot: task, onOpenRun: { _ in },
+                            screenshotTimeline: fixture.history
+                        )
+                        .header(fixture.history))
                 )
             }
             var reentry = TaskStageFixtures.page(TaskHistoryFixtures.externallyReviewed(requested: false))
@@ -3414,7 +3485,8 @@
                                     time: .listed(reentry.task, runs: reentry.runs, history: reentry.history),
                                     now: RunFixtures.screenshotInstant)
                                 TaskPageView(
-                                    coordinator: reentryCoordinator, snapshot: reentryTask, onOpenRun: { _ in }
+                                    coordinator: reentryCoordinator, snapshot: reentryTask, onOpenRun: { _ in },
+                                    screenshotTimeline: reentry.history
                                 ).header(reentry.history)
                             }
                             .padding(24)
@@ -3470,7 +3542,8 @@
                                             time: .listed(wait.task, runs: wait.runs, history: wait.history),
                                             now: RunFixtures.screenshotInstant)
                                         TaskPageView(
-                                            coordinator: waitCoordinator, snapshot: waitTask, onOpenRun: { _ in }
+                                            coordinator: waitCoordinator, snapshot: waitTask, onOpenRun: { _ in },
+                                            screenshotTimeline: wait.history
                                         ).header(wait.history)
                                     }
                                     .padding(24)
@@ -5838,7 +5911,38 @@
                                     selection: .constant("retry"))
                             }
                         }.padding(24).foregroundStyle(Color.ink).background(Color.ground2)))
-            }
+            } + [ColorScheme.light, .dark].map(quietChoiceListSurface)
+        }
+
+        private func quietChoiceListSurface(_ scheme: ColorScheme) -> Surface {
+            let options: [ChoiceList<String>.Option] = [
+                .init(
+                    value: "keep", label: "Keep the two-question limit",
+                    consequence: "Preserves the size of a decision card.",
+                    mark: "Agent recommends", key: .number(2), register: .quote),
+                .init(
+                    value: "raise", label: "Raise the limit to four",
+                    consequence: "Needs a longer card and a scroll test.", key: .number(1), register: .quote),
+                .init(
+                    value: "write", label: "Write Your Own Answer",
+                    consequence: "Your words go in the note.", key: .writing, register: .item),
+            ]
+            return Surface(
+                name: "choice-list-quiet-\(scheme)", width: 390, colorScheme: scheme,
+                view: AnyView(
+                    VStack(alignment: .leading, spacing: ReaderScale.sectionGap) {
+                        ChoiceList(
+                            accessibilityLabel: "Answer", options: options, selection: .constant("raise"),
+                            style: .quiet)
+                        ReaderRule()
+                        VStack(alignment: .leading, spacing: ReaderScale.lineGap) {
+                            ReaderHeading(title: "Choices Offered")
+                            ChoiceList(
+                                accessibilityLabel: "Choices offered", options: options,
+                                selection: .constant(""), isInert: true, style: .quiet)
+                        }
+                    }
+                    .padding(24).foregroundStyle(Color.ink).background(Color.ground).readerTreatment()))
         }
 
         private func pendingStopsSurfaces() throws -> [Surface] {

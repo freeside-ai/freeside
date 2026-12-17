@@ -397,7 +397,7 @@ extension DecisionDetailView {
             compactLayout: compactLayout,
             onPage: true
         )
-        .pageCard(compact: compactLayout)
+        .decisionPageCard(for: item._type, compact: compactLayout)
     }
 
     func screenshotCard(
@@ -419,7 +419,7 @@ extension DecisionDetailView {
             onPage: false,
             actionRegionFrameChanged: actionRegionFrameChanged
         )
-        .detailCard(compact: compactLayout, topMargin: topMargin)
+        .decisionDetailCard(for: item._type, compact: compactLayout, topMargin: topMargin)
     }
 
     func screenshotBanner() -> some View {

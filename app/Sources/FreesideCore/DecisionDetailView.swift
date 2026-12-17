@@ -87,6 +87,7 @@ struct DecisionDetailView: View {
 
     enum ScrollTarget: Hashable {
         case identifiers
+        case question(Int)
     }
 
     struct PendingConfirmation: Identifiable {
@@ -131,7 +132,7 @@ struct DecisionDetailView: View {
     @State var provenanceExpanded = false
     @State var lostResponseExpanded = false
     @State var alternativeSelections: [String: Components.Schemas.AdjudicationRoute]
-    @State var questionChoices: [Int: AgentQuestionPresentation.Choice]
+    @State var questionDraft: AgentQuestionDraft
     @State var findingReasons: [String: String]
     @State var expandedFindings: Set<String>
     @State var findingReasonPreferences: FindingReasonPreferences
@@ -164,7 +165,7 @@ struct DecisionDetailView: View {
         detailsExpanded: Bool = false,
         expandedFindings: Set<String> = [],
         alternativeSelections: [String: Components.Schemas.AdjudicationRoute] = [:],
-        questionChoices: [Int: AgentQuestionPresentation.Choice] = [:],
+        questionDraft: AgentQuestionDraft = .init(),
         findingReasons: [String: String] = [:],
         expandsSummaryReports: Bool = false,
         expandedDisclosures: Set<DecisionDisclosure> = [],
@@ -203,7 +204,7 @@ struct DecisionDetailView: View {
         _findingReasonPreferences = State(
             initialValue: findingReasonPreferences ?? FindingReasonPreferences(defaults: nil))
         _alternativeSelections = State(initialValue: alternativeSelections)
-        _questionChoices = State(initialValue: questionChoices)
+        _questionDraft = State(initialValue: questionDraft)
         _findingReasons = State(initialValue: findingReasons)
         _expandedDisclosures = State(initialValue: expandedDisclosures)
         attachments = store.attachments
@@ -251,25 +252,35 @@ struct DecisionDetailView: View {
                         let identifiers = Self.identifierRows(
                             snapshot.item, proposalFacts: model.proposalFacts,
                             effectProposalFacts: model.effectProposalFacts)
-                        takesRecommendationOnReturn(drawn.pageCard(compact: horizontalSizeClass == .compact))
-                            .onChange(of: identifiers, initial: true) {
-                                seat.publishIdentifiers(itemID, identifiers)
-                            }
-                            .onChange(of: detailsRevealRequest) {
-                                revealIdentifiersIfRequested(using: seat.scrollProxy)
-                            }
-                            .onAppear {
-                                revealIdentifiersIfRequested(using: seat.scrollProxy)
-                            }
+                        takesRecommendationOnReturn(
+                            drawn.decisionPageCard(
+                                for: snapshot.item._type, compact: horizontalSizeClass == .compact)
+                        )
+                        .onChange(of: identifiers, initial: true) {
+                            seat.publishIdentifiers(itemID, identifiers)
+                        }
+                        .onChange(of: detailsRevealRequest) {
+                            revealIdentifiersIfRequested(using: seat.scrollProxy)
+                        }
+                        .onChange(of: questionDraft.activeQuestion) {
+                            revealActiveQuestion(using: seat.scrollProxy)
+                        }
+                        .onAppear {
+                            revealIdentifiersIfRequested(using: seat.scrollProxy)
+                        }
                     } else {
                         ScrollViewReader { scrollProxy in
                             ScrollView {
-                                drawn.detailCard(
-                                    compact: horizontalSizeClass == .compact, topMargin: topMargin)
+                                drawn.decisionDetailCard(
+                                    for: snapshot.item._type, compact: horizontalSizeClass == .compact,
+                                    topMargin: topMargin)
                             }
                             .coordinateSpace(name: Self.scrollSpace)
                             .onChange(of: detailsRevealRequest) {
                                 revealIdentifiersIfRequested(using: scrollProxy)
+                            }
+                            .onChange(of: questionDraft.activeQuestion) {
+                                revealActiveQuestion(using: scrollProxy)
                             }
                             .onAppear {
                                 revealIdentifiersIfRequested(using: scrollProxy)
@@ -359,7 +370,8 @@ struct DecisionDetailView: View {
                         routeOptions: AgentQuestionPresentation.answerRoutes(for: model.snapshot?.item),
                         choiceLines: answers.map(AgentQuestionPresentation.choiceLines) ?? [],
                         requiresMessage: answers.map(AgentQuestionPresentation.needsNote) ?? true,
-                        initialMessage: previousQuestionNote(model.snapshot?.item) ?? ""
+                        initialMessage: previousQuestionNote(model.snapshot?.item) ?? "",
+                        draft: $questionDraft.note
                     ) { message, route in
                         await model.submitAnswer(
                             .answer_and_retry, message: message,
@@ -380,7 +392,8 @@ struct DecisionDetailView: View {
                         byteLimit: answers == nil ? 8192 : Components.Schemas.QuestionAnswer.maxNoteBytes,
                         choiceLines: answers.map(AgentQuestionPresentation.choiceLines) ?? [],
                         requiresMessage: answers.map(AgentQuestionPresentation.needsNote) ?? true,
-                        initialMessage: previousQuestionNote(model.snapshot?.item) ?? ""
+                        initialMessage: previousQuestionNote(model.snapshot?.item) ?? "",
+                        draft: $questionDraft.note
                     ) { message, _ in
                         await model.submitAnswer(.answer_without_retry, message: message, questionAnswers: answers)
                     }
@@ -509,6 +522,11 @@ struct DecisionDetailView: View {
         }
         model.emitDetailsOpenedBeforeActing()
         consumeDetailsRevealRequest(detailsRevealRequest.nonce)
+    }
+
+    private func revealActiveQuestion(using scrollProxy: ScrollViewProxy) {
+        guard let question = questionDraft.activeQuestion else { return }
+        scrollProxy.scrollTo(ScrollTarget.question(question))
     }
 
     @ViewBuilder

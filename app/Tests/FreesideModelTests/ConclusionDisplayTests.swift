@@ -35,6 +35,19 @@ import Testing
         #expect(here[1].value == "This device")
     }
 
+    @Test func anAnswerNamesTheRouteItTook() throws {
+        var item = AttentionFixtures.closedByDecision(
+            AttentionFixtures.longQuestion(), id: "item-long-question", status: .resolved, after: 60,
+            commandID: "cmd-answer", action: .answer_and_retry, deviceID: DeviceFixtures.currentDeviceID,
+            deviceName: "This Mac"
+        ).item
+        var conclusion = try #require(item.conclusion?.value1)
+        conclusion.decision?.value1.answer_route = .init(value1: .revise_specification)
+        item.conclusion = .init(value1: conclusion)
+        let facts = ConclusionDisplay.facts(item, thisDeviceID: nil, now: now, locale: locale, timeZone: utc)
+        #expect(facts.first { $0.label == "Route" }?.value == "Revise the specification")
+    }
+
     @Test func whenPrintsInTheViewsZoneSoScreenshotsMatchEverywhere() throws {
         let item = AttentionFixtures.decidedReviewDispute().item
         let concludedAt = try #require(item.conclusion?.value1.concluded_at)

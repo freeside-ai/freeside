@@ -163,7 +163,7 @@ struct TaskActionsMenu: View {
     let deletion: Binding<TaskDeletionModel.Confirmation?>
     let lineChange: Binding<TaskLineChangeRequest?>
     var rendersInteractiveControls = true
-    var outlined = false
+    @Environment(\.readerTreatment) private var readerTreatment
 
     private var model: TaskStopModel { coordinator.taskStop }
     private var completionModel: TaskCompletionModel { coordinator.taskCompletion }
@@ -253,7 +253,7 @@ struct TaskActionsMenu: View {
                 .buttonStyle(.plain)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .freesideFocusRing(cornerRadius: outlined ? PinnedRowButtonFrame.cornerRadius : 4)
+                .freesideFocusRing(cornerRadius: 4)
                 .disabled(isDisabled)
                 .textSelection(.disabled)
                 .accessibilityLabel("Task actions")
@@ -265,14 +265,13 @@ struct TaskActionsMenu: View {
     }
 
     @ViewBuilder private var label: some View {
-        let title = Text("Task Actions \u{25BE}")
-        if outlined {
-            title
-                .font(FreesideFont.actionLabel)
-                .foregroundStyle(isDisabled ? Color.inkFaint : Color.ink)
-                .modifier(PinnedRowButtonFrame(isDisabled: isDisabled))
+        if readerTreatment {
+            ReaderMenuLabel(title: "Task Actions")
+                .font(FreesideFont.readerHeading)
+                .foregroundStyle(isDisabled ? Color.inkFaint : Color.inkDim)
+                .readerTapTarget()
         } else {
-            title
+            Text("Task Actions \u{25BE}")
                 .font(FreesideFont.noticeAction)
                 .foregroundStyle(isDisabled ? Color.inkFaint : Color.inkDim)
                 .padding(.horizontal, 8)

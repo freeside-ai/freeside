@@ -403,6 +403,14 @@ enum FreesideFont {
     static func railTitle(emphasized: Bool) -> Font {
         fixed(emphasized ? "IBMPlexSans-SmBld" : "IBMPlexSans", ladder.label, relativeTo: .callout)
     }
+    static let readerContextSize: CGFloat = 13
+    static var readerTitle: Font { fixed("FreesideSerif-Medium", 21, relativeTo: .title2) }
+    static var readerQuestion: Font { fixed("FreesideSerif-Medium", 18, relativeTo: .title3) }
+    static var readerBody: Font { fixed("IBMPlexSans", 15, relativeTo: .body) }
+    static var readerChoice: Font { fixed("IBMPlexSans-Medm", 15, relativeTo: .body) }
+    static var readerContext: Font { fixed("IBMPlexSans", readerContextSize, relativeTo: .callout) }
+    static var readerHeading: Font { fixed("IBMPlexSans-Medm", readerContextSize, relativeTo: .callout) }
+    static var readerAction: Font { fixed("IBMPlexSans-Medm", 14, relativeTo: .body) }
     static var attachmentFact: Font { fixed("IBMPlexMono", keywordSize, relativeTo: .caption2) }
     static var stageName: Font { fixed("IBMPlexMono", keywordSize, relativeTo: .caption2) }
     static func attachmentState(emphasized: Bool = false) -> Font {
@@ -496,13 +504,20 @@ struct KeywordLabel: View {
     let text: String
     var color: Color = .inkDim
     var isStrong = false
+    @Environment(\.readerTreatment) private var readerTreatment
 
     var body: some View {
-        Text(text)
-            .textCase(.uppercase)
-            .font(isStrong ? FreesideFont.keywordStrong : FreesideFont.keyword)
-            .tracking(FreesideFont.keywordTracking)
-            .foregroundStyle(color)
+        if readerTreatment {
+            Text(text)
+                .font(FreesideFont.readerHeading)
+                .foregroundStyle(color)
+        } else {
+            Text(text)
+                .textCase(.uppercase)
+                .font(isStrong ? FreesideFont.keywordStrong : FreesideFont.keyword)
+                .tracking(FreesideFont.keywordTracking)
+                .foregroundStyle(color)
+        }
     }
 }
 
@@ -512,12 +527,25 @@ struct UnverifiedLabel: View {
     let text: String
     var carriesInfo = false
     var rendersInteractiveControls = true
+    var attribution = Attribution.written
+
+    enum Attribution {
+        case written
+        case spokenOnly
+    }
 
     @State private var showsExplanation = false
 
     var body: some View {
         HStack(alignment: .lastTextBaseline, spacing: 6) {
-            KeywordLabel(text: "\(text) (unverified)")
+            switch attribution {
+            case .written:
+                KeywordLabel(text: "\(text) (unverified)")
+            case .spokenOnly:
+                KeywordLabel(text: text)
+                    .accessibilityLabel("\(text) (unverified)")
+                    .accessibilityAddTraits(.isHeader)
+            }
             if carriesInfo {
                 infoControl
             }
@@ -562,6 +590,7 @@ struct SentenceDisclosure<Content: View, MenuItems: View>: View {
     var summary: String? = nil
     var spokenLabel: String? = nil
     @Binding var isExpanded: Bool
+    @Environment(\.readerTreatment) private var readerTreatment
     private let menuItems: (() -> MenuItems)?
     @ViewBuilder let content: () -> Content
 
@@ -610,12 +639,16 @@ struct SentenceDisclosure<Content: View, MenuItems: View>: View {
             isExpanded.toggle()
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: "arrowtriangle.right.fill")
-                    .font(FreesideFont.disclosureGlyph)
-                    .foregroundStyle(Color.accentText)
-                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                    .accessibilityHidden(true)
-                labelText
+                if readerTreatment {
+                    labelText
+                } else {
+                    Image(systemName: "arrowtriangle.right.fill")
+                        .font(FreesideFont.disclosureGlyph)
+                        .foregroundStyle(Color.accentText)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .accessibilityHidden(true)
+                    labelText
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 8)
@@ -632,27 +665,40 @@ struct SentenceDisclosure<Content: View, MenuItems: View>: View {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     title
                     summaryText(summary)
+                    readerMark
                 }
                 VStack(alignment: .leading, spacing: 3) {
-                    title
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        title
+                        readerMark
+                    }
                     summaryText(summary)
                 }
             }
         } else {
-            title
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                title
+                readerMark
+            }
+        }
+    }
+
+    @ViewBuilder private var readerMark: some View {
+        if readerTreatment {
+            ReaderDisclosureMark(isExpanded: isExpanded)
         }
     }
 
     private var title: some View {
         Text(label)
-            .font(FreesideFont.factLabel)
-            .foregroundStyle(Color.ink)
+            .font(readerTreatment ? FreesideFont.readerHeading : FreesideFont.factLabel)
+            .foregroundStyle(readerTreatment ? Color.inkDim : Color.ink)
             .multilineTextAlignment(.leading)
     }
 
     private func summaryText(_ summary: String) -> some View {
         Text(summary)
-            .font(FreesideFont.trailingSummary)
+            .font(readerTreatment ? FreesideFont.readerContext : FreesideFont.trailingSummary)
             .foregroundStyle(Color.inkDim)
             .multilineTextAlignment(.leading)
     }
@@ -861,11 +907,18 @@ struct ChoiceList<Value: Hashable>: View {
         case item
     }
 
+    enum Style {
+        case card
+        case quiet
+    }
+
     struct Option: Identifiable {
         let value: Value
         let label: String
         var consequence: String? = nil
         var mark: String? = nil
+        var key: ChoiceKey = .none
+        var spokenLabel: String? = nil
         let register: Register
         var isEnabled = true
         var detail: AnyView? = nil
@@ -877,6 +930,8 @@ struct ChoiceList<Value: Hashable>: View {
     let options: [Option]
     @Binding var selection: Value
     var isInert = false
+    var style = Style.card
+    var onPress: () -> Void = {}
 
     @FocusState private var isFocused: Bool
     @State private var hoveredOption: Value?
@@ -884,37 +939,71 @@ struct ChoiceList<Value: Hashable>: View {
     @ViewBuilder
     var body: some View {
         if isInert {
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(options) { inertOption($0) }
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel(accessibilityLabel)
+            stack { inertOption($0) }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(accessibilityLabel)
         } else {
             interactiveList
         }
     }
 
     private var interactiveList: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(options) { optionButton($0) }
-        }
-        .focusable()
-        .focused($isFocused)
-        .focusEffectDisabled()
-        .onKeyPress(.upArrow) { move(by: -1) }
-        .onKeyPress(.downArrow) { move(by: 1) }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(accessibilityLabel)
+        stack { optionButton($0) }
+            .overlay {
+                if style == .quiet {
+                    RoundedRectangle(cornerRadius: ReaderScale.blockRadius + 3)
+                        .inset(by: -3)
+                        .strokeBorder(isFocused ? Color.accentBorder : .clear, lineWidth: 1)
+                }
+            }
+            .focusable()
+            .focused($isFocused)
+            .focusEffectDisabled()
+            .onKeyPress(.upArrow) { move(by: -1) }
+            .onKeyPress(.downArrow) { move(by: 1) }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(accessibilityLabel)
     }
 
+    @ViewBuilder
+    private func stack(_ row: @escaping (Option) -> some View) -> some View {
+        switch style {
+        case .card:
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(options) { row($0) }
+            }
+        case .quiet:
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(options) { option in
+                    row(option)
+                        .overlay(alignment: .top) {
+                            if option.id != options.first?.id {
+                                ReaderRule().padding(.horizontal, 6)
+                            }
+                        }
+                }
+            }
+            .readerBlock()
+        }
+    }
+
+    @ViewBuilder
     private func inertOption(_ option: Option) -> some View {
         let isSelected = option.value == selection
-        return ChoiceOptionSurface<Value, _>(
-            register: option.register, isSelected: isSelected, showsMark: false,
-            wash: option.register == .quote ? .quoteWash : .clear, isFocused: false,
-            label: optionContent(option)
-        )
-        .accessibilityElement(children: .combine)
+        Group {
+            switch style {
+            case .card:
+                ChoiceOptionSurface<Value, _>(
+                    register: option.register, isSelected: isSelected, showsMark: false,
+                    wash: option.register == .quote ? .quoteWash : .clear, isFocused: false,
+                    label: optionContent(option))
+            case .quiet:
+                QuietChoiceRow(
+                    key: option.key, isSelected: isSelected, showsMark: false, wash: .clear,
+                    label: optionContent(option))
+            }
+        }
+        .spokenChoice(option.spokenLabel)
         .accessibilityValue(option.accessibilityValue ?? "")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
@@ -924,7 +1013,7 @@ struct ChoiceList<Value: Hashable>: View {
             optionLabel(option)
             if let consequence = option.consequence {
                 Text(consequence)
-                    .font(FreesideFont.cardBody)
+                    .font(style == .quiet ? FreesideFont.readerContext : FreesideFont.cardBody)
                     .foregroundStyle(option.isEnabled ? Color.inkDim : Color.inkFaint)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
@@ -935,37 +1024,52 @@ struct ChoiceList<Value: Hashable>: View {
         }
     }
 
-    private func optionButton(_ option: Option) -> some View {
-        let isSelected = option.value == selection
-        return Button {
+    @ViewBuilder
+    private func styledButton(_ option: Option, isSelected: Bool) -> some View {
+        let button = Button {
             selection = option.value
+            onPress()
         } label: {
             optionContent(option)
         }
-        .buttonStyle(
-            ChoiceOptionStyle(
-                register: option.register,
-                isSelected: isSelected,
-                isHovered: hoveredOption == option.value,
-                isFocused: isFocused && isSelected)
-        )
-        .focusable(false)
-        .disabled(!option.isEnabled)
-        .onHover { hovering in
-            if hovering, option.isEnabled {
-                hoveredOption = option.value
-            } else if hoveredOption == option.value {
-                hoveredOption = nil
-            }
+        switch style {
+        case .card:
+            button.buttonStyle(
+                ChoiceOptionStyle(
+                    register: option.register,
+                    isSelected: isSelected,
+                    isHovered: hoveredOption == option.value,
+                    isFocused: isFocused && isSelected))
+        case .quiet:
+            button
+                .buttonStyle(
+                    QuietChoiceStyle(
+                        key: option.key, isSelected: isSelected, isHovered: hoveredOption == option.value)
+                )
+                .spokenButton(option.spokenLabel)
         }
-        .accessibilityValue(option.accessibilityValue ?? "")
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func optionButton(_ option: Option) -> some View {
+        let isSelected = option.value == selection
+        return styledButton(option, isSelected: isSelected)
+            .focusable(false)
+            .disabled(!option.isEnabled)
+            .onHover { hovering in
+                if hovering, option.isEnabled {
+                    hoveredOption = option.value
+                } else if hoveredOption == option.value {
+                    hoveredOption = nil
+                }
+            }
+            .accessibilityValue(option.accessibilityValue ?? "")
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     @ViewBuilder
     private func optionLabel(_ option: Option) -> some View {
         let label = Text(option.label)
-            .font(FreesideFont.optionLabel)
+            .font(style == .quiet ? FreesideFont.readerChoice : FreesideFont.optionLabel)
             .foregroundStyle(option.isEnabled ? Color.ink : Color.inkFaint)
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
@@ -973,16 +1077,27 @@ struct ChoiceList<Value: Hashable>: View {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     label
-                    Spacer(minLength: 0)
-                    CompactMark(text: mark)
+                    if style == .card { Spacer(minLength: 0) }
+                    markText(mark)
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     label
-                    CompactMark(text: mark)
+                    markText(mark)
                 }
             }
         } else {
             label
+        }
+    }
+
+    @ViewBuilder
+    private func markText(_ mark: String) -> some View {
+        switch style {
+        case .card: CompactMark(text: mark)
+        case .quiet:
+            Text(mark)
+                .font(FreesideFont.readerContext)
+                .foregroundStyle(Color.inkDim)
         }
     }
 
@@ -1401,13 +1516,14 @@ private struct FreesideActionButtonBody: View {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.isFocused) private var isFocused
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.readerTreatment) private var readerTreatment
 
     private let shape = RoundedRectangle(cornerRadius: 6)
     private let ladder = FreesideLadder.current
 
     var body: some View {
         configuration.label
-            .font(FreesideFont.actionLabel)
+            .font(readerTreatment ? FreesideFont.readerAction : FreesideFont.actionLabel)
             .foregroundStyle(labelColor)
             .lineLimit(2)
             .fixedSize(horizontal: false, vertical: true)
@@ -1451,17 +1567,19 @@ private struct FreesideActionButtonBody: View {
     }
 
     private var borderColor: Color {
-        guard isEnabled else { return tone == .tertiary ? .clear : .rule }
+        guard isEnabled else {
+            return tone == .tertiary || (readerTreatment && tone == .primary) ? .clear : .rule
+        }
         switch tone {
         case .primary: return .accentBorder
-        case .secondary: return .ruleStrong
+        case .secondary: return readerTreatment ? .secondaryBorder : .ruleStrong
         case .tertiary: return .clear
         case .destructive: return .waxText
         }
     }
 
     private var fillColor: Color {
-        guard isEnabled else { return .clear }
+        guard isEnabled else { return readerTreatment && tone == .primary ? .ground3 : .clear }
         if tone == .primary { return .accentText }
         if configuration.isPressed { return .accentWashSoft }
         if isHovered { return .hover }
@@ -1823,8 +1941,8 @@ extension View {
         modifier(FreesideHover(cornerRadius: cornerRadius))
     }
 
-    func freesideFocusRing(cornerRadius: CGFloat = 6) -> some View {
-        modifier(FreesideFocusRing(cornerRadius: cornerRadius))
+    func freesideFocusRing(cornerRadius: CGFloat = 6, outset: CGFloat = 3) -> some View {
+        modifier(FreesideFocusRing(cornerRadius: cornerRadius, outset: outset))
     }
 
     func quoteSurface(wash: Color = .quoteWash, cornerRadius: CGFloat = 6) -> some View {
@@ -1860,6 +1978,7 @@ private struct FreesideHover: ViewModifier {
 
 private struct FreesideFocusRing: ViewModifier {
     let cornerRadius: CGFloat
+    let outset: CGFloat
     @FocusState private var isFocused: Bool
 
     func body(content: Content) -> some View {
@@ -1869,7 +1988,7 @@ private struct FreesideFocusRing: ViewModifier {
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius)
                     .strokeBorder(isFocused ? Color.accentBorder : .clear, lineWidth: 1)
-                    .padding(-3)
+                    .padding(-outset)
             )
     }
 }

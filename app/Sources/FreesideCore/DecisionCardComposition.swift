@@ -217,7 +217,7 @@ struct DecisionCardComposition: Equatable {
             .review_contradiction, .review_configuration, .finding_adjudication,
             .ready_for_final_review, .publish_blocked, .effect_proposal,
             .system_health, .blocked, .unknown:
-            return "Agent claims"
+            return "Agent Claims"
         }
     }
 
@@ -526,6 +526,18 @@ struct DecisionCardComposition: Equatable {
         return picksFill ? .choose_alternative_route : nil
     }
 
+    static func readerPrimary(
+        for item: Components.Schemas.AttentionItem, ranking: DecisionActionRanking
+    ) -> Components.Schemas.Action? {
+        guard item._type == .agent_question, ranking.recommended == nil else { return nil }
+        let answers: [Components.Schemas.Action] = [.answer_and_retry, .answer_without_retry]
+        guard let primary = answers.first(where: item.requested_decision.contains),
+            ranking.principal.contains(primary),
+            AttentionDisplay.confirmationConsequence(primary, for: item) == nil
+        else { return nil }
+        return primary
+    }
+
     static func recommendationIsFilled(
         for item: Components.Schemas.AttentionItem, ranking: DecisionActionRanking,
         holdsPick: Bool
@@ -710,6 +722,7 @@ enum DecisionDisclosure: Hashable {
     case runDetails
     case otherAgents
     case recordedContext
+    case questionOptions(Int)
     case claimSource(label: String, digest: String)
 
     static func claimSource(_ claim: Components.Schemas.AgentClaim) -> Self {

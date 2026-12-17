@@ -41,19 +41,15 @@ extension Components.Schemas.QuestionAnswer {
     public static func renderedMessage(_ answers: [Self], note: String) -> String? {
         guard shapeFault(answers) == nil, note.utf8.count <= maxNoteBytes else { return nil }
         let noteBlank = note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        var lines = ""
-        for answer in answers.sorted(by: { $0.decision_index < $1.decision_index }) {
-            let choice: String
-            if let label = answer.option_label {
-                choice = renderedLabel(label)
-            } else if noteBlank {
-                return nil
-            } else {
-                choice = otherText
-            }
-            lines += "Decision \(answer.decision_index + 1): \(choice)\n"
-        }
+        if noteBlank, answers.contains(where: { $0.option_label == nil }) { return nil }
+        let lines = renderedChoices(answers)
         return noteBlank ? lines : lines + "\n" + note
+    }
+
+    package static func renderedChoices(_ answers: [Self]) -> String {
+        answers.sorted { $0.decision_index < $1.decision_index }
+            .map { "Decision \($0.decision_index + 1): \($0.option_label.map(renderedLabel) ?? otherText)\n" }
+            .joined()
     }
 
     static func renderedLabel(_ label: String) -> String {

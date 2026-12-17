@@ -157,7 +157,6 @@ extension AgentQuestionPresentationTests {
         let all: [Int: AgentQuestionPresentation.Choice] = [0: .option("Rewrite rows in place"), 1: .other]
         #expect(presentation.pickProgress(all) == nil)
         #expect(presentation.answers(all) != nil)
-        #expect(presentation.questionKeyword(at: 1) == "Agent question 2 of 2")
     }
 
     @Test func aStaleOptionLabelIsNotAnAnswer() throws {
@@ -175,12 +174,72 @@ extension AgentQuestionPresentationTests {
         let one = try #require(AgentQuestionPresentation(AttentionFixtures.fixture(type: .agent_question).item))
         #expect(one.decisions.count == 1)
         #expect(one.pickProgress([:]) == nil)
-        #expect(one.questionKeyword(at: 0) == nil)
 
         let previous = try #require(
             AgentQuestionPresentation(AttentionFixtures.previouslyAnsweredQuestion().item))
         let choices = previous.choices(picked: [:])
         #expect(previous.decisions.indices.allSatisfy { previous.isAnswered($0, choices) })
         #expect(previous.pickProgress(choices) == nil)
+    }
+}
+
+extension AgentQuestionPresentationTests {
+    private static let commandID = "cmd-answer"
+    private static let answers: [Components.Schemas.QuestionAnswer] = [
+        .init(decision_index: 0, option_label: "Rewrite rows in place"),
+        .init(decision_index: 1, option_label: nil),
+    ]
+
+    private func answered(
+        _ action: Components.Schemas.Action = .answer_and_retry
+    ) -> Components.Schemas.AttentionItem {
+        AttentionFixtures.closedByDecision(
+            AttentionFixtures.longQuestion(), id: "item-long-question", status: .resolved, after: 60,
+            commandID: Self.commandID, action: action, deviceID: DeviceFixtures.currentDeviceID,
+            deviceName: "This Mac"
+        ).item
+    }
+
+    private func record(
+        _ message: String, answers: [Components.Schemas.QuestionAnswer]? = nil,
+        itemID: String = "item-long-question", commandID: String = commandID
+    ) -> Components.Schemas.CommandRecord {
+        .init(
+            kind: .decision, command_id: commandID, device_id: DeviceFixtures.currentDeviceID, item_id: itemID,
+            item_version: 1, pr_head_sha: "cafebabe", artifact_digests: [], action: .answer_and_retry,
+            message: message, attachments: [], question_answers: answers)
+    }
+
+    @Test func aSubmittedAnswerSitsWithTheQuestionItAnswered() throws {
+        let message = try #require(
+            Components.Schemas.QuestionAnswer.renderedMessage(Self.answers, note: "Keep both for a week."))
+        #expect(
+            AgentQuestionPresentation.submittedAnswer(for: answered(), record: record(message, answers: Self.answers))
+                == .perQuestion(
+                    ["Rewrite rows in place", AgentQuestionPresentation.answerInNote],
+                    note: "Keep both for a week."))
+        #expect(
+            AgentQuestionPresentation.submittedAnswer(for: answered(), record: record("Do the safe one."))
+                == .message("Do the safe one."))
+    }
+
+    @Test func aMissingAnswerIsNeverFilledFromTheRecommendation() throws {
+        let message = try #require(
+            Components.Schemas.QuestionAnswer.renderedMessage(Self.answers, note: "Keep both for a week."))
+        for unusable in [
+            nil, record(""), record(message, answers: Self.answers, itemID: "item-other"),
+            record(message, answers: Self.answers, commandID: "cmd-other"),
+        ] {
+            #expect(
+                AgentQuestionPresentation.submittedAnswer(for: answered(), record: unusable) == .unavailable)
+        }
+    }
+
+    @Test func onlyAClosedAnswerReadsAsSubmitted() {
+        let open = AttentionFixtures.longQuestion().item
+        #expect(AgentQuestionPresentation.submittedAnswer(for: open, record: record("Do the safe one.")) == nil)
+        #expect(
+            AgentQuestionPresentation.submittedAnswer(for: answered(.stop), record: record("Do the safe one."))
+                == nil)
     }
 }

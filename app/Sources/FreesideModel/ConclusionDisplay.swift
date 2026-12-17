@@ -89,6 +89,9 @@ package enum ConclusionDisplay {
         var rows: [AttentionDisplay.FactRow] = []
         if let decision = conclusion.decision?.value1 {
             rows.append(.init("Action", AttentionDisplay.label(decision.action, for: item)))
+            if let route = decision.answer_route?.value1 {
+                rows.append(.init("Route", AgentQuestionPresentation.answerRouteLabel(route)))
+            }
             rows.append(
                 .init(
                     "Decided by",

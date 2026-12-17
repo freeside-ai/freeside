@@ -41,10 +41,8 @@ struct TaskPageView: View {
     private let topMargin: CGFloat?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @ScaledMetric(relativeTo: .callout) private var labelGlyphSize: CGFloat = screenshotMetricBase(
-        FreesideLadder.current.label, relativeTo: .callout)
-    @ScaledMetric(relativeTo: .body) private var bodyGlyphSize: CGFloat = screenshotMetricBase(
-        FreesideLadder.current.body, relativeTo: .body)
+    @ScaledMetric(relativeTo: .callout) private var linkGlyphSize: CGFloat = screenshotMetricBase(
+        FreesideFont.readerContextSize, relativeTo: .callout)
     @Environment(\.timeZone) private var timeZone
     @Environment(\.locale) private var locale
     @Environment(\.pinnedNow) private var pinnedNow
@@ -168,14 +166,15 @@ struct TaskPageView: View {
         }
     }
 
-    private static let contentGap: CGFloat = 16
+    private static let headerGap: CGFloat = 16
+    private static let contentGap: CGFloat = ReaderScale.sectionGap
 
     @ViewBuilder var body: some View {
         if let screenshotTimeline {
             VStack(alignment: .leading, spacing: 0) {
                 header(screenshotTimeline)
-                    .padding(.bottom, Self.contentGap - 6)
-                outlineRow(screenshotTimeline)
+                ReaderRule()
+                    .padding(.top, Self.headerGap)
                 sections(screenshotTimeline)
                     .padding(.top, Self.contentGap)
             }
@@ -183,8 +182,8 @@ struct TaskPageView: View {
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 header(timeline)
-                    .padding(.bottom, Self.contentGap - 6)
-                outlineRow(timeline)
+                ReaderRule()
+                    .padding(.top, Self.headerGap)
                     .onGeometryChange(for: CGFloat.self, of: { max(0, $0.frame(in: .scrollView).minY) }) {
                         top in
                         place.rowTop = top
@@ -266,7 +265,7 @@ struct TaskPageView: View {
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
                         if TaskActionsSlot(compact: compact) == .navigationBar {
-                            taskActionsMenu(timeline, outlined: false)
+                            taskActionsMenu(timeline)
                         }
                     }
                 }
@@ -284,25 +283,34 @@ struct TaskPageView: View {
                     }
                     leadingCard
                         .environment(\.taskPageHoldMarker, cardHoldMarker)
+                        .readerTreatment(false)
                 }
                 .background(alignment: .top) { jumpTarget(.section(.decisions)) }
             }
             let others = openItems.filter { $0.item.id != leadingItemID }
             if !others.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: ReaderScale.groupGap) {
                     if leadingCard != nil {
-                        ListSectionHead(title: "Also waiting", count: others.count)
+                        alsoWaitingHeading(count: others.count)
                     }
-                    ForEach(others, id: \.item.id) { other in
-                        OneLineItemRow(
-                            ask: AttentionDisplay.ask(other.item),
-                            type: AttentionDisplay.title(other.item._type)
-                        ) {
-                            onOpenItem?(other.item.id)
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(others, id: \.item.id) { other in
+                            OneLineItemRow(
+                                ask: AttentionDisplay.ask(other.item),
+                                type: AttentionDisplay.title(other.item._type)
+                            ) {
+                                onOpenItem?(other.item.id)
+                            }
+                            .overlay(alignment: .top) {
+                                if other.item.id != others.first?.item.id {
+                                    ReaderRule().padding(.horizontal, 6)
+                                }
+                            }
+                            .onAppear { probe?.oneLineItemIDs.insert(other.item.id) }
+                            .onDisappear { probe?.oneLineItemIDs.remove(other.item.id) }
                         }
-                        .onAppear { probe?.oneLineItemIDs.insert(other.item.id) }
-                        .onDisappear { probe?.oneLineItemIDs.remove(other.item.id) }
                     }
+                    .readerBlock()
                 }
                 .background(alignment: .top) { bodyMarker("one-line-rows") }
             }
@@ -316,6 +324,9 @@ struct TaskPageView: View {
                 lineChangeStates
                     .background(alignment: .top) { bodyMarker("line-change") }
                 if let timeline, let current = currentRun(timeline) {
+                    if leadingCard != nil || !others.isEmpty || drawsTaskStates {
+                        ReaderRule()
+                    }
                     currentRunSection(current, in: timeline)
                         .background(alignment: .top) { jumpTarget(.run(current.run.run_id)) }
                 }
@@ -333,6 +344,19 @@ struct TaskPageView: View {
             .foregroundStyle(Color.ink)
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
+        .readerTreatment()
+    }
+
+    private func alsoWaitingHeading(count: Int) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("Also Waiting")
+                .font(FreesideFont.readerHeading)
+            Text(count.formatted())
+                .font(FreesideFont.readerContext)
+        }
+        .foregroundStyle(Color.inkDim)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 
     func screenshotContent(
@@ -573,14 +597,27 @@ struct TaskPageView: View {
             now: now, locale: locale, timeZone: timeZone)
         let pullRequest = TaskTimelinePresentation.pullRequestNumber(
             task, timeline: timeline, runs: coordinator.runs, openItems: open.map(\.item))
+        let links = TaskTimelinePresentation.documentLinks(
+            task, timeline: timeline,
+            completion: TaskTimelinePresentation.completion(task, runs: coordinator.runs),
+            items: taskItems.map(\.item))
+        let issueLink = links.first(where: \.isIssue)
+        let linksPullRequest = links.contains(where: \.isPullRequest)
         return PageHeader(
-            identity: TaskDisplay.pageIdentity(task, pullRequest: pullRequest),
+            identity: TaskDisplay.pageIdentity(task, unlinkedPullRequest: linksPullRequest ? nil : pullRequest),
             title: TaskNameLabel(
                 name: TaskTimelinePresentation.headerName(timeline: timeline, snapshot: snapshot),
-                font: FreesideFont.ask,
+                font: FreesideFont.readerTitle,
                 monoFont: FreesideFont.mono(.title2),
                 lineLimit: 3),
-            status: status
+            status: status,
+            issueLink: { if let issueLink { documentLink(issueLink) } },
+            actions: { headerActions(timeline) },
+            documents: {
+                ForEach(Array(links.filter { !$0.isIssue }.enumerated()), id: \.offset) { _, link in
+                    documentLink(link)
+                }
+            }
         ) {
             if let marker {
                 SidebarRowContext(text: marker)
@@ -614,8 +651,22 @@ struct TaskPageView: View {
             case nil: EmptyView()
             }
         }
+        .readerTreatment()
         .copyMenu {
             Button("Copy task ID") { Clipboard.copy(snapshot.task.id) }
+        }
+    }
+
+    @ViewBuilder
+    private func headerActions(_ timeline: Components.Schemas.TaskTimeline?) -> some View {
+        if TaskActionsSlot(compact: compact) == .header {
+            taskActionsMenu(timeline)
+                .readerTreatment()
+                #if os(macOS)
+                    .taskLineChangePicker(
+                        $lineChangeRequest, coordinator: coordinator, dynamicTypeSize: dynamicTypeSize)
+                #endif
+                .readerTreatment(false)
         }
     }
 
@@ -629,42 +680,23 @@ struct TaskPageView: View {
     }
 
     @ViewBuilder
-    private func documents(_ timeline: Components.Schemas.TaskTimeline?) -> some View {
-        let links = TaskTimelinePresentation.documentLinks(
-            snapshot.task, timeline: timeline,
-            completion: TaskTimelinePresentation.completion(snapshot.task, runs: coordinator.runs),
-            items: taskItems.map(\.item))
-        ForEach(Array(links.enumerated()), id: \.offset) { _, link in
-            documentLink(link)
-        }
-    }
-
-    @ViewBuilder
     private func documentLink(_ link: TaskTimelinePresentation.DocumentLink) -> some View {
-        let label = HStack(spacing: 6) {
-            markedTitle(link, size: labelGlyphSize, mark: .inkDim)
-                .font(FreesideFont.factLabel)
-                .foregroundStyle(Color.ink)
-            Text("›")
-                .font(FreesideFont.factLabel)
-                .foregroundStyle(Color.accentText)
-        }
-        .modifier(PinnedRowButtonFrame())
+        let label = ReaderLink(title: markedTitle(link))
         if let hint = link.accessibilityHint, screenshotTimeline == nil {
             switch link {
             case .issue(_, let url?), .pullRequest(_, let url?):
-                Link(destination: url) { label }
-                    .freesideFocusRing(cornerRadius: PinnedRowButtonFrame.cornerRadius)
+                Link(destination: url) { label.readerTapTarget() }
+                    .freesideFocusRing(cornerRadius: 4)
                     .accessibilityLabel(link.spokenTitle)
                     .accessibilityHint(hint)
             case .prompt, .specification:
                 Button {
                     documentRequest = link.readerRequest
                 } label: {
-                    label
+                    label.readerTapTarget()
                 }
                 .buttonStyle(.plain)
-                .freesideFocusRing(cornerRadius: PinnedRowButtonFrame.cornerRadius)
+                .freesideFocusRing(cornerRadius: 4)
                 .accessibilityLabel(link.spokenTitle)
                 .accessibilityRemoveTraits(.isButton)
                 .accessibilityAddTraits(.isLink)
@@ -675,36 +707,16 @@ struct TaskPageView: View {
         } else if link.accessibilityHint != nil {
             label
         } else {
-            markedTitle(link, size: bodyGlyphSize, mark: link == .noPullRequest ? .inkFaint : .inkDim)
-                .font(FreesideFont.cardBody)
+            markedTitle(link)
+                .font(FreesideFont.readerContext)
                 .foregroundStyle(Color.inkDim)
-                .padding(.vertical, 3)
-                .padding(.leading, 10)
-                .padding(.trailing, 9)
                 .spokenAs(link.spokenTitle)
         }
     }
 
-    private func markedTitle(
-        _ link: TaskTimelinePresentation.DocumentLink, size: CGFloat, mark color: Color
-    ) -> Text {
-        guard let mark = link.mark else { return Text(link.title) }
-        return Text("\(ForgeGlyph.text(mark, size: size).foregroundStyle(color))\(link.title)")
-    }
-
-    private func outlineRow(_ timeline: Components.Schemas.TaskTimeline?) -> some View {
-        OutlineRow(
-            documents: { documents(timeline) },
-            trailing: {
-                if TaskActionsSlot(compact: compact) == .outlineRow {
-                    taskActionsMenu(timeline, outlined: true)
-                        #if os(macOS)
-                            .taskLineChangePicker(
-                                $lineChangeRequest, coordinator: coordinator, dynamicTypeSize: dynamicTypeSize)
-                        #endif
-                }
-            }
-        )
+    private func markedTitle(_ link: TaskTimelinePresentation.DocumentLink) -> Text {
+        guard let mark = link.mark, link != .noPullRequest else { return Text(link.title) }
+        return Text("\(ForgeGlyph.text(mark, size: linkGlyphSize).foregroundStyle(Color.inkDim))\(link.title)")
     }
 
     private func reportStateFolds() {
@@ -713,10 +725,10 @@ struct TaskPageView: View {
     }
 
     enum TaskActionsSlot {
-        case outlineRow
+        case header
         case navigationBar
 
-        init(compact: Bool) { self = compact ? .navigationBar : .outlineRow }
+        init(compact: Bool) { self = compact ? .navigationBar : .header }
     }
 
     static func taskActions(
@@ -729,15 +741,13 @@ struct TaskPageView: View {
         return [.init(title: "Copy all identifiers") { Clipboard.copy(text) }]
     }
 
-    private func taskActionsMenu(
-        _ timeline: Components.Schemas.TaskTimeline?, outlined: Bool
-    ) -> TaskActionsMenu {
+    private func taskActionsMenu(_ timeline: Components.Schemas.TaskTimeline?) -> TaskActionsMenu {
         TaskActionsMenu(
             coordinator: coordinator, taskID: snapshot.task.id,
             actions: Self.taskActions(timeline, task: taskIdentifiers(timeline), decision: decisionIdentifiers),
             confirmation: $stopConfirmation, completion: $completionConfirmation,
             deletion: $deletionConfirmation, lineChange: $lineChangeRequest,
-            rendersInteractiveControls: screenshotTimeline == nil, outlined: outlined)
+            rendersInteractiveControls: screenshotTimeline == nil)
     }
 
     private func currentRun(
@@ -751,53 +761,38 @@ struct TaskPageView: View {
     private func currentRunSection(
         _ current: TaskTimelinePresentation.CurrentRun, in timeline: Components.Schemas.TaskTimeline
     ) -> some View {
-        item(verticalPadding: 16, horizontalPadding: 18) {
-            VStack(alignment: .leading, spacing: 12) {
-                currentRunHeading(current)
-                withRunLines(timeline) { lines in
-                    currentRunLead(current.run, in: timeline, lines: lines)
+        VStack(alignment: .leading, spacing: ReaderScale.groupGap) {
+            currentRunHeading(current)
+            withRunLines(timeline) { lines in
+                currentRunLead(current, in: timeline, line: lines[current.run.run_id])
+            }
+            if let round = current.externalRound {
+                currentRunRow("Round") { externalRoundValue(round) }
+                    .accessibilityElement(children: .combine)
+            }
+            if !current.specificationSteps.isEmpty {
+                currentRunRow("Steps") { TimelineRail(rows: current.specificationSteps) }
+                    .accessibilityElement(children: .contain)
+            }
+            if let step = current.verificationStep {
+                currentRunRow("Step") { verificationStepValue(step) }
+                    .accessibilityElement(children: .combine)
+            }
+            if current.showsReview {
+                currentRunRow("Review") {
+                    let runID = current.run.run_id
+                    CurrentRunReview(
+                        coordinator: coordinator, runID: runID,
+                        facts: coordinator.timelinesByRunID[runID]?.review?.value1,
+                        liveReviewer: current.liveReviewer,
+                        openTranscript: screenshotTimeline == nil
+                            ? { openedTranscript = .init(runID: runID, transcript: $0) } : nil)
                 }
-                if current.line != nil || current.externalRound != nil || current.verificationStep != nil
-                    || current.showsReview || !current.specificationSteps.isEmpty
-                {
-                    VStack(alignment: .leading, spacing: 8) {
-                        if let line = current.line {
-                            currentRunRow("Agent") {
-                                Text(line)
-                                    .font(FreesideFont.monoValue)
-                                    .foregroundStyle(Color.ink)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            .accessibilityElement(children: .combine)
-                        }
-                        if let round = current.externalRound {
-                            currentRunRow("Round") { externalRoundValue(round) }
-                                .accessibilityElement(children: .combine)
-                        }
-                        if !current.specificationSteps.isEmpty {
-                            currentRunRow("Steps") { TimelineRail(rows: current.specificationSteps) }
-                                .accessibilityElement(children: .contain)
-                        }
-                        if let step = current.verificationStep {
-                            currentRunRow("Step") { verificationStepValue(step) }
-                                .accessibilityElement(children: .combine)
-                        }
-                        if current.showsReview {
-                            currentRunRow("Review") {
-                                let runID = current.run.run_id
-                                CurrentRunReview(
-                                    coordinator: coordinator, runID: runID,
-                                    facts: coordinator.timelinesByRunID[runID]?.review?.value1,
-                                    liveReviewer: current.liveReviewer,
-                                    openTranscript: screenshotTimeline == nil
-                                        ? { openedTranscript = .init(runID: runID, transcript: $0) } : nil)
-                            }
-                            .accessibilityElement(children: .contain)
-                        }
-                    }
-                }
+                .accessibilityElement(children: .contain)
             }
         }
+        .padding(ReaderScale.blockPadding)
+        .readerBlock()
         .accessibilityElement(children: .contain)
         .task(id: current.verifying ? current.run.run_id : nil) {
             guard current.verifying, screenshotTimeline == nil else { return }
@@ -817,46 +812,101 @@ struct TaskPageView: View {
 
     @ViewBuilder
     private func currentRunHeading(_ current: TaskTimelinePresentation.CurrentRun) -> some View {
-        let keyword = KeywordLabel(text: "Current Run").accessibilityAddTraits(.isHeader)
+        let heading = ReaderHeading(title: "Current Run")
         if let transcript = current.liveTranscript {
             let runID = current.run.run_id
             let chip = CurrentRunTranscriptChip(
                 transcript: transcript,
                 open: screenshotTimeline == nil
                     ? { openedTranscript = .init(runID: runID, transcript: transcript) } : nil)
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 8) {
-                    keyword
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    heading
+                    Spacer(minLength: 0)
                     chip
                 }
-            } else {
-                keyword
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .overlay(alignment: .trailing) { chip }
+                VStack(alignment: .leading, spacing: ReaderScale.lineGap) {
+                    heading
+                    chip
+                }
             }
         } else {
-            keyword
+            heading
         }
     }
 
     private func currentRunLead(
-        _ run: Components.Schemas.TaskTimelineRun, in timeline: Components.Schemas.TaskTimeline,
-        lines: [String: TaskTimelinePresentation.RunLine]
+        _ current: TaskTimelinePresentation.CurrentRun, in timeline: Components.Schemas.TaskTimeline,
+        line: TaskTimelinePresentation.RunLine?
     ) -> some View {
-        var lead = Text(TaskTimelinePresentation.runTitle(run))
-            .font(FreesideFont.statement)
-            .foregroundStyle(Color.ink)
-        if let reason = run.attempt_reason {
-            lead =
-                lead
-                + Text(" · \(reason)")
-                .font(FreesideFont.factLabel)
-                .foregroundStyle(Color.inkDim)
+        let run = current.run
+        let context = [run.attempt_reason, line?.start.map { "Started \($0)" }].compactMap { $0 }
+        return Button {
+            onOpenRun(run.run_id)
+        } label: {
+            VStack(alignment: .leading, spacing: ReaderScale.lineGap) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        currentRunTitle(run)
+                        Spacer(minLength: 0)
+                        currentRunLength(line)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        currentRunTitle(run)
+                        currentRunLength(line)
+                    }
+                }
+                .foregroundStyle(Color.ink)
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 16) {
+                        currentRunContext(context, agent: current.line)
+                        Spacer(minLength: 0)
+                        ReaderLink(title: Text("Run Details"), color: .inkDim)
+                    }
+                    VStack(alignment: .leading, spacing: ReaderScale.lineGap) {
+                        currentRunContext(context, agent: current.line)
+                        ReaderLink(title: Text("Run Details"), color: .inkDim)
+                    }
+                }
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
-        return runLine(
-            run, in: timeline, lines: lines,
-            name: lead.multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true),
-            spoken: run.attempt_reason)
+        .buttonStyle(.plain)
+        .freesideFocusRing(cornerRadius: 4)
+        .copyMenu { copyItems(TaskTimelinePresentation.technicalRows(run: run, in: timeline)) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(TaskTimelinePresentation.runCardAccessibilityLabel(run, in: timeline))
+        .accessibilityValue(
+            TaskTimelinePresentation.currentRunSpokenValue(line, reason: run.attempt_reason, agent: current.line)
+        )
+        .accessibilityHint("Shows this run's recorded milestones and invocation observations.")
+    }
+
+    private func currentRunTitle(_ run: Components.Schemas.TaskTimelineRun) -> some View {
+        Text(TaskTimelinePresentation.runTitle(run))
+            .font(FreesideFont.readerQuestion)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder
+    private func currentRunLength(_ line: TaskTimelinePresentation.RunLine?) -> some View {
+        if let length = line?.length {
+            Text(length)
+                .font(FreesideFont.readerChoice)
+                .fixedSize()
+        }
+    }
+
+    private func currentRunContext(_ facts: [String], agent: String?) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if let agent { Text(agent) }
+            if !facts.isEmpty { Text(facts.joined(separator: " · ")) }
+        }
+        .font(FreesideFont.readerContext)
+        .foregroundStyle(Color.inkDim)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func runLine(
@@ -977,7 +1027,7 @@ struct TaskPageView: View {
 
     @ViewBuilder
     private func currentRunRow<Value: View>(_ label: String, @ViewBuilder value: () -> Value) -> some View {
-        let labelText = Text(label).font(FreesideFont.factLabel).foregroundStyle(Color.inkDim)
+        let labelText = Text(label).font(FreesideFont.readerContext).foregroundStyle(Color.inkDim)
         if dynamicTypeSize >= .accessibility1 {
             VStack(alignment: .leading, spacing: 4) {
                 labelText
@@ -987,7 +1037,7 @@ struct TaskPageView: View {
             HStack(alignment: .firstTextBaseline, spacing: 14) {
                 ZStack(alignment: .leading) {
                     ForEach(Self.currentRunRowLabels, id: \.self) {
-                        Text($0).font(FreesideFont.factLabel).hidden().accessibilityHidden(true)
+                        Text($0).font(FreesideFont.readerContext).hidden().accessibilityHidden(true)
                     }
                     labelText
                 }
@@ -996,7 +1046,7 @@ struct TaskPageView: View {
         }
     }
 
-    private static let currentRunRowLabels = ["Agent", "Round", "Steps", "Step", "Review"]
+    private static let currentRunRowLabels = ["Round", "Steps", "Step", "Review"]
 
     @ViewBuilder
     private func verificationStepValue(_ step: TaskTimelinePresentation.VerificationStep) -> some View {
@@ -1006,7 +1056,7 @@ struct TaskPageView: View {
                     "\(step.number) of \(step.count) · "
                         + RunTimeStripView.duration(max(0, now.timeIntervalSince(step.startedAt)), locale: locale)
                 )
-                .font(FreesideFont.cardBody)
+                .font(FreesideFont.readerBody)
                 .foregroundStyle(Color.ink)
                 Text(step.command)
                     .font(FreesideFont.monoValue)
@@ -1033,10 +1083,10 @@ struct TaskPageView: View {
                     ]
                     .compactMap { $0 }.joined(separator: " · ")
                 )
-                .font(FreesideFont.cardBody)
+                .font(FreesideFont.readerBody)
                 .foregroundStyle(Color.ink)
                 Text(round.trigger)
-                    .font(FreesideFont.factLabel)
+                    .font(FreesideFont.readerContext)
                     .foregroundStyle(Color.inkDim)
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -1048,25 +1098,41 @@ struct TaskPageView: View {
         }
     }
 
-    @ViewBuilder private var stopStates: some View {
-        let stop = TaskStopView(
+    private var stopView: TaskStopView {
+        TaskStopView(
             coordinator: coordinator, taskID: snapshot.task.id, explanationExpanded: $showsStopExplanation)
-        if !stop.isQuiet { stop }
+    }
+
+    private var completionView: TaskCompletionView {
+        TaskCompletionView(coordinator: coordinator, taskID: snapshot.task.id)
+    }
+
+    private var deletionView: TaskDeletionView {
+        TaskDeletionView(coordinator: coordinator, taskID: snapshot.task.id)
+    }
+
+    private var lineChangeView: TaskLineChangeView {
+        TaskLineChangeView(model: coordinator.taskLineChange, taskID: snapshot.task.id)
+    }
+
+    private var drawsTaskStates: Bool {
+        !stopView.isQuiet || !completionView.isQuiet || !deletionView.isQuiet || !lineChangeView.isQuiet
+    }
+
+    @ViewBuilder private var stopStates: some View {
+        if !stopView.isQuiet { stopView }
     }
 
     @ViewBuilder private var completionStates: some View {
-        let completion = TaskCompletionView(coordinator: coordinator, taskID: snapshot.task.id)
-        if !completion.isQuiet { completion }
+        if !completionView.isQuiet { completionView }
     }
 
     @ViewBuilder private var deletionStates: some View {
-        let deletion = TaskDeletionView(coordinator: coordinator, taskID: snapshot.task.id)
-        if !deletion.isQuiet { deletion }
+        if !deletionView.isQuiet { deletionView }
     }
 
     @ViewBuilder private var lineChangeStates: some View {
-        let change = TaskLineChangeView(model: coordinator.taskLineChange, taskID: snapshot.task.id)
-        if !change.isQuiet { change }
+        if !lineChangeView.isQuiet { lineChangeView }
     }
 
     private func earlierConversationsSection(
@@ -2208,6 +2274,12 @@ enum TaskTimelinePresentation {
         [leading, line?.length, line?.start.map { "started \($0)" }].compactMap { $0 }.joined(separator: ", ")
     }
 
+    static func currentRunSpokenValue(_ line: RunLine?, reason: String?, agent: String?) -> String {
+        let facts = runLineSpokenValue(line, leading: reason)
+        return [facts.isEmpty ? nil : facts, agent.map { "Agent, \($0)" }].compactMap { $0 }
+            .joined(separator: ", ")
+    }
+
     static func runLines(
         _ runs: [TaskTimeStrip.Run], attentionItems: [Components.Schemas.AttentionItemSnapshot], now: Date,
         locale: Locale, timeZone: TimeZone
@@ -2285,6 +2357,14 @@ enum TaskTimelinePresentation {
             }
         }
 
+        var isIssue: Bool {
+            if case .issue = self { true } else { false }
+        }
+
+        var isPullRequest: Bool {
+            if case .pullRequest = self { true } else { false }
+        }
+
         var readerRequest: TaskDocumentRequest? {
             switch self {
             case .prompt(let digest): .init(digest: digest, document: .prompt)
@@ -2355,8 +2435,14 @@ enum TaskTimelinePresentation {
         let remaining: String?
         var decisions: String? = nil
 
-        var chipLabel: String {
-            decisions.map { "\(state) · \($0)" } ?? state
+        private var waits: Bool { cut == .attention }
+
+        var lead: String {
+            waits ? [state, remaining].compactMap { $0 }.joined(separator: " ") : state
+        }
+
+        var facts: [String] {
+            [decisions, stage, waits ? nil : remaining].compactMap { $0 }
         }
 
         var spoken: String {
