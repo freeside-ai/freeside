@@ -44,14 +44,25 @@
             case .fullOperator:
                 "On your phone, open Freeside and enter this address, then the code. The code works once."
             case .submitOnly:
-                "This code pairs freeside-submit, which can only submit tasks. Run the command on the other "
-                    + "machine and type the code at its prompt, or pair freeside-submit on this Mac. "
-                    + "The code works once."
+                "This code pairs one freeside-submit client. The code works once."
+            }
+        }
+
+        static func authority(for scope: PairingCodeScope) -> String {
+            switch scope {
+            case .fullOperator:
+                "Grants full operator access: the paired app reads every task and decision and can act on them, "
+                    + "until it's revoked in Devices."
+            case .submitOnly:
+                "Grants submit-only access: freeside-submit can submit tasks and see which projects are served. "
+                    + "It can't read the inbox or act on decisions."
             }
         }
 
         static let remoteCommandNote =
-            "On the other machine, run this from the freeside-submit skill's scripts folder, then type the code at the prompt."
+            "Run this from the freeside-submit skill's scripts folder, then type the code at the prompt."
+        static let thisMacNote =
+            "Pairs freeside-submit for this Mac's user with its own submit-only code and stores its credential here."
 
         static func remoteCommand(for address: PhoneAddress) -> String? {
             switch address {
@@ -64,21 +75,22 @@
 
         var body: some View {
             VStack(alignment: .leading, spacing: 22) {
-                VStack(alignment: .leading, spacing: 12) {
-                    KeywordLabel(text: "Pairing")
-                    Text("Pair a Device")
-                        .font(FreesideFont.ask)
-                        .accessibilityAddTraits(.isHeader)
-                }
+                Text("Pair a Device")
+                    .font(FreesideFont.ask)
+                    .accessibilityAddTraits(.isHeader)
                 FreesideSegmentedControl(
                     accessibilityLabel: "Scope",
                     segments: PairingCodeScope.allCases.map { .init(value: $0, label: $0.label) },
                     selection: Binding(get: { scope }, set: { selectScope($0) })
                 )
                 .disabled(state == .minting || state == .idle || thisMac == .pairing)
+                Text(Self.authority(for: scope))
+                    .font(FreesideFont.cardBody)
+                    .foregroundStyle(Color.ink)
+                    .fixedSize(horizontal: false, vertical: true)
                 if showsLocalOperatorNotice {
                     Notice(
-                        tone: .accent, keyword: "This Mac only",
+                        tone: .accent, keyword: "This Mac Only",
                         sentence: Self.thisMacOnlySentence(for: .fullOperator)
                     )
                     .accessibilityElement(children: .combine)
@@ -89,18 +101,23 @@
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 stateContent
-                HStack(spacing: 10) {
-                    Button("New Code", action: newCode)
-                        .buttonStyle(FreesideActionButtonStyle(tone: .secondary, expands: false))
-                        .disabled(state == .minting || state == .idle)
-                    if scope == .submitOnly, let thisMac {
+                Button("New Code", action: newCode)
+                    .buttonStyle(FreesideActionButtonStyle(tone: .secondary, expands: false))
+                    .disabled(state == .minting || state == .idle)
+                if scope == .submitOnly, let thisMac {
+                    ReaderRule()
+                    VStack(alignment: .leading, spacing: 10) {
+                        KeywordLabel(text: "This Mac")
+                            .accessibilityAddTraits(.isHeader)
+                        Text(Self.thisMacNote)
+                            .font(FreesideFont.cardBody)
+                            .foregroundStyle(Color.inkDim)
+                            .fixedSize(horizontal: false, vertical: true)
                         Button("Pair This Mac", action: pairThisMac)
                             .buttonStyle(FreesideActionButtonStyle(tone: .secondary, expands: false))
                             .disabled(thisMac == .pairing)
+                        thisMacResult(thisMac)
                     }
-                }
-                if scope == .submitOnly, let thisMac {
-                    thisMacResult(thisMac)
                 }
             }
             .padding(.horizontal, 24)
@@ -108,6 +125,7 @@
             .frame(width: 420, alignment: .leading)
             .foregroundStyle(Color.ink)
             .background(Color.ground)
+            .readerTreatment()
         }
 
         private var showsLocalOperatorNotice: Bool {
@@ -125,14 +143,14 @@
                 }
             case .minted(let minted, let address, let mintedScope):
                 VStack(alignment: .leading, spacing: 16) {
-                    labeled(showsLocalOperatorNotice ? "Local address" : "Address") {
+                    labeled(showsLocalOperatorNotice ? "Local Address" : "Address") {
                         valueBox {
                             Text(address.url.absoluteString)
                                 .font(FreesideFont.monoValue)
                         }
                     }
                     addressNote(address, scope: mintedScope)
-                    labeled(showsLocalOperatorNotice ? "One-time code" : Self.codeLabel(for: mintedScope)) {
+                    labeled(Self.codeLabel(for: mintedScope)) {
                         valueBox {
                             Text(minted.formattedCode)
                                 .font(FreesideFont.mono(.title2, weight: .medium))
@@ -142,29 +160,29 @@
                     }
                     expiry(minted.expiresAt)
                     if mintedScope == .submitOnly, let command = Self.remoteCommand(for: address) {
-                        labeled("Command") {
+                        labeled("Another Machine") {
+                            Text(Self.remoteCommandNote)
+                                .font(FreesideFont.cardBody)
+                                .foregroundStyle(Color.inkDim)
+                                .fixedSize(horizontal: false, vertical: true)
                             valueBox {
                                 Text(command)
                                     .font(FreesideFont.monoValue)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
-                        Text(Self.remoteCommandNote)
-                            .font(FreesideFont.cardBody)
-                            .foregroundStyle(Color.inkDim)
-                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             case .failed(let failure):
-                Notice(tone: .wax, keyword: "Failed", sentence: failure.message)
+                Notice(tone: .wax, keyword: "Code Request Failed", sentence: failure.message)
                     .accessibilityElement(children: .combine)
             }
         }
 
         static func codeLabel(for scope: PairingCodeScope) -> String {
             switch scope {
-            case .fullOperator: "Code"
-            case .submitOnly: "Submit-only code"
+            case .fullOperator: "One-Time Code"
+            case .submitOnly: "Submit-Only Code"
             }
         }
 
@@ -188,13 +206,13 @@
                 }
             case .paired(let deviceID, let previousDeviceID, let configPath):
                 Notice(
-                    tone: .neutral, keyword: "Paired",
+                    tone: .neutral, keyword: "Paired on This Mac",
                     sentence: Self.pairedSentence(
                         deviceID: deviceID, previousDeviceID: previousDeviceID, configPath: configPath)
                 )
                 .accessibilityElement(children: .combine)
             case .failed(let message):
-                Notice(tone: .wax, keyword: "Failed", sentence: message)
+                Notice(tone: .wax, keyword: "Pairing Failed", sentence: message)
                     .accessibilityElement(children: .combine)
             }
         }
@@ -220,7 +238,7 @@
             case .thisMacOnly:
                 if scope == .submitOnly {
                     Notice(
-                        tone: .accent, keyword: "This Mac only",
+                        tone: .accent, keyword: "This Mac Only",
                         sentence: Self.thisMacOnlySentence(for: scope)
                     )
                     .accessibilityElement(children: .combine)
