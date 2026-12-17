@@ -1,6 +1,6 @@
 ---
 title: Freeside Project Plan
-revision: 175
+revision: 176
 status: active
 updated: 2026-12-17
 ---
@@ -3725,6 +3725,39 @@ the class, in its desktop session. Run a lightweight probe of the run's own
 class before every unattended job.
 A cordoned run runs the pinned macOS build of each harness CLI on the host;
 the re-proof on each version bump covers that build.
+
+**Unattended CLI Updates** (revision 176;
+[decision note](../devlog/2026-12-17-1240-adopt-proven-cli-updates.md)). A pin
+names exact bytes, and only the owner changes one unless they grant a standing
+policy. The policy is a stored setting on the daemon's own host that names
+which configured CLIs, Claude or Codex, may move to a newer build their own
+updater installed. It is off by default, and it never installs, downloads, or
+enrolls anything, searches for a CLI, or widens a credential, a permission, or
+the network. Under it:
+
+- **Only a newer final release from the CLI's fixed install source is
+  eligible.** The daemon checks the vendor's signature on its own private copy
+  before it runs that copy at all, reads the version from the copy in
+  isolation, and refuses a prerelease, an equal version, anything below the
+  newest version it has accepted, or a build the host pinned before and moved
+  off.
+- **Proof comes before the switch.** The candidate passes the full host
+  conformance suite, the adapter launches it would serve, and the pinned-CLI
+  probes required before a version change, on this host and these bytes. Its
+  results never enter the proofs that admit work.
+- **The switch waits for running work and yields to every other control.** A
+  stop, a pause, an update drain, or any settings change ends or defers it.
+  The daemon checks the policy, the settings, the build, and the proof again in
+  the step that saves the pin. After the restart, new work stays held until
+  the saved configuration is proved again.
+- **A switch that doesn't prove goes back** to the earlier build, if the
+  policy still stands and its copy is intact. Otherwise every launch without a
+  proof on the running build holds, under one card. It never falls back to the
+  ward.
+- **The owner's own action wins.** Turning the policy off cancels a pending
+  update and leaves the last saved pin in force. A pin the owner saves replaces
+  the daemon's at any point. Every attempt is recorded with the policy revision
+  it ran under; a successful one raises no card.
 
 Each completed, generation-current full pass durably records the backend's
 proven class and capabilities with a monotonic proof generation and time. When a
@@ -8218,6 +8251,10 @@ scopes are not the Workflow settings layers of Section
   `ai.freeside.daemon`; a delegated session acts on it only through the
   commands its delegation covers, whose kill of the daemon for launchd to
   restart is the fourth path.
+  One restart is the daemon's own: it exits to be restarted into a CLI pin it
+  saved under the owner's update policy, or back out of one (Section
+  [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Unattended
+  CLI Updates; revision 176).
 - **The owner may delegate `prod`'s lifecycle commands, and the `prod`
   commands that set up, submit, and watch a proof run, to a proof session
   for one run** (revisions 139, 147, and 156). The owner grants it in
@@ -9202,27 +9239,24 @@ Record material changes here by revision, with the decider in parentheses.
 - On first re-litigation, promote the decision to a `docs/decisions/` ADR that
   cites its history entry.
 
-Revision 175 ("Complete a Rebase onto a Newer Target Commit")
+Revision 176 ("Adopt Proven Vendor CLI Updates Under an Owner Policy")
 
-1. **A merge of an unchanged rebase onto a newer target-branch commit completes
-   the task without a new review** (Sections
-   [5.18](#518-the-world-model-post-merge-recompute-and-frontier-projection)
-   and [7](#7-review-policy)). Until now only a rebase onto the reviewed base
-   did, so a pull request that waited behind another merge never completed.
-   The daemon finds the newer base on the target branch's own first-parent
-   line, from a fetch it makes itself, and compares the pull request's commits
-   one by one.
-2. **The exception is for completion only.** It earns no review, readiness,
-   verification, publication, or approval, and it applies only while the
-   latest review is clean and covers the published head.
+1. **The owner of a local `prod` may let the daemon adopt a newer Claude or
+   Codex CLI build without a command** (Section
+   [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes), Unattended
+   CLI Updates). The setting is off by default, names each CLI, and covers only
+   the daemon's own host. Until now only the owner could change a pin.
+2. **The daemon proves a build before it replaces a working pin**, and proves
+   it again after the restart, before new work starts.
+3. **The daemon may restart itself for such an update, and only for that**
+   (Section [10](#10-operations-and-onboarding), Environments).
 
-Rejected: trusting the rebased head's own parent as the new base, which would
-let anyone who can push hide commits beneath it; comparing final trees only,
-which hides an edit a later commit undoes; and a new review, which can't
-finish before the merge it is needed for.
+Rejected: re-pinning at start, which would trust whatever an updater
+installed before anything proved it; and adopting on a signature alone, which
+also covers an old release.
 
-(Planned in #4807; the owner accepts the revision by merging its pull request;
-[decision note](../devlog/2026-12-17-1053-rebase-onto-newer-base.md).)
+(Planned in #4833; the owner accepts the revision by merging its pull request;
+[decision note](../devlog/2026-12-17-1240-adopt-proven-cli-updates.md).)
 
 ## 14. Risks
 
@@ -9250,7 +9284,7 @@ finish before the merge it is needed for.
 | Subscription-terms drift | Keep it as an explicit operating risk. Open question: whether Anthropic permits choosing among one owner's Claude subscriptions to spend each before its reset (the routing policy's drain-first by reset, Section [5.4](#54-credential-modes-egress-profiles-and-concurrency)). The Consumer Terms (effective 2025-10-08) forbid "bypassing any of our systems or protective measures", and Claude Code's legal page says advertised Pro and Max limits "assume ordinary, individual usage". Current response (revisions 103 and 107): the router chooses a subscription only for new tasks, ranking by reset, and pins each task to it, nothing fails over mid-task, and proxy credential injection is held. Recommended: ask Anthropic; its answer reopens revisions 103 and 107. Antigravity's terms have their own row. |
 | Antigravity terms change or suspension | Google's Antigravity terms, as read on 2026-12-02, permit the unmodified CLI through its supported interfaces, headless `-p` and ACP among them, forbid using its credentials outside the official runtime, and sanction a breach with suspension of Antigravity access, with an appeal path (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds). They don't address unattended use: agents may act "in a supervised or autonomous manner", and the docs describe CI use. Freeside proceeds on that silence as the owner's reading, not as Google's answer, and keeps one account per deployment, stricter than the terms' text. Signing that one account in on each of the owner's hosts (revision 155) is the owner's reading too, on the precedent of T3 Code's sign-in on each host; the terms weren't re-read for it. Residual: no supported interface names the signed-in account, so nothing but the owner's statement at each sign-in shows that every host holds the same one, and a host signed in to another account would route launches across accounts unseen. Response (revision 146): the owner re-reads the terms and FAQ at each sign-in, and a change that contradicts revision 146's decisions stops Antigravity launches until a revision answers it. A suspension stops both routes at once, and its work moves to another line only by the operator's choice. |
 | Antigravity's CLI-held sign-in | Freeside never reads the sign-in on its own, so once a cordoned launch passes conformance (#4638), what protects it is the read-only home, the removal of the reviewed repository's configuration files, and the cordon's denials (Section [5.4](#54-credential-modes-egress-profiles-and-concurrency), Antigravity: A Sign-In the CLI Holds; revision 163). A sign-in a reviewer prints into its output is screened by the credential rules (Google's access and refresh token shapes are among them) both while the reviewer runs through the live view and after the run when a client reads a routed reviewer's kept output, under the same scan and residual (the live-view row above, including raw-byte misses such as JSON-escaped tokens; revision 157), and that row's revision 161 residual covers a Ward reviewer's live read until its removal unit lands. Residuals: a configuration surface the removal misses runs beside the sign-in; Google's employees and contractors may read what a run sends; provider-side search can carry outside text into a review's findings; a review whose commands the CLI denies can still answer with an empty finding set that reads as a clean pass, which the launch's read allowance keeps away but no check of the answer catches; under `host_open` no network wall blocks telemetry or update hosts; and a host's home is readable by whatever is inside that host's trust for as long as the sign-in lasts (Execution host trust, above). Unproved after the spike, each with what settles it: how long the stored refresh token lasts unused and whether Google rotates it, which a read-only run would lose (a read-only run days after the last sign-in); whether a model command can open the CLI's memory; whether a configuration file a writer creates mid-run takes effect (a case in the writer's units, before the writer runs); the refusal when the quota runs out (the first real exhaustion, unless the proposed ceiling keeps it away); and whether the production cordon keeps a run's commands from reading the sign-in, which a spike rule did on one build (#4394; until a cordoned launch passes conformance, #4638, Antigravity launches stay held). |
-| Vendor CLI churn | Pin host CLI builds by version and digest, and re-prove adapter conformance and empirical CLI contracts on each version bump (Sections [5.4](#54-credential-modes-egress-profiles-and-concurrency) and [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes)). |
+| Vendor CLI churn | Pin host CLI builds by version and digest, and re-prove adapter conformance and empirical CLI contracts on each version bump, before the switch when the daemon adopts one under the owner's policy (Sections [5.4](#54-credential-modes-egress-profiles-and-concurrency) and [5.7](#57-runners-the-cordon-handoff-gate-and-operating-modes)). |
 | Review saturation | Bound work by review bandwidth and use yield policy; the Section [7](#7-review-policy) drift audit stops a loop that converges finding by finding into an over-built change. |
 | Interruption creep | Measure exceptional interruptions and treat a rising rate as a defect. |
 | Setup and upkeep burden | Make operational simplicity a Phase 1A exit criterion. |
