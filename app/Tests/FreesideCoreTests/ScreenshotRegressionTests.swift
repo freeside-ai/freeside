@@ -5111,17 +5111,28 @@
             surfaces.append(
                 Surface(
                     name: "consequence-sheet-stop",
-                    width: 380,
+                    width: 480,
                     view: AnyView(
-                        ConsequenceSheet(action: .stop, item: stopItem, submit: {}, cancel: {}))))
+                        ConsequenceSheet(
+                            action: .stop, item: stopItem, rendersScrollableContent: false, submit: {}, cancel: {}))))
             surfaces.append(
                 Surface(
                     name: "consequence-sheet-decline-phone-dark",
                     width: 390,
                     colorScheme: .dark,
                     view: AnyView(
-                        ConsequenceSheet(action: .decline, item: declineItem, submit: {}, cancel: {}))))
-            for (suffix, width) in [("", CGFloat(380)), ("-phone", 390)] {
+                        ConsequenceSheet(
+                            action: .decline, item: declineItem, rendersScrollableContent: false, submit: {}, cancel: {}
+                        ))))
+            surfaces.append(
+                Surface(
+                    name: "consequence-sheet-stop-unattended",
+                    width: 480,
+                    view: AnyView(
+                        ConsequenceSheet(
+                            action: .stop_unattended, item: AttentionFixtures.blockingSystemHealth().item,
+                            rendersScrollableContent: false, submit: {}, cancel: {}))))
+            for (suffix, width) in [("", CGFloat(480)), ("-phone", 390)] {
                 for scheme in [ColorScheme.light, .dark] {
                     surfaces.append(
                         Surface(
@@ -5131,7 +5142,7 @@
                             view: AnyView(
                                 ConsequenceSheet(
                                     action: .declare_host_lost, item: ExecutionHostFixtures.unreachableNotice().item,
-                                    submit: {}, cancel: {}
+                                    rendersScrollableContent: false, submit: {}, cancel: {}
                                 )
                                 .environment(\.executionHostNames, ExecutionHostsScreenshots.names))))
                 }
@@ -6222,7 +6233,7 @@
             return [ColorScheme.light, .dark].map { scheme in
                 Surface(
                     name: "task-stop-pending-\(scheme)", width: 390, colorScheme: scheme,
-                    view: AnyView(TaskStopRecoveryView(coordinator: coordinator).content))
+                    view: AnyView(TaskStopRecoveryView(coordinator: coordinator, rendersScrollableContent: false)))
             }
         }
 
@@ -6549,7 +6560,8 @@
                             Surface(
                                 name: "task-stop-confirmation-\(scheme)", width: 390, colorScheme: scheme,
                                 view: AnyView(
-                                    TaskStopConfirmationView(entry: confirmation.entry, onConfirm: {}).content)))
+                                    TaskStopConfirmationView(
+                                        entry: confirmation.entry, rendersScrollableContent: false, onConfirm: {}))))
                     }
                 }
             }
@@ -6572,7 +6584,8 @@
                         Surface(
                             name: "task-complete-confirmation-\(scheme)", width: 390, colorScheme: scheme,
                             view: AnyView(
-                                TaskCompletionConfirmationView(entry: confirmation.entry, onConfirm: {}).content)))
+                                TaskCompletionConfirmationView(
+                                    entry: confirmation.entry, rendersScrollableContent: false, onConfirm: {}))))
                 }
             }
             let deletion = TaskDeletionModel.Confirmation(
@@ -6592,7 +6605,8 @@
                     Surface(
                         name: "task-delete-confirmation-\(scheme)", width: 390, colorScheme: scheme,
                         view: AnyView(
-                            TaskDeletionConfirmationView(confirmation: deletion, onConfirm: {}).content)))
+                            TaskDeletionConfirmationView(
+                                confirmation: deletion, rendersScrollableContent: false, onConfirm: {}))))
             }
             var completing = TaskFixtures.confirmedStopped(completable)
             completing.task.lifecycle = .completing

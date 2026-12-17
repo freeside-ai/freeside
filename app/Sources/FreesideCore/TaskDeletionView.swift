@@ -130,52 +130,26 @@ struct TaskDeletionConfirmationView: View {
         + "To prevent that, remove the label or close the issue."
 
     let confirmation: TaskDeletionModel.Confirmation
+    var rendersScrollableContent = true
     let onConfirm: () -> Void
     @Environment(\.dismiss) private var dismiss
 
-    var body: some View {
-        VStack(spacing: 0) {
-            ScrollView { facts }
-            actionRow
-        }
-        .background(Color.ground2)
-        .freesideSheetPresentation()
-        .frame(idealWidth: 460, minHeight: 340)
-    }
-
-    var content: some View {
-        VStack(spacing: 0) {
-            facts
-            actionRow
-        }
-        .background(Color.ground2)
-    }
-
     private var entry: PendingTaskDeletion { confirmation.entry }
 
-    private var facts: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            FreesideSheetHeader(
-                eyebrow: "Delete task", ask: "Delete this task?", consequence: Self.consequence,
-                binding: entry.taskID, askLineLimit: nil)
-            FactGroup(spacing: 11) {
-                FactRow(label: "Task", value: entry.taskName)
-                FactRow(label: "Project", value: entry.projectName)
-            }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 16)
+    var body: some View {
+        ReaderConfirmationSheet(
+            title: "Delete this task?",
+            subject: .init(name: entry.taskName, context: entry.projectName, reference: entry.taskID),
+            consequence: Self.consequence,
+            submitLabel: "Delete Task",
+            rendersScrollableContent: rendersScrollableContent,
+            submit: onConfirm,
+            cancel: dismiss.callAsFunction
+        ) {
             if confirmation.isFromLabelIntake {
                 Notice(tone: .accent, keyword: "Label Intake", sentence: Self.reintakeWarning)
                     .accessibilityElement(children: .combine)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 16)
             }
         }
-    }
-
-    private var actionRow: some View {
-        FreesideSheetActionRow(
-            submitLabel: "Delete Task", tone: .destructive, submitHint: Self.consequence,
-            submitsOnReturn: false, submit: onConfirm, cancel: { dismiss() })
     }
 }

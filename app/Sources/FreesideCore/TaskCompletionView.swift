@@ -126,44 +126,20 @@ struct TaskCompletionConfirmationView: View {
         + "Nothing changes on GitHub."
 
     let entry: PendingTaskCompletion
+    var rendersScrollableContent = true
     let onConfirm: () -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(spacing: 0) {
-            ScrollView { facts }
-            actionRow
-        }
-        .background(Color.ground2)
-        .freesideSheetPresentation()
-        .frame(idealWidth: 460, minHeight: 340)
-    }
-
-    var content: some View {
-        VStack(spacing: 0) {
-            facts
-            actionRow
-        }
-        .background(Color.ground2)
-    }
-
-    private var facts: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            FreesideSheetHeader(
-                eyebrow: "Mark task complete", ask: "Mark this task complete?", consequence: Self.consequence,
-                binding: entry.taskID, askLineLimit: nil)
-            FactGroup(spacing: 11) {
-                FactRow(label: "Task", value: entry.taskName)
-                FactRow(label: "Project", value: entry.projectName)
-            }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 16)
-        }
-    }
-
-    private var actionRow: some View {
-        FreesideSheetActionRow(
-            submitLabel: "Mark Complete", submitHint: Self.consequence,
-            submitsOnReturn: false, submit: onConfirm, cancel: { dismiss() })
+        ReaderConfirmationSheet(
+            title: "Mark this task complete?",
+            subject: .init(name: entry.taskName, context: entry.projectName, reference: entry.taskID),
+            consequence: Self.consequence,
+            submitLabel: "Mark Complete",
+            tone: .primary,
+            rendersScrollableContent: rendersScrollableContent,
+            submit: onConfirm,
+            cancel: { dismiss() }
+        )
     }
 }

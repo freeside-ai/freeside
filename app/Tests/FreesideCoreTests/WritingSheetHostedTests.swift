@@ -172,6 +172,27 @@
             #expect(sends.value == [!original, !original])
         }
 
+        @Test func aLongHostLossConfirmationStaysInsideAShortWindow() async throws {
+            var item = ExecutionHostFixtures.unreachableNotice().item
+            item.host_loss_binding?.value1.launches = (1...30).map {
+                .init(invocation_id: "inv-run-freeside-\($0)", auth_identity_id: "anthropic-a")
+            }
+            let long = item
+            let outcomes = Box<[String]>([])
+            let hosted = try await HostedSheet(size: CGSize(width: 900, height: 420)) {
+                ConsequenceSheet(
+                    action: .declare_host_lost, item: long, submit: { outcomes.value.append("declared") },
+                    cancel: { outcomes.value.append("cancelled") })
+            }
+            defer { hosted.close() }
+            #expect(hosted.sheet.frame.width == 480)
+            #expect(hosted.sheet.frame.height <= 380)
+            try hosted.press(53, "\u{1B}")
+            #expect(outcomes.value == ["cancelled"])
+            try await hosted.sheet.pressButton("Declare Host Lost")
+            #expect(outcomes.value == ["cancelled", "declared"])
+        }
+
         private func newTask(
             _ size: CGSize,
             draftStore: NewTaskDraftStore = NewTaskDraftStore(deploymentID: "deployment", deviceID: "device"),
