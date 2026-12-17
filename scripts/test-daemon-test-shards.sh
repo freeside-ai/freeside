@@ -1726,6 +1726,7 @@ sys.exit(entry.get('rc', 0))
 
     def test_local_partitions_cover_compiled_discovery_once(self):
         fixture_inventory = dict(inventory, **{'module/other': ['TestOther']})
+        fixture_inventory[integration] = inventory[integration] + sorted(shards.CHECKOUT_READERS)
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
             fixture = directory / 'fixture.json'
@@ -1734,20 +1735,26 @@ sys.exit(entry.get('rc', 0))
             fake.write_text(FAKE_GO)
             fake.chmod(0o755)
             env = dict(os.environ, SHARD_FIXTURE=str(fixture))
-            for count in (2, 4):
-                with self.subTest(count=count):
+            for count, cordoned in [(2, False), (4, False), (2, True), (3, True)]:
+                with self.subTest(count=count, cordoned=cordoned):
                     result = subprocess.run(
                         [sys.executable, str(path), 'local', '--count', str(count),
+                         *(['--cordoned'] if cordoned else []),
                          '--go', str(fake), '--daemon', str(directory)],
                         env=env, capture_output=True, text=True)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     lines = [line.split(' ') for line in result.stdout.splitlines()]
                     self.assertEqual([fields for fields in lines if fields[0] == 'rest'],
+                                     [['rest', freesided], ['rest', store], ['rest', publish],
+                                      ['rest', engine], ['rest', 'module/rest'], ['rest', 'module/other']]
+                                     if cordoned else
                                      [['rest', 'module/rest'], ['rest', freesided], ['rest', store],
                                       ['rest', engine], ['rest', publish], ['rest', 'module/other']])
                     partitions = [fields for fields in lines if fields[0] == 'integration']
                     self.assertEqual(len(partitions), count)
                     self.assertEqual(lines[-count:], partitions)
+                    if cordoned and count == 3:
+                        self.assertEqual(partitions[-1][2], shards.run_pattern(sorted(shards.CHECKOUT_READERS)))
                     # Run each printed pattern and account for the union: every
                     # discovered family runs once, across all the partitions.
                     executed = []
@@ -1762,7 +1769,7 @@ sys.exit(entry.get('rc', 0))
                     package_ends = [e for e in executed if not e.get('Test')]
                     self.assertEqual(len(package_ends), count)
                     shards.account([e for e in executed if e.get('Test')] + package_ends[:1],
-                                   {integration: inventory[integration]})
+                                   {integration: fixture_inventory[integration]})
 
     def test_local_fails_closed_without_printing(self):
         with tempfile.TemporaryDirectory() as temporary:

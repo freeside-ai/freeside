@@ -80,7 +80,7 @@ new_repo() {
 add_file() {
   mkdir -p "$(dirname "$1/$2")"
   printf '%s\n' "$3" > "$1/$2"
-  git -C "$1" add -- "$2"
+  git --literal-pathspecs -C "$1" add -- "$2"
 }
 
 # commit_all <repo> commits everything staged, so an export carries it.
@@ -152,7 +152,8 @@ assert_contains "retired vocabulary in 1 file(s) in scope"
 
 begin_case "the match is case-insensitive"
 repo=$(new_repo daemon-case)
-add_file "$repo" daemon/internal/engine/stage.go "package engine // ${stem^^}ION"
+upper_stem=$(printf '%s' "$stem" | LC_ALL=C tr '[:lower:]' '[:upper:]')
+add_file "$repo" daemon/internal/engine/stage.go "package engine // ${upper_stem}ION"
 run_check "$repo"
 assert_rc 1
 
@@ -357,6 +358,107 @@ for tree in "$repo" "$exported"; do
   assert_rc 2
   assert_contains "git grep failed on daemon/internal/domain/doc.go (exit 128)"
 done
+
+begin_case "multiple hits in one file count as one file and run a single grep per batch"
+repo=$(new_repo multi-hit-single-grep)
+add_file "$repo" scripts/a.sh "$(printf '# first %s\n# second %s\n' "$word" "$word")"
+add_file "$repo" scripts/b.sh "# only $word"
+commit_all "$repo"
+assert_export_parity "$repo" multi-hit-single-grep-tree
+assert_rc 1
+assert_contains "scripts/a.sh:1:"
+assert_contains "scripts/a.sh:2:"
+assert_contains "scripts/b.sh:1:"
+assert_contains "retired vocabulary in 2 file(s) in scope"
+count_file=$TMP/grep-count
+shim_single=$TMP/shim-single
+mkdir -p "$shim_single"
+cat > "$shim_single/git" <<SHIM
+#!/usr/bin/env bash
+for arg in "\$@"; do
+  if [ "\$arg" = grep ]; then
+    n=0
+    [ -f "$count_file" ] && n=\$(cat "$count_file")
+    n=\$((n + 1))
+    printf '%s\n' "\$n" > "$count_file"
+    if [ "\$n" -gt 1 ]; then
+      echo "fatal: unexpected second git grep" >&2
+      exit 128
+    fi
+    break
+  fi
+done
+exec "$real_git" "\$@"
+SHIM
+chmod +x "$shim_single/git"
+set +e
+OUT=$(PATH="$shim_single:$PATH" bash "$CHECK" "$repo" 2>&1)
+RC=$?
+set -e
+assert_rc 1
+assert_contains "retired vocabulary in 2 file(s) in scope"
+
+begin_case "a zero exit from git grep with no readable matches fails as an environment error"
+repo=$(new_repo empty-zero-grep)
+shim_empty=$TMP/shim-empty
+mkdir -p "$shim_empty"
+cat > "$shim_empty/git" <<SHIM
+#!/usr/bin/env bash
+for arg in "\$@"; do
+  if [ "\$arg" = grep ]; then
+    exit 0
+  fi
+done
+exec "$real_git" "\$@"
+SHIM
+chmod +x "$shim_empty/git"
+set +e
+OUT=$(PATH="$shim_empty:$PATH" bash "$CHECK" "$repo" 2>&1)
+RC=$?
+set -e
+assert_rc 2
+assert_contains "exited 0 without readable matches"
+
+begin_case "transient batch grep failure preserves the batch exit status"
+repo=$(new_repo transient-batch-fail)
+shim_transient=$TMP/shim-transient
+mkdir -p "$shim_transient"
+flag_file=$TMP/transient-fired
+cat > "$shim_transient/git" <<SHIM
+#!/usr/bin/env bash
+for arg in "\$@"; do
+  if [ "\$arg" = grep ]; then
+    if [ ! -f "$flag_file" ]; then
+      : > "$flag_file"
+      exit 128
+    fi
+    exit 1
+  fi
+done
+exec "$real_git" "\$@"
+SHIM
+chmod +x "$shim_transient/git"
+set +e
+OUT=$(PATH="$shim_transient:$PATH" bash "$CHECK" "$repo" 2>&1)
+RC=$?
+set -e
+assert_rc 2
+assert_contains "git grep failed (exit 128)"
+
+begin_case "wildcard filenames are searched literally without expanding globs"
+repo=$(new_repo wildcard-names)
+add_file "$repo" 'daemon/internal/engine/stage*.go' 'package engine'
+add_file "$repo" daemon/internal/engine/stage_test.go "package engine // $word"
+commit_all "$repo"
+assert_export_parity "$repo" wildcard-names-clean-tree
+assert_rc 0
+assert_contains "no retired vocabulary in scope"
+add_file "$repo" 'scripts/glob[1]*?.sh' "# $word"
+commit_all "$repo"
+assert_export_parity "$repo" wildcard-names-hit-tree
+assert_rc 1
+assert_contains 'scripts/glob[1]*?.sh:1:'
+assert_contains "retired vocabulary in 1 file(s) in scope"
 
 echo
 echo "passed $pass assertion(s), failed $fail"

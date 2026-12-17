@@ -1164,25 +1164,36 @@ func TestLineupProbeRemovesItsHostStagingAndExportDirectoriesBeforeReturning(t *
 func TestLineupProbeTeardownClosesTheProxyBeforeDeletingTheNetwork(t *testing.T) {
 	t.Parallel()
 	rt := newLineupProbeFakeRuntime(t, lineupProbeOutputFiles("v\n", "", "", "0\n")...)
+	run := newLineupProbeSequenceRun(t, rt)
 	var spec ContainerSpec
 	rt.onCreateContainer = func(s ContainerSpec) error { spec = s; return nil }
-	var reachable []string
+	if _, err := run.probe(t.Context(), claudeWriterProbe(t)); err != nil {
+		t.Fatal(err)
+	}
+	listener := run.proxy.listener.(*net.TCPListener)
+	t.Cleanup(func() { _ = run.proxy.Close() })
+	if got := lineupProbeClaimsProxyAddress(t, spec.Env); got != strings.TrimPrefix(run.proxy.URL(), "http://") {
+		t.Fatalf("container uses %q, want %q", got, run.proxy.URL())
+	}
+	if err := listener.SetDeadline(time.Time{}); err != nil {
+		t.Fatalf("listener unavailable before teardown: %v", err)
+	}
 	rt.onDeleteNetwork = func(name string) (bool, error) {
-		conn, err := net.DialTimeout("tcp4", lineupProbeClaimsProxyAddress(t, spec.Env), time.Second)
-		if err == nil {
-			_ = conn.Close()
-			reachable = append(reachable, name)
+		if err := listener.SetDeadline(time.Time{}); !errors.Is(err, net.ErrClosed) {
+			t.Errorf("listener at deletion of %s: %v, want closed", name, err)
+		}
+		select {
+		case <-run.proxy.done:
+		default:
+			t.Errorf("proxy still accepting connections at deletion of %s", name)
 		}
 		return false, nil
 	}
-	if _, err := probeLineupImageNoWait(t.Context(), rt, claudeWriterProbe(t), nil); err != nil {
+	if err := run.teardown(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if spec.Network == "" || rt.callIndex("delete-network "+spec.Network) == -1 {
 		t.Fatalf("teardown never deleted the network: %v", rt.calls)
-	}
-	if len(reachable) != 0 {
-		t.Fatalf("the proxy still accepted connections while teardown deleted %v", reachable)
 	}
 }
 

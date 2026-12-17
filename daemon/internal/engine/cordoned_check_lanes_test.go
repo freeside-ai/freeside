@@ -8,6 +8,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/stage"
 	"github.com/freeside-ai/freeside/daemon/internal/importer"
+	"github.com/freeside-ai/freeside/daemon/internal/store"
 	"github.com/freeside-ai/freeside/daemon/internal/verify"
 )
 
@@ -140,5 +141,31 @@ func TestNeitherLaneStartsWhenAnEarlierCheckCannotBeSettled(t *testing.T) {
 	}
 	if checks, recovered, _ := port.snapshot(); len(checks) != 0 || len(recovered) != 3 {
 		t.Fatalf("started %v after %d recoveries, want none after one pass that stops at the unproven run", checks, len(recovered))
+	}
+}
+
+func TestTwoCheckLanesFallBackToOnePlaceWhenHostHasOnlyOneAvailable(t *testing.T) {
+	t.Parallel()
+	c := newCordonedCandidate(t, "studio")
+	one := 1
+	if err := c.store.Write(t.Context(), func(tx *store.WriteTx) error {
+		_, err := tx.SetExecutionHostCordonedCountOverride(t.Context(), "studio", &one)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	set := c.laneRooms(t, domain.ExecutionModeCordoned, checkedCommand+","+imageCommand)
+	room, ok := set.rooms[verify.ClassMacOSHost].(*cordonedCheckRoom)
+	if !ok || room.Lanes() != 1 {
+		t.Fatalf("room = %+v, want 1 lane", set.rooms[verify.ClassMacOSHost])
+	}
+	if held := c.held(t); held == nil || held.Places != 1 {
+		t.Fatalf("held = %+v, want 1 place", held)
+	}
+	if err := c.w.releaseCordonedChecks(t.Context(), *set.checks); err != nil {
+		t.Fatal(err)
+	}
+	if held := c.held(t); held != nil {
+		t.Fatalf("held = %+v after release, want nil", held)
 	}
 }

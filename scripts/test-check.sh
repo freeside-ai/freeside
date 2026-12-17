@@ -1354,6 +1354,7 @@ STUB
   cat >>"$TMP/git-tools/go" <<STUB
 command -v git >>"$TMP/git-paths"
 printf '%s\n' "\$PATH" >"$TMP/git-environment"
+printf '%s\n' "\$GOFLAGS" "\$GOMAXPROCS" "\$GOGC" "\$GOMEMLIMIT" >"$TMP/go-limits"
 printf '%s\n' "\$@" >"$TMP/git-args"
 STUB
   chmod +x "$TMP/git-tools/"* "$TMP/prefix/bin/git" "$TMP/prefix/libexec/git-core/git"
@@ -1366,6 +1367,23 @@ STUB
   CI='' PATH=$git_path run_check daemon test
   assert_rc 0
   [[ $(tail -1 "$TMP/git-paths") == "$expected" ]] || report_failure 'git path changed across runs'
+
+  begin_case "only the test step drops the cordon launch tools from PATH"
+  mkdir -p "$TMP/run/tmp" "$TMP/run/tools" "$TMP/run/mise-state"
+  cp "$TMP/git-tools/go" "$TMP/run/tools/freeside-commit-plan"
+  launch_path=$TMP/run/tools:$git_path
+  CI='' DAEMON_VERIFY=1 PATH=$launch_path TMPDIR=$TMP/run/tmp MISE_STATE_DIR=$TMP/run/mise-state run_check daemon test
+  assert_rc 0
+  [[ $(cat "$TMP/git-environment") == "${expected%/git}:$git_path" ]] || report_failure 'unstable test PATH'
+  [[ $(head -3 "$TMP/go-limits") == $'-p=4 -trimpath\n8\n200' ]] || report_failure 'unexpected cordon limits'
+  CI='' DAEMON_VERIFY=1 PATH=$launch_path TMPDIR=$TMP/run/tmp MISE_STATE_DIR=$TMP/run/mise-state run_check daemon vet
+  assert_rc 0
+  [[ $(cat "$TMP/git-environment") == "$launch_path" ]] || report_failure 'vet lost the launch tools'
+  CI='' DAEMON_VERIFY=1 PATH=$launch_path TMPDIR=$TMP/run/tmp MISE_STATE_DIR=$TMP/unrelated run_check daemon test
+  assert_rc 0
+  [[ $(cat "$TMP/git-environment") == "${expected%/git}:$launch_path" ]] || report_failure 'removed unrelated tools'
+  [[ $(head -1 "$TMP/go-limits") == '-p=2 -trimpath' && $(tail -1 "$TMP/go-limits") == 768MiB ]] ||
+    report_failure 'lost container limits'
 
   begin_case "CI keeps the git shim and creates no default state"
   set +e

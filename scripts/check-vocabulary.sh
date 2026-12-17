@@ -98,50 +98,87 @@ list_files() {
   ) | LC_ALL=C sort -z
 }
 
-# search exits 0 on a hit and 1 on none, as git grep does; any other
-# status is a failure that must not pass as a clean file. Without git,
-# --exclude-standard makes git grep honor the tree's .gitignore files, so an
-# ignored file returns 1 even when named; core.excludesFile=/dev/null keeps
-# the per-user ignore file, which git reads by default even when
-# GIT_CONFIG_GLOBAL is /dev/null, from hiding a file.
-search() {
+search_batch() {
   if [ "$in_git" -eq 1 ]; then
-    git -C "$root" grep -I -i -n -e "$stem" -- "$1"
+    git --literal-pathspecs -C "$root" grep -z -I -i -n -e "$stem" -- "$@"
   else
-    (cd "$root" && git -c core.excludesFile=/dev/null grep --no-index \
-      --exclude-standard -I -i -n -e "$stem" -- "$1")
+    (cd "$root" && git --literal-pathspecs -c core.excludesFile=/dev/null grep --no-index \
+      --exclude-standard -z -I -i -n -e "$stem" -- "$@")
   fi
 }
 
-# A temporary list preserves NUL separators and lets listing errors stop
-# the check before any file is searched.
-if ! files=$(mktemp); then
-  echo "$PROG: cannot create file list" >&2
+tmp_base=${TMPDIR:-/tmp}
+tmp_base=${tmp_base%/}
+if ! tmp_dir=$(mktemp -d "$tmp_base/check-vocabulary.XXXXXX"); then
+  echo "$PROG: cannot create temporary directory" >&2
   exit 2
 fi
-trap 'rm -f "$files"' EXIT
+readonly tmp_dir
+trap 'rm -rf -- "$tmp_dir"' EXIT
+files=$tmp_dir/files
+out_file=$tmp_dir/matches
 if ! list_files > "$files"; then
   echo "$PROG: cannot list files under $root" >&2
   exit 2
 fi
 
 hits=0
-while IFS= read -r -d '' path; do
-  in_scope "$path" || continue
-  rc=0
-  out=$(search "$path") || rc=$?
+run_batch() {
+  local rc=0 batch_rc=0 batch_hits=0 match_path='' match_line='' match_text='' last_hit='' file=''
+  : > "$out_file"
+  search_batch "$@" > "$out_file" || rc=$?
   case "$rc" in
     0)
-      printf '%s\n' "$out"
-      hits=$((hits + 1))
+      while IFS= read -r -d '' match_path; do
+        if ! IFS= read -r -d '' match_line; then
+          echo "$PROG: git grep produced malformed output" >&2
+          exit 2
+        fi
+        if ! IFS= read -r match_text && [ -z "$match_text" ]; then
+          echo "$PROG: git grep produced malformed output" >&2
+          exit 2
+        fi
+        printf '%s:%s:%s\n' "$match_path" "$match_line" "$match_text"
+        if [ "$match_path" != "$last_hit" ]; then
+          hits=$((hits + 1))
+          batch_hits=$((batch_hits + 1))
+          last_hit=$match_path
+        fi
+      done < "$out_file"
+      if [ "$batch_hits" -eq 0 ]; then
+        echo "$PROG: git grep exited 0 without readable matches" >&2
+        exit 2
+      fi
       ;;
     1) ;;
     *)
-      echo "$PROG: git grep failed on $path (exit $rc)" >&2
+      batch_rc=$rc
+      for file in "$@"; do
+        rc=0
+        search_batch "$file" >/dev/null || rc=$?
+        if [ "$rc" -gt 1 ]; then
+          echo "$PROG: git grep failed on $file (exit $rc)" >&2
+          exit 2
+        fi
+      done
+      echo "$PROG: git grep failed (exit $batch_rc)" >&2
       exit 2
       ;;
   esac
+}
+
+batch=()
+while IFS= read -r -d '' path; do
+  in_scope "$path" || continue
+  batch+=("$path")
+  if [ "${#batch[@]}" -ge 256 ]; then
+    run_batch "${batch[@]}"
+    batch=()
+  fi
 done < "$files"
+if [ "${#batch[@]}" -gt 0 ]; then
+  run_batch "${batch[@]}"
+fi
 
 if [ "$hits" -gt 0 ]; then
   echo "$PROG: retired vocabulary in $hits file(s) in scope; see AGENTS.md build table" >&2
