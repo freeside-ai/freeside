@@ -1,4 +1,6 @@
+import Foundation
 import FreesideAPI
+import SwiftUI
 import Testing
 
 @testable import FreesideCore
@@ -22,6 +24,56 @@ import Testing
             #expect(!FreshnessBanner.showsRePairAction(for: state, hasHandler: false))
         }
     }
+
+    @Test func concurrentNoticesComeInOrderOfConsequence() {
+        let updated = Date(timeIntervalSince1970: 1_795_120_200)
+        func titles(_ freshness: InboxStore.Freshness, after elapsed: TimeInterval) -> [String] {
+            StandingNotices(
+                saveWarning: "The history wasn't saved.", freshness: freshness, lastUpdatedAt: updated,
+                operation: .init(
+                    admission: .stopped,
+                    stops: [.init(kind: .operator_stop, item_id: nil, command_id: "cmd", since: updated)])
+            ).entries(at: updated.addingTimeInterval(elapsed)).map {
+                switch $0 {
+                case .connection, .outOfDate: FreshnessBanner.title(freshness)
+                case .stopped(let stop): stop.title
+                case .historyNotSaved: "History"
+                }
+            }
+        }
+        #expect(titles(.fresh, after: 1) == ["Unattended Work Paused", "History"])
+        #expect(titles(.fresh, after: 120) == ["Out of Date", "History", "Unattended Work Was Paused"])
+        #expect(titles(.unreachable, after: 1) == ["Daemon Unreachable", "History", "Unattended Work Was Paused"])
+        #expect(titles(.unauthenticated, after: 1).first == "Device Access Revoked")
+    }
+
+    #if os(macOS)
+        @Test func noticesLeaveMostOfASmallPhoneToItsContentAtTheLargestText() {
+            let updated = Date()
+            func height(_ freshness: InboxStore.Freshness, warning: String?, text: DynamicTypeSize) -> CGFloat {
+                let host = NSHostingView(
+                    rootView: StandingNotices(
+                        saveWarning: warning, freshness: freshness, lastUpdatedAt: updated, onRefresh: {},
+                        onRePair: {},
+                        operation: .init(
+                            admission: .stopped,
+                            stops: [
+                                .init(
+                                    kind: .blocking_system_health, item_id: "item", command_id: nil,
+                                    since: updated)
+                            ]),
+                        reason: { _ in "A finding" }, onOpenSystemHealth: { _ in }
+                    )
+                    .dynamicTypeSize(text)
+                    .frame(width: 375))
+                host.layoutSubtreeIfNeeded()
+                return host.fittingSize.height
+            }
+            let third: CGFloat = 667 / 3
+            #expect(height(.fresh, warning: nil, text: .accessibility5) < third)
+            #expect(height(.unauthenticated, warning: "History wasn't saved.", text: .accessibility5) < third)
+        }
+    #endif
 
     @Test func theRevokedPaneReplacesOnlyAnEmptyDetailPane() {
         func shows(

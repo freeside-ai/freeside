@@ -1,21 +1,6 @@
 import SwiftUI
 
-struct FreshnessBanner: View {
-    let freshness: InboxStore.Freshness
-    let lastUpdatedAt: Date?
-    let onRePair: (() -> Void)?
-    let placement: StandingNoticePlacement
-
-    init(
-        freshness: InboxStore.Freshness, lastUpdatedAt: Date? = nil,
-        onRePair: (() -> Void)? = nil, placement: StandingNoticePlacement = .window
-    ) {
-        self.freshness = freshness
-        self.lastUpdatedAt = lastUpdatedAt
-        self.onRePair = onRePair
-        self.placement = placement
-    }
-
+@MainActor enum FreshnessBanner {
     static func isShowing(
         freshness: InboxStore.Freshness, lastUpdatedAt: Date?, at now: Date
     ) -> Bool {
@@ -34,53 +19,28 @@ struct FreshnessBanner: View {
         return false
     }
 
-    var body: some View {
-        TimelineView(
-            .periodic(from: lastUpdatedAt ?? .now, by: SyncCoordinator.stalenessThreshold)
-        ) { context in
-            banner(at: context.date)
+    static func title(_ freshness: InboxStore.Freshness) -> String {
+        switch freshness {
+        case .fresh, .unvalidated: "Out of Date"
+        case .unreachable: "Daemon Unreachable"
+        case .syncFailing: "Couldn't Refresh"
+        case .incompatible: "Update Needed"
+        case .unauthenticated: "Device Access Revoked"
         }
     }
 
-    @ViewBuilder
-    private func banner(at now: Date) -> some View {
+    static func sentence(_ freshness: InboxStore.Freshness) -> String {
         switch freshness {
         case .fresh, .unvalidated:
-            if Self.isShowing(freshness: freshness, lastUpdatedAt: lastUpdatedAt, at: now) {
-                Notice(
-                    tone: .accent, keyword: "Stale",
-                    sentence: "The last successful refresh is stale; actions revalidate before use."
-                )
-                .standingNoticeInset(placement)
-            }
+            "The last successful refresh is stale. Freeside rechecks before applying an action."
         case .unreachable:
-            Notice(
-                tone: .accent, keyword: "Unreachable",
-                sentence: "Daemon unreachable. Showing cached items; actions are disabled."
-            )
-            .standingNoticeInset(placement)
+            "Showing your last saved tasks. Actions are off until the daemon answers."
         case .syncFailing:
-            Notice(
-                tone: .accent, keyword: "Sync failing",
-                sentence:
-                    "Daemon is reachable but sync is failing. Showing cached items; actions are disabled."
-            )
-            .standingNoticeInset(placement)
+            "The daemon answers, but syncing failed. Showing your last saved tasks; actions are off until it works."
         case .incompatible(let incompatibility):
-            Notice(
-                tone: .accent, keyword: "Update needed",
-                sentence: CompatibilityWords(incompatibility: incompatibility).notice
-            )
-            .standingNoticeInset(placement)
+            CompatibilityWords(incompatibility: incompatibility).notice
         case .unauthenticated:
-            Notice(
-                tone: .wax, keyword: "Revoked",
-                sentence:
-                    "This device's access was revoked. Cached items stay readable; actions are disabled.",
-                action: Self.showsRePairAction(for: freshness, hasHandler: onRePair != nil)
-                    ? .init(label: "Pair Again", handler: onRePair ?? {}) : nil
-            )
-            .standingNoticeInset(placement)
+            "Saved tasks stay readable. Actions are off until you pair this device again."
         }
     }
 }

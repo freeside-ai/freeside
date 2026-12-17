@@ -136,6 +136,7 @@ public struct FreesideRootView: View {
             onDismissSaveWarning: { coordinator.promptHistory.saveWarning = nil },
             freshness: coordinator.store.freshness,
             lastUpdatedAt: coordinator.lastUpdatedAt,
+            onRefresh: coordinator.refresh,
             onRePair: bannerRePair(coordinator.store.freshness),
             operation: coordinator.unattendedOperation,
             updateDrainProgress: coordinator.updateDrainProgress,
@@ -313,7 +314,8 @@ public struct FreesideRootView: View {
                 VStack(spacing: 0) {
                     DecisionFeedbackBanner(
                         feedback: feedback,
-                        onView: viewConcludedItem)
+                        onView: viewConcludedItem,
+                        placement: .detailColumn)
                     let notices =
                         standingNoticesDrawInDetailColumn
                         ? standingNotices(coordinator, placement: .detailColumn) : nil

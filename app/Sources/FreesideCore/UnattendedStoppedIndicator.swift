@@ -71,6 +71,30 @@ struct UnattendedStoppedPresentation: Equatable {
 
     var tone: Notice.Tone { isCurrent && cause != .startChecks ? .wax : .neutral }
 
+    var noticeTone: Notice.Tone {
+        isCurrent && (cause == .operatorStop || cause == .updateDrain) ? .accent : tone
+    }
+
+    var title: String {
+        switch cause {
+        case .operatorStop: isCurrent ? "Unattended Work Paused" : "Unattended Work Was Paused"
+        case .blockingFinding, .unspecified:
+            isCurrent ? "Unattended Work Stopped" : "Unattended Work Was Stopped"
+        case .startChecks: isCurrent ? "Start-Up Checks Running" : "Start-Up Checks Were Running"
+        case .updateDrain: isCurrent ? "Paused for an Update" : "Was Paused for an Update"
+        }
+    }
+
+    var brief: String {
+        switch cause {
+        case .operatorStop:
+            isCurrent ? "Work Paused by Operator Decision" : "Work Was Paused by Operator Decision"
+        case .blockingFinding:
+            isCurrent ? "Work Stopped by a Health Finding" : "Work Was Stopped by a Health Finding"
+        case .startChecks, .updateDrain, .unspecified: title
+        }
+    }
+
     var message: String {
         let text: String
         switch (cause, isCurrent) {
@@ -138,48 +162,6 @@ struct UnattendedStoppedPresentation: Equatable {
         guard cause != .startChecks else { return nil }
         guard itemID != nil else { return "Open System Health" }
         return cause == .operatorStop ? "Review to Resume" : "Open Finding"
-    }
-}
-
-struct UnattendedStoppedIndicator: View {
-    let operation: Components.Schemas.UnattendedOperationSnapshot?
-    let freshness: InboxStore.Freshness
-    let lastUpdatedAt: Date?
-    var updateDrainProgress: UpdateDrainProgress?
-    let reason: (String) -> String?
-    var diagnosticCode: (String) -> String? = { _ in nil }
-    let onOpenSystemHealth: ((String?) -> Void)?
-    var placement = StandingNoticePlacement.window
-
-    var body: some View {
-        TimelineView(
-            .periodic(from: lastUpdatedAt ?? .now, by: SyncCoordinator.stalenessThreshold)
-        ) { context in
-            if let presentation = UnattendedStoppedPresentation.make(
-                operation: operation, freshness: freshness,
-                lastUpdatedAt: lastUpdatedAt, now: context.date,
-                updateDrainProgress: updateDrainProgress, reason: reason,
-                diagnosticCode: diagnosticCode)
-            {
-                row(presentation)
-            }
-        }
-    }
-
-    private func row(_ presentation: UnattendedStoppedPresentation) -> some View {
-        Notice(
-            tone: presentation.tone, keyword: presentation.keyword, sentence: presentation.message,
-            action: action(for: presentation)
-        )
-        .standingNoticeInset(placement)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("unattended-stopped-indicator")
-    }
-
-    func action(for presentation: UnattendedStoppedPresentation) -> Notice.Action? {
-        guard let onOpenSystemHealth, let title = presentation.actionTitle else { return nil }
-        let itemID = presentation.itemID
-        return .init(label: title) { onOpenSystemHealth(itemID) }
     }
 }
 

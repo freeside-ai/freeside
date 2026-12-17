@@ -555,11 +555,11 @@ struct UnattendedStoppedPresentationTests {
             kind: kind, item_id: "item", command_id: kind == .operator_stop ? "cmd" : nil, since: Self.now)
         let presentation = try #require(make([stop], reason: reason))
         var received: [String?] = []
-        let indicator = UnattendedStoppedIndicator(
-            operation: .init(admission: .stopped, stops: [stop]), freshness: .fresh,
-            lastUpdatedAt: Self.now, reason: { _ in reason },
+        let notices = StandingNotices(
+            freshness: .fresh, lastUpdatedAt: Self.now,
+            operation: .init(admission: .stopped, stops: [stop]), reason: { _ in reason },
             onOpenSystemHealth: { received.append($0) })
-        let action = try #require(indicator.action(for: presentation))
+        let action = try #require(notices.action(for: presentation))
         #expect(action.label == title)
         action.handler()
         #expect(received == [opened])
@@ -569,10 +569,10 @@ struct UnattendedStoppedPresentationTests {
         let stop = Components.Schemas.UnattendedStop(
             kind: .operator_stop, item_id: nil, command_id: "cmd", since: Self.now)
         let presentation = try #require(make([stop]))
-        let indicator = UnattendedStoppedIndicator(
-            operation: .init(admission: .stopped, stops: [stop]), freshness: .fresh,
-            lastUpdatedAt: Self.now, reason: { _ in nil }, onOpenSystemHealth: nil)
-        #expect(indicator.action(for: presentation) == nil)
+        let notices = StandingNotices(
+            freshness: .fresh, lastUpdatedAt: Self.now,
+            operation: .init(admission: .stopped, stops: [stop]), onOpenSystemHealth: nil)
+        #expect(notices.action(for: presentation) == nil)
     }
 
     @Test(arguments: [

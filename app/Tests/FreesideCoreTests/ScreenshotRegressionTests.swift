@@ -1211,16 +1211,14 @@
                     name: "decision-feedback",
                     width: 640,
                     view: AnyView(
-                        DecisionFeedbackBanner(feedback: feedback, onView: { _ in })
-                            .padding())))
+                        DecisionFeedbackBanner(feedback: feedback, onView: { _ in }))))
             surfaces.append(
                 Surface(
                     name: "decision-feedback-dark",
                     width: 640,
                     colorScheme: .dark,
                     view: AnyView(
-                        DecisionFeedbackBanner(feedback: feedback, onView: { _ in })
-                            .padding())))
+                        DecisionFeedbackBanner(feedback: feedback, onView: { _ in }))))
             let attachmentStatesView = await attachmentStates()
             surfaces.append(Surface(name: "attachment-states", width: 480, view: attachmentStatesView))
             surfaces.append(
@@ -4677,7 +4675,8 @@
                     width: 640,
                     view: AnyView(
                         VStack(spacing: 0) {
-                            FreshnessBanner(freshness: .fresh, lastUpdatedAt: lastUpdatedAt)
+                            StandingNotices(
+                                freshness: .fresh, lastUpdatedAt: lastUpdatedAt, onRefresh: {})
                             Text("Inbox").padding()
                         }))
             }
@@ -4696,8 +4695,9 @@
                     width: 640,
                     view: AnyView(
                         VStack(spacing: 0) {
-                            FreshnessBanner(
-                                freshness: .incompatible(.appBelowFloor(floor: 4, daemonVersion: "1.0.0")))
+                            StandingNotices(
+                                freshness: .incompatible(.appBelowFloor(floor: 4, daemonVersion: "1.0.0")),
+                                lastUpdatedAt: nil)
                             Text("Inbox").padding()
                         })))
             let refusals: [(String, DaemonIncompatibility)] = [
@@ -4756,7 +4756,7 @@
                 let inDetailColumn = width > 390
                 let notices = StandingNotices(
                     saveWarning: nil, onDismissSaveWarning: {},
-                    freshness: freshness, lastUpdatedAt: lastUpdatedAt, onRePair: nil,
+                    freshness: freshness, lastUpdatedAt: lastUpdatedAt, onRefresh: {}, onRePair: nil,
                     operation: operation, updateDrainProgress: updateDrainProgress,
                     reason: { _ in reason },
                     diagnosticCode: { _ in diagnosticCode },
@@ -4868,6 +4868,7 @@
                     stoppedSurface(
                         name: "unattended-stopped-clear" + suffix, width: Self.detailColumnWidth,
                         operation: findingStopped, lastUpdatedAt: stoppedFresh, colorScheme: scheme,
+                        paintsGround: true,
                         content: AnyView(
                             UnavailableStateView(
                                 glyph: .inbox, title: clear.title, description: clear.description,
@@ -5546,15 +5547,13 @@
                             .background(Color.sidebarGround))))
             }
 
-            let incompatible = InboxStore.Freshness.incompatible(
-                .appBelowFloor(floor: 4, daemonVersion: "1.0.0"))
             surfaces.append(
                 Surface(
                     name: "freshness-banner-revoked",
                     width: 640,
                     view: AnyView(
                         VStack(spacing: 0) {
-                            FreshnessBanner(freshness: .unauthenticated, onRePair: {})
+                            StandingNotices(freshness: .unauthenticated, lastUpdatedAt: nil, onRePair: {})
                             Text("Inbox").padding()
                         })))
             for (suffix, scheme) in [("", ColorScheme.light), ("-dark", .dark)] {
@@ -5585,7 +5584,7 @@
                                 saveWarning:
                                     "The task was accepted, but its prompt history couldn't be saved.",
                                 onDismissSaveWarning: {},
-                                freshness: .fresh, lastUpdatedAt: stoppedStale, onRePair: nil,
+                                freshness: .fresh, lastUpdatedAt: stoppedStale, onRefresh: {},
                                 operation: operatorStopped,
                                 reason: { _ in
                                     "The daemon stopped unattended operation after repeated restarts"
@@ -5597,24 +5596,63 @@
                                 adjudication, at: dynamicTypeSize, topMargin: topMargin)
                         }
                         .background(Color.ground))))
-            surfaces.append(
-                Surface(
-                    name: "standing-notices-stack-phone",
-                    width: 390,
-                    view: AnyView(
-                        VStack(spacing: 0) {
-                            FreshnessBanner(freshness: .fresh, lastUpdatedAt: stoppedStale)
-                            UnattendedStoppedIndicator(
-                                operation: operatorStopped, freshness: .fresh,
-                                lastUpdatedAt: stoppedStale,
+            for (suffix, scheme) in [("", ColorScheme.light), ("-dark", .dark)] {
+                surfaces.append(
+                    Surface(
+                        name: "standing-notices-small-phone" + suffix,
+                        width: 375,
+                        colorScheme: scheme,
+                        view: AnyView(
+                            VStack(spacing: 0) {
+                                StandingNotices(
+                                    freshness: .fresh, lastUpdatedAt: stoppedFresh, onRefresh: {},
+                                    operation: findingStopped,
+                                    reason: { _ in
+                                        "The daemon stopped unattended operation after repeated restarts"
+                                    },
+                                    onOpenSystemHealth: { _ in })
+                                recommendedDetail.screenshotCard(adjudication, at: dynamicTypeSize)
+                            }
+                            .frame(height: 667, alignment: .top)
+                            .clipped()
+                            .background(Color.ground))))
+                surfaces.append(
+                    Surface(
+                        name: "standing-notices-open-small-phone" + suffix,
+                        width: 375,
+                        colorScheme: scheme,
+                        view: AnyView(
+                            StandingNotices(
+                                freshness: .unauthenticated, lastUpdatedAt: stoppedStale, onRePair: {},
+                                operation: findingStopped,
                                 reason: { _ in
                                     "The daemon stopped unattended operation after repeated restarts"
                                 },
-                                onOpenSystemHealth: { _ in })
-                            FreshnessBanner(freshness: .unauthenticated, onRePair: {})
-                            FreshnessBanner(freshness: incompatible)
-                            Text("Inbox").padding()
-                        })))
+                                onOpenSystemHealth: { _ in },
+                                isExpanded: true
+                            )
+                            .frame(height: 667, alignment: .top)
+                            .background(Color.ground))))
+                surfaces.append(
+                    Surface(
+                        name: "standing-notices-stack-phone" + suffix,
+                        width: 390,
+                        colorScheme: scheme,
+                        view: AnyView(
+                            VStack(spacing: 0) {
+                                StandingNotices(
+                                    saveWarning:
+                                        "The task was accepted, but its prompt history couldn't be saved.",
+                                    freshness: .unauthenticated, lastUpdatedAt: stoppedStale, onRePair: {},
+                                    operation: operatorStopped,
+                                    reason: { _ in
+                                        "The daemon stopped unattended operation after repeated restarts"
+                                    },
+                                    onOpenSystemHealth: { _ in })
+                                Text("Inbox").padding()
+                            }
+                            .background(Color.ground))))
+            }
             surfaces.append(
                 Surface(
                     name: "pairing-phone",
