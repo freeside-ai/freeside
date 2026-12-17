@@ -36,6 +36,7 @@
 
         public struct StoppedNotice: Equatable, Sendable {
             let keyword: String
+            let title: String
             let tone: Notice.Tone
             public let sentence: String
             public let actionTitle: String?
@@ -43,6 +44,7 @@
 
             public init(sentence: String, actionTitle: String?, itemID: String?) {
                 self.keyword = "Stopped"
+                self.title = "Unattended Work Stopped"
                 self.tone = .wax
                 self.sentence = sentence
                 self.actionTitle = actionTitle
@@ -92,6 +94,8 @@
             case openApprovalSettings
             case stopAction
             case control
+            case cancelStop
+            case confirmStop
             case quit
         }
 
@@ -103,6 +107,7 @@
         let actions: Actions
         private var screenshotHoveredRow: Row?
         private var screenshotKeyboardRow: Row?
+        private var screenshotConfirmsStop = false
 
         @Environment(\.dismiss) private var dismiss
         @Environment(\.timeZone) private var timeZone
@@ -111,6 +116,7 @@
         @FocusState private var panelFocused: Bool
         @State private var keyboardRow: Row?
         @State private var hoveredRow: Row?
+        @State private var confirmingStop = false
 
         public init(
             state: DaemonMenuState,
@@ -140,7 +146,15 @@
             return panel
         }
 
+        func screenshotConfirmingStop() -> Self {
+            var panel = self
+            panel.screenshotConfirmsStop = true
+            return panel
+        }
+
         private var highlightedRow: Row? { keyboardRow ?? screenshotKeyboardRow }
+
+        var confirmsStop: Bool { (confirmingStop || screenshotConfirmsStop) && control == .stop }
 
         public var body: some View {
             VStack(alignment: .leading, spacing: 2) {
@@ -170,7 +184,7 @@
                             Text("↻")
                             Text("Restart observed")
                         }
-                        .font(FreesideFont.cardBody)
+                        .font(FreesideFont.readerContext)
                         .foregroundStyle(Color.inkDim)
                         .padding(.horizontal, 10)
                         .padding(.bottom, 8)
@@ -179,16 +193,19 @@
                 }
                 if let unattendedStopped {
                     panelNotice(
-                        Notice(
-                            tone: unattendedStopped.tone, keyword: unattendedStopped.keyword,
+                        SettingsNotice(
+                            tone: unattendedStopped.tone, title: unattendedStopped.title,
                             sentence: unattendedStopped.sentence,
-                            action: stopAction(for: unattendedStopped)),
-                        children: .contain)
+                            action: stopAction(for: unattendedStopped), opensPlace: true),
+                        isHighlighted: highlightedRow == .stopAction)
                 }
                 if let actionError {
-                    panelNotice(Notice(tone: .wax, keyword: "Failed", sentence: actionError))
+                    panelNotice(
+                        SettingsNotice(tone: .wax, title: "Daemon Action Failed", sentence: actionError))
                 }
-                if let control {
+                if confirmsStop {
+                    stopConfirmation
+                } else if let control {
                     controlButton(control)
                 }
                 divider
@@ -217,7 +234,11 @@
             }
             .onKeyPress(.return) { activateKeyboardRow() }
             .onKeyPress(.escape) {
-                dismiss()
+                if confirmsStop {
+                    cancelStop()
+                } else {
+                    dismiss()
+                }
                 return .handled
             }
         }
@@ -309,12 +330,15 @@
         }
 
         private var stateBlock: some View {
-            VStack(alignment: .leading, spacing: 8) {
-                CardEyebrow(keyword: "Daemon") {
-                    stateChip
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(stateAccessibilityLabel)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("Daemon")
+                        .font(FreesideFont.readerHeading)
+                        .foregroundStyle(Color.inkDim)
+                    DaemonStateWord(state: state)
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(stateAccessibilityLabel)
                 if let secondary = stateSecondaryLine {
                     secondary
                         .fixedSize(horizontal: false, vertical: true)
@@ -326,21 +350,19 @@
             .padding(.bottom, 8)
         }
 
-        private var stateChip: StateChip { state.chip }
-
         private var stateSecondaryLine: Text? {
             if case .running(let health, _) = state {
                 return Text(
-                    "v\(health.version) · from "
+                    "v\(health.version) · started "
                         + FreesideFormat.shortTime(
                             health.startedAt, now: pinnedNow ?? Date(), locale: locale, timeZone: timeZone)
                 )
-                .font(FreesideFont.trailingSummary)
+                .font(FreesideFont.readerContext)
                 .foregroundStyle(Color.inkDim)
             }
             return state.explanation.map {
                 Text($0)
-                    .font(FreesideFont.cardBody)
+                    .font(FreesideFont.readerContext)
                     .foregroundStyle(Color.inkDim)
             }
         }
@@ -367,8 +389,8 @@
 
         private func incompatibilityCard(_ incompatibility: DaemonIncompatibility) -> some View {
             panelNotice(
-                Notice(
-                    tone: .accent, keyword: "Update needed",
+                SettingsNotice(
+                    tone: .accent, title: "Update Needed",
                     sentence: CompatibilityWords(incompatibility: incompatibility, platform: .mac).notice))
         }
 
@@ -380,12 +402,12 @@
         }
 
         private func panelNotice(
-            _ notice: Notice, children: AccessibilityChildBehavior = .combine
+            _ notice: SettingsNotice, isHighlighted: Bool = false
         ) -> some View {
             notice
-                .padding(.horizontal, 10)
+                .readerFocusRing(isHighlighted)
+                .padding(.horizontal, 4)
                 .padding(.bottom, 8)
-                .accessibilityElement(children: children)
         }
 
         private var control: DaemonMenuState.LifecycleControl? { state.lifecycleControl }
@@ -396,24 +418,84 @@
             let action: () -> Void
             switch control {
             case .start:
-                label = "Start"
+                label = "Start Daemon"
                 tone = .primary
                 action = actions.start
             case .stop:
-                label = "Stop"
+                label = DaemonStopConfirmation.request
                 tone = .secondary
-                action = actions.stop
+                action = requestStop
             }
-            return Button(label, action: action)
-                .buttonStyle(FreesideActionButtonStyle(tone: tone, compact: true, expands: false))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .strokeBorder(highlightedRow == .control ? Color.accentBorder : .clear, lineWidth: 1)
-                        .padding(-2)
-                )
+            return panelButton(label, tone: tone, row: .control, action: action)
                 .padding(.horizontal, 10)
                 .padding(.top, 2)
                 .padding(.bottom, 8)
+        }
+
+        private var stopConfirmation: some View {
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(DaemonStopConfirmation.title)
+                        .font(FreesideFont.readerHeading)
+                        .foregroundStyle(Color.ink)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(DaemonStopConfirmation.message)
+                        .font(FreesideFont.readerContext)
+                        .foregroundStyle(Color.inkDim)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { stopConfirmationButtons }
+                    VStack(alignment: .leading, spacing: 8) { stopConfirmationButtons }
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.ground, in: RoundedRectangle(cornerRadius: ReaderScale.blockRadius))
+            .padding(.horizontal, 4)
+            .padding(.bottom, 8)
+            .accessibilityElement(children: .contain)
+        }
+
+        @ViewBuilder private var stopConfirmationButtons: some View {
+            panelButton("Cancel", tone: .secondary, row: .cancelStop, action: cancelStop)
+            panelButton(
+                DaemonStopConfirmation.confirm, tone: .destructive, row: .confirmStop, action: confirmStop)
+        }
+
+        private func panelButton(
+            _ label: String, tone: FreesideActionButtonStyle.Tone, row: Row, action: @escaping () -> Void
+        ) -> some View {
+            Button(label, action: action)
+                .buttonStyle(FreesideActionButtonStyle(tone: tone, compact: true, expands: false))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(highlightedRow == row ? Color.accentBorder : .clear, lineWidth: 1)
+                        .padding(-2)
+                )
+        }
+
+        private func requestStop() {
+            confirmingStop = true
+            if keyboardRow == .control {
+                keyboardRow = .cancelStop
+            }
+        }
+
+        private func cancelStop() {
+            confirmingStop = false
+            if keyboardRow == .cancelStop || keyboardRow == .confirmStop {
+                keyboardRow = .control
+            }
+        }
+
+        private func confirmStop() {
+            confirmingStop = false
+            if keyboardRow == .cancelStop || keyboardRow == .confirmStop {
+                keyboardRow = nil
+            }
+            actions.stop()
         }
 
         var keyboardOrder: [Row] {
@@ -433,7 +515,9 @@
             if unattendedStopped?.actionTitle != nil {
                 order.append(.stopAction)
             }
-            if control != nil {
+            if confirmsStop {
+                order += [.cancelStop, .confirmStop]
+            } else if control != nil {
                 order.append(.control)
             }
             order.append(.quit)
@@ -470,14 +554,38 @@
             case .control:
                 switch control {
                 case .start: actions.start()
-                case .stop: actions.stop()
+                case .stop: requestStop()
                 case nil: return .ignored
                 }
+            case .cancelStop:
+                guard confirmsStop else { return .ignored }
+                cancelStop()
+            case .confirmStop:
+                guard confirmsStop else { return .ignored }
+                confirmStop()
             case .quit:
                 perform(actions.quit)
             }
             return .handled
         }
+    }
+
+    struct DaemonStateWord: View {
+        let state: DaemonMenuState
+
+        var body: some View {
+            Text(state.word)
+                .font(FreesideFont.readerHeading)
+                .foregroundStyle(state.wordColor)
+        }
+    }
+
+    enum DaemonStopConfirmation {
+        static let title = "Stop the Daemon?"
+        static let message =
+            "New work and sync pause until the daemon starts again. To close only this app and leave the daemon running, quit Freeside instead."
+        static let confirm = "Stop Daemon"
+        static let request = "Stop Daemon…"
     }
 
     private struct PanelRowStyle: ButtonStyle {
@@ -508,15 +616,24 @@
     }
 
     extension DaemonMenuState {
-        @MainActor var chip: StateChip {
+        var word: String {
             switch self {
-            case .checking: StateChip(label: "Checking…", cut: .faint)
-            case .running: StateChip(label: "Running", cut: .ink)
-            case .stopped: StateChip(label: "Stopped", cut: .attention)
-            case .needsApproval: StateChip(label: "Approval Needed", cut: .attention)
-            case .unavailable: StateChip(label: "LaunchAgent Unavailable", color: .waxText)
-            case .unreachable: StateChip(label: "Unreachable", color: .waxText)
-            case .unsupervised: StateChip(label: "No Supervised Daemon", cut: .faint)
+            case .checking: "Checking…"
+            case .running: "Running"
+            case .stopped: "Stopped"
+            case .needsApproval: "Approval Needed"
+            case .unavailable: "LaunchAgent Unavailable"
+            case .unreachable: "Unreachable"
+            case .unsupervised: "No Supervised Daemon"
+            }
+        }
+
+        var wordColor: Color {
+            switch self {
+            case .checking, .unsupervised: .inkDim
+            case .running: .waterText
+            case .stopped, .needsApproval: .accentText
+            case .unavailable, .unreachable: .waxText
             }
         }
 

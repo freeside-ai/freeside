@@ -187,6 +187,19 @@ struct SettingsSection<Content: View>: View {
     }
 }
 
+struct SettingsNotice: View {
+    let tone: Notice.Tone
+    let title: String
+    let sentence: String
+    var action: Notice.Action? = nil
+    var opensPlace = false
+
+    var body: some View {
+        StandingNotice(tone: tone, title: title, sentence: sentence, action: action, opensPlace: opensPlace)
+            .background(tone.wash, in: RoundedRectangle(cornerRadius: ReaderScale.blockRadius))
+    }
+}
+
 struct SettingsSectionTitle: View {
     let text: String
 
@@ -522,8 +535,8 @@ struct SettingsPaneView: View {
 extension NavigationModel.SettingsPage {
     var usesReaderTreatment: Bool {
         switch self {
-        case .general: true
-        case .agents, .workflow, .devices, .notifications, .daemon, .systemHealth: false
+        case .general, .daemon: true
+        case .agents, .workflow, .devices, .notifications, .systemHealth: false
         }
     }
 }

@@ -5114,6 +5114,10 @@
                             actions: panelActions
                         )
                         .screenshotHovering(.showNeedsYou))))
+            let operatorStopPresentation = try #require(
+                UnattendedStoppedPresentation.make(
+                    operation: operatorStopped, freshness: .fresh, lastUpdatedAt: screenshotNow,
+                    now: screenshotNow, reason: { $0 }, diagnosticCode: { _ in nil }))
             for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
                 surfaces.append(
                     Surface(
@@ -5125,11 +5129,22 @@
                                 state: .running(panelHealth, restartObserved: false),
                                 actionError: nil,
                                 needsYou: .init(rows: 6),
-                                unattendedStopped: .init(
-                                    sentence: "Unattended operation is stopped by operator decision.",
-                                    actionTitle: "Review to Resume",
-                                    itemID: "system-health-unattended-stopped-operator"),
+                                unattendedStopped: .init(operatorStopPresentation),
                                 actions: panelActions))))
+                surfaces.append(
+                    Surface(
+                        name: "menu-panel-stop-confirm" + suffix,
+                        width: 320,
+                        colorScheme: scheme,
+                        view: AnyView(
+                            DaemonMenuPanel(
+                                state: .running(panelHealth, restartObserved: false),
+                                actionError: nil,
+                                needsYou: .init(rows: 6),
+                                actions: panelActions
+                            )
+                            .screenshotConfirmingStop()
+                            .screenshotHighlighting(.cancelStop))))
             }
             for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
                 surfaces.append(
