@@ -59,7 +59,7 @@ func (c AntigravityUsageCollector) collect(ctx context.Context, request UsageCol
 	if err != nil {
 		return UsageCollection{}, err
 	}
-	return judgeAntigravityUsage(out.status, out.stdout.Bytes(), out.stderr.Bytes(), request, c.Now())
+	return judgeAntigravityUsage(out.status, out.stdout.Bytes(), request, c.Now())
 }
 
 func (c AntigravityUsageCollector) validate(request UsageCollectionRequest) error {

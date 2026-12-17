@@ -25,6 +25,12 @@ var ErrEnrollmentLeaseBindingMismatch = errors.New(
 var ErrEnrollmentLeaseBindingStale = errors.New(
 	"enrollment generation append starts from a store state the history has moved past")
 
+var ErrGenerationPerHost = errors.New(
+	"this enrollment signs in per host, so it has no one current generation")
+
+var ErrHomeLeasePerHost = errors.New(
+	"this identity signs in per host, so only a host's home lease or hold covers its credential")
+
 type clientEnrollmentRecord struct {
 	Enrollment domain.ClientEnrollment `json:"enrollment"`
 	RecordedAt time.Time               `json:"recorded_at"`
@@ -67,20 +73,32 @@ SELECT COALESCE(MAX(ordinal), 0) FROM client_enrollment_generations WHERE enroll
 	insertEnrollmentGenerationSQL = `
 INSERT INTO client_enrollment_generations
     (enrollment_id, ordinal, auth_store_volume, store_manifest_digest,
-     lease_fence, account_binding, token_expiry, recorded_at, body)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+     lease_fence, account_binding, token_expiry, recorded_at, execution_host_id, body)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 	getEnrollmentGenerationSQL = `
 SELECT ordinal, auth_store_volume, store_manifest_digest, lease_fence,
-       account_binding, token_expiry, recorded_at, body
+       account_binding, token_expiry, recorded_at, execution_host_id, body
 FROM client_enrollment_generations
 WHERE enrollment_id = ? AND ordinal = ?`
 	countOtherAntigravityEnrollmentsSQL = `
 SELECT COUNT(*) FROM client_enrollments WHERE harness_client = ? AND id <> ?`
 	latestEnrollmentGenerationSQL = `
 SELECT ordinal, auth_store_volume, store_manifest_digest, lease_fence,
-       account_binding, token_expiry, recorded_at, body
+       account_binding, token_expiry, recorded_at, execution_host_id, body
 FROM client_enrollment_generations
 WHERE enrollment_id = ? ORDER BY ordinal DESC LIMIT 1`
+	latestHostlessGenerationSQL = `
+SELECT ordinal, auth_store_volume, store_manifest_digest, lease_fence,
+       account_binding, token_expiry, recorded_at, execution_host_id, body
+FROM client_enrollment_generations
+WHERE enrollment_id = ? AND execution_host_id IS NULL ORDER BY ordinal DESC LIMIT 1`
+	maxHostGenerationOrdinalSQL = `
+SELECT COALESCE(MAX(ordinal), 0) FROM client_enrollment_generations
+WHERE enrollment_id = ? AND execution_host_id = ?`
+	currentHostGenerationOrdinalsSQL = `
+SELECT MAX(ordinal) FROM client_enrollment_generations
+WHERE enrollment_id = ? AND execution_host_id IS NOT NULL
+GROUP BY execution_host_id ORDER BY execution_host_id`
 )
 
 func (tx *WriteTx) RecordClientEnrollment(
@@ -203,47 +221,21 @@ func (tx *InternalTx) AppendEnrollmentGeneration(
 	if err != nil {
 		return fail(err)
 	}
-	lease, err := tx.GetAuthStoreMutationLease(ctx, enrollment.AuthIdentityID)
+	if enrollment.AuthMethod.SignsInPerHost() {
+		err = tx.requireHostSignInLease(ctx, entry, now)
+	} else {
+		err = tx.requireIdentityGenerationLease(ctx, enrollment, entry, now)
+	}
 	if err != nil {
 		return fail(err)
 	}
-	if !lease.HeldAt(now) || lease.Fence != entry.LeaseFence {
-		return fail(fmt.Errorf("lease fence %d, entry fence %d: %w",
-			lease.Fence, entry.LeaseFence, ErrEnrollmentLeaseNotHeld))
-	}
-	binding := lease.GenerationBinding
-	if binding == nil ||
-		binding.EnrollmentID != entry.EnrollmentID ||
-		binding.AuthStoreVolume != entry.AuthStoreVolume {
-		return fail(ErrEnrollmentLeaseBindingMismatch)
-	}
-	if (binding.StoreManifestDigest != nil) != enrollment.AuthMethod.StoreDigested() {
-		return fail(fmt.Errorf("binding manifest %s under auth method %q: %w",
-			digestOrNone(binding.StoreManifestDigest), enrollment.AuthMethod, ErrEnrollmentLeaseBindingMismatch))
-	}
-	var current int
+	var latest int
 	if err := tx.tx.QueryRowContext(ctx, maxEnrollmentGenerationOrdinalSQL, entry.EnrollmentID).
-		Scan(&current); err != nil {
+		Scan(&latest); err != nil {
 		return fail(err)
 	}
-	if binding.Generation != current {
-		return fail(fmt.Errorf("binding generation %d, store at %d: %w",
-			binding.Generation, current, ErrEnrollmentLeaseBindingStale))
-	}
-	if current > 0 {
-		row := tx.tx.QueryRowContext(ctx, getEnrollmentGenerationSQL, entry.EnrollmentID, current)
-		base, err := tx.scanEnrollmentGeneration(row, enrollment, current)
-		if err != nil {
-			return fail(err)
-		}
-		if !optionalDigestEqual(binding.StoreManifestDigest, base.StoreManifestDigest) {
-			return fail(fmt.Errorf("binding manifest %s, current generation manifest %s: %w",
-				digestOrNone(binding.StoreManifestDigest), digestOrNone(base.StoreManifestDigest),
-				ErrEnrollmentLeaseBindingStale))
-		}
-	}
 	stamped := entry
-	stamped.Ordinal = current + 1
+	stamped.Ordinal = latest + 1
 	if err := domain.ValidateEnrollmentGenerationBinding(enrollment, stamped); err != nil {
 		return fail(err)
 	}
@@ -254,10 +246,84 @@ func (tx *InternalTx) AppendEnrollmentGeneration(
 	if _, err := tx.tx.ExecContext(ctx, insertEnrollmentGenerationSQL,
 		stamped.EnrollmentID, stamped.Ordinal, stamped.AuthStoreVolume,
 		nullableDigest(stamped.StoreManifestDigest), stamped.LeaseFence, stamped.AccountBinding,
-		formatTimePtr(stamped.TokenExpiry), formatTime(stamped.RecordedAt), body); err != nil {
+		formatTimePtr(stamped.TokenExpiry), formatTime(stamped.RecordedAt),
+		nullableString(string(stamped.ExecutionHostID)), body); err != nil {
 		return fail(err)
 	}
 	return stamped, nil
+}
+
+func (tx *ReadTx) requireHostSignInLease(
+	ctx context.Context, entry domain.EnrollmentGeneration, now time.Time,
+) error {
+	lease, err := tx.GetCLIHeldHomeLease(ctx, entry.EnrollmentID, entry.ExecutionHostID)
+	if errors.Is(err, ErrNotFound) {
+		return fmt.Errorf("no sign-in holds host %q: %w", entry.ExecutionHostID, ErrEnrollmentLeaseNotHeld)
+	}
+	if err != nil {
+		return err
+	}
+	if !lease.HeldAt(now) || lease.Fence != entry.LeaseFence {
+		return fmt.Errorf("lease fence %d on host %q, entry fence %d: %w",
+			lease.Fence, entry.ExecutionHostID, entry.LeaseFence, ErrEnrollmentLeaseNotHeld)
+	}
+	if lease.AuthStoreVolume != entry.AuthStoreVolume {
+		return ErrEnrollmentLeaseBindingMismatch
+	}
+	current, err := tx.hostGenerationOrdinal(ctx, entry.EnrollmentID, entry.ExecutionHostID)
+	if err != nil {
+		return err
+	}
+	if lease.Generation != current {
+		return fmt.Errorf("the sign-in began at generation %d, host %q is at %d: %w",
+			lease.Generation, entry.ExecutionHostID, current, ErrEnrollmentLeaseBindingStale)
+	}
+	return nil
+}
+
+func (tx *ReadTx) requireIdentityGenerationLease(
+	ctx context.Context, enrollment domain.ClientEnrollment, entry domain.EnrollmentGeneration, now time.Time,
+) error {
+	lease, err := tx.GetAuthStoreMutationLease(ctx, enrollment.AuthIdentityID)
+	if err != nil {
+		return err
+	}
+	if !lease.HeldAt(now) || lease.Fence != entry.LeaseFence {
+		return fmt.Errorf("lease fence %d, entry fence %d: %w",
+			lease.Fence, entry.LeaseFence, ErrEnrollmentLeaseNotHeld)
+	}
+	binding := lease.GenerationBinding
+	if binding == nil ||
+		binding.EnrollmentID != entry.EnrollmentID ||
+		binding.AuthStoreVolume != entry.AuthStoreVolume {
+		return ErrEnrollmentLeaseBindingMismatch
+	}
+	if (binding.StoreManifestDigest != nil) != enrollment.AuthMethod.StoreDigested() {
+		return fmt.Errorf("binding manifest %s under auth method %q: %w",
+			digestOrNone(binding.StoreManifestDigest), enrollment.AuthMethod, ErrEnrollmentLeaseBindingMismatch)
+	}
+	var current int
+	if err := tx.tx.QueryRowContext(ctx, maxEnrollmentGenerationOrdinalSQL, entry.EnrollmentID).
+		Scan(&current); err != nil {
+		return err
+	}
+	if binding.Generation != current {
+		return fmt.Errorf("binding generation %d, store at %d: %w",
+			binding.Generation, current, ErrEnrollmentLeaseBindingStale)
+	}
+	if current > 0 {
+		row := tx.tx.QueryRowContext(ctx, getEnrollmentGenerationSQL, entry.EnrollmentID, current)
+		base, err := tx.scanEnrollmentGeneration(row, enrollment, current)
+		if err != nil {
+			return err
+		}
+		if !optionalDigestEqual(binding.StoreManifestDigest, base.StoreManifestDigest) {
+			return fmt.Errorf("binding manifest %s, current generation manifest %s: %w",
+				digestOrNone(binding.StoreManifestDigest), digestOrNone(base.StoreManifestDigest),
+				ErrEnrollmentLeaseBindingStale)
+		}
+	}
+	return nil
 }
 
 func (tx *ReadTx) CurrentEnrollmentGeneration(
@@ -267,12 +333,127 @@ func (tx *ReadTx) CurrentEnrollmentGeneration(
 	if err != nil {
 		return domain.EnrollmentGeneration{}, fmt.Errorf("current enrollment generation %q: %w", id, err)
 	}
+	if enrollment.AuthMethod.SignsInPerHost() {
+		return domain.EnrollmentGeneration{}, fmt.Errorf("current enrollment generation %q: %w", id, ErrGenerationPerHost)
+	}
 	row := tx.tx.QueryRowContext(ctx, latestEnrollmentGenerationSQL, id)
 	entry, err := tx.scanEnrollmentGeneration(row, enrollment, 0)
 	if err != nil {
 		return domain.EnrollmentGeneration{}, fmt.Errorf("current enrollment generation %q: %w", id, err)
 	}
 	return entry, nil
+}
+
+func (tx *ReadTx) CurrentEnrollmentGenerationOn(
+	ctx context.Context, id domain.ClientEnrollmentID, host domain.ExecutionHostID,
+) (domain.EnrollmentGeneration, error) {
+	fail := func(err error) (domain.EnrollmentGeneration, error) {
+		return domain.EnrollmentGeneration{}, fmt.Errorf("current enrollment generation %q on host %q: %w", id, host, err)
+	}
+	enrollment, err := tx.GetClientEnrollment(ctx, id)
+	if err != nil {
+		return fail(err)
+	}
+	if !enrollment.AuthMethod.SignsInPerHost() {
+		return tx.CurrentEnrollmentGeneration(ctx, id)
+	}
+	ordinal, err := tx.hostGenerationOrdinal(ctx, id, host)
+	if err != nil {
+		return fail(err)
+	}
+	if ordinal == 0 {
+		return fail(ErrNotFound)
+	}
+	return tx.GetEnrollmentGeneration(ctx, id, ordinal)
+}
+
+func (tx *ReadTx) CurrentEnrollmentGenerations(
+	ctx context.Context, id domain.ClientEnrollmentID,
+) ([]domain.EnrollmentGeneration, error) {
+	fail := func(err error) ([]domain.EnrollmentGeneration, error) {
+		return nil, fmt.Errorf("current enrollment generations %q: %w", id, err)
+	}
+	enrollment, err := tx.GetClientEnrollment(ctx, id)
+	if err != nil {
+		return fail(err)
+	}
+	if !enrollment.AuthMethod.SignsInPerHost() {
+		current, err := tx.CurrentEnrollmentGeneration(ctx, id)
+		if errors.Is(err, ErrNotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return fail(err)
+		}
+		return []domain.EnrollmentGeneration{current}, nil
+	}
+	ordinals, err := tx.currentHostGenerationOrdinals(ctx, id)
+	if err != nil {
+		return fail(err)
+	}
+	generations := make([]domain.EnrollmentGeneration, 0, len(ordinals))
+	for _, ordinal := range ordinals {
+		generation, err := tx.GetEnrollmentGeneration(ctx, id, ordinal)
+		if err != nil {
+			return fail(err)
+		}
+		generations = append(generations, generation)
+	}
+	return generations, nil
+}
+
+func (tx *ReadTx) EnrollmentHasGeneration(ctx context.Context, id domain.ClientEnrollmentID) (bool, error) {
+	var latest int
+	if err := tx.tx.QueryRowContext(ctx, maxEnrollmentGenerationOrdinalSQL, id).Scan(&latest); err != nil {
+		return false, fmt.Errorf("enrollment %q generations: %w", id, err)
+	}
+	return latest > 0, nil
+}
+
+func (tx *ReadTx) LatestHostlessSignIn(
+	ctx context.Context, id domain.ClientEnrollmentID,
+) (domain.EnrollmentGeneration, error) {
+	fail := func(err error) (domain.EnrollmentGeneration, error) {
+		return domain.EnrollmentGeneration{}, fmt.Errorf("latest hostless sign-in %q: %w", id, err)
+	}
+	enrollment, err := tx.GetClientEnrollment(ctx, id)
+	if err != nil {
+		return fail(err)
+	}
+	if !enrollment.AuthMethod.SignsInPerHost() {
+		return fail(fmt.Errorf("auth method %q signs in on no host: %w", enrollment.AuthMethod, domain.ErrEnrollmentPairing))
+	}
+	entry, err := tx.scanEnrollmentGeneration(
+		tx.tx.QueryRowContext(ctx, latestHostlessGenerationSQL, id), enrollment, 0)
+	if err != nil {
+		return fail(err)
+	}
+	return entry, nil
+}
+
+func (tx *ReadTx) currentHostGenerationOrdinals(ctx context.Context, id domain.ClientEnrollmentID) ([]int, error) {
+	rows, err := tx.tx.QueryContext(ctx, currentHostGenerationOrdinalsSQL, id)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var ordinals []int
+	for rows.Next() {
+		var ordinal int
+		if err := rows.Scan(&ordinal); err != nil {
+			return nil, err
+		}
+		ordinals = append(ordinals, ordinal)
+	}
+	return ordinals, rows.Err()
+}
+
+func (tx *ReadTx) hostGenerationOrdinal(
+	ctx context.Context, id domain.ClientEnrollmentID, host domain.ExecutionHostID,
+) (int, error) {
+	var ordinal int
+	err := tx.tx.QueryRowContext(ctx, maxHostGenerationOrdinalSQL, id, host).Scan(&ordinal)
+	return ordinal, err
 }
 
 func (tx *ReadTx) GetEnrollmentGeneration(
@@ -301,10 +482,11 @@ func (tx *ReadTx) scanEnrollmentGeneration(
 		accountBinding string
 		expiry         sql.NullString
 		recordedAt     string
+		host           sql.NullString
 		body           []byte
 	)
 	err := row.Scan(&ordinal, &volume, &manifestDigest, &fence, &accountBinding,
-		&expiry, &recordedAt, &body)
+		&expiry, &recordedAt, &host, &body)
 	if err != nil {
 		return domain.EnrollmentGeneration{}, notFoundOr(err)
 	}
@@ -321,10 +503,11 @@ func (tx *ReadTx) scanEnrollmentGeneration(
 		entry.LeaseFence != fence ||
 		entry.AccountBinding != accountBinding ||
 		!optionalTimeColumnEqual(expiry, entry.TokenExpiry) ||
+		host.String != string(entry.ExecutionHostID) ||
 		!timeColumnEqual(recordedAt, entry.RecordedAt) {
 		return domain.EnrollmentGeneration{}, errRowInconsistent
 	}
-	if err := domain.ValidateEnrollmentGenerationBinding(enrollment, entry); err != nil {
+	if err := domain.ValidateStoredEnrollmentGenerationBinding(enrollment, entry); err != nil {
 		return domain.EnrollmentGeneration{}, err
 	}
 	return entry, nil

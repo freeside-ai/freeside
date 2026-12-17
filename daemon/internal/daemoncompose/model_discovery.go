@@ -294,7 +294,7 @@ func (r modelCatalogRefresh) targets(ctx context.Context) ([]modelCatalogTarget,
 				if !claudeTarget && !codexTarget && !antigravityTarget {
 					continue
 				}
-				generation, err := tx.CurrentEnrollmentGeneration(ctx, enrollment.ID)
+				generation, err := tx.CurrentEnrollmentGenerationOn(ctx, enrollment.ID, domain.DaemonHostID)
 				if errors.Is(err, store.ErrNotFound) {
 					continue
 				}

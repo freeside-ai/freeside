@@ -115,7 +115,7 @@ func (tx *ReadTx) requireNewReadingsCurrent(
 			return fmt.Errorf("new reading for window %s under a %s attempt: %w",
 				reading.Window, observation.LastAttempt.Status, domain.ErrSyntheticWindow)
 		}
-		current, err := tx.CurrentEnrollmentGeneration(ctx, observation.Collector)
+		current, err := tx.CurrentEnrollmentGenerationOn(ctx, observation.Collector, domain.DaemonHostID)
 		if err != nil {
 			return err
 		}

@@ -14,13 +14,15 @@ import (
 )
 
 type authWithdrawApprovalConfig struct {
-	DBPath         string
-	AuthIdentityID string
+	DBPath          string
+	AuthIdentityID  string
+	ExecutionHostID domain.ExecutionHostID
 }
 
 type authWithdrawApprovalResult struct {
-	EnrollmentID domain.ClientEnrollmentID `json:"enrollment_id"`
-	Withdrawn    bool                      `json:"withdrawn"`
+	EnrollmentID    domain.ClientEnrollmentID `json:"enrollment_id"`
+	ExecutionHostID domain.ExecutionHostID    `json:"execution_host_id,omitempty"`
+	Withdrawn       bool                      `json:"withdrawn"`
 }
 
 func runAuthWithdrawApprovalCommand(ctx context.Context, args []string, stdout, stderr io.Writer) (err error) {
@@ -39,11 +41,20 @@ func runAuthWithdrawApprovalCommand(ctx context.Context, args []string, stdout, 
 	}
 	defer func() { err = errors.Join(err, st.Close()) }()
 	result := authWithdrawApprovalResult{
-		EnrollmentID: domain.ClientEnrollmentID(cfg.AuthIdentityID + "/" + string(domain.HarnessClientAntigravityCLI)),
+		EnrollmentID:    domain.ClientEnrollmentID(cfg.AuthIdentityID + "/" + string(domain.HarnessClientAntigravityCLI)),
+		ExecutionHostID: cfg.ExecutionHostID,
 	}
 	if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		now := time.Now().UTC()
 		var err error
-		result.Withdrawn, err = tx.EndAntigravityCallApproval(ctx, result.EnrollmentID, time.Now().UTC())
+		if cfg.ExecutionHostID == "" {
+			result.Withdrawn, err = tx.EndAntigravityCallApprovals(ctx, result.EnrollmentID, now)
+			return err
+		}
+		if _, err := tx.ExecutionHost(ctx, cfg.ExecutionHostID); err != nil {
+			return err
+		}
+		result.Withdrawn, err = tx.EndHostAntigravityCallApproval(ctx, result.EnrollmentID, cfg.ExecutionHostID, now)
 		return err
 	}); err != nil {
 		return err
@@ -56,15 +67,17 @@ func runAuthWithdrawApprovalCommand(ctx context.Context, args []string, stdout, 
 
 func parseAuthWithdrawApprovalConfig(args []string, stderr io.Writer) (authWithdrawApprovalConfig, error) {
 	var cfg authWithdrawApprovalConfig
-	var client string
+	var client, host string
 	flags := flag.NewFlagSet("freesided auth withdraw-approval", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.StringVar(&cfg.DBPath, "db", "", "SQLite database path (required)")
 	flags.StringVar(&client, "client", "", "harness client: antigravity_cli (required)")
 	flags.StringVar(&cfg.AuthIdentityID, "auth-identity", "", "enrolled auth identity id (required)")
+	flags.StringVar(&host, "host", "", "execution host id whose approval ends; every host's when omitted")
 	if err := flags.Parse(args); err != nil {
 		return authWithdrawApprovalConfig{}, err
 	}
+	cfg.ExecutionHostID = domain.ExecutionHostID(host)
 	if flags.NArg() != 0 {
 		return authWithdrawApprovalConfig{}, fmt.Errorf("unexpected positional arguments: %v", flags.Args())
 	}

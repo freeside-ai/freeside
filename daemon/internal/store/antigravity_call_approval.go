@@ -26,6 +26,11 @@ VALUES (?, ?, ?)`
 	endAntigravityCallApprovalsSQL = `
 UPDATE antigravity_call_approvals SET withdrawn_at = ?
 WHERE enrollment_id = ? AND withdrawn_at IS NULL`
+	endHostAntigravityCallApprovalsSQL = `
+UPDATE antigravity_call_approvals SET withdrawn_at = ?
+WHERE enrollment_id = ? AND withdrawn_at IS NULL AND generation_ordinal IN (
+    SELECT ordinal FROM client_enrollment_generations
+    WHERE enrollment_id = antigravity_call_approvals.enrollment_id AND execution_host_id = ?)`
 )
 
 func (tx *InternalTx) RecordAntigravityCallApproval(
@@ -44,13 +49,20 @@ func (tx *InternalTx) RecordAntigravityCallApproval(
 	if _, err := tx.antigravityEnrollment(ctx, approval.EnrollmentID); err != nil {
 		return fail(err)
 	}
-	current, err := tx.CurrentEnrollmentGeneration(ctx, approval.EnrollmentID)
+	generation, err := tx.GetEnrollmentGeneration(ctx, approval.EnrollmentID, approval.Generation)
 	if err != nil {
 		return fail(err)
 	}
-	if current.Ordinal != approval.Generation {
-		return fail(fmt.Errorf("current generation is %d: %w",
-			current.Ordinal, domain.ErrAntigravityCallApprovalInvalid))
+	if generation.ExecutionHostID == "" {
+		return fail(fmt.Errorf("the sign-in names no host: %w", domain.ErrAntigravityCallApprovalInvalid))
+	}
+	current, err := tx.hostGenerationOrdinal(ctx, approval.EnrollmentID, generation.ExecutionHostID)
+	if err != nil {
+		return fail(err)
+	}
+	if current != approval.Generation {
+		return fail(fmt.Errorf("host %q's current sign-in is %d: %w",
+			generation.ExecutionHostID, current, domain.ErrAntigravityCallApprovalInvalid))
 	}
 	if _, err := tx.tx.ExecContext(ctx, insertAntigravityCallApprovalSQL,
 		approval.EnrollmentID, approval.Generation, formatTime(approval.ApprovedAt)); err != nil {
@@ -65,8 +77,20 @@ func (tx *InternalTx) RecordAntigravityCallApproval(
 	return nil
 }
 
-func (tx *InternalTx) EndAntigravityCallApproval(
+func (tx *InternalTx) EndAntigravityCallApprovals(
 	ctx context.Context, enrollmentID domain.ClientEnrollmentID, now time.Time,
+) (bool, error) {
+	return tx.endAntigravityCallApprovals(ctx, enrollmentID, now, endAntigravityCallApprovalsSQL)
+}
+
+func (tx *InternalTx) EndHostAntigravityCallApproval(
+	ctx context.Context, enrollmentID domain.ClientEnrollmentID, host domain.ExecutionHostID, now time.Time,
+) (bool, error) {
+	return tx.endAntigravityCallApprovals(ctx, enrollmentID, now, endHostAntigravityCallApprovalsSQL, host)
+}
+
+func (tx *InternalTx) endAntigravityCallApprovals(
+	ctx context.Context, enrollmentID domain.ClientEnrollmentID, now time.Time, statement string, host ...any,
 ) (bool, error) {
 	fail := func(err error) (bool, error) {
 		return false, fmt.Errorf("end Antigravity call approval %q: %w", enrollmentID, err)
@@ -77,7 +101,7 @@ func (tx *InternalTx) EndAntigravityCallApproval(
 	if _, err := tx.antigravityEnrollment(ctx, enrollmentID); err != nil {
 		return fail(err)
 	}
-	result, err := tx.tx.ExecContext(ctx, endAntigravityCallApprovalsSQL, formatTime(now), enrollmentID)
+	result, err := tx.tx.ExecContext(ctx, statement, append([]any{formatTime(now), enrollmentID}, host...)...)
 	if err != nil {
 		return fail(err)
 	}
@@ -89,7 +113,7 @@ func (tx *InternalTx) EndAntigravityCallApproval(
 }
 
 func (tx *ReadTx) AntigravityCallApproved(
-	ctx context.Context, enrollmentID domain.ClientEnrollmentID, kind domain.AntigravityCallKind,
+	ctx context.Context, enrollmentID domain.ClientEnrollmentID, host domain.ExecutionHostID, kind domain.AntigravityCallKind,
 ) (domain.EnrollmentGeneration, error) {
 	fail := func(err error) (domain.EnrollmentGeneration, error) {
 		return domain.EnrollmentGeneration{}, fmt.Errorf(
@@ -98,28 +122,102 @@ func (tx *ReadTx) AntigravityCallApproved(
 	if _, err := domain.ParseAntigravityCallKind(string(kind)); err != nil {
 		return fail(err)
 	}
-	if _, err := tx.antigravityEnrollment(ctx, enrollmentID); err != nil {
-		return fail(err)
-	}
-	current, err := tx.CurrentEnrollmentGeneration(ctx, enrollmentID)
-	if errors.Is(err, ErrNotFound) {
-		return fail(fmt.Errorf("%w: the enrollment has no sign-in", domain.ErrAntigravityCallNotApproved))
-	}
-	if err != nil {
-		return fail(err)
-	}
-	approval, err := tx.GetAntigravityCallApproval(ctx, enrollmentID, current.Ordinal)
-	if errors.Is(err, ErrNotFound) {
-		return fail(fmt.Errorf("%w: sign-in %d has no approval", domain.ErrAntigravityCallNotApproved, current.Ordinal))
-	}
+	current, approval, err := tx.liveAntigravitySignIn(ctx, enrollmentID, host)
 	if err != nil {
 		return fail(err)
 	}
 	if !approval.Covers(kind) {
-		return fail(fmt.Errorf("%w: sign-in %d's approval is withdrawn or does not name it",
+		return fail(fmt.Errorf("%w: the approval on sign-in %d does not name it",
 			domain.ErrAntigravityCallNotApproved, current.Ordinal))
 	}
 	return current, nil
+}
+
+func (tx *ReadTx) RequireAntigravityCallApproved(
+	ctx context.Context, enrollmentID domain.ClientEnrollmentID, host domain.ExecutionHostID, generation int,
+	kind domain.AntigravityCallKind,
+) error {
+	current, err := tx.AntigravityCallApproved(ctx, enrollmentID, host, kind)
+	if err != nil {
+		return err
+	}
+	return requireSameSignIn(current, generation)
+}
+
+func (tx *ReadTx) AntigravitySignInOn(
+	ctx context.Context, enrollmentID domain.ClientEnrollmentID, host domain.ExecutionHostID,
+) (domain.EnrollmentGeneration, error) {
+	current, _, err := tx.liveAntigravitySignIn(ctx, enrollmentID, host)
+	if err != nil {
+		return domain.EnrollmentGeneration{}, fmt.Errorf("antigravity sign-in of enrollment %q: %w", enrollmentID, err)
+	}
+	return current, nil
+}
+
+func (tx *ReadTx) RequireAntigravitySignIn(
+	ctx context.Context, enrollmentID domain.ClientEnrollmentID, host domain.ExecutionHostID, generation int,
+) error {
+	current, err := tx.AntigravitySignInOn(ctx, enrollmentID, host)
+	if err != nil {
+		return err
+	}
+	return requireSameSignIn(current, generation)
+}
+
+func requireSameSignIn(current domain.EnrollmentGeneration, generation int) error {
+	if current.Ordinal != generation {
+		return fmt.Errorf("%w: enrollment %q on host %q is at sign-in %d, not %d", domain.ErrNoAntigravitySignIn,
+			current.EnrollmentID, current.ExecutionHostID, current.Ordinal, generation)
+	}
+	return nil
+}
+
+func (tx *ReadTx) liveAntigravitySignIn(
+	ctx context.Context, enrollmentID domain.ClientEnrollmentID, host domain.ExecutionHostID,
+) (domain.EnrollmentGeneration, domain.AntigravityCallApproval, error) {
+	fail := func(err error) (domain.EnrollmentGeneration, domain.AntigravityCallApproval, error) {
+		return domain.EnrollmentGeneration{}, domain.AntigravityCallApproval{}, err
+	}
+	closed := func(err error) (domain.EnrollmentGeneration, domain.AntigravityCallApproval, error) {
+		return fail(fmt.Errorf("host %q: %w: %w", host, domain.ErrNoAntigravitySignIn, err))
+	}
+	if _, err := tx.antigravityEnrollment(ctx, enrollmentID); err != nil {
+		return fail(err)
+	}
+	current, err := tx.CurrentEnrollmentGenerationOn(ctx, enrollmentID, host)
+	if errors.Is(err, ErrNotFound) {
+		return closed(fmt.Errorf("%w: it has no sign-in", domain.ErrAntigravityCallNotApproved))
+	}
+	if err != nil {
+		return fail(err)
+	}
+	err = tx.RequireGenerationUnmarked(ctx, enrollmentID, current.Ordinal)
+	if errors.Is(err, domain.ErrGenerationIntegrityMarked) {
+		return closed(err)
+	}
+	if err != nil {
+		return fail(err)
+	}
+	lapse, err := tx.GetSignInLapse(ctx, enrollmentID, current.Ordinal)
+	switch {
+	case err == nil:
+		return closed(fmt.Errorf("sign-in %d was found signed out at %s",
+			current.Ordinal, formatTime(lapse.ObservedAt)))
+	case !errors.Is(err, ErrNotFound):
+		return fail(err)
+	}
+	approval, err := tx.GetAntigravityCallApproval(ctx, enrollmentID, current.Ordinal)
+	if errors.Is(err, ErrNotFound) {
+		return closed(fmt.Errorf("%w: sign-in %d has no approval", domain.ErrAntigravityCallNotApproved, current.Ordinal))
+	}
+	if err != nil {
+		return fail(err)
+	}
+	if approval.WithdrawnAt != nil {
+		return closed(fmt.Errorf("%w: the approval on sign-in %d is withdrawn",
+			domain.ErrAntigravityCallNotApproved, current.Ordinal))
+	}
+	return current, approval, nil
 }
 
 func (tx *ReadTx) GetAntigravityCallApproval(

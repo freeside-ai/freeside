@@ -15,8 +15,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
-	"github.com/freeside-ai/freeside/daemon/internal/wardstore"
+	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
 func enrollApprovedAntigravity(t *testing.T, dbPath string) domain.ClientEnrollmentID {
@@ -31,77 +30,108 @@ func enrollApprovedAntigravity(t *testing.T, dbPath string) domain.ClientEnrollm
 			t.Fatal(err)
 		}
 	}()
-	adapters, err := wardstore.New(st)
-	if err != nil {
-		t.Fatal(err)
-	}
 	at := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 	id := domain.ClientEnrollmentID("google-main/antigravity_cli")
-	lease, err := adapters.Claude.Begin(ctx, domain.AuthIdentity{
-		ID: "google-main", Provider: domain.AuthProviderGoogle, AccountBinding: "acct-fixture-0003",
-		AuthStoreMutationLease: true, Enabled: true, CostOwner: "operator",
-	}, ward.EnrollmentBootstrap{
-		Enrollment: domain.ClientEnrollment{
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
+		if err := tx.RecordAuthIdentity(ctx, domain.AuthIdentity{
+			ID: "google-main", Provider: domain.AuthProviderGoogle, AccountBinding: "acct-fixture-0003",
+			AuthStoreMutationLease: true, Enabled: true, CostOwner: "operator",
+		}, at); err != nil {
+			return err
+		}
+		return tx.RecordClientEnrollment(ctx, domain.ClientEnrollment{
 			ID: id, AuthIdentityID: "google-main", HarnessClient: domain.HarnessClientAntigravityCLI,
 			Route: "google-antigravity", AuthMethod: domain.AuthMethodCLIHeld,
 			CredentialMode:  domain.CredentialSubscriptionContained,
 			RefreshStrategy: domain.RefreshExternal, SupportsReadOnlyAuthSnapshot: true,
 			AccountBinding: "acct-fixture-0003",
-		},
-		Binding: domain.LeaseGenerationBinding{EnrollmentID: id, AuthStoreVolume: "freeside-google-main-home"},
-	}, "enroll", at, at.Add(time.Minute))
-	if err != nil {
+		}, at)
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := adapters.Antigravity.AppendSignedInGeneration(ctx, domain.EnrollmentGeneration{
-		EnrollmentID: id, AuthStoreVolume: "freeside-google-main-home", LeaseFence: lease.Fence,
-		AccountBinding: "acct-fixture-0003", RecordedAt: at,
-	}, []domain.AntigravityCallKind{domain.AntigravityCallReview}, at); err != nil {
-		t.Fatal(err)
-	}
-	if err := adapters.Leaser.Release(ctx, "google-main", "enroll", lease.Fence, at); err != nil {
-		t.Fatal(err)
-	}
+	storetest.SignInAntigravity(
+		t, st, id, domain.DaemonHostID, "freeside-google-main-home", at, domain.AntigravityCallReview)
 	return id
 }
 
-func TestAuthWithdrawApprovalEndsTheApproval(t *testing.T) {
+func TestAuthWithdrawApprovalEndsTheNamedHostsApprovalOrEveryHosts(t *testing.T) {
 	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "freeside.db")
 	seedTemplateStore(t, dbPath)
 	id := enrollApprovedAntigravity(t, dbPath)
-	args := []string{"withdraw-approval", "-db", dbPath, "-client", "antigravity_cli", "-auth-identity", "google-main"}
-	withdraw := func() authWithdrawApprovalResult {
+	const studio = domain.ExecutionHostID("studio")
+	inStore := func(use func(*store.Store)) {
 		t.Helper()
+		st, _, err := openStoreWithTopicKey(t.Context(), dbPath, store.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		use(st)
+		if err := st.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inStore(func(st *store.Store) {
+		account := "runner"
+		if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
+			return tx.AddExecutionHost(t.Context(), domain.ExecutionHost{
+				ID: studio, Name: "Studio", RunAccount: domain.HostRunAccount{Name: &account},
+				Reach:      &domain.HostReach{Address: "studio.local", HostKey: "ssh-ed25519 AAAA"},
+				Conditions: []domain.HostObservedCondition{},
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		storetest.SignInAntigravity(t, st, id, studio, "studio-home",
+			time.Date(2026, 12, 3, 13, 0, 0, 0, time.UTC), domain.AntigravityCallReview)
+	})
+	withdraw := func(flags ...string) (authWithdrawApprovalResult, error) {
+		t.Helper()
+		args := append([]string{
+			"withdraw-approval", "-db", dbPath, "-client", "antigravity_cli", "-auth-identity", "google-main",
+		}, flags...)
 		var stdout bytes.Buffer
 		if err := runAuthCommand(t.Context(), args, nil, &stdout, io.Discard); err != nil {
-			t.Fatalf("auth withdraw-approval: %v", err)
+			return authWithdrawApprovalResult{}, err
 		}
 		var result authWithdrawApprovalResult
 		if err := json.Unmarshal(stdout.Bytes(), &result); err != nil || result.EnrollmentID != id {
 			t.Fatalf("result = %s (%v)", stdout.String(), err)
 		}
-		return result
+		return result, nil
 	}
-	if !withdraw().Withdrawn {
-		t.Fatal("the first withdrawal found no live approval")
+	requireApproved := func(want map[domain.ExecutionHostID]bool) {
+		t.Helper()
+		inStore(func(st *store.Store) {
+			for host, approved := range want {
+				err := st.Read(t.Context(), func(tx *store.ReadTx) error {
+					_, err := tx.AntigravityCallApproved(t.Context(), id, host, domain.AntigravityCallReview)
+					return err
+				})
+				if approved != (err == nil) || (!approved && !errors.Is(err, domain.ErrAntigravityCallNotApproved)) {
+					t.Errorf("gate on %s = %v, want approved %v", host, err, approved)
+				}
+			}
+		})
 	}
-	st, _, err := openStoreWithTopicKey(t.Context(), dbPath, store.Options{})
-	if err != nil {
-		t.Fatal(err)
+
+	if _, err := withdraw("-host", "nowhere"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("withdrawal on an unknown host = %v, want ErrNotFound", err)
 	}
-	err = st.Read(t.Context(), func(tx *store.ReadTx) error {
-		_, err := tx.AntigravityCallApproved(t.Context(), id, domain.AntigravityCallReview)
-		return err
+	if got, err := withdraw("-host", "studio"); err != nil || !got.Withdrawn || got.ExecutionHostID != studio {
+		t.Fatalf("withdrawal on studio = %+v, %v", got, err)
+	}
+	requireApproved(map[domain.ExecutionHostID]bool{domain.DaemonHostID: true, studio: false})
+	inStore(func(st *store.Store) {
+		storetest.SignInAntigravity(t, st, id, studio, "studio-home",
+			time.Date(2026, 12, 3, 14, 0, 0, 0, time.UTC), domain.AntigravityCallReview)
 	})
-	if closeErr := st.Close(); closeErr != nil {
-		t.Fatal(closeErr)
+	if got, err := withdraw(); err != nil || !got.Withdrawn {
+		t.Fatalf("withdrawal everywhere = %+v, %v", got, err)
 	}
-	if !errors.Is(err, domain.ErrAntigravityCallNotApproved) {
-		t.Fatalf("gate after withdrawal = %v, want ErrAntigravityCallNotApproved", err)
-	}
-	if withdraw().Withdrawn {
-		t.Fatal("a second withdrawal reported a live approval")
+	requireApproved(map[domain.ExecutionHostID]bool{domain.DaemonHostID: false, studio: false})
+	if got, err := withdraw(); err != nil || got.Withdrawn {
+		t.Fatalf("a second withdrawal = %+v, %v, want none live", got, err)
 	}
 }
 

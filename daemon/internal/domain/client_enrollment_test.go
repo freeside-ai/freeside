@@ -271,15 +271,31 @@ func TestValidateEnrollmentGenerationBinding(t *testing.T) {
 			nil,
 		},
 		{
-			"cli held without digest",
+			"cli held on a host without digest",
+			cliHeldEnrollment,
+			func(g *domain.EnrollmentGeneration) {
+				g.StoreManifestDigest, g.TokenExpiry, g.ExecutionHostID = nil, nil, domain.DaemonHostID
+			},
+			nil,
+		},
+		{
+			"cli held without a host",
 			cliHeldEnrollment,
 			func(g *domain.EnrollmentGeneration) { g.StoreManifestDigest, g.TokenExpiry = nil, nil },
-			nil,
+			domain.ErrGenerationHostInconsistent,
+		},
+		{
+			"oauth on a host",
+			enrollment,
+			func(g *domain.EnrollmentGeneration) { g.ExecutionHostID = domain.DaemonHostID },
+			domain.ErrGenerationHostInconsistent,
 		},
 		{
 			"cli held with a digest",
 			cliHeldEnrollment,
-			func(g *domain.EnrollmentGeneration) { g.TokenExpiry = nil },
+			func(g *domain.EnrollmentGeneration) {
+				g.TokenExpiry, g.ExecutionHostID = nil, domain.DaemonHostID
+			},
 			domain.ErrGenerationDigestInconsistent,
 		},
 		{

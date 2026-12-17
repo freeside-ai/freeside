@@ -221,7 +221,7 @@ func checkPrelaunchCredentialExpiry(
 				if err != nil {
 					return err
 				}
-				generation, err := tx.CurrentEnrollmentGeneration(ctx, id)
+				generation, err := tx.CurrentEnrollmentGenerationOn(ctx, id, domain.DaemonHostID)
 				if errors.Is(err, store.ErrNotFound) {
 					refused[id] = string(id) + ": no credential generation is recorded"
 					continue

@@ -8,51 +8,82 @@ import (
 
 	"github.com/freeside-ai/freeside/daemon/internal/credential"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
+	"github.com/freeside-ai/freeside/daemon/internal/ward"
 )
 
+const antigravityHomeHost = domain.DaemonHostID
+
 type AntigravityEnrollment struct {
-	*credential.EnrollmentStore
 	store *store.Store
+}
+
+func (a *AntigravityEnrollment) Begin(
+	ctx context.Context, identity domain.AuthIdentity, bootstrap runnerio.EnrollmentBootstrap,
+	holder domain.InvocationID, now, expiresAt time.Time,
+) (domain.CLIHeldHomeLease, error) {
+	var lease domain.CLIHeldHomeLease
+	err := a.store.Write(ctx, func(tx *store.WriteTx) error {
+		if err := credential.RecordEnrollingIdentity(ctx, tx, identity, bootstrap.EnableIdentity, now); err != nil {
+			return err
+		}
+		if err := credential.RecordEnrollmentBootstrap(ctx, tx, bootstrap, now); err != nil {
+			return err
+		}
+		var err error
+		lease, err = tx.AcquireCLIHeldHomeLease(ctx, bootstrap.Enrollment.ID, antigravityHomeHost,
+			bootstrap.Binding.AuthStoreVolume, holder, now, expiresAt)
+		return err
+	})
+	return lease, err
 }
 
 func (a *AntigravityEnrollment) BeginReSignIn(
 	ctx context.Context, enrollmentID domain.ClientEnrollmentID, holder domain.InvocationID, now, expiresAt time.Time,
-) (domain.AuthStoreMutationLease, domain.ClientEnrollment, domain.EnrollmentGeneration, error) {
+) (domain.CLIHeldHomeLease, domain.ClientEnrollment, domain.EnrollmentGeneration, error) {
 	var (
-		lease      domain.AuthStoreMutationLease
+		lease      domain.CLIHeldHomeLease
 		enrollment domain.ClientEnrollment
-		current    domain.EnrollmentGeneration
+		last       domain.EnrollmentGeneration
 	)
 	err := a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		var err error
 		if enrollment, err = tx.GetClientEnrollment(ctx, enrollmentID); err != nil {
 			return err
 		}
-		if enrollment.AuthMethod != domain.AuthMethodCLIHeld {
+		if !enrollment.AuthMethod.SignsInPerHost() {
 			return fmt.Errorf("client enrollment %s uses auth method %s; only a cli_held sign-in is re-signed in",
 				enrollment.ID, enrollment.AuthMethod)
 		}
-		if current, err = tx.CurrentEnrollmentGeneration(ctx, enrollment.ID); err != nil {
-			return fmt.Errorf("client enrollment %s has no generation to sign in again: %w", enrollment.ID, err)
+		last, err = tx.CurrentEnrollmentGenerationOn(ctx, enrollment.ID, antigravityHomeHost)
+		if errors.Is(err, store.ErrNotFound) {
+			last, err = tx.LatestHostlessSignIn(ctx, enrollment.ID)
 		}
-		lease, err = tx.AcquireAuthStoreMutationLeaseBound(ctx, enrollment.AuthIdentityID, holder,
-			&domain.LeaseGenerationBinding{
-				EnrollmentID: enrollment.ID, Generation: current.Ordinal, AuthStoreVolume: current.AuthStoreVolume,
-			}, now, expiresAt)
 		if err != nil {
-			return err
+			return fmt.Errorf("client enrollment %s has no home to sign in again: %w", enrollment.ID, err)
 		}
-		if !lease.AcquiredAt.Equal(now) || !lease.ExpiresAt.Equal(expiresAt) {
-			return errors.New("begin Antigravity re-sign-in: acquisition converged on an existing lease window")
-		}
-		_, err = tx.EndAntigravityCallApproval(ctx, enrollment.ID, now)
+		lease, err = tx.AcquireCLIHeldHomeLease(
+			ctx, enrollment.ID, antigravityHomeHost, last.AuthStoreVolume, holder, now, expiresAt)
 		return err
 	})
 	if err != nil {
-		return domain.AuthStoreMutationLease{}, domain.ClientEnrollment{}, domain.EnrollmentGeneration{}, err
+		return domain.CLIHeldHomeLease{}, domain.ClientEnrollment{}, domain.EnrollmentGeneration{}, err
 	}
-	return lease, enrollment, current, nil
+	return lease, enrollment, last, nil
+}
+
+func (a *AntigravityEnrollment) ReleaseSignIn(
+	ctx context.Context, lease domain.CLIHeldHomeLease, releasedAt time.Time,
+) error {
+	err := a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		return tx.ReleaseCLIHeldHomeLease(
+			ctx, lease.EnrollmentID, lease.ExecutionHostID, lease.Holder, lease.Fence, releasedAt)
+	})
+	if errors.Is(err, store.ErrLeaseNotHeld) || errors.Is(err, store.ErrLeaseWindowRegresses) {
+		return fmt.Errorf("%w: %w", ward.ErrLeaseWindowEnded, err)
+	}
+	return err
 }
 
 func (a *AntigravityEnrollment) AppendSignedInGeneration(
@@ -72,6 +103,15 @@ func (a *AntigravityEnrollment) AppendSignedInGeneration(
 		})
 	})
 	return stamped, err
+}
+
+func currentAdoptable(
+	ctx context.Context, tx *store.ReadTx, enrollment domain.ClientEnrollment,
+) (domain.EnrollmentGeneration, error) {
+	if enrollment.AuthMethod.SignsInPerHost() {
+		return tx.CurrentEnrollmentGenerationOn(ctx, enrollment.ID, antigravityHomeHost)
+	}
+	return tx.CurrentEnrollmentGeneration(ctx, enrollment.ID)
 }
 
 type Adoption struct {
@@ -96,7 +136,7 @@ func (a *Adoption) Enrolled(
 			if candidate.HarnessClient != client {
 				continue
 			}
-			current, err := tx.CurrentEnrollmentGeneration(ctx, candidate.ID)
+			current, err := currentAdoptable(ctx, tx, candidate)
 			if errors.Is(err, store.ErrNotFound) {
 				continue
 			}

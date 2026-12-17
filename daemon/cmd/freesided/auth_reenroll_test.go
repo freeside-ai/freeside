@@ -128,7 +128,7 @@ func antigravityReviewApproval(t *testing.T, dbPath string, id domain.ClientEnro
 		}
 	}()
 	return st.Read(t.Context(), func(tx *store.ReadTx) error {
-		_, err := tx.AntigravityCallApproved(t.Context(), id, domain.AntigravityCallReview)
+		_, err := tx.AntigravityCallApproved(t.Context(), id, domain.DaemonHostID, domain.AntigravityCallReview)
 		return err
 	})
 }

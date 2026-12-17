@@ -770,7 +770,7 @@ func storedOrDefault(ctx context.Context, tx *store.ReadTx, pool domain.UsagePoo
 }
 
 func currentGeneration(ctx context.Context, tx *store.ReadTx, id domain.ClientEnrollmentID) (int, error) {
-	current, err := tx.CurrentEnrollmentGeneration(ctx, id)
+	current, err := tx.CurrentEnrollmentGenerationOn(ctx, id, domain.DaemonHostID)
 	if errors.Is(err, store.ErrNotFound) {
 		return 0, nil
 	}

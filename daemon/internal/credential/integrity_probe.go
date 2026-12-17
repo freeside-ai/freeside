@@ -28,6 +28,7 @@ const (
 	IntegritySkipReadHoldEnded       IntegritySkipReason = "read_hold_ended"
 	IntegritySkipGenerationChanged   IntegritySkipReason = "generation_changed"
 	IntegritySkipSignInCheckOff      IntegritySkipReason = "sign_in_check_off"
+	IntegritySkipOtherHost           IntegritySkipReason = "other_host"
 )
 
 var AllIntegritySkipReasons = []IntegritySkipReason{
@@ -39,6 +40,7 @@ var AllIntegritySkipReasons = []IntegritySkipReason{
 	IntegritySkipReadHoldEnded,
 	IntegritySkipGenerationChanged,
 	IntegritySkipSignInCheckOff,
+	IntegritySkipOtherHost,
 }
 
 func (r IntegritySkipReason) valid() bool {
@@ -47,7 +49,7 @@ func (r IntegritySkipReason) valid() bool {
 		IntegritySkipStoreAbsent, IntegritySkipObservationFailed,
 		IntegritySkipObservationUnstable,
 		IntegritySkipReadHoldEnded, IntegritySkipGenerationChanged,
-		IntegritySkipSignInCheckOff:
+		IntegritySkipSignInCheckOff, IntegritySkipOtherHost:
 		return true
 	default:
 		return false
@@ -70,6 +72,7 @@ type IntegrityProbeResult struct {
 	AuthIdentityID        domain.AuthIdentityID
 	EnrollmentID          domain.ClientEnrollmentID
 	Ordinal               int
+	ExecutionHostID       domain.ExecutionHostID
 	Skipped               IntegritySkipReason
 	Err                   error
 	CorruptionChecked     bool
@@ -99,6 +102,11 @@ type probeTarget struct {
 	enrollments []domain.ClientEnrollment
 }
 
+type signInTarget struct {
+	enrollment domain.ClientEnrollment
+	generation domain.EnrollmentGeneration
+}
+
 func (p IntegrityProbe) Run(ctx context.Context) ([]IntegrityProbeResult, error) {
 	if p.Store == nil || p.ObserveSetupToken == nil || p.ObserveCodexStore == nil || p.Now == nil {
 		return nil, errors.New("credential integrity probe: nil dependency")
@@ -109,7 +117,7 @@ func (p IntegrityProbe) Run(ctx context.Context) ([]IntegrityProbeResult, error)
 	if p.HoldDuration < 0 {
 		return nil, errors.New("credential integrity probe: negative hold duration")
 	}
-	targets, err := p.targets(ctx)
+	targets, signIns, err := p.targets(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("credential integrity probe: %w", err)
 	}
@@ -117,11 +125,17 @@ func (p IntegrityProbe) Run(ctx context.Context) ([]IntegrityProbeResult, error)
 	for _, target := range targets {
 		results = append(results, p.probeIdentity(ctx, target)...)
 	}
+	for _, target := range signIns {
+		results = append(results, p.checkSignIn(ctx, target))
+	}
 	return results, nil
 }
 
-func (p IntegrityProbe) targets(ctx context.Context) ([]probeTarget, error) {
-	var targets []probeTarget
+func (p IntegrityProbe) targets(ctx context.Context) ([]probeTarget, []signInTarget, error) {
+	var (
+		targets []probeTarget
+		signIns []signInTarget
+	)
 	err := p.Store.Read(ctx, func(tx *store.ReadTx) error {
 		identities, err := tx.ListAuthIdentities(ctx)
 		if err != nil {
@@ -134,14 +148,19 @@ func (p IntegrityProbe) targets(ctx context.Context) ([]probeTarget, error) {
 			}
 			target := probeTarget{identity: identity.ID}
 			for _, enrollment := range enrollments {
-				_, err := tx.CurrentEnrollmentGeneration(ctx, enrollment.ID)
-				if errors.Is(err, store.ErrNotFound) {
-					continue
-				}
+				generations, err := tx.CurrentEnrollmentGenerations(ctx, enrollment.ID)
 				if err != nil {
 					return err
 				}
-				target.enrollments = append(target.enrollments, enrollment)
+				if enrollment.AuthMethod.SignsInPerHost() {
+					for _, generation := range generations {
+						signIns = append(signIns, signInTarget{enrollment: enrollment, generation: generation})
+					}
+					continue
+				}
+				if len(generations) != 0 {
+					target.enrollments = append(target.enrollments, enrollment)
+				}
 			}
 			if len(target.enrollments) != 0 {
 				targets = append(targets, target)
@@ -149,7 +168,7 @@ func (p IntegrityProbe) targets(ctx context.Context) ([]probeTarget, error) {
 		}
 		return nil
 	})
-	return targets, err
+	return targets, signIns, err
 }
 
 func (p IntegrityProbe) probeIdentity(ctx context.Context, target probeTarget) []IntegrityProbeResult {
@@ -216,9 +235,6 @@ func (p IntegrityProbe) probeEnrollment(
 		return skip(IntegritySkipObservationFailed, err)
 	}
 	result.Ordinal = generation.Ordinal
-	if enrollment.HarnessClient == domain.HarnessClientAntigravityCLI {
-		return p.checkSignIn(ctx, enrollment, generation, holder, result)
-	}
 
 	observe := func() (storeObservation, IntegritySkipReason, error) {
 		seen, err := p.observe(ctx, enrollment, generation)
@@ -310,18 +326,48 @@ func (p IntegrityProbe) confirmUnderHold(
 	return reason, err
 }
 
-func (p IntegrityProbe) checkSignIn(
-	ctx context.Context, enrollment domain.ClientEnrollment, generation domain.EnrollmentGeneration,
-	holder domain.InvocationID, result IntegrityProbeResult,
-) IntegrityProbeResult {
+func (p IntegrityProbe) checkSignIn(ctx context.Context, target signInTarget) IntegrityProbeResult {
+	enrollment, generation := target.enrollment, target.generation
+	result := IntegrityProbeResult{
+		AuthIdentityID: enrollment.AuthIdentityID, EnrollmentID: enrollment.ID,
+		Ordinal: generation.Ordinal, ExecutionHostID: generation.ExecutionHostID,
+	}
 	skip := func(reason IntegritySkipReason, err error) IntegrityProbeResult {
 		result.Skipped, result.Err = reason, err
 		return result
 	}
+	if generation.ExecutionHostID != domain.DaemonHostID {
+		return skip(IntegritySkipOtherHost, nil)
+	}
 	if p.CheckAntigravitySignIn == nil {
 		return skip(IntegritySkipSignInCheckOff, nil)
 	}
-	answer, err := p.CheckAntigravitySignIn(ctx, generation.AuthStoreVolume)
+	holder, err := newIntegrityProbeHolder()
+	if err != nil {
+		return skip(IntegritySkipReadHoldUnavailable, err)
+	}
+	observeCtx, cancel := context.WithTimeout(ctx, p.HoldDuration)
+	defer cancel()
+	acquiredAt := p.Now()
+	expiresAt := acquiredAt.Add(p.HoldDuration)
+	var hold domain.CLIHeldHomeHold
+	err = p.Store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		var err error
+		hold, err = tx.AcquireCLIHeldHomeHold(
+			ctx, enrollment.ID, generation.ExecutionHostID, generation.Ordinal, holder, acquiredAt, &expiresAt)
+		return err
+	})
+	switch {
+	case errors.Is(err, store.ErrLeaseHeld):
+		return skip(IntegritySkipMutationLeaseLive, err)
+	case errors.Is(err, store.ErrStaleWrite):
+		return skip(IntegritySkipGenerationChanged, err)
+	case err != nil:
+		return skip(IntegritySkipReadHoldUnavailable, err)
+	}
+	defer p.releaseHomeHold(ctx, hold)
+
+	answer, err := p.CheckAntigravitySignIn(observeCtx, generation.AuthStoreVolume)
 	if err != nil {
 		return skip(IntegritySkipObservationFailed, err)
 	}
@@ -329,8 +375,7 @@ func (p IntegrityProbe) checkSignIn(
 	if !ok {
 		return skip(IntegritySkipObservationFailed, fmt.Errorf("sign-in check answered %q", answer))
 	}
-	reason, err := p.confirmUnderHold(ctx, enrollment, holder, generation.Ordinal,
-		func(*store.InternalTx, time.Time) error { return nil })
+	reason, err := p.confirmSignIn(observeCtx, hold, signedOut)
 	if err != nil {
 		return skip(IntegritySkipObservationFailed, err)
 	}
@@ -339,6 +384,48 @@ func (p IntegrityProbe) checkSignIn(
 	}
 	result.SignInChecked, result.SignedOut = true, signedOut
 	return result
+}
+
+func (p IntegrityProbe) confirmSignIn(
+	ctx context.Context, taken domain.CLIHeldHomeHold, signedOut bool,
+) (IntegritySkipReason, error) {
+	var reason IntegritySkipReason
+	err := p.Store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		reason = ""
+		observedAt := p.Now().UTC()
+		hold, err := tx.GetCLIHeldHomeHold(ctx, taken.EnrollmentID, taken.ExecutionHostID, taken.Holder)
+		if err != nil {
+			return err
+		}
+		if !hold.HeldAt(observedAt) {
+			reason = IntegritySkipReadHoldEnded
+			return nil
+		}
+		current, err := tx.CurrentEnrollmentGenerationOn(ctx, taken.EnrollmentID, taken.ExecutionHostID)
+		if err != nil {
+			return err
+		}
+		if current.Ordinal != taken.Generation {
+			reason = IntegritySkipGenerationChanged
+			return nil
+		}
+		if !signedOut {
+			return nil
+		}
+		return tx.RecordSignInLapse(ctx, domain.SignInLapse{
+			EnrollmentID: taken.EnrollmentID, Generation: taken.Generation, ObservedAt: observedAt,
+		})
+	})
+	return reason, err
+}
+
+func (p IntegrityProbe) releaseHomeHold(ctx context.Context, hold domain.CLIHeldHomeHold) {
+	releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	_ = p.Store.WriteInternal(releaseCtx, func(tx *store.InternalTx) error {
+		return tx.ReleaseCLIHeldHomeHold(
+			releaseCtx, hold.EnrollmentID, hold.ExecutionHostID, hold.Holder, hold.AcquiredAt, p.Now())
+	})
 }
 
 func signedOutOf(answer AntigravitySignIn) (signedOut, ok bool) {

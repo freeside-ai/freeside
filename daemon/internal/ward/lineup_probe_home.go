@@ -26,15 +26,11 @@ func CLIHeldHomeProbeCredential(
 	if err != nil {
 		return LineupProbeCredential{}, nil, errors.New("mint CLI-held probe read-hold holder")
 	}
-	at := now()
-	hold, err := gate.AcquireCLIHeldHomeRead(
-		ctx, home, identity, domain.AntigravityCallProofLaunch,
-		domain.InvocationID("lineup-probe-"+owner.Value), at, at.Add(cliHeldProbeHoldWindow),
-	)
+	lease, err := takeCLIHeldHome(ctx, gate, now, home, identity, domain.AntigravityCallProofLaunch,
+		domain.InvocationID("lineup-probe-"+owner.Value), cliHeldProbeHoldWindow)
 	if err != nil {
 		return LineupProbeCredential{}, nil, fmt.Errorf("take the CLI-held home for a lineup probe: %w", err)
 	}
-	lease := &cliHeldHomeLease{gate: gate, now: now, home: home, kind: domain.AntigravityCallProofLaunch, hold: hold}
 	return LineupProbeCredential{mode: CodexAuthCLIHeld, home: &home, hold: lease}, lease.release, nil
 }
 

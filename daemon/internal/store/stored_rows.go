@@ -194,6 +194,18 @@ var storedRowKinds = []storedRowKind{
 		func(ctx context.Context, tx *ReadTx, k rowKey) error {
 			return discard(tx.GetAntigravityCallApproval(ctx, domain.ClientEnrollmentID(k.s[0]), int(k.n[0])))
 		})},
+	{"cli-held home lease", []string{"cli_held_home_leases"}, eachKey(`SELECT enrollment_id, execution_host_id FROM cli_held_home_leases`, "ss",
+		func(ctx context.Context, tx *ReadTx, k rowKey) error {
+			return discard(tx.GetCLIHeldHomeLease(ctx, domain.ClientEnrollmentID(k.s[0]), domain.ExecutionHostID(k.s[1])))
+		})},
+	{"cli-held home hold", []string{"cli_held_home_holds"}, eachKey(`SELECT enrollment_id, execution_host_id, holder FROM cli_held_home_holds`, "sss",
+		func(ctx context.Context, tx *ReadTx, k rowKey) error {
+			return discard(tx.GetCLIHeldHomeHold(ctx, domain.ClientEnrollmentID(k.s[0]), domain.ExecutionHostID(k.s[1]), domain.InvocationID(k.s[2])))
+		})},
+	{"cli-held sign-in lapse", []string{"cli_held_sign_in_lapses"}, eachKey(`SELECT enrollment_id, generation_ordinal FROM cli_held_sign_in_lapses`, "sn",
+		func(ctx context.Context, tx *ReadTx, k rowKey) error {
+			return discard(tx.GetSignInLapse(ctx, domain.ClientEnrollmentID(k.s[0]), int(k.n[0])))
+		})},
 	{"discovered model catalog", []string{"discovered_model_catalogs"}, inRead(func(ctx context.Context, tx *ReadTx) error {
 		return discard(tx.ListDiscoveredModelCatalogs(ctx))
 	})},

@@ -34,29 +34,16 @@ func seedAntigravityEnrollment(
 		}, at); err != nil {
 			return err
 		}
-		if err := tx.RecordClientEnrollment(ctx, domain.ClientEnrollment{
+		return tx.RecordClientEnrollment(ctx, domain.ClientEnrollment{
 			ID: enrollment, AuthIdentityID: identity, HarnessClient: domain.HarnessClientAntigravityCLI,
 			Route: "google_antigravity", AuthMethod: domain.AuthMethodCLIHeld,
 			CredentialMode:  domain.CredentialSubscriptionContained,
 			RefreshStrategy: domain.RefreshExternal, SupportsReadOnlyAuthSnapshot: true, AccountBinding: account,
-		}, at); err != nil {
-			return err
-		}
-		binding := &domain.LeaseGenerationBinding{EnrollmentID: enrollment, AuthStoreVolume: "home-" + string(enrollment)}
-		lease, err := tx.AcquireAuthStoreMutationLeaseBound(ctx, identity, "seed", binding, at, at.Add(time.Minute))
-		if err != nil {
-			return err
-		}
-		if _, err := tx.AppendEnrollmentGeneration(ctx, domain.EnrollmentGeneration{
-			EnrollmentID: enrollment, AuthStoreVolume: binding.AuthStoreVolume,
-			LeaseFence: lease.Fence, AccountBinding: account, RecordedAt: at,
-		}, at); err != nil {
-			return err
-		}
-		return tx.ReleaseAuthStoreMutationLease(ctx, identity, "seed", lease.Fence, at)
+		}, at)
 	}); err != nil {
 		t.Fatal(err)
 	}
+	storetest.SignInAntigravity(t, st, enrollment, domain.DaemonHostID, "home-"+string(enrollment), at)
 }
 
 func antigravityDiscoveredReport(ids ...string) ward.ModelReport {

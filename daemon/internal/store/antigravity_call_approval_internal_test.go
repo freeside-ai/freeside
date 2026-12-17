@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -14,22 +15,29 @@ var approvalClock = time.Date(2026, 1, 2, 4, 0, 0, 0, time.UTC)
 
 func signInAntigravity(t *testing.T, s *Store, ordinal int) {
 	t.Helper()
+	signInAntigravityOn(t, s, domain.DaemonHostID, ordinal)
+}
+
+func signInAntigravityOn(t *testing.T, s *Store, host domain.ExecutionHostID, ordinal int) {
+	t.Helper()
 	ctx := context.Background()
 	at := approvalClock.Add(time.Duration(ordinal) * time.Hour)
 	if err := s.WriteInternal(ctx, func(tx *InternalTx) error {
-		lease, err := tx.AcquireAuthStoreMutationLeaseBound(ctx, "auth-1", "inv-sign-in",
-			&domain.LeaseGenerationBinding{
-				EnrollmentID: "enroll-1", Generation: ordinal - 1, AuthStoreVolume: "codex-store",
-			}, at, at.Add(time.Hour))
+		lease, err := tx.AcquireCLIHeldHomeLease(
+			ctx, "enroll-1", host, "codex-store", "inv-sign-in", at, at.Add(time.Hour))
 		if err != nil {
 			return err
 		}
 		entry := enrollmentEntry(lease.Fence)
-		entry.StoreManifestDigest, entry.TokenExpiry = nil, nil
-		if _, err := tx.AppendEnrollmentGeneration(ctx, entry, at.Add(time.Minute)); err != nil {
+		entry.StoreManifestDigest, entry.TokenExpiry, entry.ExecutionHostID = nil, nil, host
+		stamped, err := tx.AppendEnrollmentGeneration(ctx, entry, at.Add(time.Minute))
+		if err != nil {
 			return err
 		}
-		return tx.ReleaseAuthStoreMutationLease(ctx, "auth-1", "inv-sign-in", lease.Fence, at.Add(2*time.Minute))
+		if stamped.Ordinal != ordinal {
+			return fmt.Errorf("appended generation %d, want %d", stamped.Ordinal, ordinal)
+		}
+		return tx.ReleaseCLIHeldHomeLease(ctx, "enroll-1", host, "inv-sign-in", lease.Fence, at.Add(2*time.Minute))
 	}); err != nil {
 		t.Fatalf("sign in generation %d: %v", ordinal, err)
 	}
@@ -49,7 +57,7 @@ func gateCall(s *Store, kind domain.AntigravityCallKind) (domain.EnrollmentGener
 	var generation domain.EnrollmentGeneration
 	err := s.Read(ctx, func(tx *ReadTx) error {
 		var err error
-		generation, err = tx.AntigravityCallApproved(ctx, "enroll-1", kind)
+		generation, err = tx.AntigravityCallApproved(ctx, "enroll-1", domain.DaemonHostID, kind)
 		return err
 	})
 	return generation, err
@@ -128,7 +136,7 @@ func TestAntigravityCallApprovedWithdrawn(t *testing.T) {
 		var ended bool
 		if err := s.WriteInternal(ctx, func(tx *InternalTx) error {
 			var err error
-			ended, err = tx.EndAntigravityCallApproval(ctx, "enroll-1", approvalClock.Add(time.Hour))
+			ended, err = tx.EndAntigravityCallApprovals(ctx, "enroll-1", approvalClock.Add(time.Hour))
 			return err
 		}); err != nil {
 			t.Fatalf("end approval: %v", err)
@@ -245,17 +253,18 @@ func TestRecordAntigravityCallApprovalRefusesAnInvalidOrWithdrawnApproval(t *tes
 	}
 }
 
-func TestEndAntigravityCallApprovalEndsEveryLiveApproval(t *testing.T) {
+func TestEndAntigravityCallApprovalsEndsEveryHostsApproval(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	s := approvedAntigravityStore(t, domain.AntigravityCallReview)
-	signInAntigravity(t, s, 2)
+	addCapHost(t, s, "studio")
+	signInAntigravityOn(t, s, "studio", 2)
 	if err := recordApproval(s, 2, domain.AntigravityCallReview); err != nil {
 		t.Fatalf("record generation 2 approval: %v", err)
 	}
 	end := approvalClock.Add(5 * time.Hour)
 	if err := s.WriteInternal(ctx, func(tx *InternalTx) error {
-		_, err := tx.EndAntigravityCallApproval(ctx, "enroll-1", end)
+		_, err := tx.EndAntigravityCallApprovals(ctx, "enroll-1", end)
 		return err
 	}); err != nil {
 		t.Fatalf("end approvals: %v", err)
@@ -280,7 +289,7 @@ func TestAntigravityCallApprovedRefusesAnUnknownEnrollment(t *testing.T) {
 	ctx := context.Background()
 	s := approvedAntigravityStore(t, domain.AllAntigravityCallKinds...)
 	err := s.Read(ctx, func(tx *ReadTx) error {
-		_, err := tx.AntigravityCallApproved(ctx, "enroll-missing", domain.AntigravityCallReview)
+		_, err := tx.AntigravityCallApproved(ctx, "enroll-missing", domain.DaemonHostID, domain.AntigravityCallReview)
 		return err
 	})
 	if !errors.Is(err, ErrNotFound) {

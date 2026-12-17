@@ -127,7 +127,7 @@ func runAuthAddCommand(
 			Route: cfg.Route, CostOwner: cfg.CostOwner, AccountBinding: cfg.Account,
 			Volume: cfg.HomeVolume, Runtime: deps.attachedRuntime(cfg.ContainerBin),
 			AgentImage: cfg.AgentImage, Terminal: terminal, CallApproval: cfg.CallApproval,
-			Store: adapters.Antigravity, AuthStoreLeaser: adapters.Leaser,
+			Store: adapters.Antigravity,
 		})
 		if err == nil {
 			return reportAntigravityResult(stdout, stderr, enrolled)

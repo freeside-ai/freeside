@@ -109,6 +109,7 @@ func TestUnlimitedLaunchMigrationPreservesFinitePoolsAndObservation(t *testing.T
 	if err := writeObservation(st, t, observation, observationAt); err != nil {
 		t.Fatal(err)
 	}
+	rewindHostBoundSignIns(t, ctx, st.db)
 	execAll(t, ctx, st.db,
 		`ALTER TABLE usage_pools ADD COLUMN max_parallel_executions INTEGER NOT NULL DEFAULT 1 CHECK (max_parallel_executions >= 1)`,
 		`UPDATE usage_pools SET max_parallel_executions = json_extract(body, '$.pool.max_parallel_executions')`,

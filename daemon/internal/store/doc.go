@@ -315,6 +315,29 @@
 // restart would cut it short all the same; its rows hold work and grant
 // nothing, so they carry no command binding.
 //
+// # Sign-Ins a CLI Holds
+//
+// One Antigravity enrollment signs in once per execution host (plan §5.4), so
+// its home lease, reader holds, and approvals are keyed by host, and "current"
+// means the latest generation on that host. CurrentEnrollmentGeneration and the
+// identity-wide lease and hold refuse this auth method; the calls that take a
+// host serve it.
+//
+//   - Exclusion: the home lease and the reader holds each check the other in
+//     the transaction that takes them. A hold may name no end, and then only
+//     its release ends it, after a restart too.
+//   - Starting a sign-in ends that host's approval in the same transaction.
+//   - RequireAntigravityCallApproved is the one check for use and recovery: the
+//     exact generation is current on the host, its approval is live and covers
+//     the kind, and it has no integrity mark and no recorded lapse.
+//     RequireAntigravitySignIn asks the same of a launch no call kind covers,
+//     leaving the kind to the call that takes the hold.
+//   - A generation recorded before hosts were names none. It stays readable, is
+//     current nowhere, and grants nothing; its volume serves only as the place
+//     the daemon's host signs in next.
+//   - The host columns have no foreign key, so removing a host keeps the
+//     history that names it.
+//
 // # Usage
 //
 // Usage pool occupancy is derived from write-once execution and review

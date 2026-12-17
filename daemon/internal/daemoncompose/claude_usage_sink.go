@@ -124,13 +124,13 @@ func currentHomeVolume(
 		var current domain.EnrollmentGeneration
 		if err := st.Read(ctx, func(tx *store.ReadTx) error {
 			var err error
-			current, err = tx.CurrentEnrollmentGeneration(ctx, id)
+			current, err = tx.CurrentEnrollmentGenerationOn(ctx, id, domain.DaemonHostID)
 			return err
 		}); err != nil {
 			return "", err
 		}
 		if current.Ordinal != generation {
-			return "", fmt.Errorf("enrollment %s is at generation %d, not %d", id, current.Ordinal, generation)
+			return "", fmt.Errorf("enrollment %s is at generation %d on this host, not %d", id, current.Ordinal, generation)
 		}
 		return current.AuthStoreVolume, nil
 	}

@@ -402,7 +402,7 @@ func recheckProofCandidate(ctx context.Context, st *store.Store, agent engine.Ro
 			domain.ValidateEnrollmentIdentityBinding(identity, enrollment) != nil {
 			return errProofCandidateStale
 		}
-		generation, err := tx.CurrentEnrollmentGeneration(ctx, enrollment.ID)
+		generation, err := tx.CurrentEnrollmentGenerationOn(ctx, enrollment.ID, domain.DaemonHostID)
 		if err != nil {
 			return err
 		}

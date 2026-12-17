@@ -179,7 +179,7 @@ func (s AgentSelection) alternateOffer(
 	if !lineupServes(enrollment, catalog, line, client) {
 		return domain.AlternateAgentOffer{}, false, nil
 	}
-	generation, err := tx.CurrentEnrollmentGeneration(ctx, enrollment.ID)
+	generation, err := tx.CurrentEnrollmentGenerationOn(ctx, enrollment.ID, domain.DaemonHostID)
 	if err != nil {
 		return domain.AlternateAgentOffer{}, false, nil
 	}

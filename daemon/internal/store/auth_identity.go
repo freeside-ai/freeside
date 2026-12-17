@@ -318,7 +318,7 @@ func (tx *InternalTx) AcquireAuthStoreMutationLeaseBound(
 	ctx context.Context, id domain.AuthIdentityID, holder domain.InvocationID,
 	binding *domain.LeaseGenerationBinding, now, expiresAt time.Time,
 ) (domain.AuthStoreMutationLease, error) {
-	if err := tx.requireLeaseDeclared(ctx, id); err != nil {
+	if err := tx.requireIdentityWideLease(ctx, id); err != nil {
 		return domain.AuthStoreMutationLease{}, fmt.Errorf("acquire auth store mutation lease %q: %w", id, err)
 	}
 	if binding != nil {
@@ -505,7 +505,7 @@ func (tx *InternalTx) AcquireAuthStoreReadHold(
 	ctx context.Context, id domain.AuthIdentityID, holder domain.InvocationID,
 	now, expiresAt time.Time,
 ) (domain.AuthStoreReadHold, error) {
-	if err := tx.requireLeaseDeclared(ctx, id); err != nil {
+	if err := tx.requireIdentityWideLease(ctx, id); err != nil {
 		return domain.AuthStoreReadHold{}, fmt.Errorf("acquire auth store read hold %q: %w", id, err)
 	}
 	if !expiresAt.After(now) {
@@ -716,6 +716,20 @@ func (tx *ReadTx) GetAuthStoreMutationLease(ctx context.Context, id domain.AuthI
 		return domain.AuthStoreMutationLease{}, fmt.Errorf("get auth store mutation lease %q: %w", id, errRowInconsistent)
 	}
 	return lease, nil
+}
+
+func (tx *ReadTx) requireIdentityWideLease(ctx context.Context, id domain.AuthIdentityID) error {
+	if err := tx.requireLeaseDeclared(ctx, id); err != nil {
+		return err
+	}
+	identity, err := tx.GetAuthIdentity(ctx, id)
+	if err != nil {
+		return err
+	}
+	if identity.Provider == domain.AuthProviderGoogle {
+		return ErrHomeLeasePerHost
+	}
+	return nil
 }
 
 func (tx *ReadTx) requireLeaseDeclared(ctx context.Context, id domain.AuthIdentityID) error {

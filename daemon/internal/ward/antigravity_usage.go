@@ -1,7 +1,6 @@
 package ward
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -65,13 +64,9 @@ type antigravityUsageBucket struct {
 }
 
 func judgeAntigravityUsage(
-	status int, stdout, stderr []byte, request UsageCollectionRequest, observedAt time.Time,
+	status int, stdout []byte, request UsageCollectionRequest, observedAt time.Time,
 ) (UsageCollection, error) {
-	switch {
-	case status == 1 && (bytes.Contains(stdout, []byte(antigravitySignedOutPhrase)) ||
-		bytes.Contains(stderr, []byte(antigravitySignedOutPhrase))):
-		return UsageCollection{}, errAntigravityHomeSignedOut
-	case status != 0:
+	if status != 0 {
 		return UsageCollection{}, fmt.Errorf("%w: the usage guest exited %d", errAntigravityUsageFailed, status)
 	}
 	return decodeAntigravityUsage(stdout, request, observedAt)

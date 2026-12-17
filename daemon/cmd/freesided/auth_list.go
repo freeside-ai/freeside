@@ -40,7 +40,15 @@ type authListEnrollment struct {
 	Generation      *int                      `json:"generation"`
 	TokenExpiry     *time.Time                `json:"token_expiry"`
 	RecordedAt      *time.Time                `json:"recorded_at"`
+	SignIns         []authListSignIn          `json:"sign_ins,omitempty"`
 	ModelCatalog    *authListModelCatalog     `json:"model_catalog"`
+}
+
+type authListSignIn struct {
+	ExecutionHostID domain.ExecutionHostID `json:"execution_host_id"`
+	Generation      int                    `json:"generation"`
+	RecordedAt      time.Time              `json:"recorded_at"`
+	LapsedAt        *time.Time             `json:"lapsed_at"`
 }
 
 type authListModelCatalog struct {
@@ -114,13 +122,7 @@ func readAuthList(ctx context.Context, tx *store.ReadTx) (authListOutput, error)
 				AuthMethod: enrollment.AuthMethod, CredentialMode: enrollment.CredentialMode,
 				RefreshStrategy: enrollment.RefreshStrategy,
 			}
-			generation, err := tx.CurrentEnrollmentGeneration(ctx, enrollment.ID)
-			switch {
-			case err == nil:
-				entry.Generation = &generation.Ordinal
-				entry.TokenExpiry = generation.TokenExpiry
-				entry.RecordedAt = &generation.RecordedAt
-			case !errors.Is(err, store.ErrNotFound):
+			if err := listGenerations(ctx, tx, enrollment, &entry); err != nil {
 				return authListOutput{}, err
 			}
 			catalog, err := tx.GetDiscoveredModelCatalog(ctx, enrollment.ID)
@@ -149,4 +151,33 @@ func maskAccountBinding(binding string) string {
 		return mask
 	}
 	return mask + string(runes[len(runes)-4:])
+}
+
+func listGenerations(
+	ctx context.Context, tx *store.ReadTx, enrollment domain.ClientEnrollment, entry *authListEnrollment,
+) error {
+	generations, err := tx.CurrentEnrollmentGenerations(ctx, enrollment.ID)
+	if err != nil {
+		return err
+	}
+	for _, generation := range generations {
+		if !enrollment.AuthMethod.SignsInPerHost() {
+			entry.Generation = &generation.Ordinal
+			entry.TokenExpiry = generation.TokenExpiry
+			entry.RecordedAt = &generation.RecordedAt
+			continue
+		}
+		signIn := authListSignIn{
+			ExecutionHostID: generation.ExecutionHostID, Generation: generation.Ordinal, RecordedAt: generation.RecordedAt,
+		}
+		lapse, err := tx.GetSignInLapse(ctx, enrollment.ID, generation.Ordinal)
+		switch {
+		case err == nil:
+			signIn.LapsedAt = &lapse.ObservedAt
+		case !errors.Is(err, store.ErrNotFound):
+			return err
+		}
+		entry.SignIns = append(entry.SignIns, signIn)
+	}
+	return nil
 }

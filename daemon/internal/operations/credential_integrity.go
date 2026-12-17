@@ -2,7 +2,6 @@ package operations
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -57,27 +56,26 @@ func markedCurrentGenerations(ctx context.Context, tx *store.ReadTx) ([]markedGe
 			return nil, err
 		}
 		for _, enrollment := range enrollments {
-			generation, err := tx.CurrentEnrollmentGeneration(ctx, enrollment.ID)
-			if errors.Is(err, store.ErrNotFound) {
-				continue
-			}
+			generations, err := tx.CurrentEnrollmentGenerations(ctx, enrollment.ID)
 			if err != nil {
 				return nil, err
 			}
-			marks, err := tx.GenerationIntegrityMarks(ctx, enrollment.ID, generation.Ordinal)
-			if err != nil {
-				return nil, err
+			for _, generation := range generations {
+				marks, err := tx.GenerationIntegrityMarks(ctx, enrollment.ID, generation.Ordinal)
+				if err != nil {
+					return nil, err
+				}
+				if len(marks) == 0 {
+					continue
+				}
+				entry := markedGeneration{
+					identity: identity, enrollment: enrollment.ID, ordinal: generation.Ordinal,
+				}
+				for _, mark := range marks {
+					entry.findings = append(entry.findings, mark.Finding)
+				}
+				marked = append(marked, entry)
 			}
-			if len(marks) == 0 {
-				continue
-			}
-			entry := markedGeneration{
-				identity: identity, enrollment: enrollment.ID, ordinal: generation.Ordinal,
-			}
-			for _, mark := range marks {
-				entry.findings = append(entry.findings, mark.Finding)
-			}
-			marked = append(marked, entry)
 		}
 	}
 	return marked, nil

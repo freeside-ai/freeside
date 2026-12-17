@@ -276,7 +276,7 @@ func (s AgentSelection) adapterProofSubstitute(
 		return RoleAgent{}, false, err
 	}
 	agent.Line = line
-	agent.Generation, err = tx.CurrentEnrollmentGeneration(ctx, enrollment.ID)
+	agent.Generation, err = tx.CurrentEnrollmentGenerationOn(ctx, enrollment.ID, domain.DaemonHostID)
 	if errors.Is(err, store.ErrNotFound) {
 		return RoleAgent{}, false, nil
 	}
@@ -574,7 +574,7 @@ func resolveNames(
 
 func (a *RoleAgent) readGeneration(ctx context.Context, tx *store.ReadTx) error {
 	var err error
-	if a.Generation, err = tx.CurrentEnrollmentGeneration(ctx, a.Enrollment.ID); err != nil {
+	if a.Generation, err = tx.CurrentEnrollmentGenerationOn(ctx, a.Enrollment.ID, domain.DaemonHostID); err != nil {
 		return fmt.Errorf("enrollment %s holds no store generation: %w", a.Enrollment.ID, err)
 	}
 	return nil
