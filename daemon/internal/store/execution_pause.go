@@ -33,6 +33,13 @@ func (tx *ReadTx) RequireNewWorkOpen(ctx context.Context) error {
 	if pause != nil {
 		return ErrExecutionPauseInForce
 	}
+	adoption, found, err := tx.ActiveCordonAdoption(ctx)
+	if err != nil {
+		return err
+	}
+	if found && adoption.State.HoldsNewWork() {
+		return ErrCordonAdoptionInForce
+	}
 	return nil
 }
 
