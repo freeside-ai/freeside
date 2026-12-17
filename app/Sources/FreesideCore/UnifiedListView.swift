@@ -30,17 +30,10 @@ struct UnifiedListView: View {
         store.loadState == .loaded ? list.needsYou.count : nil
     }
 
-    static func emptyNeedsYou(projectID: String?) -> (title: String, description: String) {
-        (
-            projectID == nil ? "Nothing needs you." : "Nothing in this project needs you.",
-            "Decisions you make will show up here."
-        )
-    }
-
     static func filterState(projectID: String?) -> String {
         switch projectID {
         case nil: "All Projects"
-        case UnifiedList.noProject: "No project"
+        case UnifiedList.noProject: "No Project"
         case let projectID?: projectID
         }
     }
@@ -66,6 +59,7 @@ struct UnifiedListView: View {
     let preferences: ListSectionPreferences
     var launchProjectID: String?
     var newTaskBlockedReason: String?
+    var drawsFilteredEmpty = false
     var draftStore: NewTaskDraftStore?
     var lastUpdatedAt: Date?
     var lastAttemptAt: Date?
@@ -75,10 +69,14 @@ struct UnifiedListView: View {
     @Environment(\.timeZone) private var timeZone
     @Environment(\.pinnedNow) private var pinnedNow
     @Environment(\.hostDaemonStatus) private var hostDaemonStatus
+    #if os(iOS)
+        @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    #endif
     @State private var projectFilterPresented = false
     @State private var finishedLimit = FinishedPage.initialLimit
     #if os(macOS)
         @FocusState private var listFocused: Bool
+        @State private var focusCameFromPointer = false
     #endif
 
     var list: UnifiedList {
@@ -100,22 +98,24 @@ struct UnifiedListView: View {
             case .idle, .loading:
                 firstLoadView
             case .failed(let message):
-                UnavailableStateView(glyph: .inbox, title: "Couldn't load the list", description: message)
+                ReaderEmptyState(title: "Couldn't load the list", description: message)
+                    .emptyStateSeat(.pane)
             case .loaded:
                 VStack(spacing: 0) {
                     tools(list)
                     rows(list)
                     #if os(iOS)
-                        LastUpdatedLabel(lastUpdatedAt: lastUpdatedAt)
-                            .padding(.horizontal)
-                            .padding(.vertical, 6)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if !dynamicTypeSize.isAccessibilitySize {
+                            lastUpdatedLine.padding(.horizontal, ReaderRowSurface.textInset)
+                        }
                     #endif
                 }
             }
         }
+        .readerTreatment()
         .navigationTitle("Freeside")
         #if os(iOS)
+            .background(Color.sidebarGround)
             .navigationBarTitleDisplayMode(.inline)
         #endif
         .task {
@@ -175,7 +175,7 @@ struct UnifiedListView: View {
             VStack(spacing: 10) {
                 ProgressView()
                 Text("Connecting to the daemon…")
-                    .font(FreesideFont.cardBody)
+                    .font(FreesideFont.readerContext)
                     .foregroundStyle(Color.inkDim)
             }
             .multilineTextAlignment(.center)
@@ -188,9 +188,9 @@ struct UnifiedListView: View {
                 lastAttemptAt: attemptedAt, now: now, locale: locale, timeZone: timeZone)
             if let hostStatus = hostDaemonStatus {
                 VStack(spacing: 14) {
-                    EmptyStateBlock(glyph: .inbox, title: title, description: description)
+                    ReaderEmptyState(title: title, description: description)
                     Text(hostStatus.headline)
-                        .font(FreesideFont.cardBody)
+                        .font(FreesideFont.readerContext)
                         .foregroundStyle(Color.inkDim)
                         .multilineTextAlignment(.center)
                     if let failure = hostStatus.failure {
@@ -199,7 +199,8 @@ struct UnifiedListView: View {
                 }
                 .emptyStateSeat(.pane)
             } else {
-                UnavailableStateView(glyph: .inbox, title: title, description: description)
+                ReaderEmptyState(title: title, description: description)
+                    .emptyStateSeat(.pane)
             }
         }
     }
@@ -222,12 +223,17 @@ struct UnifiedListView: View {
         .multilineTextAlignment(.leading)
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(Color.ground2, in: RoundedRectangle(cornerRadius: 8))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(Color.itemBorder, lineWidth: 1))
+        .padding(ReaderScale.blockPadding)
+        .readerBlock()
     }
+
+    #if os(iOS)
+        private var lastUpdatedLine: some View {
+            LastUpdatedLabel(lastUpdatedAt: lastUpdatedAt)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    #endif
 
     private func finishedPage(_ list: UnifiedList) -> FinishedPage {
         FinishedPage(list.finished, limit: finishedLimit, holding: selection(in: list))
@@ -242,20 +248,20 @@ struct UnifiedListView: View {
     }
 
     private func tools(_ list: UnifiedList) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 4) {
             if let newTaskBlockedReason {
                 Text(newTaskBlockedReason)
-                    .font(FreesideFont.cardBody)
+                    .font(FreesideFont.readerContext)
                     .foregroundStyle(Color.inkDim)
             }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {
-                    filterStateText
+                    projectFilterState
                     Spacer(minLength: 8)
                     toolButtons(list)
                 }
-                VStack(alignment: .leading, spacing: 8) {
-                    filterStateText
+                VStack(alignment: .leading, spacing: 4) {
+                    projectFilterState
                     HStack(spacing: 8) {
                         Spacer(minLength: 0)
                         toolButtons(list)
@@ -263,21 +269,30 @@ struct UnifiedListView: View {
                 }
             }
             if let narrowing = store.narrowing {
-                narrowingLine(narrowing)
+                ActiveFilterButton(title: narrowing.label) {
+                    navigation.recordOperatorNavigation()
+                    store.selectNarrowing(nil)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal)
-        .padding(.bottom, 10)
+        .padding(.horizontal, ReaderRowSurface.textInset)
+        .padding(.bottom, 8)
     }
 
-    private var filterStateText: some View {
-        Text(Self.filterState(projectID: store.projectID))
-            .font(FreesideFont.trailingSummary)
-            .foregroundStyle(store.projectID == nil ? Color.inkDim : Color.ink)
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .accessibilityHidden(true)
+    @ViewBuilder private var projectFilterState: some View {
+        let state = Self.filterState(projectID: store.projectID)
+        if store.projectID == nil {
+            Text(state)
+                .font(FreesideFont.readerAction)
+                .foregroundStyle(Color.ink)
+                .accessibilityHidden(true)
+        } else {
+            ActiveFilterButton(title: state) {
+                navigation.recordOperatorNavigation()
+                store.selectProjectFilter(nil)
+            }
+        }
     }
 
     @ViewBuilder
@@ -300,6 +315,7 @@ struct UnifiedListView: View {
             ProjectFilterPopover(
                 projects: list.knownProjects, offersNoProject: list.offersNoProject,
                 selection: store.projectID,
+                onCancel: { projectFilterPresented = false },
                 onSelect: { projectID in
                     projectFilterPresented = false
                     guard store.projectID != projectID else { return }
@@ -322,24 +338,21 @@ struct UnifiedListView: View {
         #endif
     }
 
-    private func narrowingLine(_ narrowing: UnifiedList.Narrowing) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(narrowing.label)
-                .font(FreesideFont.trailingSummary)
-                .foregroundStyle(Color.ink)
-                .accessibilityLabel("Showing \(narrowing.label)")
-            Spacer(minLength: 8)
-            Button {
+    @ViewBuilder private func filteredEmpty(at now: Date) -> some View {
+        if drawsFilteredEmpty,
+            let filter = ListPlaceholder.filterName(projectID: store.projectID, narrowing: store.narrowing)
+        {
+            ReaderEmptyState(
+                .filteredEmpty(
+                    filter,
+                    isCurrent: UnattendedStoppedPresentation.isCurrent(
+                        freshness: store.freshness, lastUpdatedAt: lastUpdatedAt, now: now))
+            ) { _ in
                 navigation.recordOperatorNavigation()
-                store.selectNarrowing(nil)
-            } label: {
-                Text("Clear")
-                    .font(FreesideFont.noticeAction)
-                    .foregroundStyle(Color.accentText)
+                store.clearListFilters()
             }
-            .buttonStyle(.plain)
-            .freesideFocusRing(cornerRadius: 4)
-            .accessibilityLabel("Clear \(narrowing.label) filter")
+            .padding(.vertical, 40)
+            .frame(maxWidth: .infinity)
         }
     }
 
@@ -351,6 +364,8 @@ struct UnifiedListView: View {
             List {
                 needsYouLines(list, ambiguousTaskIDs: names, selection: selection)
                 sectionLines(list, ambiguousTaskIDs: names, selection: selection)
+                if list.rows.isEmpty { filteredEmpty(at: pinnedNow ?? .now).unifiedListLine() }
+                if dynamicTypeSize.isAccessibilitySize { lastUpdatedLine.unifiedListLine() }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
@@ -361,6 +376,7 @@ struct UnifiedListView: View {
                         VStack(spacing: 0) {
                             LazyVStack(spacing: 0) {
                                 needsYouLines(list, ambiguousTaskIDs: names, selection: selection)
+                                if list.rows.isEmpty { filteredEmpty(at: pinnedNow ?? .now).unifiedListLine() }
                             }
                             Spacer(minLength: 0)
                             LazyVStack(spacing: 0) {
@@ -370,10 +386,21 @@ struct UnifiedListView: View {
                         .padding(.vertical, 4)
                         .frame(minHeight: geometry.size.height, alignment: .top)
                         .focusEffectDisabled(false)
+                        .environment(\.listShowsKeyboardFocus, showsKeyboardFocus)
                     }
                     .focusable()
                     .focusEffectDisabled()
                     .focused($listFocused)
+                    .readerFocusRing(
+                        showsKeyboardFocus && !drawnRows(list).contains { $0.id == selection }, inset: 4
+                    )
+                    .onChange(of: listFocused) { _, focused in
+                        if !focused { focusCameFromPointer = false }
+                    }
+                    .onKeyPress(phases: .down) { _ in
+                        focusCameFromPointer = false
+                        return .ignored
+                    }
                     .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
                         guard press.modifiers.isDisjoint(with: [.command, .option, .control, .shift])
                         else { return .ignored }
@@ -409,8 +436,11 @@ struct UnifiedListView: View {
                     ? Array(finishedPage(list).rows) : [])
         }
 
-        private func select(_ row: UnifiedRow) {
+        private var showsKeyboardFocus: Bool { listFocused && !focusCameFromPointer }
+
+        private func select(_ row: UnifiedRow, byPointer: Bool = false) {
             navigation.select(row.destination)
+            focusCameFromPointer = byPointer
             listFocused = true
         }
     #endif
@@ -469,10 +499,13 @@ struct UnifiedListView: View {
                 loadingTimeline(
                     of: compact ? nil : row,
                     NavigationLink(value: NavigationModel.PhoneRoute.destination(row.destination)) { drawn }
+                        .navigationLinkIndicatorVisibility(.hidden)
                         .tag(row.id)
                 )
                 .listRowInsets(
-                    EdgeInsets(top: insets.top, leading: 12, bottom: insets.bottom, trailing: 12)
+                    EdgeInsets(
+                        top: insets.top, leading: ReaderRowSurface.listInset,
+                        bottom: insets.bottom, trailing: ReaderRowSurface.listInset)
                 )
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
@@ -481,13 +514,13 @@ struct UnifiedListView: View {
                     of: compact ? nil : row,
                     drawn
                         .contentShape(Rectangle())
-                        .onTapGesture { select(row) }
+                        .onTapGesture { select(row, byPointer: true) }
                         .accessibilityElement(children: .contain)
                         .accessibilityAddTraits(selection == row.id ? .isSelected : [])
                         .accessibilityAction { select(row) }
                 )
                 .id(row.id)
-                .padding(.horizontal, 12 + UnifiedListView.sideMargin)
+                .padding(.horizontal, ReaderRowSurface.listInset)
                 .padding(.top, insets.top)
                 .padding(.bottom, insets.bottom)
             #endif
@@ -615,52 +648,85 @@ struct UnifiedListView: View {
         let names = TaskDisplay.ambiguousTaskIDs(list.rows.compactMap(\.taskSnapshot))
         let selection = selection(in: list)
         let screenshotRows = { (rows: [UnifiedRow], compact: Bool) in
-            ForEach(Array(rows.prefix(rowLimit))) { row in
-                rowView(row, ambiguousTaskIDs: names, selection: selection, compact: compact, now: now)
-            }
-        }
-        let spacedRows = { (rows: [UnifiedRow]) in
-            Group {
-                if !rows.isEmpty {
-                    VStack(spacing: Self.rowGap) { screenshotRows(rows, false) }
+            VStack(spacing: compact ? 2 : Self.rowGap) {
+                ForEach(Array(rows.prefix(rowLimit))) { row in
+                    rowView(row, ambiguousTaskIDs: names, selection: selection, compact: compact, now: now)
                 }
             }
+            .padding(.horizontal, ReaderRowSurface.listInset)
+            .padding(.vertical, 4)
         }
         let page = FinishedPage(list.finished, limit: finishedLimit)
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 0) {
             tools(list)
-                .padding(.horizontal, -16)
             if let row = draftStore?.draft.row {
                 DraftRowView(row: row)
-                    .padding(.bottom, DraftRowView.gapBelow)
+                    .unifiedListLine(
+                        inset: ReaderRowSurface.listInset, vertical: 4, gapBelow: DraftRowView.gapBelow)
             }
-            spacedRows(list.needsYou)
+            if !list.needsYou.isEmpty {
+                screenshotRows(list.needsYou, false)
+            }
+            if list.rows.isEmpty { filteredEmpty(at: now).unifiedListLine() }
             if sidebarHeight != nil {
                 Spacer(minLength: 0)
             }
             if !list.working.isEmpty {
                 ListSectionHead(
                     title: "Working", count: list.working.count,
-                    isExpanded: .constant(preferences.workingExpanded))
+                    isExpanded: .constant(preferences.workingExpanded)
+                )
+                .unifiedListLine()
                 if preferences.workingExpanded {
-                    spacedRows(list.working)
+                    screenshotRows(list.working, false)
                 }
             }
             if !list.finished.isEmpty {
                 ListSectionHead(
                     title: "Finished", count: list.finished.count,
-                    isExpanded: .constant(preferences.finishedExpanded))
+                    isExpanded: .constant(preferences.finishedExpanded)
+                )
+                .unifiedListLine()
                 if preferences.finishedExpanded {
                     screenshotRows(Array(page.rows), true)
                     if page.hiddenCount > 0 {
                         ShowMoreLine(count: page.nextStep) {}
+                            .unifiedListLine()
                     }
                 }
             }
         }
-        .padding()
+        .padding(.vertical, 16)
         .frame(height: sidebarHeight, alignment: .top)
         .background(Color.sidebarGround)
+        .readerTreatment()
+    }
+}
+
+struct ActiveFilterButton: View {
+    let title: String
+    let onClear: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        Button(action: onClear) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(title)
+                    .font(FreesideFont.readerAction)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                    .truncationMode(.middle)
+                    .multilineTextAlignment(.leading)
+                Image(systemName: "xmark")
+                    .font(FreesideFont.disclosureGlyph)
+            }
+            .foregroundStyle(Color.accentText)
+            .frame(minHeight: ReaderRowSurface.controlHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .freesideFocusRing(cornerRadius: 4)
+        .help("Clear \(title) filter")
+        .accessibilityLabel("Clear \(title) filter")
     }
 }
 
@@ -671,9 +737,9 @@ struct ShowMoreLine: View {
     var body: some View {
         Button(action: action) {
             Text("Show \(count) More")
-                .font(FreesideFont.trailingSummary)
-                .foregroundStyle(Color.inkDim)
-                .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
+                .font(FreesideFont.readerHeading)
+                .foregroundStyle(Color.ink)
+                .frame(maxWidth: .infinity, minHeight: ReaderRowSurface.controlHeight, alignment: .leading)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -703,33 +769,24 @@ private struct DraftListRow: View {
                     Button("Discard", role: .destructive) { draftStore.clear() }
                 }
             #endif
-            .unifiedListLine(bottomInset: 4 + DraftRowView.gapBelow)
+            .unifiedListLine(
+                inset: ReaderRowSurface.listInset, vertical: 4, gapBelow: DraftRowView.gapBelow)
         }
     }
 }
 
-extension UnifiedListView {
-    fileprivate static let sideMargin: CGFloat = {
-        #if os(macOS)
-            8
-        #else
-            0
-        #endif
-    }()
-}
-
 extension View {
-    fileprivate func unifiedListLine(bottomInset: CGFloat = 4) -> some View {
+    fileprivate func unifiedListLine(
+        inset: CGFloat = ReaderRowSurface.textInset, vertical: CGFloat = 0, gapBelow: CGFloat = 0
+    ) -> some View {
+        let insets = EdgeInsets(top: vertical, leading: inset, bottom: vertical + gapBelow, trailing: inset)
         #if os(iOS)
-            selectionDisabled()
-                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: bottomInset, trailing: 16))
+            return selectionDisabled()
+                .listRowInsets(insets)
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
         #else
-            padding(
-                EdgeInsets(
-                    top: 4, leading: 16 + UnifiedListView.sideMargin, bottom: bottomInset,
-                    trailing: 16 + UnifiedListView.sideMargin))
+            return padding(insets)
         #endif
     }
 }
@@ -737,18 +794,20 @@ extension View {
 struct DraftRowView: View {
     let row: NewTaskDraft.Row
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     static let gapBelow: CGFloat = 12
 
     var body: some View {
-        SidebarRow(keyword: .init(text: "Draft", color: .inkDim), isDraft: true) {
+        SidebarRow(keyword: .init(text: "Draft", color: .ink), isDraft: true) {
             EmptyView()
         } title: {
             Text(row.title)
-                .font(FreesideFont.rowTitle)
+                .font(FreesideFont.readerRowTitle)
                 .foregroundStyle(Color.ink)
-                .lineLimit(1)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
         } context: {
-            SidebarRowContext(text: row.project)
+            SidebarRowContext(line: .init(project: row.project, spoken: row.project))
         } closing: {
             EmptyView()
         }
@@ -774,7 +833,7 @@ private struct ToolsRowGlyphFace: View {
 
     private var glyphColor: Color {
         guard isEnabled else { return .inkFaint }
-        return isActive ? .ground2 : .inkDim
+        return isActive ? .accentText : .inkDim
     }
 
     var body: some View {
@@ -783,15 +842,9 @@ private struct ToolsRowGlyphFace: View {
             .font(.system(size: glyphSize, weight: .medium))
             .foregroundStyle(glyphColor)
             .padding(4)
-            .frame(minWidth: 30, minHeight: 26)
-            .background(isActive ? Color.accentText : Color.ground2, in: RoundedRectangle(cornerRadius: 6))
-            .overlay {
-                if !isActive {
-                    RoundedRectangle(cornerRadius: 6).strokeBorder(Color.secondaryBorder, lineWidth: 1)
-                }
-            }
-            .frame(minHeight: 28)
+            .frame(minWidth: max(30, ReaderRowSurface.controlHeight), minHeight: ReaderRowSurface.controlHeight)
             .contentShape(Rectangle())
+            .padding(.trailing, -4)
     }
 }
 
@@ -799,6 +852,7 @@ struct ListSectionHead: View {
     let title: String
     let count: Int
     var isExpanded: Binding<Bool>?
+    @Environment(\.readerTreatment) private var readerTreatment
 
     var body: some View {
         if let isExpanded {
@@ -820,9 +874,9 @@ struct ListSectionHead: View {
     private func head(isExpanded: Bool?) -> some View {
         HStack(spacing: 6) {
             if let isExpanded {
-                Image(systemName: "arrowtriangle.right.fill")
+                Image(systemName: readerTreatment ? "chevron.right" : "arrowtriangle.right.fill")
                     .font(FreesideFont.disclosureGlyph)
-                    .foregroundStyle(Color.accentText)
+                    .foregroundStyle(readerTreatment ? Color.inkDim : Color.accentText)
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
             }
             KeywordLabel(text: title)
@@ -831,7 +885,7 @@ struct ListSectionHead: View {
                 .font(FreesideFont.trailingSummary)
                 .foregroundStyle(Color.inkDim)
         }
-        .frame(minHeight: 22)
+        .frame(minHeight: readerTreatment ? ReaderRowSurface.controlHeight : 22)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(title), \(count)")
@@ -840,15 +894,11 @@ struct ListSectionHead: View {
 
 struct SidebarRowSurface: ViewModifier {
     let isSelected: Bool
-    var isDraft = false
-    var verticalPadding = Self.padding.height
 
     #if os(macOS)
         static let padding = CGSize(width: 12, height: 10)
-        static let listRowVerticalPadding: CGFloat = 7
     #else
         static let padding = CGSize(width: 13, height: 11)
-        static let listRowVerticalPadding: CGFloat = 8
     #endif
     static let lineGap: CGFloat = 5
     static let selectedInsetGiven: CGFloat = 2
@@ -867,19 +917,17 @@ struct SidebarRowSurface: ViewModifier {
             }
             hoverable(
                 content
-                    .padding(.vertical, verticalPadding)
+                    .padding(.vertical, Self.padding.height)
                     .padding(.leading, Self.padding.width - (isSelected ? Self.selectedInsetGiven : 0))
                     .padding(.trailing, Self.padding.width)
                     .frame(maxWidth: .infinity, alignment: .leading))
         }
         .background(
-            RoundedRectangle(cornerRadius: 8).fill(isSelected ? Color.accentWash : isDraft ? .clear : .ground2)
+            RoundedRectangle(cornerRadius: 8).fill(isSelected ? Color.accentWash : .ground2)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(
-                    isSelected ? Color.clear : isDraft ? .ruleStrong : .itemBorder,
-                    style: StrokeStyle(lineWidth: 1, dash: isDraft ? [4, 3] : []))
+                .strokeBorder(isSelected ? Color.clear : .itemBorder, lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 8))
     }
@@ -914,20 +962,19 @@ struct SidebarRow<Badges: View, Title: View, Context: View, Closing: View>: View
 
     var body: some View {
         if grouped {
-            lines
+            lines(gap: SidebarRowSurface.lineGap)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            lines.modifier(
-                SidebarRowSurface(
-                    isSelected: isSelected, isDraft: isDraft,
-                    verticalPadding: SidebarRowSurface.listRowVerticalPadding))
+            lines(gap: ReaderRowSurface.lineGap)
+                .modifier(ReaderRowSurface(isSelected: isSelected, isDraft: isDraft))
+                .readerTreatment()
         }
     }
 
-    private var lines: some View {
-        VStack(alignment: .leading, spacing: SidebarRowSurface.lineGap) {
+    private func lines(gap: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: gap) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
                     if showsUnviewedDot {
@@ -991,12 +1038,8 @@ struct SidebarRow<Badges: View, Title: View, Context: View, Closing: View>: View
                 }
                 if keyword.moreDecisions > 0 {
                     Text("+\(keyword.moreDecisions)")
-                        .font(FreesideFont.chip)
-                        .foregroundStyle(StateChipCut.attention.text)
-                        .padding(.horizontal, 5)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 3).strokeBorder(StateChipCut.attention.border, lineWidth: 1)
-                        )
+                        .font(FreesideFont.trailingSummary)
+                        .foregroundStyle(Color.accentText)
                         .fixedSize()
                         .accessibilityLabel(UnifiedRow.moreDecisionsSpoken(keyword.moreDecisions))
                 }
@@ -1035,8 +1078,8 @@ struct SidebarRow<Badges: View, Title: View, Context: View, Closing: View>: View
 struct UnviewedDot: View {
     static let diameter: CGFloat = 8
 
-    @ScaledMetric(relativeTo: .caption2) private var keywordCapHeight: CGFloat = screenshotMetricBase(
-        FreesideFont.keywordCapHeight, relativeTo: .caption2)
+    @ScaledMetric(relativeTo: .callout) private var keywordCapHeight: CGFloat = screenshotMetricBase(
+        FreesideFont.readerHeadingCapHeight, relativeTo: .callout)
 
     var body: some View {
         Circle()
@@ -1115,7 +1158,7 @@ struct InboxRowView: View {
                 taskTitle(task.task.display_names.task)
             } else {
                 Text(AttentionDisplay.rowSummary(item))
-                    .font(FreesideFont.rowTitle)
+                    .font(FreesideFont.readerRowTitle)
                     .foregroundStyle(Color.ink)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
             }
@@ -1149,11 +1192,11 @@ struct InboxRowView: View {
     private func taskTitle(_ name: Components.Schemas.DisplayName) -> some View {
         if dynamicTypeSize.isAccessibilitySize {
             TaskNameLabel(
-                name: name, font: FreesideFont.rowTitle, monoFont: FreesideFont.monoValue, lineLimit: nil)
+                name: name, font: FreesideFont.readerRowTitle, monoFont: FreesideFont.monoValue, lineLimit: nil)
         } else {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 TaskNameLabel(
-                    name: name, font: FreesideFont.rowTitle, monoFont: FreesideFont.monoValue,
+                    name: name, font: FreesideFont.readerRowTitle, monoFont: FreesideFont.monoValue,
                     lineLimit: 1, truncation: .tail, drawsAgentMark: false)
                 if name.source == .agent {
                     KeywordLabel(text: "Agent")
@@ -1167,9 +1210,9 @@ struct InboxRowView: View {
     private var projectLine: some View {
         let project = AttentionDisplay.rowContext(item).project.value
         let line = Text(project)
-            .font(FreesideFont.rowContext)
+            .font(FreesideFont.readerRowContext)
             .foregroundStyle(Color.inkDim)
-            .lineLimit(1)
+            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
             .truncationMode(.middle)
             .spokenAs(AttentionDisplay.spokenRowContext(item))
         #if os(macOS)
@@ -1180,14 +1223,15 @@ struct InboxRowView: View {
     }
 
     private var rowBadges: some View {
-        HStack(spacing: 5) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             if AttentionDisplay.showsLifecycleBadge(item.status) {
-                StatusBadge(status: item.status)
+                KeywordLabel(text: AttentionDisplay.label(item.status))
             }
             if AttentionDisplay.showsDegradedBadge(item) {
-                StateChip(label: "Degraded", color: .waxText)
+                KeywordLabel(text: "Degraded", color: .waxText)
             }
         }
+        .fixedSize()
     }
 
     private var isUnviewed: Bool {

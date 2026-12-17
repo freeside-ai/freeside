@@ -972,6 +972,19 @@
                                 onLeaveWorkStatus: {})
                         }))
             }
+            func filteredEmptyList() throws -> AnyView {
+                let store = InboxStore(client: APIClientFactory.mock(server: MockServer()))
+                store.replaceAll(with: [])
+                store.publish(.fresh)
+                store.selectProjectFilter("freeside")
+                store.selectNarrowing(.position(.notStarted))
+                return try AnyView(
+                    UnifiedListView(
+                        store: store, tasks: tasks, navigation: screenshotNavigation(selecting: nil),
+                        preferences: screenshotListPreferences(), drawsFilteredEmpty: true,
+                        lastUpdatedAt: screenshotNow
+                    ).screenshotContent(now: screenshotNow, sidebarHeight: 480))
+            }
             let draft = screenshotDraft(
                 source: "Add a /health endpoint returning the daemon version and uptime, with a test.\nKeep it cheap.")
             draft.draft.projectID = "freeside"
@@ -993,6 +1006,12 @@
                     Surface(
                         name: "unified-list-phone-draft" + suffix, width: 390, colorScheme: colorScheme,
                         view: list(store, draftStore: draft)),
+                    Surface(
+                        name: "unified-list-keyboard-focus" + suffix, width: 320, colorScheme: colorScheme,
+                        view: AnyView(list(store).environment(\.listShowsKeyboardFocus, true))),
+                    Surface(
+                        name: "unified-list-phone-filtered-empty" + suffix, width: 390, colorScheme: colorScheme,
+                        view: filteredEmptyList()),
                     foot("unified-list-foot" + suffix, colorScheme, navigation: selected, showsWorkStatus: false),
                     foot("unified-list-foot-back" + suffix, colorScheme, navigation: workStatus, showsWorkStatus: true),
                     Surface(
@@ -1000,7 +1019,7 @@
                         view: AnyView(
                             ProjectFilterPopover(
                                 projects: ["freeside", "freeside-ai/oriole"], offersNoProject: true,
-                                selection: "freeside", onSelect: { _ in },
+                                selection: "freeside", onCancel: {}, onSelect: { _ in },
                                 rendersInteractiveControls: false
                             ).padding(10))),
                 ]
@@ -1211,16 +1230,14 @@
                     name: "decision-feedback",
                     width: 640,
                     view: AnyView(
-                        DecisionFeedbackBanner(feedback: feedback, onView: { _ in })
-                            .padding())))
+                        DecisionFeedbackBanner(feedback: feedback, onView: { _ in }))))
             surfaces.append(
                 Surface(
                     name: "decision-feedback-dark",
                     width: 640,
                     colorScheme: .dark,
                     view: AnyView(
-                        DecisionFeedbackBanner(feedback: feedback, onView: { _ in })
-                            .padding())))
+                        DecisionFeedbackBanner(feedback: feedback, onView: { _ in }))))
             let attachmentStatesView = await attachmentStates()
             surfaces.append(Surface(name: "attachment-states", width: 480, view: attachmentStatesView))
             surfaces.append(
@@ -2177,6 +2194,7 @@
                                 )
                             }
                             .padding()
+                            .background(Color.sidebarGround)
                         )))
                 surfaces.append(
                     Surface(
@@ -2198,6 +2216,7 @@
                                 )
                             }
                             .padding()
+                            .background(Color.sidebarGround)
                         )))
             }
 
@@ -2224,6 +2243,7 @@
                                     InboxRowView(item: closed, time: .listed(closed), now: screenshotNow)
                                 }
                                 .padding()
+                                .background(Color.sidebarGround)
                             )))
                 }
             }
@@ -2237,6 +2257,7 @@
                     view: AnyView(
                         InboxRowView(item: concludedDegraded, time: .listed(concludedDegraded), now: screenshotNow)
                             .padding()
+                            .background(Color.sidebarGround)
                     )))
 
             for snapshot in [AttentionFixtures.scopeConflictQuestion(), AttentionFixtures.scopeKeptReady()] {
@@ -3299,6 +3320,7 @@
                                     }
                                 }
                                 .padding()
+                                .background(Color.sidebarGround)
                             )))
                 }
             }
@@ -3327,6 +3349,7 @@
                                     }
                                 }
                                 .padding()
+                                .background(Color.sidebarGround)
                             )))
                 }
             }
@@ -3349,6 +3372,7 @@
                                 }
                             }
                             .padding()
+                            .background(Color.sidebarGround)
                         )))
             }
             surfaces.append(
@@ -3364,6 +3388,7 @@
                             now: RunFixtures.screenshotInstant
                         )
                         .padding()
+                        .background(Color.sidebarGround)
                     )))
             guard
                 let retryTimeline = TaskFixtures.defaultTimelines().first(where: {
@@ -4677,7 +4702,8 @@
                     width: 640,
                     view: AnyView(
                         VStack(spacing: 0) {
-                            FreshnessBanner(freshness: .fresh, lastUpdatedAt: lastUpdatedAt)
+                            StandingNotices(
+                                freshness: .fresh, lastUpdatedAt: lastUpdatedAt, onRefresh: {})
                             Text("Inbox").padding()
                         }))
             }
@@ -4696,8 +4722,9 @@
                     width: 640,
                     view: AnyView(
                         VStack(spacing: 0) {
-                            FreshnessBanner(
-                                freshness: .incompatible(.appBelowFloor(floor: 4, daemonVersion: "1.0.0")))
+                            StandingNotices(
+                                freshness: .incompatible(.appBelowFloor(floor: 4, daemonVersion: "1.0.0")),
+                                lastUpdatedAt: nil)
                             Text("Inbox").padding()
                         })))
             let refusals: [(String, DaemonIncompatibility)] = [
@@ -4756,7 +4783,7 @@
                 let inDetailColumn = width > 390
                 let notices = StandingNotices(
                     saveWarning: nil, onDismissSaveWarning: {},
-                    freshness: freshness, lastUpdatedAt: lastUpdatedAt, onRePair: nil,
+                    freshness: freshness, lastUpdatedAt: lastUpdatedAt, onRefresh: {}, onRePair: nil,
                     operation: operation, updateDrainProgress: updateDrainProgress,
                     reason: { _ in reason },
                     diagnosticCode: { _ in diagnosticCode },
@@ -4862,16 +4889,16 @@
                     lastUpdatedAt: stoppedFresh, reason: errorChainReason))
             let findingOnly = InboxStore(client: client)
             findingOnly.replaceAll(with: [AttentionFixtures.blockingSystemHealth()])
-            let clear = UnifiedListView.emptyNeedsYou(projectID: nil)
+            let clear = ListPlaceholder.caughtUp(
+                filter: nil, hasOtherRows: false, isCurrent: true, workIsStopped: true)
             for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
                 surfaces.append(
                     stoppedSurface(
                         name: "unattended-stopped-clear" + suffix, width: Self.detailColumnWidth,
                         operation: findingStopped, lastUpdatedAt: stoppedFresh, colorScheme: scheme,
+                        paintsGround: true,
                         content: AnyView(
-                            UnavailableStateView(
-                                glyph: .inbox, title: clear.title, description: clear.description,
-                                seat: .detailColumn))))
+                            ReaderEmptyState(clear) { _ in }.emptyStateSeat(.detailColumn))))
                 try surfaces.append(
                     stoppedSurface(
                         name: "unattended-stopped-clear-phone" + suffix, width: 390,
@@ -5546,15 +5573,13 @@
                             .background(Color.sidebarGround))))
             }
 
-            let incompatible = InboxStore.Freshness.incompatible(
-                .appBelowFloor(floor: 4, daemonVersion: "1.0.0"))
             surfaces.append(
                 Surface(
                     name: "freshness-banner-revoked",
                     width: 640,
                     view: AnyView(
                         VStack(spacing: 0) {
-                            FreshnessBanner(freshness: .unauthenticated, onRePair: {})
+                            StandingNotices(freshness: .unauthenticated, lastUpdatedAt: nil, onRePair: {})
                             Text("Inbox").padding()
                         })))
             for (suffix, scheme) in [("", ColorScheme.light), ("-dark", .dark)] {
@@ -5585,7 +5610,7 @@
                                 saveWarning:
                                     "The task was accepted, but its prompt history couldn't be saved.",
                                 onDismissSaveWarning: {},
-                                freshness: .fresh, lastUpdatedAt: stoppedStale, onRePair: nil,
+                                freshness: .fresh, lastUpdatedAt: stoppedStale, onRefresh: {},
                                 operation: operatorStopped,
                                 reason: { _ in
                                     "The daemon stopped unattended operation after repeated restarts"
@@ -5597,24 +5622,63 @@
                                 adjudication, at: dynamicTypeSize, topMargin: topMargin)
                         }
                         .background(Color.ground))))
-            surfaces.append(
-                Surface(
-                    name: "standing-notices-stack-phone",
-                    width: 390,
-                    view: AnyView(
-                        VStack(spacing: 0) {
-                            FreshnessBanner(freshness: .fresh, lastUpdatedAt: stoppedStale)
-                            UnattendedStoppedIndicator(
-                                operation: operatorStopped, freshness: .fresh,
-                                lastUpdatedAt: stoppedStale,
+            for (suffix, scheme) in [("", ColorScheme.light), ("-dark", .dark)] {
+                surfaces.append(
+                    Surface(
+                        name: "standing-notices-small-phone" + suffix,
+                        width: 375,
+                        colorScheme: scheme,
+                        view: AnyView(
+                            VStack(spacing: 0) {
+                                StandingNotices(
+                                    freshness: .fresh, lastUpdatedAt: stoppedFresh, onRefresh: {},
+                                    operation: findingStopped,
+                                    reason: { _ in
+                                        "The daemon stopped unattended operation after repeated restarts"
+                                    },
+                                    onOpenSystemHealth: { _ in })
+                                recommendedDetail.screenshotCard(adjudication, at: dynamicTypeSize)
+                            }
+                            .frame(height: 667, alignment: .top)
+                            .clipped()
+                            .background(Color.ground))))
+                surfaces.append(
+                    Surface(
+                        name: "standing-notices-open-small-phone" + suffix,
+                        width: 375,
+                        colorScheme: scheme,
+                        view: AnyView(
+                            StandingNotices(
+                                freshness: .unauthenticated, lastUpdatedAt: stoppedStale, onRePair: {},
+                                operation: findingStopped,
                                 reason: { _ in
                                     "The daemon stopped unattended operation after repeated restarts"
                                 },
-                                onOpenSystemHealth: { _ in })
-                            FreshnessBanner(freshness: .unauthenticated, onRePair: {})
-                            FreshnessBanner(freshness: incompatible)
-                            Text("Inbox").padding()
-                        })))
+                                onOpenSystemHealth: { _ in },
+                                isExpanded: true
+                            )
+                            .frame(height: 667, alignment: .top)
+                            .background(Color.ground))))
+                surfaces.append(
+                    Surface(
+                        name: "standing-notices-stack-phone" + suffix,
+                        width: 390,
+                        colorScheme: scheme,
+                        view: AnyView(
+                            VStack(spacing: 0) {
+                                StandingNotices(
+                                    saveWarning:
+                                        "The task was accepted, but its prompt history couldn't be saved.",
+                                    freshness: .unauthenticated, lastUpdatedAt: stoppedStale, onRePair: {},
+                                    operation: operatorStopped,
+                                    reason: { _ in
+                                        "The daemon stopped unattended operation after repeated restarts"
+                                    },
+                                    onOpenSystemHealth: { _ in })
+                                Text("Inbox").padding()
+                            }
+                            .background(Color.ground))))
+            }
             surfaces.append(
                 Surface(
                     name: "pairing-phone",
@@ -5758,7 +5822,7 @@
                             AnyView(
                                 list
                                     .frame(minHeight: 640)
-                                    .background(Color.ground)
+                                    .background(Color.sidebarGround)
                                     .environment(\.hostDaemonStatus, nil))
                         }
                     surfaces.append(

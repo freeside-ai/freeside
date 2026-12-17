@@ -46,7 +46,7 @@ struct TaskRowView: View {
             EmptyView()
         } title: {
             TaskNameLabel(
-                name: name, font: FreesideFont.rowTitle, monoFont: FreesideFont.monoValue,
+                name: name, font: FreesideFont.readerRowTitle, monoFont: FreesideFont.monoValue,
                 lineLimit: dynamicTypeSize.isAccessibilitySize ? nil : 1, truncation: .tail, drawsAgentMark: false)
         } context: {
             contextText(at: now)
@@ -80,7 +80,7 @@ struct TaskRowView: View {
     }
 
     private func closingLine(_ closing: Closing) -> some View {
-        VStack(alignment: .leading, spacing: SidebarRowSurface.lineGap) {
+        VStack(alignment: .leading, spacing: ReaderRowSurface.lineGap) {
             if let recorded = closing.recorded { closingText(recorded) }
             switch closing.guidance {
             case .link(let title):
@@ -102,44 +102,22 @@ struct TaskRowView: View {
 }
 
 struct SidebarRowContext: View {
-    enum Face {
-        case row
-        case compact
-
-        var font: Font {
-            switch self {
-            case .row: FreesideFont.rowContext
-            case .compact: FreesideFont.trailingSummary
-            }
-        }
-
-        var size: CGFloat {
-            switch self {
-            case .row: FreesideFont.rowContextSize
-            case .compact: FreesideFont.trailingSummarySize
-            }
-        }
-    }
-
     private let line: TaskDisplay.ContextLine
     private let spoken: String?
-    private let face: Face
-    @ScaledMetric private var size: CGFloat
+    private let font: Font
+    @ScaledMetric(relativeTo: .footnote) private var size: CGFloat = screenshotMetricBase(
+        FreesideFont.trailingSummarySize, relativeTo: .footnote)
 
     init(text: String) {
-        self.init(line: .init(project: text, spoken: text), spoken: nil, face: .compact)
+        line = .init(project: text, spoken: text)
+        spoken = nil
+        font = FreesideFont.trailingSummary
     }
 
-    init(line: TaskDisplay.ContextLine, face: Face = .row) {
-        self.init(line: line, spoken: line.spoken, face: face)
-    }
-
-    private init(line: TaskDisplay.ContextLine, spoken: String?, face: Face) {
+    init(line: TaskDisplay.ContextLine) {
         self.line = line
-        self.spoken = spoken
-        self.face = face
-        _size = ScaledMetric(
-            wrappedValue: screenshotMetricBase(face.size, relativeTo: .footnote), relativeTo: .footnote)
+        spoken = line.spoken
+        font = FreesideFont.readerRowContext
     }
 
     private static func keepingSeparators(_ text: String) -> String {
@@ -148,7 +126,8 @@ struct SidebarRowContext: View {
 
     private var text: Text {
         let identity = line.references.reduce(Text(Self.keepingSeparators(line.project))) { drawn, reference in
-            Text("\(drawn)  \(ForgeGlyph.text(reference, size: size))\u{2060}\(String(reference.number))")
+            let number = Text(String(reference.number)).font(FreesideFont.trailingSummary)
+            return Text("\(drawn)  \(ForgeGlyph.text(reference, size: size))\u{2060}\(number)")
         }
         return Text("\(identity)\(Self.keepingSeparators(line.markers.map { " · \($0)" }.joined()))")
     }
@@ -156,7 +135,7 @@ struct SidebarRowContext: View {
     var body: some View {
         let drawn =
             text
-            .font(face.font)
+            .font(font)
             .foregroundStyle(Color.inkDim)
             .fixedSize(horizontal: false, vertical: true)
         if let spoken {

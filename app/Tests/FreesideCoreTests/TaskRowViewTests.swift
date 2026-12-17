@@ -432,7 +432,7 @@ import Testing
                     now: fixture.task.last_activity_at.addingTimeInterval(3 * 86_400), sectionRow: row))
             #expect(
                 read.spoken == [
-                    "IMPLEMENTING", "AGENT", "In Working for 3 days", "\(fixture.task.display_names.task.text)  AGENT",
+                    "Implementing", "Agent", "In Working for 3 days", "\(fixture.task.display_names.task.text)  Agent",
                     "freeside · Issue 654 · Pull request 662 · Implementation · Round 1",
                     TaskDisplay.rowLines(fixture.task, position: fixture.position).all.dropFirst()
                         .joined(separator: ", "),
@@ -456,8 +456,8 @@ import Testing
                     now: AttentionFixtures.createdInstant.addingTimeInterval(2 * 86_400)))
             #expect(
                 read.spoken == [
-                    "Unviewed", "SPEC APPROVAL", "2 more decisions", "In Needs You for 2 days",
-                    "\(fixture.task.display_names.task.text)  AGENT",
+                    "Unviewed", "Spec Approval", "2 more decisions", "In Needs You for 2 days",
+                    "\(fixture.task.display_names.task.text)  Agent",
                     (["freeside · Issue 654 · Implementation · Round 1"] + [marker].compactMap { $0 })
                         .joined(separator: " · "),
                     "Decision due 2h",

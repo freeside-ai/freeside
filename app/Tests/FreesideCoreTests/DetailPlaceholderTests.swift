@@ -8,19 +8,19 @@
     @testable import FreesideCore
 
     @Suite(.serialized) @MainActor struct DetailPlaceholderTests {
-        @Test func nothingRoutedDrawsTheNothingOpenPlaceholder() async throws {
-            let lines = try await mountedLines(showsInboxClearResult: false) { $0.contains("Nothing open") }
-            #expect(lines.contains("Nothing open"))
-            #expect(lines.contains("Choose an item in the sidebar."))
-            #expect(!lines.contains("Nothing needs you."))
+        @Test func nothingRoutedAsksForATask() async throws {
+            let lines = try await mountedLines(showsInboxClearResult: false) { $0.contains("Choose a task") }
+            #expect(lines.contains("Choose a task"))
+            #expect(lines.contains("Open a task in the sidebar to read its progress, decisions, and history."))
+            #expect(!lines.contains("You're caught up"))
         }
 
         @Test func theInboxClearResultKeepsItsOwnLines() async throws {
             let lines = try await mountedLines(showsInboxClearResult: true, server: MockServer(items: [])) {
-                $0.contains("Nothing needs you.")
+                $0.contains("No decisions waiting")
             }
-            #expect(lines.contains("Nothing needs you."))
-            #expect(!lines.contains("Nothing open"))
+            #expect(lines.contains("No decisions waiting"))
+            #expect(!lines.contains("Choose a task"))
         }
 
         @Test func aBlockingFindingLeavesTheInboxClearResultStanding() async throws {
@@ -35,10 +35,10 @@
                         coordinator.store.snapshotsByID[finding.item.id] != nil
                         && coordinator.unattendedOperation?.admission == .stopped
                 },
-                until: { $0.contains("Nothing needs you.") })
+                until: { $0.contains("No decisions waiting") })
             #expect(synced)
-            #expect(lines.contains("Nothing needs you."))
-            #expect(!lines.contains("Nothing open"))
+            #expect(lines.contains("No decisions waiting"))
+            #expect(!lines.contains("Choose a task"))
         }
 
         @Test func aNeedsYouRowArrivingClearsTheInboxClearResult() async throws {
@@ -49,9 +49,9 @@
                     guard case .ready(let coordinator) = session.phase else { return }
                     await coordinator.bootstrap()
                 },
-                until: { $0.contains("Nothing open") })
-            #expect(lines.contains("Nothing open"))
-            #expect(!lines.contains("Nothing needs you."))
+                until: { $0.contains("Choose a task") })
+            #expect(lines.contains("Choose a task"))
+            #expect(!lines.contains("You're caught up"))
         }
 
         @Test func aDaemonFloorAboveTheAppReplacesTheInboxWithTheRefusalScreen() async throws {
@@ -71,7 +71,7 @@
                 until: { $0.contains(words.command) })
             #expect(freshness == .incompatible(incompatibility))
             #expect(lines.contains(words.command))
-            #expect(!lines.contains("Nothing open"))
+            #expect(!lines.contains("Choose a task"))
         }
 
         @Test func panesOutsideAScrollViewKeepAWindowShort() throws {

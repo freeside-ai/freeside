@@ -47,15 +47,12 @@ struct FinishedRowView: View {
                     }
                 }
                 if let context {
-                    SidebarRowContext(line: context, face: .compact)
+                    SidebarRowContext(line: context)
                 }
             }
         }
-        .padding(.vertical, 6)
-        .padding(.leading, SidebarRowSurface.padding.width - (isSelected ? 2 : 0))
-        .padding(.trailing, SidebarRowSurface.padding.width)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .modifier(Surface(isSelected: isSelected))
+        .modifier(ReaderRowSurface(isSelected: isSelected))
+        .readerTreatment()
         .textSelection(.disabled)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spokenLabel(at: now))
@@ -108,14 +105,16 @@ struct FinishedRowView: View {
         case .task(let task, _, _, _):
             TaskNameLabel(
                 name: task.display_names.task, font: FreesideFont.rowTitle, monoFont: FreesideFont.monoValue,
-                color: .inkDim, lineLimit: lineLimit)
+                color: titleColor, lineLimit: lineLimit, truncation: .tail)
         case .item(let item):
             Text(AttentionDisplay.finishedRowTitle(item))
                 .font(FreesideFont.rowTitle)
-                .foregroundStyle(Color.inkDim)
+                .foregroundStyle(titleColor)
                 .lineLimit(lineLimit)
         }
     }
+
+    private var titleColor: Color { isSelected ? .ink : .inkDim }
 
     private func titleText(at now: Date) -> String {
         switch subject {
@@ -156,37 +155,6 @@ struct FinishedRowView: View {
             Button("Copy task name") { Clipboard.copy(task.display_names.task.text) }
         case .item(let item):
             AttentionItemMenu(item: item, onRevealTechnicalDetails: onRevealTechnicalDetails)
-        }
-    }
-
-    private struct Surface: ViewModifier {
-        let isSelected: Bool
-
-        func body(content: Content) -> some View {
-            HStack(spacing: 0) {
-                if isSelected {
-                    Rectangle()
-                        .fill(Color.accentText)
-                        .frame(width: 4)
-                        .accessibilityHidden(true)
-                }
-                hoverable(content)
-            }
-            .background(RoundedRectangle(cornerRadius: 8).fill(isSelected ? Color.accentWash : .clear))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-        }
-
-        @ViewBuilder
-        private func hoverable(_ row: some View) -> some View {
-            #if os(macOS)
-                if isSelected {
-                    row
-                } else {
-                    row.freesideHover(cornerRadius: 8)
-                }
-            #else
-                row
-            #endif
         }
     }
 }

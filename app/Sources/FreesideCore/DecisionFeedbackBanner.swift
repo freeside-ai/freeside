@@ -3,25 +3,35 @@ import SwiftUI
 struct DecisionFeedbackBanner: View {
     let feedback: DecisionFeedbackModel
     let onView: (String) -> Void
+    var placement = StandingNoticePlacement.window
 
     var body: some View {
         if let conclusion = feedback.conclusion {
-            HStack(spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Image(systemName: "checkmark")
+                    .foregroundStyle(Color.diffAdd)
                     .accessibilityHidden(true)
                 Text("\(conclusion.actionLabel) applied")
-                    .font(FreesideFont.callout)
-                Spacer()
+                    .foregroundStyle(Color.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 if conclusion.hasQueryableItem {
-                    Button("View") { onView(conclusion.itemID) }
+                    Button {
+                        onView(conclusion.itemID)
+                    } label: {
+                        ReaderLink(title: Text("View")).readerTapTarget()
+                    }
+                    .buttonStyle(.plain)
+                    .freesideFocusRing(cornerRadius: 4, outset: 4)
                 }
             }
-            .foregroundStyle(Color.inkDim)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.neutralWash)
+            .font(FreesideFont.readerHeading)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+            .background(Color.neutralWash, in: RoundedRectangle(cornerRadius: ReaderScale.blockRadius))
             .accessibilityElement(children: .contain)
+            .standingNoticeInset(placement)
+            .readerTreatment()
         }
     }
 }

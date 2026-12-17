@@ -3,14 +3,12 @@ import SwiftUI
 enum EmptyStateGlyph {
     case inbox
     case tasks
-    case revoked
     case incompatible
 
     var symbolName: String {
         switch self {
         case .inbox: "archivebox"
         case .tasks: "checklist.checked"
-        case .revoked: "lock.slash"
         case .incompatible: "arrow.down.app"
         }
     }

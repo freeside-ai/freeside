@@ -351,6 +351,11 @@ public final class InboxStore {
         if case .waitingForSlot = narrowing, projectID != nil { selectProjectFilter(nil) }
     }
 
+    package func clearListFilters() {
+        selectProjectFilter(nil)
+        selectNarrowing(nil)
+    }
+
     package func applyListFilters(_ filters: UnifiedList.Filters) {
         if filters.projectID != projectID { selectProjectFilter(filters.projectID) }
         if filters.narrowing != narrowing { selectNarrowing(filters.narrowing) }
