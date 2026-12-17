@@ -1,8 +1,10 @@
 import Foundation
 import FreesideAPI
+import FreesideTestSupport
 import Testing
 
 @testable import FreesideCore
+@testable import FreesideModel
 
 @MainActor
 struct UnattendedOperationSyncTests {
@@ -199,6 +201,125 @@ struct UnattendedOperationSyncTests {
         #expect(coordinator.cursors == nil)
         #expect(coordinator.unattendedOperation == nil)
         #expect(makeCoordinator(server: server, cache: cache).unattendedOperation == nil)
+    }
+
+    private func drainingCoordinator(_ server: MockServer) async -> SyncCoordinator {
+        await server.requestUpdateDrain()
+        await server.setRestartBlockers([.init(kind: .execution_launch, count: 2)])
+        let coordinator = makeCoordinator(server: server)
+        await coordinator.bootstrap()
+        await coordinator.updateDrainRead?.value
+        return coordinator
+    }
+
+    @Test func drainProgressFollowsOrdinaryRoundsAtTheSameRevision() async throws {
+        let server = MockServer(items: [])
+        let coordinator = await drainingCoordinator(server)
+        #expect(coordinator.updateDrainProgress == .workRunning)
+        let cursors = try #require(coordinator.cursors)
+
+        await server.setRestartBlockers([])
+        await coordinator.heartbeat()
+        await coordinator.updateDrainRead?.value
+        #expect(coordinator.updateDrainProgress == .noWorkReported)
+        #expect(coordinator.cursors == cursors)
+
+        await server.liftUpdateDrain()
+        await coordinator.heartbeat()
+        #expect(coordinator.updateDrainProgress == nil)
+        #expect(coordinator.updateDrainRead == nil)
+        #expect(coordinator.unattendedStoppedMessage() == nil)
+    }
+
+    @Test func readinessIsReadOnlyDuringADrain() async {
+        let server = MockServer(items: [])
+        let operations = OperationLog()
+        await server.setBeforeRespond { await operations.append($0) }
+        let coordinator = makeCoordinator(server: server)
+        await coordinator.bootstrap()
+        await coordinator.heartbeat()
+        #expect(coordinator.updateDrainRead == nil)
+        #expect(await !operations.ids.contains("getRestartReadiness"))
+
+        await server.requestUpdateDrain()
+        await coordinator.heartbeat()
+        await coordinator.updateDrainRead?.value
+        #expect(await operations.ids.filter { $0 == "getRestartReadiness" }.count == 1)
+    }
+
+    @Test func aFailedReadinessReadKeepsTheCauseAndTheSync() async {
+        let server = MockServer(items: [])
+        let coordinator = await drainingCoordinator(server)
+        await server.setBeforeRespond { operationID in
+            if operationID == "getRestartReadiness" { throw MockOutage() }
+        }
+
+        await coordinator.heartbeat()
+        await coordinator.updateDrainRead?.value
+
+        #expect(coordinator.updateDrainProgress == nil)
+        #expect(coordinator.store.freshness == .fresh)
+    }
+
+    @Test func anUnansweredReadinessReadNeitherBlocksSyncNorOutlivesItsRound() async throws {
+        let server = MockServer(items: [])
+        let coordinator = await drainingCoordinator(server)
+        let gate = AsyncGate()
+        await server.setBeforeRespond { operationID in
+            if operationID == "getRestartReadiness" { await gate.wait() }
+        }
+
+        await coordinator.heartbeat()
+        #expect(coordinator.store.freshness == .fresh)
+        #expect(coordinator.updateDrainProgress == .workRunning)
+        await coordinator.heartbeat()
+        #expect(coordinator.updateDrainProgress == nil)
+
+        let late = try #require(coordinator.updateDrainRead)
+        await server.liftUpdateDrain()
+        await coordinator.heartbeat()
+        await gate.open()
+        await late.value
+        #expect(coordinator.updateDrainProgress == nil)
+        #expect(coordinator.unattendedOperation == .init(admission: .open, stops: []))
+    }
+
+    @Test func drainProgressReadBeforeAnOutageIsNotCurrentAfterIt() async {
+        let server = MockServer(items: [])
+        let coordinator = await drainingCoordinator(server)
+        await server.setBeforeRespond { operationID in
+            if operationID == "getSyncRevision" { throw MockOutage() }
+        }
+        await coordinator.heartbeat()
+        #expect(coordinator.store.freshness != .fresh)
+        #expect(coordinator.updateDrainProgress == nil)
+    }
+
+    @Test func aDrainAndItsProgressAreDiscardedWithTheEpoch() async {
+        let server = MockServer(items: [])
+        let coordinator = await drainingCoordinator(server)
+        await server.restoreAttentionState(items: [], revision: 1)
+        await coordinator.heartbeat()
+        #expect(coordinator.updateDrainProgress == nil)
+        #expect(coordinator.updateDrainRead == nil)
+    }
+
+    @Test(
+        arguments: [
+            (0, false, 1, .workRunning), (0, true, 0, .noWorkReported),
+            (0, true, 1, nil), (0, false, 0, nil), (1, false, 1, nil), (nil, false, 1, nil),
+        ] as [(TimeInterval?, Bool, Int, UpdateDrainProgress?)])
+    func progressNeedsAConsistentReadOfTheSameDrain(
+        drainOffset: TimeInterval?, ready: Bool, blockers: Int, expected: UpdateDrainProgress?
+    ) {
+        let since = Date(timeIntervalSince1970: 1_786_502_645)
+        let readiness = Components.Schemas.RestartReadiness(
+            ready: ready,
+            drain: drainOffset.map { .init(value1: .init(since: since.addingTimeInterval($0), forced: false)) },
+            blockers: Array(repeating: .init(kind: .execution_launch, count: 1), count: blockers), as_of: since)
+        let stop = Components.Schemas.UnattendedStop(
+            kind: .update_drain, item_id: nil, command_id: nil, since: since)
+        #expect(UpdateDrainProgress(readiness, matching: stop) == expected)
     }
 }
 
