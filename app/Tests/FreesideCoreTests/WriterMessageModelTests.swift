@@ -1,6 +1,8 @@
 import Foundation
 import FreesideAPI
 import FreesideTestSupport
+import HTTPTypes
+import OpenAPIRuntime
 import Testing
 
 @testable import FreesideModel
@@ -11,8 +13,12 @@ import Testing
     private static let ended = "inv-\(RunFixtures.activeRunID)-1"
 
     private func coordinator(_ server: MockServer = MockServer()) async -> SyncCoordinator {
+        await coordinator(client: APIClientFactory.mock(server: server))
+    }
+
+    private func coordinator(client: any APIProtocol) async -> SyncCoordinator {
         let result = SyncCoordinator(
-            client: APIClientFactory.mock(server: server), device: DeviceIdentity(deviceID: "device-mock"),
+            client: client, device: DeviceIdentity(deviceID: "device-mock"),
             cache: InMemoryCacheStore(), submissionDaemonID: "mock")
         await result.refresh()
         await result.refreshTimeline(for: Self.runID)
@@ -142,6 +148,114 @@ import Testing
         #expect(held.count == 1)
         #expect(model.draft.isEmpty && !model.hasUnanswered && model.failure == nil)
         #expect(model.messages(merging: []).map(\.command_id) == held.map(\.command_id))
+    }
+
+    private nonisolated static let refusedRetries: [(refusal: RefusingTransport.Refusal, notice: String)] = [
+        (.init(status: .unauthorized), "The daemon didn’t answer. Retry sends the same message again."),
+        (.init(status: .forbidden), "The daemon didn’t answer. Retry sends the same message again."),
+        (
+            .init(status: .badRequest, body: #"{"message": "not now."}"#),
+            "The daemon refused the retry: not now. The first send may still have arrived."
+        ),
+        (
+            .init(
+                status: .badRequest, body: #"{"message": "unserved", "reason": "unknown_command_kind"}"#),
+            "This daemon doesn't support this command yet. Update the daemon to use it. "
+                + "The first send may still have arrived."
+        ),
+        (
+            .init(status: .badRequest, body: #"{"message": ""}"#),
+            "The daemon refused the retry (status 400). The first send may still have arrived."
+        ),
+        (
+            .init(status: .notFound),
+            "The daemon no longer knows this run’s writer. The first send may still have arrived."
+        ),
+    ]
+
+    @Test(arguments: refusedRetries)
+    fileprivate func aRefusedRetryLeavesTheFirstSendUnanswered(refusal: RefusingTransport.Refusal, notice: String) async
+    {
+        let server = MockServer()
+        let refusals = RefusingTransport(base: MockServerTransport(server: server))
+        let coordinator = await coordinator(client: refusals.client)
+        let lost = InjectedFailures(times: 1)
+        await server.setAfterRespond { operation in
+            if operation == "submitCommand" { try await lost.consume() }
+        }
+        let model = model(coordinator)
+        model.draft = "Run the rig tests."
+        await model.send()
+        await refusals.refuse(with: refusal)
+        await model.retry()
+
+        #expect(model.hasUnanswered && !model.canSend)
+        #expect(model.exit == .abandonUnanswered)
+        #expect(model.failure == notice)
+        let blocked = [.unauthorized, .forbidden].contains(refusal.status)
+        #expect(model.canRetry == !blocked)
+        #expect(
+            model.unavailableReason == (blocked ? "Pair this device again before sending a message." : nil))
+
+        await model.send()
+        let held = await server.operatorMessages(runID: Self.runID, invocationID: Self.running)
+        #expect(held.count == 1)
+        model.settle(polled: held)
+        #expect(model.exit == .close && model.draft.isEmpty && model.failure == nil)
+    }
+
+    @Test func aRefusedRetryCanBeRetriedWithTheSameCommand() async {
+        let server = MockServer()
+        let refusals = RefusingTransport(base: MockServerTransport(server: server))
+        let coordinator = await coordinator(client: refusals.client)
+        let lost = InjectedFailures(times: 1)
+        await server.setAfterRespond { operation in
+            if operation == "submitCommand" { try await lost.consume() }
+        }
+        let model = model(coordinator)
+        model.draft = "Run the rig tests."
+        await model.send()
+        await refusals.refuse(with: .init(status: .notFound))
+        await model.retry()
+        await refusals.refuse(with: nil)
+        await model.retry()
+
+        let held = await server.operatorMessages(runID: Self.runID, invocationID: Self.running)
+        #expect(held.count == 1)
+        #expect(model.messages(merging: []).map(\.command_id) == held.map(\.command_id))
+        #expect(model.exit == .close && model.failure == nil)
+    }
+
+    @Test func aRefusedEditStillRemembersTheUnansweredSend() async {
+        let server = MockServer()
+        let refusals = RefusingTransport(base: MockServerTransport(server: server))
+        let coordinator = await coordinator(client: refusals.client)
+        let lost = InjectedFailures(times: 1)
+        await server.setAfterRespond { operation in
+            if operation == "submitCommand" { try await lost.consume() }
+        }
+        let model = model(coordinator)
+        model.draft = "First."
+        await model.send()
+        model.draft = "First, then the tests."
+        await refusals.refuse(with: .init(status: .notFound))
+        await model.send()
+
+        #expect(model.failure == "The daemon no longer knows this run’s writer. Nothing was sent.")
+        #expect(model.canSend && model.exit == .abandonUnanswered)
+        model.draft = "First."
+        #expect(model.canRetry && !model.canSend)
+        #expect(model.failure == "The daemon didn’t answer. Retry sends the same message again.")
+
+        model.draft = "First, then the tests."
+        model.settle(polled: await server.operatorMessages(runID: Self.runID, invocationID: Self.running))
+        #expect(model.exit == .discardDraft && model.draft == "First, then the tests.")
+        await refusals.refuse(with: nil)
+        await model.send()
+        #expect(model.exit == .close)
+        #expect(
+            await server.operatorMessages(runID: Self.runID, invocationID: Self.running).map(\.text)
+                == ["First.", "First, then the tests."])
     }
 
     @Test func editingTheDraftMakesItANewMessage() async {
@@ -292,5 +406,38 @@ import Testing
             WriterMessageModel.stateLabel(message("m", ordinal: 1, state: .recorded))
                 == "Recorded, waiting for delivery")
         #expect(WriterMessageModel.stateLabel(message("m", ordinal: 1, state: .unknown)) == "Status unknown")
+    }
+}
+
+private actor RefusingTransport: ClientTransport {
+    struct Refusal {
+        let status: HTTPResponse.Status
+        var body = #"{"message": "not now"}"#
+    }
+
+    private let base: MockServerTransport
+    private var refusal: Refusal?
+
+    init(base: MockServerTransport) { self.base = base }
+
+    nonisolated var client: Client {
+        // swift-format-ignore: NeverForceUnwrap
+        Client(
+            serverURL: URL(string: "https://freeside.invalid")!,
+            configuration: APIClientFactory.configuration, transport: self)
+    }
+
+    func refuse(with refusal: Refusal?) { self.refusal = refusal }
+
+    func send(
+        _ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String
+    ) async throws -> (HTTPResponse, HTTPBody?) {
+        guard let refusal, operationID == "submitCommand" else {
+            return try await base.send(request, body: body, baseURL: baseURL, operationID: operationID)
+        }
+        return (
+            HTTPResponse(status: refusal.status, headerFields: [.contentType: "application/json"]),
+            HTTPBody(refusal.body)
+        )
     }
 }
