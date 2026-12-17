@@ -390,35 +390,49 @@ struct MessageComposerSheet: View {
         trimmedMessage.lengthOfBytes(using: .utf8)
     }
 
-    private var canSubmit: Bool {
-        (!requiresMessage || !trimmedMessage.isEmpty) && byteLimit.map { byteCount <= $0 } != false
+    private var isOverByteLimit: Bool {
+        byteLimit.map { byteCount > $0 } ?? false
     }
+
+    private var canSubmit: Bool {
+        (!requiresMessage || !trimmedMessage.isEmpty) && !isOverByteLimit
+    }
+
+    static let overByteLimitHint = "Shorten the message to send it."
 
     private var fieldLabel: String { drawnThread == nil ? "Message" : "Reply" }
 
     var body: some View {
         VStack(spacing: 0) {
             if rendersInteractiveControls {
-                ScrollView { composerContent }
-                    .scrollBounceBehavior(.basedOnSize)
-                    .opensOnItsEnd(drawnThread != nil)
-                    #if os(iOS)
-                        .onGeometryChange(for: CGFloat.self) {
-                            $0.size.height
-                        } action: {
-                            viewportHeight = $0
-                        }
-                    #endif
+                ScrollViewReader { reader in
+                    ScrollView { composerContent }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .opensOnItsEnd(drawnThread != nil)
+                        #if os(iOS)
+                            .onGeometryChange(for: CGFloat.self) {
+                                $0.size.height
+                            } action: {
+                                viewportHeight = $0
+                            }
+                            .onChange(of: viewportHeight) { keepFieldInView(reader) }
+                            .onChange(of: fieldIsFocused) { keepFieldInView(reader) }
+                            .onChange(of: message) { keepFieldInView(reader) }
+                        #endif
+                }
             } else {
                 composerContent
             }
 
             FreesideSheetActionRow(
                 submitLabel: submitLabel,
+                submitHint: isOverByteLimit ? Self.overByteLimitHint : nil,
                 isSubmitEnabled: canSubmit && !isSubmitting && loadsInFlight == 0,
                 placement: .trailing,
                 submit: performSubmit,
-                cancel: { dismiss() })
+                cancel: { dismiss() }
+            )
+            .fixedSize(horizontal: false, vertical: true)
         }
         .modifier(AttachmentPickers(sheet: self))
         .onDisappear { presentation.isOpen = false }
@@ -551,8 +565,18 @@ struct MessageComposerSheet: View {
                 }
                 .background(fieldFrame(isFocused: fieldIsFocused))
                 .overlay(alignment: .topLeading) { emptyFieldPlaceholder }
+                .id(FieldAnchor.editor)
         #endif
     }
+
+    #if os(iOS)
+        private enum FieldAnchor { case editor }
+
+        private func keepFieldInView(_ reader: ScrollViewProxy) {
+            guard fieldIsFocused else { return }
+            reader.scrollTo(FieldAnchor.editor, anchor: .center)
+        }
+    #endif
 
     private var fieldCap: CGFloat {
         #if os(macOS)
@@ -607,9 +631,13 @@ struct MessageComposerSheet: View {
 
     @ViewBuilder private var byteCountText: some View {
         if let byteLimit {
-            Text("\(byteCount.formatted()) of \(byteLimit.formatted()) bytes")
-                .font(FreesideFont.readerContext)
-                .foregroundStyle(byteCount > byteLimit ? Color.waxText : Color.inkDim)
+            Text(
+                isOverByteLimit
+                    ? "\(byteCount.formatted()) of \(byteLimit.formatted()) bytes, too long to send"
+                    : "\(byteCount.formatted()) of \(byteLimit.formatted()) bytes"
+            )
+            .font(FreesideFont.readerContext)
+            .foregroundStyle(isOverByteLimit ? Color.waxText : Color.inkDim)
         }
     }
 
