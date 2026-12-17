@@ -5838,7 +5838,38 @@
                                     selection: .constant("retry"))
                             }
                         }.padding(24).foregroundStyle(Color.ink).background(Color.ground2)))
-            }
+            } + [ColorScheme.light, .dark].map(quietChoiceListSurface)
+        }
+
+        private func quietChoiceListSurface(_ scheme: ColorScheme) -> Surface {
+            let options: [ChoiceList<String>.Option] = [
+                .init(
+                    value: "keep", label: "Keep the two-question limit",
+                    consequence: "Preserves the size of a decision card.",
+                    mark: "Agent recommends", key: .number(2), register: .quote),
+                .init(
+                    value: "raise", label: "Raise the limit to four",
+                    consequence: "Needs a longer card and a scroll test.", key: .number(1), register: .quote),
+                .init(
+                    value: "write", label: "Write Your Own Answer",
+                    consequence: "Your words go in the note.", key: .writing, register: .item),
+            ]
+            return Surface(
+                name: "choice-list-quiet-\(scheme)", width: 390, colorScheme: scheme,
+                view: AnyView(
+                    VStack(alignment: .leading, spacing: ReaderScale.sectionGap) {
+                        ChoiceList(
+                            accessibilityLabel: "Answer", options: options, selection: .constant("raise"),
+                            style: .quiet)
+                        ReaderRule()
+                        VStack(alignment: .leading, spacing: ReaderScale.lineGap) {
+                            ReaderHeading(title: "Choices Offered")
+                            ChoiceList(
+                                accessibilityLabel: "Choices offered", options: options,
+                                selection: .constant(""), isInert: true, style: .quiet)
+                        }
+                    }
+                    .padding(24).foregroundStyle(Color.ink).background(Color.ground).readerTreatment()))
         }
 
         private func pendingStopsSurfaces() throws -> [Surface] {
