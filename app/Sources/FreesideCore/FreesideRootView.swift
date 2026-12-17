@@ -136,6 +136,14 @@ public struct FreesideRootView: View {
         #endif
     }
 
+    private var drawsPlaceholderInDetailColumn: Bool {
+        #if os(macOS)
+            navigation.path.isEmpty
+        #else
+            false
+        #endif
+    }
+
     private func standingNotices(
         _ coordinator: SyncCoordinator, placement: StandingNoticePlacement
     ) -> StandingNotices {
@@ -427,6 +435,7 @@ public struct FreesideRootView: View {
             launchProjectID: launchProjectID,
             newTaskBlockedReason: TaskSubmissionModel.composeBlockedReason(
                 freshness: coordinator.store.freshness),
+            drawsFilteredEmpty: !drawsPlaceholderInDetailColumn,
             draftStore: coordinator.newTaskDraft,
             lastUpdatedAt: coordinator.lastUpdatedAt,
             lastAttemptAt: coordinator.lastAttemptAt,
@@ -714,16 +723,33 @@ public struct FreesideRootView: View {
                     .id(TaskPageMount(taskID: taskID, earlierCardID: navigation.earlierCardSelection))
             } else if surface == .workStatus {
                 workStatus(coordinator, topMargin: topMargin)
-            } else if showsInboxClearResult {
-                let empty = UnifiedListView.emptyNeedsYou(projectID: coordinator.store.projectID)
-                UnavailableStateView(
-                    glyph: .inbox, title: empty.title, description: empty.description,
-                    seat: .detailColumn)
             } else {
-                UnavailableStateView(
-                    glyph: .inbox, title: "Nothing open", description: "Choose an item in the sidebar.",
-                    seat: .detailColumn)
+                detailPlaceholder(coordinator, at: .now)
             }
+        }
+
+        private func detailPlaceholder(_ coordinator: SyncCoordinator, at now: Date) -> some View {
+            let placeholder = ListPlaceholder.make(
+                list: coordinator.unifiedList, isLoaded: coordinator.store.loadState == .loaded,
+                filter: ListPlaceholder.filterName(
+                    projectID: coordinator.store.projectID, narrowing: coordinator.store.narrowing),
+                justCleared: showsInboxClearResult,
+                isCurrent: UnattendedStoppedPresentation.isCurrent(
+                    freshness: coordinator.store.freshness, lastUpdatedAt: coordinator.lastUpdatedAt, now: now),
+                workIsStopped: coordinator.unattendedStoppedPresentation(at: now) != nil)
+            let composeBlockedReason = TaskSubmissionModel.composeBlockedReason(
+                freshness: coordinator.store.freshness)
+            return ReaderEmptyState(
+                placeholder, isEnabled: placeholder.action == .clearFilter || composeBlockedReason == nil
+            ) { action in
+                switch action {
+                case .newTask: navigation.newTaskComposerPresented = true
+                case .clearFilter:
+                    navigation.recordOperatorNavigation()
+                    coordinator.store.clearListFilters()
+                }
+            }
+            .emptyStateSeat(.detailColumn)
         }
 
         private struct TaskPageMount: Hashable {
@@ -843,15 +869,13 @@ struct RevokedPane: View {
     let onRePair: () -> Void
 
     var body: some View {
-        VStack(spacing: 6) {
-            EmptyStateBlock(
-                glyph: .revoked, title: "This device is no longer paired",
-                description: "Pair again to act on items. Cached items stay readable.")
+        ReaderEmptyState(
+            title: "This device is no longer paired",
+            description: "Pair again to act on items. Cached items stay readable."
+        ) {
             Button("Pair Again", action: onRePair)
                 .buttonStyle(FreesideActionButtonStyle(tone: .primary, expands: false))
-                .padding(.top, 10)
         }
-        .multilineTextAlignment(.center)
         .emptyStateSeat(.detailColumn)
     }
 }

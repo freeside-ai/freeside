@@ -309,12 +309,28 @@ import Testing
         _ = try await coordinator.store.client.submitCommand(body: .json(command)).ok.body.json
     }
 
-    @Test func emptyNeedsYouNamesTheProjectOnlyUnderAFilter() {
-        let all = UnifiedListView.emptyNeedsYou(projectID: nil)
-        #expect(all.title == "Nothing needs you.")
-        #expect(all.description == "Decisions you make will show up here.")
-        let filtered = UnifiedListView.emptyNeedsYou(projectID: "freeside-docs")
-        #expect(filtered.title == "Nothing in this project needs you.")
+    @Test func anEmptyListSaysWhichFilterEmptiedItAndOffersToClearIt() {
+        let empty = UnifiedList(open: [], closed: [], tasks: [], projectFilter: "freeside")
+        let filter = ListPlaceholder.filterName(projectID: "freeside", narrowing: .waitingForSlot(pool: "Pool B"))
+        func placeholder(
+            isLoaded: Bool = true, filter: String? = nil, justCleared: Bool = false, isCurrent: Bool = true,
+            workIsStopped: Bool = false
+        ) -> ListPlaceholder {
+            .make(
+                list: empty, isLoaded: isLoaded, filter: filter, justCleared: justCleared, isCurrent: isCurrent,
+                workIsStopped: workIsStopped)
+        }
+        let filtered = placeholder(filter: filter)
+        #expect(filtered.action == .clearFilter)
+        #expect(
+            filtered.description
+                == "The list shows only tasks in freeside marked “Waiting for a slot on Pool B”.")
+        #expect(placeholder(filter: filter, isCurrent: false).description.contains("last successful refresh"))
+        #expect(placeholder().title == "You're caught up")
+        #expect(placeholder(isCurrent: false).title == "No decisions waiting")
+        #expect(placeholder(workIsStopped: true).title == "No decisions waiting")
+        #expect(placeholder(isLoaded: false) == .nothingOpen)
+        #expect(ListPlaceholder.filterName(projectID: nil, narrowing: nil) == nil)
     }
 
     @Test func theToolsRowStatesTheFilter() {

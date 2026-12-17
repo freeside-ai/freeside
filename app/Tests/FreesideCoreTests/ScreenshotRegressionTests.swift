@@ -972,6 +972,19 @@
                                 onLeaveWorkStatus: {})
                         }))
             }
+            func filteredEmptyList() throws -> AnyView {
+                let store = InboxStore(client: APIClientFactory.mock(server: MockServer()))
+                store.replaceAll(with: [])
+                store.publish(.fresh)
+                store.selectProjectFilter("freeside")
+                store.selectNarrowing(.position(.notStarted))
+                return try AnyView(
+                    UnifiedListView(
+                        store: store, tasks: tasks, navigation: screenshotNavigation(selecting: nil),
+                        preferences: screenshotListPreferences(), drawsFilteredEmpty: true,
+                        lastUpdatedAt: screenshotNow
+                    ).screenshotContent(now: screenshotNow, sidebarHeight: 480))
+            }
             let draft = screenshotDraft(
                 source: "Add a /health endpoint returning the daemon version and uptime, with a test.\nKeep it cheap.")
             draft.draft.projectID = "freeside"
@@ -996,6 +1009,9 @@
                     Surface(
                         name: "unified-list-keyboard-focus" + suffix, width: 320, colorScheme: colorScheme,
                         view: AnyView(list(store).environment(\.listShowsKeyboardFocus, true))),
+                    Surface(
+                        name: "unified-list-phone-filtered-empty" + suffix, width: 390, colorScheme: colorScheme,
+                        view: filteredEmptyList()),
                     foot("unified-list-foot" + suffix, colorScheme, navigation: selected, showsWorkStatus: false),
                     foot("unified-list-foot-back" + suffix, colorScheme, navigation: workStatus, showsWorkStatus: true),
                     Surface(
@@ -4873,7 +4889,8 @@
                     lastUpdatedAt: stoppedFresh, reason: errorChainReason))
             let findingOnly = InboxStore(client: client)
             findingOnly.replaceAll(with: [AttentionFixtures.blockingSystemHealth()])
-            let clear = UnifiedListView.emptyNeedsYou(projectID: nil)
+            let clear = ListPlaceholder.caughtUp(
+                filter: nil, hasOtherRows: false, isCurrent: true, workIsStopped: true)
             for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
                 surfaces.append(
                     stoppedSurface(
@@ -4881,9 +4898,7 @@
                         operation: findingStopped, lastUpdatedAt: stoppedFresh, colorScheme: scheme,
                         paintsGround: true,
                         content: AnyView(
-                            UnavailableStateView(
-                                glyph: .inbox, title: clear.title, description: clear.description,
-                                seat: .detailColumn))))
+                            ReaderEmptyState(clear) { _ in }.emptyStateSeat(.detailColumn))))
                 try surfaces.append(
                     stoppedSurface(
                         name: "unattended-stopped-clear-phone" + suffix, width: 390,

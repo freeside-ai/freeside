@@ -30,13 +30,6 @@ struct UnifiedListView: View {
         store.loadState == .loaded ? list.needsYou.count : nil
     }
 
-    static func emptyNeedsYou(projectID: String?) -> (title: String, description: String) {
-        (
-            projectID == nil ? "Nothing needs you." : "Nothing in this project needs you.",
-            "Decisions you make will show up here."
-        )
-    }
-
     static func filterState(projectID: String?) -> String {
         switch projectID {
         case nil: "All Projects"
@@ -66,6 +59,7 @@ struct UnifiedListView: View {
     let preferences: ListSectionPreferences
     var launchProjectID: String?
     var newTaskBlockedReason: String?
+    var drawsFilteredEmpty = false
     var draftStore: NewTaskDraftStore?
     var lastUpdatedAt: Date?
     var lastAttemptAt: Date?
@@ -104,7 +98,8 @@ struct UnifiedListView: View {
             case .idle, .loading:
                 firstLoadView
             case .failed(let message):
-                UnavailableStateView(glyph: .inbox, title: "Couldn't load the list", description: message)
+                ReaderEmptyState(title: "Couldn't load the list", description: message)
+                    .emptyStateSeat(.pane)
             case .loaded:
                 VStack(spacing: 0) {
                     tools(list)
@@ -193,7 +188,7 @@ struct UnifiedListView: View {
                 lastAttemptAt: attemptedAt, now: now, locale: locale, timeZone: timeZone)
             if let hostStatus = hostDaemonStatus {
                 VStack(spacing: 14) {
-                    EmptyStateBlock(glyph: .inbox, title: title, description: description)
+                    ReaderEmptyState(title: title, description: description)
                     Text(hostStatus.headline)
                         .font(FreesideFont.readerContext)
                         .foregroundStyle(Color.inkDim)
@@ -204,7 +199,8 @@ struct UnifiedListView: View {
                 }
                 .emptyStateSeat(.pane)
             } else {
-                UnavailableStateView(glyph: .inbox, title: title, description: description)
+                ReaderEmptyState(title: title, description: description)
+                    .emptyStateSeat(.pane)
             }
         }
     }
@@ -342,6 +338,24 @@ struct UnifiedListView: View {
         #endif
     }
 
+    @ViewBuilder private func filteredEmpty(at now: Date) -> some View {
+        if drawsFilteredEmpty,
+            let filter = ListPlaceholder.filterName(projectID: store.projectID, narrowing: store.narrowing)
+        {
+            ReaderEmptyState(
+                .filteredEmpty(
+                    filter,
+                    isCurrent: UnattendedStoppedPresentation.isCurrent(
+                        freshness: store.freshness, lastUpdatedAt: lastUpdatedAt, now: now))
+            ) { _ in
+                navigation.recordOperatorNavigation()
+                store.clearListFilters()
+            }
+            .padding(.vertical, 40)
+            .frame(maxWidth: .infinity)
+        }
+    }
+
     @ViewBuilder
     private func rows(_ list: UnifiedList) -> some View {
         let names = TaskDisplay.ambiguousTaskIDs(list.rows.compactMap(\.taskSnapshot))
@@ -350,6 +364,7 @@ struct UnifiedListView: View {
             List {
                 needsYouLines(list, ambiguousTaskIDs: names, selection: selection)
                 sectionLines(list, ambiguousTaskIDs: names, selection: selection)
+                if list.rows.isEmpty { filteredEmpty(at: pinnedNow ?? .now).unifiedListLine() }
                 if dynamicTypeSize.isAccessibilitySize { lastUpdatedLine.unifiedListLine() }
             }
             .listStyle(.plain)
@@ -361,6 +376,7 @@ struct UnifiedListView: View {
                         VStack(spacing: 0) {
                             LazyVStack(spacing: 0) {
                                 needsYouLines(list, ambiguousTaskIDs: names, selection: selection)
+                                if list.rows.isEmpty { filteredEmpty(at: pinnedNow ?? .now).unifiedListLine() }
                             }
                             Spacer(minLength: 0)
                             LazyVStack(spacing: 0) {
@@ -651,6 +667,7 @@ struct UnifiedListView: View {
             if !list.needsYou.isEmpty {
                 screenshotRows(list.needsYou, false)
             }
+            if list.rows.isEmpty { filteredEmpty(at: now).unifiedListLine() }
             if sidebarHeight != nil {
                 Spacer(minLength: 0)
             }
