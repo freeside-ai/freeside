@@ -6,6 +6,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -14,6 +15,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
+	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
 func TestScheduledPassCollectsEveryPool(t *testing.T) {
@@ -139,6 +141,53 @@ func TestFailedRefreshKeepsReadingsAndBacksOff(t *testing.T) {
 		f.collector.set(reports("five_hour"))
 		if ok := f.refresh(sharedPool); ok.Outcome != OutcomeCollected {
 			t.Fatalf("outcome after backoff = %s", ok.Outcome)
+		}
+	})
+}
+
+func TestALapseFoundByTheReadingKeepsTheReasonItFailed(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const enrollment, pool = domain.ClientEnrollmentID("enroll-agy"), domain.UsagePoolID("pool-agy")
+		f := newStoppedFixture(t)
+		at := time.Now().UTC()
+		if err := f.st.Write(t.Context(), func(tx *store.WriteTx) error {
+			if err := tx.RecordAuthIdentity(t.Context(), domain.AuthIdentity{
+				ID: "auth-agy", Provider: domain.AuthProviderGoogle, AccountBinding: "acct-agy", UsagePool: string(pool),
+				AuthStoreMutationLease: true, Enabled: true,
+			}, at); err != nil {
+				return err
+			}
+			return tx.RecordClientEnrollment(t.Context(), domain.ClientEnrollment{
+				ID: enrollment, AuthIdentityID: "auth-agy", HarnessClient: domain.HarnessClientAntigravityCLI,
+				Route: "google-antigravity", AuthMethod: domain.AuthMethodCLIHeld,
+				CredentialMode: domain.CredentialSubscriptionContained, RefreshStrategy: domain.RefreshExternal,
+				AccountBinding: "acct-agy",
+			}, at)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		storetest.SignInAntigravity(
+			t, f.st, enrollment, domain.DaemonHostID, "agy-home", at, domain.AntigravityCallUsageReading)
+		f.start()
+		f.coord.collectors[domain.HarnessClientAntigravityCLI] = f.collector
+		f.collector.set(func(request runnerio.UsageCollectionRequest) (runnerio.UsageCollection, error) {
+			if err := f.st.WriteInternal(context.Background(), func(tx *store.InternalTx) error {
+				return tx.RecordSignInLapse(context.Background(), domain.SignInLapse{
+					EnrollmentID: request.Enrollment.ID, Generation: request.Generation, ObservedAt: time.Now().UTC(),
+				})
+			}); err != nil {
+				return runnerio.UsageCollection{}, err
+			}
+			return runnerio.UsageCollection{}, errors.New("signed out")
+		})
+		if got := f.refresh(pool); got.Outcome != OutcomeFailed || got.Observation.LastAttempt.Detail != "signed out" {
+			t.Fatalf("report = %+v, want the failure that found the lapse", got)
+		}
+		time.Sleep(DefaultBackoffBase)
+		if got := f.refresh(pool); got.Outcome != OutcomeFailed ||
+			!strings.Contains(got.Observation.LastAttempt.Detail, "freesided auth re-enroll") {
+			t.Fatalf("report after the lapse = %+v, want it to say to sign in again", got)
 		}
 	})
 }

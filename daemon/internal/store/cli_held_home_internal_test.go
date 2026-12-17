@@ -258,6 +258,70 @@ func TestOneAccountsLimitCoversItsLaunchesOnEveryHost(t *testing.T) {
 	}
 }
 
+func TestUsageSampleUsesOneEligibleHost(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s := twoHostSignIns(t)
+	addCapHost(t, s, "attic")
+	signInAntigravityOn(t, s, "attic", 3)
+	if err := recordApproval(s, 3, domain.AntigravityCallReview); err != nil {
+		t.Fatal(err)
+	}
+	sampled := func() (generation int) {
+		t.Helper()
+		if err := s.Read(ctx, func(tx *ReadTx) error {
+			current, err := tx.UsageSampleGeneration(ctx, "enroll-1")
+			generation = current.Ordinal
+			return err
+		}); err != nil && !errors.Is(err, ErrNotFound) {
+			t.Fatal(err)
+		}
+		return generation
+	}
+	requireSampled := func(when string, want int) {
+		t.Helper()
+		if got := sampled(); got != want {
+			t.Fatalf("%s: sampled under generation %d, want %d", when, got, want)
+		}
+	}
+	requireSampled("the daemon's host is eligible", 1)
+	setCapHostCondition(t, s, domain.DaemonHostID, domain.ExecutionHostMemoryPressure)
+	requireSampled("the daemon's host is short of memory", 1)
+	inSignInTx(t, s, func(ctx context.Context, tx *InternalTx) error {
+		return tx.RecordSignInLapse(ctx, domain.SignInLapse{EnrollmentID: "enroll-1", Generation: 1, ObservedAt: cordonedCapAt})
+	})
+	requireSampled("attic is approved for reviews alone", 2)
+	signInAntigravityOn(t, s, "attic", 4)
+	if err := recordApproval(s, 4, domain.AntigravityCallUsageReading); err != nil {
+		t.Fatal(err)
+	}
+	requireSampled("attic has the lowest id", 4)
+	setCapHostCondition(t, s, "attic", domain.ExecutionHostUnreachable)
+	requireSampled("attic is away", 2)
+	setCapHostCondition(t, s, signInStudio, domain.ExecutionHostLost)
+	requireSampled("no host is open", 0)
+}
+
+func TestUsageReadingNeedsTheCurrentSignInOfItsOwnHost(t *testing.T) {
+	t.Parallel()
+	s := twoHostSignIns(t)
+	record := func(generation int, at time.Time) error {
+		reading := collectorReading("five_hour", generation)
+		reading.ObservedAt = at
+		return writeObservation(s, t, collectedObservation(reading), at)
+	}
+	if err := record(1, observationAt); err != nil {
+		t.Fatalf("a reading under the daemon host's sign-in, not the account's latest: %v", err)
+	}
+	signInAntigravityOn(t, s, signInStudio, 3)
+	if err := record(2, observationAt.Add(time.Hour)); !errors.Is(err, ErrReadingGenerationReplaced) {
+		t.Fatalf("a reading under studio's old sign-in = %v, want ErrReadingGenerationReplaced", err)
+	}
+	if err := record(3, observationAt.Add(time.Hour)); err != nil {
+		t.Fatalf("a reading under studio's new sign-in: %v", err)
+	}
+}
+
 func TestAntigravityCallGateRefusesAnotherHostsGenerationAndAnotherKind(t *testing.T) {
 	t.Parallel()
 	s := approvedAntigravityStore(t, domain.AntigravityCallReview)
