@@ -104,7 +104,8 @@ def parse_signpost_rows(path, columns, rows):
     name_idx = columns["name"]
     cat_idx = columns["category"]
     sub_idx = columns["subsystem"]
-    min_cols = max(dur_idx, name_idx, cat_idx, sub_idx) + 1
+    end_idx = columns.get("end-process", -1)
+    min_cols = max(dur_idx, name_idx, cat_idx, sub_idx, end_idx) + 1
 
     id_map = {}
     grouped = {}
@@ -116,6 +117,8 @@ def parse_signpost_rows(path, columns, rows):
             raise ParseError(f"{path}: signpost row has {len(children)} columns, expected at least {min_cols}")
         subsystem = cell_text(children[sub_idx], id_map)
         if subsystem != TARGET_SUBSYSTEM:
+            continue
+        if end_idx >= 0 and resolve_elem(children[end_idx], id_map).tag == "sentinel":
             continue
         category = cell_text(children[cat_idx], id_map)
         name = cell_text(children[name_idx], id_map)
