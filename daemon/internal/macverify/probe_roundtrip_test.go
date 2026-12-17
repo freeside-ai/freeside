@@ -8,8 +8,8 @@ import (
 	"testing"
 )
 
+//nolint:paralleltest // Serial: a child another test forks briefly holds this test's sockets, which keeps the port busy.
 func TestTCPRoundTripLeavesNoTimeWaitOnThePort(t *testing.T) {
-	t.Parallel()
 	port := portBelowEphemeralRanges(t)
 	if err := tcpRoundTrip(net.JoinHostPort("127.0.0.1", strconv.Itoa(port))); err != nil {
 		t.Fatal(err)
