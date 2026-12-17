@@ -115,11 +115,12 @@ func TestProveRebaseRefusesRewrittenHeads(t *testing.T) {
 			detail: "range-diff does not pair",
 		},
 		{
-			name: "newer base",
+			name: "newer base the target branch never held",
 			rewrite: func(t *testing.T, f *rebaseFixture, work string) {
-				newer := f.remote.commitOn(t, "main", "newer.txt", "newer\n")
-				gitOut(t, work, "checkout", "-B", "landing", f.reviewedHead)
-				gitOut(t, work, "rebase", newer)
+				gitOut(t, work, "checkout", "-q", "-B", "untrusted", f.reviewedBase)
+				writeAndCommit(t, work, "newer.txt", "newer\n", "main: newer.txt")
+				gitOut(t, work, "checkout", "-q", "-B", "landing", f.reviewedHead)
+				gitOut(t, work, "rebase", "untrusted")
 			},
 			detail: "range-diff does not pair",
 		},
