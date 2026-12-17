@@ -5906,3 +5906,22 @@ finish before the merge it is needed for.
 
 (Planned in #4807; the owner accepts the revision by merging its pull request;
 [decision note](../../devlog/2026-12-17-1053-rebase-onto-newer-base.md).)
+
+## Revision 176 ("Adopt Proven Vendor CLI Updates Under an Owner Policy"):
+
+1. **The owner of a local `prod` may let the daemon adopt a newer Claude or
+   Codex CLI build without a command** (Section
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), Unattended
+   CLI Updates). The setting is off by default, names each CLI, and covers only
+   the daemon's own host. Until now only the owner could change a pin.
+2. **The daemon proves a build before it replaces a working pin**, and proves
+   it again after the restart, before new work starts.
+3. **The daemon may restart itself for such an update, and only for that**
+   (Section [10](../plan.md#10-operations-and-onboarding), Environments).
+
+Rejected: re-pinning at start, which would trust whatever an updater
+installed before anything proved it; and adopting on a signature alone, which
+also covers an old release.
+
+(Planned in #4833; the owner accepts the revision by merging its pull request;
+[decision note](../../devlog/2026-12-17-1240-adopt-proven-cli-updates.md).)
