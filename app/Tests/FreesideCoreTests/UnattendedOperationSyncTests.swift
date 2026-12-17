@@ -216,6 +216,10 @@ struct UnattendedOperationSyncTests {
         let server = MockServer(items: [])
         let coordinator = await drainingCoordinator(server)
         #expect(coordinator.updateDrainProgress == .workRunning)
+        #expect(
+            coordinator.unattendedStoppedMessage()
+                == "The daemon has paused new launches for an update. Work is still running. "
+                + "You can still submit tasks.")
         let cursors = try #require(coordinator.cursors)
 
         await server.setRestartBlockers([])
@@ -259,6 +263,9 @@ struct UnattendedOperationSyncTests {
 
         #expect(coordinator.updateDrainProgress == nil)
         #expect(coordinator.store.freshness == .fresh)
+        #expect(
+            coordinator.unattendedStoppedMessage()
+                == "The daemon has paused new launches for an update. You can still submit tasks.")
     }
 
     @Test func anUnansweredReadinessReadNeitherBlocksSyncNorOutlivesItsRound() async throws {
@@ -340,14 +347,23 @@ struct UnattendedStoppedPresentationTests {
         admission: Components.Schemas.UnattendedAdmission = .stopped,
         freshness: InboxStore.Freshness = .fresh,
         age: TimeInterval = 5,
+        updateDrainProgress: UpdateDrainProgress? = nil,
         reason: String? = "An open item",
         diagnosticCode: String? = nil
     ) -> UnattendedStoppedPresentation? {
         .make(
             operation: .init(admission: admission, stops: stops), freshness: freshness,
             lastUpdatedAt: Self.now.addingTimeInterval(-age), now: Self.now,
+            updateDrainProgress: updateDrainProgress,
             reason: { _ in reason }, diagnosticCode: { _ in diagnosticCode })
     }
+
+    private static let operatorStop = Components.Schemas.UnattendedStop(
+        kind: .operator_stop, item_id: "notice", command_id: "cmd", since: now)
+    private static let finding = Components.Schemas.UnattendedStop(
+        kind: .blocking_system_health, item_id: "finding", command_id: nil, since: now)
+    private static let drain = Components.Schemas.UnattendedStop(
+        kind: .update_drain, item_id: nil, command_id: nil, since: now)
 
     @Test func startChecksAloneReadAsCheckingWithNothingToPress() throws {
         let checks = Components.Schemas.UnattendedStop(
@@ -427,13 +443,83 @@ struct UnattendedStoppedPresentationTests {
         #expect(long.itemID == "finding")
     }
 
-    @Test func anUpdateDrainReadsAsTheGenericStop() throws {
+    @Test func anUpdateDrainNamesTheUpdate() throws {
         let presentation = try #require(
             make([.init(kind: .update_drain, item_id: nil, command_id: nil, since: Self.now)]))
-        #expect(presentation.cause == .unspecified)
+        #expect(presentation.cause == .updateDrain)
+        #expect(presentation.keyword == "Stopped")
+        #expect(presentation.tone == .wax)
         #expect(presentation.itemID == nil)
-        #expect(presentation.message == "Unattended operation is stopped.")
+        #expect(
+            presentation.message
+                == "The daemon has paused new launches for an update. You can still submit tasks.")
         #expect(presentation.actionTitle == "Open System Health")
+    }
+
+    @Test func aCurrentDrainReportsItsProgress() throws {
+        let running = try #require(make([Self.drain], updateDrainProgress: .workRunning))
+        #expect(
+            running.message
+                == "The daemon has paused new launches for an update. Work is still running. "
+                + "You can still submit tasks.")
+        let idle = try #require(make([Self.drain], updateDrainProgress: .noWorkReported))
+        #expect(
+            idle.message
+                == "The daemon has paused new launches for an update. It reports no running work. "
+                + "You can still submit tasks.")
+    }
+
+    @Test func aStaleDrainIsPastNeutralAndSilentOnProgress() throws {
+        let stale = SyncCoordinator.stalenessThreshold
+        let lone = try #require(make([Self.drain], age: stale, updateDrainProgress: .workRunning))
+        #expect(lone.tone == .neutral)
+        #expect(
+            lone.message
+                == "At the last successful refresh, the daemon had paused new launches for an update.")
+        let mixed = try #require(
+            make(
+                [Self.operatorStop, Self.finding, Self.drain], age: stale, updateDrainProgress: .workRunning))
+        #expect(
+            mixed.message
+                == "At the last successful refresh, unattended operation was stopped by operator decision. "
+                + "The daemon had also paused new launches for an update. 1 other stop was in force.")
+        #if os(macOS)
+            #expect(DaemonMenuPanel.StoppedNotice(lone).tone == .neutral)
+        #endif
+    }
+
+    @Test func anotherStopLeadsADrainAndKeepsItsAction() throws {
+        let decided = try #require(
+            make([Self.operatorStop, Self.drain], updateDrainProgress: .workRunning))
+        #expect(decided.cause == .operatorStop)
+        #expect(decided.itemID == "notice")
+        #expect(decided.actionTitle == "Review to Resume")
+        #expect(
+            decided.message
+                == "Unattended operation is stopped by operator decision. "
+                + "The daemon has also paused new launches for an update. Work is still running.")
+
+        let found = try #require(make([Self.finding, Self.finding, Self.drain]))
+        #expect(found.cause == .blockingFinding)
+        #expect(found.itemID == "finding")
+        #expect(found.actionTitle == "Open Finding")
+        #expect(
+            found.message
+                == "Unattended operation is stopped by a system health finding. "
+                + "The daemon has also paused new launches for an update. 1 other stop is in force.")
+    }
+
+    @Test func anUnknownStopKeepsTheGenericWordsBesideADrain() throws {
+        let unknown = Components.Schemas.UnattendedStop(
+            kind: .unknown, item_id: nil, command_id: nil, since: Self.now)
+        let lone = try #require(make([unknown]))
+        #expect(lone.cause == .unspecified)
+        #expect(lone.message == "Unattended operation is stopped.")
+        let mixed = try #require(make([unknown, Self.drain]))
+        #expect(
+            mixed.message
+                == "Unattended operation is stopped. "
+                + "The daemon has also paused new launches for an update.")
     }
 
     @Test func aStopWhoseItemIsNotOpenHereOffersSystemHealth() throws {

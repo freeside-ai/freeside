@@ -37,6 +37,7 @@ struct SettingsSync {
     let unresolvedActionCount: Int
     let store: InboxStore
     let unattendedOperation: Components.Schemas.UnattendedOperationSnapshot?
+    let updateDrainProgress: UpdateDrainProgress?
 
     var findings: SystemHealthFindings {
         SystemHealthFindings(open: store.openSnapshots, closed: store.closedSnapshots)
@@ -439,7 +440,8 @@ struct SettingsPaneView: View {
         case .systemHealth:
             if let sync {
                 SystemHealthPane(
-                    findings: sync.findings, operation: sync.unattendedOperation, freshness: sync.freshness,
+                    findings: sync.findings, operation: sync.unattendedOperation,
+                    updateDrainProgress: sync.updateDrainProgress, freshness: sync.freshness,
                     lastUpdatedAt: sync.lastUpdatedAt, client: client, openFinding: openFinding,
                     preferences: ListSectionPreferences(defaults: listDefaults)
                 )

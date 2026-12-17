@@ -6,6 +6,7 @@ struct UnattendedStoppedPresentation: Equatable {
         case operatorStop
         case blockingFinding
         case startChecks
+        case updateDrain
         case unspecified
     }
 
@@ -13,7 +14,10 @@ struct UnattendedStoppedPresentation: Equatable {
 
     let cause: Cause
     let itemID: String?
+    let since: Date?
     let additionalStops: Int
+    let alsoDraining: Bool
+    let drainProgress: UpdateDrainProgress?
     let isCurrent: Bool
 
     @MainActor
@@ -22,12 +26,15 @@ struct UnattendedStoppedPresentation: Equatable {
         freshness: InboxStore.Freshness,
         lastUpdatedAt: Date?,
         now: Date,
+        updateDrainProgress: UpdateDrainProgress? = nil,
         reason: (String) -> String?,
         diagnosticCode: (String) -> String?
     ) -> Self? {
         guard let operation, operation.admission == .stopped || !operation.stops.isEmpty
         else { return nil }
-        let first = operation.stops.first
+        let otherThanDrain = operation.stops.filter { $0.kind != .update_drain }
+        let isDraining = otherThanDrain.count < operation.stops.count
+        let first = otherThanDrain.first ?? operation.stops.first
         let cause: Cause
         switch first?.kind {
         case .operator_stop: cause = .operatorStop
@@ -36,14 +43,19 @@ struct UnattendedStoppedPresentation: Equatable {
                 operation.stops.count == 1
                 && first?.item_id.flatMap(diagnosticCode) == startChecksDiagnostic
             cause = runsStartChecks ? .startChecks : .blockingFinding
-        case .update_drain?, .unknown?, nil: cause = .unspecified
+        case .update_drain: cause = .updateDrain
+        case .unknown?, nil: cause = .unspecified
         }
         let itemIsOpen = first?.item_id.flatMap(reason) != nil
+        let isCurrent = Self.isCurrent(freshness: freshness, lastUpdatedAt: lastUpdatedAt, now: now)
         return .init(
             cause: cause,
             itemID: itemIsOpen ? first?.item_id : nil,
-            additionalStops: max(0, operation.stops.count - 1),
-            isCurrent: isCurrent(freshness: freshness, lastUpdatedAt: lastUpdatedAt, now: now))
+            since: first?.since,
+            additionalStops: max(0, otherThanDrain.count - 1),
+            alsoDraining: isDraining && cause != .updateDrain,
+            drainProgress: isDraining && isCurrent ? updateDrainProgress : nil,
+            isCurrent: isCurrent)
     }
 
     @MainActor
@@ -60,7 +72,7 @@ struct UnattendedStoppedPresentation: Equatable {
     var tone: Notice.Tone { isCurrent && cause != .startChecks ? .wax : .neutral }
 
     var message: String {
-        var text: String
+        let text: String
         switch (cause, isCurrent) {
         case (.operatorStop, true):
             text = "Unattended operation is stopped by operator decision."
@@ -82,17 +94,44 @@ struct UnattendedStoppedPresentation: Equatable {
             text =
                 "At the last successful refresh, "
                 + "the daemon was running its start-up checks."
+        case (.updateDrain, true):
+            text = "The daemon has paused new launches for an update." + drainDetail
+        case (.updateDrain, false):
+            text =
+                "At the last successful refresh, "
+                + "the daemon had paused new launches for an update."
         case (.unspecified, true):
             text = "Unattended operation is stopped."
         case (.unspecified, false):
             text = "At the last successful refresh, unattended operation was stopped."
         }
-        if additionalStops == 1 {
-            text += " 1 other stop is in force."
-        } else if additionalStops > 1 {
-            text += " \(additionalStops) other stops are in force."
+        return text + trailingSentences(otherStops: additionalStops)
+    }
+
+    func trailingSentences(otherStops: Int) -> String {
+        var text = ""
+        if alsoDraining {
+            text += " The daemon \(isCurrent ? "has" : "had") also paused new launches for an update."
+            text += drainProgressSentence
+        }
+        if otherStops == 1 {
+            text += " 1 other stop \(isCurrent ? "is" : "was") in force."
+        } else if otherStops > 1 {
+            text += " \(otherStops) other stops \(isCurrent ? "are" : "were") in force."
         }
         return text
+    }
+
+    var drainDetail: String {
+        isCurrent ? drainProgressSentence + " You can still submit tasks." : ""
+    }
+
+    private var drainProgressSentence: String {
+        switch drainProgress {
+        case .workRunning: " Work is still running."
+        case .noWorkReported: " It reports no running work."
+        case nil: ""
+        }
     }
 
     var actionTitle: String? {
@@ -106,6 +145,7 @@ struct UnattendedStoppedIndicator: View {
     let operation: Components.Schemas.UnattendedOperationSnapshot?
     let freshness: InboxStore.Freshness
     let lastUpdatedAt: Date?
+    var updateDrainProgress: UpdateDrainProgress?
     let reason: (String) -> String?
     var diagnosticCode: (String) -> String? = { _ in nil }
     let onOpenSystemHealth: ((String?) -> Void)?
@@ -117,7 +157,8 @@ struct UnattendedStoppedIndicator: View {
         ) { context in
             if let presentation = UnattendedStoppedPresentation.make(
                 operation: operation, freshness: freshness,
-                lastUpdatedAt: lastUpdatedAt, now: context.date, reason: reason,
+                lastUpdatedAt: lastUpdatedAt, now: context.date,
+                updateDrainProgress: updateDrainProgress, reason: reason,
                 diagnosticCode: diagnosticCode)
             {
                 row(presentation)
@@ -163,7 +204,7 @@ extension SyncCoordinator {
     func unattendedStoppedPresentation(at now: Date) -> UnattendedStoppedPresentation? {
         UnattendedStoppedPresentation.make(
             operation: unattendedOperation, freshness: store.freshness,
-            lastUpdatedAt: lastUpdatedAt, now: now,
+            lastUpdatedAt: lastUpdatedAt, now: now, updateDrainProgress: updateDrainProgress,
             reason: { [store] in store.openItemReason($0) },
             diagnosticCode: { [store] in store.openItemDiagnosticCode($0) })
     }
@@ -181,14 +222,15 @@ extension SyncCoordinator {
         @MainActor
         public init?(coordinator: SyncCoordinator, now: Date = .now) {
             guard let presentation = coordinator.unattendedStoppedPresentation(at: now) else { return nil }
-            if presentation.cause == .startChecks {
-                self.init(startChecksSentence: presentation.message)
-            } else {
-                self.init(
-                    sentence: presentation.message,
-                    actionTitle: presentation.actionTitle,
-                    itemID: presentation.itemID)
-            }
+            self.init(presentation)
+        }
+
+        init(_ presentation: UnattendedStoppedPresentation) {
+            keyword = presentation.keyword
+            tone = presentation.tone
+            sentence = presentation.message
+            actionTitle = presentation.actionTitle
+            itemID = presentation.itemID
         }
     }
 #endif

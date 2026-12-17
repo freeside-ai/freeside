@@ -58,6 +58,9 @@
 
         private let canvasWidth: CGFloat = 960
         private static let detailColumnWidth = DecisionCardComposition.Scale.columnCap + 48
+        private static let updateDrainStop = Components.Schemas.UnattendedStop(
+            kind: .update_drain, item_id: nil, command_id: nil,
+            since: AttentionFixtures.createdInstant.addingTimeInterval(17 * 3_600))
         private let baselineOperatingSystemKey = "macOS-27.2"
         private let screenshotNow = AttentionFixtures.createdInstant.addingTimeInterval(18 * 3_600)
         private let screenshotTimeZone = TimeZone(identifier: "UTC") ?? .current
@@ -1612,6 +1615,7 @@
                 workflow: WorkflowPolicyModel = workflow,
                 store: InboxStore = store, hosts: ExecutionHostsModel = unservedHosts,
                 unattendedOperation: Components.Schemas.UnattendedOperationSnapshot? = healthStopped,
+                updateDrainProgress: UpdateDrainProgress? = nil,
                 age: TimeInterval = 120
             ) -> SettingsSync {
                 SettingsSync(
@@ -1620,7 +1624,7 @@
                     lastUpdatedAt: screenshotNow.addingTimeInterval(-age), revision: 4812,
                     projects: ["freeside-ai/freeside", "freeside-ai/teloleo", "free-skills"],
                     deviceID: DeviceIdentity.mock.deviceID, unresolvedActionCount: 0, store: store,
-                    unattendedOperation: unattendedOperation)
+                    unattendedOperation: unattendedOperation, updateDrainProgress: updateDrainProgress)
             }
             let historyDefaults = try #require(
                 UserDefaults(suiteName: "FreesideScreenshotHistory-\(UUID().uuidString)"))
@@ -1707,6 +1711,25 @@
                                 since: startChecks.item.created_at)
                         ]),
                     age: 30)
+                let drainSync = settingsSync(
+                    devicesModel, store: noFindings,
+                    unattendedOperation: .init(admission: .stopped, stops: [Self.updateDrainStop]),
+                    updateDrainProgress: .noWorkReported, age: 30)
+                let findingDrainSync = settingsSync(
+                    devicesModel, store: healthStore,
+                    unattendedOperation: .init(
+                        admission: .stopped, stops: healthStopped.stops + [Self.updateDrainStop]),
+                    updateDrainProgress: .workRunning, age: 30)
+                for (state, sync) in [("", drainSync), ("-finding", findingDrainSync)] {
+                    surfaces += [
+                        Surface(
+                            name: "system-health-update-drain" + state + suffix, width: 760, colorScheme: scheme,
+                            view: settingsWindow(.systemHealth, sync: sync)),
+                        Surface(
+                            name: "system-health-update-drain" + state + "-phone" + suffix, width: 390,
+                            colorScheme: scheme, view: phonePane(.systemHealth, sync: sync)),
+                    ]
+                }
                 surfaces += [
                     Surface(
                         name: "system-health-start-checks" + suffix, width: 760, colorScheme: scheme,
@@ -4621,6 +4644,10 @@
                         item_id: "system-health-daemon-durable-stop-7",
                         command_id: nil, since: AttentionFixtures.createdInstant)
                 ])
+            let updateDrained = Components.Schemas.UnattendedOperationSnapshot(
+                admission: .stopped, stops: [Self.updateDrainStop])
+            let operatorStoppedWhileDrained = Components.Schemas.UnattendedOperationSnapshot(
+                admission: .stopped, stops: operatorStopped.stops + [Self.updateDrainStop])
             func stoppedSurface(
                 name: String, width: CGFloat,
                 freshness: InboxStore.Freshness = .fresh,
@@ -4628,6 +4655,7 @@
                 lastUpdatedAt: Date,
                 reason: String? = "The daemon stopped unattended operation after repeated restarts",
                 diagnosticCode: String? = nil,
+                updateDrainProgress: UpdateDrainProgress? = nil,
                 colorScheme: ColorScheme = .light,
                 paintsGround: Bool = false,
                 content: AnyView = AnyView(Text("Inbox").padding())
@@ -4636,7 +4664,7 @@
                 let notices = StandingNotices(
                     saveWarning: nil, onDismissSaveWarning: {},
                     freshness: freshness, lastUpdatedAt: lastUpdatedAt, onRePair: nil,
-                    operation: operation,
+                    operation: operation, updateDrainProgress: updateDrainProgress,
                     reason: { _ in reason },
                     diagnosticCode: { _ in diagnosticCode },
                     onOpenSystemHealth: { _ in },
@@ -4686,6 +4714,27 @@
                             name: "unattended-stopped-system-health" + suffix + schemeSuffix, width: width,
                             operation: operatorStopped, lastUpdatedAt: stoppedFresh, reason: nil,
                             colorScheme: scheme, paintsGround: true))
+                }
+            }
+            for (suffix, width) in [("", Self.detailColumnWidth), ("-phone", CGFloat(390))] {
+                for (schemeSuffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
+                    surfaces += [
+                        stoppedSurface(
+                            name: "unattended-stopped-update-drain" + suffix + schemeSuffix, width: width,
+                            operation: updateDrained, lastUpdatedAt: stoppedFresh,
+                            updateDrainProgress: .workRunning,
+                            colorScheme: scheme, paintsGround: true),
+                        stoppedSurface(
+                            name: "unattended-stopped-update-drain-stale" + suffix + schemeSuffix, width: width,
+                            operation: updateDrained, lastUpdatedAt: stoppedStale,
+                            colorScheme: scheme, paintsGround: true),
+                        stoppedSurface(
+                            name: "unattended-stopped-update-drain-operator" + suffix + schemeSuffix,
+                            width: width,
+                            operation: operatorStoppedWhileDrained, lastUpdatedAt: stoppedFresh,
+                            updateDrainProgress: .noWorkReported,
+                            colorScheme: scheme, paintsGround: true),
+                    ]
                 }
             }
             for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
@@ -4868,6 +4917,35 @@
                                     itemID: AttentionFixtures.blockingSystemHealth().item.id),
                                 actions: panelActions))))
             }
+            for (name, operation) in [
+                ("menu-panel-update-drain", updateDrained),
+                ("menu-panel-update-drain-operator", operatorStoppedWhileDrained),
+            ] {
+                let presentation = try #require(
+                    UnattendedStoppedPresentation.make(
+                        operation: operation, freshness: .fresh, lastUpdatedAt: screenshotNow,
+                        now: screenshotNow, updateDrainProgress: .workRunning, reason: { $0 },
+                        diagnosticCode: { _ in nil }))
+                for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
+                    surfaces.append(
+                        Surface(
+                            name: name + suffix,
+                            width: 320,
+                            colorScheme: scheme,
+                            view: AnyView(
+                                DaemonMenuPanel(
+                                    state: .running(panelHealth, restartObserved: false),
+                                    actionError: nil,
+                                    needsYou: .init(rows: 6),
+                                    unattendedStopped: .init(presentation),
+                                    actions: panelActions))))
+                }
+            }
+            let startChecksPresentation = try #require(
+                UnattendedStoppedPresentation.make(
+                    operation: findingStopped, freshness: .fresh, lastUpdatedAt: screenshotNow,
+                    now: screenshotNow, reason: { $0 },
+                    diagnosticCode: { _ in UnattendedStoppedPresentation.startChecksDiagnostic }))
             surfaces.append(
                 Surface(
                     name: "menu-panel-start-checks",
@@ -4878,9 +4956,7 @@
                             actionError: nil,
                             needsYou: .init(rows: 6),
                             systemHealth: .init(open: 1),
-                            unattendedStopped: .init(
-                                startChecksSentence: "The daemon is running its start-up checks. "
-                                    + "New work waits until they finish."),
+                            unattendedStopped: .init(startChecksPresentation),
                             actions: panelActions))))
             surfaces.append(
                 Surface(

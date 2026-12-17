@@ -138,6 +138,7 @@ public struct FreesideRootView: View {
             lastUpdatedAt: coordinator.lastUpdatedAt,
             onRePair: bannerRePair(coordinator.store.freshness),
             operation: coordinator.unattendedOperation,
+            updateDrainProgress: coordinator.updateDrainProgress,
             reason: { coordinator.store.openItemReason($0) },
             diagnosticCode: { coordinator.store.openItemDiagnosticCode($0) },
             onOpenSystemHealth: openSystemHealth,
@@ -605,7 +606,8 @@ public struct FreesideRootView: View {
                     taskStops: coordinator.pendingTaskStops.values,
                     taskCompletions: coordinator.pendingTaskCompletions.values,
                     taskDeletions: coordinator.pendingTaskDeletions.values),
-                store: coordinator.store, unattendedOperation: coordinator.unattendedOperation)
+                store: coordinator.store, unattendedOperation: coordinator.unattendedOperation,
+                updateDrainProgress: coordinator.updateDrainProgress)
         }
 
         @ViewBuilder
