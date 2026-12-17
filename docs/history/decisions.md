@@ -5831,3 +5831,39 @@ doesn't show which home it wrote in a way the new check can trust.
 (Contract #4720, 2026-12-16, which the owner approved splitting from #4638;
 the owner accepts the revision by merging its pull request;
 [decision note](../../devlog/2026-12-16-2200-antigravity-sign-in-per-host.md).)
+
+## Revision 173 ("Optional Signed Distribution Before APNs"):
+
+1. **Signed distribution no longer waits for APNs** (Section
+   [10](../plan.md#10-operations-and-onboarding)). Revision 26 tied the paid Apple
+   Developer Program to Phase 2's APNs. A publisher may now use it earlier, for
+   Developer ID signing and notarization. APNs stays in Phase 2. The source
+   installer stays the primary path, with free provisioning as its default, and
+   nobody needs a paid account to build, run, or download Freeside.
+2. **One signed feed has two channels,** `stable` and `main` (canary). Each
+   carries the Mac bundle with its daemon, and the execution-host launcher.
+3. **The operator starts an in-app update; the app and launchd carry it out**
+   (Sections [5.2](../plan.md#52-the-daemon-and-its-supervisor) and
+   [10](../plan.md#10-operations-and-onboarding)). This adds a production lifecycle path
+   that no proof delegation covers. The daemon still never replaces itself.
+4. **A root-owned applier may replace a host's launcher** (Section
+   [5.7](../plan.md#57-runners-the-cordon-handoff-gate-and-operating-modes), Execution
+   Hosts). Until now only the fleet repository could. The applier trusts the
+   launcher's own Apple signature, notarization, and signed sequence, never the
+   feed. Hosts follow a control plane that has already reopened.
+5. **Recovery has two limits.** A checkpointed update that never reopened may
+   restore its bundle and database, as revision 116 set. A host may restore its
+   one prior launcher only after a failed local hello immediately after the
+   swap. That is a new, narrow exception to the no-downgrade rule.
+
+Still the owner's to decide: who distributes releases, and who holds the
+signing keys. No signed release exists until both are recorded.
+
+Rejected: keeping paid membership tied to APNs; a second, Freeside-specific
+signature for host launchers; updating hosts before the control plane; and
+restoring old data after the new build has lifted the drain.
+
+(Owner; contract #4859, 2026-12-17, following the owner's decisions of
+2026-12-10 on tracker #3113; the owner accepts the revision by merging its pull
+request;
+[decision note](../../devlog/2026-12-17-0827-optional-signed-distribution.md).)
