@@ -40,4 +40,11 @@ import Testing
             WorkHoursView.dayName(date, weekday: false, now: now, locale: locale, timeZone: .gmt) == "Dec 31, 2026")
     }
 
+    @Test func aShortHoldStaysVisibleAndTheDayStillFitsItsTrack() {
+        let widths = WorkHoursView.segmentWidths([36_000, 30, 0, 3_600], scale: 39_630, width: 100, minimum: 3)
+        #expect(widths[1] >= 3)
+        #expect(widths[2] == 0)
+        #expect(widths.reduce(0, +) <= 100.000_1)
+        #expect(widths[0] > widths[3])
+    }
 }

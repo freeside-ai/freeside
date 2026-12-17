@@ -1087,11 +1087,15 @@
             let tasks = WorkStatusFixtures.tasks()
             let store = InboxStore(client: APIClientFactory.mock(server: MockServer()))
             store.replaceAll(with: WorkStatusFixtures.openItems())
+            let list = UnifiedList(open: store.openSnapshots, closed: [], tasks: tasks, projectFilter: nil)
+            let scope = WorkStatusView.ProjectScope(
+                projects: list.knownProjects, offersNoProject: list.offersNoProject, onSelect: { _ in })
             func view(projectID: String?, selected: WorkStatus.Position?) -> AnyView {
                 AnyView(
                     WorkStatusView(
                         status: WorkStatus(open: store.openSnapshots, tasks: tasks, projectFilter: projectID),
-                        projectID: projectID, selected: selected, onSelect: { _ in }
+                        projectID: projectID, selected: selected, onSelect: { _ in }, scope: scope,
+                        onShowAllTasks: {}
                     ).screenshotContent())
             }
             var surfaces: [Surface] = []
@@ -1106,10 +1110,23 @@
                         view: view(projectID: nil, selected: nil)),
                 ]
             }
-            surfaces.append(
+            surfaces += [
                 Surface(
                     name: "work-status-project-filter", width: 640,
-                    view: view(projectID: WorkStatusFixtures.otherProject, selected: nil)))
+                    view: view(projectID: WorkStatusFixtures.otherProject, selected: nil)),
+                Surface(name: "work-status-phone-320", width: 320, view: view(projectID: nil, selected: nil)),
+            ]
+            let implementation = UnifiedList(
+                open: store.openSnapshots, closed: [], tasks: tasks, projectFilter: nil,
+                narrowing: .position(.stage("implementation")))
+            surfaces.append(
+                Surface(
+                    name: "work-status-scoped-tasks-phone", width: 390, colorScheme: .dark,
+                    view: AnyView(
+                        ScopedTasksView(
+                            title: WorkStatus.Position.stage("implementation").label,
+                            rows: ScopedTasksView.rows(implementation, runs: []), onOpenTask: { _ in }, onClear: {}
+                        ).content.background(Color.ground))))
             surfaces += try workHoursSurfaces(tasks: tasks, store: store)
             store.selectNarrowing(.position(.held(.usage_pool_exhausted)))
             try surfaces.append(
@@ -1196,6 +1213,8 @@
                     view: view(
                         try chart(WorkStatusFixtures.workHoursWeek(holdHistorySince: holdHistorySince)),
                         selected: "2026-08-07")),
+                Surface(
+                    name: "work-status-over-time-phone-320", width: 320, view: view(loaded, selected: "2026-08-09")),
                 Surface(
                     name: "work-status-over-time-incomplete", width: 640,
                     view: view(try chart(WorkStatusFixtures.workHoursWeek(skippedRunCount: 2)))),
