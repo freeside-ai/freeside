@@ -688,39 +688,28 @@ private struct ReviewEvidenceView: View {
     let coordinator: SyncCoordinator
     let runID: String
     let round: Components.Schemas.RunReviewRound
-    @Environment(\.dismiss) private var dismiss
     @State private var evidence: Components.Schemas.ReviewEvidence?
     @State private var presentation: ReviewEvidencePresentation?
     @State private var failed = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ReviewEvidenceContent.sheetHeader(for: round)
-            Group {
-                if let evidence {
-                    if evidence.availability == .available, let presentation {
-                        ScrollView {
-                            ReviewEvidenceContent(round: round, evidence: evidence, presentation: presentation)
-                                .padding(.horizontal, 16)
-                                .padding(.bottom, 16)
-                        }
-                    } else {
-                        state(evidence.availability == .unknown ? "Evidence unknown" : "Evidence unavailable")
-                    }
-                } else if failed {
-                    state("Evidence could not be authenticated or loaded.")
+        ReaderDocumentSheet(
+            title: ReviewEvidenceContent.title, context: ReviewEvidenceContent.context(for: round)
+        ) {
+            if let evidence {
+                if evidence.availability == .available, let presentation {
+                    ReviewEvidenceContent(round: round, evidence: evidence, presentation: presentation)
                 } else {
-                    ProgressView("Loading reviewer output…")
-                        .font(FreesideFont.cardBody)
-                        .padding(.horizontal, 16)
+                    state(evidence.availability == .unknown ? "Evidence unknown" : "Evidence unavailable")
                 }
+            } else if failed {
+                state("Evidence could not be authenticated or loaded.")
+            } else {
+                ProgressView("Loading reviewer output…")
+                    .font(FreesideFont.readerContext)
+                    .foregroundStyle(Color.inkDim)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            FreesideSheetActionRow.done { dismiss() }
         }
-        .background(Color.ground2)
-        .freesideSheetPresentation()
-        .frame(minWidth: 280, minHeight: 280)
         .task {
             do {
                 let loaded = try await coordinator.reviewEvidence(for: runID, round: round)
@@ -746,140 +735,212 @@ private struct ReviewEvidenceView: View {
 
     private func state(_ sentence: String) -> some View {
         Text(sentence)
-            .font(FreesideFont.cardBody)
+            .font(FreesideFont.readerBody)
             .foregroundStyle(Color.ink)
-            .padding(.horizontal, 16)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
 struct ReviewEvidenceContent: View {
+    static let title = "Reviewer Output"
+
     let round: Components.Schemas.RunReviewRound
     let evidence: Components.Schemas.ReviewEvidence
     let presentation: ReviewEvidencePresentation
-    @State private var showsRaw = false
+    @State private var showsActivity: Bool
+    @State private var showsDiagnostics: Bool
+    @State private var showsRaw: Bool
     @ScaledMetric(relativeTo: .body) private var findingEmphasisSize = FreesideLadder.current.body
 
-    static func sheetHeader(for round: Components.Schemas.RunReviewRound) -> FreesideSheetHeader {
-        FreesideSheetHeader(
-            eyebrow: "Agent claims",
-            ask: "Reviewer output",
-            consequence: "Private, sensitive output. Not publishable verifier evidence.",
-            binding: "Round \(round.round) · Head \(round.head_sha.prefix(8))")
+    init(
+        round: Components.Schemas.RunReviewRound, evidence: Components.Schemas.ReviewEvidence,
+        presentation: ReviewEvidencePresentation, expandsSupportingOutput: Bool = false
+    ) {
+        self.round = round
+        self.evidence = evidence
+        self.presentation = presentation
+        _showsActivity = State(initialValue: expandsSupportingOutput)
+        _showsDiagnostics = State(initialValue: expandsSupportingOutput)
+        _showsRaw = State(initialValue: expandsSupportingOutput)
+    }
+
+    static func context(for round: Components.Schemas.RunReviewRound) -> String {
+        "Round \(round.round) · \(RunDisplay.reviewIdentity(round))"
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            VStack(alignment: .leading, spacing: 6) {
-                heading("Daemon facts")
+        VStack(alignment: .leading, spacing: ReaderScale.sectionGap) {
+            privacyNotice
+            conclusion
+            finalMessage
+            facts
+            ReaderRule()
+            VStack(alignment: .leading, spacing: ReaderScale.groupGap) {
+                activity
+                diagnostics
+                rawOutput
+            }
+        }
+        .font(FreesideFont.readerBody)
+        .foregroundStyle(Color.ink)
+        .textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var privacyNotice: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Private Reviewer Output")
+                .font(FreesideFont.readerHeading)
+                .foregroundStyle(Color.ink)
+            Text("This output may contain sensitive information. It isn’t publishable verifier evidence.")
+                .font(FreesideFont.readerContext)
+                .foregroundStyle(Color.inkDim)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(ReaderScale.blockPadding)
+        .readerBlock()
+        .accessibilityElement(children: .combine)
+    }
+
+    private var conclusion: some View {
+        VStack(alignment: .leading, spacing: ReaderScale.groupGap) {
+            UnverifiedLabel(text: "Reviewer’s Conclusion", carriesInfo: true)
+                .accessibilityAddTraits(.isHeader)
+            switch presentation.conclusion {
+            case .noFindings:
+                Text("The reviewer reported no findings.")
+                    .font(FreesideFont.readerQuestion)
+            case .findings(let findings):
+                Text(
+                    findings.count == 1
+                        ? "The reviewer reported 1 finding." : "The reviewer reported \(findings.count) findings."
+                )
+                .font(FreesideFont.readerQuestion)
+                ForEach(Array(findings.enumerated()), id: \.offset) { _, finding in
+                    findingRow(finding)
+                }
+            case .absent, .unreadable:
+                Text("No readable reviewer result.")
+                    .font(FreesideFont.readerQuestion)
+                Text(
+                    presentation.conclusion == .absent
+                        ? "The retained result is absent or empty."
+                        : "The retained result does not match the supported findings format."
+                )
+                .foregroundStyle(Color.inkDim)
+            case .failed(let response):
+                Text("The reviewer reported a failed review.")
+                    .font(FreesideFont.readerQuestion)
+                if let response, !response.isEmpty {
+                    Text(response)
+                } else {
+                    Text("No failure message was retained.").foregroundStyle(Color.inkDim)
+                }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func findingRow(_ finding: ReviewEvidencePresentation.Finding) -> some View {
+        let presentation = FindingPresentation(message: finding.explanation)
+        return VStack(alignment: .leading, spacing: ReaderScale.lineGap) {
+            findingHead(severity: finding.severity, title: presentation.title)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Text(finding.location.label)
+                .font(FreesideFont.monoValue)
+                .foregroundStyle(Color.inkDim)
+            if !presentation.body.isEmpty {
+                DecisionSummaryText(blocks: presentation.body, size: .body)
+            }
+        }
+        .padding(ReaderScale.blockPadding)
+        .readerBlock()
+    }
+
+    private var finalMessage: some View {
+        VStack(alignment: .leading, spacing: ReaderScale.lineGap) {
+            UnverifiedLabel(text: "Reviewer’s Final Message", carriesInfo: true)
+                .accessibilityAddTraits(.isHeader)
+            if let explanation = presentation.explanation {
+                Text(explanation)
+            } else {
+                Text("No explanation was retained.").foregroundStyle(Color.inkDim)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var facts: some View {
+        VStack(alignment: .leading, spacing: ReaderScale.lineGap) {
+            ReaderHeading(title: "Review Facts")
+            Group {
                 Text("\(RunDisplay.label(round.state)) · \(RunDisplay.reviewIdentity(round))")
                 if let outcome = round.outcome?.value1 {
                     Text("Outcome: \(outcome.rawValue.capitalized)")
                 }
                 if let count = round.findings_count { Text("\(count) findings recorded") }
                 Text("Reviewed head \(round.head_sha.prefix(8)) · Base \(round.base_sha.prefix(8))")
-                    .font(FreesideFont.trailingSummary)
+                    .font(FreesideFont.monoValue)
                 if let exit = presentation.exitStatus { Text("Collected process exit status: \(exit)") }
             }
-            Divider()
-            VStack(alignment: .leading, spacing: 10) {
-                heading("Reviewer’s reported conclusion · Agent claim")
-                switch presentation.conclusion {
-                case .noFindings:
-                    Text("The reviewer reported no findings.")
-                        .font(FreesideFont.statement)
-                case .findings(let findings):
-                    Text("The reviewer reported \(findings.count) findings.")
-                    ForEach(Array(findings.enumerated()), id: \.offset) { _, finding in
-                        let presentation = FindingPresentation(message: finding.explanation)
-                        VStack(alignment: .leading, spacing: 6) {
-                            findingHead(severity: finding.severity, title: presentation.title)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityAddTraits(.isHeader)
-                            Text(finding.location.label)
-                                .font(FreesideFont.trailingSummary)
-                                .foregroundStyle(Color.inkDim)
-                            if !presentation.body.isEmpty {
-                                DecisionSummaryText(blocks: presentation.body, size: .body)
-                            }
-                        }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.rule))
-                    }
-                case .absent, .unreadable:
-                    Text("No readable reviewer result.")
-                    Text(
-                        presentation.conclusion == .absent
-                            ? "The retained result is absent or empty."
-                            : "The retained result does not match the supported findings format."
-                    ).foregroundStyle(Color.inkDim)
-                case .failed(let response):
-                    Text("The reviewer reported a failed review.")
-                    if let response, !response.isEmpty {
-                        Text(response)
-                    } else {
-                        Text("No failure message was retained.").foregroundStyle(Color.inkDim)
-                    }
-                }
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                heading("Reviewer’s final message · Agent claim")
-                if let explanation = presentation.explanation {
-                    Text(explanation)
-                } else {
-                    Text("No explanation was retained.").foregroundStyle(Color.inkDim)
-                }
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                heading("Recorded reviewer activity")
-                Text("Agent messages: \(presentation.messageCount) · Commands: \(presentation.commandCount)")
+            .font(FreesideFont.readerContext)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var activity: some View {
+        SentenceDisclosure(
+            label: "Reviewer Activity",
+            summary: "\(presentation.messageCount) agent messages · \(presentation.commandCount) commands",
+            isExpanded: $showsActivity
+        ) {
+            VStack(alignment: .leading, spacing: ReaderScale.groupGap) {
                 Text(presentation.terminalState ?? "No terminal turn state recorded")
                 Text("This transcript shows recorded activity, not independent verification of the review.")
-                    .font(FreesideFont.cardBody).foregroundStyle(Color.inkDim)
-                LazyVStack(alignment: .leading, spacing: 12) {
+                    .font(FreesideFont.readerContext)
+                    .foregroundStyle(Color.inkDim)
+                    .fixedSize(horizontal: false, vertical: true)
+                LazyVStack(alignment: .leading, spacing: ReaderScale.groupGap) {
                     ForEach(presentation.entries.filter { !$0.isDiagnostic }) { entry in
                         entryView(entry)
                     }
                 }
             }
-            if presentation.diagnosticCount > 0 {
-                VStack(alignment: .leading, spacing: 8) {
-                    heading("Diagnostics and unsupported output")
-                    Text("\(presentation.diagnosticCount) entries · Separate from reviewer activity")
-                        .font(FreesideFont.cardBody).foregroundStyle(Color.inkDim)
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        ForEach(presentation.entries.filter(\.isDiagnostic)) { entry in
-                            entryView(entry)
-                        }
+        }
+    }
+
+    @ViewBuilder private var diagnostics: some View {
+        if presentation.diagnosticCount > 0 {
+            SentenceDisclosure(
+                label: "Diagnostics",
+                summary: "\(presentation.diagnosticCount) entries · Separate from reviewer activity",
+                isExpanded: $showsDiagnostics
+            ) {
+                LazyVStack(alignment: .leading, spacing: ReaderScale.groupGap) {
+                    ForEach(presentation.entries.filter(\.isDiagnostic)) { entry in
+                        entryView(entry)
                     }
-                }
-            }
-            DisclosureGroup("Raw retained output", isExpanded: $showsRaw) {
-                if showsRaw {
-                    VStack(alignment: .leading, spacing: 12) {
-                        heading("Events · Raw retained bytes")
-                        ReviewOutputText(bytes: Array(evidence.events?.data ?? []))
-                        heading("Result · Raw retained bytes")
-                        ReviewOutputText(bytes: Array(evidence.result?.data ?? []))
-                    }
-                    .font(FreesideFont.trailingSummary)
                 }
             }
         }
-        .font(FreesideFont.cardBody)
-        .foregroundStyle(Color.ink)
-        .textSelection(.enabled)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func heading(_ title: String) -> some View {
-        KeywordLabel(text: title).accessibilityAddTraits(.isHeader)
+    private var rawOutput: some View {
+        SentenceDisclosure(label: "Raw Output", summary: "Retained bytes", isExpanded: $showsRaw) {
+            VStack(alignment: .leading, spacing: ReaderScale.groupGap) {
+                ReaderHeading(title: "Events")
+                ReviewOutputText(bytes: Array(evidence.events?.data ?? []))
+                ReaderHeading(title: "Result")
+                ReviewOutputText(bytes: Array(evidence.result?.data ?? []))
+            }
+            .font(FreesideFont.trailingSummary)
+        }
     }
 
     private func findingHead(severity: String, title: AttributedString?) -> Text {
         let rating = Text(FindingPresentation.severityLabel(severity))
-            .font(FreesideFont.keyword)
-            .tracking(FreesideFont.keywordTracking)
+            .font(FreesideFont.readerHeading)
             .foregroundStyle(Color.inkDim)
         guard let title else { return rating }
         return rating
@@ -893,28 +954,32 @@ struct ReviewEvidenceContent: View {
     }
 
     private func entryView(_ entry: ReviewEvidencePresentation.Entry) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(entry.kind.rawValue).font(FreesideFont.trailingSummary).foregroundStyle(Color.inkDim)
+        VStack(alignment: .leading, spacing: ReaderScale.lineGap) {
+            Text(entry.kind.rawValue).font(FreesideFont.readerHeading).foregroundStyle(Color.inkDim)
             if let command = entry.command {
                 Text(command).font(FreesideFont.trailingSummary)
-                if let exit = entry.exitCode {
-                    Text("Exit code: \(exit)").font(FreesideFont.cardBody)
-                } else {
-                    Text("Exit code not recorded").font(FreesideFont.cardBody)
+                Group {
+                    if let exit = entry.exitCode {
+                        Text("Exit code: \(exit)")
+                    } else {
+                        Text("Exit code not recorded")
+                    }
+                    if let status = entry.status { Text("Status: \(status)") }
                 }
-                if let status = entry.status { Text("Status: \(status)").font(FreesideFont.cardBody) }
+                .font(FreesideFont.readerContext)
             }
             if entry.invalidUTF8 {
                 Text("Invalid UTF-8 is shown with replacement characters. Retained bytes are unchanged.")
-                    .font(FreesideFont.cardBody).foregroundStyle(Color.inkDim)
+                    .font(FreesideFont.readerContext).foregroundStyle(Color.inkDim)
             }
             Text(entry.text)
                 .font(
-                    entry.kind == .command || entry.isDiagnostic ? FreesideFont.trailingSummary : FreesideFont.cardBody)
+                    entry.kind == .command || entry.isDiagnostic
+                        ? FreesideFont.trailingSummary : FreesideFont.readerBody)
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.rule.opacity(0.2), in: RoundedRectangle(cornerRadius: 8))
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(ReaderScale.blockPadding)
+        .readerBlock()
     }
 }
 
@@ -927,7 +992,7 @@ struct ReviewOutputText: View {
         VStack(alignment: .leading, spacing: 8) {
             if hasReplacementCharacters {
                 Text("Invalid UTF-8 is shown with replacement characters. Retained bytes are unchanged.")
-                    .font(FreesideFont.cardBody).foregroundStyle(Color.inkDim)
+                    .font(FreesideFont.readerContext).foregroundStyle(Color.inkDim)
             }
             Text(String(decoding: bytes, as: UTF8.self))
         }
