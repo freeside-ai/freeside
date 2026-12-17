@@ -240,8 +240,8 @@ import Testing
         page.items = [try approval(binding: "sha256:" + String(repeating: "d", count: 64))]
         #expect(
             links(page, history: page.history).contains(.specification(digest: approvedDigest, version: nil)))
-        #expect(SpecApprovalReader.versionChip(nil) == nil)
-        #expect(SpecApprovalReader.versionChip(version)?.label == "Version \(version)")
+        #expect(TaskDocumentRequest.Document.specification(version: nil).context == "Approved")
+        #expect(TaskDocumentRequest.Document.specification(version: version).context == "Approved · Version \(version)")
     }
 
     @Test func eachDocumentLinkSaysWhereItGoes() {
@@ -363,9 +363,8 @@ import Testing
             await TaskDocumentReaderSheet.load(promptDigest) { await failing.nonImageBytes(for: $0) } == .unavailable)
 
         let prompt = TaskDocumentRequest.Document.prompt
-        #expect(prompt.eyebrow == "Prompt reader")
         #expect(prompt.title == "Prompt")
-        #expect(prompt.chip == nil)
+        #expect(prompt.context == "Submitted text")
         #expect(prompt.unavailableTitle == "Prompt unavailable")
         #expect(prompt.unavailableDescription == "Freeside could not read the submitted prompt from the daemon.")
         #expect(prompt.framing.keyword == "Prompt")
@@ -382,9 +381,8 @@ import Testing
         #expect(specification.framing.keyword == "Specification (unverified)")
         #expect(specification.framing.dashedFrame)
         #expect(specification.framing.digestLabel == "Daemon-Bound Digest")
-        #expect(specification.eyebrow == "Specification reader")
         #expect(specification.title == "Specification")
-        #expect(specification.chip?.label == "Version 2")
+        #expect(specification.context == "Approved · Version 2")
         #expect(
             SpecificationReaderView(text: "# Spec", mediaType: .text_sol_markdown, digest: approvedDigest).framing
                 == .specification)

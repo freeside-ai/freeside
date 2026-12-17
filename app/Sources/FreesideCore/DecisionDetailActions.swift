@@ -450,15 +450,13 @@ extension DecisionDetailView {
     private struct ZoomableAttachmentSheet: View {
         let label: String
         let image: PlatformImage
-        @Environment(\.dismiss) private var dismiss
         @State private var scale: CGFloat = 1
         @State private var committedScale: CGFloat = 1
         @State private var offset: CGSize = .zero
         @State private var committedOffset: CGSize = .zero
 
         var body: some View {
-            VStack(spacing: 0) {
-                FreesideSheetHeader(ask: label)
+            ReaderDocumentSheet(title: label, context: "Image attachment", reading: .filling) {
                 GeometryReader { _ in
                     platformImage(image)
                         .resizable()
@@ -470,16 +468,7 @@ extension DecisionDetailView {
                         .gesture(zoomAndPan)
                         .accessibilityLabel("\(label) attachment preview")
                 }
-                .background(Color.ground)
-                FreesideSheetActionRow.done { dismiss() }
             }
-            .background(Color.ground2)
-            .freesideSheetPresentation()
-            #if os(macOS)
-                .frame(
-                    minWidth: 480, idealWidth: 720,
-                    minHeight: 360, idealHeight: 600)
-            #endif
         }
 
         private var zoomAndPan: some Gesture {
@@ -519,54 +508,41 @@ extension DecisionDetailView {
         let label: String
         let preview: NonImagePreview
         var rendersScrollableContent = true
-        @Environment(\.dismiss) private var dismiss
 
         var body: some View {
-            VStack(spacing: 0) {
-                FreesideSheetHeader(ask: label)
-                Group {
-                    if let text = preview.text {
-                        VStack(alignment: .leading, spacing: 8) {
-                            if preview.isTruncated {
-                                Text(
-                                    "Showing the first \(byteCount(NonImagePreview.textByteLimit)) of \(byteCount(preview.byteCount))"
-                                )
-                                .font(FreesideFont.caption)
-                                .foregroundStyle(Color.inkDim)
-                                .padding(.horizontal)
-                            }
-                            if rendersScrollableContent {
-                                ScrollView {
-                                    previewText(text)
-                                }
-                            } else {
-                                previewText(text)
-                            }
+            ReaderDocumentSheet(
+                title: label, context: context, reading: rendersScrollableContent ? .scrolling : .still
+            ) {
+                if let text = preview.text {
+                    VStack(alignment: .leading, spacing: ReaderScale.groupGap) {
+                        if preview.isTruncated {
+                            Text(
+                                "Showing the first \(byteCount(NonImagePreview.textByteLimit)) of \(byteCount(preview.byteCount))"
+                            )
+                            .font(FreesideFont.readerContext)
+                            .foregroundStyle(Color.inkDim)
                         }
-                    } else {
-                        UnavailableStateView(
-                            glyph: .inbox, title: "Preview unavailable",
-                            description: "This \(byteCount(preview.byteCount)) attachment is not text.")
+                        previewText(text)
                     }
+                } else {
+                    UnavailableStateView(
+                        glyph: .inbox, title: "Preview unavailable",
+                        description: "This \(byteCount(preview.byteCount)) attachment is not text.")
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                FreesideSheetActionRow.done { dismiss() }
             }
-            .background(Color.ground2)
-            .freesideSheetPresentation()
-            #if os(macOS)
-                .frame(
-                    minWidth: 480, idealWidth: 720,
-                    minHeight: 360, idealHeight: 600)
-            #endif
+        }
+
+        private var context: String {
+            "\(preview.text == nil ? "Attachment" : "Plain text") · \(byteCount(preview.byteCount))"
         }
 
         private func previewText(_ text: String) -> some View {
-            Text(text)
-                .font(.system(.body, design: .monospaced))
+            Text(verbatim: text)
+                .font(FreesideFont.mono(.body))
+                .foregroundStyle(Color.ink)
                 .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding()
         }
 
         private func byteCount(_ count: Int) -> String {

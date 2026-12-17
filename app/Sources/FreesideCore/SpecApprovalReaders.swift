@@ -8,17 +8,21 @@ enum SpecApprovalReader: String, Identifiable {
 
     var id: String { rawValue }
 
-    var keyword: String {
+    var title: String {
         switch self {
-        case .specification: "Specification reader"
-        case .diff: "Diff reader"
+        case .specification: "Specification"
+        case .diff: "Specification Changes"
         }
     }
-}
 
-extension SpecApprovalReader {
-    static func versionChip(_ version: Int?) -> StateChip? {
-        version.map { StateChip(label: "Version \($0)", cut: .ink) }
+    func context(version: Int?, priorVersion: Int?) -> String {
+        switch self {
+        case .specification:
+            return version.map { "Proposed · Version \($0)" } ?? "Proposed"
+        case .diff:
+            guard let version else { return "Changes to the proposed specification" }
+            return priorVersion.map { "Version \($0) to version \(version)" } ?? "Version \(version)"
+        }
     }
 }
 
@@ -41,17 +45,10 @@ extension TaskDocumentRequest.Document {
         }
     }
 
-    var eyebrow: String {
+    var context: String {
         switch self {
-        case .specification: SpecApprovalReader.specification.keyword
-        case .prompt: "Prompt reader"
-        }
-    }
-
-    var chip: StateChip? {
-        switch self {
-        case .specification(let version): SpecApprovalReader.versionChip(version)
-        case .prompt: nil
+        case .specification(let version): version.map { "Approved · Version \($0)" } ?? "Approved"
+        case .prompt: "Submitted text"
         }
     }
 
@@ -85,18 +82,17 @@ extension TaskDocumentRequest.Document {
 }
 
 struct ReaderFraming: Equatable {
-    let lead: String?
     let keyword: String
     let noun: String
     let dashedFrame: Bool
     let digestLabel: String
 
     static let specification = ReaderFraming(
-        lead: nil, keyword: "Specification (unverified)",
+        keyword: "Specification (unverified)",
         noun: "specification", dashedFrame: true, digestLabel: "Daemon-Bound Digest")
 
     static let prompt = ReaderFraming(
-        lead: "The text this task was submitted with", keyword: "Prompt", noun: "prompt",
+        keyword: "Prompt", noun: "prompt",
         dashedFrame: false, digestLabel: "Prompt Digest")
 }
 
@@ -110,7 +106,6 @@ struct TaskDocumentReaderSheet: View {
     let request: TaskDocumentRequest
     let attachments: AttachmentLoader
     @State private var content: Content
-    @Environment(\.dismiss) private var dismiss
 
     init(request: TaskDocumentRequest, attachments: AttachmentLoader, content: Content = .loading) {
         self.request = request
@@ -123,35 +118,23 @@ struct TaskDocumentReaderSheet: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            SpecApprovalReaderViewport { reader(rendersScrollableContent: true) }
-            FreesideSheetActionRow.done { dismiss() }
-        }
-        .background(Color.ground2)
-        .freesideSheetPresentation()
-        #if os(macOS)
-            .frame(minWidth: 480, idealWidth: 720, minHeight: 420, idealHeight: 640)
-        #endif
-        .task(id: request.digest) {
-            content = await Self.load(request.digest) { await attachments.nonImageBytes(for: $0) }
-        }
+        sheet(rendersScrollableContent: true)
+            .task(id: request.digest) {
+                content = await Self.load(request.digest) { await attachments.nonImageBytes(for: $0) }
+            }
     }
 
     var screenshotContent: some View {
-        VStack(spacing: 0) {
-            header
-            reader(rendersScrollableContent: false)
-                .padding()
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-            FreesideSheetActionRow.done {}
-        }
-        .background(Color.ground2)
+        sheet(rendersScrollableContent: false)
     }
 
-    private var header: some View {
-        FreesideSheetHeader(
-            eyebrow: request.document.eyebrow, chip: request.document.chip, ask: request.document.title)
+    private func sheet(rendersScrollableContent: Bool) -> some View {
+        ReaderDocumentSheet(
+            title: request.document.title, context: request.document.context,
+            reading: rendersScrollableContent ? .scrolling : .still
+        ) {
+            reader(rendersScrollableContent: rendersScrollableContent)
+        }
     }
 
     @ViewBuilder
@@ -186,13 +169,14 @@ struct TaskDocumentReaderSheet: View {
 }
 
 struct SpecApprovalReaderViewport<Content: View>: View {
+    var inset: CGFloat? = nil
     @ViewBuilder var content: Content
 
     var body: some View {
         ScrollView(.vertical) {
             content
                 .frame(maxWidth: .infinity, alignment: .topLeading)
-                .padding()
+                .padding(.all, inset)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
@@ -239,13 +223,6 @@ struct SpecificationReaderView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            if let lead = framing.lead {
-                Text(lead)
-                    .font(FreesideFont.statement)
-                    .foregroundStyle(Color.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
             if preview.isTruncated {
                 Notice(
                     tone: .wax, keyword: "Truncated",
