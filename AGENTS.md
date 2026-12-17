@@ -1059,8 +1059,16 @@ lists only the names resolved against it. All under `daemon/`:
   `internal/domain/antigravity_call_approval.go` (the call kinds and the
   approval's rules) and `internal/store/antigravity_call_approval.go`
   (records the approval with its sign-in, ends it, and the gate that
-  re-checks it against the enrollment's current generation before each
-  call).
+  re-checks it against the current sign-in on its own host before each
+  call). `internal/domain/cli_held_home.go` and
+  `internal/store/cli_held_home.go` join them (one host's home lease and
+  reader holds, which keep a sign-in and a run out of the same home, and
+  the recorded lapse that closes a host to Antigravity launches), as does
+  `internal/store/cordoned_launch_cap.go` (passes over a host whose sign-in
+  ended when it places a launch, and re-checks that sign-in before an
+  admitted launch takes a place there) and `internal/engine/readmission.go`
+  (re-checks the sign-in of an admitted attempt the driver never started,
+  and refuses it or admits it again when that sign-in ended).
   The review dispute joins them, since it decides which findings Freeside
   routes and replies to on GitHub without a person:
   `internal/domain/review_dispute.go` and

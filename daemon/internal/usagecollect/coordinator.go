@@ -645,7 +645,7 @@ func (c *Coordinator) collect(ctx context.Context, pool domain.UsagePoolID, runn
 		callErr error
 	)
 	if generation == 0 {
-		callErr = errors.New("the collector has no credential generation. Check its enrollment and retry")
+		callErr = noGenerationToRead(enrollment)
 	} else {
 		result, callErr = collector.CollectUsage(ctx, runnerio.UsageCollectionRequest{
 			Enrollment: enrollment, Generation: generation,
@@ -680,7 +680,7 @@ func (c *Coordinator) collect(ctx context.Context, pool domain.UsagePoolID, runn
 		}
 		if current, err := currentGeneration(ctx, &tx.ReadTx, record.Collector); err != nil {
 			return err
-		} else if current != generation {
+		} else if signInEnded := current == 0 && callErr != nil; current != generation && !signInEnded {
 			return errDiscarded
 		}
 		written = applyCollection(stored, result, callErr, at)
@@ -770,11 +770,19 @@ func storedOrDefault(ctx context.Context, tx *store.ReadTx, pool domain.UsagePoo
 }
 
 func currentGeneration(ctx context.Context, tx *store.ReadTx, id domain.ClientEnrollmentID) (int, error) {
-	current, err := tx.CurrentEnrollmentGeneration(ctx, id)
+	current, err := tx.UsageSampleGeneration(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
 		return 0, nil
 	}
 	return current.Ordinal, err
+}
+
+func noGenerationToRead(enrollment domain.ClientEnrollment) error {
+	if enrollment.AuthMethod.SignsInPerHost() {
+		return errors.New("no open execution host holds a current sign-in approved for usage readings. " +
+			"Sign in again with `freesided auth re-enroll` and approve usage_reading")
+	}
+	return errors.New("the collector has no credential generation it can read usage with. Check its enrollment and retry")
 }
 
 func sameReadings(left, right []domain.WindowReading) bool {

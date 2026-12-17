@@ -85,6 +85,13 @@ func (tx *ReadTx) RestartReadinessReport(
 			details = append(details, InvocationBlocker(domain.RestartBlockerCredentialLease, lease.Holder))
 		}
 	}
+	signIns, err := tx.liveCLIHeldHomeLeases(ctx, now)
+	if err != nil {
+		return RestartReadinessReport{}, fmt.Errorf("restart readiness: %w", err)
+	}
+	for _, lease := range signIns {
+		details = append(details, InvocationBlocker(domain.RestartBlockerCredentialLease, lease.Holder))
+	}
 	slices.SortFunc(details, func(a, b RestartBlockerDetail) int {
 		return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.ID, b.ID))
 	})

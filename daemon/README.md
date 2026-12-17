@@ -4030,7 +4030,8 @@ models" group's, is left out and named in the attempt's detail. An answer
 that reports a model turn or tokens, or that doesn't decode, fails the attempt
 with a fixed reason and keeps the last readings. A signed-out home fails the
 attempt with a detail that says to sign in again with
-`freesided auth re-enroll`. The collector runs only when the daemon's
+`freesided auth re-enroll`, and records that the sign-in lapsed, which closes
+the host to Antigravity launches until the owner does. The collector runs only when the daemon's
 reviewer is an unattended CLI-held one, since the review image is the only
 `agy` image the daemon has; no start admits that reviewer yet, so for now an
 Antigravity pool reports no collector.
@@ -5573,7 +5574,8 @@ an Antigravity reviewer before discovery has run, and never admits another
 vendor's model through `agy`. A missing approval logs one line and keeps
 the last catalog; a signed-out home, output that doesn't decode, or a list
 with no Google model logs a warning and keeps it too, and the signed-out
-warning says to sign in again with `freesided auth re-enroll`. The daemon
+warning says to sign in again with `freesided auth re-enroll`. A signed-out
+answer also records that the sign-in lapsed. The daemon
 logs one line when it skips Antigravity discovery.
 
 To keep using a Claude credential volume that already exists, enroll its
@@ -5657,36 +5659,41 @@ retries it with a new sign-in.
 
 **Approve the calls no person starts.** Every Antigravity call runs on the
 account owner's own Google plan, so the daemon starts one that no person
-started only when a standing approval on the enrollment names its kind
-(#3946). `-approve-calls` gives that approval with the sign-in, and it is
-required: a comma-separated list of `review`, `model_list`,
-`usage_reading`, and `proof_launch`, or `none` for a sign-in with no
-approval. No kind implies another, and an unknown or repeated kind, or
+started only when a standing approval on a sign-in names its kind (#3946).
+`-approve-calls` gives that approval with the sign-in, and it is required: a
+comma-separated list of `review`, `model_list`, `usage_reading`, and
+`proof_launch`, or `none` for a sign-in with no approval. No kind implies another, and an unknown or repeated kind, or
 `none` beside a kind, refuses before the command opens the database. The
 approval is recorded in the transaction that records the sign-in's
-generation, and it covers that generation only: each such call checks,
-before any guest starts, that a live approval on the enrollment's current
-generation names its kind, and refuses with a named error otherwise. No
-call checks it yet; the units that add each call do. Signing in again ends
-the earlier approval when the re-sign-in starts, so a failed re-sign-in
-leaves none; the re-sign-in takes its own `-approve-calls`. To end the
-approval without signing in again, stop `freesided` and run:
+generation, and it covers that generation only, so it covers one execution
+host: the one that sign-in was made on (#4720). Each such call checks, before
+any guest starts, that the sign-in is still its host's current one, that a
+live approval on it names the call's kind, and that neither an integrity mark
+nor a recorded lapse is on it. It refuses with a named error otherwise.
+Signing in again ends that host's earlier approval when the re-sign-in
+starts, so a failed re-sign-in leaves none there; the re-sign-in takes its
+own `-approve-calls`. Another host's sign-in and approval don't change. To
+end the approval without signing in again, stop `freesided` and run:
 
 ```sh
 freesided auth withdraw-approval \
   -db /path/to/freeside.db -client antigravity_cli -auth-identity google-main
 ```
 
-It prints whether an approval was live. Every later call refuses until the
-next sign-in gives a new one.
+This ends the approval on every host. `-host <execution-host-id>` ends one
+host's alone; `auth list` names the host of each sign-in. The command prints
+whether an approval was live. Every later call there refuses until the next
+sign-in gives a new one.
 
 **Sign in again.** When the CLI's sign-in lapses, `freesided auth
 re-enroll` signs the same account in again on the same home and records the
-next generation. It takes the identity's mutation lease, so it refuses while
-anything reads the home, and refuses a `-account` other than the one the
+next generation. It takes the lease on that home, so it refuses while
+anything reads it, and refuses a `-account` other than the one the
 enrollment is bound to: a different Google account is a new identity. A
 failed sign-in leaves the previous generation current, though the CLI may
-already have changed the home, so rerun the command until it succeeds.
+already have changed the home, so rerun the command until it succeeds. `auth
+add` and `auth re-enroll` sign in on the daemon's own host, `daemon`; signing
+in on an extra host waits for #4638.
 
 ```sh
 freesided auth re-enroll \
@@ -5694,6 +5701,18 @@ freesided auth re-enroll \
   -auth-identity google-main -account <label-for-the-google-account> \
   -agent-image <digest-pinned-agent-agy-image> -approve-calls review,model_list
 ```
+
+**Sign in again after upgrading past migration 0176.** A sign-in recorded
+before it names no host. It stays in the history, but it is current on no
+host and approves nothing, so Antigravity launches, model lists, and usage
+readings stop until you run `auth re-enroll` as above. Do that before you run
+`auth adopt` again. A daemon whose reviewer runs on Antigravity doesn't start
+until then, so sign in again before you start the upgraded daemon.
+
+**When no host is signed in.** A launch skips a host whose sign-in is
+missing, lapsed, or unapproved and names `no_antigravity_sign_in` for it. With
+no other host to take it, the launch waits under that name and blocks nothing
+behind it. Other launches still use the host.
 
 **How a review and a lineup probe use the home.** Ward can launch a review
 or a lineup probe on a CLI-held home (#3947). It mounts the home read-only
@@ -5714,11 +5733,11 @@ proof take the home once #4042 wires them.
   the home's only writer, never runs beside them.
 - **Launch gate.** Before anything starts, one store transaction checks
   that a live approval names `review` (`proof_launch` for a probe), that
-  the enrollment's current generation and home volume are the ones
+  the host's current generation and home volume are the ones
   admission recorded, and that the enrollment belongs to the run's
-  identity. The same transaction opens a read hold on the identity's store.
-  A sign-in's mutation lease refuses the launch, and the hold refuses a
-  sign-in.
+  identity. The same transaction opens a read hold on that host's home.
+  A sign-in's lease on the home refuses the launch, and the hold refuses a
+  sign-in. Both last through a daemon restart.
 - **Home checks.** Under the hold, the launch refuses while any container
   mounts the home writable. A networkless guest then reads `settings.json`
   with the home mounted read-only. It refuses a file naming
@@ -11543,10 +11562,11 @@ steps, and the host joins at the daemon's next start:
    own host carries on.
 
 `execution-host list` prints every host record; none holds a secret.
-`execution-host remove -name mini` refuses the daemon's own host and a
-host that holds a launch, since only that host's launcher can recover its
-run. A host removed and named again gets a new id, so it never reads the
-old one's conformance records as its own.
+`execution-host remove -name mini` refuses the daemon's own host, a host
+that holds a launch, since only that host's launcher can recover its run, and
+a host where an Antigravity sign-in is running. It ends that host's
+Antigravity approval. A host removed and named again gets a new id, so it
+never reads the old one's conformance records as its own.
 
 For each named host the daemon runs `/usr/bin/ssh -N` under a fixed
 option set: no config file, agent, password, or remote command, and

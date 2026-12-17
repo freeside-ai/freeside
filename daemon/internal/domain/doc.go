@@ -169,7 +169,9 @@
 //     codex_reenrollment_recovery.go client enrollments and store generations,
 //     integrity marks, and Codex re-enrollment recovery (§5.4)
 //   - antigravity_call_approval.go the kinds of Antigravity call no person
-//     starts and the standing approval an enrollment's sign-in gives them
+//     starts and the standing approval one host's sign-in gives them
+//   - cli_held_home.go one host's CLI-held home: its sign-in lease, its
+//     readers' holds, and the recorded lapse of a sign-in (§5.4)
 //   - usage_pool.go, usage_observation.go, pool_usage_observation.go provider
 //     quota pools, usage measurements, and collected pool readings
 //   - discovered_model_catalog.go the models and efforts an enrollment's
@@ -333,7 +335,7 @@
 //   - Ward proof passes, from before the first container until the last is
 //     gone.
 //   - Publications in progress.
-//   - Held auth-store mutation leases.
+//   - Held auth-store mutation leases, and sign-ins in progress on a host.
 //
 // Ready requires an active drain. Without one, a launch can start immediately
 // after the read, so an empty blocker list proves nothing.

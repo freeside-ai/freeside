@@ -272,7 +272,7 @@ func runAuthAdoptCommand(
 			AuthAdoptionConfig: shared(antigravityIdentity, domain.HarnessClientAntigravityCLI,
 				cfg.AntigravityRoute, cfg.AntigravityCostOwner),
 			AccountBinding: cfg.AntigravityAccount, Volume: cfg.AntigravityHomeVolume,
-			Runtime: deps.runtime(cfg.ContainerBin),
+			Runtime: deps.runtime(cfg.ContainerBin), SignIns: adapters.Antigravity,
 		})
 		entry, err := adoptReportEntry(antigravityIdentity, domain.HarnessClientAntigravityCLI, antigravity, antigravityErr)
 		if err != nil {
@@ -439,14 +439,13 @@ func refuseClaimedHomeVolume(
 				return err
 			}
 			for _, enrollment := range enrollments {
-				current, err := tx.CurrentEnrollmentGeneration(ctx, enrollment.ID)
-				if errors.Is(err, store.ErrNotFound) {
-					continue
-				}
+				generations, err := tx.CurrentEnrollmentGenerations(ctx, enrollment.ID)
 				if err != nil {
 					return err
 				}
-				if current.AuthStoreVolume == volume {
+				if slices.ContainsFunc(generations, func(current domain.EnrollmentGeneration) bool {
+					return current.AuthStoreVolume == volume
+				}) {
 					return fmt.Errorf("client enrollment %s stores its credential in volume %s, "+
 						"so it can't be an Antigravity home", enrollment.ID, volume)
 				}

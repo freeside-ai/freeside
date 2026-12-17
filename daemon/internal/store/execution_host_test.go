@@ -83,7 +83,7 @@ func TestExecutionHostAddListRemove(t *testing.T) {
 		t.Fatalf("hosts = %+v, want the daemon's host then %+v", hosts, extra)
 	}
 	if err := writeExecutionHosts(t, s, func(ctx context.Context, tx *store.WriteTx) error {
-		return tx.RemoveExecutionHost(ctx, extra.ID)
+		return tx.RemoveExecutionHost(ctx, extra.ID, executionHostSince)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -118,10 +118,10 @@ func TestExecutionHostRefusals(t *testing.T) {
 			return tx.AddExecutionHost(ctx, host)
 		}, domain.ErrInvalidExecutionHost},
 		{"remove the daemon's host", func(ctx context.Context, tx *store.WriteTx) error {
-			return tx.RemoveExecutionHost(ctx, domain.DaemonHostID)
+			return tx.RemoveExecutionHost(ctx, domain.DaemonHostID, executionHostSince)
 		}, domain.ErrDaemonHostRemoval},
 		{"remove a missing host", func(ctx context.Context, tx *store.WriteTx) error {
-			return tx.RemoveExecutionHost(ctx, "host-missing")
+			return tx.RemoveExecutionHost(ctx, "host-missing", executionHostSince)
 		}, store.ErrNotFound},
 		{"set a condition on a missing host", func(ctx context.Context, tx *store.WriteTx) error {
 			_, err := tx.SetExecutionHostCondition(ctx, "host-missing", domain.ExecutionHostLost, executionHostSince)

@@ -67,12 +67,12 @@ func refuseEnablingAnEnrolledIdentity(
 		return err
 	}
 	for _, enrollment := range enrollments {
-		_, err := tx.CurrentEnrollmentGeneration(ctx, enrollment.ID)
-		if errors.Is(err, store.ErrNotFound) {
-			continue
-		}
+		enrolled, err := tx.EnrollmentHasGeneration(ctx, enrollment.ID)
 		if err != nil {
 			return err
+		}
+		if !enrolled {
+			continue
 		}
 		return fmt.Errorf("auth identity %s is already enrolled (%s), so enrollment will not enable it",
 			identity, enrollment.ID)
@@ -97,12 +97,12 @@ func RecordEnrollmentBootstrap(
 	if existing != enrollment {
 		return fmt.Errorf("client enrollment %s: %w", enrollment.ID, runnerio.ErrEnrollmentExists)
 	}
-	_, err = tx.CurrentEnrollmentGeneration(ctx, enrollment.ID)
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		return nil
-	case err != nil:
+	enrolled, err := tx.EnrollmentHasGeneration(ctx, enrollment.ID)
+	if err != nil {
 		return err
+	}
+	if !enrolled {
+		return nil
 	}
 	return fmt.Errorf("client enrollment %s: %w", enrollment.ID, runnerio.ErrEnrollmentExists)
 }

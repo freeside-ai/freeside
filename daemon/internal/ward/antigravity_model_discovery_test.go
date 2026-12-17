@@ -246,8 +246,12 @@ func TestAntigravityModelDiscoverySignedOutNamesReEnroll(t *testing.T) {
 		_, _ = fmt.Fprintln(stdout, "Please sign in to use Antigravity.")
 		return 1, nil
 	}
-	_, err := newAgyModelsFixture(t, signedOut).discover(t)
+	fx := newAgyModelsFixture(t, signedOut)
+	_, err := fx.discover(t)
 	refuseModelsWithFixedText(t, err)
+	if !slices.Equal(fx.gate.lapsed, []ReviewHome{testCLIHeldHome}) {
+		t.Errorf("lapses recorded = %+v, want one on the home it read", fx.gate.lapsed)
+	}
 	if !errors.Is(err, ErrAntigravitySignedOut) || !strings.Contains(err.Error(), "freesided auth re-enroll") {
 		t.Fatalf("Discover = %v, want %v naming freesided auth re-enroll", err, ErrAntigravitySignedOut)
 	}

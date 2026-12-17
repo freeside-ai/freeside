@@ -272,8 +272,12 @@ func TestAntigravityUsageCollectorRefusesAnAnswerThatReachedAModel(t *testing.T)
 
 func TestAntigravityUsageCollectorSignedOut(t *testing.T) {
 	t.Parallel()
-	_, err := newAgyUsageFixture(t, agyUsageSignedOut).collect(t)
+	fx := newAgyUsageFixture(t, agyUsageSignedOut)
+	_, err := fx.collect(t)
 	refuseWithFixedText(t, err)
+	if len(fx.gate.lapsed) != 1 || fx.gate.lapsed[0].Generation != fx.request.Generation {
+		t.Errorf("lapses recorded = %+v, want one on the generation it read", fx.gate.lapsed)
+	}
 	if !errors.Is(err, ErrAntigravitySignedOut) || !strings.Contains(err.Error(), "freesided auth re-enroll") {
 		t.Fatalf("CollectUsage = %v, want %v naming freesided auth re-enroll", err, ErrAntigravitySignedOut)
 	}

@@ -11,15 +11,16 @@ import (
 type ExecutionHostCondition string
 
 const (
-	ExecutionHostNoDesktopSession  ExecutionHostCondition = "no_desktop_session"
-	ExecutionHostUnreachable       ExecutionHostCondition = "unreachable"
-	ExecutionHostProofNotCurrent   ExecutionHostCondition = "proof_not_current"
-	ExecutionHostOtherBuild        ExecutionHostCondition = "other_build"
-	ExecutionHostLost              ExecutionHostCondition = "lost"
-	ExecutionHostCordonedCountFull ExecutionHostCondition = "cordoned_count_full"
-	ExecutionHostMemoryPressure    ExecutionHostCondition = "memory_pressure"
-	ExecutionHostNoDesktopControl  ExecutionHostCondition = "no_desktop_control"
-	ExecutionHostNoSimulator       ExecutionHostCondition = "no_simulator"
+	ExecutionHostNoDesktopSession    ExecutionHostCondition = "no_desktop_session"
+	ExecutionHostUnreachable         ExecutionHostCondition = "unreachable"
+	ExecutionHostProofNotCurrent     ExecutionHostCondition = "proof_not_current"
+	ExecutionHostOtherBuild          ExecutionHostCondition = "other_build"
+	ExecutionHostLost                ExecutionHostCondition = "lost"
+	ExecutionHostCordonedCountFull   ExecutionHostCondition = "cordoned_count_full"
+	ExecutionHostMemoryPressure      ExecutionHostCondition = "memory_pressure"
+	ExecutionHostNoDesktopControl    ExecutionHostCondition = "no_desktop_control"
+	ExecutionHostNoSimulator         ExecutionHostCondition = "no_simulator"
+	ExecutionHostNoAntigravitySignIn ExecutionHostCondition = "no_antigravity_sign_in"
 )
 
 var AllExecutionHostConditions = []ExecutionHostCondition{
@@ -32,13 +33,15 @@ var AllExecutionHostConditions = []ExecutionHostCondition{
 	ExecutionHostMemoryPressure,
 	ExecutionHostNoDesktopControl,
 	ExecutionHostNoSimulator,
+	ExecutionHostNoAntigravitySignIn,
 }
 
 func (c ExecutionHostCondition) valid() bool {
 	switch c {
 	case ExecutionHostNoDesktopSession, ExecutionHostUnreachable, ExecutionHostProofNotCurrent,
 		ExecutionHostOtherBuild, ExecutionHostLost, ExecutionHostCordonedCountFull,
-		ExecutionHostMemoryPressure, ExecutionHostNoDesktopControl, ExecutionHostNoSimulator:
+		ExecutionHostMemoryPressure, ExecutionHostNoDesktopControl, ExecutionHostNoSimulator,
+		ExecutionHostNoAntigravitySignIn:
 		return true
 	default:
 		return false
@@ -51,7 +54,7 @@ func (c ExecutionHostCondition) ClosesEveryLaunch() bool {
 		ExecutionHostOtherBuild, ExecutionHostLost:
 		return true
 	case ExecutionHostCordonedCountFull, ExecutionHostMemoryPressure, ExecutionHostNoDesktopControl,
-		ExecutionHostNoSimulator:
+		ExecutionHostNoSimulator, ExecutionHostNoAntigravitySignIn:
 		return false
 	}
 	return false

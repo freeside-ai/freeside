@@ -54,7 +54,7 @@ func addCordonedCapLaunch(t *testing.T, st *Store, issue int, name string) {
 		stage, stageName := capacityStage(name)
 		if err := tx.PutRun(ctx, domain.Run{
 			ID: run, ProjectID: "proj-1", TaskID: task.ID,
-			SpecDigest: "sha256:spec", PolicyDigest: "sha256:policy",
+			SpecDigest: agentSpecDigest, PolicyDigest: agentPolicyDigest,
 			Stages: []domain.Stage{{
 				ID: stage, RunID: run, Name: string(stageName),
 				Attempts: []domain.Attempt{{
@@ -109,7 +109,7 @@ func cordonedCapAdmission(
 		OperatingMode: domain.ModeAttendedDev, CredentialMode: domain.CredentialSubscriptionContained,
 		EgressProfile: egress,
 		ImageRef:      domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 32)),
-		SpecDigest:    "sha256:spec", PolicyDigest: "sha256:policy", InputDigest: "sha256:input",
+		SpecDigest:    agentSpecDigest, PolicyDigest: agentPolicyDigest, InputDigest: agentInputDigest,
 		Base: domain.BaseRevision{
 			Repo: originTestRepository, RepositoryID: originTestRepositoryID, BaseRef: "refs/heads/main", BaseSHA: "deadbeef",
 		},

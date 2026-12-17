@@ -19,15 +19,16 @@ var (
 )
 
 type CLIHeldHomeGate interface {
-	AuthStoreReadHolder
 	AcquireCLIHeldHomeRead(
 		ctx context.Context, home ReviewHome, identity domain.AuthIdentityID, kind domain.AntigravityCallKind,
 		holder domain.InvocationID, now, expiresAt time.Time,
-	) (domain.AuthStoreReadHold, error)
+	) (domain.CLIHeldHomeHold, error)
 	GetCLIHeldHomeRead(
 		ctx context.Context, home ReviewHome, identity domain.AuthIdentityID, kind domain.AntigravityCallKind,
 		holder domain.InvocationID,
-	) (domain.AuthStoreReadHold, error)
+	) (domain.CLIHeldHomeHold, error)
+	ReleaseCLIHeldHomeRead(ctx context.Context, hold domain.CLIHeldHomeHold, releasedAt time.Time) error
+	RecordCLIHeldHomeLapse(ctx context.Context, home ReviewHome, observedAt time.Time) error
 }
 
 type cliHeldCredentialStrategy struct {
@@ -63,15 +64,10 @@ func (s cliHeldCredentialStrategy) acquireLease(
 		return nil, errors.New("mint CLI-held review read-hold holder")
 	}
 	holder := domain.InvocationID("review-" + launch.RunID + "-" + owner.Value)
-	now := cfg.Now()
-	hold, err := cfg.CLIHeldHome.AcquireCLIHeldHomeRead(
-		ctx, home, launch.AuthIdentityID, domain.AntigravityCallReview, holder, now, now.Add(cliHeldReviewHoldWindow),
-	)
+	lease, err := takeCLIHeldHome(ctx, cfg.CLIHeldHome, cfg.Now, home, launch.AuthIdentityID,
+		domain.AntigravityCallReview, holder, cliHeldReviewHoldWindow)
 	if err != nil {
 		return nil, fmt.Errorf("take the CLI-held home for review %s: %w", launch.RunID, err)
-	}
-	lease := &cliHeldHomeLease{
-		gate: cfg.CLIHeldHome, now: cfg.Now, home: home, kind: domain.AntigravityCallReview, hold: hold,
 	}
 	defer func() {
 		if retErr != nil {
@@ -110,11 +106,13 @@ func refuseHomeMountedWritable(ctx context.Context, rt Runtime, volume string) e
 }
 
 type cliHeldHomeLease struct {
-	gate CLIHeldHomeGate
-	now  func() time.Time
-	home ReviewHome
-	kind domain.AntigravityCallKind
-	hold domain.AuthStoreReadHold
+	gate     CLIHeldHomeGate
+	now      func() time.Time
+	home     ReviewHome
+	identity domain.AuthIdentityID
+	kind     domain.AntigravityCallKind
+	hold     domain.CLIHeldHomeHold
+	until    time.Time
 
 	mu       sync.Mutex
 	released bool
@@ -122,8 +120,23 @@ type cliHeldHomeLease struct {
 
 var _ reviewAuthLease = (*cliHeldHomeLease)(nil)
 
+func takeCLIHeldHome(
+	ctx context.Context, gate CLIHeldHomeGate, now func() time.Time, home ReviewHome, identity domain.AuthIdentityID,
+	kind domain.AntigravityCallKind, holder domain.InvocationID, window time.Duration,
+) (*cliHeldHomeLease, error) {
+	at := now()
+	until := at.Add(window)
+	hold, err := gate.AcquireCLIHeldHomeRead(ctx, home, identity, kind, holder, at, until)
+	if err != nil {
+		return nil, err
+	}
+	return &cliHeldHomeLease{
+		gate: gate, now: now, home: home, identity: identity, kind: kind, hold: hold, until: until,
+	}, nil
+}
+
 func (l *cliHeldHomeLease) verifyStillAdmissible(ctx context.Context) error {
-	current, err := l.gate.GetCLIHeldHomeRead(ctx, l.home, l.hold.AuthIdentityID, l.kind, l.hold.Holder)
+	current, err := l.gate.GetCLIHeldHomeRead(ctx, l.home, l.identity, l.kind, l.hold.Holder)
 	if err != nil {
 		return fmt.Errorf("recheck the CLI-held home before start: %w", err)
 	}
@@ -138,7 +151,7 @@ func (l *cliHeldHomeLease) reserveStartAdmission(
 ) (context.Context, context.CancelFunc, error) {
 	wallNow := time.Now()
 	now := l.now()
-	remaining := l.hold.ExpiresAt.Sub(now)
+	remaining := l.until.Sub(now)
 	if !l.hold.HeldAt(now) || remaining <= 0 {
 		return nil, nil, fmt.Errorf("the CLI-held home's read hold ended before start: %w", ErrLeaseWindowEnded)
 	}
@@ -152,7 +165,7 @@ func (l *cliHeldHomeLease) release(ctx context.Context) error {
 	if l.released {
 		return nil
 	}
-	err := l.gate.ReleaseRead(ctx, l.hold.AuthIdentityID, l.hold.Holder, l.hold.AcquiredAt, l.now())
+	err := l.gate.ReleaseCLIHeldHomeRead(ctx, l.hold, l.now())
 	if err != nil && !errors.Is(err, ErrLeaseWindowEnded) {
 		return fmt.Errorf("release the CLI-held home's read hold: %w", err)
 	}

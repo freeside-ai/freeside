@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -115,14 +116,8 @@ func (tx *ReadTx) requireNewReadingsCurrent(
 			return fmt.Errorf("new reading for window %s under a %s attempt: %w",
 				reading.Window, observation.LastAttempt.Status, domain.ErrSyntheticWindow)
 		}
-		current, err := tx.CurrentEnrollmentGeneration(ctx, observation.Collector)
-		if err != nil {
+		if err := tx.requireReadingGenerationCurrent(ctx, observation.Collector, reading); err != nil {
 			return err
-		}
-		if reading.Generation != current.Ordinal {
-			return fmt.Errorf("window %s stamped generation %d, collector %s is at %d: %w",
-				reading.Window, reading.Generation, observation.Collector, current.Ordinal,
-				ErrReadingGenerationReplaced)
 		}
 		for _, held := range carried {
 			if held.Window == reading.Window && !reading.ObservedAt.After(held.ObservedAt) {
@@ -132,6 +127,73 @@ func (tx *ReadTx) requireNewReadingsCurrent(
 		}
 	}
 	return nil
+}
+
+func (tx *ReadTx) requireReadingGenerationCurrent(
+	ctx context.Context, collector domain.ClientEnrollmentID, reading domain.WindowReading,
+) error {
+	stamped, err := tx.GetEnrollmentGeneration(ctx, collector, reading.Generation)
+	if err != nil {
+		return err
+	}
+	current, err := tx.CurrentEnrollmentGenerationOn(ctx, collector, stamped.ExecutionHostID)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	if stamped.Ordinal != current.Ordinal {
+		return fmt.Errorf("window %s stamped generation %d, collector %s is at %d: %w",
+			reading.Window, reading.Generation, collector, current.Ordinal, ErrReadingGenerationReplaced)
+	}
+	return nil
+}
+
+func (tx *ReadTx) UsageSampleGeneration(
+	ctx context.Context, collector domain.ClientEnrollmentID,
+) (domain.EnrollmentGeneration, error) {
+	fail := func(err error) (domain.EnrollmentGeneration, error) {
+		return domain.EnrollmentGeneration{}, fmt.Errorf("usage sample of enrollment %q: %w", collector, err)
+	}
+	enrollment, err := tx.GetClientEnrollment(ctx, collector)
+	if err != nil {
+		return fail(err)
+	}
+	if !enrollment.AuthMethod.SignsInPerHost() {
+		return tx.CurrentEnrollmentGeneration(ctx, collector)
+	}
+	hosts, err := tx.ListExecutionHosts(ctx)
+	if err != nil {
+		return fail(err)
+	}
+	slices.SortFunc(hosts, daemonHostFirst)
+	for _, host := range hosts {
+		if slices.ContainsFunc(host.Conditions, func(observed domain.HostObservedCondition) bool {
+			return observed.Condition.ClosesEveryLaunch()
+		}) {
+			continue
+		}
+		generation, err := tx.AntigravityCallApproved(ctx, collector, host.ID, domain.AntigravityCallUsageReading)
+		if errors.Is(err, domain.ErrNoAntigravitySignIn) || errors.Is(err, domain.ErrAntigravityCallNotApproved) {
+			continue
+		}
+		if err != nil {
+			return fail(err)
+		}
+		return generation, nil
+	}
+	return fail(fmt.Errorf("no open host has a sign-in approved for it: %w", ErrNotFound))
+}
+
+func daemonHostFirst(a, b domain.ExecutionHost) int {
+	if a.ID == b.ID {
+		return 0
+	}
+	if a.ID == domain.DaemonHostID {
+		return -1
+	}
+	if b.ID == domain.DaemonHostID {
+		return 1
+	}
+	return cmp.Compare(a.ID, b.ID)
 }
 
 func (tx *WriteTx) RecordWindowRefusalMark(

@@ -85,34 +85,61 @@ type fakeCLIHeldGate struct {
 	refuse    error
 	withdrawn error
 
-	mu    sync.Mutex
-	kinds []domain.AntigravityCallKind
+	mu     sync.Mutex
+	kinds  []domain.AntigravityCallKind
+	lapsed []ReviewHome
+}
+
+func (g *fakeCLIHeldGate) RecordCLIHeldHomeLapse(_ context.Context, home ReviewHome, _ time.Time) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.lapsed = append(g.lapsed, home)
+	return nil
 }
 
 func (g *fakeCLIHeldGate) AcquireCLIHeldHomeRead(
-	_ context.Context, _ ReviewHome, identity domain.AuthIdentityID, kind domain.AntigravityCallKind,
+	_ context.Context, home ReviewHome, identity domain.AuthIdentityID, kind domain.AntigravityCallKind,
 	holder domain.InvocationID, now, expiresAt time.Time,
-) (domain.AuthStoreReadHold, error) {
+) (domain.CLIHeldHomeHold, error) {
 	g.mu.Lock()
 	g.kinds = append(g.kinds, kind)
 	g.mu.Unlock()
 	if g.refuse != nil {
-		return domain.AuthStoreReadHold{}, g.refuse
+		return domain.CLIHeldHomeHold{}, g.refuse
 	}
 	if !g.released && g.lease.HeldAt(now) {
-		return domain.AuthStoreReadHold{}, ErrCLIHeldHomeSigningIn
+		return domain.CLIHeldHomeHold{}, ErrCLIHeldHomeSigningIn
 	}
-	return g.grantRead(identity, holder, now, expiresAt)
+	hold, err := g.grantRead(identity, holder, now, expiresAt)
+	return homeHold(home, hold), err
+}
+
+func homeHold(home ReviewHome, hold domain.AuthStoreReadHold) domain.CLIHeldHomeHold {
+	expiresAt := hold.ExpiresAt
+	return domain.CLIHeldHomeHold{
+		EnrollmentID: home.EnrollmentID, ExecutionHostID: domain.DaemonHostID, Holder: hold.Holder,
+		Generation: home.Generation, AcquiredAt: hold.AcquiredAt, ExpiresAt: &expiresAt, ReleasedAt: hold.ReleasedAt,
+	}
 }
 
 func (g *fakeCLIHeldGate) GetCLIHeldHomeRead(
-	ctx context.Context, _ ReviewHome, identity domain.AuthIdentityID, _ domain.AntigravityCallKind,
+	ctx context.Context, home ReviewHome, identity domain.AuthIdentityID, _ domain.AntigravityCallKind,
 	holder domain.InvocationID,
-) (domain.AuthStoreReadHold, error) {
+) (domain.CLIHeldHomeHold, error) {
 	if g.withdrawn != nil {
-		return domain.AuthStoreReadHold{}, g.withdrawn
+		return domain.CLIHeldHomeHold{}, g.withdrawn
 	}
-	return g.GetRead(ctx, identity, holder)
+	hold, err := g.GetRead(ctx, identity, holder)
+	return homeHold(home, hold), err
+}
+
+func (g *fakeCLIHeldGate) ReleaseCLIHeldHomeRead(
+	ctx context.Context, hold domain.CLIHeldHomeHold, releasedAt time.Time,
+) error {
+	g.readMu.Lock()
+	identity := g.readHolds[hold.Holder].AuthIdentityID
+	g.readMu.Unlock()
+	return g.ReleaseRead(ctx, identity, hold.Holder, hold.AcquiredAt, releasedAt)
 }
 
 type cliHeldRuntime struct {

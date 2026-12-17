@@ -16,6 +16,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
+	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
 func probeDigest(seed string) domain.Digest {
@@ -686,6 +687,11 @@ func TestIntegrityProbeChecksAntigravitySignIn(t *testing.T) {
 				t.Errorf("result = %+v, want skip %q, checked %v, signed out %v, no marks",
 					result, tt.wantSkip, tt.wantChecked, tt.wantSignedOut)
 			}
+			lapse, lapseErr := r.signInLapse(id, 1)
+			if recorded := lapseErr == nil; recorded != tt.wantSignedOut ||
+				(recorded && !lapse.ObservedAt.Equal(r.clock)) || (!recorded && !errors.Is(lapseErr, store.ErrNotFound)) {
+				t.Errorf("lapse = %+v, %v, want recorded %v", lapse, lapseErr, tt.wantSignedOut)
+			}
 			if tt.wantErr != nil && !errors.Is(result.Err, tt.wantErr) {
 				t.Errorf("result error = %v, want %v", result.Err, tt.wantErr)
 			}
@@ -698,14 +704,16 @@ func TestIntegrityProbeChecksAntigravitySignIn(t *testing.T) {
 	t.Run("live sign-in lease", func(t *testing.T) {
 		r := newProbeRig(t)
 		id := r.enrollAntigravity(identity, volume)
-		if _, err := r.adapters.Leaser.Acquire(
-			context.Background(), identity, "re-sign-in", r.clock, r.clock.Add(time.Minute),
-		); err != nil {
+		if err := r.st.WriteInternal(context.Background(), func(tx *store.InternalTx) error {
+			_, err := tx.AcquireCLIHeldHomeLease(context.Background(), id, domain.DaemonHostID, volume,
+				"re-sign-in", r.clock, r.clock.Add(time.Minute))
+			return err
+		}); err != nil {
 			t.Fatal(err)
 		}
 		probe := r.probe()
 		probe.CheckAntigravitySignIn = func(context.Context, string) (credential.AntigravitySignIn, error) {
-			t.Error("the sign-in check ran under a live mutation lease")
+			t.Error("the sign-in check ran during a sign-in")
 			return credential.AntigravitySignedIn, nil
 		}
 		results, err := probe.Run(context.Background())
@@ -717,30 +725,57 @@ func TestIntegrityProbeChecksAntigravitySignIn(t *testing.T) {
 			t.Errorf("results = %+v, want a mutation_lease_live skip", results)
 		}
 	})
+
+	t.Run("another host's sign-in", func(t *testing.T) {
+		r := newProbeRig(t)
+		id := r.enrollAntigravity(identity, volume)
+		const other = domain.ExecutionHostID("studio")
+		account := "runner"
+		if err := r.st.Write(context.Background(), func(tx *store.WriteTx) error {
+			return tx.AddExecutionHost(context.Background(), domain.ExecutionHost{
+				ID: other, Name: "Studio", RunAccount: domain.HostRunAccount{Name: &account},
+				Reach:      &domain.HostReach{Address: "studio.local", HostKey: "ssh-ed25519 AAAAstudio"},
+				Conditions: []domain.HostObservedCondition{},
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		storetest.SignInAntigravity(t, r.st, id, other, "studio-home", r.clock, domain.AntigravityCallReview)
+		probe := r.probe()
+		probe.CheckAntigravitySignIn = func(_ context.Context, got string) (credential.AntigravitySignIn, error) {
+			r.observed = append(r.observed, got)
+			return credential.AntigravitySignedOut, nil
+		}
+		results, err := probe.Run(context.Background())
+		if err != nil || len(results) != 2 {
+			t.Fatalf("pass = %+v, %v, want one result per host", results, err)
+		}
+		if got := results[0]; got.ExecutionHostID != domain.DaemonHostID || !got.SignedOut {
+			t.Errorf("daemon host result = %+v, want signed out", got)
+		}
+		if got := results[1]; got.ExecutionHostID != other || got.Ordinal != 2 ||
+			got.Skipped != credential.IntegritySkipOtherHost || got.SignInChecked {
+			t.Errorf("studio result = %+v, want an other_host skip", got)
+		}
+		if !slices.Equal(r.observed, []string{volume}) {
+			t.Errorf("checked %v, want only the daemon host's home", r.observed)
+		}
+		if _, err := r.signInLapse(id, 2); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("studio's lapse = %v, want ErrNotFound", err)
+		}
+	})
 }
 
-func integrityProbeAppendSignIn(r *probeRig, identity domain.AuthIdentityID, enrollment domain.ClientEnrollmentID, at time.Time) error {
+func (r *probeRig) signInLapse(id domain.ClientEnrollmentID, generation int) (domain.SignInLapse, error) {
+	r.t.Helper()
 	ctx := context.Background()
-	return r.st.WriteInternal(ctx, func(tx *store.InternalTx) error {
-		current, err := tx.CurrentEnrollmentGeneration(ctx, enrollment)
-		if err != nil {
-			return err
-		}
-		holder := domain.InvocationID("re-sign-in-" + string(identity))
-		lease, err := tx.AcquireAuthStoreMutationLeaseBound(ctx, identity, holder, &domain.LeaseGenerationBinding{
-			EnrollmentID: enrollment, AuthStoreVolume: current.AuthStoreVolume, Generation: current.Ordinal,
-		}, at, at.Add(time.Minute))
-		if err != nil {
-			return err
-		}
-		if _, err := tx.AppendEnrollmentGeneration(ctx, domain.EnrollmentGeneration{
-			EnrollmentID: enrollment, AuthStoreVolume: current.AuthStoreVolume, LeaseFence: lease.Fence,
-			AccountBinding: current.AccountBinding, RecordedAt: at,
-		}, at); err != nil {
-			return err
-		}
-		return tx.ReleaseAuthStoreMutationLease(ctx, identity, holder, lease.Fence, at)
+	var lapse domain.SignInLapse
+	err := r.st.Read(ctx, func(tx *store.ReadTx) error {
+		var err error
+		lapse, err = tx.GetSignInLapse(ctx, id, generation)
+		return err
 	})
+	return lapse, err
 }
 
 func TestIntegrityProbeDiscardsASignInAnswerNoLongerUnderItsHold(t *testing.T) {
@@ -761,9 +796,8 @@ func TestIntegrityProbeDiscardsASignInAnswerNoLongerUnderItsHold(t *testing.T) {
 		},
 		"generation changed": {
 			during: func(r *probeRig, id domain.ClientEnrollmentID) {
-				if err := integrityProbeAppendSignIn(r, identity, id, r.clock.Add(2*credential.DefaultIntegrityProbeHold)); err != nil {
-					t.Fatal(err)
-				}
+				storetest.SignInAntigravity(
+					t, r.st, id, domain.DaemonHostID, volume, r.clock.Add(2*credential.DefaultIntegrityProbeHold))
 			},
 			want: credential.IntegritySkipGenerationChanged,
 		},
@@ -782,6 +816,11 @@ func TestIntegrityProbeDiscardsASignInAnswerNoLongerUnderItsHold(t *testing.T) {
 			}
 			if got := results[0]; got.Skipped != tc.want || got.SignInChecked || got.SignedOut {
 				t.Errorf("result = %+v, want a %s skip with no answer", got, tc.want)
+			}
+			for _, generation := range []int{1, 2} {
+				if _, err := r.signInLapse(id, generation); !errors.Is(err, store.ErrNotFound) {
+					t.Errorf("a discarded answer recorded a lapse on generation %d: %v", generation, err)
+				}
 			}
 		})
 	}
@@ -996,7 +1035,16 @@ func TestIntegrityProbeJudgesTheHostEntryAloneWhenTheVolumeIsAbsent(t *testing.T
 func (r *probeRig) enrollAntigravity(id domain.AuthIdentityID, volume string) domain.ClientEnrollmentID {
 	r.t.Helper()
 	identity, bootstrap := antigravityEnrollmentFixture(id, volume)
-	r.bootstrap(identity, bootstrap, nil)
+	ctx := context.Background()
+	if err := r.st.Write(ctx, func(tx *store.WriteTx) error {
+		if err := tx.RecordAuthIdentity(ctx, identity, enrollmentTestAt); err != nil {
+			return err
+		}
+		return tx.RecordClientEnrollment(ctx, bootstrap.Enrollment, enrollmentTestAt)
+	}); err != nil {
+		r.t.Fatal(err)
+	}
+	storetest.SignInAntigravity(r.t, r.st, bootstrap.Enrollment.ID, domain.DaemonHostID, volume, enrollmentTestAt)
 	return bootstrap.Enrollment.ID
 }
 

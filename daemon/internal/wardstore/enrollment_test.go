@@ -274,7 +274,7 @@ func TestClaudeEnrollmentDaemonInternalWritesLeaveTheRevision(t *testing.T) {
 	}
 	if _, err := r.adapters.Antigravity.AppendSignedInGeneration(ctx, domain.EnrollmentGeneration{
 		EnrollmentID: id, AuthStoreVolume: "agy-main-home", LeaseFence: reSignIn.Fence,
-		AccountBinding: enrollment.AccountBinding, RecordedAt: at,
+		AccountBinding: enrollment.AccountBinding, RecordedAt: at, ExecutionHostID: domain.DaemonHostID,
 	}, nil, at); err != nil {
 		t.Fatalf("append a sign-in with no approval: %v", err)
 	}
@@ -282,7 +282,7 @@ func TestClaudeEnrollmentDaemonInternalWritesLeaveTheRevision(t *testing.T) {
 		t.Errorf("revision after a re-sign-in = %d, want %d", got, before)
 	}
 	if err := r.st.Read(ctx, func(tx *store.ReadTx) error {
-		_, err := tx.AntigravityCallApproved(ctx, id, domain.AntigravityCallReview)
+		_, err := tx.AntigravityCallApproved(ctx, id, domain.DaemonHostID, domain.AntigravityCallReview)
 		return err
 	}); !errors.Is(err, domain.ErrAntigravityCallNotApproved) {
 		t.Errorf("approval after a sign-in with no kinds = %v, want ErrAntigravityCallNotApproved", err)
@@ -363,14 +363,14 @@ func TestBeginReSignIn(t *testing.T) {
 		if enrollment.ID != id || current.Ordinal != 1 || current.AuthStoreVolume != "agy-main-home" {
 			t.Fatalf("enrollment = %+v, current = %+v", enrollment, current)
 		}
-		if b := lease.GenerationBinding; b == nil || b.EnrollmentID != id || b.Generation != 1 ||
-			b.AuthStoreVolume != "agy-main-home" || b.StoreManifestDigest != nil {
-			t.Fatalf("lease binding = %+v", lease.GenerationBinding)
+		if lease.EnrollmentID != id || lease.Generation != 1 || lease.AuthStoreVolume != "agy-main-home" ||
+			lease.ExecutionHostID != domain.DaemonHostID {
+			t.Fatalf("lease = %+v", lease)
 		}
-		next, err := r.adapters.Claude.AppendGeneration(ctx, domain.EnrollmentGeneration{
+		next, err := r.adapters.Antigravity.AppendSignedInGeneration(ctx, domain.EnrollmentGeneration{
 			EnrollmentID: id, AuthStoreVolume: "agy-main-home", LeaseFence: lease.Fence,
-			AccountBinding: enrollment.AccountBinding, RecordedAt: r.clock,
-		}, r.clock)
+			AccountBinding: enrollment.AccountBinding, RecordedAt: r.clock, ExecutionHostID: lease.ExecutionHostID,
+		}, nil, r.clock)
 		if err != nil || next.Ordinal != 2 || next.StoreManifestDigest != nil {
 			t.Fatalf("append = %+v, %v", next, err)
 		}
@@ -388,12 +388,14 @@ func TestBeginReSignIn(t *testing.T) {
 	})
 	t.Run("refuses while the home is read", func(t *testing.T) {
 		r := newEnrollmentRig(t)
-		id := r.enrollAntigravity("agy-main", "agy-main-home")
-		if _, err := r.adapters.Leaser.AcquireRead(ctx, "agy-main", "reader", r.clock, r.clock.Add(time.Minute)); err != nil {
+		id := r.enrollAntigravity("agy-main", "agy-main-home", domain.AntigravityCallReview)
+		home := ward.ReviewHome{EnrollmentID: id, Generation: 1, Volume: "agy-main-home"}
+		if _, err := r.adapters.Leaser.AcquireCLIHeldHomeRead(ctx, home, "agy-main",
+			domain.AntigravityCallReview, "reader", r.clock, r.clock.Add(time.Minute)); err != nil {
 			t.Fatal(err)
 		}
 		_, _, _, err := r.adapters.Antigravity.BeginReSignIn(ctx, id, "re-sign-in", r.clock, r.clock.Add(time.Minute))
-		var held *store.ReadHeldError
+		var held *store.HomeReadHeldError
 		if !errors.As(err, &held) {
 			t.Fatalf("BeginReSignIn = %v, want %T", err, held)
 		}
@@ -438,11 +440,35 @@ func (r *enrollmentRig) enrollCodex(id domain.AuthIdentityID, path string, recor
 	return enrollmentID
 }
 
-func (r *enrollmentRig) enrollAntigravity(id domain.AuthIdentityID, volume string) domain.ClientEnrollmentID {
+func (r *enrollmentRig) enrollAntigravity(
+	id domain.AuthIdentityID, volume string, kinds ...domain.AntigravityCallKind,
+) domain.ClientEnrollmentID {
 	r.t.Helper()
+	enrollmentID, err := r.signInAntigravity(id, volume, enrollmentTestAt, kinds...)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return enrollmentID
+}
+
+func (r *enrollmentRig) signInAntigravity(
+	id domain.AuthIdentityID, volume string, at time.Time, kinds ...domain.AntigravityCallKind,
+) (domain.ClientEnrollmentID, error) {
+	r.t.Helper()
+	ctx := context.Background()
 	identity, bootstrap := antigravityEnrollmentFixture(id, volume)
-	r.bootstrap(identity, bootstrap, nil)
-	return bootstrap.Enrollment.ID
+	lease, err := r.adapters.Antigravity.Begin(ctx, identity, bootstrap, "enroll", at, at.Add(time.Minute))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	_, appendErr := r.adapters.Antigravity.AppendSignedInGeneration(ctx, domain.EnrollmentGeneration{
+		EnrollmentID: bootstrap.Enrollment.ID, AuthStoreVolume: volume, LeaseFence: lease.Fence,
+		AccountBinding: identity.AccountBinding, RecordedAt: at, ExecutionHostID: lease.ExecutionHostID,
+	}, kinds, at)
+	if err := r.adapters.Antigravity.ReleaseSignIn(ctx, lease, at); err != nil {
+		r.t.Fatal(err)
+	}
+	return bootstrap.Enrollment.ID, appendErr
 }
 
 func antigravityEnrollmentFixture(id domain.AuthIdentityID, volume string) (domain.AuthIdentity, ward.EnrollmentBootstrap) {
@@ -489,25 +515,13 @@ func TestAntigravitySignInApproval(t *testing.T) {
 		var generation domain.EnrollmentGeneration
 		err := r.st.Read(ctx, func(tx *store.ReadTx) error {
 			var err error
-			generation, err = tx.AntigravityCallApproved(ctx, id, kind)
+			generation, err = tx.AntigravityCallApproved(ctx, id, domain.DaemonHostID, kind)
 			return err
 		})
 		return generation.Ordinal, err
 	}
 	enroll := func(r *enrollmentRig, kinds ...domain.AntigravityCallKind) (domain.ClientEnrollmentID, error) {
-		identity, bootstrap := antigravityEnrollmentFixture("agy-main", "agy-main-home")
-		lease, err := r.adapters.Claude.Begin(ctx, identity, bootstrap, "enroll", r.clock, r.clock.Add(time.Minute))
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = r.adapters.Antigravity.AppendSignedInGeneration(ctx, domain.EnrollmentGeneration{
-			EnrollmentID: bootstrap.Enrollment.ID, AuthStoreVolume: "agy-main-home", LeaseFence: lease.Fence,
-			AccountBinding: identity.AccountBinding, RecordedAt: r.clock,
-		}, kinds, r.clock)
-		if releaseErr := r.adapters.Leaser.Release(ctx, identity.ID, "enroll", lease.Fence, r.clock); releaseErr != nil {
-			t.Fatal(releaseErr)
-		}
-		return bootstrap.Enrollment.ID, err
+		return r.signInAntigravity("agy-main", "agy-main-home", r.clock, kinds...)
 	}
 
 	t.Run("a failed approval write records no generation", func(t *testing.T) {
@@ -517,7 +531,7 @@ func TestAntigravitySignInApproval(t *testing.T) {
 			t.Fatalf("append with a writer kind = %v, want ErrAntigravityCallKindUnknown", err)
 		}
 		if err := r.st.Read(ctx, func(tx *store.ReadTx) error {
-			_, err := tx.CurrentEnrollmentGeneration(ctx, id)
+			_, err := tx.CurrentEnrollmentGenerationOn(ctx, id, domain.DaemonHostID)
 			return err
 		}); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("current generation after a failed approval = %v, want ErrNotFound", err)
@@ -543,7 +557,7 @@ func TestAntigravitySignInApproval(t *testing.T) {
 		}
 		if _, err := r.adapters.Antigravity.AppendSignedInGeneration(ctx, domain.EnrollmentGeneration{
 			EnrollmentID: id, AuthStoreVolume: "agy-main-home", LeaseFence: lease.Fence,
-			AccountBinding: enrollment.AccountBinding, RecordedAt: at,
+			AccountBinding: enrollment.AccountBinding, RecordedAt: at, ExecutionHostID: lease.ExecutionHostID,
 		}, []domain.AntigravityCallKind{domain.AntigravityCallModelList}, at); err != nil {
 			t.Fatalf("append the re-sign-in: %v", err)
 		}
@@ -559,25 +573,15 @@ func TestAntigravitySignInApproval(t *testing.T) {
 func TestAcquireCLIHeldHomeRead(t *testing.T) {
 	ctx := context.Background()
 	enroll := func(r *enrollmentRig, kinds ...domain.AntigravityCallKind) domain.ClientEnrollmentID {
-		identity, bootstrap := antigravityEnrollmentFixture("agy-main", "agy-main-home")
-		lease, err := r.adapters.Claude.Begin(ctx, identity, bootstrap, "enroll", r.clock, r.clock.Add(time.Minute))
+		id, err := r.signInAntigravity("agy-main", "agy-main-home", r.clock, kinds...)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := r.adapters.Antigravity.AppendSignedInGeneration(ctx, domain.EnrollmentGeneration{
-			EnrollmentID: bootstrap.Enrollment.ID, AuthStoreVolume: "agy-main-home", LeaseFence: lease.Fence,
-			AccountBinding: identity.AccountBinding, RecordedAt: r.clock,
-		}, kinds, r.clock); err != nil {
-			t.Fatal(err)
-		}
-		if err := r.adapters.Leaser.Release(ctx, identity.ID, "enroll", lease.Fence, r.clock); err != nil {
-			t.Fatal(err)
-		}
-		return bootstrap.Enrollment.ID
+		return id
 	}
 	acquire := func(
 		r *enrollmentRig, home ward.ReviewHome, identity domain.AuthIdentityID, holder domain.InvocationID,
-	) (domain.AuthStoreReadHold, error) {
+	) (domain.CLIHeldHomeHold, error) {
 		return r.adapters.Leaser.AcquireCLIHeldHomeRead(
 			ctx, home, identity, domain.AntigravityCallReview, holder, r.clock, r.clock.Add(time.Minute),
 		)
@@ -603,20 +607,38 @@ func TestAcquireCLIHeldHomeRead(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		recheck := func() (domain.AuthStoreReadHold, error) {
+		recheck := func() (domain.CLIHeldHomeHold, error) {
 			return r.adapters.Leaser.GetCLIHeldHomeRead(ctx, home, "agy-main", domain.AntigravityCallReview, "review-1")
 		}
 		if hold, err := recheck(); err != nil || !hold.AcquiredAt.Equal(taken.AcquiredAt) {
 			t.Fatalf("recheck under the approval = %+v, %v", hold, err)
 		}
 		if err := r.st.WriteInternal(ctx, func(tx *store.InternalTx) error {
-			_, err := tx.EndAntigravityCallApproval(ctx, id, r.clock)
+			_, err := tx.EndAntigravityCallApprovals(ctx, id, r.clock)
 			return err
 		}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := recheck(); !errors.Is(err, domain.ErrAntigravityCallNotApproved) {
 			t.Fatalf("recheck after the withdrawal = %v, want %v", err, domain.ErrAntigravityCallNotApproved)
+		}
+	})
+
+	t.Run("a signed-out answer closes the home to the next launch", func(t *testing.T) {
+		r := newEnrollmentRig(t)
+		home := ward.ReviewHome{EnrollmentID: enroll(r, domain.AntigravityCallReview), Generation: 1, Volume: "agy-main-home"}
+		hold, err := acquire(r, home, "agy-main", "review-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.adapters.Leaser.RecordCLIHeldHomeLapse(ctx, home, r.clock); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.adapters.Leaser.ReleaseCLIHeldHomeRead(ctx, hold, r.clock); err != nil {
+			t.Fatalf("release after the lapse: %v", err)
+		}
+		if _, err := acquire(r, home, "agy-main", "review-2"); !errors.Is(err, domain.ErrNoAntigravitySignIn) {
+			t.Fatalf("acquire after the lapse = %v, want ErrNoAntigravitySignIn", err)
 		}
 	})
 
@@ -650,9 +672,19 @@ func TestAcquireCLIHeldHomeRead(t *testing.T) {
 		}, domain.ErrEnrollmentPairing},
 		{"a sign-in holds the home", func(r *enrollmentRig, h *ward.ReviewHome, _ *domain.AuthIdentityID) {
 			h.EnrollmentID = enroll(r, domain.AntigravityCallReview)
-			if _, err := r.adapters.Leaser.Acquire(ctx, "agy-main", "sign-in", r.clock, r.clock.Add(time.Minute)); err != nil {
+			lease, enrollment, _, err := r.adapters.Antigravity.BeginReSignIn(
+				ctx, h.EnrollmentID, "re-sign-in", r.clock, r.clock.Add(time.Minute))
+			if err != nil {
 				t.Fatal(err)
 			}
+			next, err := r.adapters.Antigravity.AppendSignedInGeneration(ctx, domain.EnrollmentGeneration{
+				EnrollmentID: h.EnrollmentID, AuthStoreVolume: "agy-main-home", LeaseFence: lease.Fence,
+				AccountBinding: enrollment.AccountBinding, RecordedAt: r.clock, ExecutionHostID: lease.ExecutionHostID,
+			}, []domain.AntigravityCallKind{domain.AntigravityCallReview}, r.clock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.Generation = next.Ordinal
 		}, ward.ErrCLIHeldHomeSigningIn},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -663,8 +695,11 @@ func TestAcquireCLIHeldHomeRead(t *testing.T) {
 			if _, err := acquire(r, home, identity, "review-1"); !errors.Is(err, tc.want) {
 				t.Fatalf("acquire = %v, want %v", err, tc.want)
 			}
-			if hold, err := r.adapters.Leaser.GetRead(ctx, "agy-main", "review-1"); err == nil {
-				t.Errorf("a refused launch left read hold %+v", hold)
+			if err := r.st.Read(ctx, func(tx *store.ReadTx) error {
+				_, err := tx.GetCLIHeldHomeHold(ctx, home.EnrollmentID, domain.DaemonHostID, "review-1")
+				return err
+			}); !errors.Is(err, store.ErrNotFound) {
+				t.Errorf("home hold after a refused launch = %v, want ErrNotFound", err)
 			}
 		})
 	}

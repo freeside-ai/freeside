@@ -646,29 +646,13 @@ func TestAppendEnrollmentGenerationDigestByMethod(t *testing.T) {
 	t.Run("cli-held generations record and read back no digest", func(t *testing.T) {
 		s := openEnrollmentStore(t)
 		recordCLIHeldFixtures(t, s)
-		acquire(t, s, &domain.LeaseGenerationBinding{
-			EnrollmentID: "enroll-1", Generation: 0, AuthStoreVolume: "codex-store",
-		}, leaseStart)
-		if err := appendEntry(s, undigestedEntry(1), inWindow); err != nil {
-			t.Fatalf("bootstrap append: %v", err)
-		}
-		if err := s.WriteInternal(ctx, func(tx *InternalTx) error {
-			return tx.ReleaseAuthStoreMutationLease(
-				ctx, "auth-1", "inv-refresh", 1, inWindow.Add(time.Minute))
-		}); err != nil {
-			t.Fatalf("release lease: %v", err)
-		}
-		acquire(t, s, &domain.LeaseGenerationBinding{
-			EnrollmentID: "enroll-1", Generation: 1, AuthStoreVolume: "codex-store",
-		}, inWindow.Add(2*time.Minute))
-		if err := appendEntry(s, undigestedEntry(2), inWindow.Add(3*time.Minute)); err != nil {
-			t.Fatalf("second append: %v", err)
-		}
+		signInAntigravity(t, s, 1)
+		signInAntigravity(t, s, 2)
 
 		var current, first domain.EnrollmentGeneration
 		if err := s.Read(ctx, func(tx *ReadTx) error {
 			var err error
-			if current, err = tx.CurrentEnrollmentGeneration(ctx, "enroll-1"); err != nil {
+			if current, err = tx.CurrentEnrollmentGenerationOn(ctx, "enroll-1", domain.DaemonHostID); err != nil {
 				return err
 			}
 			first, err = tx.GetEnrollmentGeneration(ctx, "enroll-1", 1)
@@ -686,17 +670,22 @@ func TestAppendEnrollmentGenerationDigestByMethod(t *testing.T) {
 		}
 	})
 
-	t.Run("cli-held binding with a digest refuses", func(t *testing.T) {
+	t.Run("cli-held generation with a digest refuses", func(t *testing.T) {
 		s := openEnrollmentStore(t)
 		recordCLIHeldFixtures(t, s)
-		acquire(t, s, &domain.LeaseGenerationBinding{
-			EnrollmentID: "enroll-1", Generation: 0,
-			AuthStoreVolume: "codex-store", StoreManifestDigest: new(enrollmentManifest),
-		}, leaseStart)
-		err := appendEntry(s, undigestedEntry(1), inWindow)
-		if !errors.Is(err, ErrEnrollmentLeaseBindingMismatch) {
-			t.Fatalf("append under a digested cli-held binding = %v, want %v",
-				err, ErrEnrollmentLeaseBindingMismatch)
+		err := s.WriteInternal(ctx, func(tx *InternalTx) error {
+			lease, err := tx.AcquireCLIHeldHomeLease(
+				ctx, "enroll-1", domain.DaemonHostID, "codex-store", "inv-sign-in", leaseStart, leaseEnd)
+			if err != nil {
+				return err
+			}
+			entry := undigestedEntry(lease.Fence)
+			entry.StoreManifestDigest, entry.ExecutionHostID = new(enrollmentManifest), domain.DaemonHostID
+			_, err = tx.AppendEnrollmentGeneration(ctx, entry, inWindow)
+			return err
+		})
+		if !errors.Is(err, domain.ErrGenerationDigestInconsistent) {
+			t.Fatalf("append a digested cli-held generation = %v, want %v", err, domain.ErrGenerationDigestInconsistent)
 		}
 	})
 

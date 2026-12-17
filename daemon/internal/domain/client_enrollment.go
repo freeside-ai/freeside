@@ -64,6 +64,7 @@ type EnrollmentGeneration struct {
 	AccountBinding      string             `json:"account_binding"`
 	TokenExpiry         *time.Time         `json:"token_expiry"`
 	RecordedAt          time.Time          `json:"recorded_at"`
+	ExecutionHostID     ExecutionHostID    `json:"execution_host_id,omitempty"`
 }
 
 func (g EnrollmentGeneration) Validate() error {
@@ -124,6 +125,17 @@ func ValidateEnrollmentIdentityBinding(identity AuthIdentity, e ClientEnrollment
 }
 
 func ValidateEnrollmentGenerationBinding(e ClientEnrollment, g EnrollmentGeneration) error {
+	if err := ValidateStoredEnrollmentGenerationBinding(e, g); err != nil {
+		return err
+	}
+	if e.AuthMethod.SignsInPerHost() && g.ExecutionHostID == "" {
+		return fmt.Errorf("enrollment generation %s ordinal %d under auth method %q names no execution host: %w",
+			g.EnrollmentID, g.Ordinal, e.AuthMethod, ErrGenerationHostInconsistent)
+	}
+	return nil
+}
+
+func ValidateStoredEnrollmentGenerationBinding(e ClientEnrollment, g EnrollmentGeneration) error {
 	if g.EnrollmentID != e.ID {
 		return fmt.Errorf("enrollment generation names enrollment %s, bound to %s: %w",
 			g.EnrollmentID, e.ID, ErrParentKeyMismatch)
@@ -149,6 +161,10 @@ func ValidateEnrollmentGenerationBinding(e ClientEnrollment, g EnrollmentGenerat
 	} else if g.StoreManifestDigest != nil {
 		return fmt.Errorf("enrollment generation %s ordinal %d records a store manifest digest auth method %q never reads: %w",
 			g.EnrollmentID, g.Ordinal, e.AuthMethod, ErrGenerationDigestInconsistent)
+	}
+	if !e.AuthMethod.SignsInPerHost() && g.ExecutionHostID != "" {
+		return fmt.Errorf("enrollment generation %s ordinal %d names execution host %q, which auth method %q never binds: %w",
+			g.EnrollmentID, g.Ordinal, g.ExecutionHostID, e.AuthMethod, ErrGenerationHostInconsistent)
 	}
 	return nil
 }
@@ -234,6 +250,16 @@ func (m AuthMethod) StoreDigested() bool {
 		return true
 	case AuthMethodCLIHeld:
 		return false
+	}
+	return false
+}
+
+func (m AuthMethod) SignsInPerHost() bool {
+	switch m {
+	case AuthMethodSetupToken, AuthMethodOAuth:
+		return false
+	case AuthMethodCLIHeld:
+		return true
 	}
 	return false
 }

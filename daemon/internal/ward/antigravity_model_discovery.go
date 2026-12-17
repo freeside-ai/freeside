@@ -1,7 +1,6 @@
 package ward
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"log/slog"
@@ -59,17 +58,13 @@ func (d AntigravityModelDiscovery) Discover(
 	if err != nil {
 		return ModelReport{}, err
 	}
-	stdout, stderr := out.stdout.Bytes(), out.stderr.Bytes()
 	switch {
-	case out.status == 1 && (bytes.Contains(stdout, []byte(antigravitySignedOutPhrase)) ||
-		bytes.Contains(stderr, []byte(antigravitySignedOutPhrase))):
-		return ModelReport{}, errAntigravityHomeSignedOut
 	case out.status != 0:
 		return ModelReport{}, fmt.Errorf("%w: the model list guest exited %d", ErrModelReportRefused, out.status)
 	case out.stdout.Truncated():
 		return ModelReport{}, fmt.Errorf("%w: the list is longer than Freeside reads", ErrModelReportMalformed)
 	}
-	return DecodeAntigravityModelReport(stdout)
+	return DecodeAntigravityModelReport(out.stdout.Bytes())
 }
 
 func (d AntigravityModelDiscovery) validate(home ReviewHome, identity domain.AuthIdentityID) error {

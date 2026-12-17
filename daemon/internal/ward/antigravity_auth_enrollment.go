@@ -18,6 +18,7 @@ var ErrAntigravitySignInIncomplete = errors.New(
 var ErrCredentialVolumeExists = errors.New("credential volume already exists")
 
 type AntigravitySignInRecorder interface {
+	ReleaseSignIn(ctx context.Context, lease domain.CLIHeldHomeLease, releasedAt time.Time) error
 	AppendSignedInGeneration(
 		ctx context.Context, generation domain.EnrollmentGeneration, kinds []domain.AntigravityCallKind, now time.Time,
 	) (domain.EnrollmentGeneration, error)
@@ -30,14 +31,14 @@ type AntigravityEnrollmentStore interface {
 		bootstrap EnrollmentBootstrap,
 		holder domain.InvocationID,
 		now, expiresAt time.Time,
-	) (domain.AuthStoreMutationLease, error)
+	) (domain.CLIHeldHomeLease, error)
 	AntigravitySignInRecorder
 }
 
 type AntigravityReSignInStore interface {
 	BeginReSignIn(
 		ctx context.Context, enrollment domain.ClientEnrollmentID, holder domain.InvocationID, now, expiresAt time.Time,
-	) (domain.AuthStoreMutationLease, domain.ClientEnrollment, domain.EnrollmentGeneration, error)
+	) (domain.CLIHeldHomeLease, domain.ClientEnrollment, domain.EnrollmentGeneration, error)
 	AntigravitySignInRecorder
 }
 
@@ -58,9 +59,8 @@ type AntigravityEnrollmentConfig struct {
 	Terminal       AntigravityTerminal
 	CallApproval   []domain.AntigravityCallKind
 
-	Store           AntigravityEnrollmentStore
-	AuthStoreLeaser AuthStoreLeaser
-	Now             func() time.Time
+	Store AntigravityEnrollmentStore
+	Now   func() time.Time
 
 	LeaseDuration   time.Duration
 	TeardownTimeout time.Duration
@@ -76,9 +76,8 @@ type AntigravityReSignInConfig struct {
 	Terminal       AntigravityTerminal
 	CallApproval   []domain.AntigravityCallKind
 
-	Store           AntigravityReSignInStore
-	AuthStoreLeaser AuthStoreLeaser
-	Now             func() time.Time
+	Store AntigravityReSignInStore
+	Now   func() time.Time
 
 	LeaseDuration   time.Duration
 	TeardownTimeout time.Duration
@@ -124,7 +123,7 @@ func EnrollAntigravity(
 	}
 	defer func() {
 		retErr = errors.Join(retErr, releaseAntigravityLease(
-			ctx, cfg.AuthStoreLeaser, cfg.AuthIdentityID, holder, lease.Fence, cfg.Now, cfg.TeardownTimeout))
+			ctx, cfg.Store, lease, cfg.Now, cfg.TeardownTimeout))
 	}()
 
 	created, err := createAntigravityHome(ctx, cfg.Runtime, cfg.Volume)
@@ -150,7 +149,7 @@ func EnrollAntigravity(
 	}
 	generation, err := cfg.Store.AppendSignedInGeneration(ctx, domain.EnrollmentGeneration{
 		EnrollmentID: cfg.EnrollmentID, AuthStoreVolume: cfg.Volume, LeaseFence: lease.Fence,
-		AccountBinding: cfg.AccountBinding, RecordedAt: cfg.Now(),
+		AccountBinding: cfg.AccountBinding, RecordedAt: cfg.Now(), ExecutionHostID: lease.ExecutionHostID,
 	}, cfg.CallApproval, cfg.Now())
 	if err != nil {
 		return removeVolume(fmt.Errorf("record Antigravity enrollment generation: %w", err))
@@ -180,7 +179,7 @@ func ReSignInAntigravity(
 	}
 	defer func() {
 		retErr = errors.Join(retErr, releaseAntigravityLease(
-			ctx, cfg.AuthStoreLeaser, enrollment.AuthIdentityID, holder, lease.Fence, cfg.Now, cfg.TeardownTimeout))
+			ctx, cfg.Store, lease, cfg.Now, cfg.TeardownTimeout))
 	}()
 	if enrollment.HarnessClient != domain.HarnessClientAntigravityCLI {
 		return AntigravityEnrollmentResult{}, fmt.Errorf("client enrollment %s is a %s enrollment, not antigravity_cli",
@@ -205,7 +204,7 @@ func ReSignInAntigravity(
 	}
 	generation, err := cfg.Store.AppendSignedInGeneration(ctx, domain.EnrollmentGeneration{
 		EnrollmentID: enrollment.ID, AuthStoreVolume: current.AuthStoreVolume, LeaseFence: lease.Fence,
-		AccountBinding: enrollment.AccountBinding, RecordedAt: cfg.Now(),
+		AccountBinding: enrollment.AccountBinding, RecordedAt: cfg.Now(), ExecutionHostID: lease.ExecutionHostID,
 	}, cfg.CallApproval, cfg.Now())
 	if err != nil {
 		return AntigravityEnrollmentResult{}, fmt.Errorf("record Antigravity enrollment generation: %w", err)
@@ -283,21 +282,21 @@ func refuseExistingVolume(ctx context.Context, rt Runtime, volume string) error 
 }
 
 func releaseAntigravityLease(
-	ctx context.Context, leaser AuthStoreLeaser, identity domain.AuthIdentityID, holder domain.InvocationID,
-	fence int64, now func() time.Time, timeout time.Duration,
+	ctx context.Context, store AntigravitySignInRecorder, lease domain.CLIHeldHomeLease,
+	now func() time.Time, timeout time.Duration,
 ) error {
 	releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
-	err := leaser.Release(releaseCtx, identity, holder, fence, now())
+	err := store.ReleaseSignIn(releaseCtx, lease, now())
 	if err != nil && !errors.Is(err, ErrLeaseWindowEnded) {
-		return fmt.Errorf("release Antigravity auth lease: %w", err)
+		return fmt.Errorf("release the Antigravity sign-in: %w", err)
 	}
 	return nil
 }
 
 func normalizeAntigravityEnrollmentConfig(cfg *AntigravityEnrollmentConfig) error {
 	if cfg == nil || cfg.AuthIdentityID == "" || cfg.EnrollmentID == "" || cfg.Route == "" ||
-		cfg.AccountBinding == "" || cfg.Store == nil || cfg.AuthStoreLeaser == nil {
+		cfg.AccountBinding == "" || cfg.Store == nil {
 		return errors.New("antigravity auth enrollment configuration is incomplete")
 	}
 	if err := normalizeAntigravityFlow(
@@ -309,8 +308,7 @@ func normalizeAntigravityEnrollmentConfig(cfg *AntigravityEnrollmentConfig) erro
 }
 
 func normalizeAntigravityReSignInConfig(cfg *AntigravityReSignInConfig) error {
-	if cfg == nil || cfg.EnrollmentID == "" || cfg.AccountBinding == "" ||
-		cfg.Store == nil || cfg.AuthStoreLeaser == nil {
+	if cfg == nil || cfg.EnrollmentID == "" || cfg.AccountBinding == "" || cfg.Store == nil {
 		return errors.New("antigravity re-sign-in configuration is incomplete")
 	}
 	return normalizeAntigravityFlow(

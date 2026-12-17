@@ -224,7 +224,11 @@ func (tx *WriteTx) requireNewAdmissionGates(
 	ctx context.Context, run domain.Run, placement cordonedPlacement, memory *MemoryReservation,
 ) error {
 	admission := placement.admission
-	if binding := admission.AgentBinding; binding != nil {
+	perHost, err := tx.admittedPerHost(ctx, admission)
+	if err != nil {
+		return err
+	}
+	if binding := admission.AgentBinding; binding != nil && !perHost {
 		if err := tx.RequireGenerationUnmarked(ctx, binding.EnrollmentID, binding.EnrollmentGeneration); err != nil {
 			return err
 		}
@@ -236,6 +240,9 @@ func (tx *WriteTx) requireNewAdmissionGates(
 		return err
 	}
 	if err := tx.requireCordonedPlace(ctx, placement); err != nil {
+		return err
+	}
+	if err := tx.requireSignInPlace(ctx, admission); err != nil {
 		return err
 	}
 	class := domain.RunnerBackendClass(admission.Backend)
@@ -328,7 +335,13 @@ func (tx *WriteTx) SupersedeUnstartedExecutionAdmission(
 	}
 	fresh := placement.admission
 	if fresh.Host() == stale.Host() && fresh.BackendConfigurationDigest == stale.BackendConfigurationDigest {
-		return refuse("both admissions bind configuration %s on host %s", stale.BackendConfigurationDigest, stale.Host())
+		signIn := tx.RequireHostSignIn(ctx, stale)
+		if signIn != nil && !errors.Is(signIn, domain.ErrNoAntigravitySignIn) {
+			return fail(signIn)
+		}
+		if signIn == nil {
+			return refuse("both admissions bind configuration %s on host %s", stale.BackendConfigurationDigest, stale.Host())
+		}
 	}
 	freshBody, err := encode(fresh)
 	if err != nil {
@@ -760,6 +773,10 @@ func (tx *ReadTx) gateAdmissionWithReviewConfigurationRecovery(
 		}
 		if err := domain.CheckAdmissionStoreBinding(*binding, enrollment.AuthMethod, generation); err != nil {
 			return fmt.Errorf("admission %q: %w", admission.InvocationID, err)
+		}
+		if signedIn := generation.ExecutionHostID; signedIn != "" && signedIn != admission.Host() {
+			return fmt.Errorf("admission %q runs on host %q with host %q's sign-in: %w",
+				admission.InvocationID, admission.Host(), signedIn, domain.ErrAdmissionDerivationMismatch)
 		}
 		if _, err := tx.gateTaskLineSelection(ctx, admission.InvocationID, admission.RunID, *binding); err != nil {
 			return err

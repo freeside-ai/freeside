@@ -210,7 +210,7 @@ func runExecutionHostRemove(ctx context.Context, args, rest []string, stdout, st
 		for _, host := range hosts {
 			if host.Name == name {
 				removed = host.ID
-				return tx.RemoveExecutionHost(ctx, host.ID)
+				return tx.RemoveExecutionHost(ctx, host.ID, time.Now())
 			}
 		}
 		return fmt.Errorf("execution host named %q: %w", name, store.ErrNotFound)

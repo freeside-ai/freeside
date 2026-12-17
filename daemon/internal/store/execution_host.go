@@ -161,7 +161,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?)`,
 
 var ErrExecutionHostHoldsLaunch = errors.New("execution host holds a launch")
 
-func (tx *WriteTx) RemoveExecutionHost(ctx context.Context, id domain.ExecutionHostID) error {
+func (tx *WriteTx) RemoveExecutionHost(ctx context.Context, id domain.ExecutionHostID, now time.Time) error {
 	if id == domain.DaemonHostID {
 		return fmt.Errorf("remove execution host %q: %w", id, domain.ErrDaemonHostRemoval)
 	}
@@ -180,6 +180,9 @@ func (tx *WriteTx) RemoveExecutionHost(ctx context.Context, id domain.ExecutionH
 		if check.ExecutionHostID == id {
 			return fmt.Errorf("remove execution host %q: %w: %s", id, ErrExecutionHostHoldsLaunch, check.InvocationID)
 		}
+	}
+	if err := tx.endHostSignIns(ctx, id, now); err != nil {
+		return fmt.Errorf("remove execution host %q: %w", id, err)
 	}
 	if _, err := tx.tx.ExecContext(ctx, `DELETE FROM execution_host_conditions WHERE host_id = ?`, id); err != nil {
 		return fmt.Errorf("remove execution host %q: %w", id, err)

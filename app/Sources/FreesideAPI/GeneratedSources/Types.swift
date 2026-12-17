@@ -9648,7 +9648,7 @@ public enum Components {
                 case since
             }
         }
-        /// A condition that closes an execution host to new launches (mirrors domain.ExecutionHostCondition). no_desktop_session, unreachable, proof_not_current (a failed or lapsed proof), other_build (a build other than the daemon's), and lost (declared lost) close it to every new launch; cordoned_count_full, memory_pressure (pressure that isn't normal), no_desktop_control, and no_simulator (the host can't run the iOS Simulator) close it to some work. Widening it is a contract change.
+        /// A condition that closes an execution host to new launches (mirrors domain.ExecutionHostCondition). no_desktop_session, unreachable, proof_not_current (a failed or lapsed proof), other_build (a build other than the daemon's), and lost (declared lost) close it to every new launch; cordoned_count_full, memory_pressure (pressure that isn't normal), no_desktop_control, no_simulator (the host can't run the iOS Simulator), and no_antigravity_sign_in (no current, approved Antigravity sign-in) close it to some work. Widening it is a contract change.
         ///
         ///
         /// - Remark: Generated from `#/components/schemas/ExecutionHostCondition`.
@@ -9662,6 +9662,7 @@ public enum Components {
             case memory_pressure = "memory_pressure"
             case no_desktop_control = "no_desktop_control"
             case no_simulator = "no_simulator"
+            case no_antigravity_sign_in = "no_antigravity_sign_in"
             case unknown = "unknown"
         }
         /// A kind of running work a daemon restart would cut short (mirrors domain.RestartBlockerKind). execution_launch and review_launch are admissions that still hold their slot; verification_job, image_build, probe, proof_pass (a ward proof pass), and publication are work in progress in the running daemon; credential_lease is a held auth-store mutation lease, such as an enrollment or a token refresh, that no counted launch holds. Widening it is a contract change.

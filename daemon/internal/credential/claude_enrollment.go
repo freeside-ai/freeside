@@ -173,26 +173,18 @@ func refuseUsedEntryName(
 func anyGenerationUses(
 	ctx context.Context, tx *store.ReadTx, enrollment domain.ClientEnrollmentID, name string,
 ) (bool, error) {
-	current, err := tx.CurrentEnrollmentGeneration(ctx, enrollment)
-	if errors.Is(err, store.ErrNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if strings.EqualFold(current.AuthStoreVolume, name) {
-		return true, nil
-	}
-	for ordinal := 1; ordinal < current.Ordinal; ordinal++ {
-		earlier, err := tx.GetEnrollmentGeneration(ctx, enrollment, ordinal)
+	for ordinal := 1; ; ordinal++ {
+		generation, err := tx.GetEnrollmentGeneration(ctx, enrollment, ordinal)
+		if errors.Is(err, store.ErrNotFound) {
+			return false, nil
+		}
 		if err != nil {
 			return false, err
 		}
-		if strings.EqualFold(earlier.AuthStoreVolume, name) {
+		if strings.EqualFold(generation.AuthStoreVolume, name) {
 			return true, nil
 		}
 	}
-	return false, nil
 }
 
 func (a *EnrollmentStore) releaseEnrollmentLease(

@@ -81,6 +81,7 @@ package enum ExecutionHostDisplay {
         case .memory_pressure: "Memory pressure"
         case .no_desktop_control: "Can't run desktop control"
         case .no_simulator: "Can't run the iOS Simulator"
+        case .no_antigravity_sign_in: "Not signed in to Antigravity"
         case .unknown: "A reason this app doesn't recognize"
         }
     }
@@ -88,7 +89,8 @@ package enum ExecutionHostDisplay {
     package static func reach(_ condition: Condition) -> Reach? {
         switch condition {
         case .no_desktop_session, .unreachable, .proof_not_current, .other_build, .lost: .everyLaunch
-        case .cordoned_count_full, .memory_pressure, .no_desktop_control, .no_simulator: .someLaunches
+        case .cordoned_count_full, .memory_pressure, .no_desktop_control, .no_simulator, .no_antigravity_sign_in:
+            .someLaunches
         case .unknown: nil
         }
     }

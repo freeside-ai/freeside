@@ -294,7 +294,8 @@ func (h *hostTrouble) reason(
 		}
 		next += "The scheduled doctor pass proves the host again. Simulator and desktop-control launches go by their own proofs."
 	case domain.ExecutionHostLost, domain.ExecutionHostCordonedCountFull,
-		domain.ExecutionHostMemoryPressure, domain.ExecutionHostNoDesktopControl, domain.ExecutionHostNoSimulator:
+		domain.ExecutionHostMemoryPressure, domain.ExecutionHostNoDesktopControl, domain.ExecutionHostNoSimulator,
+		domain.ExecutionHostNoAntigravitySignIn:
 	}
 	var held string
 	switch {

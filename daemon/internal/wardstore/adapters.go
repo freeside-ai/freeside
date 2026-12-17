@@ -106,7 +106,7 @@ func New(st *store.Store) (*Adapters, error) {
 		AuthState:   authState,
 		Enrollment:  &Enrollment{store: st, authState: authState},
 		Claude:      claude,
-		Antigravity: &AntigravityEnrollment{EnrollmentStore: claude, store: st},
+		Antigravity: &AntigravityEnrollment{store: st},
 		Adoption:    &Adoption{EnrollmentStore: claude, store: st},
 	}, nil
 }
@@ -1206,22 +1206,23 @@ func (a *Leaser) AcquireCLIHeldHomeRead(
 	kind domain.AntigravityCallKind,
 	holder domain.InvocationID,
 	now, expiresAt time.Time,
-) (domain.AuthStoreReadHold, error) {
-	var hold domain.AuthStoreReadHold
+) (domain.CLIHeldHomeHold, error) {
+	var hold domain.CLIHeldHomeHold
 	err := a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
 		if err := checkCLIHeldHome(ctx, &tx.ReadTx, home, identity, kind); err != nil {
 			return err
 		}
 		var err error
-		hold, err = tx.AcquireAuthStoreReadHold(ctx, identity, holder, now, expiresAt)
-		var held *store.LeaseHeldError
+		hold, err = tx.AcquireCLIHeldHomeHold(
+			ctx, home.EnrollmentID, antigravityHomeHost, home.Generation, holder, now, &expiresAt)
+		var held *store.HomeLeaseHeldError
 		if errors.As(err, &held) {
 			return fmt.Errorf("%w: %w", ward.ErrCLIHeldHomeSigningIn, err)
 		}
 		return err
 	})
 	if err != nil {
-		return domain.AuthStoreReadHold{}, err
+		return domain.CLIHeldHomeHold{}, err
 	}
 	return hold, nil
 }
@@ -1232,27 +1233,48 @@ func (a *Leaser) GetCLIHeldHomeRead(
 	identity domain.AuthIdentityID,
 	kind domain.AntigravityCallKind,
 	holder domain.InvocationID,
-) (domain.AuthStoreReadHold, error) {
-	var hold domain.AuthStoreReadHold
+) (domain.CLIHeldHomeHold, error) {
+	var hold domain.CLIHeldHomeHold
 	err := a.store.Read(ctx, func(tx *store.ReadTx) error {
 		if err := checkCLIHeldHome(ctx, tx, home, identity, kind); err != nil {
 			return err
 		}
 		var err error
-		hold, err = tx.GetAuthStoreReadHold(ctx, identity, holder)
+		hold, err = tx.GetCLIHeldHomeHold(ctx, home.EnrollmentID, antigravityHomeHost, holder)
 		return err
 	})
 	if err != nil {
-		return domain.AuthStoreReadHold{}, err
+		return domain.CLIHeldHomeHold{}, err
 	}
 	return hold, nil
+}
+
+func (a *Leaser) ReleaseCLIHeldHomeRead(
+	ctx context.Context, hold domain.CLIHeldHomeHold, releasedAt time.Time,
+) error {
+	err := a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		return tx.ReleaseCLIHeldHomeHold(
+			ctx, hold.EnrollmentID, hold.ExecutionHostID, hold.Holder, hold.AcquiredAt, releasedAt)
+	})
+	if errors.Is(err, store.ErrReadHoldNotHeld) || errors.Is(err, store.ErrLeaseWindowRegresses) {
+		return fmt.Errorf("%w: %w", ward.ErrLeaseWindowEnded, err)
+	}
+	return err
+}
+
+func (a *Leaser) RecordCLIHeldHomeLapse(ctx context.Context, home ward.ReviewHome, observedAt time.Time) error {
+	return a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		return tx.RecordSignInLapse(ctx, domain.SignInLapse{
+			EnrollmentID: home.EnrollmentID, Generation: home.Generation, ObservedAt: observedAt.UTC(),
+		})
+	})
 }
 
 func checkCLIHeldHome(
 	ctx context.Context, tx *store.ReadTx, home ward.ReviewHome, identity domain.AuthIdentityID,
 	kind domain.AntigravityCallKind,
 ) error {
-	current, err := tx.AntigravityCallApproved(ctx, home.EnrollmentID, kind)
+	current, err := tx.AntigravityCallApproved(ctx, home.EnrollmentID, antigravityHomeHost, kind)
 	if err != nil {
 		return err
 	}

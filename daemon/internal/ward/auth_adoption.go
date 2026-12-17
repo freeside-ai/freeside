@@ -174,14 +174,15 @@ type AntigravityAuthAdoptionConfig struct {
 	AccountBinding string
 	Volume         string
 	Runtime        Runtime
+	SignIns        AntigravityEnrollmentStore
 }
 
 func AdoptAntigravityAuth(ctx context.Context, cfg AntigravityAuthAdoptionConfig) (AuthAdoptionResult, error) {
 	if err := normalizeAuthAdoptionConfig(&cfg.AuthAdoptionConfig); err != nil {
 		return AuthAdoptionResult{}, err
 	}
-	if cfg.Runtime == nil {
-		return AuthAdoptionResult{}, errors.New("antigravity auth adoption needs a runtime")
+	if cfg.Runtime == nil || cfg.SignIns == nil {
+		return AuthAdoptionResult{}, errors.New("antigravity auth adoption needs a runtime and a sign-in store")
 	}
 	if cfg.Identity.Provider != domain.AuthProviderGoogle || !cfg.Identity.AuthStoreMutationLease ||
 		cfg.Identity.Interim != (domain.InterimClientFacts{}) {
@@ -206,9 +207,60 @@ func AdoptAntigravityAuth(ctx context.Context, cfg AntigravityAuthAdoptionConfig
 	if view.Name != cfg.Volume {
 		return AuthAdoptionResult{}, fmt.Errorf("inspect Antigravity home volume %q: the runtime reported another volume", cfg.Volume)
 	}
-	return adoptStore(ctx, cfg.AuthAdoptionConfig,
-		antigravityEnrollment(cfg.EnrollmentID, cfg.Identity.ID, cfg.Route, cfg.AccountBinding),
-		cfg.Volume, nil, nil, "antigravity-auth-adoption-")
+	return adoptAntigravityHome(ctx, cfg)
+}
+
+func adoptAntigravityHome(
+	ctx context.Context, cfg AntigravityAuthAdoptionConfig,
+) (_ AuthAdoptionResult, retErr error) {
+	enrollment := antigravityEnrollment(cfg.EnrollmentID, cfg.Identity.ID, cfg.Route, cfg.AccountBinding)
+	holder, err := newAdoptionHolder("antigravity-auth-adoption-")
+	if err != nil {
+		return AuthAdoptionResult{}, err
+	}
+	now := cfg.Now()
+	lease, err := cfg.SignIns.Begin(ctx, adoptedIdentity(cfg.AuthAdoptionConfig, enrollment), EnrollmentBootstrap{
+		Enrollment:     enrollment,
+		Binding:        domain.LeaseGenerationBinding{EnrollmentID: enrollment.ID, AuthStoreVolume: cfg.Volume},
+		EnableIdentity: true,
+	}, holder, now, now.Add(cfg.LeaseDuration))
+	if err != nil {
+		return AuthAdoptionResult{}, adoptionBeginError(cfg.Identity.ID, err)
+	}
+	defer func() {
+		retErr = errors.Join(retErr, releaseAntigravityLease(ctx, cfg.SignIns, lease, cfg.Now, cfg.TeardownTimeout))
+	}()
+	generation, err := cfg.SignIns.AppendSignedInGeneration(ctx, domain.EnrollmentGeneration{
+		EnrollmentID: enrollment.ID, AuthStoreVolume: cfg.Volume, LeaseFence: lease.Fence,
+		AccountBinding: enrollment.AccountBinding, RecordedAt: cfg.Now(), ExecutionHostID: lease.ExecutionHostID,
+	}, nil, cfg.Now())
+	if err != nil {
+		return AuthAdoptionResult{}, fmt.Errorf("record adopted enrollment generation: %w", err)
+	}
+	return AuthAdoptionResult{Enrollment: enrollment, Generation: generation}, nil
+}
+
+func newAdoptionHolder(prefix string) (domain.InvocationID, error) {
+	owner, err := newOwnershipLabel()
+	if err != nil {
+		return "", errors.New("mint auth adoption holder")
+	}
+	return domain.InvocationID(prefix + owner.Value), nil
+}
+
+func adoptedIdentity(cfg AuthAdoptionConfig, enrollment domain.ClientEnrollment) domain.AuthIdentity {
+	identity := cfg.Identity
+	identity.AccountBinding = enrollment.AccountBinding
+	identity.CostOwner = cfg.CostOwner
+	return identity
+}
+
+func adoptionBeginError(identity domain.AuthIdentityID, err error) error {
+	if errors.Is(err, domain.ErrAccountBindingTaken) {
+		return fmt.Errorf(
+			"auth identity %s: its account is already bound to another identity: %w", identity, ErrUnadoptable)
+	}
+	return fmt.Errorf("begin auth adoption: %w", err)
 }
 
 func reuseEnrollment(
@@ -229,28 +281,20 @@ func adoptStore(
 	ctx context.Context, cfg AuthAdoptionConfig, enrollment domain.ClientEnrollment,
 	volume string, digest *domain.Digest, expiry *time.Time, holderPrefix string,
 ) (_ AuthAdoptionResult, retErr error) {
-	identity := cfg.Identity
-	identity.AccountBinding = enrollment.AccountBinding
-	identity.CostOwner = cfg.CostOwner
-	owner, err := newOwnershipLabel()
+	holder, err := newAdoptionHolder(holderPrefix)
 	if err != nil {
-		return AuthAdoptionResult{}, errors.New("mint auth adoption holder")
+		return AuthAdoptionResult{}, err
 	}
-	holder := domain.InvocationID(holderPrefix + owner.Value)
 	now := cfg.Now()
-	lease, err := cfg.Store.Begin(ctx, identity, EnrollmentBootstrap{
+	lease, err := cfg.Store.Begin(ctx, adoptedIdentity(cfg, enrollment), EnrollmentBootstrap{
 		Enrollment: enrollment,
 		Binding: domain.LeaseGenerationBinding{
 			EnrollmentID: enrollment.ID, AuthStoreVolume: volume, StoreManifestDigest: digest,
 		},
 		EnableIdentity: true,
 	}, holder, now, now.Add(cfg.LeaseDuration))
-	if errors.Is(err, domain.ErrAccountBindingTaken) {
-		return AuthAdoptionResult{}, fmt.Errorf(
-			"auth identity %s: its account is already bound to another identity: %w", cfg.Identity.ID, ErrUnadoptable)
-	}
 	if err != nil {
-		return AuthAdoptionResult{}, fmt.Errorf("begin auth adoption: %w", err)
+		return AuthAdoptionResult{}, adoptionBeginError(cfg.Identity.ID, err)
 	}
 	defer func() {
 		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.TeardownTimeout)

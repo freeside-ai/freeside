@@ -414,14 +414,42 @@ func selectionClosure(t *testing.T) (
 	domain.LaunchSpec, domain.ClientEnrollment, domain.EnrollmentGeneration, domain.AuthIdentity,
 ) {
 	t.Helper()
+	return closureOf(t, selectionInput(t), generation())
+}
+
+func cliHeldClosure(t *testing.T, signedIn domain.ExecutionHostID) (
+	domain.ExecutionAdmission, domain.AgentSelection, domain.AdapterFragment, domain.RouteFragment,
+	domain.LaunchSpec, domain.ClientEnrollment, domain.EnrollmentGeneration, domain.AuthIdentity,
+) {
+	t.Helper()
 	resolution := selectionInput(t)
+	resolution.Enrollment, resolution.Identity.Provider = cliHeldEnrollment(), domain.AuthProviderGoogle
+	resolution.Names.Model, resolution.Names.Effort = "gemini-4-neon-high", "high"
+	resolution.Adapter.ClientKind, resolution.Adapter.Vendor = domain.HarnessClientAntigravityCLI, domain.AgentVendorAntigravity
+	resolution.Adapter.SendableEfforts = domain.AntigravityCLISendableEfforts()
+	resolution.Adapter.Digest = mustComputeDigest(t, resolution.Adapter.ComputeDigest)
+	entry := generation()
+	entry.StoreManifestDigest, entry.TokenExpiry, entry.ExecutionHostID = nil, nil, signedIn
+	return closureOf(t, resolution, entry)
+}
+
+func closureOf(
+	t *testing.T, resolution domain.AgentSelectionInput, generationEntry domain.EnrollmentGeneration,
+) (
+	domain.ExecutionAdmission, domain.AgentSelection, domain.AdapterFragment, domain.RouteFragment,
+	domain.LaunchSpec, domain.ClientEnrollment, domain.EnrollmentGeneration, domain.AuthIdentity,
+) {
+	t.Helper()
 	resolution.Catalog = nil
 	route := routeFragment(t)
 	selection, err := domain.ResolveAgentSelection(resolution)
 	if err != nil {
 		t.Fatal(err)
 	}
-	generationEntry := generation()
+	manifest, volume, err := domain.AdmissionStoreBinding(resolution.Enrollment.AuthMethod, generationEntry)
+	if err != nil {
+		t.Fatal(err)
+	}
 	launch := launchSpec(t)
 	launch.AuxiliaryInference = domain.AuxiliaryObserved
 	launch.Digest = mustComputeDigest(t, launch.ComputeDigest)
@@ -430,7 +458,7 @@ func selectionClosure(t *testing.T) (
 		t.Fatal(err)
 	}
 	model, nativeEffort := selection.LaunchValues(resolution.Adapter.ClientKind)
-	in := vendorInstructionInput(t, domain.AgentVendorCodex)
+	in := vendorInstructionInput(t, resolution.Adapter.Vendor)
 	identity := domain.AuthIdentityID(resolution.Enrollment.AuthIdentityID)
 	in.AuthIdentityID = &identity
 	in.CredentialMode = resolution.Enrollment.CredentialMode
@@ -439,9 +467,9 @@ func selectionClosure(t *testing.T) (
 		LineupRevision:       "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
 		EnrollmentID:         resolution.Enrollment.ID,
 		EnrollmentGeneration: generationEntry.Ordinal,
-		StoreManifestDigest:  generationEntry.StoreManifestDigest,
-		EffectiveEgress:      route.InferenceAuthorities,
-		RouteModelID:         model, NativeEffort: nativeEffort,
+		StoreManifestDigest:  manifest, AuthStoreVolume: volume,
+		EffectiveEgress: route.InferenceAuthorities,
+		RouteModelID:    model, NativeEffort: nativeEffort,
 		SelectionDigest: selection.Digest, SelectionModelID: selection.ModelID, SelectionEffort: selection.Effort,
 		HarnessClient: resolution.Adapter.ClientKind,
 		LineageGroup:  domain.LineageGroupOf(resolution.Adapter.ClientKind, selection.ModelID),
@@ -504,6 +532,32 @@ func TestValidateAdmissionSelectionDerivations(t *testing.T) {
 				t.Fatalf("ValidateAdmissionSelectionDerivations = %v, want a derivation mismatch", err)
 			}
 		})
+	}
+}
+
+func TestAdmissionDerivationsRefuseAnotherHostsSignIn(t *testing.T) {
+	for _, tc := range []struct {
+		signedIn, host domain.ExecutionHostID
+		want           error
+	}{
+		{"studio", "studio", nil},
+		{domain.DaemonHostID, "", nil},
+		{domain.DaemonHostID, "studio", domain.ErrAdmissionDerivationMismatch},
+		{"studio", "", domain.ErrAdmissionDerivationMismatch},
+		{"", "", domain.ErrGenerationHostInconsistent},
+	} {
+		admission, selection, adapter, route, launch, enrollment, generationEntry, identity := cliHeldClosure(t, tc.signedIn)
+		admission.ExecutionHostID = tc.host
+		if tc.host != "" {
+			admission.Backend = string(domain.BackendCordonedHostProcess)
+			admission.Capabilities, admission.EgressProfile = domain.CordonedCapabilities(), domain.EgressHostOpen
+		}
+		admission.ID = mustComputeDigest(t, admission.ComputeID)
+		if err := domain.ValidateAdmissionSelectionDerivations(
+			admission, selection, adapter, route, launch, domain.StageNameReview,
+			enrollment, generationEntry, identity); !errors.Is(err, tc.want) || (tc.want == nil) != (err == nil) {
+			t.Errorf("host %q's sign-in run on %q = %v, want %v", tc.signedIn, tc.host, err, tc.want)
+		}
 	}
 }
 

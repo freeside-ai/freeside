@@ -22,6 +22,7 @@ func rewindAdmittedAgentBases(t *testing.T, ctx context.Context, db *sql.DB) {
 
 func rewindAgentBaseBumpSchedule(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
+	rewindHostBoundSignIns(t, ctx, db)
 	execAll(t, ctx, db,
 		`DELETE FROM schema_migrations WHERE name = '0175_usage_pool_unlimited_launches.sql'`,
 		`ALTER TABLE usage_pools ADD COLUMN max_parallel_executions INTEGER NOT NULL CHECK (max_parallel_executions >= 1)`,

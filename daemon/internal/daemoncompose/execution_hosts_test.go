@@ -479,7 +479,7 @@ func TestHostObserverJoinsAndStopsForARemovedHost(t *testing.T) {
 		}
 	}
 	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
-		return tx.RemoveExecutionHost(t.Context(), namedTestHost)
+		return tx.RemoveExecutionHost(t.Context(), namedTestHost, time.Now())
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -572,7 +572,7 @@ func TestComposeNamedHostsClosesEachHostUntilItsFirstReading(t *testing.T) {
 	account := "agent"
 	const id = domain.ExecutionHostID("hfedcba9876543210")
 	if err := st.Write(t.Context(), func(tx *store.WriteTx) error {
-		if err := tx.RemoveExecutionHost(t.Context(), namedTestHost); err != nil {
+		if err := tx.RemoveExecutionHost(t.Context(), namedTestHost, time.Now()); err != nil {
 			return err
 		}
 		return tx.AddExecutionHost(t.Context(), domain.ExecutionHost{

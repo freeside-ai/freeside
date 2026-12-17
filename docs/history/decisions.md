@@ -5793,3 +5793,41 @@ Freeside.
 
 (Owner decision, 2026-12-15, #4790; the owner accepts the revision by merging
 its pull request; [decision note](../../devlog/2026-12-15-1706-ci-privilege-limits.md).)
+
+## Revision 171 ("End Active Work When the Pull Request Closes"):
+
+1. **PR closure ends the current task after teardown.** Only the existing
+   completion gate grants credit for a verified merge.
+
+(Owner decision, 2026-12-16, #4805, accepted on merge.
+[Decision note](../../devlog/2026-12-16-0918-closed-pr-lifecycle.md).)
+
+## Revision 172 ("Antigravity Signs In per Host"):
+
+1. **A sign-in, its approval, and its home's lease belong to one host**
+   (Section [5.4](../plan.md#54-credential-modes-egress-profiles-and-concurrency), A home per
+   host). The enrollment, usage pool, pool cap, and model catalog stay the
+   account's. Signing in again, withdrawing, or losing a sign-in on one host
+   leaves every other host's runs valid. Admission runs a launch on the host
+   its sign-in names.
+2. **One check decides use and recovery:** the exact host and sign-in, a live
+   approval for the kind of call, no integrity mark, and no recorded lapse.
+   Starting a sign-in ends that host's approval. Withdrawing ends every
+   host's, unless the owner names one.
+3. **Holds survive a restart.** A run's hold on a home may name no end, and
+   then ends only when the run's end is proved.
+4. **A sign-in from before this revision authorizes nothing.** It migrates
+   with no host and stays readable, and the owner signs in and approves again.
+5. **Each usage sample uses one eligible host:** the daemon's, else the
+   lowest id.
+6. **The spike's result replaces the wait for it.** #4394 reported, so #4638's
+   cordoned conformance is the one thing that still holds Antigravity
+   launches.
+
+Rejected: an enrollment per host, which would split one account's quota; and
+assigning a stored sign-in to the daemon's host, because the old record
+doesn't show which home it wrote in a way the new check can trust.
+
+(Contract #4720, 2026-12-16, which the owner approved splitting from #4638;
+the owner accepts the revision by merging its pull request;
+[decision note](../../devlog/2026-12-16-2200-antigravity-sign-in-per-host.md).)

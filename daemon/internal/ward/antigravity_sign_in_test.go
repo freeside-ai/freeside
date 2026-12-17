@@ -26,6 +26,7 @@ import (
 const (
 	agyTestImage  = "registry.example/agent-agy@sha256:" + "3333333333333333333333333333333333333333333333333333333333333333"
 	agyTestVolume = "agy-home-main"
+	agyTestHost   = domain.DaemonHostID
 	agyTestMarker = "agy-home-marker-7f3c9e0b5d2a4c61"
 	agySignInFile = ".gemini/antigravity-cli/token"
 	agySettings   = ".gemini/antigravity-cli/settings.json"
@@ -234,9 +235,9 @@ func newAgyEnrollFixture(t *testing.T) *agyEnrollFixture {
 		Route: "google_antigravity", CostOwner: "operator", AccountBinding: "operator@example.test",
 		Volume: agyTestVolume, Runtime: fx.rt, AgentImage: agyTestImage,
 		Terminal: AntigravityTerminal{Stdin: strings.NewReader("4/0Afixture-code\n"), Stdout: &fx.stdout, Stderr: &fx.stderr},
-		Store:    fx.store, AuthStoreLeaser: fx.leaser,
-		Now:    func() time.Time { return base },
-		config: agyTestConfig(),
+		Store:    fx.store,
+		Now:      func() time.Time { return base },
+		config:   agyTestConfig(),
 	}
 	return fx
 }
@@ -249,6 +250,38 @@ func (fx *agyEnrollFixture) enroll(t *testing.T) (AntigravityEnrollmentResult, e
 type fakeAgyEnrollmentStore struct {
 	*fakeEnrollmentStore
 	approvals [][]domain.AntigravityCallKind
+}
+
+func (s *fakeAgyEnrollmentStore) Begin(
+	ctx context.Context, identity domain.AuthIdentity, bootstrap EnrollmentBootstrap,
+	holder domain.InvocationID, now, expiresAt time.Time,
+) (domain.CLIHeldHomeLease, error) {
+	lease, err := s.fakeEnrollmentStore.Begin(ctx, identity, bootstrap, holder, now, expiresAt)
+	if err != nil {
+		return domain.CLIHeldHomeLease{}, err
+	}
+	return signInLease(lease), nil
+}
+
+func (s *fakeAgyEnrollmentStore) ReleaseSignIn(
+	ctx context.Context, lease domain.CLIHeldHomeLease, releasedAt time.Time,
+) error {
+	return releaseSignIn(ctx, s.leaser, lease, releasedAt)
+}
+
+func signInLease(lease domain.AuthStoreMutationLease) domain.CLIHeldHomeLease {
+	return domain.CLIHeldHomeLease{
+		EnrollmentID: lease.GenerationBinding.EnrollmentID, ExecutionHostID: agyTestHost,
+		Holder: lease.Holder, Fence: lease.Fence, Generation: lease.GenerationBinding.Generation,
+		AuthStoreVolume: lease.GenerationBinding.AuthStoreVolume,
+		AcquiredAt:      lease.AcquiredAt, ExpiresAt: lease.ExpiresAt,
+	}
+}
+
+func releaseSignIn(
+	ctx context.Context, leaser *fakeLeaser, lease domain.CLIHeldHomeLease, releasedAt time.Time,
+) error {
+	return leaser.Release(ctx, leaser.lease.AuthIdentityID, lease.Holder, lease.Fence, releasedAt)
 }
 
 func (s *fakeAgyEnrollmentStore) AppendSignedInGeneration(
@@ -272,9 +305,9 @@ type fakeAgyReSignInStore struct {
 
 func (s *fakeAgyReSignInStore) BeginReSignIn(
 	_ context.Context, id domain.ClientEnrollmentID, holder domain.InvocationID, now, expiresAt time.Time,
-) (domain.AuthStoreMutationLease, domain.ClientEnrollment, domain.EnrollmentGeneration, error) {
+) (domain.CLIHeldHomeLease, domain.ClientEnrollment, domain.EnrollmentGeneration, error) {
 	if id != s.enrollment.ID {
-		return domain.AuthStoreMutationLease{}, domain.ClientEnrollment{}, domain.EnrollmentGeneration{},
+		return domain.CLIHeldHomeLease{}, domain.ClientEnrollment{}, domain.EnrollmentGeneration{},
 			errors.New("no such enrollment")
 	}
 	current := s.generations[len(s.generations)-1]
@@ -285,7 +318,13 @@ func (s *fakeAgyReSignInStore) BeginReSignIn(
 		},
 	}
 	s.ended = true
-	return s.leaser.lease, s.enrollment, current, nil
+	return signInLease(s.leaser.lease), s.enrollment, current, nil
+}
+
+func (s *fakeAgyReSignInStore) ReleaseSignIn(
+	ctx context.Context, lease domain.CLIHeldHomeLease, releasedAt time.Time,
+) error {
+	return releaseSignIn(ctx, s.leaser, lease, releasedAt)
 }
 
 func (s *fakeAgyReSignInStore) AppendSignedInGeneration(
@@ -322,9 +361,9 @@ func newAgyReSignIn(t *testing.T, rt *agyStandIn) (AntigravityReSignInConfig, *f
 		EnrollmentID: "agy-main/antigravity_cli", AccountBinding: "operator@example.test",
 		Runtime: rt, AgentImage: agyTestImage,
 		Terminal: AntigravityTerminal{Stdin: strings.NewReader("4/0Afixture-code\n"), Stdout: io.Discard},
-		Store:    store, AuthStoreLeaser: leaser,
-		Now:    func() time.Time { return base },
-		config: agyTestConfig(),
+		Store:    store,
+		Now:      func() time.Time { return base },
+		config:   agyTestConfig(),
 	}, store, leaser
 }
 
@@ -410,6 +449,7 @@ func TestAntigravityHomeBytesReachNoFreesideSurface(t *testing.T) {
 		t.Fatal(err)
 	}
 	adoptLeaser := &fakeLeaser{}
+	signIns := &fakeAgyEnrollmentStore{fakeEnrollmentStore: &fakeEnrollmentStore{leaser: adoptLeaser}}
 	adopted, err := AdoptAntigravityAuth(t.Context(), AntigravityAuthAdoptionConfig{
 		AuthAdoptionConfig: AuthAdoptionConfig{
 			Identity: domain.AuthIdentity{
@@ -420,7 +460,7 @@ func TestAntigravityHomeBytesReachNoFreesideSurface(t *testing.T) {
 			Store:           &fakeAdoptionStore{fakeEnrollmentStore: fakeEnrollmentStore{leaser: adoptLeaser}},
 			AuthStoreLeaser: adoptLeaser,
 		},
-		AccountBinding: "operator@example.test", Volume: agyTestVolume, Runtime: adoptRT,
+		AccountBinding: "operator@example.test", Volume: agyTestVolume, Runtime: adoptRT, SignIns: signIns,
 	})
 	if err != nil {
 		t.Fatalf("adopt = %v", err)
@@ -430,6 +470,9 @@ func TestAntigravityHomeBytesReachNoFreesideSurface(t *testing.T) {
 	}
 	if adopted.Generation.StoreManifestDigest != nil || adopted.Generation.TokenExpiry != nil {
 		t.Errorf("adopted generation = %+v, want no digest and no expiry", adopted.Generation)
+	}
+	if adopted.Generation.ExecutionHostID != agyTestHost || !adoptLeaser.released {
+		t.Errorf("adoption on %q, sign-in released %v", adopted.Generation.ExecutionHostID, adoptLeaser.released)
 	}
 	assertNoAgyMarker(t, "the adoption result", adopted)
 }
@@ -603,7 +646,8 @@ func TestReSignInAntigravity(t *testing.T) {
 		if err != nil || result.Generation != 2 || result.AuthStoreVolume != agyTestVolume || !leaser.released {
 			t.Fatalf("re-sign-in = %+v, %v (released %v)", result, err, leaser.released)
 		}
-		if g := store.generations[1]; g.AuthStoreVolume != agyTestVolume || g.LeaseFence != 9 || g.StoreManifestDigest != nil {
+		if g := store.generations[1]; g.AuthStoreVolume != agyTestVolume || g.LeaseFence != 9 ||
+			g.StoreManifestDigest != nil || g.ExecutionHostID != agyTestHost {
 			t.Errorf("generation two = %+v", g)
 		}
 		if !store.ended || !slices.Equal(store.approvals[1], cfg.CallApproval) {

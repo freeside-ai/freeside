@@ -496,7 +496,7 @@ func TestCheckAndWriterNeverShareASimulatorOrDesktop(t *testing.T) {
 				t.Fatal(err)
 			}
 			if err := st.Write(t.Context(), func(tx *WriteTx) error {
-				return tx.RemoveExecutionHost(context.Background(), "attic")
+				return tx.RemoveExecutionHost(context.Background(), "attic", time.Now())
 			}); !errors.Is(err, ErrExecutionHostHoldsLaunch) {
 				t.Fatalf("remove a host with an open check = %v, want ErrExecutionHostHoldsLaunch", err)
 			}

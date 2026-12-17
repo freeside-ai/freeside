@@ -178,7 +178,7 @@ func TestCardAdmissionRegatesTheChosenAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
-		_, err := resolveCardAgent(ctx, tx, f.selection.Tree, domain.RoleImplementer, v1)
+		_, err := resolveCardAgent(ctx, tx, f.selection.Tree, domain.RoleImplementer, v1, domain.DaemonHostID)
 		if err == nil || !strings.Contains(err.Error(), "card record "+string(v1.ID)+" names a tree agent") ||
 			!strings.Contains(err.Error(), "choose again") || strings.Contains(err.Error(), agentTestSecondAgent) {
 			t.Errorf("a v1 record = %v, want refused by its id without its agent", err)
@@ -454,6 +454,16 @@ func TestCredentialAlternateNeedsAnotherCredential(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "chose the credential that failed") {
 		t.Fatalf("regate of the sibling = %v, want it refused", err)
 	}
+	if errors.Is(err, domain.ErrNoAntigravitySignIn) {
+		t.Fatalf("regate of a credential every host shares = %v, want no host named as signed out", err)
+	}
+	if err := f.store.Read(ctx, func(tx *store.ReadTx) error {
+		perHost := f.cardRoleAgent(t, ctx, tx, agentTestSiblingAgent)
+		perHost.Enrollment.AuthMethod = domain.AuthMethodCLIHeld
+		return regateCardAgent(ctx, tx, record, perHost)
+	}); !errors.Is(err, domain.ErrNoAntigravitySignIn) {
+		t.Fatalf("regate of one host's failed sign-in = %v, want only that host closed", err)
+	}
 }
 
 func (f *agentAdmissionFixture) cardRoleAgent(t *testing.T, ctx context.Context, tx *store.ReadTx, name string) RoleAgent {
@@ -462,7 +472,7 @@ func (f *agentAdmissionFixture) cardRoleAgent(t *testing.T, ctx context.Context,
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := agent.readGeneration(ctx, tx); err != nil {
+	if err := agent.readGeneration(ctx, tx, domain.DaemonHostID); err != nil {
 		t.Fatal(err)
 	}
 	return agent

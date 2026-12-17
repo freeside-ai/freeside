@@ -151,11 +151,11 @@ func (f *authAdoptFixture) snapshot(t *testing.T) authAdoptSnapshot {
 				}
 				for _, enrollment := range enrollments {
 					snap.Enrollments = append(snap.Enrollments, enrollment)
-					generation, err := tx.CurrentEnrollmentGeneration(ctx, enrollment.ID)
+					generations, err := tx.CurrentEnrollmentGenerations(ctx, enrollment.ID)
 					if err != nil {
 						return err
 					}
-					snap.Generations = append(snap.Generations, generation)
+					snap.Generations = append(snap.Generations, generations...)
 				}
 			}
 			return nil
@@ -1532,7 +1532,7 @@ func TestAuthAdoptAntigravityHome(t *testing.T) {
 		}
 		found = true
 		if generation.AuthStoreVolume != adoptAntigravityHome || generation.StoreManifestDigest != nil ||
-			generation.TokenExpiry != nil {
+			generation.TokenExpiry != nil || generation.ExecutionHostID != domain.DaemonHostID {
 			t.Fatalf("generation = %+v", generation)
 		}
 	}

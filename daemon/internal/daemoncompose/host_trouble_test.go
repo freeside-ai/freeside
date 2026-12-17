@@ -243,7 +243,7 @@ func TestHostTroubleLifecycle(t *testing.T) {
 		t.Fatalf("the second time unreachable opened %q, want a notice of its own", again.ID)
 	}
 	if err := st.Store.Write(t.Context(), func(tx *store.WriteTx) error {
-		return tx.RemoveExecutionHost(t.Context(), namedTestHost)
+		return tx.RemoveExecutionHost(t.Context(), namedTestHost, time.Now())
 	}); err != nil {
 		t.Fatal(err)
 	}

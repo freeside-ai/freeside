@@ -272,6 +272,12 @@
 // own fresh ownership label and timeout, and is proved deleted along with its
 // network before the next starts.
 //
+// The ward runs these guests on the daemon's host, so each takes and answers
+// for that host's home alone: a sign-in there holds its home lease, every
+// other guest a reader hold, and neither starts while the other is live. A
+// model list or usage guest that answers signed out records the lapse on the
+// sign-in it read; an answer it can't read records nothing.
+//
 // # Usage Collection
 //
 // Usage collection (plan §10) is read-only under one enrollment's own

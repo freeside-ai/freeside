@@ -69,7 +69,7 @@ func seedExhaustedWindow(
 	if err != nil {
 		return domain.PoolUsageObservation{}, err
 	}
-	generation, err := tx.CurrentEnrollmentGeneration(ctx, record.Collector)
+	generation, err := tx.UsageSampleGeneration(ctx, record.Collector)
 	if err != nil {
 		return domain.PoolUsageObservation{}, fmt.Errorf("collector %s: %w", record.Collector, err)
 	}

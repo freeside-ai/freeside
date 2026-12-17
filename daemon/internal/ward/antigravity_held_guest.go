@@ -1,6 +1,7 @@
 package ward
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -46,18 +47,14 @@ func runHeldAntigravityGuest(
 	if err != nil {
 		return antigravityHeldGuestOutput{}, fmt.Errorf("mint the Antigravity read-hold holder for %s", call.purpose)
 	}
-	now := call.now()
-	hold, err := call.gate.AcquireCLIHeldHomeRead(
-		ctx, call.home, call.identity, call.kind,
-		domain.InvocationID(call.holder+"-"+owner.Value), now, now.Add(call.window),
-	)
+	lease, err := takeCLIHeldHome(ctx, call.gate, call.now, call.home, call.identity, call.kind,
+		domain.InvocationID(call.holder+"-"+owner.Value), call.window)
 	if errors.Is(err, domain.ErrAntigravityCallNotApproved) {
 		return antigravityHeldGuestOutput{}, fmt.Errorf("%w: %w", call.notApproved, err)
 	}
 	if err != nil {
 		return antigravityHeldGuestOutput{}, fmt.Errorf("take the Antigravity home for %s: %w", call.purpose, err)
 	}
-	lease := &cliHeldHomeLease{gate: call.gate, now: call.now, home: call.home, kind: call.kind, hold: hold}
 	defer func() { retErr = errors.Join(retErr, lease.release(context.WithoutCancel(ctx))) }()
 	if err := refuseHomeMountedWritable(ctx, call.runtime, call.home.Volume); err != nil {
 		return antigravityHeldGuestOutput{}, err
@@ -90,5 +87,14 @@ func runHeldAntigravityGuest(
 	if err := lease.verifyStillAdmissible(ctx); err != nil {
 		return antigravityHeldGuestOutput{}, fmt.Errorf("discard the Antigravity answer to %s: %w", call.purpose, err)
 	}
+	if out.signedOut() {
+		return antigravityHeldGuestOutput{}, errors.Join(errAntigravityHomeSignedOut,
+			call.gate.RecordCLIHeldHomeLapse(context.WithoutCancel(ctx), call.home, call.now()))
+	}
 	return out, nil
+}
+
+func (o antigravityHeldGuestOutput) signedOut() bool {
+	phrase := []byte(antigravitySignedOutPhrase)
+	return o.status == 1 && (bytes.Contains(o.stdout.Bytes(), phrase) || bytes.Contains(o.stderr.Bytes(), phrase))
 }

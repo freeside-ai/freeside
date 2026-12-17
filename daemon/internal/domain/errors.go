@@ -379,6 +379,8 @@ var (
 		"enrollment generation expiry is inconsistent with its auth method")
 	ErrGenerationDigestInconsistent = errors.New(
 		"enrollment generation store manifest digest is inconsistent with its auth method")
+	ErrGenerationHostInconsistent = errors.New(
+		"enrollment generation execution host is inconsistent with its auth method")
 	ErrGenerationUndigested = errors.New(
 		"enrollment generation records no store manifest digest")
 	ErrInvalidAdmissionStoreBinding = errors.New(
@@ -387,6 +389,8 @@ var (
 		"enrollment generation token expiry does not cover the attempt deadline plus margin")
 	ErrAntigravityCallNotApproved = errors.New(
 		"no standing approval on the enrollment's current sign-in names this kind of Antigravity call")
+	ErrNoAntigravitySignIn = errors.New(
+		"the host has no current Antigravity sign-in that a launch may use")
 	ErrAntigravityCallKindUnknown     = errors.New("unknown Antigravity call kind")
 	ErrAntigravityCallApprovalInvalid = errors.New("antigravity call approval is invalid")
 	ErrGenerationIntegrityMarked      = errors.New(

@@ -31,7 +31,7 @@ func TestAgentAdmissionCardRunsItsSelectionUnderTheLineupPrompt(t *testing.T) {
 		var agent RoleAgent
 		err := f.store.Read(ctx, func(tx *store.ReadTx) error {
 			var err error
-			agent, err = resolveCardAgent(ctx, tx, f.selection.Tree, domain.RoleImplementer, record)
+			agent, err = resolveCardAgent(ctx, tx, f.selection.Tree, domain.RoleImplementer, record, domain.DaemonHostID)
 			return err
 		})
 		return agent, err
