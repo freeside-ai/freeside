@@ -6405,8 +6405,9 @@ components:
         proof_not_current (a failed or lapsed proof), other_build (a build
         other than the daemon's), and lost (declared lost) close it to every
         new launch; cordoned_count_full, memory_pressure (pressure that
-        isn't normal), no_desktop_control, and no_simulator (the host can't
-        run the iOS Simulator) close it to some work.
+        isn't normal), no_desktop_control, no_simulator (the host can't run
+        the iOS Simulator), and no_antigravity_sign_in (no current, approved
+        Antigravity sign-in) close it to some work.
         Widening it is a contract change.
       enum:
         - no_desktop_session
@@ -6418,6 +6419,7 @@ components:
         - memory_pressure
         - no_desktop_control
         - no_simulator
+        - no_antigravity_sign_in
         - unknown
 
     RestartBlockerKind:

@@ -19,7 +19,10 @@ import Testing
                 == [.no_desktop_session, .unreachable, .proof_not_current, .other_build, .lost])
         #expect(
             reaches[.someLaunches]
-                == [.cordoned_count_full, .memory_pressure, .no_desktop_control, .no_simulator])
+                == [
+                    .cordoned_count_full, .memory_pressure, .no_desktop_control, .no_simulator,
+                    .no_antigravity_sign_in,
+                ])
         #expect(reaches[nil] == [.unknown])
         #expect(ExecutionHostDisplay.reachLabel(.lost) == "closes it to every launch")
         #expect(ExecutionHostDisplay.reachLabel(.no_simulator) == "closes it to some launches")
