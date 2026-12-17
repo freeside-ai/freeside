@@ -1251,6 +1251,8 @@ func TestClaudeUsageReadDriver(t *testing.T) {
 	}
 	p.server.Close()
 	p.wg.Wait()
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	var result struct {
 		Status          *int   `json:"status"`
 		Body            string `json:"body"`
@@ -1262,15 +1264,13 @@ func TestClaudeUsageReadDriver(t *testing.T) {
 		t.Fatal("read result is not the bounded, token-free shape")
 	}
 	if result.Status == nil || *result.Status != 403 || result.TransportFailed || result.TimedOut || !strings.Contains(result.Body, "permission_error") {
-		t.Fatalf("read result = %+v", result)
+		t.Fatalf("read result = %+v proxy requests=%q failures=%d", result, p.requests, p.failures)
 	}
 	if seen == nil || seen.Method != http.MethodGet || seen.Host != "api.anthropic.com" || seen.URL.Path != "/api/oauth/usage" ||
 		seen.Header.Get("Authorization") != "Bearer synthetic-token" || seen.Header.Get("anthropic-beta") != "oauth-2025-04-20" ||
 		seen.Header.Get("User-Agent") != "claude-cli/2.1.220 (external, sdk-cli)" || seen.Header.Get("Accept") != "application/json, text/plain, */*" {
 		t.Fatal("read request differs from the pinned CLI's usage read")
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	if len(p.usageStatuses) != 1 || p.usageStatuses[0] != 403 || p.failures != 0 || p.refresh != 0 || p.inference != 0 {
 		t.Fatalf("proxy statuses=%v failures=%d", p.usageStatuses, p.failures)
 	}
