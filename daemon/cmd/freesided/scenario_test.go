@@ -111,6 +111,11 @@ func TestScenarioCleanRunPublishes(t *testing.T) {
 	if err := source.Close(); err != nil {
 		t.Fatal(err)
 	}
+	submissions := inspect[availabilityOutput](t, t.Context(), "availability", "-db", cfg.DBPath, "-period", "1h").Submissions
+	if submissions.Total != 1 || submissions.Ready != 1 || submissions.Tasks[0].TaskID != submitted.TaskID ||
+		submissions.Tasks[0].FirstAdmittedAt == nil {
+		t.Fatalf("availability submissions = %+v, want the published task ready with its first admission", submissions)
+	}
 	if err := h.Close(); err != nil {
 		t.Fatalf("close: %v", err)
 	}

@@ -1,0 +1,244 @@
+{
+  "window": {
+    "start": "2026-12-15T00:00:00Z",
+    "end": "2026-12-16T00:00:00Z"
+  },
+  "observed_until": "2026-12-16T00:00:00Z",
+  "submissions": {
+    "total": 3,
+    "with_submission_record": 3,
+    "without_submission_record": 0,
+    "ready": 1,
+    "cancelled": 0,
+    "started_not_ready": 1,
+    "never_started": 1,
+    "tasks": [
+      {
+        "task_id": "t-ready",
+        "created_at": "2026-12-15T00:20:00Z",
+        "submission_record": true,
+        "progress": "ready",
+        "first_admitted_at": "2026-12-15T00:21:00Z"
+      },
+      {
+        "task_id": "t-stalled",
+        "created_at": "2026-12-15T00:30:00Z",
+        "submission_record": true,
+        "progress": "never_started",
+        "first_admitted_at": null
+      },
+      {
+        "task_id": "t-after",
+        "created_at": "2026-12-15T02:10:00Z",
+        "submission_record": true,
+        "progress": "started_not_ready",
+        "first_admitted_at": "2026-12-15T02:11:00Z"
+      }
+    ]
+  },
+  "interventions": {
+    "repair_actions": 2,
+    "submissions": 3,
+    "per_100_submissions": 66.66666666666667,
+    "repairs": [
+      {
+        "settings_revisions": [
+          3
+        ],
+        "sections": [
+          "host_tools"
+        ],
+        "resumed_item": null,
+        "at": "2026-12-15T01:30:00Z",
+        "incident_ids": [
+          "outage"
+        ]
+      },
+      {
+        "settings_revisions": [],
+        "sections": [],
+        "resumed_item": "stopped",
+        "at": "2026-12-15T08:40:00Z",
+        "incident_ids": [
+          "stopped"
+        ]
+      }
+    ],
+    "not_counted": {
+      "health_card_decisions": 0,
+      "operator_stops": 0,
+      "operator_resumes": 0,
+      "pause_changes": 0,
+      "execution_changes": 0,
+      "unlinked_settings_changes": 0
+    }
+  },
+  "downtime": {
+    "unavailable_seconds": 6600,
+    "infrastructure_seconds_before_exclusions": 6600,
+    "conditional_blocking_seconds": 0,
+    "unfinished_start_seconds_after_exclusions": 0,
+    "excluded": {
+      "total_seconds": 1800,
+      "operator_stop_seconds": 0,
+      "execution_pause_seconds": 0,
+      "execution_disabled_seconds": 0,
+      "update_drain_seconds": 600,
+      "startup_check_seconds": 0,
+      "intentional_health_seconds": 1200
+    },
+    "hosts": [
+      {
+        "host": "studio",
+        "seconds": 1800,
+        "incidents": 1
+      }
+    ]
+  },
+  "incidents": [
+    {
+      "incident_id": "outage",
+      "scope": "global",
+      "host": null,
+      "cause": "host_check_failed",
+      "item_ids": [
+        "outage"
+      ],
+      "start": "2026-12-15T01:00:00Z",
+      "end": "2026-12-15T02:00:00Z",
+      "duration_seconds": 3600,
+      "in_window_seconds_after_exclusions": 3600,
+      "outcome": "operator_repair",
+      "repair_revisions": [
+        3
+      ],
+      "waiting_tasks": 1,
+      "tasks_admitted_afterwards": 0
+    },
+    {
+      "incident_id": "execution-host-trouble-unreachable-studio",
+      "scope": "host",
+      "host": "studio",
+      "cause": "execution_host_unreachable",
+      "item_ids": [
+        "execution-host-trouble-unreachable-studio"
+      ],
+      "start": "2026-12-15T05:00:00Z",
+      "end": "2026-12-15T05:30:00Z",
+      "duration_seconds": 1800,
+      "in_window_seconds_after_exclusions": 1800,
+      "outcome": "cleared_unverified",
+      "repair_revisions": [],
+      "waiting_tasks": 1,
+      "tasks_admitted_afterwards": 0
+    },
+    {
+      "incident_id": "stopped",
+      "scope": "global",
+      "host": null,
+      "cause": "daemon_durable_stop",
+      "item_ids": [
+        "stopped"
+      ],
+      "start": "2026-12-15T08:20:00Z",
+      "end": "2026-12-15T08:40:00Z",
+      "duration_seconds": 1200,
+      "in_window_seconds_after_exclusions": 1200,
+      "outcome": "operator_repair",
+      "repair_revisions": [],
+      "waiting_tasks": 1,
+      "tasks_admitted_afterwards": 0
+    },
+    {
+      "incident_id": "open",
+      "scope": "global",
+      "host": null,
+      "cause": "daemon_durable_stop",
+      "item_ids": [
+        "open"
+      ],
+      "start": "2026-12-15T23:30:00Z",
+      "end": null,
+      "duration_seconds": 1800,
+      "in_window_seconds_after_exclusions": 1800,
+      "outcome": "unresolved",
+      "repair_revisions": [],
+      "waiting_tasks": 1,
+      "tasks_admitted_afterwards": 0
+    }
+  ],
+  "recoveries_by_cause": [
+    {
+      "scope": "global",
+      "cause": "daemon_durable_stop",
+      "incidents": 2,
+      "automatic_recoveries": 0,
+      "automatic_recovery_seconds": 0,
+      "automatic_recovery_max_seconds": 0,
+      "operator_repairs": 1,
+      "operator_decisions": 0,
+      "unresolved": 1,
+      "unknown": 0
+    },
+    {
+      "scope": "global",
+      "cause": "host_check_failed",
+      "incidents": 1,
+      "automatic_recoveries": 0,
+      "automatic_recovery_seconds": 0,
+      "automatic_recovery_max_seconds": 0,
+      "operator_repairs": 1,
+      "operator_decisions": 0,
+      "unresolved": 0,
+      "unknown": 0
+    },
+    {
+      "scope": "host",
+      "cause": "execution_host_unreachable",
+      "incidents": 1,
+      "automatic_recoveries": 0,
+      "automatic_recovery_seconds": 0,
+      "automatic_recovery_max_seconds": 0,
+      "operator_repairs": 0,
+      "operator_decisions": 0,
+      "unresolved": 0,
+      "unknown": 1
+    }
+  ],
+  "advisory_findings": [],
+  "capacity": {
+    "all_eligible_hosts_lost": [],
+    "unknown_scope_waits": 0,
+    "unknown_scope_wait_seconds": 0
+  },
+  "other_holds": [
+    {
+      "reason": "backend_not_conformant",
+      "may_be_fault": true,
+      "runs": 1,
+      "wait_seconds_after_exclusions": 900
+    }
+  ],
+  "coverage": {
+    "unobserved_seconds": 0,
+    "hold_history_since": "2026-12-15T00:00:00Z",
+    "unplaced_items": [
+      "bad-row"
+    ],
+    "gaps": [
+      "daemon_process_downtime_unrecorded",
+      "restart_trigger_unrecorded",
+      "execution_resume_without_pause_unrecorded",
+      "acknowledgement_time_unrecorded",
+      "closed_hold_host_detail_unrecorded",
+      "cleared_host_conditions_unretained",
+      "eligible_hosts_known_at_last_observation_only",
+      "recovery_progress_not_bound_to_host",
+      "other_operator_actions_not_read",
+      "starts_on_an_earlier_admission_not_counted",
+      "stale_rig_lease_reads_as_intentional",
+      "unplaced_items"
+    ]
+  },
+  "uninterrupted_as_recorded": false
+}

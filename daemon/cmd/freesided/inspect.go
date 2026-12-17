@@ -44,7 +44,7 @@ type inspectTask struct {
 func inspectReads() []inspectRead {
 	index, record, health, proposals := inspectIndexVersion, taskRecordVersion, systemHealthVersion, proposalCardsVersion
 	conversations, item, images := taskConversationsVersion, attentionItemReadVersion, projectImagesVersion
-	modes, breakdown := projectModesVersion, runBreakdownVersion
+	modes, breakdown, availabilityRead := projectModesVersion, runBreakdownVersion, availabilityVersion
 	return []inspectRead{
 		{Name: "inspect", Command: "freesided inspect -db PATH", IDs: []string{}, Version: &index},
 		{
@@ -66,6 +66,10 @@ func inspectReads() []inspectRead {
 		{
 			Name: "inspect run-breakdown", Command: "freesided inspect run-breakdown -db PATH [-run RUN_ID | -task TASK_ID] [-limit N]",
 			IDs: []string{"run_id", "task_id"}, Version: &breakdown,
+		},
+		{
+			Name: "inspect availability", Command: "freesided inspect availability -db PATH [-period DURATION] [-end RFC3339]",
+			IDs: []string{}, Version: &availabilityRead,
 		},
 		{
 			Name: "follow -snapshot", Command: "freesided follow -db PATH -run RUN_ID -snapshot",
@@ -103,6 +107,7 @@ func runInspectCommand(ctx context.Context, args []string, stdout, stderr io.Wri
 	wantImages := len(args) > 0 && args[0] == "images"
 	wantModes := len(args) > 0 && args[0] == "modes"
 	wantRunBreakdown := len(args) > 0 && args[0] == "run-breakdown"
+	wantAvailability := len(args) > 0 && args[0] == "availability"
 	switch {
 	case wantTask:
 		verb, args = "freesided inspect task", args[1:]
@@ -120,6 +125,8 @@ func runInspectCommand(ctx context.Context, args []string, stdout, stderr io.Wri
 		verb, args = "freesided inspect modes", args[1:]
 	case wantRunBreakdown:
 		verb, args = "freesided inspect run-breakdown", args[1:]
+	case wantAvailability:
+		verb, args = "freesided inspect availability", args[1:]
 	}
 	flags := flag.NewFlagSet(verb, flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -138,6 +145,11 @@ func runInspectCommand(ctx context.Context, args []string, stdout, stderr io.Wri
 	if wantRunBreakdown {
 		runID = flags.String("run", "", "run id (optional; mutually exclusive with -task and -limit)")
 		limit = flags.Int("limit", defaultRunBreakdownLimit, fmt.Sprintf("maximum runs to return (1 to %d)", maxRunBreakdownLimit))
+	}
+	period, end := new(time.Duration), new(string)
+	if wantAvailability {
+		period = flags.Duration("period", defaultAvailabilityPeriod, "length of the window, ending at -end")
+		end = flags.String("end", "", "end of the window, RFC 3339, exclusive (default now)")
 	}
 	itemID := new(string)
 	if wantItem {
@@ -216,6 +228,18 @@ func runInspectCommand(ctx context.Context, args []string, stdout, stderr io.Wri
 		query = runBreakdownQuery(selection)
 		read = func(ctx context.Context, st *store.Store) (any, error) {
 			return readRunBreakdownFrom(ctx, st, selection)
+		}
+	}
+	if wantAvailability {
+		endSet := false
+		flags.Visit(func(f *flag.Flag) { endSet = endSet || f.Name == "end" })
+		selection, err := buildAvailabilitySelection(*period, *end, endSet)
+		if err != nil {
+			return err
+		}
+		route, query = "/availability", availabilityQuery(selection)
+		read = func(ctx context.Context, st *store.Store) (any, error) {
+			return readAvailabilityFrom(ctx, st, selection)
 		}
 	}
 	handle, client, err := openCommandStore(ctx, *dbPath, store.Options{ApprovedRecipes: approvedRecipes}, storeExisting)

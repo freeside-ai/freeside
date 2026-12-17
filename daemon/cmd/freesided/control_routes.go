@@ -405,6 +405,13 @@ func (p *pairingControl) registerControlRoutes(
 		}
 		return readRunBreakdownFrom(ctx, st, selection)
 	})
+	p.handleGet(mux, "/availability", func(ctx context.Context, r *http.Request) (any, error) {
+		selection, err := parseAvailabilityQuery(r.URL.Query())
+		if err != nil {
+			return nil, err
+		}
+		return readAvailabilityFrom(ctx, st, selection)
+	})
 	p.handle(mux, "/submissions", func(ctx context.Context, body json.RawMessage) (any, error) {
 		req, err := decodeControlPayload[submitApplyRequest](body)
 		if err != nil {

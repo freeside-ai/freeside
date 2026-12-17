@@ -66,6 +66,12 @@
       "version": "freeside-run-breakdown-v1"
     },
     {
+      "name": "inspect availability",
+      "command": "freesided inspect availability -db PATH [-period DURATION] [-end RFC3339]",
+      "ids": [],
+      "version": "freeside-availability-v1"
+    },
+    {
       "name": "follow -snapshot",
       "command": "freesided follow -db PATH -run RUN_ID -snapshot",
       "ids": [
