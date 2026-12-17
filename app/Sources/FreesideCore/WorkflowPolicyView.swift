@@ -24,7 +24,7 @@ struct WorkflowPolicyView: View {
                     WorkflowPolicyNotices(model: model)
                     if let line = model.unavailableReason {
                         Text(line)
-                            .font(FreesideFont.cardBody)
+                            .font(FreesideFont.readerContext)
                             .foregroundStyle(Color.inkDim)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -70,7 +70,7 @@ struct WorkflowPolicyView: View {
 
     private func followingGeneral(_ line: String) -> some View {
         Text(line)
-            .font(FreesideFont.cardBody)
+            .font(FreesideFont.readerContext)
             .foregroundStyle(Color.inkDim)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -113,8 +113,8 @@ struct WorkflowPolicyView: View {
 
     static func keyword(_ section: WorkflowPolicySection) -> String {
         switch section {
-        case .general: "General · every project"
-        case .project(let id): "Project · \(id)"
+        case .general: "All Projects"
+        case .project(let id): id
         }
     }
 
@@ -129,8 +129,9 @@ struct WorkflowPolicyView: View {
                         Task { await model.resetToGeneral(setting.key, projectID: project) }
                     }
                     .buttonStyle(.plain)
-                    .font(FreesideFont.actionLabel)
-                    .foregroundStyle(model.canEdit ? Color.accentText : Color.inkFaint)
+                    .font(FreesideFont.readerHeading)
+                    .foregroundStyle(model.canEdit ? Color.ink : Color.inkFaint)
+                    .freesideFocusRing(cornerRadius: 4)
                     .disabled(!model.canEdit)
                     .accessibilityLabel("\(Self.label(setting.key)): use general")
                 }
@@ -272,8 +273,7 @@ struct WorkflowPolicyNotices: View {
     var body: some View {
         if let failure = model.failure {
             VStack(alignment: .leading, spacing: 8) {
-                Notice(tone: .wax, keyword: "Failed", sentence: failure.message)
-                    .accessibilityElement(children: .combine)
+                SettingsNotice(tone: .wax, title: "Change Failed", sentence: failure.message)
                 if let current = failure.currentPolicy {
                     Text("The daemon holds revision \(current.revision).")
                         .font(FreesideFont.monoValue)
@@ -284,8 +284,8 @@ struct WorkflowPolicyNotices: View {
         }
         if let pending = model.pending {
             if pending.receipt == nil {
-                Notice(
-                    tone: .accent, keyword: "Unconfirmed",
+                SettingsNotice(
+                    tone: .accent, title: "Change Unconfirmed",
                     sentence: model.sending
                         ? "Sending the change…"
                         : "The daemon hasn't answered. Retry sends the same change to recover its result.",
@@ -294,17 +294,16 @@ struct WorkflowPolicyNotices: View {
                         isEnabled: !model.sending
                     ) { Task { await model.retry() } })
             } else {
-                Notice(tone: .neutral, keyword: "Accepted", sentence: "Waiting for sync to show the change.")
-                    .accessibilityElement(children: .combine)
+                SettingsNotice(
+                    tone: .neutral, title: "Change Accepted", sentence: "Waiting for sync to show the change.")
             }
         } else if let confirmed = model.confirmed {
-            Notice(
-                tone: .neutral, keyword: "Recorded",
+            SettingsNotice(
+                tone: .neutral, title: "Change Recorded",
                 sentence: confirmed.recorded
                     ? "Revision \(confirmed.revision) is the workflow policy now."
                     : "Revision \(confirmed.revision) already held this value."
             )
-            .accessibilityElement(children: .combine)
         }
     }
 }

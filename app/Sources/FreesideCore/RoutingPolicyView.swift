@@ -43,18 +43,43 @@ struct RoutingPolicyView: View {
     }
 
     private var routing: some View {
-        SettingsSection(keyword: model.policy.map { "Routing · revision \($0.revision)" } ?? "Routing · no policy") {
+        SettingsSection(keyword: "Routing") {
+            VStack(alignment: .leading, spacing: 8) {
+                RoutingPolicyNotices(model: model)
+            }
             SettingsGroup(routingRows) { row in
                 routingRow(row)
             }
-            RoutingPolicyNotices(model: model)
-            if let line = model.unavailableReason ?? model.choiceBlocker {
-                Text(line)
-                    .font(FreesideFont.cardBody)
-                    .foregroundStyle(Color.inkDim)
-                    .fixedSize(horizontal: false, vertical: true)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 16) {
+                    routingNote
+                    Spacer(minLength: 0)
+                    editOrderButton
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    routingNote
+                    editOrderButton
+                }
             }
+            .padding(.top, 4)
         }
+    }
+
+    @ViewBuilder private var routingNote: some View {
+        if let line = model.unavailableReason ?? model.choiceBlocker
+            ?? (model.policy == nil ? "No routing policy recorded." : nil)
+        {
+            Text(line)
+                .font(FreesideFont.readerContext)
+                .foregroundStyle(Color.inkDim)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var editOrderButton: some View {
+        Button("Edit Order…") { model.beginEditing() }
+            .buttonStyle(FreesideActionButtonStyle(tone: .secondary, compact: true, expands: false))
+            .disabled(!model.canEdit)
     }
 
     @ViewBuilder private func routingRow(_ row: RoutingRow) -> some View {
@@ -80,7 +105,11 @@ struct RoutingPolicyView: View {
                     line: Self.setBy(policy, deviceNames: deviceNames) + " · "
                         + FreesideFormat.shortTime(
                             policy.set_at, now: pinnedNow ?? .now, locale: locale, timeZone: timeZone)
-                )
+                ) {
+                    Text("Revision \(policy.revision)")
+                        .font(FreesideFont.trailingSummary)
+                        .foregroundStyle(Color.inkDim)
+                }
                 .exactInstant(policy.set_at)
             }
         case .drainFirst:
@@ -211,8 +240,7 @@ struct RoutingPolicyNotices: View {
     var body: some View {
         if let failure = model.failure {
             VStack(alignment: .leading, spacing: 8) {
-                Notice(tone: .wax, keyword: "Failed", sentence: failure.message)
-                    .accessibilityElement(children: .combine)
+                SettingsNotice(tone: .wax, title: "Change Failed", sentence: failure.message)
                 if let current = failure.currentPolicy {
                     Text(RoutingPolicyView.policyLine(current))
                         .font(FreesideFont.monoValue)
@@ -226,8 +254,8 @@ struct RoutingPolicyNotices: View {
         }
         if let pending = model.pending {
             if pending.receipt == nil {
-                Notice(
-                    tone: .accent, keyword: "Unconfirmed",
+                SettingsNotice(
+                    tone: .accent, title: "Change Unconfirmed",
                     sentence: model.sending
                         ? "Sending the change…"
                         : "The daemon hasn't answered. Retry sends the same change to recover its result.",
@@ -236,17 +264,16 @@ struct RoutingPolicyNotices: View {
                         isEnabled: !model.sending
                     ) { Task { await model.retry() } })
             } else {
-                Notice(tone: .neutral, keyword: "Accepted", sentence: "Waiting for sync to show the change.")
-                    .accessibilityElement(children: .combine)
+                SettingsNotice(
+                    tone: .neutral, title: "Change Accepted", sentence: "Waiting for sync to show the change.")
             }
         } else if let confirmed = model.confirmed {
-            Notice(
-                tone: .neutral, keyword: "Recorded",
+            SettingsNotice(
+                tone: .neutral, title: "Change Recorded",
                 sentence: confirmed.recorded
                     ? "Revision \(confirmed.policy.revision) is the policy now."
                     : "Revision \(confirmed.policy.revision) already held this policy."
             )
-            .accessibilityElement(children: .combine)
         }
     }
 }
@@ -256,8 +283,8 @@ struct RoutingPolicyEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            FreesideSheetHeader(eyebrow: "Routing", ask: "Change the order")
-            VStack(alignment: .leading, spacing: 16) {
+            FreesideSheetHeader(ask: "Change Agent Order")
+            VStack(alignment: .leading, spacing: 20) {
                 RoutingPolicyNotices(model: model)
                 if let draft = model.draft {
                     editor(draft)
@@ -267,10 +294,11 @@ struct RoutingPolicyEditor: View {
             .padding(.bottom, 16)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .readerTreatment()
     }
 
     @ViewBuilder private func editor(_ draft: RoutingPolicyDraft) -> some View {
-        card(title: "Drain first") {
+        card(title: "Drain First") {
             ChoiceList(
                 accessibilityLabel: "Drain-first account",
                 options: drainFirstOptions(current: draft.drainFirstAccount),
@@ -301,11 +329,12 @@ struct RoutingPolicyEditor: View {
         }
         if let blocker = model.saveBlocker {
             Text(blocker)
-                .font(FreesideFont.cardBody)
+                .font(FreesideFont.readerContext)
                 .foregroundStyle(Color.inkDim)
                 .fixedSize(horizontal: false, vertical: true)
         }
         HStack(spacing: 8) {
+            Spacer(minLength: 0)
             Button("Cancel") { model.cancelEditing() }
                 .buttonStyle(FreesideActionButtonStyle(tone: .secondary))
                 .keyboardShortcut(.cancelAction)
@@ -340,12 +369,13 @@ struct RoutingPolicyEditor: View {
     ) -> some View {
         Button(action: action) {
             Text(glyph)
-                .font(FreesideFont.noticeAction)
-                .foregroundStyle(enabled ? Color.accentText : Color.inkDim)
+                .font(FreesideFont.readerAction)
+                .foregroundStyle(enabled ? Color.ink : Color.inkFaint)
                 .frame(minWidth: 28, minHeight: 28)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .freesideFocusRing(cornerRadius: 4)
         .disabled(!enabled)
         .accessibilityLabel(label)
         .help(label)
@@ -372,14 +402,10 @@ struct RoutingPolicyEditor: View {
 
     private func card(title: String, @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            KeywordLabel(text: title)
-                .accessibilityAddTraits(.isHeader)
+            SettingsSectionTitle(text: title)
             content()
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.itemBorder, lineWidth: 1))
     }
 
     private func orderedEnrollment(index: Int, name: String, held: Bool) -> some View {
@@ -392,7 +418,7 @@ struct RoutingPolicyEditor: View {
                 .foregroundStyle(Color.ink)
             if !held {
                 Text(RoutingPolicyView.notHeld)
-                    .font(FreesideFont.cardBody)
+                    .font(FreesideFont.readerContext)
                     .foregroundStyle(Color.waxText)
             }
         }

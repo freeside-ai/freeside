@@ -1886,7 +1886,20 @@
                                         model: model, target: state == "empty" ? nil : id,
                                         rendersInteractiveControls: false, initialDraft: draft
                                     )
+                                    .readerTreatment()
                                     .padding(20).foregroundStyle(Color.ink).background(Color.ground))))
+                        if state != "empty" {
+                            surfaces.append(
+                                Surface(
+                                    name: "routing-pool-editor-\(state)-\(Int(width))-\(scheme)", width: width,
+                                    colorScheme: scheme,
+                                    view: AnyView(
+                                        PoolLimitEditor(
+                                            model: model, pool: pools[0].pool, rendersInteractiveControls: false,
+                                            draft: draft
+                                        )
+                                        .background(Color.ground))))
+                        }
                     }
                 }
             }
@@ -1911,6 +1924,12 @@
                         Surface(
                             name: state.surface + "-phone" + suffix, width: 390, colorScheme: scheme,
                             view: phonePane(.agents, sync: settingsSync(devicesModel, routing: stateModel))))
+                    if state == .policy {
+                        surfaces.append(
+                            Surface(
+                                name: "routing-phone-320" + suffix, width: 320, colorScheme: scheme,
+                                view: phonePane(.agents, sync: settingsSync(devicesModel, routing: stateModel))))
+                    }
                 }
             }
 
