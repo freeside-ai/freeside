@@ -4,6 +4,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 )
@@ -74,7 +75,7 @@ func TestAnOpenHostCheckHoldsItsHost(t *testing.T) {
 		t.Fatalf("a writer beside an open host check = %v, want ErrCordonedLaunchCap", err)
 	}
 	remove := func() error {
-		return st.Write(t.Context(), func(tx *WriteTx) error { return tx.RemoveExecutionHost(t.Context(), "mini") })
+		return st.Write(t.Context(), func(tx *WriteTx) error { return tx.RemoveExecutionHost(t.Context(), "mini", time.Now()) })
 	}
 	if err := remove(); !errors.Is(err, ErrExecutionHostHoldsLaunch) {
 		t.Fatalf("remove a host with an open host check = %v, want ErrExecutionHostHoldsLaunch", err)

@@ -79,6 +79,17 @@ WHERE enrollment_id = ? AND execution_host_id = ? AND holder = ? AND acquired_at
 SELECT holder FROM cli_held_home_holds
 WHERE enrollment_id = ? AND execution_host_id = ? AND released_at IS NULL ORDER BY holder`
 
+	endHostApprovalsSQL = `
+UPDATE antigravity_call_approvals SET withdrawn_at = ?
+WHERE withdrawn_at IS NULL AND EXISTS (
+    SELECT 1 FROM client_enrollment_generations AS generation
+    WHERE generation.enrollment_id = antigravity_call_approvals.enrollment_id
+      AND generation.ordinal = antigravity_call_approvals.generation_ordinal
+      AND generation.execution_host_id = ?)`
+	heldHomeEnrollmentsSQL = `
+SELECT DISTINCT enrollment_id FROM cli_held_home_holds
+WHERE execution_host_id = ? AND released_at IS NULL ORDER BY enrollment_id`
+
 	insertSignInLapseSQL = `
 INSERT INTO cli_held_sign_in_lapses (enrollment_id, generation_ordinal, observed_at)
 VALUES (?, ?, ?)
@@ -401,6 +412,44 @@ func (tx *ReadTx) unreleasedHomeHolds(
 		holds = append(holds, hold)
 	}
 	return holds, nil
+}
+
+func (tx *InternalTx) endHostSignIns(ctx context.Context, host domain.ExecutionHostID, now time.Time) error {
+	now = now.UTC()
+	leases, err := tx.liveCLIHeldHomeLeases(ctx, now)
+	if err != nil {
+		return err
+	}
+	for _, lease := range leases {
+		if lease.ExecutionHostID == host {
+			return fmt.Errorf("a sign-in is running there: %w", &HomeLeaseHeldError{
+				EnrollmentID: lease.EnrollmentID, ExecutionHostID: host, Holder: lease.Holder,
+				Fence: lease.Fence, ExpiresAt: lease.ExpiresAt,
+			})
+		}
+	}
+	if _, err := tx.tx.ExecContext(ctx, endHostApprovalsSQL, formatTime(now), host); err != nil {
+		return fmt.Errorf("end the host's approvals: %w", err)
+	}
+	enrollments, err := queryIDs[domain.ClientEnrollmentID](ctx, &tx.ReadTx, heldHomeEnrollmentsSQL, host)
+	if err != nil {
+		return fmt.Errorf("list the host's home holds: %w", err)
+	}
+	for _, enrollment := range enrollments {
+		holds, err := tx.unreleasedHomeHolds(ctx, enrollment, host)
+		if err != nil {
+			return fmt.Errorf("list the host's home holds: %w", err)
+		}
+		for _, hold := range holds {
+			if !hold.HeldAt(now) {
+				continue
+			}
+			if err := tx.ReleaseCLIHeldHomeHold(ctx, enrollment, host, hold.Holder, hold.AcquiredAt, now); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (tx *InternalTx) RecordSignInLapse(ctx context.Context, lapse domain.SignInLapse) error {

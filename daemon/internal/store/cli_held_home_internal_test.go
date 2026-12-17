@@ -521,6 +521,72 @@ func TestSignInBeforeHostsMigratesReadableAndCurrentNowhere(t *testing.T) {
 	}
 }
 
+func TestRemovingAHostEndsItsApprovalButNotDuringASignIn(t *testing.T) {
+	t.Parallel()
+	s := twoHostSignIns(t)
+	now := approvalClock.Add(2*time.Hour + 30*time.Minute)
+	remove := func(at time.Time) error {
+		return s.Write(t.Context(), func(tx *WriteTx) error {
+			return tx.RemoveExecutionHost(t.Context(), signInStudio, at)
+		})
+	}
+	var lease domain.CLIHeldHomeLease
+	inSignInTx(t, s, func(ctx context.Context, tx *InternalTx) error {
+		var err error
+		lease, err = tx.AcquireCLIHeldHomeLease(
+			ctx, "enroll-1", signInStudio, "studio-store", "re-sign-in", now, now.Add(time.Hour))
+		return err
+	})
+	if err := remove(now.Add(time.Minute)); !errors.Is(err, ErrLeaseHeld) {
+		t.Fatalf("remove a host during a sign-in = %v, want ErrLeaseHeld", err)
+	}
+	now = now.Add(2 * time.Minute)
+	inSignInTx(t, s, func(ctx context.Context, tx *InternalTx) error {
+		return tx.ReleaseCLIHeldHomeLease(ctx, "enroll-1", signInStudio, "re-sign-in", lease.Fence, now)
+	})
+	signInAntigravityOn(t, s, signInStudio, 3)
+	if err := recordApproval(s, 3, domain.AllAntigravityCallKinds...); err != nil {
+		t.Fatal(err)
+	}
+	now = approvalClock.Add(4 * time.Hour)
+	inSignInTx(t, s, func(ctx context.Context, tx *InternalTx) error {
+		_, err := tx.AcquireCLIHeldHomeHold(ctx, "enroll-1", signInStudio, 3, "ended-run", now, nil)
+		return err
+	})
+	if err := remove(now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Read(t.Context(), func(tx *ReadTx) error {
+		generation, err := tx.GetEnrollmentGeneration(t.Context(), "enroll-1", 3)
+		if err != nil {
+			return err
+		}
+		if generation.ExecutionHostID != signInStudio {
+			t.Errorf("the removed host's sign-in names %q, want %q", generation.ExecutionHostID, signInStudio)
+		}
+		approval, err := tx.GetAntigravityCallApproval(t.Context(), "enroll-1", 3)
+		if err != nil {
+			return err
+		}
+		if approval.WithdrawnAt == nil {
+			t.Error("the removed host's approval is still live")
+		}
+		hold, err := tx.GetCLIHeldHomeHold(t.Context(), "enroll-1", signInStudio, "ended-run")
+		if err != nil {
+			return err
+		}
+		if hold.ReleasedAt == nil {
+			t.Error("the removed host's hold is still open")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := requireCall(t, s, domain.DaemonHostID, 1, domain.AntigravityCallReview); err != nil {
+		t.Errorf("the other host's approval after a removal: %v", err)
+	}
+}
+
 func TestRestartReadinessCountsASignInInProgress(t *testing.T) {
 	t.Parallel()
 	s := twoHostSignIns(t)

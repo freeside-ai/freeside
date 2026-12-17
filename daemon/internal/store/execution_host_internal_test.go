@@ -30,7 +30,7 @@ func TestRemoveExecutionHostRefusesAHostThatHoldsALaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 	remove := func() error {
-		return st.Write(ctx, func(tx *WriteTx) error { return tx.RemoveExecutionHost(ctx, host.ID) })
+		return st.Write(ctx, func(tx *WriteTx) error { return tx.RemoveExecutionHost(ctx, host.ID, time.Now()) })
 	}
 	if err := remove(); !errors.Is(err, ErrExecutionHostHoldsLaunch) {
 		t.Fatalf("remove a host holding a launch = %v, want ErrExecutionHostHoldsLaunch", err)
