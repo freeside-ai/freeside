@@ -535,8 +535,8 @@ struct SettingsPaneView: View {
 extension NavigationModel.SettingsPage {
     var usesReaderTreatment: Bool {
         switch self {
-        case .general, .daemon: true
-        case .agents, .workflow, .devices, .notifications, .systemHealth: false
+        case .general, .daemon, .systemHealth: true
+        case .agents, .workflow, .devices, .notifications: false
         }
     }
 }
