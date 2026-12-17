@@ -164,10 +164,6 @@ can_rename_with() {
     fi
 }
 
-developer_id_requirement() {
-    printf 'anchor apple generic and identifier "%s" and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "%s"' "$1" "$2"
-}
-
 require_release_value() {
     local app=$1 key=$2 expected=$3 actual
     actual=$(plist_value "$app/Contents/Info.plist" "$key") ||
