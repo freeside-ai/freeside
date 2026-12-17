@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
+	"github.com/freeside-ai/freeside/daemon/internal/daemonlock"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/execfixture"
 	"github.com/freeside-ai/freeside/daemon/internal/publish"
@@ -376,4 +378,70 @@ func TestAMissingContainerCLIStartsAgainOnceItReturns(t *testing.T) {
 	if err := <-served; err != nil {
 		t.Fatalf("serve = %v", err)
 	}
+}
+
+type betweenPassesHandler struct {
+	slog.Handler
+	onDriverlessRetry func()
+}
+
+func (h betweenPassesHandler) Handle(ctx context.Context, record slog.Record) error {
+	if record.Message == "starting again without execution" {
+		h.onDriverlessRetry()
+	}
+	return h.Handler.Handle(ctx, record)
+}
+
+func TestAHeldDatabaseLockDoesNotRepeatTheStartChecks(t *testing.T) {
+	t.Parallel()
+	f := newStoredProdFixture(t)
+	f.importRunSettings(t)
+	f.set(t, "", "execution", `{"enabled":true}`)
+	f.set(t, "project-widgets", "enabled", `{"enabled":true}`)
+	f.set(t, "", "host_tools", `{"container":"/nonexistent/freeside-test/container"}`)
+	process, stopProcess := context.WithCancel(t.Context())
+	defer stopProcess()
+	holds, starts := 0, 0
+	holdLockBriefly := func() {
+		if holds > 0 {
+			return
+		}
+		lock, err := daemonlock.Acquire(f.dbPath)
+		if err != nil {
+			t.Errorf("take the database lock between the passes: %v", err)
+			return
+		}
+		holds++
+		time.AfterFunc(50*time.Millisecond, func() { _ = lock.Close() })
+	}
+	cfg := config{
+		Environment: environmentProd, DBPath: f.dbPath, ListenAddr: "127.0.0.1:0", startedAt: time.Now(),
+		Logger: slog.New(betweenPassesHandler{
+			Handler: slog.NewTextHandler(io.Discard, nil), onDriverlessRetry: holdLockBriefly,
+		}),
+		ProdAuthority:   &daemoncompose.ProdAuthorityGate{LeaseRoot: f.leaseRoot},
+		StoredExecution: storedExecution(f.root, f.appState, "127.0.0.1:0", nil),
+		seams: daemoncompose.StartSeams{BeforeCompose: func(context.Context, *daemoncompose.Daemon) error {
+			starts++
+			return nil
+		}},
+		recoversStartFailures: true,
+	}
+	attempt, err := restartAttempt(process, func() (servingAttempt, error) {
+		return startServingAttempt(process, stopProcess, cfg)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeDaemon(t, attempt.daemon)
+	if holds != 1 {
+		t.Fatalf("the database lock was held between the passes %d times, want once", holds)
+	}
+	if starts != 1 {
+		t.Errorf("the start checks ran %d times, want once", starts)
+	}
+	if attempt.containerCLIBack == nil {
+		t.Error("the daemon doesn't recheck the missing container CLI")
+	}
+	executionCard(t, attempt.daemon, "host_check_failed")
 }
