@@ -75,9 +75,11 @@
 # and ID when the daemon can, and swaps only once the daemon reports it is
 # ready to restart; then it opens the new app, whose
 # daemon starts on the new build and lifts the drain. When the new daemon has
-# the running daemon's launcher build, the swap doesn't wait for running
-# cordoned launches (`freesided drain -status -update-target`): the new build
-# collects them, and the installer says how many keep running. --force
+# the running daemon's launcher build and stage intent format, the swap
+# doesn't wait for running cordoned launches (`freesided drain -status
+# -update-target`): the new build collects them, and the installer says how
+# many keep running. If either differs or is missing, or either daemon is too
+# old to compare both, the swap waits for every launch. --force
 # drains with `freesided drain -force`, which cancels running
 # implementations and re-runs them after the drain lifts. When every
 # blocker it shows has held for 600 seconds, the wait warns once that the

@@ -13,7 +13,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/freeside-ai/freeside/daemon/internal/contentaddr"
 	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/signet"
@@ -82,94 +84,187 @@ func TestParseDrainCommand(t *testing.T) {
 	}
 }
 
-func TestSameLauncherBuild(t *testing.T) {
+func TestUpdateKeepsCordonedLaunchOnlyWhenBothStampsMatch(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		running, target string
-		want            bool
-	}{
-		{"sha256:aa", "sha256:aa", true},
-		{"sha256:aa", "sha256:bb", false},
-		{"", "", false},
-		{"", "sha256:aa", false},
-		{"sha256:aa", "", false},
-	} {
-		if got := sameLauncherBuild(tc.running, tc.target); got != tc.want {
-			t.Errorf("sameLauncherBuild(%q, %q) = %v, want %v", tc.running, tc.target, got, tc.want)
+	const invocation = domain.InvocationID("inv-writer")
+	attention := signet.NewService(drainedStoreWithCordonedWriter(t, invocation))
+	held := []store.RestartBlockerDetail{
+		store.InvocationBlocker(domain.RestartBlockerExecutionLaunch, invocation),
+	}
+	daemon := func(running updateStamps) *controlClient {
+		mux := http.NewServeMux()
+		(&pairingControl{dbPath: "/state/freeside.db"}).registerUpdateReadinessRoutes(mux, attention, running)
+		return muxControlClient(mux, "/state/freeside.db", nil)
+	}
+	requireBlocked := func(t *testing.T, readiness updateReadinessResponse) {
+		t.Helper()
+		want := []domain.RestartBlocker{{Kind: domain.RestartBlockerExecutionLaunch, Count: 1}}
+		if readiness.Ready || readiness.CordonedLaunchesKept != 0 || !slices.Equal(readiness.Blockers, want) {
+			t.Errorf("readiness = %+v, want blocked by the launch with none kept", readiness)
 		}
 	}
+	both := updateStamps{LauncherBuild: "sha256:aa", IntentFormat: "sha256:ff"}
+	for name, tc := range map[string]struct {
+		running, target updateStamps
+		wantKept        bool
+	}{
+		"both match":                 {running: both, target: both, wantKept: true},
+		"launcher differs":           {running: both, target: updateStamps{LauncherBuild: "sha256:bb", IntentFormat: both.IntentFormat}},
+		"intent format differs":      {running: both, target: updateStamps{LauncherBuild: both.LauncherBuild, IntentFormat: "sha256:ee"}},
+		"no launcher on either":      {running: updateStamps{IntentFormat: "sha256:ff"}, target: updateStamps{IntentFormat: "sha256:ff"}},
+		"no intent format on either": {running: updateStamps{LauncherBuild: "sha256:aa"}, target: updateStamps{LauncherBuild: "sha256:aa"}},
+		"no target stamps":           {running: both},
+		"no running stamps":          {target: both},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, err := drainStatusFromDaemon(t.Context(), daemon(tc.running), true, tc.target)
+			status, ok := got.(drainStatusResponse)
+			if err != nil || !ok {
+				t.Fatalf("status = %#v, %v; want the detailed status", got, err)
+			}
+			if tc.wantKept {
+				if !status.Ready || status.CordonedLaunchesKept != 1 || len(status.Blockers) != 0 || len(status.BlockerDetails) != 0 {
+					t.Fatalf("status = %+v, want ready with the launch kept once", status)
+				}
+				return
+			}
+			requireBlocked(t, status.updateReadinessResponse)
+			if !slices.Equal(status.BlockerDetails, held) {
+				t.Errorf("details = %+v, want %+v", status.BlockerDetails, held)
+			}
+		})
+	}
+	t.Run("older client with a matching launcher", func(t *testing.T) {
+		t.Parallel()
+		client := daemon(both)
+		for _, route := range []string{updateDrainReadinessRoute, updateDrainStatusRoute} {
+			var status drainStatusResponse
+			if err := client.call(t.Context(), route,
+				updateReadinessRequest{TargetLauncherBuild: both.LauncherBuild}, &status); err != nil {
+				t.Fatalf("%s: %v", route, err)
+			}
+			requireBlocked(t, status.updateReadinessResponse)
+		}
+	})
 }
 
-func TestUpdateReadinessFallsBackWithoutTheRoute(t *testing.T) {
-	t.Parallel()
-	const dbPath = "/state/freeside.db"
-	plain := signet.RestartReadinessResponse{Ready: true, Blockers: []domain.RestartBlocker{}}
-	daemon := func(withRoute bool) (*controlClient, *[]string) {
-		var routes []string
-		p := &pairingControl{dbPath: dbPath}
-		mux := http.NewServeMux()
-		p.handle(mux, updateDrainRoute, func(_ context.Context, body json.RawMessage) (any, error) {
-			cfg, err := decodeControlPayload[drainCommandConfig](body)
-			if err != nil || cfg.Action != drainStatus {
-				return nil, fmt.Errorf("drain payload %+v: %w", cfg, err)
-			}
-			return plain, nil
+func drainedStoreWithCordonedWriter(t *testing.T, invocation domain.InvocationID) *store.Store {
+	t.Helper()
+	ctx, at := t.Context(), time.Now().UTC().Add(-time.Minute)
+	dbPath := filepath.Join(t.TempDir(), "freeside.db")
+	seedTemplateStore(t, dbPath)
+	st, err := store.Open(ctx, dbPath, store.Options{
+		AdmissionFloors: map[domain.OperatingMode]domain.CapabilitySnapshot{
+			domain.ModeAttendedDev: domain.NewCapabilitySnapshot(domain.CapPostExitExport),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	run := domain.Run{
+		ID: "run-writer", ProjectID: "project", SpecDigest: "sha256:spec", PolicyDigest: "sha256:policy",
+		Stages: []domain.Stage{{
+			ID: "stage-writer", RunID: "run-writer", Name: "implementation",
+			Attempts: []domain.Attempt{{
+				ID: "attempt-writer", StageID: "stage-writer", Number: 1, InvocationID: invocation,
+			}},
+		}},
+	}
+	identity := domain.AuthIdentity{
+		ID: "auth-writer", Provider: "claude", AuthStoreMutationLease: true,
+		Interim: domain.InterimClientFacts{AuthStoreVolume: "provider-cred", RefreshStrategy: domain.RefreshOnDemand},
+	}
+	admission, err := domain.NewExecutionAdmission(domain.ExecutionAdmissionInput{
+		InvocationID: invocation, RunID: run.ID, StageID: "stage-writer", AttemptID: "attempt-writer",
+		Backend: string(domain.BackendCordonedHostProcess), Capabilities: domain.CordonedCapabilities(),
+		OperatingMode: domain.ModeAttendedDev, CredentialMode: domain.CredentialSubscriptionContained,
+		EgressProfile: domain.EgressHostOpen,
+		ImageRef:      domain.ImageRef("ghcr.io/freeside-ai/agent@sha256:" + strings.Repeat("ab", 32)),
+		SpecDigest:    run.SpecDigest, PolicyDigest: run.PolicyDigest, InputDigest: "sha256:input",
+		Base:      domain.BaseRevision{Repo: "owner/repo", RepositoryID: 424242, BaseRef: "refs/heads/main", BaseSHA: "deadbeef"},
+		Workspace: "workspace", AuthIdentityID: &identity.ID, AdmittedAt: at,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Write(ctx, func(tx *store.WriteTx) error {
+		if err := tx.PutRun(ctx, run); err != nil {
+			return err
+		}
+		if err := tx.RecordAuthIdentity(ctx, identity, at); err != nil {
+			return err
+		}
+		return tx.RecordExecutionAdmission(ctx, admission)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+		if _, _, err := tx.EnqueueOutbox(ctx, string(invocation),
+			string(domain.AgentInvocationRequestedKind), []byte("{}")); err != nil {
+			return err
+		}
+		if err := tx.MarkOutboxDispatched(ctx, string(invocation)); err != nil {
+			return err
+		}
+		if _, err := tx.AcquireAuthStoreMutationLease(ctx, identity.ID, invocation, at, at.Add(time.Hour)); err != nil {
+			return err
+		}
+		return tx.RecordUpdateDrainTransition(ctx, domain.UpdateDrainTransition{
+			State: domain.UpdateDrainDraining, Build: domain.Digest(contentaddr.Sum([]byte("build"))), OccurredAt: at,
 		})
-		if withRoute {
-			p.handle(mux, updateDrainReadinessRoute, func(_ context.Context, body json.RawMessage) (any, error) {
-				if _, err := decodeControlPayload[updateReadinessRequest](body); err != nil {
-					return nil, err
-				}
-				return updateReadinessResponse{RestartReadinessResponse: plain, CordonedLaunchesKept: 2}, nil
-			})
-		}
-		client := &controlClient{dbPath: dbPath, http: &http.Client{Transport: roundTripFunc(
-			func(r *http.Request) (*http.Response, error) {
-				routes = append(routes, r.URL.Path)
-				recorder := httptest.NewRecorder()
-				mux.ServeHTTP(recorder, r)
-				return recorder.Result(), nil
-			})}}
-		return client, &routes
+	}); err != nil {
+		t.Fatal(err)
 	}
-	for name, tc := range map[string]struct {
-		withRoute  bool
-		target     string
-		wantKept   int
-		wantRoutes []string
-	}{
-		"old daemon":    {target: "sha256:aa", wantRoutes: []string{updateDrainReadinessRoute, updateDrainRoute}},
-		"new daemon":    {withRoute: true, target: "sha256:aa", wantKept: 2, wantRoutes: []string{updateDrainReadinessRoute}},
-		"unstamped cli": {withRoute: true, wantRoutes: []string{updateDrainRoute}},
-	} {
-		client, routes := daemon(tc.withRoute)
-		got, err := updateReadinessFromDaemon(t.Context(), client, tc.target)
-		if err != nil || !got.Ready || got.CordonedLaunchesKept != tc.wantKept {
-			t.Errorf("%s: readiness = %+v, %v; want ready with %d kept", name, got, err, tc.wantKept)
-		}
-		if asked := *routes; !slices.Equal(asked, tc.wantRoutes) {
-			t.Errorf("%s: routes asked %v, want %v", name, asked, tc.wantRoutes)
-		}
-	}
+	return st
+}
+
+func muxControlClient(mux *http.ServeMux, dbPath string, asked *[]string) *controlClient {
+	return &controlClient{dbPath: dbPath, http: &http.Client{Transport: roundTripFunc(
+		func(r *http.Request) (*http.Response, error) {
+			if asked != nil {
+				*asked = append(*asked, r.URL.Path)
+			}
+			recorder := httptest.NewRecorder()
+			mux.ServeHTTP(recorder, r)
+			return recorder.Result(), nil
+		})}}
 }
 
 func TestDrainStatusFallsBackOnlyWithoutTheRoute(t *testing.T) {
 	t.Parallel()
 	const dbPath = "/state/freeside.db"
-	plain := signet.RestartReadinessResponse{Blockers: []domain.RestartBlocker{{Kind: domain.RestartBlockerProbe, Count: 1}}}
-	details := []store.RestartBlockerDetail{{Kind: domain.RestartBlockerProbe, ID: "model-discovery:4"}}
+	target := updateStamps{LauncherBuild: "sha256:aa", IntentFormat: "sha256:ff"}
+	plain := signet.RestartReadinessResponse{
+		Blockers: []domain.RestartBlocker{{Kind: domain.RestartBlockerExecutionLaunch, Count: 1}},
+	}
+	details := []store.RestartBlockerDetail{{Kind: domain.RestartBlockerExecutionLaunch, ID: "invocation:writer"}}
+	blocked := drainStatusResponse{
+		updateReadinessResponse: updateReadinessResponse{RestartReadinessResponse: plain}, BlockerDetails: details,
+	}
+	kept := drainStatusResponse{
+		updateReadinessResponse: updateReadinessResponse{
+			RestartReadinessResponse: signet.RestartReadinessResponse{Ready: true, Blockers: []domain.RestartBlocker{}},
+			CordonedLaunchesKept:     1,
+		},
+		BlockerDetails: []store.RestartBlockerDetail{},
+	}
 	type daemonShape int
 	const (
 		current daemonShape = iota
-		older
-		olderStarting
+		launcherOnly
+		launcherOnlyStarting
+		withoutDetails
+		withoutDetailsStarting
 		failing
+		launcherOnlyFailing
 	)
 	daemon := func(shape daemonShape) (*controlClient, *[]string) {
 		var routes []string
 		p := &pairingControl{dbPath: dbPath}
 		mux := http.NewServeMux()
-		if shape == olderStarting {
+		if shape == launcherOnlyStarting || shape == withoutDetailsStarting {
 			mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 				writeControlError(w, daemoncompose.ErrStartChecksRunning)
 			})
@@ -181,42 +276,41 @@ func TestDrainStatusFallsBackOnlyWithoutTheRoute(t *testing.T) {
 			}
 			return plain, nil
 		})
-		p.handle(mux, updateDrainReadinessRoute, func(_ context.Context, body json.RawMessage) (any, error) {
-			if _, err := decodeControlPayload[updateReadinessRequest](body); err != nil {
+		keepOnLauncherAlone := func(_ context.Context, body json.RawMessage) (any, error) {
+			request, err := decodeControlPayload[updateReadinessRequest](body)
+			if err != nil {
 				return nil, err
 			}
-			return updateReadinessResponse{RestartReadinessResponse: plain, CordonedLaunchesKept: 2}, nil
-		})
+			if request.TargetLauncherBuild == target.LauncherBuild {
+				return kept, nil
+			}
+			return blocked, nil
+		}
+		fail := func(context.Context, json.RawMessage) (any, error) {
+			return nil, errors.New("restart readiness: the store is closed")
+		}
+		p.handle(mux, updateDrainReadinessRoute, keepOnLauncherAlone)
 		switch shape {
 		case current:
-			p.handle(mux, updateDrainStatusRoute, func(_ context.Context, body json.RawMessage) (any, error) {
-				request, err := decodeControlPayload[updateReadinessRequest](body)
-				if err != nil {
-					return nil, err
+			p.handle(mux, updateDrainStatusRoute, keepOnLauncherAlone)
+			p.handle(mux, updateDrainStatusV2Route, func(_ context.Context, body json.RawMessage) (any, error) {
+				if got, err := decodeControlPayload[updateStamps](body); err != nil || got != target {
+					return nil, fmt.Errorf("stamps %+v: %w", got, err)
 				}
-				return drainStatusResponse{
-					updateReadinessResponse: updateReadinessResponse{
-						RestartReadinessResponse: plain, CordonedLaunchesKept: len(request.TargetLauncherBuild),
-					},
-					BlockerDetails: details,
-				}, nil
+				return kept, nil
 			})
+		case launcherOnly, launcherOnlyStarting:
+			p.handle(mux, updateDrainStatusRoute, keepOnLauncherAlone)
+		case launcherOnlyFailing:
+			p.handle(mux, updateDrainStatusRoute, fail)
 		case failing:
-			p.handle(mux, updateDrainStatusRoute, func(context.Context, json.RawMessage) (any, error) {
-				return nil, errors.New("restart readiness: the store is closed")
-			})
-		case older, olderStarting:
+			p.handle(mux, updateDrainStatusRoute, keepOnLauncherAlone)
+			p.handle(mux, updateDrainStatusV2Route, fail)
+		case withoutDetails, withoutDetailsStarting:
 		}
-		client := &controlClient{dbPath: dbPath, http: &http.Client{Transport: roundTripFunc(
-			func(r *http.Request) (*http.Response, error) {
-				routes = append(routes, r.URL.Path)
-				recorder := httptest.NewRecorder()
-				mux.ServeHTTP(recorder, r)
-				return recorder.Result(), nil
-			})}}
-		return client, &routes
+		return muxControlClient(mux, dbPath, &routes), &routes
 	}
-	const target = "sha256:aa"
+	plainStatus := plainDrainStatus{RestartReadinessResponse: plain, BlockerDetails: details}
 	for name, tc := range map[string]struct {
 		shape        daemonShape
 		updateTarget bool
@@ -225,35 +319,41 @@ func TestDrainStatusFallsBackOnlyWithoutTheRoute(t *testing.T) {
 		wantRoutes   []string
 	}{
 		"current daemon": {
-			shape: current, want: plainDrainStatus{RestartReadinessResponse: plain, BlockerDetails: details},
-			wantRoutes: []string{updateDrainStatusRoute},
+			shape: current, want: plainStatus, wantRoutes: []string{updateDrainStatusRoute},
 		},
 		"current daemon, update target": {
-			shape: current, updateTarget: true,
-			want: drainStatusResponse{
-				updateReadinessResponse: updateReadinessResponse{RestartReadinessResponse: plain, CordonedLaunchesKept: len(target)},
-				BlockerDetails:          details,
-			},
-			wantRoutes: []string{updateDrainStatusRoute},
+			shape: current, updateTarget: true, want: kept, wantRoutes: []string{updateDrainStatusV2Route},
 		},
-		"older daemon": {
-			shape: older, want: plain, wantRoutes: []string{updateDrainStatusRoute, updateDrainRoute},
+		"launcher-only daemon, update target": {
+			shape: launcherOnly, updateTarget: true, want: blocked,
+			wantRoutes: []string{updateDrainStatusV2Route, updateDrainStatusRoute},
 		},
-		"older daemon, update target": {
-			shape: older, updateTarget: true,
-			want:       updateReadinessResponse{RestartReadinessResponse: plain, CordonedLaunchesKept: 2},
-			wantRoutes: []string{updateDrainStatusRoute, updateDrainReadinessRoute},
+		"launcher-only daemon checking, update target": {
+			shape: launcherOnlyStarting, updateTarget: true, want: blocked,
+			wantRoutes: []string{updateDrainStatusV2Route, updateDrainStatusRoute},
 		},
-		"older daemon checking": {
-			shape: olderStarting, want: plain, wantRoutes: []string{updateDrainStatusRoute, updateDrainRoute},
+		"daemon without details": {
+			shape: withoutDetails, want: plain, wantRoutes: []string{updateDrainStatusRoute, updateDrainRoute},
 		},
-		"older daemon checking, update target": {
-			shape: olderStarting, updateTarget: true,
-			want:       updateReadinessResponse{RestartReadinessResponse: plain, CordonedLaunchesKept: 2},
-			wantRoutes: []string{updateDrainStatusRoute, updateDrainReadinessRoute},
+		"daemon without details, update target": {
+			shape: withoutDetails, updateTarget: true,
+			want:       updateReadinessResponse{RestartReadinessResponse: plain},
+			wantRoutes: []string{updateDrainStatusV2Route, updateDrainStatusRoute, updateDrainRoute},
+		},
+		"daemon without details checking": {
+			shape: withoutDetailsStarting, want: plain, wantRoutes: []string{updateDrainStatusRoute, updateDrainRoute},
+		},
+		"daemon without details checking, update target": {
+			shape: withoutDetailsStarting, updateTarget: true,
+			want:       updateReadinessResponse{RestartReadinessResponse: plain},
+			wantRoutes: []string{updateDrainStatusV2Route, updateDrainStatusRoute, updateDrainRoute},
 		},
 		"failing read": {
-			shape: failing, updateTarget: true, wantErr: true, wantRoutes: []string{updateDrainStatusRoute},
+			shape: failing, updateTarget: true, wantErr: true, wantRoutes: []string{updateDrainStatusV2Route},
+		},
+		"failing fallback": {
+			shape: launcherOnlyFailing, updateTarget: true, wantErr: true,
+			wantRoutes: []string{updateDrainStatusV2Route, updateDrainStatusRoute},
 		},
 	} {
 		client, routes := daemon(tc.shape)

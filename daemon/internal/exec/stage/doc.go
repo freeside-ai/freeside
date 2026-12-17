@@ -21,6 +21,25 @@
 // drift), so change a provider's command by adding a member, never by changing
 // what an existing one builds.
 //
+// # Intent Format
+//
+// An update keeps a running cordoned launch only when both builds carry the
+// same IntentFormat, because the new build must decode the intent the old one
+// wrote and accept it. A test derives the value from the intent's JSON shape,
+// nested types included, and the accepted prompt deliveries, and fails with the
+// new digest when either changes. It can't see a change in which values of the
+// same shape a build writes or accepts. For such a change, add a line naming it
+// to the test's intentReaderChanges, which changes the digest too:
+//
+//   - A stricter or looser validate, an added or removed phase or other named
+//     value, a changed custom codec, or a new refusal when recovery rebuilds
+//     the launch (cordonLaunch and the provider's CordonLaunch). A looser reader
+//     counts because an older build can be installed over a newer one's run.
+//   - A different value for anything derived again and compared on every read:
+//     the rendered prompt, the run ID, the workspace, the seed path, and the
+//     start spec rebuilt from the admission (exec.StartSpecFromAdmission). A
+//     test in internal/exec/claude pins the first three.
+//
 // # Cordon, Gate Release, and Base Fetches
 //
 // Releasing finished runs is best effort in both gates: a failed release

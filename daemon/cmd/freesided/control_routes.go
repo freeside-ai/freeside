@@ -204,23 +204,31 @@ func (p *pairingControl) registerStartRoutes(mux *http.ServeMux, attention *sign
 		}
 		return attention.RestartReadiness(ctx)
 	})
-	p.registerUpdateReadinessRoutes(mux, attention)
+	p.registerUpdateReadinessRoutes(mux, attention, binaryUpdateStamps())
 }
 
-func (p *pairingControl) registerUpdateReadinessRoutes(mux *http.ServeMux, attention *signet.Service) {
+func (p *pairingControl) registerUpdateReadinessRoutes(
+	mux *http.ServeMux, attention *signet.Service, running updateStamps,
+) {
 	p.handle(mux, updateDrainReadinessRoute, func(ctx context.Context, body json.RawMessage) (any, error) {
-		request, err := decodeControlPayload[updateReadinessRequest](body)
-		if err != nil {
+		if _, err := decodeControlPayload[updateReadinessRequest](body); err != nil {
 			return nil, err
 		}
-		return updateReadinessInDaemon(ctx, attention, launcherBuild, request)
+		readiness, err := attention.RestartReadiness(ctx)
+		return updateReadinessResponse{RestartReadinessResponse: readiness}, err
 	})
 	p.handle(mux, updateDrainStatusRoute, func(ctx context.Context, body json.RawMessage) (any, error) {
-		request, err := decodeControlPayload[updateReadinessRequest](body)
+		if _, err := decodeControlPayload[updateReadinessRequest](body); err != nil {
+			return nil, err
+		}
+		return drainStatusInDaemon(ctx, attention, false)
+	})
+	p.handle(mux, updateDrainStatusV2Route, func(ctx context.Context, body json.RawMessage) (any, error) {
+		target, err := decodeControlPayload[updateStamps](body)
 		if err != nil {
 			return nil, err
 		}
-		return drainStatusInDaemon(ctx, attention, launcherBuild, request)
+		return drainStatusInDaemon(ctx, attention, running.collectableBy(target))
 	})
 }
 
@@ -356,7 +364,7 @@ func (p *pairingControl) registerControlRoutes(
 		}
 		return updateDrainInDaemon(ctx, updateDrain, cancelRootImplementations, attention, cfg.Action)
 	})
-	p.registerUpdateReadinessRoutes(mux, attention)
+	p.registerUpdateReadinessRoutes(mux, attention, binaryUpdateStamps())
 	p.handle(mux, "/tasks/reattempt", func(ctx context.Context, body json.RawMessage) (any, error) {
 		cfg, err := decodeControlPayload[reattemptCommandConfig](body)
 		if err != nil {
