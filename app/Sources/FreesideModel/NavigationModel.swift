@@ -332,7 +332,7 @@ public final class NavigationModel {
             projectID: store.projectID, narrowing: store.narrowing, keptSelection: selection)
         let shown = UnifiedList.filters(
             current, showing: selection, open: store.openSnapshots, closed: store.closedSnapshots,
-            tasks: coordinator.tasks, runs: coordinator.runs)
+            tasks: coordinator.tasks, runs: coordinator.runs, taskTimelines: coordinator.taskTimelinesByTaskID)
         guard shown.projectID == current.projectID, shown.narrowing == current.narrowing else { return nil }
         return shown
     }

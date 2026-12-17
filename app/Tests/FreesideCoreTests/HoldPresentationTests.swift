@@ -244,6 +244,57 @@ import Testing
         #expect(unnamed?.guidance.contains("Change the task's agent") == false)
     }
 
+    @Test func onlyARequiredAgentChangePutsATaskWithoutACardInNeedsYou() throws {
+        func list(
+            _ fixture: TaskProgressFixtures.Case, open: [Components.Schemas.AttentionItemSnapshot] = []
+        ) -> UnifiedList {
+            UnifiedList(
+                open: open, closed: [],
+                tasks: [.init(as_of_revision: 1, entity_version: 1, task: fixture.task)], runs: fixture.runs,
+                taskTimelines: fixture.history.map { [$0.task_id: $0] } ?? [:], projectFilter: nil)
+        }
+        let unserved = HoldPresentationFixtures.make("Model unserved")
+        let id = UnifiedSelection.task(unserved.task.id)
+        let since = RunFixtures.screenshotInstant
+        let row = try #require(list(unserved).needsYou.first)
+        #expect(row.destination == .task(unserved.task.id))
+        #expect(row.time == RowTime(.needsYou, since: since))
+        #expect(row.otherOpenDecisionCount == 0)
+        let presented = TaskDisplay.sectionRow(
+            unserved.task, in: .needsYou, position: unserved.position, stage: nil)
+        #expect(presented.keyword == "On Hold")
+        #expect(unserved.position?.guidance.hasSuffix("Change the task's agent.") == true)
+
+        func card(_ id: String, after offset: TimeInterval) -> Components.Schemas.AttentionItemSnapshot {
+            var snapshot = AttentionFixtures.fixture(type: .agent_question)
+            snapshot.item.id = id
+            snapshot.item.subject = .project(
+                .init(subject_type: .project, subject_id: snapshot.item.project_id))
+            snapshot.item.created_at = since.addingTimeInterval(offset)
+            return snapshot
+        }
+        #expect(
+            list(unserved, open: [card("newer", after: 60), card("older", after: -60)]).needsYou.map(\.id)
+                == [.item("newer"), id, .item("older")])
+
+        var unread = unserved
+        unread.history = nil
+        var released = unserved
+        released.runs[0].run.hold_reason = nil
+        released.task.current_position?.value1.hold_reason = nil
+        var ended = unserved
+        ended.runs[0].run.outcome = .failed
+        let others =
+            [("unread history", unread), ("released", released), ("failed", ended)]
+            + ["Configuration unavailable", "Quota window", "Usage pool"].map {
+                ($0, HoldPresentationFixtures.make($0))
+            }
+        for (name, fixture) in others {
+            #expect(list(fixture).needsYou.isEmpty, "\(name)")
+            #expect(list(fixture).working.map(\.id) == [.task(fixture.task.id)], "\(name)")
+        }
+    }
+
     @Test func quotaWindowParkOffersItsAgentsWhileCurrent() throws {
         let parked = HoldPresentationFixtures.make("Quota window")
         #expect(TaskDisplay.moveOffers(parked.position).map(\.enrollment) == [UsageFixtures.readingCollectorID])

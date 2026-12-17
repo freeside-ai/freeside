@@ -14,6 +14,7 @@ package struct UnifiedRow: Identifiable {
     }
 
     package let content: Content
+    package let time: RowTime?
 
     package var id: UnifiedSelection {
         switch content {
@@ -45,12 +46,30 @@ package struct UnifiedRow: Identifiable {
         }
     }
 
+    package var soonestDeadlineItem: Components.Schemas.AttentionItem? {
+        openItems.map(\.item).filter { $0.status == .open && $0.expires_when != nil }
+            .min { ($0.expires_when ?? .distantFuture) < ($1.expires_when ?? .distantFuture) }
+    }
+
     package static func moreDecisionsSpoken(_ count: Int) -> String {
         count == 1 ? "1 more decision" : "\(count) more decisions"
     }
 
     package var taskSnapshot: Components.Schemas.TaskSnapshot? {
         if case .task(let snapshot, _) = content { snapshot } else { nil }
+    }
+
+    fileprivate func endedLater(than other: UnifiedRow) -> Bool {
+        let (lhs, rhs) = (finishedOrder, other.finishedOrder)
+        return (lhs.ended, lhs.created, rhs.id) > (rhs.ended, rhs.created, lhs.id)
+    }
+
+    private var finishedOrder: (ended: Date, created: Date, id: String) {
+        let ended = time?.since ?? .distantPast
+        return switch content {
+        case .task(let snapshot, _): (ended, snapshot.task.created_at, snapshot.task.id)
+        case .item(let snapshot): (ended, snapshot.item.created_at ?? .distantPast, snapshot.item.id)
+        }
     }
 
     fileprivate func nextOpenItemID(excluding itemID: String) -> String? {
@@ -113,6 +132,7 @@ package struct UnifiedList {
         closed allClosed: [Components.Schemas.AttentionItemSnapshot],
         tasks: [Components.Schemas.TaskSnapshot],
         runs: [Components.Schemas.RunSnapshot] = [],
+        taskTimelines: [String: Components.Schemas.TaskTimeline] = [:],
         configuredProjects: [String] = [],
         projectFilter: String?,
         narrowing: Narrowing? = nil,
@@ -149,50 +169,69 @@ package struct UnifiedList {
             (narrowing == nil || keptSelection == .item(item.id)) && Self.keeps(item, projectFilter: projectFilter)
         }
 
+        let evidence = RowTimeEvidence(
+            items: (allOpen + allClosed).map(\.item), runs: runs, timelines: taskTimelines)
         var itemsByTaskID: [String: [Components.Schemas.AttentionItemSnapshot]] = [:]
-        var needsYouOrder: [UnifiedRow.Content] = []
+        var needsYouOrder: [(id: UnifiedSelection, asked: Date?)] = []
+        var standaloneItems: [String: Components.Schemas.AttentionItemSnapshot] = [:]
         for snapshot in open {
-            if let taskID = heldTaskID(snapshot.item), let task = tasksByID[taskID] {
+            if let taskID = heldTaskID(snapshot.item) {
                 if itemsByTaskID[taskID] == nil {
-                    needsYouOrder.append(.task(task, openItems: []))
+                    needsYouOrder.append((.task(taskID), snapshot.item.created_at))
                 }
                 itemsByTaskID[taskID, default: []].append(snapshot)
             } else {
-                needsYouOrder.append(.item(snapshot))
+                needsYouOrder.append((.item(snapshot.item.id), snapshot.item.created_at))
+                standaloneItems[snapshot.item.id] = snapshot
             }
         }
-        needsYou = needsYouOrder.compactMap { content in
-            switch content {
-            case .task(let task, _):
-                keepsTask(task.task) && passesNarrowing(task.task, .waitingOnYou)
-                    ? UnifiedRow(content: .task(task, openItems: itemsByTaskID[task.task.id] ?? [])) : nil
-            case .item(let snapshot):
-                drawsScopedItem(snapshot.item) ? UnifiedRow(content: content) : nil
+        var agentChangeDates: [String: Date] = [:]
+        for task in tasks.map(\.task) where itemsByTaskID[task.id] == nil {
+            guard let asked = evidence.requiredAgentChange(task)?.first_observed_at else { continue }
+            agentChangeDates[task.id] = asked
+            let place = needsYouOrder.firstIndex { $0.asked.map { $0 < asked } == true }
+            needsYouOrder.insert((.task(task.id), asked), at: place ?? needsYouOrder.endIndex)
+        }
+        needsYou = needsYouOrder.compactMap { entry in
+            switch entry.id {
+            case .task(let taskID):
+                guard let task = tasksByID[taskID], keepsTask(task.task), passesNarrowing(task.task, .waitingOnYou)
+                else { return nil }
+                if let asked = agentChangeDates[taskID] {
+                    return UnifiedRow(
+                        content: .task(task, openItems: []), time: RowTime(.needsYou, since: asked))
+                }
+                let presented = itemsByTaskID[taskID] ?? []
+                let live = presented.filter { $0.item.status == .open }
+                return UnifiedRow(
+                    content: .task(task, openItems: live.isEmpty ? presented : live),
+                    time: live.isEmpty ? evidence.quiet(task.task) : RowTimeEvidence.needsYou(live))
+            case .item(let itemID):
+                guard let snapshot = standaloneItems[itemID], drawsScopedItem(snapshot.item) else { return nil }
+                return UnifiedRow(
+                    content: .item(snapshot),
+                    time: snapshot.item.status == .open
+                        ? RowTimeEvidence.needsYou([snapshot]) : RowTimeEvidence.closed(snapshot.item))
             }
         }
 
-        let quietTasks = TaskDisplay.sortedTasks(tasks).filter {
-            itemsByTaskID[$0.task.id] == nil && keepsTask($0.task)
+        let quietTasks = tasks.filter {
+            itemsByTaskID[$0.task.id] == nil && agentChangeDates[$0.task.id] == nil && keepsTask($0.task)
         }
-        working = quietTasks.filter {
-            TaskDisplay.isActive($0.task) && passesNarrowing($0.task, WorkStatus.position(ofQuiet: $0.task))
+        let quietRow = { (snapshot: Components.Schemas.TaskSnapshot) in
+            UnifiedRow(content: .task(snapshot, openItems: []), time: evidence.quiet(snapshot.task))
         }
-        .map { UnifiedRow(content: .task($0, openItems: [])) }
+        working = TaskDisplay.sortedTasks(
+            quietTasks.filter {
+                TaskDisplay.isActive($0.task) && passesNarrowing($0.task, WorkStatus.position(ofQuiet: $0.task))
+            }
+        ).map(quietRow)
 
         let finishedTasks = quietTasks.filter { !TaskDisplay.isActive($0.task) && passesNarrowing($0.task, nil) }
-            .map { (instant: $0.task.last_activity_at, row: UnifiedRow(content: .task($0, openItems: []))) }
-        let closedScoped = closed.filter {
-            heldTaskID($0.item) == nil && drawsScopedItem($0.item)
-        }.map {
-            (
-                instant: $0.item.decided_at ?? $0.item.created_at ?? .distantPast,
-                row: UnifiedRow(content: .item($0))
-            )
-        }
-        finished = (finishedTasks + closedScoped).enumerated().sorted { lhs, rhs in
-            lhs.element.instant != rhs.element.instant
-                ? lhs.element.instant > rhs.element.instant : lhs.offset < rhs.offset
-        }.map(\.element.row)
+            .map(quietRow)
+        let closedScoped = closed.filter { heldTaskID($0.item) == nil && drawsScopedItem($0.item) }
+            .map { UnifiedRow(content: .item($0), time: RowTimeEvidence.closed($0.item)) }
+        finished = (finishedTasks + closedScoped).sorted { $0.endedLater(than: $1) }
 
         let items = (open + closed).map(\.item)
         knownProjects = Set(configuredProjects + tasks.map(\.task.project_id) + items.map(\.project_id))
@@ -214,7 +253,7 @@ package struct UnifiedList {
         item._type == .effect_proposal && item.status == .superseded
     }
 
-    private static func taskID(of item: Components.Schemas.AttentionItem) -> String? {
+    static func taskID(of item: Components.Schemas.AttentionItem) -> String? {
         switch item.subject {
         case .run(let subject), .proposal_batch(let subject): subject.task_id
         case .task(let subject): subject.task_id
@@ -245,12 +284,13 @@ package struct UnifiedList {
         open: [Components.Schemas.AttentionItemSnapshot],
         closed: [Components.Schemas.AttentionItemSnapshot],
         tasks: [Components.Schemas.TaskSnapshot],
-        runs: [Components.Schemas.RunSnapshot] = []
+        runs: [Components.Schemas.RunSnapshot] = [],
+        taskTimelines: [String: Components.Schemas.TaskTimeline] = [:]
     ) -> Filters {
         let list = { (projectID: String?, narrowing: Narrowing?, kept: UnifiedSelection?) in
             UnifiedList(
-                open: open, closed: closed, tasks: tasks, runs: runs, projectFilter: projectID,
-                narrowing: narrowing, keeping: kept)
+                open: open, closed: closed, tasks: tasks, runs: runs, taskTimelines: taskTimelines,
+                projectFilter: projectID, narrowing: narrowing, keeping: kept)
         }
         guard let selection else {
             return Filters(projectID: current.projectID, narrowing: current.narrowing)
@@ -328,6 +368,7 @@ extension SyncCoordinator {
         }
         let list = UnifiedList(
             open: store.openSnapshots, closed: store.closedSnapshots, tasks: tasks, runs: runs,
+            taskTimelines: taskTimelinesByTaskID,
             configuredProjects: configuredProjects?.map(\.project_id) ?? [],
             projectFilter: key.projectID, narrowing: key.narrowing, keeping: key.keptSelection)
         unifiedListCache = (key, list)
@@ -335,7 +376,9 @@ extension SyncCoordinator {
     }
 
     package var workStatus: WorkStatus {
-        WorkStatus(open: store.openSnapshots, tasks: tasks, projectFilter: store.projectID)
+        WorkStatus(
+            open: store.openSnapshots, closed: store.closedSnapshots, tasks: tasks, runs: runs,
+            taskTimelines: taskTimelinesByTaskID, projectFilter: store.projectID)
     }
 
     public var hasNeedsYouRows: Bool {

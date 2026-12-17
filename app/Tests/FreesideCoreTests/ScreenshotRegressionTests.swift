@@ -2166,10 +2166,12 @@
                             VStack(spacing: 8) {
                                 InboxRowView(
                                     item: selected,
+                                    time: .listed(selected),
                                     now: screenshotNow
                                 )
                                 InboxRowView(
                                     item: selected,
+                                    time: .listed(selected),
                                     isSelected: true,
                                     now: screenshotNow
                                 )
@@ -2185,10 +2187,12 @@
                             VStack(spacing: 8) {
                                 InboxRowView(
                                     item: selected,
+                                    time: .listed(selected),
                                     now: screenshotNow
                                 )
                                 InboxRowView(
                                     item: selected,
+                                    time: .listed(selected),
                                     isSelected: true,
                                     now: screenshotNow
                                 )
@@ -2215,9 +2219,9 @@
                             colorScheme: variant.colorScheme,
                             view: AnyView(
                                 VStack(spacing: 8) {
-                                    InboxRowView(item: unviewed, now: screenshotNow)
-                                    InboxRowView(item: viewed, now: screenshotNow)
-                                    InboxRowView(item: closed, now: screenshotNow)
+                                    InboxRowView(item: unviewed, time: .listed(unviewed), now: screenshotNow)
+                                    InboxRowView(item: viewed, time: .listed(viewed), now: screenshotNow)
+                                    InboxRowView(item: closed, time: .listed(closed), now: screenshotNow)
                                 }
                                 .padding()
                             )))
@@ -2231,7 +2235,7 @@
                     name: "inbox-concluded-degraded",
                     width: 320,
                     view: AnyView(
-                        InboxRowView(item: concludedDegraded, now: screenshotNow)
+                        InboxRowView(item: concludedDegraded, time: .listed(concludedDegraded), now: screenshotNow)
                             .padding()
                     )))
 
@@ -3221,6 +3225,7 @@
                                         TaskRowView(
                                             task: snapshot.task,
                                             position: TaskDisplay.position(snapshot.task, runs: runs),
+                                            time: .listed(snapshot.task, runs: runs),
                                             isSelected: false,
                                             now: RunFixtures.screenshotInstant)
                                     }
@@ -3247,6 +3252,7 @@
                                         TaskRowView(
                                             task: snapshot.task,
                                             position: TaskDisplay.position(snapshot.task, runs: runs),
+                                            time: .listed(snapshot.task, runs: runs),
                                             isSelected: false,
                                             now: RunFixtures.screenshotInstant,
                                             showsIdentifier: equalNameAmbiguous.contains(snapshot.task.id))
@@ -3269,6 +3275,7 @@
                                     TaskRowView(
                                         task: retryTask.task,
                                         position: TaskDisplay.position(retryTask.task, runs: runs),
+                                        time: .listed(retryTask.task, runs: runs),
                                         isSelected: isSelected,
                                         now: RunFixtures.screenshotInstant)
                                 }
@@ -3284,6 +3291,7 @@
                         TaskRowView(
                             task: retryTask.task,
                             position: TaskDisplay.position(retryTask.task, runs: runs),
+                            time: .listed(retryTask.task, runs: runs),
                             isSelected: true,
                             now: RunFixtures.screenshotInstant
                         )
@@ -3306,6 +3314,7 @@
                         view: AnyView(
                             TaskRowView(
                                 task: dispute.task, position: dispute.position,
+                                time: .listed(dispute.task, runs: dispute.runs, history: dispute.history),
                                 now: RunFixtures.screenshotInstant
                             ).padding())))
             }
@@ -3323,6 +3332,8 @@
                                             Text(name).font(FreesideFont.subheadline)
                                             TaskRowView(
                                                 task: fixture.task, position: fixture.position,
+                                                time: .listed(
+                                                    fixture.task, runs: fixture.runs, history: fixture.history),
                                                 now: RunFixtures.screenshotInstant)
                                         }
                                     }.padding())))
@@ -3343,6 +3354,8 @@
                                             Text(name).font(FreesideFont.subheadline)
                                             TaskRowView(
                                                 task: fixture.task, position: fixture.position,
+                                                time: .listed(
+                                                    fixture.task, runs: fixture.runs, history: fixture.history),
                                                 now: RunFixtures.screenshotInstant)
                                         }
                                     }.padding())))
@@ -3397,7 +3410,9 @@
                         view: AnyView(
                             VStack(alignment: .leading, spacing: 28) {
                                 TaskRowView(
-                                    task: reentry.task, position: reentryPosition, now: RunFixtures.screenshotInstant)
+                                    task: reentry.task, position: reentryPosition,
+                                    time: .listed(reentry.task, runs: reentry.runs, history: reentry.history),
+                                    now: RunFixtures.screenshotInstant)
                                 TaskPageView(
                                     coordinator: reentryCoordinator, snapshot: reentryTask, onOpenRun: { _ in }
                                 ).header(reentry.history)
@@ -3452,6 +3467,7 @@
                                     VStack(alignment: .leading, spacing: 28) {
                                         TaskRowView(
                                             task: wait.task, position: wait.position,
+                                            time: .listed(wait.task, runs: wait.runs, history: wait.history),
                                             now: RunFixtures.screenshotInstant)
                                         TaskPageView(
                                             coordinator: waitCoordinator, snapshot: waitTask, onOpenRun: { _ in }
@@ -3542,6 +3558,10 @@
                                         TaskRowView(
                                             task: approvalFixture.task.task,
                                             position: TaskDisplay.position(
+                                                approvalFixture.task.task,
+                                                runs: failed ? [failedImplementation] : approvalFixture.runs,
+                                                history: approvalFixture.history),
+                                            time: .listed(
                                                 approvalFixture.task.task,
                                                 runs: failed ? [failedImplementation] : approvalFixture.runs,
                                                 history: approvalFixture.history),
@@ -5052,6 +5072,9 @@
             var due = AttentionFixtures.degradedReady().item
             due.expires_when = screenshotNow.addingTimeInterval(2 * 3_600)
             let age = AttentionFixtures.fixture(type: .spec_approval).item
+            let agentChange = HoldPresentationFixtures.make("Model unserved")
+            let agentChangeTime = RowTime.listed(
+                agentChange.task, runs: agentChange.runs, history: agentChange.history)
             for colorScheme in [ColorScheme.light, .dark] {
                 surfaces.append(
                     Surface(
@@ -5060,8 +5083,15 @@
                         colorScheme: colorScheme,
                         view: AnyView(
                             VStack(spacing: 8) {
-                                InboxRowView(item: due, now: screenshotNow)
-                                InboxRowView(item: age, now: screenshotNow)
+                                InboxRowView(
+                                    item: due, time: .listed(due), deadlineItem: due, now: screenshotNow)
+                                InboxRowView(item: age, time: .listed(age), now: screenshotNow)
+                                TaskRowView(
+                                    task: agentChange.task, position: agentChange.position, time: agentChangeTime,
+                                    now: agentChangeTime?.since.addingTimeInterval(42 * 60),
+                                    sectionRow: TaskDisplay.sectionRow(
+                                        agentChange.task, in: agentChangeTime?.section,
+                                        position: agentChange.position, stage: nil))
                             }.padding().background(Color.ground))))
             }
             for surface in surfaces
@@ -6256,7 +6286,8 @@
                         view: AnyView(
                             VStack(alignment: .leading, spacing: 16) {
                                 TaskRowView(
-                                    task: deletingRow, position: nil, now: RunFixtures.screenshotInstant,
+                                    task: deletingRow, position: nil, time: .listed(deletingRow),
+                                    now: RunFixtures.screenshotInstant,
                                     sectionRow: TaskDisplay.isActive(deletingRow)
                                         ? TaskDisplay.workingRow(deletingRow, position: nil, stage: nil)
                                         : TaskDisplay.finishedRow(deletingRow, position: nil))
