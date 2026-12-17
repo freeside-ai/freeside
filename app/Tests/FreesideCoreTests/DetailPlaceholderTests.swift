@@ -96,9 +96,11 @@
             #expect(settledLines(in: host) { $0.contains("Can't reach the daemon") }.contains("Choose a task"))
             expectTheSameSize(after: "failing to connect")
             await coordinator.bootstrap()
-            let synced = settledLines(in: host) {
+            let synced = try await linesAwaitingTheMainActor(in: host) {
                 $0.contains("All Projects") && $0.contains("Unattended Work Stopped")
             }
+            #expect(coordinator.store.freshness == .fresh)
+            #expect(coordinator.unattendedOperation?.admission == .stopped)
             #expect(synced.contains("All Projects"))
             #expect(synced.contains("Unattended Work Stopped"))
             expectTheSameSize(after: "the first sync")
@@ -197,6 +199,19 @@
                 host.layoutSubtreeIfNeeded()
                 lines = mountedText(in: host)
             } while !done(lines) && Date() < deadline
+            return lines
+        }
+
+        private func linesAwaitingTheMainActor(
+            in host: NSView, until done: ([String]) -> Bool
+        ) async throws -> [String] {
+            var lines: [String] = []
+            let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+            repeat {
+                try await Task.sleep(for: .milliseconds(10))
+                host.layoutSubtreeIfNeeded()
+                lines = mountedText(in: host)
+            } while !done(lines) && ContinuousClock.now < deadline
             return lines
         }
 
