@@ -181,7 +181,7 @@
         }
 
         private var sourceList: some View {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 1) {
                 ForEach(NavigationModel.SettingsPage.allCases, id: \.self) { page in
                     sourceItem(page)
                 }
@@ -218,7 +218,7 @@
             } label: {
                 HStack(spacing: 8) {
                     Text(page.title)
-                        .font(FreesideFont.factLabel)
+                        .font(FreesideFont.readerContext)
                         .foregroundStyle(selected ? Color.ink : Color.inkDim)
                     Spacer(minLength: 0)
                     if let summary = summary(page) {
@@ -227,13 +227,11 @@
                             .foregroundStyle(Color.inkDim)
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 6).fill(selected ? Color.accentWash : .clear))
-                .contentShape(RoundedRectangle(cornerRadius: 6))
+                .modifier(ReaderRowSurface(isSelected: selected))
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .freesideFocusRing(cornerRadius: 8)
             .accessibilityAddTraits(selected ? .isSelected : [])
         }
 

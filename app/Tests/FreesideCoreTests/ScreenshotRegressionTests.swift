@@ -1750,15 +1750,17 @@
                             name: surface + suffix, width: 760, colorScheme: scheme,
                             view: settingsWindow(page, sync: macSync)))
                 }
-                surfaces.append(
-                    Surface(
-                        name: "settings-phone" + suffix, width: 390, colorScheme: scheme,
-                        view: AnyView(
-                            SettingsList(
-                                navigation: NavigationModel(
-                                    launchInputs: LaunchInputs(colorSchemeRaw: nil, selectionRaw: nil)),
-                                sync: phoneSync, flowPreferences: flowPreferences, host: "studio.local",
-                                client: .iPhone, rendersInteractiveControls: false))))
+                for (narrow, width) in [("", CGFloat(390)), ("-320", 320)] {
+                    surfaces.append(
+                        Surface(
+                            name: "settings-phone" + narrow + suffix, width: width, colorScheme: scheme,
+                            view: AnyView(
+                                SettingsList(
+                                    navigation: NavigationModel(
+                                        launchInputs: LaunchInputs(colorSchemeRaw: nil, selectionRaw: nil)),
+                                    sync: phoneSync, flowPreferences: flowPreferences, host: "studio.local",
+                                    client: .iPhone, rendersInteractiveControls: false))))
+                }
                 for (surface, page) in [
                     ("general-phone", NavigationModel.SettingsPage.general), ("devices-phone", .devices),
                     ("daemon-phone", .daemon),

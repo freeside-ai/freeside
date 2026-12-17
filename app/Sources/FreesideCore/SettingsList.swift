@@ -19,9 +19,8 @@ struct SettingsList: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color.ground)
-        #if os(iOS)
-            .navigationTitle("Settings")
-        #endif
+        .readerTreatment()
+        .settingsNavigationTitle("Settings")
         .task(id: sync.devices.observedRevision) {
             guard rendersInteractiveControls else { return }
             await sync.devices.loadIfStale()
@@ -30,6 +29,7 @@ struct SettingsList: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 16) {
+            SettingsPaneHead(title: "Settings")
             SettingsGroup(NavigationModel.SettingsPage.allCases) { page in
                 Button {
                     navigation.pushSettingsPane(page)
@@ -37,14 +37,15 @@ struct SettingsList: View {
                     row(page.title, summary: summary(page))
                 }
                 .buttonStyle(.plain)
+                .freesideFocusRing(cornerRadius: 4)
             }
             if let host {
                 Text(host)
-                    .font(FreesideFont.cardBody)
+                    .font(FreesideFont.trailingSummary)
                     .foregroundStyle(Color.inkDim)
             }
         }
-        .padding(EdgeInsets(top: 24, leading: 16, bottom: 16, trailing: 16))
+        .padding(SettingsPaneInsets.grammar(client))
     }
 
     private func summary(_ page: NavigationModel.SettingsPage) -> String {
@@ -82,7 +83,6 @@ struct SettingsList: View {
                 }
             }
         }
-        .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
@@ -91,19 +91,19 @@ struct SettingsList: View {
 
     private func rowLabel(_ label: String) -> some View {
         Text(label)
-            .font(FreesideFont.factLabel)
+            .font(FreesideFont.readerBody)
             .foregroundStyle(Color.ink)
     }
 
     private func rowSummary(_ summary: String) -> some View {
         Text(summary)
-            .font(FreesideFont.trailingSummary)
+            .font(FreesideFont.readerContext)
             .foregroundStyle(Color.inkDim)
     }
 
     private var chevron: some View {
         Text("›")
-            .font(FreesideFont.factLabel)
+            .font(FreesideFont.readerBody)
             .foregroundStyle(Color.inkDim)
             .accessibilityHidden(true)
     }

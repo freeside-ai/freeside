@@ -144,20 +144,21 @@ struct SettingsPaneHead: View {
     var keyword: String? = nil
     let title: String
     var line: String? = nil
+    @Environment(\.readerTreatment) private var readerTreatment
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let keyword {
                 KeywordLabel(text: keyword)
             }
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: readerTreatment ? 4 : 2) {
                 Text(title)
-                    .font(FreesideFont.sheetAsk)
+                    .font(readerTreatment ? FreesideFont.readerTitle : FreesideFont.sheetAsk)
                     .foregroundStyle(Color.ink)
                     .accessibilityAddTraits(.isHeader)
                 if let line {
                     Text(line)
-                        .font(FreesideFont.cardBody)
+                        .font(readerTreatment ? FreesideFont.readerContext : FreesideFont.cardBody)
                         .foregroundStyle(Color.inkDim)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -171,13 +172,29 @@ struct SettingsPaneHead: View {
 struct SettingsSection<Content: View>: View {
     let keyword: String
     @ViewBuilder let content: Content
+    @Environment(\.readerTreatment) private var readerTreatment
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            KeywordLabel(text: keyword)
-                .accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: readerTreatment ? 4 : 9) {
+            if readerTreatment {
+                SettingsSectionTitle(text: keyword)
+            } else {
+                KeywordLabel(text: keyword)
+                    .accessibilityAddTraits(.isHeader)
+            }
             content
         }
+    }
+}
+
+struct SettingsSectionTitle: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(FreesideFont.readerRowTitle)
+            .foregroundStyle(Color.ink)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -185,22 +202,35 @@ struct SettingsGroup<Element, ID: Hashable, Row: View>: View {
     let elements: [Element]
     let id: KeyPath<Element, ID>
     @ViewBuilder let row: (Element) -> Row
+    @Environment(\.readerTreatment) private var readerTreatment
 
     var body: some View {
-        VStack(spacing: 0) {
-            ForEach(elements, id: id) { element in
-                if element[keyPath: id] != elements.first?[keyPath: id] {
-                    Rectangle()
-                        .fill(Color.rule)
-                        .frame(height: 1)
-                        .padding(.horizontal, 14)
-                        .accessibilityHidden(true)
+        if readerTreatment {
+            VStack(spacing: 0) {
+                ForEach(elements, id: id) { element in
+                    if element[keyPath: id] != elements.first?[keyPath: id] {
+                        ReaderRule()
+                    }
+                    row(element)
                 }
-                row(element)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            VStack(spacing: 0) {
+                ForEach(elements, id: id) { element in
+                    if element[keyPath: id] != elements.first?[keyPath: id] {
+                        Rectangle()
+                            .fill(Color.rule)
+                            .frame(height: 1)
+                            .padding(.horizontal, 14)
+                            .accessibilityHidden(true)
+                    }
+                    row(element)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.itemBorder, lineWidth: 1))
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.itemBorder, lineWidth: 1))
     }
 }
 
@@ -222,6 +252,7 @@ struct SettingsRow<Control: View>: View {
     var warning: String? = nil
     @ViewBuilder let control: Control
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.readerTreatment) private var readerTreatment
 
     var body: some View {
         Group {
@@ -238,25 +269,25 @@ struct SettingsRow<Control: View>: View {
                 }
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, readerTreatment ? 0 : 14)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var labels: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: readerTreatment ? 3 : 2) {
             Text(label)
-                .font(FreesideFont.factLabel)
+                .font(readerTreatment ? FreesideFont.readerBody : FreesideFont.factLabel)
                 .foregroundStyle(Color.ink)
             if let line {
                 Text(line)
-                    .font(FreesideFont.cardBody)
+                    .font(readerTreatment ? FreesideFont.readerContext : FreesideFont.cardBody)
                     .foregroundStyle(Color.inkDim)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let warning {
                 Text(warning)
-                    .font(FreesideFont.cardBody)
+                    .font(readerTreatment ? FreesideFont.readerContext : FreesideFont.cardBody)
                     .foregroundStyle(Color.waxText)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -274,12 +305,13 @@ extension SettingsRow where Control == EmptyView {
 struct SettingsPopupLabel: View {
     let text: String
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.readerTreatment) private var readerTreatment
 
     var body: some View {
         HStack(spacing: 8) {
             CappedWidth(maxWidth: 280) {
                 Text(text)
-                    .font(FreesideFont.actionLabel)
+                    .font(readerTreatment ? FreesideFont.readerAction : FreesideFont.actionLabel)
                     .foregroundStyle(isEnabled ? Color.ink : Color.inkFaint)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -332,7 +364,7 @@ struct GeneralPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: SettingsPaneInsets.sectionSpacing(client)) {
-            SettingsPaneHead(title: "General", line: "How this app behaves on this device.")
+            SettingsPaneHead(title: "General", line: "Preferences for \(client.deviceName).")
             DecisionFlowSettingsView(
                 preferences: preferences, rendersInteractiveControls: rendersInteractiveControls)
         }
@@ -375,10 +407,9 @@ struct SettingsPaneView: View {
 
     var body: some View {
         pane
+            .readerTreatment(page.usesReaderTreatment)
             .frame(maxWidth: .infinity, alignment: .topLeading)
-            #if os(iOS)
-                .navigationTitle(page.title)
-            #endif
+            .settingsNavigationTitle(page.title)
     }
 
     @ViewBuilder private var pane: some View {
@@ -485,6 +516,41 @@ struct SettingsPaneView: View {
 
     private var unpaired: some View {
         UnpairedPane(title: page.title, client: client)
+    }
+}
+
+extension NavigationModel.SettingsPage {
+    var usesReaderTreatment: Bool {
+        switch self {
+        case .general: true
+        case .agents, .workflow, .devices, .notifications, .daemon, .systemHealth: false
+        }
+    }
+}
+
+extension SettingsClient {
+    var deviceName: String {
+        switch self {
+        case .mac: "this Mac"
+        case .iPhone: "this iPhone"
+        case .iPad: "this iPad"
+        }
+    }
+}
+
+extension View {
+    func settingsNavigationTitle(_ title: String) -> some View {
+        #if os(iOS)
+            navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .principal) {
+                        Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
+                    }
+                }
+        #else
+            self
+        #endif
     }
 }
 
