@@ -56,6 +56,12 @@
 //     to the shared cordoned inbox; the reply is empty once taken. The client
 //     rejects bad shapes before dialing (including invalid UTF-8, which JSON
 //     would rewrite). Neither side logs the text or puts it in an error.
+//   - antigravity_call: runs one Antigravity account call (a model list or a
+//     usage reading) on the host's own sign-in. The frame carries the home's
+//     locator and the operation's name, and the reply an exit code, at most
+//     cordon.MaxAntigravityAnswer of output, and whether the CLI said it is
+//     signed out. No credential or home crosses, and no frame starts a sign-in:
+//     `freesided cordon antigravity-sign-in` runs it at the host's console.
 //   - Refusals: cross as codes that the client maps back to backend errors
 //     (protocol.go, tested in protocol_test.go), so the gate classifies remote
 //     refusals like local ones. Typed errors carrying fields are

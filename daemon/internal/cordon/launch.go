@@ -104,6 +104,7 @@ type layout struct {
 	dir, export, given, instructions, inputs, checkout  string
 	simulator, baseline, simulatorEnd, held, deviceHold string
 	codexHome, codexAuth, codexSchema                   string
+	agyHome, agyGemini, agySettings, agySnapshot        string
 }
 
 func layoutFor(runsRoot, runID string) layout {
@@ -129,6 +130,8 @@ func layoutFor(runsRoot, runID string) layout {
 		held:         filepath.Join(ctl, "held.json"), deviceHold: filepath.Join(ctl, "device-hold.json"),
 		codexHome: filepath.Join(runRoot, "codex-home"), codexAuth: filepath.Join(dir, "given", "auth.json"),
 		codexSchema: filepath.Join(dir, "given", "review-schema.json"),
+		agyHome:     filepath.Join(runRoot, "antigravity-home"), agyGemini: filepath.Join(runRoot, "antigravity-home", ".gemini"),
+		agySettings: filepath.Join(dir, "given", "agy-settings.json"), agySnapshot: filepath.Join(dir, "given", "antigravity"),
 	}
 }
 
@@ -340,6 +343,10 @@ func (b *Backend) checkLaunchPins(ctx context.Context) error {
 }
 
 func (b *Backend) claimLaunch(runID string) (layout, error) {
+	return b.claimLaunchUnder(runID, func(layout) []byte { return b.rules })
+}
+
+func (b *Backend) claimLaunchUnder(runID string, rules func(layout) []byte) (layout, error) {
 	if err := b.attached(); err != nil {
 		return layout{}, err
 	}
@@ -347,10 +354,10 @@ func (b *Backend) claimLaunch(runID string) (layout, error) {
 		return layout{}, err
 	}
 	l := layoutFor(b.cfg.RunsRoot, runID)
-	return l, b.prepare(l)
+	return l, b.prepare(l, rules(l))
 }
 
-func (b *Backend) prepare(l layout) error {
+func (b *Backend) prepare(l layout, rules []byte) error {
 	if err := os.MkdirAll(b.cfg.RunsRoot, 0o700); err != nil {
 		return fmt.Errorf("cordon: create runs root: %w", err)
 	}
@@ -368,7 +375,7 @@ func (b *Backend) prepare(l layout) error {
 	files := []struct {
 		path string
 		body []byte
-	}{{l.rules, b.rules}, {l.tag, nil}, {l.control, nil}}
+	}{{l.rules, rules}, {l.tag, nil}, {l.control, nil}}
 	for _, f := range files {
 		if err := writeExclusive(f.path, f.body); err != nil {
 			return err

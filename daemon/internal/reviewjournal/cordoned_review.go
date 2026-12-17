@@ -61,6 +61,30 @@ func CodexReviewFinalMessage(events []byte) []byte {
 	return found
 }
 
+func NormalizeAntigravityReview(
+	id domain.InvocationID, req exec.ReviewRequest, collection CodexReviewCollection, now func() time.Time,
+) CodexReviewSourceOutcome {
+	return NormalizeCollection(AntigravityReviewReading{}, now, id, req, collection)
+}
+
+func AntigravityReviewUsage(events []byte, observedAt time.Time) []exec.UsageMeasurement {
+	return AntigravityReviewReading{}.UsageMeasurements(events, observedAt)
+}
+
+func (o CodexReviewSourceOutcome) VerifyAntigravityEvidence() error {
+	return errors.Join(o.Validate(), o.VerifyCompletionEvidence(AntigravityReviewReading{}))
+}
+
+func AntigravityReviewResultLine(events []byte) []byte {
+	var found []byte
+	for line := range bytes.Lines(events) {
+		if _, ok := decodeAntigravityResultLine(bytes.TrimSpace(line)); ok {
+			found = bytes.Clone(bytes.TrimSpace(line))
+		}
+	}
+	return found
+}
+
 func NormalizeClaudeReview(
 	id domain.InvocationID, req exec.ReviewRequest, collection CodexReviewCollection, now func() time.Time,
 ) CodexReviewSourceOutcome {

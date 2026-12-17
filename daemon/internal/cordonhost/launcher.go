@@ -34,6 +34,8 @@ func Main(args []string, launcherBuild string) int {
 			return cordon.RunSupervisor(args[1:])
 		case "serve":
 			return runCordonServe(args[1:], launcherBuild)
+		case "antigravity-sign-in":
+			return runAntigravitySignIn(context.Background(), args[1:], os.Stdin, os.Stdout, os.Stderr)
 		case "holds":
 			return runCordonHolds(context.Background(), args[1:], launcherBuild, os.Stdout, os.Stderr)
 		}
@@ -43,6 +45,7 @@ func Main(args []string, launcherBuild string) int {
 	fmt.Fprintln(os.Stderr, "       freesided cordon disclaim <program> [args]")
 	fmt.Fprintln(os.Stderr, "       freesided cordon supervise <runs-root> <run-id>")
 	fmt.Fprintln(os.Stderr, "       freesided cordon serve -control-root DIR -socket PATH -launch-agent-plist PATH [cordon flags]")
+	fmt.Fprintln(os.Stderr, "       freesided cordon antigravity-sign-in -control-root DIR -agy-cli PATH [cordon flags]")
 	fmt.Fprintln(os.Stderr, "       freesided cordon holds -socket PATH")
 	return 2
 }
@@ -100,17 +103,7 @@ func runCordonHolds(ctx context.Context, args []string, launcherBuild string, st
 }
 
 func serveCordon(controlRoot, socket, plist string, backendConfig cordon.BackendConfig, launcherBuild string, logger *slog.Logger) error {
-	if backendConfig.CodexCLI != "" || backendConfig.CodexCLISHA256 != "" {
-		return errors.New("-cordon-codex-cli pins the Codex CLI on the daemon's host only; a host launcher takes none")
-	}
-	account, err := cordon.LookupAccount()
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(controlRoot, 0o700); err != nil {
-		return fmt.Errorf("control root: %w", err)
-	}
-	cfg, err := cordon.NewConfig(backendConfig, account, controlRoot, nil, nil)
+	cfg, err := hostConfig(controlRoot, backendConfig)
 	if err != nil {
 		return err
 	}
@@ -170,6 +163,20 @@ func serveCordon(controlRoot, socket, plist string, backendConfig cordon.Backend
 	}()
 	logger.Info("cordon launcher serving", "socket", socket, "launcher_build", launcherBuild, "digest", classes[0].Backend.ConfigurationDigest())
 	return server.Serve(ln)
+}
+
+func hostConfig(controlRoot string, backendConfig cordon.BackendConfig) (cordon.Config, error) {
+	if backendConfig.CodexCLI != "" || backendConfig.CodexCLISHA256 != "" {
+		return cordon.Config{}, errors.New("-cordon-codex-cli pins the Codex CLI on the daemon's host only; a host launcher takes none")
+	}
+	account, err := cordon.LookupAccount()
+	if err != nil {
+		return cordon.Config{}, err
+	}
+	if err := os.MkdirAll(controlRoot, 0o700); err != nil {
+		return cordon.Config{}, fmt.Errorf("control root: %w", err)
+	}
+	return cordon.NewConfig(backendConfig, account, controlRoot, nil, nil)
 }
 
 func servedClasses(cfg cordon.Config, launcher cordon.Launcher) ([]ServedClass, error) {

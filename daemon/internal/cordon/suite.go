@@ -1038,36 +1038,42 @@ const probeRunPrefix = "conformance-"
 
 func (b *Backend) probeLaunch(ctx context.Context, nonce string, build func(layout) (probeSpec, error),
 	ended func(probeFound, error) error,
-) (err error) {
+) error {
+	return b.inProbeLaunch(nonce, func(layout) []byte { return b.rules }, func(l layout) error {
+		probe := filepath.Join(l.runRoot, probeExecutable)
+		if err := stageProbe(b.daemonPath, b.daemonDigest, probe); err != nil {
+			return fmt.Errorf("cordon: open the probe launch: %w", err)
+		}
+		found, err := b.runProbe(ctx, l, probe, build)
+		if ended == nil {
+			return err
+		}
+		return ended(found, err)
+	})
+}
+
+func (b *Backend) inProbeLaunch(nonce string, rules func(layout) []byte, run func(layout) error) (err error) {
 	runID := probeRunPrefix + nonce
 	if !plainRunID(runID) {
 		return fmt.Errorf("cordon: probe run id %q", runID)
 	}
-	launchDir := filepath.Join(b.cfg.RunsRoot, runID)
-	claimed := false
-	defer func() {
-		var blocked *BlockedError
-		if !claimed || errors.As(err, &blocked) || errors.Is(err, ErrDetached) {
-			return
-		}
-		if rmErr := os.RemoveAll(launchDir); rmErr != nil && err == nil {
-			err = fmt.Errorf("cordon: remove the probe launch: %w", rmErr)
-		}
-	}()
-	l, err := b.claimLaunch(runID)
+	l, err := b.claimLaunchUnder(runID, rules)
 	if err != nil {
 		return fmt.Errorf("cordon: open the probe launch: %w", err)
 	}
-	claimed = true
-	probe := filepath.Join(l.runRoot, probeExecutable)
-	if err := stageProbe(b.daemonPath, b.daemonDigest, probe); err != nil {
-		return fmt.Errorf("cordon: open the probe launch: %w", err)
-	}
-	found, err := b.runProbe(ctx, l, probe, build)
-	if ended == nil {
+	defer func() { err = dropEndedLaunch(l, err) }()
+	return run(l)
+}
+
+func dropEndedLaunch(l layout, err error) error {
+	var blocked *BlockedError
+	if errors.As(err, &blocked) || errors.Is(err, ErrDetached) {
 		return err
 	}
-	return ended(found, err)
+	if rmErr := os.RemoveAll(l.dir); rmErr != nil && err == nil {
+		return fmt.Errorf("cordon: remove %s: %w", filepath.Base(l.dir), rmErr)
+	}
+	return err
 }
 
 func (b *Backend) runProbe(ctx context.Context, l layout, probe string, build func(layout) (probeSpec, error)) (probeFound, error) {
@@ -1087,13 +1093,13 @@ func (b *Backend) runProbe(ctx context.Context, l layout, probe string, build fu
 	if b.held != nil {
 		program, args = "/bin/sh", append([]string{"-c", `"$0" "$@"; exit $?`, probe}, args...)
 	}
+	return b.superviseProbe(ctx, l, spec, b.programArgv(l, program, args...), launchEnv(b.cfg, l))
+}
+
+func (b *Backend) superviseProbe(ctx context.Context, l layout, spec probeSpec, argv, env []string) (probeFound, error) {
 	res, err := b.supervise(ctx, l, supervisorRequest{
 		RunID: filepath.Base(l.dir), Kind: kindProbe,
-		Program: supervisedProcess{
-			Argv: b.programArgv(l, program, args...),
-			Dir:  l.runRoot,
-			Env:  launchEnv(b.cfg, l),
-		},
+		Program: supervisedProcess{Argv: argv, Dir: l.runRoot, Env: env},
 	}, nil)
 	if err != nil || res.EndedBy == EndedByCanceled && ctx.Err() != nil {
 		found, failed := reportedSoFar(spec, l.transcript)

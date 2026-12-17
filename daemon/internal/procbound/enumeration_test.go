@@ -25,6 +25,9 @@ var unboundSites = map[string]string{
 	"internal/cordon/supervisor.go:startSupervisorExec": "a cordoned launch's supervisor must " +
 		"outlive the daemon, so nothing may end it with the daemon's group; it gets no pipe " +
 		"(stdin and stdout on /dev/null, stderr an *os.File), so Wait waits on it alone (#3468)",
+	"internal/cordon/antigravity_signin.go:signIn": "the operator types into this command, and a " +
+		"process group of its own would be stopped when it reads the terminal; it runs in " +
+		"the operator's own command, not the daemon, and a timeout and WaitDelay bound it (#4638)",
 }
 
 func TestEveryCommandSiteIsBound(t *testing.T) {

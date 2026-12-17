@@ -23,6 +23,10 @@ func TestFramesCarryOnlyTheirKindsFields(t *testing.T) {
 		{Kind: kindDeviceHold, RunID: "run-1"},
 		{Kind: kindLeftovers},
 		{Kind: kindReadTranscript, ReadTranscript: &transcriptReadBody{RunID: "run-1", MaxBytes: 1}},
+		{
+			Kind: kindAntigravityCall, RunnerClass: domain.BackendCordonedHostProcess,
+			Antigravity: &antigravityCallBody{Home: "cordon/agy", Operation: cordon.AntigravityModels},
+		},
 		{Kind: kindExport, Export: &exportRequestBody{RunID: "run-1"}},
 		{Kind: kindCheck, Check: &checkBody{RunID: "run-1"}},
 		{Kind: kindRecoverCheck, RecoverCheck: &recoverCheckBody{RunID: "run-1"}},
@@ -52,6 +56,7 @@ func TestFramesCarryOnlyTheirKindsFields(t *testing.T) {
 		{Kind: kindCancel, RunID: "run-1"},
 		{Kind: kindCheck, RunID: "run-1"},
 		{Kind: kindFull},
+		{Kind: kindAntigravityCall, Antigravity: &antigravityCallBody{}},
 		{Kind: kindRecoverCheck, Check: &checkBody{RunID: "run-1"}},
 		{Kind: kindMessage},
 		{Kind: kindMessage, RunID: "run-1", Message: &messageBody{RunID: "run-1", Ordinal: 1, CommandID: "cmd-1", Text: "t"}},
@@ -162,6 +167,7 @@ func TestRefusalsCrossAsTheBackendsErrors(t *testing.T) {
 		"input closed":      {fmt.Errorf("%w: run-1", cordon.ErrInputClosed), onlyMessageRefusal(cordon.ErrInputClosed)},
 		"not streamed":      {fmt.Errorf("%w: run-1", cordon.ErrNotStreamed), onlyMessageRefusal(cordon.ErrNotStreamed)},
 		"message not taken": {fmt.Errorf("%w: run-1", cordon.ErrNotTaken), onlyMessageRefusal(cordon.ErrNotTaken)},
+		"signed out":        {fmt.Errorf("%w: no sign-in", cordon.ErrAntigravitySignedOut), func(e error) bool { return errors.Is(e, cordon.ErrAntigravitySignedOut) }},
 		"not started":       {fmt.Errorf("%w: run-1", cordon.ErrNotStarted), onlyMessageRefusal(cordon.ErrNotStarted)},
 		"build":             {ErrBuildMismatch, func(e error) bool { return errors.Is(e, ErrBuildMismatch) }},
 		"record":            {fmt.Errorf("%w: disk", cordon.ErrConformanceRecord), func(e error) bool { return errors.Is(e, cordon.ErrConformanceRecord) }},
@@ -334,8 +340,9 @@ func TestEachBoundedReplyAtItsBoundFitsAFrame(t *testing.T) {
 			EndedBy: cordon.EndedByExited, ExitCode: 1,
 			Transcript: &failureBody{Bytes: full}, Stderr: &failureBody{Bytes: full},
 		}},
-		"check end":       {CheckEnd: &checkEndBody{EndedBy: cordon.EndedByExited, ExitCode: 1, Output: full[:MaxCheckOutputBytes]}},
-		"live transcript": {LiveTranscript: &liveTranscriptBody{Bytes: full[:MaxLiveTranscriptReadBytes]}},
+		"check end":          {CheckEnd: &checkEndBody{EndedBy: cordon.EndedByExited, ExitCode: 1, Output: full[:MaxCheckOutputBytes]}},
+		"Antigravity answer": {Antigravity: &antigravityAnswerBody{Stdout: full[:cordon.MaxAntigravityAnswer]}},
+		"live transcript":    {LiveTranscript: &liveTranscriptBody{Bytes: full[:MaxLiveTranscriptReadBytes]}},
 	}
 	for name, reply := range replies {
 		var buf bytes.Buffer

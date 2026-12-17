@@ -59,6 +59,7 @@ type fakeServed struct {
 	message      func(ctx context.Context, runID string, ordinal int64, commandID, text string) error
 	read         func(context.Context, string, int64, int) ([]byte, error)
 	facts        func() (cordon.HostFacts, error)
+	antigravity  func(context.Context, cordon.AntigravityCallRequest) (cordon.AntigravityAnswer, error)
 
 	mu       sync.Mutex
 	launches int
@@ -91,6 +92,10 @@ func (f *fakeServed) DeviceHold(ctx context.Context, runID string) (*cordon.Devi
 
 func (f *fakeServed) ReadLiveTranscript(ctx context.Context, runID string, offset int64, maxBytes int) ([]byte, error) {
 	return f.read(ctx, runID, offset, maxBytes)
+}
+
+func (f *fakeServed) AntigravityCall(ctx context.Context, req cordon.AntigravityCallRequest) (cordon.AntigravityAnswer, error) {
+	return f.antigravity(ctx, req)
 }
 
 func (f *fakeServed) Leftovers(ctx context.Context) (cordon.Leftovers, error) {
@@ -1539,6 +1544,11 @@ func TestLeftoversFromALauncherThatAnswersWrongly(t *testing.T) {
 
 func replyingLauncher(t *testing.T, reply *replyBody) string {
 	t.Helper()
+	return launcherThat(t, func(conn net.Conn) { _ = writeFrame(conn, frame{Kind: kindReply, Reply: reply}) })
+}
+
+func launcherThat(t *testing.T, answer func(net.Conn)) string {
+	t.Helper()
 	socket := filepath.Join(shortDir(t), "l.sock")
 	ln, err := net.Listen("unix", socket)
 	if err != nil {
@@ -1560,7 +1570,8 @@ func replyingLauncher(t *testing.T, reply *replyBody) string {
 		if _, err := readFrame(conn, false); err != nil {
 			return
 		}
-		_ = writeFrame(conn, frame{Kind: kindReply, Reply: reply})
+		answer(conn)
+		_, _ = conn.Read(make([]byte, 1))
 	}()
 	return socket
 }

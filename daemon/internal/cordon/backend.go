@@ -33,6 +33,8 @@ type Backend struct {
 	held                     *heldApprovals
 	launcher                 string
 	programs                 []string
+	antigravity              antigravityPin
+	consoleArgv              func(rules string) []string
 
 	detached   chan struct{}
 	detachOnce sync.Once
@@ -85,7 +87,7 @@ func newBackend(cfg Config, class domain.RunnerBackendClass, seeder Seeder,
 	}
 	return &Backend{
 		cfg: cfg, class: class, rules: rules, seeder: seeder, held: held, launcher: launcher,
-		programs:   programsFor(cfg, class),
+		programs: programsFor(cfg, class), antigravity: antigravityCLISHA256, consoleArgv: sandboxedConsole,
 		daemonPath: daemonPath, daemonDigest: daemonDigest,
 		newHost: newHostProcesses, start: startExec, startSupervisor: startSupervisorExec, newSimulator: newSimulatorHost,
 		facts: facts, detached: make(chan struct{}),

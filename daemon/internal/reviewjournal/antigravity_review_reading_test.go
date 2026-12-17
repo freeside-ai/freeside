@@ -157,3 +157,15 @@ func TestAntigravityUsageReadsTokenCountsFromTheLastResult(t *testing.T) {
 		t.Fatalf("usage for flat result line = %+v, want none", got)
 	}
 }
+
+func TestAntigravityReviewResultLineTakesTheRunsOwnLastResult(t *testing.T) {
+	t.Parallel()
+	first := `{"event":"result","result":{"status":"ERROR","response":"first"}}`
+	events := strings.Join([]string{antigravityInitLine, first, antigravitySuccessEnvelope, antigravityStepLine, antigravityFlatLine, ""}, "\n")
+	if got := string(AntigravityReviewResultLine([]byte(events))); got != antigravitySuccessEnvelope {
+		t.Fatalf("result line = %s", got)
+	}
+	if got := AntigravityReviewResultLine([]byte(antigravityInitLine + "\n" + antigravityStepLine)); got != nil {
+		t.Fatalf("a transcript with no result gave %s", got)
+	}
+}

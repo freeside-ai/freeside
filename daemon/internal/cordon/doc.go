@@ -39,12 +39,13 @@
 // an older launcher wrote, reads as off. Rationale:
 // devlog/2026-12-16-1027-cordoned-writer-usage-read.md.
 //
-// A launch is one of four kinds, which its supervisor request records: a
-// writer (the agent CLI), a check (check.go: one recipe command in a fresh
+// A launch's kind, which its supervisor request records, is a writer (the
+// agent CLI), a check (check.go: one recipe command in a fresh
 // worktree with no token, stdin on /dev/null, and stdout and stderr combined
-// in the transcript), a review (review.go), or a probe (the conformance
-// suite's). All four share the rule file and run-end proof; only writers and
-// reviews get streamed input and the token pipe, and only writers export.
+// in the transcript), a review (review.go), a probe (the conformance
+// suite's), or an Antigravity review or call (below). All share the rule file
+// and run-end proof; only writers and reviews of the agent CLI get streamed
+// input and the token pipe, and only writers export.
 // Rationale: devlog/2026-11-26-0355-cordoned-check-launch.md.
 //
 // A review runs the agent CLI over a copy of the candidate the daemon places
@@ -198,6 +199,47 @@
 // handoff behind its own API. The stage driver calls it through CordonGate
 // (internal/exec/stage/cordon.go), adapted and paired with the daemon's token
 // read in internal/daemoncompose/cordon_gate.go.
+//
+// # Antigravity
+//
+// The Antigravity CLI (agy) holds its own Google sign-in, so the launch hands
+// it no credential: it must let the CLI, and nothing the CLI starts, read a
+// file. AntigravityReview (antigravity_review.go) runs `agy -p` over a copy of
+// the candidate, and AntigravityCall (antigravity_call.go) runs the two account
+// calls that start no model turn. Both take these steps:
+//
+//   - The sign-in's home is a directory under the state directory, outside
+//     every run, named by a locator no container volume matches
+//     (antigravity_home.go). A launch gets its own writable .gemini holding the
+//     home's setup files and a symlink to the sign-in. Settings naming
+//     trustedWorkspaces or useG1Credits refuse.
+//   - The launch's rules (antigravity_rules.go) add to rules.sb: only a process
+//     whose executable is the retained agy may read the sign-in, and only
+//     sandbox-exec may start that executable, so a command can't start a second
+//     one. They also deny the CLI's configuration names in every directory
+//     above the checkout, in any letter case.
+//   - Every launch and call first runs the probe under those rules with a
+//     stand-in home (antigravity_probe.go). It isn't part of Suite.Full, so a
+//     failure refuses that launch and leaves the class declared.
+//   - One account call runs at a time under a state directory, whichever
+//     process asks, and each first proves that the calls left there ended.
+//   - The launch removes repository configuration from its checkout
+//     (antigravity_tree.go).
+//
+// SignInAntigravity (antigravity_signin.go) runs the sign-in at the host's own
+// terminal, creates a fresh home, and checks it with a confined model list.
+// The executable is pinned by digest in the source (antigravity_pin.go), so a
+// new version is a new daemon build.
+//
+// Facts about agy 1.5.22 (docs/spikes/cordoned-credentials.md and
+// docs/spikes/antigravity-harness.md): with the keychain denied it keeps its
+// sign-in in <home>/antigravity-cli/antigravity-oauth-token; a renewal stays in
+// memory; only `agy acp` takes --gemini-dir, and the other commands find
+// .gemini through HOME; signed out, it exits 1 and prints "Please sign in"; it
+// takes a review's prompt only as an argument; and it has no switch for
+// telemetry outside `agy acp`. No permission action names its web search or
+// subagents, which run on Google's side.
+// Rationale: devlog/2026-12-17-1045-antigravity-on-cordon.md.
 //
 // # Seatbelt and sandbox_check
 //
