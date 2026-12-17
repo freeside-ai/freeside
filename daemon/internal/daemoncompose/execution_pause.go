@@ -382,13 +382,15 @@ type ExecutionPauseStatus struct {
 	Restarting bool                            `json:"restarting"`
 	StartedAt  time.Time                       `json:"started_at"`
 	Cordon     *CordonPinStatus                `json:"cordon,omitempty"`
+	CLIUpdates *CordonAdoptionStatus           `json:"cli_updates,omitempty"`
 	Recheck    *ContainerCLIRecheckStatus      `json:"recheck,omitempty"`
 }
 
 type CordonPinStatus struct {
-	Pins                cordon.Pins               `json:"pins"`
-	ConfigurationDigest domain.Digest             `json:"configuration_digest"`
-	Proof               domain.ConformanceOutcome `json:"proof,omitempty"`
+	Pins                cordon.Pins                              `json:"pins"`
+	Versions            map[domain.AgentVendor]domain.CLIVersion `json:"versions,omitempty"`
+	ConfigurationDigest domain.Digest                            `json:"configuration_digest"`
+	Proof               domain.ConformanceOutcome                `json:"proof,omitempty"`
 }
 
 type ExecutionPauseControl struct {
@@ -459,6 +461,9 @@ func (c *ExecutionPauseControl) Status(ctx context.Context) (ExecutionPauseStatu
 		Pause: pause, Readiness: readiness, Executes: c.composes && !checking, Checking: checking,
 		StartedAt: c.started, Recheck: c.recheck.status(),
 	}
+	if status.CLIUpdates, err = readCordonAdoptionStatus(ctx, c.store); err != nil {
+		return ExecutionPauseStatus{}, fmt.Errorf("execution pause: %w", err)
+	}
 	if checking || c.cordon == nil {
 		return status, nil
 	}
@@ -475,7 +480,9 @@ func runningCordonStatus(
 	if composed == nil {
 		return nil, nil
 	}
-	status := &CordonPinStatus{Pins: composed.Backend.Pins(), ConfigurationDigest: composed.ConfigurationDigest()}
+	status := &CordonPinStatus{
+		Pins: composed.Backend.Pins(), Versions: composed.runningVersions(), ConfigurationDigest: composed.ConfigurationDigest(),
+	}
 	err := st.Read(ctx, func(tx *store.ReadTx) error {
 		record, found, err := tx.LatestBackendConformance(ctx, domain.DaemonHostID, domain.BackendCordonedHostProcess)
 		if err != nil || !found || record.Outcome == domain.ConformanceSuperseded || record.ConfigurationDigest != status.ConfigurationDigest ||

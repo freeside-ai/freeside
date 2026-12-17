@@ -327,6 +327,7 @@ func AgentSelectionGate(st *store.Store, failure *RoleAdmissionError) func(conte
 type agentSelectionGate struct {
 	st      *store.Store
 	failure atomic.Pointer[RoleAdmissionError]
+	check   func(context.Context) *RoleAdmissionError
 }
 
 func newAgentSelectionGate(st *store.Store, failure *RoleAdmissionError) *agentSelectionGate {
@@ -356,6 +357,16 @@ func (g *agentSelectionGate) admit(ctx context.Context) error {
 
 func (g *agentSelectionGate) current() *RoleAdmissionError {
 	return g.failure.Load()
+}
+
+func (g *agentSelectionGate) holdUncovered(ctx context.Context) *RoleAdmissionError {
+	if g.check == nil || g.current() != nil {
+		return g.current()
+	}
+	if failure := g.check(ctx); failure != nil && launchCoverageRefusal(failure) {
+		g.failure.CompareAndSwap(nil, failure)
+	}
+	return g.current()
 }
 
 func (g *agentSelectionGate) recheck(
@@ -392,11 +403,23 @@ func startupNow(now func() time.Time) time.Time {
 func ActivateAgentSelection(
 	ctx context.Context, st *store.Store, failure *RoleAdmissionError, now time.Time,
 ) error {
-	var work []retiredWork
+	var (
+		work   []retiredWork
+		update string
+	)
 	if err := st.Read(ctx, func(tx *store.ReadTx) error {
 		var err error
-		work, err = retiredOpenWork(ctx, tx)
-		return err
+		if work, err = retiredOpenWork(ctx, tx); err != nil {
+			return err
+		}
+		if failure != nil && launchCoverageRefusal(failure) {
+			unserved, found, err := unservedCordonUpdate(ctx, tx)
+			if found {
+				update = unserved.sentence()
+			}
+			return err
+		}
+		return nil
 	}); err != nil {
 		return fmt.Errorf("read retired identities: %w", err)
 	}
@@ -405,7 +428,7 @@ func ActivateAgentSelection(
 		causes[RoleCausePrefix+string(failure.Role)] = fmt.Sprintf(
 			"Agent selection is not active: role %s cannot be admitted (%v). The daemon admits no work "+
 				"until the agent tree and the store agree; fix the line or the enrollment and restart. "+
-				roleItemCloses, failure.Role, failure.Err)
+				roleItemCloses, failure.Role, failure.Err) + update
 	}
 	for _, retired := range work {
 		ids := make([]string, 0, len(retired.Tasks))

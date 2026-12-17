@@ -1,0 +1,16 @@
+(version 1)
+(allow default)
+(deny network*)
+(allow network-outbound (remote tcp (param "PROVIDER")))
+(deny mach-lookup
+  (global-name "com.apple.SecurityServer")
+  (global-name "com.apple.securityd.xpc"))
+(deny file-read* (subpath (param "OWNER")))
+(allow file-read-metadata file-test-existence (path-ancestors (param "BUILD")))
+(allow file-read-metadata file-test-existence (path-ancestors (param "ROOT")))
+(allow file-read* (subpath (param "BUILD")) (subpath (param "ROOT")))
+(deny file-write*)
+(allow file-write*
+  (subpath (param "CONFIG"))
+  (subpath (param "TEMP"))
+  (literal "/dev/null") (literal "/dev/tty") (literal "/dev/dtracehelper"))

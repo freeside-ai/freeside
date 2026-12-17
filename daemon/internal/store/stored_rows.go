@@ -135,6 +135,9 @@ var storedRowKinds = []storedRowKind{
 	{"update drain transition", []string{"update_drain_transitions"}, inRead(func(ctx context.Context, tx *ReadTx) error {
 		return discard(tx.UpdateDrainInForce(ctx))
 	})},
+	{"cordon adoption", []string{"cordon_adoptions"}, inRead(func(ctx context.Context, tx *ReadTx) error {
+		return discard(tx.CordonAdoptions(ctx))
+	})},
 	{"outbox entry", []string{"outbox"}, eachKey(`SELECT idempotency_key FROM outbox`, "s",
 		func(ctx context.Context, tx *ReadTx, k rowKey) error { return discard(tx.GetOutbox(ctx, k.s[0])) })},
 	{"inbox entry", []string{"inbox"}, eachKey(`SELECT idempotency_key FROM inbox`, "s",

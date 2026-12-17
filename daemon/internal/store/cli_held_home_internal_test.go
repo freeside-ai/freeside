@@ -16,8 +16,16 @@ import (
 
 const signInStudio = domain.ExecutionHostID("studio")
 
+func rewindCordonAdoptions(t *testing.T, ctx context.Context, db *sql.DB) {
+	t.Helper()
+	execAll(t, ctx, db,
+		`DROP TABLE cordon_adoptions`,
+		`DELETE FROM schema_migrations WHERE name = '0177_cordon_adoptions.sql'`)
+}
+
 func rewindHostBoundSignIns(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
+	rewindCordonAdoptions(t, ctx, db)
 	execAll(t, ctx, db,
 		`DROP TABLE cli_held_sign_in_lapses`,
 		`DROP TABLE cli_held_home_holds`,

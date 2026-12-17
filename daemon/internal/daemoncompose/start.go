@@ -417,11 +417,12 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 		d.ContainerCLIRecheck = newContainerCLIRecheck(cfg.StoredExecution.MissingContainerCLI)
 	}
 	var executionPause *ExecutionPauseControl
+	started := nowOrWallClock(cfg.Now)().UTC()
 	if pausable {
 		executionPause = &ExecutionPauseControl{
 			store: st, readiness: attention.RestartReadiness, restart: d.RequestRestart,
 			now: nowOrWallClock(cfg.Now), composes: gated.Runs(), checks: &late.checks,
-			started: nowOrWallClock(cfg.Now)().UTC(), cordon: late.composedCordon,
+			started: started, cordon: late.composedCordon,
 			recheck: d.ContainerCLIRecheck,
 		}
 	}
@@ -647,6 +648,13 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 		d.Go(func() {
 			d.ComponentExited(parent, ctx, daemonshell.ComponentExecutionPause, waiter.run(ctx))
 		})
+	}
+	if pausable && cfg.StoredExecution != nil {
+		adoption := newCordonAdoptionWorker(
+			st, cfg.StateDir, build, started, claudeWiring, cfg.StoredExecution.CompositionFailure, logger)
+		adoption.readiness, adoption.restart = attention.RestartReadiness, d.RequestRestart
+		adoption.work, adoption.now = running, nowOrWallClock(cfg.Now)
+		d.Go(func() { adoption.run(ctx) })
 	}
 	if scenarioWiring != nil {
 		d.startScenarioLoops(parent, ctx, cfg, scenarioWiring, workflow)

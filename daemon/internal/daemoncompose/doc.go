@@ -81,6 +81,10 @@
 //     point when the ward is off, which changes nothing once lifted.
 //   - Derive cordon paths from stateDir, not SeedRoot, because the cordon
 //     denies writes under the daemon's root and SeedRoot can sit outside it.
+//   - Hold new work for a CLI update through its cordon_adoptions record, not
+//     an execution pause, so ending the update never lifts an operator's
+//     pause, stop, or drain. Keep a candidate build's proof results in
+//     memory, so they never reach the proofs that admit work.
 //   - Allow 20 calls per root in the inference ledger. Because the ledger
 //     reserves each call site's full bound per call, 20 is the call ceiling
 //     when every call uses the largest bound (120 seconds).

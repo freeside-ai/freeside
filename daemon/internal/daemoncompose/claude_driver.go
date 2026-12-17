@@ -648,6 +648,7 @@ type ClaudeComposition struct {
 	ward                            *wardUse
 	hostVerification                *macverify.Backend
 	cordon                          *ComposedCordon
+	cordonCandidates                *cordonCandidateProver
 	hostConfiguration               engine.HostConfiguration
 	namedHosts                      []domain.ExecutionHostID
 	cordonGates                     map[domain.ExecutionHostID]*cordonGate
@@ -1115,6 +1116,7 @@ func composeClaudeDriver(
 	var (
 		proveHeldCordoned func(context.Context) (bool, error)
 		cordonProofRetry  bool
+		cordonCandidates  *cordonCandidateProver
 	)
 	if len(hostGates) > 0 {
 		cordonProof := &CordonAdapterProof{
@@ -1145,6 +1147,12 @@ func composeClaudeDriver(
 						runnerio.ErrInvalidCodexReviewSpec, identity, cfg.ReviewAuthIdentityID)
 				}
 				return codexAccess(ctx, cordonAdapterProofRunID)
+			}
+		}
+		if cordonBackend != nil {
+			if cordonCandidates, err = newCordonCandidateProver(cfg, cordonProof, cordonBackend,
+				proofs.Desktop(domain.DaemonHostID), transportSeeder{transport: transport}); err != nil {
+				return nil, errors.Join(err, cordonCloser.Close(ctx))
 			}
 		}
 		proveHeldCordoned = cordonProof.ProveHeld
@@ -1218,7 +1226,11 @@ func composeClaudeDriver(
 		domain.RoleSpecifier: specificationPromptPackage, domain.RoleImplementer: promptPackage,
 		domain.RoleRemediator: remediationPromptPackage,
 	}
-	selectionGate := newAgentSelectionGate(st, checkWriterRolesOn(ctx, st, *agents, wardInUse.writerClass(), writerPrompts, utcNow()))
+	checkWriterRolesNow := func(ctx context.Context) *RoleAdmissionError {
+		return checkWriterRolesOn(ctx, st, *agents, wardInUse.writerClass(), writerPrompts, utcNow())
+	}
+	selectionGate := newAgentSelectionGate(st, checkWriterRolesNow(ctx))
+	selectionGate.check = checkWriterRolesNow
 	agents.Gate = selectionGate.admit
 	env := engine.AdmissionEnvironment{
 		OperatingMode:             cfg.OperatingMode,
@@ -1247,9 +1259,7 @@ func composeClaudeDriver(
 		},
 		ProveHeld: proveHeldCordoned,
 		AfterProof: func(runCtx context.Context) {
-			if err := selectionGate.recheck(runCtx, func(checkCtx context.Context) *RoleAdmissionError {
-				return checkWriterRolesOn(checkCtx, st, *agents, wardInUse.writerClass(), writerPrompts, utcNow())
-			}, utcNow()); err != nil {
+			if err := selectionGate.recheck(runCtx, checkWriterRolesNow, utcNow()); err != nil {
 				logger.Warn("recheck the writer roles after an adapter proof", "error", err)
 			}
 		},
@@ -1348,7 +1358,7 @@ func composeClaudeDriver(
 		runConformance: func(runCtx context.Context) error {
 			return errors.Join(follower.runScheduled(runCtx), proofs.RunScheduled(runCtx))
 		},
-		cordon: cordonBackend, hostConfiguration: named.hostConfiguration, namedHosts: named.ids(),
+		cordon: cordonBackend, cordonCandidates: cordonCandidates, hostConfiguration: named.hostConfiguration, namedHosts: named.ids(),
 		cordonGates: hostGates,
 		Closer:      sessionGroup{cordonCloser, follower, baseInputs, driver, janitor},
 		janitor:     janitor,

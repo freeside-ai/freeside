@@ -135,6 +135,8 @@
 //   - role.go a role's launch shape, stage, and judgment sites
 //   - launch.go digest-addressed stage launch specs
 //   - machine_capacity.go launch memory reservations and capacity holds
+//   - cordon_adoption.go a vendor CLI update's adoption: the candidate, its
+//     states and reasons, and the owner policy read from the cordon settings
 //   - cordoned_launch_hold.go the hosts a cordoned_launch_cap hold waits on
 //     and what closes each
 //   - cordoned_check.go a verification's admission to run its commands as

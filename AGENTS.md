@@ -629,6 +629,15 @@ lists only the names resolved against it. All under `daemon/`:
   `internal/daemoncompose/cordon_proofs.go` (runs each host's suite, binds
   each record to the host whose suite wrote it, and sets the host's proof
   condition),
+  `internal/domain/cordon_adoption.go` and
+  `internal/store/cordon_adoption.go` (an automatic CLI update's record and
+  its allowed moves, the accepted version floor, and the owner policy
+  resolved from the settings revisions on every read),
+  `internal/daemoncompose/cordon_adoption.go` (decides when a vendor's
+  newer CLI build replaces a pin with no person behind it, re-checks the
+  policy, build, and proof as it saves the pin, and goes back to the earlier
+  one), `internal/daemoncompose/cordon_candidate.go` (proves such a build
+  apart from the live proofs, and confirms the saved one after a restart),
   `internal/daemoncompose/cordon_gate.go` (reads the setup token a
   cordoned launch runs with for the admission's own generation, decides
   when a launch requires the class's proof, keeps a shutdown from

@@ -4660,6 +4660,20 @@ freesided settings import -update -db "$DB" -settings "$ROOT/daemon/settings.jso
   once `freesided execution status -db "$DB"` shows `prod` without
   execution, `freesided execution resume -db "$DB"` restarts it and
   proves them.
+- **`adopt_vendor_updates` lets the daemon do it.** This optional field of
+  the `cordon` section names the configured CLIs whose newer builds the
+  installed daemon may prove and pin on its own (Cordoned Launches,
+  Automatic CLI Updates). It is off when absent. A `set` replaces the whole
+  section, so start from the value `settings show` prints and add the field:
+
+  ```sh
+  freesided settings set -db "$DB" -section cordon -value \
+    '{"agent_cli":"<saved path>","agent_cli_sha256":"<saved digest>","projects":"<saved path>","adopt_vendor_updates":["claude"]}'
+  ```
+
+  It takes `claude`, `codex`, or both, and refuses a CLI the section doesn't
+  pin. The daemon reads it without a restart. Each revision records who set
+  it and when, and a pin the daemon saved reads `daemon:cordon-adoption`.
 - **Two switches start real work.** The instance's `execution` section
   and a project's `enabled` section each take `{"enabled": true}` or
   `{"enabled": false}`, and an unset section reads as off. With both on,
@@ -8539,8 +8553,9 @@ Hand over in this order:
    `{"state":"released"}`), `readiness` (restart readiness, whose
    `blockers` list the running work a requested pause waits on),
    `executes` (whether this `prod` has composed a driver), `checking`
-   (whether its start-up checks still run), `restarting`, and, while a
-   missing container CLI is rechecked, `recheck`. While
+   (whether its start-up checks still run), `restarting`, while a missing
+   container CLI is rechecked, `recheck`, and, with automatic CLI updates
+   on, `cli_updates` (Cordoned Launches, Automatic CLI Updates). While
    `checking` is true, `prod` may hold the writer lock and refuses a pause,
    so read the status again until it is false. An `executes` of true means
    `prod` may hold the writer lock. With `"executes":false`,
@@ -10261,6 +10276,83 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   a new Codex CLI, as described later in this section, and check the
   vendor's signature on the resolved binary with `codesign -dv`.
   Decision record: `devlog/2026-12-16-0836-refresh-cordon-cli-pins.md`.
+- **Automatic CLI Updates** (#4833). With `adopt_vendor_updates` set, the
+  installed daemon looks every 10 minutes at the install each listed CLI's
+  updater maintains, the same two that `refresh-cordon` reads. It installs
+  and downloads nothing. For a build whose digest differs from the pin:
+
+  1. **Check the build.** It verifies the vendor's signature, copies the
+     build under its digest in `cordon-tools/`, verifies the copy, and only
+     then runs the copy's `--version` in a sandbox with no network, an empty
+     home, and no credential. It accepts a three-part release newer than both
+     the pinned build and the newest one it ever served. A directory's name
+     decides nothing. It refuses a build this host already pinned and moved
+     off, whoever moved it, so a rollback you save holds until the vendor
+     ships another build.
+  2. **Prove it beside the running one.** An offline check with a stand-in
+     provider covers writable state, config poisoning, resume, isolation,
+     crashes, and concurrent sessions (`internal/cordon/clicontract`). The
+     full cordon suite and the cordoned launch proofs follow, with every
+     other pin as saved. The launch proofs use the enrolled subscriptions.
+     Results stay in memory, apart from the live proofs, so a bad build can't
+     close a healthy host. A CLI no launch on this host uses can't be proved,
+     so it is never adopted: a Codex update needs a Codex reviewer whose
+     credential the daemon can read.
+  3. **Switch.** The daemon holds new work, waits for running work, checks
+     the policy, settings, build, and proof (4 hours at most) again, saves
+     the pin, and restarts. If work outlasts the proof, new work opens again
+     and the next try waits 6 hours.
+  4. **Confirm.** New work stays held until the host and its launches are
+     proved under the saved pin. If that fails, or takes over 30 minutes, the
+     daemon saves the earlier pin, restarts, and confirms that one.
+
+  **Read it** with `freesided execution status -db "$DB"`. Its `cli_updates`
+  carries the policy (revision, who, when), whether an update holds new work,
+  and each CLI's newest attempt. The running pins stay under `cordon`, with
+  the running version of each opted-in CLI in `versions`:
+
+  | `state` | Meaning |
+  |---|---|
+  | `proving`, `draining` | The pinned build still serves; a proof runs, or running work is finishing |
+  | `committed`, `restoring` | The new, or the earlier, pin is saved and being confirmed; new work is held |
+  | `serving` | The new build is proved and runs |
+  | `restored` | The new build didn't prove after the restart; the earlier one runs |
+  | `deferred` | Another control, an interruption, or a failed proof stopped it; `retry_at` says when it tries again |
+  | `rejected` | This build isn't eligible, or failed three proofs; it isn't tried again |
+  | `canceled`, `superseded` | The policy was turned off, or the settings changed first |
+  | `unserved` | The new build didn't prove, and the earlier one couldn't take its place |
+
+  `reason` and `detail` say why. A rejection lasts across restarts, until the
+  vendor ships another build, the `cordon` section is saved again, or the
+  daemon's own build changes. Only `unserved` raises a card. The launches
+  without a proof on the running build hold until one passes, and the card for
+  what holds names the update: the host's `proof_not_current` card, the
+  agent-selection card for a writer role, or a card for held reviews.
+
+  **Turn it off** by saving the section without the field. A pending update
+  is canceled and a running proof stops. A pin already saved stays, and is no
+  longer undone by itself. A pin you save, or `refresh-cordon` saves, takes
+  over from an update in progress. Only the installed daemon settles an update: one
+  started from flags on the same database keeps new work held until the
+  installed daemon runs again.
+
+  **Recover an `unserved` update** by fixing what its `detail` names, or by
+  setting the earlier pin (`prior` in the attempt, whose copy stays in
+  `cordon-tools/`). Then restart with `execution pause` and `execution
+  resume`, which proves the saved pins again. `refresh-cordon` helps only once
+  another build is installed: it saves nothing when the pin already names the
+  installed one.
+
+  A daemon crash is safe at each step: an attempt whose pin wasn't saved ends
+  as `interrupted` and starts over, and a saved one is confirmed before new
+  work starts. Check a new CLI build against the offline check by hand with:
+
+  ```sh
+  FREESIDE_CLI_CONTRACT_LIVE_TEST=1 go test ./internal/cordon/clicontract \
+    -run Live -count=1 -v
+  ```
+
+  Decision record: `devlog/2026-12-17-1240-adopt-proven-cli-updates.md`.
 - **macOS with cgo only.** The run-end proof calls `sandbox_check` through
   cgo. Any other build refuses every launch before it starts anything, with
   `ErrRunEndUnproven`.

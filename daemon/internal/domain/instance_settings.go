@@ -179,6 +179,8 @@ type CordonSettings struct {
 	ProtectedRoots []string `json:"protected_roots,omitempty"`
 	CodexCLI       string   `json:"codex_cli,omitempty"`
 	CodexCLISHA256 string   `json:"codex_cli_sha256,omitempty"`
+
+	AdoptVendorUpdates []AgentVendor `json:"adopt_vendor_updates,omitempty"`
 }
 
 var cordonSHA256 = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -201,14 +203,21 @@ func (c CordonSettings) Validate() error {
 			return fmt.Errorf("cordon.protected_roots names %q twice", root)
 		}
 	}
-	if c.CodexCLI == "" && c.CodexCLISHA256 == "" {
-		return nil
+	if c.CodexCLI != "" || c.CodexCLISHA256 != "" {
+		if err := requireCleanAbsolutePath("cordon.codex_cli", c.CodexCLI); err != nil {
+			return err
+		}
+		if !cordonSHA256.MatchString(c.CodexCLISHA256) {
+			return errors.New("cordon.codex_cli_sha256 must be 64 lowercase hex digits")
+		}
 	}
-	if err := requireCleanAbsolutePath("cordon.codex_cli", c.CodexCLI); err != nil {
-		return err
-	}
-	if !cordonSHA256.MatchString(c.CodexCLISHA256) {
-		return errors.New("cordon.codex_cli_sha256 must be 64 lowercase hex digits")
+	for i, vendor := range c.AdoptVendorUpdates {
+		if c.Pin(vendor) == (CordonPin{}) {
+			return fmt.Errorf("cordon.adopt_vendor_updates names %q, which the cordon has no CLI for", vendor)
+		}
+		if slices.Contains(c.AdoptVendorUpdates[:i], vendor) {
+			return fmt.Errorf("cordon.adopt_vendor_updates names %q twice", vendor)
+		}
 	}
 	return nil
 }

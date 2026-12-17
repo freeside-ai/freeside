@@ -5884,3 +5884,25 @@ every execution host update on unrelated stage changes.
 
 (Planned in #4664; the owner accepts the revision by merging its pull request;
 [decision note](../../devlog/2026-12-17-0823-intent-format-stamp.md).)
+
+## Revision 175 ("Complete a Rebase onto a Newer Target Commit"):
+
+1. **A merge of an unchanged rebase onto a newer target-branch commit completes
+   the task without a new review** (Sections
+   [5.18](../plan.md#518-the-world-model-post-merge-recompute-and-frontier-projection)
+   and [7](../plan.md#7-review-policy)). Until now only a rebase onto the reviewed base
+   did, so a pull request that waited behind another merge never completed.
+   The daemon finds the newer base on the target branch's own first-parent
+   line, from a fetch it makes itself, and compares the pull request's commits
+   one by one.
+2. **The exception is for completion only.** It earns no review, readiness,
+   verification, publication, or approval, and it applies only while the
+   latest review is clean and covers the published head.
+
+Rejected: trusting the rebased head's own parent as the new base, which would
+let anyone who can push hide commits beneath it; comparing final trees only,
+which hides an edit a later commit undoes; and a new review, which can't
+finish before the merge it is needed for.
+
+(Planned in #4807; the owner accepts the revision by merging its pull request;
+[decision note](../../devlog/2026-12-17-1053-rebase-onto-newer-base.md).)

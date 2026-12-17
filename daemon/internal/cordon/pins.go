@@ -2,6 +2,7 @@ package cordon
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -73,6 +74,23 @@ func CodexPinSource() PinSource {
 	}
 }
 
+var ErrSignatureRefused = errors.New("the build does not carry its vendor's signature")
+
+var errSignatureUnchecked = errors.New("codesign didn't finish its check")
+
+type signatureRefusal struct{ error }
+
+func signatureFailure(shown, cause error) error {
+	if errors.Is(cause, errSignatureUnchecked) {
+		return shown
+	}
+	return signatureRefusal{shown}
+}
+
+func (signatureRefusal) Is(target error) bool { return target == ErrSignatureRefused }
+
+func (r signatureRefusal) Unwrap() error { return r.error }
+
 type PinDiscovery struct {
 	Pins   Pins
 	builds []verifiedBuild
@@ -136,12 +154,17 @@ func (d *PinDiscovery) verify(s PinSource, target, hash *string) error {
 	if err != nil {
 		return fmt.Errorf("inspect %q: %q", path, err.Error())
 	}
+	*target = path
 	digest, err := signedFileSHA256(path, held[0], s.Signed)
 	if err != nil {
-		return fmt.Errorf("read %s's installed build %q: %q", s.Name, path, err.Error())
+		shown := fmt.Errorf("read %s's installed build %q: %q", s.Name, path, err.Error())
+		if errors.Is(err, ErrSignatureRefused) {
+			return signatureRefusal{shown}
+		}
+		return shown
 	}
 	d.builds = append(d.builds, verifiedBuild{source: s, path: path, digest: digest, held: held})
-	*target, *hash = path, digest
+	*hash = digest
 	return nil
 }
 
@@ -166,7 +189,7 @@ func signedFileSHA256(path string, expected os.FileInfo, signed func(string) err
 		return "", changed
 	}
 	if err := signed(path); err != nil {
-		return "", fmt.Errorf("%s does not carry its vendor's signature: %w", path, err)
+		return "", signatureFailure(fmt.Errorf("%s does not carry its vendor's signature: %w", path, err), err)
 	}
 	digest, err := copyAndHash(f, before.Size(), io.Discard)
 	if err != nil {

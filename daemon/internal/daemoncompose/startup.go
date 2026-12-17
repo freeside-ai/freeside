@@ -557,7 +557,17 @@ func ComposeClaudeWorkflow(
 		return nil, err
 	}
 	late.bindWorkflow(workflow)
-	if err := ActivateAgentSelection(ctx, st, claudeWiring.selectionGate.current(), startupNow(cfg.Now)); err != nil {
+	settling, err := cordonAdoptionSettling(ctx, st)
+	if err != nil {
+		return nil, err
+	}
+	roleFailure := claudeWiring.selectionGate.current()
+	if settling && roleFailure != nil && launchCoverageRefusal(roleFailure) {
+		cfg.Logger.Warn("a writer role can't be admitted while an automatic CLI update settles; new work holds meanwhile",
+			"error", roleFailure)
+		roleFailure = nil
+	}
+	if err := ActivateAgentSelection(ctx, st, roleFailure, startupNow(cfg.Now)); err != nil {
 		return nil, fmt.Errorf("activate agent selection: %w", err)
 	}
 	if err := CheckJudgmentRolesAtStartup(ctx, judgments, judgmentHealth, cfg.Logger); err != nil {
