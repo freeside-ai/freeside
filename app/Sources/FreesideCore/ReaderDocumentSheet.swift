@@ -68,12 +68,23 @@ struct ReaderDocumentSheet<Content: View>: View {
         }
     }
 
+    private var header: some View {
+        ReaderDocumentHeader(title: title, context: context)
+            .padding(.horizontal, ReaderDocumentScale.inset)
+            .padding(.top, ReaderDocumentScale.inset)
+            .padding(.bottom, 14)
+    }
+
     private func framed(_ reading: some View) -> some View {
         VStack(spacing: 0) {
-            ReaderDocumentHeader(title: title, context: context)
-                .padding(.horizontal, ReaderDocumentScale.inset)
-                .padding(.top, ReaderDocumentScale.inset)
-                .padding(.bottom, 14)
+            if self.reading == .still {
+                header
+            } else {
+                ViewThatFits(in: .vertical) {
+                    header.fixedSize(horizontal: false, vertical: true)
+                    ScrollView(.vertical) { header }
+                }
+            }
             ReaderRule()
             reading
             ReaderRule()
