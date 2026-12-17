@@ -96,7 +96,11 @@
             #expect(settledLines(in: host) { $0.contains("Can't reach the daemon") }.contains("Choose a task"))
             expectTheSameSize(after: "failing to connect")
             await coordinator.bootstrap()
-            #expect(settledLines(in: host) { $0.contains("All Projects") }.contains("Unattended Work Stopped"))
+            let synced = settledLines(in: host) {
+                $0.contains("All Projects") && $0.contains("Unattended Work Stopped")
+            }
+            #expect(synced.contains("All Projects"))
+            #expect(synced.contains("Unattended Work Stopped"))
             expectTheSameSize(after: "the first sync")
         }
 
