@@ -28,17 +28,7 @@ type reviewProvider interface {
 	acceptsAuthMode(mode CodexAuthMode) bool
 	inspectAgentAuthSnapshot(mode CodexAuthMode, body []byte) ([]byte, *time.Time, error)
 	newCredentialStrategy(lc *CodexReviewLifecycle) credentialStrategy
-	credentialDelivery() reviewCredentialDelivery
-	requiresReasoningEffort() bool
-	stripsRepositoryConfig() bool
 }
-
-type reviewCredentialDelivery string
-
-const (
-	deliverSnapshot    reviewCredentialDelivery = "snapshot"
-	deliverCLIHeldHome reviewCredentialDelivery = "cli_held_home"
-)
 
 type credentialStrategy interface {
 	checkLaunchAdmission(ctx context.Context, cfg CodexReviewConfig, launch CodexReviewLaunchSpec) error
@@ -52,7 +42,7 @@ type reviewAuthLease interface {
 }
 
 func allReviewProviders() []reviewProvider {
-	return []reviewProvider{codexReviewProvider{}, claudeReviewProvider{}, antigravityReviewProvider{}}
+	return []reviewProvider{codexReviewProvider{}, claudeReviewProvider{}}
 }
 
 type codexReviewProvider struct {
@@ -104,12 +94,6 @@ func (codexReviewProvider) inspectAgentAuthSnapshot(
 func (codexReviewProvider) newCredentialStrategy(lc *CodexReviewLifecycle) credentialStrategy {
 	return codexCredentialStrategy{lc: lc}
 }
-
-func (codexReviewProvider) credentialDelivery() reviewCredentialDelivery { return deliverSnapshot }
-
-func (codexReviewProvider) requiresReasoningEffort() bool { return true }
-
-func (codexReviewProvider) stripsRepositoryConfig() bool { return false }
 
 type codexCredentialStrategy struct {
 	lc *CodexReviewLifecycle
@@ -179,13 +163,15 @@ func LookupRoutedReviewProvider(client domain.HarnessClientKind) (RoutedReviewPr
 	case domain.HarnessClientAntigravityCLI:
 		return RoutedReviewProvider{
 			HarnessClient: client, Vendor: domain.AgentVendorAntigravity, CLI: "agy",
-			provider: antigravityReviewProvider{},
 		}, true
 	}
 	return RoutedReviewProvider{}, false
 }
 
 func (p RoutedReviewProvider) AcceptsAuthMode(mode CodexAuthMode) bool {
+	if p.HarnessClient == domain.HarnessClientAntigravityCLI {
+		return mode == CodexAuthCLIHeld
+	}
 	return p.provider != nil && p.provider.acceptsAuthMode(mode)
 }
 

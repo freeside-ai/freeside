@@ -380,10 +380,7 @@ func Start(parent context.Context, stop func(), cfg StartOptions) (_ *Daemon, er
 	}
 	running := engine.NewRunningWork()
 	verificationProgress := engine.NewVerificationProgress()
-	usageRefreshAge, usage, claudeUsageCaptures, err := newUsageCollection(st, cfg)
-	if err != nil {
-		return nil, err
-	}
+	usageRefreshAge, usage, claudeUsageCaptures := newUsageCollection(st, cfg, late)
 	attention := newAttentionService(st, blobs, cfg, pairingKey, hostName, connectionMode, topicKey,
 		cfg.ManualInitiator, usage, usageRefreshAge, &doctorAvailable, late, running, verificationProgress)
 	defer func() {
@@ -726,13 +723,10 @@ func reportAttentionDelivery(logger *slog.Logger, err error) {
 }
 
 func newUsageCollection(
-	st *store.Store, cfg StartOptions,
-) (time.Duration, *usagecollect.Coordinator, engine.ClaudeUsageSink, error) {
+	st *store.Store, cfg StartOptions, late *StartupBindings,
+) (time.Duration, *usagecollect.Coordinator, engine.ClaudeUsageSink) {
 	usageRefreshAge := 2 * cfg.DoctorInterval
-	usageCollectors, claudeUsage, err := usageCollectorsFor(st, cfg)
-	if err != nil {
-		return 0, nil, nil, err
-	}
+	usageCollectors, claudeUsage := usageCollectorsFor(st, cfg, late.cordonGates)
 	usage := usagecollect.New(st, usageCollectors, usagecollect.Config{
 		RefreshAge: usageRefreshAge, Periodic: true, Logger: cfg.Logger,
 	})
@@ -740,7 +734,7 @@ func newUsageCollection(
 	if claudeUsage != nil {
 		claudeUsageCaptures = claudeUsageSink{collector: claudeUsage, usage: usage}
 	}
-	return usageRefreshAge, usage, claudeUsageCaptures, nil
+	return usageRefreshAge, usage, claudeUsageCaptures
 }
 
 func newAttentionService(
@@ -948,7 +942,8 @@ func (d *Daemon) startBackground(
 	})
 	if claudeWiring != nil {
 		refresh := newModelCatalogRefresh(st, *cfg.Claude, claudeWiring.ContainerBin, claudeWiring.wardScratch,
-			claudeWiring.hostTokens, cfg.ClaudeModelDiscoverer, cfg.CodexModelDiscoverer, logger)
+			claudeWiring.hostTokens, cfg.ClaudeModelDiscoverer, cfg.CodexModelDiscoverer,
+			func() map[domain.ExecutionHostID]*cordonGate { return claudeWiring.cordonGates }, logger)
 		refresh.running = running
 		refresh.work = claudeWiring.work
 		refresh.settled = settleDiscovery

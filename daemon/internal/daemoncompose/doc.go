@@ -31,8 +31,9 @@
 //
 // Usage collection runs one collector per harness client. Claude's collector
 // answers from the writer turns' captures, fed by the engine's sink.
-// Antigravity's collector runs `agy usage --json` in the review image, so it is
-// composed only when the daemon uses an unattended CLI-held reviewer.
+// Antigravity's collector runs `agy usage --json` as a cordoned process on one
+// host whose sign-in is approved for it, and is composed only when the daemon
+// uses an unattended CLI-held reviewer.
 //
 // # Host and Runtime Facts
 //

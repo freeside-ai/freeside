@@ -9,7 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/freeside-ai/freeside/daemon/internal/ward"
+	"github.com/freeside-ai/freeside/daemon/internal/cordon"
+	"github.com/freeside-ai/freeside/daemon/internal/daemoncompose"
 )
 
 func TestOperatorTerminalRefusesStreamsThatAreNotATerminal(t *testing.T) {
@@ -26,8 +27,8 @@ func TestOperatorTerminalRefusesStreamsThatAreNotATerminal(t *testing.T) {
 		"buffers":     {strings.NewReader(""), &bytes.Buffer{}},
 		"plain files": {file, file},
 	} {
-		if _, _, err := operatorTerminal(streams.stdin, streams.stdout, &bytes.Buffer{}); !errors.Is(err, errAntigravityNeedsTerminal) {
-			t.Errorf("%s: operatorTerminal = %v, want %v", name, err, errAntigravityNeedsTerminal)
+		if _, _, err := operatorTerminal(streams.stdin, streams.stdout, &bytes.Buffer{}); !errors.Is(err, cordon.ErrNoTerminal) {
+			t.Errorf("%s: operatorTerminal = %v, want %v", name, err, cordon.ErrNoTerminal)
 		}
 	}
 }
@@ -39,7 +40,7 @@ func TestReportAntigravityResultPrintsTheTierOrThatItIsUnread(t *testing.T) {
 		"":    "Antigravity plan tier: could not be read; the sign-in is recorded\n",
 	} {
 		var stdout, stderr bytes.Buffer
-		if err := reportAntigravityResult(&stdout, &stderr, ward.AntigravityEnrollmentResult{Tier: tier}); err != nil {
+		if err := reportAntigravityResult(&stdout, &stderr, true, daemoncompose.AntigravitySignInResult{Tier: tier}); err != nil {
 			t.Fatal(err)
 		}
 		if stderr.String() != want || !strings.HasPrefix(stdout.String(), "{") {

@@ -1,10 +1,12 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -291,4 +293,41 @@ func (tx *ReadTx) antigravityEnrollment(
 			enrollment.ID, enrollment.HarnessClient, domain.ErrEnrollmentPairing)
 	}
 	return enrollment, nil
+}
+
+func (tx *ReadTx) AntigravityCallSignIn(
+	ctx context.Context, enrollmentID domain.ClientEnrollmentID, kind domain.AntigravityCallKind,
+) (domain.EnrollmentGeneration, error) {
+	hosts, err := tx.ListExecutionHosts(ctx)
+	if err != nil {
+		return domain.EnrollmentGeneration{}, err
+	}
+	slices.SortFunc(hosts, daemonHostFirst)
+	for _, host := range hosts {
+		if slices.ContainsFunc(host.Conditions, func(observed domain.HostObservedCondition) bool {
+			return observed.Condition.ClosesEveryLaunch()
+		}) {
+			continue
+		}
+		generation, err := tx.AntigravityCallApproved(ctx, enrollmentID, host.ID, kind)
+		if errors.Is(err, domain.ErrNoAntigravitySignIn) || errors.Is(err, domain.ErrAntigravityCallNotApproved) {
+			continue
+		}
+		return generation, err
+	}
+	return domain.EnrollmentGeneration{}, fmt.Errorf("no open host has a sign-in approved for a %s call: %w: %w",
+		kind, domain.ErrAntigravityCallNotApproved, ErrNotFound)
+}
+
+func daemonHostFirst(a, b domain.ExecutionHost) int {
+	if a.ID == b.ID {
+		return 0
+	}
+	if a.ID == domain.DaemonHostID {
+		return -1
+	}
+	if b.ID == domain.DaemonHostID {
+		return 1
+	}
+	return cmp.Compare(a.ID, b.ID)
 }

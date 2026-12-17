@@ -16,6 +16,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
 	"github.com/freeside-ai/freeside/daemon/internal/store"
+	"github.com/freeside-ai/freeside/daemon/internal/store/storetest"
 )
 
 func candidateProverFixture(t *testing.T) (*cordonCandidateProver, ClaudeDriverConfig, cordon.Account) {
@@ -61,7 +62,7 @@ func TestACandidatesProofStaysApartFromTheLiveOne(t *testing.T) {
 	if len(candidate.Hosts) != 1 || candidate.Hosts[0].ID != domain.DaemonHostID || candidate.StateDir == prover.live.StateDir {
 		t.Fatalf("candidate proves on %+v in %s, want only this host in its own directory", candidate.Hosts, candidate.StateDir)
 	}
-	launches, live := candidate.launchProofs(), prover.live.launchProofs()
+	launches, live := candidate.launchProofs(t.Context()), prover.live.launchProofs(t.Context())
 	if len(launches) == 0 || len(launches) != len(live) {
 		t.Fatalf("candidate proves %d launches, the live proof %d", len(launches), len(live))
 	}
@@ -204,7 +205,7 @@ func TestARestartedSwitchNeedsFreshProofOnThisHost(t *testing.T) {
 				RecordBackendConformance(t.Context(), record); err != nil {
 				t.Fatal(err)
 			}
-			for i, launch := range prover.live.launchProofs() {
+			for i, launch := range prover.live.launchProofs(t.Context()) {
 				var fell error
 				at := pauseEpoch
 				if !tc.short.IsZero() && i == 0 {
@@ -226,10 +227,91 @@ func TestARestartedSwitchNeedsFreshProofOnThisHost(t *testing.T) {
 			unbound, err := prover.unconfirmed(t.Context())
 			want := 0
 			if tc.unbound {
-				want = len(prover.live.launchProofs())
+				want = len(prover.live.launchProofs(t.Context()))
 			}
 			if err != nil || len(unbound) != want {
 				t.Errorf("%d standing proofs aren't this build's (%v), want %d", len(unbound), err, want)
+			}
+		})
+	}
+}
+
+func TestAnAntigravityProofNeverDecidesAClaudeOrCodexUpdate(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		outcome   error
+		recorded  bool
+		host      domain.ExecutionHostID
+		unapprove bool
+		withdrawn bool
+	}{
+		"it hasn't proved":             {},
+		"it fell short on this build":  {recorded: true, outcome: errors.New("fell short"), host: domain.DaemonHostID},
+		"it proved on another host":    {recorded: true, host: "mini-a", withdrawn: true},
+		"it proved on this host build": {recorded: true, host: domain.DaemonHostID},
+		"it proved on another host, and the next sign-in approves only reviews": {
+			recorded: true, host: "mini-a", unapprove: true, withdrawn: true,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			prover, _, _ := candidateProverFixture(t)
+			prover.live.Reviewer = &fakeReviewCordonView{cordon: &fakeReviewCordon{}}
+			prover.live.Antigravity = newAntigravityReviews(prover.live.Store, func() time.Time { return time.Now().UTC() })
+			prover.live.ProveAntigravity = true
+			seedAntigravityEnrollment(t, prover.live.Store, antigravityTestIdentity, antigravityTestEnrollment,
+				time.Now().UTC().Add(-time.Hour), domain.AntigravityCallProofLaunch)
+			isAntigravity := func(launch cordonedLaunchProof) bool { return launch.vendor == domain.AgentVendorAntigravity }
+			live := prover.live.launchProofs(t.Context())
+			if !slices.ContainsFunc(live, isAntigravity) {
+				t.Fatal("the live proof doesn't run the approved Antigravity launch")
+			}
+			if slices.ContainsFunc(prover.adapterProof(prover.serving.Backend).launchProofs(t.Context()), isAntigravity) {
+				t.Error("a candidate spends a proof on Antigravity")
+			}
+
+			digest := prover.serving.ConfigurationDigest()
+			capabilities, _ := domain.ProvableCapabilities(domain.BackendCordonedHostProcess)
+			suite, err := domain.NewBackendConformance(domain.BackendConformanceInput{
+				Backend: domain.BackendCordonedHostProcess, Outcome: domain.ConformancePassed,
+				ConfigurationDigest: digest, ProvedAt: pauseEpoch, Capabilities: capabilities,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := (StoreConformanceRecorder{Store: prover.live.Store, Host: domain.DaemonHostID}).
+				RecordBackendConformance(t.Context(), suite); err != nil {
+				t.Fatal(err)
+			}
+			for _, launch := range live {
+				host, outcome := domain.DaemonHostID, error(nil)
+				if isAntigravity(launch) {
+					if !tc.recorded {
+						continue
+					}
+					host, outcome = tc.host, tc.outcome
+				}
+				if err := RecordObservedAdapterConformance(t.Context(), prover.live.Store, launch.proof,
+					provesEverything(t, launch), outcome, pauseEpoch); err != nil {
+					t.Fatal(err)
+				}
+				prover.live.recordObservation(launch.key(), host, digest, digest)
+				prover.live.recordStandingBinding(t.Context(), launch)
+			}
+			if tc.unapprove {
+				storetest.SignInAntigravity(t, prover.live.Store, antigravityTestEnrollment, domain.DaemonHostID,
+					cordon.NewAntigravityHome().Locator(), time.Now().UTC(), domain.AntigravityCallReview)
+				if slices.ContainsFunc(prover.live.launchProofs(t.Context()), isAntigravity) {
+					t.Fatal("the live proof runs an unapproved Antigravity launch")
+				}
+			}
+
+			if confirmed, err := prover.confirm(t.Context(), pauseEpoch); !confirmed || err != nil {
+				t.Errorf("confirm = %t, %v; want the update kept", confirmed, err)
+			}
+			unbound, err := prover.unconfirmed(t.Context())
+			if withdrawn := slices.ContainsFunc(unbound, isAntigravity); err != nil || withdrawn != tc.withdrawn {
+				t.Errorf("an unserved update withdraws the Antigravity proof = %t, %v; want %t", withdrawn, err, tc.withdrawn)
 			}
 		})
 	}

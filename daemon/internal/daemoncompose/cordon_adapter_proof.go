@@ -22,6 +22,7 @@ import (
 	"github.com/freeside-ai/freeside/daemon/internal/cordon"
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
 	"github.com/freeside-ai/freeside/daemon/internal/engine"
+	"github.com/freeside-ai/freeside/daemon/internal/exec/antigravity"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/claude"
 	"github.com/freeside-ai/freeside/daemon/internal/exec/codex"
 	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
@@ -76,11 +77,19 @@ var cordonedCodexReviewProof = cordonedLaunchProof{
 	role: domain.RoleReviewer, vendor: domain.AgentVendorCodex,
 }
 
+var cordonedAntigravityReviewProof = cordonedLaunchProof{
+	proof: AdapterProof{
+		Class: cordonedReviewProof.Class, Launch: cordonedReviewProof.Launch, adapter: agentbaseline.AntigravityReviewAdapter,
+	},
+	role: domain.RoleReviewer, vendor: domain.AgentVendorAntigravity,
+}
+
 var cordonedLaunchProofs = []cordonedLaunchProof{
 	{proof: cordonedWriterProof, role: domain.RoleImplementer, vendor: domain.AgentVendorClaude},
 	{proof: cordonedSpecificationProof, role: domain.RoleSpecifier, vendor: domain.AgentVendorClaude},
 	{proof: cordonedReviewProof, role: domain.RoleImplementer, vendor: domain.AgentVendorClaude},
 	cordonedCodexReviewProof,
+	cordonedAntigravityReviewProof,
 }
 
 func cordonedLaunchProofFor(intent cordonAdapterProofIntent) (cordonedLaunchProof, bool) {
@@ -180,6 +189,9 @@ type CordonAdapterProof struct {
 	Logger       *slog.Logger
 	Reviewer     cordonReviewer
 	CodexAccess  func(context.Context, domain.AuthIdentityID) (runnerio.CodexAccessSnapshot, error)
+	Antigravity  *antigravityReviews
+
+	ProveAntigravity bool
 
 	candidate  *candidateAdapterProofs
 	unfinished map[cordonedProofKey]bool
@@ -208,6 +220,7 @@ type cordonAdapterProofIntent struct {
 	Seed         string
 	Export       cordon.ExportRequest
 	Recorded     bool
+	Enrollment   domain.ClientEnrollmentID `json:",omitempty"`
 }
 
 func latestAdapterProof(
@@ -411,7 +424,7 @@ func (p *CordonAdapterProof) markUnfinished(launches []cordonedLaunchProof, err 
 
 func (p *CordonAdapterProof) ProveHeld(ctx context.Context) (ran bool, err error) {
 	var held []cordonedLaunchProof
-	for _, launch := range p.launchProofs() {
+	for _, launch := range p.launchProofs(ctx) {
 		stands, err := adapterProofStands(ctx, p.Store, launch.proof)
 		if err != nil {
 			return false, err
@@ -442,7 +455,7 @@ func (p *CordonAdapterProof) ProveAtStart(ctx context.Context) (retry bool, err 
 }
 
 func (p *CordonAdapterProof) proveAtStart(ctx context.Context) error {
-	launches := p.launchProofs()
+	launches := p.launchProofs(ctx)
 	if err := p.recover(ctx); err != nil {
 		p.markUnfinished(launches, err)
 		return err
@@ -477,10 +490,16 @@ func (p *CordonAdapterProof) proveAtStart(ctx context.Context) error {
 }
 
 func (p *CordonAdapterProof) Prove(ctx context.Context) error {
-	return p.prove(ctx, p.launchProofs())
+	return p.prove(ctx, p.launchProofs(ctx))
 }
 
-func (p *CordonAdapterProof) launchProofs() []cordonedLaunchProof {
+func (p *CordonAdapterProof) launchProofs(ctx context.Context) []cordonedLaunchProof {
+	return slices.DeleteFunc(p.servedLaunches(), func(launch cordonedLaunchProof) bool {
+		return launch.vendor == domain.AgentVendorAntigravity && !p.antigravityProofApproved(ctx)
+	})
+}
+
+func (p *CordonAdapterProof) servedLaunches() []cordonedLaunchProof {
 	launches := slices.Clone(cordonedLaunchProofs)
 	for i := range launches {
 		launches[i].proof.candidate = p.candidate
@@ -489,11 +508,21 @@ func (p *CordonAdapterProof) launchProofs() []cordonedLaunchProof {
 		switch {
 		case launch.vendor == domain.AgentVendorCodex:
 			return p.Reviewer == nil || p.CodexAccess == nil || !p.Reviewer.HasCodexCLI()
+		case launch.vendor == domain.AgentVendorAntigravity:
+			return p.Reviewer == nil || !p.ProveAntigravity || !p.Reviewer.HasAntigravityCLI()
 		case launch.launch() == domain.StageNameReview:
 			return p.Reviewer == nil
 		}
 		return false
 	})
+}
+
+func (p *CordonAdapterProof) antigravityProofApproved(ctx context.Context) bool {
+	approved, err := p.Antigravity.homes.approvedOn(ctx, domain.DaemonHostID, domain.AntigravityCallProofLaunch)
+	if err != nil {
+		p.Logger.Warn("read the Antigravity proof-launch approval; the review launch stays held", "error", err)
+	}
+	return approved
 }
 
 func (p *CordonAdapterProof) prove(ctx context.Context, launches []cordonedLaunchProof) error {
@@ -539,6 +568,10 @@ func (p *CordonAdapterProof) proveLaunch(
 	case launch.vendor == domain.AgentVendorCodex:
 		observe = func(agent engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
 			return p.observeReview(ctx, launch, agent, p.prepareCodexReview)
+		}
+	case launch.vendor == domain.AgentVendorAntigravity:
+		observe = func(agent engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
+			return p.observeReview(ctx, launch, agent, p.prepareAntigravityReview)
 		}
 	case launch.launch() == domain.StageNameReview:
 		observe = func(agent engine.RoleAgent) (domain.LaunchCapabilitySet, error) {
@@ -673,7 +706,7 @@ func (p *CordonAdapterProof) observeOn(
 			return nil, false, errors.Join(launchErr, startedErr, p.writeIntent(run.intent))
 		}
 		if !began {
-			if err := p.forget(run.intent); err != nil {
+			if err := p.forget(ctx, run.intent); err != nil {
 				return nil, true, &adapterRecoveryPending{errors.Join(launchErr, err)}
 			}
 			return nil, false, launchErr
@@ -732,10 +765,16 @@ func (p *CordonAdapterProof) retire(ctx context.Context, host CordonProofHost, i
 	if release != nil {
 		return release
 	}
-	return p.forget(intent)
+	return p.forget(ctx, intent)
 }
 
-func (p *CordonAdapterProof) forget(intent cordonAdapterProofIntent) error {
+func (p *CordonAdapterProof) forget(ctx context.Context, intent cordonAdapterProofIntent) error {
+	if intent.Enrollment != "" {
+		if err := p.Antigravity.releaseHolder(
+			context.WithoutCancel(ctx), intent.Enrollment, intent.Host, domain.InvocationID(intent.Export.RunID)); err != nil {
+			return err
+		}
+	}
 	if err := os.RemoveAll(intent.Seed); err != nil {
 		return err
 	}
@@ -807,10 +846,15 @@ func (p *CordonAdapterProof) recover(ctx context.Context) error {
 		if intent.Launch == domain.StageNameReview && p.Reviewer == nil {
 			at = -1
 		}
+		if intent.Enrollment != "" && (at < 0 || p.Antigravity == nil) {
+			p.Logger.Warn("an interrupted Antigravity review proof can't be ended by this daemon; its hold on the sign-in stands",
+				"host", string(intent.Host), "run", intent.Export.RunID, "enrollment", string(intent.Enrollment))
+			continue
+		}
 		if at < 0 {
 			p.Logger.Warn("an interrupted cordoned adapter proof ran on a host this daemon no longer has; its run stays there",
 				"host", string(intent.Host), "run", intent.Export.RunID)
-			if err := p.forget(intent); err != nil {
+			if err := p.forget(ctx, intent); err != nil {
 				return err
 			}
 			continue
@@ -828,6 +872,7 @@ func (p *CordonAdapterProof) ownIntent(intent cordonAdapterProofIntent, name str
 	id := string(intent.InvocationID)
 	return intent.Version == 1 && (intent.Launch != domain.StageNameReview || intent.Host == domain.DaemonHostID) &&
 		(intent.Vendor == "" || intent.Launch == domain.StageNameReview) &&
+		(intent.Enrollment != "") == (intent.Vendor == domain.AgentVendorAntigravity) &&
 		strings.HasPrefix(id, cordonAdapterProofPrefix) && filepath.Base(id) == id && name == id+".json" &&
 		intent.Export.RunID == claude.RunIDFor(intent.InvocationID) &&
 		filepath.IsAbs(p.SeedRoot) &&
@@ -887,7 +932,7 @@ func (p *CordonAdapterProof) observeReview(
 			intent.Recorded = true
 			return nil, &cordonProofRetryError{errors.Join(launchErr, startedErr, p.writeIntent(intent))}
 		case !began:
-			if err := p.forget(intent); err != nil {
+			if err := p.forget(ctx, intent); err != nil {
 				return nil, &adapterRecoveryPending{errors.Join(launchErr, err)}
 			}
 			return nil, &cordonProofRetryError{launchErr}
@@ -1013,6 +1058,73 @@ func (p *CordonAdapterProof) prepareCodexReview(ctx context.Context, agent engin
 			return codex.JudgeCordonReviewConformance(events, task)
 		},
 	}, nil
+}
+
+func (p *CordonAdapterProof) prepareAntigravityReview(
+	ctx context.Context, agent engine.RoleAgent,
+) (cordonReviewProofRun, error) {
+	signIn := antigravitySignIn{
+		enrollment: agent.Enrollment.ID, identity: agent.Identity.ID,
+		host: domain.DaemonHostID, generation: agent.Generation.Ordinal,
+	}
+	if err := p.Store.Read(ctx, func(tx *store.ReadTx) error {
+		_, err := signIn.approvedHome(ctx, tx, domain.AntigravityCallProofLaunch)
+		return err
+	}); err != nil {
+		return cordonReviewProofRun{}, err
+	}
+	model, _ := agent.Selection.LaunchValues(agent.Adapter.ClientKind)
+	var task antigravity.ReviewConformanceTask
+	intent, _, err := p.seedReviewProof(ctx, domain.AgentVendorAntigravity,
+		func(ctx context.Context, seed string) (claude.ConformanceTask, error) {
+			var err error
+			task, err = antigravity.NewReviewConformanceTask(ctx, seed, p.Base)
+			return task.ConformanceTask, err
+		})
+	if err != nil {
+		return cordonReviewProofRun{}, err
+	}
+	runID := intent.Export.RunID
+	intent.Enrollment = agent.Enrollment.ID
+	markers := p.Reviewer.AntigravityReviewMarkerPaths(runID)
+	request := cordon.AntigravityReviewRequest{
+		Class: cordonedAntigravityReviewProof.proof.Class, RunID: runID,
+		Repository: task.Base.Repo, BaseRef: task.Base.BaseRef, HeadSHA: task.Base.BaseSHA,
+		Prompt: antigravity.ReviewConformancePrompt(markers), Instructions: task.InstructionBody(), Model: model,
+		RequireProof: p.RequireProof, Checkout: workspaceSeeder{workspace: task.Seed}, DeniedMarker: task.Marker,
+	}
+	return cordonReviewProofRun{
+		intent: intent,
+		launch: func(ctx context.Context) (cordon.LaunchResult, error) {
+			return p.launchAntigravityReview(ctx, signIn, request)
+		},
+		judge: func(events []byte) (domain.LaunchCapabilitySet, error) {
+			return antigravity.JudgeCordonReviewConformance(events, task, markers)
+		},
+	}, nil
+}
+
+func (p *CordonAdapterProof) launchAntigravityReview(
+	ctx context.Context, signIn antigravitySignIn, request cordon.AntigravityReviewRequest,
+) (cordon.LaunchResult, error) {
+	homes := p.Antigravity.homes
+	hold, err := homes.acquire(
+		ctx, signIn, domain.AntigravityCallProofLaunch, domain.InvocationID(request.RunID), antigravityUntilReleased)
+	if err != nil {
+		return cordon.LaunchResult{}, err
+	}
+	request.Home = hold.home
+	result, err := p.Reviewer.AntigravityReview(ctx, request)
+	if err != nil && !errors.Is(err, cordon.ErrAntigravitySignedOut) {
+		return result, err
+	}
+	signedOut := err != nil
+	if !signedOut {
+		if signedOut, err = cordon.AntigravitySignedOut(result); err != nil {
+			return result, err
+		}
+	}
+	return result, homes.confirm(context.WithoutCancel(ctx), hold, signedOut)
 }
 
 func releaseCordonReviewProofRun(ctx context.Context, reviewer cordonReviewer, runID string) error {

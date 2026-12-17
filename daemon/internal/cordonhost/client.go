@@ -206,7 +206,7 @@ func (cc *clientConn) await(ctx context.Context) (*replyBody, error) {
 			}
 		case kindHello, kindLaunch, kindCheck, kindCancel, kindRecorded, kindStarted, kindRequestCancellation,
 			kindRecover, kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold,
-			kindLeftovers, kindMessage, kindReadTranscript:
+			kindLeftovers, kindMessage, kindReadTranscript, kindAntigravityCall:
 			return nil, fmt.Errorf("%w: the launcher sent a %s frame", ErrProtocol, f.Kind)
 		}
 	}
@@ -259,16 +259,16 @@ func (c *Client) callThen(ctx context.Context, req frame, then func(io.Reader, *
 
 func (c *Client) ended(ctx context.Context, err error) error {
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return ctxErr
+		return fmt.Errorf("%w: %w", ErrAnswerLost, ctxErr)
 	}
-	return c.lost(err)
+	return fmt.Errorf("%w: %w", ErrAnswerLost, c.lost(err))
 }
 
 func expectEmpty(reply *replyBody, runID string) error {
 	if reply.Error != nil {
 		return decodeError(reply.Error, runID)
 	}
-	if reply.End != nil || reply.CheckEnd != nil || reply.Started != nil || reply.Export != nil || reply.DeviceHold != nil || reply.Leftovers != nil || reply.LiveTranscript != nil {
+	if reply.End != nil || reply.CheckEnd != nil || reply.Started != nil || reply.Export != nil || reply.DeviceHold != nil || reply.Leftovers != nil || reply.LiveTranscript != nil || reply.Antigravity != nil {
 		return fmt.Errorf("%w: an answer where none belongs", ErrProtocol)
 	}
 	return nil
@@ -458,7 +458,7 @@ func (c *Client) stageInputs(ctx context.Context, req cordon.LaunchRequest) (str
 
 func checkEnd(reply *replyBody, recovery bool) (*endBody, error) {
 	end := reply.End
-	if end == nil || reply.CheckEnd != nil || reply.Started != nil || reply.DeviceHold != nil || reply.Leftovers != nil || reply.LiveTranscript != nil {
+	if end == nil || reply.CheckEnd != nil || reply.Started != nil || reply.DeviceHold != nil || reply.Leftovers != nil || reply.LiveTranscript != nil || reply.Antigravity != nil {
 		return nil, fmt.Errorf("%w: a reply with no end", ErrProtocol)
 	}
 	if !slices.Contains(cordon.AllEndedBy, end.EndedBy) || end.ExitCode < -1 || end.ExitCode > 255 || !shortText(end.Reason) {
@@ -492,7 +492,7 @@ func checkEnd(reply *replyBody, recovery bool) (*endBody, error) {
 
 func checkResult(reply *replyBody, recovery bool, maxBytes int64) (cordon.CheckResult, error) {
 	end := reply.CheckEnd
-	if end == nil || reply.End != nil || reply.Started != nil || reply.Export != nil || reply.DeviceHold != nil || reply.Leftovers != nil || reply.LiveTranscript != nil {
+	if end == nil || reply.End != nil || reply.Started != nil || reply.Export != nil || reply.DeviceHold != nil || reply.Leftovers != nil || reply.LiveTranscript != nil || reply.Antigravity != nil {
 		return cordon.CheckResult{}, fmt.Errorf("%w: a reply with no check end", ErrProtocol)
 	}
 	if !slices.Contains(cordon.AllEndedBy, end.EndedBy) || end.ExitCode < -1 || end.ExitCode > 255 || !shortText(end.Reason) {
@@ -565,7 +565,7 @@ func (c *Client) Export(ctx context.Context, req cordon.ExportRequest) (cordon.E
 		if reply.Error != nil {
 			return decodeError(reply.Error, req.RunID)
 		}
-		if reply.End != nil || reply.Started != nil || reply.DeviceHold != nil || reply.Leftovers != nil || reply.LiveTranscript != nil || reply.Export == nil {
+		if reply.End != nil || reply.Started != nil || reply.DeviceHold != nil || reply.Leftovers != nil || reply.LiveTranscript != nil || reply.Antigravity != nil || reply.Export == nil {
 			return fmt.Errorf("%w: an export reply with no export", ErrProtocol)
 		}
 		return nil
@@ -609,7 +609,7 @@ func (c *Client) Started(ctx context.Context, runID string) (bool, error) {
 	if reply.Error != nil {
 		return false, decodeError(reply.Error, runID)
 	}
-	if reply.Started == nil || reply.End != nil || reply.CheckEnd != nil || reply.Export != nil || reply.DeviceHold != nil || reply.Leftovers != nil || reply.LiveTranscript != nil {
+	if reply.Started == nil || reply.End != nil || reply.CheckEnd != nil || reply.Export != nil || reply.DeviceHold != nil || reply.Leftovers != nil || reply.LiveTranscript != nil || reply.Antigravity != nil {
 		return false, fmt.Errorf("%w: a Started reply with no answer", ErrProtocol)
 	}
 	return *reply.Started, nil
@@ -627,7 +627,7 @@ func (c *Client) DeviceHold(ctx context.Context, runID string) (*cordon.DeviceHo
 		return nil, decodeError(reply.Error, runID)
 	}
 	body := reply.DeviceHold
-	if body == nil || reply.End != nil || reply.CheckEnd != nil || reply.Started != nil || reply.Export != nil || reply.Leftovers != nil || reply.LiveTranscript != nil {
+	if body == nil || reply.End != nil || reply.CheckEnd != nil || reply.Started != nil || reply.Export != nil || reply.Leftovers != nil || reply.LiveTranscript != nil || reply.Antigravity != nil {
 		return nil, fmt.Errorf("%w: a device hold reply with no answer", ErrProtocol)
 	}
 	if body.Reason == "" && len(body.Devices) == 0 {
@@ -654,13 +654,41 @@ func (c *Client) ReadLiveTranscript(ctx context.Context, runID string, offset in
 	}
 	body := reply.LiveTranscript
 	if body == nil || reply.End != nil || reply.CheckEnd != nil || reply.Started != nil || reply.Export != nil ||
-		reply.DeviceHold != nil || reply.Leftovers != nil {
+		reply.DeviceHold != nil || reply.Leftovers != nil || reply.Antigravity != nil {
 		return nil, fmt.Errorf("%w: a live transcript reply with no answer", ErrProtocol)
 	}
 	if len(body.Bytes) > maxBytes {
 		return nil, fmt.Errorf("%w: a live transcript reply of %d bytes, past the %d asked for", ErrProtocol, len(body.Bytes), maxBytes)
 	}
 	return body.Bytes, nil
+}
+
+func (c *Client) AntigravityCall(ctx context.Context, req cordon.AntigravityCallRequest) (cordon.AntigravityAnswer, error) {
+	if !req.Operation.Valid() {
+		return cordon.AntigravityAnswer{}, fmt.Errorf("cordonhost: unknown Antigravity operation %q", req.Operation)
+	}
+	reply, err := c.call(ctx, frame{
+		Kind: kindAntigravityCall, RunnerClass: domain.BackendCordonedHostProcess,
+		Antigravity: &antigravityCallBody{Home: req.Home.Locator(), Operation: req.Operation, RequireProof: req.RequireProof},
+	})
+	if err != nil {
+		return cordon.AntigravityAnswer{}, err
+	}
+	if reply.Error != nil {
+		return cordon.AntigravityAnswer{}, decodeError(reply.Error, "")
+	}
+	body := reply.Antigravity
+	if body == nil || reply.End != nil || reply.CheckEnd != nil || reply.Started != nil || reply.Export != nil ||
+		reply.DeviceHold != nil || reply.Leftovers != nil || reply.LiveTranscript != nil {
+		return cordon.AntigravityAnswer{}, fmt.Errorf("%w: an Antigravity reply with no answer", ErrProtocol)
+	}
+	if len(body.Stdout) > cordon.MaxAntigravityAnswer || body.ExitCode < -1 || body.ExitCode > 255 {
+		return cordon.AntigravityAnswer{}, fmt.Errorf("%w: an Antigravity answer of %d bytes with exit status %d",
+			ErrProtocol, len(body.Stdout), body.ExitCode)
+	}
+	return cordon.AntigravityAnswer{
+		ExitCode: body.ExitCode, Stdout: body.Stdout, Truncated: body.Truncated, SignedOut: body.SignedOut,
+	}, nil
 }
 
 func (c *Client) Leftovers(ctx context.Context) (cordon.Leftovers, error) {
@@ -676,7 +704,7 @@ func leftoversOf(reply *replyBody) (cordon.Leftovers, error) {
 		return cordon.Leftovers{}, decodeError(reply.Error, "")
 	}
 	body := reply.Leftovers
-	if body == nil || reply.End != nil || reply.CheckEnd != nil || reply.Started != nil || reply.Export != nil || reply.DeviceHold != nil || reply.LiveTranscript != nil {
+	if body == nil || reply.End != nil || reply.CheckEnd != nil || reply.Started != nil || reply.Export != nil || reply.DeviceHold != nil || reply.LiveTranscript != nil || reply.Antigravity != nil {
 		return cordon.Leftovers{}, fmt.Errorf("%w: a leftovers reply with no answer", ErrProtocol)
 	}
 	left := cordon.Leftovers{Complete: body.Complete, Runs: body.Runs, Marked: body.Marked, Running: body.Running}

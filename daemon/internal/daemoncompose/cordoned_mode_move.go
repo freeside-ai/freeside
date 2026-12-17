@@ -169,13 +169,15 @@ func (m *cordonedModeMove) record(ctx context.Context, mode domain.ProjectCordon
 }
 
 type cordonedRoleCheck struct {
-	store    *store.Store
-	agents   engine.AgentSelection
-	tree     agenttree.Tree
-	prompts  map[domain.RoleName]domain.Digest
-	codexCLI bool
-	now      func() time.Time
+	store   *store.Store
+	agents  engine.AgentSelection
+	tree    agenttree.Tree
+	prompts map[domain.RoleName]domain.Digest
+	clis    cordonedReviewCLIs
+	now     func() time.Time
 }
+
+type cordonedReviewCLIs struct{ codex, antigravity bool }
 
 func (c cordonedRoleCheck) waits(ctx context.Context) []string {
 	var waits []string
@@ -196,7 +198,7 @@ func (c cordonedRoleCheck) reviewer(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := reviewerHasCordonedLaunch(provider, c.codexCLI); err != nil {
+	if err := reviewerHasCordonedLaunch(provider, c.clis); err != nil {
 		return err
 	}
 	agent, err := composableReviewAgent(CheckReviewRoleAgent(
@@ -207,16 +209,20 @@ func (c cordonedRoleCheck) reviewer(ctx context.Context) error {
 	return engine.CheckCordonedReviewCoverage(ctx, c.store, agent)
 }
 
-func reviewerHasCordonedLaunch(provider ward.RoutedReviewProvider, codexCLI bool) error {
+func reviewerHasCordonedLaunch(provider ward.RoutedReviewProvider, clis cordonedReviewCLIs) error {
 	switch provider.Vendor {
 	case domain.AgentVendorClaude:
 		return nil
 	case domain.AgentVendorCodex:
-		if codexCLI {
+		if clis.codex {
 			return nil
 		}
 		return fmt.Errorf("the reviewer line runs harness client %s: %w", provider.HarnessClient, errNoCordonedCodexCLI)
 	case domain.AgentVendorAntigravity:
+		if clis.antigravity {
+			return nil
+		}
+		return fmt.Errorf("the reviewer line runs harness client %s: %w", provider.HarnessClient, errNoCordonedAntigravityCLI)
 	}
 	return fmt.Errorf("the reviewer line runs harness client %s, which has no cordoned review launch",
 		provider.HarnessClient)
@@ -269,8 +275,12 @@ func composeCordonedModeMoves(
 			domain.RoleImplementer: wiring.env.PromptPackageDigest,
 			domain.RoleRemediator:  wiring.remediationPromptPackage,
 		},
-		codexCLI: wiring.cordon != nil && wiring.cordon.Backend.HasCodexCLI(),
-		now:      utcNow,
+		now: utcNow,
+	}
+	if wiring.cordon != nil {
+		roles.clis = cordonedReviewCLIs{
+			codex: wiring.cordon.Backend.HasCodexCLI(), antigravity: wiring.cordon.Backend.HasAntigravityCLI(),
+		}
 	}
 	recipes := tipRecipeReader{observeTip: wiring.observeRepositoryTip, fetchTip: wiring.fetchTip}
 	moves := &cordonedModeMoves{newMove: func(project domain.ProjectID) *cordonedModeMove {

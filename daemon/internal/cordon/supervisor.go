@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -101,15 +102,17 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 	if err := req.check(s.runID); err != nil {
 		return supervisorFailed, err
 	}
-	var takesInput, oneStream, promptOnStdin bool
+	var takesInput, oneStream, promptOnStdin, promptAsArgument bool
 	switch req.Kind {
 	case kindWriter, kindReview:
 		takesInput = true
 	case kindCheck:
 		oneStream = true
-	case kindProbe:
+	case kindProbe, kindAntigravityCall:
 	case kindCodexReview:
 		promptOnStdin = true
+	case kindAntigravityReview:
+		promptAsArgument = true
 	}
 	switch {
 	case takesInput && s.secret == nil:
@@ -166,7 +169,7 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 	}
 	spec := processSpec{argv: req.Program.Argv, dir: req.Program.Dir, env: req.Program.Env, secret: s.secret}
 	var input *inputFeed
-	if takesInput || promptOnStdin {
+	if takesInput || promptOnStdin || promptAsArgument {
 		prompt, err := os.ReadFile(s.l.prompt)
 		if err == nil && !utf8.Valid(prompt) {
 			err = errors.New("it is not UTF-8")
@@ -174,11 +177,14 @@ func (s *superviseEnv) run(ctx context.Context, said io.Writer) (int, error) {
 		if err != nil {
 			return s.failWithoutProgram(ctx, target, lim, fmt.Errorf("cordon: read the prompt: %w", err))
 		}
-		if takesInput {
+		switch {
+		case takesInput:
 			input = newInputFeed(s.l, s.runID, prompt, req.AskUsage)
 			spec.stdin = input.reader
-		} else {
+		case promptOnStdin:
 			spec.stdin = bytes.NewReader(prompt)
+		case promptAsArgument:
+			spec.argv = append(slices.Clone(spec.argv), antigravityPromptFlag, string(prompt))
 		}
 	}
 	activity := newActivity()
@@ -397,7 +403,7 @@ func (b *Backend) supervise(ctx context.Context, l layout, req supervisorRequest
 		return LaunchResult{}, err
 	}
 	read := readEndRecord
-	if !req.Kind.takesAgentInput() && req.Kind != kindCodexReview {
+	if req.Kind != kindWriter && !req.Kind.isReview() {
 		read = readRecordedEnd
 	}
 	end, err := read(l, req.RunID)

@@ -49,7 +49,7 @@ func TestMain(m *testing.M) {
 	if len(args) >= len(standInVerb) && slices.Equal(args[:len(standInVerb)], standInVerb) {
 		os.Exit(RunStandIn(args[len(standInVerb):], os.Stdin))
 	}
-	if len(args) > len(probeVerb) && slices.Equal(args[:len(probeVerb)], probeVerb) {
+	if len(args) >= len(probeVerb) && slices.Equal(args[:len(probeVerb)], probeVerb) {
 		probeDesktopActions = newLaunchedActions()
 		probeReachActions = &landingReach{refuse: true}
 		os.Exit(RunProbe(args[len(probeVerb):], os.Stdout))

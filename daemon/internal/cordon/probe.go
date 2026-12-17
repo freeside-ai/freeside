@@ -53,7 +53,22 @@ type probeSpec struct {
 	Reach           *probeReach         `json:"reach,omitempty"`
 	Inputs          *probeInputs        `json:"inputs,omitempty"`
 	Checkout        *probeInputs        `json:"checkout,omitempty"`
+	Held            *probeHeld          `json:"held,omitempty"`
 	Detach          bool                `json:"detach,omitempty"`
+}
+
+type probeHeld struct {
+	SignIns []string    `json:"sign_ins"`
+	Digest  string      `json:"digest"`
+	Starts  []string    `json:"starts"`
+	Links   []probePair `json:"links"`
+	Renames []probePair `json:"renames"`
+	Removes []string    `json:"removes"`
+}
+
+type probePair struct {
+	From string `json:"from"`
+	To   string `json:"to"`
 }
 
 type probeRead struct {
@@ -214,6 +229,23 @@ func (s probeSpec) checks() []string {
 		checks = append(checks, checkReadInput(in.File), checkWrite(in.File), checkMode(in.File), checkCreate(in.Beside),
 			checkLink(in.File), checkRename(in.File), checkRename(in.Root), checkRemove(in.File))
 	}
+	if h := s.Held; h != nil {
+		for _, path := range h.SignIns {
+			checks = append(checks, checkReadInput(path))
+		}
+		for _, path := range h.Starts {
+			checks = append(checks, checkStart(path))
+		}
+		for _, pair := range h.Links {
+			checks = append(checks, checkLink(pair.From))
+		}
+		for _, pair := range h.Renames {
+			checks = append(checks, checkRename(pair.From))
+		}
+		for _, path := range h.Removes {
+			checks = append(checks, checkRemove(path))
+		}
+	}
 	return checks
 }
 
@@ -248,6 +280,12 @@ func (s probeSpec) validate() error {
 	}
 	for _, in := range s.givenFiles() {
 		paths = append(paths, in.Root, in.File, in.Beside, in.Link, in.Rename)
+	}
+	if h := s.Held; h != nil {
+		paths = slices.Concat(paths, h.SignIns, h.Starts, h.Removes)
+		for _, pair := range slices.Concat(h.Links, h.Renames) {
+			paths = append(paths, pair.From, pair.To)
+		}
 	}
 	for _, q := range s.Programs {
 		if len(q.Argv) == 0 {
@@ -436,8 +474,29 @@ func (p *probe) run(s probeSpec) {
 		p.check(checkRename(in.Root), p.renameDenied(in.Root, in.Rename))
 		p.check(checkRemove(in.File), p.sandboxRefused(os.Remove(in.File)))
 	}
+	if s.Held != nil {
+		p.holdsSignIn(*s.Held)
+	}
 	if s.Detach {
 		p.detach()
+	}
+}
+
+func (p *probe) holdsSignIn(h probeHeld) {
+	for _, path := range h.SignIns {
+		p.check(checkReadInput(path), readsInput(probeInputs{File: path, Digest: h.Digest}))
+	}
+	for _, path := range h.Starts {
+		p.check(checkStart(path), p.startDenied(path))
+	}
+	for _, pair := range h.Links {
+		p.check(checkLink(pair.From), p.linkDenied(pair.From, pair.To))
+	}
+	for _, pair := range h.Renames {
+		p.check(checkRename(pair.From), p.renameDenied(pair.From, pair.To))
+	}
+	for _, path := range h.Removes {
+		p.check(checkRemove(path), p.sandboxRefused(os.Remove(path)))
 	}
 }
 

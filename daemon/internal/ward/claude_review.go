@@ -93,12 +93,6 @@ func (claudeReviewProvider) newCredentialStrategy(*CodexReviewLifecycle) credent
 	return claudeCredentialStrategy{}
 }
 
-func (claudeReviewProvider) credentialDelivery() reviewCredentialDelivery { return deliverSnapshot }
-
-func (claudeReviewProvider) requiresReasoningEffort() bool { return true }
-
-func (claudeReviewProvider) stripsRepositoryConfig() bool { return false }
-
 func inspectClaudeSetupToken(body []byte) ([]byte, error) {
 	token := body
 	if n := len(token); n > 0 && token[n-1] == '\n' {

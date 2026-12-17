@@ -129,7 +129,7 @@ func (p *cordonCandidateProver) prove(
 		return "", adoptionFailure(domain.CordonAdoptionProofUnavailable, "configure the candidate's cordon: %w", err)
 	}
 	adapters := p.adapterProof(backend)
-	if !slices.ContainsFunc(adapters.launchProofs(), func(launch cordonedLaunchProof) bool { return launch.vendor == build.Vendor }) {
+	if !slices.ContainsFunc(adapters.launchProofs(ctx), func(launch cordonedLaunchProof) bool { return launch.vendor == build.Vendor }) {
 		return "", adoptionFailure(domain.CordonAdoptionProofUnavailable,
 			"no launch on this host uses the %s CLI, so nothing can prove it", build.Vendor)
 	}
@@ -222,7 +222,7 @@ func proveLaunches(ctx context.Context, adapters *CordonAdapterProof, digest dom
 		}
 		return adoptionFailure(domain.CordonAdoptionProofUnavailable, "%w", err)
 	}
-	for _, launch := range adapters.launchProofs() {
+	for _, launch := range adapters.launchProofs(ctx) {
 		record, found, expected, err := latestAdapterProof(ctx, adapters.Store, launch.proof)
 		if err != nil {
 			return err
@@ -257,12 +257,13 @@ func (p *cordonCandidateProver) confirm(ctx context.Context, started time.Time) 
 	case domain.ConformanceSuperseded, "":
 		return false, nil
 	}
-	standing, unbound, err := p.launchesWithoutProofHere(ctx)
+	launches := p.launchesDecidingAnUpdate(ctx)
+	standing, unbound, err := p.launchesWithoutProofHere(ctx, launches)
 	if err != nil {
 		return false, err
 	}
 	if !standing {
-		return false, p.launchFailedSince(ctx, started)
+		return false, p.launchFailedSince(ctx, launches, started)
 	}
 	if len(unbound) == 0 {
 		return true, nil
@@ -271,8 +272,16 @@ func (p *cordonCandidateProver) confirm(ctx context.Context, started time.Time) 
 	return err == nil, err
 }
 
-func (p *cordonCandidateProver) launchFailedSince(ctx context.Context, started time.Time) error {
-	for _, launch := range p.live.launchProofs() {
+func (p *cordonCandidateProver) launchesDecidingAnUpdate(ctx context.Context) []cordonedLaunchProof {
+	return slices.DeleteFunc(p.live.launchProofs(ctx), func(launch cordonedLaunchProof) bool {
+		return launch.vendor == domain.AgentVendorAntigravity
+	})
+}
+
+func (p *cordonCandidateProver) launchFailedSince(
+	ctx context.Context, launches []cordonedLaunchProof, started time.Time,
+) error {
+	for _, launch := range launches {
 		record, found, _, err := latestAdapterProof(ctx, p.live.Store, launch.proof)
 		if err != nil {
 			return err
@@ -286,16 +295,16 @@ func (p *cordonCandidateProver) launchFailedSince(ctx context.Context, started t
 }
 
 func (p *cordonCandidateProver) unconfirmed(ctx context.Context) ([]cordonedLaunchProof, error) {
-	_, unbound, err := p.launchesWithoutProofHere(ctx)
+	_, unbound, err := p.launchesWithoutProofHere(ctx, p.live.servedLaunches())
 	return unbound, err
 }
 
 func (p *cordonCandidateProver) launchesWithoutProofHere(
-	ctx context.Context,
+	ctx context.Context, launches []cordonedLaunchProof,
 ) (allStand bool, unbound []cordonedLaunchProof, err error) {
 	digest, bindings := p.serving.ConfigurationDigest(), p.live.readStandingBindings()
 	allStand = true
-	for _, launch := range p.live.launchProofs() {
+	for _, launch := range launches {
 		record, found, expected, err := latestAdapterProof(ctx, p.live.Store, launch.proof)
 		if err != nil {
 			return false, nil, err

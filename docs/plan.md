@@ -3742,9 +3742,11 @@ the network. Under it:
   newest version it has accepted, or a build the host pinned before and moved
   off.
 - **Proof comes before the switch.** The candidate passes the full host
-  conformance suite, the adapter launches it would serve, and the pinned-CLI
-  probes required before a version change, on this host and these bytes. Its
-  results never enter the proofs that admit work.
+  conformance suite, the Claude and Codex launches this host would serve, and
+  the pinned-CLI probes required before a version change, on this host and
+  these bytes. Its results never enter the proofs that admit work. An
+  Antigravity launch's proof never decides an update, before the switch or
+  after the restart; a failed one holds only Antigravity's own launches.
 - **The switch waits for running work and yields to every other control.** A
   stop, a pause, an update drain, or any settings change ends or defers it.
   The daemon checks the policy, the settings, the build, and the proof again in

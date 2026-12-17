@@ -1070,9 +1070,10 @@ lists only the names resolved against it. All under `daemon/`:
   the daemon starts on the owner's Google plan with no person behind them:
   `internal/domain/antigravity_call_approval.go` (the call kinds and the
   approval's rules) and `internal/store/antigravity_call_approval.go`
-  (records the approval with its sign-in, ends it, and the gate that
+  (records the approval with its sign-in, ends it, the gate that
   re-checks it against the current sign-in on its own host before each
-  call). `internal/domain/cli_held_home.go` and
+  call, and the choice of the open host whose sign-in a call uses).
+  `internal/domain/cli_held_home.go` and
   `internal/store/cli_held_home.go` join them (one host's home lease and
   reader holds, which keep a sign-in and a run out of the same home, and
   the recorded lapse that closes a host to Antigravity launches), as does
@@ -1081,6 +1082,17 @@ lists only the names resolved against it. All under `daemon/`:
   admitted launch takes a place there) and `internal/engine/readmission.go`
   (re-checks the sign-in of an admitted attempt the driver never started,
   and refuses it or admits it again when that sign-in ended).
+  The calls themselves join them:
+  `internal/daemoncompose/antigravity_sign_in.go` (records a sign-in with its
+  approval under the home's lease, and deletes the new home of one it
+  couldn't record), `internal/daemoncompose/antigravity_call.go` (checks the
+  approval and holds the home around each model list and usage reading),
+  `internal/daemoncompose/cordon_antigravity_review.go` (does the same for a
+  review, until its end is proved),
+  `internal/daemoncompose/antigravity_content.go` (refuses to send Google a
+  repository that GitHub doesn't show an anonymous reader), and
+  `internal/exec/antigravity/` (the judge whose verdict decides which
+  capabilities the cordoned Antigravity review's row proves).
   The review dispute joins them, since it decides which findings Freeside
   routes and replies to on GitHub without a person:
   `internal/domain/review_dispute.go` and
@@ -1221,8 +1233,8 @@ lists only the names resolved against it. All under `daemon/`:
   routing policy's body, not its columns, so the column comparison in
   `scanRoutingPolicy` goes when a unit next changes it.
 - **Usage collector: credential handling Tier A, readings Tier C.**
-  `internal/ward/antigravity_usage_collector.go` calls the provider under an
-  enrollment's credential, so it is Tier A. So is
+  `internal/daemoncompose/antigravity_call.go` starts the provider's CLI on an
+  enrollment's sign-in, so it is Tier A. So is
   `internal/credential/claude_usage_collector.go`, by its path, though it
   makes no request and serves only what writer turns reported.
   The readings it produces, in `internal/usagecollect/`,

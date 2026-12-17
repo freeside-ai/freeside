@@ -1,4 +1,4 @@
-package ward
+package cordon
 
 import (
 	"encoding/json"
@@ -11,17 +11,9 @@ import (
 	"time"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
+	"github.com/freeside-ai/freeside/daemon/internal/runnerio"
 	"github.com/freeside-ai/freeside/daemon/internal/strictjson"
-	"github.com/freeside-ai/freeside/daemon/internal/wardname"
 )
-
-const antigravityUsageHoldWindow = 10 * time.Minute
-
-var antigravityUsageGuest = antigravityGuest{
-	role: wardname.AgyUsage, label: "Antigravity usage guest",
-	command:   []string{antigravityBinary, "usage", "--json"},
-	networked: true, timeout: antigravityGuestTimeout,
-}
 
 type antigravityUsageWindow struct {
 	window   string
@@ -63,26 +55,29 @@ type antigravityUsageBucket struct {
 	ResetTime         string   `json:"reset_time"`
 }
 
-func judgeAntigravityUsage(
-	status int, stdout []byte, request UsageCollectionRequest, observedAt time.Time,
-) (UsageCollection, error) {
-	if status != 0 {
-		return UsageCollection{}, fmt.Errorf("%w: the usage guest exited %d", errAntigravityUsageFailed, status)
+func ReadAntigravityUsage(
+	answer AntigravityAnswer, request runnerio.UsageCollectionRequest, observedAt time.Time,
+) (runnerio.UsageCollection, error) {
+	if answer.ExitCode != 0 {
+		return runnerio.UsageCollection{}, fmt.Errorf("%w: it exited %d", errAntigravityUsageFailed, answer.ExitCode)
 	}
-	return decodeAntigravityUsage(stdout, request, observedAt)
+	if answer.Truncated {
+		return runnerio.UsageCollection{}, errAntigravityUsageUnread
+	}
+	return decodeAntigravityUsage(answer.Stdout, request, observedAt)
 }
 
 func decodeAntigravityUsage(
-	stdout []byte, request UsageCollectionRequest, observedAt time.Time,
-) (UsageCollection, error) {
+	stdout []byte, request runnerio.UsageCollectionRequest, observedAt time.Time,
+) (runnerio.UsageCollection, error) {
 	var answer antigravityUsageAnswer
 	if err := strictjson.DecodeAllowingUnknownFields(
-		stdout, &answer, strictjson.RejectInvalidUTF8, strictjson.Limit(antigravityOutputCap),
+		stdout, &answer, strictjson.RejectInvalidUTF8, strictjson.Limit(MaxAntigravityAnswer),
 	); err != nil {
-		return UsageCollection{}, errAntigravityUsageUnread
+		return runnerio.UsageCollection{}, errAntigravityUsageUnread
 	}
 	if err := refuseSpentAntigravityUsage(answer); err != nil {
-		return UsageCollection{}, err
+		return runnerio.UsageCollection{}, err
 	}
 	var (
 		windows []domain.WindowReading
@@ -96,7 +91,7 @@ func decodeAntigravityUsage(
 			reading, ok := antigravityBucketReading(bucket, request, observedAt)
 			switch {
 			case tracked && (!ok || seen[reading.Window]):
-				return UsageCollection{}, errAntigravityUsageUnread
+				return runnerio.UsageCollection{}, errAntigravityUsageUnread
 			case ok:
 				seen[reading.Window] = true
 				windows = append(windows, reading)
@@ -108,9 +103,9 @@ func decodeAntigravityUsage(
 		}
 	}
 	if len(windows) == 0 {
-		return UsageCollection{}, errAntigravityUsageNoWindow
+		return runnerio.UsageCollection{}, errAntigravityUsageNoWindow
 	}
-	return UsageCollection{
+	return runnerio.UsageCollection{
 		Availability: domain.AvailabilitySupported,
 		Windows:      windows,
 		Detail:       antigravityUsageDetail(dropped, unnamed),
@@ -128,11 +123,11 @@ func refuseSpentAntigravityUsage(answer antigravityUsageAnswer) error {
 		if !strings.HasSuffix(name, "_tokens") {
 			continue
 		}
-		var count float64
-		if err := json.Unmarshal(raw, &count); err != nil {
+		var count *float64
+		if err := json.Unmarshal(raw, &count); err != nil || count == nil {
 			return errAntigravityUsageUnread
 		}
-		if count != 0 {
+		if *count != 0 {
 			return errAntigravityUsageSpent
 		}
 	}
@@ -140,7 +135,7 @@ func refuseSpentAntigravityUsage(answer antigravityUsageAnswer) error {
 }
 
 func antigravityBucketReading(
-	bucket antigravityUsageBucket, request UsageCollectionRequest, observedAt time.Time,
+	bucket antigravityUsageBucket, request runnerio.UsageCollectionRequest, observedAt time.Time,
 ) (domain.WindowReading, bool) {
 	known, ok := antigravityUsageWindows[bucket.ID]
 	if !ok || bucket.Window != known.cliLabel || bucket.RemainingFraction == nil {

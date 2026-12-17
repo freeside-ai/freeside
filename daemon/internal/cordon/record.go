@@ -83,15 +83,22 @@ const (
 	kindProbe       launchKind = "probe"
 	kindReview      launchKind = "review"
 	kindCodexReview launchKind = "codex_review"
+
+	kindAntigravityReview launchKind = "antigravity_review"
+	kindAntigravityCall   launchKind = "antigravity_call"
 )
 
-var allLaunchKinds = []launchKind{kindWriter, kindCheck, kindProbe, kindReview, kindCodexReview}
+var allLaunchKinds = []launchKind{
+	kindWriter, kindCheck, kindProbe, kindReview, kindCodexReview, kindAntigravityReview, kindAntigravityCall,
+}
 
-func (k launchKind) takesAgentInput() bool { return k == kindWriter || k == kindReview }
+func (k launchKind) isReview() bool {
+	return k == kindReview || k == kindCodexReview || k == kindAntigravityReview
+}
 
 func (k launchKind) valid() bool {
 	switch k {
-	case kindWriter, kindCheck, kindProbe, kindReview, kindCodexReview:
+	case kindWriter, kindCheck, kindProbe, kindReview, kindCodexReview, kindAntigravityReview, kindAntigravityCall:
 		return true
 	default:
 		return false

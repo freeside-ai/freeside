@@ -65,7 +65,7 @@ func NewCodexReviewSource(cfg CodexReviewSourceConfig) (*CodexReviewSource, erro
 	if cfg.Journal == nil || cfg.Review.Journal != cfg.Journal ||
 		cfg.Review.VolumeLifecycleLeaser == nil || cfg.WorkspaceSizeMB <= 0 ||
 		cfg.AuthIdentityID == "" ||
-		(cfg.AuthSnapshot == "") != (cfg.provider.credentialDelivery() == deliverCLIHeldHome) ||
+		cfg.AuthSnapshot == "" ||
 		cfg.InstructionArtifacts == nil ||
 		!contentaddr.Valid(string(cfg.ConfigurationDigest)) || cfg.CostOwner == "" {
 		return nil, errors.New("codex review source: incomplete configuration")
@@ -127,7 +127,6 @@ type reviewLaunch struct {
 	identity   domain.AuthIdentityID
 	snapshot   string
 	credential *ReviewCredential
-	home       *ReviewHome
 }
 
 func (s *CodexReviewSource) requestLaunch(ctx context.Context, req exec.ReviewRequest) (reviewLaunch, error) {
@@ -135,18 +134,6 @@ func (s *CodexReviewSource) requestLaunch(ctx context.Context, req exec.ReviewRe
 	admission := req.Admission
 	launch.review.Model = admission.AgentBinding.RouteModelID
 	launch.review.ReasoningEffort = admission.AgentBinding.NativeEffort
-	if s.reviewProvider().credentialDelivery() == deliverCLIHeldHome {
-		home := ReviewHome{
-			EnrollmentID: admission.AgentBinding.EnrollmentID,
-			Generation:   admission.AgentBinding.EnrollmentGeneration,
-			Volume:       admission.AgentBinding.AuthStoreVolume,
-		}
-		if err := home.validate(); err != nil {
-			return reviewLaunch{}, fmt.Errorf("the admission names no CLI-held home: %w", err)
-		}
-		launch.identity, launch.snapshot, launch.home = admission.AuthIdentityID, "", &home
-		return launch, nil
-	}
 	if admission.AuthIdentityID == s.cfg.AuthIdentityID {
 		return launch, nil
 	}
@@ -229,18 +216,11 @@ func (s *CodexReviewSource) startRequestedReview(
 	candidate := domain.BaseRevision{
 		Repo: req.Repo, RepositoryID: req.RepositoryID, BaseRef: req.BaseRef, BaseSHA: req.HeadSHA,
 	}
-	var removedPaths []string
-	if s.reviewProvider().stripsRepositoryConfig() {
-		removedPaths, err = antigravityReviewRemovalSet(ctx, req.Workspace, req.HeadSHA, s.cfg.Lifecycle.cfg.ScratchParent)
-		if err != nil {
-			return &exec.ReviewSourceFailure{Class: removalSetFailureClass(err), Err: err}
-		}
-	}
 	workspace, err := s.cfg.Journal.GetCodexReviewWorkspaceBinding(ctx, string(id))
 	if errors.Is(err, ErrCodexReviewWorkspaceNotFound) ||
 		(err == nil && workspace.CreationFingerprint == "") {
 		workspace, err = s.cfg.Lifecycle.prepareReviewWorkspace(
-			ctx, s.cfg.Journal, string(id), req.Workspace, candidate, s.cfg.WorkspaceSizeMB, removedPaths,
+			ctx, s.cfg.Journal, string(id), req.Workspace, candidate, s.cfg.WorkspaceSizeMB,
 		)
 	}
 	if err != nil {
@@ -274,10 +254,10 @@ func (s *CodexReviewSource) startRequestedReview(
 		ExpectedHead: req.HeadSHA, ExpectedBase: expectedBase,
 		Prompt:   s.reviewProvider().reviewPrompt(req),
 		Boundary: CodexReviewFreshStart, AuthMode: s.cfg.AuthMode,
-		AuthIdentityID: run.identity, AuthSnapshot: run.snapshot, Credential: run.credential, Home: run.home,
+		AuthIdentityID: run.identity, AuthSnapshot: run.snapshot, Credential: run.credential,
 		Instructions: instructions, InstructionFile: instructionFile,
 		InstructionBinding: req.Instructions, ConfigurationDigest: s.cfg.ConfigurationDigest,
-		Inputs: codexReviewLaunchInputs(req.Inputs), RemovedPaths: removedPaths,
+		Inputs: codexReviewLaunchInputs(req.Inputs),
 	})
 	if err != nil {
 		if classifyCodexLaunchFailure(err) == domain.ReviewFailureTransient {
@@ -797,7 +777,7 @@ func newCodexReviewConfigurationEnvelope(
 ) (codexReviewConfigurationEnvelope, error) {
 	if cfg.WorkspaceTarget == "" || !digestPinnedImagePattern.MatchString(cfg.ApprovedImage) ||
 		!digestPinnedImagePattern.MatchString(cfg.ObserverImage) || cfg.Model == "" ||
-		(cfg.ReasoningEffort == "" && provider.requiresReasoningEffort()) || len(cfg.ProviderEndpoints) == 0 ||
+		cfg.ReasoningEffort == "" || len(cfg.ProviderEndpoints) == 0 ||
 		workspaceSizeMB <= 0 || !authMode.Valid() || !provider.acceptsAuthMode(authMode) ||
 		authIdentityID == "" || costOwner == "" {
 		return codexReviewConfigurationEnvelope{}, ErrInvalidCodexReviewSpec

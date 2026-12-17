@@ -38,6 +38,7 @@ type cordonLauncher interface {
 	DeviceHold(ctx context.Context, runID string) (*cordon.DeviceHold, error)
 	ReadLiveTranscript(ctx context.Context, runID string, offset int64, maxBytes int) ([]byte, error)
 	Leftovers(context.Context) (cordon.Leftovers, error)
+	AntigravityCall(context.Context, cordon.AntigravityCallRequest) (cordon.AntigravityAnswer, error)
 }
 
 type cordonGate struct {

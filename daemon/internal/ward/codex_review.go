@@ -91,7 +91,7 @@ func codexAuthProviderEndpoints(m CodexAuthMode) []string {
 	case CodexAuthSetupToken:
 		return []string{"api.anthropic.com:443"}
 	case CodexAuthCLIHeld:
-		return slices.Clone(antigravityEgressHosts)
+		return nil
 	}
 	return nil
 }
@@ -113,7 +113,6 @@ type CodexReviewConfig struct {
 	Now                         func() time.Time
 	Journal                     CodexReviewJournal
 	VolumeLifecycleLeaser       CodexReviewVolumeLifecycleLeaser
-	CLIHeldHome                 CLIHeldHomeGate
 }
 
 type CodexReviewVolumeLifecycleLeaser interface {
@@ -279,7 +278,6 @@ type CodexReviewSpec struct {
 	AuthIdentityID       domain.AuthIdentityID
 	AuthSnapshot         string
 	Credential           *ReviewCredential
-	Home                 *ReviewHome
 	Instructions         VendorInstructions
 	InstructionFile      string
 	InstructionBinding   exec.ReviewInstructionBinding
@@ -363,18 +361,6 @@ type CodexReviewJournalBinding struct {
 	InputsObserverFingerprint         string `json:"inputs_observer_fingerprint,omitempty"`
 	InputsPreStartObserverFingerprint string `json:"inputs_pre_start_observer_fingerprint,omitempty"`
 	InputsReadOnly                    bool   `json:"inputs_read_only,omitempty"`
-
-	HomeEnrollmentID domain.ClientEnrollmentID `json:"home_enrollment_id,omitempty"`
-	HomeGeneration   int                       `json:"home_generation,omitempty"`
-	HomeVolume       string                    `json:"home_volume,omitempty"`
-	HomeReadOnly     bool                      `json:"home_read_only,omitempty"`
-}
-
-func (b CodexReviewJournalBinding) reviewHome() *ReviewHome {
-	if b.HomeVolume == "" {
-		return nil
-	}
-	return &ReviewHome{EnrollmentID: b.HomeEnrollmentID, Generation: b.HomeGeneration, Volume: b.HomeVolume}
 }
 
 func BuildCodexReviewShadowObserverSpec(
@@ -568,7 +554,7 @@ func observeReviewSnapshot(
 		observerCreationFingerprint, observerOwnershipLabel,
 	)
 	authDigest, instructionDigest, err := parseCodexReviewSnapshotProof(
-		proof, observerOwnershipLabel.Value, provider.snapshotCredentialName() != "",
+		proof, observerOwnershipLabel.Value,
 	)
 	if err != nil {
 		return CodexReviewSnapshotObservation{}, err
@@ -581,18 +567,12 @@ func observeReviewSnapshot(
 }
 
 func snapshotEntriesListing(credentialName, instructionName string) string {
-	if credentialName == "" {
-		return "./" + instructionName
-	}
 	entries := []string{"./" + credentialName, "./" + instructionName}
 	slices.Sort(entries)
 	return strings.Join(entries, "\n")
 }
 
 func codexReviewSnapshotObserverScript(nonce, targetPath, proofPath, credentialName, instructionName string) string {
-	if credentialName == "" {
-		return instructionOnlySnapshotObserverScript(nonce, targetPath, proofPath, instructionName)
-	}
 	target := shellQuote(targetPath)
 	auth := shellQuote(targetPath + "/" + credentialName)
 	instr := shellQuote(targetPath + "/" + instructionName)
@@ -609,21 +589,7 @@ func codexReviewSnapshotObserverScript(nonce, targetPath, proofPath, credentialN
 		shellQuote(nonce) + " \"$valid\" \"$authsum\" \"$instrsum\" > " + proof
 }
 
-func instructionOnlySnapshotObserverScript(nonce, targetPath, proofPath, instructionName string) string {
-	target := shellQuote(targetPath)
-	instr := shellQuote(targetPath + "/" + instructionName)
-	proof := shellQuote(proofPath)
-	return "set -u; LC_ALL=C; export LC_ALL; valid=invalid; instrsum=; " +
-		"entries=\"$(cd " + target + " 2>/dev/null && find . ! -name . -print | sort)\"; " +
-		"if [ \"$entries\" = '" + snapshotEntriesListing("", instructionName) + "' ] && " +
-		"[ -f " + instr + " ] && [ ! -L " + instr + " ]; then " +
-		"instrsum=\"$(sha256sum " + instr + " | cut -d' ' -f1)\"; " +
-		"if [ -n \"$instrsum\" ]; then valid=valid; fi; fi; " +
-		"printf 'nonce=%s\\nvalid=%s\\ninstr=sha256:%s\\n' " +
-		shellQuote(nonce) + " \"$valid\" \"$instrsum\" > " + proof
-}
-
-func parseCodexReviewSnapshotProof(proof []byte, nonce string, wantAuth bool) (string, string, error) {
+func parseCodexReviewSnapshotProof(proof []byte, nonce string) (string, string, error) {
 	if len(proof) == 0 || len(proof) > maxBaseProofBytes {
 		return "", "", failf(CheckCredentialSeparation, "Codex review snapshot proof has an invalid size")
 	}
@@ -649,7 +615,7 @@ func parseCodexReviewSnapshotProof(proof []byte, nonce string, wantAuth bool) (s
 			}
 			valid = true
 		case "auth":
-			if !wantAuth || authDigest != "" || !contentaddr.Valid(value) {
+			if authDigest != "" || !contentaddr.Valid(value) {
 				return "", "", failf(CheckCredentialSeparation, "Codex review snapshot proof auth digest is invalid")
 			}
 			authDigest = value
@@ -660,16 +626,13 @@ func parseCodexReviewSnapshotProof(proof []byte, nonce string, wantAuth bool) (s
 			instructionDigest = value
 		}
 	}
-	if !sawNonce || !valid || (authDigest == "") == wantAuth || instructionDigest == "" {
+	if !sawNonce || !valid || authDigest == "" || instructionDigest == "" {
 		return "", "", failf(CheckCredentialSeparation, "Codex review snapshot proof is incomplete")
 	}
 	return authDigest, instructionDigest, nil
 }
 
 func codexReviewSnapshotSeederScript(cfg Config, volumeTarget, credentialName, instructionName string) string {
-	if credentialName == "" {
-		return instructionOnlySnapshotSeederScript(cfg, volumeTarget, instructionName)
-	}
 	ready := shellQuote(path.Join(cfg.SeedReadyDir, seedReadyFile))
 	stage := shellQuote(cfg.SeedStageDir)
 	stageAuth := shellQuote(cfg.SeedStageDir + "/" + credentialName)
@@ -691,30 +654,12 @@ func codexReviewSnapshotSeederScript(cfg Config, volumeTarget, credentialName, i
 		"cp " + stageInstr + " " + volInstr + "; sync"
 }
 
-func instructionOnlySnapshotSeederScript(cfg Config, volumeTarget, instructionName string) string {
-	ready := shellQuote(path.Join(cfg.SeedReadyDir, seedReadyFile))
-	stage := shellQuote(cfg.SeedStageDir)
-	stageInstr := shellQuote(cfg.SeedStageDir + "/" + instructionName)
-	volInstr := shellQuote(volumeTarget + "/" + instructionName)
-	lostFound := shellQuote(volumeTarget + "/" + lostFoundDir)
-	ticks := seederScriptTicks(cfg)
-	return "set -eu; i=0; " +
-		"while [ ! -f " + ready + " ]; do " +
-		"i=$((i+1)); if [ \"$i\" -gt " + fmt.Sprintf("%d", ticks) + " ]; then exit 91; fi; " +
-		"sleep 1; done; " +
-		"staged=\"$(cd " + stage + " && find . ! -name . -print | sort)\"; " +
-		"if [ \"$staged\" != '" + snapshotEntriesListing("", instructionName) + "' ]; then exit 92; fi; " +
-		"if [ ! -f " + stageInstr + " ] || [ -L " + stageInstr + " ]; then exit 94; fi; " +
-		"rm -rf " + lostFound + "; " +
-		"cp " + stageInstr + " " + volInstr + "; sync"
-}
-
 func BuildCodexReviewWorkspaceObserverSpec(
 	cfg CodexReviewConfig,
 	runID, volume string,
 	ownershipLabel Label,
 ) (ContainerSpec, error) {
-	return buildReviewWorkspaceObserverSpec(codexReviewProvider{}, cfg, runID, volume, ownershipLabel, nil)
+	return buildReviewWorkspaceObserverSpec(codexReviewProvider{}, cfg, runID, volume, ownershipLabel)
 }
 
 func buildReviewWorkspaceObserverSpec(
@@ -722,11 +667,7 @@ func buildReviewWorkspaceObserverSpec(
 	cfg CodexReviewConfig,
 	runID, volume string,
 	ownershipLabel Label,
-	removedPaths []string,
 ) (ContainerSpec, error) {
-	if err := checkReviewRemovedPaths(provider, removedPaths); err != nil {
-		return ContainerSpec{}, err
-	}
 	switch {
 	case !runIDPattern.MatchString(runID):
 		return ContainerSpec{}, fmt.Errorf("%w: RunID is invalid", ErrInvalidCodexReviewSpec)
@@ -745,18 +686,13 @@ func buildReviewWorkspaceObserverSpec(
 		WorkspaceTarget: cfg.WorkspaceTarget,
 		BaseProofPath:   codexWorkspaceProofPath,
 	}
-	strips := provider.stripsRepositoryConfig()
-	script := observerScriptWith(observerCfg, ownershipLabel.Value, strips) + "; " +
+	script := observerScript(observerCfg, ownershipLabel.Value) + "; " +
 		codexWorkspaceAgentsProbeScript(cfg.WorkspaceTarget, codexWorkspaceProofPath)
-	command := []string{"sh", "-c", script}
-	if strips {
-		command = append(append(command, "sh"), removedPaths...)
-	}
 	return ContainerSpec{
 		Size:            DefaultLaunchSize(LaunchReview),
 		Name:            codexReviewWorkspaceObserverName(runID),
 		Image:           cfg.ObserverImage,
-		Command:         command,
+		Command:         []string{"sh", "-c", script},
 		NetworkDisabled: true,
 		Mounts: []Mount{{
 			Type: MountVolume, Source: volume, Target: cfg.WorkspaceTarget, ReadOnly: true,
@@ -774,7 +710,7 @@ func ObserveCodexReviewWorkspace(
 	proof []byte,
 ) (CodexReviewWorkspaceObservation, error) {
 	return observeReviewWorkspace(
-		codexReviewProvider{}, cfg, runID, volume, expectedHead, nil,
+		codexReviewProvider{}, cfg, runID, volume, expectedHead,
 		workspaceOwnershipLabel, observerOwnershipLabel, volumeReport, observerReport, proof,
 	)
 }
@@ -783,14 +719,13 @@ func observeReviewWorkspace(
 	provider reviewProvider,
 	cfg CodexReviewConfig,
 	runID, volume, expectedHead string,
-	removedPaths []string,
 	workspaceOwnershipLabel, observerOwnershipLabel Label,
 	volumeReport VolumeSummary,
 	observerReport InspectReport,
 	proof []byte,
 ) (CodexReviewWorkspaceObservation, error) {
 	spec, err := buildReviewWorkspaceObserverSpec(
-		provider, cfg, runID, volume, observerOwnershipLabel, removedPaths,
+		provider, cfg, runID, volume, observerOwnershipLabel,
 	)
 	if err != nil {
 		return CodexReviewWorkspaceObservation{}, err
@@ -943,7 +878,7 @@ func buildReviewAgentSpec(
 		)
 	}
 
-	wantAuthDigest := reviewAuthDigest(provider, authBody)
+	wantAuthDigest := reviewAuthDigest(authBody)
 	instructionSum := sha256.Sum256(instructionBody)
 	wantInstructionDigest := contentaddr.Format(instructionSum[:])
 	if req.Snapshot.authDigest != wantAuthDigest || req.Snapshot.instructionDigest != wantInstructionDigest {
@@ -969,11 +904,6 @@ func buildReviewAgentSpec(
 	if len(req.Inputs) > 0 {
 		mounts = append(mounts, Mount{
 			Type: MountVolume, Source: req.InputVolume.volume, Target: InputFilesTarget, ReadOnly: true,
-		})
-	}
-	if req.Home != nil {
-		mounts = append(mounts, Mount{
-			Type: MountVolume, Source: req.Home.Volume, Target: provider.homeTarget(), ReadOnly: true,
 		})
 	}
 	spec := ContainerSpec{
@@ -1009,7 +939,7 @@ func buildReviewAgentSpec(
 		AuthSnapshotDigest:              wantAuthDigest,
 		AccessTokenExpiresAt:            accessExpiry,
 		AuthReadOnly:                    true,
-		AuthStoreMutationLeaseRequired:  req.Home == nil,
+		AuthStoreMutationLeaseRequired:  true,
 		InstructionDigest:               req.Instructions.Digest,
 		InstructionCompositionVersion:   req.InstructionBinding.CompositionVersion,
 		HostInstructionDigest:           cloneOptionalDigest(req.InstructionBinding.HostDigest),
@@ -1035,7 +965,7 @@ func buildReviewAgentSpec(
 		ProviderNetworkGateway:          req.Network.gateway,
 		ProviderNetworkSubnet:           req.Network.subnet,
 		ProviderProxyAuthority:          req.Network.proxyAuthority,
-		RefreshEndpointReachable:        req.Home != nil,
+		RefreshEndpointReachable:        false,
 		PublicationCredentials:          false,
 		LauncherEnvironmentDigest:       digestEnvironment(env),
 		CommandDigest:                   digestStrings(command),
@@ -1049,12 +979,6 @@ func buildReviewAgentSpec(
 		binding.InputsObserverImage = req.InputVolume.observerImage
 		binding.InputsObserverFingerprint = req.InputVolume.observerFingerprint
 		binding.InputsReadOnly = true
-	}
-	if req.Home != nil {
-		binding.HomeEnrollmentID = req.Home.EnrollmentID
-		binding.HomeGeneration = req.Home.Generation
-		binding.HomeVolume = req.Home.Volume
-		binding.HomeReadOnly = true
 	}
 	if err := validateReviewAgentSpec(provider, cfg, req, spec, binding); err != nil {
 		return ContainerSpec{}, CodexReviewJournalBinding{}, err
@@ -1087,7 +1011,7 @@ func (b CodexReviewJournalBinding) validate(
 		b.PublicationCredentials {
 		return errors.New("codex review journal posture is invalid")
 	}
-	if err := b.validateCredentialPosture(provider); err != nil {
+	if err := b.validateCredentialPosture(); err != nil {
 		return err
 	}
 	if !runIDPattern.MatchString(b.WorkspaceSourceRunID) ||
@@ -1164,25 +1088,12 @@ func (b CodexReviewJournalBinding) validate(
 	return nil
 }
 
-func (b CodexReviewJournalBinding) validateCredentialPosture(provider reviewProvider) error {
-	switch provider.credentialDelivery() {
-	case deliverSnapshot:
-		if b.AuthMode == CodexAuthCLIHeld || !b.AuthStoreMutationLeaseRequired || b.RefreshEndpointReachable ||
-			!contentaddr.Valid(b.AuthSnapshotDigest) || b.HomeEnrollmentID != "" || b.HomeGeneration != 0 ||
-			b.HomeVolume != "" || b.HomeReadOnly {
-			return errors.New("codex review journal credential posture is invalid")
-		}
-		return nil
-	case deliverCLIHeldHome:
-		home := b.reviewHome()
-		if b.AuthMode != CodexAuthCLIHeld || b.AuthStoreMutationLeaseRequired || !b.RefreshEndpointReachable ||
-			b.AuthSnapshotDigest != "" || b.AccessTokenExpiresAt != nil || home == nil || home.validate() != nil ||
-			!b.HomeReadOnly {
-			return errors.New("codex review journal CLI-held home posture is invalid")
-		}
-		return nil
+func (b CodexReviewJournalBinding) validateCredentialPosture() error {
+	if b.AuthMode == CodexAuthCLIHeld || !b.AuthStoreMutationLeaseRequired || b.RefreshEndpointReachable ||
+		!contentaddr.Valid(b.AuthSnapshotDigest) {
+		return errors.New("codex review journal credential posture is invalid")
 	}
-	return errors.New("codex review provider names no credential delivery")
+	return nil
 }
 
 func (b CodexReviewJournalBinding) validateInputs(requirePreStartObservation bool) error {
@@ -1275,7 +1186,7 @@ func validateCodexReviewRequest(provider reviewProvider, cfg CodexReviewConfig, 
 	case slices.Contains(cfg.ProviderEndpoints, "auth.openai.com:443"):
 		return fmt.Errorf("%w: refresh endpoint is forbidden in the review profile", ErrInvalidCodexReviewSpec)
 	}
-	if err := checkReviewCredentialSource(provider, req.AuthMode, req.AuthSnapshot, req.Credential, req.Home); err != nil {
+	if err := checkReviewCredentialSource(req.AuthSnapshot, req.Credential); err != nil {
 		return err
 	}
 	if _, err := proxyAddress(cfg.ProxyURL); err != nil {
@@ -1514,6 +1425,12 @@ func codexReviewNames(runID string) codexReviewResourceNames {
 func reviewNames(provider reviewProvider, runID string) codexReviewResourceNames {
 	names := codexReviewNames(runID)
 	names.reviewContainer = reviewContainerName(provider, runID)
+	return names
+}
+
+func retiredAntigravityReviewNames(runID string) codexReviewResourceNames {
+	names := codexReviewNames(runID)
+	names.reviewContainer = wardname.Name(wardname.ReviewPrefix, runID, wardname.Agy)
 	return names
 }
 
@@ -1792,7 +1709,7 @@ func validateReviewAgentSpec(
 	if expires != nil && expires.Sub(cfg.Now()) < cfg.AccessTokenLifetimeFloor {
 		return failf(CheckCredentialSeparation, "Codex review access token fell below its lifetime floor")
 	}
-	wantAuthDigest := reviewAuthDigest(provider, authBody)
+	wantAuthDigest := reviewAuthDigest(authBody)
 	instructionSum := sha256.Sum256(instructionBody)
 	wantInstructionDigest := contentaddr.Format(instructionSum[:])
 	if req.Snapshot.authDigest != wantAuthDigest || req.Snapshot.instructionDigest != wantInstructionDigest {
@@ -1811,24 +1728,15 @@ func validateReviewAgentSpec(
 		return failf(CheckControlPlaneIsolation, "Codex review environment is malformed or duplicates a key")
 	}
 	wantTargets := codexAgentsShadowTargets(cfg.WorkspaceTarget, req.Workspace.agentsEntry)
-	inputMounts, homeMounts := 0, 0
+	inputMounts := 0
 	if len(req.Inputs) > 0 {
 		inputMounts = 1
 	}
-	if req.Home != nil {
-		homeMounts = 1
-	}
-	if len(spec.Mounts) != 2+len(wantTargets)+inputMounts+homeMounts {
+	if len(spec.Mounts) != 2+len(wantTargets)+inputMounts {
 		return failf(CheckControlPlaneIsolation, "Codex review carries an unexpected mount count")
 	}
-	if homeMounts == 1 {
-		m := spec.Mounts[len(spec.Mounts)-1]
-		if m.Type != MountVolume || m.Source != req.Home.Volume || m.Target != provider.homeTarget() || !m.ReadOnly {
-			return failf(CheckCredentialSeparation, "Codex review home is not the admitted read-only mount")
-		}
-	}
 	if inputMounts == 1 {
-		m := spec.Mounts[len(spec.Mounts)-1-homeMounts]
+		m := spec.Mounts[len(spec.Mounts)-1]
 		if m.Type != MountVolume || m.Source != req.InputVolume.volume || m.Target != InputFilesTarget || !m.ReadOnly {
 			return failf(CheckControlPlaneIsolation, "Codex review input volume is not the admitted read-only mount")
 		}
@@ -1864,9 +1772,9 @@ func validateReviewAgentSpec(
 		binding.WorkspaceObserverImage != req.Workspace.observerImage ||
 		binding.WorkspaceObserverFingerprint != req.Workspace.observerFingerprint ||
 		binding.WorkspacePreStartObserverFingerprint != "" ||
-		!binding.WorkspaceReadOnly || !binding.AuthReadOnly || binding.AuthStoreMutationLeaseRequired != (req.Home == nil) ||
+		!binding.WorkspaceReadOnly || !binding.AuthReadOnly || !binding.AuthStoreMutationLeaseRequired ||
 		!binding.InstructionReadOnly ||
-		!binding.AgentsShadowReadOnly || binding.RefreshEndpointReachable != (req.Home != nil) ||
+		!binding.AgentsShadowReadOnly || binding.RefreshEndpointReachable ||
 		binding.PublicationCredentials ||
 		binding.HomeTarget != provider.homeTarget() || binding.CodexHomeTarget != provider.configHomeTarget() ||
 		binding.AuthMode != req.AuthMode || binding.AuthIdentityID != req.AuthIdentityID ||
@@ -1896,7 +1804,6 @@ func validateReviewAgentSpec(
 		binding.CommandDigest != digestStrings(wantCommand) ||
 		binding.ConfigurationDigest != req.ConfigurationDigest ||
 		!reviewInputsBindingMatches(binding, req) ||
-		!sameReviewHome(binding.reviewHome(), req.Home) || binding.HomeReadOnly != (req.Home != nil) ||
 		!contentaddr.Valid(string(binding.InstructionDigest)) {
 		return failf(CheckControlPlaneIsolation, "Codex review journal binding diverged from the admitted topology")
 	}
@@ -1915,22 +1822,9 @@ func reviewInputsBindingMatches(binding CodexReviewJournalBinding, req CodexRevi
 		binding.InputsPreStartObserverFingerprint == "" && binding.InputsReadOnly
 }
 
-func reviewAuthDigest(provider reviewProvider, authBody []byte) string {
-	switch provider.credentialDelivery() {
-	case deliverSnapshot:
-		sum := sha256.Sum256(authBody)
-		return contentaddr.Format(sum[:])
-	case deliverCLIHeldHome:
-		return ""
-	}
-	return "invalid"
-}
-
-func sameReviewHome(a, b *ReviewHome) bool {
-	if a == nil || b == nil {
-		return a == nil && b == nil
-	}
-	return *a == *b
+func reviewAuthDigest(authBody []byte) string {
+	sum := sha256.Sum256(authBody)
+	return contentaddr.Format(sum[:])
 }
 
 func sameOptionalTime(a, b *time.Time) bool {

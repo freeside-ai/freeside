@@ -781,6 +781,16 @@ func (r *proofReviewer) CodexReviewPaths(runID string) cordon.CodexReviewPaths {
 
 func (r *proofReviewer) HasCodexCLI() bool { return !r.noCodexCLI }
 
+func (r *proofReviewer) AntigravityReview(context.Context, cordon.AntigravityReviewRequest) (cordon.LaunchResult, error) {
+	return cordon.LaunchResult{}, errors.New("no Antigravity launch is expected")
+}
+
+func (r *proofReviewer) HasAntigravityCLI() bool { return false }
+
+func (r *proofReviewer) AntigravityReviewMarkerPaths(runID string) []string {
+	return []string{filepath.Join(r.root, runID, "marker")}
+}
+
 func (r *proofReviewer) RecoverReview(context.Context, string) (cordon.LaunchResult, error) {
 	return cordon.LaunchResult{}, nil
 }

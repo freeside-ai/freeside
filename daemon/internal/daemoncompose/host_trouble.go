@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -307,12 +308,16 @@ func (u unservedCLIUpdate) sentence() string {
 }
 
 func (u unservedCLIUpdate) reviewNotice() hostTroubleNotice {
+	var approval string
+	if slices.Contains(u.reviews, domain.AgentVendorAntigravity) {
+		approval = " The Antigravity launch proves only under a sign-in that approves `proof_launch`."
+	}
 	return hostTroubleNotice{
 		key:       hostTroubleItemPrefix + "unproved-reviews-" + string(domain.DaemonHostID),
 		condition: domain.ExecutionHostProofNotCurrent,
 		reason: fmt.Sprintf("The daemon holds reviews that run the %v CLI, because their launch isn't proved on the "+
 			"running builds.%s Fix what it names, then restart the daemon with `freesided execution pause` and "+
-			"`freesided execution resume` to prove it again. This closes once the launch proves.", u.reviews, u.sentence()),
+			"`freesided execution resume` to prove it again. This closes once the launch proves.%s", u.reviews, u.sentence(), approval),
 	}
 }
 

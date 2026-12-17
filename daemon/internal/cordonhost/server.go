@@ -28,6 +28,7 @@ type served interface {
 	Started(context.Context, string) (bool, error)
 	DeviceHold(context.Context, string) (*cordon.DeviceHold, error)
 	ReadLiveTranscript(ctx context.Context, runID string, offset int64, maxBytes int) ([]byte, error)
+	AntigravityCall(context.Context, cordon.AntigravityCallRequest) (cordon.AntigravityAnswer, error)
 	Leftovers(context.Context) (cordon.Leftovers, error)
 	RequestCancellation(context.Context, string) error
 	SendMessage(context.Context, string, int64, string, string) error
@@ -346,7 +347,7 @@ func (s *Server) handle(c *connection, req frame) (*replyBody, string) {
 		staged, refusal = s.receiveCheck(c.conn, req.Check)
 	case kindHello, kindCancel, kindRecord, kindRecorded, kindStarted, kindRequestCancellation, kindRecover,
 		kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold,
-		kindLeftovers, kindMessage, kindReadTranscript, kindReply:
+		kindLeftovers, kindMessage, kindReadTranscript, kindAntigravityCall, kindReply:
 	}
 	if refusal != nil {
 		return refusal, ""
@@ -390,6 +391,8 @@ func (s *Server) handle(c *connection, req frame) (*replyBody, string) {
 		return s.leftovers(ctx), ""
 	case kindReadTranscript:
 		return s.readTranscript(ctx, req.ReadTranscript), ""
+	case kindAntigravityCall:
+		return s.antigravityCall(ctx, req.RunnerClass, req.Antigravity), ""
 	case kindRequestCancellation:
 		return refuse(s.backend.RequestCancellation(ctx, req.RunID)), ""
 	case kindMessage:
@@ -421,6 +424,30 @@ func (s *Server) readTranscript(ctx context.Context, req *transcriptReadBody) *r
 		return refuse(err)
 	}
 	return &replyBody{LiveTranscript: &liveTranscriptBody{Bytes: data}}
+}
+
+func (s *Server) antigravityCall(ctx context.Context, class domain.RunnerBackendClass, req *antigravityCallBody) *replyBody {
+	b, err := s.serving(class)
+	if err != nil {
+		return refuse(err)
+	}
+	home, err := cordon.ParseAntigravityHome(req.Home)
+	if err != nil {
+		return refuse(err)
+	}
+	answer, err := b.AntigravityCall(ctx, cordon.AntigravityCallRequest{
+		Home: home, Operation: req.Operation, RequireProof: req.RequireProof,
+	})
+	var blocked *cordon.BlockedError
+	if errors.As(err, &blocked) {
+		return refuse(fmt.Errorf("%w: %s", cordon.ErrRunEndUnproven, blocked.Error()))
+	}
+	if err != nil {
+		return refuse(err)
+	}
+	return &replyBody{Antigravity: &antigravityAnswerBody{
+		ExitCode: answer.ExitCode, Stdout: answer.Stdout, Truncated: answer.Truncated, SignedOut: answer.SignedOut,
+	}}
 }
 
 func (s *Server) serving(class domain.RunnerBackendClass) (served, error) {

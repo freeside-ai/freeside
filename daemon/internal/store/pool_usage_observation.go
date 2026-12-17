@@ -1,7 +1,6 @@
 package store
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -160,40 +159,11 @@ func (tx *ReadTx) UsageSampleGeneration(
 	if !enrollment.AuthMethod.SignsInPerHost() {
 		return tx.CurrentEnrollmentGeneration(ctx, collector)
 	}
-	hosts, err := tx.ListExecutionHosts(ctx)
+	generation, err := tx.AntigravityCallSignIn(ctx, collector, domain.AntigravityCallUsageReading)
 	if err != nil {
 		return fail(err)
 	}
-	slices.SortFunc(hosts, daemonHostFirst)
-	for _, host := range hosts {
-		if slices.ContainsFunc(host.Conditions, func(observed domain.HostObservedCondition) bool {
-			return observed.Condition.ClosesEveryLaunch()
-		}) {
-			continue
-		}
-		generation, err := tx.AntigravityCallApproved(ctx, collector, host.ID, domain.AntigravityCallUsageReading)
-		if errors.Is(err, domain.ErrNoAntigravitySignIn) || errors.Is(err, domain.ErrAntigravityCallNotApproved) {
-			continue
-		}
-		if err != nil {
-			return fail(err)
-		}
-		return generation, nil
-	}
-	return fail(fmt.Errorf("no open host has a sign-in approved for it: %w", ErrNotFound))
-}
-
-func daemonHostFirst(a, b domain.ExecutionHost) int {
-	if a.ID == b.ID {
-		return 0
-	}
-	if a.ID == domain.DaemonHostID {
-		return -1
-	}
-	if b.ID == domain.DaemonHostID {
-		return 1
-	}
-	return cmp.Compare(a.ID, b.ID)
+	return generation, nil
 }
 
 func (tx *WriteTx) RecordWindowRefusalMark(

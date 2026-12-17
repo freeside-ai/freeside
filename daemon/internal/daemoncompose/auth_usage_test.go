@@ -126,13 +126,10 @@ func TestPeriodicUsageReadsReachSyncWithNoClientOrCommand(t *testing.T) {
 		const pool = domain.UsagePoolID("pool-codex")
 		seedUsageEnrollment(t, st, "auth-codex", "enroll-codex", pool, domain.HarnessClientCodexCLI, time.Now().UTC())
 		collector := &countingUsageCollector{}
-		refreshAge, usage, _, err := newUsageCollection(st, StartOptions{
+		refreshAge, usage, _ := newUsageCollection(st, StartOptions{
 			DoctorInterval:  24 * time.Hour,
 			UsageCollectors: map[domain.HarnessClientKind]ward.UsageCollector{domain.HarnessClientCodexCLI: collector},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		}, &StartupBindings{})
 		ctx, cancel := context.WithCancel(t.Context())
 		defer func() {
 			cancel()

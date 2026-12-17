@@ -104,10 +104,6 @@ func exporterObserverCommands(t *testing.T) map[string][]string {
 	names := namesFor(hs.RunID)
 	label := testOwnershipLabel()
 	review := CodexReviewConfig{WorkspaceTarget: "/workspace/project", ObserverImage: cfg.ExporterImage}
-	removed, err := normalizeAntigravityRemovalSet(slices.Clone(antigravityConfigRoots))
-	if err != nil {
-		t.Fatal(err)
-	}
 	reviewSpec := func(spec ContainerSpec, err error) []string {
 		t.Helper()
 		if err != nil {
@@ -121,9 +117,8 @@ func exporterObserverCommands(t *testing.T) map[string][]string {
 		).Command
 	}
 	return map[string][]string{
-		"base":                   buildObserverSpec(cfg, hs, names, label).Command,
-		"base with removal args": {"sh", "-c", observerScriptWith(cfg, label.Value, true)},
-		"instruction":            buildInstructionObserverSpec(cfg, hs, names, label).Command,
+		"base":        buildObserverSpec(cfg, hs, names, label).Command,
+		"instruction": buildInstructionObserverSpec(cfg, hs, names, label).Command,
 		"credential opaque": credObserverCommand(
 			cfg, label.Value, "/credentials", CredentialManifestOpaque,
 		),
@@ -143,15 +138,9 @@ func exporterObserverCommands(t *testing.T) map[string][]string {
 		"codex review snapshot": reviewSpec(
 			BuildCodexReviewSnapshotObserverSpec(review, hs.RunID, "review-snapshot", label),
 		),
-		"instruction-only review snapshot": reviewSpec(buildReviewSnapshotObserverSpec(
-			antigravityReviewProvider{}, review, hs.RunID, "review-snapshot", label,
-		)),
 		"codex review workspace": reviewSpec(
 			BuildCodexReviewWorkspaceObserverSpec(review, hs.RunID, "review-workspace", label),
 		),
-		"antigravity review workspace": reviewSpec(buildReviewWorkspaceObserverSpec(
-			antigravityReviewProvider{}, review, hs.RunID, "review-workspace", label, removed,
-		)),
 	}
 }
 

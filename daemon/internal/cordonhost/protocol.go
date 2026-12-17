@@ -23,6 +23,7 @@ var (
 	ErrNoAnswer      = errors.New("cordonhost: the launcher gave no answer")
 	ErrDesktopBusy   = fmt.Errorf("cordonhost: the host's desktop is in use: %w", ErrNoAnswer)
 	ErrProtocol      = errors.New("cordonhost: protocol violation")
+	ErrAnswerLost    = errors.New("cordonhost: the launcher's answer was lost after the request was sent")
 )
 
 type BuildMismatchError struct {
@@ -65,20 +66,21 @@ const (
 	kindLeftovers           kind = "leftovers"
 	kindMessage             kind = "message"
 	kindReadTranscript      kind = "read_transcript"
+	kindAntigravityCall     kind = "antigravity_call"
 	kindReply               kind = "reply"
 )
 
 var allKinds = []kind{
 	kindHello, kindLaunch, kindCheck, kindCancel, kindRecord, kindRecorded, kindStarted, kindRequestCancellation,
 	kindRecover, kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold, kindLeftovers, kindMessage,
-	kindReadTranscript, kindReply,
+	kindReadTranscript, kindAntigravityCall, kindReply,
 }
 
 func (k kind) valid() bool {
 	switch k {
 	case kindHello, kindLaunch, kindCheck, kindCancel, kindRecord, kindRecorded, kindStarted, kindRequestCancellation,
 		kindRecover, kindRecoverCheck, kindReleaseFinished, kindExport, kindFull, kindProbeBeforeJob, kindDeviceHold, kindLeftovers,
-		kindMessage, kindReadTranscript, kindReply:
+		kindMessage, kindReadTranscript, kindAntigravityCall, kindReply:
 		return true
 	default:
 		return false
@@ -94,6 +96,7 @@ type frame struct {
 	RecoverCheck   *recoverCheckBody         `json:"recover_check,omitempty"`
 	Export         *exportRequestBody        `json:"export,omitempty"`
 	ReadTranscript *transcriptReadBody       `json:"read_transcript,omitempty"`
+	Antigravity    *antigravityCallBody      `json:"antigravity,omitempty"`
 	RunID          string                    `json:"run_id,omitempty"`
 	RunIDs         []string                  `json:"run_ids,omitempty"`
 	RunnerClass    domain.RunnerBackendClass `json:"runner_class,omitempty"`
@@ -182,6 +185,19 @@ type transcriptReadBody struct {
 	MaxBytes int    `json:"max_bytes"`
 }
 
+type antigravityCallBody struct {
+	Home         string                      `json:"home"`
+	Operation    cordon.AntigravityOperation `json:"operation"`
+	RequireProof bool                        `json:"require_proof"`
+}
+
+type antigravityAnswerBody struct {
+	ExitCode  int    `json:"exit_code"`
+	Stdout    []byte `json:"stdout"`
+	Truncated bool   `json:"truncated"`
+	SignedOut bool   `json:"signed_out"`
+}
+
 type recoverCheckBody struct {
 	RunID          string `json:"run_id"`
 	MaxOutputBytes int64  `json:"max_output_bytes"`
@@ -213,14 +229,15 @@ type recordedBody struct {
 }
 
 type replyBody struct {
-	Error          *wireError          `json:"error,omitempty"`
-	End            *endBody            `json:"end,omitempty"`
-	CheckEnd       *checkEndBody       `json:"check_end,omitempty"`
-	Started        *bool               `json:"started,omitempty"`
-	Export         *exportReplyBody    `json:"export,omitempty"`
-	DeviceHold     *deviceHoldBody     `json:"device_hold,omitempty"`
-	Leftovers      *leftoversBody      `json:"leftovers,omitempty"`
-	LiveTranscript *liveTranscriptBody `json:"live_transcript,omitempty"`
+	Error          *wireError             `json:"error,omitempty"`
+	End            *endBody               `json:"end,omitempty"`
+	CheckEnd       *checkEndBody          `json:"check_end,omitempty"`
+	Started        *bool                  `json:"started,omitempty"`
+	Export         *exportReplyBody       `json:"export,omitempty"`
+	DeviceHold     *deviceHoldBody        `json:"device_hold,omitempty"`
+	Leftovers      *leftoversBody         `json:"leftovers,omitempty"`
+	LiveTranscript *liveTranscriptBody    `json:"live_transcript,omitempty"`
+	Antigravity    *antigravityAnswerBody `json:"antigravity,omitempty"`
 }
 
 type liveTranscriptBody struct {
@@ -280,6 +297,8 @@ func fieldsOf(k kind) []string {
 		return []string{"export"}
 	case kindReadTranscript:
 		return []string{"read_transcript"}
+	case kindAntigravityCall:
+		return []string{"antigravity", "runner_class"}
 	case kindStarted, kindRequestCancellation, kindDeviceHold:
 		return []string{"run_id"}
 	case kindReleaseFinished:
@@ -313,6 +332,7 @@ func (f frame) present() []string {
 		{"recover_check", f.RecoverCheck != nil},
 		{"export", f.Export != nil},
 		{"read_transcript", f.ReadTranscript != nil},
+		{"antigravity", f.Antigravity != nil},
 		{"run_id", f.RunID != ""},
 		{"run_ids", f.RunIDs != nil},
 		{"runner_class", f.RunnerClass != ""},
@@ -411,6 +431,7 @@ const (
 	codeNotStreamed      errorCode = "not_streamed"
 	codeNotTaken         errorCode = "not_taken"
 	codeNotStarted       errorCode = "not_started"
+	codeSignedOut        errorCode = "antigravity_signed_out"
 	codeInternal         errorCode = "internal"
 )
 
@@ -418,7 +439,7 @@ var allErrorCodes = []errorCode{
 	codeDetached, codeBlocked, codeRunEndUnproven, codeNoRun, codeConformance, codeCanceled,
 	codeWorktreeReplaced, codeLinkedFile, codeNotExportable, codeNoEndRecord, codeScanRefused,
 	codeBuildMismatch, codeDesktopBusy, codeBinaryReplaced, codeRunEnded, codeInputClosed, codeNotStreamed,
-	codeNotTaken, codeNotStarted, codeInternal,
+	codeNotTaken, codeNotStarted, codeSignedOut, codeInternal,
 }
 
 func (c errorCode) valid() bool {
@@ -426,7 +447,7 @@ func (c errorCode) valid() bool {
 	case codeDetached, codeBlocked, codeRunEndUnproven, codeNoRun, codeConformance, codeCanceled,
 		codeWorktreeReplaced, codeLinkedFile, codeNotExportable, codeNoEndRecord, codeScanRefused,
 		codeBuildMismatch, codeDesktopBusy, codeBinaryReplaced, codeRunEnded, codeInputClosed, codeNotStreamed,
-		codeNotTaken, codeNotStarted, codeInternal:
+		codeNotTaken, codeNotStarted, codeSignedOut, codeInternal:
 		return true
 	default:
 		return false
@@ -487,6 +508,8 @@ func encodeError(err error) *wireError {
 		w.Code = codeNotTaken
 	case errors.Is(err, cordon.ErrNotStarted):
 		w.Code = codeNotStarted
+	case errors.Is(err, cordon.ErrAntigravitySignedOut):
+		w.Code = codeSignedOut
 	}
 	w.RecordNotWritten = errors.Is(err, cordon.ErrConformanceRecord)
 	return w
@@ -546,6 +569,8 @@ func decodeError(w *wireError, runID string) error {
 		err = fmt.Errorf("%w: %w", cordon.ErrNotTaken, host)
 	case codeNotStarted:
 		err = fmt.Errorf("%w: %w", cordon.ErrNotStarted, host)
+	case codeSignedOut:
+		err = fmt.Errorf("%w: %w", cordon.ErrAntigravitySignedOut, host)
 	case codeInternal:
 		err = host
 	}

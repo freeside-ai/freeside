@@ -167,7 +167,9 @@ func RoutedReviewEndpoints(provider ward.RoutedReviewProvider, mode runnerio.Cod
 		}
 		return []string{"chatgpt.com:443"}
 	case domain.AgentVendorAntigravity:
-		return ward.AntigravityReviewEndpoints()
+		return []string{
+			"daily-cloudcode-pa.googleapis.com:443", "oauth2.googleapis.com:443", "www.googleapis.com:443",
+		}
 	}
 	return nil
 }
