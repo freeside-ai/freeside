@@ -626,7 +626,10 @@ extension DecisionDetailView {
         let controlGap = CardScale.controlGap
         let filledAction = DecisionCardComposition.filledAction(
             for: item, ranking: ranking, holdsPick: holdsPick(item))
-        let filled = filledAction.flatMap(ranking.principal.firstIndex(of:))
+        let filled =
+            (filledAction ?? DecisionCardComposition.readerPrimary(for: item, ranking: ranking))
+            .flatMap(ranking.principal.firstIndex(of:))
+        let drawsReaderRow = item._type == .agent_question && !stackedLayout
         VStack(alignment: .leading, spacing: controlGap) {
             if (ranking.principal + ranking.overflow).contains(.accept_recommended_route),
                 let scope = findingAcceptanceScope(.accept_recommended_route, item: item)
@@ -643,13 +646,24 @@ extension DecisionDetailView {
                 questionPickProgressLine(progress)
             }
 
-            if !ranking.principal.isEmpty {
+            if drawsReaderRow {
+                HStack(alignment: .firstTextBaseline, spacing: controlGap) {
+                    Spacer(minLength: 0)
+                    ForEach(Array(ranking.principal.enumerated()), id: \.offset) { index, action in
+                        actionButton(
+                            action, item: item, effectProposalFacts: effectProposalFacts,
+                            tone: index == filled ? .primary : .secondary, showsIcon: false, expands: false)
+                    }
+                    overflowMenu(ranking.overflow, item: item, effectProposalFacts: effectProposalFacts)
+                }
+            } else if !ranking.principal.isEmpty {
                 if stackedLayout {
                     VStack(alignment: .leading, spacing: controlGap) {
                         ForEach(Array(ranking.principal.enumerated()), id: \.offset) { index, action in
                             actionButton(
                                 action, item: item, effectProposalFacts: effectProposalFacts,
-                                tone: index == filled ? .primary : .secondary)
+                                tone: index == filled ? .primary : .secondary,
+                                showsIcon: item._type != .agent_question)
                         }
                     }
                 } else {
@@ -672,7 +686,10 @@ extension DecisionDetailView {
                     accessibilityLayout: accessibilityLayout)
             }
 
-            overflowMenu(ranking.overflow, item: item, effectProposalFacts: effectProposalFacts)
+            if !drawsReaderRow {
+                overflowMenu(ranking.overflow, item: item, effectProposalFacts: effectProposalFacts)
+                    .frame(maxWidth: .infinity, alignment: .center)
+            }
 
             if ranking.notDecidableHere {
                 receipt(
@@ -783,14 +800,17 @@ extension DecisionDetailView {
                     }
                 }
             } label: {
-                Text("More Actions \u{25BE}")
+                if item._type == .agent_question {
+                    ReaderMenuLabel(title: "More Actions")
+                } else {
+                    Text("More Actions \u{25BE}")
+                }
             }
             .menuStyle(.button)
             .buttonStyle(FreesideActionButtonStyle(tone: .tertiary))
             .disabled(!model.actionsEnabled)
             .textSelection(.disabled)
             .accessibilityLabel("More decision actions")
-            .frame(maxWidth: .infinity, alignment: .center)
         }
     }
 
@@ -799,7 +819,8 @@ extension DecisionDetailView {
         item: Components.Schemas.AttentionItem,
         effectProposalFacts: Components.Schemas.EffectProposalFactsSnapshot?,
         tone: FreesideActionButtonStyle.Tone,
-        showsIcon: Bool = true
+        showsIcon: Bool = true,
+        expands: Bool = true
     ) -> some View {
         Button {
             trigger(action, item: item)
@@ -810,9 +831,9 @@ extension DecisionDetailView {
                     ProgressView().controlSize(.small)
                 }
             }
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: expands ? .infinity : nil)
         }
-        .buttonStyle(FreesideActionButtonStyle(tone: tone))
+        .buttonStyle(FreesideActionButtonStyle(tone: tone, expands: expands))
         .disabled(
             !model.actionsEnabled || !model.isSubmittable(action)
                 || !actionInputReady(action, item: item)

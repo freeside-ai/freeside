@@ -42,6 +42,7 @@ public struct AgentQuestionPresentation: Equatable, Sendable {
     }
 
     public static let otherAnswerLabel = "Other answer"
+    public static let writeOwnAnswerLabel = "Write Your Own Answer"
 
     public let stage: Components.Schemas.StageName
     public let kind: Components.Schemas.BlockedKind?
@@ -130,13 +131,40 @@ public struct AgentQuestionPresentation: Equatable, Sendable {
         answer(at: index, choices) != nil
     }
 
-    public func questionKeyword(at index: Int) -> String? {
-        guard decisions.count > 1 else { return nil }
-        return "Agent question \(index + 1) of \(decisions.count)"
+    public enum SubmittedAnswer: Equatable, Sendable {
+        case perQuestion([String], note: String?)
+        case message(String)
+        case unavailable
     }
 
-    public static let answeredLabel = "Answered"
-    public static let unansweredLabel = "Needs an answer"
+    public static let answerInNote = "Your own answer, in the note below"
+    public static let submittedAnswerUnavailable =
+        "The record includes the action, but the answer text is unavailable."
+
+    public static func submittedAnswer(
+        for item: Components.Schemas.AttentionItem, record: Components.Schemas.CommandRecord?
+    ) -> SubmittedAnswer? {
+        guard item._type == .agent_question, item.status != .open,
+            let decision = item.conclusion?.value1.decision?.value1,
+            decision.action == .answer_and_retry || decision.action == .answer_without_retry
+        else { return nil }
+        guard let record, record.item_id == item.id, record.command_id == decision.command_id,
+            !record.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return .unavailable }
+        return AgentQuestionPresentation(item)?.perQuestionAnswer(record) ?? .message(record.message)
+    }
+
+    private func perQuestionAnswer(_ record: Components.Schemas.CommandRecord) -> SubmittedAnswer? {
+        guard let answers = record.question_answers?.sorted(by: { $0.decision_index < $1.decision_index }),
+            !decisions.isEmpty, answers.map(\.decision_index) == Array(decisions.indices)
+        else { return nil }
+        let choices = Components.Schemas.QuestionAnswer.renderedChoices(answers)
+        guard record.message.hasPrefix(choices) else { return nil }
+        let note = record.message.dropFirst(choices.count).trimmingCharacters(in: .whitespacesAndNewlines)
+        if answers.map(\.option_label) == [nil], !note.isEmpty { return .perQuestion([note], note: nil) }
+        return .perQuestion(
+            answers.map { $0.option_label ?? Self.answerInNote }, note: note.isEmpty ? nil : note)
+    }
 
     public struct PickProgress: Equatable, Sendable {
         public let count: String

@@ -35,7 +35,7 @@ extension DecisionDetailView {
         let isFinalReview = item._type == .ready_for_final_review
         if isFinalReview || !claims.isEmpty {
             VStack(alignment: .leading, spacing: CardScale.controlGap) {
-                sectionTitle("Agent summary", unverified: register)
+                sectionTitle("Agent Summary", unverified: register)
                 if claims.isEmpty {
                     Text("Inline summary unavailable. Any retained report is listed with the claim attachments.")
                         .font(FreesideFont.cardBody)
@@ -307,7 +307,7 @@ extension DecisionDetailView {
         register: UnverifiedRegister
     ) -> some View {
         if let changeSummary = graphics.changeSummary {
-            cardSection("Change summary", unverified: register) {
+            cardSection("Change Summary", unverified: register) {
                 Text(changeSummary.text)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -332,111 +332,6 @@ extension DecisionDetailView {
         }
     }
 
-    @ViewBuilder
-    func agentQuestionLead(
-        _ item: Components.Schemas.AttentionItem,
-        register: UnverifiedRegister
-    ) -> some View {
-        if let presentation = AgentQuestionPresentation(item) {
-            if let scope = presentation.scopeConflict {
-                SystemCallout {
-                    KeywordLabel(text: "Required work outside scope")
-                    Text(scope.paths.joined(separator: ", "))
-                        .font(FreesideFont.statement)
-                    Group {
-                        Text("Allowed paths: \(scope.declared_paths.joined(separator: ", "))")
-                        Text("Candidate: \(AttentionDisplay.shortRevision(scope.head_sha))")
-                        Text(
-                            "Answer to keep scope and record the unmet work. To widen scope, stop and start a new run with a newly approved path policy."
-                        )
-                    }
-                    .font(FreesideFont.cardBody)
-                }
-                .foregroundStyle(Color.ink)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-            let eyebrowLabelsLead = DecisionCardComposition.eyebrow(for: item).carriesInfo
-            let leadFollowsEyebrow =
-                eyebrowLabelsLead && presentation.scopeConflict == nil && model.conversation == nil
-                && !drawsRecommendationModule(item)
-            ForEach(Array(presentation.decisions.enumerated()), id: \.offset) { index, decision in
-                VStack(alignment: .leading, spacing: CardScale.sectionGap) {
-                    VStack(alignment: .leading, spacing: CardScale.headGap) {
-                        if index > 0 || !eyebrowLabelsLead {
-                            questionKeywordLine(
-                                item, presentation: presentation, index: index,
-                                unverified: index == 0 ? register : register.withoutInfo)
-                        }
-                        VStack(alignment: .leading, spacing: CardScale.contextGap) {
-                            Text(decision.question)
-                                .font(FreesideFont.ask)
-                                .foregroundStyle(Color.ink)
-                                .fixedSize(horizontal: false, vertical: true)
-                            DecisionReasonLine(text: decision.whyBlocking)
-                            if let previous = decision.previousAnswer {
-                                Text(Self.previousAnswerLine(previous))
-                                    .font(FreesideFont.cardBody)
-                                    .foregroundStyle(Color.inkDim)
-                                    .lineLimit(3)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        .proseMeasure()
-                    }
-                    if offersQuestionOptionChoice(item) {
-                        questionChoiceList(decision, index: index)
-                    } else if !decision.options.isEmpty {
-                        VStack(alignment: .leading, spacing: CardScale.moduleGap) {
-                            ForEach(decision.options, id: \.number) { option in
-                                agentQuestionOption(option, number: option.number)
-                            }
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, index == 0 && leadFollowsEyebrow ? CardScale.headGap - CardScale.sectionGap : 0)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func questionKeywordLine(
-        _ item: Components.Schemas.AttentionItem,
-        presentation: AgentQuestionPresentation,
-        index: Int,
-        unverified: UnverifiedRegister
-    ) -> some View {
-        let title = presentation.questionKeyword(at: index) ?? "Agent question"
-        if index > 0, offersQuestionOptionChoice(item), presentation.decisions.count > 1 {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    sectionTitle(title, unverified: unverified)
-                    Spacer(minLength: 0)
-                    questionState(presentation, index: index)
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    sectionTitle(title, unverified: unverified)
-                    questionState(presentation, index: index)
-                }
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
-        } else {
-            sectionTitle(title, unverified: unverified)
-        }
-    }
-
-    func questionIsAnswered(_ presentation: AgentQuestionPresentation, index: Int) -> Bool {
-        presentation.isAnswered(index, presentation.choices(picked: questionChoices))
-    }
-
-    func questionState(_ presentation: AgentQuestionPresentation, index: Int) -> some View {
-        let answered = questionIsAnswered(presentation, index: index)
-        return KeywordLabel(
-            text: answered ? AgentQuestionPresentation.answeredLabel : AgentQuestionPresentation.unansweredLabel,
-            color: answered ? .inkDim : .accentText, isStrong: !answered)
-    }
-
     func questionPickProgress(
         _ item: Components.Schemas.AttentionItem
     ) -> AgentQuestionPresentation.PickProgress? {
@@ -448,10 +343,10 @@ extension DecisionDetailView {
 
     func questionPickProgressLine(_ progress: AgentQuestionPresentation.PickProgress) -> some View {
         let count = Text(progress.count)
-            .font(FreesideFont.monoValue)
+            .font(FreesideFont.readerHeading)
             .foregroundStyle(Color.ink)
         let prompt = Text(progress.prompt)
-            .font(FreesideFont.cardBody)
+            .font(FreesideFont.readerContext)
             .foregroundStyle(Color.inkDim)
         return ViewThatFits(in: .horizontal) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -466,43 +361,6 @@ extension DecisionDetailView {
         .accessibilityElement(children: .combine)
     }
 
-    private func agentQuestionOption(
-        _ option: AgentQuestionPresentation.Option,
-        number: Int
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if option.recommended {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        KeywordLabel(text: "Option \(number)")
-                        Spacer(minLength: 0)
-                        CompactMark(text: Self.recommendedOptionMark)
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        KeywordLabel(text: "Option \(number)")
-                        CompactMark(text: Self.recommendedOptionMark)
-                    }
-                }
-            } else {
-                KeywordLabel(text: "Option \(number)")
-            }
-            Text(option.label)
-                .font(FreesideFont.optionLabel)
-                .foregroundStyle(Color.ink)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(option.tradeoffs)
-                .font(FreesideFont.cardBody)
-                .foregroundStyle(Color.ink)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .quoteSurface()
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Self.agentQuestionOptionAccessibilityLabel(option, number: number))
-    }
-
     static let recommendedOptionMark = "Agent recommends"
 
     func offersQuestionOptionChoice(_ item: Components.Schemas.AttentionItem) -> Bool {
@@ -512,32 +370,9 @@ extension DecisionDetailView {
     nonisolated static func offersQuestionOptionChoice(
         _ item: Components.Schemas.AttentionItem, served: Bool, isOpen: Bool
     ) -> Bool {
-        served && isOpen
+        served && isOpen && item.status == .open
             && item.requested_decision.contains { $0 == .answer_and_retry || $0 == .answer_without_retry }
             && AgentQuestionPresentation(item).map { !$0.decisions.isEmpty && $0.scopeConflict == nil } == true
-    }
-
-    private func questionChoiceList(
-        _ decision: AgentQuestionPresentation.Decision, index: Int
-    ) -> some View {
-        let options: [ChoiceList<AgentQuestionPresentation.Choice?>.Option] =
-            decision.options.map {
-                .init(
-                    value: .option($0.label), label: $0.label, consequence: $0.tradeoffs,
-                    mark: $0.recommended ? Self.recommendedOptionMark : nil, register: .quote)
-            } + [
-                .init(
-                    value: .other, label: AgentQuestionPresentation.otherAnswerLabel,
-                    consequence: "Write your own answer in the note.", register: .item)
-            ]
-        return ChoiceList(
-            accessibilityLabel: "Answer to \(decision.question)",
-            options: options,
-            selection: Binding(
-                get: { questionChoices[index] ?? decision.previousChoice },
-                set: { questionChoices[index] = $0 })
-        )
-        .disabled(!model.actionsEnabled)
     }
 
     func chosenQuestionAnswers(

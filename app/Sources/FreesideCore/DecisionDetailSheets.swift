@@ -386,9 +386,30 @@ extension View {
     func pageColumn(compact: Bool, topMargin: CGFloat? = nil) -> some View {
         var margin = CardScale.paneMargin(compact: compact)
         if let topMargin { margin.top = topMargin }
-        return frame(maxWidth: CardScale.columnCap, alignment: .topLeading)
+        return frame(maxWidth: ReaderScale.columnCap, alignment: .topLeading)
             .padding(margin)
-            .frame(maxWidth: .infinity, alignment: CardScale.columnAlignment)
+            .frame(maxWidth: .infinity, alignment: .top)
+    }
+
+    @ViewBuilder
+    func decisionPageCard(for type: Components.Schemas.AttentionType, compact: Bool) -> some View {
+        if type == .agent_question {
+            frame(maxWidth: .infinity, alignment: .topLeading)
+        } else {
+            pageCard(compact: compact)
+        }
+    }
+
+    @ViewBuilder
+    func decisionDetailCard(
+        for type: Components.Schemas.AttentionType, compact: Bool, topMargin: CGFloat?
+    ) -> some View {
+        if type == .agent_question {
+            pageColumn(compact: compact, topMargin: topMargin)
+                .background(Color.ground)
+        } else {
+            detailCard(compact: compact, topMargin: topMargin)
+        }
     }
 
     func timelinePage(compact: Bool, topMargin: CGFloat? = nil) -> some View {

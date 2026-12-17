@@ -2302,6 +2302,46 @@
             return surfaces
         }
 
+        private func appendClosedQuestionSurfaces(
+            to surfaces: inout [Surface], at dynamicTypeSize: DynamicTypeSize
+        ) async throws {
+            let question = AttentionFixtures.longQuestion()
+            let submitted = await validatedDecision(question)
+            _ = await submitted.model.submitAnswer(
+                .answer_and_retry, message: "Keep the old table for one release so we can roll back.",
+                answerRoute: .retry_implementation,
+                questionAnswers: [
+                    .init(decision_index: 0, option_label: "Copy to a new table, then switch readers"),
+                    .init(decision_index: 1, option_label: nil),
+                ])
+            let answered = try #require(submitted.model.snapshot)
+            #expect(submitted.model.appliedRecord != nil)
+            let replaced = AttentionFixtures.closedByDaemon(
+                question, id: "item-long-question-replaced", cause: .superseded, after: 3600,
+                reason: "Replaced by a question about the current candidate.",
+                successor: "item-long-question")
+            for (name, snapshot, model) in [
+                ("answered", answered, submitted.model as DecisionModel?),
+                ("route-only", answered, nil),
+                ("replaced", replaced, nil),
+            ] {
+                let detail = DecisionDetailView(
+                    store: submitted.store, itemID: snapshot.item.id, loadsAttachments: false,
+                    showsValidationProgress: false, now: screenshotNow, servesQuestionOptionAnswers: true,
+                    model: model)
+                for (suffix, width, scheme) in [
+                    ("", canvasWidth, ColorScheme.light), ("-phone-dark", CGFloat(390), ColorScheme.dark),
+                ] {
+                    surfaces.append(
+                        Surface(
+                            name: "decision-agent_question-\(name)\(suffix)", width: width, colorScheme: scheme,
+                            view: AnyView(
+                                detail.screenshotCard(
+                                    snapshot.item, at: dynamicTypeSize, compactLayout: width < canvasWidth))))
+                }
+            }
+        }
+
         private func appendDecisionCardSurfaces(
             to surfaces: inout [Surface],
             at dynamicTypeSize: DynamicTypeSize,
@@ -2466,6 +2506,7 @@
                                         at: dynamicTypeSize,
                                         compactLayout: width < canvasWidth))))
                     }
+                    try await appendClosedQuestionSurfaces(to: &surfaces, at: dynamicTypeSize)
                 }
 
                 if snapshot.item._type == .execution_failure {

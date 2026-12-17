@@ -17,23 +17,24 @@ extension DecisionDetailView {
         accessibilityLayout: Bool
     ) -> some View {
         let eyebrow = DecisionCardComposition.eyebrow(for: item)
-        let questionKeyword = AgentQuestionPresentation(item)?.questionKeyword(at: 0)
         return CardEyebrow(
-            keyword: questionKeyword ?? eyebrow.keyword,
+            keyword: eyebrow.keyword,
             carriesInfo: eyebrow.carriesInfo,
             rendersInteractiveControls: register.rendersInteractiveControls
         ) {
             headerBadges(item, accessibilityLayout: accessibilityLayout)
         }
-        .copyMenu {
-            ForEach(Self.eyebrowCopyItems(item), id: \.title) { copyItem in
-                if let value = copyItem.values.first, copyItem.values.count == 1 {
-                    Button(copyItem.title) { Clipboard.copy(value) }
-                } else {
-                    Menu(copyItem.title) {
-                        ForEach(copyItem.values, id: \.self) { value in
-                            Button(value) { Clipboard.copy(value) }
-                        }
+        .copyMenu { eyebrowCopyMenu(item) }
+    }
+
+    func eyebrowCopyMenu(_ item: Components.Schemas.AttentionItem) -> some View {
+        ForEach(Self.eyebrowCopyItems(item), id: \.title) { copyItem in
+            if let value = copyItem.values.first, copyItem.values.count == 1 {
+                Button(copyItem.title) { Clipboard.copy(value) }
+            } else {
+                Menu(copyItem.title) {
+                    ForEach(copyItem.values, id: \.self) { value in
+                        Button(value) { Clipboard.copy(value) }
                     }
                 }
             }
@@ -68,15 +69,6 @@ extension DecisionDetailView {
             }
             if AttentionDisplay.showsLifecycleBadge(item.status) {
                 StatusBadge(status: item.status)
-            }
-            if offersQuestionOptionChoice(item), let presentation = AgentQuestionPresentation(item),
-                presentation.decisions.count > 1
-            {
-                let state =
-                    questionIsAnswered(presentation, index: 0)
-                    ? AgentQuestionPresentation.answeredLabel : AgentQuestionPresentation.unansweredLabel
-                questionState(presentation, index: 0)
-                    .accessibilityLabel("Question 1, \(state.lowercased())")
             }
         }
     }
@@ -173,7 +165,8 @@ extension DecisionDetailView {
                 item: item,
                 effectProposalFacts: effectProposalFacts,
                 tone: recommendationTone(recommendation.action, item: item),
-                showsIcon: false
+                showsIcon: false,
+                expands: item._type != .agent_question
             )
             .onGeometryChange(for: Bool.self) { geometry in
                 Self.recommendationActionVisible(
@@ -402,7 +395,7 @@ extension DecisionDetailView {
             VStack(alignment: .leading, spacing: spacing) {
                 if let unverified {
                     UnverifiedLabel(
-                        text: "Agent claims", carriesInfo: false,
+                        text: "Agent Claims", carriesInfo: false,
                         rendersInteractiveControls: unverified.rendersInteractiveControls)
                 }
                 foldedUnverifiedSentence(unverified)

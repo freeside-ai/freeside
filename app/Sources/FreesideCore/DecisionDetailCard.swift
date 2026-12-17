@@ -35,9 +35,27 @@ extension DecisionDetailView {
             register: register,
             accessibilityLayout: accessibilityLayout,
             onPage: onPage)
-        VStack(alignment: .leading, spacing: CardScale.sectionGap) {
+        let stackedLayout = accessibilityLayout || compactLayout
+        if item._type == .agent_question {
+            questionCard(
+                modules, stackedLayout: stackedLayout, actionRegionFrameChanged: actionRegionFrameChanged)
+        } else {
+            boxedCard(
+                modules, stackedLayout: stackedLayout, actionRegionFrameChanged: actionRegionFrameChanged)
+        }
+    }
+
+    private func boxedCard(
+        _ modules: CardModules,
+        stackedLayout: Bool,
+        actionRegionFrameChanged: ((CGRect) -> Void)?
+    ) -> some View {
+        let item = modules.item
+        let register = modules.register
+        let rendersInteractiveControls = register.rendersInteractiveControls
+        return VStack(alignment: .leading, spacing: CardScale.sectionGap) {
             VStack(alignment: .leading, spacing: CardScale.headGap) {
-                eyebrow(item, register: register, accessibilityLayout: accessibilityLayout)
+                eyebrow(item, register: register, accessibilityLayout: modules.accessibilityLayout)
                 banner(item)
                 if let lead = ConclusionDisplay.leadSentence(item) {
                     Text(lead)
@@ -46,7 +64,7 @@ extension DecisionDetailView {
                         .fixedSize(horizontal: false, vertical: true)
                         .proseMeasure()
                 } else if DecisionCardComposition.rendersAsk(for: item) {
-                    Text(AttentionDisplay.ask(item, effectProposalFacts: effectProposalFacts))
+                    Text(AttentionDisplay.ask(item, effectProposalFacts: modules.effectProposalFacts))
                         .font(FreesideFont.ask)
                         .foregroundStyle(Color.ink)
                         .fixedSize(horizontal: false, vertical: true)
@@ -54,7 +72,7 @@ extension DecisionDetailView {
                 }
             }
             let reasonPlacement =
-                composition.drawsReason(for: item)
+                modules.composition.drawsReason(for: item)
                 ? DecisionCardComposition.reasonPlacement(for: item) : nil
             if reasonPlacement == .underAsk {
                 reasonUnderAsk(item, register: register.at(.reason))
@@ -62,40 +80,13 @@ extension DecisionDetailView {
                 DecisionReasonLine(text: lead)
             }
 
-            outcome(item, rendersInteractiveControls: rendersInteractiveControls, onPage: onPage)
+            outcome(item, rendersInteractiveControls: rendersInteractiveControls, onPage: modules.onPage)
 
             if let stale = DecisionCardComposition.staleNotice(for: item) {
                 Notice(tone: .wax, keyword: "Stale", sentence: stale)
             }
 
-            if let conversation = model.conversation,
-                !DecisionCardComposition.placesConversationWithSpecification(for: item._type)
-            {
-                ConversationView(
-                    snapshot: conversation,
-                    attachments: attachments,
-                    loadsAttachments: loadsAttachments,
-                    now: now,
-                    rendersInteractiveControls: rendersInteractiveControls
-                )
-                .background(alignment: .bottom) { pageHoldMarker?("thread") }
-            }
-
-            if let replacement = model.revisedSpecification {
-                Button {
-                    onSelectItem(replacement.item.id)
-                } label: {
-                    HStack(alignment: .firstTextBaseline) {
-                        Label("Revised specification ready", systemImage: "doc.badge.arrow.up")
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .buttonStyle(FreesideActionButtonStyle(tone: .secondary))
-            }
-
-            let stackedLayout = accessibilityLayout || compactLayout
+            cardThread(item, rendersInteractiveControls: rendersInteractiveControls)
             cardColumn(
                 modules,
                 stackedLayout: stackedLayout,
@@ -104,7 +95,39 @@ extension DecisionDetailView {
         .coordinateSpace(name: Self.cardCoordinateSpace)
     }
 
-    private struct CardModules {
+    @ViewBuilder
+    func cardThread(
+        _ item: Components.Schemas.AttentionItem, rendersInteractiveControls: Bool
+    ) -> some View {
+        if let conversation = model.conversation,
+            !DecisionCardComposition.placesConversationWithSpecification(for: item._type)
+        {
+            ConversationView(
+                snapshot: conversation,
+                attachments: attachments,
+                loadsAttachments: loadsAttachments,
+                now: now,
+                rendersInteractiveControls: rendersInteractiveControls
+            )
+            .background(alignment: .bottom) { pageHoldMarker?("thread") }
+        }
+
+        if let replacement = model.revisedSpecification {
+            Button {
+                onSelectItem(replacement.item.id)
+            } label: {
+                HStack(alignment: .firstTextBaseline) {
+                    Label("Revised specification ready", systemImage: "doc.badge.arrow.up")
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(FreesideActionButtonStyle(tone: .secondary))
+        }
+    }
+
+    struct CardModules {
         let item: Components.Schemas.AttentionItem
         let composition: DecisionCardComposition
         let proposalFacts: Components.Schemas.TaskProposalFactsSnapshot?
@@ -114,7 +137,7 @@ extension DecisionDetailView {
         let onPage: Bool
     }
 
-    private func cardModules(_ range: Range<Int>, _ modules: CardModules) -> some View {
+    func cardModules(_ range: Range<Int>, _ modules: CardModules) -> some View {
         ForEach(Array(modules.composition.modules.enumerated())[range], id: \.offset) {
             index, module in
             cardModule(
@@ -135,6 +158,26 @@ extension DecisionDetailView {
         stackedLayout: Bool,
         actionRegionFrameChanged: ((CGRect) -> Void)?
     ) -> some View {
+        let foot = cardFoot(modules)
+        cardModules(modules.composition.leadModules, modules)
+        if foot.folds.aboveActions.contains(.evidence) {
+            evidenceFold(modules, claims: foot.evidenceClaims)
+        }
+        controlGroup(
+            modules,
+            stackedLayout: stackedLayout,
+            actionRegionFrameChanged: actionRegionFrameChanged)
+        hairlineFolds(modules, foot: foot)
+    }
+
+    struct CardFoot {
+        let folds: DecisionCardFoot
+        let evidenceClaims: [Components.Schemas.AgentClaim]
+        let recordedContext: DecisionRecordedContext
+        let identifierRows: [AttentionDisplay.BindingRow]
+    }
+
+    func cardFoot(_ modules: CardModules) -> CardFoot {
         let item = modules.item
         let evidenceClaims = modules.composition.evidenceClaims(
             from: DecisionCardComposition.listedClaims(item), prominentClaimIndex: graphics.prominentClaimIndex,
@@ -143,28 +186,20 @@ extension DecisionDetailView {
             item, proposalFacts: modules.proposalFacts,
             effectProposalFacts: modules.effectProposalFacts)
         let recordedContext = recordedContext(modules)
-        let foot = DecisionCardFoot(
+        return CardFoot(
+            folds: DecisionCardFoot(
+                evidenceClaims: evidenceClaims,
+                attachments: item.evidence_snapshot.count,
+                recordedContext: recordedContext,
+                identifierRows: identifierRows,
+                onPage: modules.onPage),
             evidenceClaims: evidenceClaims,
-            attachments: item.evidence_snapshot.count,
             recordedContext: recordedContext,
-            identifierRows: identifierRows,
-            onPage: modules.onPage)
-        cardModules(modules.composition.leadModules, modules)
-        if foot.aboveActions.contains(.evidence) {
-            evidenceFold(modules, claims: evidenceClaims)
-        }
-        controlGroup(
-            modules,
-            stackedLayout: stackedLayout,
-            actionRegionFrameChanged: actionRegionFrameChanged)
-        if !foot.underHairline.isEmpty {
-            hairlineFolds(
-                modules, foot: foot, recordedContext: recordedContext, identifierRows: identifierRows)
-        }
+            identifierRows: identifierRows)
     }
 
     @ViewBuilder
-    private func controlGroup(
+    func controlGroup(
         _ modules: CardModules,
         stackedLayout: Bool,
         actionRegionFrameChanged: ((CGRect) -> Void)?
@@ -219,7 +254,7 @@ extension DecisionDetailView {
     }
 
     @ViewBuilder
-    private func outcome(
+    func outcome(
         _ item: Components.Schemas.AttentionItem, rendersInteractiveControls: Bool, onPage: Bool
     ) -> some View {
         TimeFormatEnvironment { locale, timeZone in
@@ -253,30 +288,28 @@ extension DecisionDetailView {
         return item
     }
 
-    private func hairlineFolds(
-        _ modules: CardModules,
-        foot: DecisionCardFoot,
-        recordedContext: DecisionRecordedContext,
-        identifierRows: [AttentionDisplay.BindingRow]
-    ) -> some View {
-        VStack(alignment: .leading, spacing: CardScale.foldGap) {
-            if foot.underHairline.contains(.recordedContext) {
-                recordedContextFold(modules, content: recordedContext)
+    @ViewBuilder
+    func hairlineFolds(_ modules: CardModules, foot: CardFoot) -> some View {
+        if !foot.folds.underHairline.isEmpty {
+            VStack(alignment: .leading, spacing: CardScale.foldGap) {
+                if foot.folds.underHairline.contains(.recordedContext) {
+                    recordedContextFold(modules, content: foot.recordedContext)
+                }
+                if foot.folds.underHairline.contains(.identifiers) {
+                    TechnicalDetailsSection(
+                        rows: foot.identifierRows,
+                        summary: Self.identifiersSummary(modules.item, rows: foot.identifierRows),
+                        rendersInteractiveControls: modules.register.rendersInteractiveControls,
+                        isExpanded: detailsExpanded,
+                        rowIndent: FootScale.rowIndent
+                    )
+                    .id(ScrollTarget.identifiers)
+                }
             }
-            if foot.underHairline.contains(.identifiers) {
-                TechnicalDetailsSection(
-                    rows: identifierRows,
-                    summary: Self.identifiersSummary(modules.item, rows: identifierRows),
-                    rendersInteractiveControls: modules.register.rendersInteractiveControls,
-                    isExpanded: detailsExpanded,
-                    rowIndent: FootScale.rowIndent
-                )
-                .id(ScrollTarget.identifiers)
+            .padding(.top, CardScale.foldLead)
+            .overlay(alignment: .top) {
+                Color.rule.frame(height: 1)
             }
-        }
-        .padding(.top, CardScale.foldLead)
-        .overlay(alignment: .top) {
-            Color.rule.frame(height: 1)
         }
     }
 
@@ -293,23 +326,31 @@ extension DecisionDetailView {
             isExpanded: evidenceExpanded,
             unverified: claims.isEmpty ? nil : register
         ) {
-            claimRows(claims, unverified: register, boxed: true)
-            ForEach(item.evidence_snapshot, id: \.id) { artifact in
-                AttachmentRow(
-                    label: artifact._type.rawValue,
-                    digest: artifact.digest,
-                    reference: AttachmentReference(artifact.metadata),
-                    attachments: attachments,
-                    loadsAttachments: loadsAttachments,
-                    rendersInteractiveControls: register.rendersInteractiveControls,
-                    boxed: true)
-            }
+            evidenceRows(item, claims: claims, register: register)
         }
         .foregroundStyle(Color.inkDim)
         .textSelection(.enabled)
     }
 
-    private func recordedContext(_ modules: CardModules) -> DecisionRecordedContext {
+    @ViewBuilder
+    func evidenceRows(
+        _ item: Components.Schemas.AttentionItem, claims: [Components.Schemas.AgentClaim],
+        register: UnverifiedRegister
+    ) -> some View {
+        claimRows(claims, unverified: register, boxed: true)
+        ForEach(item.evidence_snapshot, id: \.id) { artifact in
+            AttachmentRow(
+                label: artifact._type.rawValue,
+                digest: artifact.digest,
+                reference: AttachmentReference(artifact.metadata),
+                attachments: attachments,
+                loadsAttachments: loadsAttachments,
+                rendersInteractiveControls: register.rendersInteractiveControls,
+                boxed: true)
+        }
+    }
+
+    func recordedContext(_ modules: CardModules) -> DecisionRecordedContext {
         let item = modules.item
         let composition = modules.composition
         func places(_ module: DecisionCardModule, in range: Range<Int>) -> Bool {
@@ -406,7 +447,7 @@ extension DecisionDetailView {
                     let claimsRegister =
                         recommendation?.register.isUnverifiedClaim == true
                         ? register.withoutInfo : register
-                    cardSection("Agent claims", unverified: claimsRegister) {
+                    cardSection("Agent Claims", unverified: claimsRegister) {
                         claimRows(actionClaims, unverified: claimsRegister)
                     }
                 }
@@ -497,7 +538,7 @@ extension DecisionDetailView {
                 }
             }
         case .agentQuestion:
-            agentQuestionLead(item, register: register)
+            questionPrompts(item, register: register)
         case .specRevision:
             specRevisionLead(item)
         case .specification:

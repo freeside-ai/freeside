@@ -251,21 +251,25 @@ struct DecisionDetailView: View {
                         let identifiers = Self.identifierRows(
                             snapshot.item, proposalFacts: model.proposalFacts,
                             effectProposalFacts: model.effectProposalFacts)
-                        takesRecommendationOnReturn(drawn.pageCard(compact: horizontalSizeClass == .compact))
-                            .onChange(of: identifiers, initial: true) {
-                                seat.publishIdentifiers(itemID, identifiers)
-                            }
-                            .onChange(of: detailsRevealRequest) {
-                                revealIdentifiersIfRequested(using: seat.scrollProxy)
-                            }
-                            .onAppear {
-                                revealIdentifiersIfRequested(using: seat.scrollProxy)
-                            }
+                        takesRecommendationOnReturn(
+                            drawn.decisionPageCard(
+                                for: snapshot.item._type, compact: horizontalSizeClass == .compact)
+                        )
+                        .onChange(of: identifiers, initial: true) {
+                            seat.publishIdentifiers(itemID, identifiers)
+                        }
+                        .onChange(of: detailsRevealRequest) {
+                            revealIdentifiersIfRequested(using: seat.scrollProxy)
+                        }
+                        .onAppear {
+                            revealIdentifiersIfRequested(using: seat.scrollProxy)
+                        }
                     } else {
                         ScrollViewReader { scrollProxy in
                             ScrollView {
-                                drawn.detailCard(
-                                    compact: horizontalSizeClass == .compact, topMargin: topMargin)
+                                drawn.decisionDetailCard(
+                                    for: snapshot.item._type, compact: horizontalSizeClass == .compact,
+                                    topMargin: topMargin)
                             }
                             .coordinateSpace(name: Self.scrollSpace)
                             .onChange(of: detailsRevealRequest) {
