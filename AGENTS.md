@@ -998,7 +998,10 @@ lists only the names resolved against it. All under `daemon/`:
   `internal/domain/publication_successor.go` and
   `internal/store/publication_successor.go` (the successor authorities
   that decide which head a cycle publishes and the base its writer starts
-  at, sealed and re-gated on read), `internal/domain/required_check_failure.go`
+  at, sealed and re-gated on read),
+  `internal/domain/work_unit_rebase_proof.go` (the verdict that lets a merge
+  of a rebased head complete its unit, validated on every read),
+  `internal/domain/required_check_failure.go`
   and `internal/store/required_check_failure.go` (the failure record a
   `check_failure` authority names, and the screening of the untrusted log
   excerpts it carries), `internal/daemoncompose/check_failure.go` (reads

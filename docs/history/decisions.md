@@ -5867,3 +5867,20 @@ restoring old data after the new build has lifted the drain.
 2026-12-10 on tracker #3113; the owner accepts the revision by merging its pull
 request;
 [decision note](../../devlog/2026-12-17-0827-optional-signed-distribution.md).)
+
+## Revision 174 ("Keep Cordoned Runs Only Across a Matching Intent Format"):
+
+1. **An update leaves cordoned writer launches running only when the launcher
+   build and the stage intent format both match** (Sections
+   [5.2](../plan.md#52-the-daemon-and-its-supervisor), Update drain, and
+   [10](../plan.md#10-operations-and-onboarding), Optional Signed Distribution and
+   Environments; narrows revisions 162 and 173).
+   The new build must read the stage driver's record of a run it keeps, and
+   that record's format lies outside the launcher build. A missing stamp, or a
+   daemon too old to compare both, waits for every launch.
+
+Rejected: adding the stage driver to the launcher build, which would make
+every execution host update on unrelated stage changes.
+
+(Planned in #4664; the owner accepts the revision by merging its pull request;
+[decision note](../../devlog/2026-12-17-0823-intent-format-stamp.md).)

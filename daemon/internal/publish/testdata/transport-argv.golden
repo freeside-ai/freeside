@@ -76,11 +76,38 @@
     "fedcba9876543210fedcba9876543210fedcba98..0123456789abcdef0123456789abcdef01234567",
     "89abcdef0123456789abcdef0123456789abcdef..76543210fedcba9876543210fedcba9876543210"
   ],
-  "rebased_merges": [
+  "first_parents": [
+    "rev-list",
+    "--first-parent",
+    "89abcdef0123456789abcdef0123456789abcdef..76543210fedcba9876543210fedcba9876543210"
+  ],
+  "first_parent": [
+    "rev-list",
+    "--first-parent",
+    "--max-count=2",
+    "76543210fedcba9876543210fedcba9876543210"
+  ],
+  "merge_bases": [
+    "merge-base",
+    "--all",
+    "89abcdef0123456789abcdef0123456789abcdef",
+    "0123456789abcdef0123456789abcdef01234567"
+  ],
+  "series": [
+    "rev-list",
+    "--reverse",
+    "89abcdef0123456789abcdef0123456789abcdef..76543210fedcba9876543210fedcba9876543210"
+  ],
+  "series_merges": [
     "rev-list",
     "--merges",
     "--max-count=1",
     "89abcdef0123456789abcdef0123456789abcdef..76543210fedcba9876543210fedcba9876543210"
+  ],
+  "commit_object": [
+    "cat-file",
+    "commit",
+    "76543210fedcba9876543210fedcba9876543210"
   ],
   "raw_tree_diff": [
     "diff-tree",

@@ -9096,17 +9096,31 @@ readiness re-entry, as any pushed head does. Its first step proves the
 rebase instead of reviewing the new head. The proof holds only when all of
 these do:
 
-- The new head descends from the base the last clean review used.
+- The new head sits on a proven base. That is the base the last clean review
+  used, or a newer commit that the target branch itself has held: the daemon
+  fetches the target branch, walks its first-parent line back to the reviewed
+  base, and takes the newest commit of the head's own line that is on it
+  (#4807). A parent the head merely claims or the second parent of a target
+  merge proves nothing, and neither does any head when that line doesn't
+  reach the reviewed base. The daemon finds the base the same way after the
+  pull request merges, so the pull request's own commits never count as the
+  target's. A head the target was fast-forwarded to is compared on the
+  reviewed base only.
 - `git range-diff` pairs every reviewed commit with a new one as identical
-  (`=`). A reworded or reflowed message shows as `!` and is not proven,
-  by design: the proof compares exactly what was reviewed. The pairs must
-  keep the reviewed order.
-- The rebased range adds no merge commit, which `range-diff` would skip.
+  (`=`), one to one and in the reviewed order. A reworded or reflowed message
+  shows as `!` and is not proven, by design: the proof compares exactly what
+  was reviewed. The message bytes must match too.
+- Neither range holds a merge commit, which `range-diff` would skip.
 - Each rebased commit changes the same paths as its reviewed pair, to the
-  same contents and modes wherever both start from the same contents. This
-  covers binary files, which `range-diff` shows only as "Binary files
-  differ".
-- The new head's tree equals the prospective merge of the reviewed pair.
+  same contents wherever both start from the same contents, with the same
+  mode change. This covers binary files, which `range-diff` shows only as
+  "Binary files differ".
+- Each rebased commit's tree equals a clean merge of its reviewed pair onto
+  the proven base, so an edit that a later commit undoes is still refused.
+  The new head's tree is compared the same way.
+
+On a newer base, the verdict records that base and the merge tree there beside
+the reviewed pair, which stays what it was.
 
 A proven head ends the cycle quietly: no review, no ready item, no hold.
 Readiness stays bound to the reviewed head; only the head completion

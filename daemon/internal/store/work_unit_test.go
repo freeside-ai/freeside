@@ -507,6 +507,17 @@ func rebaseProofFixture(binding domain.WorkUnitPRBinding) domain.WorkUnitRebaseP
 
 func putCleanReview(t *testing.T, s *store.Store, round int, base, head string) {
 	t.Helper()
+	putReview(t, s, round, base, head)
+}
+
+func putReview(t *testing.T, s *store.Store, round int, base, head string, findings ...domain.Finding) {
+	t.Helper()
+	outcome := domain.ReviewClean
+	var findingIDs []domain.FindingID
+	for _, finding := range findings {
+		outcome = domain.ReviewFindings
+		findingIDs = append(findingIDs, finding.ID)
+	}
 	invocation := domain.InvocationID("review-run-1-" + strings.Repeat("r", round))
 	record, err := domain.NewReviewRecord(domain.ReviewRecord{
 		InvocationID: invocation, RunID: "run-1", Round: round,
@@ -516,13 +527,13 @@ func putCleanReview(t *testing.T, s *store.Store, round int, base, head string) 
 		BaseSHA:             base, HeadSHA: head,
 		CompletedAt:        time.Date(2026, 1, 2, 3, 4, 5+round, 0, time.UTC),
 		CompletionEvidence: domain.Digest("sha256:" + strings.Repeat("e", 64)),
-		Outcome:            domain.ReviewClean,
+		Outcome:            outcome, FindingIDs: findingIDs,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Write(context.Background(), func(tx *store.WriteTx) error {
-		return tx.PutReviewRecord(context.Background(), record, nil)
+		return tx.PutReviewRecord(context.Background(), record, findings)
 	}); err != nil {
 		t.Fatalf("put review round %d: %v", round, err)
 	}
@@ -568,7 +579,8 @@ func TestWorkUnitRebaseProofRoundTrip(t *testing.T) {
 		t.Fatalf("divergent verdict = %v, want %v", err, store.ErrImmutableConflict)
 	}
 	other := refused
-	other.ProvenHeadSHA = "0badc0de"
+	other.ProvenHeadSHA, other.ReviewedTreeSHA = "0badc0de", proof.ReviewedTreeSHA
+	other.LandingBaseSHA, other.LandingTreeSHA = "ba5eba11", "7ee7ee77"
 	if err := put(other); err != nil {
 		t.Fatalf("refusal of another head: %v", err)
 	}
@@ -858,6 +870,27 @@ func TestEffectiveWorkUnitHeadMovesOnlyOnAProvenRowAtTheLatestReviewsHead(t *tes
 			t.Fatalf("before the later review: head = %q, want the proven %q", got, proof.ProvenHeadSHA)
 		}
 		putCleanReview(t, s, 2, proof.ReviewedBaseSHA, "0ddba11e")
+		if got := effectiveHead(t, s, binding.UnitID); got != binding.HeadSHA {
+			t.Fatalf("head = %q, want the published %q", got, binding.HeadSHA)
+		}
+	})
+
+	t.Run("a later review with findings on the same base and head", func(t *testing.T) {
+		t.Parallel()
+		s, binding, proof := seed(t, func(binding domain.WorkUnitPRBinding) domain.WorkUnitRebaseProof {
+			newer := rebaseProofFixture(binding)
+			newer.LandingBaseSHA, newer.LandingTreeSHA = "ba5eba11", "7ee7ee77"
+			return newer
+		})
+		if got := effectiveHead(t, s, binding.UnitID); got != proof.ProvenHeadSHA {
+			t.Fatalf("before the later review: head = %q, want the proven %q", got, proof.ProvenHeadSHA)
+		}
+		putReview(t, s, 2, proof.ReviewedBaseSHA, proof.ReviewedHeadSHA, domain.Finding{
+			ID: "rebase-finding", RunID: "run-1", Source: "codex_local", Severity: domain.FindingSeverityP2,
+			Location: &domain.FindingLocation{Path: "README.md", StartLine: 1, EndLine: 1},
+			Message:  "a finding on the reviewed head", RawText: "a finding on the reviewed head",
+			CreatedAt: proof.RecordedAt,
+		})
 		if got := effectiveHead(t, s, binding.UnitID); got != binding.HeadSHA {
 			t.Fatalf("head = %q, want the published %q", got, binding.HeadSHA)
 		}

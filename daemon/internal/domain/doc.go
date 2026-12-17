@@ -743,17 +743,25 @@
 // its replacement ready item share one publication.
 //
 // WorkUnitRebaseProof is the write-once verdict on whether an externally
-// pushed head is the reviewed candidate rebased onto the reviewed base. A
-// proven head descends from the reviewed base, reproduces every reviewed
+// pushed head is the reviewed candidate rebased onto the reviewed base or onto
+// a newer commit of the target branch. A proven head reproduces every reviewed
 // commit in order with identical patch, contents, and message, adds no merge
-// commit, and matches the reviewed prospective merge tree.
+// commit, and matches, at every commit, the tree the reviewed commits make on
+// its base.
+//
+// ReviewedTreeSHA is always the reviewed pair's own prospective merge. The
+// landing pair is set only when the head sits on a newer base: LandingBaseSHA
+// is a commit on the first-parent line of the target branch the daemon fetched
+// itself, above the reviewed base, and LandingTreeSHA is the reviewed head
+// merged onto it. A row without the pair was judged on the reviewed base. The
+// pair is evidence about the head and never replaces the reviewed base.
 //
 // A proven row only moves the head the completion evaluator compares against.
-// It re-earns no readiness, admits no remediation, and applies only while its
-// reviewed pair is the latest review's and its reviewed head is still the
-// published head. A refused row records why so merging that head forecloses
-// the unit. Because its detail can quote commit subjects from anyone with push
-// access, it is truncated before storage.
+// It re-earns no readiness, admits no remediation, and applies only while the
+// latest review is clean, its reviewed pair is that review's, and its reviewed
+// head is still the published head. A refused row records why so merging that
+// head forecloses the unit. Because its detail can quote commit subjects from
+// anyone with push access, it is truncated before storage.
 //
 // WorkflowAuditEvidence is bounded so live audits fail closed rather than
 // persisting an unbounded repository body. Because it can hold complete
