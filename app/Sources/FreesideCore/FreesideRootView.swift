@@ -180,7 +180,7 @@ public struct FreesideRootView: View {
             taskDeletions: coordinator.pendingTaskDeletions.values)
         return VStack(spacing: 0) {
             if case .incompatible(let incompatibility) = coordinator.store.freshness {
-                CompatibilityRefusalView(incompatibility: incompatibility)
+                CompatibilityRefusalView(incompatibility: incompatibility, checkAgain: coordinator.refresh)
             } else {
                 if !standingNoticesDrawInDetailColumn {
                     standingNotices(coordinator, placement: .window)

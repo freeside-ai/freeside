@@ -24,7 +24,7 @@ import SwiftUI
         case .fresh, .unvalidated: "Out of Date"
         case .unreachable: "Daemon Unreachable"
         case .syncFailing: "Couldn't Refresh"
-        case .incompatible: "Update Needed"
+        case .incompatible(let incompatibility): CompatibilityWords(incompatibility: incompatibility).title
         case .unauthenticated: "Device Access Revoked"
         }
     }

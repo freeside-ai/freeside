@@ -13,7 +13,7 @@ import Testing
             .unreachable,
             .syncFailing,
             .incompatible(.appBelowFloor(floor: 1, daemonVersion: "1.0.0")),
-            .incompatible(.daemonBelowLevel(level: 0, daemonVersion: "1.0.0")),
+            .incompatible(.daemonBelowLevel(reportedLevel: 0, daemonVersion: "1.0.0")),
             .unauthenticated,
         ]
         for state in states {

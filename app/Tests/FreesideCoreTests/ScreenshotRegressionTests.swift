@@ -4862,7 +4862,7 @@
                         })))
             let refusals: [(String, DaemonIncompatibility)] = [
                 ("app-below-floor", .appBelowFloor(floor: 4, daemonVersion: "1.0.0")),
-                ("daemon-below-level", .daemonBelowLevel(level: 2, daemonVersion: "1.0.0")),
+                ("daemon-below-level", .daemonBelowLevel(reportedLevel: 2, daemonVersion: "1.0.0")),
             ]
             for (name, incompatibility) in refusals {
                 for (platform, width, suffix) in [
@@ -4874,9 +4874,11 @@
                             width: width,
                             view: AnyView(
                                 CompatibilityRefusalView(
-                                    incompatibility: incompatibility, platform: platform, appLevel: 3
+                                    incompatibility: incompatibility, platform: platform, appLevel: 3,
+                                    checkAgain: {}
                                 )
-                                .frame(height: 480)
+                                .screenshotContent()
+                                .frame(minHeight: 480, alignment: .top)
                                 .background(Color.ground))))
                 }
             }

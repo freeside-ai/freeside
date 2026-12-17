@@ -24,7 +24,7 @@
             Group {
                 if case .ready(let coordinator) = session.phase {
                     if case .incompatible(let incompatibility) = coordinator.store.freshness {
-                        CompatibilityRefusalView(incompatibility: incompatibility)
+                        CompatibilityRefusalView(incompatibility: incompatibility, checkAgain: coordinator.refresh)
                             .usageWindowFrame()
                     } else {
                         let model = AccountUsageModel(coordinator: coordinator)
