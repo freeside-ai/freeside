@@ -222,14 +222,15 @@ struct WorkHoursView: View {
     private func bar(_ day: WorkHoursChart.Day, scale: TimeInterval) -> some View {
         GeometryReader { proxy in
             let drawn = day.classes.filter { $0.seconds > 0 }
-            let widths = Self.segmentWidths(
-                drawn.map(\.seconds), scale: scale, width: proxy.size.width, minimum: Self.segmentMinimum)
+            let layout = Self.segmentLayout(
+                drawn.map(\.seconds), scale: scale, width: proxy.size.width, minimum: Self.segmentMinimum,
+                gap: Self.segmentGap)
             HStack(spacing: 0) {
                 ForEach(Array(drawn.enumerated()), id: \.element.kind) { index, entry in
                     Rectangle()
                         .fill(RunTimeStripView.color(entry.kind))
-                        .frame(width: max(0, widths[index] - (index > 0 ? Self.segmentGap : 0)))
-                        .padding(.leading, index > 0 ? Self.segmentGap : 0)
+                        .frame(width: layout.widths[index])
+                        .padding(.leading, index > 0 ? layout.gap : 0)
                 }
                 Spacer(minLength: 0)
             }
@@ -244,17 +245,26 @@ struct WorkHoursView: View {
     static let segmentMinimum: CGFloat = 3
     private static let segmentGap: CGFloat = 1
 
-    static func segmentWidths(
-        _ seconds: [TimeInterval], scale: TimeInterval, width: CGFloat, minimum: CGFloat
-    ) -> [CGFloat] {
-        guard scale > 0, width > 0 else { return seconds.map { _ in 0 } }
-        let widths = seconds.map { $0 > 0 ? max(minimum, width * CGFloat($0 / scale)) : 0 }
-        let total = widths.reduce(0, +)
-        guard total > width else { return widths }
-        let flexible = widths.filter { $0 > minimum }.reduce(0, +)
-        let excess = total - width
-        guard flexible > excess else { return widths.map { $0 * width / total } }
-        return widths.map { $0 > minimum ? $0 - excess * $0 / flexible : $0 }
+    static func segmentLayout(
+        _ seconds: [TimeInterval], scale: TimeInterval, width: CGFloat, minimum: CGFloat, gap: CGFloat
+    ) -> (widths: [CGFloat], gap: CGFloat) {
+        let total = seconds.reduce(0, +)
+        let count = seconds.filter { $0 > 0 }.count
+        guard scale > 0, width > 0, total > 0 else { return (seconds.map { _ in 0 }, 0) }
+        let occupied = min(width, width * CGFloat(total / scale))
+        let fitsGaps = CGFloat(count) * minimum + CGFloat(count - 1) * gap <= occupied
+        let drawnGap = fitsGaps ? gap : 0
+        let content = occupied - CGFloat(count - 1) * drawnGap
+        let floor = min(minimum, content / CGFloat(count))
+        let proportional = seconds.map { content * CGFloat($0 / total) }
+        let deficit = proportional.filter { $0 > 0 && $0 < floor }.map { floor - $0 }.reduce(0, +)
+        let surplus = proportional.filter { $0 > floor }.map { $0 - floor }.reduce(0, +)
+        let widths = proportional.map { share -> CGFloat in
+            guard share > 0 else { return 0 }
+            guard share > floor else { return floor }
+            return surplus > 0 ? share - deficit * (share - floor) / surplus : share
+        }
+        return (widths, drawnGap)
     }
 
     private func legendEntry(_ entry: WorkHoursChart.ClassTime) -> some View {
