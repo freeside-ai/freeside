@@ -13,74 +13,142 @@ struct WriterMessageComposer: View {
     var rendersInteractiveControls = true
 
     static let placeholder = "Message the agent\u{2026}"
-    private static let fieldHeight: CGFloat = 72
+    static let sendLabel = "Send message"
+    static let retryLabel = "Retry message"
+    private static let textInset: CGFloat = 8
+    private static let editorLineInset: CGFloat = 5
+    private static let tallestField: CGFloat = 220
 
     @FocusState private var fieldIsFocused: Bool
+    @State private var returnsFocus = false
+    @ScaledMetric(relativeTo: .body) private var fieldCap: CGFloat = 148
 
     private var byteCount: Int { draft.utf8.count }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .bottom, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .bottom, spacing: 8) {
                 field
-                Button(showsRetry ? "Retry" : "Send") {
-                    guard rendersInteractiveControls else { return }
-                    if showsRetry { retry() } else { send() }
-                }
-                .buttonStyle(FreesideActionButtonStyle(tone: .primary, expands: false))
-                .disabled(showsRetry ? !canRetry : !canSend)
+                action
             }
-            if byteCount > WriterMessageModel.maxTextBytes {
-                Text("\(byteCount.formatted()) of \(WriterMessageModel.maxTextBytes.formatted()) bytes")
-                    .font(FreesideFont.trailingSummary)
-                    .foregroundStyle(Color.waxText)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.leading, 11)
+            .padding(.trailing, 7)
+            .padding(.vertical, 7)
+            .background(Color.ground2, in: RoundedRectangle(cornerRadius: 15))
+            .overlay {
+                RoundedRectangle(cornerRadius: 15)
+                    .strokeBorder(fieldIsFocused ? Color.accentBorder : Color.secondaryBorder, lineWidth: 1)
             }
-            if let notice {
-                Text(notice)
-                    .font(FreesideFont.trailingSummary)
-                    .foregroundStyle(Color.waxText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            status
         }
+        .onChange(of: sending) { _, isSending in
+            guard !isSending, returnsFocus else { return }
+            returnsFocus = false
+            fieldIsFocused = true
+        }
+        .onChange(of: notice) { _, notice in
+            if let notice { AccessibilityNotification.Announcement(notice).post() }
+        }
+    }
+
+    private var sizedText: some View {
+        Text(verbatim: draft + "\u{200B}")
+            .font(FreesideFont.readerBody)
+            .foregroundStyle(Color.ink)
+            .padding(.horizontal, Self.editorLineInset)
+            .padding(.vertical, Self.textInset)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
     @ViewBuilder private var field: some View {
         if rendersInteractiveControls {
-            TextEditor(text: $draft)
-                .font(FreesideFont.callout)
-                .foregroundStyle(Color.ink)
-                .scrollContentBackground(.hidden)
-                .focused($fieldIsFocused)
-                .disabled(sending)
-                .padding(Self.editorPadding)
-                .frame(height: Self.fieldHeight)
-                .background(fieldFrame(isFocused: fieldIsFocused))
-                .overlay(alignment: .topLeading) {
-                    if draft.isEmpty {
-                        placeholder
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                    }
-                }
-                .accessibilityLabel("Message to the agent")
+            sizedText
+                .hidden()
+                .accessibilityHidden(true)
+                .frame(maxHeight: min(fieldCap, Self.tallestField), alignment: .top)
+                .fixedSize(horizontal: false, vertical: true)
+                .overlay { editor }
                 .background(focusShortcut)
         } else {
-            Group {
-                if draft.isEmpty {
-                    placeholder
-                } else {
-                    Text(verbatim: draft)
-                        .font(FreesideFont.callout)
-                        .foregroundStyle(Color.ink)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-                }
-            }
-            .frame(maxWidth: .infinity, minHeight: Self.fieldHeight, alignment: .topLeading)
-            .background(fieldFrame(isFocused: false))
+            sizedText
+                .fixedSize(horizontal: false, vertical: true)
+                .overlay(alignment: .topLeading) { placeholder }
         }
+    }
+
+    private var editor: some View {
+        TextEditor(text: $draft)
+            .font(FreesideFont.readerBody)
+            .foregroundStyle(Color.ink)
+            .scrollContentBackground(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
+            .focused($fieldIsFocused)
+            .disabled(sending)
+            .padding(.vertical, Self.editorPadding)
+            .overlay(alignment: .topLeading) {
+                placeholder
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .accessibilityLabel("Message to the agent")
+    }
+
+    @ViewBuilder private var placeholder: some View {
+        if draft.isEmpty {
+            Text(Self.placeholder)
+                .font(FreesideFont.readerBody)
+                .foregroundStyle(Color.inkDim)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .padding(.horizontal, Self.editorLineInset)
+                .padding(.vertical, Self.textInset)
+        }
+    }
+
+    @ViewBuilder private var action: some View {
+        if showsRetry {
+            Button("Retry") { submit(retry) }
+                .buttonStyle(FreesideActionButtonStyle(tone: .primary, expands: false))
+                .accessibilityLabel(Self.retryLabel)
+                .disabled(!canRetry)
+        } else {
+            Button {
+                submit(send)
+            } label: {
+                Image(systemName: "arrow.up")
+            }
+            .buttonStyle(SendArrowStyle())
+            .accessibilityLabel(Self.sendLabel)
+            .help(Self.sendLabel)
+            .disabled(!canSend)
+        }
+    }
+
+    private func submit(_ action: () -> Void) {
+        guard rendersInteractiveControls else { return }
+        returnsFocus = fieldIsFocused
+        action()
+    }
+
+    @ViewBuilder private var status: some View {
+        if sending {
+            line("Sending…", color: .inkDim)
+        } else if let notice {
+            line(notice, color: .waxText)
+        }
+        if byteCount > WriterMessageModel.maxTextBytes {
+            line(
+                "\(byteCount.formatted()) of \(WriterMessageModel.maxTextBytes.formatted()) bytes. Shorten the message to send it.",
+                color: .waxText)
+        }
+    }
+
+    private func line(_ text: String, color: Color) -> some View {
+        Text(text)
+            .font(FreesideFont.readerContext)
+            .foregroundStyle(color)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 4)
     }
 
     @ViewBuilder private var focusShortcut: some View {
@@ -94,26 +162,42 @@ struct WriterMessageComposer: View {
         #endif
     }
 
-    private var placeholder: some View {
-        Text(Self.placeholder)
-            .font(FreesideFont.callout)
-            .foregroundStyle(Color.inkFaint)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-    }
-
-    private func fieldFrame(isFocused: Bool) -> some View {
-        RoundedRectangle(cornerRadius: 6)
-            .strokeBorder(Color.ruleStrong, lineWidth: 1)
-            .overlay(
-                RoundedRectangle(cornerRadius: 6)
-                    .strokeBorder(isFocused ? Color.accentBorder : .clear, lineWidth: 1)
-                    .padding(-3))
-    }
-
     #if os(iOS)
-        private static let editorPadding = EdgeInsets(top: 2, leading: 7, bottom: 2, trailing: 7)
+        private static let editorPadding: CGFloat = 0
     #else
-        private static let editorPadding = EdgeInsets(top: 10, leading: 7, bottom: 10, trailing: 7)
+        private static let editorPadding = textInset
     #endif
+}
+
+private struct SendArrowStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        SendArrow(isPressed: configuration.isPressed, label: configuration.label)
+    }
+}
+
+private struct SendArrow<Label: View>: View {
+    let isPressed: Bool
+    let label: Label
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.isFocused) private var isFocused
+
+    @ScaledMetric(relativeTo: .body) private var glyph: CGFloat = screenshotMetricBase(16, relativeTo: .body)
+
+    private var glyphSize: CGFloat { min(glyph, 24) }
+    private var side: CGFloat { glyphSize + 18 }
+
+    var body: some View {
+        label
+            .font(.system(size: glyphSize, weight: .semibold))
+            .foregroundStyle(isEnabled ? Color.ground2 : Color.inkFaint)
+            .frame(width: side, height: side)
+            .background(isEnabled ? Color.accentText : Color.ground3, in: Circle())
+            .opacity(isPressed ? 0.8 : 1)
+            .overlay {
+                Circle()
+                    .strokeBorder(isFocused && isEnabled ? Color.accentBorder : .clear, lineWidth: 1)
+                    .padding(-3)
+            }
+            .contentShape(Circle().inset(by: -5))
+    }
 }
