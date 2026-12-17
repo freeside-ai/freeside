@@ -81,6 +81,7 @@ public struct FreesideRootView: View {
             case .needsPairing(let model):
                 PairingView(
                     model: model,
+                    address: session.serverURL,
                     onChangeServer: connectionAddress.isEmpty ? nil : { session.changeServer() },
                     onPaired: { credential in session.completePairing(credential) })
             case .ready(let coordinator):

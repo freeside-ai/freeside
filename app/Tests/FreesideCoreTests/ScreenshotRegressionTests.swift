@@ -4504,11 +4504,12 @@
             pairing.displayName = "Operator's iPhone"
             await pairing.refreshFacts()
             let pairingFacts = try #require(pairing.facts)
+            let pairingAddress = try #require(URL(string: "http://mock-daemon.local:8677"))
             surfaces.append(
                 Surface(
                     name: "pairing",
                     view: AnyView(
-                        PairingView(model: pairing) { _ in }.screenshotContent(
+                        PairingView(model: pairing, address: pairingAddress) { _ in }.screenshotContent(
                             now: pairingFacts.code_expires_at.addingTimeInterval(-14 * 60)))
                 ))
             let awaitingFacts = PairingModel(
@@ -4521,7 +4522,8 @@
                 Surface(
                     name: "pairing-awaiting-facts",
                     view: AnyView(
-                        PairingView(model: awaitingFacts) { _ in }.screenshotContent(now: screenshotNow))
+                        PairingView(model: awaitingFacts, address: pairingAddress) { _ in }.screenshotContent(
+                            now: screenshotNow))
                 ))
             let refusedCode = PairingModel(
                 client: client,
@@ -4535,7 +4537,8 @@
                 Surface(
                     name: "pairing-refused-code",
                     view: AnyView(
-                        PairingView(model: refusedCode) { _ in }.screenshotContent(now: screenshotNow))
+                        PairingView(model: refusedCode, address: pairingAddress) { _ in }.screenshotContent(
+                            now: screenshotNow))
                 ))
             let unreachablePairing = PairingModel(
                 client: APIClientFactory.live(
@@ -4552,7 +4555,8 @@
                 Surface(
                     name: "pairing-unreachable",
                     view: AnyView(
-                        PairingView(model: unreachablePairing) { _ in }.screenshotContent(now: screenshotNow))
+                        PairingView(model: unreachablePairing, address: URL(string: "http://127.0.0.1:8677")) { _ in }
+                            .screenshotContent(now: screenshotNow))
                 ))
             let getCode = PairingModel(
                 client: client,
@@ -5828,15 +5832,33 @@
                     name: "pairing-phone",
                     width: 390,
                     view: AnyView(
-                        PairingView(model: pairing) { _ in }.screenshotContent(
+                        PairingView(model: pairing, address: pairingAddress) { _ in }.screenshotContent(
                             now: pairingFacts.code_expires_at.addingTimeInterval(-14 * 60)))))
             surfaces.append(
                 Surface(
                     name: "pairing-expiring-phone",
                     width: 390,
                     view: AnyView(
-                        PairingView(model: pairing) { _ in }.screenshotContent(
+                        PairingView(model: pairing, address: pairingAddress) { _ in }.screenshotContent(
                             now: pairingFacts.code_expires_at.addingTimeInterval(-45)))))
+            var submitOnlyFacts = MockServer.pairingFacts
+            submitOnlyFacts.granted_scope = .submit_only
+            let submitOnlyPairing = PairingModel(
+                client: APIClientFactory.mock(
+                    server: MockServer(
+                        authMode: .enforcing, pairingCodes: ["483911": .valid], pairingFacts: submitOnlyFacts)),
+                credentials: InMemoryCredentialStore(),
+                pairingCode: "483911",
+                displayName: "Operator's iPhone")
+            await submitOnlyPairing.refreshFacts()
+            #expect(submitOnlyPairing.facts?.granted_scope == .submit_only)
+            surfaces.append(
+                Surface(
+                    name: "pairing-scope-mismatch-phone",
+                    width: 390,
+                    view: AnyView(
+                        PairingView(model: submitOnlyPairing, address: pairingAddress) { _ in }.screenshotContent(
+                            now: submitOnlyFacts.code_expires_at.addingTimeInterval(-14 * 60)))))
             let paneRevised = AttentionFixtures.revisedSpecification()
             let paneStore = InboxStore(client: client)
             paneStore.replaceAll(with: [paneRevised])

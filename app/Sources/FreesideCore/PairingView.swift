@@ -10,6 +10,7 @@ import SwiftUI
 struct PairingView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Bindable var model: PairingModel
+    var address: URL? = nil
     var onChangeServer: (() -> Void)? = nil
     let onPaired: (DeviceCredential) -> Void
 
@@ -43,51 +44,81 @@ struct PairingView: View {
     }
 
     static func instructions(offersGetCode: Bool) -> String {
-        (offersGetCode
-            ? "Choose Get Code for a one-time code from this Mac's daemon, or run the pairing command "
-                + "on the daemon host and enter its code. "
-            : "Run the pairing command on the daemon host and enter its one-time code. ")
-            + "The device name appears in Devices on the host and in the audit record "
-            + "of every decision made from this device."
+        offersGetCode
+            ? "Choose Get Code for a one-time code from this Mac's daemon, or enter a code from the daemon's host."
+            : "Enter the one-time code from the daemon's host. Run freesided pairing-code there to get one."
     }
 
-    static func previewFailureNotice(
-        for preview: PairingModel.PreviewState
-    ) -> (keyword: String, sentence: String)? {
+    static let deviceNameNote = "This name appears in Devices on the host and on every decision made from this device."
+    static let expiredNote = "This code has expired. Get a new code from the daemon's host."
+
+    struct NoticeWords: Equatable {
+        let keyword: String
+        let sentence: String
+        var offersCheckAgain = false
+    }
+
+    static func previewFailureNotice(for preview: PairingModel.PreviewState) -> NoticeWords? {
         switch preview {
-        case .idle, .checking, .refused:
+        case .idle, .checking:
             nil
+        case .refused:
+            NoticeWords(
+                keyword: "Code Unavailable",
+                sentence: "The daemon doesn't accept this code: it's invalid, expired, or already used. "
+                    + "Get a new code from the daemon's host.")
         case .unreachable:
-            (
-                keyword: "Unreachable",
+            NoticeWords(
+                keyword: "Couldn't Reach the Daemon",
                 sentence:
                     "Couldn't reach the daemon to check this code. "
-                    + "Check that it's running and that this device can reach its address."
-            )
+                    + "Check that it's running and that this device can reach its address.",
+                offersCheckAgain: true)
         case .unexpectedAnswer(let statusCode):
-            (
-                keyword: "Failed",
+            NoticeWords(
+                keyword: "Unexpected Answer",
                 sentence: statusCode.map {
                     "The daemon gave an unexpected answer (HTTP \($0)) when checking this code."
-                } ?? "The daemon gave an unexpected answer when checking this code."
-            )
+                } ?? "The daemon gave an unexpected answer when checking this code.",
+                offersCheckAgain: true)
         }
+    }
+
+    static func scopeNotice(for scope: Components.Schemas.DeviceScope) -> NoticeWords? {
+        switch scope {
+        case ._operator:
+            nil
+        case .submit_only:
+            NoticeWords(
+                keyword: "Operator Code Required",
+                sentence: "This code can only submit tasks, so it can't pair this app. "
+                    + "Ask the daemon's host for a full operator code.")
+        case .unknown:
+            NoticeWords(
+                keyword: "Operator Code Required",
+                sentence: "This code grants access this app doesn't recognize, so it can't pair this app. "
+                    + "Ask the daemon's host for a full operator code.")
+        }
+    }
+
+    private func notice(_ words: NoticeWords, action: Notice.Action? = nil) -> some View {
+        Notice(tone: .wax, keyword: words.keyword, sentence: words.sentence, action: action)
+            .accessibilityElement(children: action == nil ? .combine : .contain)
     }
 
     private func content(now: Date?, rendersInteractiveControls: Bool) -> some View {
         VStack(alignment: .leading, spacing: 22) {
-            VStack(alignment: .leading, spacing: 12) {
-                KeywordLabel(text: "Pairing")
-                Text("Pair this device")
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Pair This Device")
                     .font(FreesideFont.ask)
                     .accessibilityAddTraits(.isHeader)
+                Text(Self.instructions(offersGetCode: model.canGetCode))
+                    .font(FreesideFont.cardBody)
+                    .foregroundStyle(Color.inkDim)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Text(Self.instructions(offersGetCode: model.canGetCode))
-                .font(FreesideFont.cardBody)
-                .foregroundStyle(Color.inkDim)
-                .fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 16) {
-                labeled("Code") {
+                labeled("One-Time Code") {
                     if rendersInteractiveControls {
                         if dynamicTypeSize.isAccessibilitySize {
                             fieldBox { pairingCodeField }
@@ -114,67 +145,33 @@ struct PairingView: View {
                         }
                     }
                 }
-                labeled("Device name") {
+                if case .failed(let message) = model.codeRequest {
+                    notice(NoticeWords(keyword: "No Code Returned", sentence: message))
+                }
+                labeled("Device Name") {
                     fieldBox {
                         if rendersInteractiveControls {
                             TextField("Device name", text: $model.displayName)
                                 .textFieldStyle(.plain)
                                 .font(FreesideFont.cardBody)
                                 .accessibilityLabel("Device name")
+                                .accessibilityHint(Self.deviceNameNote)
                         } else {
                             Text(model.displayName)
                                 .font(FreesideFont.cardBody)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
+                    Text(Self.deviceNameNote)
+                        .font(FreesideFont.cardBody)
+                        .foregroundStyle(Color.inkDim)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityHidden(true)
                 }
             }
-            VStack(alignment: .leading, spacing: 11) {
-                KeywordLabel(text: "Host facts")
-                    .accessibilityAddTraits(.isHeader)
-                if let facts = model.facts {
-                    FactGroup(spacing: 11) {
-                        Self.detailsContent(facts, now: now)
-                    }
-                } else {
-                    switch model.preview {
-                    case .refused:
-                        Text("This code isn't valid or has expired; run `freesided pairing-code`")
-                            .font(FreesideFont.cardBody)
-                            .foregroundStyle(Color.inkDim)
-                    case .checking:
-                        Text("Checking this code with the daemon")
-                            .font(FreesideFont.cardBody)
-                            .foregroundStyle(Color.inkDim)
-                    case .unreachable, .unexpectedAnswer:
-                        Text("No host details")
-                            .font(FreesideFont.cardBody)
-                            .foregroundStyle(Color.inkDim)
-                    case .idle:
-                        Text("Enter a code to see host details")
-                            .font(FreesideFont.cardBody)
-                            .foregroundStyle(Color.inkDim)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if model.facts == nil, let failure = Self.previewFailureNotice(for: model.preview) {
-                Notice(
-                    tone: .wax,
-                    keyword: failure.keyword,
-                    sentence: failure.sentence,
-                    action: Notice.Action(label: "Check Again", isEnabled: model.phase != .pairing) {
-                        Task { await model.refreshFacts() }
-                    }
-                )
-            }
-            if case .failed(let message) = model.codeRequest {
-                Notice(tone: .wax, keyword: "No code", sentence: message)
-                    .accessibilityElement(children: .combine)
-            }
+            hostDetails(now: now)
             if case .failed(let message) = model.phase {
-                Notice(tone: .wax, keyword: "Failed", sentence: message)
-                    .accessibilityElement(children: .combine)
+                notice(NoticeWords(keyword: "Pairing Failed", sentence: message))
             }
             Button {
                 Task {
@@ -197,6 +194,52 @@ struct PairingView: View {
         .frame(maxWidth: 528, alignment: .leading)
         .foregroundStyle(Color.ink)
         .tint(.accentText)
+        .readerTreatment()
+    }
+
+    @ViewBuilder private func hostDetails(now: Date?) -> some View {
+        VStack(alignment: .leading, spacing: 11) {
+            KeywordLabel(text: "Host Details")
+                .accessibilityAddTraits(.isHeader)
+            if let facts = model.facts {
+                FactGroup(spacing: 11) {
+                    if let address {
+                        FactRow(label: "Address", value: address.absoluteString)
+                    }
+                    Self.detailsContent(facts, now: now)
+                }
+                if let words = Self.scopeNotice(for: facts.granted_scope) {
+                    notice(words)
+                }
+            } else {
+                if let address {
+                    FactRow(label: "Address", value: address.absoluteString)
+                }
+                switch model.preview {
+                case .checking:
+                    hostDetailsLine("Checking this code with the daemon…")
+                case .idle:
+                    hostDetailsLine("Enter a code to see the host and the access it grants.")
+                case .refused, .unreachable, .unexpectedAnswer:
+                    if let words = Self.previewFailureNotice(for: model.preview) {
+                        notice(
+                            words,
+                            action: words.offersCheckAgain
+                                ? Notice.Action(label: "Check Again", isEnabled: model.phase != .pairing) {
+                                    Task { await model.refreshFacts() }
+                                } : nil)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func hostDetailsLine(_ text: String) -> some View {
+        Text(text)
+            .font(FreesideFont.cardBody)
+            .foregroundStyle(Color.inkDim)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func labeled(_ label: String, @ViewBuilder field: () -> some View) -> some View {
@@ -256,11 +299,24 @@ struct PairingView: View {
         ForEach(detailRows(facts, now: now ?? Date()), id: \.label) { row in
             if row.exact != nil, now == nil {
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
-                    detailContent(expiryRow(until: facts.code_expires_at, at: Date()))
+                    expiryContent(until: facts.code_expires_at, at: Date())
                 }
+            } else if row.exact != nil, let now {
+                expiryContent(until: facts.code_expires_at, at: now)
             } else {
                 detailContent(row)
             }
+        }
+    }
+
+    @ViewBuilder
+    private static func expiryContent(until expiry: Date, at now: Date) -> some View {
+        detailContent(expiryRow(until: expiry, at: now))
+        if expiry <= now {
+            Text(expiredNote)
+                .font(FreesideFont.cardBody)
+                .foregroundStyle(Color.waxText)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
