@@ -24,10 +24,11 @@ import (
 )
 
 type fakeCordonInstall struct {
-	home        string
-	codexAsked  []bool
-	codex       *cordon.PinSource
-	codexSigned error
+	home         string
+	claudeSigned func(path string) error
+	codexAsked   []bool
+	codex        *cordon.PinSource
+	codexSigned  error
 }
 
 func newFakeCordonInstall(t *testing.T) *fakeCordonInstall {
@@ -47,7 +48,7 @@ func (f *fakeCordonInstall) install(t *testing.T, version, body string) (path, d
 	t.Helper()
 	source := cordon.ClaudePinSource(f.home)
 	path = filepath.Join(source.Root, version)
-	if err := os.MkdirAll(source.Root, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(path, []byte(body), 0o755); err != nil { //nolint:gosec // G306: a fake CLI build must be executable
@@ -92,7 +93,12 @@ func (f *fakeCordonInstall) installCodex(t *testing.T, version, body string) (pa
 func (f *fakeCordonInstall) sources(codex bool) (cordon.PinSource, *cordon.PinSource, error) {
 	f.codexAsked = append(f.codexAsked, codex)
 	source := cordon.ClaudePinSource(f.home)
-	source.Signed = func(string) error { return nil }
+	source.Signed = func(path string) error {
+		if f.claudeSigned == nil {
+			return nil
+		}
+		return f.claudeSigned(path)
+	}
 	source.WatchTop = f.home
 	if !codex || f.codex == nil {
 		return source, nil, nil
@@ -228,8 +234,8 @@ func TestRefreshCordonSavesOnlyTheConfirmedInstalledBuilds(t *testing.T) {
 		!slices.Equal(settings.ProtectedRoots, []string{"/Users/owner/.freeside-deputy"}) {
 		t.Fatalf("saved %+v as revision %d, settings %+v", saved, revision, settings)
 	}
-	if _, err := os.Lstat(filepath.Join(stateDir, "cordon-tools")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("a refresh without a Codex pin made a Codex copy: %v", err)
+	if copies, err := filepath.Glob(filepath.Join(stateDir, "cordon-tools", "*", "codex")); err != nil || len(copies) != 0 {
+		t.Fatalf("a refresh without a Codex pin made Codex copies %q, %v", copies, err)
 	}
 
 	proposal, err = proposeCordonRefresh(ctx, st, fake.sources, refreshStatus(true, want))
@@ -499,6 +505,303 @@ func TestRefreshCordonRetainsTheApprovedCodexBeforeItsProof(t *testing.T) {
 		if body, err := os.ReadFile(retained(dir, digest)); err != nil || string(body) != "approved codex" {
 			t.Fatalf("copy kept by a refused save = %q, %v; want the complete approved build", body, err)
 		}
+	})
+}
+
+func TestRefreshCordonRetainsTheApprovedClaudeBeforeItsProof(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	setup := func(t *testing.T) (*store.Store, string, *fakeCordonInstall, cordon.Pins) {
+		t.Helper()
+		st, dir := openRefreshStore(t)
+		fake := newFakeCordonInstall(t)
+		path, digest := fake.install(t, "2.0.0", "old claude")
+		appendInstanceSection(t, st, domain.InstanceSectionCordon, `{"agent_cli":"`+path+`","agent_cli_sha256":"`+
+			digest+`","projects":"`+fake.home+`"}`)
+		return st, dir, fake, cordon.Pins{AgentCLI: path, AgentCLISHA256: digest}
+	}
+	requireProofRuns := func(
+		t *testing.T, st *store.Store, stateDir string, fake *fakeCordonInstall, source, digest, approved string,
+	) {
+		t.Helper()
+		if err := os.Remove(source); err != nil {
+			t.Fatal(err)
+		}
+		fake.install(t, "9.9.9", "unapproved claude")
+		settings, _ := savedCordon(t, st)
+		if settings.AgentCLI != source || settings.AgentCLISHA256 != digest {
+			t.Fatalf("saved Claude %q (%s), want the approved source %q (%s)",
+				settings.AgentCLI, settings.AgentCLISHA256, source, digest)
+		}
+		cfg, err := cordon.NewDaemonConfig(cordon.BackendConfig{
+			AgentCLI: settings.AgentCLI, AgentCLISHA256: settings.AgentCLISHA256, Projects: settings.Projects,
+			StallLimit: cordon.DefaultStallLimit, EndGrace: cordon.DefaultEndGrace, EndProofTimeout: cordon.DefaultEndProofTimeout,
+		}, cordon.Account{Home: fake.home, UserTemp: fake.home, UserCache: fake.home}, stateDir, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := filepath.Join(stateDir, "cordon-tools", digest, "claude"); cfg.AgentCLI != want {
+			t.Fatalf("the first proof runs %q, want the protected copy %q", cfg.AgentCLI, want)
+		}
+		body, err := os.ReadFile(cfg.AgentCLI)
+		if err != nil || string(body) != approved {
+			t.Fatalf("the first proof's Claude = %q, %v; want %q", body, err, approved)
+		}
+		if info, err := os.Stat(cfg.AgentCLI); err != nil || info.Mode().Perm() != 0o500 {
+			t.Fatalf("protected Claude copy mode = %v, %v; want 0500", info, err)
+		}
+	}
+
+	t.Run("offline through a database alias", func(t *testing.T) {
+		st, dir, fake, _ := setup(t)
+		source, digest := fake.install(t, "2.1.0", "approved claude")
+		alias := filepath.Join(t.TempDir(), "alias.db")
+		if err := os.Symlink(filepath.Join(dir, "freeside.db"), alias); err != nil {
+			t.Fatal(err)
+		}
+		openCtx := context.WithValue(ctx, directStoreOpenerKey{}, directStoreOpener(
+			func(ctx context.Context, path string, opts store.Options, _ storeOpenMode) (*store.Store, error) {
+				return store.OpenExisting(ctx, path, opts)
+			}))
+		if err := runSettingsRefreshCordonCommand(openCtx, []string{"refresh-cordon", "-db", alias, "-yes"},
+			fake.sources, nil, io.Discard, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		requireProofRuns(t, st, dir, fake, source, digest, "approved claude")
+	})
+
+	t.Run("online into the daemon's own state directory", func(t *testing.T) {
+		st, dbDir, fake, _ := setup(t)
+		stateDir, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		source, digest := fake.install(t, "2.1.0", "approved claude")
+		got, err := cordonRefreshInDaemon(ctx, st, nil, fake.sources, stateDir,
+			cordonRefreshRequest{Phase: cordonRefreshDiscover})
+		if err != nil {
+			t.Fatal(err)
+		}
+		proposal := got.(cordonRefreshProposal)
+		if _, err := cordonRefreshInDaemon(ctx, st, nil, fake.sources, stateDir,
+			cordonRefreshRequest{Phase: cordonRefreshSave, Proposal: &proposal}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(filepath.Join(dbDir, "cordon-tools")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("online refresh wrote beside the database: %v", err)
+		}
+		requireProofRuns(t, st, stateDir, fake, source, digest, "approved claude")
+	})
+
+	for name, installed := range map[string]struct{ version, body string }{
+		"a changed path alone":   {"2.0.1", "old claude"},
+		"a changed digest alone": {"2.0.0", "approved claude"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st, dir, fake, old := setup(t)
+			source, digest := fake.install(t, installed.version, installed.body)
+			if (source == old.AgentCLI) == (digest == old.AgentCLISHA256) {
+				t.Fatalf("installed %q (%s) over %+v, want exactly one change", source, digest, old)
+			}
+			status := refreshStatus(true, old)
+			proposal, err := proposeCordonRefresh(ctx, st, fake.sources, status)
+			if err != nil {
+				t.Fatal(err)
+			}
+			saved, err := saveCordonRefresh(ctx, st, fake.sources, dir, proposal, status, "cli:operator", time.Now())
+			if err != nil || saved.OwnedPause == 0 || !saved.Restart {
+				t.Fatalf("saved %+v, %v; want the owned pause and a restart to prove the pin", saved, err)
+			}
+			requireProofRuns(t, st, dir, fake, source, digest, installed.body)
+		})
+	}
+
+	t.Run("a failure before commit keeps the old pin", func(t *testing.T) {
+		st, dir, fake, old := setup(t)
+		retained := func(digest string) string { return filepath.Join(dir, "cordon-tools", digest, "claude") }
+		if err := os.MkdirAll(filepath.Dir(retained(old.AgentCLISHA256)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		execfixture.Write(t, retained(old.AgentCLISHA256), []byte("old claude"), 0o500)
+		_, digest := fake.install(t, "2.1.0", "approved claude")
+		propose := func(t *testing.T) cordonRefreshProposal {
+			t.Helper()
+			proposal, err := proposeCordonRefresh(ctx, st, fake.sources, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return proposal
+		}
+		refused := func(t *testing.T, proposal cordonRefreshProposal, want string) {
+			t.Helper()
+			_, before := savedCordon(t, st)
+			if _, err := saveCordonRefresh(ctx, st, fake.sources, dir, proposal, nil, "cli:operator", time.Now()); err == nil ||
+				!strings.Contains(err.Error(), want) {
+				t.Fatalf("save = %v, want a refusal naming %q", err, want)
+			}
+			settings, after := savedCordon(t, st)
+			if pause, err := daemoncompose.ReadExecutionPause(ctx, st); err != nil || pause != nil ||
+				after != before || cordonPinsOf(settings) != old {
+				t.Fatalf("refused save left revision %d (was %d), pins %+v, pause %+v (%v)",
+					after, before, cordonPinsOf(settings), pause, err)
+			}
+			if body, err := os.ReadFile(retained(old.AgentCLISHA256)); err != nil || string(body) != "old claude" {
+				t.Fatalf("working copy after a refused save = %q, %v", body, err)
+			}
+		}
+		requireNoNewCopy := func(t *testing.T) {
+			t.Helper()
+			if _, err := os.Lstat(retained(digest)); err == nil {
+				t.Fatal("a refused save made a Claude copy")
+			}
+		}
+
+		stale := propose(t)
+		appendInstanceSection(t, st, domain.InstanceSectionExecutionHostLauncher, `{"socket":"/var/run/freeside/launcher.sock"}`)
+		refused(t, stale, "run the refresh again")
+		requireNoNewCopy(t)
+
+		proposal := propose(t)
+		fake.install(t, "2.1.0", "replaced claude")
+		refused(t, proposal, "changed after they were shown")
+		fake.install(t, "2.1.0", "approved claude")
+		requireNoNewCopy(t)
+
+		blocker := filepath.Dir(retained(digest))
+		if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		refused(t, proposal, "private copy of the agent CLI")
+		if err := os.Remove(blocker); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.MkdirAll(filepath.Dir(retained(digest)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		execfixture.Write(t, retained(digest), []byte("approved claude"), 0o500)
+		fake.claudeSigned = func(string) error { return errors.New("no vendor signature") }
+		refused(t, proposal, "no vendor signature")
+		fake.claudeSigned = nil
+		if err := os.Remove(retained(digest)); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := st.WriteInternal(ctx, func(tx *store.InternalTx) error {
+			return tx.RecordUpdateDrainTransition(ctx, domain.UpdateDrainTransition{
+				State: domain.UpdateDrainDraining, Build: undoDrainBuild, OccurredAt: time.Now().UTC(),
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		refused(t, proposal, "drain")
+		if body, err := os.ReadFile(retained(digest)); err != nil || string(body) != "approved claude" {
+			t.Fatalf("copy kept by a refused save = %q, %v; want the complete approved build", body, err)
+		}
+	})
+
+	t.Run("a kept bundle doesn't bypass the final source recheck", func(t *testing.T) {
+		st, dir, fake, _ := setup(t)
+		bundled := filepath.Join("bundles", "2.1.0", "claude.app", "Contents", "MacOS", "claude")
+		source, digest := fake.install(t, bundled, "approved claude")
+		for _, companion := range []string{"Info.plist", filepath.Join("_CodeSignature", "CodeResources")} {
+			path := filepath.Join(source, "..", "..", companion)
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("sealed"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		discovery, err := discoverCordonPins(fake.sources, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := discovery.RetainClaude(dir); err != nil {
+			t.Fatal(err)
+		}
+		kept := filepath.Join(dir, "cordon-tools", digest, "claude.app", "Contents", "MacOS", "claude")
+		first, err := os.Stat(kept)
+		if err != nil {
+			t.Fatal(err)
+		}
+		proposal, err := proposeCordonRefresh(ctx, st, fake.sources, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkedCopy := false
+		fake.claudeSigned = func(path string) error {
+			if path == kept {
+				checkedCopy = true
+				fake.install(t, "2.2.0", "newer claude")
+			}
+			return nil
+		}
+		if _, err := saveCordonRefresh(ctx, st, fake.sources, dir, proposal, nil, "cli:operator", time.Now()); !checkedCopy ||
+			err == nil || !strings.Contains(err.Error(), "changed while the build was checked") {
+			t.Fatalf("save after the vendor link moved past discovery = %v, checked the kept copy: %t", err, checkedCopy)
+		}
+		if settings, revision := savedCordon(t, st); revision != proposal.SourceRevision || cordonPinsOf(settings) != proposal.Saved {
+			t.Fatalf("a refused save wrote %+v at revision %d", cordonPinsOf(settings), revision)
+		}
+		fake.claudeSigned = nil
+		fake.install(t, bundled, "approved claude")
+		if _, err := saveCordonRefresh(ctx, st, fake.sources, dir, proposal, nil, "cli:operator", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if settings, _ := savedCordon(t, st); settings.AgentCLI != source || settings.AgentCLISHA256 != digest {
+			t.Fatalf("saved Claude %q (%s)", settings.AgentCLI, settings.AgentCLISHA256)
+		}
+		if again, err := os.Stat(kept); err != nil || !os.SameFile(first, again) {
+			t.Fatalf("the kept bundle was not reused: %v, %v", again, err)
+		}
+	})
+
+	t.Run("both CLIs commit together or not at all", func(t *testing.T) {
+		st, dir, fake, _ := setup(t)
+		retainedCodex := func(digest string) string { return filepath.Join(dir, "cordon-tools", digest, "codex") }
+		agent, _ := savedCordon(t, st)
+		oldCodex, oldCodexDigest := fake.installCodex(t, "1.0.0", "old codex")
+		appendInstanceSection(t, st, domain.InstanceSectionCordon, `{"agent_cli":"`+agent.AgentCLI+`","agent_cli_sha256":"`+
+			agent.AgentCLISHA256+`","projects":"`+fake.home+`","codex_cli":"`+oldCodex+`","codex_cli_sha256":"`+oldCodexDigest+`"}`)
+		source, digest := fake.install(t, "2.1.0", "approved claude")
+		codexSource, codexDigest := fake.installCodex(t, "1.1.0", "approved codex")
+		proposal, err := proposeCordonRefresh(ctx, st, fake.sources, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(filepath.Join(dir, "cordon-tools"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for _, failing := range []struct{ digest, want string }{
+			{digest, "private copy of the agent CLI"},
+			{codexDigest, "private copy of the Codex CLI"},
+		} {
+			blocker := filepath.Join(dir, "cordon-tools", failing.digest)
+			if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := saveCordonRefresh(ctx, st, fake.sources, dir, proposal, nil, "cli:operator", time.Now()); err == nil ||
+				!strings.Contains(err.Error(), failing.want) {
+				t.Fatalf("save = %v, want a refusal naming %q", err, failing.want)
+			}
+			if settings, revision := savedCordon(t, st); revision != proposal.SourceRevision || cordonPinsOf(settings) != proposal.Saved {
+				t.Fatalf("a failed copy saved %+v at revision %d", cordonPinsOf(settings), revision)
+			}
+			if err := os.Remove(blocker); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := saveCordonRefresh(ctx, st, fake.sources, dir, proposal, nil, "cli:operator", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if settings, _ := savedCordon(t, st); settings.CodexCLI != codexSource || settings.CodexCLISHA256 != codexDigest {
+			t.Fatalf("saved Codex %q (%s)", settings.CodexCLI, settings.CodexCLISHA256)
+		}
+		if body, err := os.ReadFile(retainedCodex(codexDigest)); err != nil || string(body) != "approved codex" {
+			t.Fatalf("protected Codex copy = %q, %v", body, err)
+		}
+		requireProofRuns(t, st, dir, fake, source, digest, "approved claude")
 	})
 }
 

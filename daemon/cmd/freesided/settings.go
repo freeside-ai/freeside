@@ -592,6 +592,10 @@ type cordonRefreshProposal struct {
 
 func (p cordonRefreshProposal) changed() bool { return p.Saved != p.Installed }
 
+func (p cordonRefreshProposal) changesClaude() bool {
+	return p.Installed.AgentCLI != p.Saved.AgentCLI || p.Installed.AgentCLISHA256 != p.Saved.AgentCLISHA256
+}
+
 func (p cordonRefreshProposal) changesCodex() bool {
 	return p.Installed.CodexCLI != "" &&
 		(p.Installed.CodexCLI != p.Saved.CodexCLI || p.Installed.CodexCLISHA256 != p.Saved.CodexCLISHA256)
@@ -750,13 +754,20 @@ func saveCordonRefresh(
 	if installed != proposal.Installed {
 		return cordonRefreshSaved{}, errors.New("the installed builds changed after they were shown; run the refresh again")
 	}
-	if proposal.changesCodex() {
+	if proposal.changesClaude() || proposal.changesCodex() {
 		if err := st.Read(ctx, func(tx *store.ReadTx) error {
 			_, err := cordonSectionProposed(ctx, tx, proposal)
 			return err
 		}); err != nil {
 			return cordonRefreshSaved{}, err
 		}
+	}
+	if proposal.changesClaude() {
+		if err := discovery.RetainClaude(stateDir); err != nil {
+			return cordonRefreshSaved{}, fmt.Errorf("keep a private copy of the agent CLI before saving its pin: %w", err)
+		}
+	}
+	if proposal.changesCodex() {
 		if err := discovery.RetainCodex(stateDir); err != nil {
 			return cordonRefreshSaved{}, fmt.Errorf("keep a private copy of the Codex CLI before saving its pin: %w", err)
 		}

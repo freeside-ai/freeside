@@ -81,6 +81,7 @@ type PinDiscovery struct {
 type verifiedBuild struct {
 	source PinSource
 	path   string
+	digest string
 	held   []os.FileInfo
 }
 
@@ -139,7 +140,7 @@ func (d *PinDiscovery) verify(s PinSource, target, hash *string) error {
 	if err != nil {
 		return fmt.Errorf("read %s's installed build %q: %q", s.Name, path, err.Error())
 	}
-	d.builds = append(d.builds, verifiedBuild{source: s, path: path, held: held})
+	d.builds = append(d.builds, verifiedBuild{source: s, path: path, digest: digest, held: held})
 	*target, *hash = path, digest
 	return nil
 }
