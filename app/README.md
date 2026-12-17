@@ -277,10 +277,11 @@ The **Devices** toolbar button opens the list of devices paired with the
 daemon: this device first, other active devices next, revoked ones apart, each
 with its paired and last-seen times. Last-seen is coarse: the daemon refreshes
 it at most every few minutes, and "Never" means it has recorded no request
-from that device. **Revoke** asks for confirmation. Revoking this device signs
-the app out: once the daemon confirms, the stored credential is deleted and
-the app returns to pairing, which takes a new code from the daemon's host
-(on the Mac, **Get Code**). On the Mac, **Pair a Device…** beside **Refresh**
+from that device. **Revoke Access…** asks for confirmation that names the
+device and says what revoking it does. Revoking this device (**Revoke and Sign
+Out**) signs the app out: once the daemon confirms, the stored credential is
+deleted and the app returns to pairing, which takes a new code from the
+daemon's host (on the Mac, **Get Code**). On the Mac, **Pair a Device…** beside **Refresh**
 opens the Pair a Device window (see Pair a Device under
 [Installing on an iOS Device](#installing-on-an-ios-device)).
 Each active device has a **Notifications** switch on its own line, and any

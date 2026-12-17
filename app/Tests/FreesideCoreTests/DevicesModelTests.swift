@@ -372,18 +372,23 @@ private final class SignOutSpy {
             id: "device-2", name: "Ben's iPhone", pairedAt: paired, lastSeenAt: nil, revokedAt: nil,
             isCurrent: false, notificationsEnabled: false)
 
-        #expect(DevicesView.confirmationTitle(for: current) == "Revoke this device?")
-        #expect(DevicesView.confirmationTitle(for: other) == "Revoke Ben's iPhone?")
-        let own = DevicesView.confirmationMessage(for: current, unresolvedActionCount: 0)
+        #expect(DevicesView.confirmationTitle(for: current, client: .mac) == "Revoke access for Studio Mac, this Mac?")
+        #expect(DevicesView.confirmationTitle(for: other, client: .mac) == "Revoke access for Ben's iPhone?")
+        #expect(DevicesView.confirmationAction(for: current) == "Revoke and Sign Out")
+        #expect(DevicesView.confirmationAction(for: other) == "Revoke Access")
+        let own = DevicesView.confirmationMessage(for: current, client: .mac, unresolvedActionCount: 0)
         #expect(own.contains("signs out"))
         #expect(!own.contains("unresolved"))
         #expect(
-            DevicesView.confirmationMessage(for: current, unresolvedActionCount: 2)
+            DevicesView.confirmationMessage(for: current, client: .mac, unresolvedActionCount: 2)
                 .hasSuffix("2 unresolved actions made under this pairing won't be retried."))
         #expect(
-            DevicesView.confirmationMessage(for: current, unresolvedActionCount: 1)
+            DevicesView.confirmationMessage(for: current, client: .mac, unresolvedActionCount: 1)
                 .contains("1 unresolved action made"))
-        #expect(!DevicesView.confirmationMessage(for: other, unresolvedActionCount: 3).contains("signs out"))
+        let another = DevicesView.confirmationMessage(for: other, client: .iPhone, unresolvedActionCount: 3)
+        #expect(!another.contains("signs out"))
+        #expect(another.hasPrefix("Ben's iPhone stops reading"))
+        #expect(another.contains("This iPhone stays connected."))
     }
 
     @Test func testNotificationServedFollowsDaemonHealthFeatures() async {
