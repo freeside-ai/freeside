@@ -20,8 +20,14 @@
 # Without it, freesided is built here.
 #
 # --skip-build adds --skip-build to swift test so it runs the test bundle
-# already in app/.build instead of compiling Swift. CI sets it right after
-# the convergence pass has built or restored that bundle.
+# already in app/.build, or in a cordoned run's scratch
+# (app/scripts/swift-scratch.sh), instead of compiling Swift. CI sets it right
+# after the convergence pass has built or restored that bundle.
+#
+# APP_MACVERIFY non-empty adds --disable-sandbox to swift test, since
+# SwiftPM's sandbox does not nest inside another. The suite still can't pass
+# in a cordoned run, whose rules deny the pairing socket directory its daemon
+# creates in /tmp.
 #
 # SwiftPM's --filter exits 0 when nothing matches, and a skipped suite
 # exits 0 too, so the script demands the suite's own pass line before it
@@ -31,9 +37,10 @@
 # shares their Go build cache.
 #
 # The script refuses a TMPDIR under a supervised daemon's state root
-# (scripts/supervised-paths.sh) before mktemp creates anything there; the
-# suite's daemon root sits under the same temporary directory. A test
-# process that crashes can leave its loopback daemon running.
+# (scripts/supervised-paths.sh) before mktemp creates anything there, unless
+# it is the checkout's own cordon run run/tmp; the suite's daemon root sits
+# under the same temporary directory. A test process that crashes can leave
+# its loopback daemon running.
 #
 # Requires: Go (daemon toolchain, unless --freesided), Swift (app toolchain),
 # macOS.
@@ -77,6 +84,9 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=scripts/supervised-paths.sh
 source "$repo_root/scripts/supervised-paths.sh"
 refuse_supervised_path "run-ephemeral-client TMPDIR" "${TMPDIR:-/tmp}" "$repo_root" || exit 2
+# shellcheck source=app/scripts/swift-scratch.sh
+source "$repo_root/app/scripts/swift-scratch.sh"
+app_scratch="$(swift_scratch_path "$repo_root" app)"
 workdir="$(mktemp -d)"
 cleanup() {
   rm -rf "$workdir"
@@ -96,6 +106,7 @@ if [[ -n "$skip_build" ]]; then
   swift_args+=(--skip-build)
 fi
 swift_args+=(--filter EphemeralDaemonClientTests)
+swift_args+=(${APP_MACVERIFY:+--disable-sandbox} ${app_scratch:+--scratch-path "$app_scratch"})
 
 test_log="$workdir/swift-test.log"
 echo "running: swift test ${swift_args[*]}" >&2

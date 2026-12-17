@@ -57,7 +57,10 @@
 #                  switch itself), and xcodebuild reads the job's seeded
 #                  ../source-packages through git, writes ../derived-data,
 #                  and runs with SwiftPM's and Xcode's sandboxes off, since
-#                  neither nests inside the room's. Unset or empty, the
+#                  neither nests inside the room's. `app comment-tools`
+#                  and `app ephemeral` drop SwiftPM's sandbox under it
+#                  too, and a cordoned writer sets it (app/README.md,
+#                  Building as a Cordoned Writer). Unset or empty, the
 #                  steps run exactly as CI runs them. The trusted recipe
 #                  sets it because it can't name a `..` path itself
 #                  (devlog/2026-11-10-1040-app-steps-executor-switch.md).
@@ -65,6 +68,13 @@
 #                  --disable-sandbox to its swift commands, and in a slot
 #                  it also binds the harness to the slot's reserved ports
 #                  (FREESIDE_VERIFY_PORTS, which the room sets).
+#
+# Swift build products:
+#   The app, convergence, and ephemeral steps build in app/.build, and
+#   `app comment-tools` in app/CommentTools/.build. In a cordoned run's
+#   worktree they build in the run's own tmp instead, whatever the
+#   environment, because the import limit counts ignored files
+#   (app/scripts/swift-scratch.sh).
 #
 # Daemon Go flags:
 #   Every daemon step appends -trimpath to GOFLAGS: unset becomes
@@ -1008,20 +1018,19 @@ app_format() (
     -not -path 'Sources/FreesideAPI/GeneratedSources/*' -print0)
   run xcrun swift-format lint --strict "${files[@]}"
 )
-app_test() {
-  local flags=(--only-use-versions-from-resolved-file)
+app_swift_test() { # <package directory> <scratch name> [swift test argument...]
+  local package=$1 name=$2 scratch flags=(--only-use-versions-from-resolved-file)
+  shift 2
+  # shellcheck source=app/scripts/swift-scratch.sh
+  source "$ROOT/app/scripts/swift-scratch.sh"
+  scratch=$(swift_scratch_path "$ROOT" "$name") || return
   [[ -z $APP_MACVERIFY ]] || flags+=(--disable-sandbox)
-  in_dir "$ROOT/app" swift test "${flags[@]}"
+  [[ -z $scratch ]] || flags+=(--scratch-path "$scratch")
+  in_dir "$ROOT/$package" swift test "${flags[@]}" "$@"
 }
-app_linux() {
-  local flags=(--only-use-versions-from-resolved-file)
-  [[ -z $APP_MACVERIFY ]] || flags+=(--disable-sandbox)
-  in_dir "$ROOT/app" swift test "${flags[@]}" \
-    --filter 'FreesideAPITests|FreesideModelTests'
-}
-app_comment_tools() {
-  in_dir "$ROOT/app/CommentTools" swift test --only-use-versions-from-resolved-file
-}
+app_test() { app_swift_test app app; }
+app_linux() { app_swift_test app app --filter 'FreesideAPITests|FreesideModelTests'; }
+app_comment_tools() { app_swift_test app/CommentTools comment-tools; }
 app_ephemeral() {
   in_dir "$ROOT" bash scripts/run-ephemeral-client.sh \
     ${EPHEMERAL_FREESIDED:+--freesided "$EPHEMERAL_FREESIDED"} \

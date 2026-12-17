@@ -753,7 +753,12 @@ app_args_match() { # <stub> <expected>; compares the stub's recorded arguments
     report_failure "unexpected arguments from $(basename "$1")"
   fi
 }
-app_root=$(cd "$SCRIPT_DIR/.." && pwd)
+mkdir -p "$TMP/ordinary/scripts" "$TMP/ordinary/app/scripts"
+app_root=$(cd "$TMP/ordinary" && pwd)
+cp "$CHECK" "$app_root/scripts/check.sh"
+cp "$SCRIPT_DIR/../app/scripts/swift-scratch.sh" "$app_root/app/scripts/swift-scratch.sh"
+shipped_check=$CHECK
+CHECK=$app_root/scripts/check.sh
 app_job=$(dirname "$app_root")
 xcode_base() { # <scheme> <destination>; the arguments CI's xcodebuild gets
   printf '%s\n' -project Freeside.xcodeproj -scheme "$1" -destination "$2" \
@@ -821,6 +826,7 @@ PATH="$TMP:$PATH" APP_MACVERIFY=1 run_check app linux
 assert_rc 0
 app_args_match "$swift_stub" $'test\n--only-use-versions-from-resolved-file\n--disable-sandbox\n--filter\nFreesideAPITests|FreesideModelTests'
 rm -f "$swift_stub" "$swift_stub.args"
+CHECK=$shipped_check
 
 begin_case "app format covers hand-written Swift and excludes generated sources"
 stub=$(make_stub xcrun 0)

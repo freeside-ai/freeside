@@ -452,6 +452,8 @@ longest dash-delimited prefix in `Tests/FreesideCoreTests/ScreenshotFamilies.swi
    `FREESIDE_RECORD_SCREENSHOTS=1`, and never compares or records a digest.
    Run only the affected test suites next to it, from `app/`:
    `swift test --only-use-versions-from-resolved-file --filter '<SuiteA>|<SuiteB>'`.
+   An agent in a cordoned run adds the settings in
+   [Building as a Cordoned Writer](#building-as-a-cordoned-writer).
 
 2. **Check one or more families directly** with `FREESIDE_SCREENSHOT_FAMILY`
    (comma-separated family names). From `app/`:
@@ -1004,6 +1006,48 @@ insertion pass across every light surface. While iterating on a visible
 change, follow
 [Iterating on a Visible Change](#iterating-on-a-visible-change) instead of
 re-running it after every step.
+
+### Building as a Cordoned Writer
+
+A cordoned writer works in `run/worktree`. The daemon's import counts every
+file the run added or changed there, ignored files included, toward a 1 GiB
+limit. One app build is larger, so build products there fail the import
+however small the change is. Put them in the run's own `tmp`, beside the
+worktree:
+
+- **The scripts choose the place.** `scripts/check.sh app`,
+  `scripts/check.sh convergence`, `render-surfaces.sh`,
+  `record-screenshots.sh`, and `generate-api-client.sh` build the app in
+  `run/tmp/swift-app`, and `check.sh app comment-tools` builds in
+  `run/tmp/swift-comment-tools`. They stop before Swift runs when that place
+  isn't a real writable directory. An ordinary checkout keeps `app/.build`.
+- **Set `APP_MACVERIFY=1` yourself.** SwiftPM's own sandbox can't start inside
+  the cordon's, and the scripts never turn it off because of where they run.
+
+```sh
+# From the repository root.
+export APP_MACVERIFY=1
+bash app/scripts/render-surfaces.sh "$TMPDIR/renders" decision-system_health
+bash app/scripts/record-screenshots.sh decision-status
+bash scripts/check.sh app test
+```
+
+A `swift` command you type yourself needs both arguments, and shares the
+scripts' build when it names the same scratch path:
+
+```sh
+# From app/.
+swift test --only-use-versions-from-resolved-file --disable-sandbox \
+  --scratch-path ../../tmp/swift-app --filter '<SuiteA>|<SuiteB>'
+# From app/CommentTools/.
+swift test --only-use-versions-from-resolved-file --disable-sandbox \
+  --scratch-path ../../../tmp/swift-comment-tools
+```
+
+`check-screenshot-determinism.sh` and any other command that builds in the
+checkout still count toward the limit. `check.sh app ephemeral` can't pass in
+a cordoned run: the cordon denies the pairing socket directory its daemon
+creates in `/tmp`. CI runs it.
 
 ## Testing Conventions
 

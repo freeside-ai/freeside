@@ -30,7 +30,9 @@
 # one after another. A slice's scratch path holds a copy of app/.build's
 # workspace-state.json and symlinks to its artifacts, checkouts, and out:
 # a `swift test --skip-build` run reads those and writes only its own lock
-# and markers at the top of the scratch path.
+# and markers at the top of the scratch path. In a cordoned run's worktree
+# the build, the main run, and those links use app/scripts/swift-scratch.sh's
+# path in place of app/.build.
 # CONVERGENCE_SCREENSHOT_SHARDS sets the slice count: default the smaller of
 # the core count and 2, because on the three-core runner two slices beat
 # three, whose extra process slowed the other suites more than it sped the
@@ -195,6 +197,10 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=scripts/supervised-paths.sh
 source "$repo_root/scripts/supervised-paths.sh"
 refuse_supervised_path "run-convergence TMPDIR" "${TMPDIR:-/tmp}" "$repo_root" || exit 2
+# shellcheck source=app/scripts/swift-scratch.sh
+source "$repo_root/app/scripts/swift-scratch.sh"
+app_scratch="$(swift_scratch_path "$repo_root" app)"
+app_scratch_args=(${app_scratch:+--scratch-path "$app_scratch"})
 workdir="$(mktemp -d)"
 harness_pid=""
 # The --all-tests runs, which write to logs under $workdir. Cleanup prints
@@ -393,18 +399,21 @@ if [[ -z "$skip_build" ]]; then
   }
   library_args=(--target FreesideCore --only-use-versions-from-resolved-file ${sandbox_args[@]+"${sandbox_args[@]}"} ${debug_info_args[@]+"${debug_info_args[@]}"})
   build_args=(--build-tests --only-use-versions-from-resolved-file ${sandbox_args[@]+"${sandbox_args[@]}"} ${debug_info_args[@]+"${debug_info_args[@]}"})
+  library_args+=(${app_scratch_args[@]+"${app_scratch_args[@]}"})
+  build_args+=(${app_scratch_args[@]+"${app_scratch_args[@]}"})
   swift_build "${library_args[@]}"
   swift_build "${build_args[@]}"
 fi
 swift_args+=(--skip-build)
+convergence_args=("${swift_args[@]}" ${app_scratch_args[@]+"${app_scratch_args[@]}"})
 if [[ -z "$all_tests" ]]; then
-  echo "running: swift test ${swift_args[*]}" >&2
+  echo "running: swift test ${convergence_args[*]}" >&2
   test_log="$workdir/swift-test.log"
   (
     cd "$repo_root/app" &&
       FREESIDE_CONVERGENCE_URL="$api_url" \
       FREESIDE_CONVERGENCE_CONTROL_URL="$control_url" \
-      swift test "${swift_args[@]}"
+      swift test "${convergence_args[@]}"
   ) 2>&1 | tee "$test_log"
   if ! grep -q "Suite RealDaemonConvergenceTests passed" "$test_log"; then
     echo "run-convergence: the convergence suite did not run to a pass (zero tests matched, or the suite skipped)" >&2
@@ -413,18 +422,19 @@ if [[ -z "$all_tests" ]]; then
   exit 0
 fi
 
-main_args=("${swift_args[@]}" --skip ScreenshotRegressionTests)
+main_args=("${convergence_args[@]}" --skip ScreenshotRegressionTests)
 
+built="${app_scratch:-$repo_root/app/.build}"
 link_start=$SECONDS
 for ((i = 0; i < shards; i++)); do
   scratch="$workdir/shard-$i"
   mkdir "$scratch"
-  cp "$repo_root/app/.build/workspace-state.json" "$scratch/"
+  cp "$built/workspace-state.json" "$scratch/"
   for entry in artifacts checkouts out; do
-    ln -s "$repo_root/app/.build/$entry" "$scratch/$entry"
+    ln -s "$built/$entry" "$scratch/$entry"
   done
 done
-echo "linked app/.build into $shards slice scratch paths in $((SECONDS - link_start))s" >&2
+echo "linked ${app_scratch:-app/.build} into $shards slice scratch paths in $((SECONDS - link_start))s" >&2
 
 # Redirected to a file, the test process's stdout is block-buffered, so a
 # stopped run would lose its unflushed tail (including the hung test's
