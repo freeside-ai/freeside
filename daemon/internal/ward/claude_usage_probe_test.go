@@ -187,7 +187,7 @@ func (p *claudeUsageProxy) serve(w http.ResponseWriter, r *http.Request) {
 	if _, err := io.WriteString(conn, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
 		return
 	}
-	secure := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{p.certificate}, MinVersion: tls.VersionTLS12})
+	secure := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{p.certificate}, MinVersion: tls.VersionTLS12, SessionTicketsDisabled: true})
 	if err := secure.Handshake(); err != nil {
 		p.mu.Lock()
 		p.failures++
@@ -1273,6 +1273,58 @@ func TestClaudeUsageReadDriver(t *testing.T) {
 	}
 	if len(p.usageStatuses) != 1 || p.usageStatuses[0] != 403 || p.failures != 0 || p.refresh != 0 || p.inference != 0 {
 		t.Fatalf("proxy statuses=%v failures=%d", p.usageStatuses, p.failures)
+	}
+}
+
+const claudeUsageHoldRequestUntilHandshakeArrives = `const fs = require('node:fs');
+const http = require('node:http');
+const tls = require('node:tls');
+const connect = tls.connect;
+const request = http.request;
+tls.connect = (...args) => connect(...args).on('session', () => fs.writeSync(2, 'session ticket\n'));
+http.request = (options, ...rest) => {
+  if (options.createConnection) {
+    const tunnel = options.createConnection();
+    const unread = () => tunnel._handle.hasPendingRead();
+    while (tunnel.secureConnecting && !unread());
+    if (unread()) fs.writeSync(2, 'unread handshake bytes\n');
+  }
+  return request(options, ...rest);
+};
+`
+
+func TestClaudeUsageReadDriverRequestsOnlyAfterTheHandshakeIsRead(t *testing.T) {
+	t.Parallel()
+	node := nodetest.Path(t)
+	p := newClaudeUsageProxy(t, "read", "127.0.0.0/8", codexAuthRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 403, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("{}")), ProtoMajor: 2}, nil
+	}))
+	directory := t.TempDir()
+	ca, hold := filepath.Join(directory, "ca.pem"), filepath.Join(directory, "hold.cjs")
+	for path, content := range map[string][]byte{ca: p.ca, hold: []byte(claudeUsageHoldRequestUntilHandshakeArrives)} {
+		if err := os.WriteFile(path, content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, node, "--require", hold, "testdata/claude_usage_read.cjs", "read") //nolint:gosec // fixed test fixture
+	command.Env = []string{"PROBE_PROXY=" + p.server.URL, "PROBE_CA=" + ca, "PROBE_TOKEN=synthetic-token"}
+	var unread bytes.Buffer
+	command.Stderr = &unread
+	output, err := command.Output()
+	if err != nil {
+		t.Fatalf("driver: %v: %s", err, unread.String())
+	}
+	var result struct {
+		Status          *int `json:"status"`
+		TransportFailed bool `json:"transportFailed"`
+	}
+	if err := json.Unmarshal(output, &result); err != nil {
+		t.Fatal(err)
+	}
+	if unread.Len() != 0 || result.TransportFailed || result.Status == nil || *result.Status != 403 {
+		t.Fatalf("read result = %s with %q left on the tunnel", output, unread.String())
 	}
 }
 

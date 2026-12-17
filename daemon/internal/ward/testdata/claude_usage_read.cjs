@@ -33,10 +33,11 @@ function child() {
   const connect = http.request({host: proxy.hostname, port: proxy.port, method: 'CONNECT',
     path: authority + ':443', headers: {host: authority + ':443'}});
   connect.on('error', () => { result.transportFailed = true; finish(); });
-  connect.on('connect', (response, socket) => {
+  connect.on('connect', async (response, socket) => {
     if (response.statusCode !== 200) { result.transportFailed = true; socket.destroy(); finish(); return; }
     const secure = tls.connect({socket, servername: authority, ca: fs.readFileSync(process.env.PROBE_CA)});
     secure.on('error', () => { result.transportFailed = true; finish(); });
+    await new Promise(resolve => secure.once('secureConnect', resolve));
     // Node uses createConnection only when no agent is set; `agent: false`
     // silently dials host:port instead. The inert loopback discard target makes
     // any such fallback fail locally, never carry the bearer elsewhere.
