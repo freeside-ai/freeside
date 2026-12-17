@@ -304,7 +304,7 @@ PROG=$(basename "$0")
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 
 APP_MACVERIFY=${APP_MACVERIFY:-}
-SCRIPTS_SUITE_SECONDS='test-install-ios-app.sh:53 test-exit-root.sh:52 test-install-mac-app.sh:42 test-freeside-update.sh:37 test-check.sh:33 test-check-agent-image.sh:32 test-dev-instance.sh:24 test-mac-release-build.sh:18 test-exit-run-watchdog.sh:17 test-prod-onboard.sh:14 test-daemon-liveness-probe.sh:7 test-daemon-test-shards.sh:5'
+SCRIPTS_SUITE_SECONDS='test-install-ios-app.sh:53 test-exit-root.sh:52 test-install-mac-app.sh:42 test-freeside-update.sh:37 test-check.sh:33 test-check-agent-image.sh:32 test-dev-instance.sh:24 test-mac-release.sh:20 test-mac-release-build.sh:18 test-exit-run-watchdog.sh:17 test-prod-onboard.sh:14 test-daemon-liveness-probe.sh:7 test-daemon-test-shards.sh:5'
 scripts_suite_shard=''
 
 COMPONENTS='daemon app api scripts convergence docs'
