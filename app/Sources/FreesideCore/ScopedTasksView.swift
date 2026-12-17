@@ -25,7 +25,7 @@ struct ScopedTasksView: View {
     var body: some View {
         ScrollView { content }
             .background(Color.ground)
-            .navigationTitle(title)
+            .readerPageTitle(title)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button("Clear", action: onClear)

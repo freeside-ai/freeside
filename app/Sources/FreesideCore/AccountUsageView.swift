@@ -11,7 +11,7 @@ struct UsagePage: View {
             .padding(SettingsPaneInsets.grammar(client))
             .frame(maxWidth: .infinity, alignment: .topLeading)
             #if os(iOS)
-                .navigationTitle("Usage")
+                .readerPageTitle("Usage")
             #endif
     }
 }

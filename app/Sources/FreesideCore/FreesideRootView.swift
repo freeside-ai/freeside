@@ -655,7 +655,7 @@ public struct FreesideRootView: View {
                 }
             case .workStatus:
                 workStatus(coordinator)
-                    .navigationTitle("Work Status")
+                    .readerPageTitle("Work Status")
             }
         }
 
