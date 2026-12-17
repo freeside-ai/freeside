@@ -1888,18 +1888,16 @@
                                     )
                                     .readerTreatment()
                                     .padding(20).foregroundStyle(Color.ink).background(Color.ground))))
-                        if state != "empty" {
-                            surfaces.append(
-                                Surface(
-                                    name: "routing-pool-editor-\(state)-\(Int(width))-\(scheme)", width: width,
-                                    colorScheme: scheme,
-                                    view: AnyView(
-                                        PoolLimitEditor(
-                                            model: model, pool: pools[0].pool, rendersInteractiveControls: false,
-                                            draft: draft
-                                        )
-                                        .background(Color.ground))))
-                        }
+                        surfaces.append(
+                            Surface(
+                                name: "routing-pool-editor-\(state)-\(Int(width))-\(scheme)", width: width,
+                                colorScheme: scheme,
+                                view: AnyView(
+                                    PoolLimitEditor(
+                                        model: model, poolID: id, rendersInteractiveControls: false,
+                                        draft: draft
+                                    )
+                                    .background(Color.ground))))
                     }
                 }
             }

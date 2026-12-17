@@ -54,8 +54,8 @@ struct PoolLimitsView: View {
             }
         }
         .sheet(isPresented: editing) {
-            if let pool = model.pools.first(where: { $0.pool.id == editingPool })?.pool {
-                editor(pool)
+            if let editingPool {
+                editor(editingPool)
             }
         }
     }
@@ -70,10 +70,10 @@ struct PoolLimitsView: View {
             .foregroundStyle(Color.inkDim)
     }
 
-    private func editor(_ pool: Components.Schemas.UsagePoolUsage) -> some View {
+    private func editor(_ poolID: String) -> some View {
         ScrollView {
             PoolLimitEditor(
-                model: model, pool: pool, rendersInteractiveControls: rendersInteractiveControls,
+                model: model, poolID: poolID, rendersInteractiveControls: rendersInteractiveControls,
                 draft: initialDraft, close: { editingPool = nil })
         }
         #if os(macOS)
@@ -191,72 +191,30 @@ struct PoolLimitPendingNotice: View {
 
 struct PoolLimitEditor: View {
     let model: AccountUsageModel
-    let pool: Components.Schemas.UsagePoolUsage
+    let poolID: String
     let rendersInteractiveControls: Bool
     @State var draft = PoolLimitDraft()
     var close: () -> Void = {}
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    private var pending: Components.Schemas.SetPoolLimitPayload? { model.pendingLimits(for: pool.id) }
+    private var pending: Components.Schemas.SetPoolLimitPayload? { model.pendingLimits(for: poolID) }
 
-    private var isInvalid: Bool { draft != PoolLimitDraft() && draft.payload(for: pool.id) == nil }
+    private var isInvalid: Bool { draft != PoolLimitDraft() && draft.payload(for: poolID) == nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            FreesideSheetHeader(ask: "Edit Pool Limits", binding: pool.id)
+            FreesideSheetHeader(ask: "Edit Pool Limits", binding: poolID)
             VStack(alignment: .leading, spacing: ReaderScale.groupGap + 4) {
-                if let failure = model.failure {
-                    SettingsNotice(tone: .wax, title: "Change Failed", sentence: failure)
-                }
-                SettingsGroup(["launches", "calls"]) { row in
-                    if row == "launches" {
-                        SettingsRow(
-                            label: "Parallel launches",
-                            line: "Current: \(PoolLimitText.launches(pool.max_parallel_executions))"
-                        ) {
-                            VStack(alignment: .trailing, spacing: 8) {
-                                unlimitedToggle
-                                if !draft.unlimited {
-                                    field("Parallel launches", text: $draft.launches)
-                                }
-                            }
-                        }
-                    } else {
-                        SettingsRow(
-                            label: "Judgment calls per site",
-                            line: "Current: \(PoolLimitText.calls(pool.max_calls_per_site))"
-                        ) {
-                            field("Judgment calls per site", text: $draft.calls)
-                        }
+                if let pool = model.pools.first(where: { $0.pool.id == poolID })?.pool {
+                    form(pool)
+                } else {
+                    note("This pool isn't available. You can close the editor or wait for the next sync.")
+                    HStack(spacing: 8) {
+                        Spacer(minLength: 0)
+                        Button("Close", action: close)
+                            .buttonStyle(FreesideActionButtonStyle(tone: .secondary, expands: false))
+                            .keyboardShortcut(.cancelAction)
                     }
-                }
-                Group {
-                    if pending == nil, isInvalid {
-                        Text(PoolLimitText.invalid).foregroundStyle(Color.waxText)
-                    } else {
-                        Text("A blank field keeps its current value.").foregroundStyle(Color.inkDim)
-                    }
-                }
-                .font(FreesideFont.readerContext)
-                .fixedSize(horizontal: false, vertical: true)
-                if let pending {
-                    PoolLimitPendingNotice(model: model, requested: pending)
-                } else if let reason = model.unavailableReason {
-                    note(reason)
-                } else if model.pending != nil || model.sending {
-                    note("Another usage command is pending.")
-                }
-                HStack(spacing: 8) {
-                    Spacer(minLength: 0)
-                    Button(pending == nil ? "Cancel" : "Close", action: close)
-                        .buttonStyle(FreesideActionButtonStyle(tone: .secondary, expands: false))
-                        .keyboardShortcut(.cancelAction)
-                    Button("Save Limits") {
-                        guard let payload = draft.payload(for: pool.id) else { return }
-                        Task { await model.setLimits(payload) }
-                    }
-                    .buttonStyle(FreesideActionButtonStyle(tone: .primary, expands: false))
-                    .disabled(!model.canSend || draft.payload(for: pool.id) == nil)
                 }
             }
             .padding(.horizontal, 16)
@@ -264,10 +222,66 @@ struct PoolLimitEditor: View {
         }
         .readerTreatment()
         .onChange(of: model.settled) { _, result in
-            if case .set_pool_limit(let record) = result?.record, record.pool == pool.id {
+            if case .set_pool_limit(let record) = result?.record, record.pool == poolID {
                 draft = PoolLimitDraft()
                 close()
             }
+        }
+    }
+
+    @ViewBuilder private func form(_ pool: Components.Schemas.UsagePoolUsage) -> some View {
+        if let failure = model.failure {
+            SettingsNotice(tone: .wax, title: "Change Failed", sentence: failure)
+        }
+        SettingsGroup(["launches", "calls"]) { row in
+            if row == "launches" {
+                SettingsRow(
+                    label: "Parallel launches",
+                    line: "Current: \(PoolLimitText.launches(pool.max_parallel_executions))"
+                ) {
+                    VStack(alignment: .trailing, spacing: 8) {
+                        unlimitedToggle
+                        if !draft.unlimited {
+                            field("Parallel launches", text: $draft.launches)
+                        }
+                    }
+                }
+            } else {
+                SettingsRow(
+                    label: "Judgment calls per site",
+                    line: "Current: \(PoolLimitText.calls(pool.max_calls_per_site))"
+                ) {
+                    field("Judgment calls per site", text: $draft.calls)
+                }
+            }
+        }
+        Group {
+            if pending == nil, isInvalid {
+                Text(PoolLimitText.invalid).foregroundStyle(Color.waxText)
+            } else {
+                Text("A blank field keeps its current value.").foregroundStyle(Color.inkDim)
+            }
+        }
+        .font(FreesideFont.readerContext)
+        .fixedSize(horizontal: false, vertical: true)
+        if let pending {
+            PoolLimitPendingNotice(model: model, requested: pending)
+        } else if let reason = model.unavailableReason {
+            note(reason)
+        } else if model.pending != nil || model.sending {
+            note("Another usage command is pending.")
+        }
+        HStack(spacing: 8) {
+            Spacer(minLength: 0)
+            Button(pending == nil ? "Cancel" : "Close", action: close)
+                .buttonStyle(FreesideActionButtonStyle(tone: .secondary, expands: false))
+                .keyboardShortcut(.cancelAction)
+            Button("Save Limits") {
+                guard let payload = draft.payload(for: poolID) else { return }
+                Task { await model.setLimits(payload) }
+            }
+            .buttonStyle(FreesideActionButtonStyle(tone: .primary, expands: false))
+            .disabled(!model.canSend || draft.payload(for: poolID) == nil)
         }
     }
 
