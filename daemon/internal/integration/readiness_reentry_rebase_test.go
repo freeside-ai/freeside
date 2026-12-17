@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/freeside-ai/freeside/daemon/internal/domain"
@@ -92,32 +93,46 @@ func (p *productionPublicationHarness) assertQuietEnd(t *testing.T) {
 
 func TestReadinessReentryEndsQuietlyOnAProvenRebase(t *testing.T) {
 	t.Parallel()
-	p := newProductionPublicationHarnessWithBoundIssue(t, "", 443)
-	_, head, tree := p.startRebaseReentry(t)
-	p.transport.ScriptRebaseProof(publish.RebaseProof{Proven: true, TreeSHA: tree})
+	for name, landing := range map[string]publish.RebaseProof{
+		"onto the reviewed base": {},
+		"onto a newer base": {
+			LandingBaseSHA: strings.Repeat("b", 40), LandingTreeSHA: strings.Repeat("7", 40),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := newProductionPublicationHarnessWithBoundIssue(t, "", 443)
+			_, head, tree := p.startRebaseReentry(t)
+			verdict := landing
+			verdict.Proven, verdict.TreeSHA = true, tree
+			p.transport.ScriptRebaseProof(verdict)
 
-	result, err := p.reconcileLanes()
-	if err != nil || result.ReadyItemsCreated != 0 || result.BlockedItemsCreated != 0 {
-		t.Fatalf("proven rebase result = %#v, %v", result, err)
-	}
-	p.assertQuietEnd(t)
-	proof, effectiveHead, review, proofErr := p.rebaseState(t, head)
-	if proofErr != nil || !proof.Proven || proof.ReviewedHeadSHA != p.replay.HeadSHA ||
-		proof.ReviewedBaseSHA != p.baseSHA || proof.ReviewedTreeSHA != tree {
-		t.Fatalf("proof = %#v, %v", proof, proofErr)
-	}
-	if effectiveHead != head {
-		t.Errorf("completion compares head %s, want the proven %s", effectiveHead, head)
-	}
-	if review.Round != 1 || p.room.runs != 1 {
-		t.Errorf("a proven rebase was reviewed (round %d) or verified (%d runs)", review.Round, p.room.runs)
-	}
+			result, err := p.reconcileLanes()
+			if err != nil || result.ReadyItemsCreated != 0 || result.BlockedItemsCreated != 0 {
+				t.Fatalf("proven rebase result = %#v, %v", result, err)
+			}
+			p.assertQuietEnd(t)
+			proof, effectiveHead, review, proofErr := p.rebaseState(t, head)
+			if proofErr != nil || !proof.Proven || proof.ReviewedHeadSHA != p.replay.HeadSHA ||
+				proof.ReviewedBaseSHA != p.baseSHA || proof.ReviewedTreeSHA != tree ||
+				proof.LandingBaseSHA != landing.LandingBaseSHA || proof.LandingTreeSHA != landing.LandingTreeSHA {
+				t.Fatalf("proof = %#v, %v", proof, proofErr)
+			}
+			if effectiveHead != head {
+				t.Errorf("completion compares head %s, want the proven %s", effectiveHead, head)
+			}
+			if review.Round != 1 || review.BaseSHA != p.baseSHA || p.room.runs != 1 {
+				t.Errorf("a proven rebase was reviewed (round %d on %s) or verified (%d runs)",
+					review.Round, review.BaseSHA, p.room.runs)
+			}
 
-	if result, err := p.reconcileLanes(); err != nil || result.ReadyItemsCreated != 0 || result.BlockedItemsCreated != 0 {
-		t.Fatalf("second pass = %#v, %v", result, err)
-	}
-	if _, proofs := p.transport.ProofCounts(); proofs != 1 {
-		t.Errorf("proofs = %d, want 1", proofs)
+			if result, err := p.reconcileLanes(); err != nil || result.ReadyItemsCreated != 0 || result.BlockedItemsCreated != 0 {
+				t.Fatalf("second pass = %#v, %v", result, err)
+			}
+			if _, proofs := p.transport.ProofCounts(); proofs != 1 {
+				t.Errorf("proofs = %d, want 1", proofs)
+			}
+		})
 	}
 }
 

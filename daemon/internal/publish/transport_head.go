@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -38,6 +39,8 @@ const (
 const maxMergeConflictListingBytes = 1 << 20
 
 const maxRangeDiffListingBytes = 1 << 20
+
+const maxCommitListingBytes = 1 << 20
 
 type HeadFetch struct {
 	TipSHA           string
@@ -221,9 +224,11 @@ func (t *Transport) FetchPullHead(ctx context.Context, co Checkout, prNumber int
 }
 
 type RebaseProof struct {
-	Proven  bool
-	TreeSHA string
-	Detail  string
+	Proven         bool
+	TreeSHA        string
+	LandingBaseSHA string
+	LandingTreeSHA string
+	Detail         string
 }
 
 func (t *Transport) ProveRebase(
@@ -276,46 +281,211 @@ func (t *Transport) ProveRebase(
 	if !descends {
 		return refuse("the head does not descend from the reviewed base")
 	}
-	out, _, err := r.run(ctx, nil, "merge-base", reviewedBase, reviewedHead)
-	if err != nil {
-		return RebaseProof{}, err
-	}
-	forkPoint := strings.TrimSpace(string(out))
-	if !validCommitSHA(forkPoint) {
-		return RebaseProof{}, fmt.Errorf("merge-base returned an invalid commit name: %w", ErrGitTransport)
-	}
-	listing := &truncatingBuffer{remaining: maxRangeDiffListingBytes}
-	if err := r.runTo(ctx, listing, rangeDiffArgs(forkPoint, reviewedHead, reviewedBase, newHead)...); err != nil {
-		return RebaseProof{}, err
-	}
-	if listing.truncated {
-		return refuse("the range-diff listing exceeded its bound")
-	}
-	if detail := rangeDiffMismatch(listing.buffer.Bytes()); detail != "" {
-		return refuse(detail)
-	}
-	merges, _, err := r.run(ctx, nil, rebasedMergesArgs(reviewedBase, newHead)...)
-	if err != nil {
-		return RebaseProof{}, err
-	}
-	if len(bytes.TrimSpace(merges)) != 0 {
-		return refuse("the head adds a merge commit over the reviewed base")
-	}
-	detail, err := rebasedBlobMismatch(ctx, r, forkPoint, reviewedHead, reviewedBase, newHead)
+	landingBase, detail, err := provenLandingBase(ctx, r, reviewedBase, newHead)
 	if err != nil {
 		return RebaseProof{}, err
 	}
 	if detail != "" {
 		return refuse(detail)
 	}
-	headTree, err := revParseTree(ctx, r, newHead)
+	if landingBase == reviewedHead {
+		return refuse("the target branch already holds the reviewed head " + reviewedHead + ", so the head only adds to it")
+	}
+	verdict := RebaseProof{TreeSHA: tree}
+	expectedTree := tree
+	if landingBase != reviewedBase {
+		landing, err := t.ProspectiveMergeOnto(ctx, co, landingBase, reviewedHead)
+		if errors.As(err, &conflict) {
+			return refuse("the reviewed head does not merge cleanly into the landing base " + landingBase)
+		}
+		if err != nil {
+			return RebaseProof{}, err
+		}
+		expectedTree, err = revParseTree(ctx, r, landing)
+		if err != nil {
+			return RebaseProof{}, err
+		}
+		verdict.LandingBaseSHA, verdict.LandingTreeSHA = landingBase, expectedTree
+	}
+	detail, err = rebasedSeriesMismatch(ctx, r, rebaseSeries{
+		reviewedBase: reviewedBase, reviewedHead: reviewedHead, landingBase: landingBase, newHead: newHead,
+	})
 	if err != nil {
 		return RebaseProof{}, err
 	}
-	if headTree != tree {
-		return refuse("the head's tree " + headTree + " is not the reviewed merge tree " + tree)
+	if detail == "" {
+		headTree, err := revParseTree(ctx, r, newHead)
+		if err != nil {
+			return RebaseProof{}, err
+		}
+		if headTree != expectedTree {
+			detail = "the head's tree " + headTree + " is not the reviewed merge tree " + expectedTree
+		}
 	}
-	return RebaseProof{Proven: true, TreeSHA: tree}, nil
+	verdict.Proven, verdict.Detail = detail == "", truncateDetail(detail)
+	return verdict, nil
+}
+
+func provenLandingBase(
+	ctx context.Context, r *netRunner, reviewedBase, newHead string,
+) (landingBase, refusal string, err error) {
+	out, _, err := r.run(ctx, nil, "rev-parse", "--verify", transportBaseRef+"^{commit}")
+	if err != nil {
+		return "", "", err
+	}
+	targetTip := strings.TrimSpace(string(out))
+	if !validCommitSHA(targetTip) {
+		return "", "", fmt.Errorf("fetched base branch resolved to an invalid object name: %w", ErrGitTransport)
+	}
+	targetLine, truncated, err := listCommits(ctx, r, firstParentsArgs(reviewedBase, targetTip))
+	if err != nil {
+		return "", "", err
+	}
+	if truncated {
+		return "", "the target branch's first-parent listing exceeded its bound", nil
+	}
+	if len(targetLine) > 0 {
+		oldest, _, err := listCommits(ctx, r, firstParentArgs(targetLine[len(targetLine)-1]))
+		if err != nil {
+			return "", "", err
+		}
+		if len(oldest) != 2 || oldest[1] != reviewedBase {
+			return "", "the reviewed base is not on the target branch's first-parent line", nil
+		}
+	}
+	headLine, truncated, err := listCommits(ctx, r, firstParentsArgs(reviewedBase, newHead))
+	if err != nil {
+		return "", "", err
+	}
+	if truncated {
+		return "", "the head's first-parent listing exceeded its bound", nil
+	}
+	onTargetLine := make(map[string]bool, len(targetLine))
+	for _, commit := range targetLine {
+		onTargetLine[commit] = true
+	}
+	if onTargetLine[newHead] {
+		return reviewedBase, "", nil
+	}
+	boundary := slices.IndexFunc(headLine, func(commit string) bool { return onTargetLine[commit] })
+	if boundary < 0 {
+		return reviewedBase, "", nil
+	}
+	return headLine[boundary], "", nil
+}
+
+type rebaseSeries struct {
+	reviewedBase, reviewedHead, landingBase, newHead string
+}
+
+func rebasedSeriesMismatch(ctx context.Context, r *netRunner, s rebaseSeries) (string, error) {
+	forks, truncated, err := listCommits(ctx, r, mergeBasesArgs(s.reviewedBase, s.reviewedHead))
+	if err != nil {
+		return "", err
+	}
+	if truncated || len(forks) != 1 {
+		return "the reviewed head has no single fork point from the reviewed base", nil
+	}
+	fork := forks[0]
+	for _, guard := range []struct{ from, to, detail string }{
+		{s.landingBase, s.newHead, "the head adds a merge commit over its base"},
+		{fork, s.reviewedHead, "the reviewed commits include a merge commit"},
+	} {
+		merges, _, err := listCommits(ctx, r, seriesMergesArgs(guard.from, guard.to))
+		if err != nil {
+			return "", err
+		}
+		if len(merges) != 0 {
+			return guard.detail, nil
+		}
+	}
+	listing := &truncatingBuffer{remaining: maxRangeDiffListingBytes}
+	if err := r.runTo(ctx, listing, rangeDiffArgs(fork, s.reviewedHead, s.landingBase, s.newHead)...); err != nil {
+		return "", err
+	}
+	if listing.truncated {
+		return "the range-diff listing exceeded its bound", nil
+	}
+	if detail := rangeDiffMismatch(listing.buffer.Bytes()); detail != "" {
+		return detail, nil
+	}
+	reviewed, truncated, err := listCommits(ctx, r, seriesArgs(fork, s.reviewedHead))
+	if err != nil {
+		return "", err
+	}
+	rebased, truncatedNew, err := listCommits(ctx, r, seriesArgs(s.landingBase, s.newHead))
+	if err != nil {
+		return "", err
+	}
+	if truncated || truncatedNew {
+		return "a commit series listing exceeded its bound", nil
+	}
+	if len(reviewed) != len(rebased) {
+		return fmt.Sprintf("the head carries %d commits over its base, not the %d reviewed",
+			len(rebased), len(reviewed)), nil
+	}
+	for i := range reviewed {
+		detail, err := commitMessageMismatch(ctx, r, reviewed[i], rebased[i])
+		if err != nil || detail != "" {
+			return detail, err
+		}
+		detail, err = rebasedBlobMismatch(ctx, r, reviewed[i], rebased[i])
+		if err != nil || detail != "" {
+			return detail, err
+		}
+	}
+	for i := range len(reviewed) - 1 {
+		detail, err := rebasedPrefixMismatch(ctx, r, s.landingBase, reviewed[i], rebased[i])
+		if err != nil || detail != "" {
+			return detail, err
+		}
+	}
+	return "", nil
+}
+
+func commitMessageMismatch(ctx context.Context, r *netRunner, reviewed, rebased string) (string, error) {
+	messages := make([][]byte, 0, 2)
+	for _, commit := range []string{reviewed, rebased} {
+		object := &truncatingBuffer{remaining: maxRangeDiffListingBytes}
+		if err := r.runTo(ctx, object, commitObjectArgs(commit)...); err != nil {
+			return "", err
+		}
+		if object.truncated {
+			return "a commit's message exceeded its bound", nil
+		}
+		_, message, found := bytes.Cut(object.buffer.Bytes(), []byte("\n\n"))
+		if !found {
+			return "", fmt.Errorf("commit %s has no header boundary: %w", commit, ErrGitTransport)
+		}
+		messages = append(messages, message)
+	}
+	if !bytes.Equal(messages[0], messages[1]) {
+		return fmt.Sprintf("rebased commit %s does not carry the exact message of reviewed commit %s",
+			rebased, reviewed), nil
+	}
+	return "", nil
+}
+
+func rebasedPrefixMismatch(
+	ctx context.Context, r *netRunner, landingBase, reviewed, rebased string,
+) (string, error) {
+	want, err := mergedTree(ctx, r, landingBase, reviewed)
+	var conflict *MergeConflictError
+	if errors.As(err, &conflict) {
+		return fmt.Sprintf("reviewed commit %s does not merge cleanly into base %s", reviewed, landingBase), nil
+	}
+	if err != nil {
+		return "", err
+	}
+	got, err := revParseTree(ctx, r, rebased)
+	if err != nil {
+		return "", err
+	}
+	if got != want {
+		return fmt.Sprintf("rebased commit %s has tree %s, not the tree %s that reviewed commit %s makes on its base",
+			rebased, got, want, reviewed), nil
+	}
+	return "", nil
 }
 
 func rangeDiffMismatch(listing []byte) string {
@@ -340,66 +510,60 @@ func rangeDiffMismatch(listing []byte) string {
 }
 
 type rawChange struct {
-	oldBlob, newBlob, newMode string
+	oldBlob, newBlob, oldMode, newMode string
 }
 
-func rebasedBlobMismatch(
-	ctx context.Context, r *netRunner, forkPoint, reviewedHead, reviewedBase, newHead string,
-) (string, error) {
-	reviewed, err := revListCommits(ctx, r, "--no-merges", forkPoint+".."+reviewedHead)
+func (c rawChange) sameModeChange(other rawChange) bool {
+	if c.oldMode == other.oldMode {
+		return c.newMode == other.newMode
+	}
+	return c.newMode == c.oldMode && other.newMode == other.oldMode
+}
+
+func rebasedBlobMismatch(ctx context.Context, r *netRunner, reviewed, rebased string) (string, error) {
+	was, truncated, err := rawTreeChanges(ctx, r, reviewed)
 	if err != nil {
 		return "", err
 	}
-	rebased, err := revListCommits(ctx, r, reviewedBase+".."+newHead)
+	now, truncatedNow, err := rawTreeChanges(ctx, r, rebased)
 	if err != nil {
 		return "", err
 	}
-	if len(reviewed) != len(rebased) {
-		return fmt.Sprintf("the head carries %d commits over the reviewed base, not the %d reviewed",
-			len(rebased), len(reviewed)), nil
+	if truncated || truncatedNow {
+		return "a commit's change listing exceeded its bound", nil
 	}
-	for i := range reviewed {
-		was, truncated, err := rawTreeChanges(ctx, r, reviewed[i])
-		if err != nil {
-			return "", err
+	if len(was) != len(now) {
+		return fmt.Sprintf("rebased commit %s changes %d paths, reviewed commit %s %d",
+			rebased, len(now), reviewed, len(was)), nil
+	}
+	for path, before := range was {
+		after, ok := now[path]
+		if !ok {
+			return fmt.Sprintf("rebased commit %s does not change %s", rebased, strconv.QuoteToASCII(path)), nil
 		}
-		now, truncatedNow, err := rawTreeChanges(ctx, r, rebased[i])
-		if err != nil {
-			return "", err
-		}
-		if truncated || truncatedNow {
-			return "a commit's change listing exceeded its bound", nil
-		}
-		if len(was) != len(now) {
-			return fmt.Sprintf("rebased commit %s changes %d paths, reviewed commit %s %d",
-				rebased[i], len(now), reviewed[i], len(was)), nil
-		}
-		for path, before := range was {
-			after, ok := now[path]
-			if !ok {
-				return fmt.Sprintf("rebased commit %s does not change %s", rebased[i], strconv.QuoteToASCII(path)), nil
-			}
-			if before.oldBlob == after.oldBlob && (before.newBlob != after.newBlob || before.newMode != after.newMode) {
-				return fmt.Sprintf("rebased commit %s changes %s to other content than reviewed commit %s",
-					rebased[i], strconv.QuoteToASCII(path), reviewed[i]), nil
-			}
+		if !before.sameModeChange(after) || (before.oldBlob == after.oldBlob && before.newBlob != after.newBlob) {
+			return fmt.Sprintf("rebased commit %s changes %s to other content than reviewed commit %s",
+				rebased, strconv.QuoteToASCII(path), reviewed), nil
 		}
 	}
 	return "", nil
 }
 
-func revListCommits(ctx context.Context, r *netRunner, args ...string) ([]string, error) {
-	out, _, err := r.run(ctx, nil, append([]string{"rev-list", "--reverse"}, args...)...)
-	if err != nil {
-		return nil, err
+func listCommits(ctx context.Context, r *netRunner, args []string) (commits []string, truncated bool, err error) {
+	listing := &truncatingBuffer{remaining: maxCommitListingBytes}
+	if err := r.runTo(ctx, listing, args...); err != nil {
+		return nil, false, err
 	}
-	commits := strings.Fields(string(out))
+	if listing.truncated {
+		return nil, true, nil
+	}
+	commits = strings.Fields(listing.buffer.String())
 	for _, commit := range commits {
 		if !validCommitSHA(commit) {
-			return nil, fmt.Errorf("rev-list returned an invalid commit name: %w", ErrGitTransport)
+			return nil, false, fmt.Errorf("git %s returned an invalid commit name: %w", args[0], ErrGitTransport)
 		}
 	}
-	return commits, nil
+	return commits, false, nil
 }
 
 func rawTreeChanges(ctx context.Context, r *netRunner, commit string) (map[string]rawChange, bool, error) {
@@ -423,7 +587,7 @@ func rawTreeChanges(ctx context.Context, r *netRunner, commit string) (map[strin
 		if len(meta) != 5 || !strings.HasPrefix(fields[i], ":") {
 			return nil, false, fmt.Errorf("diff-tree of %s returned a malformed entry: %w", commit, ErrGitTransport)
 		}
-		changes[fields[i+1]] = rawChange{oldBlob: meta[2], newBlob: meta[3], newMode: meta[1]}
+		changes[fields[i+1]] = rawChange{oldBlob: meta[2], newBlob: meta[3], oldMode: meta[0], newMode: meta[1]}
 	}
 	return changes, false, nil
 }
@@ -507,20 +671,9 @@ func (t *Transport) prospectiveMerge(ctx context.Context, co Checkout, baseSHA, 
 			return "", err
 		}
 	}
-	listing := &truncatingBuffer{remaining: maxMergeConflictListingBytes}
-	mergeErr := r.runTo(ctx, listing, mergeTreeArgs(baseSHA, headSHA)...)
-	tree, paths := parseMergeTreeListing(listing.buffer.Bytes(), listing.truncated)
-	if mergeErr != nil {
-		var gitErr *TransportGitError
-		if !errors.As(mergeErr, &gitErr) || gitErr.ExitCode != 1 || !validCommitSHA(tree) {
-			return "", mergeErr
-		}
-		return "", &MergeConflictError{
-			BaseSHA: baseSHA, HeadSHA: headSHA, Paths: paths, Truncated: listing.truncated,
-		}
-	}
-	if !validCommitSHA(tree) {
-		return "", fmt.Errorf("merge-tree returned an invalid tree name: %w", ErrGitTransport)
+	tree, err := mergedTree(ctx, r, baseSHA, headSHA)
+	if err != nil {
+		return "", err
 	}
 	r.env = append(r.env,
 		"GIT_AUTHOR_NAME="+prospectiveMergeAuthorName,
@@ -541,6 +694,25 @@ func (t *Transport) prospectiveMerge(ctx context.Context, co Checkout, baseSHA, 
 		return "", fmt.Errorf("commit-tree returned an invalid commit name: %w", ErrGitTransport)
 	}
 	return merge, nil
+}
+
+func mergedTree(ctx context.Context, r *netRunner, baseSHA, headSHA string) (string, error) {
+	listing := &truncatingBuffer{remaining: maxMergeConflictListingBytes}
+	mergeErr := r.runTo(ctx, listing, mergeTreeArgs(baseSHA, headSHA)...)
+	tree, paths := parseMergeTreeListing(listing.buffer.Bytes(), listing.truncated)
+	if mergeErr != nil {
+		var gitErr *TransportGitError
+		if !errors.As(mergeErr, &gitErr) || gitErr.ExitCode != 1 || !validCommitSHA(tree) {
+			return "", mergeErr
+		}
+		return "", &MergeConflictError{
+			BaseSHA: baseSHA, HeadSHA: headSHA, Paths: paths, Truncated: listing.truncated,
+		}
+	}
+	if !validCommitSHA(tree) {
+		return "", fmt.Errorf("merge-tree returned an invalid tree name: %w", ErrGitTransport)
+	}
+	return tree, nil
 }
 
 func parseMergeTreeListing(listing []byte, truncated bool) (tree string, paths []string) {
@@ -634,18 +806,38 @@ func fetchReviewedHeadArgs(url, reviewedHeadSHA string) []string {
 	return []string{"fetch", "--no-tags", url, "+" + reviewedHeadSHA + ":" + transportReviewedHeadRef}
 }
 
-func rebasedMergesArgs(reviewedBase, newHead string) []string {
-	return []string{"rev-list", "--merges", "--max-count=1", reviewedBase + ".." + newHead}
+func firstParentsArgs(excluded, tip string) []string {
+	return []string{"rev-list", "--first-parent", excluded + ".." + tip}
+}
+
+func firstParentArgs(commit string) []string {
+	return []string{"rev-list", "--first-parent", "--max-count=2", commit}
+}
+
+func mergeBasesArgs(reviewedBase, reviewedHead string) []string {
+	return []string{"merge-base", "--all", reviewedBase, reviewedHead}
+}
+
+func seriesArgs(base, head string) []string {
+	return []string{"rev-list", "--reverse", base + ".." + head}
+}
+
+func seriesMergesArgs(base, head string) []string {
+	return []string{"rev-list", "--merges", "--max-count=1", base + ".." + head}
+}
+
+func commitObjectArgs(commit string) []string {
+	return []string{"cat-file", "commit", commit}
 }
 
 func rawTreeDiffArgs(commit string) []string {
 	return []string{"diff-tree", "-r", "-z", "--raw", "--no-abbrev", "--no-renames", "--no-commit-id", commit}
 }
 
-func rangeDiffArgs(forkPoint, reviewedHead, reviewedBase, newHead string) []string {
+func rangeDiffArgs(forkPoint, reviewedHead, landingBase, newHead string) []string {
 	return []string{
 		"range-diff", "--no-color", "--no-notes",
-		forkPoint + ".." + reviewedHead, reviewedBase + ".." + newHead,
+		forkPoint + ".." + reviewedHead, landingBase + ".." + newHead,
 	}
 }
 

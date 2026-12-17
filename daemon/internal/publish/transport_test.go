@@ -33,7 +33,12 @@ func TestTransportArgvGolden(t *testing.T) {
 		FetchPullHead  []string `json:"fetch_pull_head"`
 		FetchReviewed  []string `json:"fetch_reviewed_head"`
 		RangeDiff      []string `json:"range_diff"`
-		RebasedMerges  []string `json:"rebased_merges"`
+		FirstParents   []string `json:"first_parents"`
+		FirstParent    []string `json:"first_parent"`
+		MergeBases     []string `json:"merge_bases"`
+		Series         []string `json:"series"`
+		SeriesMerges   []string `json:"series_merges"`
+		CommitObject   []string `json:"commit_object"`
 		RawTreeDiff    []string `json:"raw_tree_diff"`
 		MirrorFetch    []string `json:"mirror_fetch"`
 		MirrorCopy     []string `json:"mirror_copy"`
@@ -62,10 +67,24 @@ func TestTransportArgvGolden(t *testing.T) {
 			"89abcdef0123456789abcdef0123456789abcdef",
 			"76543210fedcba9876543210fedcba9876543210",
 		),
-		RebasedMerges: rebasedMergesArgs(
+		FirstParents: firstParentsArgs(
 			"89abcdef0123456789abcdef0123456789abcdef",
 			"76543210fedcba9876543210fedcba9876543210",
 		),
+		FirstParent: firstParentArgs("76543210fedcba9876543210fedcba9876543210"),
+		MergeBases: mergeBasesArgs(
+			"89abcdef0123456789abcdef0123456789abcdef",
+			"0123456789abcdef0123456789abcdef01234567",
+		),
+		Series: seriesArgs(
+			"89abcdef0123456789abcdef0123456789abcdef",
+			"76543210fedcba9876543210fedcba9876543210",
+		),
+		SeriesMerges: seriesMergesArgs(
+			"89abcdef0123456789abcdef0123456789abcdef",
+			"76543210fedcba9876543210fedcba9876543210",
+		),
+		CommitObject: commitObjectArgs("76543210fedcba9876543210fedcba9876543210"),
 		RawTreeDiff:  rawTreeDiffArgs("76543210fedcba9876543210fedcba9876543210"),
 		MirrorFetch:  mirrorFetchArgs("https://github.com/freeasinbird/example.git", "main"),
 		MirrorCopy:   mirrorCopyArgs("/state dir/git-mirrors/42", "main"),

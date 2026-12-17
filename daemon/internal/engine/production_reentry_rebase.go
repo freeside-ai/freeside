@@ -45,7 +45,7 @@ func (w *productionPublicationWorkflow) proveReentryRebase(
 		if !recorded.Proven {
 			return false, nil
 		}
-		return true, w.endReentryCycleQuietly(ctx, task, reentryRebaseProvenReason(task, subject), nil)
+		return true, w.endReentryCycleQuietly(ctx, task, reentryRebaseProvenReason(recorded), nil)
 	case !errors.Is(readErr, store.ErrNotFound):
 		return false, readErr
 	}
@@ -66,13 +66,14 @@ func (w *productionPublicationWorkflow) proveReentryRebase(
 		UnitID: subject.unit.UnitID, RepositoryID: subject.unit.RepositoryID, PRNumber: subject.unit.PRNumber,
 		ReviewedBaseSHA: subject.reviewedBase, ReviewedHeadSHA: subject.reviewedHead,
 		ProvenHeadSHA: task.HeadSHA, ReviewedTreeSHA: verdict.TreeSHA,
+		LandingBaseSHA: verdict.LandingBaseSHA, LandingTreeSHA: verdict.LandingTreeSHA,
 		Proven: verdict.Proven, Detail: verdict.Detail, RecordedAt: w.now().UTC(),
 	}
 	record := func(tx *store.InternalTx) error { return tx.RecordWorkUnitRebaseProof(ctx, proof) }
 	if !proof.Proven {
 		return false, w.store.WriteInternal(ctx, record)
 	}
-	return true, w.endReentryCycleQuietly(ctx, task, reentryRebaseProvenReason(task, subject), record)
+	return true, w.endReentryCycleQuietly(ctx, task, reentryRebaseProvenReason(proof), record)
 }
 
 func (w *productionPublicationWorkflow) reentryRebaseSubject(
@@ -110,10 +111,15 @@ func unprovable(err error) bool {
 		errors.Is(err, publish.ErrRemoteMissingHead) || errors.Is(err, publish.ErrRemoteMissingBase)
 }
 
-func reentryRebaseProvenReason(task productionPublicationTask, subject reentryRebaseSubject) string {
+func reentryRebaseProvenReason(proof domain.WorkUnitRebaseProof) string {
+	onto := "the reviewed base " + proof.ReviewedBaseSHA
+	if proof.LandingBaseSHA != "" {
+		onto = fmt.Sprintf("target branch commit %s, which is newer than the reviewed base %s",
+			proof.LandingBaseSHA, proof.ReviewedBaseSHA)
+	}
 	return fmt.Sprintf(
-		"Superseded because pull request head %s is the reviewed head %s rebased onto the reviewed base %s, so it needs no new review.",
-		task.HeadSHA, subject.reviewedHead, subject.reviewedBase)
+		"Superseded because pull request head %s is the reviewed head %s rebased onto %s, so it needs no new review.",
+		proof.ProvenHeadSHA, proof.ReviewedHeadSHA, onto)
 }
 
 func (w *productionPublicationWorkflow) reentryPullMerged(
