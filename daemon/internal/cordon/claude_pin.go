@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/freeside-ai/freeside/daemon/internal/atomicfile"
 )
 
 const (
@@ -120,6 +122,34 @@ func (c Config) retainClaudeFrom(source string) error {
 	return retainClaudeBundle(resolved, c.AgentCLI, c.AgentCLISHA256, c.agentSigned)
 }
 
+func (d PinDiscovery) RetainClaude(stateDir string) error {
+	state, err := resolveExisting("the daemon's state directory", stateDir)
+	if err != nil {
+		return err
+	}
+	if len(d.builds) == 0 {
+		return errors.New("retain Claude: the discovery verified no Claude build")
+	}
+	build, digest := d.builds[0], d.Pins.AgentCLISHA256
+	if build.path != d.Pins.AgentCLI || build.digest != digest || !sha256Hex.MatchString(digest) {
+		return errors.New("retain Claude: the pins are not the Claude build the discovery verified")
+	}
+	_, bundled := claudeBundle(build.path)
+	c := Config{
+		AgentCLI: retainedClaudePath(state, digest, bundled), AgentCLISHA256: digest,
+		agentSource: build.path, agentBundled: bundled, agentSigned: build.source.Signed,
+	}
+	digestDir := filepath.Dir(retainedToolPath(state, digest, claudeName))
+	return keepRetained(c.checkRetainedClaude, func() []string { return []string{build.path} }, func(source string) error {
+		for _, dir := range []string{filepath.Dir(digestDir), digestDir} {
+			if err := makeSyncedDir(dir); err != nil {
+				return err
+			}
+		}
+		return c.retainClaudeFrom(source)
+	})
+}
+
 func retainClaudeBundle(source, target, digest string, signed func(string) error) (err error) {
 	sourceApp, _ := claudeBundle(source)
 	targetApp, _ := claudeBundle(target)
@@ -148,6 +178,12 @@ func retainClaudeBundle(source, target, digest string, signed func(string) error
 	if err := signed(stagedExecutable); err != nil {
 		return err
 	}
+	stagedContents := filepath.Join(stagedApp, "Contents")
+	for _, dir := range []string{filepath.Join(stagedContents, "_CodeSignature"), stagedContents, stagedApp} {
+		if err := atomicfile.SyncDir(dir); err != nil {
+			return err
+		}
+	}
 	if _, err := os.Lstat(targetApp); err == nil {
 		if err := os.Rename(targetApp, filepath.Join(stage, damagedBundleSetAside)); err != nil {
 			return err
@@ -155,7 +191,10 @@ func retainClaudeBundle(source, target, digest string, signed func(string) error
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	return os.Rename(stagedApp, targetApp)
+	if err := os.Rename(stagedApp, targetApp); err != nil {
+		return err
+	}
+	return atomicfile.SyncDir(digestDir)
 }
 
 func copyCompanion(source, target string) (err error) {
@@ -182,6 +221,8 @@ func copyCompanion(source, target string) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, out.Close()) }()
-	_, err = copyAndHash(in, info.Size(), out)
-	return err
+	if _, err := copyAndHash(in, info.Size(), out); err != nil {
+		return err
+	}
+	return out.Sync()
 }

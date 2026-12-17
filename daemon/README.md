@@ -4618,15 +4618,21 @@ freesided settings import -update -db "$DB" -settings "$ROOT/daemon/settings.jso
   moved after the command read them. It appends one `cordon` revision only
   when a pin changed.
 
-  When the save changes the Codex path or digest, it first keeps the
-  private copy the proof runs, `<state-dir>/cordon-tools/<sha256>/codex`
-  at mode `0500`, so a vendor upgrade or removal between the save and the
-  next proof can't strand the new pin. It reuses a copy whose bytes match
-  the digest, and otherwise copies only the build it has just verified,
-  publishing the copy before the settings write. A failed copy saves
-  nothing and takes no pause. A refused or interrupted save can leave a
-  complete copy under its digest; it grants nothing, since only a saved
-  pin naming that digest leads the proof to it, and a rerun reuses it.
+  When the save changes a CLI's path or digest, it first keeps the private
+  copy of that CLI the proof runs, under
+  `<state-dir>/cordon-tools/<sha256>/` with its executable at mode `0500`
+  (A Changed CLI Pin describes each layout), so a vendor upgrade or removal
+  between the save and the next proof can't strand the new pin. It reuses a
+  copy that passes the proof's own check, and otherwise copies only the
+  build it has just verified, publishing the copy before the settings
+  write; a bundled Claude copy must pass the vendor signature check first.
+  A failed copy saves nothing and
+  takes no pause, and when both CLIs change, neither pin is saved unless
+  both copies are kept. A refused or interrupted save can leave a complete
+  copy under its digest; it grants nothing, since only a saved pin naming
+  that digest leads the proof to it, and a rerun reuses it. A kept copy is
+  not a proof: `prod` still proves the cordon at its next start before
+  cordoned work runs.
   With a running `prod`, the daemon writes the copy into its own state
   directory. With none, the command writes it beside the database (after
   resolving a `-db` symlink), which is the daemon's state directory in the
@@ -10187,9 +10193,10 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   Decision record: `devlog/2026-12-14-1500-ward-off-after-cutover.md`.
 - **A Changed CLI Pin** (#4731, #4830). The cordon pins the agent CLI,
   and the Codex CLI when the section names one, by path and SHA-256. The
-  installed daemon runs neither from its vendor's path: its first pin check
-  copies the approved bytes under the daemon's state directory, to
-  `cordon-tools/<SHA-256>/claude` and `cordon-tools/<SHA-256>/codex`, and
+  installed daemon runs neither from its vendor's path. `refresh-cordon`
+  copies a changed build under the daemon's state directory before it saves
+  the pin, and the first pin check makes any copy still missing. The copies
+  are `cordon-tools/<SHA-256>/claude` and `cordon-tools/<SHA-256>/codex`, and
   every launch runs that copy, so a vendor update that removes or replaces
   the source changes nothing a launch runs. A native Claude build that
   ships as an app bundle (2.1.347 and later, at
@@ -10222,9 +10229,9 @@ for input files, `devlog/2026-12-09-1959-cordoned-input-files.md`.
   that `refresh-cordon`'s report names beside the configured source. A
   failed proof with the source gone and the copy damaged recovers when
   either source holds the approved bytes again. Approving the vendor's
-  new build is `refresh-cordon`: the new pin gets its own copy and a fresh
-  proof, and the earlier pin's copy stays in place for runs that started
-  under it.
+  new build is `refresh-cordon`: the new pin gets its own copy before it is
+  saved and a fresh proof after the restart, and the earlier pin's copy
+  stays in place for runs that started under it.
 
   Every launch checks the pins again: an attended launch before it asks
   the programs it pins (the approval probe starts each of them), and each

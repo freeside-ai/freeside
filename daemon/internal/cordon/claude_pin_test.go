@@ -461,3 +461,178 @@ func TestClaudeBundlePinKeepsItsSignedFilesTogether(t *testing.T) {
 		t.Fatalf("a refused repair left staging behind: %v, %v", entries, err)
 	}
 }
+
+func TestRetainedClaudeServesTheFirstProofAfterItsSourceGoes(t *testing.T) {
+	t.Parallel()
+	for name, bundled := range map[string]bool{"standalone": false, "bundled": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newClaudePinFixture(t)
+			approved := []byte("#!/bin/sh\nexit 2\n")
+			source := filepath.Join(filepath.Dir(f.version), "2.1.0")
+			if bundled {
+				source = filepath.Join(filepath.Dir(f.version), "bundles", "2.1.0@a", "claude.app", "Contents", "MacOS", claudeName)
+			}
+			var refuseSignature error
+			vendor := ClaudePinSource(f.home)
+			vendor.WatchTop = f.home
+			vendor.Signed = func(path string) error {
+				if app, ok := claudeBundle(path); ok {
+					for _, companion := range claudeBundleCompanions {
+						if body, err := os.ReadFile(filepath.Join(app, "Contents", companion)); err != nil || string(body) != "sealed "+companion { //nolint:gosec // G304: a test-owned bundle
+							return errors.New("the seal doesn't cover " + companion)
+						}
+					}
+				}
+				return refuseSignature
+			}
+			install := func() {
+				t.Helper()
+				if err := os.MkdirAll(filepath.Dir(source), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				execfixture.Write(t, source, approved, 0o755)
+				if bundled {
+					for _, companion := range claudeBundleCompanions {
+						path := filepath.Join(source, "..", "..", companion)
+						if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+							t.Fatal(err)
+						}
+						if err := os.WriteFile(path, []byte("sealed "+companion), 0o600); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				if err := os.Remove(f.link); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(source, f.link); err != nil {
+					t.Fatal(err)
+				}
+			}
+			discover := func() PinDiscovery {
+				t.Helper()
+				d, err := DiscoverPins(vendor, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return d
+			}
+			install()
+			d := discover()
+			digest := d.Pins.AgentCLISHA256
+			target := retainedClaudePath(f.state, digest, bundled)
+			digestDir := filepath.Dir(retainedToolPath(f.state, digest, claudeName))
+			refused := func(d PinDiscovery, want string) {
+				t.Helper()
+				if err := d.RetainClaude(f.state); err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("RetainClaude = %v, want a refusal naming %q", err, want)
+				}
+				if entries, err := os.ReadDir(digestDir); err != nil && !errors.Is(err, os.ErrNotExist) || len(entries) != 0 {
+					t.Fatalf("a refused copy left %v, %v", entries, err)
+				}
+			}
+
+			refused(PinDiscovery{Pins: d.Pins}, "verified no Claude build")
+			forged := d
+			forged.Pins.AgentCLISHA256 = strings.Repeat("a", 64)
+			refused(forged, "not the Claude build the discovery verified")
+			forged = d
+			forged.Pins.AgentCLI = f.version
+			refused(forged, "not the Claude build the discovery verified")
+
+			execfixture.Write(t, source, []byte("#!/bin/sh\nexit 3\n"), 0o755)
+			refused(d, "does not match")
+			install()
+			if bundled {
+				d = discover()
+				for _, companion := range claudeBundleCompanions {
+					path := filepath.Join(source, "..", "..", companion)
+					if err := os.WriteFile(path, []byte("altered"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+					refused(d, "the seal doesn't cover "+companion)
+					if err := os.Remove(path); err != nil {
+						t.Fatal(err)
+					}
+					refused(d, "no such file")
+					install()
+				}
+				refuseSignature = errors.New("no vendor signature")
+				refused(d, "no vendor signature")
+				refuseSignature = nil
+				if err := os.MkdirAll(digestDir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				execfixture.Write(t, filepath.Join(digestDir, claudeName), approved, 0o500)
+			}
+
+			d = discover()
+			if err := d.RetainClaude(f.state); err != nil {
+				t.Fatal(err)
+			}
+			first, err := os.Stat(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := d.RetainClaude(f.state); err != nil {
+				t.Fatal(err)
+			}
+			if again, err := os.Stat(target); err != nil || !os.SameFile(first, again) {
+				t.Fatalf("a valid copy was not reused: %v, %v", again, err)
+			}
+
+			damaged := target
+			if bundled {
+				damaged = filepath.Join(target, "..", "..", "Info.plist")
+			}
+			if err := os.Chmod(damaged, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(damaged, []byte("altered"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := d.RetainClaude(f.state); err != nil {
+				t.Fatalf("replacing an altered copy from the verified build: %v", err)
+			}
+
+			refuseSignature = errors.New("no vendor signature")
+			if _, err := DiscoverPins(vendor, nil); err == nil || !strings.Contains(err.Error(), "no vendor signature") {
+				t.Fatalf("a kept copy bypassed the source's signature: %v", err)
+			}
+			refuseSignature = nil
+			if err := os.Remove(f.link); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(f.version, f.link); err != nil {
+				t.Fatal(err)
+			}
+			if err := d.Recheck(); err == nil {
+				t.Fatal("a kept copy bypassed the recheck of a moved vendor link")
+			}
+			if err := os.Remove(source); err != nil {
+				t.Fatal(err)
+			}
+
+			f.settings.AgentCLI, f.settings.AgentCLISHA256 = d.Pins.AgentCLI, digest
+			cfg := f.configure(t)
+			cfg.agentSigned = vendor.Signed
+			b, err := New(cfg, &fakeSeeder{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if declares(b) {
+				t.Fatal("a kept copy declared the cordon before a proof")
+			}
+			if err := testSuite(t, b).preconditions(); err != nil {
+				t.Fatalf("the first proof after the approved build was removed: %v", err)
+			}
+			if body, err := os.ReadFile(cfg.AgentCLI); cfg.AgentCLI != target || err != nil || string(body) != string(approved) {
+				t.Fatalf("the first proof runs %q holding %q, %v; want the approved build at %q", cfg.AgentCLI, body, err, target)
+			}
+			if pins := b.Pins(); pins != d.Pins {
+				t.Fatalf("running pins = %+v, want the approved %+v", pins, d.Pins)
+			}
+		})
+	}
+}
