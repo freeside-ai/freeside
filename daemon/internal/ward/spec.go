@@ -536,10 +536,6 @@ const (
 const lostFoundDir = "lost+found"
 
 func observerScript(cfg Config, nonce string) string {
-	return observerScriptWith(cfg, nonce, false)
-}
-
-func observerScriptWith(cfg Config, nonce string, removalArgs bool) string {
 	ws := shellQuote(cfg.WorkspaceTarget)
 	proof := shellQuote(cfg.BaseProofPath)
 	mkProofDir := ""
@@ -555,7 +551,7 @@ func observerScriptWith(cfg Config, nonce string, removalArgs bool) string {
 		"*[!0-9a-f]*) ;; " +
 		"????????????????????????????????????????) d=yes;; " +
 		"esac; fi; " +
-		observerGitScript(cfg.WorkspaceTarget, cfg.BaseProofPath+".git", removalArgs) +
+		observerGitScript(cfg.WorkspaceTarget, cfg.BaseProofPath+".git") +
 		"n=present; if [ -z \"$(cd " + ws + " 2>/dev/null && " +
 		"find . ! -type f ! -type d -print 2>/dev/null | head -n 1)\" ]; then n=absent; fi; " +
 		"t=none; if [ \"$g\" = present ]; then " +
@@ -577,7 +573,7 @@ func observerScriptWith(cfg Config, nonce string, removalArgs bool) string {
 		shellQuote(nonce) + " \"$g\" \"$d\" \"$s\" \"$w\" \"$r\" \"$n\" \"$t\" > " + proof + "; sync"
 }
 
-func observerGitScript(workspace, scratchPrefix string, removalArgs bool) string {
+func observerGitScript(workspace, scratchPrefix string) string {
 	ws := shellQuote(workspace)
 	commitFile := shellQuote(scratchPrefix + ".commit")
 	treeFile := shellQuote(scratchPrefix + ".tree")
@@ -610,20 +606,7 @@ func observerGitScript(workspace, scratchPrefix string, removalArgs bool) string
 		"printf './%s\\n' \"$p\" >> " + expectedFile + "; " +
 		"if [ \"$mode\" = 100755 ]; then printf './%s\\n' \"$p\" >> " + expectedExecFile + "; fi; done"
 	listTree := rawGit + "ls-tree -rz --full-tree HEAD > " + treeFile + " 2>/dev/null"
-	removalCheck, removalMark := "", ""
-	if removalArgs {
-		indexFile := shellQuote(scratchPrefix + ".index")
-		cleanup += "rm -f " + indexFile + " " + shellQuote(scratchPrefix+".index.lock") + "; "
-		listTree = "GIT_INDEX_FILE=" + indexFile + " " + rawGit + "read-tree HEAD 2>/dev/null && " +
-			"GIT_INDEX_FILE=" + indexFile + " " + rawGit + "ls-files -z " +
-			"--format='%(objectmode) %(objecttype) %(objectname)%x09%(path)' -- \"$@\" > " +
-			treeFile + " 2>/dev/null"
-		removalCheck = "a=absent; for x do if [ -e " + ws + "/\"$x\" ] || [ -L " + ws + "/\"$x\" ]; " +
-			"then a=present; fi; done; " +
-			"x=$#; while [ \"$x\" -gt 0 ]; do set -- \"$@\" \":(top,literal,exclude)$1\"; shift; x=$((x-1)); done; "
-		removalMark = "if [ \"$a\" != absent ]; then : > " + dirtyFile + "; fi; "
-	}
-	return cleanup + removalCheck +
+	return cleanup +
 		"if [ \"$d\" = yes ] && " +
 		rawGit + "rev-parse --verify 'HEAD^{commit}' > " + commitFile + " 2>/dev/null; then " +
 		"s=\"$(cat " + commitFile + " 2>/dev/null || true)\"; " +
@@ -632,7 +615,7 @@ func observerGitScript(workspace, scratchPrefix string, removalArgs bool) string
 		"then r=present; else r=absent; fi; fi; " +
 		"if [ \"$r\" = absent ] && " + listTree + "; then " +
 		"w=clean; : > " + expectedFile + "; : > " + pathFile + "; : > " + expectedHashFile +
-		"; : > " + expectedExecFile + "; " + removalMark +
+		"; : > " + expectedExecFile + "; " +
 		"if ! xargs -0 -n 100 sh -c " + shellQuote(processEntries) + " sh < " + treeFile +
 		"; then w=error; elif [ -e " + dirtyFile + " ]; then w=dirty; fi; " +
 		"if [ \"$w\" = clean ]; then " +

@@ -663,8 +663,7 @@ func TestProbeLineupImageRefusesBeforeCreatingAnything(t *testing.T) {
 		"codex credential":    func(p *LineupProbe) { p.Credential = codexReviewerProbe().Credential },
 		"no credential":       func(p *LineupProbe) { p.Credential = LineupProbeCredential{} },
 		"CLI-held home": func(p *LineupProbe) {
-			home := testCLIHeldHome
-			p.Credential = LineupProbeCredential{mode: CodexAuthCLIHeld, home: &home}
+			p.Credential.mode = CodexAuthCLIHeld
 		},
 		"unknown harness":                 func(p *LineupProbe) { p.Harness = "gemini_cli" },
 		"codex without a model":           func(p *LineupProbe) { *p = codexReviewerProbe(); p.Model = "" },
@@ -776,7 +775,7 @@ func TestReviewSnapshotProbeCredential(t *testing.T) {
 		t.Fatal("a Claude reviewer accepted a Codex auth mode")
 	}
 	if _, err := ReviewSnapshotProbeCredential(domain.HarnessClientClaudeCode, CodexAuthCLIHeld, root, token, now); err == nil ||
-		!strings.Contains(err.Error(), "CLIHeldHomeProbeCredential") {
+		!strings.Contains(err.Error(), "no container runs its CLI") {
 		t.Fatalf("a CLI-held mode read as a snapshot: %v", err)
 	}
 }

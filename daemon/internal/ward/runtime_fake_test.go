@@ -322,10 +322,6 @@ func baseProofForAbsentGitDir(nonce string) []byte {
 
 func snapshotProofFor(nonce string, files map[string][]byte) []byte {
 	for _, provider := range allReviewProviders() {
-		if instr, ok := files[provider.snapshotInstructionName()]; ok && len(files) == 1 {
-			instrSum := sha256.Sum256(instr)
-			return fmt.Appendf(nil, "nonce=%s\nvalid=valid\ninstr=sha256:%x\n", nonce, instrSum)
-		}
 		auth, hasAuth := files[provider.snapshotCredentialName()]
 		instr, hasInstr := files[provider.snapshotInstructionName()]
 		if !hasAuth || !hasInstr || len(files) != 2 {

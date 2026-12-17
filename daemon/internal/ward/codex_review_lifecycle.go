@@ -125,13 +125,11 @@ type CodexReviewLaunchSpec struct {
 	AuthIdentityID       domain.AuthIdentityID
 	AuthSnapshot         string
 	Credential           *ReviewCredential
-	Home                 *ReviewHome
 	Instructions         VendorInstructions
 	InstructionFile      string
 	InstructionBinding   exec.ReviewInstructionBinding
 	ConfigurationDigest  domain.Digest
 	Inputs               []InputFile
-	RemovedPaths         []string
 }
 
 type CodexReviewLaunch struct {
@@ -519,7 +517,7 @@ func (b *CodexReviewLifecycle) codexReview(
 		Workspace: workspace, Network: network, Prompt: launch.Prompt, Boundary: launch.Boundary,
 		BaseSHA:  launch.ExpectedBase,
 		AuthMode: launch.AuthMode, AuthIdentityID: launch.AuthIdentityID,
-		AuthSnapshot: launch.AuthSnapshot, Credential: launch.Credential, Home: cloneReviewHome(launch.Home),
+		AuthSnapshot: launch.AuthSnapshot, Credential: launch.Credential,
 		Instructions:    launch.Instructions,
 		InstructionFile: launch.InstructionFile, InstructionBinding: launch.InstructionBinding,
 		AgentsShadow: shadow, Snapshot: snapshot, ConfigurationDigest: launch.ConfigurationDigest,
@@ -751,8 +749,6 @@ func validateCodexReviewLaunchShape(provider reviewProvider, cfg CodexReviewConf
 		return fmt.Errorf("%w: ObserverImage must be digest-pinned", ErrInvalidCodexReviewSpec)
 	case modelConfigurationError != nil:
 		return modelConfigurationError
-	case checkReviewRemovedPaths(provider, launch.RemovedPaths) != nil:
-		return checkReviewRemovedPaths(provider, launch.RemovedPaths)
 	case launch.Prompt == "" || strings.IndexByte(launch.Prompt, 0) >= 0 ||
 		len(launch.Prompt) > maxCodexReviewPromptBytes:
 		return fmt.Errorf("%w: Prompt is invalid", ErrInvalidCodexReviewSpec)
@@ -760,8 +756,8 @@ func validateCodexReviewLaunchShape(provider reviewProvider, cfg CodexReviewConf
 		return fmt.Errorf("%w: %w", ErrInvalidCodexReviewSpec, ErrCodexReviewContinuityRefused)
 	case !launch.AuthMode.Valid() || launch.AuthIdentityID == "":
 		return fmt.Errorf("%w: auth identity is invalid", ErrInvalidCodexReviewSpec)
-	case checkReviewCredentialSource(provider, launch.AuthMode, launch.AuthSnapshot, launch.Credential, launch.Home) != nil:
-		return fmt.Errorf("%w: the launch's credential source does not match its provider", ErrInvalidCodexReviewSpec)
+	case checkReviewCredentialSource(launch.AuthSnapshot, launch.Credential) != nil:
+		return checkReviewCredentialSource(launch.AuthSnapshot, launch.Credential)
 	case launch.Credential != nil && launch.AuthMode != CodexAuthSetupToken:
 		return fmt.Errorf("%w: only a setup token is delivered without a host snapshot", ErrInvalidCodexReviewSpec)
 	case !contentaddr.Valid(string(launch.ConfigurationDigest)):
@@ -803,12 +799,6 @@ func validateCodexReviewLaunchShape(provider reviewProvider, cfg CodexReviewConf
 }
 
 func validateReviewModelConfiguration(provider reviewProvider, model, reasoningEffort string) error {
-	if reasoningEffort == "" && !provider.requiresReasoningEffort() {
-		if model == "" || !cliSafe(model) {
-			return fmt.Errorf("%w: model configuration is invalid", ErrInvalidCodexReviewSpec)
-		}
-		return nil
-	}
 	return ValidateCodexReviewModelConfiguration(model, reasoningEffort)
 }
 
@@ -863,8 +853,6 @@ func codexReviewIntentDigest(cfg CodexReviewConfig, launch CodexReviewLaunchSpec
 		ApprovedImage, ObserverImage, WorkspaceTarget, Model, ReasoningEffort string
 		ProviderEndpoints                                                     []string
 		Inputs                                                                []InputFile `json:"Inputs,omitempty"`
-		Home                                                                  *ReviewHome `json:"Home,omitempty"`
-		RemovedPaths                                                          []string    `json:"RemovedPaths,omitempty"`
 	}{
 		ExpectedBase: launch.ExpectedBase,
 		RunID:        launch.RunID, Image: launch.Image, WorkspaceSourceRunID: launch.WorkspaceSourceRunID,
@@ -875,8 +863,6 @@ func codexReviewIntentDigest(cfg CodexReviewConfig, launch CodexReviewLaunchSpec
 		WorkspaceTarget: cfg.WorkspaceTarget, Model: cfg.Model, ReasoningEffort: cfg.ReasoningEffort,
 		ProviderEndpoints: slices.Clone(cfg.ProviderEndpoints),
 		Inputs:            slices.Clone(launch.Inputs),
-		Home:              cloneReviewHome(launch.Home),
-		RemovedPaths:      slices.Clone(launch.RemovedPaths),
 	}
 	data, err := json.Marshal(shape)
 	if err != nil {
@@ -1331,6 +1317,15 @@ func (r *CodexReviewRecovery) reconcileIntent(
 		}
 		return nil
 	}
+	if intent.State == CodexReviewIntentStarted && intent.resourceNamesMatch(retiredAntigravityReviewNames(id)) {
+		if outcomeMissing {
+			if err := r.persistLostReview(ctx, id); err != nil {
+				return err
+			}
+			outcomeErr = nil
+		}
+		intent.State = CodexReviewIntentStarting
+	}
 	if intent.State != CodexReviewIntentStarted {
 		cleanupErr := r.lifecycle.recoverCodexReviewIntent(ctx, r.cfg, intent, true)
 		if cleanupErr == nil {
@@ -1352,15 +1347,8 @@ func (r *CodexReviewRecovery) reconcileIntent(
 		return err
 	}
 	if outcomeMissing {
-		outcome := CodexReviewSourceOutcome{
-			InvocationID:  domain.InvocationID(id),
-			FailureClass:  domain.ReviewFailureTransient,
-			Failure:       "daemon restarted while Codex review was running; the invocation proxy was lost",
-			AbortRequired: true,
-		}
-		if err := r.cfg.Journal.PutCodexReviewOutcome(ctx, id, outcome); err != nil {
-			return codexReviewJournalCheckf(
-				CheckControlPlaneIsolation, "persist recovered Codex review outcome: %v", err)
+		if err := r.persistLostReview(ctx, id); err != nil {
+			return err
 		}
 	}
 	cleanupErr := r.lifecycle.cleanupCodexReview(ctx, provider, r.cfg, id, true)
@@ -1377,6 +1365,19 @@ func (r *CodexReviewRecovery) reconcileIntent(
 		return errors.Join(cleanupErr, outcomeErr)
 	}
 	return cleanupErr
+}
+
+func (r *CodexReviewRecovery) persistLostReview(ctx context.Context, id string) error {
+	if err := r.cfg.Journal.PutCodexReviewOutcome(ctx, id, CodexReviewSourceOutcome{
+		InvocationID:  domain.InvocationID(id),
+		FailureClass:  domain.ReviewFailureTransient,
+		Failure:       "daemon restarted while Codex review was running; the invocation proxy was lost",
+		AbortRequired: true,
+	}); err != nil {
+		return codexReviewJournalCheckf(
+			CheckControlPlaneIsolation, "persist recovered Codex review outcome: %v", err)
+	}
+	return nil
 }
 
 func (r *CodexReviewRecovery) releaseFencedReviews(
@@ -1533,8 +1534,11 @@ func (intent CodexReviewLaunchIntent) validatedResourceNames(runID string) (code
 	if !intent.State.valid() {
 		return codexReviewResourceNames{}, errors.New("launch state is invalid")
 	}
+	candidates := []codexReviewResourceNames{retiredAntigravityReviewNames(runID)}
 	for _, p := range allReviewProviders() {
-		names := reviewNames(p, runID)
+		candidates = append(candidates, reviewNames(p, runID))
+	}
+	for _, names := range candidates {
 		if !intent.resourceNamesMatch(names) {
 			continue
 		}
@@ -1704,10 +1708,8 @@ func (b *CodexReviewLifecycle) seedCodexReviewSnapshot(
 			))
 		}
 	}()
-	if name := provider.snapshotCredentialName(); name != "" {
-		if err := os.WriteFile(filepath.Join(dir, name), authBody, 0o400); err != nil {
-			return codexReviewOperationalCheckf(CheckCredentialSeparation, "stage Codex review snapshot auth: %v", err)
-		}
+	if err := os.WriteFile(filepath.Join(dir, provider.snapshotCredentialName()), authBody, 0o400); err != nil {
+		return codexReviewOperationalCheckf(CheckCredentialSeparation, "stage Codex review snapshot auth: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, provider.snapshotInstructionName()), instructionBody, 0o400); err != nil {
 		return codexReviewOperationalCheckf(CheckCredentialSeparation, "stage Codex review snapshot instructions: %v", err)
@@ -1820,7 +1822,7 @@ func (b *CodexReviewLifecycle) observeCodexReviewWorkspace(
 			"mint Codex review workspace observer ownership: %v", err)
 	}
 	spec, err := buildReviewWorkspaceObserverSpec(
-		b.reviewProvider(), cfg, launch.RunID, launch.WorkspaceVolume, observerOwner, launch.RemovedPaths,
+		b.reviewProvider(), cfg, launch.RunID, launch.WorkspaceVolume, observerOwner,
 	)
 	if err != nil {
 		return CodexReviewWorkspaceObservation{}, err
@@ -1847,7 +1849,7 @@ func (b *CodexReviewLifecycle) observeCodexReviewWorkspace(
 		return CodexReviewWorkspaceObservation{}, err
 	}
 	return observeReviewWorkspace(
-		b.reviewProvider(), cfg, launch.RunID, launch.WorkspaceVolume, launch.ExpectedHead, launch.RemovedPaths,
+		b.reviewProvider(), cfg, launch.RunID, launch.WorkspaceVolume, launch.ExpectedHead,
 		workspaceOwner, observerOwner, volumeReport, report, proof,
 	)
 }

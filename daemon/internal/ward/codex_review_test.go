@@ -3664,14 +3664,16 @@ func digestBody(body []byte) domain.Digest {
 	return domain.Digest(fmt.Sprintf("sha256:%x", sum))
 }
 
-func TestReviewProvidersMatchReviewReadings(t *testing.T) {
+func TestWardReviewProvidersMatchEveryReadingButAntigravitys(t *testing.T) {
 	t.Parallel()
 	var providers, readings []string
 	for _, provider := range allReviewProviders() {
 		providers = append(providers, provider.SourceLabel())
 	}
 	for _, reading := range reviewjournal.AllReviewReadings() {
-		readings = append(readings, reading.SourceLabel())
+		if reading != (reviewjournal.AntigravityReviewReading{}) {
+			readings = append(readings, reading.SourceLabel())
+		}
 	}
 	if !slices.Equal(providers, readings) {
 		t.Fatalf("review providers = %q, want the readings %q", providers, readings)

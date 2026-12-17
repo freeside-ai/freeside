@@ -71,8 +71,6 @@ const (
 type LineupProbeCredential struct {
 	mode CodexAuthMode
 	body []byte
-	home *ReviewHome
-	hold *cliHeldHomeLease
 }
 
 func SetupTokenProbeCredential(token SetupToken) LineupProbeCredential {
@@ -84,7 +82,7 @@ func ReviewSnapshotProbeCredential(
 ) (LineupProbeCredential, error) {
 	if mode == CodexAuthCLIHeld {
 		return LineupProbeCredential{}, errors.New(
-			"a CLI-held sign-in has no auth snapshot; take its home with CLIHeldHomeProbeCredential")
+			"a CLI-held sign-in has no auth snapshot, and no container runs its CLI")
 	}
 	provider, err := lineupProbeProvider(harness)
 	if err != nil {
@@ -169,8 +167,6 @@ func (p LineupProbe) validate() error {
 		return errors.New("an initialize probe sends no model or effort")
 	case !lineupProbeValue(p.Model) || !lineupProbeValue(p.NativeEffort):
 		return errors.New("lineup probe model or effort is not a single option value")
-	case p.Credential.home != nil:
-		return errors.New("a CLI-held home is probed mounted read-only, never copied into a probe")
 	case len(p.Credential.body) == 0 || !provider.acceptsAuthMode(p.Credential.mode):
 		return fmt.Errorf("lineup probe credential does not fit the %s harness", p.Harness)
 	case p.ScratchParent != "" && !cleanAbs(p.ScratchParent):

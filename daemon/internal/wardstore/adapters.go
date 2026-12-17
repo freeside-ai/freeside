@@ -67,13 +67,12 @@ func verifyCodexReviewStateBody(record store.CodexReviewOpaqueRecord) error {
 }
 
 type Adapters struct {
-	Journal     *Journal
-	Leaser      *Leaser
-	AuthState   *AuthState
-	Enrollment  *Enrollment
-	Claude      *credential.EnrollmentStore
-	Antigravity *AntigravityEnrollment
-	Adoption    *Adoption
+	Journal    *Journal
+	Leaser     *Leaser
+	AuthState  *AuthState
+	Enrollment *Enrollment
+	Claude     *credential.EnrollmentStore
+	Adoption   *Adoption
 }
 
 type Journal struct {
@@ -101,13 +100,12 @@ func New(st *store.Store) (*Adapters, error) {
 	authState := &AuthState{store: st, now: time.Now}
 	claude := credential.NewEnrollmentStore(st)
 	return &Adapters{
-		Journal:     &Journal{store: st},
-		Leaser:      &Leaser{store: st},
-		AuthState:   authState,
-		Enrollment:  &Enrollment{store: st, authState: authState},
-		Claude:      claude,
-		Antigravity: &AntigravityEnrollment{store: st},
-		Adoption:    &Adoption{EnrollmentStore: claude, store: st},
+		Journal:    &Journal{store: st},
+		Leaser:     &Leaser{store: st},
+		AuthState:  authState,
+		Enrollment: &Enrollment{store: st, authState: authState},
+		Claude:     claude,
+		Adoption:   &Adoption{EnrollmentStore: claude, store: st},
 	}, nil
 }
 
@@ -1197,103 +1195,6 @@ func (a *Leaser) AcquireRead(
 	return hold, nil
 }
 
-var _ ward.CLIHeldHomeGate = (*Leaser)(nil)
-
-func (a *Leaser) AcquireCLIHeldHomeRead(
-	ctx context.Context,
-	home ward.ReviewHome,
-	identity domain.AuthIdentityID,
-	kind domain.AntigravityCallKind,
-	holder domain.InvocationID,
-	now, expiresAt time.Time,
-) (domain.CLIHeldHomeHold, error) {
-	var hold domain.CLIHeldHomeHold
-	err := a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
-		if err := checkCLIHeldHome(ctx, &tx.ReadTx, home, identity, kind); err != nil {
-			return err
-		}
-		var err error
-		hold, err = tx.AcquireCLIHeldHomeHold(
-			ctx, home.EnrollmentID, antigravityHomeHost, home.Generation, holder, now, &expiresAt)
-		var held *store.HomeLeaseHeldError
-		if errors.As(err, &held) {
-			return fmt.Errorf("%w: %w", ward.ErrCLIHeldHomeSigningIn, err)
-		}
-		return err
-	})
-	if err != nil {
-		return domain.CLIHeldHomeHold{}, err
-	}
-	return hold, nil
-}
-
-func (a *Leaser) GetCLIHeldHomeRead(
-	ctx context.Context,
-	home ward.ReviewHome,
-	identity domain.AuthIdentityID,
-	kind domain.AntigravityCallKind,
-	holder domain.InvocationID,
-) (domain.CLIHeldHomeHold, error) {
-	var hold domain.CLIHeldHomeHold
-	err := a.store.Read(ctx, func(tx *store.ReadTx) error {
-		if err := checkCLIHeldHome(ctx, tx, home, identity, kind); err != nil {
-			return err
-		}
-		var err error
-		hold, err = tx.GetCLIHeldHomeHold(ctx, home.EnrollmentID, antigravityHomeHost, holder)
-		return err
-	})
-	if err != nil {
-		return domain.CLIHeldHomeHold{}, err
-	}
-	return hold, nil
-}
-
-func (a *Leaser) ReleaseCLIHeldHomeRead(
-	ctx context.Context, hold domain.CLIHeldHomeHold, releasedAt time.Time,
-) error {
-	err := a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
-		return tx.ReleaseCLIHeldHomeHold(
-			ctx, hold.EnrollmentID, hold.ExecutionHostID, hold.Holder, hold.AcquiredAt, releasedAt)
-	})
-	if errors.Is(err, store.ErrReadHoldNotHeld) || errors.Is(err, store.ErrLeaseWindowRegresses) {
-		return fmt.Errorf("%w: %w", ward.ErrLeaseWindowEnded, err)
-	}
-	return err
-}
-
-func (a *Leaser) RecordCLIHeldHomeLapse(ctx context.Context, home ward.ReviewHome, observedAt time.Time) error {
-	return a.store.WriteInternal(ctx, func(tx *store.InternalTx) error {
-		return tx.RecordSignInLapse(ctx, domain.SignInLapse{
-			EnrollmentID: home.EnrollmentID, Generation: home.Generation, ObservedAt: observedAt.UTC(),
-		})
-	})
-}
-
-func checkCLIHeldHome(
-	ctx context.Context, tx *store.ReadTx, home ward.ReviewHome, identity domain.AuthIdentityID,
-	kind domain.AntigravityCallKind,
-) error {
-	current, err := tx.AntigravityCallApproved(ctx, home.EnrollmentID, antigravityHomeHost, kind)
-	if err != nil {
-		return err
-	}
-	if current.Ordinal != home.Generation || current.AuthStoreVolume != home.Volume {
-		return fmt.Errorf("%w: enrollment %s is at generation %d on %q, admission recorded %d on %q",
-			ward.ErrCLIHeldHomeMoved, home.EnrollmentID, current.Ordinal, current.AuthStoreVolume,
-			home.Generation, home.Volume)
-	}
-	enrollment, err := tx.GetClientEnrollment(ctx, home.EnrollmentID)
-	if err != nil {
-		return err
-	}
-	if enrollment.AuthIdentityID != identity {
-		return fmt.Errorf("enrollment %s belongs to identity %q, not %q: %w",
-			home.EnrollmentID, enrollment.AuthIdentityID, identity, domain.ErrEnrollmentPairing)
-	}
-	return nil
-}
-
 func (a *Leaser) GetRead(
 	ctx context.Context, id domain.AuthIdentityID, holder domain.InvocationID,
 ) (domain.AuthStoreReadHold, error) {
@@ -1642,7 +1543,5 @@ var (
 	_ ward.LeasedHandoffOpener   = (*Journal)(nil)
 	_ ward.ReadHeldHandoffOpener = (*Journal)(nil)
 
-	_ ward.AntigravityReSignInStore   = (*AntigravityEnrollment)(nil)
-	_ ward.AntigravityEnrollmentStore = (*AntigravityEnrollment)(nil)
-	_ ward.AuthAdoptionStore          = (*Adoption)(nil)
+	_ ward.AuthAdoptionStore = (*Adoption)(nil)
 )

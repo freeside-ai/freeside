@@ -239,45 +239,6 @@
 //   - Serializing Recover against a live Handoff for the same run is the
 //     caller's contract.
 //
-// # Antigravity Guests
-//
-// Antigravity guests are the only containers that touch an Antigravity home
-// volume outside a run. Because the CLI holds its Google sign-in in that home
-// (plan §5.4, Antigravity: A Sign-In the CLI Holds), the daemon never reads,
-// copies, stages, or refreshes it. Every guest runs a fixed, daemon-authored
-// command on the digest-pinned agy image; the daemon learns only an exit
-// status, a fixed phrase's presence, the plan tier's name, or usage window
-// readings. No guest uses ExportRootFS, CopyIntoContainer, or ExecRead.
-//
-//   - Sign-in guest: mounts the home writable, alone, with the operator's
-//     terminal attached, and runs `agy acp --login`. Its exit status decides
-//     nothing; the check and tier guests do. Production attaches the process's
-//     own *os.File streams, which the container CLI receives as descriptors,
-//     so no Freeside code reads what the operator pastes.
-//   - Trust guest: runs networkless and reads settings.json (kept beside the
-//     token under ~/.gemini/antigravity-cli) for trustedWorkspaces, which an
-//     interactive session can write to widen trust for every later run (spike
-//     item 2). The run-settings guest also refuses useG1Credits.
-//   - Check guest: runs `agy models` and tells whether the CLI is signed in
-//     from its exit status and one fixed phrase: signed out, it exits 1 and
-//     prints "Please sign in" (spike item 6).
-//   - Tier guest: opens an ACP session and reads the plan tier's name (display
-//     text only). Signed out, session/new returns ACP error code -32000 (spike
-//     item 6).
-//   - Usage guest: runs `agy usage --json` (never ACP), the CLI's account call
-//     reaching no model (spike item 12), with the home mounted read-only under
-//     a read hold whose approval names a usage reading.
-//
-// Every guest except sign-in mounts the home read-only. Each runs under its
-// own fresh ownership label and timeout, and is proved deleted along with its
-// network before the next starts.
-//
-// The ward runs these guests on the daemon's host, so each takes and answers
-// for that host's home alone: a sign-in there holds its home lease, every
-// other guest a reader hold, and neither starts while the other is live. A
-// model list or usage guest that answers signed out records the lapse on the
-// sign-in it read; an answer it can't read records nothing.
-//
 // # Usage Collection
 //
 // Usage collection (plan §10) is read-only under one enrollment's own
@@ -285,13 +246,8 @@
 // or answers for another enrollment. The lifecycle in internal/usagecollect
 // calls it outside any store transaction.
 //
-//   - The Claude collector is in internal/credential, not here.
-//   - A collector over a CLI-held store, the Antigravity one, reads only
-//     through the usage guest above (the CLI's own account call, never ACP)
-//     and writes nothing to that store; any token renewal stays in the CLI's
-//     memory and dies with the guest. The daemon makes no token-bearing
-//     request of its own for the reading (plan §5.4, Antigravity: A Sign-In
-//     the CLI Holds).
+//   - The Claude collector is in internal/credential and the Antigravity one
+//     in internal/daemoncompose, not here.
 //
 // # Harness Facts
 //
@@ -301,10 +257,8 @@
 //   - Codex merges a named TOML sandbox profile with ambient configuration, so
 //     it can inherit permissions; --sandbox-state-json fixes the effective
 //     profile, which is why the review access probe passes one.
-//   - Neither pinned CLI names the account it is signed in to: the Claude CLI
-//     exposes no account identity, and no supported Antigravity interface names
-//     the Google account (spike item 3). An enrollment's account binding is
-//     therefore the operator's attestation. Enrollment reports a failed copy
+//   - The Claude CLI exposes no account identity, so an enrollment's account
+//     binding is the operator's attestation. Enrollment reports a failed copy
 //     into its container with the runtime's error, which names paths, never
 //     file contents.
 //   - A CodexReviewLifecycle's per-run gate is process-local, so every review
@@ -465,18 +419,10 @@
 //     PreJob
 //   - lineup_probe.go one lineup probe call through an image, and the
 //     credentials a probe container reads
-//   - lineup_probe_home.go a lineup probe on a CLI-held home, mounted
-//     read-only under a read hold
 //   - codex_model_discovery.go the Codex model/list probe's pages, decoded
 //     into an enrollment's model report
-//   - antigravity_model_discovery.go the agy models guest, run under a read
-//     hold, and its list decoded into the same report, Google's models only
 //   - auth_adoption.go adopting a flag-era identity's existing store as an
 //     enrollment
-//   - antigravity_sign_in.go, antigravity_auth_enrollment.go
-//     the Antigravity guests (sign-in, trust, sign-in check, tier, run
-//     settings) that run the CLI on its home volume without the daemon reading
-//     it, and enrollment and re-sign-in over them
 //   - codex_auth_enrollment.go, codex_auth_refresh.go, codex_auth_renewal.go
 //     Codex login enrollment, the host-only refresh transaction and
 //     re-enrollment marker, and operator renewal under the same lifetime gates
@@ -490,12 +436,6 @@
 //     interprets its output
 //   - claude_review.go the Claude review provider and its setup-token
 //     credential strategy
-//   - cli_held_review.go the CLI-held credential strategy: the home gate,
-//     the read hold a launch takes, and the checks it runs under it
-//   - antigravity_review.go the Antigravity review provider: the agy -p
-//     command and its settings
-//   - antigravity_review_tree.go the paths an Antigravity review removes
-//     from its workspace, derived from the reviewed commit's git objects
 //   - codex_review.go, codex_review_lifecycle.go,
 //     codex_review_lifecycle_owner.go
 //     the review topology request and its refusals, the durable launch
@@ -518,12 +458,6 @@
 //     warded review's
 //   - codex_review_rig_recovery.go RecoverCodexReviewResources, journal
 //     reconciliation scoped to one runtime namespace
-//   - antigravity_held_guest.go the read-hold sequence an Antigravity guest
-//     that answers the daemon runs under: the hold, the writable-mount
-//     refusal, the run-settings check, and the rechecks around the run
-//   - antigravity_usage.go, antigravity_usage_collector.go
-//     the Antigravity usage guest, decoding its answer into the Gemini windows
-//     Freeside tracks, and the collector that runs it under a read hold
 //   - verification_room.go ProjectImageRoom, networkless recipe runs in the
 //     admitted project image (the second os/exec importer)
 //   - verification_ownership.go task-bound verification launch ownership,

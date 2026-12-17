@@ -21,7 +21,7 @@ func (b *CodexReviewLifecycle) PrepareCodexReviewWorkspace(
 	candidate domain.BaseRevision,
 	workspaceSizeMB int64,
 ) (CodexReviewWorkspaceBinding, error) {
-	return b.prepareReviewWorkspace(ctx, journal, runID, sourceDir, candidate, workspaceSizeMB, nil)
+	return b.prepareReviewWorkspace(ctx, journal, runID, sourceDir, candidate, workspaceSizeMB)
 }
 
 func (b *CodexReviewLifecycle) prepareReviewWorkspace(
@@ -30,7 +30,6 @@ func (b *CodexReviewLifecycle) prepareReviewWorkspace(
 	runID, sourceDir string,
 	candidate domain.BaseRevision,
 	workspaceSizeMB int64,
-	removedPaths []string,
 ) (_ CodexReviewWorkspaceBinding, retErr error) {
 	if !b.valid() {
 		return CodexReviewWorkspaceBinding{}, fmt.Errorf("%w: Codex review lifecycle is not initialized", ErrInvalidConfig)
@@ -40,9 +39,6 @@ func (b *CodexReviewLifecycle) prepareReviewWorkspace(
 	}
 	seed := WorkspaceSeed{Mode: SeedBaseCheckout, SourceDir: sourceDir, Base: candidate}
 	if err := seed.Validate(); err != nil {
-		return CodexReviewWorkspaceBinding{}, err
-	}
-	if err := checkReviewRemovedPaths(b.reviewProvider(), removedPaths); err != nil {
 		return CodexReviewWorkspaceBinding{}, err
 	}
 	names := namesFor(runID)
@@ -125,11 +121,6 @@ func (b *CodexReviewLifecycle) prepareReviewWorkspace(
 	if _, err := b.observeSeededBase(ctx, hs, names, st); err != nil {
 		return CodexReviewWorkspaceBinding{}, err
 	}
-	if len(removedPaths) > 0 {
-		if err := b.stripReviewWorkspace(ctx, hs, names, st, removedPaths); err != nil {
-			return CodexReviewWorkspaceBinding{}, err
-		}
-	}
 	binding.CreationFingerprint = st.workspace.fingerprint
 	if err := journal.PutCodexReviewWorkspaceBinding(ctx, binding); err != nil {
 		return CodexReviewWorkspaceBinding{}, codexReviewJournalCheckf(
@@ -180,27 +171,4 @@ func (b *CodexReviewLifecycle) cleanupCodexReviewWorkspace(
 			CheckControlPlaneIsolation, "delete Codex review workspace binding: %v", err)
 	}
 	return nil
-}
-
-func reviewWorkspaceStripCommand(workspaceTarget string, removedPaths []string) []string {
-	script := "cd " + shellQuote(workspaceTarget) + " || exit 1; " +
-		"for p do rm -rf -- \"./$p\" || exit 1; done; sync"
-	return append([]string{"sh", "-c", script, "sh"}, removedPaths...)
-}
-
-func (b *CodexReviewLifecycle) stripReviewWorkspace(
-	ctx context.Context, hs HandoffSpec, names handoffNames, st *runState, removedPaths []string,
-) error {
-	ops := b.runtimeOps
-	spec := buildSeederSpec(ops.cfg.seedConfig(), hs, names, st.ownershipLabel)
-	spec.Command = reviewWorkspaceStripCommand(ops.cfg.WorkspaceTarget, removedPaths)
-	return ops.runHelperRole(ctx, helperRole{
-		spec: spec, label: "review workspace strip container", claim: &st.seeder, owner: st.ownershipLabel,
-		check: CheckWorkspaceSeeding, class: hs.Class, timeout: ops.cfg.SeedTimeout,
-		verify: func(rep InspectReport) error {
-			return verifySeedRoleAllowlist(
-				rep, spec, names.Workspace, ops.cfg.WorkspaceTarget, CheckWorkspaceSeeding,
-			)
-		},
-	})
 }

@@ -54,7 +54,7 @@ func TestPublishMaterializationPassesWardBaseProof(t *testing.T) {
 	scratch := t.TempDir()
 	script := "h=\"$(cat " + shellQuote(filepath.Join(retained, ".git", "HEAD")) + ")\"; " +
 		"d=yes; s=none; w=error; r=error; " +
-		observerGitScript(retained, filepath.Join(scratch, "git"), false) +
+		observerGitScript(retained, filepath.Join(scratch, "git")) +
 		"printf '%s\\n%s\\n%s\\n' \"$s\" \"$w\" \"$r\""
 	shell := "sh"
 	if dash, lookErr := osexec.LookPath("dash"); lookErr == nil {

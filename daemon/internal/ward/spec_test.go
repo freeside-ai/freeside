@@ -310,7 +310,7 @@ func TestObserverGitScriptComparesAgainstCommit(t *testing.T) {
 		scratch := t.TempDir()
 		script := "h=\"$(cat " + shellQuote(filepath.Join(checkout, ".git", "HEAD")) + ")\"; " +
 			"d=yes; s=none; w=error; r=error; " +
-			observerGitScript(checkout, filepath.Join(scratch, "git"), false) +
+			observerGitScript(checkout, filepath.Join(scratch, "git")) +
 			"printf '%s\\n%s\\n%s\\n' \"$s\" \"$w\" \"$r\""
 		shell := "sh"
 		if dash, err := osexec.LookPath("dash"); err == nil {

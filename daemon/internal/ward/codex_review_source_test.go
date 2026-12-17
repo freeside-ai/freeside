@@ -3861,3 +3861,83 @@ func TestWardedReviewSourceRefusesACordonedRequest(t *testing.T) {
 		t.Fatal("a warded launch began for a cordoned request")
 	}
 }
+
+func TestCodexReviewRecoveryEndsAReviewFromBeforeAntigravityLeftTheWard(t *testing.T) {
+	t.Parallel()
+	for _, state := range []CodexReviewIntentState{CodexReviewIntentStarting, CodexReviewIntentStarted, CodexReviewIntentClosed} {
+		t.Run(string(state), func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			fx := newHandoffFixture(t)
+			seedSpec := fx.seed(t)
+			backend := fx.codexReviewLifecycle(t)
+			cfg, requestSpec := testCodexReview(t)
+			journal := &fakeCodexReviewJournal{}
+			source, err := NewCodexReviewSource(codexReviewSourceConfigForTest(t, backend, cfg, requestSpec, journal))
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := domain.InvocationID("review-run-agy-1")
+			if err := source.RequestReview(ctx, id, exec.ReviewRequest{
+				Admission: testReviewAdmission("run-agy"),
+				RunID:     "run-agy", Round: 1, Repo: seedSpec.Seed.Base.Repo,
+				RepositoryID: seedSpec.Seed.Base.RepositoryID, BaseRef: seedSpec.Seed.Base.BaseRef,
+				BaseSHA: strings.Repeat("a", 40), HeadSHA: seedSpec.Seed.Base.BaseSHA,
+				Workspace: seedSpec.Seed.SourceDir, Verification: testReviewVerificationEvidence(),
+				Instructions: testReviewInstructionBinding(), RequestedAt: codexReviewEpoch.Add(-time.Minute),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			source.mu.Lock()
+			_ = source.launches[id].Close()
+			delete(source.launches, id)
+			source.mu.Unlock()
+
+			codexContainer, warded := journal.intent.ReviewContainer, retiredAntigravityReviewNames(string(id)).reviewContainer
+			container := fx.rt.ctrs[codexContainer]
+			delete(fx.rt.ctrs, codexContainer)
+			if state != CodexReviewIntentClosed {
+				container.spec.Name = warded
+				container.spec.Mounts = append(slices.Clone(container.spec.Mounts), Mount{
+					Type: MountVolume, Source: "freeside-auth-agy", Target: "/auth/agy", ReadOnly: true,
+				})
+				fx.rt.ctrs[warded] = container
+			}
+			journal.intent.ReviewContainer, journal.intent.State = warded, state
+			for i := range journal.intent.Resources {
+				if journal.intent.Resources[i].Name == codexContainer {
+					journal.intent.Resources[i].Name = warded
+				}
+			}
+			journal.failGetBinding = ErrConformance
+
+			volumeLeaser, err := NewRuntimeCodexReviewVolumeLeaser(fx.rt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			recovery, err := NewCodexReviewRecovery(backend, journal, volumeLeaser, cfg.InputRoot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := recovery.Reconcile(ctx); err != nil {
+				t.Fatalf("recovery of a warded Antigravity review = %v", err)
+			}
+			if journal.intent.State != CodexReviewIntentClosed {
+				t.Fatalf("intent = %s, want closed", journal.intent.State)
+			}
+			if state == CodexReviewIntentClosed {
+				return
+			}
+			if _, left := fx.rt.ctrs[warded]; left {
+				t.Fatal("recovery left the container that mounts the sign-in")
+			}
+			if state == CodexReviewIntentStarting {
+				return
+			}
+			outcome, ready, err := journal.GetCodexReviewOutcome(ctx, string(id))
+			if err != nil || !ready || outcome.Result != nil || !outcome.AbortRequired {
+				t.Fatalf("outcome = %#v, ready %v, %v", outcome, ready, err)
+			}
+		})
+	}
+}

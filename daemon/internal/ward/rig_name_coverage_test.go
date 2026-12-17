@@ -46,14 +46,15 @@ func wardRigNameSources(t *testing.T) []wardRigNameSource {
 			Containers: []string{lineupProbeContainerName(slice)},
 			Networks:   []string{lineupProbeNetworkName(slice)},
 		}},
+		{"retiredAntigravityReviewNames", codexReviewRuntimeResourceNames(
+			coverageReviewRunID, retiredAntigravityReviewNames(coverageReviewRunID),
+		)},
 	}
-	for _, guest := range []antigravityGuest{
-		antigravitySignInGuest, antigravityTrustGuest, antigravityCheckGuest, antigravityTierGuest,
-		antigravityRunSettingsGuest, antigravityUsageGuest, antigravityModelsGuest,
-	} {
-		sources = append(sources, wardRigNameSource{
-			"antigravityGuestNames/" + guest.role, antigravityGuestNames(slice, guest),
-		})
+	for _, role := range []string{"sign-in", "check", "tier", "trust", "settings", "usage", "models"} {
+		sources = append(sources, wardRigNameSource{"a retired Antigravity guest/" + role, RuntimeResourceNames{
+			Containers: []string{"freeside-agy-" + slice + "-" + role},
+			Networks:   []string{"freeside-agy-" + slice + "-egress"},
+		}})
 	}
 	for _, provider := range allReviewProviders() {
 		sources = append(sources, wardRigNameSource{
