@@ -117,10 +117,10 @@ func TestCordonedConfigurationIsUnchanged(t *testing.T) {
 		return contentaddr.Sum(rules), b.ConfigurationDigest()
 	}
 	rules, configuration := digests(domain.BackendCordonedHostProcess)
-	if want := "sha256:1b330f574f80d927d21ed9c2017b2938e755cd5489067a5b9c9e3fd6cef556d7"; rules != want {
+	if want := "sha256:bf4abae762ccb8a7f1ec94254077c86ecd627b0888c8ecf5484592f394d014a5"; rules != want {
 		t.Errorf("cordoned rules = %s, want %s", rules, want)
 	}
-	if want := domain.Digest("sha256:d6fa5000a6d3098e867d04cd3f9a8b258a815c43d9483861902a05caff4b637c"); configuration != want {
+	if want := domain.Digest("sha256:ff4de6e15e3e5c37042b96289fd0f16fd741157f0603683692678ed55f992f99"); configuration != want {
 		t.Errorf("cordoned configuration = %s, want %s", configuration, want)
 	}
 	if simulatorRules, _ := digests(domain.BackendUncordonedSimulatorHostProcess); simulatorRules == rules {

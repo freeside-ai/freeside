@@ -9,6 +9,10 @@
 // file tools like its shell commands; its own confinement mode stays off
 // because Seatbelt can't be applied twice.
 //
+// The denied ~/.config/fleet holds the fleet's code-signing key, its keychain
+// and the keychain's password, and the sign script: with them a run could sign
+// a program as the identity the host's privacy approvals trust.
+//
 // The agent receives the enrolled identity's setup token on its own pipe, fd
 // 3, named by CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR. Stdin carries only
 // messages; no argv, environment, or file under the launch directory holds the

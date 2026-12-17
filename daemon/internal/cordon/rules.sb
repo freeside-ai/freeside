@@ -33,10 +33,6 @@
   (global-name-prefix "com.apple.CoreSimulator.")
   (global-name-prefix "com.apple.container."))
 
-;; Credentials the owner's tools keep in their home directory. ~/.config/fleet
-;; holds the fleet's code-signing key, its keychain and the keychain's
-;; password, and the sign script: with them a run could sign a program as
-;; the identity the host's privacy approvals trust.
 (deny file-read* file-write*
   (subpath (string-append (param "HOME") "/.ssh"))
   (subpath (string-append (param "HOME") "/.config/gh"))
@@ -48,7 +44,9 @@
   (subpath (string-append (param "HOME") "/.azure"))
   (subpath (string-append (param "HOME") "/.kube"))
   (literal (string-append (param "HOME") "/.docker/config.json"))
-  (subpath (string-append (param "HOME") "/.codex")))
+  (subpath (string-append (param "HOME") "/.codex"))
+  (subpath (string-append (param "HOME") "/.gemini"))
+  (subpath (string-append (param "HOME") "/.config/antigravity")))
 
 ;; Browser profiles and cookies.
 (deny file-read* file-write*
